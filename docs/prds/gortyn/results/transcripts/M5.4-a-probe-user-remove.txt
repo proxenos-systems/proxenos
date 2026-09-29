@@ -1,0 +1,6 @@
+## remove p54probe on odin — 2026-09-28T22:09:02Z
+p54probe:x:1001:1001:gortyn/5.4 temp probe - remove after leg A:/var/home/p54probe:/usr/sbin/nologin
+account removed
+home /var/home/p54probe removed
+group removed
+Connection to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh closed.

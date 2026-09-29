@@ -84,10 +84,14 @@ only cross-cutting rules.
   phone's diff + replay ledger remain the gate — the app never signs.
 - The fleet inference data plane is envelope-gated and sweep-covered
   (`proxenos/inference/1`, grant 25); hosted never offered cross-node.
-- The ssh dial door (tag 102) refuses ENTIRELY pre-switch (tag-91 contract);
-  the pin store (`<state_dir>/ssh/host-pins`, known_hosts format) pins first
-  connect, refuses a mismatch pre-splice naming the seat, re-pins on removal;
-  unset ⇒ `unavailable`; refusal reasons relay only from the registered 12.
+- The ssh dial door (tag 102) refuses ENTIRELY pre-switch (tag-91 contract;
+  its own seat `bad_request`); the pin store (`<state_dir>/ssh/host-pins`)
+  pins first connect AT THIS DOOR, refuses a mismatch pre-splice, re-pins on
+  removal; unset ⇒ `unavailable`; relayed reasons only from the registered 12.
+- Two doors, one ladder (gortyn/phase-5): tag 102 and the egress `.mesh` branch
+  share the dialer, `SshDial` and the pin store, with ONE trust divergence —
+  the branch refuses an unpinned seat and never pins; the cap is the branch's
+  alone; each door's precedence is its own, pinned by the `two_door_*` table.
 - The cert binds authorization; mutable operational policy lives in the
   coordinator/`ee/` layer (ADR 0012).
 - Self-host has no plaintext mode: backends are localhost-only behind the

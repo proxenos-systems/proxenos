@@ -1,0 +1,92 @@
+# offline verify (runbook §5) — before ANY install — 2026-09-28T21:31:50Z
+236047e3e18010428f67c8863bdb2b68ff0d8019204adea88006356b77c901b9  /Users/dustin/grant-evidence/5-ops/snapshot-27.bin
+49df5d945a98dda568c6fd764852455dfca67fda7564e88751ec473e1fa80e29  /Users/dustin/grant-evidence/5-ops/grant-set-9.bin
+9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c  /Users/dustin/.proxenos/selfhost/state/mesh/root-pub.sec1
+## verify_snapshot
+{
+  "admitted": [
+    {
+      "confirmation_words": "bulldog-oranges-vermont-oregon",
+      "device_uuid": "23ce9d5d-e370-4b66-94c0-76ee83475710"
+    },
+    {
+      "confirmation_words": "jersey-stairway-georgia-oregon",
+      "device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    },
+    {
+      "confirmation_words": "sweet-delaware-hot-earth",
+      "device_uuid": "605462cd-ae0f-474f-8e31-a2f4e9b9c8c2"
+    },
+    {
+      "confirmation_words": "venus-white-robin-seven",
+      "device_uuid": "6060a0f4-f377-446e-bf5f-0258acbb48f4"
+    },
+    {
+      "confirmation_words": "india-queen-paris-summer",
+      "device_uuid": "9b412944-0cff-47cc-a1d8-9da529b81d41"
+    },
+    {
+      "confirmation_words": "georgia-high-cola-sweet",
+      "device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+    },
+    {
+      "confirmation_words": "edward-mississippi-kitten-wolfram",
+      "device_uuid": "cf1ebff8-bbb2-4092-9e15-757a3ee240bf"
+    },
+    {
+      "confirmation_words": "cola-twenty-tango-bulldog",
+      "device_uuid": "e1f22cd0-d1a9-400d-96c3-15a3c756f2bf"
+    }
+  ],
+  "epoch": 27,
+  "member_count": 8,
+  "policy": "production",
+  "verified": true
+}
+exit=0
+## verify_grant_set
+exit=0
+{"verified":true,"seq":9,"scope_device_uuid":null,"record_count":8,"dropped_unverifiable":0}
+## signed records vs manifest (grants-seq9.json)
+offload-hosted-fallback-mac-dev-3                    EQUAL
+ssh-frigg-from-mac-dev-incl-sandboxes-3              EQUAL  extra fields: ['use_count']
+ssh-frigg-from-odin-dev-incl-sandboxes-3             EQUAL  extra fields: ['use_count']
+ssh-fulla-from-mac-dev-odin-dev-incl-sandboxes-3     EQUAL  extra fields: ['use_count']
+ssh-odin-dev-from-mac-dev-incl-sandboxes-3           EQUAL  extra fields: ['use_count']
+ssh-signing-mac-dev-github-2                         EQUAL  extra fields: ['use_count']
+ssh-signing-mac-dev-odin-dev-1                       DIFF  extra fields: ['use_count']
+    ('binding', {'allow_self_requester': True, 'requester_device_uuids': [], 'key_fingerprints': ['SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw'], 'kinds': ['userauth'], 'any_user': False, 'users': ['dustin'], 'any_destination': False, 'dest_hostkey_fingerprints': ['SHA256:aG5eeFOrVLg4X9Xu26g9QeWV/JDt75nf23QFrcOxCaA', 'SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE', 'SHA256:M/348Q+2+RAPBVrfNXgR4DTv4Wlo9FRoFPLOvrRzG7Y'], 'allow_unbound_destination': False, 'sshsig_namespaces': []}, {'allow_self_requester': True, 'allow_unbound_destination': False, 'any_destination': False, 'any_user': False, 'dest_hostkey_fingerprints': ['SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE', 'SHA256:M/348Q+2+RAPBVrfNXgR4DTv4Wlo9FRoFPLOvrRzG7Y', 'SHA256:aG5eeFOrVLg4X9Xu26g9QeWV/JDt75nf23QFrcOxCaA'], 'key_fingerprints': ['SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw'], 'kinds': ['userauth'], 'requester_device_uuids': [], 'sshsig_namespaces': [], 'users': ['dustin']})
+ssh-signing-odin-dev-frigg-1                         EQUAL  extra fields: ['use_count']
+MISMATCH — STOP
+## re-check: list fields as SETS (the signed form sorts them), use_count must be null (manifest omits it)
+offload-hosted-fallback-mac-dev-3                    DIFF  use_count=500
+ssh-frigg-from-mac-dev-incl-sandboxes-3              EQUAL  use_count=None
+ssh-frigg-from-odin-dev-incl-sandboxes-3             EQUAL  use_count=None
+ssh-fulla-from-mac-dev-odin-dev-incl-sandboxes-3     EQUAL  use_count=None
+ssh-odin-dev-from-mac-dev-incl-sandboxes-3           EQUAL  use_count=None
+ssh-signing-mac-dev-github-2                         EQUAL  use_count=None
+ssh-signing-mac-dev-odin-dev-1                       EQUAL  use_count=None
+ssh-signing-odin-dev-frigg-1                         EQUAL  use_count=None
+MISMATCH — STOP
+## re-check (corrected: use_count compared to the manifest's, null when the manifest omits it; list fields as sets)
+offload-hosted-fallback-mac-dev-3                    EQUAL  use_count=500
+ssh-frigg-from-mac-dev-incl-sandboxes-3              EQUAL  use_count=None
+ssh-frigg-from-odin-dev-incl-sandboxes-3             EQUAL  use_count=None
+ssh-fulla-from-mac-dev-odin-dev-incl-sandboxes-3     EQUAL  use_count=None
+ssh-odin-dev-from-mac-dev-incl-sandboxes-3           EQUAL  use_count=None
+ssh-signing-mac-dev-github-2                         EQUAL  use_count=None
+ssh-signing-mac-dev-odin-dev-1                       EQUAL  use_count=None
+ssh-signing-odin-dev-frigg-1                         EQUAL  use_count=None
+ALL EQUAL (as sets)
+## grant set verified per member (all 8 reads must be byte-identical)
+cf1ebff8-bbb2-4092-9e15-757a3ee240bf dc770d48d9745e55
+23ce9d5d-e370-4b66-94c0-76ee83475710 dc770d48d9745e55
+e1f22cd0-d1a9-400d-96c3-15a3c756f2bf dc770d48d9745e55
+605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 dc770d48d9745e55
+47a22b92-ecae-4dfc-8e0b-028ea98c47c9 dc770d48d9745e55
+c41d6486-5f89-4b3e-9e51-357baef8e1da dc770d48d9745e55
+6060a0f4-f377-446e-bf5f-0258acbb48f4 dc770d48d9745e55
+9b412944-0cff-47cc-a1d8-9da529b81d41 dc770d48d9745e55
+distinct outputs: 1
+## issued_at 2026-09-28T21:31:19Z (1790631079); cert not_after = +30 d → 2026-10-28T21:31:19Z (1793223079); next certs-only ceremony owed by lapse − 7 d = 2026-10-21
+{"dropped_duplicate_ids":[],"refresh_interval_secs":null}

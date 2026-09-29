@@ -1,0 +1,14 @@
+## create p54probe on odin — 2026-09-28T22:05:00Z
+p54probe:x:1001:1001:gortyn/5.4 temp probe - remove after leg A:/var/home/p54probe:/usr/sbin/nologin
+p54probe L 2026-09-28 0 99999 7 -1
+total 4
+drwx------. 1 p54probe p54probe unconfined_u:object_r:ssh_home_t:s0       30 Sep 28 15:05 .
+drwx------. 1 p54probe p54probe unconfined_u:object_r:user_home_dir_t:s0 128 Sep 28 15:05 ..
+-rw-------. 1 p54probe p54probe unconfined_u:object_r:ssh_home_t:s0      123 Sep 28 15:05 authorized_keys
+256 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw proxenos-sandbox-mac-dev-2026-09 (ED25519)
+## effective sshd config for p54probe (anything that could refuse before the key test)
+usepam yes
+maxauthtries 6
+pubkeyauthentication yes
+authorizedkeysfile .ssh/authorized_keys
+Connection to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh closed.

@@ -1,0 +1,43 @@
+# Epoch 26 → 27 · grant seq 8 → 9 — what the phone should show, and what it means
+
+Request: `request-27.json` sha256 `c6faf944d4e7be2b…` · composed 2026-09-28T21:21:31Z on mac-dev at tree `7d72e465`.
+Root fingerprint (phone Root section must match): **`9ed016bec53df028`**.
+Baseline line at import must read **epoch 26 · 8 members · grant seq 8**. A loss-path / restore prompt = ABORT.
+
+**Membership:** 8 carried (keys verbatim), 0 new, 0 dropped. Relay ceiling: fsn1 only (unchanged). Every cert re-minted +30 d.
+
+**Grants: expect 6 ADDED · 5 REVOKED · "2 grants unchanged"** (`offload-hosted-fallback-mac-dev-3`, `ssh-signing-mac-dev-github-2`).
+
+## The four renewals (REVOKED old id + ADDED new id: the phone does not pair them)
+
+Only the id changes. The binding (dialer rows + service `ssh`) and the window (2026-09-21T18:14:25Z → 2026-12-20T18:14:25Z) are byte-identical to seq 8.
+
+| REVOKED (seq 8) | ADDED (seq 9) | card: seat ← dialers | takes effect |
+|---|---|---|---|
+| `ssh-odin-dev-from-mac-dev-2` | `ssh-odin-dev-from-mac-dev-incl-sandboxes-3` | odin-dev ← mac-dev | once mac-dev runs the phase-5 build (mac-dev is `on`) |
+| `ssh-frigg-from-mac-dev-2` | `ssh-frigg-from-mac-dev-incl-sandboxes-3` | frigg ← mac-dev | once mac-dev runs the phase-5 build |
+| `ssh-fulla-from-mac-dev-odin-dev-2` | `ssh-fulla-from-mac-dev-odin-dev-incl-sandboxes-3` | fulla ← mac-dev, odin-dev | mac-dev row: once mac-dev runs phase 5; odin-dev row: only while odin-dev is armed `on` |
+| `ssh-frigg-from-odin-dev-2` | `ssh-frigg-from-odin-dev-incl-sandboxes-3` | frigg ← odin-dev | only while odin-dev is armed `on` (leg B's window) |
+
+**The widened meaning (what "incl-sandboxes" says):** from the phase-5 build (0.28.0) on a dialer armed `on`, each record also admits that dialer's SANDBOXES that declare this seat (`--ssh <uuid>.mesh`), not only the operator's host shell. The target cannot tell them apart (decision 1). A dialer at `off`/`audit` cannot launch such a sandbox at all (decision 2).
+
+## REVOKED, not renewed
+
+| id | why |
+|---|---|
+| `ssh-signing-mac-dev-hermes-demo-1` | its demo sshd (127.0.0.1:2222) was deleted at the Hermes close, 2026-09-24 |
+
+## The two new signing records (ADDED): check each card field by field
+
+| card field | `ssh-signing-mac-dev-odin-dev-1` (leg A) | `ssh-signing-odin-dev-frigg-1` (leg B) |
+|---|---|---|
+| seat | mac-dev (`47a22b92…`) | odin-dev (`c41d6486…`) |
+| requester | the seat itself (self-requester) | the seat itself (self-requester) |
+| key | `SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw` = `proxenos-sandbox-mac-dev-2026-09` (Bitwarden; authorized ONLY at dustin@odin-dev, `restrict,pty`) | `SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg` = odin-dev `~/.ssh/id_ed25519` |
+| kind | userauth | userauth |
+| users | `dustin` | `core` |
+| destination (raw on the phone) | **odin-dev**: `aG5eeFOr…` ECDSA · `H1ZFye5C…` ED25519 · `M/348Q+2…` RSA | **frigg**: `YfTPjsN2…` ECDSA · `c8SwJ6pd…` ED25519 · `mSuKTEAn…` RSA |
+| unbound destination | NO (not allowed) | NO (not allowed) |
+| window | 2026-09-28T21:21:19Z → 2026-12-20T18:14:25Z (82.9 d, LONG-LIVED badge expected) | same |
+
+Destination fingerprints were read live on each target at 21:18Z and equal the dialing seat's pin store (mac-dev's for odin-dev; odin-dev's for frigg): `hostkeys-live.txt`.

@@ -1,0 +1,23 @@
+debug1: OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.7 9 Jun 2026
+debug1: Reading configuration data /etc/ssh/ssh_config
+debug1: Reading configuration data /etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf
+debug1: Reading configuration data /etc/ssh/ssh_config.d/proxenos.conf
+debug1: Reading configuration data /run/proxenos/ssh_config
+debug1: /run/proxenos/ssh_config line 4: Applying options for *
+debug1: /etc/ssh/ssh_config line 21: Applying options for *
+debug1: Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh 22
+debug1: identity file /root/.ssh/id_rsa type -1
+debug1: identity file /root/.ssh/id_rsa-cert type -1
+debug1: identity file /root/.ssh/id_ecdsa type -1
+debug1: identity file /root/.ssh/id_ecdsa-cert type -1
+debug1: identity file /root/.ssh/id_ecdsa_sk type -1
+debug1: identity file /root/.ssh/id_ecdsa_sk-cert type -1
+debug1: identity file /root/.ssh/id_ed25519 type -1
+debug1: identity file /root/.ssh/id_ed25519-cert type -1
+debug1: identity file /root/.ssh/id_ed25519_sk type -1
+debug1: identity file /root/.ssh/id_ed25519_sk-cert type -1
+debug1: identity file /root/.ssh/id_xmss type -1
+debug1: identity file /root/.ssh/id_xmss-cert type -1
+debug1: Local version string SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u4
+kex_exchange_identification: Connection closed by remote host
+Connection closed by UNKNOWN port 65535

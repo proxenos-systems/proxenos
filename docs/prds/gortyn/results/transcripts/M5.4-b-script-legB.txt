@@ -1,0 +1,103 @@
+#!/bin/bash
+# gortyn/5.4 leg B — the Linux container tier on odin-dev → frigg (`core`), driven from mac-dev over ssh.
+# Order (the arming runbook §4 + its H2/H3 note): the key enters odin-dev's stock agent only AFTER the `on`
+# restart and leaves BEFORE the disarm restart — at `off` a configured `ssh_agent_socket` is an unfiltered
+# signing oracle for every brokered sandbox on the seat.
+#
+#   legB.sh prep       fresh dirs on odin + register the leg-B recipe (declares frigg AND fulla)
+#   legB.sh bookmark   newest audit sequence on odin-dev, frigg, fulla
+#   legB.sh prearm     launch at `off` → expect the typed refusal naming the posture (decision 2, live)
+#   legB.sh lock       take tools/fleet/fleet-lock.sh on odin for the armed window (run in background)
+#   legB.sh arm        [grants] enforce = "on" + restart; posture row; THEN ssh-add the leg-B key
+#   legB.sh b1         preflight · allowed core@frigg · refused proxenos@fulla (dest + user fail)
+#   legB.sh disarm     ssh-add -D FIRST; restore config.toml byte-identical; restart; posture row
+#   legB.sh unlock     release the fleet lock
+set -euo pipefail
+D="$(cd "$(dirname "$0")" && pwd)"; cd "$D"
+R=/home/dustin/gortyn-5.4-legB; RSD=/home/dustin/.proxenos/selfhost/state; RTC=/home/dustin/.proxenos/selfhost/bin/test-client
+CFG=$RSD/config.toml; AGENT=/run/user/1000/ssh-agent.socket
+FRIGG=6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh; FULLA=9b412944-0cff-47cc-a1d8-9da529b81d41.mesh
+L=/harness/legB-logs
+now() { python3 -c 'import datetime;print(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))'; }
+o() { ssh -o BatchMode=yes odin-dev "$@"; }
+
+sshcase() { # name user@host remote-cmd  (same shape as leg A's)
+  printf '%s' "echo \"== $1: ssh $2\"; echo \"guest t_start \$(date -u +%H:%M:%S.%N)\"; \
+ssh -v -o BatchMode=yes -E $L/$1.txt $2 '$3'; rc=\$?; echo \"ssh exit=\$rc guest t_end \$(date -u +%H:%M:%S.%N)\"; \
+grep -E 'Executing proxy|Server host key|Host .* is known|Offering public key|Server accepts key|Authenticated|Permission denied|Connection closed|kex_exchange|Connection refused|denied|403|502|failed|refused|agent refused' $L/$1.txt | sed 's/^debug1: //' | head -20"
+}
+
+launch() { # tag wall-ms steps...
+  local tag=$1 wall=$2; shift 2
+  . ./recipes.env
+  local cmd; cmd=$(printf '%q ' "$RTC" --state-dir "$RSD" recipe launch "$RID_B" --workspace "$R/ws" --harness "$R/harness" --exec-wall-ms "$wall")
+  for s in "$@"; do cmd+=" --exec $(printf '%q' "$s")"; done
+  if [ "${DRYRUN:-0}" = 1 ]; then printf '%s\n' "$cmd"; return 0; fi
+  echo "## launch $tag — recipe $RID_B on odin-dev — host t_start $(now)" | tee "run-$tag.txt"
+  set +e; o "$cmd" > "run-$tag.json" 2> "run-$tag.err"; local rc=$?; set -e
+  { echo "launch exit=$rc host t_end $(now)"; echo "## stderr"; cat "run-$tag.err"
+    jq -r '"sandbox \(.launch.sandbox_id) kind \(.launch.kind) netpol-cap \(.launch.network_policy_capability_id) destroyed \(.destroyed)"' "run-$tag.json" 2>/dev/null || true
+    jq -r '.steps[]? | "\n### step exit=\(.exit_code) wall=\(.wall_time_elapsed_ms)ms\n" + ((.stdout_base64 // "") | @base64d) + ((.stderr_base64 // "") | @base64d)' "run-$tag.json" 2>/dev/null || true
+  } | tee -a "run-$tag.txt"
+}
+
+posture() { o "$RTC --state-dir $RSD query-audit --kind grant.posture_resolved --limit 1000000" | jq -c '.[-1] | {sequence, timestamp, payload}'; }
+
+# A proxd restart on odin-dev drops EVERY mesh ssh session to it, this one included (the update showed it):
+# schedule the restart from a transient unit, return, then reconnect.
+restart_detached() {
+  o "systemd-run --user --unit=gortyn54-restart-\$(date +%s) --on-active=2 systemctl --user restart proxenos-dogfood.service" 2>&1
+  echo "restart scheduled $(now); reconnecting"; sleep 8
+  local i; for i in $(seq 1 30); do
+    o "$RTC --state-dir $RSD fleet status >/dev/null 2>&1 && systemctl --user is-active proxenos-dogfood.service && systemctl --user show -p ActiveEnterTimestamp -p NRestarts proxenos-dogfood.service" 2>/dev/null && break
+    sleep 3; done
+  echo "reconnected $(now) (attempt $i)"
+}
+
+case "${1:-}" in
+prep)
+  o "set -eu; mkdir $R $R/ws $R/harness $R/harness/legB-logs; ls -la $R"
+  o "$RTC --state-dir $RSD recipe register --name gortyn-5.4-leg-b --agent-brokering --ssh $FRIGG --ssh $FULLA" | tee recipe-gortyn-5.4-leg-b.json \
+    | jq -c '{id, name, agent_brokering, kind_requested, ssh: [.network_policy.allowed_destinations[] | select(.protocols | index("ssh"))]}'
+  echo "RID_B=$(jq -r .id recipe-gortyn-5.4-leg-b.json)" > recipes.env; cat recipes.env ;;
+bookmark)
+  { echo "# leg-B audit bookmarks (newest session.opened = this reader's own) — $(now)"
+    . ../seat.sh
+    for s in odin-dev frigg fulla; do seat $s
+      floor=$(run "$TC --state-dir $SD query-audit --kind grant.posture_resolved --limit 1000000" | jq '.[-1].sequence')  # few rows: under the 10 000-row page cap
+      printf '%-9s %s\n' $s "$(run "$TC --state-dir $SD query-audit --kind session.opened --since $floor --limit 1000000" | jq -c --argjson f "$floor" '{floor: $f, last: .[-1].sequence, ts: .[-1].timestamp, n_since_floor: length}')"
+    done; } | tee -a bookmarks.txt ;;
+prearm)
+  { echo "## posture before the pre-arm launch"; posture; } | tee prearm-posture.txt
+  launch prearm 60000 "echo SHOULD_NOT_RUN" ;;
+lock)
+  echo "## fleet-lock on odin, held by a transient user unit (survives the restarts that drop mesh ssh) — $(now)" | tee -a lock.txt
+  o "rm -f $R/release-lock; systemctl --user reset-failed gortyn54-legB-lock 2>/dev/null; systemd-run --user --unit=gortyn54-legB-lock --working-directory=/home/dustin/fleet/proxenos /home/dustin/fleet/proxenos/tools/fleet/fleet-lock.sh --wait 0 --eta 45 --name 'gortyn-5.4 leg B: odin-dev armed on (operator present)' -- bash -c 'while [ ! -e $R/release-lock ]; do sleep 2; done'; sleep 2; systemctl --user is-active gortyn54-legB-lock; head -5 /tmp/proxenos-fleet.lock.d/info" 2>&1 | tee -a lock.txt ;;
+arm)
+  { echo "## arm odin-dev — $(now)"
+    o "set -eu; test ! -e $CFG.pre-5.4-legB; cp -p $CFG $CFG.pre-5.4-legB; sha256sum $CFG; ! grep -q '^\[grants\]' $CFG
+       printf '\n# gortyn/5.4 leg B (2026-09-28): armed for the window; the disarm restores $CFG.pre-5.4-legB byte-identical\n[grants]\nenforce = \"on\"\n' >> $CFG
+       tail -4 $CFG; sha256sum $CFG; readlink ~/.proxenos/selfhost/bin/current"
+    restart_detached
+    echo "## posture after the restart"; posture
+    echo "## THEN the key (the stock agent was empty)"
+    o "SSH_AUTH_SOCK=$AGENT ssh-add ~/.ssh/id_ed25519; SSH_AUTH_SOCK=$AGENT ssh-add -l"
+  } 2>&1 | tee arm.txt ;;
+b1)
+  launch b1 120000 \
+    "echo '== preflight'; id; uname -srm; ssh -V 2>&1; echo '== agent (expect ONLY the covered 0hhsMx64)'; ssh-add -l; echo \"ssh-add exit=\$?\"; \
+echo '== known_hosts: mesh lines'; for f in \$(ssh -G core@$FRIGG | awk '/^(userknownhostsfile|globalknownhostsfile) /{for(i=2;i<=NF;i++)print \$i}'); do [ -f \"\$f\" ] && { echo \"-- \$f\"; ssh-keygen -lf \"\$f\" | grep -i mesh; }; done; true" \
+    "$(sshcase b1-allowed core@$FRIGG 'echo REMOTE_OK $(hostname) $(id -un)')" \
+    "$(sshcase b1-refused proxenos@$FULLA 'echo SHOULD_NOT_RUN')" ;;
+disarm)
+  { echo "## disarm odin-dev — $(now)"
+    echo "## the key OUT first"; o "SSH_AUTH_SOCK=$AGENT ssh-add -D; SSH_AUTH_SOCK=$AGENT ssh-add -l; true"
+    o "set -eu; pre=\$(sha256sum < $CFG.pre-5.4-legB); mv -f $CFG.pre-5.4-legB $CFG; post=\$(sha256sum < $CFG)
+       [ \"\$pre\" = \"\$post\" ] && echo 'config.toml restored byte-identical' || echo 'CONFIG MISMATCH'; grep -c '^\[grants\]' $CFG || true"
+    restart_detached
+    echo "## posture after the restart"; posture
+  } 2>&1 | tee disarm.txt ;;
+unlock)
+  o "touch $R/release-lock; sleep 4; systemctl --user is-active gortyn54-legB-lock 2>/dev/null; ls -d /tmp/proxenos-fleet.lock.d 2>/dev/null && echo 'LOCK STILL HELD' || echo 'lock released'" | tee -a lock.txt ;;
+*) echo "usage: legB.sh prep|bookmark|prearm|lock|arm|b1|disarm|unlock" >&2; exit 2 ;;
+esac

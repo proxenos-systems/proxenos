@@ -1,0 +1,87 @@
+debug1: OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.7 9 Jun 2026
+debug1: Reading configuration data /etc/ssh/ssh_config
+debug1: Reading configuration data /etc/ssh/ssh_config.d/proxenos.conf
+debug1: Reading configuration data /run/proxenos/ssh_config
+debug1: /run/proxenos/ssh_config line 4: Applying options for *
+debug1: /etc/ssh/ssh_config line 21: Applying options for *
+debug1: Executing proxy command: exec /usr/local/bin/proxenos-agent-entrypoint --egress-connect 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh 22
+debug1: identity file /root/.ssh/id_rsa type -1
+debug1: identity file /root/.ssh/id_rsa-cert type -1
+debug1: identity file /root/.ssh/id_ecdsa type -1
+debug1: identity file /root/.ssh/id_ecdsa-cert type -1
+debug1: identity file /root/.ssh/id_ecdsa_sk type -1
+debug1: identity file /root/.ssh/id_ecdsa_sk-cert type -1
+debug1: identity file /root/.ssh/id_ed25519 type -1
+debug1: identity file /root/.ssh/id_ed25519-cert type -1
+debug1: identity file /root/.ssh/id_ed25519_sk type -1
+debug1: identity file /root/.ssh/id_ed25519_sk-cert type -1
+debug1: identity file /root/.ssh/id_xmss type -1
+debug1: identity file /root/.ssh/id_xmss-cert type -1
+debug1: Local version string SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u4
+debug1: Remote protocol version 2.0, remote software version OpenSSH_10.2
+debug1: compat_banner: match: OpenSSH_10.2 pat OpenSSH* compat 0x04000000
+debug1: Authenticating to 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh:22 as 'core'
+debug1: SSH2_MSG_KEXINIT sent
+debug1: SSH2_MSG_KEXINIT received
+debug1: kex: algorithm: mlkem768x25519-sha256
+debug1: kex: host key algorithm: ssh-ed25519
+debug1: kex: server->client cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+debug1: kex: client->server cipher: chacha20-poly1305@openssh.com MAC: <implicit> compression: none
+debug1: expecting SSH2_MSG_KEX_ECDH_REPLY
+debug1: SSH2_MSG_KEX_ECDH_REPLY received
+debug1: Server host key: ssh-ed25519 SHA256:c8SwJ6pd2whSsDHsxbp3W3HhDXnKRbe/DbsK6Lo7fbA
+debug1: Host '6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh' is known and matches the ED25519 host key.
+debug1: Found key in /run/proxenos/known_hosts:11
+debug1: ssh_packet_send2_wrapped: resetting send seqnr 3
+debug1: rekey out after 134217728 blocks
+debug1: SSH2_MSG_NEWKEYS sent
+debug1: Sending SSH2_MSG_EXT_INFO
+debug1: expecting SSH2_MSG_NEWKEYS
+debug1: ssh_packet_read_poll2: resetting read seqnr 3
+debug1: SSH2_MSG_NEWKEYS received
+debug1: rekey in after 134217728 blocks
+debug1: SSH2_MSG_EXT_INFO received
+debug1: kex_ext_info_client_parse: server-sig-algs=<ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-256,rsa-sha2-512>
+debug1: kex_ext_info_check_ver: publickey-hostbound@openssh.com=<0>
+debug1: kex_ext_info_check_ver: ping@openssh.com=<0>
+debug1: SSH2_MSG_SERVICE_ACCEPT received
+debug1: SSH2_MSG_EXT_INFO received
+debug1: kex_ext_info_client_parse: server-sig-algs=<ecdsa-sha2-nistp256,sk-ecdsa-sha2-nistp256@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,ssh-ed25519,sk-ssh-ed25519@openssh.com,rsa-sha2-256,rsa-sha2-512>
+debug1: Authentications that can continue: publickey,gssapi-keyex,gssapi-with-mic,password
+debug1: Next authentication method: gssapi-with-mic
+debug1: No credentials were supplied, or the credentials were unavailable or inaccessible
+No Kerberos credentials available (default cache: FILE:/tmp/krb5cc_0)
+
+
+debug1: No credentials were supplied, or the credentials were unavailable or inaccessible
+No Kerberos credentials available (default cache: FILE:/tmp/krb5cc_0)
+
+
+debug1: Next authentication method: publickey
+debug1: get_agent_identities: bound agent to hostkey
+debug1: get_agent_identities: agent returned 1 keys
+debug1: Will attempt key: SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg ED25519 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg agent
+debug1: Will attempt key: /root/.ssh/id_rsa 
+debug1: Will attempt key: /root/.ssh/id_ecdsa 
+debug1: Will attempt key: /root/.ssh/id_ecdsa_sk 
+debug1: Will attempt key: /root/.ssh/id_ed25519 
+debug1: Will attempt key: /root/.ssh/id_ed25519_sk 
+debug1: Will attempt key: /root/.ssh/id_xmss 
+debug1: Offering public key: SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg ED25519 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg agent
+debug1: Server accepts key: SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg ED25519 SHA256:0hhsMx649DBePcMjdKXs9EvgZ5BBC3UWMFwGKcgcfYg agent
+Authenticated to 6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh (via proxy) using "publickey".
+debug1: channel 0: new session [client-session] (inactive timeout: 0)
+debug1: Requesting no-more-sessions@openssh.com
+debug1: Entering interactive session.
+debug1: pledge: proc
+debug1: client_input_global_request: rtype hostkeys-00@openssh.com want_reply 0
+debug1: Remote: /var/home/core/.ssh/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding
+debug1: Remote: /var/home/core/.ssh/authorized_keys:1: key options: agent-forwarding port-forwarding pty user-rc x11-forwarding
+debug1: Sending environment.
+debug1: Sending command: echo REMOTE_OK $(hostname) $(id -un)
+debug1: pledge: fork
+debug1: client_input_channel_req: channel 0 rtype exit-status reply 0
+debug1: channel 0: free: client-session, nchannels 1
+Transferred: sent 3588, received 4064 bytes, in 0.3 seconds
+Bytes per second: sent 13370.4, received 15144.1
+debug1: Exit status 0

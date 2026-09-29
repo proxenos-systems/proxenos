@@ -73,7 +73,7 @@ use proxenos_hcs::{
 use proxenos_hcs_helper::HelperClient;
 use proxenos_ipc::{Connection, PeerInfo};
 use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
-use proxenos_types::{CapabilityId, Guid, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{Guid, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -372,7 +372,7 @@ impl NativeWindowsVmBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress_caps: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
         if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
             return Err(SandboxError::KindMismatch {
@@ -670,7 +670,7 @@ impl NativeWindowsVmBackend {
             backend_handle: Some(format!("uvm_{vm_id}")),
             effective_cpu_millicores,
             label: spec.label.clone(),
-            network_policy_capability_id: network_policy_cap,
+            network_policy_capability_id: egress_caps.network_policy,
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
@@ -699,10 +699,15 @@ impl NativeWindowsVmBackend {
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
             (&self.egress, &spec.networking)
         {
-            let np_cap = network_policy_cap
-                .expect("DnsAllowList sandbox reached create without a network-policy capability");
             egress
-                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy.clone(),
+                    egress_caps,
+                    owner,
+                    by_session,
+                    None,
+                )
                 .await;
         }
         let egress_task =
@@ -1606,6 +1611,7 @@ mod tests {
     use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
     use proxenos_proto::ipc::{ServerFrame, server_frame};
     use proxenos_store::Store;
+    use proxenos_types::CapabilityId;
     use std::os::windows::io::OwnedSocket;
     use std::time::Duration;
     use tempfile::TempDir;
@@ -1811,7 +1817,14 @@ mod tests {
 
         let err = env
             .backend
-            .create(pass, spec, user.id, None, session.id, None)
+            .create(
+                pass,
+                spec,
+                user.id,
+                None,
+                session.id,
+                crate::EgressCapabilities::default(),
+            )
             .await
             .unwrap_err();
         assert!(
@@ -2566,7 +2579,17 @@ mod tests {
         )
         .unwrap();
         egress
-            .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+            .register_sandbox_policy(
+                sandbox_id,
+                policy,
+                crate::EgressCapabilities {
+                    network_policy: Some(cap.id),
+                    ssh_dial: None,
+                },
+                user,
+                session,
+                None,
+            )
             .await;
         assert!(egress.is_registered(sandbox_id).await);
 

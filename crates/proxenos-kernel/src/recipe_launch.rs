@@ -40,10 +40,18 @@
 //! non-owner launchers (`attenuate`-from-held-parent) is recorded in the
 //! PRD, not built.
 //!
-//! A failed create after the pre-issues leaves the freshly-minted,
-//! caller-owned capabilities behind — harmless (session-bound, they
-//! cascade-revoke at session close) and deliberately not compensated. A
-//! failed setup command leaves the CREATED SANDBOX behind too: the error
+//! A failed create after the pre-issues REVOKES them before the error
+//! returns (the gortyn/5.3 security review's U2, the operator's ruling of
+//! 2026-09-28; `docs/prds/gortyn/phase-5-code-security-review.md`). They were once left to cascade at session close as
+//! harmless, but a backend can fail AFTER registering the sandbox's egress
+//! entry (its `sandbox.created` append, say) and return the error with the
+//! sandbox still running — holding a live `NetworkPolicy`, and a recipe's
+//! `SshDial`, for a sandbox the caller was told does not exist. Revoking at
+//! the one site every backend returns through cuts that authority on every
+//! backend; the orphaned sandbox itself is `future/0155`'s. A failure
+//! before create (a credential mint, say) leaves the pre-issues to cascade
+//! at session close: no sandbox exists to hold them. A failed setup
+//! command leaves the CREATED SANDBOX behind too: the error
 //! carries its id, the caller holds the lifecycle capability to destroy
 //! it, and the evidence is worth more than the tidiness. `recipe.launched`
 //! is emitted only on a fully-provisioned launch.
@@ -51,7 +59,8 @@
 //! [`issue`]: proxenos_capabilities::CapabilityEngine::issue
 
 use crate::Kernel;
-use crate::sandbox_create::{CreateRefusal, create_sandbox_in_process, tier_of};
+use crate::grant_plane::EnforcePosture;
+use crate::sandbox_create::{CreateOrigin, CreateRefusal, create_sandbox_in_process, tier_of};
 use proxenos_audit::build_event;
 use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext};
 use proxenos_credentials::CredentialError;
@@ -193,6 +202,20 @@ pub enum RecipeLaunchError {
     #[error("recipe is disabled")]
     RecipeDisabled,
 
+    /// The recipe declares a fleet seat (`<uuid>.mesh`) and this seat's
+    /// grant enforcement is not `on` (gortyn/5.1 P5-13, PRD decision 2:
+    /// "born gated"). Checked BEFORE any capability is minted. A seat
+    /// with no grant plane (kernel tests only) reads as `off`.
+    #[error(
+        "a recipe declaring a fleet seat (.mesh) launches only on a seat whose grant \
+         enforcement is `on`; this seat is `{posture}` — arm it first \
+         (docs/prds/gortyn/phase-1-grant-arming-runbook.md)"
+    )]
+    FleetSeatNeedsArmedSeat {
+        /// The seat's posture (`off` or `audit`), as `EnforcePosture::as_str`.
+        posture: &'static str,
+    },
+
     /// The registry read or the launch resolution failed (invalid
     /// descriptor, bad launch params, the v1 `credential_handles`
     /// rejection).
@@ -200,7 +223,9 @@ pub enum RecipeLaunchError {
     Recipe(#[from] RecipeError),
 
     /// A capability engine operation failed (pre-issue, the exec check,
-    /// or a storage-level failure inside the create core's checks).
+    /// or a storage-level failure inside the create core's checks). The
+    /// last of these is a failed create, so it too attempts to revoke the
+    /// pre-issues first (the gortyn/5.3 security review's U2).
     #[error("capability operation failed: {0}")]
     Capability(#[from] CapabilityError),
 
@@ -213,8 +238,10 @@ pub enum RecipeLaunchError {
     )]
     Credential(#[from] CredentialError),
 
-    /// The shared create core refused or failed the create. The
-    /// pre-issued capabilities remain (harmless, session-bound).
+    /// The shared create core refused or failed the create. Revoking the
+    /// pre-issued capabilities was attempted before this returned (the
+    /// gortyn/5.3 security review's U2; best effort, session close the
+    /// backstop).
     #[error("sandbox create refused: {0}")]
     Create(CreateRefusal),
 
@@ -283,6 +310,27 @@ pub async fn recipe_launch(
     let mut resolved = resolve_launch(&recipe, &params, |role| {
         launch_realization(linux, windows, kind, role, supplied(role))
     })?;
+
+    // gortyn/5.1 P5-13 (PRD decision 2, "born gated"): a recipe declaring a
+    // fleet seat launches only where this seat's grant posture is `on`. At
+    // `off` the local agent door signs unevaluated and at `audit` it signs
+    // through an advisory denial, so the per-destination signing record
+    // would bind nothing. Before ANY mint (the backend-availability
+    // precedent above). Posture is startup-only, so the read holds for the
+    // daemon's life. No grant plane — kernel tests only — counts as `off`
+    // (the 2026-09-27 design review's F6). Registering the recipe stays
+    // allowed at any posture: launch is the gate.
+    if !resolved.fleet_seats.is_empty() {
+        let posture = kernel
+            .grants
+            .as_ref()
+            .map_or(EnforcePosture::Off, |plane| plane.posture());
+        if posture != EnforcePosture::On {
+            return Err(RecipeLaunchError::FleetSeatNeedsArmedSeat {
+                posture: posture.as_str(),
+            });
+        }
+    }
 
     // byzantion/9.1: launch-intent mount records for recipe.launched.
     // The codec helper maps the resolved shapes (under HostBind the role
@@ -357,6 +405,38 @@ pub async fn recipe_launch(
         )
         .await?;
 
+    // gortyn/5.1 P5-1b (decision 3): a recipe declaring fleet seats gets ONE
+    // `SshDial` scoped to exactly those seats — canonical and deduplicated
+    // by the shape rule, because construction does neither — session-bound
+    // beside the `NetworkPolicy`. The v1 bound again: exactly the recipe's
+    // declared grants, never a factory. The id reaches the sandbox's egress
+    // entry in-process (`CreateOrigin::Recipe`), never a spec or wire field;
+    // `capability.issued` records the mint and `recipe.launched` is unchanged.
+    // Every pre-issue, for the revocation a failed create owes (the
+    // gortyn/5.3 security review's U2).
+    let mut preissued = vec![lifecycle.id, network_policy.id];
+    let ssh_dial = if resolved.fleet_seats.is_empty() {
+        None
+    } else {
+        Some(
+            kernel
+                .capabilities
+                .issue(
+                    CapabilityGrant::SshDial {
+                        target_device_uuids: resolved.fleet_seats.clone(),
+                    },
+                    CapabilityBinding::Session(session_id),
+                    user_id,
+                    session_id,
+                    None,
+                    format!("recipe_launch.{}.ssh_dial", recipe.name),
+                )
+                .await?
+                .id,
+        )
+    };
+    preissued.extend(ssh_dial);
+
     if recipe.agent_brokering {
         let agent = kernel
             .capabilities
@@ -369,6 +449,7 @@ pub async fn recipe_launch(
                 format!("recipe_launch.{}.agent_brokering", recipe.name),
             )
             .await?;
+        preissued.push(agent.id);
         // gortyn/4.3 (P4-34): a recipe that names a forwarding target gets a
         // SECOND pre-issue, scoped to exactly that one seat. EXACTLY tag 28
         // and tag 29{[target]} — the module doc's v1 bound, and the reason
@@ -393,6 +474,7 @@ pub async fn recipe_launch(
                     .await?,
             ),
         };
+        preissued.extend(forward.as_ref().map(|f| f.id));
         for mount in &mut resolved.spec.mounts {
             if let Mount::AgentSocket {
                 capability_id,
@@ -432,6 +514,9 @@ pub async fn recipe_launch(
                 format!("recipe_launch.{}.credential_use", recipe.name),
             )
             .await?;
+        // Its handle re-validates this capability on every use, so revoking
+        // it disarms the handle too.
+        preissued.push(use_cap.id);
         let use_pass = kernel
             .capabilities
             .check(
@@ -478,11 +563,19 @@ pub async fn recipe_launch(
         resolved.owning_task,
         &lifecycle_id_str,
         &network_policy_id_str,
+        CreateOrigin::Recipe { ssh_dial },
     )
-    .await?
+    .await
     {
-        Ok(s) => s,
-        Err(refusal) => return Err(RecipeLaunchError::Create(refusal)),
+        Ok(Ok(s)) => s,
+        Ok(Err(refusal)) => {
+            revoke_after_failed_create(kernel, &preissued, session_id).await;
+            return Err(RecipeLaunchError::Create(refusal));
+        }
+        Err(e) => {
+            revoke_after_failed_create(kernel, &preissued, session_id).await;
+            return Err(e.into());
+        }
     };
 
     // ---- the per-sandbox exec capability ---------------------------------
@@ -595,6 +688,38 @@ pub async fn recipe_launch(
         entrypoint: recipe.entrypoint.clone(),
         setup_report,
     })
+}
+
+/// Revoke a failed create's pre-issues (the gortyn/5.3 security review's U2;
+/// the module docs). Best effort: a revocation that fails is logged and the
+/// rest still run, and the create's own error is what the caller gets. The
+/// engine commits a revocation before it appends `capability.revoked`, so a
+/// failed call may have revoked the capability without its row; one it did
+/// not revoke is still session-bound, and session close revokes it.
+async fn revoke_after_failed_create(
+    kernel: &Kernel,
+    preissued: &[CapabilityId],
+    session_id: SessionId,
+) {
+    for &id in preissued {
+        if let Err(e) = kernel
+            .capabilities
+            .revoke(
+                id,
+                "recipe_launch: the sandbox create failed".into(),
+                session_id,
+            )
+            .await
+        {
+            tracing::warn!(
+                capability_id = %id.0,
+                error = %e,
+                "recipe_launch: revoking a failed create's pre-issued capability returned an \
+                 error; it may be revoked without its capability.revoked row, or still live \
+                 until its session closes"
+            );
+        }
+    }
 }
 
 /// Up to the last [`SETUP_STDERR_TAIL_BYTES`] of captured stderr, lossily

@@ -1,0 +1,2 @@
+## posture before the pre-arm launch
+{"sequence":31538,"timestamp":"2026-09-28T21:59:55.113992653Z","payload":{"max_set_staleness_secs":7776000,"posture":"off","subject_user":"6cf85aeb-3efc-4d99-abde-856d3fdbe4de"}}

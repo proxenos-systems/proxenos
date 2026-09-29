@@ -1,0 +1,7 @@
+# clause 2: concurrent .mesh streams during remote-gate fast, sandbox a52850d5 (audit rows, not the mirror table)
+1 attempted 391065 allowed 391068 closed 391077  22:07:57.159294 → 22:07:57.357422  0.197s  up 3829 / down 4170  clean=True  c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+2 attempted 391079 allowed 391082 closed 391091  22:07:57.376178 → 22:07:59.059257  1.682s  up 26832193 / down 77098  clean=True  c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+3 attempted 391093 allowed 391096 closed 392030  22:07:59.066492 → 22:10:54.436838  175.367s  up 4593 / down 4958  clean=True  c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+4 attempted 392032 allowed 392035 closed 392045  22:10:54.441019 → 22:10:54.640981  0.198s  up 3829 / down 4170  clean=True  c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+denied: 0
+streams: 4; PEAK concurrent .mesh streams (allowed→closed, ties close-first): 1

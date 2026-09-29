@@ -12,10 +12,12 @@
 //! daemon restart rebuilds it from the create path / reconciliation.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use proxenos_capabilities::NetworkPolicy;
-use proxenos_types::{CapabilityId, SandboxId, SessionId};
-use tokio::sync::RwLock;
+use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
+use tokio::sync::{RwLock, Semaphore};
 
 /// A sandbox's registered egress policy plus everything the proxy needs
 /// to re-check authority on every connection.
@@ -35,6 +37,32 @@ pub struct RegisteredPolicy {
     /// Originating recipe, recorded for audit attribution. `None` for
     /// sandboxes not launched from a recipe.
     pub recipe_id: Option<String>,
+    /// The sandbox's owner (gortyn/5.1). Every backend received it at
+    /// create; registration used to drop it. The `.mesh` branch attributes
+    /// its dialer flow row to (owner, `session`, sandbox) (gortyn/5.3 P5-4).
+    pub owner: UserId,
+    /// The `SshDial` capability pre-issued for the policy's declared fleet
+    /// seats (gortyn/5.1 P5-1b; `crate::EgressCapabilities::ssh_dial`),
+    /// minted for this sandbox's owner and bound to `session`. `None` when
+    /// the policy declares no seat. The `.mesh` branch re-checks it per
+    /// CONNECT (gortyn/5.3 P5-2b); none registered refuses.
+    pub ssh_dial_capability_id: Option<CapabilityId>,
+    /// This sandbox's concurrent `.mesh` stream slots
+    /// ([`super::mesh::MESH_STREAM_LIMIT`]; gortyn/5.3 P5-7, row 6e). Shared,
+    /// not per-value: [`PolicyRegistry::get`] hands out a CLONE per CONNECT
+    /// (the design review's F8), and every clone must count against the one
+    /// sandbox. A slot is an owned permit, held by the dial's work and then
+    /// its stream, so dropping this entry at `unregister` strands none.
+    pub(crate) mesh_streams: Arc<Semaphore>,
+    /// Set once the revoked-authority WARN for `capability_id` (the
+    /// `NetworkPolicy`, row 6) has been logged (gortyn/5.3 P5-14), shared by
+    /// every clone. One flag per capability, not per sandbox (the gortyn/5.3
+    /// security review's U1): an `SshDial`-only revoke must not spend the WARN
+    /// a later session close owes. Dropped with the entry at `unregister`, so
+    /// a re-registration warns afresh.
+    pub(crate) policy_revoked_warned: Arc<AtomicBool>,
+    /// The same for `ssh_dial_capability_id` (row 6a).
+    pub(crate) ssh_dial_revoked_warned: Arc<AtomicBool>,
 }
 
 /// Concurrent sandbox → [`RegisteredPolicy`] map. A tokio `RwLock` lets

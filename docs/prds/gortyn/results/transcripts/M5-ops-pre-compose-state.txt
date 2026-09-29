@@ -1,0 +1,27 @@
+# pre-compose state — 2026-09-28T21:20:11Z
+## mac-dev
+{"device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","installed_epoch":26,"members":8,"grant_seq":null}
+{"sequence":378141,"timestamp":"2026-09-28T18:26:24.047334Z","seq":8,"n":null}
+{"max_set_staleness_secs":7776000,"posture":"on","subject_user":"656beaca-4a21-4808-9da1-ead65b06bdec"}
+## odin-dev
+{"device_uuid":"c41d6486-5f89-4b3e-9e51-357baef8e1da","installed_epoch":26,"members":8,"grant_seq":null}
+{"sequence":30747,"timestamp":"2026-09-28T18:48:34.190570002Z","seq":8,"n":null}
+{"max_set_staleness_secs":7776000,"posture":"off","subject_user":"6cf85aeb-3efc-4d99-abde-856d3fdbe4de"}
+## frigg
+{"device_uuid":"6060a0f4-f377-446e-bf5f-0258acbb48f4","installed_epoch":26,"members":8,"grant_seq":null}
+{"sequence":4429,"timestamp":"2026-09-28T18:50:48.252613989Z","seq":8,"n":null}
+{"max_set_staleness_secs":7776000,"posture":"off","subject_user":"423fc371-d92a-4403-907d-e4a02d2050b1"}
+## fulla
+{"device_uuid":"9b412944-0cff-47cc-a1d8-9da529b81d41","installed_epoch":26,"members":8,"grant_seq":null}
+{"sequence":1787,"timestamp":"2026-09-28T18:52:33.099882Z","seq":8,"n":null}
+{"max_set_staleness_secs":7776000,"posture":"off","subject_user":"4c637342-4c06-443f-a73c-6dae1b89ad93"}
+## users (mac-dev)
+Parse error in 3rd command line argument: no such column: username
+  select id, username from users
+             ^--- error here
+## users (odin-dev)
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import sqlite3,os;c=sqlite3.connect('file:'+os.path.expanduser('~/.proxenos/selfhost/state/state.db')+'?mode=ro',uri=True);[print(*r,sep=' | ') for r in c.execute('select id, username from users')]
+                                                                                                                                                             ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.OperationalError: no such column: username

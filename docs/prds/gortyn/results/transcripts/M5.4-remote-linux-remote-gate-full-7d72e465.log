@@ -1,0 +1,17 @@
+>> stage /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-phase-5  ->  odin-dev:fleet/proxenos.upload.1790625781-78033-26361/
+>> gate  scripts/gate.sh (full)  @  odin-dev  (serialized promotion)
+]10;?\[6n]11;?\[6n]10;?\[6n]11;?\[6n]10;?\[6n]11;?\[6nPASS  fmt
+PASS  clippy
+PASS  spike (ceremony tools)
+PASS  test (nextest)
+PASS  doctests
+PASS  doc
+PASS  app (clippy desktop) [ci-app container]
+PASS  app (test desktop) [ci-app container]
+PASS  app (doc desktop) [ci-app container]
+PASS  app (bindings drift vs synced tree)
+SKIP  app (frontend): app/node_modules is absent — run 'cd app && bun install' once (platform-neutral: the Mac gate and CI's app job run it)
+INFO  CLAUDE.md 22392 bytes (~10334 tokens; tools/context-footprint/measure.py --claude-md for the monthly cost)
+GATE: PASSED (full)
+Connection to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh closed.
+exit 0

@@ -100,8 +100,8 @@ record cannot edit about itself:
 
 - `anchor` — a literal that opens the record's close-text block in `file` **at
   the record's rev** (not today). The block runs to the next `## ` heading,
-  the next `*Close texts (`, or the next `**N.M — ` milestone group heading,
-  whichever is first. New blocks open with `*Close texts (<date>, <track>/<N.M> — `
+  the next `*Close texts (`, the next `**N.M — ` milestone group heading, or
+  the record's own `end` (below), whichever is first. New blocks open with `*Close texts (<date>, <track>/<N.M> — `
   (the ` — ` keeps `4.3` from also matching `4.3a`);
   M4.2's anchor is its group heading because at `96526595` its close texts had
   replaced the normative items in place and no italic opener existed yet.
@@ -110,10 +110,22 @@ record cannot edit about itself:
   it from a normative `- **P4-11** …` item sharing the list.
 - `require_registered` — filenames in the directory that MUST appear under
   `records`. A record nobody registered is a record nothing checks.
+- A record entry may carry its OWN `file` and `id_pattern`, which then replace
+  the registry's for that record (and its `criteria_source.file` must name
+  that file).
+- A record entry may also carry an `end`: a literal line (e.g.
+  `**Fleet-ops window**`) that closes its block when no milestone heading
+  does. gortyn/5.3's block is followed by the fleet-ops window, whose
+  normative `- **P5-6 — …**` item has the close-text shape and would
+  otherwise be read into the record. A registered `end` absent after the
+  anchor at the record's rev is refused, never skipped. This is how one results directory indexes more than one phase's
+  PRD: gortyn/phase-5's `M5.x` records sit beside phase-4's `M4.x` in
+  `docs/prds/gortyn/results/`, each entry naming
+  `phase-5-sandbox-mesh-ssh.md` and `P5-\\d+[a-z]?`, and the directory's
+  `require_registered` covers both prefixes.
 
 A new results directory joins by carrying a registry and being added to
-`SCOPES` in `evidence.mjs` (one PRD per registry; a second PRD in one
-directory is the change that would grow this format).
+`SCOPES` in `evidence.mjs`.
 
 ## What `validate` refuses
 

@@ -14,7 +14,7 @@
 //! `outbound_ready` and no mint-shaped error variants.
 
 use async_trait::async_trait;
-use proxenos_types::{SessionId, UserId};
+use proxenos_types::{SandboxId, SessionId, UserId};
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -61,6 +61,24 @@ pub struct SshDialed {
     pub host_keys: Vec<String>,
 }
 
+/// The LOCAL principal driving one dial — the dialed-side
+/// `ssh.stream_closed` row's actor columns, never on the wire: the target
+/// attributes the dialer by its device uuid from its own admission snapshot,
+/// not by anything the dialer asserts.
+///
+/// The host door (tag 102) supplies its session's user and session and no
+/// sandbox; the egress branch (gortyn/5.3 P5-4) supplies the sandbox's owner,
+/// its registered session and the sandbox itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SshDialActor {
+    /// The user the dial acts for.
+    pub user: Option<UserId>,
+    /// The session driving the dial.
+    pub session: Option<SessionId>,
+    /// The sandbox the dial is for; `None` on the host door.
+    pub sandbox: Option<SandboxId>,
+}
+
 /// The outbound ssh seam: implemented by the daemon over the mesh
 /// supervisor's `SshClient` and installed into
 /// [`crate::Kernel::ssh_dialer`] after mesh startup. Never set when mesh is
@@ -71,17 +89,23 @@ pub trait SshDialer: Send + Sync {
     /// `peer_device_uuid` (a live outbound connection is reused when the
     /// supervisor's registry holds one).
     ///
-    /// The actor tuple is the LOCAL session driving the dial (the 2.2 door
-    /// supplies the real caller; tests synthesize one) — it lands in the
-    /// dialed-side `ssh.stream_closed` actor columns, never on the wire:
-    /// the target attributes the dialer by its device uuid from its own
-    /// admission snapshot, not by anything the dialer asserts.
+    /// `actor` is the LOCAL principal driving the dial (the doors supply the
+    /// real caller; tests synthesize one) — see [`SshDialActor`].
+    ///
+    /// `slot` is a caller-held bound on concurrent streams — the egress
+    /// branch's per-sandbox cap (gortyn/5.3 P5-7); the host door has none. It
+    /// belongs to the dial's WORK, not to the caller (the Codex review's Q1):
+    /// an implementation drops it at once if the call is cancelled before the
+    /// dial is enqueued, and otherwise moves it into whatever outlives the
+    /// caller — the detached post-enqueue work, then the returned stream — so
+    /// it is released only when the dial fails or that stream (even one a
+    /// cancelled caller orphaned) drops.
     async fn open_ssh(
         &self,
         peer_device_uuid: String,
         target_service: String,
-        actor_user: Option<UserId>,
-        actor_session: Option<SessionId>,
+        actor: SshDialActor,
+        slot: Option<tokio::sync::OwnedSemaphorePermit>,
     ) -> Result<SshDialed, SshDialError>;
 }
 
@@ -133,6 +157,26 @@ pub enum PinVerdict {
         /// for a hand-authored entry without its timestamp comment).
         pinned_at: String,
     },
+}
+
+/// The verdict of [`SshPinStore::verify_only`] — the egress branch's
+/// host-key check (gortyn/5.2 P5-3a). Unlike [`PinVerdict`] there is no
+/// `Pinned`: trust in a seat's host key is created only by an operator action
+/// on the host (the tag-102 door's first-contact pin, PRD decision 4), so the
+/// branch reports an absent pin and never writes one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinCheck {
+    /// The served set equals the pinned set.
+    Verified,
+    /// The served set differs from the pinned set (exact set equality, as
+    /// [`PinVerdict::Mismatch`]).
+    Mismatch {
+        /// When the conflicting entry was pinned (RFC 3339, or `unknown`).
+        pinned_at: String,
+    },
+    /// The store holds no entry for the seat, or there is no pin file at
+    /// all. NEVER a read or parse fault: those are `Err`.
+    Unpinned,
 }
 
 /// Why the pin store could not answer safely. Every variant is a pre-switch
@@ -298,6 +342,33 @@ impl SshPinStore {
                 Ok(PinVerdict::Pinned)
             }
         }
+    }
+
+    /// Verify `served` against the seat's pin WITHOUT ever writing
+    /// (gortyn/5.2 P5-3a): no file is created when absent and no line is
+    /// appended — the one behaviour in which the egress branch's trust
+    /// policy differs from the host door's [`Self::pin_or_verify`].
+    ///
+    /// It shares that method's served-key validation (empty, malformed and
+    /// over-size sets stay errors, refused before the lock) and its key-set
+    /// canonicalizer, and reads the current store under the same mutex, so
+    /// an operator's removal is seen at once. No entry, or no file, is
+    /// [`PinCheck::Unpinned`]; an unreadable or malformed store is an error,
+    /// never `Unpinned` (the Codex review's F3).
+    pub fn verify_only(&self, device_uuid: &str, served: &[String]) -> Result<PinCheck, PinError> {
+        let served = canonical_key_set(served)?;
+        if served.is_empty() {
+            return Err(PinError::EmptyServedSet);
+        }
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let file = self.read_file()?;
+        Ok(match file.entries.get(device_uuid) {
+            Some(entry) if entry.keys == served => PinCheck::Verified,
+            Some(entry) => PinCheck::Mismatch {
+                pinned_at: entry.pinned_at.clone(),
+            },
+            None => PinCheck::Unpinned,
+        })
     }
 
     /// The pinned `"<type> <base64>"` lines for a seat — the tag-103 read's
@@ -890,6 +961,102 @@ mod pin_tests {
                 pinned_at: store_pinned_at(&store, OTHER)
             }
         );
+    }
+
+    /// gortyn/5.2 P5-3a: `verify_only` answers every row and writes on NONE —
+    /// the store's bytes are identical before and after each call, and an
+    /// absent file stays absent (no file, no directory). A splice that routes
+    /// it through `pin_or_verify` pins on the unpinned rows and reds the
+    /// byte check.
+    #[test]
+    fn verify_only_answers_every_row_and_never_writes() {
+        // (label, prepare the store, the served set, the expected answer).
+        type Expect = fn(&Result<PinCheck, PinError>) -> bool;
+        type Row<'a> = (&'a str, fn(&SshPinStore), Vec<String>, Expect);
+        let pinned = |store: &SshPinStore| {
+            store.pin_or_verify(SEAT, &served(&[ED, RSA])).unwrap();
+        };
+        let rows: Vec<Row> = vec![
+            ("verified", pinned, served(&[RSA, ED, ED]), |r| {
+                matches!(r, Ok(PinCheck::Verified))
+            }),
+            (
+                "mismatch",
+                pinned,
+                served(&[ROTATED, RSA]),
+                |r| matches!(r, Ok(PinCheck::Mismatch { pinned_at }) if pinned_at.starts_with("20")),
+            ),
+            (
+                "another seat pinned",
+                |store| {
+                    store.pin_or_verify(OTHER, &served(&[ED])).unwrap();
+                },
+                served(&[ED]),
+                |r| matches!(r, Ok(PinCheck::Unpinned)),
+            ),
+            (
+                "absent file",
+                |_| {},
+                served(&[ED]),
+                |r| matches!(r, Ok(PinCheck::Unpinned)),
+            ),
+            (
+                "malformed store",
+                |store| {
+                    std::fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+                    std::fs::write(store.path(), "not a pin line\n").unwrap();
+                },
+                served(&[ED]),
+                |r| matches!(r, Err(PinError::Malformed { line: 1, .. })),
+            ),
+            (
+                "unreadable store",
+                |store| std::fs::create_dir_all(store.path()).unwrap(),
+                served(&[ED]),
+                |r| matches!(r, Err(PinError::Io { .. })),
+            ),
+            (
+                "empty served set",
+                |_| {},
+                served(&[]),
+                |r| matches!(r, Err(PinError::EmptyServedSet)),
+            ),
+            (
+                "malformed served key",
+                |_| {},
+                served(&["ssh-ed25519"]),
+                |r| matches!(r, Err(PinError::MalformedServedKey { position: 1 })),
+            ),
+            (
+                "too many served keys",
+                |_| {},
+                (0..=MAX_SERVED_KEYS)
+                    .map(|i| format!("ssh-ed25519 KEY{i}"))
+                    .collect(),
+                |r| matches!(r, Err(PinError::TooManyServedKeys { .. })),
+            ),
+            (
+                "an over-size served key",
+                |_| {},
+                vec![format!("ssh-ed25519 {}", "A".repeat(MAX_SERVED_KEY_BYTES))],
+                |r| matches!(r, Err(PinError::OversizeServedKey { position: 1, .. })),
+            ),
+        ];
+        for (label, prepare, set, expected) in rows {
+            let (dir, store) = store();
+            prepare(&store);
+            let snapshot = |store: &SshPinStore| {
+                (
+                    std::fs::read(store.path()).ok(),
+                    store.path().exists(),
+                    dir.path().join(SSH_STATE_SUBDIR).exists(),
+                )
+            };
+            let before = snapshot(&store);
+            let answer = store.verify_only(SEAT, &set);
+            assert!(expected(&answer), "{label}: got {answer:?}");
+            assert_eq!(snapshot(&store), before, "{label}: the store never changes");
+        }
     }
 
     fn store_pinned_at(store: &SshPinStore, uuid: &str) -> String {

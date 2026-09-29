@@ -17,16 +17,16 @@ use proxenos_capabilities::{
 use proxenos_credentials::backend::MemoryBackend;
 use proxenos_credentials::{Broker, BrokerImpl, CredentialKind, Secret};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
-use proxenos_kernel::{Kernel, RecipeLaunchError, recipe_launch};
+use proxenos_kernel::{EnforcePosture, GrantPlane, Kernel, RecipeLaunchError, recipe_launch};
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{
     ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, LaunchParams, Lifetime,
     MountRole, RecipeEnvEntry, RecipeId, RecipeMount, RecipeRegistry, SqliteRecipeRegistry,
 };
 use proxenos_sandbox::{
-    EnvValue, ExecCommand, ExecutionReport, Mount, NetworkConnectionRow, NetworkingMode,
-    ResourceLimits, Sandbox, SandboxError, SandboxKind, SandboxKindRequest, SandboxRegistry,
-    Signal,
+    EgressCapabilities, EnvValue, ExecCommand, ExecutionReport, Mount, NetworkConnectionRow,
+    NetworkingMode, ResourceLimits, Sandbox, SandboxError, SandboxKind, SandboxKindRequest,
+    SandboxRegistry, Signal,
 };
 use proxenos_store::Store;
 use proxenos_types::{CapabilityId, CredentialId, NodeId, SandboxId, SessionId, TaskId, UserId};
@@ -58,6 +58,9 @@ pub(crate) struct CreateCall {
     owning_task: Option<TaskId>,
     by_session: SessionId,
     network_policy_cap: Option<CapabilityId>,
+    /// gortyn/5.1 P5-1b: the `SshDial` id threaded in-process to the
+    /// registry beside the network-policy id.
+    ssh_dial_cap: Option<CapabilityId>,
     lifecycle_cap: CapabilityId,
 }
 
@@ -79,6 +82,10 @@ pub(crate) struct FakeSandboxRegistry {
     pub(crate) signals: Mutex<Vec<(SandboxId, Signal)>>,
     /// Canned rows `list_recent_network_events` answers with.
     pub(crate) network_events: Mutex<Vec<NetworkConnectionRow>>,
+    /// When set, `create` records its call and then fails with this backend
+    /// error — a backend failing AFTER it saw (and, in production, may have
+    /// registered) the pre-issued ids (`future/0155`'s shape).
+    fail_create: Mutex<Option<String>>,
 }
 
 impl FakeSandboxRegistry {
@@ -92,7 +99,13 @@ impl FakeSandboxRegistry {
             destroys: Mutex::new(Vec::new()),
             signals: Mutex::new(Vec::new()),
             network_events: Mutex::new(Vec::new()),
+            fail_create: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn failing_create(self, error: &str) -> Self {
+        *self.fail_create.lock().unwrap() = Some(error.to_owned());
+        self
     }
 
     pub(crate) fn not_ready_for_first(self, n: u32) -> Self {
@@ -124,7 +137,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress: EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
         let sandbox = Sandbox {
             recipe_content_hash: spec.recipe_content_hash.clone(),
@@ -171,9 +184,13 @@ impl SandboxRegistry for FakeSandboxRegistry {
             owner,
             owning_task,
             by_session,
-            network_policy_cap,
+            network_policy_cap: egress.network_policy,
+            ssh_dial_cap: egress.ssh_dial,
             lifecycle_cap: pass.capability_id(),
         });
+        if let Some(error) = self.fail_create.lock().unwrap().clone() {
+            return Err(SandboxError::Backend(error));
+        }
         self.sandboxes.lock().unwrap().push(sandbox.clone());
         Ok(sandbox)
     }
@@ -303,6 +320,7 @@ impl SandboxRegistry for FakeSandboxRegistry {
 
 struct Harness {
     _tmp: TempDir,
+    pool: sqlx::SqlitePool,
     audit: Arc<dyn AuditLog>,
     recipes: Arc<dyn RecipeRegistry>,
     kernel: Kernel,
@@ -311,6 +329,17 @@ struct Harness {
 }
 
 async fn harness(sandbox: Option<Arc<FakeSandboxRegistry>>) -> Harness {
+    harness_at(sandbox, None).await
+}
+
+/// [`harness`] with a live [`GrantPlane`] at `posture` — `None` keeps the
+/// plane absent, the state of every other test here (gortyn/5.1 P5-13's
+/// per-posture rig). The plane needs no installed set: the posture is all
+/// `recipe_launch` reads.
+async fn harness_at(
+    sandbox: Option<Arc<FakeSandboxRegistry>>,
+    posture: Option<EnforcePosture>,
+) -> Harness {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(tmp.path()).await.unwrap();
     let audit: Arc<dyn AuditLog> =
@@ -355,10 +384,24 @@ async fn harness(sandbox: Option<Arc<FakeSandboxRegistry>>) -> Harness {
         proxenos_routing::PolicyPreset::PreferLocal,
         NodeId::local(),
         "0.0.0-test",
-        None, // grants: recipe launch is engine-plane only
+        posture.map(|posture| {
+            Arc::new(GrantPlane::new(
+                Arc::new(proxenos_kernel::SqliteGrantLedger::new(
+                    store.pool().clone(),
+                )),
+                Arc::new(std::sync::RwLock::new(
+                    proxenos_mesh_cert::AuthorizedSet::default(),
+                )),
+                [0x5e; 32],
+                None,
+                proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS,
+                posture,
+            ))
+        }),
     );
     Harness {
         _tmp: tmp,
+        pool: store.pool().clone(),
         audit,
         recipes,
         kernel,
@@ -1359,4 +1402,405 @@ async fn a_forwarding_recipe_preissues_exactly_the_presence_and_one_target_forwa
         matches!(&err, proxenos_capabilities::CapabilityError::GrantExceeded),
         "another seat must fail grant_exceeded, got {err:?}"
     );
+}
+
+// =============================================================================
+// gortyn/5.1 P5-1a — a pre-rule `.mesh` row is refused at launch
+// =============================================================================
+
+/// A pre-rule `*.mesh` recipe — `recipe register --ssh` stored such rows from
+/// gortyn/3.4 until the shape rule; no writer door accepts one now, so it is
+/// written raw — still decodes, and its launch is refused at resolution
+/// before ANY capability is minted: `capability.issued` unchanged and no
+/// create reached the registry.
+#[tokio::test]
+async fn a_pre_rule_mesh_recipe_is_refused_at_launch_before_any_mint() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let mut legacy = recipe("legacy-seat-glob");
+    legacy.id = RecipeId(Uuid::new_v4());
+    legacy.network_policy.allowed_destinations.push(
+        AllowedDestination::new(
+            DnsHostPattern::parse("*.mesh").unwrap(),
+            vec![],
+            vec![Protocol::Ssh],
+        )
+        .unwrap(),
+    );
+    let blob = proxenos_recipes::codec::encode_recipe(&legacy).unwrap();
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    sqlx::query(
+        "INSERT INTO recipes (id, name, enabled, descriptor_blob, created_at, updated_at) \
+         VALUES (?, ?, 1, ?, ?, ?)",
+    )
+    .bind(legacy.id.0.to_string())
+    .bind(&legacy.name)
+    .bind(&blob)
+    .bind(&now)
+    .bind(&now)
+    .execute(&h.pool)
+    .await
+    .unwrap();
+    assert!(
+        h.recipes.get_recipe(&legacy.id).await.unwrap().is_some(),
+        "the pre-rule row decodes"
+    );
+
+    let before = count_kind(&h.audit, "capability.issued").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, legacy.id, params())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::Recipe(proxenos_recipes::RecipeError::Policy(
+                proxenos_capabilities::CapabilityError::InvalidNetworkPolicy(_)
+            ))
+        ),
+        "{err}"
+    );
+    assert_eq!(
+        count_kind(&h.audit, "capability.issued").await,
+        before,
+        "refused before any mint"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty(), "no create reached");
+}
+
+// =============================================================================
+// gortyn/5.1 P5-1b / P5-13 — the fleet-seat pre-issue and its posture gate
+// =============================================================================
+
+const SEAT_A: &str = "6060a0f4-f377-446e-bf5f-0258acbb48f4";
+const SEAT_B: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+const NOT_DECLARED: &str = "9b412944-0cff-47cc-a1d8-9da529b81d41";
+
+/// `recipe(name)` plus `.mesh` rows for `seats` (each spelled as given).
+fn seat_recipe(name: &str, seats: &[(&str, Vec<u16>)]) -> HarnessRecipe {
+    let mut r = recipe(name);
+    for (host, ports) in seats {
+        r.network_policy.allowed_destinations.push(
+            AllowedDestination::new(
+                DnsHostPattern::parse(host).unwrap(),
+                ports.clone(),
+                vec![Protocol::Ssh],
+            )
+            .unwrap(),
+        );
+    }
+    r
+}
+
+/// Two seats, one of them declared twice in another spelling — the shape
+/// rule's canonical, deduplicated, sorted set is what gets minted.
+fn two_seat_recipe(name: &str) -> HarnessRecipe {
+    seat_recipe(
+        name,
+        &[
+            (&format!("{SEAT_B}.mesh"), vec![]),
+            (&format!("{SEAT_A}.mesh"), vec![22]),
+            (&format!("{}.MESH", SEAT_B.to_ascii_uppercase()), vec![22]),
+        ],
+    )
+}
+
+/// P5-1b: a recipe declaring fleet seats pre-issues EXACTLY one `SshDial`
+/// over its canonical, deduplicated seats — one more `capability.issued`
+/// than a MEASURED non-`.mesh` baseline in the same harness — with the exact
+/// value, label, owner and binding; the id and the owner reach the registry
+/// in-process; and the grant re-checks both ways.
+#[tokio::test]
+async fn a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness_at(Some(fake.clone()), Some(EnforcePosture::On)).await;
+
+    let start = count_kind(&h.audit, "capability.issued").await;
+    let plain = h
+        .recipes
+        .register_recipe(recipe("no-seat"), h.session)
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, plain, params())
+        .await
+        .unwrap();
+    let after_plain = count_kind(&h.audit, "capability.issued").await;
+    let plain_delta = after_plain - start;
+
+    let id = h
+        .recipes
+        .register_recipe(two_seat_recipe("dials-two-seats"), h.session)
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    let seat_delta = count_kind(&h.audit, "capability.issued").await - after_plain;
+    assert_eq!(
+        seat_delta,
+        plain_delta + 1,
+        "exactly ONE SshDial over the non-seat baseline ({plain_delta})"
+    );
+
+    let (dial, owner, plain_dial) = {
+        let creates = fake.creates.lock().unwrap();
+        assert_eq!(creates.len(), 2);
+        (
+            creates[1].ssh_dial_cap,
+            creates[1].owner,
+            creates[0].ssh_dial_cap,
+        )
+    };
+    assert_eq!(plain_dial, None, "a recipe with no seat threads no dial id");
+    let dial = dial.expect("the seat recipe's dial id reached the registry");
+    assert_eq!(owner, h.user, "the owner reached the registry beside it");
+
+    let cap = h.kernel.capabilities.get(dial).await.unwrap().unwrap();
+    assert_eq!(
+        cap.grant,
+        CapabilityGrant::SshDial {
+            target_device_uuids: vec![SEAT_A.to_string(), SEAT_B.to_string()],
+        },
+        "exactly the declared seats: canonical, deduplicated, sorted"
+    );
+    assert_eq!(cap.label, "recipe_launch.dials-two-seats.ssh_dial");
+    assert_eq!(cap.owner_user, h.user);
+    assert_eq!(cap.bound_to_session, Some(h.session));
+    assert_eq!(cap.bound_to_task, None);
+
+    check_dial(&h, dial, &[SEAT_A])
+        .await
+        .expect("a declared seat checks out");
+    check_dial(&h, dial, &[SEAT_B])
+        .await
+        .expect("so does the other");
+    for undeclared in [vec![NOT_DECLARED], vec![SEAT_A, NOT_DECLARED]] {
+        let err = check_dial(&h, dial, &undeclared)
+            .await
+            .expect_err("an undeclared seat must not");
+        assert!(
+            matches!(err, proxenos_capabilities::CapabilityError::GrantExceeded),
+            "{undeclared:?}: {err:?}"
+        );
+    }
+}
+
+/// The gortyn/5.3 security review's U2 (the operator's ruling, 2026-09-28): a
+/// create that fails after the pre-issues REVOKES them. A backend can fail
+/// after registering the sandbox's egress entry and leave it running
+/// (`future/0155`); revoked, the `NetworkPolicy` and the `SshDial` it
+/// registered refuse every later CONNECT. The create's own error is still
+/// what the caller gets.
+#[tokio::test]
+async fn a_failed_create_revokes_the_launchs_pre_issues() {
+    let fake =
+        Arc::new(FakeSandboxRegistry::new(0).failing_create("audit append: database is locked"));
+    let h = harness_at(Some(fake.clone()), Some(EnforcePosture::On)).await;
+    let id = h
+        .recipes
+        .register_recipe(two_seat_recipe("fails-after-registration"), h.session)
+        .await
+        .unwrap();
+    let revoked_before = count_kind(&h.audit, "capability.revoked").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            RecipeLaunchError::Create(proxenos_kernel::CreateRefusal::Sandbox(
+                SandboxError::Backend(m)
+            )) if m.contains("database is locked")
+        ),
+        "the create's own error: {err}"
+    );
+
+    let (lifecycle, network_policy, ssh_dial) = {
+        let creates = fake.creates.lock().unwrap();
+        assert_eq!(creates.len(), 1, "the create was reached");
+        (
+            creates[0].lifecycle_cap,
+            creates[0].network_policy_cap.expect("a policy id"),
+            creates[0].ssh_dial_cap.expect("a dial id"),
+        )
+    };
+    for (what, cap) in [
+        ("lifecycle", lifecycle),
+        ("network policy", network_policy),
+        ("ssh dial", ssh_dial),
+    ] {
+        let cap = h.kernel.capabilities.get(cap).await.unwrap().unwrap();
+        assert!(cap.revoked_at.is_some(), "{what}: revoked");
+        assert_eq!(
+            cap.revoke_reason.as_deref(),
+            Some("recipe_launch: the sandbox create failed"),
+            "{what}"
+        );
+    }
+    assert_eq!(
+        count_kind(&h.audit, "capability.revoked").await - revoked_before,
+        3,
+        "one capability.revoked row per pre-issue"
+    );
+    let refused = check_dial(&h, ssh_dial, &[SEAT_A]).await;
+    assert!(
+        matches!(
+            refused,
+            Err(proxenos_capabilities::CapabilityError::Revoked)
+        ),
+        "{refused:?}"
+    );
+}
+
+/// U2 over EVERY kind of pre-issue: a seat, agent-brokering, forwarding and
+/// credential-handle recipe whose create fails leaves not one of its
+/// `recipe_launch.<name>.*` capabilities live — the lifecycle, the
+/// `NetworkPolicy`, the `SshDial`, the presence and forward capabilities and
+/// the credential use (whose handle re-validates it on every use) — and
+/// writes one `capability.revoked` row for each.
+#[tokio::test]
+async fn a_failed_create_revokes_every_kind_of_pre_issue() {
+    const TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+    let fake =
+        Arc::new(FakeSandboxRegistry::new(0).failing_create("audit append: database is locked"));
+    let h = harness_at(Some(fake.clone()), Some(EnforcePosture::On)).await;
+    let cred = enroll_anthropic_key(&h).await;
+    let mut r = two_seat_recipe("fails-with-every-pre-issue");
+    r.agent_brokering = true;
+    r.agent_forward_target = Some(TARGET.into());
+    r.endpoint_config.base_url = "https://api.anthropic.com".into();
+    r.credential_handles.push(CredentialHandleRef {
+        credential_id: cred,
+        operation: CredentialOperation::EnvInject("ANTHROPIC_API_KEY".into()),
+        env_name: "ANTHROPIC_API_KEY".into(),
+    });
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+    let revoked_before = count_kind(&h.audit, "capability.revoked").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeLaunchError::Create(_)), "{err}");
+
+    let minted: Vec<_> = h
+        .kernel
+        .capabilities
+        .list_for_session(h.session)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|c| {
+            c.label
+                .starts_with("recipe_launch.fails-with-every-pre-issue.")
+        })
+        .collect();
+    let mut kinds: Vec<_> = minted
+        .iter()
+        .map(|c| c.label.rsplit('.').next().unwrap().to_owned())
+        .collect();
+    kinds.sort();
+    assert_eq!(
+        kinds,
+        [
+            "agent_brokering",
+            "agent_forward",
+            "credential_use",
+            "network_policy",
+            "sandbox_lifecycle",
+            "ssh_dial"
+        ],
+        "every kind of pre-issue was minted"
+    );
+    for cap in &minted {
+        assert!(cap.revoked_at.is_some(), "{}: revoked", cap.label);
+        assert_eq!(
+            cap.revoke_reason.as_deref(),
+            Some("recipe_launch: the sandbox create failed"),
+            "{}",
+            cap.label
+        );
+    }
+    assert_eq!(
+        count_kind(&h.audit, "capability.revoked").await - revoked_before,
+        minted.len(),
+        "one capability.revoked row per pre-issue"
+    );
+}
+
+/// Re-check `dial` against `SshDial{seats}` as the launching session.
+async fn check_dial(
+    h: &Harness,
+    dial: CapabilityId,
+    seats: &[&str],
+) -> Result<CapabilityCheckPass, proxenos_capabilities::CapabilityError> {
+    h.kernel
+        .capabilities
+        .check(
+            dial,
+            &CapabilityGrant::SshDial {
+                target_device_uuids: seats.iter().map(|s| s.to_string()).collect(),
+            },
+            CheckContext {
+                calling_task: None,
+                calling_session: Some(h.session),
+                calling_sandbox: None,
+                operation_summary: "test".into(),
+            },
+        )
+        .await
+}
+
+/// P5-13: the posture table. Only (`on`, `.mesh`) and (any posture, no
+/// `.mesh`) launch; `off`, `audit` and NO grant plane (kernel tests only,
+/// which counts as `off`) refuse a seat-declaring recipe `bad_request`,
+/// naming the posture and the arming runbook, with the capability count
+/// unchanged — the refusal comes before ANY mint.
+#[tokio::test]
+async fn a_seat_declaring_recipe_launches_only_at_posture_on() {
+    let seat = || seat_recipe("seat", &[(&format!("{SEAT_A}.mesh"), vec![])]);
+    let cases = [
+        (None, "off"),
+        (Some(EnforcePosture::Off), "off"),
+        (Some(EnforcePosture::Audit), "audit"),
+        (Some(EnforcePosture::On), "on"),
+    ];
+    for (posture, name) in cases {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness_at(Some(fake.clone()), posture).await;
+
+        let plain = h
+            .recipes
+            .register_recipe(recipe("plain"), h.session)
+            .await
+            .unwrap();
+        recipe_launch(&h.kernel, h.user, h.session, plain, params())
+            .await
+            .unwrap_or_else(|e| panic!("{name}: a recipe with no seat launches: {e}"));
+
+        // Registration is allowed at every posture: launch is the gate.
+        let id = h
+            .recipes
+            .register_recipe(seat(), h.session)
+            .await
+            .unwrap_or_else(|e| panic!("{name}: registering a seat recipe: {e}"));
+        let before = count_kind(&h.audit, "capability.issued").await;
+        let outcome = recipe_launch(&h.kernel, h.user, h.session, id, params()).await;
+        if posture == Some(EnforcePosture::On) {
+            outcome.expect("on: the seat recipe launches");
+            assert_eq!(fake.creates.lock().unwrap().len(), 2);
+            continue;
+        }
+        let err = outcome.expect_err("refused below on");
+        assert!(
+            matches!(&err, RecipeLaunchError::FleetSeatNeedsArmedSeat { posture } if *posture == name),
+            "{name}: {err}"
+        );
+        let msg = err.to_string();
+        assert!(msg.contains(&format!("this seat is `{name}`")), "{msg}");
+        assert!(msg.contains("phase-1-grant-arming-runbook.md"), "{msg}");
+        assert_eq!(
+            count_kind(&h.audit, "capability.issued").await,
+            before,
+            "{name}: refused before any mint"
+        );
+        assert_eq!(fake.creates.lock().unwrap().len(), 1, "{name}: no create");
+    }
 }

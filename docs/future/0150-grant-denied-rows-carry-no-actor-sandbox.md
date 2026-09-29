@@ -1,18 +1,18 @@
-# future/0150 — `grant.denied` rows for a sandbox's sign carry no `actor_sandbox`
+# future/0150 — Egress-grant verdict rows carry no `actor_sandbox`
 
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** Not blocking; the attribution is recoverable, just not
-> structural. When the agent broker refuses a sandbox's sign, it writes two
-> rows: `agent.request{outcome refused, reason no_matching_grant,
-> sandbox_id …}` and `grant.denied{ssh-signing, no_matching_grant}`. The
-> `grant.denied` envelope's four actor columns are all empty, so the denial
-> joins to the sandbox only by sequence adjacency to the `agent.request` row.
-> Seen on every refusal in the Hermes demo (S1, S2, and S3 beat 4B:
-> `grant.denied` 244355 beside `agent.request` 244356). The invariant is
-> "every consequential audit event carries a requestor"; a grant denial is
-> consequential, and the requestor is known at the site.
+> structural. An egress grant verdict's `grant.allowed` / `grant.denied`
+> envelope carries no `actor_sandbox`: `EgressOp`
+> (`crates/proxenos-endpoint/src/egress_grant.rs`) holds no sandbox, it is
+> built on the unauthenticated serve path, and the all-`None` actor shape is
+> pinned by a test in `daemon/src/grants/egress.rs`. The invariant is "every
+> consequential audit event carries a requestor"; a grant denial is
+> consequential. The signing half of this gap (a sandbox's `ssh-signing`
+> verdict rows) was fixed at gortyn/5.3 P5-4; its history, from the Hermes
+> demo, is in the body.
 > **Trigger:** any tool that reads grant denials per sandbox (the app's
 > Grants pane, an evidence validator), or the ADR 0031 `Requestor::Agent`
 > work, which threads this same seam.
@@ -21,7 +21,7 @@
 > own legibility), [future/0114](0114-grant-plane-audit-row-lost-to-a-cancelled-caller.md),
 > `docs/architecture/invariants.md` §Audit & identity.
 
-## As built
+## As built (before gortyn/5.3 P5-4)
 
 `crates/proxenos-daemon/src/grants/signing.rs` builds the `GrantDeniedPayload`
 and passes `None` for all four actor arguments of `build_event`. The same
@@ -48,3 +48,28 @@ ssh-signing-mac-dev-github-2}` row (257436, 257719, 257739) has an empty
 `actor_sandbox`; the adjacent `agent.request{served, userauth}` names the sandbox. So
 the gap covers allowed verdicts at the signing site as well as denials, and the fix
 above should stamp both.
+
+## The signing half is fixed; the egress half stays open (gortyn/5.3, 2026-09-27)
+
+gortyn/phase-5 P5-4 threads the requesting sandbox through the signing site:
+`SigningRequest.sandbox` → the verdict's attribution → both `build_event`
+calls, so a sandbox's `grant.allowed` and `grant.denied{ssh-signing}` rows now
+carry `actor_sandbox` (the local door passes its listener's sandbox; the mesh
+tenant passes none, its requester being a peer seat). Pinned by
+`a_sandboxs_signing_verdict_rows_carry_its_sandbox` (daemon `agent::tests`).
+
+The egress-grant half is NOT threadable the same way, so this entry stays
+open for it. `EgressOp` (`crates/proxenos-endpoint/src/egress_grant.rs`)
+carries no sandbox; it is built on the unauthenticated serve path, and the
+all-`None` actor shape is pinned by a test in `daemon/src/grants/egress.rs`.
+A fix there first has to carry the sandbox into the op, which is a change to
+the endpoint crate this phase does not make. The ssh-admission and mesh-agent
+sites attribute a REMOTE requester in-payload by design and are not part of
+this gap.
+
+**Seen live (gortyn/5.4, 2026-09-28).** On the fielded head `7d72e465`, the
+signing half's rows carry the sandbox. On mac-dev (AVF),
+`grant.allowed{ssh-signing-mac-dev-odin-dev-1}` 390479 and the refused
+user's `grant.denied{no_matching_grant}` 390515 carry sandbox `18f01680`. On
+odin-dev (the container tier), 31995 and 32012 carry `3bc3a63a`
+(`results/M5.4-real-fleet.md`). The egress-grant half is unchanged.

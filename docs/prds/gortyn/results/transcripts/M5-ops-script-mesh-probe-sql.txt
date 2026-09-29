@@ -1,0 +1,14 @@
+.mode list
+.separator " | "
+SELECT 'sqlite', sqlite_version();
+SELECT 'recipes_total', count(*) FROM recipes;
+SELECT 'recipes_mesh_bytes', count(*) FROM recipes WHERE instr(descriptor_blob, CAST('.mesh' AS BLOB)) > 0;
+SELECT 'recipes_mesh_row', id, name, enabled FROM recipes WHERE instr(descriptor_blob, CAST('.mesh' AS BLOB)) > 0;
+SELECT 'recipes_mesh_text', count(*) FROM recipes WHERE CAST(descriptor_blob AS TEXT) LIKE '%.mesh%';
+SELECT 'recipes_ctrl_github_bytes', count(*) FROM recipes WHERE instr(descriptor_blob, CAST('github.com' AS BLOB)) > 0;
+SELECT 'recipes_ctrl_github_text', count(*) FROM recipes WHERE CAST(descriptor_blob AS TEXT) LIKE '%github.com%';
+SELECT 'np_total(all|active)', count(*), coalesce(sum(revoked_at IS NULL),0) FROM capabilities WHERE grant_kind = 'network_policy';
+SELECT 'np_mesh_bytes(all|active)', count(*), coalesce(sum(revoked_at IS NULL),0) FROM capabilities WHERE grant_kind = 'network_policy' AND instr(grant_payload, CAST('.mesh' AS BLOB)) > 0;
+SELECT 'np_mesh_row', id, label, issued_at, coalesce(revoked_at,'ACTIVE') FROM capabilities WHERE grant_kind = 'network_policy' AND instr(grant_payload, CAST('.mesh' AS BLOB)) > 0;
+SELECT 'np_ctrl_github_bytes', count(*) FROM capabilities WHERE grant_kind = 'network_policy' AND instr(grant_payload, CAST('github.com' AS BLOB)) > 0;
+SELECT 'ssh_dial(all|active)', count(*), coalesce(sum(revoked_at IS NULL),0) FROM capabilities WHERE grant_kind = 'ssh_dial';

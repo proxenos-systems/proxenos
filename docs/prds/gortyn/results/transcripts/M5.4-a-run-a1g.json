@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "68273d65-17c4-44e2-b2c2-fdbcb78414b7",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "861e6214-05fe-47e4-a61f-e5d728adeebc",
+    "network_policy_capability_id": "08ff0969-2c50-4010-ba18-ebec71977bc7",
+    "sandbox_id": "a52850d5-3676-4eb5-89de-fc3cfe755d5d",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "CmNoYW5nZWQgMiBwYWNrYWdlcyBpbiAycwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 7522
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo '== remote-gate fast from the sandbox'; cd /workspace && git rev-parse HEAD; export PATH=/harness/opt/rsync:$PATH; command -v rsync; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; bash tools/fleet/remote-gate fast > /harness/legA-logs/a1g-remote-gate-fast.txt 2>&1; rc=$?; echo \"remote-gate exit=$rc guest t_end $(date -u +%H:%M:%S.%N)\"; tail -25 /harness/legA-logs/a1g-remote-gate-fast.txt; exit $rc"
+      ],
+      "ended_ns": 1790633454640860000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633277140313000,
+      "stderr_base64": "",
+      "stdout_base64": "PT0gcmVtb3RlLWdhdGUgZmFzdCBmcm9tIHRoZSBzYW5kYm94CjdkNzJlNDY1MzNkMWIyZGVhM2MzMWEyZWI5ZDFkNmIzZDgyNzQwYzMKL2hhcm5lc3Mvb3B0L3JzeW5jL3JzeW5jCmd1ZXN0IHRfc3RhcnQgMjI6MDc6NTcuMjA2Nzk1NjI4CnJlbW90ZS1nYXRlIGV4aXQ9MCBndWVzdCB0X2VuZCAyMjoxMDo1NC42OTY2NjMxMjkKPj4gc3RhZ2UgL3dvcmtzcGFjZSAgLT4gIGR1c3RpbkBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaDpmbGVldC9wcm94ZW5vcy51cGxvYWQuMTc5MDYzMzI3Ny0yNDMtOTUyMy8KPj4gZ2F0ZSAgc2NyaXB0cy9nYXRlLnNoIGZhc3QgIEAgIGR1c3RpbkBjNDFkNjQ4Ni01Zjg5LTRiM2UtOWU1MS0zNTdiYWVmOGUxZGEubWVzaCAgKHNlcmlhbGl6ZWQgcHJvbW90aW9uKQobXTEwOz8bXBtbNm4bXTExOz8bXBtbNm4bXTEwOz8bXBtbNm4bXTExOz8bXBtbNm4bXTEwOz8bXBtbNm4bXTExOz8bXBtbNm5QQVNTICBmbXQNClBBU1MgIGNsaXBweQ0KUEFTUyAgc3Bpa2UgKGNlcmVtb255IHRvb2xzKQ0KUEFTUyAgdGVzdCAobmV4dGVzdCkNCklORk8gIENMQVVERS5tZCAyMjM5MiBieXRlcyAofjEwMzM0IHRva2VuczsgdG9vbHMvY29udGV4dC1mb290cHJpbnQvbWVhc3VyZS5weSAtLWNsYXVkZS1tZCBmb3IgdGhlIG1vbnRobHkgY29zdCkNCkdBVEU6IFBBU1NFRCAoZmFzdCkNCkNvbm5lY3Rpb24gdG8gYzQxZDY0ODYtNWY4OS00YjNlLTllNTEtMzU3YmFlZjhlMWRhLm1lc2ggY2xvc2VkLg0K",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 177495
+    }
+  ]
+}

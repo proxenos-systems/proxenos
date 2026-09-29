@@ -93,7 +93,14 @@ impl RecipeStore {
     /// assigns the id). Encoding validates the descriptor; the migration's
     /// partial unique index rejects a duplicate enabled name as
     /// [`RecipeError::Conflict`].
+    ///
+    /// gortyn/5.1 P5-1a: a WRITER door for the fleet-seat shape rule —
+    /// registration (CLI and app) and default seeding all land here. The
+    /// rule is deliberately not in `validate()`, which decode runs too: a
+    /// stored pre-rule row must keep decoding and listing, refused only
+    /// where it would be used.
     pub async fn insert_recipe(&self, r: &HarnessRecipe) -> Result<(), RecipeError> {
+        r.network_policy.check_mesh_shape()?;
         let blob = encode_recipe(r)?;
         let now = now_ts()?;
         sqlx::query(
@@ -150,6 +157,9 @@ impl RecipeStore {
         if !expected_olds.contains(&current) {
             return Ok(ReseedOutcome::Skipped);
         }
+        // The shape rule's other writer door (P5-1a): the new shape is
+        // checked before it replaces anything.
+        new.network_policy.check_mesh_shape()?;
         let blob = encode_recipe(new)?;
         let now = now_ts()?;
         sqlx::query(

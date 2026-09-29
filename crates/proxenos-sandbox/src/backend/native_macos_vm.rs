@@ -56,7 +56,7 @@ use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::{AsyncVsockStream, Connection, PeerInfo};
 use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
-use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
@@ -328,6 +328,11 @@ pub struct NativeMacOsVmBackendDeps {
     /// derived files ride the `SshClientFiles` control frame instead of
     /// the control-directory bind.
     pub operator_known_hosts: Vec<PathBuf>,
+    /// The host's pin store, read per declared fleet seat at create
+    /// (gortyn/5.2 P5-3b): the guest's ONLY positive `known_hosts` source for
+    /// a `.mesh` destination, kept apart from `operator_known_hosts`. `None`
+    /// (tests) reads as a pin-store fault for every declared seat.
+    pub seat_pins: Option<crate::SeatPinLookup>,
 }
 
 impl std::fmt::Debug for NativeMacOsVmBackendDeps {
@@ -376,6 +381,8 @@ pub struct NativeMacOsVmBackend {
     agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
     /// See [`NativeMacOsVmBackendDeps::operator_known_hosts`].
     operator_known_hosts: Vec<PathBuf>,
+    /// See the deps field of the same name.
+    seat_pins: Option<crate::SeatPinLookup>,
     /// Per-sandbox runtime state after a successful `create()`.
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
@@ -442,6 +449,7 @@ impl NativeMacOsVmBackend {
             inference: deps.inference,
             agent: deps.agent,
             operator_known_hosts: deps.operator_known_hosts,
+            seat_pins: deps.seat_pins,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             avf_start_lock: Arc::new(tokio::sync::Mutex::new(())),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
@@ -864,6 +872,7 @@ impl NativeMacOsVmBackend {
             &spec.networking,
             agent.is_some(),
             &self.operator_known_hosts,
+            self.seat_pins.as_ref(),
         )?;
 
         Ok(CreatePlan {
@@ -886,7 +895,7 @@ impl NativeMacOsVmBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress_caps: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
         if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
             return Err(SandboxError::KindMismatch {
@@ -1137,7 +1146,7 @@ impl NativeMacOsVmBackend {
             backend_handle: Some(format!("vm_{cid}")),
             effective_cpu_millicores,
             label: spec.label.clone(),
-            network_policy_capability_id: network_policy_cap,
+            network_policy_capability_id: egress_caps.network_policy,
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
@@ -1175,17 +1184,22 @@ impl NativeMacOsVmBackend {
         // connection that arrives the instant the guest relay dials 52001
         // finds a registered policy. v1.0/3.7: the authorizing capability
         // is the `NetworkPolicy` capability the create-time gate validated
-        // against this spec's requested policy (`network_policy_cap`), not
+        // against this spec's requested policy (`egress_caps.network_policy`), not
         // the `SandboxLifecycle` `pass` — mirroring the Linux backend, the
         // proxy's per-connection re-check now passes on the allow path. The
         // gate guarantees `Some` whenever `networking` is `DnsAllowList`.
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
             (&self.egress, &spec.networking)
         {
-            let np_cap = network_policy_cap
-                .expect("DnsAllowList sandbox reached create without a network-policy capability");
             egress
-                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy.clone(),
+                    egress_caps,
+                    owner,
+                    by_session,
+                    None,
+                )
                 .await;
         }
         let egress_task =
@@ -1877,6 +1891,7 @@ mod tests {
     use proxenos_credentials::backend::MemoryBackend;
     use proxenos_proto::ipc::{ServerFrame, server_frame};
     use proxenos_store::Store;
+    use proxenos_types::CapabilityId;
     use std::os::fd::IntoRawFd;
     use std::os::unix::net::UnixStream;
     use std::time::Duration as StdDuration;
@@ -2074,6 +2089,7 @@ mod tests {
             inference: None,
             agent: None,
             operator_known_hosts: Vec::new(),
+            seat_pins: None,
         }))
     }
 
@@ -2114,7 +2130,8 @@ mod tests {
             PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
                 ssh_config: "Host *\n".into(),
                 known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
-                matched: 1,
+                ordinary: 1,
+                pins: 0,
                 skipped: vec![],
             })
             .unwrap(),
@@ -2217,7 +2234,8 @@ mod tests {
             PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
                 ssh_config: "Host *\n".into(),
                 known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
-                matched: 1,
+                ordinary: 1,
+                pins: 0,
                 skipped: vec![],
             })
             .unwrap(),
@@ -2515,6 +2533,7 @@ mod tests {
                 .agent
                 .map(|s| s as Arc<dyn crate::agent::AgentConnectionSink>),
             operator_known_hosts: wiring.known_hosts.clone(),
+            seat_pins: None,
         }))
     }
 

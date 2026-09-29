@@ -1,0 +1,42 @@
+{
+  "all_steps_ok": true,
+  "destroyed": true,
+  "kept": false,
+  "launch": {
+    "effective_cpu_millicores": 2000,
+    "entrypoint": [
+      "claude"
+    ],
+    "exec_capability_id": "40a88937-3b95-45b1-bb4b-c97df078cc1c",
+    "kind": "native_macos_vm",
+    "lifecycle_capability_id": "27fc818d-5be4-44a9-bf67-fe8ddb416054",
+    "network_policy_capability_id": "ba651bd3-e4ec-4d49-b5f2-0233a7d40ba6",
+    "sandbox_id": "7114efdb-0a89-4a16-a054-8918e116a19e",
+    "setup_report": {
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "stderr_base64": "",
+      "stdout_base64": "CmNoYW5nZWQgMiBwYWNrYWdlcyBpbiAycwo=",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 7456
+    }
+  },
+  "steps": [
+    {
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "echo '== where OpenSSH looks for the user config'; getent passwd root 2>/dev/null || grep '^root:' /etc/passwd; echo HOME=$HOME; ls -ld /root /root/.ssh 2>&1; mkdir -p /root/.ssh 2>&1 && printf 'Host odin-dev-alias\\n  HostName c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh\\n  User dustin\\n' > /root/.ssh/config 2>&1 && echo 'wrote /root/.ssh/config' || echo '/root NOT writable'; ssh -G odin-dev-alias | grep -i -E '^(hostname|user|proxycommand) '; echo \"== a1b-alias-root: ssh odin-dev-alias (22:06:27 host clock at compose)\"; echo \"guest t_start $(date -u +%H:%M:%S.%N)\"; ssh -v -o BatchMode=yes -E /harness/legA-logs/a1b-alias-root.txt odin-dev-alias 'echo ALIAS_OK $(id -un)'; rc=$?; echo \"ssh exit=$rc guest t_end $(date -u +%H:%M:%S.%N)\"; grep -E 'Executing proxy|Server host key|Host .* is known|Offering public key|Server accepts key|Authenticated|Permission denied|Connection closed|kex_exchange|Connection refused|denied|403|502|failed|refused' /harness/legA-logs/a1b-alias-root.txt | sed 's/^debug1: //' | head -20; echo '== the -F variant (drops the system config: expect no ProxyCommand)'; ssh -F /harness/.ssh/config -G odin-dev-alias | grep -i -E '^(hostname|user|proxycommand|globalknownhostsfile) '"
+      ],
+      "ended_ns": 1790633195972299000,
+      "error": null,
+      "exit_code": 0,
+      "peak_memory_bytes": 0,
+      "started_ns": 1790633195956367000,
+      "stderr_base64": "L2Jpbi9zaDogMTogY2Fubm90IGNyZWF0ZSAvcm9vdC8uc3NoL2NvbmZpZzogUmVhZC1vbmx5IGZpbGUgc3lzdGVtClBzZXVkby10ZXJtaW5hbCB3aWxsIG5vdCBiZSBhbGxvY2F0ZWQgYmVjYXVzZSBzdGRpbiBpcyBub3QgYSB0ZXJtaW5hbC4NCnByb3hlbm9zLWFnZW50LWVudHJ5cG9pbnQ6IC0tZWdyZXNzLWNvbm5lY3Q6IENPTk5FQ1Qgb2Rpbi1kZXYtYWxpYXM6MjIgcmVmdXNlZDogSFRUUC8xLjEgNDAzIEZvcmJpZGRlbgpQc2V1ZG8tdGVybWluYWwgd2lsbCBub3QgYmUgYWxsb2NhdGVkIGJlY2F1c2Ugc3RkaW4gaXMgbm90IGEgdGVybWluYWwuDQo=",
+      "stdout_base64": "PT0gd2hlcmUgT3BlblNTSCBsb29rcyBmb3IgdGhlIHVzZXIgY29uZmlnCnJvb3Q6eDowOjA6cm9vdDovcm9vdDovYmluL2Jhc2gKSE9NRT0vaGFybmVzcwpkcnd4LS0tLS0tIDMgcm9vdCByb290IDQwOTYgSmFuICAxICAxOTcwIC9yb290CmRyd3gtLS0tLS0gMiByb290IHJvb3QgNDA5NiBKYW4gIDEgIDE5NzAgL3Jvb3QvLnNzaAovcm9vdCBOT1Qgd3JpdGFibGUKdXNlciByb290Cmhvc3RuYW1lIG9kaW4tZGV2LWFsaWFzCnByb3h5Y29tbWFuZCAvdXNyL2xvY2FsL2Jpbi9wcm94ZW5vcy1hZ2VudC1lbnRyeXBvaW50IC0tZWdyZXNzLWNvbm5lY3QgJWggJXAKPT0gYTFiLWFsaWFzLXJvb3Q6IHNzaCBvZGluLWRldi1hbGlhcyAoMjI6MDY6MjcgaG9zdCBjbG9jayBhdCBjb21wb3NlKQpndWVzdCB0X3N0YXJ0IDIyOjA2OjM2LjE0MzE0MzUwMwpzc2ggZXhpdD0yNTUgZ3Vlc3QgdF9lbmQgMjI6MDY6MzYuMTQ3OTk4NTg2CkV4ZWN1dGluZyBwcm94eSBjb21tYW5kOiBleGVjIC91c3IvbG9jYWwvYmluL3Byb3hlbm9zLWFnZW50LWVudHJ5cG9pbnQgLS1lZ3Jlc3MtY29ubmVjdCBvZGluLWRldi1hbGlhcyAyMg0Ka2V4X2V4Y2hhbmdlX2lkZW50aWZpY2F0aW9uOiBDb25uZWN0aW9uIGNsb3NlZCBieSByZW1vdGUgaG9zdA0KQ29ubmVjdGlvbiBjbG9zZWQgYnkgVU5LTk9XTiBwb3J0IDY1NTM1DQo9PSB0aGUgLUYgdmFyaWFudCAoZHJvcHMgdGhlIHN5c3RlbSBjb25maWc6IGV4cGVjdCBubyBQcm94eUNvbW1hbmQpCnVzZXIgZHVzdGluCmhvc3RuYW1lIGM0MWQ2NDg2LTVmODktNGIzZS05ZTUxLTM1N2JhZWY4ZTFkYS5tZXNoCmdsb2JhbGtub3duaG9zdHNmaWxlIC9ldGMvc3NoL3NzaF9rbm93bl9ob3N0cyAvZXRjL3NzaC9zc2hfa25vd25faG9zdHMyCg==",
+      "termination_reason": null,
+      "wall_time_elapsed_ms": 14
+    }
+  ]
+}

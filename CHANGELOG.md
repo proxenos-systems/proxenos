@@ -9,6 +9,103 @@ the commit that makes it: what changed, and what an operator has to do about
 it. The commit that bumps the workspace version moves those entries under a new
 `## <version> — <date>` heading.
 
+## 0.28.0 — 2026-09-28
+
+### Added
+
+- **A sandbox can SSH to a fleet seat its recipe declares.** A sandbox
+  launched from a recipe declaring `<uuid>.mesh` (on a seat armed `on`) can
+  now run `ssh user@<uuid>.mesh`. proxd's egress proxy hands the connection to
+  the same mesh dialer the host's `ssh <uuid>.mesh` uses, never to DNS, and
+  checks the seat's host key against the host's pin store. The sandbox never
+  pins a seat: dial it once from the host first. The target admits the
+  sandbox as the dialing seat, under that seat's `ssh-admission` grant, and
+  the brokered agent signs only under an `ssh-signing` grant for the
+  destination. A sandbox holds at most 4 such connections at once. A refusal
+  before proxd contacts the seat is a `403` whose `network.connection_denied`
+  reason says why: `destination_not_in_policy` (not declared),
+  `mesh_seat_unpinned`, `mesh_self_target`, `mesh_stream_limit`,
+  `mesh_unavailable` (no mesh on this seat), `internal` (the pin store could
+  not be read), or a capability reason. Once proxd has dialed, a failed dial, a pin removed in
+  the meantime, or a host key that no longer matches the pin (a rotated seat
+  key, say) answers `502` and closes with no data; proxd writes no pin. For a
+  rotated key: remove the pin on the host (`ssh-keygen -R <uuid>.mesh -f
+  <state_dir>/ssh/host-pins`), dial the seat once from the host, then
+  relaunch the sandbox. How to declare a seat, log in, run `remote-gate` from
+  the sandbox and use a host alias (`~/.ssh/config` in the sandbox is not
+  read; use `ssh -F`): `docs/architecture/harness-recipes.md` §"Declaring a
+  fleet seat".
+- **proxd says why a sandbox lost its egress, once per capability.** A
+  sandbox's network capabilities are bound to the session that launched it,
+  so when that session closes, every connection the sandbox then makes is
+  refused `capability_revoked` — silently, apart from the audit rows. proxd
+  now logs one WARN per revoked capability (the `NetworkPolicy`, and the
+  `SshDial` for its declared fleet seats), naming the capability, what its
+  loss refuses and the recorded revoke reason, with the remedy if the
+  launching session closed: relaunch it from a session that stays open
+  ([future/0073](docs/future/0073-session-bound-network-policy-outlives-nothing.md)).
+
+### Changed
+
+- **A `.mesh` destination must name exactly one fleet seat.** The `.mesh`
+  suffix is reserved for fleet seats (gortyn/phase-5). A recipe or a
+  `NetworkPolicy` capability may declare one only as `<uuid>.mesh` (the
+  seat's device uuid, hyphenated), over `ssh`, on port 22. `recipe register
+  --ssh`, the app, `IssueCapability` and attenuation refuse anything else:
+  `*.mesh`, a name such as `odin-dev.mesh`, the 32-hex uuid form, another port
+  or protocol. A recipe stored before this rule still lists but cannot launch,
+  and the app will not edit or toggle it in place: remove it and register a
+  corrected one.
+- **A recipe declaring a fleet seat launches only on a seat armed `on`.** A
+  recipe with a `<uuid>.mesh` destination registers at any grant posture, but
+  `recipe launch` refuses it (`bad_request`, naming the posture and the arming
+  runbook) unless this seat's `[grants] enforce` is `on`. At `on` the launch
+  pre-issues an `SshDial` capability for exactly the declared seats. Such a
+  destination is recipe-only: a raw `SandboxCreate` carrying one is refused.
+- **A sandbox trusts a declared fleet seat's host key only from the host's pin
+  store.** For a `<uuid>.mesh` destination, the sandbox's derived
+  `known_hosts` carries exactly the keys the host pinned for that seat. Your
+  own `known_hosts` lines can still revoke a key for it, but no line of yours,
+  wildcard or `@cert-authority` included, vouches for it. Your lines for other
+  destinations keep working exactly as before. A seat the host has not pinned
+  gets a proxd WARN at launch: dial it once from the host (`ssh <uuid>.mesh`),
+  then relaunch. The launch-time WARN that nothing in your known_hosts vouches
+  for a destination now names only ordinary destinations declared `ssh` or
+  `tcp`, never a seat or an HTTPS-only host. It still checks the file as a
+  whole: a line for an HTTPS-only host suppresses it even when a declared ssh
+  host has none (an ssh client that keeps the injected
+  `StrictHostKeyChecking yes` still refuses that host).
+- **A recipe launch whose sandbox create fails revokes what it pre-issued.**
+  `recipe launch` mints a sandbox's capabilities before it asks the backend to
+  create the sandbox. When the create fails, those capabilities are now
+  revoked before the error returns (they used to wait for the session to
+  close). A backend can fail after the sandbox has started (after a transient
+  audit-store fault, say), and the sandbox would otherwise keep a working
+  network policy and fleet-seat dial capability
+  ([future/0155](docs/future/0155-a-create-that-fails-after-registration-leaves-a-running-sandbox.md)
+  records the rest).
+- **A sandbox's signing verdicts name the sandbox in the audit log.** When a
+  sandbox signs through its brokered SSH agent, the `grant.allowed` and
+  `grant.denied` rows now carry that sandbox in `actor_sandbox`; before, they
+  joined to it only by sitting next to its `agent.request` row. The same
+  column is set on the dialer's `ssh.stream_closed` row for a stream a sandbox
+  opens to a fleet seat. The inference endpoint's egress-grant rows still name
+  no sandbox ([future/0150](docs/future/0150-grant-denied-rows-carry-no-actor-sandbox.md)).
+  Nothing to do.
+- **An `ssh-admission` grant now also admits that seat's sandboxes.** A
+  target seat cannot tell a sandbox's connection from the dialing seat's own:
+  both arrive as the dialing seat. So on a dialing seat armed `on`, every
+  installed `ssh-admission` grant for it also admits the sandboxes there whose
+  recipes declare the target. The gortyn/5 ceremony re-presented the four
+  affected grants under new ids that say so (`…-incl-sandboxes-3`). What a
+  sandbox may sign is still decided by the dialing seat's `ssh-signing`
+  grants.
+- **Dialing your own seat over fleet SSH is refused as a mistake.**
+  `ssh <this seat's uuid>.mesh` on the host used to answer `unavailable`,
+  because the mesh cannot connect a seat to itself; it now answers
+  `bad_request` ("a seat never dials itself") before anything is dialed. A
+  sandbox's CONNECT to its own seat is refused `mesh_self_target`.
+
 ## 0.27.2 — 2026-09-28
 
 ### Added

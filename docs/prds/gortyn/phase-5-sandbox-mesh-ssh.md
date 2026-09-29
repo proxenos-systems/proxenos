@@ -1,7 +1,18 @@
 # PRD: gortyn/phase-5 — sandbox → mesh SSH
 
-> **Status: PLANNED (2026-09-26) — decisions LOCKED 2026-09-26, nothing
-> built.**
+> **Status: CLOSED (2026-09-28 — gortyn/5.4, the real-fleet close; workspace
+> `0.28.0`).** Decisions LOCKED 2026-09-26; 5.1 (the declaration, INERT) and 5.2 (pins) built 2026-09-28 on sub-PR #410, and 5.3 (the branch)
+> the same day on sub-PR #411, into the integration branch `gortyn/phase-5`
+> (#409), close texts below; 5.3's ship gate, the code-complete security
+> review, ran 2026-09-28: no critical or major finding, every finding
+> dispositioned ([`phase-5-code-security-review.md`](phase-5-code-security-review.md));
+> a Codex round followed (four rounds to CLEAR; no code defect;
+> documentation corrected). The fleet-ops window ran 2026-09-28 (epoch 27 /
+> grant seq 9, [`results/M5-fleet-ops.md`](results/M5-fleet-ops.md)), and 5.4
+> — both live legs, the live cap measurement and the normative text — the
+> same day: verdict FINDINGS
+> ([`results/M5.4-real-fleet.md`](results/M5.4-real-fleet.md)), close texts
+> below; the phase closed at `0.28.0`.
 > **How it got here:**
 > - Drafted 2026-09-24 at the Hermes demo's close.
 > - Fable design review the same day (§Review: 17 findings, two blockers, all
@@ -56,7 +67,10 @@
 >   [`0147`](../../future/0147-a-harnesss-own-ssh-options-override-the-injected-client-config.md),
 >   [`0150`](../../future/0150-grant-denied-rows-carry-no-actor-sandbox.md),
 >   [`0151`](../../future/0151-the-avf-guest-has-no-writable-tmpfs-for-sockets.md),
->   [`0153`](../../future/0153-a-harness-spends-the-brokered-ssh-agent-unprompted.md).
+>   [`0153`](../../future/0153-a-harness-spends-the-brokered-ssh-agent-unprompted.md),
+>   [`0155`](../../future/0155-a-create-that-fails-after-registration-leaves-a-running-sandbox.md).
+> - [`phase-5-code-security-review.md`](phase-5-code-security-review.md): 5.3's
+>   ship gate, the code-complete security review.
 > - `docs/architecture/invariants.md` §Sandboxing (egress) and §Mesh (the dial
 >   ladder).
 
@@ -312,6 +326,21 @@ draft's open-call number is in brackets.
      - Cost ~30–50 lines; no wire or audit change, since the
        `denied{capability_revoked}` rows already exist.
      - It serves every sandbox's egress, not only `.mesh`.
+   - *Amended 2026-09-28 (the 5.3 security review's U1; the operator's
+     ruling).* The WARN is **once per capability**, not once per sandbox: the
+     `NetworkPolicy` (row 6) and the `SshDial` (row 6a) each warn once, so a
+     sandbox logs at most two.
+     - **Why.** An owner's `RevokeCapability` of the `SshDial` alone (cutting
+       a sandbox's fleet reach, its session still open) spent the sandbox's
+       one WARN, so a later session close — every CONNECT refused, the case
+       this fix exists for — logged nothing.
+     - **The text states facts.** It names the grant, what its loss refuses,
+       and the recorded revoke reason; the relaunch remedy is conditional ("if
+       its launching session closed"). The refusal itself carries no cause,
+       so the fixed "because its launching session closed" was an assumed
+       one; the proxy does not infer the cause, it prints the reason the
+       revocation recorded (a session close records its close reason, such
+       as `client_disconnect`).
    - **Why not the whole fix.** 0073's real fork is ADR-level: does a
      sandbox's authority belong to its creator's session or to itself? ADR
      0031's durable principal is the other answer. Taking it inside this phase
@@ -765,6 +794,15 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       `GrantExceeded`;
     - an extra, a missing and an empty declared set each fail;
     - the registered entry carries the id and the owner.
+  - *Amended 2026-09-28 (the 5.3 security review's U2; the operator's
+    ruling).* A failed create REVOKES every pre-issue before the error
+    returns (`revoke_after_failed_create`). A backend can fail after
+    registering the sandbox's egress entry and leave the sandbox running
+    (`future/0155`, which records the backend half); revoked, its
+    `NetworkPolicy` and `SshDial` refuse every later CONNECT. A failure
+    before the create leaves the pre-issues to cascade at session close, as
+    before: no sandbox exists to hold them. *Pin:*
+    `a_failed_create_revokes_the_launchs_pre_issues`.
 
 - **P5-2a — the proxy claims the `.mesh` suffix.**
   - A CONNECT whose host, normalized exactly as `DnsHostPattern::matches`
@@ -852,6 +890,185 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     and (any, none) launch, and a refused row leaves the capability count
     unchanged. Proved against a splice that moves the check after the mint (a
     count assertion reds it), and one that drops `audit` from the refused set.
+
+*Close texts (2026-09-28, gortyn/5.1 — the declaration, INERT. Evidence
+[`results/M5.1.jsonl`](results/M5.1.jsonl), collected on CI run 36363358622 at
+`d3557861` — every lane green, Windows included; verdict MET. The record
+REFERENCES the items below by pinned line; these close texts are the
+authority. Built on sub-PR [#410](https://github.com/proxenos-systems/proxenos/pull/410)
+into the integration branch (#409). Splice run ids are panoptest
+`discriminate` / `discriminate-package` run ids (`.panoptest/runs/<id>/`),
+each run on the code head `d3557861` with ONE hand edit applied and the file
+restored from memory afterwards; every one is `kind: met` — under `expect =
+"fail"`, met means the selected test FAILED under the splice.*
+
+*The kickoff's open questions, answered by the build:*
+
+1. **Q1 (decode-lenient)** — as ruled (F1): the rule is ONE named check,
+   `NetworkPolicy::check_mesh_shape`, at the writer and use doors, never in
+   `AllowedDestination::new` or `HarnessRecipe::validate`.
+2. **Q2 (the registry signature)** — one small struct,
+   `EgressCapabilities { network_policy, ssh_dial }`, replaces the positional
+   `network_policy_cap`: a second positional parameter would cross clippy's
+   argument ceiling on the trait and all four backends, and the named fields
+   read better at the call sites.
+3. **Q3 (raw vs recipe at the create core)** — an explicit
+   `CreateOrigin::{Raw, Recipe { ssh_dial }}` argument to
+   `create_sandbox_in_process`.
+4. **Q4 (no grant plane)** — counts as `off` (F6); a row of the posture table.
+5. **Q5 (P5-2a's construction)** — nothing special: the rule is not in the
+   constructors, so the proxy tests register malformed `.mesh` rows directly.
+
+- **P5-1a — the `.mesh` shape rule, at its writer and use doors.** Shipped
+  (`4fb3c6cf`, `6035bcdb`): ONE named check in `proxenos-capabilities`,
+  `NetworkPolicy::check_mesh_shape()` (over
+  `AllowedDestination::check_mesh_shape`), returning the declared seats —
+  canonical, deduplicated, sorted. A `.mesh` row is well-formed iff it is an
+  EXACT host of one canonical hyphenated uuid label before `.mesh`
+  (`Uuid::hyphenated()` round trip, so the 32-hex, braced and URN forms
+  refuse), protocols exactly `[Ssh]`, ports `[]` or `[22]`; a glob in the
+  suffix never is. Differs from the spec: nothing; the doors are the ruled
+  list (F1, Codex F1/F2/Q5). One line per sub-obligation:
+  - *The rule.* Pinned by `mesh_shape_table` (the PRD's refused and admitted
+    rows, each refused row also beside a well-formed seat) and its twin
+    `mesh_shape_proptest` (an admitted row admits ONLY its seat, on 22, over
+    ssh, through `admits`; its generator is biased toward rows one clause
+    from well-formed, because a uniform one admits ~1 case in 200).
+    DISCRIMINATED: the protocols clause spliced out (run `20260928-010021Z-98458-000000`);
+    the ports clause (run `20260928-010034Z-98818-000000`); the glob clause (run
+    `20260928-010047Z-99084-000000`); the canonical-spelling round trip (run
+    `20260928-010101Z-99350-000000`).
+  - *Decode unchanged.* A pre-rule `*.mesh` `NetworkPolicy` row lists by
+    session and by user and its session's close revokes every capability
+    (`a_pre_rule_mesh_policy_row_lists_and_its_session_close_revokes_everything`);
+    a pre-rule recipe blob gets and lists beside an ordinary recipe
+    (`a_pre_rule_mesh_row_still_gets_and_lists`). DISCRIMINATED: the rule
+    moved into `AllowedDestination::new` reds both (run `20260928-010115Z-99689-000000`) —
+    the engine test at the session listing itself ("one pre-rule row never
+    fails the session listing"), the recipe twin already at its fixture's
+    construction, so the listing proof is the engine test's.
+  - *The recipe writer doors.* `RecipeStore::insert_recipe` (CLI and app
+    registration, default seeding) and `reseed_if_unmodified` refuse before
+    writing (`registration_refuses_a_malformed_seat_before_writing`,
+    `seeding_refuses_a_malformed_seat`,
+    `register_refuses_a_malformed_seat_over_the_wire`,
+    `reseed_refuses_a_malformed_new_shape_and_leaves_the_row`).
+    DISCRIMINATED: the insert check removed (run `20260928-010130Z-180-000000`); the reseed
+    check removed (run `20260928-010146Z-826-000000`).
+  - *The launch use door.* `resolve_launch` refuses before `recipe_launch`
+    mints anything (`a_malformed_seat_is_refused_at_resolution_and_a_well_formed_one_resolves`,
+    `a_pre_rule_mesh_recipe_is_refused_at_launch_before_any_mint`: no
+    `capability.issued`, no create). DISCRIMINATED: the check made lenient
+    (run `20260928-010154Z-1122-000000`).
+  - *The grant writer doors.* `IssueCapability` and `AttenuateCapability`'s
+    child refuse before persistence; under a legacy `*.mesh` parent the
+    lattice alone would admit `bad.mesh`
+    (`issue_refuses_a_malformed_seat_policy_before_persisting`,
+    `attenuate_under_a_legacy_parent_refuses_a_malformed_child`).
+    DISCRIMINATED: the issue door's check removed (run `20260928-010201Z-1380-000000`); the
+    attenuate door's (run `20260928-010210Z-1563-000000`).
+  - *The app's replace path.* Both descriptors checked before any removal.
+    The DISCRIMINATING fixture is the round-2 Q8 edit — a malformed original
+    to a valid replacement renamed onto another ENABLED recipe — and it
+    asserts the stored DESCRIPTOR survives
+    (`an_edit_of_a_malformed_original_to_a_valid_one_deletes_nothing`).
+    DISCRIMINATED: the original's check removed — the replacement-only
+    splice — reds it (run `20260928-010216Z-1740-000000`), and the toggle test stays
+    green under that splice, as the PRD predicted; the replacement's check
+    removed reds `an_edit_to_a_malformed_replacement_deletes_nothing` (run
+    `20260928-010221Z-1816-000000`). Deviation, recorded: the app test's daemon is
+    an in-memory stub applying the writer's own named check and the
+    enabled-name rule, because the real registry's audit log cannot be an app
+    dev-dependency (the ts-rs lane builds tests without protoc); both refusals
+    are pinned against the real store in `proxenos-recipes`.
+- **P5-1b — `recipe_launch` pre-issues exactly `SshDial{declared uuids}`.**
+  Shipped (`f0f0fdda`): a recipe with ≥ 1 seat gets ONE session-bound
+  `SshDial` over `ResolvedLaunch::fleet_seats` (the shape rule's canonical,
+  deduplicated set), labelled `recipe_launch.<name>.ssh_dial`, beside the
+  `NetworkPolicy`; the create core value-checks it against exactly the
+  declared seats, never the empty set; the id and the owner reach the
+  sandbox's `RegisteredPolicy` in-process through
+  `SandboxRegistry::create(…, EgressCapabilities)`. `recipe.launched` is
+  unchanged. The `SshDial` doc (`grant.rs`) and tag 27's proto comment name
+  the recipe pre-issue. Differs from the spec: the registry signature takes
+  a struct, not a second positional id (Q2). Pinned by
+  `a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats`
+  (+1 `capability.issued` over a MEASURED non-seat baseline; the exact value,
+  label, owner and binding; the id and owner at the registry; re-checks both
+  ways, `GrantExceeded` for an undeclared seat) and
+  `registration_carries_the_owner_and_the_ssh_dial_id`. DISCRIMINATED: an
+  extra seat minted (run `20260928-010225Z-1891-000000`); a missing one (run
+  `20260928-010232Z-2079-000000`); the empty set (run `20260928-010239Z-2251-000000`); the registration
+  dropping the dial id (run `20260928-010245Z-2428-000000`). Not pinned per backend:
+  the four backends' pass-through is one shared registration call now,
+  compiled on every lane.
+  *Re-closed 2026-09-28 (the 5.3 security review's U2; the operator's
+  ruling):* a failed create revokes every pre-issue before the error
+  returns. Pinned by `a_failed_create_revokes_the_launchs_pre_issues` (a
+  backend failing after it saw the ids: the lifecycle, `NetworkPolicy` and
+  `SshDial` each revoked with the reason, three `capability.revoked` rows, the
+  dial's re-check `Revoked`) and
+  `a_failed_create_revokes_every_kind_of_pre_issue` (all six kinds: every
+  `recipe_launch.<name>.*` capability revoked, one row each). DISCRIMINATED:
+  the revocation removed (run `20260928-092732Z-23851-000000`); the presence, forward and
+  credential-use pre-issues each left out (runs `20260928-092739Z-24149-000000`, `20260928-092745Z-24378-000000`, `20260928-092751Z-24665-000000`). The
+  backend half is `future/0155`.
+- **P5-2a — the proxy claims the `.mesh` suffix.** Shipped (`23347f37`): a
+  CONNECT whose host, normalized as `matches` normalizes it, is `mesh` or
+  ends in `.mesh` never reaches `TcpStream::connect`. Row 5 judges the whole
+  request and the whole policy (canonical `<uuid>.mesh`, port 22, `Ssh`
+  admitting, every `.mesh` row well-formed) → else 403
+  `destination_not_in_policy`; a request that passes answers 403
+  `denied{mesh_unavailable}` before step 7 (row 6b; the reason appended to
+  `NETWORK_DENIAL_REASONS` and the proto comment). Differs from the spec:
+  nothing. Pinned by `a_mesh_connect_never_reaches_the_resolver` (a
+  non-uuid label, `:2222`, an `Https` label, `<uuid>.mesh.`, `<UUID>.MESH.`
+  and the canonical seat — each ADMITTED by its registered policy, each a
+  403 with its exact reason and zero `allowed`/`closed` rows) and
+  `row_five_refuses_a_mesh_request_short_of_the_whole_check` (`[Https]` on
+  22, `[Ssh]` on 2222, a `*.mesh` glob, a valid seat beside a malformed row —
+  each EXACTLY `destination_not_in_policy`). DISCRIMINATED: the claim removed
+  — the resolver is reached, 502 (run `20260928-010336Z-3424-000000`); row 5 checking the
+  host alone (run `20260928-010348Z-3637-000000`); row 5 without the whole-policy check
+  (run `20260928-010401Z-3846-000000`); row 6b removed (run `20260928-010414Z-4058-000000`).
+- **P5-9 — HCS refuses a `.mesh` destination at create.** Shipped
+  (`a7bc30d7`): `mesh_destination_refused_by_platform`, the sibling of
+  `agent_socket_refused_by_platform`, runs right after it in
+  `SandboxRegistryImpl::create`; any `.mesh` row on Windows →
+  `FeatureUnsupported` → `bad_request "feature not supported: fleet-seat
+  (.mesh) destinations are not available on the Windows backend"`. Differs
+  from the spec: nothing. Pinned by
+  `mesh_destination_platform_door_refuses_on_windows_only` — its refusing
+  arm ran on CI's Windows lane (CI run 36363358622), its admitting arm on every
+  other lane. DISCRIMINATED on this host: the platform condition dropped
+  reds the admitting arm (run `20260928-010324Z-3211-000000`); the refusing arm's
+  discriminator is the Windows lane itself, where it is the arm under test.
+  Not pinned: the call site inside `create` on Windows (no HCS rig runs
+  there); it is one line beside the agent door's.
+- **P5-12 — raw create refuses a `.mesh` destination.** Shipped
+  (`f0f0fdda`): the create core's `DnsAllowList` arm refuses ANY `.mesh` row
+  on `CreateOrigin::Raw` `bad_request` ("fleet-seat (.mesh) destinations are
+  recipe-only: declare the seat in a recipe and launch it with
+  recipe_launch") before any capability check or backend work. Differs from
+  the spec: nothing (the distinction is the explicit `CreateOrigin`, Q3).
+  Pinned by `raw_create_refuses_a_fleet_seat_destination` (a well-formed
+  seat under an `IssueCapability`-minted policy refused, nothing created;
+  the same policy without the seat creates; the recipe path at `on` is
+  P5-1b's test). DISCRIMINATED: the refusal deleted — the raw create
+  succeeds (run `20260928-010638Z-6197-000000`).
+- **P5-13 — posture: refused unless `on`, before any mint.** Shipped
+  (`f0f0fdda`): `recipe_launch` refuses a seat-declaring recipe unless
+  `Kernel.grants`' posture is `on`, after resolution and before ANY mint;
+  `audit` refuses too; no grant plane counts as `off` (F6);
+  `RecipeLaunchError::FleetSeatNeedsArmedSeat` → `bad_request` naming the
+  posture and `docs/prds/gortyn/phase-1-grant-arming-runbook.md`;
+  registration stays allowed. Differs from the spec: nothing. Pinned by
+  `a_seat_declaring_recipe_launches_only_at_posture_on` — the (no plane,
+  off, audit, on) × (seat, none) table on a per-posture rig (`harness_at`);
+  a refused row leaves `capability.issued` and the create count unchanged.
+  DISCRIMINATED: `audit` dropped from the refused set (run `20260928-010302Z-2704-000000`);
+  no plane read as `on` (run `20260928-010311Z-2871-000000`); a mint moved ahead of the
+  check (run `20260928-010317Z-3046-000000`).
 
 **5.2 — pins**
 
@@ -1027,6 +1244,65 @@ Every "Pin" below is an intent; its exact shape is the build session's.
       - withholding instead of guarding: the verdict pin then accepts B;
       - a guard naming only `<uuid>.mesh`: `K.mesh.` then matches.
 
+*Close texts (2026-09-28, gortyn/5.2 — pins. Evidence
+[`results/M5.2.jsonl`](results/M5.2.jsonl), collected on CI run 36363358622 at
+`d3557861` with 5.1's, on the same sub-PR (#410); verdict MET. Splice run
+ids as in 5.1's block: panoptest `discriminate` runs on the code head
+`d3557861`, each `kind: met`.*
+
+- **P5-3a — a verify-only pin method.** Shipped (`f9462e9c`):
+  `SshPinStore::verify_only(device_uuid, served) -> Result<PinCheck,
+  PinError>`, `PinCheck::{Verified, Mismatch { pinned_at }, Unpinned}` — a new
+  enum rather than a `PinVerdict` arm the host door's exhaustive matches
+  would have to grow. It shares `pin_or_verify`'s served-key validation and
+  canonicalizer, reads under the store's mutex, and never writes. No entry or
+  no file is `Unpinned`; an unreadable or malformed store stays an error
+  (Codex F3). Differs from the spec: nothing. Pinned by
+  `verify_only_answers_every_row_and_never_writes` (verified, mismatch,
+  another seat pinned, absent file, malformed store, unreadable store, and
+  four invalid served sets; the store's bytes, its existence and the `ssh/`
+  directory's existence unchanged on EVERY row). DISCRIMINATED: routed
+  through `pin_or_verify` — the file gains a pin (run `20260928-010427Z-4261-000000`);
+  a read fault treated as an empty store (run `20260928-010440Z-4470-000000`).
+- **P5-3b — the guest's ssh trusts exactly the pins.** Shipped (`d3557861`):
+  the pin store is a derivation source of its OWN — `SeatPinLookup`, the
+  daemon's closure over `SshPinStore::pinned_keys`, queried once per declared
+  seat at create on the youki, AVF and Firecracker tiers — and the seat's
+  guest line is the pin line as written (`<uuid>.mesh`, canonical only). In a
+  seat-declaring policy a kept operator positive (`@cert-authority`
+  included) that would match `<uuid>.mesh` or `<uuid>.mesh.` crosses with
+  `!<uuid>.mesh,!<uuid>.mesh.` appended for EVERY declared seat — a guard,
+  never a removal (the round-3 Q10 ruling); a seat-matching hashed positive
+  is withheld; revocations cross; budget exhaustion empties the whole file,
+  pins included. `Skipped::MeshSeatUnpinned { uuid }` comes from the store's
+  STATE and WARNs "dial it once from the host (`ssh <uuid>.mesh`), then
+  relaunch"; a store fault is its own `Skipped::MeshSeatPinsUnreadable`.
+  Differs from the spec in one decided detail: the "own source" is the
+  store's read, not the pin FILE's path beside
+  `operator_known_hosts_sources`, so the lines and the WARN come from one
+  answer — the one the 5.3 pin rung will use. Pinned under the derivation's
+  own OpenSSH-equivalent matcher (per-token trust/revoked/CA sets; a verdict
+  falling back to the bare name only on a non-22 NEW) by
+  `a_declared_seat_is_trusted_by_its_pins_alone`,
+  `an_operator_revocation_refuses_a_pinned_seat_key` (a verdict, not a text
+  search), `mixed_destinations_keep_every_ordinary_lookup_and_trust_seats_only_by_pins`
+  (exact and glob, 22 and 2222, both orders; every ordinary token equals the
+  same policy's derivation without the seat),
+  `a_guarded_line_keeps_blocking_the_bare_fallback` (the Q10 verdict pin),
+  `two_seats_and_a_question_mark_pattern_stay_pins_only`,
+  `hazard_modes_do_not_loosen_beside_a_seat`,
+  `a_policy_without_a_seat_is_unchanged_and_never_reads_the_pins`,
+  `budget_exhaustion_withholds_the_pins_too` and
+  `the_seat_warnings_name_the_remedy`. DISCRIMINATED, the PRD's four: pins
+  merged into the operator text (run `20260928-010527Z-5282-000000`); no guard — `* B`
+  vouches for `K.mesh` (run `20260928-010447Z-4648-000000`); withholding instead of
+  guarding — the verdict pin accepts B (run `20260928-010501Z-4861-000000`); a guard
+  naming only `<uuid>.mesh` — `K.mesh.` matches (run
+  `20260928-010513Z-5068-000000`). And three more: exhaustion keeping the pins
+  (run `20260928-010541Z-5491-000000`); a store fault read as unpinned (run
+  `20260928-010555Z-5704-000000`); a seat's hashed positive kept (run
+  `20260928-010608Z-5916-000000`).
+
 **5.3 — the branch**
 
 - **P5-2b — the per-CONNECT `SshDial` rung** (row 6a).
@@ -1121,9 +1397,11 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     releases at once. One cancelled AFTER enqueue releases only when the
     orphaned dial fails or its stream drops.
     - `MeshSshDialer` deliberately moves the post-enqueue reply and the
-      stream guard into a detached task (`daemon/src/ssh.rs:622-691`), so the
-      slot travels with that work instead of staying beside `serve`'s
-      `_permit`.
+      stream guard into a detached task (`daemon/src/ssh.rs`:
+      `enqueue_then_guard_dial` keeps the enqueue in the caller's future, and
+      `guard_enqueued_dial_result`'s `tokio::spawn` takes the slot into
+      `DialedStreamGuard._slot`), so the slot travels with that work instead
+      of staying beside `serve`'s `_permit`.
     - Nothing cancels `serve` mid-dial today: each connection is a detached
       spawn, and the dial is not raced against the client. The rule keeps
       the bound true once a dial timeout or a teardown abort is added.
@@ -1155,6 +1433,18 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     - a dial to a dead seat holds its egress permit for up to ~60 s (30 s per
       phase; `open_stream` and the loop enqueue have no timeout). This is not
       a regression: TCP egress's `connect` has no timeout either.
+    - *Added 2026-09-28 (the 5.3 security review's U14):* the slot frees at
+      the LOCAL stream drop, while the target returns the QUIC stream credit
+      about one RTT later, so the ~25-sandbox figure is approximate under
+      churn — a brief stall of a waiting open, never a new indefinite wait.
+    - *Added 2026-09-28 (U4):* the branch's pin reads (`pinned_keys` at 6d,
+      `verify_only` at step 8) take the pin store's one process-wide mutex
+      on a runtime worker, as the host door's reads do, and that mutex is
+      also held across the host door's first-contact pin write and its
+      fsync. A branch read waiting on that write parks its worker for one
+      fsync; the write happens once per seat, on an operator's first dial.
+      Row 6e comes after 6d by design, so an over-cap CONNECT still reads
+      the store.
   - *Pin:*
     - the 4th concurrent stream is served and the 5th refused with the reason;
     - a closed stream frees a slot;
@@ -1188,6 +1478,15 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     - two revoked CONNECTs produce one WARN;
     - a per-CONNECT splice reds the count;
     - a non-revoked refusal WARNs nothing.
+  - *Amended 2026-09-28 (the 5.3 security review's U1; the operator's
+    ruling; decision 6's amendment).* Once per CAPABILITY: two flags on
+    `RegisteredPolicy`, one per grant. The text names the grant, the
+    refusal's scope ("all of this sandbox's egress" at row 6; its `.mesh`
+    dials at 6a, whose NetworkPolicy passed this CONNECT) and the stored
+    `revoke_reason`, with the relaunch remedy conditional. *Pin:* one
+    sandbox, the `SshDial` revoked alone and then its session closed, WARNs
+    twice, each naming its grant and reason; a flag shared across the rungs
+    reds the count, and the old fixed text reds the message.
 
 - **P5-15 — the host door refuses its own seat** (the 2026-09-27 design
   review's F4; the operator's ruling).
@@ -1206,6 +1505,223 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - *Pin:* `ssh_dial_refusals_come_before_any_mode_switch` gains the row (the
     code AND the message, then a `Ping` still answers). It is proved against a
     splice that removes the rung.
+
+*Close texts (2026-09-28, gortyn/5.3 — the branch. Evidence
+[`results/M5.3.jsonl`](results/M5.3.jsonl), collected on CI run 36379423790 at
+`afbda3b7` — every lane green, Windows included; verdict MET. The record
+REFERENCES the items below by pinned line; these close texts are the
+authority. Built on sub-PR [#411](https://github.com/proxenos-systems/proxenos/pull/411)
+into the integration branch (#409); `scripts/gate.sh fast` passed at each of
+its 8 commits, the full gate and `gate.sh win` at the head. Splice run ids are
+panoptest `discriminate` run ids (`.panoptest/runs/<id>/`), each run on tree
+`0d04ef90` — byte-identical to the code head `afbda3b7`, whose commits differ
+from the splices' only in their messages — with ONE hand edit applied and the
+file restored with `git checkout` afterwards; every one is `kind: met`, and
+each run failed exactly the tests it selected. The splices are scripted in
+`.claude/gortyn-5.3-s2/splices.py` (gitignored), one exact-text edit each.*
+
+*The kickoff's open questions, answered by the build:*
+
+6. **Q6 (the self-dial, measured before either rung)** — the dial arm treats
+   this seat's own uuid as a member: it resolves an audience (itself) and
+   spawns the leg, and iroh refuses at once with `Unreachable("mesh dial:
+   Connecting to ourself is not supported")`, which the daemon maps to
+   `Unavailable` — the host door answered a misleading `unavailable`. Pinned
+   as a measurement by
+   `an_ssh_dial_for_this_seats_own_uuid_spawns_a_leg_the_transport_refuses`
+   (`proxenos-mesh`, `--features mesh`). The two-door table's self row: host
+   `bad_request` (P5-15), branch `mesh_self_target`; neither dials.
+7. **Q7 (the served keys)** — `SshDialed.host_keys` carries them from the
+   admission's `SshAccepted`; the adapter runs `verify_only` on them right
+   after the dial, exactly where the host door runs `pin_or_verify`.
+8. **Q8 (where the cap and the once-flag live)** — `RegisteredPolicy`, as
+   `mesh_streams: Arc<Semaphore>` and `revoked_warned: Arc<AtomicBool>`,
+   created at the ONE registration and shared by every clone `get` hands
+   out. `unregister` drops the entry; a live or orphaned stream's slot is an
+   OWNED permit holding its own `Arc`, so it returns to the dropped entry's
+   semaphore harmlessly. *Amended 2026-09-28 (the gortyn/5.3 security
+   review's U1):* the once-flag is now two, `policy_revoked_warned` and
+   `ssh_dial_revoked_warned`, one per capability.
+9. **Q9 (the seam's signature and the permit)** — the permit rides
+   `SshDialer::open_ssh` as `slot: Option<OwnedSemaphorePermit>` (the host
+   door passes `None`); `MeshSshDialer` keeps the enqueue in the caller's
+   future and moves the slot into the detached post-enqueue task and then the
+   stream guard. The ADAPTER owns the pin rungs: `MeshDialSeam::precheck`
+   (self, `pinned_keys`) and `dial` (open, then `verify_only`), returning only
+   a verified stream; the sandbox crate names no kernel type.
+10. **Q10 (one fake, both doors)** — the adapter lives in `proxenos-kernel`
+    (`ssh_egress::EgressMeshAdapter`), so the kernel's integration binary
+    holds ONE rig: the IPC harness (the host door) and a real `EgressProxy`
+    whose seam is the adapter over the SAME `FakeSshDialer`, `SshPinStore`
+    and `GrantPlane` (`mesh_branch.rs`).
+
+- **P5-2b — the per-CONNECT `SshDial` rung.** Shipped (`c7ef2325`): row 6a
+  re-checks the registry-held `SshDial` on every `.mesh` CONNECT for EXACTLY
+  `SshDial{[seat]}`, the canonical seat row 5 admitted; `calling_session` is
+  the registered session and `calling_sandbox` is set; no ownership
+  pre-check (the id is the registry's); no id registered answers
+  `policy_disagrees_with_capability`; a refusal maps through `denial_reason()`
+  to a 403 before step 7. Differs from the spec: nothing. Pinned by
+  `row_6a_refuses_a_seat_with_no_registered_ssh_dial`,
+  `row_6a_requires_exactly_the_requested_seat` (K and K2 declared, the
+  authority for K only: K2 refused, K admitted) and
+  `row_6a_refuses_the_next_connect_once_the_ssh_dial_is_revoked` (the NEXT
+  CONNECT is `capability_revoked` while the `NetworkPolicy` stays live, and
+  the rung's `capability.checked` row names the sandbox) — each refusal a
+  `denied` row with zero `allowed`. DISCRIMINATED: the empty required set, the
+  P4-34b red — K2 passes (run `20260928-024748Z-4973-000000`); the rung skipped
+  (run `20260928-024757Z-5185-000000`).
+- **P5-2c — the dial seam, the adapter, and the local rungs.** Shipped
+  (`d83e1ac3`; the table in `afbda3b7`): the one-implementer
+  `MeshDialSeam` (`precheck` + `dial`) in `proxenos-sandbox`, late-bound
+  through `MeshDialSlot` and filled in `main` beside `kernel.ssh_dialer`; the
+  adapter `EgressMeshAdapter` over the host door's dialer, pin store and
+  grant plane; rows 6b–6d each a 403 before step 7 with no mesh contact;
+  step 8 the dial, then `verify_only`. Differs from the spec in one decided
+  detail: the adapter lives in `proxenos-kernel`, not `proxenos-daemon` —
+  every input is a kernel type, and one rig drives both doors (Q10). One
+  line per sub-obligation:
+  - *Row 6b, the seam unset.* `mesh_unavailable`, pinned by
+    `row_6b_refuses_with_no_seam_installed` and `two_door_seam_unset`.
+    DISCRIMINATED: the rung's refusal mislabelled (run
+    `20260928-024807Z-5389-000000`); that an unset seam never reaches the
+    resolver was 5.1's splice (run `20260928-010414Z-4058-000000`).
+  - *Rows 6c and 6d, before step 7 and before any dial.* The proxy's share:
+    `the_local_rungs_refuse_before_allowed_and_never_dial` (each pre-check
+    refusal its reason — `mesh_self_target`, `mesh_seat_unpinned`, a store
+    fault `internal` — zero `allowed`, zero dials, no slot taken). The
+    adapter's, over the fake and a real pin store:
+    `an_unpinned_seat_is_refused_before_any_dial_and_never_pinned`,
+    `a_pin_store_fault_is_internal_before_any_dial`,
+    `the_seats_own_device_is_refused_before_any_dial`, and
+    `no_own_seat_uuid_skips_the_self_rung` (Codex F6: no grant plane, and an
+    unenrolled one, each reach the dialer). DISCRIMINATED: the pre-check
+    skipped (run `20260928-024818Z-5602-000000`); `allowed` written before the
+    local rungs (run `20260928-024832Z-5813-000000`); the self rung removed (run
+    `20260928-024841Z-6026-000000`); an absent own uuid taken as self (run
+    `20260928-024851Z-6230-000000`); the unpinned rung removed (run
+    `20260928-024856Z-6406-000000`); a pin-read fault taken as an absent pin (run
+    `20260928-024901Z-6574-000000`).
+  - *Step 8.* `step_8_refuses_after_the_dial_and_never_writes_a_pin` (a
+    mismatch, the pin removed and the store corrupted between pre-check and
+    verify, invalid served material: each a 502 after `allowed` with an
+    unclean zero-byte close, the admitted stream DROPPED — the fake's far end
+    reads EOF — and the pin file unchanged), `a_dial_error_is_a_502_after_allowed`,
+    `a_failed_mesh_dial_is_a_502_after_allowed_with_an_unclean_zero_byte_close`,
+    and a declared seat splicing both ways
+    (`a_declared_seat_splices_through_the_seam`,
+    `a_pinned_seat_dials_with_the_sandboxs_principal_and_splices`).
+    DISCRIMINATED: verification through `pin_or_verify` — the removed pin is
+    re-pinned (run `20260928-024906Z-6746-000000`); verification skipped (run
+    `20260928-024912Z-6923-000000`).
+  - *Row 5 through the dialer (the Codex review's Q4).*
+    `row_five_never_reaches_the_dialer`: 5.1's four cases, now with a pinned
+    seat and a live seam, each EXACTLY `destination_not_in_policy` with zero
+    opens. DISCRIMINATED: row 5 judging the host alone (run
+    `20260928-024917Z-7091-000000`).
+  - *The two-door table, against both doors.* Nine `two_door_*` tests, one
+    rig, one fake, one pin store: the one trust-policy divergence (unpinned:
+    the branch refuses and never pins, the host door dials and pins, after
+    which the branch admits), self, seam unset, dial errors, mismatch,
+    pin-store fault, the branch-only cap, the capability each door checks,
+    and each door's precedence where two faults coincide (self or no seam
+    plus a non-covering capability: host `bad_request` / `unavailable`,
+    branch `policy_disagrees_with_capability` both times). DISCRIMINATED: the
+    branch's ladder reordered, 6a after the local rungs (run
+    `20260928-024928Z-7302-000000`); the rung splices above also red their
+    rows (the cap, the seam, self, unpinned, the fault, the mismatch, and
+    P5-15's).
+  - *Shutdown — found in-build, beyond the spec.* The adapter holds the
+    dialer WEAKLY (the kernel stays its one owner, so the flow-audit drain
+    still ends) and a live `.mesh` tunnel ends at daemon shutdown (the
+    proxy's `mesh_shutdown`, the mesh leg only). Pinned by
+    `host_door_e2e::a_configured_host_door_binds_beside_the_ipc_socket_refuses_unarmed_and_unlinks`
+    (proxd exits with mesh configured) and
+    `a_live_mesh_tunnel_ends_at_daemon_shutdown`. DISCRIMINATED: a strong
+    reference outliving the kernel — "proxd did not exit within 45s" (run
+    `20260928-025104Z-8800-000000`); the tunnel not ended (run
+    `20260928-025047Z-8583-000000`).
+- **P5-4 — attribution.** Shipped (`557d2704`): `SshDialer::open_ssh` takes
+  one `SshDialActor { user, session, sandbox }`; the branch passes (owner,
+  registered session, sandbox) and the host door no sandbox, so the dialer's
+  `ssh.stream_closed` row carries `actor_sandbox` for a branch stream and
+  NULL for the host door; the target still attributes by device uuid only.
+  `future/0150`'s signing half: `SigningRequest.sandbox` → the verdict's
+  attribution → both `grant.*` `build_event` calls, the local door passing
+  its LISTENER's sandbox. Differs from the spec: a parameter struct rather
+  than a third positional argument. The egress-grant half stays open;
+  `future/0150` records the split. Pinned by
+  `a_branch_dial_row_carries_its_sandbox` (through the production
+  composition), every dialed-row test's host-door NULL (`sole_with_actors`
+  checks the whole tuple), the fake's recorded actor on both doors, and
+  `a_sandboxs_signing_verdict_rows_carry_its_sandbox` (a served sign's
+  `grant.allowed` and a verdict-refused sign's `grant.denied`).
+  DISCRIMINATED: the pump passing `None` for `actor_sandbox` (run
+  `20260928-024706Z-3982-000000`); the local door sending no sandbox (run
+  `20260928-024712Z-4253-000000`).
+- **P5-7 — the per-sandbox `.mesh` stream cap.** Shipped (`184e43e2`,
+  `d83e1ac3`): `MESH_STREAM_LIMIT = 4`, the last local rung (6e), a 403
+  `mesh_stream_limit` before step 7, never queued; `RegisteredPolicy`'s
+  shared `Arc<Semaphore>`; the owned permit rides `open_ssh` into
+  `MeshSshDialer`'s detached post-enqueue task and then the stream guard
+  (Q1). Released on close, on any step-8 refusal, and at once for a caller
+  cancelled before the enqueue. Differs from the spec: nothing; 4 stays a
+  hypothesis until 5.4 measures `remote-gate`'s peak live, and the PRD's
+  residuals stand (≥ 25 declaring sandboxes can still exhaust one target's
+  ~100 QUIC streams; a dead seat holds a slot up to ~60 s). Pinned by
+  `the_fifth_concurrent_mesh_stream_is_refused_and_a_close_frees_a_slot`
+  (the 5th never dialed; ordinary egress unaffected; 6d wins where both
+  refuse; a close frees a slot), `a_second_sandbox_is_unaffected_by_the_firsts_cap`,
+  `a_destroyed_sandbox_with_a_live_stream_leaks_no_slot`,
+  `two_door_the_cap_is_the_branchs_alone`, and the daemon's
+  `a_slot_cancelled_after_enqueue_stays_held_until_the_orphaned_stream_drops`,
+  `a_slot_cancelled_before_enqueue_frees_at_once` and
+  `a_failed_dial_releases_its_slot_and_an_admitted_stream_holds_it`.
+  DISCRIMINATED: the slot dropped with the caller (run
+  `20260928-024718Z-4431-000000`); a pre-enqueue slot held by a detached owner
+  of the whole open (run `20260928-024724Z-4599-000000`); the cap removed (run
+  `20260928-024731Z-4756-000000`).
+- **P5-8 — close semantics.** Shipped (`dbbe2418`; no code change — the
+  wire already propagates half-closes): a remote close ends the guest tunnel
+  after every byte; a guest half-close reaches the seat as EOF while the
+  other direction still delivers; an errored splice reports 0/0 unclean in
+  `network.connection_closed` although bytes crossed, while the dialer's own
+  flow row keeps real counts — the caveat asserted, not hidden. Differs from
+  the spec: nothing. Pinned by `a_remote_close_ends_the_guest_tunnel`,
+  `a_guest_close_ends_the_mesh_stream_and_half_closes_cross` and
+  `an_errored_splice_zeroes_the_proxys_counts`, each through the fake
+  dialer. DISCRIMINATED: a first-EOF-wins splice (run
+  `20260928-024939Z-7505-000000`); EOF never propagated (run
+  `20260928-024953Z-7717-000000`).
+- **P5-14 — the revoked-authority WARN.** Shipped (`63843317`): at rows 6
+  and 6a, a `capability_revoked` refusal WARNs once per sandbox — any
+  egress, not only `.mesh` — naming the sandbox, the capability and the
+  remedy (`future/0073`); the once-flag is `RegisteredPolicy`'s shared
+  `revoked_warned`, dropped with the entry at `unregister`. No audit or wire
+  change. Differs from the spec: nothing. Pinned by
+  `a_revoked_sandbox_warns_once_and_other_refusals_never` (two row-6 and two
+  row-6a revocations, one WARN each; a 6a `policy_disagrees_with_capability`
+  and a row-5 refusal, none). DISCRIMINATED: a WARN per CONNECT (run
+  `20260928-025011Z-7943-000000`); a WARN for any refusal at those rungs (run
+  `20260928-025025Z-8153-000000`).
+  *Re-closed 2026-09-28 (the security review's U1; the operator's ruling):*
+  once per CAPABILITY (`RegisteredPolicy.policy_revoked_warned` and
+  `ssh_dial_revoked_warned`), the text naming the grant, the refusal's scope
+  and the stored `revoke_reason`, the remedy conditional. Pinned by
+  `a_revoked_warn_is_once_per_capability_and_states_facts` (one sandbox: the
+  `SshDial` revoked alone, then its session closed — two WARNs, each its
+  grant and reason). DISCRIMINATED: one flag shared by the rungs (run
+  `20260928-092613Z-21174-000000`); the assumed session-close cause (run
+  `20260928-092625Z-21832-000000`).
+- **P5-15 — the host door refuses its own seat.** Shipped (`3c365a50`):
+  tag 102 refuses this seat's own device `bad_request` after the UUID and
+  service rungs and before the seam; a seat that cannot name itself skips
+  the rung; the same `is_own_seat` as the branch's row 6c. Measured first
+  (Q6): the door answered `unavailable`. Differs from the spec: nothing; the
+  normative ladder text is P5-10's. Pinned by
+  `ssh_dial_refusals_come_before_any_mode_switch` (the code AND the message,
+  with a non-covering capability, then a `Ping`) and `two_door_self_target`.
+  DISCRIMINATED: the rung removed (run `20260928-025035Z-8370-000000`).
 
 **Fleet-ops window**
 
@@ -1268,6 +1784,30 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - `harness-recipes.md` §"Declaring a fleet seat";
   - the CHANGELOG, in the commits that make each change;
   - the notes in `future/0073` and `0150`, and `0147`'s trigger.
+  - *Added 2026-09-28 by the gortyn/5.3 security review (U3, U6, U9;
+    §Review):*
+    - **invariants §Capabilities:** the tag-27 clause names both mint paths —
+      the host door's per-dial single-target mint and `recipe_launch`'s one
+      session-bound pre-issue over exactly the declared seats (P5-1b) — and
+      pins the issuance by
+      `a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats`;
+    - **invariants §Sandboxing's `network.*` bullet** and
+      **`network-policy.md` §Audit** each enumerate the canonical
+      `NETWORK_DENIAL_REASONS` set; both append the four `mesh_*` reasons;
+    - **`network-policy.md`'s connection flow** (the step list and the
+      diagram) gains rows 6a–6e and scopes step 8's "daemon resolves DNS" to
+      non-`.mesh` destinations: a `.mesh` target goes to the mesh dialer
+      (membership, never DNS), with the step-8 502 (link the ladder table
+      above rather than copy it);
+    - **`sandboxing.md`'s derived-`known_hosts` account** gains the seat rule
+      (the pin store the only positive source, operator lines `@revoked`
+      only, the guard) and scopes its "connect once / `ssh-keyscan`" remedy
+      to ordinary destinations: a seat's is `ssh <uuid>.mesh` on the host,
+      then relaunch.
+  - *Added 2026-09-28 by the gortyn/5.3 security review (U2, the operator's
+    ruling):* **invariants' `recipe_launch` bullet and `harness-recipes.md`
+    §Failure semantics**: a failed create revokes the pre-issues; the drafted
+    text is in the invariants delta below.
 - **P5-11 — the live evidence** (decision 10; clause 1, on a CI-green head).
   - **Leg A (AVF, mac-dev `on` → odin-dev):**
     - one allowed login as `dustin`;
@@ -1295,11 +1835,224 @@ Every "Pin" below is an intent; its exact shape is the build session's.
         require these downstream signing or flow rows;
     - and `remote-gate fast` from the sandbox, with its concurrent-stream peak
       measured live (clause 2 for P5-7's number).
+    - *Added 2026-09-28 (the 5.3 security review's U5):* the allowed login
+      is also the evidence for `main.rs`'s AVF `with_mesh_dial` wiring, and
+      leg B's for the Linux arm. The late binding itself is pinned by
+      `a_seam_filled_after_the_proxy_is_built_is_used`; no test reaches the
+      daemon's call sites.
   - **Leg B (container tier on odin-dev → frigg or fulla):**
     - the posture refusal live at `off`;
     - arm `on`, then one allowed login and one refusal, with their rows;
     - disarm.
     - Firecracker only per decision 10.
+
+*Close texts (2026-09-28, gortyn/5.4 — the real fleet and the close. Evidence
+[`results/M5.4.jsonl`](results/M5.4.jsonl) and
+[`results/M5.4-real-fleet.md`](results/M5.4-real-fleet.md), collected on the
+fielded head `7d72e465` (#409's CI run 36476035076, every lane green) at the
+gortyn/5 fleet-ops window's epoch 27 / grant seq 9, whose record is
+[`results/M5-fleet-ops.md`](results/M5-fleet-ops.md). Verdict FINDINGS: every
+hard case met on both legs and the live peak 1, but decision 12's `$HOME`
+alias failed — a FINDING by the operator's R1 ruling. The record REFERENCES the
+items below by pinned line; these close texts are the authority. Built on
+sub-PR [#422](https://github.com/proxenos-systems/proxenos/pull/422) into the
+integration branch (#409). The milestone items' splices are the M5.1–M5.3
+records'; this block re-derives none of them.*
+
+- **P5-6 — the grants, at the one ceremony.** Shipped at the gortyn/5
+  fleet-ops window (2026-09-28; compose → mac-dev install, 21:21:31Z →
+  21:33:04Z; the other seats installed seq 9 by 21:33:23Z). Epoch 26 → 27 and
+  grant seq 8 → 9 installed on all four seats, the eight members carried
+  identical, with exactly the decided set:
+  - the mac-dev → odin-dev signing record `ssh-signing-mac-dev-odin-dev-1`
+    (the dedicated key `17bkgg4G…`, user `dustin`);
+  - leg B's `ssh-signing-odin-dev-frigg-1` (`0hhsMx64…`, user `core`);
+  - the four admission renewals, omitted and re-added under
+    `-incl-sandboxes-3` ids with bindings and windows byte-identical to
+    seq 8 (the old → new table printed beside the diff);
+  - `ssh-signing-mac-dev-hermes-demo-1` omitted;
+  - the certs re-minted (they now lapse 2026-10-28T21:31:19Z).
+
+  No new class and no format change. The destination fingerprints were read
+  live from each target and cross-checked against mac-dev's pin store. The
+  phone showed 6 added and 5 revoked, and the offline verify found 8/8
+  records equal to the manifest. Admission stays enforced at the target at
+  every posture. Differs from the spec: nothing (the approval screen's nits
+  recur, `future/0131`). Clause 4: the record is `results/M5-fleet-ops.md`
+  and `transcripts/M5-ops-*`; a ceremony leaves no code, so there is no
+  splice.
+- **P5-5 — names: the minimum.** Shipped in documentation only (`8d798c4d`),
+  in `harness-recipes.md` §"Declaring a fleet seat":
+  - the typed `user@<uuid>.mesh` form;
+  - `FLEET_LINUX_HOST=dustin@<uuid>.mesh` for `remote-gate`;
+  - since decision 12's `$HOME` alias failed live, the alias that works:
+    `ssh -F <file>`, the file holding the `Host` alias FIRST and then
+    `Include /etc/ssh/ssh_config`, which keeps the injected ProxyCommand,
+    known_hosts and agent.
+
+  Differs from the spec in two ways:
+  - The alias is the `-F` form, not a config in a writable home. OpenSSH
+    reads `~/.ssh/config` from the passwd home `/root`, which is read-only in
+    the guest (`sandboxing.md` already said so for the container tier; leg A
+    observed it on AVF).
+  - `remote-gate` from a sandbox also needs a `fleet.env` and a staged rsync
+    (`future/0163`).
+
+  Evidence is M5.4 leg A. The `$HOME` form's `CONNECT odin-dev-alias` was
+  refused `destination_not_in_policy` (390601; 390746 in a1b), and the `-F`
+  form's login was served (390797, 390798). The a1g gate ran under
+  `FLEET_LINUX_HOST`. Documentation, so there is no splice.
+- **P5-10 — normative text.** Shipped (`8d798c4d`), at every site P5-10 and
+  the 5.3 security review's additions list:
+  - **invariants §Sandboxing:**
+    - the byte-stream bullet's `.mesh` argument: the five reasons, the local
+      rungs 6b–6e, and step 8's `verify_only`;
+    - the bounds bullet's per-sandbox cap, with the measured peak;
+    - "EVERY declared protocol" scoped to ordinary destinations, with the
+      `.mesh` shape exception;
+    - the derived-`known_hosts` seat rule: pins only, operator `@revoked`
+      only, the guard over the whole file;
+    - the `network.*` bullet's four appended reasons (U6);
+    - the `recipe_launch` bullet's `SshDial` pre-issue, and U2's revocation
+      of a failed create's pre-issues;
+  - **§Capabilities:** tag 27's two mint paths and the issuance pin (U3);
+  - **§Mesh:**
+    - the tag-102 ladder's self rung (P5-15), mirrored in `proto/ipc.proto`
+      as a comment only (no wire change; the descriptor sets are
+      byte-identical);
+    - the two-door paragraph: ONE trust-policy divergence, the branch-only
+      cap, each door's precedence;
+    - the pin store's TOFU and re-pin wording, scoped to the host door;
+  - **§Inference endpoint:** the dated scoping note, with `endpoint.md`'s
+    headline and CLAUDE.md §Routing ("never modified for inference") in the
+    same commit;
+  - **the frozen `SandboxRegistry` notes:** §Windows HCS, §Firecracker, and
+    `.claude/rules/vm-backends.md` twice;
+  - **CLAUDE.md:** the egress and bounds headlines, in the same commit as
+    the invariants (four lines each); `.claude/rules/mesh.md`'s two-door
+    headline;
+  - **`network-policy.md`:** the diagram, row 5's `.mesh` rule, rows 6a–6e,
+    step 8 scoped, the audit reasons, and `destination_not_in_policy`'s
+    account (the Codex round-2 note);
+  - **`sandboxing.md`:** the seat rule, the remedy scoped to ordinary
+    destinations, and the AVF alias observation;
+  - **`harness-recipes.md`:** §"Declaring a fleet seat", the `SshDial`
+    pre-issue, and U2's failure semantics;
+  - **ADR 0037's dated amendment**, and gortyn/phase-2 decision 8's pointer
+    note;
+  - **the CHANGELOG** (the admission-widening disclosure and the docs
+    pointer), and notes in `future/0073` (option 3 shipped), `0150` (the
+    signing half, seen live), `0147` (its mesh trigger fired) and `0131`.
+
+  Differs from the drafted delta, adjusted to as-built:
+  - the byte-stream paragraph names the rows and the P5 items rather than
+    restating each proof;
+  - the frozen-registry note records the `EgressCapabilities` struct;
+  - `harness-recipes.md`'s stale "remote-gate cannot run from a sandbox" is
+    replaced.
+
+  `tracker.mjs lint` (its cite check resolves every named pin and
+  `MESH_STREAM_LIMIT = 4`) and the full gate pass at the sub-PR's head.
+  Documentation, so there is no splice. The Codex round on this block and
+  the record is recorded below.
+- **P5-11 — the live evidence.** Shipped as `results/M5.4.jsonl` and
+  `results/M5.4-real-fleet.md` (clause 1; clause 2 for P5-7's number),
+  re-derived from the committed transcripts by `tools/gortyn-m54`, whose
+  self-test turns each of its ten escape-table rows red. One line per
+  sub-obligation, the rows by outcome:
+  - *Leg A, the allowed login* (AVF, a1 `18f01680`). Dialer attempt
+    390470, allowed 390473, `grant.allowed{ssh-signing-mac-dev-odin-dev-1}`
+    390479, sign served for `dustin` 390480, closed 390483, and flow row
+    390486 carrying `actor_sandbox`. odin-dev's admission
+    `grant.allowed{ssh-odin-dev-from-mac-dev-incl-sandboxes-3}` 31722 and
+    served close 31723. It is also the evidence for `main.rs`'s AVF
+    `with_mesh_dial` wiring (U5).
+  - *An undeclared seat.* `core@frigg`: 390487 → 390488
+    `destination_not_in_policy`, with no allowed row.
+  - *A declared, unpinned seat* (a2 `77ce1388`, fulla's line set aside for
+    one launch and restored byte-identical). 390846 → 390849
+    `mesh_seat_unpinned`, and the create-time WARN names fulla.
+  - *An ungranted user.* `p54probe@odin-dev`, a temporary nologin account
+    (the operator's Q15). Admitted at the target (31726/31727), then
+    `grant.denied{no_matching_grant}` 390515 and the sign refused 390516,
+    where the host control shows sshd accepts the key. `root@`, the
+    kickoff's first ungranted user, never reaches a sign: sshd refuses the
+    publickey test, so its stream shows an admission and a close and no
+    grant row (390492 → 390501).
+  - *The fifth concurrent stream.* Four held (390526/538/550/562), the
+    5th `mesh_stream_limit` 390574 with none of the four closed before it,
+    and a login once they were released (390592). The target recorded
+    exactly five admissions in that interval, consistent with the four
+    holds and the after-release login. Admissions carry no stream id;
+    this count is a cross-check, while the positive local denial and the
+    zero-dial tests establish the fifth CONNECT's local refusal.
+  - *`remote-gate fast` from the sandbox, and clause 2* (a1g `a52850d5`).
+    `GATE: PASSED (fast)` on the fielded head, over four strictly
+    sequential `.mesh` streams. The peak is **1**, swept from the audit's
+    allowed → closed pairs, so `MESH_STREAM_LIMIT = 4` stands.
+  - *Leg B* (the container tier, b1 `3bc3a63a`):
+    - the pre-arm `bad_request` at `off`, before any mint (31538; every
+      session in the window issued only the standing 7);
+    - armed at 31878, then the key;
+    - `core@frigg` served (31995/31996; frigg 4939/4940);
+    - `proxenos@fulla` admitted at fulla (2318/2319) and refused on
+      odin-dev, destination AND user (32012/32013);
+    - disarmed, key first, at 32069, after an armed window of 30,450 ms;
+    - it is also the Linux arm's `with_mesh_dial` evidence (U5).
+  - *The tiers.* AVF and the Linux container tier live; Firecracker not
+    exercised (decision 10); HCS by CI (P5-9).
+
+  Differs from the spec in two ways:
+  - Leg A launched by `recipe launch --exec`, not from the app. One IPC
+    session was held across every step, which meets decision 6's
+    constraint.
+  - The ungranted-user sign refusal comes from the Q15 account, because
+    `root@` stops at sshd.
+
+  The S4a kickoff's leg-A table had crossed the `root@` and `p54probe`
+  rows; the record carries the validator's.
+
+*The honest-close list:*
+- **Tiers:** AVF and the Linux container tier were exercised live;
+  Firecracker was not; HCS is covered by its CI-pinned create refusal.
+- **Residuals:** 25 or more declaring sandboxes can exhaust a target's
+  ~100 QUIC streams, a dead seat holds a slot ~60 s, and `open_stream` and
+  the loop enqueue have no timeout (`future/0165`).
+- **Seat scope:**
+  - a target admits a sandbox as its dialing seat and cannot tell the two
+    apart (`future/0166`);
+  - at `on`, every covered key is listed to every brokered sandbox; SSH
+    can offer keys bound to other destinations before authenticating
+    (`future/0162`).
+- **The cap,** measured at peak 1: the number stands.
+- **Operations:** `remote-gate` from a sandbox needs a `fleet.env` and a
+  staged rsync (`future/0163`), and a proxd restart over the mesh drops
+  the ssh that asked for it (`future/0164`).
+
+*The Codex round on this block and the record (2026-09-28, GPT-6 Astra in
+the Codex TUI; the brief, report and questions are the gitignored
+`.claude/codex-{brief,report,questions}-422.md` in the close worktree):*
+- **The first pass answered BLOCK, with 13 findings.** None was a code
+  defect.
+  - Three were validator escapes, each green while broken: the cap's
+    ordering; a flow join that was unbounded, or borrowed from a later
+    login; and equal-byte host-door traffic.
+  - Ten were text overstatements: the target's admission count read as
+    stream identity; the revocation trail's exact N; a key being listed
+    versus being offered; the destination at identities time; the local
+    unpinned refusal cited for a served-key mismatch; a systemd option;
+    recipe cleanup the transcripts do not show; a headline's dropped
+    qualifiers; the instrument's re-derivation claim; and the ceremony
+    window's scope.
+- **Every finding was fixed on the branch:** `4831a0cf`, the validator,
+  with 13 new self-test mutations and the derivation unchanged; and
+  `4bb0098f`, the text.
+- **The round answered CLEAR at `4bb0098f`.** Its other checks held,
+  including that posture `on` binds for a sandbox's whole life: a disarm is
+  a restart, and no sandbox keeps a registered branch across one.
+- **How the commits landed.** The Codex sandbox keeps `.git` read-only even
+  as a writable root, so the operator authorized an escalation for
+  `git add` and `git commit` only.
 
 ## Evidence plan
 
@@ -1360,7 +2113,7 @@ One new key: leg A's dedicated signing key (decision 9). None in leg B.
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
-| Leg-A signing key (`proxenos-sandbox-mac-dev-<YYYY-MM>`, decision 9): generation and use | Generated in mac-dev's Bitwarden vault; the private half is never on disk | Held by the Bitwarden desktop agent | The operator; declaring sandboxes on mac-dev only through the brokered socket, per signature, only at `on` (decision 2), judged by the per-destination record |
+| Leg-A signing key (`proxenos-sandbox-mac-dev-<YYYY-MM>`, decision 9): generation and use | Generated in mac-dev's Bitwarden vault; the private half is never on disk | Held by the Bitwarden desktop agent | The operator; every brokered sandbox on mac-dev can ASK through the brokered socket (at `on` the identities answer lists every covered key, `future/0162`), but a signature is served only for a destination and user the per-destination record binds, only at `on` (decision 2) — corrected at the close from "declaring sandboxes … only" |
 | Leg-A signing key: backup and recovery | The operator's existing Bitwarden vault backup | Encrypted vault | The operator |
 | Leg-A key authorization at the target | One line in `dustin@odin-dev`'s `authorized_keys` (options `restrict,pty`, a hypothesis), written by the operator before the ceremony | Public key | odin-dev's sshd |
 | Leg-A key revocation | Delete that one line (immediate), and omit the record at the next ceremony | — | The operator |
@@ -1480,6 +2233,27 @@ Also: the ADR 0037 amendment, the invariants deltas, and the
 - **The HCS and Firecracker "frozen `SandboxRegistry`" sentences, and
   `.claude/rules/vm-backends.md`'s two:** a dated note that `create` gained
   the `SshDial` id at gortyn/phase-5, by the operator's ruling of 2026-09-26.
+- **§Capabilities, the tag-27 clause** (added 2026-09-28 by the 5.3
+  security review's U3): "minted two ways, each leaving a `capability.issued`
+  row (its label names the door; the target set is the grant's): the host
+  door (`proxenos-ssh` mints a single-target
+  instance per dial through the session's `CapabilityIssue`, the app-attach
+  pattern), or `recipe_launch` pre-issues ONE session-bound instance over
+  exactly the recipe's declared `<uuid>.mesh` seats (gortyn/5.1 P5-1b),
+  re-checked per CONNECT by the egress `.mesh` branch with `calling_sandbox`
+  set"; its issuance pins gain
+  `a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats`.
+- **The `recipe_launch` bullet** (the §Sandboxing recipe bullets; added
+  2026-09-28, the review's U2 and its light pass): replace "a failed create
+  leaves the (harmless, session-bound) pre-issues uncompensated" with "a
+  failed create REVOKES every pre-issue before the error returns (best
+  effort; session close the backstop); a failure before the create leaves
+  them to cascade at session close"; `harness-recipes.md` §Failure semantics
+  the same, its partial-trail line gaining `capability.revoked` × N.
+- **§Sandboxing, the `network.*` bullet's canonical `NETWORK_DENIAL_REASONS`
+  enumeration** (U6): append `mesh_unavailable`, `mesh_self_target`,
+  `mesh_seat_unpinned`, `mesh_stream_limit` (gortyn/5.1 and 5.3), matching the
+  code set and the proto comment.
 
 ## Considered alternatives (recorded to avoid re-litigation)
 
@@ -1921,6 +2695,31 @@ Its non-blocking notes are folded into P5-3b:
 - fixtures that catch cheaper wrong builds: two seats, a `?` pattern,
   separate exact-only and glob-only cases, the hazard modes, hashed-field
   structure, and exhaustion with a collected and a pending pin.
+
+### Code-complete security review (5.3's ship gate), 2026-09-28 (against `2d00455a`)
+
+The heavy, once-per-phase review, recorded in full in
+[`phase-5-code-security-review.md`](phase-5-code-security-review.md): 28 read-only
+agents (12 lens finders, three of them Fable 5.1; one triage; 15 adversarial
+verifiers). **15 unique findings: no critical, no major; 4 minor, 11 nit.**
+The three boundary lenses (the off-box path, pin writes, an early slot free)
+came back clean. The fixes are on `gortyn/5.3-review-fixes`, each pin proved
+red under a splice of its fix. Two operator rulings, recorded above as dated
+amendments:
+- **U1:** the revoked-authority WARN is once per CAPABILITY and states facts
+  (decision 6, P5-14);
+- **U2:** a failed create revokes `recipe_launch`'s pre-issues (P5-1b); the
+  backend teardown is `future/0155`.
+
+P5-10's list, the invariants delta and P5-11 each gained lines (U2, U3, U5,
+U6, U9); P5-7 gained two residual clauses (U4, U14). The fix diff's own light
+pass (five lenses and a skeptic) upheld 23 findings, all fixed in the same
+commits but one: U1's correction missed P5-14's amendment, which the Codex
+round that followed caught (its Q1; corrected). That round, four rounds to
+CLEAR, found no code defect. It also recorded U8's WARN as an aggregate check (Q2; documented by
+the operator's ruling, no behaviour change) and qualified the guard wording
+to positive lines. The one engine-level shape the light pass surfaced, an
+unattributed revoke that can land without its row, is `future/0156`.
 
 ## References
 

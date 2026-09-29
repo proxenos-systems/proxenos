@@ -1,0 +1,16 @@
+#!/bin/bash
+# gortyn/5 ops window (epoch 26→27 / seq 8→9) — per-seat install read-back (runbook §6.3): the newest TWO rows
+# of each install kind (prior + this ceremony's), the rejected count, tag 98.   readback.sh <tag> <seat>
+set -euo pipefail
+tag="$1"; s="$2"; D="$(cd "$(dirname "$0")" && pwd)"; OUT="$D/readback-$tag-$s.txt"; . "$D/seat.sh"; seat "$s"
+{
+  echo "## read-back $tag $s — $(date -u +%FT%TZ)"
+  for k in mesh.snapshot_installed grant.set_installed grant.set_aging; do
+    echo "-- $k (newest two)"
+    run "$TC --state-dir $SD query-audit --kind $k --limit 10000" | jq -c '.[-2:][] | {sequence, timestamp, payload: (.payload | del(.authority_key_hex))}'
+  done
+  echo "-- grant.set_rejected (total; expect 0)"
+  run "$TC --state-dir $SD query-audit --kind grant.set_rejected --limit 10000" | jq length
+  echo "-- tag 98"
+  run "$TC --state-dir $SD fleet status" | jq -c '{device_uuid, installed_epoch, members: ((.members // []) | length)}'
+} 2>&1 | tee -a "$OUT"

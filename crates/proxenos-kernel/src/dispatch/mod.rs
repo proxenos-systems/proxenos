@@ -45,7 +45,8 @@ use crate::error_codes;
 use crate::jobs::{JobFailure, JobSnapshot, job_state_str};
 use crate::recipe_launch::{RecipeLaunchError, recipe_launch};
 use crate::sandbox_create::{
-    CreateRefusal, SuppliedCapRefusal, check_supplied_capability_value, create_sandbox_in_process,
+    CreateOrigin, CreateRefusal, SuppliedCapRefusal, check_supplied_capability_value,
+    create_sandbox_in_process,
 };
 use crate::{Kernel, KernelError};
 
@@ -98,7 +99,7 @@ mod recipes;
 mod routing;
 mod sandbox;
 mod shared;
-mod ssh;
+pub(crate) mod ssh;
 
 // Re-export the per-subsystem handlers + helpers so `run_dispatch`'s arms
 // (and the cross-submodule helper calls each submodule reaches through its

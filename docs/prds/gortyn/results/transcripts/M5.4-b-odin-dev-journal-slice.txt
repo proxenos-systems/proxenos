@@ -1,0 +1,14 @@
+2026-09-28T15:14:00.304323-07:00 odin systemd[2834]: Stopping proxenos-dogfood.service - Proxenos self-hosted dogfood daemon (selfhost)...
+2026-09-28T15:14:00.324506-07:00 odin systemd[2834]: Stopped proxenos-dogfood.service - Proxenos self-hosted dogfood daemon (selfhost).
+2026-09-28T15:14:00.325573-07:00 odin systemd[2834]: Started proxenos-dogfood.service - Proxenos self-hosted dogfood daemon (selfhost).
+2026-09-28T15:14:00.590121-07:00 odin current[3031106]: 2026-09-28T22:14:00.590109Z  INFO grants: grant plane resolved posture="on" seat="" subject="6cf85aeb-3efc-4d99-abde-856d3fdbe4de" staleness_ceiling_secs=7776000 set_path=/home/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+2026-09-28T15:14:00.610432-07:00 odin current[3031106]: 2026-09-28T22:14:00.610418Z  INFO mesh: mesh_started policy=Production epoch=27 members=8 endpoint_id=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8
+2026-09-28T15:14:12.380515-07:00 odin current[3031106]: 2026-09-28T22:14:12.380494Z  INFO proxenos_sandbox::ssh_plumbing: sandbox ssh plumbing prepared (ssh_config stanza + derived known_hosts) sandbox_id=3bc3a63a-3226-4261-b12e-91e4bc6f442e ordinary=3 pins=6 destinations=["registry.npmjs.org", "github.com", "6060a0f4-f377-446e-bf5f-0258acbb48f4.mesh", "9b412944-0cff-47cc-a1d8-9da529b81d41.mesh"]
+2026-09-28T15:14:12.415244-07:00 odin current[3031106]: 2026-09-28T22:14:12.415232Z  INFO proxenos_sandbox::backend::control_host: control channel established backend="native_linux" sandbox_id=3bc3a63a-3226-4261-b12e-91e4bc6f442e
+2026-09-28T15:14:15.122788-07:00 odin current[3031106]: 2026-09-28T22:14:15.122768Z  INFO proxenos_sandbox::backend::control_channel: control-channel owner: peer closed sandbox_id=3bc3a63a-3226-4261-b12e-91e4bc6f442e
+2026-09-28T15:14:15.122870-07:00 odin current[3031106]: 2026-09-28T22:14:15.122845Z  INFO proxenos_sandbox::backend::supervisor_task: supervisor: wait outcome sandbox_id=3bc3a63a-3226-4261-b12e-91e4bc6f442e init_pid=3031433 outcome="exited"
+2026-09-28T15:14:30.611014-07:00 odin systemd[2834]: Stopping proxenos-dogfood.service - Proxenos self-hosted dogfood daemon (selfhost)...
+2026-09-28T15:14:30.624585-07:00 odin systemd[2834]: Stopped proxenos-dogfood.service - Proxenos self-hosted dogfood daemon (selfhost).
+2026-09-28T15:14:30.625547-07:00 odin systemd[2834]: Started proxenos-dogfood.service - Proxenos self-hosted dogfood daemon (selfhost).
+2026-09-28T15:14:31.040626-07:00 odin current[3032367]: 2026-09-28T22:14:31.040604Z  INFO grants: grant plane resolved posture="off" seat="" subject="6cf85aeb-3efc-4d99-abde-856d3fdbe4de" staleness_ceiling_secs=7776000 set_path=/home/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+2026-09-28T15:14:31.071381-07:00 odin current[3032367]: 2026-09-28T22:14:31.071358Z  INFO mesh: mesh_started policy=Production epoch=27 members=8 endpoint_id=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8

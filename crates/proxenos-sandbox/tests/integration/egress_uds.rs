@@ -333,6 +333,28 @@ async fn arm_sandbox_with_policy(
     h: &Harness,
     policy: NetworkPolicy,
 ) -> (SandboxId, UserId, tokio::task::JoinHandle<()>) {
+    let armed = arm_sandbox_with_dial(h, policy, None).await;
+    (armed.sandbox, armed.user, armed.accept)
+}
+
+/// One armed sandbox: its ids and capabilities, and the accept loop.
+struct Armed {
+    sandbox: SandboxId,
+    user: UserId,
+    session: SessionId,
+    network_policy: CapabilityId,
+    ssh_dial: Option<CapabilityId>,
+    accept: tokio::task::JoinHandle<()>,
+}
+
+/// [`arm_sandbox_with_policy`], plus the `.mesh` branch's pre-issued `SshDial`
+/// over `dial_seats` (gortyn/5.3 P5-2b; `None` registers none), minted as
+/// `recipe_launch` mints it: session-bound, for the sandbox's owner.
+async fn arm_sandbox_with_dial(
+    h: &Harness,
+    policy: NetworkPolicy,
+    dial_seats: Option<&[&str]>,
+) -> Armed {
     let sandbox_id = SandboxId(Uuid::new_v4());
     let (user, session) = seed_user_session(&h.store).await;
     let cap = h
@@ -347,15 +369,51 @@ async fn arm_sandbox_with_policy(
         )
         .await
         .unwrap();
+    let ssh_dial = match dial_seats {
+        None => None,
+        Some(seats) => Some(
+            h.engine
+                .issue(
+                    CapabilityGrant::SshDial {
+                        target_device_uuids: seats.iter().map(|s| s.to_string()).collect(),
+                    },
+                    CapabilityBinding::Session(session),
+                    user,
+                    session,
+                    None,
+                    "egress-test.ssh_dial".into(),
+                )
+                .await
+                .unwrap()
+                .id,
+        ),
+    };
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
     h.attribution
         .register_pid(std::process::id() as i32, sandbox_id)
         .await;
     h.proxy
-        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .register_sandbox_policy(
+            sandbox_id,
+            policy,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(cap.id),
+                ssh_dial,
+            },
+            user,
+            session,
+            None,
+        )
         .await;
     let accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
-    (sandbox_id, user, accept)
+    Armed {
+        sandbox: sandbox_id,
+        user,
+        session,
+        network_policy: cap.id,
+        ssh_dial,
+        accept,
+    }
 }
 
 /// Wait (generously, on the TEST's own clock — never the proxy's) for the
@@ -403,7 +461,17 @@ async fn allowed_connection_tunnels_and_audits() {
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
     h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
-        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .register_sandbox_policy(
+            sandbox_id,
+            policy,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(cap.id),
+                ssh_dial: None,
+            },
+            user,
+            session,
+            None,
+        )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
 
@@ -479,7 +547,17 @@ async fn denied_when_destination_not_in_policy() {
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
     h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
-        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .register_sandbox_policy(
+            sandbox_id,
+            policy,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(cap.id),
+                ssh_dial: None,
+            },
+            user,
+            session,
+            None,
+        )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
 
@@ -651,7 +729,17 @@ async fn denied_when_capability_revoked() {
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
     h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
-        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .register_sandbox_policy(
+            sandbox_id,
+            policy,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(cap.id),
+                ssh_dial: None,
+            },
+            user,
+            session,
+            None,
+        )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
 
@@ -735,7 +823,17 @@ async fn revocation_between_connections_denies_next_and_records_both() {
     seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
     h.attribution.register_pid(store_pid, sandbox_id).await;
     h.proxy
-        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .register_sandbox_policy(
+            sandbox_id,
+            policy,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(cap.id),
+                ssh_dial: None,
+            },
+            user,
+            session,
+            None,
+        )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
 
@@ -1070,4 +1168,377 @@ async fn egress_accept_loop_ends_on_a_fatal_fault_instead_of_spinning() {
         .await
         .expect("a fatal accept fault must end the egress loop, not spin")
         .unwrap();
+}
+
+/// gortyn/5.1 P5-1b (decision 3): the ONE registration every backend runs
+/// carries the owner and the pre-issued `SshDial` id into the proxy's entry
+/// beside the network-policy capability — registration used to drop the
+/// owner, and there was no slot for a second capability.
+#[tokio::test]
+async fn registration_carries_the_owner_and_the_ssh_dial_id() {
+    let h = build_harness().await;
+    let sandbox_id = SandboxId(Uuid::new_v4());
+    let (user, session) = seed_user_session(&h.store).await;
+    let (np, dial) = (
+        proxenos_types::CapabilityId(Uuid::new_v4()),
+        proxenos_types::CapabilityId(Uuid::new_v4()),
+    );
+    h.proxy
+        .register_sandbox_policy(
+            sandbox_id,
+            one_dest_policy(443),
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np),
+                ssh_dial: Some(dial),
+            },
+            user,
+            session,
+            None,
+        )
+        .await;
+    let entry = h
+        .proxy
+        .registered_policy(sandbox_id)
+        .await
+        .expect("registered");
+    assert_eq!(entry.capability_id, np);
+    assert_eq!(entry.ssh_dial_capability_id, Some(dial));
+    assert_eq!(entry.owner, user);
+    assert_eq!(entry.session, session);
+}
+
+// -----------------------------------------------------------------------------
+// gortyn/5.1 P5-2a: the proxy claims the whole `.mesh` suffix. At 5.1 there is
+// no dial seam, so a claimed CONNECT is refused before step 7 and NEVER reaches
+// step 8's `TcpStream::connect` (the system resolver): row 5's whole-request
+// check answers `destination_not_in_policy`, and a request that passes it
+// answers `mesh_unavailable`. Each case registers a policy that ADMITS the
+// request at the policy read (the shape rule lives at the doors, not in the
+// constructors, so these rows build directly), which is what makes the claim
+// — not the policy — the thing under test.
+// -----------------------------------------------------------------------------
+
+const MESH_SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+
+fn mesh_dest(host: &str, ports: &[u16], protocols: &[Protocol]) -> AllowedDestination {
+    AllowedDestination::new(
+        DnsHostPattern::parse(host).unwrap(),
+        ports.to_vec(),
+        protocols.to_vec(),
+    )
+    .unwrap()
+}
+
+/// What one `.mesh` CONNECT produced: the status line, the denial reason
+/// (if denied), and how many `network.connection_allowed` /
+/// `network.connection_closed` rows exist — both zero means step 7, and so
+/// step 8's connect, was never reached.
+struct MeshOutcome {
+    status: String,
+    denied: Option<String>,
+    allowed_rows: usize,
+    closed_rows: usize,
+}
+
+async fn mesh_connect(dests: Vec<AllowedDestination>, host: &str, port: u16) -> MeshOutcome {
+    let h = build_harness().await;
+    let policy = NetworkPolicy::new(dests, false, false, None).unwrap();
+    // The seat's `SshDial`, as a launch pre-issues it, so a request that
+    // passes row 5 also passes 6a and reaches the rung under test.
+    let _armed = arm_sandbox_with_dial(&h, policy, Some(&[MESH_SEAT])).await;
+    let (_client, status) = connect_and_request(&h.socket_path, host, port).await;
+    let denied = if status.contains("403") {
+        let rows = wait_for_kind(&h.audit, "network.connection_denied").await;
+        Some(
+            audit_proto::NetworkConnectionDeniedPayload::decode(rows[0].payload.as_slice())
+                .unwrap()
+                .denial_reason,
+        )
+    } else {
+        None
+    };
+    // A 502 path writes its rows on the same task before returning; give a
+    // splice that reached step 8 the chance to show them.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    MeshOutcome {
+        status,
+        denied,
+        allowed_rows: entries_of_kind(&h.audit, "network.connection_allowed")
+            .await
+            .len(),
+        closed_rows: entries_of_kind(&h.audit, "network.connection_closed")
+            .await
+            .len(),
+    }
+}
+
+fn assert_refused(case: &str, outcome: &MeshOutcome, reason: &str) {
+    assert!(
+        outcome.status.contains("403"),
+        "{case}: 403, never step 8's 502; got {:?}",
+        outcome.status
+    );
+    assert_eq!(outcome.denied.as_deref(), Some(reason), "{case}");
+    assert_eq!(
+        (outcome.allowed_rows, outcome.closed_rows),
+        (0, 0),
+        "{case}: refused before step 7, so no connect was attempted"
+    );
+}
+
+/// The resolver-never rows (P5-2a's first pin): a non-uuid `.mesh`, a
+/// `.mesh:2222`, an `Https`-labelled `.mesh` host, and the trailing-dot forms
+/// `<uuid>.mesh.` and `<UUID>.MESH.` that `matches` admits — each admitted by
+/// its registered policy, each refused before any connect with its exact
+/// reason. Without the claim every row reaches `TcpStream::connect`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mesh_connect_never_reaches_the_resolver() {
+    let seat = format!("{MESH_SEAT}.mesh");
+    let upper = format!("{}.MESH.", MESH_SEAT.to_ascii_uppercase());
+    let cases: Vec<(&str, Vec<AllowedDestination>, String, u16, &str)> = vec![
+        (
+            "a non-uuid label",
+            vec![mesh_dest("odin-dev.mesh", &[], &[Protocol::Ssh])],
+            "odin-dev.mesh".into(),
+            22,
+            "destination_not_in_policy",
+        ),
+        (
+            "port 2222",
+            vec![mesh_dest(&seat, &[2222], &[Protocol::Ssh])],
+            seat.clone(),
+            2222,
+            "destination_not_in_policy",
+        ),
+        (
+            "an https label on 22",
+            vec![mesh_dest(&seat, &[22], &[Protocol::Https])],
+            seat.clone(),
+            22,
+            "destination_not_in_policy",
+        ),
+        (
+            "the FQDN dot",
+            vec![mesh_dest(&seat, &[], &[Protocol::Ssh])],
+            format!("{seat}."),
+            22,
+            "mesh_unavailable",
+        ),
+        (
+            "uppercase with the FQDN dot",
+            vec![mesh_dest(&seat, &[], &[Protocol::Ssh])],
+            upper,
+            22,
+            "mesh_unavailable",
+        ),
+        (
+            "the canonical seat",
+            vec![mesh_dest(&seat, &[22], &[Protocol::Ssh])],
+            seat.clone(),
+            22,
+            "mesh_unavailable",
+        ),
+    ];
+    for (case, dests, host, port, reason) in cases {
+        let outcome = mesh_connect(dests, &host, port).await;
+        assert_refused(case, &outcome, reason);
+    }
+}
+
+/// Row 5 judges the WHOLE request and the WHOLE policy (the Codex review's
+/// Q4): each row is admitted at the policy read yet refused with EXACTLY
+/// `destination_not_in_policy` — a request that passed row 5 would answer
+/// `mesh_unavailable`, so the reason discriminates a host-only check. A
+/// policy holding ANY malformed `.mesh` row refuses every `.mesh` CONNECT,
+/// the valid seat's included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn row_five_refuses_a_mesh_request_short_of_the_whole_check() {
+    let seat = format!("{MESH_SEAT}.mesh");
+    let cases: Vec<(&str, Vec<AllowedDestination>, u16)> = vec![
+        (
+            "[Https] on 22",
+            vec![mesh_dest(&seat, &[22], &[Protocol::Https])],
+            22,
+        ),
+        (
+            "[Ssh] on 2222",
+            vec![mesh_dest(&seat, &[2222], &[Protocol::Ssh])],
+            2222,
+        ),
+        (
+            "a *.mesh glob admitting the seat",
+            vec![mesh_dest("*.mesh", &[], &[Protocol::Ssh])],
+            22,
+        ),
+        (
+            "a valid seat beside a malformed row",
+            vec![
+                mesh_dest(&seat, &[], &[Protocol::Ssh]),
+                mesh_dest("odin-dev.mesh", &[], &[Protocol::Ssh]),
+            ],
+            22,
+        ),
+    ];
+    for (case, dests, port) in cases {
+        let outcome = mesh_connect(dests, &seat, port).await;
+        assert_refused(case, &outcome, "destination_not_in_policy");
+    }
+}
+
+// -----------------------------------------------------------------------------
+// gortyn/5.3 P5-2b: row 6a, the per-CONNECT `SshDial` re-check. Each refusal is
+// a 403 before step 7 (a `denied` row, never `allowed`). A request that passes
+// 6a reaches 6b, which answers `mesh_unavailable` in this rig (no seam is
+// installed), so that reason is the rung's "admitted" marker here.
+// -----------------------------------------------------------------------------
+
+/// A second seat, for the exact-seat pins.
+const MESH_SEAT_2: &str = "7e2b9c1d-3f4a-4b5c-8d6e-9f0a1b2c3d4e";
+
+/// A policy declaring each seat as its own well-formed `[Ssh]` row.
+fn seats_policy(seats: &[&str]) -> NetworkPolicy {
+    NetworkPolicy::new(
+        seats
+            .iter()
+            .map(|seat| mesh_dest(&format!("{seat}.mesh"), &[], &[Protocol::Ssh]))
+            .collect(),
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+/// One `.mesh` CONNECT on an ARMED harness: the status line, the NEWEST
+/// denial's reason, and the running `allowed` count — so a test can drive
+/// several CONNECTs through one sandbox.
+async fn mesh_connect_on(h: &Harness, seat: &str) -> MeshOutcome {
+    let denied_before = entries_of_kind(&h.audit, "network.connection_denied")
+        .await
+        .len();
+    let (_client, status) = connect_and_request(&h.socket_path, &format!("{seat}.mesh"), 22).await;
+    let denied = if status.contains("403") {
+        let rows = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let rows = entries_of_kind(&h.audit, "network.connection_denied").await;
+                if rows.len() > denied_before {
+                    return rows;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the denial row lands");
+        let newest = rows.iter().max_by_key(|e| e.sequence).unwrap();
+        Some(
+            audit_proto::NetworkConnectionDeniedPayload::decode(newest.payload.as_slice())
+                .unwrap()
+                .denial_reason,
+        )
+    } else {
+        None
+    };
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    MeshOutcome {
+        status,
+        denied,
+        allowed_rows: entries_of_kind(&h.audit, "network.connection_allowed")
+            .await
+            .len(),
+        closed_rows: entries_of_kind(&h.audit, "network.connection_closed")
+            .await
+            .len(),
+    }
+}
+
+/// No `SshDial` registered: the policy declares a seat that nothing
+/// authorizes dialing — `policy_disagrees_with_capability`, before step 7.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn row_6a_refuses_a_seat_with_no_registered_ssh_dial() {
+    let h = build_harness().await;
+    let _armed = arm_sandbox_with_dial(&h, seats_policy(&[MESH_SEAT]), None).await;
+    let outcome = mesh_connect_on(&h, MESH_SEAT).await;
+    assert_refused(
+        "no SshDial registered",
+        &outcome,
+        "policy_disagrees_with_capability",
+    );
+}
+
+/// The required value is EXACTLY `SshDial{[that seat]}`: a policy declaring
+/// K and K2, with the dial authority for K only, refuses K2 at 6a (the
+/// engine's `grant_exceeded` → `policy_disagrees_with_capability`) and admits
+/// K. An empty required set would pass K2 — every `SshDial` covers the
+/// lattice bottom (the P4-34b red).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn row_6a_requires_exactly_the_requested_seat() {
+    let h = build_harness().await;
+    let _armed = arm_sandbox_with_dial(
+        &h,
+        seats_policy(&[MESH_SEAT, MESH_SEAT_2]),
+        Some(&[MESH_SEAT]),
+    )
+    .await;
+    let other = mesh_connect_on(&h, MESH_SEAT_2).await;
+    assert_refused(
+        "a dial authority for another seat",
+        &other,
+        "policy_disagrees_with_capability",
+    );
+    let own = mesh_connect_on(&h, MESH_SEAT).await;
+    assert_refused("the declared seat passes 6a", &own, "mesh_unavailable");
+}
+
+/// A revoked `SshDial` refuses the NEXT CONNECT, with the `NetworkPolicy`
+/// beside it still live: 6a is its own per-CONNECT re-check, never cached
+/// from create or from the previous CONNECT. The engine's check carries the
+/// sandbox (`calling_sandbox`), so the dial authority's `capability.checked`
+/// row names it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn row_6a_refuses_the_next_connect_once_the_ssh_dial_is_revoked() {
+    let h = build_harness().await;
+    let policy = seats_policy(&[MESH_SEAT]);
+    let armed = arm_sandbox_with_dial(&h, policy.clone(), Some(&[MESH_SEAT])).await;
+    let dial = armed.ssh_dial.expect("minted");
+
+    let before = mesh_connect_on(&h, MESH_SEAT).await;
+    assert_refused("before the revocation", &before, "mesh_unavailable");
+    let checked = entries_of_kind(&h.audit, "capability.checked").await;
+    let dial_check = checked
+        .iter()
+        .find(|e| {
+            audit_proto::CapabilityCheckedPayload::decode(e.payload.as_slice())
+                .unwrap()
+                .capability_id
+                == dial.0.to_string()
+        })
+        .expect("6a checked the dial authority");
+    assert_eq!(
+        dial_check.actor_sandbox,
+        Some(armed.sandbox),
+        "calling_sandbox is set"
+    );
+    assert_eq!(dial_check.actor_session, Some(armed.session));
+
+    h.engine
+        .revoke(dial, "test revocation".into(), armed.session)
+        .await
+        .unwrap();
+    let after = mesh_connect_on(&h, MESH_SEAT).await;
+    assert_refused("after the revocation", &after, "capability_revoked");
+
+    // The NetworkPolicy was never touched: row 6 still passes it.
+    h.engine
+        .check(
+            armed.network_policy,
+            &CapabilityGrant::NetworkPolicy(policy),
+            proxenos_capabilities::CheckContext {
+                calling_task: None,
+                calling_session: Some(armed.session),
+                calling_sandbox: Some(armed.sandbox),
+                operation_summary: "the policy is still live".into(),
+            },
+        )
+        .await
+        .expect("the NetworkPolicy stays live");
 }

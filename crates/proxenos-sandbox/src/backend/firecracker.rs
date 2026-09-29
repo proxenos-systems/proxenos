@@ -75,7 +75,7 @@ use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::{Connection, PeerInfo};
 use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
-use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -396,6 +396,11 @@ pub struct FirecrackerBackendDeps {
     /// derived files ride the `SshClientFiles` control frame instead of
     /// the control-directory bind.
     pub operator_known_hosts: Vec<PathBuf>,
+    /// The host's pin store, read per declared fleet seat at create
+    /// (gortyn/5.2 P5-3b): the guest's ONLY positive `known_hosts` source for
+    /// a `.mesh` destination, kept apart from `operator_known_hosts`. `None`
+    /// (tests) reads as a pin-store fault for every declared seat.
+    pub seat_pins: Option<crate::SeatPinLookup>,
 }
 
 impl std::fmt::Debug for FirecrackerBackendDeps {
@@ -424,6 +429,8 @@ pub struct FirecrackerBackend {
     agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
     /// See [`FirecrackerBackendDeps::operator_known_hosts`].
     operator_known_hosts: Vec<PathBuf>,
+    /// See the deps field of the same name.
+    seat_pins: Option<crate::SeatPinLookup>,
     active_vms: Arc<RwLock<HashMap<SandboxId, ActiveVm>>>,
     /// Monotonically-increasing CID allocator. Starts at 3 (CIDs 0,
     /// 1, 2 are reserved: any, loopback, host). Process-local; daemon
@@ -490,6 +497,7 @@ impl FirecrackerBackend {
             inference: deps.inference,
             agent: deps.agent,
             operator_known_hosts: deps.operator_known_hosts,
+            seat_pins: deps.seat_pins,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             next_cid: Arc::new(AtomicU32::new(3)),
             control: ControlHost::new("native_linux_vm", deps.audit, deps.broker),
@@ -577,7 +585,7 @@ impl FirecrackerBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress_caps: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
         self.create_with_placement(
             pass,
@@ -585,7 +593,7 @@ impl FirecrackerBackend {
             owner,
             owning_task,
             by_session,
-            network_policy_cap,
+            egress_caps,
             super::fc_cgroup::place_vmm,
         )
         .await
@@ -599,7 +607,7 @@ impl FirecrackerBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress_caps: crate::EgressCapabilities,
         place: F,
     ) -> Result<Sandbox, SandboxError>
     where
@@ -696,6 +704,7 @@ impl FirecrackerBackend {
             &spec.networking,
             agent.is_some(),
             &self.operator_known_hosts,
+            self.seat_pins.as_ref(),
         )?;
 
         // `egress_wired` also gates the policy registration + the `_52001`
@@ -1051,7 +1060,7 @@ impl FirecrackerBackend {
             backend_handle: Some(handle.format()),
             effective_cpu_millicores,
             label: spec.label.clone(),
-            network_policy_capability_id: network_policy_cap,
+            network_policy_capability_id: egress_caps.network_policy,
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
@@ -1102,10 +1111,15 @@ impl FirecrackerBackend {
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
             (&self.egress, &spec.networking)
         {
-            let np_cap = network_policy_cap
-                .expect("DnsAllowList sandbox reached create without a network-policy capability");
             egress
-                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy.clone(),
+                    egress_caps,
+                    owner,
+                    by_session,
+                    None,
+                )
                 .await;
         }
 
@@ -1919,6 +1933,7 @@ mod tests {
             inference: None,
             agent: None,
             operator_known_hosts: Vec::new(),
+            seat_pins: None,
         }));
         BackendRig {
             backend,
@@ -2091,7 +2106,7 @@ mod tests {
                 user,
                 None,
                 session,
-                None,
+                crate::EgressCapabilities::default(),
                 move |id, pid, memory| {
                     *capture.lock().unwrap() = Some((id, pid, None));
                     if !partial {

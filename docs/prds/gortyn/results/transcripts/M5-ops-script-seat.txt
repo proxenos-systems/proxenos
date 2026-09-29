@@ -1,0 +1,11 @@
+# sourced: seat <name> → sets run(), TC, SD for the four proxd seats (5-ops window)
+seat() {
+  case "$1" in
+    mac-dev) run() { bash -c "$1"; }; SD=~/.proxenos/selfhost/state ;;
+    odin-dev) run() { ssh -o BatchMode=yes odin-dev "$1"; }; SD=/home/dustin/.proxenos/selfhost/state ;;
+    frigg) run() { ssh -o BatchMode=yes frigg-mesh "$1"; }; SD=/var/home/core/.proxenos/selfhost/state ;;
+    fulla) run() { ssh -o BatchMode=yes fulla-mesh "$1"; }; SD=/Users/proxenos/.proxenos/selfhost/state ;;
+    *) echo "unknown seat $1" >&2; return 2 ;;
+  esac
+  TC="$SD/../bin/test-client"
+}

@@ -24,6 +24,7 @@ pub mod jobs;
 pub mod recipe_launch;
 mod sandbox_create;
 pub mod ssh;
+pub mod ssh_egress;
 
 pub use dispatch::handle_connection;
 pub use error::KernelError;

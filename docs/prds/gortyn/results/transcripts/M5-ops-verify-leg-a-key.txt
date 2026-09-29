@@ -1,0 +1,14 @@
+# verify leg-A key from the mac-dev host — 2026-09-28T21:13:06Z
+debug1: Executing proxy command: exec "/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh" --state-dir "/Users/dustin/.proxenos/selfhost/state" dial "c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh"
+debug1: load_hostkeys: fopen /Users/dustin/.ssh/known_hosts2: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts2: No such file or directory
+debug1: load_hostkeys: fopen /Users/dustin/.ssh/known_hosts2: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts: No such file or directory
+debug1: load_hostkeys: fopen /etc/ssh/ssh_known_hosts2: No such file or directory
+debug1: Offering public key: ./proxenos-sandbox-mac-dev-2026-09.pub ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw explicit agent
+debug1: Server accepts key: ./proxenos-sandbox-mac-dev-2026-09.pub ED25519 SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw explicit agent
+Authenticated to c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh (via proxy) using "publickey".
+debug1: Sending command: echo REMOTE_OK $(hostname) $(id -un)
+REMOTE_OK odin dustin
+exit=

@@ -257,7 +257,9 @@ live in [`harness-recipes.md`](harness-recipes.md)):
 
 The full normative text lives in
 [`invariants.md`](invariants.md#inference-endpoint-v10phase-7); the headlines:
-the egress proxy is not on the inference path and is never modified; client
+the egress proxy is not on the inference path and is never modified for
+inference (the proxy's own egress features do change it — invariants.md's
+dated scoping note); client
 auth dies at ingress (backend auth only via the bind-time resolver narrowing,
 consumer set append-only at three); the model rewrite is the only BODY
 mutation — bodies otherwise verbatim both directions, while headers are

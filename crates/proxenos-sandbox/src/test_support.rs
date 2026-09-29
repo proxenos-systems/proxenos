@@ -11,6 +11,8 @@
 //! daemon's default level" is a STOP condition of that batch.
 
 #[cfg(unix)]
+use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::sync::Mutex;
 
 /// Capture actual events emitted under one tracing target, with their level
@@ -19,8 +21,15 @@ use std::sync::Mutex;
 #[cfg(unix)] // its users are the Unix accept-loop tests
 pub(crate) struct SandboxEvents {
     target: &'static str,
-    events: Mutex<Vec<(tracing::Level, String)>>,
+    /// Each event's level, `sandbox_id`, and every field by name (`message`
+    /// included) — for a test that pins what a line SAYS, not only that it
+    /// was logged. One lock, so level and fields always pair.
+    events: Mutex<Vec<Recorded>>,
 }
+
+/// One recorded event: its level, its `sandbox_id`, and every field by name.
+#[cfg(unix)]
+type Recorded = (tracing::Level, String, BTreeMap<&'static str, String>);
 
 #[cfg(unix)]
 impl SandboxEvents {
@@ -30,6 +39,12 @@ impl SandboxEvents {
         let target = tests_module_path
             .strip_suffix("::tests")
             .expect("call from inside a `tests` module");
+        Self::for_target(target)
+    }
+
+    /// Record events whose target is exactly `target` — for a test module
+    /// that is not the emitting module's own `tests` child.
+    pub(crate) fn for_target(target: &'static str) -> Self {
         Self {
             target,
             events: Mutex::new(Vec::new()),
@@ -38,7 +53,29 @@ impl SandboxEvents {
 
     /// Every recorded `(level, sandbox_id)` pair, in emission order.
     pub(crate) fn snapshot(&self) -> Vec<(tracing::Level, String)> {
-        self.events.lock().unwrap().clone()
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(level, sandbox, _)| (*level, sandbox.clone()))
+            .collect()
+    }
+
+    /// The fields of every recorded event at `level` for `sandbox`, in
+    /// emission order. String values are recorded raw, anything else by
+    /// `Debug`.
+    pub(crate) fn fields_for(
+        &self,
+        level: tracing::Level,
+        sandbox: &str,
+    ) -> Vec<BTreeMap<&'static str, String>> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(l, id, _)| *l == level && id == sandbox)
+            .map(|(_, _, fields)| fields.clone())
+            .collect()
     }
 }
 
@@ -54,20 +91,24 @@ impl tracing::Subscriber for SandboxEvents {
     fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
     fn event(&self, event: &tracing::Event<'_>) {
         #[derive(Default)]
-        struct SandboxField(String);
-        impl tracing::field::Visit for SandboxField {
+        struct Fields(BTreeMap<&'static str, String>);
+        impl tracing::field::Visit for Fields {
+            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                self.0.insert(field.name(), value.to_owned());
+            }
             fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-                if field.name() == "sandbox_id" {
-                    self.0 = format!("{value:?}");
-                }
+                self.0.insert(field.name(), format!("{value:?}"));
             }
         }
-        let mut sandbox = SandboxField::default();
-        event.record(&mut sandbox);
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        // `sandbox_id` is recorded by `Display` (`%`), which reaches the
+        // visitor as `record_debug` of the displayed value.
+        let sandbox = fields.0.get("sandbox_id").cloned().unwrap_or_default();
         self.events
             .lock()
             .unwrap()
-            .push((*event.metadata().level(), sandbox.0));
+            .push((*event.metadata().level(), sandbox, fields.0));
     }
     fn enter(&self, _: &tracing::span::Id) {}
     fn exit(&self, _: &tracing::span::Id) {}

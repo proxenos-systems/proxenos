@@ -45,7 +45,7 @@ use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::{Connection, PeerInfo};
 use proxenos_proto::audit::SandboxCreatedPayload;
-use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
@@ -265,6 +265,11 @@ pub struct NativeLinuxBackendDeps {
     /// `~/.ssh/known_hosts` and `/etc/ssh/ssh_known_hosts`; a missing
     /// file is an empty source. Empty disables the derivation (tests).
     pub operator_known_hosts: Vec<PathBuf>,
+    /// The host's pin store, read per declared fleet seat at create
+    /// (gortyn/5.2 P5-3b): the guest's ONLY positive `known_hosts` source for
+    /// a `.mesh` destination, kept apart from `operator_known_hosts`. `None`
+    /// (tests) reads as a pin-store fault for every declared seat.
+    pub seat_pins: Option<crate::SeatPinLookup>,
 }
 
 impl std::fmt::Debug for NativeLinuxBackendDeps {
@@ -296,6 +301,8 @@ pub struct NativeLinuxBackend {
     inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
     agent: Option<Arc<dyn crate::agent::AgentConnectionSink>>,
     operator_known_hosts: Vec<PathBuf>,
+    /// See the deps field of the same name.
+    seat_pins: Option<crate::SeatPinLookup>,
     active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
     /// The shared control-channel state (nonces, pending
     /// credentials, live channels, exec-id allocator) —
@@ -334,6 +341,7 @@ impl NativeLinuxBackend {
             inference: deps.inference,
             agent: deps.agent,
             operator_known_hosts: deps.operator_known_hosts,
+            seat_pins: deps.seat_pins,
             active: Arc::new(RwLock::new(HashMap::new())),
             control: ControlHost::new("native_linux", deps.audit, deps.broker),
         }
@@ -393,7 +401,7 @@ impl NativeLinuxBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
-        network_policy_cap: Option<CapabilityId>,
+        egress_caps: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
         // gortyn/4.3: the gate's ORDER is unchanged and so is every local
         // refusal; the mount's forward target goes to the sink so it answers
@@ -587,6 +595,7 @@ impl NativeLinuxBackend {
                 &spec.networking,
                 agent_channel.is_some(),
                 &self.operator_known_hosts,
+                self.seat_pins.as_ref(),
             )
         {
             if let Err(e) = crate::ssh_plumbing::write_plumbing(&control_socket_dir, &plumbing) {
@@ -689,7 +698,7 @@ impl NativeLinuxBackend {
             backend_handle: Some(init_pid.to_string()),
             effective_cpu_millicores: spec.limits.cpu_millicores,
             label: spec.label.clone(),
-            network_policy_capability_id: network_policy_cap,
+            network_policy_capability_id: egress_caps.network_policy,
             network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
@@ -813,7 +822,7 @@ impl NativeLinuxBackend {
         //
         // v1.0/3.7: the authorizing capability is the `NetworkPolicy`
         // capability the create-time gate already validated against this
-        // spec's requested policy (`network_policy_cap`), NOT the
+        // spec's requested policy (`egress_caps.network_policy`), NOT the
         // `SandboxLifecycle` `pass`. The proxy re-checks it as a
         // `NetworkPolicy` grant on every connection, so the allow path
         // now passes (the deny path was already live in 3.4/3.5). The
@@ -822,10 +831,15 @@ impl NativeLinuxBackend {
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
             (&self.egress, &spec.networking)
         {
-            let np_cap = network_policy_cap
-                .expect("DnsAllowList sandbox reached create without a network-policy capability");
             egress
-                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy.clone(),
+                    egress_caps,
+                    owner,
+                    by_session,
+                    None,
+                )
                 .await;
         }
 
@@ -1669,6 +1683,7 @@ mod tests {
     use crate::{ResourceLimits, WasiFeatures};
     use proxenos_capabilities::CredentialOperation;
     use proxenos_proto::ipc;
+    use proxenos_types::CapabilityId;
     use proxenos_types::HandleId;
 
     fn a_handle_id() -> HandleId {
@@ -1922,6 +1937,7 @@ mod tests {
             inference: None,
             agent: None,
             operator_known_hosts: Vec::new(),
+            seat_pins: None,
         }));
         (backend, tmp, store)
     }
@@ -2100,6 +2116,7 @@ mod tests {
             inference: None,
             agent,
             operator_known_hosts: Vec::new(),
+            seat_pins: None,
         }));
         (backend, tmp, store, pass, user.id, session.id, cap.id)
     }
@@ -2182,7 +2199,17 @@ mod tests {
             .as_ref()
             .expect("fixture wires an egress proxy");
         egress
-            .register_sandbox_policy(sandbox_id, policy, cap, session, None)
+            .register_sandbox_policy(
+                sandbox_id,
+                policy,
+                crate::EgressCapabilities {
+                    network_policy: Some(cap),
+                    ssh_dial: None,
+                },
+                owner,
+                session,
+                None,
+            )
             .await;
         assert!(
             egress.is_registered(sandbox_id).await,
@@ -2433,7 +2460,14 @@ mod tests {
                 teardown_fixture_with_agent(Some(sink.clone())).await;
             let spec = gate_spec(vec![Mount::DaemonSocket, gate_agent_mount(forward)]);
             let err = backend
-                .create(pass, spec, user, None, session, None)
+                .create(
+                    pass,
+                    spec,
+                    user,
+                    None,
+                    session,
+                    crate::EgressCapabilities::default(),
+                )
                 .await
                 .expect_err(&format!("{label}: expected a typed refusal"));
             assert!(
@@ -2464,7 +2498,14 @@ mod tests {
                 teardown_fixture_with_agent(Some(sink.clone())).await;
             let spec = gate_spec(vec![gate_agent_mount(forward)]);
             let err = backend
-                .create(pass, spec, user, None, session, None)
+                .create(
+                    pass,
+                    spec,
+                    user,
+                    None,
+                    session,
+                    crate::EgressCapabilities::default(),
+                )
                 .await
                 .expect_err("expected a typed refusal");
             assert!(

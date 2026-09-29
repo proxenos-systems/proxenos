@@ -25,7 +25,8 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
   behind the frozen registry — one external micro-VM per sandbox; its
-  reconcile is identity-checked `killpg` then orphan; no `unsafe`.
+  reconcile is identity-checked `killpg` then orphan; no `unsafe`. (2026-09-28:
+  `create` gained the `SshDial` id, gortyn/phase-5 — by recorded ruling.)
 - Writable host `Bind`s ride the in-daemon 9p share plane (rw-only, ro refused
   typed); each connection serves on a dedicated landlocked thread — the SOLE
   fs boundary, refused at create where landlock cannot be ARMED (the LSM's
@@ -51,8 +52,9 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 
 ### Windows native sandbox — HCS Linux-UVM
 - One Hyper-V micro-VM per sandbox via HCS behind the frozen registry (ADR
-  0013, the AVF twin); three per-UVM HvSocket ports mirror the vsock split;
-  `proxenos-hcs` is the sole NEW allowed-`unsafe` crate (Windows-only).
+  0013, the AVF twin; 2026-09-28: `create` gained the `SshDial` id, gortyn/5);
+  three per-UVM HvSocket ports mirror the vsock split; `proxenos-hcs` is the
+  sole NEW allowed-`unsafe` crate (Windows-only).
 - Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS —
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
   a scoped named pipe; HvSocket bind is SDDL-principal-gated.

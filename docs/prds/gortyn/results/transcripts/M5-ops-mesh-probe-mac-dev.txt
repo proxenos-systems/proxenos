@@ -1,0 +1,11 @@
+# .mesh probe — mac-dev — 2026-09-28T21:17:57Z
+sqlite | 3.54.0
+recipes_total | 6
+recipes_mesh_bytes | 0
+recipes_mesh_text | 0
+recipes_ctrl_github_bytes | 6
+recipes_ctrl_github_text | 6
+np_total(all|active) | 69 | 0
+np_mesh_bytes(all|active) | 0 | 0
+np_ctrl_github_bytes | 69
+ssh_dial(all|active) | 8078 | 18

@@ -589,6 +589,17 @@ pub const NETWORK_DENIAL_REASONS: &[&str] = &[
     "dns_resolution_failed",
     "destination_unreachable",
     "internal",
+    // gortyn/5.1 P5-2a: a `.mesh` CONNECT that passed the policy has no
+    // seam to dial through (the mesh dialer unset, or before gortyn/5.3).
+    "mesh_unavailable",
+    // gortyn/5.3 P5-2c: the `.mesh` branch's local rungs, each refused
+    // before `allowed` with no mesh contact — the target is this seat's own
+    // device; the host's pin store holds no key for the seat.
+    "mesh_self_target",
+    "mesh_seat_unpinned",
+    // gortyn/5.3 P5-7: the sandbox already holds its cap of concurrent
+    // `.mesh` streams (`MESH_STREAM_LIMIT`).
+    "mesh_stream_limit",
 ];
 
 /// Append-only reason-string set for

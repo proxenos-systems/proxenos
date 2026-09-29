@@ -1084,3 +1084,85 @@ async fn agent_forward_create_checks_the_tag_29_capability_against_its_own_targe
     drop(conn);
     h.shutdown().await;
 }
+
+/// gortyn/5.1 P5-12 (decision 3): fleet seats are recipe-only. A raw create
+/// whose policy carries a `.mesh` row is refused `bad_request` before any
+/// backend work — even a WELL-FORMED seat, under a `NetworkPolicy`
+/// capability that `IssueCapability` minted for exactly that policy — and a
+/// raw create of the same policy without the row is unchanged. (The same
+/// seat through `recipe_launch` at `on`:
+/// `recipe_launch::a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats`.)
+#[tokio::test]
+async fn raw_create_refuses_a_fleet_seat_destination() {
+    use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+
+    let github = AllowedDestination::new(
+        DnsHostPattern::parse("github.com").unwrap(),
+        vec![],
+        vec![Protocol::Ssh],
+    )
+    .unwrap();
+    let seat = AllowedDestination::new(
+        DnsHostPattern::parse("c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh").unwrap(),
+        vec![],
+        vec![Protocol::Ssh],
+    )
+    .unwrap();
+    let raw =
+        |dests: Vec<AllowedDestination>| NetworkPolicy::new(dests, false, false, None).unwrap();
+    let frame = |req_id: u64, np_cap: &str, policy: NetworkPolicy| {
+        let mut spec = spec("raw");
+        spec.networking = NetworkingMode::DnsAllowList(policy);
+        proto::ClientFrame {
+            request_id: req_id,
+            body: Some(proto::client_frame::Body::SandboxCreate(
+                proto::SandboxCreateRequest {
+                    spec_payload: sandbox_codec::encode_spec(&spec),
+                    owning_task: String::new(),
+                    lifecycle_capability_id: lifecycle.clone(),
+                    network_policy_capability_id: np_cap.into(),
+                },
+            )),
+        }
+    };
+
+    let with_seat = raw(vec![github.clone(), seat]);
+    let np_cap = wire_issue(
+        &mut conn,
+        3,
+        &CapabilityGrant::NetworkPolicy(with_seat.clone()),
+        "np-with-seat",
+    )
+    .await;
+    conn.send(&frame(4, &np_cap, with_seat)).await.unwrap();
+    let msg = expect_error(&mut conn, 4, error_codes::BAD_REQUEST).await;
+    assert_eq!(
+        msg,
+        "fleet-seat (.mesh) destinations are recipe-only: declare the seat in a recipe and \
+         launch it with recipe_launch"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty(), "nothing created");
+
+    let without = raw(vec![github]);
+    let np_cap = wire_issue(
+        &mut conn,
+        5,
+        &CapabilityGrant::NetworkPolicy(without.clone()),
+        "np-plain",
+    )
+    .await;
+    conn.send(&frame(6, &np_cap, without)).await.unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::SandboxCreate(_)) => {}
+        other => panic!("a raw create without a seat is unchanged, got {other:?}"),
+    }
+    assert_eq!(fake.creates.lock().unwrap().len(), 1);
+
+    drop(conn);
+    h.shutdown().await;
+}

@@ -11,6 +11,7 @@ mod credentials;
 mod grant_ledger;
 mod handshake;
 mod jobs;
+mod mesh_branch;
 mod pools;
 mod recipe_dispatch;
 mod recipe_launch;

@@ -28,18 +28,17 @@ Maintainer notes (stripped from agent context; visible on Read):
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Open: none** — gortyn phases 1–4 CLOSED (`0.24.0`–`0.27.0`;
-`docs/prds/gortyn/`); gortyn/phase-5 (sandbox → mesh SSH) is PLANNED
-(decisions locked 2026-09-26, nothing built), and the live factor channel
-(ADR 0034) the candidate after it.
-Fleet at epoch 26 / grant seq 8 / 8 members, proxd seats loopback-only behind
+**Open: none** — gortyn phases 1–5 CLOSED (`0.24.0`–`0.28.0`;
+`docs/prds/gortyn/`); the live factor channel (ADR 0034) the next candidate,
+unplanned.
+Fleet at epoch 27 / grant seq 9 / 8 members, proxd seats loopback-only behind
 the mesh (the Windows seats still answer on :22); enforcement `on` at mac-dev
 — STANDING — off elsewhere, so the certs-only re-mint before the certs lapse
-2026-10-24 (owed by 2026-10-17; the six standing grants 2026-12-20) is
+2026-10-28 (owed by 2026-10-21; the eight standing grants 2026-12-20) is
 load-bearing: under `on` a lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **60**; workspace version **0.27.2** (a patch:
-iroh 1.2.0, vendored with the path-open-spin dedup). Closed phases:
+Registered audit kinds total **60**; workspace version **0.28.0** (the
+gortyn/phase-5 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
 
@@ -252,13 +251,14 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
   files ride tag 17; HCS refuses typed); no idle deadline by decision.
-- Egress is the only off-box BYTE STREAM — the one exception is the
-  spec-declared, tag-29-gated, message-typed agent-forward door (gortyn/4.3)
-  — **CONNECT-passthrough only** for every declared protocol (the label is a
-  declaration; host+port enforced — ADR 0037); MITM refused (`future/0013`).
+- Egress is the only off-box BYTE STREAM (except the spec-declared, tag-29-gated
+  message-typed agent-forward door): **CONNECT-passthrough only**, host+port
+  enforced, labels declared (ADR 0037), MITM refused (`future/0013`); a seat
+  `<uuid>.mesh` rides it by membership, never DNS, `SshDial`-gated.
 - Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
   daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
-  (all four backends), held for the connection's whole life.
+  (all four backends), held for the connection's whole life; a `.mesh`
+  CONNECT a third time, per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1).
 - macOS vsock splits control (52000) from data (52001 egress · 52002
   inference · 52007 SSH agent, ONE number shared with Firecracker's mux); a
   further data-plane port needs the same documented justification.
@@ -305,9 +305,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   neutrality-pinned per ADR 0017.
 - `calibrate_pool` (tag 86) is throughput's only writer and the one
   dispatch-reachable `resolve_for_daemon` caller.
-- The egress proxy is NOT on the inference path and is never modified; client
-  auth dies at ingress; the model rewrite is the ONLY body mutation; NO
-  mid-stream failover; `RouterState` counters balance on every exit path.
+- The egress proxy is NOT on the inference path and is never modified for
+  inference; client auth dies at ingress; the model rewrite is the ONLY body
+  mutation; NO mid-stream failover; `RouterState` counters balance on every
+  exit path.
 - The per-sandbox inference channel exists iff the recipe targets
   `proxenos://broker` (fail-closed on both backends); the host listener is
   loopback-only, no caller auth by design, gated only by the Origin/Host

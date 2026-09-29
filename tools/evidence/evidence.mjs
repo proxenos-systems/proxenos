@@ -87,10 +87,22 @@ function loadRegistry(repo, scope) {
   return reg;
 }
 
+// A record's own PRD and item grammar, else the registry's: one results
+// directory can index more than one phase's PRD (gortyn/phase-5's records sit
+// beside phase-4's), so a record entry may name its `file` and `id_pattern`.
+// It may also name its block's `end`: a literal line opening what follows the
+// block, for a block that no milestone heading closes (gortyn/5.3's is
+// followed by the fleet-ops window, whose normative items share the
+// close-text shape).
+function sourceOf(reg, name) {
+  const entry = reg.records[name];
+  return { file: entry.file ?? reg.file, idPattern: entry.id_pattern ?? reg.id_pattern, end: entry.end };
+}
+
 // One criterion per `- **<id> — headline.** body` item of the block that
 // `anchor` opens. The ` — ` INSIDE the bold is what separates a close-text
 // item from a normative one (`- **P4-11** text`), which shares the list shape.
-function parseBlock(prd, anchor, idPattern) {
+function parseBlock(prd, anchor, idPattern, end) {
   const start = prd.indexOf(anchor);
   if (start === -1) throw new Error(`the close-text block moved: no ${JSON.stringify(anchor)}`);
   // The block runs to the next top-level heading, the next close-text block,
@@ -101,6 +113,13 @@ function parseBlock(prd, anchor, idPattern) {
   const ends = [/\n## /, /\n\*Close texts \(/, /\n\*\*\d+\.\d+[a-z]? — /]
     .map((re) => rest.search(re))
     .filter((i) => i > 0);
+  // A registered `end` must be THERE: one that moved would silently hand the
+  // block every item after it, which is the failure it exists to prevent.
+  if (end !== undefined) {
+    const at = rest.indexOf(`\n${end}`);
+    if (at <= 0) throw new Error(`the close-text block's end moved: no ${JSON.stringify(end)} after its anchor`);
+    ends.push(at);
+  }
   const block = ends.length ? rest.slice(0, Math.min(...ends)) : rest;
 
   // Split by INDEX rather than with a terminator lookahead. The first attempt
@@ -246,10 +265,11 @@ export function build({ repo = REPO, scopes = SCOPES, record, rev, base, scrapeS
   const parsed = JSON.parse(base);
   for (const k of BASE_KEYS) if (!(k in parsed)) throw new Error(`--base lacks ${k} — this tool does not invent a judgement`);
   if (parsed.hypothesis !== record) throw new Error(`--base is ${JSON.stringify(parsed.hypothesis)}, not ${record}`);
-  const { items, splices } = parseBlock(readAtRev(repo, rev, reg.file), reg.records[record].anchor, reg.id_pattern);
+  const { file, idPattern, end } = sourceOf(reg, record);
+  const { items, splices } = parseBlock(readAtRev(repo, rev, file), reg.records[record].anchor, idPattern, end);
 
   const source = {
-    file: reg.file,
+    file,
     rev,
     // A re-emit keeps the note it already carries; a new or converted record
     // gets the standing one, plus whatever the author adds about THIS record.
@@ -323,7 +343,8 @@ function validateRecord(repo, scope, reg, name) {
   }
 
   const src = rec.criteria_source ?? {};
-  if (src.file !== reg.file) fail(`criteria_source.file is ${JSON.stringify(src.file)}, the registry says ${JSON.stringify(reg.file)}`);
+  const { file, idPattern, end } = sourceOf(reg, name);
+  if (src.file !== file) fail(`criteria_source.file is ${JSON.stringify(src.file)}, the registry says ${JSON.stringify(file)}`);
   if (!/^[0-9a-f]{8,40}$/.test(src.rev ?? "")) return [...problems, `criteria_source.rev is ${JSON.stringify(src.rev)} — the rev is load-bearing and must never be dropped`];
   if (git(repo, ["rev-parse", "--verify", "--quiet", `${src.rev}^{commit}`]).status !== 0) return [...problems, `rev ${src.rev} does not resolve to one commit`];
   // A reference into an unreachable tree is unresolvable for the next reader.
@@ -331,8 +352,8 @@ function validateRecord(repo, scope, reg, name) {
 
   let prd, derived;
   try {
-    prd = readAtRev(repo, src.rev, reg.file);
-    derived = parseBlock(prd, reg.records[name].anchor, reg.id_pattern);
+    prd = readAtRev(repo, src.rev, file);
+    derived = parseBlock(prd, reg.records[name].anchor, idPattern, end);
   } catch (e) { return [...problems, e.message]; }
   const want = derived.items;
   for (const w of want) if (!seen.has(w.id)) fail(`missing item ${w.id} — the close texts at ${src.rev} list it`);
@@ -363,7 +384,7 @@ export function resolveCriterion({ repo = REPO, scopes = SCOPES, record, id }) {
   const rec = JSON.parse(readFileSync(join(repo, scope, `${record}.jsonl`), "utf8"));
   const { file, rev } = rec.criteria_source ?? {};
   if (!rev) throw new Error(`${record} has no criteria_source.rev — it is not a referenced record`);
-  const { items } = parseBlock(readAtRev(repo, rev, file), reg.records[record].anchor, reg.id_pattern);
+  const { items } = parseBlock(readAtRev(repo, rev, file), reg.records[record].anchor, sourceOf(reg, record).idPattern, sourceOf(reg, record).end);
   const item = items.find((x) => x.id === id);
   if (!item) throw new Error(`${record} has no close text ${id} at ${rev}`);
   return `${file}:${item.close_text_line} @ ${rev}\n\n${item.text.trimEnd()}\n`;
@@ -416,8 +437,25 @@ function selfTest() {
     file: "prd.md",
     id_pattern: "T-\\d+[a-z]?|SR-\\d+",
     require_registered: "^T\\d.*\\.jsonl$",
-    records: { "T1.1": { anchor: "*Close texts (2026-01-01, test/1.1" }, "T1.2": { anchor: "**1.2 — the second group**" } },
+    records: {
+      "T1.1": { anchor: "*Close texts (2026-01-01, test/1.1" },
+      "T1.2": { anchor: "**1.2 — the second group**" },
+      // A second PRD in the same directory: the entry names its own source,
+      // and its own end — no milestone heading follows its block.
+      "T2.1": { anchor: "*Close texts (2026-01-02, test/2.1", file: "prd2.md", id_pattern: "U-\\d+", end: "**Next window**" },
+    },
   };
+  const prd2 = `# PRD two
+
+*Close texts (2026-01-02, test/2.1 — evidence \`results/T2.1.jsonl\`).*
+
+- **U-1 — the other phase's item.** Shipped. Splice \`20260102-000000Z-1-000003\`.
+- **U-2 — and its second.** Shipped.
+
+**Next window**
+
+- **U-3 — a normative item in the close-text shape.** Not a close text.
+`;
   // Every shape that has bitten: a hard-wrapped headline, a run id carrying a
   // `Z`, a non-`T-` id whose bold closes without a period, an in-place group
   // with no italic anchor, prose after the last item, a normative list.
@@ -472,6 +510,7 @@ function selfTest() {
     const gitDir = g("rev-parse", "--absolute-git-dir");
     if (realpathSync(gitDir) !== realpathSync(join(root, ".git"))) throw new Error(`self-test: git resolves ${gitDir}, not the fixture — an inherited GIT_DIR?`);
     w("prd.md", prd());
+    w("prd2.md", prd2);
     w(`${SCOPE}/${REGISTRY}`, JSON.stringify(reg));
     g("add", "-A"); g("commit", "-qm", "the PRD");
     const rev = g("rev-parse", "--short=8", "HEAD");
@@ -479,14 +518,15 @@ function selfTest() {
     // lines are true at `rev` and wrong in the working tree.
     w("prd.md", prd("a line\nanother\n\n"));
     const built = {};
-    for (const name of ["T1.1", "T1.2"]) built[name] = build({ ...opts, record: name, rev, base: stub(name), scrapeSplices: true });
+    for (const name of ["T1.1", "T1.2", "T2.1"]) built[name] = build({ ...opts, record: name, rev, base: stub(name), scrapeSplices: true });
     const base = () => { for (const f of readdirSync(join(root, SCOPE))) if (f !== REGISTRY) rmSync(join(root, SCOPE, f)); for (const [n, s] of Object.entries(built)) w(`${SCOPE}/${n}.jsonl`, s); w(`${SCOPE}/T1.1-baselines.md`, "a sibling, not a record\n"); };
     base();
     g("add", "-A"); g("commit", "-qm", "the records; the PRD moved");
 
     const p0 = validate(opts);
     if (p0.length) throw new Error(`self-test: the clean fixture failed: ${JSON.stringify(p0)}`);
-    const t11 = load("T1.1"), t12 = load("T1.2");
+    const t11 = load("T1.1"), t12 = load("T1.2"), t21 = load("T2.1");
+    if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`);
     const shape = [t11.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t12.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t11.criteria[1].expected, t12.criteria[1].expected].join(" | ");
     const wantShape = "T-1@11 T-2@13 | T-3a@19 SR-1@20 | a headline that is long enough to be hard-wrapped onto a second line | added by the review";
     if (shape !== wantShape) throw new Error(`self-test: built ${JSON.stringify(shape)}, expected ${JSON.stringify(wantShape)}`);
@@ -513,6 +553,7 @@ function selfTest() {
     mutate("T1.1", (r) => { r.criteria_source.rev = "deadbeef"; }); expectFail("an unknown rev", "does not resolve");
     mutate("T1.1", (r) => { delete r.criteria_source.rev; }); expectFail("a dropped rev", "must never be dropped");
     mutate("T1.1", (r) => { r.criteria_source.file = "other.md"; }); expectFail("another source file", "the registry says");
+    mutate("T2.1", (r) => { r.criteria_source.file = "prd.md"; }); expectFail("the registry's default file for a record that names its own", 'the registry says "prd2.md"');
     mutate("T1.1", (r) => { r.hypothesis = "T1.2"; }); expectFail("a record under another name", 'hypothesis is "T1.2"');
     mutate("T1.1", (r) => { r.derivation.splices.run_ids_in_close_texts.push("20260101-000000Z-1-000009"); r.derivation.splices.count_in_close_texts = 2; }); expectFail("an edited splice list", "run_ids_in_close_texts disagrees");
     mutate("T1.1", (r) => { delete r.verdict; }); expectFail("a dropped historical field", "record lacks verdict");
@@ -537,6 +578,11 @@ function selfTest() {
     const commitPrd = (text) => { w("prd.md", text); g("add", "-A"); g("commit", "-qm", "a broken PRD"); return g("rev-parse", "--short=8", "HEAD"); };
     const at = (text) => () => build({ ...opts, record: "T1.1", rev: commitPrd(text), base: stub("T1.1") });
     expectThrow("a truncating parse", "unbalanced backticks", at(prd().replace("Shipped: `thing`.", "Shipped: `thing.")));
+    expectThrow("a registered end that moved", "the close-text block's end moved", () => {
+      w("prd2.md", prd2.replace("**Next window**", "**Renamed window**"));
+      g("add", "-A"); g("commit", "-qm", "the end moved");
+      return build({ ...opts, record: "T2.1", rev: g("rev-parse", "--short=8", "HEAD"), base: stub("T2.1") });
+    });
     expectThrow("an item the pattern loses", "the scrape lost 1 of 2", at(prd().replace("- **T-2 — a headline", "- **T-2 - a headline")));
     expectThrow("a block that moved", "the close-text block moved", at(prd().replace("*Close texts (2026-01-01", "*Close texts (2026-01-02")));
     expectThrow("a stub without a verdict", "lacks verdict", () => build({ ...opts, record: "T1.1", rev, base: stub("T1.1").replace('"verdict": "MET", ', "") }));
@@ -551,7 +597,7 @@ function selfTest() {
     const cli = spawnSync(process.execPath, [join(alias, basename(entry)), "--not-a-command"], { encoding: "utf8", env: GIT_ENV });
     if (cli.status !== 2 || cli.stderr.trim() !== USAGE) throw new Error(`self-test: the symlinked CLI did not run (status ${cli.status}, stderr ${JSON.stringify(cli.stderr)})`);
 
-    console.log(`self-test: two records build and validate at a rev the working tree has moved past, ${refused} mutations are refused, and the symlinked CLI runs`);
+    console.log(`self-test: three records (two PRDs) build and validate at a rev the working tree has moved past, ${refused} mutations are refused, and the symlinked CLI runs`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 

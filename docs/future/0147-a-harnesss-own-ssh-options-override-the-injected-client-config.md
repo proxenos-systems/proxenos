@@ -49,3 +49,23 @@ session-bind (the broker's `bound_by` field records which).
   4). Harnesses override on the command line anyway, so this changes little.
 - Nothing on the Proxenos side can stop a harness passing its own `-o`
   options; the controls stay outside the guest by design.
+
+## The mesh trigger fired (gortyn/phase-5, 2026-09-28)
+
+The sandbox → mesh SSH candidate shipped, and for `.mesh` hosts it does what
+"Pins for every declared host" asks.
+- **The pins come only from the host.** A declared seat's positive
+  `known_hosts` lines come only from the host's pin store (gortyn/5.2 P5-3b).
+- **An unpinned seat never reaches the guest.** Its CONNECT is refused
+  `mesh_seat_unpinned` before any dial (P5-2c row 6d), so a harness's
+  `accept-new` never meets a first contact for a seat.
+- **An impostor never reaches the splice.** The proxy verifies the admitted
+  stream's served host keys against the pins, and never writes one, before
+  it splices (step 8).
+
+A harness can still loosen ssh's own checks for a seat, but an impostor is
+dropped by the proxy before the guest sees a byte (pinned by
+`step_8_refuses_after_the_dial_and_never_writes_a_pin`). The live gortyn/5.4
+case in `results/M5.4-real-fleet.md` exercised the LOCAL unpinned refusal,
+not a served-key mismatch. Declared NON-mesh hosts are
+unchanged, so this entry stays open for them.

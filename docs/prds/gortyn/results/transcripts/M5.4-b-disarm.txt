@@ -1,0 +1,26 @@
+## disarm odin-dev — 2026-09-28T22:14:21.602258Z
+## the key OUT first
+All identities removed.
+The agent has no identities.
+config.toml restored byte-identical
+0
+Running timer as unit: gortyn54-restart-1790633662.timer
+Will run service as unit: gortyn54-restart-1790633662.service
+restart scheduled 2026-09-28T22:14:22.367223Z; reconnecting
+active
+ActiveEnterTimestamp=Mon 2026-09-28 15:14:00 PDT
+NRestarts=0
+reconnected 2026-09-28T22:14:30.625672Z (attempt 1)
+## posture after the restart
+{"sequence":32069,"timestamp":"2026-09-28T22:14:31.040673286Z","payload":{"max_set_staleness_secs":7776000,"posture":"off","subject_user":"6cf85aeb-3efc-4d99-abde-856d3fdbe4de"}}
+ActiveEnterTimestamp=Mon 2026-09-28 15:14:30 PDT
+NRestarts=0
+active
+a2490d959e95d272f54b6e8627629cec5aa9ab26adc4b3a247f0cda84d53f89d  /home/dustin/.proxenos/selfhost/state/config.toml
+0
+ls: cannot access '/home/dustin/.proxenos/selfhost/state/config.toml.pre-5.4-legB': No such file or directory
+The agent has no identities.
+{"sequence":31538,"timestamp":"2026-09-28T21:59:55.113992653Z","posture":"off"}
+{"sequence":31878,"timestamp":"2026-09-28T22:14:00.590179362Z","posture":"on"}
+{"sequence":32069,"timestamp":"2026-09-28T22:14:31.040673286Z","posture":"off"}
+fleet lock free

@@ -502,6 +502,94 @@ async fn destination_namespace_key_and_revocation_are_checked_on_existing_socket
     task.await.unwrap();
 }
 
+/// gortyn/5.3 P5-4, `future/0150`'s signing half: a sandbox's signing verdict
+/// rows carry the sandbox whose listener accepted the connection in
+/// `actor_sandbox` — the served sign's `grant.allowed` and the verdict-refused
+/// sign's `grant.denied` alike. Before this, both were all-`None`, so a
+/// seat's grant rows could not say WHICH sandbox spent its signing authority.
+#[tokio::test]
+async fn a_sandboxs_signing_verdict_rows_carry_its_sandbox() {
+    let rig = Rig::new(EnforcePosture::On, true).await;
+    let (mut client, stop, task) = rig.connect();
+    let bind = encode_session_bind(
+        &rig.host.public_blob(),
+        &[8; 32],
+        &rig.host.sign(&[8; 32]),
+        0,
+    );
+    assert_eq!(
+        exchange(&mut client, &encode_frame(27, &bind.bytes).unwrap())
+            .await
+            .kind(),
+        6
+    );
+    assert_eq!(
+        exchange(
+            &mut client,
+            &sign_request(&rig.key, &userauth(&rig.key, None, "git"))
+        )
+        .await
+        .kind(),
+        14,
+        "the covered sign is served"
+    );
+    stop.cancel();
+    task.await.unwrap();
+    // The verdict-refused shape (see the next-but-one test's doc): K covered,
+    // the proved destination H outside the grant, on a fresh connection.
+    let (mut client, stop, task) = rig.connect();
+    let bind = encode_session_bind(
+        &rig.other.public_blob(),
+        &[8; 32],
+        &rig.other.sign(&[8; 32]),
+        0,
+    );
+    assert_eq!(
+        exchange(&mut client, &encode_frame(27, &bind.bytes).unwrap())
+            .await
+            .kind(),
+        6
+    );
+    assert_eq!(
+        exchange(
+            &mut client,
+            &sign_request(&rig.key, &userauth(&rig.key, Some(&rig.other), "git"))
+        )
+        .await
+        .kind(),
+        5,
+        "the uncovered destination is refused by the verdict"
+    );
+    let grant_rows: Vec<_> = rig
+        .entries()
+        .await
+        .into_iter()
+        .filter(|e| e.event_kind.starts_with("grant."))
+        .collect();
+    assert_eq!(
+        grant_rows
+            .iter()
+            .map(|e| e.event_kind.as_str())
+            .collect::<Vec<_>>(),
+        ["grant.allowed", "grant.denied"]
+    );
+    for row in &grant_rows {
+        assert_eq!(
+            row.actor_sandbox,
+            Some(rig.scope.sandbox),
+            "{} names the sandbox that asked",
+            row.event_kind
+        );
+        assert!(
+            row.actor_user.is_none() && row.actor_session.is_none(),
+            "{}: only the sandbox column changes",
+            row.event_kind
+        );
+    }
+    stop.cancel();
+    task.await.unwrap();
+}
+
 #[tokio::test]
 async fn forwarding_and_non_renderable_context_are_refused_even_with_grants_off() {
     let rig = Rig::new(EnforcePosture::Off, false).await;
