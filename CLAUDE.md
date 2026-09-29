@@ -37,8 +37,8 @@ the mesh (the Windows seats still answer on :22); enforcement `on` at mac-dev
 2026-10-28 (owed by 2026-10-21; the eight standing grants 2026-12-20) is
 load-bearing: under `on` a lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **60**; workspace version **0.27.2** (a patch:
-iroh 1.2.0, vendored with the path-open-spin dedup). Closed phases:
+Registered audit kinds total **60**; workspace version **0.28.0** (the
+gortyn/phase-5 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
 

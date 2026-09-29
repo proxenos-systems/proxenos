@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-mesh-cert"
-version = "0.27.2"
+version = "0.28.0"
 dependencies = [
  "base64",
  "ed25519-dalek",
