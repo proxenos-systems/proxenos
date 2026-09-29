@@ -1855,7 +1855,7 @@ gortyn/5 fleet-ops window's epoch 27 / grant seq 9, whose record is
 hard case met on both legs and the live peak 1, but decision 12's `$HOME`
 alias failed — a FINDING by the operator's R1 ruling. The record REFERENCES the
 items below by pinned line; these close texts are the authority. Built on
-sub-PR [#SUBPR](https://github.com/proxenos-systems/proxenos/pull/SUBPR) into the
+sub-PR [#422](https://github.com/proxenos-systems/proxenos/pull/422) into the
 integration branch (#409). The milestone items' splices are the M5.1–M5.3
 records'; this block re-derives none of them.*
 
