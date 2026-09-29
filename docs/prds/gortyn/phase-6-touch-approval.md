@@ -3,9 +3,9 @@
 > **Status: PLANNED (2026-09-29).** Decisions LOCKED 2026-09-29; nothing
 > built. A Fable design review ran overnight the same day, three rounds to
 > CLEAR (§Review); wave 1 is the operator's rulings on what it left open
-> (§Open for the review; recorded in §Review, "The operator's rulings"), then
-> the operator's Codex rounds until CLEAR (§Codex review focus), beside the
-> 6.0 spike.
+> (ALL RULED 2026-09-29 — O1–O6, and H1–H3 from a hostile-agent lens the
+> operator raised; §Review, "The operator's rulings"), then the operator's
+> Codex rounds until CLEAR (§Codex review focus), beside the 6.0 spike.
 >
 > **How it got here:**
 > - **Scope decided 2026-09-28**, at the gortyn/phase-5 close (§Why this
@@ -497,8 +497,14 @@ ruled one at a time. The kickoff's question number is in brackets.
        identities answer carries a fixed pointer, and OpenSSH echoes the
        comment in its sign-failure line, so the one line an agent reads names
        the reason's location (text: §The normative surface; exact behaviour
-       per guest measured at 6.0, G7). Keys only standing records cover keep today's
-       fingerprint comment (`ssh-agent-broker/src/identities.rs:193-228`).
+       per guest measured at 6.0, G7). Keys only standing records cover keep
+       today's fingerprint comment
+       (`ssh-agent-broker/src/identities.rs:193-228`).
+       *Amended 2026-09-29 (the review session's O6; the operator's ruling):*
+       the pointer is TRUE for the sandbox it is shown to — "human approval
+       required" where this sandbox can ask, "not available to this sandbox"
+       where it cannot (axis `deny`, or no enrolled factor) — and every such
+       key is listed, askable or not (P6-7, P6-22).
      - **The notice file** `/run/proxenos/agent-refusal`:
        - it holds the door's LATEST refusal of ANY reason as one line;
        - every field is a registered string or a fixed per-reason gloss;
@@ -841,6 +847,9 @@ re-voice before 6.3 and 6.4b land.
   sign_and_send_pubkey: signing failed for ED25519 "SHA256:9fT2…Qk proxenos: human approval required; why: /run/proxenos/agent-refusal" from agent: agent refused operation
   ```
 
+  For a sandbox that cannot ask (O6), the comment reads `proxenos: not
+  available to this sandbox; why: /run/proxenos/agent-refusal`.
+
 - **The notice** (one line, every field registered or fixed):
 
   ```
@@ -1014,7 +1023,8 @@ Xcode installed) with the operator present for the touches.
 - **G7 — the failure line.** The exact OpenSSH line with a rewritten key
   comment, in the AVF guest and the container guest (their OpenSSH versions),
   for `userauth` and for `ssh-keygen -Y sign`; whether a comment carrying the
-  pointer survives each client's rendering.
+  pointer survives each client's rendering — both comment variants, the
+  askable one and "not available to this sandbox" (O6).
 - **G8 — the build.** `swiftc` from the repo with no Xcode project; the
   codesign flags each channel needs.
 
@@ -1078,11 +1088,11 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     1, the factor kind, the policy, the SEC1 public key, the Secure Enclave
     blob, the creation time. Written by `proxenos-approval enroll`, mode 0600.
   - proxd reads it with `lstat` (no symlink), checks mode and owner, and
-    treats absent or malformed as NO factor (not askable: under O6's
-    default the door still lists a human-in-loop key with the pointer and
-    refuses a request for it `prompt_unavailable`; under (b) it withholds the
-    key and writes the notice — review G3);
-    a present file whose key is invalidated is `approval_failed` at the ask.
+    treats absent or malformed as NO factor (not askable: the door still
+    lists a human-in-loop key, with the "not available to this sandbox"
+    comment, and refuses a request for it `prompt_unavailable` — O6, RULED;
+    review G3); a present file whose key is invalidated is `approval_failed`
+    at the ask.
   - *Pin:* a table over absent, symlinked, wrong mode, wrong owner,
     malformed, valid.
 - **P6-4 — the factor-kind set.** An append-only Rust set with one member,
@@ -1122,12 +1132,20 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - For a key the door lists because a human-in-loop record covers it —
     standing coverage notwithstanding (review F13: a key standing-covered for
     `sshsig` may be human-in-loop-covered for `userauth`) — the identities
-    comment is `<fingerprint> proxenos: human approval required; why:
-    /run/proxenos/agent-refusal` (the exact text follows G7). A key only
-    standing records cover keeps today's fingerprint comment.
+    comment names the pointer, and it is TRUE for this sandbox (O6, RULED):
+    - where the sandbox can ask (axis `prompt`, a factor enrolled):
+      `<fingerprint> proxenos: human approval required; why:
+      /run/proxenos/agent-refusal`;
+    - where it cannot (axis `deny`, or no factor):
+      `<fingerprint> proxenos: not available to this sandbox; why:
+      /run/proxenos/agent-refusal`.
+    
+    The exact texts follow G7. A key only standing records cover keeps
+    today's fingerprint comment.
   - Inert in 6.2 (nothing presents such a key until 6.4b).
-  - *Pin:* an identities table: a pointer only on a flagged key; the comment
-    carries no guest byte.
+  - *Pin:* an identities table over axis × factor: the askable comment only
+    where the sandbox can ask, the unavailable one otherwise, none on a
+    standing-only key; the comment carries no guest byte.
 - **P6-8 — the notice's content.**
   - One line: `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered>
     key=<fingerprint or -> timeout_secs=<n or -> meaning="<gloss>"`.
@@ -1293,9 +1311,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     the `agent.request` row joins its connection's close row (`eof` vs
     `sandbox_closed`); the splice: `select!` around `try_spend` → a lost row.
 - **P6-22 — coverage and the axis at the door.**
-  - **Listing (O6's default, pending the operator's ruling; review F2).**
-    The identities answer lists every key a human-in-loop record covers —
-    askable or not — AFTER the standing-covered keys, with P6-7's pointer. A
+  - **Listing (O6, RULED 2026-09-29: (a), with the per-sandbox comment;
+    review F2).** The identities answer lists every key a human-in-loop
+    record covers — askable or not — AFTER the standing-covered keys, with
+    P6-7's comment for this sandbox (askable or "not available"). A
     stock client then tries standing coverage first, and a key that cannot be
     asked (axis `deny`, no factor) is REFUSED `prompt_unavailable` with the
     notice written, instead of silently withheld: decision 7's "blocked, and
@@ -1356,8 +1375,8 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   5. an act outside every allowance → no sheet, denied as today;
   6. the tampered prompt: P6-2's splices + the live negative;
   7. `approval_declined`;
-    8. an axis-`deny` recipe: the key listed with its pointer, a sign refused
-     `prompt_unavailable`, no sheet (O6's default).
+  8. an axis-`deny` recipe: the key listed with its "not available to this
+     sandbox" comment, a sign refused `prompt_unavailable`, no sheet (O6).
   
   Each notice is read after the refusal returns; on AVF a stale `at=` is a
   finding (review F10).
@@ -1413,7 +1432,7 @@ compiling splice with its predicted red.
 | Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
 | Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (kind, policy, key fp, registration, wait, effective timeout and focus, grant id, counted, backoff) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
 | The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten; ends with the sandbox |
-| Key-comment pointer | A fixed string + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
+| Key-comment pointer | One of two fixed strings (askable, or not available to this sandbox — O6) + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
 | `[approval]` config | `timeout_secs`, `steal_focus` | `config.toml` → proxd at startup | `<state_dir>/config.toml` | Until edited |
 | Ceremony artifacts | The allowance manifest, grant-set bytes, the phone's diff screenshots | The operator's Mac → the repo's transcripts | `results/transcripts/M6-ops-*` | Permanent in git |
 | The demo video (decision 10; review F9) | A screen recording of the flagship build: the sheet's text (sandbox label, destination, user, allowance id, key fingerprint) and the terminal | The operator's Mac → design partners, at the operator's discretion | Outside the repo; its hash in `M6.5-real-fleet.md` | Operator-managed; not evidence |
@@ -1545,7 +1564,7 @@ Each is stated under its decision. In summary:
 ## Open for the review (new since the rulings; the defaults stand unless ruled)
 
 Raised by the calibration pass and the overnight Fable round after the
-rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (O1 RULED
+rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (both RULED
 2026-09-29); the rest carry defaults the review concurred with.
 
 - **O1 — the reason for a withdrawn or dismissed ask. RULED 2026-09-29: a
@@ -1617,7 +1636,8 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (O1 RULED
   and the sign proceeds. A runbook line (P6-14 writes it): an `audit` soak drains allowances at
   the harness's unprompted rate, so a flagship allowance is minted after the
   flip to `on` (mac-dev already is) or replenished before it.
-- **O6 — how "blocked" reaches the agent at all. FOR A RULING** (review F2).
+- **O6 — how "blocked" reaches the agent at all. RULED 2026-09-29: (a),
+  with a comment that is true for the sandbox** (review F2).
   The local door lists only standing-covered keys today (`agent.rs:282-291`),
   and the broker refuses an unlisted key as `key_not_covered` before any
   verdict. So a withheld human-in-loop key produces NO refusal, no row and no
@@ -1635,6 +1655,21 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (O1 RULED
     refusal" to "the latest refusal or withholding", the ssh line carries no
     pointer, and arm 8 reads `identities_withheld` plus the notice.
   - Either way, P6-22 states the two-read split.
+  - **The ruling.** (a), refined: the comment on a listed human-in-loop key
+    is TRUE for the sandbox it is shown to — "human approval required"
+    where it can ask, "not available to this sandbox" where it cannot — so
+    an agent reading `ssh-add -l` knows before it tries (P6-7). Why (a):
+    the pointer rides the key's comment, which OpenSSH prints only for a
+    listed key, and a notice file alone was rejected at decision 6 (agents
+    do not look); a refusal fires only when the server accepted the key and
+    the client asked to sign with it, so it is never noise; and (b)'s
+    notice would fire on every connection, including ones a standing key
+    served. The costs, stated: a sandbox that cannot ask sees the PUBLIC
+    keys of human-in-loop keys (a small inventory disclosure; a recipe for
+    a hostile payload declares no agent brokering and sees nothing), and a
+    request for one writes a `prompt_unavailable` pair where
+    `key_not_covered` wrote one row (the general rate is `future/0169`).
+    The mesh tenant keeps withholding (P6-19).
 
 ## Codex review focus
 
@@ -1670,6 +1705,14 @@ For the operator's Codex rounds after the Fable review, in priority order:
 13. **No string on the sheet skips the one rendering rule** (O3): no raw
     guest byte, and no recipe name or label that could imitate the sheet.
 14. **The held-rung read:** one check, no probe (O2).
+15. **The listing** (O6): every human-in-loop key listed AFTER the standing
+    ones, with a comment true for the sandbox; an unaskable key refused
+    `prompt_unavailable` through the two coverage reads, never
+    `key_not_covered`; the tenant still withholds.
+16. **A hostile sandbox** (H1–H3): one place per sandbox in the daemon-wide
+    line; the backoff waits and never delays another sandbox; no path lets
+    one sandbox's behaviour spend, block or back off another's asks beyond
+    the shared allowance `future/0168` records.
 
 ## Risks
 
@@ -2007,6 +2050,13 @@ decision 5's intent.
    (human-in-loop records would be the one counted kind that does not, and
    `counted: false` would mean two things). Where it landed: §Open O5,
    P6-23.
+10. **O6 — RULED: (a), list every human-in-loop key with a comment true
+    for the sandbox** (the recommendation, refined by the review session:
+    "not available to this sandbox" where it cannot ask). Rejected: (b),
+    withholding with an identities-time notice (no pointer in the ssh line,
+    and a notice on every connection). Where it landed: decision 6 (dated),
+    P6-3, P6-7, P6-22, the drafted failure line, arm 8, the data inventory,
+    §Open O6.
 
 **A correction the hostile-agent lens found** (applied at the operator's
 word, not a ruling): P6-8's coalescing now keys on the BYTE-identical line,
