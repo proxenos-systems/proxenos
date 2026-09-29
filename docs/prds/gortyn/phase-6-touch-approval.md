@@ -74,7 +74,9 @@
 >   [`0167`](../../future/0167-security-config-changes-are-not-direction-gated.md)
 >   (filed at this planning, decision 6),
   [`0168`](../../future/0168-a-prompt-sandbox-spends-the-seats-shared-allowances.md)
-  (filed at the review, H2).
+  (filed at the review, H2),
+  [`0169`](../../future/0169-a-sandbox-controls-the-rate-of-its-own-audit-rows.md)
+  (filed at the review, H3).
 > - `.claude/kickoff-gortyn-live-factor-channel.md` stays valid for the full
 >   live channel, which follows this phase.
 
@@ -1123,12 +1125,19 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     key=<fingerprint or -> timeout_secs=<n or -> meaning="<gloss>"`.
   - Every value comes from a registered set or a fixed table; no guest byte
     except the fixed-grammar fingerprint of the key the request named (review
-    F19); no free text, no secret. The LATEST refusal of any reason, overwritten,
-    per sandbox; identical consecutive refusals are coalesced (not rewritten).
+    F19); no free text, no secret. The LATEST refusal of any reason,
+    overwritten, per sandbox; a refusal whose line is BYTE-identical to the
+    file's (`at=` included, at its 1 s resolution) is coalesced (not
+    rewritten), so `at=` is never more than a second stale. *(Corrected at
+    the review session: "identical" ignoring `at=` would have kept a run's
+    FIRST `at=`, which the flagship's stale-`at=` check would flag. An agent alternating
+    keys defeats coalescing — tag 18's `try_send` drops rather than blocks,
+    and the general rate is `future/0169`.)*
   - A gloss for EVERY `AGENT_REQUEST_REASONS` member.
   - *Pin:* a completeness test (a registered reason with no gloss fails the
     build); a proptest that no request byte reaches the file; a coalescing
-    test.
+    test (a byte-identical line is not rewritten; the same refusal a second
+    later is).
 - **P6-9 — delivery, the container tier.**
   - The daemon writes `agent-refusal` into the sandbox's control dir
     (`<state_dir>/sandbox-sockets/<id>`, bound read-only at `/run/proxenos`):
@@ -1684,6 +1693,10 @@ For the operator's Codex rounds after the Fable review, in priority order:
   or ADR 0031's finer principal. A restricting field appended to tag 28's
   message later would be ignored by a rolled-back `0.29.0` daemon (fail-open),
   so it takes a new capability tag, the tag-6 precedent.
+- **Per-sandbox backpressure on audit volume** (`future/0169`, review H3):
+  every sandbox-facing door (agent, egress, inference) writes rows at the
+  rate the sandbox chooses; this phase's approval path is bounded (H1, H2),
+  the general gap is not, and closing it touches every door.
 - **The spent-count read** (`future/0119`, widened once with amounts).
 - **`future/0131`'s membership items** (`not_after`, the relay line, petname
   truncation, raw seconds).
@@ -1926,6 +1939,15 @@ decision 5's intent.
    is the one-way part. Where it landed: decision 5 (dated), decision 3's
    field list, the flow's step 3, P6-14, P6-17, P6-20, the invariants delta,
    Codex focus 1, the Risks, the data inventory, §Deferred, `future/0168`.
+5. **H3 — RULED: file a hardening future** (`future/0169`, the
+   recommendation): a sandbox controls the rate of its own audit rows at
+   every door it faces; this phase's approval path is bounded by H1 and H2.
+   Not pulled in: a rate limit on one door of three needs a measured rate
+   and touches every request. Where it landed: §Deferred, `future/0169`.
+
+**A correction the same lens found** (applied at the operator's word, not a
+ruling): P6-8's coalescing now keys on the BYTE-identical line, so `at=` is
+never more than a second stale.
 
 ## References
 
@@ -1935,7 +1957,7 @@ decision 5's intent.
   [gortyn/phase-4](phase-4-mesh-agent-forwarding.md),
   [gortyn/phase-5](phase-5-sandbox-mesh-ssh.md).
 - ADRs 0029, 0034, 0037.
-- `future/0063`, `0096`, `0119`, `0131`, `0153`, `0166`, `0167`, `0168`.
+- `future/0063`, `0096`, `0119`, `0131`, `0153`, `0166`, `0167`, `0168`, `0169`.
 - Apple: the DTS forum thread 786171 (Secure Enclave access and the keychain);
   `age-plugin-se` (prior art: a CryptoKit blob in a file).
 - The planning session of 2026-09-28/29: `.claude/recon-gortyn-6.md`; the
