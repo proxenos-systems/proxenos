@@ -1313,8 +1313,13 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     refuses before any sheet.
 - **P6-23 — posture.**
   - `off` unchanged. `audit`: no sheet; the sign proceeds; the advisory
-    "would have asked" row (O5). `on`: the axis decides.
-  - *Pin:* a posture table; a splice showing a sheet at `audit` → red.
+    "would have asked" row, spending one use as an ask would (O5, RULED).
+    `on`: the axis decides.
+  - H1's line and H2's backoff exist only where a sheet can appear: at
+    `audit` a would-be ask takes neither, and an advisory allow resets
+    nothing (O5).
+  - *Pin:* a posture table; a splice showing a sheet at `audit` → red; an
+    `audit` would-be ask neither waits in a line nor backs off.
 - **P6-24 — the sheet's text.**
   - Built only from daemon-side records: the sandbox label, the recipe name (a
     recipe-store lookup by content hash — `AgentScope` carries none, and stays
@@ -1590,10 +1595,18 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (O1 RULED
   `^[a-z0-9][a-z0-9._-]{0,63}$` (a namespace), and then distinguishably —
   `as "git" (any user permitted)` — else a fixed placeholder. Alternative:
   never show it (it loses the one context a `.mesh` seat sign needs).
-- **O4 — 6.4a in wave 2.** It needs no helper; the review recommends running
-  it beside 6.1–6.3 (the only shared site is the reason sets with 6.2). The
-  operator's call when wave 2 opens.
-- **O5 — the "would have asked" row at `audit`.** The existing advisory path
+- **O4 — 6.4a in wave 2. RULED 2026-09-29: wave 2** (the recommendation). It
+  needs no helper; the review recommends running it beside 6.1–6.3 (the
+  only shared site is the reason sets with 6.2). Since planning it also
+  carries O1's fourth reason, O2's accessor and H2's field — still no
+  helper. Revisit when wave 2 opens only if four concurrent sessions prove
+  too many.
+- **O5 — the "would have asked" row at `audit`. RULED 2026-09-29: the
+  default**, plus one clarification the hostile-agent lens asked for: H1's
+  line and H2's backoff apply only where a sheet can appear (P6-23). At
+  `audit` a compromised agent can spin through an allowance, but `audit`
+  already lets every sign through; the drained budget is the least of what
+  that posture gives away. The existing advisory path
   spends counted budgets at `audit` (`signing.rs:283-297` evaluates, then
   `verify_with_spend`). Default (the review concurs): a would-be ask spends
   one use exactly as an ask would — the budget means the same at every
@@ -1780,7 +1793,7 @@ suggestions):
 | 2 | 6.1 `.claude/kickoff-gortyn-6.1.md` | The factor, inert (split point: helper + CI / runner + enrollment) | Opus | Needs 6.0's go |
 | 2 | 6.2 `.claude/kickoff-gortyn-6.2.md` | Legibility (split point: container + tag 18 / the VM image rebuilds) | Opus | Needs G7; the most calendar slack |
 | 2 | 6.3 `.claude/kickoff-gortyn-6.3.md` | Surfaces; the operator re-voices the copy | Opus, operator | Disjoint from the Rust core |
-| 2 or 3 | 6.4a `.claude/kickoff-gortyn-6.4a.md` | The verdict vocabulary, inert (O4) | Opus | Needs no helper |
+| 2 | 6.4a `.claude/kickoff-gortyn-6.4a.md` | The verdict vocabulary, inert (O4, ruled: wave 2) | Opus | Needs no helper |
 | 3 | 6.4b `.claude/kickoff-gortyn-6.4b.md` | The door goes live | Opus, high effort | Needs 6.1 + 6.4a |
 | 4 | Security review `.claude/kickoff-gortyn-6-security-review.md` | The code-complete review (6.4b's ship gate), then fix commits | Fable (review), Opus (fixes) | Before any fleet work |
 | 5 | 6.5 `.claude/kickoff-gortyn-6.5.md` | The ceremony → the flagship → the close, in one sitting | Opus, operator + phone | Push → green → collect → record |
@@ -1984,6 +1997,16 @@ decision 5's intent.
    guest-chosen strings only; never showing a guest-chosen value (it drops
    the account a `.mesh` sign names). Where it landed: decision 8 (dated),
    the drafted texts, P6-24, the approval surface, Codex focus 13.
+8. **O4 — RULED: 6.4a runs in wave 2** (the recommendation), beside
+   6.1–6.3; it shortens the path to 6.4b and changes no behaviour (inert).
+   Where it landed: §Open O4, the sessions table.
+9. **O5 — RULED: the default** — a would-be ask at `audit` spends one use
+   exactly as an ask would, matching what counted standing records already
+   do there (`signing.rs:281-297`); plus the clarification that H1 and H2
+   apply only where a sheet can appear. Rejected: not spending at `audit`
+   (human-in-loop records would be the one counted kind that does not, and
+   `counted: false` would mean two things). Where it landed: §Open O5,
+   P6-23.
 
 **A correction the hostile-agent lens found** (applied at the operator's
 word, not a ruling): P6-8's coalescing now keys on the BYTE-identical line,
