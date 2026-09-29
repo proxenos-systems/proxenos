@@ -603,6 +603,13 @@ ruled one at a time. The kickoff's question number is in brackets.
      Only operator-side names appear (guest-chosen strings: O3). The text is
      drafted in §The normative surface, and the operator re-voices the words.
      A sheet that looked like a reviewed diff would be ADR 0034's named error.
+     *Amended 2026-09-29 (the review session's O3; the operator's ruling):*
+     "operator-side" describes where a name comes from, not who chose it —
+     the recipe name (and the `recipe:<name>` label) is checked only for
+     being non-empty, and an agent holding recipe registration could choose
+     it. So EVERY string on the sheet passes one rendering rule, whatever
+     its source; a string that fails renders as its record's short
+     unforgeable id (P6-24).
    - **The phone is a RULED edit of `GrantDiff.swift`**, a SIGNING_FILES
      member (`ios/tools/assert-bounded-egress.sh` holds nine byte-unchanged
      against the merge base):
@@ -825,7 +832,8 @@ re-voice before 6.3 and 6.4b land.
   - `sign in to seat 8c1f…e2 as "dustin" …` (a `.mesh` seat).
 
   The destination name comes from the operator's trust store by host key,
-  never from the guest; the user and namespace follow O3.
+  never from the guest; the user and namespace follow O3, and every string
+  on the sheet passes O3's one rendering rule.
 - **The agent's failure line** (OpenSSH echoes the key comment; G7 confirms
   per guest):
 
@@ -1313,7 +1321,18 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     Copy and byte-unchanged, `sandbox/src/agent.rs:89-92`), the destination by
     host key from the trust store, the user and namespace per O3, a short key
     fingerprint, the allowance id. Length-capped.
-  - *Pin:* a sheet table including hostile user names and namespaces.
+  - **One rendering rule for every string** (O3, RULED): each passes a
+    conservative ASCII pattern (no space, quote, control or non-ASCII
+    character; a length cap — the patterns a hypothesis for 6.4b), whatever
+    its source. A guest-chosen user or namespace that passes renders marked
+    (`as "git" (any user permitted)`), and one that fails renders as a fixed
+    placeholder; any OTHER string that fails renders as its record's short
+    unforgeable id — the recipe's content-hash prefix (`recipe #3f9a…`), the
+    sandbox id's prefix.
+  - *Pin:* a sheet table including hostile user names and namespaces, and
+    hostile recipe names and labels: a quote, a newline, a non-ASCII hyphen
+    imitating a trusted name, text imitating the sheet's own wording, an
+    oversize name.
 
 **6.5 — ceremony, evaluate, close**
 
@@ -1419,7 +1438,7 @@ Two surfaces, and the plan-template's four questions for each.
 | What does the approver see? | The existing ADDED/REVOKED cards, now with the human-in-loop row's new copy (decision 8), the budget row, and REPLENISHED for a replenish (decision 11), fingerprints chunked | The Touch ID sheet: macOS's "`<name>` is trying to" + proxd's reason string (sandbox, recipe, destination, user or namespace, short key fingerprint, allowance id, "this ask uses one use") |
 | Can a compromised composer change what is signed without changing what the approver sees? | No: the rendered fields ARE the binding's fields (gortyn/1.1's fix), and the REPLENISHED pairing is computed on the phone from byte-equal bindings, so the composer cannot make an altered binding render as a replenish | Yes — the sheet's text is proxd's, and a compromised proxd can lie. That is ADR 0034's assumed residual, and it is bounded by decision 3: a touch can only spend an allowance the phone already approved on its own screen. A compromised proxd needs no touch at all (it holds the agent socket) |
 | Diff or inventory? | A diff: added, revoked, replenished, the rest counted | Neither: context, deliberately not diff-shaped (a sheet that looked reviewed would be the error) |
-| Where does naming come from? | Approver-side: the phone's petnames and its own rendering | proxd's own records: the sandbox label, the recipe store, the operator's trust store for the destination; never a guest byte (O3) |
+| Where does naming come from? | Approver-side: the phone's petnames and its own rendering | proxd's own records: the sandbox label, the recipe store, the operator's trust store for the destination; never a raw guest byte, and every string through one rendering rule (O3) |
 
 **The ruled `GrantDiff.swift` edit** is what keeps the phone honest: its copy
 states the claims the verifier enforces (a user-verified human approval, today Touch ID at this seat; only for a
@@ -1549,7 +1568,11 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (O1 RULED
   - **Rejected:** the locked three (above); a fifth reason splitting the
     seat's shutdown (`approval_interrupted`) from the caller's EOF — a rare,
     operator-caused event whose actor the close row already records.
-- **O2 — reading the held axis rung.** `check()` returns a bare pass
+- **O2 — reading the held axis rung. RULED 2026-09-29: the default** (the
+  pass reports what it judged; the operator weighed a hostile agent
+  spamming — a probe or a check-on-need would add `capability.denied` rows
+  per request, the kind an operator alerts on, and a second
+  `capability_denied` site the invariant forbids). `check()` returns a bare pass
   (`capabilities/src/engine.rs:84-89`; its fields are `pub(crate)`,
   `pass.rs:47-51`); probing with `prompt` would write a `capability.denied`
   row per request from every `deny` sandbox. Default (the review concurs):
@@ -1557,7 +1580,10 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (O1 RULED
   constructor stays private, so the invariant holds; one engine call, no probe
   rows, and the rung is the one the engine judged. Alternative: the existing
   `get()` after the check (`engine.rs:92`), a second read with a gap between.
-- **O3 — guest-chosen strings on the sheet.** Under `any_user` the user name
+- **O3 — guest-chosen strings on the sheet. RULED 2026-09-29: (b), one
+  rendering rule for EVERY string on the sheet** (P6-24; decision 8, dated),
+  after the review session found the recipe name and label checked only for
+  being non-empty. Under `any_user` the user name
   is the guest's, and so is an unpinned `sshsig` namespace. Default (tightened
   by the review): a binding-pinned value renders as-is; a guest-chosen one
   renders only if it matches `^[a-z_][a-z0-9_-]{0,31}$` (a user) or
@@ -1628,7 +1654,8 @@ For the operator's Codex rounds after the Fable review, in priority order:
 11. **The reason appends:** every scrape set; kinds stay 60; local-only at the
     relay gate (the accepted set stays 36); `counted` on `grant.denied`.
 12. **The config:** its enumeration, the startup refusal, the rollback line.
-13. **No raw guest bytes on the sheet** (O3).
+13. **No string on the sheet skips the one rendering rule** (O3): no raw
+    guest byte, and no recipe name or label that could imitate the sheet.
 14. **The held-rung read:** one check, no probe (O2).
 
 ## Risks
@@ -1944,10 +1971,23 @@ decision 5's intent.
    every door it faces; this phase's approval path is bounded by H1 and H2.
    Not pulled in: a rate limit on one door of three needs a measured rate
    and touches every request. Where it landed: §Deferred, `future/0169`.
+6. **O2 — RULED: the default** (the pass reports what the engine judged),
+   after the hostile-agent lens: a per-request probe, or a check only when
+   an ask needs approval, adds `capability.denied` rows at the rate a
+   spamming sandbox chooses and a second `capability_denied` site the
+   invariant forbids. Where it landed: §Open O2.
+7. **O3 — RULED: (b), one rendering rule for every string on the sheet**,
+   whatever its source. The review session found the recipe name (and the
+   `recipe:<name>` label) checked only for being non-empty
+   (`recipes/src/launch.rs:272`); an agent holding recipe registration
+   could make one imitate the sheet or a trusted name. Rejected: the
+   guest-chosen strings only; never showing a guest-chosen value (it drops
+   the account a `.mesh` sign names). Where it landed: decision 8 (dated),
+   the drafted texts, P6-24, the approval surface, Codex focus 13.
 
-**A correction the same lens found** (applied at the operator's word, not a
-ruling): P6-8's coalescing now keys on the BYTE-identical line, so `at=` is
-never more than a second stale.
+**A correction the hostile-agent lens found** (applied at the operator's
+word, not a ruling): P6-8's coalescing now keys on the BYTE-identical line,
+so `at=` is never more than a second stale.
 
 ## References
 
