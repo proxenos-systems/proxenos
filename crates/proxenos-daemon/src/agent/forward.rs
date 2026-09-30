@@ -74,6 +74,7 @@ const DIRECTION_DIALED: &str = "dialed";
 const PASS_THROUGH: Coverage<'static> = Coverage {
     keys: &[],
     advisory: true,
+    approval: None,
 };
 
 /// The attestation slot a sandbox door ALWAYS sends, so that on an honest

@@ -1005,10 +1005,12 @@ fn answer_filters_with_the_coverage_passed_at_answer_not_at_next() {
     let at_next = Coverage {
         keys: std::slice::from_ref(&fp_a),
         advisory: true,
+        approval: None,
     };
     let at_answer = Coverage {
         keys: std::slice::from_ref(&fp_b),
         advisory: false,
+        approval: None,
     };
     let mut conn = Connection::new();
     conn.push(&request_identities()).unwrap();
@@ -1061,10 +1063,12 @@ fn every_identities_answer_failure_records_the_posture_passed_at_answer() {
         let at_next = Coverage {
             keys: std::slice::from_ref(&fp),
             advisory: !advisory_at_answer,
+            approval: None,
         };
         let at_answer = Coverage {
             keys: std::slice::from_ref(&fp),
             advisory: advisory_at_answer,
+            approval: None,
         };
         for (bytes, detail) in &cases {
             let mut dec = FrameDecoder::new();
@@ -1106,6 +1110,7 @@ fn the_session_id_cap_also_refuses_unbound_and_hostbound_only_requests() {
     let coverage = Coverage {
         keys: std::slice::from_ref(&fp),
         advisory: false,
+        approval: None,
     };
     for hostbound in [false, true] {
         for len in [128, 129] {
@@ -1201,6 +1206,7 @@ fn an_allowed_sign_forwards_the_clients_frame_byte_identically() {
         let cov = Coverage {
             keys: &covered,
             advisory: false,
+            approval: None,
         };
         let mut conn = Connection::new();
         conn.push(&frame).unwrap();
@@ -1484,6 +1490,7 @@ fn an_abandoned_effect_poisons_the_connection_and_a_resolved_one_does_not() {
     let cov = Coverage {
         keys: &covered,
         advisory: false,
+        approval: None,
     };
     let mut q = Writer::new();
     q.put_string(b"query");
@@ -1584,6 +1591,7 @@ fn debug_of_a_connection_and_its_steps_never_prints_the_buffer() {
     let coverage = proxenos_ssh_agent_broker::identities::Coverage {
         keys: &[],
         advisory: false,
+        approval: None,
     };
     // (A block: the step's borrow — and its conditional drop, since a pending
     // has a destructor — ends here, before the connection is formatted.)
@@ -1698,6 +1706,7 @@ fn debug_of_an_allowed_forward_redacts_the_session_bytes() {
     let coverage = proxenos_ssh_agent_broker::identities::Coverage {
         keys: &keys,
         advisory: false,
+        approval: None,
     };
     let mut conn = Connection::new();
     conn.push(&wire).unwrap();

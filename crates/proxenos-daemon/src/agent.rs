@@ -317,6 +317,7 @@ impl AgentBroker {
                     // and audit both bypass it; the audit row below retains
                     // the actual three-valued posture.
                     advisory: self.plane.posture() != EnforcePosture::On,
+                    approval: None,
                 };
                 let step = match driver.next(&coverage) {
                     Ok(Some(step)) => step,
@@ -354,6 +355,7 @@ impl AgentBroker {
                                     &Coverage {
                                         keys: &fresh,
                                         advisory: self.plane.posture() != EnforcePosture::On,
+                                        approval: None,
                                     },
                                 )
                             }

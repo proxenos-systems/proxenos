@@ -221,7 +221,7 @@ impl Connection {
     /// # use proxenos_ssh_agent_broker::connection::Connection;
     /// # use proxenos_ssh_agent_broker::identities::Coverage;
     /// let mut conn = Connection::new();
-    /// let coverage = Coverage { keys: &[], advisory: false };
+    /// let coverage = Coverage { keys: &[], advisory: false, approval: None };
     /// let first = conn.next(&coverage).unwrap();
     /// let second = conn.next(&coverage).unwrap(); // second &mut borrow
     /// drop(first);
@@ -233,7 +233,7 @@ impl Connection {
     /// # use proxenos_ssh_agent_broker::connection::Connection;
     /// # use proxenos_ssh_agent_broker::identities::Coverage;
     /// let mut conn = Connection::new();
-    /// let coverage = Coverage { keys: &[], advisory: false };
+    /// let coverage = Coverage { keys: &[], advisory: false, approval: None };
     /// assert!(conn.next(&coverage).unwrap().is_none());
     /// assert!(conn.next(&coverage).unwrap().is_none());
     /// ```

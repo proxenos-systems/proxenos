@@ -2367,6 +2367,7 @@ fn crosses(prelude: &[Vec<u8>], frame: &[u8]) -> Option<u8> {
     let coverage = Coverage {
         keys: &[],
         advisory: true,
+        approval: None,
     };
     let mut driver = Connection::new();
     for earlier in prelude {

@@ -1031,6 +1031,7 @@ impl AgentSession for KeyHoldingSession {
         let step = match driver.next(&Coverage {
             keys: &named_keys,
             advisory: false,
+            approval: None,
         }) {
             Ok(Some(step)) => step,
             // The core classified the re-framed bytes as a framing fault, or
@@ -1082,6 +1083,7 @@ impl AgentSession for KeyHoldingSession {
                             &Coverage {
                                 keys: &standing,
                                 advisory: false,
+                                approval: None,
                             },
                         )
                     }
