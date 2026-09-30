@@ -2410,3 +2410,239 @@ async fn a_peer_or_a_snapshot_never_reaches_the_ask() {
         assert_eq!(row.approval_timeout_secs, None);
     }
 }
+
+// ============================================================================
+// P6-21 (Q11, R2-Q07) — the drain: every outstanding ask's row lands before
+// the store closes
+// ============================================================================
+
+/// R2-Q07's saturated workload — one active sheet, 31 asks queued in the same
+/// sandbox, standing signs in flight from another — against the real SQLite
+/// store, drained in `main`'s order (shutdown, then the door work's tracker,
+/// then the store). Every ask and every standing sign writes its row first.
+#[tokio::test]
+async fn the_drain_writes_every_asks_row_before_the_store_closes() {
+    let drained = saturated_drain(None).await;
+    assert_eq!(
+        drained.withdrawn, 32,
+        "the sheet's ask and the 31 queued each wrote a row"
+    );
+    assert_eq!(
+        drained.standing, 32,
+        "every standing sign in flight wrote its row"
+    );
+}
+
+/// Q11 / R2-Q07's MEASUREMENT for the `M6.4b` record — not a gate (it holds a
+/// spend for 10 s). One JSON line per run: `cargo nextest run -p
+/// proxenos-daemon --run-ignored only -E 'test(drain_measurement)'
+/// --no-capture`. An IN-PROCESS re-enactment of `main`'s drain, not a
+/// SIGTERM of proxd: it omits `main`'s bounded 30 s connection drain and the
+/// kernel's drop, and the live SIGTERM with a real sheet up is owed by
+/// gortyn/6.4c's smoke or 6.5 (the arbiter's ruling on call F).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "a measurement for the M6.4b record, not a gate"]
+async fn drain_measurement() {
+    let mut sheet = Vec::new();
+    for run in 0..5 {
+        let d = saturated_drain(None).await;
+        println!(
+            "{{\"variant\":\"saturated\",\"run\":{run},\"drain_ms\":{:.1},\"withdrawn_rows\":{},\"standing_rows\":{}}}",
+            d.elapsed.as_secs_f64() * 1000.0,
+            d.withdrawn,
+            d.standing
+        );
+        sheet.push(d.elapsed.as_secs_f64() * 1000.0);
+    }
+    sheet.sort_by(f64::total_cmp);
+    println!(
+        "{{\"variant\":\"saturated\",\"drain_ms_p50\":{:.1},\"drain_ms_max\":{:.1}}}",
+        sheet[2], sheet[4]
+    );
+    let d = saturated_drain(Some(Duration::from_secs(10))).await;
+    // JSON: the held ask's `counted` — `null` if absent, `"no row"` if lost.
+    let held = match d.held_counted {
+        Some(Some(counted)) => counted.to_string(),
+        Some(None) => "null".to_owned(),
+        None => "\"no row\"".to_owned(),
+    };
+    println!(
+        "{{\"variant\":\"spend_held_10s\",\"drain_ms\":{:.1},\"withdrawn_rows\":{},\"standing_rows\":{},\"held_ask_counted\":{held}}}",
+        d.elapsed.as_secs_f64() * 1000.0,
+        d.withdrawn,
+        d.standing,
+    );
+}
+
+struct Drained {
+    elapsed: Duration,
+    /// `approval_withdrawn` rows.
+    withdrawn: usize,
+    /// Standing-sign `grant.allowed` rows.
+    standing: usize,
+    /// The held ask's `counted`, in the held-spend variant.
+    held_counted: Option<Option<bool>>,
+}
+
+fn self_seat_request(sandbox: SandboxId, dest: &'static str) -> SigningRequest<'static> {
+    SigningRequest {
+        key_fp: KEY_FP,
+        requester: Requester::SelfSeat,
+        kind: SignKind::Userauth {
+            user: "git",
+            dest_hostkey_fp: Some(dest),
+        },
+        now: now_s(),
+        set: None,
+        presenting_endpoint_id: String::new(),
+        budget: None,
+        denial_request: None,
+        sandbox: Some(sandbox),
+    }
+}
+
+/// One saturated drain. `held`: instead of a sheet, the first ask's spend is
+/// in flight at the shutdown and returns only after `held` — the worst single
+/// step (`SPEND_TIMEOUT`, 10 s), which no withdrawal may cut short.
+async fn saturated_drain(held: Option<Duration>) -> Drained {
+    use proxenos_audit::{AuditLog as _, SqliteAuditLog};
+    let dir = tempfile::tempdir().unwrap();
+    let store = proxenos_store::Store::open(dir.path()).await.unwrap();
+    // A row's actor sandbox is a foreign key: the two sandboxes exist.
+    seed_sandboxes(store.pool(), &[sandbox(1), sandbox(2)]).await;
+    let audit: Arc<dyn proxenos_audit::AuditLog> =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
+    let rig = Rig::new(EnforcePosture::On);
+    rig.install(&[
+        allowance("allow").uses(100),
+        standing("standing").dest(OTHER_HOST_FP),
+    ]);
+    let mut hold = held.map(|_| rig.ledger.hold("allow", Ok(true)));
+    let (a, line) = (sandbox(1), Rig::line());
+    let mut tasks = Vec::new();
+    let mut release = None;
+    for n in 0..32 {
+        let (rig2, audit) = (rig.clone(), audit.clone());
+        let inputs = rig.inputs(&line, &format!("A{n}"), rig.withdrawal());
+        tasks.push(tokio::spawn(async move {
+            signing_verdict_asking(
+                &rig2.plane,
+                &audit,
+                &rig2.work,
+                self_seat_request(a, HOST_FP),
+                inputs,
+            )
+            .await
+        }));
+        if n == 0 {
+            match hold.take() {
+                None => {
+                    let pid = rig.nth_started(1).await;
+                    rig.request(&pid).await; // one active sheet
+                }
+                Some((entered, go)) => {
+                    entered.await.unwrap(); // one spend in flight
+                    release = Some(go);
+                }
+            }
+        }
+    }
+    rig.until("the 31 queued behind the head", || line.held())
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let b = sandbox(2);
+    for _ in 0..32 {
+        let (rig2, audit) = (rig.clone(), audit.clone());
+        tasks.push(tokio::spawn(async move {
+            let inputs = rig2.inputs(&Rig::line(), "B", rig2.withdrawal());
+            signing_verdict_asking(
+                &rig2.plane,
+                &audit,
+                &rig2.work,
+                self_seat_request(b, OTHER_HOST_FP),
+                inputs,
+            )
+            .await
+        }));
+    }
+    // SIGTERM, as `main` handles it: the seat stops, the door work drains,
+    // then the store closes.
+    let started = std::time::Instant::now();
+    rig.shutdown.cancel();
+    if let (Some(go), Some(after)) = (release, held) {
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            let _ = go.send(());
+        });
+    }
+    rig.work.close();
+    rig.work.wait().await;
+    store.close().await;
+    let elapsed = started.elapsed();
+    for task in tasks {
+        let _ = task.await;
+    }
+    let reopened = proxenos_store::Store::open(dir.path()).await.unwrap();
+    let log = SqliteAuditLog::open(reopened.pool().clone()).await.unwrap();
+    let mut drained = Drained {
+        elapsed,
+        withdrawn: 0,
+        standing: 0,
+        held_counted: None,
+    };
+    for entry in log.query(AuditQuery::default()).await.unwrap() {
+        use prost::Message as _;
+        match entry.event_kind.as_str() {
+            "grant.denied" => {
+                let row =
+                    audit_proto::GrantDeniedPayload::decode(entry.payload.as_slice()).unwrap();
+                if row.reason == "approval_withdrawn" {
+                    drained.withdrawn += 1;
+                    if held.is_some() && row.grant_id == "allow" {
+                        drained.held_counted = Some(row.counted);
+                    }
+                }
+            }
+            "grant.allowed" => {
+                let row =
+                    audit_proto::GrantAllowedPayload::decode(entry.payload.as_slice()).unwrap();
+                if row.grant_id == "standing" {
+                    drained.standing += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    reopened.close().await;
+    drained
+}
+
+/// The rows `audit_entries.actor_sandbox` references (the door rig's
+/// `seed_sandbox`, restated for two sandboxes).
+async fn seed_sandboxes(pool: &sqlx::SqlitePool, sandboxes: &[SandboxId]) {
+    use time::format_description::well_known::Rfc3339;
+    let now = time::OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let later = (time::OffsetDateTime::now_utc() + time::Duration::hours(1))
+        .format(&Rfc3339)
+        .unwrap();
+    let (auth, session, capability) = (
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    );
+    sqlx::query("INSERT INTO users (id, handle, display_name, created_at, updated_at) VALUES (?, 'ask-test', 'Ask test', ?, ?)")
+        .bind(USER).bind(&now).bind(&now).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) VALUES (?, ?, 'local_os', '{}', ?)")
+        .bind(&auth).bind(USER).bind(&now).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, client_host, opened_at, expires_at) VALUES (?, ?, ?, 'ask-test', '0', 'localhost', ?, ?)")
+        .bind(&session).bind(USER).bind(&auth).bind(&now).bind(&later).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'sandbox_lifecycle', ?, ?, ?, ?, ?, 'ask-test')")
+        .bind(&capability)
+        .bind(proxenos_capabilities::encode_grant(&proxenos_capabilities::CapabilityGrant::sandbox_lifecycle_any()))
+        .bind(USER).bind(&session).bind(&session).bind(&now).execute(pool).await.unwrap();
+    for sandbox in sandboxes {
+        sqlx::query("INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, authorizing_capability, spec_payload, limits_payload, effective_cpu_millicores, created_at, label) VALUES (?, 'native_linux', 'ask-test', ?, ?, ?, X'', X'', 1000, ?, 'ask-test')")
+            .bind(sandbox.0.to_string()).bind(USER).bind(&session).bind(&capability).bind(&now)
+            .execute(pool).await.unwrap();
+    }
+}
