@@ -14,6 +14,11 @@
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
 #[cfg(feature = "mesh")]
 mod a2a;
+// gortyn/phase-6: the runtime-approval factor's daemon half — the `[approval]`
+// settings, the enrollment read and the `proxenos-approval` runner.
+// Unconditional: the settings validate on every platform (review F12), and the
+// non-Mac stub answers "no factor" rather than being structurally absent.
+mod approval;
 // gortyn/3.2: the sandbox SSH-agent door. Compiled and constructed on every
 // Unix host (gortyn/3.3): the container backend has consumed it since 3.2,
 // the AVF and Firecracker backends take it from their deps at 3.3. Windows
@@ -210,6 +215,14 @@ async fn main() -> anyhow::Result<()> {
     // there, so `mesh_present` is false and the same guard fires.
     let grant_settings =
         grants::Settings::resolve(launch.grants.as_ref(), &state_dir, mesh_file.is_some())?;
+
+    // gortyn/phase-6 (P6-5): the `[approval]` table, validated on EVERY platform
+    // before any state is touched, like `[grants]` above — an out-of-set
+    // timeout refuses startup naming the key and the set. Nothing asks yet
+    // (gortyn/6.1); the line records the helper and the factor for the
+    // operator.
+    let approval_settings = approval::Settings::resolve(launch.approval.as_ref())?;
+    approval::log_startup(&approval_settings, &state_dir);
 
     let store = Store::open(&state_dir)
         .await

@@ -5525,6 +5525,7 @@ dependencies = [
  "futures-util",
  "gethostname",
  "iroh",
+ "p256",
  "proptest",
  "prost",
  "proxenos-audit",
