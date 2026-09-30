@@ -4182,6 +4182,30 @@ Q14 from the driving session), round 2 BLOCK (eleven), round 3 BLOCK
 (one), round 4 CLEAR. Every question was ruled by the operator; every
 confident correction was checked against the tree before it landed.
 
+### Code-complete security review (6.4b + 6.4c's ship gate), 2026-09-30 (against `11850a09`)
+
+The heavy, once-per-phase review, recorded in full in
+[`phase-6-code-security-review.md`](phase-6-code-security-review.md): workflow
+`wf_2fe90f80-b75`, 16 read-only agents (8 lens finders, lenses 1, 3 and 4 on
+Fable 5.1; 8 adversarial Opus verifiers) over `993236b4..11850a09`. **18
+unique findings: no critical, no major; 8 minor, 10 nit** (13 confirmed, 3
+downgraded, 1 plausible, 1 refuted). The operator approved every disposition
+("Looks good, continue."). The fixes are on `gortyn/6-security-fixes`, each
+behaviour fix's pin proved red under a splice of its fix, recorded above as
+dated amendments:
+- **S2** (P6-24): the sheet reads the trust stores as one store — a
+  revocation in either file names nothing, a file past the cap names nothing;
+- **S3 and S14** (P6-24, the drafted sheet): a shown recipe name carries its
+  stored content-hash prefix;
+- **S8** (P6-10): the VM guest's `/run/proxenos` holds a notice rewrite beside
+  tag 17's largest files (proved on odin's real Linux gate).
+
+S4 and S5 gained their pins (the combinator tripwire now sees every spending
+entry; call E's stale-window exception is pinned and its citation corrected
+in P6-20); the invariants delta gained the six S11 gaps; S7 (the tag-28
+revocation lag, §Risks) and S9 (P6-9) are recorded residuals; S18 is
+refuted. The fix diff's light pass and the Codex round follow in the record.
+
 ## References
 
 - The track's phases: [gortyn/phase-1](phase-1-capability-grant-model.md)
