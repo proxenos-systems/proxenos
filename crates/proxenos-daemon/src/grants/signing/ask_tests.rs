@@ -945,28 +945,28 @@ fn denied(decision: &SigningDecision) -> DenyReason {
 /// would start one process with nothing spent and nothing slowing it.
 #[tokio::test]
 async fn an_exhausted_allowance_loop_backs_off() {
-    let rig = Rig::with(
-        EnforcePosture::On,
-        15,
-        Duration::from_millis(20),
-        Helper::Puppet,
-    );
+    let rig = Rig::new(EnforcePosture::On);
     rig.install(&[allowance("allow").uses(1)]);
     rig.ledger.exhaust("allow", 1);
     let (a, line) = (sandbox(1), Rig::line());
-    let decision = rig.sign(a, rig.inputs(&line, "A1", rig.withdrawal())).await;
-    assert_eq!(denied(&decision), DenyReason::BudgetExhausted);
+    for k in 1..=3 {
+        let decision = rig.sign(a, rig.inputs(&line, "A", rig.withdrawal())).await;
+        assert_eq!(denied(&decision), DenyReason::BudgetExhausted);
+        assert_eq!(
+            line.streak(),
+            (k, Some(backoff_secs(30, k))),
+            "k = {k}: closed for timeout × 2^(k−1)"
+        );
+        // The state once that backoff has elapsed, without the wall-clock
+        // wait (the wait itself is the closed-line timeout test's).
+        line.preload(k);
+    }
     assert_eq!(
-        line.streak(),
-        (1, Some(15)),
-        "k = 1: closed for one timeout"
+        rig.started().len(),
+        3,
+        "each exhausted ask started a helper: readiness comes before the spend"
     );
     assert!(rig.sheets().is_empty(), "exhausted: no sheet");
-    // The next ask waits the line out before its own readiness.
-    tokio::time::sleep(Duration::from_millis(15 * 20 + 50)).await;
-    let decision = rig.sign(a, rig.inputs(&line, "A2", rig.withdrawal())).await;
-    assert_eq!(denied(&decision), DenyReason::BudgetExhausted);
-    assert_eq!(line.streak(), (2, Some(30)), "k = 2: closed for two");
 }
 
 /// Q10: a loop with the helper MISSING backs off, and spends nothing.
@@ -975,7 +975,7 @@ async fn a_missing_helper_loop_backs_off_and_spends_nothing() {
     let rig = Rig::with(
         EnforcePosture::On,
         15,
-        Duration::from_millis(20),
+        Duration::from_millis(200),
         Helper::Missing,
     );
     rig.install(&[allowance("allow").uses(5)]);
@@ -994,11 +994,8 @@ async fn a_missing_helper_loop_backs_off_and_spends_nothing() {
         );
         assert_eq!(row.factor_kind, "", "it never read `ready`");
         assert_eq!(line.streak(), (k, Some(backoff_secs(15, k))));
-        // Wait the line out, so the next ask is served, not timed out.
-        tokio::time::sleep(Duration::from_millis(
-            u64::from(backoff_secs(15, k)) * 20 + 60,
-        ))
-        .await;
+        // The state once that backoff has elapsed, without the wait.
+        line.preload(k);
     }
     assert_eq!(rig.ledger.uses("allow"), 0);
 }
@@ -1007,12 +1004,7 @@ async fn a_missing_helper_loop_backs_off_and_spends_nothing() {
 /// schedule — the streak counts asks, not spends.
 #[tokio::test]
 async fn an_unlimited_allowances_declined_asks_back_off() {
-    let rig = Rig::with(
-        EnforcePosture::On,
-        15,
-        Duration::from_millis(20),
-        Helper::Puppet,
-    );
+    let rig = Rig::new(EnforcePosture::On);
     rig.install(&[allowance("allow")]);
     let (a, line) = (sandbox(1), Rig::line());
     let ask = rig.spawn(a, rig.inputs(&line, "A1", rig.withdrawal()));
@@ -1024,7 +1016,7 @@ async fn an_unlimited_allowances_declined_asks_back_off() {
         panic!()
     };
     assert_eq!(row.counted, Some(false), "unlimited: never counted");
-    assert_eq!(line.streak(), (1, Some(15)));
+    assert_eq!(line.streak(), (1, Some(30)));
 }
 
 /// Q10: a loop of QUEUED withdrawals never backs off — they never held the
@@ -1067,17 +1059,19 @@ async fn a_queued_timeout_in_a_closed_line_records_the_backoff() {
     let rig = Rig::with(
         EnforcePosture::On,
         15,
-        Duration::from_millis(20),
+        Duration::from_millis(100),
         Helper::Missing,
     );
     rig.install(&[allowance("allow").uses(3)]);
     let (a, line) = (sandbox(1), Rig::line());
-    // Two faults: k = 2, the line closed for 30 "seconds" (600 ms).
+    // Two faults, the first backoff elapsed between them: k = 2, the line
+    // closed for 30 "seconds" (3 s at this scale).
     rig.sign(a, rig.inputs(&line, "A", rig.withdrawal())).await;
-    tokio::time::sleep(Duration::from_millis(15 * 20 + 50)).await;
+    line.preload(1);
     rig.sign(a, rig.inputs(&line, "A", rig.withdrawal())).await;
     assert_eq!(line.streak(), (2, Some(30)));
-    // A 15-second ask cannot outlast a 30-second backoff.
+    // A 15-second ask cannot outlast a 30-second backoff: it waits in the
+    // closed line and times out there.
     let decision = rig.sign(a, rig.inputs(&line, "A", rig.withdrawal())).await;
     assert_eq!(denied(&decision), DenyReason::ApprovalTimeout);
     let Row::Denied(row) = rig.rows().last().unwrap().1.clone() else {
@@ -1091,12 +1085,7 @@ async fn a_queued_timeout_in_a_closed_line_records_the_backoff() {
 /// H2: any approval resets the streak.
 #[tokio::test]
 async fn an_approval_resets_the_streak() {
-    let rig = Rig::with(
-        EnforcePosture::On,
-        15,
-        Duration::from_millis(20),
-        Helper::Puppet,
-    );
+    let rig = Rig::new(EnforcePosture::On);
     rig.install(&[allowance("allow")]);
     let (a, line) = (sandbox(1), Rig::line());
     for n in 1..=2 {
@@ -1105,12 +1094,11 @@ async fn an_approval_resets_the_streak() {
         rig.request(&pid).await;
         rig.answer(&pid, "declined");
         ask.await.unwrap();
-        tokio::time::sleep(Duration::from_millis(
-            u64::from(backoff_secs(15, n as u32)) * 20 + 60,
-        ))
-        .await;
+        let k = u32::try_from(n).unwrap();
+        assert_eq!(line.streak().0, k);
+        // The state once that backoff has elapsed, without the wait.
+        line.preload(k);
     }
-    assert_eq!(line.streak().0, 2);
     let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
     let pid = rig.nth_started(3).await;
     rig.approve(&pid).await;
@@ -1121,12 +1109,7 @@ async fn an_approval_resets_the_streak() {
 /// H2: one sandbox's backoff never delays another's ask.
 #[tokio::test]
 async fn one_sandboxs_backoff_never_delays_anothers_ask() {
-    let rig = Rig::with(
-        EnforcePosture::On,
-        90,
-        Duration::from_millis(20),
-        Helper::Puppet,
-    );
+    let rig = Rig::new(EnforcePosture::On);
     rig.install(&[allowance("allow")]);
     let (a, line_a) = (sandbox(1), Rig::line());
     let ask = rig.spawn(a, rig.inputs(&line_a, "A1", rig.withdrawal()));
@@ -1136,12 +1119,12 @@ async fn one_sandboxs_backoff_never_delays_anothers_ask() {
     ask.await.unwrap();
     assert_eq!(
         line_a.streak(),
-        (1, Some(90)),
-        "A's line is closed for 1.8 s"
+        (1, Some(30)),
+        "A's line is closed for 30 (6 s at this scale)"
     );
     let b = sandbox(2);
     let ask = rig.spawn(b, rig.inputs(&Rig::line(), "B1", rig.withdrawal()));
-    let pid = tokio::time::timeout(Duration::from_millis(900), rig.nth_started(2))
+    let pid = tokio::time::timeout(Duration::from_secs(3), rig.nth_started(2))
         .await
         .expect("B's ask reaches its sheet while A's line is closed");
     rig.approve(&pid).await;
@@ -1292,7 +1275,7 @@ async fn the_row_table_over_finite_and_unlimited_allowances() {
             let rig = Rig::with(
                 EnforcePosture::On,
                 15,
-                Duration::from_millis(100),
+                Duration::from_millis(200),
                 Helper::Puppet,
             );
             let record = if finite {
@@ -1638,7 +1621,7 @@ async fn a_deadline_during_a_successful_spend_is_a_counted_timeout() {
     let rig = Rig::with(
         EnforcePosture::On,
         15,
-        Duration::from_millis(40),
+        Duration::from_millis(200),
         Helper::Puppet,
     );
     rig.install(&[allowance("allow").uses(3)]);
@@ -1646,7 +1629,9 @@ async fn a_deadline_during_a_successful_spend_is_a_counted_timeout() {
     let (a, line) = (sandbox(1), Rig::line());
     let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
     entered.await.unwrap();
-    tokio::time::sleep(Duration::from_millis(15 * 40 + 100)).await;
+    // Past the deadline (15 "seconds" = 3 s from enqueue) while the spend
+    // is still in flight.
+    tokio::time::sleep(Duration::from_millis(15 * 200 + 300)).await;
     release.send(()).unwrap();
     assert_eq!(denied(&ask.await.unwrap()), DenyReason::ApprovalTimeout);
     let Row::Denied(row) = rig.row(a) else {
@@ -1694,14 +1679,14 @@ async fn the_answer_line_is_the_point_of_no_return() {
     let rig = Rig::with(
         EnforcePosture::On,
         15,
-        Duration::from_millis(100),
+        Duration::from_millis(200),
         Helper::Puppet,
     );
     rig.install(&[allowance("allow").uses(3)]);
     let ask = rig.spawn(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()));
     let pid = rig.nth_started(1).await;
     rig.approve(&pid).await;
-    hold_the_runtime(Duration::from_millis(15 * 100 + 400)); // past the deadline
+    hold_the_runtime(Duration::from_millis(15 * 200 + 400)); // past the deadline
     assert_eq!(denied(&ask.await.unwrap()), DenyReason::ApprovalTimeout);
 
     // A valid touch, THEN the caller goes: the approval stands — a later EOF
