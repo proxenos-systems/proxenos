@@ -1898,6 +1898,38 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     and stays dead-code-clean on Windows (HCS sends nothing).
     `M6.2.jsonl` records the notice on AVF and Firecracker; the container
     notice is expressed by P6-9's real Linux gate (§Evidence plan).
+  - *Amended 2026-09-30 (the code-complete security review's S8, minor,
+    confirmed; approved by the operator,
+    [`phase-6-code-security-review.md`](phase-6-code-security-review.md)):*
+    the VM tiers' guest `/run/proxenos` tmpfs was still sized for tag 17
+    alone (`GUEST_RUN_DIR_TMPFS_BYTES` = `MAX_FRAME_BYTES + 2 * 4096`, 3.3's
+    two files, one rounding page each). Tag 18's notice lands on the same
+    tmpfs, and a REWRITE stages its sibling page beside the old notice until
+    the rename, so near tag 17's ceiling (a `known_hosts` filling the frame:
+    4,097 pages of the 4,098) the first notice fit, every later distinct
+    notice failed `ENOSPC`, and the first stayed for the sandbox's life: the
+    newest notice did not win. Legibility only; the refusal and its row were
+    right. The tmpfs is now `MAX_FRAME_BYTES + 4 * 4096` (the notice and its
+    staging sibling; the guests' pages are 4 KiB), and the constant's
+    rationale names the notice; phase-3's as-built texts (`MAX_FRAME_BYTES +
+    2 pages`) record 3.3's sizing. The cmdline token changes value only
+    (`16785408` → `16793600`, the same eight digits, so no line length moves;
+    the AVF line's live-boot pin swaps the size like its id and nonce). Pinned
+    by `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`
+    (`backend::control_host`, Linux): a forked child enters a fresh user and
+    mount namespace, mounts a tmpfs exactly as the entrypoint does at the size
+    parsed from `guest_run_dir_tmpfs_token`, and writes, through the
+    entrypoint's own `publish_run_file` (exported to this one test), the
+    largest `known_hosts` the daemon's frame bound admits beside a 450-byte
+    stanza, then two distinct notices — the second must land. A host that
+    refuses the namespace or the mount, or whose pages are not 4 KiB, says
+    `DEFERRED`. DISCRIMINATED on odin's real Linux gate (`tools/fleet/remote-gate
+    fast`; the pin cannot run on macOS): at the fix, the pin passed (the run's
+    one failure was the Firecracker integration test's own copy of the old
+    formula, updated in the same commit); with the pre-fix size spelled back
+    everywhere (the constant, that copy, the Firecracker shape's literal
+    token), the pin alone went red, `exit 84 … agent-refusal: No space left on
+    device (os error 28)`: the second notice's staging sibling, exactly S8.
 
 **6.3 — surfaces**
 

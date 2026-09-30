@@ -2504,6 +2504,167 @@ mod tests {
         }
     }
 
+    /// The guest run dir's tmpfs, at EXACTLY the size the VM backends mount
+    /// it (the size parsed out of `guest_run_dir_tmpfs_token` as the
+    /// entrypoint parses it), holds the largest client files the frame cap
+    /// admits — a `known_hosts` filling the frame beside the measured
+    /// 450-byte stanza, 4,097 pages — AND a notice REWRITE: the first
+    /// notice's page, then the second's staging sibling beside it until the
+    /// rename frees the first. Every file goes through the entrypoint's own
+    /// writer, in tag 17's order. Sized for tag 17 alone (two pages over the
+    /// cap), the second notice failed `ENOSPC` and the first stayed for the
+    /// sandbox's life (the gortyn/phase-6 security review's S8).
+    ///
+    /// Hermetic: a forked child — single-threaded, as `unshare(CLONE_NEWUSER)`
+    /// requires — enters a fresh user + mount namespace and mounts the tmpfs
+    /// there; the mount dies with it. A host that refuses the namespace or the
+    /// mount, or whose pages are not the guests' 4 KiB, cannot model the
+    /// guest and says `DEFERRED` loudly. Linux only: CI's linux lane allows
+    /// unprivileged user namespaces, and odin's real gate runs it. Splice:
+    /// the pre-fix `+ 2 * 4096` turns this red (the second notice).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite() {
+        use proxenos_agent_entrypoint::{AGENT_REFUSAL_FILENAME, publish_run_file};
+        use rustix::mount::{MountFlags, MountPropagationFlags};
+        use rustix::thread::UnshareFlags;
+
+        // The child could not build its namespace or mount: not a verdict.
+        const SETUP: i32 = 75;
+
+        // The frame's worst case in pages: the largest `known_hosts` the
+        // daemon's own bound admits beside the stanza, found as the boundary
+        // test above finds it.
+        let stanza = "s".repeat(450);
+        let overhead = {
+            let probe_size = proxenos_ipc::MAX_FRAME_BYTES - 1024;
+            let probe = proxenos_proto::sandbox_control::SshClientFiles {
+                ssh_config: stanza.as_bytes().to_vec(),
+                known_hosts: vec![b'k'; probe_size],
+            };
+            PendingClientFiles::encoded_frame_len(&probe) - probe_size
+        };
+        let fits = proxenos_ipc::MAX_FRAME_BYTES - overhead;
+        let files = PendingClientFiles::bounded(plumbing(&stanza, &"k".repeat(fits)))
+            .expect("a frame of exactly MAX_FRAME_BYTES is admitted")
+            .files;
+        assert_eq!(files.known_hosts.len().div_ceil(4096), 4096);
+
+        let token = super::super::guest_run_dir_tmpfs_token(0);
+        let (_, size) = token.rsplit_once(':').expect("the token carries a size");
+        assert_eq!(
+            size,
+            super::super::GUEST_RUN_DIR_TMPFS_BYTES.to_string(),
+            "{token}"
+        );
+        let data = std::ffi::CString::new(format!("size={size}")).unwrap();
+
+        // SAFETY: `sysconf` reads a constant of the running kernel; no
+        // memory is passed.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page != 4096 {
+            eprintln!(
+                "DEFERRED[page-size]: this host's pages are {page} bytes and the guests' are \
+                 4096, so a tmpfs here cannot model the guest run dir"
+            );
+            return;
+        }
+
+        let notices: [&[u8]; 2] = [
+            b"proxenos-agent-refusal/1 at=2026-09-30T00:00:01Z reason=approval_declined \
+              key=- timeout_secs=30 meaning=\"the first\"\n",
+            b"proxenos-agent-refusal/1 at=2026-09-30T00:00:02Z reason=approval_timeout \
+              key=- timeout_secs=30 meaning=\"the second\"\n",
+        ];
+        let scratch = TempDir::new().unwrap();
+        let dir = scratch.path();
+        let (uid, gid) = (
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw(),
+        );
+        let child = || -> i32 {
+            // SAFETY: the forked child is single-threaded, as
+            // `CLONE_NEWUSER` requires; neither flag touches descriptors.
+            if let Err(e) = unsafe {
+                rustix::thread::unshare_unsafe(UnshareFlags::NEWUSER | UnshareFlags::NEWNS)
+            } {
+                eprintln!("the run-dir sizing child: unshare(NEWUSER|NEWNS): {e}");
+                return SETUP;
+            }
+            for (path, content) in [
+                ("/proc/self/setgroups", "deny".to_owned()),
+                ("/proc/self/uid_map", format!("0 {uid} 1\n")),
+                ("/proc/self/gid_map", format!("0 {gid} 1\n")),
+            ] {
+                if let Err(e) = std::fs::write(path, content) {
+                    eprintln!("the run-dir sizing child: write {path}: {e}");
+                    return SETUP;
+                }
+            }
+            let private = MountPropagationFlags::PRIVATE | MountPropagationFlags::REC;
+            if let Err(e) = rustix::mount::mount_change("/", private) {
+                eprintln!("the run-dir sizing child: make / private: {e}");
+                return SETUP;
+            }
+            // The entrypoint's own mount: `tmpfs`, no flags, `size=` only.
+            if let Err(e) =
+                rustix::mount::mount("tmpfs", dir, "tmpfs", MountFlags::empty(), data.as_c_str())
+            {
+                eprintln!("the run-dir sizing child: mount the tmpfs: {e}");
+                return SETUP;
+            }
+            let writes: [(&str, &[u8], i32); 4] = [
+                ("known_hosts", &files.known_hosts, 81),
+                ("ssh_config", &files.ssh_config, 82),
+                (AGENT_REFUSAL_FILENAME, notices[0], 83),
+                (AGENT_REFUSAL_FILENAME, notices[1], 84),
+            ];
+            for (name, bytes, code) in writes {
+                if let Err(e) = publish_run_file(dir, name, bytes) {
+                    eprintln!("the run-dir sizing child: {e}");
+                    return code;
+                }
+            }
+            match std::fs::read(dir.join(AGENT_REFUSAL_FILENAME)) {
+                Ok(line) if line == notices[1] => 0,
+                _ => 85,
+            }
+        };
+        // SAFETY: fork() from the test thread; the child builds its
+        // namespaces, mounts, writes and `_exit`s — it never returns into the
+        // test harness (a panic is caught and becomes an exit code). glibc's
+        // malloc is fork-safe for the child's allocations.
+        match unsafe { libc::fork() } {
+            0 => {
+                let code =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(child)).unwrap_or(70);
+                // SAFETY: async-signal-safe process exit.
+                unsafe { libc::_exit(code) };
+            }
+            -1 => panic!("fork failed: {}", std::io::Error::last_os_error()),
+            pid => {
+                let mut status = 0;
+                // SAFETY: waitpid on our own child with a valid status pointer.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                assert!(libc::WIFEXITED(status), "the sizing child was killed");
+                match libc::WEXITSTATUS(status) {
+                    0 => {}
+                    SETUP => eprintln!(
+                        "DEFERRED[userns-tmpfs]: this host refused the user namespace or the \
+                         tmpfs mount (the child's line above says which), so the guest run \
+                         dir's size was not exercised here"
+                    ),
+                    code => panic!(
+                        "the guest run dir's tmpfs ({size} bytes) did not hold the files: exit \
+                         {code} (81 known_hosts, 82 ssh_config, 83 the first notice, 84 the \
+                         second notice's staging sibling — the S8 failure, 85 the notice read \
+                         back wrong, 70 a panic in the child)"
+                    ),
+                }
+            }
+        }
+    }
+
     /// `encoded_frame_len` computes what the encoder would produce — the
     /// outer `oneof` key (tag 17, wire type 2) + the length delimiter +
     /// the message — without building the frame. Pinned against a real

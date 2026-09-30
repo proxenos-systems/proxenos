@@ -258,8 +258,18 @@ pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
 /// and everything it does send must then fit in the guest — both
 /// `known_hosts` and `ssh_config`, each rounded up to a page (the
 /// temp+rename writes one file at a time, so the transient never doubles
-/// a file); the socket inode holds no data blocks. So: the frame cap plus
-/// two pages.
+/// a file) — and, beside them, the refusal notice (gortyn/6.2, tag 18):
+/// `agent-refusal` holds a page, and every later notice stages a sibling
+/// page before its rename frees the old one, so the notice needs two. The
+/// socket inodes hold no data blocks. So: the frame cap plus four pages
+/// (the guests' pages are 4 KiB: Firecracker's x86_64 and AVF's arm64
+/// kernels). Sized for tag 17 alone (plus two pages) until the
+/// code-complete security review's S8: near the frame cap a second notice
+/// failed `ENOSPC` and the first stayed for the sandbox's life. Pinned at
+/// exactly this size, with the entrypoint's own writer, by
+/// `control_host`'s
+/// `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`
+/// (Linux).
 ///
 /// Measured 2026-09-09 (release build, `derive_known_hosts` over honest
 /// `host,ip <key>` lines against a wildcard `*.corp.example` destination
@@ -281,7 +291,7 @@ pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
 /// third limit below either. Realistic stores (ed25519, exact hosts)
 /// sit two to three orders of magnitude under the ceiling; a tmpfs
 /// `size=` costs nothing until written.
-pub(crate) const GUEST_RUN_DIR_TMPFS_BYTES: u64 = proxenos_ipc::MAX_FRAME_BYTES as u64 + 2 * 4096;
+pub(crate) const GUEST_RUN_DIR_TMPFS_BYTES: u64 = proxenos_ipc::MAX_FRAME_BYTES as u64 + 4 * 4096;
 
 /// The `proxenos.tmpfs.<index>` prelude token that mounts the guest run
 /// dir — platform plumbing the VM backends synthesize after the spec's
