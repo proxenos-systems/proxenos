@@ -2694,12 +2694,15 @@ Evidence [`results/M6.4c.jsonl`](results/M6.4c.jsonl) (one object per file),
 recorded after #448 merges on a follow-up branch (the #444 precedent). Splice run
 ids: panoptest `discriminate` runs on the code head `bd0c01ea`, each `kind: met`,
 each run's failing set checked against the tests it names and none a compile
-error; after `bd0c01ea` no production code changed — the splices' shrunk
-proptest seeds (`325270f8`), doc comments only (the close texts; two doc links
-to Unix-only items made code spans for the Windows rustdoc, `390908cf`), and a
-merge of `gortyn/phase-6`'s M6.4b record (`fc1e9250`). Nothing here is clause 1: no real sheet was raised; every pin drives a
-fake helper. The kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed
-door-level pins (its call G) close as a P6-21 addendum.*
+error; after `bd0c01ea` no behaviour changed — the splices' shrunk proptest
+seeds (`325270f8`), doc comments only (the close texts; two doc links to
+Unix-only items made code spans for the Windows rustdoc, `390908cf`), a merge
+of `gortyn/phase-6`'s M6.4b record (`fc1e9250`), and a `mesh` cfg gate on the
+two verdict entries only mesh code calls, for the no-mesh lane's clippy
+(`bcd9eb53`; the default build compiles them as before). Nothing here is
+clause 1: no real sheet was raised; every pin drives a fake helper. The
+kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
+(its call G) close as a P6-21 addendum.*
 
 - **P6-22 — coverage and the axis at the door.** Shipped (`87e52ee8`, the two
   reads; `54ed6e51`, the tiers; `bd0c01ea`, the door). The two reads come from
