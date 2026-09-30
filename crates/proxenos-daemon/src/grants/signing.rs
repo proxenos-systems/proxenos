@@ -361,7 +361,7 @@ async fn self_seat_verdict(plane: &GrantPlane, op: &OwnedSignOp, now: u64) -> (V
 /// commits its ledger spend inside `try_spend`, and a dropped `JoinHandle`
 /// does not cancel a task.
 ///
-/// The local door calls [`signing_verdict_asking`] since gortyn/6.4c; this
+/// The local door calls `signing_verdict_asking` since gortyn/6.4c; this
 /// entry, which brings no ask, is kept for the admission door's tables
 /// (`ssh.rs`), where it is the one-point-three-callers demonstration.
 #[cfg_attr(not(test), allow(dead_code))]

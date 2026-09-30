@@ -7,7 +7,7 @@
 //!
 //! **Live since gortyn/6.4c.** The local agent door asks through the ask's
 //! lifecycle (`grants::signing::ask`, gortyn/6.4b), which runs this runner;
-//! the sheet's text is [`sheet`]'s. At startup: the settings' validation, on
+//! the sheet's text is `sheet`'s. At startup: the settings' validation, on
 //! every platform, and one line naming the helper and the enrolled factor.
 //!
 //! The request the factor signs and its verify are `proxenos_grants::approval`
