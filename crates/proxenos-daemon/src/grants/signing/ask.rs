@@ -48,6 +48,7 @@ use proxenos_grants::approval::{
 use proxenos_grants::{ApprovalSpend, DenyReason, SelfSeatSign, SelfSeatVerdict, Verdict};
 use proxenos_kernel::GrantPlane;
 use proxenos_types::SandboxId;
+use tokio::io::{AsyncRead, AsyncReadExt as _};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -60,6 +61,11 @@ use crate::approval::runner::{self, Answer, Readiness, SheetText};
 
 /// The backoff's cap: `timeout × 2^4` = 16 × the timeout (H2).
 const BACKOFF_CAP_DOUBLINGS: u32 = 4;
+
+/// The most a pending sign reads of what the client sends behind it: one
+/// maximal frame and its length word. Past it the door stops reading, as it
+/// does today for every verdict, and the client's writes wait in its socket.
+pub(crate) const SIDE_BUFFER_CAP: usize = proxenos_ssh_agent_broker::MAX_FRAME_LEN + 4;
 
 /// The daemon-wide approval state: THE sheet permit, the helper, where the
 /// enrolled factors are, and the effective timeout. One per daemon run
@@ -300,10 +306,15 @@ pub(crate) struct AskInputs {
     /// The sheet's text (P6-24), from daemon-side records only.
     sheet: SheetText,
     /// Cancelled when the ask must be withdrawn (O1): the caller went away —
-    /// the door's EOF watch or its drop guard — or the seat
+    /// the door's EOF watch ([`watch_client`]) or its drop guard — or the seat
     /// is stopping (a child of `AgentBroker.shutdown`).
     withdraw: CancellationToken,
     request: ForwardedRequest,
+    /// Fires the instant the helper's answer line is read — the tables' seam
+    /// for "a withdrawal just after the answer" (Q03), which is otherwise a
+    /// race nothing can observe: no await follows the answer.
+    #[cfg(test)]
+    on_answer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl AskInputs {
@@ -322,6 +333,31 @@ impl AskInputs {
             sheet,
             withdraw,
             request,
+            #[cfg(test)]
+            on_answer: Mutex::new(None),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn on_answer(self, hook: impl FnOnce() + Send + 'static) -> Self {
+        *self
+            .on_answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+        self
+    }
+
+    /// The helper's answer line was just read. Synchronous: the hook can
+    /// only cancel a token, and nothing here awaits (Q03).
+    #[cfg(test)]
+    fn answered(&self) {
+        let hook = self
+            .on_answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook();
         }
     }
 }
@@ -821,6 +857,8 @@ impl Run<'_> {
         };
         // The answer line is the point of no return: from here nothing awaits,
         // and a later withdrawal affects delivery only.
+        #[cfg(test)]
+        self.inputs.answered();
         match answer {
             None => spent(DenyReason::ApprovalWithdrawn, None, false),
             Some(Answer::DeadlinePassed) => spent(DenyReason::ApprovalTimeout, None, false),
@@ -848,6 +886,66 @@ impl Run<'_> {
                         factor: factor.clone(),
                     },
                     Err(reason) => spent(reason, None, true),
+                }
+            }
+        }
+    }
+}
+
+/// What the client did while a verdict was pending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Client {
+    /// Still there.
+    Open,
+    /// It closed its end (EOF): the ask was withdrawn.
+    Gone,
+    /// Its socket failed: the ask was withdrawn.
+    Failed,
+}
+
+/// The door's half of the withdrawal watch (P6-21, Q3), for gortyn/6.4c's
+/// `drive`: await `verdict` while reading the client, so a caller that goes
+/// away mid-ask withdraws it (`withdraw` cancelled) instead of holding a
+/// sheet for a signature nobody will receive.
+///
+/// Reads in the `select!` itself, not in a second task: the socket is the
+/// door's `&mut` borrow. `read` is cancel-safe, so a byte is either kept or
+/// never taken; what the client pipelines behind the pending sign is returned
+/// IN ORDER for the door to hand the driver afterwards — never lost. The
+/// buffer stops at [`SIDE_BUFFER_CAP`]; past it this stops reading (the
+/// client's writes wait in its socket, as they do today during every verdict)
+/// and a later EOF goes unobserved until the verdict ends on its own bound.
+pub(crate) async fn watch_client<S, F>(
+    socket: &mut S,
+    withdraw: &CancellationToken,
+    verdict: F,
+) -> (F::Output, Zeroizing<Vec<u8>>, Client)
+where
+    S: AsyncRead + Unpin,
+    F: std::future::Future,
+{
+    let mut verdict = std::pin::pin!(verdict);
+    let mut pipelined = Zeroizing::new(Vec::new());
+    let mut chunk = Zeroizing::new([0u8; 4096]);
+    let mut client = Client::Open;
+    loop {
+        let room = SIDE_BUFFER_CAP
+            .saturating_sub(pipelined.len())
+            .min(chunk.len());
+        tokio::select! {
+            biased;
+            out = &mut verdict => return (out, pipelined, client),
+            read = socket.read(&mut chunk[..room]), if client == Client::Open && room > 0 => {
+                match read {
+                    Ok(0) => {
+                        client = Client::Gone;
+                        withdraw.cancel();
+                    }
+                    Ok(n) => pipelined.extend_from_slice(&chunk[..n]),
+                    Err(_) => {
+                        client = Client::Failed;
+                        withdraw.cancel();
+                    }
                 }
             }
         }

@@ -1654,6 +1654,105 @@ async fn a_deadline_during_a_successful_spend_is_a_counted_timeout() {
     assert!(rig.sheets().is_empty());
 }
 
+/// Block this (current-thread) runtime so every event that lands meanwhile
+/// is ready at the SAME next poll — how a race's two orders are made
+/// deterministic without a seam in the code under test.
+fn hold_the_runtime(for_: Duration) {
+    std::thread::sleep(for_);
+}
+
+/// Q03, both orders at each boundary of the answer line. Before it, the
+/// biased order is withdrawal, then the deadline, then the answer; the line
+/// itself is the point of no return, and nothing after it looks at a
+/// withdrawal.
+#[tokio::test]
+async fn the_answer_line_is_the_point_of_no_return() {
+    let a = sandbox(1);
+
+    // A withdrawal and a touch at the same poll: the withdrawal wins.
+    let rig = Rig::new(EnforcePosture::On);
+    rig.install(&[allowance("allow").uses(3)]);
+    let token = rig.withdrawal();
+    let ask = rig.spawn(a, rig.inputs(&Rig::line(), "A", token.clone()));
+    let pid = rig.nth_started(1).await;
+    rig.approve(&pid).await;
+    token.cancel();
+    hold_the_runtime(Duration::from_millis(400)); // the helper answers meanwhile
+    assert_eq!(denied(&ask.await.unwrap()), DenyReason::ApprovalWithdrawn);
+    let Row::Denied(row) = rig.row(a) else {
+        panic!()
+    };
+    assert_eq!(
+        row.counted,
+        Some(true),
+        "withdrawn after its spend: still counted"
+    );
+
+    // The deadline and a touch at the same poll: the deadline wins.
+    let rig = Rig::with(
+        EnforcePosture::On,
+        15,
+        Duration::from_millis(100),
+        Helper::Puppet,
+    );
+    rig.install(&[allowance("allow").uses(3)]);
+    let ask = rig.spawn(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()));
+    let pid = rig.nth_started(1).await;
+    rig.approve(&pid).await;
+    hold_the_runtime(Duration::from_millis(15 * 100 + 400)); // past the deadline
+    assert_eq!(denied(&ask.await.unwrap()), DenyReason::ApprovalTimeout);
+
+    // A valid touch, THEN the caller goes: the approval stands — a later EOF
+    // affects delivery only.
+    let rig = Rig::new(EnforcePosture::On);
+    rig.install(&[allowance("allow").uses(3)]);
+    let token = rig.withdrawal();
+    let inputs = rig.inputs(&Rig::line(), "A", token.clone()).on_answer({
+        let token = token.clone();
+        move || token.cancel()
+    });
+    let ask = rig.spawn(a, inputs);
+    let pid = rig.nth_started(1).await;
+    rig.approve(&pid).await;
+    let decision = ask.await.unwrap();
+    assert!(
+        token.is_cancelled(),
+        "the withdrawal fired after the answer line"
+    );
+    assert_eq!(
+        decision.verdict,
+        SigningVerdict::Sign,
+        "an approval is never rewritten"
+    );
+    let Row::Allowed(row) = rig.row(a) else {
+        panic!()
+    };
+    assert_eq!(row.human_in_loop, Some(true));
+    assert!(row.counted);
+
+    // A signature that does not verify, THEN the caller goes: still the
+    // answer's own outcome.
+    let rig = Rig::new(EnforcePosture::On);
+    rig.install(&[allowance("allow").uses(3)]);
+    let token = rig.withdrawal();
+    let inputs = rig.inputs(&Rig::line(), "A", token.clone()).on_answer({
+        let token = token.clone();
+        move || token.cancel()
+    });
+    let ask = rig.spawn(a, inputs);
+    let pid = rig.nth_started(1).await;
+    rig.request(&pid).await;
+    rig.answer(
+        &pid,
+        &format!("ok {}", rig.signature_over(b"not the request")),
+    );
+    assert_eq!(denied(&ask.await.unwrap()), DenyReason::ApprovalFailed);
+    let Row::Denied(row) = rig.row(a) else {
+        panic!()
+    };
+    assert_eq!(row.factor_failure.as_deref(), Some("signature_invalid"));
+}
+
 /// The drop guard: the door holds a guard on the ask's token, so a door
 /// future dropped mid-ask (sandbox teardown, a cancelled connection) reaches
 /// the DETACHED verdict task, which still writes the ask's row.
@@ -1985,6 +2084,68 @@ async fn the_spent_allowance_is_the_one_named_and_never_substituted() {
         0,
         "the second allowance is untouched"
     );
+}
+
+// ============================================================================
+// P6-21 — the door's EOF watch (Q3): pipelined bytes kept, EOF withdraws
+// ============================================================================
+
+#[tokio::test]
+async fn the_eof_watch_keeps_pipelined_bytes_and_withdraws_on_eof() {
+    let (mut client, mut door) = tokio::io::duplex(1024);
+    let token = CancellationToken::new();
+    let (tx, rx) = oneshot::channel::<&'static str>();
+    let watching = {
+        let token = token.clone();
+        tokio::spawn(async move {
+            let (out, pipelined, client) =
+                watch_client(&mut door, &token, async { rx.await.unwrap() }).await;
+            (out, pipelined.to_vec(), client)
+        })
+    };
+    use tokio::io::AsyncWriteExt as _;
+    client.write_all(b"\0\0\0\x01\x0b").await.unwrap();
+    client.write_all(b"\0\0\0\x01\x0b").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !token.is_cancelled(),
+        "a client that keeps writing is still there"
+    );
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(2), token.cancelled())
+        .await
+        .expect("EOF withdraws the ask");
+    tx.send("verdict").unwrap();
+    let (out, pipelined, state) = watching.await.unwrap();
+    assert_eq!(out, "verdict", "the verdict still answers");
+    assert_eq!(
+        pipelined, b"\0\0\0\x01\x0b\0\0\0\x01\x0b",
+        "every pipelined byte, in order"
+    );
+    assert_eq!(state, Client::Gone);
+}
+
+#[tokio::test]
+async fn the_eof_watch_stops_reading_at_the_cap() {
+    let (mut client, mut door) = tokio::io::duplex(SIDE_BUFFER_CAP * 2);
+    let token = CancellationToken::new();
+    use tokio::io::AsyncWriteExt as _;
+    client
+        .write_all(&vec![7u8; SIDE_BUFFER_CAP + 100])
+        .await
+        .unwrap();
+    drop(client);
+    let (_, pipelined, state) = watch_client(&mut door, &token, async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    })
+    .await;
+    assert_eq!(pipelined.len(), SIDE_BUFFER_CAP, "bounded");
+    assert_eq!(
+        state,
+        Client::Open,
+        "past the cap nothing more is read, EOF included"
+    );
+    assert!(!token.is_cancelled());
 }
 
 // ============================================================================
