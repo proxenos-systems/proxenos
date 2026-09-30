@@ -46,6 +46,11 @@ mkdir -p "$(dirname "$OUT")"
 # helper mid-ask, and rename leaves its inode alone.
 TMP="$(dirname "$OUT")/.proxenos-approval.build.$$"
 trap 'rm -f "$TMP"' EXIT
+# Swift 6 language mode and the macOS 15 SDK (`LAContext.domainState`,
+# behind `#available` for a 14 host): a Swift 6 toolchain, Xcode or the
+# Command Line Tools 16+. GitHub's hosted macos-14 image defaults to an older
+# one (`invalid value '6' in '-swift-version 6'`), so every hosted job that
+# runs this script runs macos-15.
 swiftc -O -swift-version 6 -target "$TARGET" \
     "${REPO_ROOT}/macos/proxenos-approval/main.swift" -o "$TMP"
 codesign --force --sign - --identifier proxenos-approval --options runtime "$TMP"
