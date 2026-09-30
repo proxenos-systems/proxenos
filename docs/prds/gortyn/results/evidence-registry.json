@@ -13,6 +13,7 @@
     "M5.2": { "file": "docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md", "id_pattern": "P5-\\d+[a-z]?", "anchor": "*Close texts (2026-09-28, gortyn/5.2 — " },
     "M5.3": { "file": "docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md", "id_pattern": "P5-\\d+[a-z]?", "anchor": "*Close texts (2026-09-28, gortyn/5.3 — ", "end": "**Fleet-ops window**" },
     "M5.4": { "file": "docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md", "id_pattern": "P5-\\d+[a-z]?", "anchor": "*Close texts (2026-09-28, gortyn/5.4 — " },
-    "M6.0": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "G\\d+", "anchor": "*Close texts (2026-09-29, gortyn/6.0 — ", "end": "### Numbered normative items" }
+    "M6.0": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "G\\d+", "anchor": "*Close texts (2026-09-29, gortyn/6.0 — ", "end": "### Numbered normative items" },
+    "M6.4a": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "P6-\\d+[a-z]?", "anchor": "*Close texts (2026-09-30, gortyn/6.4a — ", "end": "**6.4b — the ask's lifecycle, dark**" }
   }
 }
