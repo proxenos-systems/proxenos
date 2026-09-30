@@ -21,7 +21,7 @@
 //! |---|---|---|---|---|---|
 //! | [`SshHandler::admit`] | `verify_against` | the stream's | SPENT | enforced | yes |
 //! | [`SshHandler::retains`] | `covered_against` | the live one, per sweep tick | skipped | skipped | no |
-//! | `signing_verdict`, LOCAL door | `verify` | LIVE | SPENT | enforced | yes |
+//! | `signing_verdict`, LOCAL door | `self_seat_verify` (`verify`'s walk; no factor enrolled, gortyn/6.4a) | LIVE | SPENT | enforced | yes |
 //! | `signing_verdict`, agent TENANT | `verify_against` | the REQUEST's | SPENT | enforced | yes |
 //!
 //! [`crate::grants::signing::signing_verdict`] takes the LIVE membership
@@ -1249,6 +1249,21 @@ mod tests {
 
         /// Install one `ssh-signing` grant carrying `binding` and `use_count`.
         fn signing_grant_counted(&self, binding: SshSigningBindingV1, use_count: Option<u32>) {
+            self.signing_record(binding, use_count, false);
+        }
+
+        /// Install one `ssh-signing` ALLOWANCE — a `human_in_loop` record —
+        /// carrying `binding` (gortyn/phase-6).
+        fn signing_allowance(&self, binding: SshSigningBindingV1, use_count: Option<u32>) {
+            self.signing_record(binding, use_count, true);
+        }
+
+        fn signing_record(
+            &self,
+            binding: SshSigningBindingV1,
+            use_count: Option<u32>,
+            human_in_loop: bool,
+        ) {
             let record = self
                 .root
                 .mint_grant_record(
@@ -1264,7 +1279,7 @@ mod tests {
                         not_before_unix: now_unix() - 60,
                         expires_at_unix: now_unix() + 3600,
                         use_count,
-                        human_in_loop: false,
+                        human_in_loop,
                     },
                 )
                 .expect("mint record");
@@ -1855,6 +1870,81 @@ mod tests {
         );
         let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
         assert_eq!(row.peer_device_uuid, "", "no peer requested this signature");
+    }
+
+    /// gortyn/6.4a (P6-15, wired): the seat's own request is judged by the
+    /// approval entry with NO enrolled factor, so an allowance-only request is
+    /// refused `prompt_unavailable` exactly as before, and its row is the
+    /// pre-phase-6 row — every approval field absent. At `audit` the same
+    /// judgment is advisory and the signature proceeds.
+    #[tokio::test]
+    async fn the_seats_own_allowance_only_request_is_prompt_unavailable_as_before() {
+        for (posture, verdict, advisory) in [
+            (
+                EnforcePosture::On,
+                SigningVerdict::Refuse {
+                    reason: DenyReason::PromptUnavailable,
+                },
+                false,
+            ),
+            (EnforcePosture::Audit, SigningVerdict::Sign, true),
+        ] {
+            let rig = Rig::new(posture);
+            rig.signing_allowance(userauth_binding(true, vec![]), Some(3));
+            assert_eq!(
+                rig.sign(Requester::SelfSeat, userauth(Some(HOST_FP))).await,
+                verdict,
+                "posture {}",
+                posture.as_str()
+            );
+            let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+            assert_eq!(
+                row,
+                audit_proto::GrantDeniedPayload {
+                    reason: "prompt_unavailable".into(),
+                    class: "ssh-signing".into(),
+                    enforcement_point: SIGNING_POINT.into(),
+                    advisory,
+                    ..Default::default()
+                },
+                "no approval field is written while no factor is enrolled"
+            );
+        }
+    }
+
+    /// gortyn/6.4a (P6-19, and the arbiter's condition on the wiring): a PEER
+    /// is judged by `verify`, never by the approval entry — with its request's
+    /// snapshot (the tenant) or without one (the live handle). The entry has no
+    /// requester field and would judge the peer as the SEAT: the same peer-only
+    /// grant that signs for the peer names nothing the seat may use.
+    #[tokio::test]
+    async fn a_peer_is_judged_by_verify_never_by_the_approval_entry() {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.signing_grant(userauth_binding(false, vec![DIALER.into()]));
+        assert_eq!(
+            rig.sign(Requester::Peer(DIALER), userauth(Some(HOST_FP)))
+                .await,
+            SigningVerdict::Sign,
+            "a peer with no snapshot still takes the peer path"
+        );
+        assert_eq!(
+            rig.sign_over_the_mesh(
+                endpoint(2),
+                Requester::Peer(DIALER),
+                userauth(Some(HOST_FP))
+            )
+            .await
+            .verdict,
+            SigningVerdict::Sign,
+            "and so does a peer with one"
+        );
+        assert_eq!(
+            rig.sign(Requester::SelfSeat, userauth(Some(HOST_FP))).await,
+            SigningVerdict::Refuse {
+                reason: DenyReason::NoMatchingGrant
+            },
+            "the contrast: judged as the seat, the peer-only grant covers nothing"
+        );
     }
 
     /// The reason [`SigningVerdict`] is a domain type rather than the raw
