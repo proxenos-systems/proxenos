@@ -5,7 +5,10 @@
 > CLEAR (§Review); wave 1 is the operator's rulings on what it left open
 > (ALL RULED 2026-09-29 — O1–O6, and H1–H3 from a hostile-agent lens the
 > operator raised; §Review, "The operator's rulings"), then the operator's
-> Codex rounds until CLEAR (§Codex review focus), beside the 6.0 spike.
+> Codex rounds: four (GPT-6 Astra), to CLEAR on 2026-09-29, with 26
+> questions ruled one at a time or in groups (§Review, "Codex round 1" to
+> "Codex round 4"). **Reviewed; next is the 6.0 spike**, which cuts the
+> `gortyn/phase-6` integration branch.
 >
 > **How it got here:**
 > - **Scope decided 2026-09-28**, at the gortyn/phase-5 close (§Why this
@@ -2971,6 +2974,17 @@ session checked the new citations.
    verifier's worst reason; the permit is held throughout. Where it
    landed: decision 5 (dated), the flow's step 4, P6-15, P6-20, P6-21, the
    drafted invariant text.
+
+### Codex round 4 — 2026-09-29 (GPT-6 Astra, against `07d48eea`)
+
+**Verdict: CLEAR.** No question remained. Two confirmation fixes carried
+R3-Q01's standing exit into the flow's step 5 and P6-21's pins (the
+driving session committed them unchanged).
+
+The Codex series, for the record: round 1 BLOCK (thirteen questions, plus
+Q14 from the driving session), round 2 BLOCK (eleven), round 3 BLOCK
+(one), round 4 CLEAR. Every question was ruled by the operator; every
+confident correction was checked against the tree before it landed.
 
 ## References
 

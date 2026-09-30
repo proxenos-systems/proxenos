@@ -221,7 +221,9 @@ A sandbox's brokered signature can wait for the operator's finger:
   consumes no counted budget; exits before spending consume none either.
 
 Scoped 2026-09-28 at the phase-5 close (a design-partner demo, and
-`future/0153`'s recorded demand); planned 2026-09-29.
+`future/0153`'s recorded demand); planned 2026-09-29, and reviewed the
+same day: a Fable design review, the operator's rulings, and four Codex
+rounds, all to CLEAR.
 
 *Decisions locked 2026-09-29* (the PRD's §Locked decisions):
 - **Scope.** The Mac's own sandboxes only; the `proxenos/agent/1` tenant and
