@@ -648,10 +648,13 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
 /// 2). The `proxenos/agent/1` tenant never prompts, and neither does admission
 /// or inference egress (decision 7), so no peer can honestly author one — and
 /// a forged `approval_declined` would read on the relaying seat's chain as a
-/// human's decision. So a relay of a PEER-authored reason refuses them: the
-/// dialing seat's agent relay gate (`relayed_reason`, beside its
-/// `DOOR_AUTHORED_REASONS`) turns each into `unregistered_refusal_reason`,
-/// which keeps its accepted set at 36 while the registered set grows.
+/// human's decision. So every relay of a PEER-authored reason refuses them,
+/// reading this ONE list so the relays cannot drift: the dialing seat's agent
+/// relay gate (`relayed_reason`, beside its `DOOR_AUTHORED_REASONS`) turns each
+/// into `unregistered_refusal_reason`, which keeps its accepted set at 36 while
+/// the registered set grows; and the fleet-SSH dial door (tag 102,
+/// `relayable_deny_reason`) does the same for a target's admission refusal,
+/// so it still relays exactly gortyn/1.1's twelve.
 ///
 /// Scrape-proved (`local_only_reasons_are_exactly_the_approval_outcomes`): the
 /// list equals exactly the `approval_*` arms of `DenyReason::as_str`, so a fifth

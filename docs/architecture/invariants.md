@@ -4105,8 +4105,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   wire codes are append-only and this is a trust refusal, not a transient;
   the dialed stream is dropped pre-splice, landing the zero-byte
   `clean = false` flow row by design). A `Refused` reason reaches the
-  operator BYTE-EXACT iff it is one of the twelve registered `DenyReason`
-  strings (`GRANT_DENIAL_REASONS`); any other peer-authored string is
+  operator BYTE-EXACT iff it is a registered `DenyReason` string
+  (`GRANT_DENIAL_REASONS`) that a target can honestly author — gortyn/1.1's
+  twelve. The four local-only approval outcomes (`LOCAL_ONLY_REASONS`,
+  gortyn/phase-6) are refused like any peer-authored string: an
+  `ssh-admission` verdict never asks a human, so a target answering
+  `approval_declined` is lying or skewed. Any such string is
   replaced by the project-authored `unregistered_refusal_reason` — the
   tag-98 `gate_reason` rule, so future/0096's legibility is discharged for
   the whole vocabulary without ever printing untrusted bytes. Post-switch:
