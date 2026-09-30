@@ -2586,7 +2586,9 @@ P6-20 and P6-21, Q3 and Q4 in P6-21.*
   `20260930-162855Z-7361-000000`); EOF not withdrawing (run
   `20260930-162901Z-7545-000000`); the helper outliving its ask
   (`kill_on_drop(false)`, run `20260930-162909Z-7723-000000`); the verdict task
-  untracked by the drain (run `20260930-162921Z-9578-000000`).
+  untracked by the drain (run `20260930-162921Z-9578-000000`). *Ruled
+  2026-09-30 (the operator): call H's extension to a second hook accepted;
+  P6-21 closes at 6.4b; the live SIGTERM leg is owed by 6.5.*
 - **P6-23 — posture.** Shipped (`80bdcc54`). `off` signs unevaluated, as before.
   `on` asks when the held axis is `prompt` and a factor is enrolled; axis
   `deny`, no factor, or no helper (every non-Mac seat: the enrollment is never
