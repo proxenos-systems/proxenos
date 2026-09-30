@@ -1458,7 +1458,7 @@ is additive under the same table.
 | **6.2 legibility** | The comment pointer (inert until 6.4c); the notice content and glosses; delivery on the container tier and the VM tiers (tag 18, image rebuilds) | P6-7…P6-10; `M6.2.jsonl` |
 | **6.3 surfaces** | The ruled `GrantDiff.swift` edit + the tripwire; `allowance new \| reissue`; the app cue; the operator docs. Disjoint from the Rust core | P6-11…P6-14; `M6.3.jsonl` |
 | **6.4a the verdict vocabulary, INERT** | The SelfSeat entry with no enrolled factor passed in (so it answers as today); the reasons + local-only exclusion; the audit appends; the tag-28 axis + recipe field; tenant pins. Needs no helper (O4) | P6-15…P6-19; `M6.4.jsonl` (its half) — *calibrated 2026-09-30 (6.4a): `results/M6.4a.jsonl`; the record grammar is one object per file, so 6.4b and 6.4c keep `M6.4b` and `M6.4c`* |
-| **6.4b the ask's lifecycle, DARK** | The count-asks orchestration (the line, the backoff, the permit, the classification, readiness, the spend, the sheet, the post-answer check); cancellation, EOF, shutdown; posture. Proved against the fake helper; the door does not route to it yet | P6-20, P6-21, P6-23; `M6.4.jsonl` (its 6.4b part) |
+| **6.4b the ask's lifecycle, DARK** | The count-asks orchestration (the line, the backoff, the permit, the classification, readiness, the spend, the sheet, the post-answer check); cancellation, EOF, shutdown; posture. Proved against the fake helper; the door does not route to it yet | P6-20, P6-21, P6-23; `M6.4.jsonl` (its 6.4b part) — *calibrated 2026-09-30 (6.4b): `results/M6.4b.jsonl`, one object per file* |
 | **6.4c the door goes live** | The door's axis read; coverage + the listing and pointer wired; the sheet text; the door routed to 6.4b's orchestration. **Ship gate (6.4b + 6.4c): a code-complete security review of the integrated diff (Fable), findings dispositioned, before any fleet work** | P6-22, P6-24; `M6.4.jsonl` (its 6.4c part) |
 | **6.5 ceremony + evaluate + close** | The fleet-ops window (phone app first, enroll, the first allowances); the flagship at `on` on mac-dev; the normative text; `0.29.0`; `tools/release/verify-close.sh 0.29.0` exits 0 | P6-25…P6-27; `M6-fleet-ops.md`, `M6.5.jsonl` + `M6.5-real-fleet.md` |
 
@@ -2378,6 +2378,236 @@ its ordering surface; the old item numbers are kept*)
     is true for a successful finite spend and false for an unlimited record;
     an `audit` sandbox with axis `deny` or no factor records an advisory
     `prompt_unavailable` and spends nothing.
+
+*Close texts (2026-09-30, gortyn/6.4b — the ask's lifecycle, DARK; built
+unattended overnight on sub-PR #445 (`gortyn/6.4b-lifecycle`), the plan greenlit
+PROCEED by the gortyn-arbiter, whose rulings on calls A–K are in the PR.
+Evidence [`results/M6.4b.jsonl`](results/M6.4b.jsonl) (one object per file).
+Splice run ids: panoptest `discriminate` runs on the code head `9f8da832`, each
+`kind: met`, each run's failing test checked against the assertion it names.
+Dark: the door (`agent.rs`) still calls `signing_verdict` with no ask inputs, so
+nothing here is reachable in production until gortyn/6.4c routes it to
+`signing_verdict_asking`; every pin runs against a fake helper (a `/bin/sh`
+puppet the tests drive through files). The kickoff's Q1 and Q2 are answered in
+P6-20 and P6-21, Q3 and Q4 in P6-21.*
+
+- **P6-20 — the count-asks orchestration.** Shipped (`80bdcc54`: the entry, the
+  orchestration and the row writer; `fbf6fde0`: its tables made safe on a slow
+  runner). The entry is `signing_verdict_asking(plane, audit, work,
+  SigningRequest, AskInputs)` beside `signing_verdict` /
+  `signing_verdict_holding`, all three one private `verdict_task`; only the
+  `(SelfSeat, no snapshot)` arm reaches an ask, on the requester TYPE (call A).
+  The orchestration (`grants/signing/ask.rs`) runs the PRD's order: classify (a
+  standing record signs with today's row — standing signs never touch the
+  permit) → enqueue (the deadline = enqueue + the timeout, over every wait) →
+  the sandbox's one-permit line (H1) → its backoff (H2) → THE one sheet permit,
+  daemon-wide — a withdrawal, then the deadline, above every wait → the
+  at-permit checks → the fresh standing-first classification (R2-Q01, R3-Q01) →
+  readiness → the deadline and withdrawal again → the fresh spend-last call → a
+  fresh 32-byte `OsRng` nonce and the request (P6-2) over the forwarded sign,
+  the SPENT grant id and the sandbox id → the sheet → the answer. Every exit
+  settles the streak while it still holds the line, then drops the helper, then
+  releases the sheet permit and the line, and only then writes the row — a
+  standing allow's permits go before its audit append or upstream exchange. H2:
+  `timeout × 2^(k−1)`, capped at 16 × the timeout (10 sheets in the first
+  unattended hour at 30 s, pinned); `k` counts every ask that held the permit
+  and ended without an approval (Q10: a fault before readiness, an exhausted
+  allowance, a ledger error, every admitted non-approval, coverage lost under
+  the permit — R2-Q04); an approval resets it; a fresh standing allow leaves it;
+  queued timeouts and queued withdrawals never count; a queued timeout in a
+  closed line records `approval_backoff_secs`. Q01: a ledger error at the spend
+  is `ledger_unavailable` naming the allowance, `counted` absent, the streak
+  advanced, no sheet. Q1: the per-sandbox line is an `Arc<SandboxLine>` the
+  sandbox's door owns (6.4c creates it at `AgentBroker::open`, once per sandbox)
+  and drops with it — no daemon-wide map to grow; tokio's `Semaphore` is FIFO
+  and a dropped queued `Acquire` leaves the queue, handing any assigned permit
+  on (tokio 1.52.1), pinned at the orchestration. `record_signing` gains
+  `Option<ApprovalFields>` for the `GrantAllowedPayload` 7–13 /
+  `GrantDeniedPayload` 8–19 appends; every other caller passes `None`, so its
+  rows stay byte-identical. The row table — 6.1's deferred `counted` /
+  `approved` / factor-field table — is pinned over finite AND unlimited
+  allowances: every ask's row carries `approval_wait_ms` and
+  `approval_timeout_secs`; `counted` is `false` on every exit before a
+  successful spend and on an unlimited allowance throughout, `true` after a
+  finite spend, ABSENT only on `ledger_unavailable`; factor fields exactly once
+  `ready` was read; `factor_failure` on every `approval_failed`; `approved` only
+  on an approved-then-lapsed denial. Differs from the spec in four decided
+  details. Call C: an exit decided AT permit acquisition — the withdrawal or the
+  deadline found due by the first check under the permit — is a QUEUED exit
+  (`counted = false`, no streak step): it started nothing under the permit, and
+  only the timer's millisecond granularity separates it from a queued timeout,
+  which Q10 keeps from feeding the backoff; this edge has no deterministic pin
+  of its own (the queued-exit rule is the X04 splice's). Call D: `human_in_loop`
+  says what DECIDED, decision 3's meaning — `true` where an allowance did,
+  `false` on a fresh standing allow (which carries the wait and the timeout,
+  never factor fields: on `grant.allowed` they would read as a human's approval,
+  a deviation from P6-17's "present once `ready` was read" for that one row),
+  and on a verifier's refusal under the permit the named record's own mark
+  (absent when it names none); where a standing record's spend produced
+  `budget_exhausted` or `ledger_unavailable`, `grant_id` names that STANDING
+  record (P6-15's `SelfSeatDenial`), which the proto comment's "the allowance"
+  does not cover — flagged for 6.5's delta. Call E: the `grant_set_stale` window
+  never withholds a row that records a spend or an approval (`counted` true or
+  absent, `approved`); every other stale row, an ask's included, keeps the one
+  window (invariants.md's "any row for a request whose verdict SPENT a use").
+  Call I: `Approvals` carries a private one-second unit (a literal
+  `Duration::from_secs(1)` in production, pinned) that only the test constructor
+  shrinks, so the tables run in milliseconds while rows keep config seconds.
+  `rand_core` moved from dev-dependencies to dependencies, graph-neutral
+  (call J). Pinned by
+  `the_backoff_doubles_from_the_timeout_and_caps_at_sixteen_times_it`,
+  `the_production_approvals_run_on_real_seconds`,
+  `the_streak_counts_the_advances_since_the_last_reset` (a 512-case oracle
+  proptest), `a_standing_sign_never_waits_behind_an_open_sheet`,
+  `one_sandboxs_asks_are_served_in_order`,
+  `a_sandbox_holding_32_asks_yields_the_next_sheet_to_another_sandbox`,
+  `an_ask_whose_deadline_passes_in_the_queue_times_out_without_a_sheet`,
+  `one_sheet_at_a_time_daemon_wide`,
+  `a_withdrawn_waiter_leaves_the_queue_in_order` (Q1),
+  `an_exhausted_allowance_loop_backs_off`,
+  `a_missing_helper_loop_backs_off_and_spends_nothing`,
+  `an_unlimited_allowances_declined_asks_back_off` (Q02),
+  `queued_exits_never_back_off`,
+  `a_queued_timeout_in_a_closed_line_records_the_backoff`,
+  `an_approval_resets_the_streak`,
+  `one_sandboxs_backoff_never_delays_anothers_ask`,
+  `a_ledger_error_at_the_spend_names_the_grant_and_advances_the_streak` (Q01),
+  `the_row_table_over_finite_and_unlimited_allowances`,
+  `each_ask_draws_a_fresh_nonce_and_names_the_spent_allowance` and
+  `a_peer_or_a_snapshot_never_reaches_the_ask` (P6-19, kept at the new entry).
+  DISCRIMINATED: the sandbox's line removed (run
+  `20260930-162626Z-3206-000000`); a sheet permit per ask (run
+  `20260930-162646Z-3573-000000`); the backoff not waited out (run
+  `20260930-162652Z-3752-000000`); a queued exit advancing the streak (run
+  `20260930-162659Z-3962-000000`); an approval not resetting it (run
+  `20260930-162708Z-4193-000000`); the backoff uncapped (run
+  `20260930-162715Z-4482-000000`); a spend before readiness (run
+  `20260930-162718Z-4662-000000`); the fresh classification skipped (run
+  `20260930-162725Z-4830-000000`); a ledger error claiming no spend (run
+  `20260930-162732Z-5002-000000`); an unlimited allowance counted (run
+  `20260930-162738Z-5164-000000`); a standing allow marked human-in-loop (run
+  `20260930-162746Z-5341-000000`); a fixed nonce (run
+  `20260930-162800Z-5849-000000`); a peer (run `20260930-162957Z-10564-000000`)
+  or a snapshot-carrying seat request (run `20260930-163010Z-11010-000000`)
+  reaching the ask.
+- **P6-21 — cancellation, EOF, shutdown.** Shipped (`80bdcc54`, the waits and
+  the spend boundary; `fa283858`, the door's EOF watch and the answer line's
+  pins; `e67ecccb`, the drain; `35d9282e`, `fbf6fde0` and `9f8da832`: test
+  hygiene, a slow-runner timing fix, and the one-poll order pin). Withdrawal is
+  one `CancellationToken` in `AskInputs` — a child of `AgentBroker.shutdown`,
+  cancelled by the door's EOF watch and by a `drop_guard` the door holds, so a
+  dropped door future reaches the DETACHED verdict task, which still writes the
+  ask's row. It is observed from classification (a caller gone during the first
+  pass is withdrawn before it takes a place) through the line, the backoff, the
+  permit, readiness and the sheet, and NEVER around the spend: `self_seat_spend`
+  runs to its end and a withdrawal or deadline seen during it is retained, read
+  after, and matters only after a SUCCESSFUL spend (the use stays counted, no
+  sheet — review F6, O1); an erring or exhausted spend keeps
+  `ledger_unavailable` or `budget_exhausted` (R2-Q03). Q03: before the helper's
+  answer line one biased order — withdrawal, the deadline, the answer; after it
+  no await, the `p256` verify, then the synchronous recheck of the SPENT record
+  in the live context (R2-Q02) — a failing check refuses with the verifier's
+  reason, `approved = true`, the use counted, the streak reset, and no other
+  allowance is ever substituted. Q2: `kill_on_drop` plus RAII — the pending ask
+  is a local of the orchestration, so every exit drops it (the helper killed,
+  its sheet dismissed) before the permit is released; pinned by the helper's pid
+  gone after a withdrawal at readiness and mid-sheet and after a standing allow
+  that follows readiness. Q3: the door's half is `watch_client(socket, withdraw,
+  verdict)`, polling cancel-safe reads in the verdict's `select!` (no second
+  task: the socket is `drive`'s `&mut` borrow) into a `Zeroizing` side buffer
+  capped at one maximal frame (`MAX_FRAME_LEN + 4`); EOF or a socket error
+  withdraws, and the pipelined bytes come back in order for the driver. Q4: the
+  verdict task runs on `agent_work`, which `main` closes and waits
+  (`main.rs:2155`) before `store.close()` (`:2160`), so a shutdown-dismissed
+  ask's row lands on an open store; pinned against the real SQLite store. The
+  drain (Q11, R2-Q07), measured IN-PROCESS on thor (Mac17,7, an M5 Max; macOS
+  27.0; a debug build) under the saturated workload — one active sheet, 31 asks
+  queued in the same sandbox, 32 standing signs in flight from another — in
+  `main`'s order (shutdown, the work tracker, the store), five runs: p50
+  26.4 ms, max 27.1 ms (runs: 26.4, 26.4, 22.4, 27.1, 26.0 ms); every one of the
+  32 ask rows and 32 standing rows landed each time. With one spend held to its
+  10 s bound instead of the sheet: 10,008.1 ms — the drain waits the spend out,
+  and its ask records `approval_withdrawn` with `counted = true`. No
+  `ExitTimeOut` is proposed. Differs from the spec in three recorded ways.
+  Call F: the measurement is an in-process re-enactment, not a SIGTERM of proxd
+  — the door is dark, so a SIGTERM could not reach the ask, and the overnight
+  rules forbid a real sheet; it omits `main`'s bounded 30 s connection drain and
+  the kernel's drop. The live SIGTERM with a real sheet up is OWED by
+  gortyn/6.4c's smoke or 6.5. Call G: the door-level pins — the `agent.request`
+  row joining its connection's close row (`eof` versus `sandbox_closed`), EOF
+  just after an `ok` closing `eof` — and the pipelined replay into the driver
+  are 6.4c's, since the door is not wired. Call H, extended: the answer's orders
+  are pinned through two synchronous `#[cfg(test)]` hooks — one at the answer
+  line, and one the instant before the sheet's `select!`, with a fake helper
+  that wrote its answer together with its `ready`, so a withdrawal and an answer
+  are ready at ONE poll and only the biased order decides. The first splice run
+  showed the second was needed: tokio learns a pipe's readiness only when its
+  driver runs, so no timing alone lands the two at one poll, and swapping the
+  order stayed green. Residuals: past the side buffer's cap the door stops
+  reading, so a client that pipelines more than one maximal frame behind a
+  pending ask has its EOF seen only when the ask ends on its own bound (an
+  `approval_timeout` row, not `approval_withdrawn`) — no new lever, since
+  silence already holds a sheet to the timeout; and if proxd itself dies
+  mid-sheet, the orphaned helper's sheet stays until answered and its answer
+  goes nowhere (a helper-side stdin watch, 6.1's helper, would close it). Pinned
+  by `a_withdrawal_in_any_queue_ends_the_ask_unspent` (EOF and shutdown, in the
+  line, the backoff and at the permit),
+  `a_withdrawal_at_readiness_kills_the_helper_unspent`,
+  `a_withdrawal_mid_sheet_dismisses_it_and_keeps_the_spend`,
+  `a_withdrawal_during_a_successful_spend_keeps_it_counted_with_no_sheet`,
+  `a_withdrawal_during_an_erring_or_exhausted_spend_keeps_the_spends_reason`,
+  `a_deadline_during_a_successful_spend_is_a_counted_timeout`,
+  `the_answer_line_is_the_point_of_no_return` (six cases, each order staged at
+  one poll: through a hook or with the runtime held),
+  `a_dropped_caller_withdraws_the_detached_ask_and_its_row_lands`,
+  `an_allowance_revoked_or_expired_while_queued_refuses_unspent`,
+  `a_standing_record_installed_while_queued_signs_with_no_helper` (even with the
+  helper missing; uncounted and counted),
+  `an_exhausted_or_erring_standing_record_falls_through_to_the_allowance`,
+  `with_no_allowance_left_a_standing_fault_refuses_under_the_permit`,
+  `a_standing_allow_after_readiness_dismisses_the_helper`,
+  `a_newly_covering_exhausted_standing_record_still_falls_through`,
+  `a_lapse_during_the_sheet_refuses_the_approval_marked_approved` (a same-id
+  narrowing, a lost seat membership, a revocation and an expiry; finite and
+  unlimited), `the_spent_allowance_is_the_one_named_and_never_substituted`,
+  `the_eof_watch_keeps_pipelined_bytes_and_withdraws_on_eof`,
+  `the_eof_watch_stops_reading_at_the_cap` and
+  `the_drain_writes_every_asks_row_before_the_store_closes`; the measurement is
+  the ignored `drain_measurement`. DISCRIMINATED: a `select!` around the spend —
+  the kickoff's named splice, a lost row (run `20260930-162813Z-6285-000000`); a
+  withdrawal unobserved in the queue (run `20260930-162821Z-6476-000000`); a
+  withdrawal check after the answer line (run `20260930-162831Z-6664-000000`);
+  the answer polled ahead of the withdrawal (run
+  `20260930-162841Z-6904-000000`); a withdrawal overriding the spend's own
+  refusal (run `20260930-162848Z-7100-000000`); `approved` never set (run
+  `20260930-162749Z-5510-000000`); the recheck skipped (run
+  `20260930-162753Z-5674-000000`); the challenge naming a stale grant (run
+  `20260930-162807Z-6112-000000`); pipelined bytes dropped (run
+  `20260930-162855Z-7361-000000`); EOF not withdrawing (run
+  `20260930-162901Z-7545-000000`); the helper outliving its ask
+  (`kill_on_drop(false)`, run `20260930-162909Z-7723-000000`); the verdict task
+  untracked by the drain (run `20260930-162921Z-9578-000000`).
+- **P6-23 — posture.** Shipped (`80bdcc54`). `off` signs unevaluated, as before.
+  `on` asks when the held axis is `prompt` and a factor is enrolled; axis
+  `deny`, no factor, or no helper (every non-Mac seat: the enrollment is never
+  read) is `prompt_unavailable` with today's row. `audit` judges the would-be
+  ask exactly as `on` would — axis and factor included (Q06) — then skips only
+  the sheet: the classification and the advisory spend run in the verdict task,
+  with no line, no backoff, no permit and no helper, and the sign proceeds. A
+  spent would-be ask is `grant.allowed` advisory with `human_in_loop` and
+  `counted` (`true` finite, `false` unlimited) and nothing else (O5: no factor
+  fields, wait or `approved`; `approval_timeout_secs` absent — no ask ran); an
+  exhausted allowance is an advisory `budget_exhausted` (`counted = false`, the
+  grant named), a ledger error `ledger_unavailable` (`counted` absent); `deny`
+  or no factor is today's advisory `prompt_unavailable`, nothing spent. Differs
+  from the spec: nothing. Pinned by `the_posture_table` (off; audit ×
+  prompt/deny × factor/no helper × finite/unlimited/exhausted/erring; on ×
+  deny/no helper), which also holds the sandbox's line and closes its backoff so
+  a would-be ask that waited, backed off or started a helper would fail.
+  DISCRIMINATED: a sheet at `audit` (run `20260930-162929Z-9753-000000`);
+  `audit` not spending (run `20260930-162938Z-9952-000000`); the axis ignored
+  (run `20260930-162945Z-10193-000000`); no helper still reading a factor (run
+  `20260930-162951Z-10386-000000`).
 
 **6.4c — the door goes live** (*split 2026-09-29*: the door's listing,
 coverage and axis read, the sheet text, and the door routed to 6.4b's
