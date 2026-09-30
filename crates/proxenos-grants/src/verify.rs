@@ -653,7 +653,7 @@ pub fn set_freshness(
 /// iteration, and a standing uncounted grant could be shadowed by a counted
 /// sibling that silently spent a use to authorize what was already free.
 ///
-/// The walk itself is [`standing_walk`], shared with the local door's approval
+/// The walk itself is `standing_walk`, shared with the local door's approval
 /// entry ([`self_seat_verify`], [`self_seat_spend`]) so that the two cannot
 /// disagree about gates, eligibility, order or spending (gortyn/phase-6). Here
 /// nothing is askable: a covering `human_in_loop` record is refused

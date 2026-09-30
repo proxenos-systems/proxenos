@@ -655,7 +655,7 @@ impl GrantPlane {
     /// The daemon reaches the entry ONLY through here, never by building its
     /// own `VerifyCtx` (the context anti-fork, this type's reason to exist):
     /// the effective staleness ceiling, the proved seat and the latched
-    /// subject come from [`Self::ctx`], and the LIVE membership handle is
+    /// subject come from `Self::ctx`, and the LIVE membership handle is
     /// read per call — the local door has no per-request snapshot. The
     /// pre-context denials are [`Self::verify`]'s.
     ///
