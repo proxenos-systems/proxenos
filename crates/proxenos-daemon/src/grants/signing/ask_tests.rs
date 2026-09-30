@@ -10,7 +10,8 @@
 //! `go.<pid>` while `hold-ready` exists; prints `ready` (or the line in
 //! `ready-line`); reads the request and the sheet; appends the sheet to
 //! `sheets` and publishes the request as `req.<pid>`; then prints whatever
-//! the test writes to `answer.<pid>`. Every wait is a file the test controls,
+//! the test writes to `answer.<pid>` (or, in `answer-early` mode, writes
+//! `ready` and its answer at once and waits). Every wait is a file the test controls,
 //! so an ordering is set by the test, never by a sleep. A puppet whose rig is
 //! gone exits: a helper the code under test failed to kill (a splice of
 //! `kill_on_drop`, a leaked pending ask) must not spin on after its test.
@@ -573,6 +574,13 @@ impl Rig {
         std::fs::write(self.file("ready-line"), line).unwrap();
     }
 
+    /// Every helper writes `ready` and this answer in ONE write, then waits
+    /// with its stdin open: the runner's reader holds the answer before the
+    /// sheet begins, so the sheet's first poll finds it ready.
+    fn answer_early(&self, line: &str) {
+        std::fs::write(self.file("answer-early"), line).unwrap();
+    }
+
     /// Every helper dies (SIGKILL) right after its version line.
     fn crash_before_ready(&self) {
         std::fs::write(self.file("crash-before-ready"), "").unwrap();
@@ -644,6 +652,7 @@ echo $$ >> "$D/started"
 echo proxenos-approval/1
 [ -f "$D/crash-before-ready" ] && kill -9 $$
 while [ -f "$D/hold-ready" ] && [ ! -f "$D/go.$$" ]; do sleep 0.02; done
+if [ -f "$D/answer-early" ]; then printf 'ready\n%s\n' "$(cat "$D/answer-early")"; exec sleep 30; fi
 if [ -f "$D/ready-line" ]; then line=$(cat "$D/ready-line"); else line=ready; fi
 echo "$line"
 [ "$line" = ready ] || exit 0
@@ -1569,7 +1578,7 @@ async fn a_withdrawal_during_a_successful_spend_keeps_it_counted_with_no_sheet()
     entered.await.unwrap();
     token.cancel();
     tokio::time::sleep(Duration::from_millis(50)).await;
-    release.send(()).unwrap();
+    let _ = release.send(()); // ignored: an abandoned spend dropped its hold
     assert_eq!(denied(&ask.await.unwrap()), DenyReason::ApprovalWithdrawn);
     let Row::Denied(row) = rig.row(a) else {
         panic!()
@@ -1602,7 +1611,7 @@ async fn a_withdrawal_during_an_erring_or_exhausted_spend_keeps_the_spends_reaso
         let ask = rig.spawn(a, rig.inputs(&line, "A", token.clone()));
         entered.await.unwrap();
         token.cancel();
-        release.send(()).unwrap();
+        let _ = release.send(());
         assert_eq!(denied(&ask.await.unwrap()), reason);
         let Row::Denied(row) = rig.row(a) else {
             panic!()
@@ -1632,7 +1641,7 @@ async fn a_deadline_during_a_successful_spend_is_a_counted_timeout() {
     // Past the deadline (15 "seconds" = 3 s from enqueue) while the spend
     // is still in flight.
     tokio::time::sleep(Duration::from_millis(15 * 200 + 300)).await;
-    release.send(()).unwrap();
+    let _ = release.send(()); // ignored: an abandoned spend dropped its hold
     assert_eq!(denied(&ask.await.unwrap()), DenyReason::ApprovalTimeout);
     let Row::Denied(row) = rig.row(a) else {
         panic!()
@@ -1656,7 +1665,39 @@ fn hold_the_runtime(for_: Duration) {
 async fn the_answer_line_is_the_point_of_no_return() {
     let a = sandbox(1);
 
-    // A withdrawal and a touch at the same poll: the withdrawal wins.
+    // A withdrawal and an answer at ONE poll: the answer is already in the
+    // runner's buffer when the sheet starts (the helper wrote it with its
+    // `ready`), and the withdrawal lands the instant before the sheet's
+    // `select!` — the biased order alone decides, and withdrawal wins.
+    let rig = Rig::new(EnforcePosture::On);
+    rig.install(&[allowance("allow").uses(3)]);
+    rig.answer_early("declined");
+    let token = rig.withdrawal();
+    let inputs = rig.inputs(&Rig::line(), "A", token.clone()).on_sheet({
+        let token = token.clone();
+        move || token.cancel()
+    });
+    assert_eq!(
+        denied(&rig.sign(a, inputs).await),
+        DenyReason::ApprovalWithdrawn,
+        "a touch that lands with a disconnect is withdrawn (fail-closed)"
+    );
+    let Row::Denied(row) = rig.row(a) else {
+        panic!()
+    };
+    assert_eq!(row.counted, Some(true), "withdrawn after its spend");
+
+    // The same answer at that poll with no withdrawal is the answer's.
+    let rig = Rig::new(EnforcePosture::On);
+    rig.install(&[allowance("allow").uses(3)]);
+    rig.answer_early("declined");
+    let inputs = rig.inputs(&Rig::line(), "A", rig.withdrawal());
+    assert_eq!(
+        denied(&rig.sign(a, inputs).await),
+        DenyReason::ApprovalDeclined
+    );
+
+    // A withdrawal, then the touch: withdrawn.
     let rig = Rig::new(EnforcePosture::On);
     rig.install(&[allowance("allow").uses(3)]);
     let token = rig.withdrawal();

@@ -310,11 +310,30 @@ pub(crate) struct AskInputs {
     /// is stopping (a child of `AgentBroker.shutdown`).
     withdraw: CancellationToken,
     request: ForwardedRequest,
-    /// Fires the instant the helper's answer line is read — the tables' seam
-    /// for "a withdrawal just after the answer" (Q03), which is otherwise a
-    /// race nothing can observe: no await follows the answer.
     #[cfg(test)]
-    on_answer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    hooks: Hooks,
+}
+
+/// The tables' two seams on Q03's order — test-only and synchronous: each can
+/// only cancel a token, and nothing awaits at either point. `sheet` fires the
+/// instant before the sheet's `select!`, `answer` the instant the helper's
+/// answer line is read. Without them the two orders they pin cannot be
+/// staged: tokio learns a pipe's readiness only when its driver runs, so a
+/// withdrawal and an answer never land at one poll by timing alone, and
+/// nothing awaits after the answer.
+#[cfg(test)]
+#[derive(Default)]
+struct Hooks {
+    sheet: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    answer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+#[cfg(test)]
+fn fire(hook: &Mutex<Option<Box<dyn FnOnce() + Send>>>) {
+    let hook = hook.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if let Some(hook) = hook {
+        hook();
+    }
 }
 
 impl AskInputs {
@@ -334,31 +353,28 @@ impl AskInputs {
             withdraw,
             request,
             #[cfg(test)]
-            on_answer: Mutex::new(None),
+            hooks: Hooks::default(),
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn on_answer(self, hook: impl FnOnce() + Send + 'static) -> Self {
+    pub(crate) fn on_sheet(self, hook: impl FnOnce() + Send + 'static) -> Self {
         *self
-            .on_answer
+            .hooks
+            .sheet
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
         self
     }
 
-    /// The helper's answer line was just read. Synchronous: the hook can
-    /// only cancel a token, and nothing here awaits (Q03).
     #[cfg(test)]
-    fn answered(&self) {
-        let hook = self
-            .on_answer
+    pub(crate) fn on_answer(self, hook: impl FnOnce() + Send + 'static) -> Self {
+        *self
+            .hooks
+            .answer
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Some(hook) = hook {
-            hook();
-        }
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+        self
     }
 }
 
@@ -850,6 +866,8 @@ impl Run<'_> {
         // Withdrawal, then the deadline, then the answer — one biased order
         // (Q03; the runner orders the last two). Dropping the pending ask
         // kills the helper, which dismisses its sheet.
+        #[cfg(test)]
+        fire(&self.inputs.hooks.sheet);
         let answer = tokio::select! {
             biased;
             () = self.inputs.withdraw.cancelled() => None,
@@ -858,7 +876,7 @@ impl Run<'_> {
         // The answer line is the point of no return: from here nothing awaits,
         // and a later withdrawal affects delivery only.
         #[cfg(test)]
-        self.inputs.answered();
+        fire(&self.inputs.hooks.answer);
         match answer {
             None => spent(DenyReason::ApprovalWithdrawn, None, false),
             Some(Answer::DeadlinePassed) => spent(DenyReason::ApprovalTimeout, None, false),
