@@ -12,6 +12,13 @@
 > its first commit and its PR to `main` open as a DRAFT; next is the 6.0
 > spike, which lands on it by sub-PR.
 >
+> **6.0 CLOSED 2026-09-29: GO** (the spike, measured on mac-dev with the
+> operator present, #439; §6.0's close texts, `results/M6.0.jsonl`). The
+> Swift helper stands; the measured findings amend decisions 1 and 3–6 and
+> P6-1, P6-3, P6-5, P6-6 and P6-17 (each dated "6.0"). The operator ruled
+> O7 and O8, which the gates raised: `steal_focus` dropped, and the timeout
+> set {15, 30, 60, 90} (§Open for the review).
+>
 > **How it got here:**
 > - **Scope decided 2026-09-28**, at the gortyn/phase-5 close (§Why this
 >   phase now): runtime approval by Touch ID on a local Mac only — ADR 0034's
@@ -179,6 +186,14 @@ ruled one at a time. The kickoff's question number is in brackets.
      invalidates the key. The next ask fails `approval_failed`, the notice
      says so, and the operator re-enrolls locally. The rows carry the new
      key's fingerprint from then on.
+     *Amended 2026-09-29 (6.0, G3, measured):* the key is refused exactly
+     while the enrolled set differs from the one it was created under.
+     Adding a finger kills it, and removing that finger again revives it.
+     Removing a finger of the original set and re-adding the same finger
+     enrolls a new template, and the key stays dead. So "a new finger never
+     inherits the power" holds as written; "adding or removing invalidates"
+     is corrected: a change that is undone needs no re-enroll. Readiness
+     sees every such state before the sheet (decision 5).
    - **Why CurrentSet, not `.biometryAny`.** A newly added finger is a new
      person who can approve; it must not silently inherit the power. The cost
      is a re-enroll, which is cheap because this factor is seat-local and
@@ -198,6 +213,12 @@ ruled one at a time. The kickoff's question number is in brackets.
      is off, two external monitors are in use, Touch ID is within reach, and
      the session is UNLOCKED while they work. Where the sheet lands and
      whether it takes focus are spike questions (6.0, G1).
+     *Amended 2026-09-29 (6.0, G1, measured):* the sheet opens on the
+     display holding the focused window, not the mouse's or the main one,
+     and always takes focus. With the lid closed Touch ID is unavailable
+     (LocalAuthentication says so before any sheet), so this setup needs
+     the lid open with the panel off; a Touch ID keyboard is the untested
+     alternative.
    - **Reversibility.** Two-way. The policy is a property of the enrolled key
      and a field on every row. A weaker mode later (`.biometryAny`, a
      password opt-in, the Watch) is an explicit, recorded opt-in that needs
@@ -261,7 +282,11 @@ ruled one at a time. The kickoff's question number is in brackets.
        invalidated, biometry is locked out, the session is locked, or the
        helper is missing, crashed, mismatched or returned a signature that
        does not verify. A fault the helper reports BEFORE the spend spends
-       nothing (decision 5's readiness step, review F1);
+       nothing (decision 5's readiness step, review F1). *Amended 2026-09-29
+       (6.0, G3):* also a finger that does not match: the sheet closes on
+       the 2nd wrong press with LocalAuthentication's retry limit, at the
+       Enclave's evaluation, after the spend. Which failure it was is the
+       row's `factor_failure` (below);
      - `approval_withdrawn`: the ask ends before proxd reads the helper's
        answer because the CALLER went away (client
        EOF, a cancelled connection) or the SEAT is stopping (daemon shutdown).
@@ -328,9 +353,9 @@ ruled one at a time. The kickoff's question number is in brackets.
      - `factor_kind`, `factor_policy`, `factor_key_fp` and
        `factor_registration`;
      - `approval_wait_ms`;
-     - the EFFECTIVE `approval_timeout_secs`, and `optional bool
-       approval_steal_focus`, absent for a factor with no sheet (review F20;
-       decision 6).
+     - the EFFECTIVE `approval_timeout_secs`. (*Amended 2026-09-29, O7,
+       RULED:* the `optional bool approval_steal_focus` field is dropped with
+       the `steal_focus` key, decision 6; it was review F20's.)
      
      `grant.denied` also gains:
      - `grant_id`, the allowance an approval refusal spent. `Deny` names no
@@ -355,6 +380,29 @@ ruled one at a time. The kickoff's question number is in brackets.
        reason WITH factor fields means approved") is superseded; a field on
        a payload this phase already extends costs no reason and no relay
        change.
+     - `optional string factor_failure` (*added 2026-09-29, the 6.0
+       session; the operator's ruling*): WHICH way the factor failed, on
+       every `approval_failed` row and absent on every other, before or after
+       readiness. Its values are an append-only closed set with one mapping,
+       the `path_kind_str` rule (never `{:?}` into a row); the helper's
+       `failed <kind>` feeds it. The set G3 measured, its names a hypothesis
+       for 6.1: `session_locked`, `biometry_unavailable` (lid closed, no
+       sensor), `biometry_not_enrolled`, `biometry_locked_out`,
+       `key_invalidated`, `not_matched` (the wrong-finger retry limit), and
+       proxd's own `helper_unavailable` (missing, crashed, a wrong version or
+       a malformed answer) and `signature_invalid`. **Why** (the operator:
+       "an operator *tried* to approve it but couldn't"): a finger that did
+       not match is a security signal the operator wants on the chain, and
+       `approval_failed` alone would read as "the factor is unavailable".
+       The agent's action is the same either way, so the four reasons stay
+       as ruled (the relay-accepted set stays 36), and the
+       `approval_failed` gloss is reworded to be true of every value
+       (§The normative surface). **Rejected:** unchanged (the gloss would
+       be false for a wrong finger, and the chain would lose the signal); a
+       fifth reason `approval_unmatched` (reopens the ruled reason set, one
+       more one-way append, and tells a possibly hostile agent a person was
+       present and failed); mapping it to `approval_declined` (a decision
+       the operator never made).
      
      The four factor fields are present once proxd has read `ready`, and
      absent before it: a queued exit, a failed spawn or a fault before
@@ -453,6 +501,19 @@ ruled one at a time. The kickoff's question number is in brackets.
        :819-822), so a rollback never pairs a new proxd with an old helper.
      - proxd finds it by absolute path.
      - A version mismatch in the protocol's first line is `approval_failed`.
+     
+     *Amended 2026-09-29 (6.0, G1, G2, G8, measured):* the Command Line
+     Tools' `swiftc` suffices (G8). The sheet names the helper by its
+     executable FILE name ("`<file>` is trying to …", and again in "Touch
+     ID to continue with `<file>`"), so the file is named exactly
+     `proxenos-approval` in every channel: selfhost's stamp goes on a
+     directory or a link, never into the file name (a stamped copy put
+     `proxenos-approval-52c52ded` into the sentence the operator reads when
+     deciding). The biometric domain-state hash is salted by the code
+     identifier, so every channel also signs it `--identifier
+     proxenos-approval`. Inside an `.app` the sheet shows the bundle's name
+     and icon instead; which name the DMG shows, with the helper inside
+     `Proxenos.app`, is unmeasured and 6.1's to record.
    - **Why a helper and not in-process.** `unsafe` is confined to four
      crates, and objc2 bindings to LocalAuthentication would put Objective-C
      calls in the daemon. The helper keeps proxd's process free of both. Prior
@@ -462,7 +523,10 @@ ruled one at a time. The kickoff's question number is in brackets.
      access, which needs an App ID and a provisioning profile, and daemons
      cannot use the Secure Enclave while agents can. A CryptoKit blob needs
      no entitlement. 6.0 confirms this, including that the blob survives a
-     rebuild and a re-sign (G2).
+     rebuild and a re-sign (G2). *Confirmed 2026-09-29 (6.0, G2):* no
+     entitlement and no keychain; the blob signed after a rebuild, from
+     ad-hoc and Developer ID signings, and from an `.app` with another
+     identifier, and was refused on another Mac.
    - **The fallback.** An in-process objc2 bridge only if 6.0 is a no-go (the
      helper cannot present the sheet from the LaunchAgent). It returns to the
      operator as an amendment to the `unsafe` rule, not as a build choice.
@@ -575,6 +639,21 @@ ruled one at a time. The kickoff's question number is in brackets.
        only the Secure Enclave's own evaluation reveals comes after the spend,
        with the sheet shown or attempted; 6.0 (G3) measures which faults are
        detectable before.
+       *Amended 2026-09-29 (6.0, G3, measured):* "its key loads and
+       LocalAuthentication can evaluate" is not enough. A locked session
+       passes both: `canEvaluatePolicy` returns true and the blob loads,
+       then the sign fails at once with no sheet, after the spend. So
+       readiness is four checks:
+       - the session's own lock state (CoreGraphics' session dictionary);
+       - `canEvaluatePolicy`, which catches the lid closed, no enrolled
+         finger and a lockout;
+       - the enrolled set: the stored domain-state hash, or a sign that may
+         not show a sheet, which fails CryptoTokenKit −3 for an invalidated
+         key;
+       - the blob's load.
+
+       Only a decline, a wrong finger and a state change in the gap after
+       readiness reach the evaluation.
      - **The deadline** is checked when the permit is taken and again after
        readiness: expired → `approval_timeout`, nothing spent. A deadline
        that passes DURING a successful finite spend leaves the use spent
@@ -690,13 +769,16 @@ ruled one at a time. The kickoff's question number is in brackets.
    - **Rejected:** approvals spend; a time window.
 
 6. **The timeout, and telling the agent why [Q6].**
-   - **The timeout.** `config.toml` `[approval]` keys:
-     - `timeout_secs` ∈ {15, 30, 60, 120}, default **30**;
-     - `steal_focus`, default **true**.
+   - **The timeout.** `config.toml` `[approval]` key:
+     - `timeout_secs` ∈ {15, 30, 60, 90}, default **30**.
      
-     Both are FILE-ONLY: no flag, no env. An invalid value refuses startup,
-     naming the key and the allowed set, and the effective values are on
-     every approval row.
+     FILE-ONLY: no flag, no env. An invalid value refuses startup, naming
+     the key and the allowed set, and the effective value is on every
+     approval row. *Amended 2026-09-29 (6.0; O7 and O8, RULED by the
+     operator):* the set was {15, 30, 60, 120}, and a second key,
+     `steal_focus` (default true), is dropped. The prompt is as noisy as
+     each platform allows, with no setting to quiet it (O7); 90 s is the
+     longest wait a `userauth` login is measured to survive (O8).
      - **The operator's reasoning.** A time-to-touch measurement would not be
        representative. The main case is an UNATTENDED agent that must get a
        clear "no operator" answer so it can wait or try an alternative.
@@ -710,6 +792,22 @@ ruled one at a time. The kickoff's question number is in brackets.
        (`daemon/src/config.rs:43`). The keys stay optional, and a WRITTEN key
        makes a pre-`0.29.0` proxd refuse to start. That is a runbook line,
        which P6-14 writes (review G10).
+     - *Amended 2026-09-29 (6.0, G1, G5, G6, measured):*
+       - the machine's share of an approval is about 0.3 s (G5), so even
+         15 s leaves the human about 14.7 s;
+       - GitHub, a Linux sshd and a macOS sshd each hold a pending
+         `userauth` sign until about 120 s after CONNECT (G6). At the 30 s
+         default an unanswered ask therefore ends `approval_timeout`, not
+         `approval_withdrawn` (the kickoff's Q4). At the old 120 s option,
+         a touch in the timeout's last half-second could lose the login,
+         since the server's clock started at connect, before the sign was
+         asked for; O8 made 90 s the top value. `sshsig` has no server and
+         waits out any bound;
+       - the sheet takes focus whatever the helper does (G1), so
+         `steal_focus = false` had nothing to switch off.
+
+       The two keys' fate was O7 and O8, both RULED (§Open for the
+       review): `steal_focus` dropped, and the set's top value 90.
    - **Legibility** (Q6b; the operator asked for "something better than a
      file", then "precision matters"). The ssh-agent protocol's
      `SSH_AGENT_FAILURE` carries no text, so the agent is told two ways:
@@ -742,6 +840,16 @@ ruled one at a time. The kickoff's question number is in brackets.
        does (a fully shadowed allowance), and then no use needs approval.
        Computing binding containment to decide would be new machinery; G7
        still fixes the words.
+       *Amended 2026-09-29 (6.0, G7, measured):* both words stand as
+       written. In the AVF and the container guest (OpenSSH_10.0p2
+       Debian-7+deb13u4) a refused `userauth` prints the whole comment,
+       `SHA256:… proxenos: some uses may need human approval; why:
+       /run/proxenos/agent-refusal` or its "may not be available" twin,
+       verbatim inside `sign_and_send_pubkey: signing failed for ED25519
+       "…" from agent: agent refused operation`, in `ssh -T` and in git
+       alike. `ssh-keygen -Y sign` prints `Couldn't sign message (signer):
+       agent refused operation` with NO comment, in every client measured.
+       For commit signing, the notice file is the agent's only channel.
      - **The notice file** `/run/proxenos/agent-refusal`:
        - it holds the door's LATEST refusal of ANY reason as one line;
        - every field is a registered string or a fixed per-reason gloss;
@@ -1166,7 +1274,7 @@ re-voice before 6.3 and 6.4c land.
 
   > sign in to github.com as "git" for sandbox "demo-agent" (recipe
   > claude-code) with key SHA256:9fT2…Qk — one signature; this ask uses one
-  > use of allowance "github-push-mac-dev".
+  > use of allowance "github-push-mac-dev"
 
   Button line: "Touch ID to allow this." with [Cancel]. Variants:
   - `sign a git commit (namespace "git") for sandbox … with key … — …`;
@@ -1176,6 +1284,17 @@ re-voice before 6.3 and 6.4c land.
   The destination name comes from the operator's trust store by host key,
   never from the guest; the user and namespace follow O3, and every string
   on the sheet passes O3's one rendering rule.
+
+  *Amended 2026-09-29 (6.0, G1, measured; the draft above lost its final
+  "." accordingly):*
+  - The sheet reads "`<file>` is trying to `<reason>`." with macOS's own
+    period appended, so the reason ends without one.
+  - Its second line is macOS's own too: "Touch ID to continue with
+    `<file>`.", above [Cancel]. The button line above is not ours to set.
+  - The reason shows at most 512 characters, cut mid-word with no marker,
+    so the length cap (P6-24) keeps the whole text under 512. Each string
+    is capped so that the allowance and "this ask uses one use" can never
+    be the part cut; the draft is about 175.
 - **The agent's failure line** (OpenSSH echoes the key comment; G7 confirms
   per guest):
 
@@ -1186,6 +1305,9 @@ re-voice before 6.3 and 6.4c land.
   For a sandbox that cannot ask (O6), the comment reads `proxenos: some uses
   may not be available to this sandbox; why: /run/proxenos/agent-refusal` (the
   key-level wording is Q06's; G7 fixes the final texts).
+  *Confirmed 2026-09-29 (6.0, G7):* both lines print verbatim in the AVF and
+  the container guest (`M6.0-g7-*.txt`); these are the final texts. `ssh-keygen
+  -Y sign` prints no comment (decision 6).
 
 - **The notice** (one line, every field registered or fixed):
 
@@ -1199,8 +1321,10 @@ re-voice before 6.3 and 6.4c land.
     later or ask your user";
   - `approval_declined` → "the operator declined this request; do not retry
     without asking";
-  - `approval_failed` → "the approval factor is unavailable on this seat;
-    tell your user";
+  - `approval_failed` → "the approval factor did not approve this request;
+    tell your user" (*amended 2026-09-29, the 6.0 session's ruling:* was
+    "the approval factor is unavailable on this seat", false for a finger
+    that did not match; the row's `factor_failure` says which, decision 3);
   - `approval_withdrawn` → "withdrawn before an answer: the client
     disconnected or this seat is stopping; a retry asks again and spends
     another use" (O1; a gloss must not invite a blind retry loop, since each
@@ -1393,6 +1517,151 @@ fails) → STOP: the objc2 fallback goes to the operator as an `unsafe`-rule
 amendment before any 6.1 code. Every measured number replaces its hypothesis
 here as a dated amendment.
 
+*Close texts (2026-09-29, gortyn/6.0 — the spike, measured on mac-dev with the
+operator present; the harness `spikes/touch-approval/` at `52c52ded` (#439,
+runs 36661312443 / 36661312455) and `c9ffab47` (G2's control key, runs
+36663788982 / 36663788995); the record `results/M6.0.jsonl`, the raw runs
+`results/transcripts/M6.0-*`):*
+
+- **G1 — the sheet appears from a LaunchAgent-spawned helper, names the
+  helper's file, and opens on the focused display** Under the spike's own
+  `ProcessType=Background` LaunchAgent, the parent spawned the helper, and
+  CryptoKit's Secure Enclave sign raised LocalAuthentication's sheet (window
+  owner `coreautha`, 260 × 317) about 82 ms after the request (G5), for the
+  ad-hoc, ad-hoc + hardened-runtime and Developer ID + hardened-runtime
+  signings alike, with no entitlement. The requesting name is the helper's
+  executable FILE name, twice: "proxenos-approval is trying to …" and "Touch
+  ID to continue with proxenos-approval." A copy named
+  `proxenos-approval-52c52ded` showed that name; the parent's name never
+  appears. Inside an `.app` wrapper it is the bundle's name and icon
+  ("Proxenos Approval"). The icon is the fingerprint with a badge (a generic
+  executable, or the app's icon). The reason shows at most 512 characters,
+  cut mid-word with no ellipsis, and macOS appends its own "." (a reason
+  ending in "." shows ".."). The sheet opens on the display holding the
+  FOCUSED window: with focus on the second external and the mouse on the
+  main one, it opened on the second. It always takes focus (`coreautha`
+  becomes frontmost), with or without the helper activating itself, and it
+  stays answerable when another app takes focus back. Return does nothing
+  (the alert sound); Escape and Cancel decline. Unmeasured: the built-in
+  panel was off (absent from CoreGraphics' active list) throughout.
+  Transcript `M6.0-g1-sheet.txt`; the sheet text is transcribed there from
+  the operator's screenshots, which were not kept.
+- **G2 — the key needs no entitlement and no keychain, survives a rebuild
+  and every re-sign, and is refused on another Mac** `enroll` created the
+  key (`.privateKeyUsage` + `.biometryCurrentSet`, when-unlocked, this device
+  only) from a helper with no entitlement and no keychain call, and wrote
+  its 569-byte `dataRepresentation` blob to a 0600 file (`O_EXCL |
+  O_NOFOLLOW`). Key A, enrolled by the Developer ID build, signed from the
+  ad-hoc build, from a REBUILD (a new stamp and CDHash) signed ad-hoc and
+  Developer ID, and from an `.app` with a different identifier: the blob is
+  bound to this Mac's Enclave, not to a code identity. On fulla (Mac16,10,
+  unlocked at its own display) mac-dev's blobs LOADED, since only the public
+  half is read at load, and every sign failed CryptoTokenKit −3. That
+  included a no-biometry control key which signs with no sheet on mac-dev,
+  while a control key created on fulla signed there. The first fulla run is
+  kept beside the clean one: it was confounded, with fulla's screen locked,
+  so every key failed `-25308`. Found on the way: the biometric domain-state
+  hash is salted by the code IDENTIFIER (the three `proxenos-approval`
+  signings share one hash, and `systems.proxenos.approval` gets another).
+  Transcript `M6.0-g2-key.txt`.
+- **G3 — every fault maps to one reason, and only the Enclave's own
+  evaluation spends** Seen before `ready`, so nothing is spent:
+  - the lid closed with externals: `canEvaluatePolicy` −4, "Touch ID is not
+    available in closed clamshell mode";
+  - no enrolled finger: −7. `enroll` refuses too: the pre-check, and
+    CryptoKit's own −1000 ("Failed to get bio database hash"), with no file
+    written;
+  - biometry locked out: −8;
+  - a changed fingerprint set: the domain-state hash differs, and a sign
+    that may not show a sheet fails CryptoTokenKit −3 (a second detector,
+    independent of the identifier);
+  - a locked session: seen ONLY through the session's own lock state
+    (CoreGraphics). `canEvaluatePolicy` returns true and the blob loads
+    under the lock, so readiness must read the session.
+
+  Each maps to `approval_failed`. Seen only at the Enclave's evaluation,
+  after the spend:
+  - Cancel or Escape: −2, `approval_declined`;
+  - a wrong finger: the sheet closes on the 2nd wrong press with −1
+    ("Application retry limit exceeded"), and the press that begins a
+    lockout returns −8 (the 4th wrong press here), both `approval_failed`;
+  - a lock or a set change in the gap after readiness: `-25308` or
+    CryptoTokenKit −3, immediately and with no sheet, `approval_failed`.
+
+  Nothing hung or queued: a locked session is an immediate refusal, never a
+  sheet waiting behind the lock (Q3). `.biometryCurrentSet` tracks the SET:
+  the key is refused exactly while the enrolled set differs from its
+  enrollment's. Removing the added finger revived key A. Removing the only
+  finger and re-adding it made a new template, and key A stayed dead. The
+  leg's two operator rulings are decision 3's `factor_failure` field and the
+  no-finger case measured by removing the only fingerprint. Transcript
+  `M6.0-g3-faults.txt`.
+- **G4 — killing the helper dismisses the sheet within 60 ms** From the
+  signal to the `coreautha` window gone: SIGTERM 29 ms, SIGKILL 41 ms, and
+  the parent's deadline SIGKILL 60 ms. The next ask showed a fresh sheet and
+  was approved. Transcript `M6.0-g4-dismissal.txt`.
+- **G5 — an approval costs about 0.3 s of machine time around the human**
+  N = 20 asks, each touched at once (p50 / p95, ms):
+  - spawn → `ready` 68 / 86 (65.8 / 73.5 over 50 probes);
+  - request → sheet 82 / 100;
+  - the human 877 / 1,081;
+  - touch → signature 131 / 148;
+  - verify 0.4 / 0.6;
+  - spawn → verified 1,161 / 1,377 (max 2,401);
+  - machine overhead 285 / 300.
+
+  The 15 s option leaves about 14.7 s for the human. Transcript
+  `M6.0-g5-latency.txt`.
+- **G6 — every server holds a pending `userauth` sign for about 120 s from
+  connect** Four servers were measured: GitHub (`ssh -T` and `git push
+  --dry-run` alike), odin's sshd (Linux, over the mesh) and fulla's (macOS,
+  over the mesh). Each answered the client's next request after holds of 15,
+  30, 60 and 90 s, or, for fulla, showed no close during them. Each closed
+  120.5–122.9 s after connect; GitHub ends with `Received disconnect … 11:
+  Bye Bye` or `Connection closed`. Forwarded after a 30 s or a 90 s hold, the
+  sign logged in to GitHub, and to odin after 90 s. `ssh-keygen -Y sign` has
+  no deadline of its own: it waited out a 120 s hold. So at the 30 s default
+  an unanswered push is `approval_timeout`, not `approval_withdrawn` (Q4).
+  At the then 120 s option, a touch in the timeout's last half-second
+  could lose the login, since the server's clock starts at connect, about
+  0.5 s before the sign is asked for; O8 (RULED) made 90 s the top value,
+  and the 90 s forward legs above are its measurement. Transcript
+  `M6.0-g6-hold.txt`.
+- **G7 — the `userauth` failure line carries the whole rewritten comment in
+  both guests; `-Y sign` prints none** The AVF guest and the container guest
+  (odin's youki tier) both run OpenSSH_10.0p2 Debian-7+deb13u4. There `ssh
+  -T git@github.com` and `git ls-remote` each printed, verbatim, `sign_and_send_pubkey:
+  signing failed for ED25519 "SHA256:d0AF… proxenos: some uses may need
+  human approval; why: /run/proxenos/agent-refusal" from agent: agent
+  refused operation` (the other variant: "… some uses may not be available
+  to this sandbox; …"), then `Permission denied (publickey).`. `ssh-keygen -Y
+  sign` printed `Couldn't sign message (signer): agent refused operation`
+  and `Signing payload failed: agent refused operation`, with no comment in
+  either line (macOS's 10.3p1 alike). So the pointer reaches an agent on
+  `userauth` only; for `sshsig` the notice file is the only channel.
+  Transcripts `M6.0-g7-avf.txt` and `M6.0-g7-container-odin.txt`.
+- **G8 — the Command Line Tools' `swiftc` builds the helper from the repo
+  with no Xcode project, and no channel needs an entitlement** `swiftc -O
+  -swift-version 6 -target arm64-apple-macos14.0` (CLT Swift 6.4,
+  `xcode-select -p` at the Command Line Tools) built the helper, the parent
+  and the probe in about 5 s. The signing per channel:
+  - ad-hoc: `codesign --force --sign - --identifier proxenos-approval
+    [--options runtime]`;
+  - the stable identity: `--sign "Developer ID Application: …"
+    --identifier proxenos-approval --options runtime` (selfhost's identity,
+    no keychain prompt);
+  - an `.app` wrapper, signed as a bundle.
+
+  No entitlements file, unlike proxd's virtualization entitlement.
+  Transcript `M6.0-g8-build.txt`.
+
+*The verdict: GO — the Swift helper (decision 4). No objc2 and no
+`unsafe`-rule amendment. What 6.1 promotes, and the findings that change
+decisions 1 and 3–6 and P6-1, P6-3, P6-5, P6-6 and P6-17, are those
+sections' dated 6.0 amendments. The operator ruled the two calls the gates
+raised the same day (§Open for the review): O7 drops `steal_focus`, and O8
+makes the timeout set {15, 30, 60, 90}.*
+
 ### Numbered normative items
 
 **The close-text rule** (the phase-5 rule):
@@ -1418,6 +1687,20 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     after `ready` does it read the request bytes and the sheet text, and
     answer exactly one of `ok <signature>`, `declined`, `failed <kind>` (a
     closed set of kinds, G3's taxonomy).
+    *Amended 2026-09-29 (6.0, G3, measured):* "its key loads and
+    LocalAuthentication can evaluate" becomes decision 5's four readiness
+    checks: the session's lock state, `canEvaluatePolicy`, the enrolled
+    set, and the blob. The kinds are the `factor_failure` values the helper
+    can know (decision 3). Before `ready`: `session_locked`,
+    `biometry_unavailable` (LAError −4 with the lid closed; −12 on a Mac
+    with no sensor, fulla), `biometry_not_enrolled` (−7), `biometry_locked_out` (−8),
+    `key_invalidated` (the set changed). After: `declined` (−2, Cancel or
+    Escape) and `failed not_matched` (−1, the retry limit), `failed
+    biometry_locked_out` (−8 on the press that begins it), `failed
+    session_locked` (`-25308` from a lock in the gap) and `failed
+    key_invalidated` (CryptoTokenKit −3). An error no row names maps to
+    `helper_unavailable`, never to a new free-text value. The spike's
+    raw codes are in `M6.0-g3-faults.txt`.
   - The mapping (review F5): a `failed` BEFORE `ready` is
     `approval_failed` with nothing spent; silence past the APPROVAL deadline
     is `approval_timeout`; a malformed, oversize or wrong-version line, a
@@ -1464,6 +1747,13 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `prompt_unavailable` — O6, Q06, RULED; review G3). At `off` and `audit`
     the plain comments remain (P6-7). A present file whose key is invalidated
     is `approval_failed` at the ask.
+    *Amended 2026-09-29 (6.0, G2, G3):* the file also records the biometric
+    domain-state hash at enroll, a hypothesis for 6.1. Readiness compares it
+    to spot a changed set. The hash is salted by the code identifier, so it
+    holds only while every channel signs the helper `--identifier
+    proxenos-approval` (P6-6). The hash-free detector, a sign that may not
+    show a sheet failing CryptoTokenKit −3, is the fallback if 6.1 finds the
+    identifier cannot be held. The measured blob is 569 bytes.
   - *Pin:* a table over absent, symlinked, wrong mode, wrong owner,
     malformed, valid.
 - **P6-4 — the factor-kind set.** An append-only Rust set with one member,
@@ -1471,15 +1761,17 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   fields (the `path_kind_str` rule: never `{:?}` into a row).
   - *Pin:* a table test; the set's append-only guard.
 - **P6-5 — the `[approval]` config keys.**
-  - `timeout_secs` ∈ {15, 30, 60, 120} (default 30), `steal_focus` (default
-    true). File-only: no flag, no env. An out-of-set value refuses startup,
+  - `timeout_secs` ∈ {15, 30, 60, 90} (default 30); *amended 2026-09-29, O7
+    and O8, RULED:* was {15, 30, 60, 120} plus a `steal_focus` key, now
+    dropped. File-only: no flag, no env. An out-of-set value refuses startup,
     naming the key and the set. Parsed and validated on EVERY platform, never
     refused for platform, inert where no factor exists (a config shared
     across seats must not brick a Linux seat — review F12; the `[mesh]`
     table's refusal on a mesh-less build is the contrast). The app's
     key-scoped config write surface is NOT extended.
-  - *Pin:* a config table (absent → defaults; each legal value; 0, 45, 121,
-    a string → refusal); a test that no `Args` field or env var sets them.
+  - *Pin:* a config table (absent → defaults; each legal value; 0, 45, 120,
+    a string → refusal; a `steal_focus` key refuses as unknown); a test that
+    no `Args` field or env var sets them.
 - **P6-6 — shipping the helper.**
     - swiftc in the macOS PR lane; the licence job covers the helper's Swift;
     `codesign-proxd-macos.sh` signs both binaries (hardened runtime, identifier
@@ -1489,13 +1781,24 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     extracting, stamping and signing it beside proxd under proxd's stamp; `README.md` "Building from source" names
     swiftc on macOS. On a non-Mac build the runner is a stub that reports no
     factor.
+    - *Amended 2026-09-29 (6.0, G1, G2, G8):* in every channel the file is
+      named exactly `proxenos-approval`, since the sheet reads the file name
+      to the operator. Selfhost's stamp goes on a per-stamp directory or a
+      link, never into the name. Every channel signs `--identifier
+      proxenos-approval`, since the domain-state hash follows the
+      identifier. No entitlements file. The flags G8 measured: ad-hoc
+      `--sign -`, or `PROXD_SIGN_ID`'s identity, with `--options runtime`.
+      The DMG places the helper inside `Proxenos.app`, where the sheet may
+      show the app's name instead; 6.1 records which, with a screenshot.
     - One real `enroll` and one verified touch on mac-dev from a
     `branch-bundles.yml` run dispatched on the CI-green head and installed
     with `selfhost update --from run:<id> --accept-unattested` (the phase-5
     precedent, `results/M5-fleet-ops.md` §The fielding that followed); the
     run id and head go in the record.
   - *Pin:* a bundle-manifest check that fails if the helper is missing or
-    unsigned; the real enroll + touch recorded in `M6.1.jsonl` (clause 1).
+    unsigned, or is not named `proxenos-approval` with that identifier
+    (*amended 2026-09-29, 6.0*); the real enroll + touch recorded in
+    `M6.1.jsonl` (clause 1).
 
 **6.2 — legibility**
 
@@ -1714,9 +2017,12 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `approval_withdrawn` relays as `unregistered_refusal_reason`.
 - **P6-17 — the audit appends.**
   - Decision 3's fields on both payloads (the explicit `human_in_loop` marker
-    and the optional `approval_steal_focus` included); `grant_id` and
+    included; `approval_steal_focus` dropped by O7); `grant_id` and
     `optional bool counted` and `optional uint32 approval_backoff_secs` (H2)
-    on `grant.denied`, and `optional bool approved` there (R2-Q05). Presence
+    on `grant.denied`, and `optional bool approved` there (R2-Q05), and
+    `optional string factor_failure` there (*added 2026-09-29, the 6.0
+    session's ruling*: present exactly on `approval_failed` rows, from
+    its append-only set). Presence
     is explicit where zero is a meaningful value; `counted` is absent on a
     `ledger_unavailable` (Q01). Kinds stay 60.
   - *Pin:* the proto tests, including a denial whose `counted` round-trips
@@ -2044,10 +2350,10 @@ compiling splice with its predicted red.
 | Sheet text | Sandbox label, recipe name, destination, user or namespace (O3), short key fingerprint, allowance id | proxd → the helper → LocalAuthentication → the screen | Not stored; the row keeps its FIELDS, not the text | On screen for the ask's life |
 | Factor signature | P-256 ECDSA over the request | The Secure Enclave → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
-| Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (human-in-loop marker, kind, policy, key fp, registration, wait, effective timeout and focus, grant id, counted; backoff and approved on denials only) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
+| Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (human-in-loop marker, kind, policy, key fp, registration, wait, effective timeout, grant id, counted; backoff and approved on denials only) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
 | The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten; ends with the sandbox |
 | Key-comment pointer | One of two fixed strings ("some uses may need human approval" / "some uses may not be available to this sandbox" — O6, Q06), at `on` only, + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
-| `[approval]` config | `timeout_secs`, `steal_focus` | `config.toml` → proxd at startup | `<state_dir>/config.toml` | Until edited |
+| `[approval]` config | `timeout_secs` | `config.toml` → proxd at startup | `<state_dir>/config.toml` | Until edited |
 | Ceremony artifacts | The allowance manifest, grant-set bytes, the phone's diff screenshots | The operator's Mac → the repo's transcripts | `results/transcripts/M6-ops-*` | Permanent in git |
 | The demo video (decision 10; review F9) | A screen recording of the flagship build: the sheet's text (sandbox label, destination, user, allowance id, key fingerprint) and the terminal | The operator's Mac → design partners, at the operator's discretion | Outside the repo; its hash in `M6.5-real-fleet.md` | Operator-managed; not evidence |
 | Helper stderr (review F9) | Nothing: the helper writes only the protocol, to stdout | — | proxd discards stderr | None |
@@ -2176,8 +2482,8 @@ amendments, and the invariants delta.
   with Q01's lower-bound qualification, never a remaining balance (R2-Q08).
 - **§Control-plane app + distribution**, launch defaults
   (`invariants.md:2521-2536`): the inventory gains the third file-only table,
-  `[approval]`, with `timeout_secs` and `steal_focus`, parsed on every
-  platform. The app's key-scoped write surface stays unchanged.
+  `[approval]`, with `timeout_secs` (O7 dropped `steal_focus`), parsed on
+  every platform. The app's key-scoped write surface stays unchanged.
 - **CLAUDE.md / `.claude/rules/mesh.md`**: one headline for the consume-only
   rule in the rules file, plus its existing relay headline's new exclusion
   set. Keep the one capability-check site and the no-IDLE-deadline headline;
@@ -2336,6 +2642,45 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (both RULED
     general rate is `future/0169`).
     The mesh tenant keeps withholding (P6-19).
 
+*Raised by 6.0 (2026-09-29, measured) and RULED by the operator the same
+day — before 6.1 writes them, since config keys and row fields are
+append-only once shipped:*
+
+- **O7 — `steal_focus` has nothing to switch off. RULED 2026-09-29: drop
+  the key and its row field; the prompt is as noisy as each platform
+  allows.**
+  - **The measurement.** The sheet (`coreautha`) took focus on every ask,
+    whether or not the helper activated itself first (G1), and the spike
+    found no LocalAuthentication option to present it without focus.
+  - **The operator's reasoning.** Make the prompt "as noisy as possible" by
+    default on each platform: a pop-under prompt is wanted in almost no
+    case (perhaps Focus/Do Not Disturb, or a full-screen video), and a
+    per-platform quieter mode, if one is ever needed, is an additive key.
+    A key that changes nothing would be a false control.
+  - **Checked against it.** The sheet is a system prompt, not a
+    notification, so Focus modes do not hide it. On a shared screen it
+    shows only operator-side names (O3), no secret. Without the key the
+    helper needs no AppKit.
+  - **The one cost, not documented (the operator's call):** keys typed for
+    another app go to the sheet. Return does nothing, so no keystroke can
+    approve, but Escape declines and spends the ask's use. An operator who
+    presses it sees the sheet close; one not paying attention is the
+    agent's to reach some other way.
+  - **Rejected:** keeping the key as a documented, reserved no-op.
+- **O8 — the 120 s option meets the server's own limit. RULED 2026-09-29:
+  the set becomes {15, 30, 60, 90}.**
+  - **The measurement.** GitHub and both sshds hold a pending `userauth`
+    sign until about 120 s after CONNECT (G6), and the sign is asked for
+    about 0.5 s after connect. So at 120 s, a touch in the timeout's last
+    half-second could lose the login: the row says `grant.allowed` (a
+    human approved), and delivery fails at a closed server, which Q03
+    already classes as delivery, not the verdict. `sshsig` has no server.
+  - **The ruling's evidence.** A sign held 90 s and then forwarded logged in
+    to GitHub and to odin (G6), so the top value is measured to survive a
+    `userauth` login.
+  - **Rejected:** keeping {15, 30, 60, 120} with a P6-14 caveat; dropping
+    to {15, 30, 60}.
+
 ## Codex review focus
 
 For the operator's Codex rounds after the Fable review, in priority order:
@@ -2396,9 +2741,16 @@ For the operator's Codex rounds after the Fable review, in priority order:
 - **The sheet cannot be shown from a background LaunchAgent, or the blob binds
   to code identity.** Then the helper design fails. 6.0 finds out before any
   build (G1, G2), and the no-go path (objc2 in-process) goes to the operator
-  as an `unsafe`-rule amendment.
+  as an `unsafe`-rule amendment. *Retired 2026-09-29 (6.0 GO):* the sheet
+  appears from the LaunchAgent's helper, and the blob binds to the Mac,
+  not to code. What replaces it is smaller: the sheet names the helper's
+  FILE and the domain-state hash follows its identifier, so a channel that
+  renames or re-identifies the helper shows the operator a misleading name
+  or fails readiness (P6-6 pins both).
 - **OpenSSH does not echo the comment in some guest.** The pointer then falls
-  back to the notice file alone (G7 measures).
+  back to the notice file alone (G7 measures). *Measured 2026-09-29 (G7):*
+  both guests echo it for `userauth`; NO client echoes it for `ssh-keygen -Y
+  sign`, so commit signing always falls back to the notice file.
 - **An unlimited allowance has no COUNT bound** (review F4). Since Q02 its
   unanswered asks back off like a finite allowance's (H2: 10 sheets in the
   first hour when each lasts the full 30 s timeout, then about 7 an hour;
@@ -2407,7 +2759,10 @@ For the operator's Codex rounds after the Fable review, in priority order:
   phone's copy and the operator docs say so.
 - **Hosts drop a held sign before the timeout.** If GitHub drops at 20 s, a
   30 s default turns most unanswered pushes into `approval_withdrawn` rows
-  (O1, ruled; G6 measures).
+  (O1, ruled; G6 measures). *Measured 2026-09-29 (G6):* GitHub and both
+  sshds hold until about 120 s after connect, so at every option the
+  timeout fires first: O8 set the top value to 90 s, where a 90 s hold then
+  logged in to GitHub and odin alike.
 - **A compromised `prompt` sandbox drains a shared allowance** (review H2).
   Every `prompt` sandbox on a seat spends the same allowances, and each ask
   spends. For repeated full-timeout sheets at 30 s, the per-sandbox backoff
@@ -2417,7 +2772,8 @@ For the operator's Codex rounds after the Fable review, in priority order:
   (`future/0168`). The
   operator's remedies: destroy the sandbox, or revoke its agent-brokering
   capability (tag 28).
-- **A sheet held up to 120 s meets shutdown and vanished callers.** EOF and
+- **A sheet held up to 90 s meets shutdown and vanished callers** (*was 120
+  s, until O8*). EOF and
   shutdown dismiss it and still write the spent ask's row (P6-21; Codex focus
   1).
 - **Guest-image friction.** The AVF prebuilt gate; hosted macOS CI's EMPTY AVF
@@ -2501,7 +2857,7 @@ Phase-6, bottom-up from precedent commits (Rust, before the over-run):
 
 | Milestone | Production | Test | Precedent |
 |---|---|---|---|
-| 6.0 | — (Swift ~150–300, `spikes/`) | — | — |
+| 6.0 | — (Swift ~150–300, `spikes/`; *as built 2026-09-29:* Swift 697, node + shell 741 — the instruments are code too) | — | — |
 | 6.1 | ~300–520 | ~450–800 | `d91f20b2` (+252 / +348) |
 | 6.2 | ~200–350 | ~400–700 | `e087bf15`, `50e91841` |
 | 6.3 | ~50–100 | ~100–200 | — |

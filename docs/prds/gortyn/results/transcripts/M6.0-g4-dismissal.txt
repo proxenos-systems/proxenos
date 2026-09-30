@@ -1,0 +1,98 @@
+# G4 — killing the helper dismisses the sheet
+#
+# gortyn/6.0, collected 2026-09-29 (Pacific; 2026-09-30 UTC) on mac-dev (thor: Mac17,7, macOS 27.0 26A428),
+# the operator present. The harness is spikes/touch-approval at 52c52ded (PR #439, every lane green:
+# runs 36661312443/36661312455); binaries built by build.sh into $R/b1 (stamp 52c52ded), $R/b2 (the
+# same tree, stamp 52c52ded-rebuild — G2's rebuild) and $R/b3 (c9ffab47, runs 36663788982/36663788995 —
+# G2's control key). Every ask runs under the spike's OWN LaunchAgent (systems.proxenos.approval-spike,
+# ProcessType=Background; M6.0-launchagent.txt): drive.mjs submits a job, the parent spawns the helper.
+# Times: the leading column is ms since the helper's spawn (the parent's clock); "helper:" lines are
+# the helper's stderr diagnostics; the window probe's epoch_ms is wall time. $R is the session's
+# scratch dir. Other applications' names in the focus lines are replaced by "(another app)".
+# 
+# signal→vanish (the parent's signal_sent epoch_ms to the window probe's "vanished"): SIGTERM 29 ms,
+# SIGKILL 41 ms, the deadline SIGKILL of g1-devid-rt-1 60 ms (in M6.0-g1-sheet.txt).
+
+### g4-sigterm — SIGTERM 4.4 s after spawn, the sheet up
+# g4-sigterm  submitted 2026-09-30T03:11:24.385Z  spawn_epoch_ms 1790737884415
+      0.7  {"event":"spawned","pid":99449}
+      6.8  stdout proxenos-approval/1
+     24.7  helper:start {"cmd":"sign","flags":[],"pid":99449,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     33.1  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     73.2  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     75.7  helper:key_loaded 
+     75.7  stdout ready
+     75.8  {"event":"request_written"}
+     75.9  helper:request_read {"reason_chars":174,"request_bytes":94}
+     76.3  helper:sign_start 
+   4399.5  {"event":"signal_sent","signal":"TERM"}
+   4401.7  {"eof":true,"stream":"stdout"}
+   4401.8  {"event":"exit","reason":"signal","status":15}
+   4401.2  {"eof":true,"stream":"stderr"}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790737883938,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790737883938,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[4676.68359375,1284.5546875],"display":5,"epoch_ms":1790737883938,"event":"mouse"}
+{"epoch_ms":1790737883947,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790737883978,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790737884531,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737884569,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17321}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737888843,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17321}
+{"app":"Ghostty","epoch_ms":1790737888843,"event":"frontmost","pid":1158}
+
+### g4-sigkill — SIGKILL 4.4 s after spawn, the sheet up
+# g4-sigkill  submitted 2026-09-30T03:11:32.422Z  spawn_epoch_ms 1790737892445
+      1.0  {"event":"spawned","pid":99478}
+     10.6  stdout proxenos-approval/1
+     33.0  helper:start {"cmd":"sign","flags":[],"pid":99478,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     38.5  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     71.1  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     73.0  helper:key_loaded 
+     73.0  stdout ready
+     73.1  {"event":"request_written"}
+     73.1  helper:request_read {"reason_chars":174,"request_bytes":94}
+     73.3  helper:sign_start 
+   4400.9  {"event":"signal_sent","signal":"KILL"}
+   4403.0  {"eof":true,"stream":"stdout"}
+   4403.5  {"eof":true,"stream":"stderr"}
+   4403.5  {"event":"exit","reason":"signal","status":9}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790737891950,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790737891950,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[4676.68359375,1284.5546875],"display":5,"epoch_ms":1790737891950,"event":"mouse"}
+{"epoch_ms":1790737891959,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790737891989,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790737892560,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737892589,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17323}
+{"app":"Ghostty","epoch_ms":1790737896857,"event":"frontmost","pid":1158}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737896887,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17323}
+
+### g4-fresh-after-kill — the next ask: a fresh sheet, approved
+# g4-fresh-after-kill  submitted 2026-09-30T03:11:40.443Z  spawn_epoch_ms 1790737900539
+      0.9  {"event":"spawned","pid":99494}
+      9.9  stdout proxenos-approval/1
+     33.6  helper:start {"cmd":"sign","flags":[],"pid":99494,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     42.3  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     81.8  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     84.4  helper:key_loaded 
+     84.5  stdout ready
+     84.5  {"event":"request_written"}
+     84.6  helper:request_read {"reason_chars":174,"request_bytes":94}
+     84.9  helper:sign_start 
+   3098.0  helper:sign_end 
+   3098.3  helper:self_verify {"valid":true}
+   3098.4  stdout ok <64 bytes>
+   3098.7  {"event":"verified","valid":true}
+   3099.7  {"eof":true,"stream":"stderr"}
+   3099.7  {"eof":true,"stream":"stdout"}
+   3099.7  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790737899978,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790737899978,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[4676.68359375,1284.5546875],"display":5,"epoch_ms":1790737899979,"event":"mouse"}
+{"epoch_ms":1790737899987,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790737900017,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790737900678,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737900713,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17325}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737903500,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17325}
+{"app":"Ghostty","epoch_ms":1790737903500,"event":"frontmost","pid":1158}
