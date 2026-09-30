@@ -3004,11 +3004,12 @@ kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
   sign is withdrawn before it can ask" holds at posture `on`, where an ask
   has waits to withdraw from. At `audit` there is no ask and nothing to
   withdraw: a would-be ask behind a gone caller is judged as at `on` and, like
-  a counted standing record at every posture, spends one use of a finite
-  allowance with no sheet (`grant.allowed` advisory, counted, human-in-loop),
-  where `on` records a queued `approval_withdrawn`, `counted = false` — P6-23's
-  `audit` as built and O5's budget parity (an advisory refusal still signs, so
-  an unspent row there would forward a signature with no debit). Doc only.
+  a counted standing record at every evaluating posture (`audit`, `on`), spends
+  one use of a finite allowance with no sheet (`grant.allowed` advisory,
+  counted, human-in-loop), where `on` records a queued `approval_withdrawn`,
+  `counted = false` — P6-23's `audit` as built and O5's budget parity (an
+  advisory refusal still signs, so an unspent row there would forward a
+  signature with no debit). Doc only.
 
 *Ruled 2026-09-30 (the operator): call B — kept as landed (the local door's
 pre-check stays standing ∪ allowance; any later widening is pre-check-only,

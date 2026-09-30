@@ -1,7 +1,8 @@
 # gortyn/6.4b + 6.4c code security review — 2026-09-30
 
-> **Status:** recorded; the fix diff's light pass and the Codex round are
-> pending (their sections below are placeholders). **18 unique findings: no
+> **Status:** recorded; the fix diff's light pass is recorded (5 nits, all
+> fixed on `gortyn/6-security-lightpass`); the Codex round is pending (its
+> section below is a placeholder). **18 unique findings: no
 > critical, no major; 8 minor, 10 nit.** 13 confirmed, 3 downgraded (minor →
 > nit), 1 plausible, 1 refuted. Every one is dispositioned on
 > `gortyn/6-security-fixes` (sub-PR into `gortyn/phase-6`): 3 behaviour fixes
@@ -114,11 +115,13 @@ abridged; 182 items in all):
 
 ## Findings and dispositions
 
-The fixes are seven commits on `gortyn/6-security-fixes` plus this record:
+The fixes are eight commits on `gortyn/6-security-fixes` plus this record:
 each behaviour change its own commit with its splice and a dated close-text
 amendment (S2; S3 + S14; S8); the guards and tests grouped with a per-finding
 proof table (S4, S5); the documentation grouped by subsystem (the crates'
-docs and strings; the PRD and invariants.md; the deep-dives and READMEs).
+docs and strings; the PRD and invariants.md; the deep-dives and READMEs);
+and `1cda3962`, after this record, a doc follow-up to S8 that CI's Linux
+`doc` step asked for.
 Each macOS splice ran on the fix's working tree before its commit (the
 committed code is that tree), selected exactly the tests named, rebuilt the
 spliced crate, failed on the named assertion, and was restored byte for byte
@@ -132,7 +135,7 @@ Linux-only and was spliced on odin's real Linux gate.
 | S4 | minor | confirmed | The cancelling-combinator tripwire's needles missed phase 6's two spending entries (`self_seat_verify`, `self_seat_spend`) at all five call sites, and its three-line lookback missed a `select!` whose arm sits further below | **fixed** (`83dba4c2`): five needles; every async `GrantPlane` entry must match one (scraped); comments and literals blanked; a call anywhere inside a `select!`/`timeout(` is an offender | `no_daemon_call_site_wraps_a_verdict_in_a_cancelling_combinator`: the ask's classification wrapped in a withdrawal `select!`, nine lines below it (`20260930-205800Z-27659-000000`); `.self_seat_spend(` dropped from the needles (`20260930-205819Z-27956-000000`); the lexer's own table `the_combinator_scan_reads_code_not_comments_or_literals` |
 | S5 | minor | confirmed | 6.4b's call E (the stale window never withholds a row recording a spend or an approval) had no pin, contradicted invariants.md's stale-window rule, and cited the mesh refusal-budget rule | **fixed** (`83dba4c2`; `1f575aa0` for the delta line and call E's corrected citation in P6-20) | `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`: `records_spend` dropped (`20260930-205825Z-28117-000000`) |
 | S7 | minor | confirmed | A tag-28 revocation reaches the NEXT request; an ask already past its check can still spend one use, raise one sheet and sign within one approval timeout | **residual** (`1f575aa0`): stated in the Risks drain remedy and in the invariants delta; destroying the sandbox withdraws at once; a non-auditing validity read would be a separate ruling (O2 forbids a second engine check) | doc |
-| S8 | minor | confirmed | The VM guest `/run/proxenos` tmpfs was sized for tag 17 alone (`MAX_FRAME_BYTES + 2 * 4096`); near its ceiling a second notice failed `ENOSPC` and the first stayed for the sandbox's life | **fixed** (`3d120b81`, P6-10 amended): `MAX_FRAME_BYTES + 4 * 4096`, the rationale names the notice | `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite` (Linux: a real tmpfs at exactly the size, in a fresh user + mount namespace, through the entrypoint's own writer). odin, `tools/fleet/remote-gate fast`: passed at the fix; with the pre-fix size spelled back everywhere, the pin alone red, `exit 84 … agent-refusal: No space left on device (os error 28)` |
+| S8 | minor | confirmed | The VM guest `/run/proxenos` tmpfs was sized for tag 17 alone (`MAX_FRAME_BYTES + 2 * 4096`); near its ceiling a second notice failed `ENOSPC` and the first stayed for the sandbox's life | **fixed** (`3d120b81`, P6-10 amended; `1cda3962`, its doc follow-up: the run-dir writer S8 made public linked a private item, which CI's Linux `doc` step refused): `MAX_FRAME_BYTES + 4 * 4096`, the rationale names the notice | `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite` (Linux: a real tmpfs at exactly the size, in a fresh user + mount namespace, through the entrypoint's own writer). odin, `tools/fleet/remote-gate fast`: passed at the fix; with the pre-fix size spelled back everywhere, the pin alone red, `exit 84 … agent-refusal: No space left on device (os error 28)` |
 | S10 | minor | confirmed | `harness-recipes.md`, `sandboxing.md` and three READMEs still called tag 28 presence-only and every listed comment the bare fingerprint | **fixed** (`1c1d7891`) | doc |
 | S11 | minor | confirmed | The drafted invariants delta missed six as-built changes and re-listed items 6.4a had landed; its anchors had drifted | **fixed** (`1f575aa0`): the six gaps, LANDED marks, headline anchors, the section named | doc |
 | S1 | minor → nit | downgraded | The approval helper is exec'd per ask from proxd's directory; N12's warning covers that directory as the client binary's but never names the helper, the one host executable a sandbox can trigger on demand | **fixed** (`1b3d970c` the warning's text and doc; `1f575aa0` invariants.md) | doc |
@@ -188,8 +191,76 @@ settled every question the build met.
 
 ## The fix diff's light pass
 
-*Pending: the orchestrator runs the review conduct's light pass over the fix
-diff and records it here.*
+The review conduct's light pass (the review kickoff's step 4). An independent
+Opus 5.5 reviewer, launched by the orchestrator on 2026-09-30 at about 15:15
+PDT, read `b7a24359..1cda3962` at tree `fc33d37a` (the merge of #451, the
+same tree as `1cda3962`): the eight fix commits and this record. It was
+read-only (git, grep, sed and Read; nothing executed), so every claim was
+argued from the tree.
+
+**Result: 5 defects, all nit; no critical, major or minor.** Every fix does
+what its disposition says. No guard was weakened, and no audit row, wire
+shape, proto or dependency changed. The record's counts and run ids check
+out. The orchestrator dispositioned the five under the operator's standing
+approval of the review's dispositions ("Looks good, continue."). All five are
+fixed on `gortyn/6-security-lightpass`, a sub-PR into `gortyn/phase-6`, in
+three commits. D5 is its own commit, a behaviour change (display only) with
+its splices and a dated P6-24 amendment. D1 and D2 are grouped, with a
+per-finding proof table. D3 and D4 ride the commit that fills this section.
+Each proving splice ran on the fix's working tree before its commit, selected
+the one test, rebuilt the spliced crate and failed on its named assertion, and
+the file was restored byte for byte (checked by hash). D1's contrast run
+spliced the pre-fix file the same way, and its test passed. No arbiter ruling
+was needed: the dispositions settled every question the build met.
+
+| ID | Finding | Disposition | Pin and splice (panoptest `discriminate` run) |
+|---|---|---|---|
+| D1 | S4's safety floor (`calls >= 9`) could not catch the regression it exists for. With comments and literals blanked, the needles match 14 lines in the daemon's `src/`: the nine production grant-plane calls, the factor's `public_key.verify(` in `ask.rs`, and four in tests. So a lexer slip that blanked all of `ask.rs` (five matches) left exactly nine and passed | **fixed** (`8cf36d02`): the exact count per file (14 lines in 7 files), with the breakdown in the comment; a new call site changes the table on purpose | `no_daemon_call_site_wraps_a_verdict_in_a_cancelling_combinator`: `ask.rs`'s code blanked in the scan (`20260930-223252Z-85117-000000`). The same splice against the old floor passed (`20260930-223329Z-85468-000000`, `violated` as expected), which is the defect |
+| D2 | S13's startup line still overstated. At `on` it said the door asks, with `factors=[]` beside it; at `audit` it said a would-be ask spends a use. P6-23 asks only with axis `prompt` and a factor enrolled (`audit` judges both, Q06) | **fixed** (`8cf36d02`): both texts state the axis, factor and helper conditions. They don't branch on them, because the enrollment is read per ask and the fields beside the text show the boot state | doc (log text) |
+| D3 | S6's amendment said a would-be ask spends "like a counted standing record at every posture"; at `off` the seat's own sign is not evaluated and nothing is spent | **fixed** (with this section): "at every evaluating posture (`audit`, `on`)" | doc |
+| D4 | This record was one commit stale: it said "seven commits", and S8's row lacked `1cda3962` (S8 made `publish_run_file` public, and its doc linked a private item, which failed CI's Linux `doc` step; neither the macOS gate nor odin's fast gate runs a Linux doc tier) | **fixed** (with this section): "eight commits", `1cda3962` named on S8's row, and this section filled | doc |
+| D5 | A revoked FLEET-SEAT key still got its seat name on the sheet. The pin-store lookup returned before any `known_hosts` file was read, so an operator `@revoked` line for a pinned seat key still named the seat. Yet the guest's derived `known_hosts` keeps operator revocations for a seat, and `destination`'s doc said every file is read before anything is decided. Pre-existing, and outside S2's disposition as written | **fixed** (`785ce23f`, P6-24 amended), as the completion of S2's approved disposition: the seat is named only once every store is read, and a revocation in either store, or a store past the cap, names nothing, a seat included (the derivation withholds a seat's pins too when a revocation could go unprocessed) | `the_destination_comes_from_the_operators_stores_by_host_key`, now with a pinned seat: the seat looked up before the stores, S2's as-built order (`20260930-222741Z-80786-000000`, red on the revocation in the operator's store); a store past the cap still naming a seat (`20260930-222808Z-81116-000000`) |
+
+**Not taken:** aligning the PRD's drafted sheet (§The normative surface,
+"Drafted texts") with S3's prefix in place. It is optional: the drafted quote
+still shows the pre-S3 text, with the dated amendment directly below it, which
+fits the amend-in-place convention.
+
+**What the light pass checked and found sound** (from its report, abridged):
+- *S2:* every file is read before deciding; `Revoked` in any file wins; the
+  cap is detected by reading cap + 1, and a cut file names nothing; a missing
+  or unreadable file is skipped as the guest derivation skips it; the tests
+  cover both orders, first-file-wins, a later-only name, the exact cap, cap +
+  1 and a later file over the cap; the four run ids match the commit, the PRD
+  and this record.
+- *S3 + S14:* the prefix is added only beside a name that passes the rule;
+  the rule forbids `#`, space and `…`, so the prefix cannot be forged; the
+  worst case is 485 of 511 (470 + 15, as recorded).
+- *S8 and the `publish_run_file` export:* 16777216 + 4 × 4096 = 16793600, or
+  4100 pages against the 4099 needed; the AVF pin still measures 1,120 bytes;
+  the Firecracker literal and its integration test's formula moved together;
+  Debian's `linux-image-cloud-arm64` uses 4 KiB pages; every `unsafe` has a
+  `// SAFETY:`. The
+  writer is re-exported only on Linux and doc-hidden, its only outside use is
+  the Linux-only sizing test, and nothing normative widened.
+- *S4's lexer:* it blanks nested comments, strings, raw and byte-raw strings,
+  escapes and char literals, and keeps lifetimes and labels as code; every
+  `pub async fn` in `grant_plane.rs` matches a needle; the ask's four
+  `select!` blocks wrap reads only. A text scan has inherent blind spots (a
+  future created before the combinator, a wrap through a helper, a
+  combinator it does not look for); no spending call uses any of these
+  today, and its false positives fail loudly, the safe direction.
+- *S5:* the pin exercises `records_spend` with the window's stale row already
+  consumed; the corrected citation is right.
+- *S13, apart from D2:* `log_startup` has one caller; the posture is fixed at
+  construction; both platform branches log it; nothing parses the old line.
+- *S1, S7, S9, S10, S11, S12, S15, S16, S17:* the texts match the code and the
+  dispositions; S11's headline anchors, cited symbols, tests and LANDED
+  commits resolve; S12's two ungated paths exist as described.
+- *The record's numbers:* 8 minor and 10 nit; 13 confirmed, 3 downgraded, 1
+  plausible, 1 refuted; the lens tallies and the 182 sound items add up;
+  every run id matches; the range figures reproduce (63 commits, 157 files,
+  108 code files); `b7a24359` adds docs only.
 
 ## The Codex round
 
@@ -201,13 +272,15 @@ diff and records it here.*
   #<12 hex>…`: that phrasing joins call D's four for the operator to
   re-voice before the flagship, and the flagship's sheet check expects it.
   The destination names nothing for a key revoked in EITHER trust store, or
-  when a store is past 4 MiB.
+  when a store is past 4 MiB, a pinned fleet seat's key included (the light
+  pass's D5).
 - **The notice.** The VM tiers' `/run/proxenos` is two pages larger, so
   near the frame cap the newest notice still wins; the AVF guest's cmdline
   token reads `16793600`. Nothing else in the images changes.
-- **The startup line.** It now states the posture's facts: at `on` the door
-  asks for a sandbox whose axis is `prompt`. The enrollment step reads the
-  factor from the same line.
+- **The startup line.** It now states the posture's facts and their
+  conditions: at `on` the door asks for a sandbox whose axis is `prompt` when
+  a factor is enrolled and the helper is present (the light pass's D2). The
+  enrollment step reads the factor from the same line.
 - **The invariants delta** carries the six S11 gaps, call E's stale-window
   exception, the tag-28 revocation lag and the new tmpfs size; its anchors
   are by headline, and what 6.4a landed is marked LANDED.
