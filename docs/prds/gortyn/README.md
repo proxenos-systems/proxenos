@@ -242,8 +242,8 @@ rounds, all to CLEAR.
   REISSUED row on the phone (standing renewals pair too).
 - **Milestones**, in execution order: 6.0 a spike on mac-dev; 6.1 the factor
   (inert); 6.2 legibility; 6.3 the surfaces; 6.4a the verdict vocabulary
-  (inert) and 6.4b the live door, whose ship gate is a code-complete security
-  review; 6.5 the ceremony, a text flagship at `on` on mac-dev, and the close
+  (inert); 6.4b the ask's lifecycle (dark) and 6.4c the live door, whose
+  shared ship gate is a code-complete security review; 6.5 the ceremony, a text flagship at `on` on mac-dev, and the close
   at `0.29.0`. About twice phase-5's size, ~10 sessions in five waves.
 
 *Sequencing decided 2026-09-28, ahead of the full live channel:* the

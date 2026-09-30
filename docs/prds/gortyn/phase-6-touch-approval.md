@@ -7,8 +7,10 @@
 > operator raised; §Review, "The operator's rulings"), then the operator's
 > Codex rounds: four (GPT-6 Astra), to CLEAR on 2026-09-29, with 26
 > questions ruled one at a time or in groups (§Review, "Codex round 1" to
-> "Codex round 4"). **Reviewed; next is the 6.0 spike**, which cuts the
-> `gortyn/phase-6` integration branch.
+> "Codex round 4"). **Reviewed.** The `gortyn/phase-6` integration branch
+> was cut from `main` (`993236b4`) the same day, with the 6.4b/6.4c split as
+> its first commit and its PR to `main` open as a DRAFT; next is the 6.0
+> spike, which lands on it by sub-PR.
 >
 > **How it got here:**
 > - **Scope decided 2026-09-28**, at the gortyn/phase-5 close (§Why this
@@ -1038,11 +1040,11 @@ ruled one at a time. The kickoff's question number is in brackets.
 |---|---|---|
 | `proxenos-grants` | The SelfSeat approval entry beside `verify` (shares `candidates()`; standing-first; "needs approval" unspent; "spent, pending" under the permit); the four `DenyReason`s + `as_str` + specificity; the approval request encoding + `p256` verify (pure) | 6.4a; 6.1 (encoding, verify) |
 | `proxenos-kernel` | The SelfSeat entry exposed through `GrantPlane`, preserving its ownership of `VerifyCtx` and the effective staleness ceiling (P6-15) | 6.4a |
-| `proxenos-daemon` | The count-asks orchestration in `grants/signing.rs`; the door's per-request axis read, coverage and refusal hook (`agent.rs`); the helper runner; the enrollment read; the `[approval]` config keys; the notice sink, threaded through `AgentConnectionSink::open` (`AgentBroker` has an upstream path and pin store, but no sandbox control-dir path or recipe/sandbox registry, `agent.rs:86-101`) | 6.1, 6.2, 6.4b |
+| `proxenos-daemon` | The count-asks orchestration in `grants/signing.rs`; the door's per-request axis read, coverage and refusal hook (`agent.rs`); the helper runner; the enrollment read; the `[approval]` config keys; the notice sink, threaded through `AgentConnectionSink::open` (`AgentBroker` has an upstream path and pin store, but no sandbox control-dir path or recipe/sandbox registry, `agent.rs:86-101`) | 6.1, 6.2, 6.4b (orchestration), 6.4c (the door) |
 | `proxenos-audit` + `proto/audit_events.proto` | The four reasons in `GRANT_DENIAL_REASONS` and `AGENT_REQUEST_REASONS`; the local-only relay exclusion; the appended fields on `GrantAllowedPayload` / `GrantDeniedPayload` | 6.4a |
 | `proxenos-capabilities` + `proto/capabilities.proto` | Tag 28's own message with the `approval` axis; its `Attenuable` order (`deny < prompt`) | 6.4a |
 | `proxenos-recipes` + `proto/recipes.proto` | Field 27 (the recipe's axis); the refusals; the old-descriptor hash pin (`recipes/src/codec.rs:434-462`); `recipe_launch`'s pre-issue | 6.4a |
-| `proxenos-ssh-agent-broker` | `Coverage` carries prompt keys and their pointer comment; the REASONS lists | 6.2 (pointer), 6.4b (wired) |
+| `proxenos-ssh-agent-broker` | `Coverage` carries prompt keys and their pointer comment; the REASONS lists | 6.2 (pointer), 6.4c (wired) |
 | `proxenos-sandbox` + `proto/sandbox_control.proto` | Tag 18 through a per-sandbox latest-value slot beside the 64-frame FIFO it would otherwise share with exec/PTY (`sandbox/src/backend/control_channel.rs:108`), drained by the owner task (Q07); the container tier's control-dir write | 6.2 |
 | `proxenos-agent-entrypoint` | The tag-18 handler; ONE hardened writer (`O_EXCL \| O_NOFOLLOW`, random temp names) shared with tag 17's (today `.{name}.{pid}` + `fs::write`, `linux.rs:1063-1094`) | 6.2 |
 | `proxenos-approval` (Swift; new, location picked at 6.1) | `enroll`, `sign`, the line protocol | 6.0 → 6.1 |
@@ -1157,7 +1159,7 @@ enrolled):
    answered (Q07).
 
 **Drafted texts.** The claims are fixed here; the words are the operator's to
-re-voice before 6.3 and 6.4b land.
+re-voice before 6.3 and 6.4c land.
 
 - **The sheet.** macOS prefixes "`<name>` is trying to …" (the name — a bare
   binary's or an `.app` wrapper's — is 6.0's G1). The reason string:
@@ -1310,8 +1312,10 @@ is additive under the same table.
 
 **Branch model** (the phase-5 model, run as parallel waves;
 `docs/parallel-batch-protocol.md`):
-- One integration branch, **`gortyn/phase-6`**, cut from `main` by 6.0. Its
-  PR to `main` opens as a DRAFT at the FIRST push, so every push runs every
+- One integration branch, **`gortyn/phase-6`**, cut from `main` (*amended
+  2026-09-29:* by the review session, not 6.0, so the build need not wait
+  for the spike's gates; its first commit splits 6.4b). Its PR to `main`
+  opened as a DRAFT at that FIRST push, so every push runs every
   lane, Windows included; that run is the accepted-tree verdict and the only
   place evidence is collected.
 - Concurrent sessions each work in their own worktree and branch
@@ -1327,14 +1331,15 @@ is additive under the same table.
 |---|---|---|
 | **6.0 the spike** | `spikes/touch-approval/`: gates G1–G8 below, on mac-dev; the go/no-go on the Swift helper | `M6.0.jsonl` (clauses 1 + 2); dated amendments to this PRD, hypothesis → measured |
 | **6.1 the factor, INERT** | `proxenos-approval` promoted from the spike; the request encoding + verify; the enrollment file; the factor-kind set; the `[approval]` keys; shipping in three channels. No verdict change | P6-1…P6-6; `M6.1.jsonl` |
-| **6.2 legibility** | The comment pointer (inert until 6.4b); the notice content and glosses; delivery on the container tier and the VM tiers (tag 18, image rebuilds) | P6-7…P6-10; `M6.2.jsonl` |
+| **6.2 legibility** | The comment pointer (inert until 6.4c); the notice content and glosses; delivery on the container tier and the VM tiers (tag 18, image rebuilds) | P6-7…P6-10; `M6.2.jsonl` |
 | **6.3 surfaces** | The ruled `GrantDiff.swift` edit + the tripwire; `allowance new \| reissue`; the app cue; the operator docs. Disjoint from the Rust core | P6-11…P6-14; `M6.3.jsonl` |
 | **6.4a the verdict vocabulary, INERT** | The SelfSeat entry with no enrolled factor passed in (so it answers as today); the reasons + local-only exclusion; the audit appends; the tag-28 axis + recipe field; tenant pins. Needs no helper (O4) | P6-15…P6-19; `M6.4.jsonl` (its half) |
-| **6.4b the door goes live** | The count-asks orchestration; cancellation, EOF, shutdown; the axis read; coverage + the pointer wired; posture; the sheet text. **Ship gate: a code-complete security review of the integrated diff (Fable), findings dispositioned, before any fleet work** | P6-20…P6-24; `M6.4.jsonl` |
+| **6.4b the ask's lifecycle, DARK** | The count-asks orchestration (the line, the backoff, the permit, the classification, readiness, the spend, the sheet, the post-answer check); cancellation, EOF, shutdown; posture. Proved against the fake helper; the door does not route to it yet | P6-20, P6-21, P6-23; `M6.4.jsonl` (its 6.4b part) |
+| **6.4c the door goes live** | The door's axis read; coverage + the listing and pointer wired; the sheet text; the door routed to 6.4b's orchestration. **Ship gate (6.4b + 6.4c): a code-complete security review of the integrated diff (Fable), findings dispositioned, before any fleet work** | P6-22, P6-24; `M6.4.jsonl` (its 6.4c part) |
 | **6.5 ceremony + evaluate + close** | The fleet-ops window (phone app first, enroll, the first allowances); the flagship at `on` on mac-dev; the normative text; `0.29.0`; `tools/release/verify-close.sh 0.29.0` exits 0 | P6-25…P6-27; `M6-fleet-ops.md`, `M6.5.jsonl` + `M6.5-real-fleet.md` |
 
 Integration touch points: 6.2 and 6.4a meet at the reason sets (whichever
-merges second adds the four glosses, drafted above); 6.2 and 6.4b meet at the
+merges second adds the four glosses, drafted above); 6.2 and 6.4c meet at the
 door's refusal site (`agent.rs`) and the `AgentConnectionSink::open`
 parameter; 6.3 is disjoint.
 
@@ -1512,7 +1517,7 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     coverage and for an operation nothing covers, and the decoration applies
     only at `on` — at `off` and `audit` every key keeps today's fingerprint
     comment.
-  - The new comment decoration is inert in 6.2 and wired in 6.4b. Such keys
+  - The new comment decoration is inert in 6.2 and wired in 6.4c. Such keys
     can already be listed at `off` or `audit`, where the existing advisory
     filter lists all plain upstream keys (`identities.rs:193-228`).
   - *Pin:* an identities table over posture × axis × factor (no decoration
@@ -1692,7 +1697,7 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - "Off" is structural, not a feature flag (review F14): the entry takes the
     set of enrolled factors, and 6.4a wires no enrollment reader, so the set
     is empty and a human-in-loop-only request answers `prompt_unavailable`
-    exactly as today; no flag lingers after 6.4b.
+    exactly as today; no flag lingers after 6.4c.
   - *Pin:* every existing `verify_table` row unchanged; new rows for the
     order; each post-answer failure above with its exact reason, including
     wrong local membership versus wrong outer scope and a changed binding
@@ -1747,7 +1752,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - *Pin:* the tenant tests, and the splice: route a peer to the approval
     entry → red.
 
-**6.4b — the door goes live**
+**6.4b — the ask's lifecycle, dark** (*split from the old 6.4b on
+2026-09-29, the operator's ruling, after the Codex rounds roughly doubled
+its ordering surface; the old item numbers are kept*)
 
 - **P6-20 — the count-asks orchestration.**
   - Classify → the sandbox's line → the daemon-wide permit (one sheet
@@ -1844,6 +1851,34 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `eof`; an invalid signature just before a withdrawal →
     `approval_failed`; the deadline and an answer in the same poll →
     `approval_timeout` (the biased order).
+- **P6-23 — posture.**
+  - `off` unchanged. `audit`: no sheet; the sign proceeds; the advisory
+    "would have asked" row, spending one use as an ask would (O5, RULED).
+    `on`: the axis decides. *Q06, ruled:* an `audit` would-be ask is judged
+    exactly as at `on`, axis and factor included, and only the sheet is
+    skipped — `prompt` with a factor enrolled spends one use (advisory
+    allow); `deny` or no factor is an advisory `prompt_unavailable`,
+    nothing spent.
+  - H1's line and H2's backoff exist only where a sheet can appear: at
+    `audit` a would-be ask takes neither, and an advisory allow resets
+    nothing (O5).
+  - At `audit`, classification and the advisory spend run directly in the
+    request's verdict task against the live set, with standing candidates
+    first. There is no sheet permit, helper or readiness exchange; the
+    enrolled-factor and axis checks decide whether it would have asked.
+    Factor fields, approval wait and `approved` are absent (O5); a ledger
+    error still has `counted` absent (Q01), and the sign still proceeds.
+  - *Pin:* a posture table; a splice showing a sheet at `audit` → red; an
+    `audit` would-be ask neither starts a helper, waits in a line nor
+    backs off; its factor fields and `approved` are absent; its `counted`
+    is true for a successful finite spend and false for an unlimited record;
+    an `audit` sandbox with axis `deny` or no factor records an advisory
+    `prompt_unavailable` and spends nothing.
+
+**6.4c — the door goes live** (*split 2026-09-29*: the door's listing,
+coverage and axis read, the sheet text, and the door routed to 6.4b's
+orchestration)
+
 - **P6-22 — coverage and the axis at the door.**
   - At `off`, preserve today's unevaluated behavior: all plain upstream keys
     retain fingerprint comments through the advisory filter, with no
@@ -1890,29 +1925,6 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     before A; exhausting B's counted standing record does not move its
     tier, and its sign verdict still reports exhaustion. At `audit`, an
     uncovered plain key remains listed in upstream order without a pointer.
-- **P6-23 — posture.**
-  - `off` unchanged. `audit`: no sheet; the sign proceeds; the advisory
-    "would have asked" row, spending one use as an ask would (O5, RULED).
-    `on`: the axis decides. *Q06, ruled:* an `audit` would-be ask is judged
-    exactly as at `on`, axis and factor included, and only the sheet is
-    skipped — `prompt` with a factor enrolled spends one use (advisory
-    allow); `deny` or no factor is an advisory `prompt_unavailable`,
-    nothing spent.
-  - H1's line and H2's backoff exist only where a sheet can appear: at
-    `audit` a would-be ask takes neither, and an advisory allow resets
-    nothing (O5).
-  - At `audit`, classification and the advisory spend run directly in the
-    request's verdict task against the live set, with standing candidates
-    first. There is no sheet permit, helper or readiness exchange; the
-    enrolled-factor and axis checks decide whether it would have asked.
-    Factor fields, approval wait and `approved` are absent (O5); a ledger
-    error still has `counted` absent (Q01), and the sign still proceeds.
-  - *Pin:* a posture table; a splice showing a sheet at `audit` → red; an
-    `audit` would-be ask neither starts a helper, waits in a line nor
-    backs off; its factor fields and `approved` are absent; its `counted`
-    is true for a successful finite spend and false for an unlimited record;
-    an `audit` sandbox with axis `deny` or no factor records an advisory
-    `prompt_unavailable` and spends nothing.
 - **P6-24 — the sheet's text.**
   - Built only from daemon-side records: the sandbox label, the recipe name (a
     recipe-store lookup by content hash — `AgentScope` carries none, and stays
@@ -1921,7 +1933,7 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     fingerprint, the allowance id. Length-capped.
   - **One rendering rule for every string** (O3, RULED): each passes a
     conservative ASCII pattern (no space, quote, control or non-ASCII
-    character; a length cap — the patterns a hypothesis for 6.4b), whatever
+    character; a length cap — the patterns a hypothesis for 6.4c), whatever
     its source. A guest-chosen user or namespace that passes renders marked
     (`as "git" (any user permitted)`), and one that fails renders as a fixed
     placeholder; any OTHER string that fails renders as its record's short
@@ -2096,7 +2108,7 @@ amendments, and the invariants delta.
 
 **Evidence.**
 - 6.0 → clauses 1 + 2 (`M6.0`).
-- The 6.1–6.4b splices → clause 3; the real enroll + touch and the VM-tier
+- The 6.1–6.4c splices → clause 3; the real enroll + touch and the VM-tier
   notices → clause 1 (`M6.1`–`M6.4`).
 - The ceremony → clause 4 (`M6-fleet-ops`).
 - The flagship → clause 1 (`M6.5`).
@@ -2254,7 +2266,7 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (both RULED
   there is no unpinned-namespace permission in this format. The superseded
   default let binding-pinned values render as-is. The ruling replaces that
   exception: EVERY string passes P6-24's rule, pinned or not. Its patterns
-  remain hypotheses for 6.4b; no earlier example fixes them. A guest-chosen
+  remain hypotheses for 6.4c; no earlier example fixes them. A guest-chosen
   user is marked as such (`as "git" (any user permitted)`) or replaced with
   the fixed placeholder. Never showing it was rejected because it loses
   the account context a `.mesh` sign needs.
@@ -2414,7 +2426,8 @@ For the operator's Codex rounds after the Fable review, in priority order:
 - **Scope, measured.** About twice phase-5 and ~10 sessions, against the
   kickoff's 4–6: the operator added the notice file with VM delivery, the
   axis, the composer sugar, the phone pairing, the config and the cue. The
-  demo path is 6.0 → 6.1 → 6.4a → 6.4b + 6.3's phone copy → 6.5; 6.3's
+  demo path is 6.0 → 6.1 → 6.4a → 6.4b → 6.4c + 6.3's phone copy → 6.5;
+  6.3's
   composer and pairing trail first if a partner date forces it.
 - **Concurrency.** Three or four worktree sessions in wave 2; the shared sites
   (the reason sets, `agent.rs`'s refusal hook, `AgentConnectionSink::open`)
@@ -2492,7 +2505,7 @@ Phase-6, bottom-up from precedent commits (Rust, before the over-run):
 | 6.1 | ~300–520 | ~450–800 | `d91f20b2` (+252 / +348) |
 | 6.2 | ~200–350 | ~400–700 | `e087bf15`, `50e91841` |
 | 6.3 | ~50–100 | ~100–200 | — |
-| 6.4a + 6.4b | ~580–1,000 | ~1,300–2,200 | `f864cf8e`, `90b6833d`, `c1293232`, P4-34, `557d2704` |
+| 6.4a + 6.4b + 6.4c | ~580–1,000 | ~1,300–2,200 | `f864cf8e`, `90b6833d`, `c1293232`, P4-34, `557d2704` |
 | Review fixes | ~200–350 | ~400–700 | #414 (≈ 13 %) |
 | **Total** | **~1,330–2,300** | **~2,550–4,400** | |
 
@@ -2510,16 +2523,21 @@ suggestions):
 | Wave | Session | Scope | Model | Why the cut |
 |---|---|---|---|---|
 | 1 | Review `.claude/kickoff-gortyn-6-review.md` | The Fable design review of this PRD → the operator's rulings → the operator's Codex rounds until CLEAR | Fable; Codex (operator) | Before any build code, beside the spike |
-| 1 | 6.0 `.claude/kickoff-gortyn-6.0.md` | The spike; **cuts `gortyn/phase-6` and opens the integration PR as a DRAFT at its first push**; rolls into 6.1's helper on a go | Opus, operator present for touches | The platform decides the architecture |
+| 1 | 6.0 `.claude/kickoff-gortyn-6.0.md` | The spike, landed by sub-PR into `gortyn/phase-6` (already cut, its DRAFT PR open); rolls into 6.1's helper on a go | Opus, operator present for touches | The platform decides the architecture |
 | 2 | 6.1 `.claude/kickoff-gortyn-6.1.md` | The factor, inert (split point: helper + CI / runner + enrollment) | Opus | Needs 6.0's go |
 | 2 | 6.2 `.claude/kickoff-gortyn-6.2.md` | Legibility (split point: container + tag 18 / the VM image rebuilds) | Opus | Needs G7; the most calendar slack |
 | 2 | 6.3 `.claude/kickoff-gortyn-6.3.md` | Surfaces; the operator re-voices the copy | Opus, operator | Disjoint from the Rust core |
 | 2 | 6.4a `.claude/kickoff-gortyn-6.4a.md` | The verdict vocabulary, inert (O4, ruled: wave 2) | Opus | Needs no helper |
-| 3 | 6.4b `.claude/kickoff-gortyn-6.4b.md` | The door goes live | Opus, high effort | Needs 6.1 + 6.2 + 6.4a |
-| 4 | Security review `.claude/kickoff-gortyn-6-security-review.md` | The code-complete review (6.4b's ship gate), then fix commits | Fable (review), Opus (fixes) | Before any fleet work |
+| 3 | 6.4b `.claude/kickoff-gortyn-6.4b.md` | The ask's lifecycle, dark (split 2026-09-29) | Opus, high effort | Needs 6.1 + 6.4a |
+| 3 | 6.4c `.claude/kickoff-gortyn-6.4c.md` | The door goes live | Opus, high effort | Needs 6.4b + 6.2 |
+| 4 | Security review `.claude/kickoff-gortyn-6-security-review.md` | The code-complete review (the ship gate for 6.4b + 6.4c), then fix commits | Fable (review), Opus (fixes) | Before any fleet work |
 | 5 | 6.5 `.claude/kickoff-gortyn-6.5.md` | The ceremony → the flagship → the close, in one sitting | Opus, operator + phone | Push → green → collect → record |
 
-~10 sessions in 5 waves ≈ 3–4 days if the waves hold.
+~11 sessions in 5 waves ≈ 3–4 days if the waves hold. *(Amended
+2026-09-29: the operator split 6.4b into 6.4b, the ask's lifecycle landed
+dark against the fake helper, and 6.4c, the door going live; the Codex
+rounds had roughly doubled 6.4b's ordering surface. The code estimate is
+unchanged; the split buys a checkpoint.)*
 
 ## Terminal artifacts
 
@@ -2532,7 +2550,8 @@ suggestions):
   writer; the rebuilt guest images and their baselines; `M6.2.jsonl`.
 - **6.3:** the ruled `GrantDiff.swift` edit and the tripwire; the composer's
   `allowance` subcommands; the app cue; the operator docs; `M6.3.jsonl`.
-- **6.4a / 6.4b:** the SelfSeat entry; the reasons and the local-only set; the
+- **6.4a / 6.4b / 6.4c:** the SelfSeat entry; the reasons and the local-only
+  set; the
   audit appends; the axis and the recipe field; the orchestration; the sheet;
   `M6.4.jsonl`; the security review record.
 - **6.5:**
