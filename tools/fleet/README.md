@@ -270,6 +270,9 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   refused). It prints its own check count and how many checks it skipped on
   this box.
 
+The iPad-rooted test mesh (frigg, fulla and saga, one seat per platform): its
+setup, maintenance and re-pair are in [`test-mesh.md`](test-mesh.md).
+
 ## win-pwsh — run PowerShell on a Windows fleet box (Mjolnir)
 
 The Windows fleet box (Mjolnir — the native-Windows Claude Code host + Windows-Proxenos
