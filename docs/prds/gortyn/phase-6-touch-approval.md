@@ -2854,6 +2854,13 @@ kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
   `20260930-175311Z-7683-000000`); the request re-deriving its flags (run
   `20260930-175319Z-8024-000000`).
 
+*Ruled 2026-09-30 (the operator): call B — kept as landed (the local door's
+pre-check stays standing ∪ allowance; any later widening is pre-check-only,
+since `Coverage::covers()` also drives the listing); call G — phase-3's
+teardown kept (the stop case writes no `agent.request` row), revisited after
+the security review; call D — the four non-draft sheet phrasings are re-voiced
+before 6.5's flagship.*
+
 **6.5 — ceremony, evaluate, close**
 
 - **P6-25 — the fleet-ops window.**
