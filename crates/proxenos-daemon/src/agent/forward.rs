@@ -262,10 +262,8 @@ impl AgentConnectionSink for AgentDoors {
         self.broker.available(forward_target)
     }
 
-    /// The local door. Its refusal notice is not written yet: the door
-    /// publishes it from the next change (gortyn/6.2).
-    fn open(&self, scope: AgentScope, _notice: RefusalNotice) -> AgentChannelHandle {
-        self.broker.open(scope)
+    fn open(&self, scope: AgentScope, notice: RefusalNotice) -> AgentChannelHandle {
+        self.broker.open(scope, notice)
     }
 
     /// The local door's accept loop, verbatim ([`open_door`]): this door

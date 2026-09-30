@@ -975,7 +975,7 @@ fn the_capability_denial_has_exactly_one_producer() {
 /// the relay gate's justification with nothing going red. `agent.rs` stays
 /// FIRST — `the_capability_denial_has_exactly_one_producer` asserts the site
 /// lives in `sources[0]`.
-fn door_sources() -> [String; 4] {
+fn door_sources() -> [String; 5] {
     let forward = include_str!("forward.rs");
     let anchor = concat!("const DOOR_AUTHORED", "_REASONS: &[&str] = &[");
     let (before, rest) = forward
@@ -990,6 +990,10 @@ fn door_sources() -> [String; 4] {
         format!("{before}{after}"),
         include_str!("mesh_forward.rs").to_string(),
         include_str!("host_door.rs").to_string(),
+        // gortyn/6.2: the refusal notice's line. It CONSUMES a row's reason
+        // and authors none; scraped anyway, so a reason literal ever added
+        // there is classified like any other.
+        include_str!("notice.rs").to_string(),
     ]
 }
 
@@ -1012,7 +1016,7 @@ fn the_scrape_covers_every_source_the_door_is_made_of() {
         .collect();
     assert_eq!(
         modules,
-        ["forward", "host_door", "mesh_forward"]
+        ["forward", "host_door", "mesh_forward", "notice"]
             .into_iter()
             .collect(),
         "a module was added beside the door's; add its file to `door_sources` \
@@ -1169,7 +1173,8 @@ async fn a_door_at_on_with_no_grants_forwards_a_sign_and_relays_identities_unfil
     let (mut local, socket) = UnixStream::pair().unwrap();
     let stop = CancellationToken::new();
     let (broker, scope, child) = (rig.doors.broker.clone(), rig.scope, stop.clone());
-    let local_task = tokio::spawn(async move { broker.serve(scope, socket, child).await });
+    let notice = proxenos_sandbox::agent::RefusalNotice::slot().0;
+    let local_task = tokio::spawn(async move { broker.serve(scope, notice, socket, child).await });
     assert_eq!(exchange(&mut local, &rig.sign()).await, FAILURE_BYTES);
     stop.cancel();
     ends(local_task).await;

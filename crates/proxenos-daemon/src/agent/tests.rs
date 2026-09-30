@@ -9,6 +9,7 @@ use proxenos_mesh_cert::{
     AuthorizedSet, CertPayload, GRANT_SET_PROFILE_V1, GRANT_SSH_SIGNING_PROFILE_V1,
     GrantRecordPayload, MeshRoot, VerifierPolicy, verify_grant_set,
 };
+use proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME;
 use proxenos_ssh_agent_broker::framing::encode_frame;
 use proxenos_ssh_agent_broker::generators::{
     KeyAlgorithm, TestKey, encode_session_bind, encode_sign_request,
@@ -29,6 +30,11 @@ struct Rig {
     broker: Arc<AgentBroker>,
     root: MeshRoot,
     scope: AgentScope,
+    /// gortyn/6.2: the sandbox's refusal notice, the container tier's shape
+    /// — a file in [`Self::notice_dir`], this rig's stand-in for the
+    /// sandbox's control directory.
+    notice: RefusalNotice,
+    notice_dir: std::path::PathBuf,
     key: TestKey,
     other: TestKey,
     host: TestKey,
@@ -120,7 +126,11 @@ impl Rig {
                 }
             }
         });
+        let notice_dir = dir.path().join("control");
+        std::fs::create_dir(&notice_dir).unwrap();
         let rig = Self {
+            notice: RefusalNotice::control_dir(notice_dir.clone()),
+            notice_dir,
             broker: Arc::new(AgentBroker {
                 pins: Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
                 shutdown: CancellationToken::new(),
@@ -211,10 +221,16 @@ impl Rig {
         let child = stop.clone();
         let broker = self.broker.clone();
         let scope = self.scope;
+        let notice = self.notice.clone();
         let task = tokio::spawn(async move {
-            broker.serve(scope, socket, child).await;
+            broker.serve(scope, notice, socket, child).await;
         });
         (client, stop, task)
+    }
+
+    /// The notice file as the guest would read it; `None` while absent.
+    fn notice_file(&self) -> Option<String> {
+        std::fs::read_to_string(self.notice_dir.join(AGENT_REFUSAL_FILENAME)).ok()
     }
 
     /// Every row in chain order, all kinds — for the pins that need the
@@ -769,7 +785,7 @@ async fn cancellation_after_a_counted_spend_keeps_its_audit_without_signing() {
 #[tokio::test]
 async fn dropping_the_last_channel_handle_closes_accepted_connections() {
     let rig = Rig::new(EnforcePosture::Off, false).await;
-    let handle = rig.broker.open(rig.scope);
+    let handle = rig.broker.open(rig.scope, rig.notice.clone());
     let other_handle = handle.clone();
     let (mut client, socket) = UnixStream::pair().unwrap();
     assert!(handle.push(Box::new(socket)));
@@ -903,7 +919,7 @@ async fn real_git_sshsig_uses_the_broker_and_openssh_upstream() {
     let listener = UnixListener::bind(&client_socket).unwrap();
     let broker = rig.broker.clone();
     let scope = rig.scope;
-    let handle = broker.open(scope);
+    let handle = broker.open(scope, rig.notice.clone());
     let accept = tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
             handle.push(Box::new(socket));
@@ -1207,7 +1223,12 @@ async fn client_framing_and_io_close_reasons_follow_the_drained_bytes() {
             output: output.clone(),
         };
         rig.broker
-            .serve(rig.scope, socket, CancellationToken::new())
+            .serve(
+                rig.scope,
+                rig.notice.clone(),
+                socket,
+                CancellationToken::new(),
+            )
             .await;
         assert_eq!(
             *output.lock().unwrap(),
@@ -1700,4 +1721,296 @@ fn main_drains_agent_producers_and_writers_before_closing_the_store() {
         );
         previous = Some(position);
     }
+}
+
+// ============================================================
+// gortyn/6.2 (P6-8, P6-9): the refusal notice at the local door. The rig's
+// notice is the container tier's shape (a file in a directory standing in
+// for the sandbox's control directory); the RO bind itself is pinned on the
+// real Linux gate (`native_linux` integration tests).
+// ============================================================
+
+/// One field of a notice line, by name (`reason`, `key`, …); `meaning` is
+/// the quoted rest.
+fn notice_field<'a>(line: &'a str, name: &str) -> &'a str {
+    if name == "meaning" {
+        return line
+            .split_once(" meaning=\"")
+            .and_then(|(_, rest)| rest.strip_suffix("\"\n"))
+            .unwrap_or_else(|| panic!("no meaning in {line:?}"));
+    }
+    line.split(' ')
+        .find_map(|field| field.strip_prefix(name)?.strip_prefix('='))
+        .unwrap_or_else(|| panic!("no {name} in {line:?}"))
+}
+
+/// The host clock, floored to the second (the flagship's T0, R2-Q06).
+fn host_second() -> time::OffsetDateTime {
+    time::OffsetDateTime::now_utc()
+        .replace_nanosecond(0)
+        .unwrap()
+}
+
+fn at_of(line: &str) -> time::OffsetDateTime {
+    time::OffsetDateTime::parse(
+        notice_field(line, "at"),
+        &time::format_description::well_known::Rfc3339,
+    )
+    .unwrap()
+}
+
+/// Assert `line` is this refusal's notice: the reason, the key, `-` for
+/// the timeout, the reason's own gloss, and an `at=` no earlier than `t0`
+/// (the host clock taken before the request) and no later than now.
+fn assert_notice(line: &str, reason: &str, key: Option<&TestKey>, t0: time::OffsetDateTime) {
+    assert!(line.starts_with("proxenos-agent-refusal/1 at="), "{line:?}");
+    assert_eq!(notice_field(line, "reason"), reason, "{line:?}");
+    let want_key = key.map_or_else(
+        || "-".to_owned(),
+        |key| Fingerprint::of_blob(&key.public_blob()).to_string(),
+    );
+    assert_eq!(notice_field(line, "key"), want_key, "{line:?}");
+    assert_eq!(notice_field(line, "timeout_secs"), "-", "{line:?}");
+    assert_eq!(
+        Some(notice_field(line, "meaning")),
+        proxenos_audit::agent_refusal_gloss(reason),
+        "{line:?}"
+    );
+    let at = at_of(line);
+    assert!(at >= t0 && at <= host_second(), "{line:?} vs T0 {t0}");
+}
+
+/// P6-8 / P6-9 at the door, across postures: a SERVED request writes
+/// nothing (the file stays absent); a refusal's notice is already on disk
+/// when the client reads the refusal (the door publishes BEFORE it answers
+/// — the flow's step 9); an `audit` advisory collapse is served and writes
+/// nothing; and an `off`-posture STRUCTURAL refusal writes too, with `key=-`
+/// ("the latest refusal of ANY reason").
+#[tokio::test]
+async fn a_refusals_notice_is_on_disk_when_it_is_answered_and_only_a_refusal_writes() {
+    // `on`, no grant: identities served, then a sign refused at the pre-check.
+    let rig = Rig::new(EnforcePosture::On, false).await;
+    let (mut client, stop, task) = rig.connect();
+    assert_eq!(exchange(&mut client, &[0, 0, 0, 1, 11]).await.kind(), 12);
+    assert_eq!(rig.notice_file(), None, "a served request writes no notice");
+    let t0 = host_second();
+    let answer = exchange(&mut client, &sign_request(&rig.key, &sshsig("git"))).await;
+    assert_eq!(answer.kind(), 5);
+    let line = rig.notice_file().expect("on disk when the refusal is read");
+    assert_notice(&line, "key_not_covered", Some(&rig.key), t0);
+    stop.cancel();
+    task.await.unwrap();
+
+    // `audit`: the verdict's denial is advisory, the sign is SERVED — no
+    // notice (the trigger is the row's outcome, never its advisory field).
+    let rig = Rig::new(EnforcePosture::Audit, false).await;
+    let (mut client, stop, task) = rig.connect();
+    let answer = exchange(&mut client, &sign_request(&rig.key, &sshsig("git"))).await;
+    assert_eq!(answer.kind(), 14);
+    assert_eq!(rig.rows().await[0].advisory_denial, "no_grant_set");
+    assert_eq!(
+        rig.notice_file(),
+        None,
+        "an advisory collapse is not a refusal"
+    );
+    stop.cancel();
+    task.await.unwrap();
+
+    // `off`: no verdict runs, but a structural refusal is still a refusal.
+    let rig = Rig::new(EnforcePosture::Off, false).await;
+    let (mut client, stop, task) = rig.connect();
+    let t0 = host_second();
+    let add_identity = encode_frame(17, b"").unwrap();
+    assert_eq!(exchange(&mut client, &add_identity).await.kind(), 5);
+    let line = rig.notice_file().expect("a structural refusal's notice");
+    assert_notice(&line, "forbidden_type", None, t0);
+    stop.cancel();
+    task.await.unwrap();
+}
+
+/// P6-9's stalled-writer pin, at both refusal sites: with the sandbox's
+/// notice writer HELD (before its staging file even exists), the refusal is
+/// NOT answered; released, the answer arrives with the line already on
+/// disk. Once for a pre-check refusal (`key_not_covered`, the drive loop's
+/// site) and once for the capability site (`capability_denied`, answered
+/// with the FAILURE byte and a close). Splice: answering before publishing
+/// turns this red (the reply arrives while the writer is held).
+#[tokio::test]
+async fn a_held_notice_writer_holds_the_refusal_until_the_notice_lands() {
+    for revoke in [false, true] {
+        let rig = Rig::new(EnforcePosture::On, false).await;
+        let (mut client, _stop, task) = rig.connect();
+        if revoke {
+            sqlx::query(
+                "UPDATE capabilities SET revoked_at = issued_at, revoke_reason = 'test' \
+                 WHERE id = ?",
+            )
+            .bind(rig.scope.capability.0.to_string())
+            .execute(rig._store.pool())
+            .await
+            .unwrap();
+        }
+        let hold = rig.notice.hold_writer().expect("a container notice");
+        let t0 = host_second();
+        client
+            .write_all(&sign_request(&rig.key, &sshsig("git")))
+            .await
+            .unwrap();
+        let mut first = [0u8; 1];
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(400),
+                client.read_exact(&mut first)
+            )
+            .await
+            .is_err(),
+            "revoke {revoke}: the refusal was answered while its notice was being written"
+        );
+        assert_eq!(rig.notice_file(), None);
+        drop(hold);
+        let answer =
+            tokio::time::timeout(std::time::Duration::from_secs(5), read_frame(&mut client))
+                .await
+                .expect("released, the refusal is answered")
+                .unwrap();
+        assert_eq!(answer.kind(), 5);
+        let line = rig.notice_file().expect("the notice landed first");
+        if revoke {
+            assert_notice(&line, "capability_denied", None, t0);
+            task.await.unwrap();
+            assert_eq!(
+                client.read(&mut [0; 1]).await.unwrap(),
+                0,
+                "and the door closed"
+            );
+        } else {
+            assert_notice(&line, "key_not_covered", Some(&rig.key), t0);
+        }
+    }
+}
+
+/// A second sandbox on the SAME door, for the no-crossing pin: its own
+/// session-bound presence capability, parented like the rig's first.
+async fn seed_second_sandbox(
+    pool: &sqlx::SqlitePool,
+    session: proxenos_types::SessionId,
+) -> AgentScope {
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let session = session.0.to_string();
+    let lifecycle = uuid::Uuid::new_v4().to_string();
+    let sandbox = SandboxId(uuid::Uuid::new_v4());
+    let agent = uuid::Uuid::new_v4();
+    sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'sandbox_lifecycle', ?, ?, ?, ?, ?, 'agent-test-2')")
+        .bind(&lifecycle).bind(proxenos_capabilities::encode_grant(&proxenos_capabilities::CapabilityGrant::sandbox_lifecycle_any()))
+        .bind(USER).bind(&session).bind(&session).bind(&now).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, authorizing_capability, spec_payload, limits_payload, effective_cpu_millicores, created_at, label) VALUES (?, 'native_linux', 'agent-test-2', ?, ?, ?, X'', X'', 1000, ?, 'agent-test-2')")
+        .bind(sandbox.0.to_string()).bind(USER).bind(&session).bind(&lifecycle).bind(&now).execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'agent_brokering', ?, ?, ?, ?, ?, 'agent-test-2')")
+        .bind(agent.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::AgentBrokering))
+        .bind(USER).bind(&session).bind(&session).bind(&now).execute(pool).await.unwrap();
+    AgentScope {
+        sandbox,
+        session: proxenos_types::SessionId(session.parse().unwrap()),
+        capability: proxenos_types::CapabilityId(agent),
+    }
+}
+
+/// P6-9's "two sandboxes, two notices, no crossing", on ONE door: each
+/// sandbox's refusals land only in its own notice, interleaved, and a later
+/// refusal in one never disturbs the other's.
+#[tokio::test]
+async fn two_sandboxes_on_one_door_keep_their_own_notices() {
+    let rig = Rig::new(EnforcePosture::On, false).await;
+    let other_scope = seed_second_sandbox(rig._store.pool(), rig.scope.session).await;
+    let other_dir = rig._dir.path().join("control-2");
+    std::fs::create_dir(&other_dir).unwrap();
+    let other_notice = RefusalNotice::control_dir(other_dir.clone());
+    let other_file = || std::fs::read_to_string(other_dir.join(AGENT_REFUSAL_FILENAME)).ok();
+    let (mut other_client, socket) = UnixStream::pair().unwrap();
+    let other_stop = CancellationToken::new();
+    let other_task = tokio::spawn({
+        let broker = rig.broker.clone();
+        let notice = other_notice.clone();
+        let stop = other_stop.clone();
+        async move { broker.serve(other_scope, notice, socket, stop).await }
+    });
+    let (mut client, stop, task) = rig.connect();
+
+    let t0 = host_second();
+    let refused = exchange(&mut client, &sign_request(&rig.key, &sshsig("git"))).await;
+    assert_eq!(refused.kind(), 5);
+    assert_eq!(
+        other_file(),
+        None,
+        "the first sandbox's refusal crossed over"
+    );
+    let refused = exchange(&mut other_client, &encode_frame(17, b"").unwrap()).await;
+    assert_eq!(refused.kind(), 5);
+    assert_notice(
+        &rig.notice_file().unwrap(),
+        "key_not_covered",
+        Some(&rig.key),
+        t0,
+    );
+    assert_notice(&other_file().unwrap(), "forbidden_type", None, t0);
+
+    // A later refusal in the second sandbox leaves the first's notice alone.
+    let first = rig.notice_file().unwrap();
+    let refused = exchange(&mut other_client, &sign_request(&rig.other, &sshsig("git"))).await;
+    assert_eq!(refused.kind(), 5);
+    assert_eq!(rig.notice_file().unwrap(), first);
+    assert_notice(
+        &other_file().unwrap(),
+        "key_not_covered",
+        Some(&rig.other),
+        t0,
+    );
+
+    stop.cancel();
+    other_stop.cancel();
+    task.await.unwrap();
+    other_task.await.unwrap();
+}
+
+/// P6-8's coalescing at the door: the same refusal twice within one host
+/// second is ONE line, not rewritten (the inode survives); the same refusal
+/// in a later second is a new line (`at=` moved) and is rewritten. The pair
+/// is retried if it straddled a second boundary.
+#[tokio::test]
+async fn the_same_refusal_within_a_second_is_coalesced_and_a_second_later_rewritten() {
+    use std::os::unix::fs::MetadataExt as _;
+    let rig = Rig::new(EnforcePosture::On, false).await;
+    let (mut client, stop, task) = rig.connect();
+    let file = rig.notice_dir.join(AGENT_REFUSAL_FILENAME);
+    let inode = || std::fs::metadata(&file).unwrap().ino();
+    let request = sign_request(&rig.key, &sshsig("git"));
+    let mut coalesced = false;
+    for _ in 0..5 {
+        assert_eq!(exchange(&mut client, &request).await.kind(), 5);
+        let (line, before) = (rig.notice_file().unwrap(), inode());
+        assert_eq!(exchange(&mut client, &request).await.kind(), 5);
+        if rig.notice_file().unwrap() == line {
+            assert_eq!(
+                inode(),
+                before,
+                "a byte-identical line was rewritten: {line}"
+            );
+            coalesced = true;
+            break;
+        }
+    }
+    assert!(coalesced, "five pairs all straddled a second boundary");
+
+    let line = rig.notice_file().unwrap();
+    let before = inode();
+    while host_second() <= at_of(&line) {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(exchange(&mut client, &request).await.kind(), 5);
+    let later = rig.notice_file().unwrap();
+    assert!(at_of(&later) > at_of(&line), "{line:?} then {later:?}");
+    assert_ne!(inode(), before, "a new line must be rewritten");
+    stop.cancel();
+    task.await.unwrap();
 }
