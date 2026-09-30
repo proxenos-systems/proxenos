@@ -1385,35 +1385,71 @@ mod tests {
                 Some(ScfBody::AgentRefusalNotice(n)) => {
                     notices.push(String::from_utf8(n.line).unwrap());
                 }
+                // The blocker below: counted by neither list.
+                Some(ScfBody::ExecRequest(e)) if e.exec_id == BLOCKER_EXEC_ID => {}
                 other => panic!("unexpected frame {other:?}"),
             }
         }
         (signals, notices)
     }
 
-    /// Notices take NO FIFO capacity and collapse to the newest value: with
-    /// the owner task not yet run, the FIFO's whole depth of exec-class
-    /// frames still fits (`try_send`, which the old design would have
-    /// failed once notices held slots) while 512 notices are set around
-    /// them; the guest then receives every FIFO frame in order and exactly
-    /// ONE notice — the newest. Splice: routing notices through the FIFO
-    /// turns this red (the 65th `try_send` fails, and 512 notices arrive).
+    /// The exec id of [`blocker_frame`].
+    const BLOCKER_EXEC_ID: i64 = -7;
+
+    /// A frame larger than any socket buffer (4 MiB of argv, under the 16 MiB
+    /// frame cap): with the guest not reading, the owner task parks inside
+    /// `conn.send` on it, so the FIFO behind it cannot drain.
+    fn blocker_frame() -> SandboxControlFrame {
+        SandboxControlFrame {
+            body: Some(ScfBody::ExecRequest(ScExecRequest {
+                exec_id: BLOCKER_EXEC_ID,
+                argv: vec!["x".repeat(4 << 20)],
+                env: vec![],
+                working_dir: String::new(),
+                wall_time_ms: 0,
+                tty: false,
+                init_rows: 0,
+                init_cols: 0,
+            })),
+        }
+    }
+
+    /// Notices take NO FIFO capacity and collapse to the newest value, proved
+    /// against the design Q07 rejected (a notice pushed into the shared
+    /// FIFO): the owner task is parked mid-send on a frame no socket buffer
+    /// holds, the FIFO is filled to its WHOLE depth behind it, and 512
+    /// notices are set — yielding between them — while it is full. A design
+    /// that needs a FIFO slot per notice drops them there (`try_send` on a
+    /// full queue: F10's residual) or wedges; the slot keeps the newest. Once
+    /// the guest reads, it gets every FIFO frame in order and exactly ONE
+    /// notice, the newest. Splice (the notice forwarded into the FIFO): the
+    /// newest never arrives and the read times out.
     #[tokio::test]
     async fn refusal_notices_take_no_fifo_slot_and_collapse_to_the_newest() {
         use crate::backend::control_channel::OUTGOING_CAPACITY;
         let (daemon, mut guest) = conn_pair();
         let (notice, slot) = crate::agent::RefusalNotice::slot();
         let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, Some(slot));
-        let mut last = String::new();
+        channel.outgoing.send(blocker_frame()).await.unwrap();
+        for _ in 0..16 {
+            // Let the owner task take the blocker and park in `conn.send`.
+            tokio::task::yield_now().await;
+        }
         for i in 0..OUTGOING_CAPACITY {
             channel
                 .outgoing
                 .try_send(signal_frame(i as i64))
-                .expect("a notice must never hold an exec/PTY slot");
-            for j in 0..8 {
-                last = format!("notice {:05}\n", i * 8 + j);
-                notice.publish(last.clone()).await.unwrap();
-            }
+                .expect("the FIFO's whole depth is free behind the parked blocker");
+        }
+        assert!(
+            channel.outgoing.try_send(signal_frame(-1)).is_err(),
+            "the FIFO is full and the owner task is parked"
+        );
+        let mut last = String::new();
+        for n in 0..512 {
+            last = format!("notice {n:05}\n");
+            notice.publish(last.clone()).await.unwrap();
+            tokio::task::yield_now().await;
         }
         let (signals, notices) = read_until(&mut guest, |s, n| {
             s.len() == OUTGOING_CAPACITY && !n.is_empty()
