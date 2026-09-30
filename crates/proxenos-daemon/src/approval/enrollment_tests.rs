@@ -290,3 +290,37 @@ fn malformed_contents_are_no_factor() {
     }
     assert!(parse(&valid_json()).is_ok());
 }
+
+/// Each refusal names itself distinctly in the startup log, in the log's
+/// snake_case vocabulary.
+#[test]
+fn every_rejection_reason_has_its_own_log_string() {
+    let all = [
+        Rejected::DirNotADirectory,
+        Rejected::DirWrongOwner,
+        Rejected::DirWritableByOthers,
+        Rejected::DirUnreadable,
+        Rejected::Symlink,
+        Rejected::NotARegularFile,
+        Rejected::WrongOwner,
+        Rejected::WrongMode,
+        Rejected::TooLarge,
+        Rejected::Unreadable,
+        Rejected::Malformed,
+        Rejected::UnknownFormat,
+        Rejected::UnknownKind,
+        Rejected::WrongPolicy,
+        Rejected::BadPublicKey,
+        Rejected::BadBlob,
+        Rejected::BadDomainStateHash,
+        Rejected::BadCreatedAt,
+    ];
+    let strings: std::collections::BTreeSet<&str> = all.iter().map(|r| r.as_str()).collect();
+    assert_eq!(strings.len(), all.len());
+    for s in strings {
+        assert!(
+            s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+            "{s}"
+        );
+    }
+}
