@@ -1392,6 +1392,23 @@ mod tests {
         };
         assert_eq!(decode_denied(&lapsed).unwrap(), lapsed);
 
+        // An exhausted (or erring) spend AFTER readiness (R2-Q05): the factor
+        // was engaged, so its fields are present, but nobody approved —
+        // `approved` stays ABSENT, never `false`, and the known-unspent exit
+        // keeps `counted` present and false.
+        let exhausted = GrantDeniedPayload {
+            reason: "budget_exhausted".into(),
+            counted: Some(false),
+            approved: None,
+            ..lapsed.clone()
+        };
+        let back = decode_denied(&exhausted).unwrap();
+        assert_eq!(back.approved, None, "engaged, never approved: absent");
+        assert_eq!(back.counted, Some(false));
+        assert_eq!(back.factor_kind, "macos_secure_enclave");
+        assert_eq!(back.factor_registration, "seat_enrolled");
+        assert_eq!(back, exhausted);
+
         // A failed factor names which way it failed.
         let failed = GrantDeniedPayload {
             reason: "approval_failed".into(),
