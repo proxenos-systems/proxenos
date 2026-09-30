@@ -1,0 +1,46 @@
+# G5 — latency: spawn → ready → sheet → touch → signature → verify
+#
+# gortyn/6.0, 2026-09-29 on mac-dev (Mac17,7, macOS 27.0), the harness at 52c52ded (b1, the Developer
+# ID build, key A), under the spike's LaunchAgent; the operator touched each of 20 back-to-back asks
+# as soon as it appeared (g5-01…g5-20, ~2 s apart). The per-ask timelines are in
+# M6.0-raw-results.jsonl; the sheet window's appear/vanish times come from the window probe.
+# Produced by: node spikes/touch-approval/summarize.mjs --owner coreautha --windows <the 20 probe logs> <the 20 results>
+# Stages: spawn_to_ready = the helper's "ready" (parent clock); written_to_sheet = request written →
+# the coreautha window on screen; sheet_to_vanish = on screen → gone (the human, plus the sensor);
+# vanish_to_answer = gone → the helper's "ok" (the Enclave's sign); answer_to_verified = the parent's
+# P-256 verify; machine_overhead = spawn → sheet on screen + vanish → answer. Percentiles nearest-rank.
+#
+id	outcome	spawn_to_ready	written_to_sheet	sheet_to_vanish	vanish_to_answer	answer_to_verified	spawn_to_answer	machine_overhead	sheet_display	verified
+g5-01	ok	66.2	91.0	1081.0	139.0	0.3	1377.0	296.0	5.0	true
+g5-02	ok	60.8	83.0	779.0	130.0	0.2	1053.1	274.0	5.0	true
+g5-03	ok	81.6	96.0	2105.0	119.0	0.5	2401.3	296.0	5.0	true
+g5-04	ok	87.4	73.0	1012.0	136.0	0.5	1308.6	296.0	5.0	true
+g5-05	ok	62.1	80.0	821.0	131.0	0.5	1094.1	273.0	5.0	true
+g5-06	ok	79.2	63.0	804.0	134.0	0.6	1080.6	276.0	5.0	true
+g5-07	ok	80.2	82.0	876.0	123.0	0.5	1161.4	285.0	5.0	true
+g5-08	ok	80.1	68.0	981.0	153.0	0.4	1281.4	300.0	5.0	true
+g5-09	ok	85.8	94.0	877.0	135.0	0.6	1192.2	315.0	5.0	true
+g5-10	ok	64.9	85.0	780.0	143.0	0.5	1072.5	293.0	5.0	true
+g5-11	ok	66.8	82.0	846.0	105.0	0.4	1099.8	253.0	5.0	true
+g5-12	ok	68.5	72.0	1049.0	126.0	0.4	1315.8	266.0	5.0	true
+g5-13	ok	62.1	82.0	837.0	145.0	0.2	1126.0	289.0	5.0	true
+g5-14	ok	68.0	77.0	898.0	131.0	0.4	1174.2	276.0	5.0	true
+g5-15	ok	70.1	76.0	822.0	148.0	0.3	1116.4	294.0	5.0	true
+g5-16	ok	62.9	100.0	900.0	115.0	0.5	1177.8	277.0	5.0	true
+g5-17	ok	63.1	87.0	1067.0	145.0	0.6	1362.0	295.0	5.0	true
+g5-18	ok	73.5	82.0	803.0	124.0	0.4	1082.1	279.0	5.0	true
+g5-19	ok	73.1	76.0	882.0	127.0	0.3	1158.3	276.0	5.0	true
+g5-20	ok	66.4	106.0	922.0	121.0	0.5	1215.2	293.0	5.0	true
+
+stage	N	p50	p95	max
+spawn_to_ready	20	68.0	85.8	87.4
+written_to_sheet	20	82.0	100.0	106.0
+sheet_to_vanish	20	877.0	1081.0	2105.0
+vanish_to_answer	20	131.0	148.0	153.0
+answer_to_verified	20	0.4	0.6	0.6
+spawn_to_answer	20	1161.4	1377.0	2401.3
+machine_overhead	20	285.0	300.0	315.0
+sheet_display	20	5.0	5.0	5.0
+
+# spawn → ready alone, 50 readiness probes (g5-probe-01…50, key B, no sheet):
+N 50  p50 65.8 ms  p95 73.5 ms  max 82.2 ms  min 56.5 ms

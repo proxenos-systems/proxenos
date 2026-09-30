@@ -1,0 +1,40 @@
+# The spike's LaunchAgent (G1's context): its plist and launchd's view of it
+#
+# spikes/touch-approval/agent.sh load at 52c52ded, then launchctl kickstart (a fresh ProcessType=Background agent sat in 'pended nondemand spawn = speculative' in the exploratory runs); verbatim.
+#
+	type = LaunchAgent
+	state = not running
+	program = $R/b1/approval-spike-parent
+	spawn type = background (5)
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>systems.proxenos.approval-spike</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$R/b1/approval-spike-parent</string>
+        <string>$R/spool</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>$R/spool/parent.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>$R/spool/parent.err.log</string>
+</dict>
+</plist>
+	type = LaunchAgent
+	state = running
+	program = $R/b1/approval-spike-parent
+	pid = 95525
+		type = resource
+		state = active
+		type = jetsam
+		state = active
+	spawn type = background (5)

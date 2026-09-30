@@ -1,0 +1,60 @@
+# G8 — the build: CLT swiftc from the repo, no Xcode project; the codesign flags per variant
+#
+# spikes/touch-approval/build.sh at 52c52ded (PR #439's accepted head), output verbatim; $R is the session's scratch dir.
+#
+# G8 build at 52c52dedcae6252b943db5b1aed7fef764e8cdbc — 2026-09-30T02:53:47Z on thor, macOS 27.0 (26A428), Mac17,7
+# xcode-select -p: /Library/Developer/CommandLineTools
+swift-driver version: 1.168.6 Apple Swift version 6.4 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)
+Target: arm64-apple-macosx27.0.0
++ swiftc -O -swift-version 6 -target arm64-apple-macos14.0 $R/b1/src/helper.swift -o $R/b1/proxenos-approval
++ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 <repo>/spikes/touch-approval/parent.swift -o $R/b1/approval-spike-parent
++ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 <repo>/spikes/touch-approval/windows.swift -o $R/b1/approval-spike-windows
++ set +x
+$R/b1/adhoc/proxenos-approval: replacing existing signature
+$R/b1/adhoc-rt/proxenos-approval: replacing existing signature
+$R/b1/devid-rt/proxenos-approval: replacing existing signature
+$R/b1/app-devid-rt/Proxenos Approval.app: replacing existing signature
+$R/b1/approval-spike-parent: replacing existing signature
+$R/b1/approval-spike-windows: replacing existing signature
+== adhoc/proxenos-approval
+Identifier=proxenos-approval
+Format=Mach-O thin (arm64)
+CodeDirectory v=20400 size=490 flags=0x2(adhoc) hashes=10+2 location=embedded
+Signature=adhoc
+TeamIdentifier=not set
+entitlement keys: 0
+== adhoc-rt/proxenos-approval
+Identifier=proxenos-approval
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=498 flags=0x10002(adhoc,runtime) hashes=10+2 location=embedded
+Signature=adhoc
+TeamIdentifier=not set
+entitlement keys: 0
+== devid-rt/proxenos-approval
+Identifier=proxenos-approval
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=509 flags=0x10000(runtime) hashes=10+2 location=embedded
+Signature size=9048
+Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Certification Authority
+TeamIdentifier=9ZFZ9363G2
+entitlement keys: 0
+== app-devid-rt/Proxenos Approval.app
+Identifier=systems.proxenos.approval
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=549 flags=0x10000(runtime) hashes=10+3 location=embedded
+Signature size=9048
+Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Certification Authority
+TeamIdentifier=9ZFZ9363G2
+entitlement keys: 0
+== approval-spike-parent
+Identifier=approval-spike-parent
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=417 flags=0x10000(runtime) hashes=7+2 location=embedded
+Signature size=9048
+Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Certification Authority
+TeamIdentifier=9ZFZ9363G2
+entitlement keys: 0
+stamp 52c52ded

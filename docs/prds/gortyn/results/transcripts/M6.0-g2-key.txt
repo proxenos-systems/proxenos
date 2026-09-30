@@ -1,0 +1,354 @@
+# G2 — the key: no entitlement, no keychain; rebuild, re-sign, another Mac
+#
+# gortyn/6.0, collected 2026-09-29 (Pacific; 2026-09-30 UTC) on mac-dev (thor: Mac17,7, macOS 27.0 26A428),
+# the operator present. The harness is spikes/touch-approval at 52c52ded (PR #439, every lane green:
+# runs 36661312443/36661312455); binaries built by build.sh into $R/b1 (stamp 52c52ded), $R/b2 (the
+# same tree, stamp 52c52ded-rebuild — G2's rebuild) and $R/b3 (c9ffab47, runs 36663788982/36663788995 —
+# G2's control key). Every ask runs under the spike's OWN LaunchAgent (systems.proxenos.approval-spike,
+# ProcessType=Background; M6.0-launchagent.txt): drive.mjs submits a job, the parent spawns the helper.
+# Times: the leading column is ms since the helper's spawn (the parent's clock); "helper:" lines are
+# the helper's stderr diagnostics; the window probe's epoch_ms is wall time. $R is the session's
+# scratch dir. Other applications' names in the focus lines are replaced by "(another app)".
+# 
+# Build facts (M6.0-g8-build.txt): no variant carries an entitlement (0 keys); the helper calls no
+# keychain API. key A was enrolled by the Developer ID build (g2-enroll-A); key B after the fingerprint
+# sequence (M6.0-g3-faults.txt); the control key with enroll --no-biometry at c9ffab47. The other-Mac
+# legs are below the asks: M6.0-g2-other-mac-*.txt, verbatim.
+
+### g2-enroll-A — key A, from the LaunchAgent, lid open, unlocked
+# g2-enroll-A  spawn_epoch_ms 1790736840183
+      7.9  {"event":"spawned","pid":95535}
+    109.9  {"line":"proxenos-approval/1","stream":"stdout"}
+    128.4  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790736840310,\"event\":\"start\",\"flags\":[],\"pid\":95535,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":17.639500000000002}","stream":"stderr"}
+    133.5  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790736840316,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":23.635041000000001}","stream":"stderr"}
+    136.0  {"line":"{\"can\":true,\"epoch_ms\":1790736840319,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":26.107040999999999}","stream":"stderr"}
+    260.7  {"line":"{\"blob_bytes\":569,\"epoch_ms\":1790736840443,\"event\":\"enrolled\",\"t_ms\":150.744708}","stream":"stderr"}
+    260.7  {"line":"ok 048fc3b96fc688e5ee36ced142e4ba8b9e95852b7bf01234820e6a5bac262a66553192613db9c126cb667a256c0328ea07831de311cfe70b0f75c4f4c2ef4cb400","stream":"stdout"}
+    262.6  {"eof":true,"stream":"stdout"}
+    262.6  {"eof":true,"stream":"stderr"}
+    262.6  {"event":"exit","reason":"exit","status":0}
+
+### g2-domainstate-probe-devid-rt — identifier proxenos-approval, Developer ID
+# g2-domainstate-probe-devid-rt  spawn_epoch_ms 1790737294652
+      0.6  {"event":"spawned","pid":97167}
+      7.3  {"line":"proxenos-approval/1","stream":"stdout"}
+     28.4  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790737294679,\"event\":\"start\",\"flags\":[],\"pid\":97167,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":19.728708000000001}","stream":"stderr"}
+     34.1  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790737294686,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":26.898833}","stream":"stderr"}
+     68.0  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790737294720,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":60.688707999999998}","stream":"stderr"}
+     70.7  {"line":"{\"epoch_ms\":1790737294723,\"event\":\"key_loaded\",\"t_ms\":63.507041999999998}","stream":"stderr"}
+     70.8  {"line":"ready","stream":"stdout"}
+     72.7  {"eof":true,"stream":"stderr"}
+     72.7  {"eof":true,"stream":"stdout"}
+     72.7  {"event":"exit","reason":"exit","status":0}
+
+### g2-domainstate-probe-adhoc — identifier proxenos-approval, ad-hoc
+# g2-domainstate-probe-adhoc  spawn_epoch_ms 1790737295006
+      7.5  {"event":"spawned","pid":97198}
+    110.6  {"line":"proxenos-approval/1","stream":"stdout"}
+    116.5  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790737295119,\"event\":\"start\",\"flags\":[],\"pid\":97198,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/adhoc\",\"flags\":2,\"identifier\":\"proxenos-approval\",\"team\":\"-\"},\"t_ms\":2.8505829999999999}","stream":"stderr"}
+    125.2  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790737295131,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":14.561875000000001}","stream":"stderr"}
+    154.0  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790737295160,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":43.443708000000001}","stream":"stderr"}
+    156.4  {"line":"{\"epoch_ms\":1790737295162,\"event\":\"key_loaded\",\"t_ms\":45.761667000000003}","stream":"stderr"}
+    156.4  {"line":"ready","stream":"stdout"}
+    158.2  {"eof":true,"stream":"stderr"}
+    158.2  {"eof":true,"stream":"stdout"}
+    158.3  {"event":"exit","reason":"exit","status":0}
+
+### g2-domainstate-probe-adhoc-rt — identifier proxenos-approval, ad-hoc + hardened runtime
+# g2-domainstate-probe-adhoc-rt  spawn_epoch_ms 1790737295496
+      7.1  {"event":"spawned","pid":97207}
+    114.6  {"line":"proxenos-approval/1","stream":"stdout"}
+    121.0  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790737295613,\"event\":\"start\",\"flags\":[],\"pid\":97207,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/adhoc-rt\",\"flags\":65538,\"identifier\":\"proxenos-approval\",\"team\":\"-\"},\"t_ms\":2.9834589999999999}","stream":"stderr"}
+    126.2  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790737295622,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":11.651}","stream":"stderr"}
+    155.7  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790737295651,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":41.090167000000001}","stream":"stderr"}
+    157.7  {"line":"{\"epoch_ms\":1790737295653,\"event\":\"key_loaded\",\"t_ms\":43.110750000000003}","stream":"stderr"}
+    157.7  {"line":"ready","stream":"stdout"}
+    159.1  {"eof":true,"stream":"stderr"}
+    159.1  {"eof":true,"stream":"stdout"}
+    159.2  {"event":"exit","reason":"exit","status":0}
+
+### g2-domainstate-probe-app-devid-rt — identifier systems.proxenos.approval (.app): a DIFFERENT hash, same fingerprint set
+# g2-domainstate-probe-app-devid-rt  spawn_epoch_ms 1790737295873
+      1.0  {"event":"spawned","pid":97216}
+      8.5  {"line":"proxenos-approval/1","stream":"stdout"}
+     31.1  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790737295903,\"event\":\"start\",\"flags\":[],\"pid\":97216,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"systems.proxenos.approval\",\"bundle_path\":\"$R/b1/app-devid-rt/Proxenos Approval.app\",\"flags\":65536,\"identifier\":\"systems.proxenos.approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":21.70025}","stream":"stderr"}
+     37.8  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790737295910,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":29.375209000000002}","stream":"stderr"}
+     71.7  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"f364d7c939b1ab8049232da34b14e54314ac9e14cebbffc423103851da6a7f46\",\"epoch_ms\":1790737295944,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":63.159833999999996}","stream":"stderr"}
+     71.7  {"line":"failed key_invalidated","stream":"stdout"}
+     73.7  {"eof":true,"stream":"stderr"}
+     73.7  {"eof":true,"stream":"stdout"}
+     73.8  {"event":"exit","reason":"exit","status":0}
+
+### g1-app-devid-rt-2 — a blob enrolled under proxenos-approval signs from systems.proxenos.approval
+# g1-app-devid-rt-2  submitted 2026-09-30T03:01:50.878Z  spawn_epoch_ms 1790737310918
+      1.0  {"event":"spawned","pid":97314}
+      8.5  stdout proxenos-approval/1
+     24.8  helper:start {"cmd":"sign","flags":[],"pid":97314,"signing":{"build_stamp":"52c52ded","bundle":"systems.proxenos.approval","bundle_path":"$R/b1/app-devid-rt/Proxenos Approval.app","flags":65536,"identifier":"systems.proxenos.approval","team":"9ZFZ9363G2"}}
+     32.4  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     66.9  helper:can_evaluate {"can":true,"domain_state_enrolled":"-","domain_state_now":"f364d7c939b1ab8049232da34b14e54314ac9e14cebbffc423103851da6a7f46","la_code":0,"la_desc":""}
+     68.8  helper:key_loaded 
+     68.8  stdout ready
+     68.9  {"event":"request_written"}
+     68.9  helper:request_read {"reason_chars":174,"request_bytes":94}
+     69.3  helper:sign_start 
+   7200.6  helper:sign_end 
+   7200.9  helper:self_verify {"valid":true}
+   7200.9  stdout ok <64 bytes>
+   7201.2  {"event":"verified","valid":true}
+   7202.3  {"eof":true,"stream":"stderr"}
+   7202.3  {"eof":true,"stream":"stdout"}
+   7202.5  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790737310427,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790737310427,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[777.47265625,740.90625],"display":4,"epoch_ms":1790737310427,"event":"mouse"}
+{"epoch_ms":1790737310435,"event":"baseline","windows":12}
+{"app":"(another app)","epoch_ms":1790737310464,"event":"frontmost","pid":0}
+{"app":"coreautha","epoch_ms":1790737311074,"event":"frontmost","pid":29423}
+{"bounds":[1832,344,260,317],"display":4,"epoch_ms":1790737311106,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17146}
+{"bounds":[1832,344,260,317],"display":4,"epoch_ms":1790737317995,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17146}
+{"app":"(another app)","epoch_ms":1790737317995,"event":"frontmost","pid":0}
+
+### g2-adhoc-1 — ad-hoc re-sign: key A (enrolled under Developer ID) signs
+# g2-adhoc-1  submitted 2026-09-30T03:03:04.679Z  spawn_epoch_ms 1790737384809
+      0.7  {"event":"spawned","pid":97617}
+      9.5  stdout proxenos-approval/1
+     17.5  helper:start {"cmd":"sign","flags":[],"pid":97617,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/adhoc","flags":2,"identifier":"proxenos-approval","team":"-"}}
+     26.1  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     63.4  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     66.1  helper:key_loaded 
+     66.1  stdout ready
+     66.1  {"event":"request_written"}
+     66.2  helper:request_read {"reason_chars":174,"request_bytes":94}
+     66.6  helper:sign_start 
+  53855.3  helper:sign_end 
+  53855.7  helper:self_verify {"valid":true}
+  53855.9  stdout ok <64 bytes>
+  53856.6  {"event":"verified","valid":true}
+  53858.4  {"eof":true,"stream":"stderr"}
+  53858.5  {"eof":true,"stream":"stdout"}
+  53858.5  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790737384238,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790737384238,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[3392.62109375,803.09765625],"display":4,"epoch_ms":1790737384238,"event":"mouse"}
+{"epoch_ms":1790737384246,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790737384277,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790737384920,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737384951,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17192}
+{"app":"Ghostty","epoch_ms":1790737433568,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790737436754,"event":"frontmost","pid":29423}
+{"bounds":[3273,692,260,317],"display":4,"epoch_ms":1790737438532,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17192}
+{"app":"Ghostty","epoch_ms":1790737438532,"event":"frontmost","pid":1158}
+
+### g2-rebuild-adhoc — REBUILT (stamp 52c52ded-rebuild, new CDHash), ad-hoc
+# g2-rebuild-adhoc  submitted 2026-09-30T03:14:47.473Z  spawn_epoch_ms 1790738087568
+      1.7  {"event":"spawned","pid":853}
+    155.2  stdout proxenos-approval/1
+    161.6  helper:start {"cmd":"sign","flags":[],"pid":853,"signing":{"build_stamp":"52c52ded-rebuild","bundle":"-","bundle_path":"$R/b2/adhoc","flags":2,"identifier":"proxenos-approval","team":"-"}}
+    168.9  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+    203.7  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+    206.2  helper:key_loaded 
+    206.2  stdout ready
+    206.3  {"event":"request_written"}
+    206.4  helper:request_read {"reason_chars":174,"request_bytes":94}
+    206.8  helper:sign_start 
+   2609.3  helper:sign_end 
+   2609.7  helper:self_verify {"valid":true}
+   2609.9  stdout ok <64 bytes>
+   2610.3  {"event":"verified","valid":true}
+   2611.9  {"eof":true,"stream":"stderr"}
+   2611.9  {"eof":true,"stream":"stdout"}
+   2612.0  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790738087029,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790738087029,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[2113.5078125,311.6953125],"display":4,"epoch_ms":1790738087029,"event":"mouse"}
+{"epoch_ms":1790738087038,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790738087068,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790738087832,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790738087903,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17367}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790738090049,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17367}
+{"app":"Ghostty","epoch_ms":1790738090049,"event":"frontmost","pid":1158}
+
+### g2-rebuild-devid-rt — REBUILT, Developer ID (the stable identity)
+# g2-rebuild-devid-rt  submitted 2026-09-30T03:14:53.839Z  spawn_epoch_ms 1790738093882
+     10.6  {"event":"spawned","pid":917}
+    122.7  stdout proxenos-approval/1
+    147.3  helper:start {"cmd":"sign","flags":[],"pid":917,"signing":{"build_stamp":"52c52ded-rebuild","bundle":"-","bundle_path":"$R/b2/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+    156.4  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+    197.8  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+    200.6  helper:key_loaded 
+    200.6  stdout ready
+    200.6  {"event":"request_written"}
+    200.7  helper:request_read {"reason_chars":174,"request_bytes":94}
+    201.1  helper:sign_start 
+   4174.0  helper:sign_end 
+   4174.4  helper:self_verify {"valid":true}
+   4174.5  stdout ok <64 bytes>
+   4175.0  {"event":"verified","valid":true}
+   4176.7  {"eof":true,"stream":"stderr"}
+   4176.7  {"eof":true,"stream":"stdout"}
+   4176.8  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790738093388,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790738093388,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[2113.5078125,311.6953125],"display":4,"epoch_ms":1790738093388,"event":"mouse"}
+{"epoch_ms":1790738093405,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790738093436,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790738094147,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790738094178,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17369}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790738097931,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17369}
+{"app":"Ghostty","epoch_ms":1790738097931,"event":"frontmost","pid":1158}
+
+### g2-control-enroll — the control key (c9ffab47, --no-biometry)
+# g2-control-enroll  spawn_epoch_ms 1790739280780
+      7.5  {"event":"spawned","pid":9093}
+    168.3  {"line":"proxenos-approval/1","stream":"stdout"}
+    185.9  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790739280964,\"event\":\"start\",\"flags\":[\"--no-biometry\"],\"pid\":9093,\"signing\":{\"build_stamp\":\"c9ffab47\",\"bundle\":\"-\",\"bundle_path\":\"$R/b3/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":16.366291}","stream":"stderr"}
+    193.4  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739280973,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":25.150708000000002}","stream":"stderr"}
+    197.0  {"line":"{\"can\":true,\"epoch_ms\":1790739280977,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":28.795625000000001}","stream":"stderr"}
+    238.7  {"line":"ok 041a847478794c39cc22c1b841c5948d73472aa09728bc23761186dffdcc2bf6d659b2c408ad47d6099a6aaf69815f0ea70270a93a4a3544405a3e5fe1bddd6a90","stream":"stdout"}
+    238.6  {"line":"{\"blob_bytes\":324,\"epoch_ms\":1790739281018,\"event\":\"enrolled\",\"t_ms\":70.391249999999999}","stream":"stderr"}
+    240.1  {"eof":true,"stream":"stdout"}
+    240.1  {"eof":true,"stream":"stderr"}
+    240.2  {"event":"exit","reason":"exit","status":0}
+
+### g2-control-load-mac-dev — the control key signs on mac-dev with no sheet
+# g2-control-load-mac-dev  spawn_epoch_ms 1790739281314
+      0.8  {"event":"spawned","pid":9098}
+      7.8  {"line":"proxenos-approval/1","stream":"stdout"}
+     23.3  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739281336,\"event\":\"start\",\"flags\":[],\"pid\":9098,\"signing\":{\"build_stamp\":\"c9ffab47\",\"bundle\":\"-\",\"bundle_path\":\"$R/b3/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":14.517333000000001}","stream":"stderr"}
+     30.8  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739281345,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":22.939541999999999}","stream":"stderr"}
+     34.0  {"line":"{\"epoch_ms\":1790739281348,\"event\":\"key_loaded\",\"pub_matches\":true,\"t_ms\":26.129375}","stream":"stderr"}
+     40.5  {"line":"ok signed_without_interaction","stream":"stdout"}
+     42.0  {"eof":true,"stream":"stdout"}
+     42.0  {"eof":true,"stream":"stderr"}
+     42.0  {"event":"exit","reason":"exit","status":0}
+
+### M6.0-g2-rebuild-build.txt
++ swiftc -O -swift-version 6 -target arm64-apple-macos14.0 $R/b2/src/helper.swift -o $R/b2/proxenos-approval
++ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 <repo>/spikes/touch-approval/parent.swift -o $R/b2/approval-spike-parent
++ swiftc -O -swift-version 5 -target arm64-apple-macos14.0 <repo>/spikes/touch-approval/windows.swift -o $R/b2/approval-spike-windows
++ set +x
+$R/b2/adhoc/proxenos-approval: replacing existing signature
+$R/b2/adhoc-rt/proxenos-approval: replacing existing signature
+$R/b2/devid-rt/proxenos-approval: replacing existing signature
+$R/b2/app-devid-rt/Proxenos Approval.app: replacing existing signature
+$R/b2/approval-spike-parent: replacing existing signature
+$R/b2/approval-spike-windows: replacing existing signature
+== adhoc/proxenos-approval
+Identifier=proxenos-approval
+Format=Mach-O thin (arm64)
+CodeDirectory v=20400 size=490 flags=0x2(adhoc) hashes=10+2 location=embedded
+Signature=adhoc
+TeamIdentifier=not set
+entitlement keys: 0
+== adhoc-rt/proxenos-approval
+Identifier=proxenos-approval
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=498 flags=0x10002(adhoc,runtime) hashes=10+2 location=embedded
+Signature=adhoc
+TeamIdentifier=not set
+entitlement keys: 0
+== devid-rt/proxenos-approval
+Identifier=proxenos-approval
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=509 flags=0x10000(runtime) hashes=10+2 location=embedded
+Signature size=9049
+Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Certification Authority
+TeamIdentifier=9ZFZ9363G2
+entitlement keys: 0
+== app-devid-rt/Proxenos Approval.app
+Identifier=systems.proxenos.approval
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20500 size=549 flags=0x10000(runtime) hashes=10+3 location=embedded
+Signature size=9049
+Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Certification Authority
+TeamIdentifier=9ZFZ9363G2
+entitlement keys: 0
+== approval-spike-parent
+Identifier=approval-spike-parent
+Format=Mach-O thin (arm64)
+CodeDirectory v=20500 size=417 flags=0x10000(runtime) hashes=7+2 location=embedded
+Signature size=9049
+Authority=Developer ID Application: Dustin Douglas (9ZFZ9363G2)
+Authority=Developer ID Certification Authority
+TeamIdentifier=9ZFZ9363G2
+entitlement keys: 0
+stamp 52c52ded-rebuild
+adhoc b1 CDHash=b866d808ba3c65ed6abfd70e43ae4c14916d74d9 b2 CDHash=a4d86f41d2d417bb245dc88b04d714d1e38f98b1
+devid-rt b1 CDHash=a00c949f0dcbe351ecb3674d920985a9b58467a3 b2 CDHash=1a2d6238e3931d0106bdeb6ab43edca225e3575f
+9e93532eba6fe5b5b425806df798772e8c515e5d916525ddb2bab67dd99fc7a3  $R/b1/proxenos-approval
+1bc9c5a789ef1b62d1726e4f0291114116439df21656df34925451f6b706bc35  $R/b2/proxenos-approval
+
+### M6.0-g2-other-mac-fulla.txt
+# G2 — key A's blob on another Mac (fulla, over the mesh) — 2026-09-30T03:15:16Z
+# key A public key: 048fc3b96fc688e5ee36ced1…
+## host Fulla Mac16,10 macOS 26.6.2 (25G83)
+## load
+proxenos-approval/1
+{"cmd":"load","epoch_ms":1790738117430,"event":"start","flags":[],"pid":41387,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.8BxhpElJ0g/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":17.764165999999999}
+{"epoch_ms":1790738117443,"event":"session","on_console":true,"screen_locked":true,"t_ms":30.685915999999999}
+{"epoch_ms":1790738117445,"event":"key_loaded","pub_matches":true,"t_ms":33.154000000000003}
+{"chain":[{"swift":"Error Domain=NSOSStatusErrorDomain Code=-25308 \"<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest, AKSError=-536870174}"},{"code":-25308,"desc":"The operation couldn’t be completed. (OSStatus error -25308.)","domain":"NSOSStatusErrorDomain"}],"epoch_ms":1790738117448,"event":"noninteractive_sign_failed","kind":"other_NSOSStatusErrorDomain_-25308","t_ms":36.067582999999999}
+ok loaded sign=other_NSOSStatusErrorDomain_-25308
+## probe
+proxenos-approval/1
+{"cmd":"probe","epoch_ms":1790738117465,"event":"start","flags":[],"pid":41388,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.8BxhpElJ0g/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":8.2065830000000002}
+{"epoch_ms":1790738117470,"event":"session","on_console":true,"screen_locked":true,"t_ms":12.810207999999999}
+{"can":false,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"-","epoch_ms":1790738117483,"event":"can_evaluate","la_code":-12,"la_desc":"Biometric accessory is not paired.","t_ms":26.174375000000001}
+failed la_-12
+# ssh exit 0
+
+### M6.0-g2-other-mac-control.txt
+# G2 control leg — a no-biometry control key and key B on another Mac (fulla, over the mesh), helper built at c9ffab47 — 2026-09-30T03:34:50Z
+# on mac-dev the control key signs with no sheet: proxenos-approval/1 | ok signed_without_interaction | 
+## host Fulla Mac16,10 macOS 26.6.2 (25G83)
+## load key-ctl.json
+proxenos-approval/1
+{"cmd":"load","epoch_ms":1790739291226,"event":"start","flags":[],"pid":46415,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.B8zsSynGFy/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":20.577292}
+{"epoch_ms":1790739291240,"event":"session","on_console":true,"screen_locked":true,"t_ms":34.663167000000001}
+{"epoch_ms":1790739291243,"event":"key_loaded","pub_matches":true,"t_ms":37.419333999999999}
+{"chain":[{"swift":"Error Domain=NSOSStatusErrorDomain Code=-25308 \"<sepk:p256(u) kid=8c039550fd1cbb54>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=8c039550fd1cbb54>: unable to sign digest, AKSError=-536870174}"},{"code":-25308,"desc":"The operation couldn’t be completed. (OSStatus error -25308.)","domain":"NSOSStatusErrorDomain"}],"epoch_ms":1790739291246,"event":"noninteractive_sign_failed","kind":"other_NSOSStatusErrorDomain_-25308","t_ms":40.383167}
+ok loaded sign=other_NSOSStatusErrorDomain_-25308
+## load key-B.json
+proxenos-approval/1
+{"cmd":"load","epoch_ms":1790739291264,"event":"start","flags":[],"pid":46416,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.B8zsSynGFy/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":8.5509170000000001}
+{"epoch_ms":1790739291268,"event":"session","on_console":true,"screen_locked":true,"t_ms":13.289707999999999}
+{"epoch_ms":1790739291270,"event":"key_loaded","pub_matches":true,"t_ms":14.598625}
+{"chain":[{"swift":"Error Domain=NSOSStatusErrorDomain Code=-25308 \"<sepk:p256(u) kid=2a866059a591c190>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=2a866059a591c190>: unable to sign digest, AKSError=-536870174}"},{"code":-25308,"desc":"The operation couldn’t be completed. (OSStatus error -25308.)","domain":"NSOSStatusErrorDomain"}],"epoch_ms":1790739291271,"event":"noninteractive_sign_failed","kind":"other_NSOSStatusErrorDomain_-25308","t_ms":16.355625}
+ok loaded sign=other_NSOSStatusErrorDomain_-25308
+# ssh exit 0
+
+### M6.0-g2-other-mac-control-unlocked.txt
+# G2 control leg, retry with fulla's session UNLOCKED at its own display — helper built at c9ffab47 — 2026-09-30T03:37:02Z
+## host Fulla Mac16,10 macOS 26.6.2 (25G83)
+## load key-ctl.json
+proxenos-approval/1
+{"cmd":"load","epoch_ms":1790739422801,"event":"start","flags":[],"pid":46455,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.RN6WbFVvST/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":16.971709000000001}
+{"epoch_ms":1790739422809,"event":"session","on_console":true,"screen_locked":false,"t_ms":25.082750000000001}
+{"epoch_ms":1790739422811,"event":"key_loaded","pub_matches":true,"t_ms":27.061875000000001}
+{"chain":[{"swift":"Error Domain=CryptoTokenKit Code=-3 \"<sepk:p256(u) kid=8c039550fd1cbb54>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=8c039550fd1cbb54>: unable to sign digest, AKSError=-536363001}"},{"code":-3,"desc":"The operation couldn’t be completed. (CryptoTokenKit error -3.)","domain":"CryptoTokenKit"}],"epoch_ms":1790739422814,"event":"noninteractive_sign_failed","kind":"other_CryptoTokenKit_-3","t_ms":29.641166999999999}
+ok loaded sign=other_CryptoTokenKit_-3
+## load key-B.json
+proxenos-approval/1
+{"cmd":"load","epoch_ms":1790739422831,"event":"start","flags":[],"pid":46456,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.RN6WbFVvST/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":8.6600409999999997}
+{"epoch_ms":1790739422836,"event":"session","on_console":true,"screen_locked":false,"t_ms":13.599500000000001}
+{"epoch_ms":1790739422837,"event":"key_loaded","pub_matches":true,"t_ms":15.026624999999999}
+{"chain":[{"swift":"Error Domain=CryptoTokenKit Code=-3 \"<sepk:p256(u) kid=2a866059a591c190>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=2a866059a591c190>: unable to sign digest, AKSError=-536363001}"},{"code":-3,"desc":"The operation couldn’t be completed. (CryptoTokenKit error -3.)","domain":"CryptoTokenKit"}],"epoch_ms":1790739422839,"event":"noninteractive_sign_failed","kind":"other_CryptoTokenKit_-3","t_ms":16.875}
+ok loaded sign=other_CryptoTokenKit_-3
+## a control key created ON fulla, for the baseline
+proxenos-approval/1
+{"epoch_ms":1790739422857,"event":"session","on_console":true,"screen_locked":false,"t_ms":10.971208000000001}
+{"can":false,"epoch_ms":1790739422858,"event":"can_evaluate","la_code":-12,"la_desc":"Biometric accessory is not paired.","t_ms":12.200333000000001}
+{"blob_bytes":324,"epoch_ms":1790739422871,"event":"enrolled","t_ms":25.130875}
+ok 0478ba79f201cb0682702e1395bc267b8bc99f12fa4b1e4ba92f6512f5dac51ccf0f2bed71465adc69ae1c44b29ec5996a6210baa4244a7b1bcff6ed03f787c48c
+proxenos-approval/1
+{"cmd":"load","epoch_ms":1790739422882,"event":"start","flags":[],"pid":46459,"signing":{"build_stamp":"c9ffab47","bundle":"-","bundle_path":"/private/var/folders/j7/hqdh9gd17x74yxtm8hv53ljr0000gn/T/tmp.RN6WbFVvST/b3/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"},"t_ms":5.3644170000000004}
+{"epoch_ms":1790739422885,"event":"session","on_console":true,"screen_locked":false,"t_ms":8.7372080000000008}
+{"epoch_ms":1790739422886,"event":"key_loaded","pub_matches":true,"t_ms":9.6520829999999993}
+ok signed_without_interaction
+# ssh exit 0
