@@ -15,8 +15,8 @@ use proxenos_audit::{
 use proxenos_capabilities::engine::{CapabilityEngine, CapabilityEngineImpl};
 use proxenos_capabilities::store::CapabilityStore;
 use proxenos_capabilities::{
-    BindingKind, CapabilityBinding, CapabilityError, CapabilityGrant, CapabilityTemplate,
-    CheckContext, PathGlob,
+    AgentApproval, BindingKind, CapabilityBinding, CapabilityError, CapabilityGrant,
+    CapabilityTemplate, CheckContext, PathGlob,
 };
 use proxenos_proto::audit as audit_proto;
 use proxenos_store::Store;
@@ -476,6 +476,140 @@ async fn check_happy_path_returns_pass_with_audit_sequence() {
         pass.audit_sequence() > 0,
         "sequence must reference a real entry"
     );
+}
+
+/// gortyn/phase-6 (P6-18, O2 RULED): ONE presence check yields the rung the
+/// engine judged — the HELD grant's, read in the same judgment — with no probe
+/// (so no `capability.denied` row) and no later `get()`. A capability that is
+/// not tag 28 reports none.
+#[tokio::test]
+async fn one_presence_check_reports_the_held_approval_rung_without_a_probe() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+
+    for (held, reported) in [
+        (AgentApproval::Deny, Some(AgentApproval::Deny)),
+        (AgentApproval::Prompt, Some(AgentApproval::Prompt)),
+    ] {
+        let cap = engine
+            .issue(
+                CapabilityGrant::AgentBrokering { approval: held },
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                None,
+                "agent".into(),
+            )
+            .await
+            .unwrap();
+        let pass = engine
+            .check(
+                cap.id,
+                &CapabilityGrant::agent_brokering_presence(),
+                ctx_from_session(session),
+            )
+            .await
+            .expect("either rung satisfies presence");
+        assert_eq!(pass.agent_approval(), reported);
+    }
+    let other = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "meta".into(),
+        )
+        .await
+        .unwrap();
+    let pass = engine
+        .check(
+            other.id,
+            &CapabilityGrant::SystemMetadata,
+            ctx_from_session(session),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pass.agent_approval(), None, "not a tag-28 grant");
+
+    let kinds = audit_kinds(&audit).await;
+    assert_eq!(
+        kinds.iter().filter(|k| *k == "capability.checked").count(),
+        3,
+        "one check each"
+    );
+    assert!(
+        !kinds.iter().any(|k| k == "capability.denied"),
+        "learning the rung wrote no denial"
+    );
+}
+
+/// gortyn/phase-6 (P6-18): a `Deny` grant can neither SATISFY a `Prompt`
+/// requirement nor ATTENUATE to one; a `Prompt` grant attenuates down.
+#[tokio::test]
+async fn a_deny_grant_neither_satisfies_nor_attenuates_to_prompt() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, session) = seed_user_session(store.pool()).await;
+    let prompt = CapabilityGrant::AgentBrokering {
+        approval: AgentApproval::Prompt,
+    };
+    let deny = engine
+        .issue(
+            CapabilityGrant::agent_brokering_presence(),
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "deny".into(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        engine
+            .check(deny.id, &prompt, ctx_from_session(session))
+            .await,
+        Err(CapabilityError::GrantExceeded)
+    ));
+    assert!(matches!(
+        engine
+            .attenuate(
+                deny.id,
+                prompt.clone(),
+                CapabilityBinding::Session(session),
+                session,
+                None,
+                "widened".into(),
+            )
+            .await,
+        Err(CapabilityError::AttenuationOverreach)
+    ));
+
+    let asker = engine
+        .issue(
+            prompt,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "prompt".into(),
+        )
+        .await
+        .unwrap();
+    let narrowed = engine
+        .attenuate(
+            asker.id,
+            CapabilityGrant::agent_brokering_presence(),
+            CapabilityBinding::Session(session),
+            session,
+            None,
+            "narrowed".into(),
+        )
+        .await
+        .expect("prompt attenuates to deny");
+    assert_eq!(narrowed.grant, CapabilityGrant::agent_brokering_presence());
 }
 
 #[tokio::test]

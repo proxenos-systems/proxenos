@@ -87,7 +87,9 @@ only cross-cutting rules.
 - The ssh dial door (tag 102) refuses ENTIRELY pre-switch (tag-91 contract;
   its own seat `bad_request`); the pin store (`<state_dir>/ssh/host-pins`)
   pins first connect AT THIS DOOR, refuses a mismatch pre-splice, re-pins on
-  removal; unset ⇒ `unavailable`; relayed reasons only from the registered 12.
+  removal; unset ⇒ `unavailable`; relayed reasons only the registered
+  `DenyReason` strings a target can author (the 12; the 4
+  `LOCAL_ONLY_REASONS` approval outcomes are refused).
 - Two doors, one ladder (gortyn/phase-5): tag 102 and the egress `.mesh` branch
   share the dialer, `SshDial` and the pin store, with ONE trust divergence —
   the branch refuses an unpinned seat and never pins; the cap is the branch's
@@ -139,7 +141,8 @@ only cross-cutting rules.
   local connection (a dialer-seen violation RESETS); a refusal is final for
   its request; nothing ever falls back to this seat's own agent.
 - The relay gate records a remote reason only if registered here AND not one
-  the door authors (the 36; the 5 `DOOR_AUTHORED_REASONS`, scraped), else
+  the door authors nor a local-only approval outcome (the 36 of 45; the 5
+  `DOOR_AUTHORED_REASONS` and the 4 `LOCAL_ONLY_REASONS`, each scraped), else
   `unregistered_refusal_reason`; a PATH failure is `peer_unreachable` /
   `stream_lost`, never `upstream_*`.
 - A target equal to the local seat never dials (`self_dial`); each door's

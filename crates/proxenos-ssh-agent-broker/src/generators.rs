@@ -825,9 +825,9 @@ pub fn pool_keys() -> Vec<TestKey> {
     key_pool().to_vec()
 }
 
-/// The twelve grant-plane deny reasons, rotated by index for a scripted deny.
+/// The sixteen grant-plane deny reasons, rotated by index for a scripted deny.
 fn nth_deny(i: usize) -> DenyReason {
-    const REASONS: [DenyReason; 12] = [
+    const REASONS: [DenyReason; 16] = [
         DenyReason::SubjectUserUnknown,
         DenyReason::NoGrantSet,
         DenyReason::GrantSetStale,
@@ -840,6 +840,10 @@ fn nth_deny(i: usize) -> DenyReason {
         DenyReason::LedgerUnavailable,
         DenyReason::PromptUnavailable,
         DenyReason::GrantSetScopeMismatch,
+        DenyReason::ApprovalTimeout,
+        DenyReason::ApprovalDeclined,
+        DenyReason::ApprovalFailed,
+        DenyReason::ApprovalWithdrawn,
     ];
     REASONS[i % REASONS.len()]
 }

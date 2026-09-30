@@ -103,8 +103,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   on a listener with no caller auth by design); `enforcement_point`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) is ONE append-only
   field rather than three kinds — the verdict is the event, the point is where
-  it happened; `grant.denied`'s `reason` is exactly the twelve
-  `DenyReason::as_str()` strings, mirrored as
+  it happened; `grant.denied`'s `reason` is exactly the
+  `DenyReason::as_str()` strings (twelve at gortyn/1.1; sixteen since
+  gortyn/phase-6 appended its four local-only approval outcomes), mirrored as
   `proxenos_audit::GRANT_DENIAL_REASONS` and pinned set-equal to
   `proxenos-grants`'s own match arms by a source-reading tripwire, so a new
   variant cannot ship unregistered; `advisory` is on BOTH verdict payloads so
@@ -490,23 +491,42 @@ See also `docs/architecture/capabilities.md`,
   lattice, `ssh_dial_is_never_template_seeded` for the seed,
   `a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats` for
   the issuance), and
-  `gortyn/3.2` the `agent_brokering = 28` variant — a `UnitGrant`, the sandbox
-  SSH-agent door's PRESENCE grant (the signature scope belongs to the
-  factor-signed `ssh-signing` grant, never to this variant): pre-issued by
-  `recipe_launch` iff the recipe declares `agent_brokering`, re-checked at
-  every REQUEST (inside the drain loop, before any upstream contact,
-  independent of posture — a once-per-accept check is the regression the
-  G1 rig's held-connection assertion and
-  `revoked_presence_capability_refuses_existing_sockets_before_upstream`
-  catch), `Attenuable` matches itself only, never
-  template-seeded (the owner set stays 8); pinned by
+  `gortyn/3.2` the `agent_brokering = 28` variant — the sandbox SSH-agent
+  door's PRESENCE grant (the signature scope belongs to the factor-signed
+  `ssh-signing` grant, never to this variant): pre-issued by `recipe_launch`
+  iff the recipe declares `agent_brokering` — with EXACTLY the recipe's
+  approval rung (field 27; `deny` when it says nothing) since gortyn/phase-6,
+  pinned by `a_launch_preissues_exactly_the_recipes_approval_rung` —
+  re-checked at every REQUEST
+  (inside the drain loop, before any upstream contact, independent of posture
+  — a once-per-accept check is the regression the G1 rig's held-connection
+  assertion and `revoked_presence_capability_refuses_existing_sockets_before_upstream`
+  catch), never template-seeded (the owner set stays 8). Since gortyn/phase-6
+  it is `AgentBrokering { approval }`, in ITS OWN wire message
+  `AgentBrokeringGrant` (was the shared `UnitGrant`) at the SAME tag, carrying
+  the approval axis `AgentApproval` (`deny | prompt`, `deny < prompt`, whether
+  the sandbox may ask its seat's human for a signature only an allowance
+  covers). In place, unlike tag 6's move to 26: the legacy unit meant the
+  lattice BOTTOM, exactly `deny`, the new message's proto zero — so an old
+  blob decodes to `deny`, a `deny` encodes byte-identical to the old blob,
+  an old decoder reads `prompt` as presence-only, and a rung this build does
+  not know fails decode closed. Every presence check (the door, raw create,
+  the host door's arming) requires `agent_brokering_presence()`, the bottom,
+  which either held rung satisfies; the one check's pass reports the HELD
+  rung it judged (`CapabilityCheckPass::agent_approval`, O2), so no probe
+  and no second read. `grant_kind_str` stays `agent_brokering`. Pinned by
   `agent_presence_uses_tag_28_and_cannot_replace_other_grants` for the tag,
+  `the_tag_28_axis_is_in_place_and_every_old_reading_narrows` for the in-place
+  decode, the twins `the_agent_approval_axis_orders_deny_below_prompt` +
+  `agent_approval_axis_is_a_total_order_with_deny_at_the_bottom` for the order,
+  `one_presence_check_reports_the_held_approval_rung_without_a_probe` and
+  `a_deny_grant_neither_satisfies_nor_attenuates_to_prompt` at the engine,
   `opted_in_launch_preissues_the_presence_capability_and_records_recipe_provenance`
   for the issuance,
   `agent_create_requires_its_capability_and_cannot_assert_recipe_provenance`
-  for the raw create, and
-  `revoked_presence_capability_refuses_existing_sockets_before_upstream` for
-  the per-request check, and
+  and `a_raw_create_preserves_the_supplied_approval_rung` for the raw create,
+  and `revoked_presence_capability_refuses_existing_sockets_before_upstream`
+  for the per-request check, and
   `gortyn/4.3` the `agent_forward = 29` variant (`AgentForward
   { target_device_uuids }` — the mesh agent-forwarding DIALING seat's
   engine-plane grant; `SshDial`'s EXACT uuid-set subset attenuation under its
@@ -552,7 +572,14 @@ See also `docs/architecture/capabilities.md`,
   and a rewrite would move the hash of a recipe nobody edited; `""` = absent,
   so every pre-4.3 descriptor BLOB decodes to the local upstream with its hash
   byte-equal, pinned by
-  `a_descriptor_without_field_26_decodes_absent_and_hashes_unchanged` — and
+  `a_descriptor_without_field_26_decodes_absent_and_hashes_unchanged` —
+  gortyn/phase-6's `RecipeProto.agent_approval = 27` (the capability wire
+  enum `AgentApprovalProto`, reused so the declared rung is the issued one;
+  `deny` the zero, encoded ABSENT, so every pre-phase-6 descriptor decodes to
+  `deny` with its hash byte-equal, pinned by
+  `a_descriptor_without_field_27_decodes_deny_and_hashes_unchanged`; `prompt`
+  requires `agent_brokering` and is refused beside `agent_forward_target`; an
+  unknown rung is refused on decode) — and
   `AgentSocketMountProto.forward_target_device_uuid = 2` /
   `forward_capability_id = 3`, present together or the create refuses
   (`bad_request` at the kernel door, `unavailable` at the backend floor),
@@ -4104,8 +4131,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   wire codes are append-only and this is a trust refusal, not a transient;
   the dialed stream is dropped pre-splice, landing the zero-byte
   `clean = false` flow row by design). A `Refused` reason reaches the
-  operator BYTE-EXACT iff it is one of the twelve registered `DenyReason`
-  strings (`GRANT_DENIAL_REASONS`); any other peer-authored string is
+  operator BYTE-EXACT iff it is a registered `DenyReason` string
+  (`GRANT_DENIAL_REASONS`) that a target can honestly author — gortyn/1.1's
+  twelve. The four local-only approval outcomes (`LOCAL_ONLY_REASONS`,
+  gortyn/phase-6) are refused like any peer-authored string: an
+  `ssh-admission` verdict never asks a human, so a target answering
+  `approval_declined` is lying or skewed. Any such string is
   replaced by the project-authored `unregistered_refusal_reason` — the
   tag-98 `gate_reason` rule, so future/0096's legibility is discharged for
   the whole vocabulary without ever printing untrusted bytes. Post-switch:
@@ -5161,10 +5192,14 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `AGENT_REQUEST_REASONS` and then excludes `DOOR_AUTHORED_REASONS`, the ONE
   list of the five this door authors: `capability_denied` (its own verdict),
   `peer_unreachable`, `self_dial` and `stream_lost` (its own account of the
-  path) and `unregistered_refusal_reason` (the gate's own fallback). Anything
+  path) and `unregistered_refusal_reason` (the gate's own fallback). Since
+  gortyn/phase-6 it also excludes `proxenos_audit::LOCAL_ONLY_REASONS`, the
+  four approval outcomes only a local ask can author (`approval_timeout`,
+  `approval_declined`, `approval_failed`, `approval_withdrawn`; the tenant
+  never prompts, so a remote one is a forgery of a human's decision). Anything
   else becomes that fixed fallback string. The accepted set is therefore 36
-  of the 41 registered: the broker crate's 34 plus the two only the
-  key-holding seat's serve loop authors (`peer_stream_limit`,
+  of the 45 registered: the broker crate's 38 less those four, plus the two
+  only the key-holding seat's serve loop authors (`peer_stream_limit`,
   `sign_capacity`). The gate returns the LOCAL `&'static str` and runs
   before the door's WARN, so a remote refusal reason never reaches this
   seat's chain or a log line. A remote could otherwise write this seat's own
@@ -5174,6 +5209,9 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `the_relay_gate_excludes_exactly_the_reasons_this_door_authors` (the five
   scraped against the door's sources, so a sixth producer cannot land
   unclassified), `the_two_key_holding_reasons_are_authored_by_the_serving_seat`,
+  `local_only_reasons_are_exactly_the_approval_outcomes` (the four scraped
+  against `DenyReason::as_str`, and the shared verify path shown to construct
+  none), `a_remote_approval_outcome_is_recorded_as_unregistered_never_as_a_decision`,
   and the twins `the_relay_gate_table` + `the_relay_gate_never_records_remote_text`.
   **A PATH failure is recorded as the path's, never as the upstream's.** An
   unset forwarder, a failed dial and a failed handshake are
@@ -5228,7 +5266,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
 - **The three verdict kinds are append-only and carry ALL-None actors**
   (`grant.allowed`, `grant.denied`, `grant.set_aging`) — attribution is
   in-payload, the `mesh.inference_denied` discipline. `GRANT_DENIAL_REASONS`
-  (12 strings, closed at twelve) and `GRANT_ENFORCEMENT_POINTS`
+  (16 strings: gortyn/1.1's twelve, then gortyn/phase-6's four local-only
+  approval outcomes, `LOCAL_ONLY_REASONS`) and `GRANT_ENFORCEMENT_POINTS`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) are append-only from
   birth, as is `ceiling_source` (`signer` | `local`). A source-reading tripwire
   scrapes `DenyReason::as_str`'s arms and asserts set-equality with the
@@ -5295,9 +5334,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   The numbers are MEASURED, and the measurement is recorded beside them and in
   `docs/prds/gortyn/phase-4-mesh-agent-forwarding.md`: the security-review
   rerun measured 14,754 verdict-denial events/s with every WARN enabled and
-  5,544 populated pair rows/s. The conservative bound uses all 41 registered
-  reasons, not the incomplete original seven-reason sample: 49.2 budgeted
-  refusal rows/s across nine members. These are local measurements and a
+  5,544 populated pair rows/s. The conservative bound uses all 45 registered
+  reasons (41 until gortyn/phase-6's four approval outcomes, which this seat
+  never writes), not the incomplete original seven-reason sample: 54.0
+  budgeted refusal rows/s across nine members. These are local measurements and a
   bound on that component, not a total audit/log disk-growth cap.
 - **The advisory aging band reports once per installed set, in EVERY posture
   including `off`.** `grant.set_aging` fires when the set's age passes half the

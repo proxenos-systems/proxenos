@@ -283,7 +283,7 @@ async fn seed_sandbox(pool: &sqlx::SqlitePool) -> AgentScope {
         .bind(sandbox.0.to_string()).bind(USER).bind(&session).bind(&capability).bind(&now).execute(pool).await.unwrap();
     let agent = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'agent_brokering', ?, ?, ?, ?, ?, 'agent-test')")
-        .bind(agent.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::AgentBrokering))
+        .bind(agent.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::agent_brokering_presence()))
         .bind(USER).bind(&session).bind(&session).bind(&now).execute(pool).await.unwrap();
     AgentScope {
         sandbox,
@@ -604,6 +604,131 @@ async fn a_sandboxs_signing_verdict_rows_carry_its_sandbox() {
     }
     stop.cancel();
     task.await.unwrap();
+}
+
+/// gortyn/6.4a (P6-15, wired end to end): the local door's verdict is the
+/// approval entry with NO enrolled factor. One key, two records: a STANDING
+/// record for `sshsig` (so the key is listed) and an ALLOWANCE for `userauth`.
+/// The standing use is served; the allowance-only use is refused
+/// `prompt_unavailable` exactly as before 6.4a — never sent upstream — and its
+/// `grant.denied` row is the pre-phase-6 row, every approval field absent.
+#[tokio::test]
+async fn an_allowance_only_use_of_a_listed_key_is_prompt_unavailable_at_the_door() {
+    let rig = Rig::new(EnforcePosture::On, false).await;
+    let now = now_unix();
+    let key_fp = Fingerprint::of_blob(&rig.key.public_blob()).to_string();
+    let record = |id: &str, binding: SshSigningBindingV1, human_in_loop: bool| {
+        rig.root
+            .mint_grant_record(
+                GRANT_SSH_SIGNING_PROFILE_V1,
+                GrantRecordPayload {
+                    format_version: GRANT_SSH_SIGNING_PROFILE_V1.format_version(),
+                    grant_id: id.into(),
+                    subject_user: USER.into(),
+                    seat_device_uuid: SEAT.into(),
+                    class: GRANT_SSH_SIGNING_PROFILE_V1.class(),
+                    binding: encode_binding(&Binding::SshSigningV1(binding)).unwrap(),
+                    not_before_unix: now - 60,
+                    expires_at_unix: now + 3600,
+                    use_count: None,
+                    human_in_loop,
+                },
+            )
+            .unwrap()
+    };
+    let standing_sshsig = SshSigningBindingV1 {
+        allow_self_requester: true,
+        key_fingerprints: vec![key_fp.clone()],
+        kinds: vec!["sshsig".into()],
+        sshsig_namespaces: vec!["git".into()],
+        ..Default::default()
+    };
+    let allowance_userauth = SshSigningBindingV1 {
+        allow_self_requester: true,
+        key_fingerprints: vec![key_fp],
+        kinds: vec!["userauth".into()],
+        users: vec!["git".into()],
+        dest_hostkey_fingerprints: vec![Fingerprint::of_blob(&rig.host.public_blob()).to_string()],
+        ..Default::default()
+    };
+    let set = rig
+        .root
+        .sign_grant_set(
+            GRANT_SET_PROFILE_V1,
+            1,
+            now,
+            None,
+            None,
+            vec![
+                record("standing-sshsig", standing_sshsig, false),
+                record("allowance-userauth", allowance_userauth, true),
+            ],
+        )
+        .unwrap();
+    rig.broker
+        .plane
+        .install_if_greater(verify_grant_set(&set, &rig.root.root_public_sec1(), SEAT).unwrap());
+
+    let (mut client, stop, task) = rig.connect();
+    assert_eq!(
+        exchange(&mut client, &sign_request(&rig.key, &sshsig("git")))
+            .await
+            .kind(),
+        14,
+        "the standing use is served"
+    );
+    let bind = encode_session_bind(
+        &rig.host.public_blob(),
+        &[8; 32],
+        &rig.host.sign(&[8; 32]),
+        0,
+    );
+    assert_eq!(
+        exchange(&mut client, &encode_frame(27, &bind.bytes).unwrap())
+            .await
+            .kind(),
+        6
+    );
+    rig.seen.lock().unwrap().clear();
+    assert_eq!(
+        exchange(
+            &mut client,
+            &sign_request(&rig.key, &userauth(&rig.key, None, "git"))
+        )
+        .await
+        .kind(),
+        5,
+        "the allowance-only use is refused by the verdict"
+    );
+    assert!(
+        !rig.seen.lock().unwrap().contains(&13),
+        "a refused sign never reaches the upstream"
+    );
+    stop.cancel();
+    task.await.unwrap();
+
+    let denied: Vec<_> = rig
+        .entries()
+        .await
+        .into_iter()
+        .filter(|e| e.event_kind == "grant.denied")
+        .collect();
+    assert_eq!(denied.len(), 1);
+    assert_eq!(
+        proxenos_proto::audit::GrantDeniedPayload::decode(denied[0].payload.as_slice()).unwrap(),
+        proxenos_proto::audit::GrantDeniedPayload {
+            reason: "prompt_unavailable".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            ..Default::default()
+        },
+        "the pre-phase-6 row: no approval field while no factor is enrolled"
+    );
+    assert_eq!(
+        rig.rows().await.last().unwrap().reason,
+        "prompt_unavailable",
+        "the door's own row says why"
+    );
 }
 
 #[tokio::test]
@@ -1907,7 +2032,7 @@ async fn seed_second_sandbox(
     sqlx::query("INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, authorizing_capability, spec_payload, limits_payload, effective_cpu_millicores, created_at, label) VALUES (?, 'native_linux', 'agent-test-2', ?, ?, ?, X'', X'', 1000, ?, 'agent-test-2')")
         .bind(sandbox.0.to_string()).bind(USER).bind(&session).bind(&lifecycle).bind(&now).execute(pool).await.unwrap();
     sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'agent_brokering', ?, ?, ?, ?, ?, 'agent-test-2')")
-        .bind(agent.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::AgentBrokering))
+        .bind(agent.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::agent_brokering_presence()))
         .bind(USER).bind(&session).bind(&session).bind(&now).execute(pool).await.unwrap();
     AgentScope {
         sandbox,

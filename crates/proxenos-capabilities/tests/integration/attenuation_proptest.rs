@@ -11,8 +11,8 @@
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proxenos_capabilities::{
-    AllowedDestination, Attenuable, CapabilityGrant, CredentialOperation, DnsHostPattern,
-    HostPattern, HttpMethodSet, IsolationTier, NetworkPolicy, PathGlob, Protocol,
+    AgentApproval, AllowedDestination, Attenuable, CapabilityGrant, CredentialOperation,
+    DnsHostPattern, HostPattern, HttpMethodSet, IsolationTier, NetworkPolicy, PathGlob, Protocol,
 };
 use proxenos_types::{CredentialId, McpServerId};
 use uuid::Uuid;
@@ -58,6 +58,10 @@ fn path_segments_strategy() -> impl Strategy<Value = Vec<String>> {
 
 fn ns_segment_strategy() -> impl Strategy<Value = String> {
     "[a-z]{1,6}".prop_map(String::from)
+}
+
+fn agent_approval_strategy() -> impl Strategy<Value = AgentApproval> {
+    prop_oneof![Just(AgentApproval::Deny), Just(AgentApproval::Prompt)]
 }
 
 fn tier_strategy() -> impl Strategy<Value = IsolationTier> {
@@ -396,6 +400,29 @@ proptest! {
             target_device_uuids: parent,
         };
         prop_assert_eq!(cg.is_at_most_as_permissive_as(&pg), child_is_subset);
+    }
+
+    #[test]
+    fn agent_approval_axis_is_a_total_order_with_deny_at_the_bottom(
+        a in agent_approval_strategy(),
+        b in agent_approval_strategy(),
+        c in agent_approval_strategy(),
+    ) {
+        // gortyn/phase-6 (P6-18): `Deny < Prompt` is a total order —
+        // reflexive, antisymmetric, transitive, total — and the presence
+        // grant (`Deny`, every door check's requirement) is below every rung.
+        let g = |r: AgentApproval| CapabilityGrant::AgentBrokering { approval: r };
+        let le = |x: AgentApproval, y: AgentApproval| g(x).is_at_most_as_permissive_as(&g(y));
+        prop_assert!(le(a, a));
+        prop_assert!(le(a, b) || le(b, a), "total");
+        if le(a, b) && le(b, a) {
+            prop_assert_eq!(a, b, "antisymmetric");
+        }
+        if le(a, b) && le(b, c) {
+            prop_assert!(le(a, c), "transitive");
+        }
+        prop_assert!(CapabilityGrant::agent_brokering_presence().is_at_most_as_permissive_as(&g(a)));
+        prop_assert_eq!(le(AgentApproval::Prompt, a), a == AgentApproval::Prompt);
     }
 
     #[test]

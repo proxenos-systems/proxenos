@@ -671,6 +671,10 @@ fn deny_reason_strings_are_the_frozen_vocabulary() {
         DenyReason::PromptUnavailable,
         DenyReason::GrantSetScopeMismatch,
         DenyReason::SubjectUserUnknown,
+        DenyReason::ApprovalTimeout,
+        DenyReason::ApprovalDeclined,
+        DenyReason::ApprovalFailed,
+        DenyReason::ApprovalWithdrawn,
     ] {
         // Exhaustive by construction: a new variant fails to compile until it
         // is pinned here — the previous pair-list shape let one ship unpinned.
@@ -687,6 +691,11 @@ fn deny_reason_strings_are_the_frozen_vocabulary() {
             DenyReason::PromptUnavailable => "prompt_unavailable",
             DenyReason::GrantSetScopeMismatch => "grant_set_scope_mismatch",
             DenyReason::SubjectUserUnknown => "subject_user_unknown",
+            // gortyn/phase-6: the four approval outcomes (local-only).
+            DenyReason::ApprovalTimeout => "approval_timeout",
+            DenyReason::ApprovalDeclined => "approval_declined",
+            DenyReason::ApprovalFailed => "approval_failed",
+            DenyReason::ApprovalWithdrawn => "approval_withdrawn",
         };
         assert_eq!(reason.as_str(), expected);
     }

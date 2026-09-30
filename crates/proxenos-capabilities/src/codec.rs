@@ -12,8 +12,8 @@
 
 use crate::error::CapabilityError;
 use crate::grant::{
-    CapabilityGrant, CredentialOperation, HostPattern, HttpMethodSet, IsolationTier, PathGlob,
-    PathGlobError,
+    AgentApproval, CapabilityGrant, CredentialOperation, HostPattern, HttpMethodSet, IsolationTier,
+    PathGlob, PathGlobError,
 };
 use crate::policy::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
 use crate::{BindingKind, CapabilityBinding};
@@ -59,7 +59,7 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
         RecipeManage => "recipe_manage",
         MeshInference { .. } => "mesh_inference",
         SshDial { .. } => "ssh_dial",
-        AgentBrokering => "agent_brokering",
+        AgentBrokering { .. } => "agent_brokering",
         AgentForward { .. } => "agent_forward",
     }
 }
@@ -261,7 +261,13 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
         }),
         CapabilityGrant::PoolManage => V::PoolManage(unit()),
         CapabilityGrant::RecipeManage => V::RecipeManage(unit()),
-        CapabilityGrant::AgentBrokering => V::AgentBrokering(unit()),
+        // `Deny` is the proto zero, so a deny grant encodes to exactly the
+        // pre-phase-6 unit bytes (gortyn/phase-6; the proto comment says why).
+        CapabilityGrant::AgentBrokering { approval } => {
+            V::AgentBrokering(proto::AgentBrokeringGrant {
+                approval: agent_approval_to_proto(*approval) as i32,
+            })
+        }
         CapabilityGrant::MeshInference { model_patterns } => {
             V::MeshInference(proto::MeshInferenceGrant {
                 model_patterns: model_patterns.clone(),
@@ -402,7 +408,11 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
         }
         V::PoolManage(_) => CapabilityGrant::PoolManage,
         V::RecipeManage(_) => CapabilityGrant::RecipeManage,
-        V::AgentBrokering(_) => CapabilityGrant::AgentBrokering,
+        // A pre-phase-6 blob carries an empty message here: `approval` absent,
+        // the zero, `Deny` — the bottom it always meant.
+        V::AgentBrokering(g) => CapabilityGrant::AgentBrokering {
+            approval: proto_to_agent_approval(g.approval)?,
+        },
         V::MeshInference(g) => CapabilityGrant::MeshInference {
             model_patterns: g.model_patterns,
         },
@@ -513,6 +523,29 @@ pub fn proto_to_cred_op(
 // =============================================================================
 // IsolationTier codec (byzantion/phase-8)
 // =============================================================================
+
+/// The approval rung onto its wire enum — shared with the recipe codec, whose
+/// field 27 reuses this enum so a recipe's declared rung is byte-identical to
+/// the grant `recipe_launch` issues from it (the `network_policy` precedent).
+pub fn agent_approval_to_proto(a: AgentApproval) -> proto::AgentApprovalProto {
+    match a {
+        AgentApproval::Deny => proto::AgentApprovalProto::AgentApprovalDeny,
+        AgentApproval::Prompt => proto::AgentApprovalProto::AgentApprovalPrompt,
+    }
+}
+
+/// The wire enum back onto the rung. An unknown value — a rung a newer daemon
+/// appended — fails CLOSED (the isolation-tier precedent), never narrowing
+/// silently to `Deny`: this build cannot say what the grant meant.
+pub fn proto_to_agent_approval(i: i32) -> Result<AgentApproval, CapabilityError> {
+    match proto::AgentApprovalProto::try_from(i) {
+        Ok(proto::AgentApprovalProto::AgentApprovalDeny) => Ok(AgentApproval::Deny),
+        Ok(proto::AgentApprovalProto::AgentApprovalPrompt) => Ok(AgentApproval::Prompt),
+        Err(_) => Err(CapabilityError::InvalidBinding(
+            "agent_brokering approval is not a known rung",
+        )),
+    }
+}
 
 fn tier_to_proto(t: IsolationTier) -> proto::IsolationTierProto {
     match t {
@@ -693,7 +726,6 @@ mod tests {
             CapabilityGrant::Checkpoint,
             CapabilityGrant::PoolManage,
             CapabilityGrant::RecipeManage,
-            CapabilityGrant::AgentBrokering,
         ] {
             roundtrip(g);
         }
@@ -702,7 +734,7 @@ mod tests {
     #[test]
     fn agent_presence_uses_tag_28_and_cannot_replace_other_grants() {
         use crate::Attenuable as _;
-        let agent = CapabilityGrant::AgentBrokering;
+        let agent = CapabilityGrant::agent_brokering_presence();
         assert_eq!(encode_grant(&agent), [0xe2, 0x01, 0]);
         assert_eq!(grant_kind_str(&agent), "agent_brokering");
         assert!(agent.is_at_most_as_permissive_as(&agent));
@@ -713,6 +745,75 @@ mod tests {
             assert!(!agent.is_at_most_as_permissive_as(&other));
             assert!(!other.is_at_most_as_permissive_as(&agent));
         }
+    }
+
+    /// gortyn/phase-6 (P6-18): tag 28's approval axis is IN PLACE, and every
+    /// old reading narrows. A pre-phase-6 blob (the empty unit message) decodes
+    /// to `Deny`; a `Deny` grant encodes to exactly those bytes; a `Prompt`
+    /// grant round-trips, and an OLD decoder — whose tag 28 was the empty
+    /// `UnitGrant` — reads its message as presence-only, the axis an unknown
+    /// field it skips; a rung this build does not know fails CLOSED.
+    #[test]
+    fn the_tag_28_axis_is_in_place_and_every_old_reading_narrows() {
+        use prost::Message as _;
+        let legacy = [0xe2, 0x01, 0];
+        assert_eq!(
+            decode_grant(&legacy).unwrap(),
+            CapabilityGrant::AgentBrokering {
+                approval: AgentApproval::Deny
+            },
+            "an old blob decodes to the bottom rung it always meant"
+        );
+        assert_eq!(
+            encode_grant(&CapabilityGrant::AgentBrokering {
+                approval: AgentApproval::Deny
+            }),
+            legacy,
+            "a deny grant is byte-identical to the legacy unit grant"
+        );
+
+        let prompt = CapabilityGrant::AgentBrokering {
+            approval: AgentApproval::Prompt,
+        };
+        let bytes = encode_grant(&prompt);
+        // Tag 28 (0xe2 0x01), a 2-byte message, field 1 = 1 (PROMPT).
+        assert_eq!(bytes, [0xe2, 0x01, 0x02, 0x08, 0x01]);
+        roundtrip(prompt);
+        assert_eq!(
+            proto::UnitGrant::decode(&bytes[3..]).unwrap(),
+            proto::UnitGrant {},
+            "an old decoder reads a prompt grant as presence only"
+        );
+
+        let unknown_rung = [0xe2, 0x01, 0x02, 0x08, 0x02];
+        assert!(
+            matches!(
+                decode_grant(&unknown_rung),
+                Err(CapabilityError::InvalidBinding(_))
+            ),
+            "a rung this build does not know fails closed, never narrows to deny"
+        );
+        assert_eq!(
+            proto_to_agent_approval(7).unwrap_err().to_string(),
+            "invalid binding: agent_brokering approval is not a known rung"
+        );
+    }
+
+    /// The rung's ONE string mapping, both ways (the `path_kind_str` rule).
+    #[test]
+    fn the_approval_rung_strings_are_one_mapping() {
+        for rung in [AgentApproval::Deny, AgentApproval::Prompt] {
+            let expected = match rung {
+                AgentApproval::Deny => "deny",
+                AgentApproval::Prompt => "prompt",
+            };
+            assert_eq!(rung.as_str(), expected);
+            assert_eq!(AgentApproval::from_str_exact(expected), Some(rung));
+        }
+        for unknown in ["", "Deny", "PROMPT", "auto", " prompt"] {
+            assert_eq!(AgentApproval::from_str_exact(unknown), None, "{unknown:?}");
+        }
+        assert_eq!(AgentApproval::default(), AgentApproval::Deny);
     }
 
     /// [`GRANT_KIND_STRINGS`] is exactly the set of strings

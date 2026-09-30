@@ -29,7 +29,9 @@ use crate::types::{
     LaunchMountArg, RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView, SandboxView,
 };
 use prost::Message;
-use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+use proxenos_capabilities::{
+    AgentApproval, AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol,
+};
 use proxenos_credentials::store::{operation_from_str, operation_str};
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
@@ -141,6 +143,7 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
         bandwidth_cap_bps: r.network_policy.bandwidth_cap_bps,
         agent_brokering: r.agent_brokering,
         agent_forward_target: r.agent_forward_target.clone(),
+        agent_approval: r.agent_approval.as_str().to_owned(),
         credential_handles: r
             .credential_handles
             .iter()
@@ -248,6 +251,10 @@ fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
             .map(str::trim)
             .filter(|target| !target.is_empty())
             .map(str::to_owned),
+        // gortyn/phase-6: carried, never edited here — an unknown rung is a
+        // malformed DTO, refused before any daemon mutation.
+        agent_approval: AgentApproval::from_str_exact(&v.agent_approval)
+            .ok_or_else(|| bad(format!("unknown agent approval rung: {}", v.agent_approval)))?,
         credential_handles: v
             .credential_handles
             .iter()
@@ -760,6 +767,39 @@ mod tests {
                 "clearing a target is a real edit and must move the hash"
             );
         }
+    }
+
+    /// gortyn/phase-6 (P6-18): an app-side save must never silently narrow
+    /// a `prompt` recipe registered elsewhere — the rung round-trips and the
+    /// content hash does not move. A deny recipe renders `"deny"`; an unknown
+    /// rung is a malformed DTO, refused before any daemon mutation.
+    #[test]
+    fn recipe_editor_preserves_an_approval_rung_it_does_not_touch() {
+        let mut recipe = proxenos_recipes::claude_code_broker_recipe();
+        recipe.agent_brokering = true;
+        recipe.agent_approval = AgentApproval::Prompt;
+        let view = recipe_view(&recipe).unwrap();
+        assert_eq!(view.agent_approval, "prompt");
+        let returned = view_to_recipe(&view).unwrap();
+        assert_eq!(returned.agent_approval, AgentApproval::Prompt);
+        assert_eq!(
+            proxenos_recipes::content_hash(&returned).unwrap(),
+            proxenos_recipes::content_hash(&recipe).unwrap(),
+            "an app-side save must not move the recipe's content hash"
+        );
+
+        let deny = recipe_view(&proxenos_recipes::claude_code_broker_recipe()).unwrap();
+        assert_eq!(deny.agent_approval, "deny");
+
+        let mut unknown = view;
+        unknown.agent_approval = "auto".into();
+        let err = view_to_recipe(&unknown).unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        assert!(
+            err.message.contains("agent approval rung"),
+            "{}",
+            err.message
+        );
     }
 
     // ---- gortyn/5.1 P5-1a: the replace path's shape guard (Codex Q5, Q8) ----

@@ -8,8 +8,9 @@
 //! cross-variant pairs are never comparable.
 
 use proxenos_capabilities::{
-    AllowedDestination, Attenuable, CapabilityGrant, CredentialOperation, DnsHostPattern,
-    HostPattern, HttpMethod, HttpMethodSet, IsolationTier, NetworkPolicy, PathGlob, Protocol,
+    AgentApproval, AllowedDestination, Attenuable, CapabilityGrant, CredentialOperation,
+    DnsHostPattern, HostPattern, HttpMethod, HttpMethodSet, IsolationTier, NetworkPolicy, PathGlob,
+    Protocol,
 };
 use proxenos_types::{CredentialId, McpServerId};
 use uuid::Uuid;
@@ -540,7 +541,7 @@ fn cross_variant_pairs_are_never_comparable() {
             CapabilityGrant::AgentForward {
                 target_device_uuids: vec![UUID_A.into()],
             },
-            CapabilityGrant::AgentBrokering,
+            CapabilityGrant::agent_brokering_presence(),
         ),
     ];
 
@@ -805,4 +806,65 @@ fn bandwidth_cap_ordering() {
     assert!(five_hundred_kb_s.is_at_most_as_permissive_as(&one_mb_s));
     // Larger cap is not a subset of smaller cap.
     assert!(!one_mb_s.is_at_most_as_permissive_as(&five_hundred_kb_s));
+}
+
+// =============================================================================
+// gortyn/phase-6: tag 28's approval axis (P6-18)
+// =============================================================================
+
+fn agent(approval: AgentApproval) -> CapabilityGrant {
+    CapabilityGrant::AgentBrokering { approval }
+}
+
+/// `Deny < Prompt`, every pair spelled out: a `Deny` grant can neither
+/// satisfy a `Prompt` requirement nor attenuate to one, while PRESENCE — the
+/// bottom, `agent_brokering_presence()`, what every door check requires — is
+/// satisfied by either held rung.
+#[test]
+fn the_agent_approval_axis_orders_deny_below_prompt() {
+    use AgentApproval::{Deny, Prompt};
+    for (child, parent, at_most) in [
+        (Deny, Deny, true),
+        (Deny, Prompt, true),
+        (Prompt, Prompt, true),
+        (Prompt, Deny, false),
+    ] {
+        assert_eq!(
+            agent(child).is_at_most_as_permissive_as(&agent(parent)),
+            at_most,
+            "{child:?} ≤ {parent:?}"
+        );
+    }
+    let presence = CapabilityGrant::agent_brokering_presence();
+    assert_eq!(presence, agent(Deny), "presence IS the bottom rung");
+    for held in [Deny, Prompt] {
+        assert!(presence.is_at_most_as_permissive_as(&agent(held)));
+    }
+}
+
+/// Either rung stays incomparable with every other variant — the axis adds an
+/// order WITHIN tag 28, never a bridge out of it.
+#[test]
+fn either_agent_approval_rung_is_incomparable_across_variants() {
+    for rung in [AgentApproval::Deny, AgentApproval::Prompt] {
+        for other in [
+            CapabilityGrant::SystemMetadata,
+            CapabilityGrant::RecipeManage,
+            CapabilityGrant::AgentForward {
+                target_device_uuids: vec![],
+            },
+            CapabilityGrant::SshDial {
+                target_device_uuids: vec![],
+            },
+        ] {
+            assert!(
+                !agent(rung).is_at_most_as_permissive_as(&other),
+                "{rung:?} ≤ {other:?}"
+            );
+            assert!(
+                !other.is_at_most_as_permissive_as(&agent(rung)),
+                "{other:?} ≤ {rung:?}"
+            );
+        }
+    }
 }

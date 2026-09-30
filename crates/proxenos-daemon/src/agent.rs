@@ -597,7 +597,11 @@ impl AgentBroker {
         };
         if self
             .capabilities
-            .check(presence, &CapabilityGrant::AgentBrokering, context())
+            .check(
+                presence,
+                &CapabilityGrant::agent_brokering_presence(),
+                context(),
+            )
             .await
             .is_err()
         {

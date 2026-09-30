@@ -13,5 +13,7 @@ mod external_seam_proptest;
 mod fixtures;
 mod order_proptest;
 mod render_fixture;
+mod self_seat_proptest;
+mod self_seat_table;
 mod vectors;
 mod verify_table;

@@ -630,6 +630,41 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
     "ledger_unavailable",
     "prompt_unavailable",
     "grant_set_scope_mismatch",
+    // gortyn/phase-6: the four approval outcomes — LOCAL-ONLY, see
+    // [`LOCAL_ONLY_REASONS`].
+    "approval_timeout",
+    "approval_declined",
+    "approval_failed",
+    "approval_withdrawn",
+];
+
+/// The registered reasons only THIS seat can author (gortyn/phase-6, PRD
+/// decision 3): the four outcomes of an approval ask on the local agent door.
+/// **Append-only**, and a subset of [`GRANT_DENIAL_REASONS`] (so of
+/// [`AGENT_REQUEST_REASONS`] too).
+///
+/// Why they are local-only: an approval is asked only at the local door of the
+/// seat holding the enrolled factor, for that seat's own sandboxes (decision
+/// 2). The `proxenos/agent/1` tenant never prompts, and neither does admission
+/// or inference egress (decision 7), so no peer can honestly author one — and
+/// a forged `approval_declined` would read on the relaying seat's chain as a
+/// human's decision. So every relay of a PEER-authored reason refuses them,
+/// reading this ONE list so the relays cannot drift: the dialing seat's agent
+/// relay gate (`relayed_reason`, beside its `DOOR_AUTHORED_REASONS`) turns each
+/// into `unregistered_refusal_reason`, which keeps its accepted set at 36 while
+/// the registered set grows; and the fleet-SSH dial door (tag 102,
+/// `relayable_deny_reason`) does the same for a target's admission refusal,
+/// so it still relays exactly gortyn/1.1's twelve.
+///
+/// Scrape-proved (`local_only_reasons_are_exactly_the_approval_outcomes`): the
+/// list equals exactly the `approval_*` arms of `DenyReason::as_str`, so a fifth
+/// approval outcome cannot land unclassified, and the shared verify path
+/// constructs none of them.
+pub const LOCAL_ONLY_REASONS: &[&str] = &[
+    "approval_timeout",
+    "approval_declined",
+    "approval_failed",
+    "approval_withdrawn",
 ];
 
 /// Append-only `enforcement_point` discriminant set for
@@ -644,17 +679,20 @@ pub const GRANT_ENFORCEMENT_POINTS: &[&str] = &["inference_egress", "ssh_admissi
 /// string an `agent.request` row's `reason` can carry, on either seat.
 ///
 /// Three producers, one registry. The ssh-agent broker crate's own refusal
-/// vocabulary (34 strings, the union of four `as_str` tables and its literal
-/// refusal sites); the daemon door's `capability_denied`, which the broker
-/// never emits; and this phase's six, produced by the mesh tenant and by the
+/// vocabulary (38 strings, the union of four `as_str` tables and its literal
+/// refusal sites — among them all sixteen `DenyReason` strings, which a sign
+/// refusal relays); the daemon door's `capability_denied`, which the broker
+/// never emits; and gortyn/4.2's six, produced by the mesh tenant and by the
 /// dialing door's own mapping. Registering them HERE is what the dialing
 /// seat's relay gate reads: a remote reason is recorded verbatim iff it is in
-/// this array AND is not one the dialing door itself authors, and otherwise
-/// becomes the one fixed string `unregistered_refusal_reason` — so version
-/// skew stays visible, no remote-authored text enters the local chain, and no
-/// remote can write that seat's own verdict or its own account of the path
-/// (gortyn/4.4's amendment to P4-41; the excluded five are declared beside the
-/// gate as `DOOR_AUTHORED_REASONS`, leaving 36 accepted).
+/// this array AND is neither one the dialing door itself authors nor one only
+/// a local ask can author, and otherwise becomes the one fixed string
+/// `unregistered_refusal_reason` — so version skew stays visible, no
+/// remote-authored text enters the local chain, and no remote can write that
+/// seat's own verdict, its own account of the path, or a human's approval
+/// decision (gortyn/4.4's amendment to P4-41; the door's five are declared
+/// beside the gate as `DOOR_AUTHORED_REASONS`, and gortyn/phase-6 excludes the
+/// four [`LOCAL_ONLY_REASONS`], leaving 36 accepted of the 45).
 /// [`GRANT_DENIAL_REASONS`] is a strict subset of this array, so the gate does
 /// not consult it separately.
 ///
@@ -711,6 +749,13 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
     "unregistered_refusal_reason",
     "peer_unreachable",
     "stream_lost",
+    // gortyn/phase-6 — the four approval outcomes: grant-plane deny reasons
+    // like the twelve above, which the broker relays verbatim from a local
+    // verdict, and LOCAL-ONLY ([`LOCAL_ONLY_REASONS`]).
+    "approval_timeout",
+    "approval_declined",
+    "approval_failed",
+    "approval_withdrawn",
 ];
 
 /// The fixed gloss each [`AGENT_REQUEST_REASONS`] member carries into a
@@ -899,6 +944,26 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     (
         "stream_lost",
         "the connection to the key-holding seat was lost; retry on a new connection",
+    ),
+    // gortyn/6.4a: the four approval outcomes — verbatim from the PRD's drafted
+    // glosses (§The normative surface; `approval_failed` as the 6.0 session
+    // reworded it, true of every `factor_failure` value). Each ask spends a
+    // use, so none invites a blind retry loop. The operator re-voices them.
+    (
+        "approval_timeout",
+        "no operator approved within the timeout; retry later or ask your user",
+    ),
+    (
+        "approval_declined",
+        "the operator declined this request; do not retry without asking",
+    ),
+    (
+        "approval_failed",
+        "the approval factor did not approve this request; tell your user",
+    ),
+    (
+        "approval_withdrawn",
+        "withdrawn before an answer: the client disconnected or this seat is stopping; a retry asks again and spends another use",
     ),
 ];
 
@@ -1258,10 +1323,7 @@ mod tests {
                 reason: (*reason).to_string(),
                 class: "inference-egress".to_string(),
                 enforcement_point: "inference_egress".to_string(),
-                advisory: false,
-                peer_device_uuid: String::new(),
-                presenting_endpoint_id: String::new(),
-                suppressed: None,
+                ..Default::default()
             };
             let decoded = proxenos_proto::audit::GrantDeniedPayload::decode(
                 payload.encode_to_vec().as_slice(),
@@ -1269,6 +1331,174 @@ mod tests {
             .expect("decode GrantDeniedPayload");
             assert_eq!(&decoded.reason, reason);
         }
+    }
+
+    /// gortyn/phase-6 (P6-17): the runtime-approval appends keep their
+    /// PRESENCE through the wire. The load-bearing row is `counted` absent: a
+    /// `ledger_unavailable` on the approval path makes no claim about a spend
+    /// (Q01), so it must read back ABSENT — never as `false`, which would claim
+    /// "known unspent". `approved` likewise exists only where set (R2-Q05),
+    /// and `factor_failure` only on an `approval_failed` row.
+    #[test]
+    fn grant_approval_fields_round_trip_with_their_presence() {
+        use prost::Message;
+        use proxenos_proto::audit::{GrantAllowedPayload, GrantDeniedPayload};
+
+        let decode_denied =
+            |p: &GrantDeniedPayload| GrantDeniedPayload::decode(p.encode_to_vec().as_slice());
+
+        // A ledger fault at the spend: the grant named, `counted` ABSENT.
+        let ledger = GrantDeniedPayload {
+            reason: "ledger_unavailable".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            human_in_loop: Some(true),
+            grant_id: "github-push-mac-dev".into(),
+            counted: None,
+            approval_timeout_secs: Some(30),
+            approval_wait_ms: Some(0),
+            ..Default::default()
+        };
+        let back = decode_denied(&ledger).expect("decode");
+        assert_eq!(back.counted, None, "absent stays absent — never false");
+        assert_eq!(back.grant_id, "github-push-mac-dev");
+        assert_eq!(back.approval_wait_ms, Some(0), "a measured 0 ms survives");
+        assert_eq!(back.approved, None);
+        assert_eq!(back.factor_failure, None);
+        assert_eq!(back, ledger);
+
+        // A known unspent exit and a finite spend are the two PRESENT values.
+        for counted in [false, true] {
+            let row = GrantDeniedPayload {
+                reason: "approval_timeout".into(),
+                counted: Some(counted),
+                approval_backoff_secs: Some(60),
+                ..ledger.clone()
+            };
+            assert_eq!(decode_denied(&row).unwrap().counted, Some(counted));
+        }
+
+        // An approved-then-lapsed denial: the verifier's reason, the factor
+        // engaged, `approved` present and true.
+        let lapsed = GrantDeniedPayload {
+            reason: "no_matching_grant".into(),
+            counted: Some(true),
+            factor_kind: "macos_secure_enclave".into(),
+            factor_policy: "biometry_current_set".into(),
+            factor_key_fp: format!("sha256:{}", "ab".repeat(32)),
+            factor_registration: "seat_enrolled".into(),
+            approved: Some(true),
+            ..ledger.clone()
+        };
+        assert_eq!(decode_denied(&lapsed).unwrap(), lapsed);
+
+        // An exhausted (or erring) spend AFTER readiness (R2-Q05): the factor
+        // was engaged, so its fields are present, but nobody approved —
+        // `approved` stays ABSENT, never `false`, and the known-unspent exit
+        // keeps `counted` present and false.
+        let exhausted = GrantDeniedPayload {
+            reason: "budget_exhausted".into(),
+            counted: Some(false),
+            approved: None,
+            ..lapsed.clone()
+        };
+        let back = decode_denied(&exhausted).unwrap();
+        assert_eq!(back.approved, None, "engaged, never approved: absent");
+        assert_eq!(back.counted, Some(false));
+        assert_eq!(back.factor_kind, "macos_secure_enclave");
+        assert_eq!(back.factor_registration, "seat_enrolled");
+        assert_eq!(back, exhausted);
+
+        // A failed factor names which way it failed.
+        let failed = GrantDeniedPayload {
+            reason: "approval_failed".into(),
+            counted: Some(true),
+            factor_failure: Some("not_matched".into()),
+            ..lapsed.clone()
+        };
+        let back = decode_denied(&failed).unwrap();
+        assert_eq!(back.factor_failure.as_deref(), Some("not_matched"));
+        assert_eq!(back.approved, Some(true), "carried from the base row");
+
+        let allowed = GrantAllowedPayload {
+            grant_id: "github-push-mac-dev".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            counted: true,
+            human_in_loop: Some(true),
+            factor_kind: "macos_secure_enclave".into(),
+            factor_policy: "biometry_current_set".into(),
+            factor_key_fp: format!("sha256:{}", "cd".repeat(32)),
+            factor_registration: "seat_enrolled".into(),
+            approval_wait_ms: Some(877),
+            approval_timeout_secs: Some(30),
+            ..Default::default()
+        };
+        assert_eq!(
+            GrantAllowedPayload::decode(allowed.encode_to_vec().as_slice()).unwrap(),
+            allowed
+        );
+    }
+
+    /// gortyn/phase-6 (P6-17), the INERT half: a `grant.*` row that sets no
+    /// approval field — every row 6.4a writes — is BYTE-IDENTICAL to a
+    /// pre-phase-6 row, and a pre-phase-6 row reads back with every approval
+    /// field absent (a legacy denial's `counted` is `None`, not `false`). The
+    /// expected bytes are spelled out field by field, so an approval field that
+    /// started being emitted by default would change them.
+    #[test]
+    fn a_row_without_approval_fields_is_the_pre_phase_6_row() {
+        use prost::Message;
+        use proxenos_proto::audit::{GrantAllowedPayload, GrantDeniedPayload};
+
+        fn field(tag: u8, value: &str) -> Vec<u8> {
+            let mut out = vec![(tag << 3) | 2, u8::try_from(value.len()).unwrap()];
+            out.extend_from_slice(value.as_bytes());
+            out
+        }
+
+        let denied = GrantDeniedPayload {
+            reason: "prompt_unavailable".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            advisory: true,
+            ..Default::default()
+        };
+        let mut expected = field(1, "prompt_unavailable");
+        expected.extend(field(2, "ssh-signing"));
+        expected.extend(field(3, "ssh_signing"));
+        expected.extend([4 << 3, 1]); // advisory = true, a varint
+        assert_eq!(denied.encode_to_vec(), expected);
+        let back = GrantDeniedPayload::decode(expected.as_slice()).unwrap();
+        assert_eq!(
+            (
+                back.human_in_loop,
+                back.counted,
+                back.approved,
+                back.factor_failure,
+                back.approval_wait_ms,
+                back.approval_timeout_secs,
+                back.approval_backoff_secs,
+            ),
+            (None, None, None, None, None, None, None)
+        );
+        assert!(back.grant_id.is_empty() && back.factor_kind.is_empty());
+
+        let allowed = GrantAllowedPayload {
+            grant_id: "g-sign".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            counted: true,
+            ..Default::default()
+        };
+        let mut expected = field(1, "g-sign");
+        expected.extend(field(2, "ssh-signing"));
+        expected.extend(field(3, "ssh_signing"));
+        expected.extend([4 << 3, 1]); // counted = true
+        assert_eq!(allowed.encode_to_vec(), expected);
+        let back = GrantAllowedPayload::decode(expected.as_slice()).unwrap();
+        assert_eq!(back.human_in_loop, None);
+        assert_eq!(back.approval_timeout_secs, None);
     }
 
     /// The seven `AGENT_REQUEST_REASONS` entries the broker crate does NOT
@@ -1357,7 +1587,7 @@ mod tests {
         // string rides the hash chain.
         //
         // The anchor is the broker's TEST file rather than its source, and that
-        // is a deliberate second-best. The 34 strings are the union of four
+        // is a deliberate second-best. The 38 strings are the union of four
         // `as_str` tables and a handful of literal `Record::refused` sites, so
         // the source has no single anchor; landing one there would be a change
         // to the protocol-core crate, whose diff over gortyn/phase-4 must stay
@@ -1476,6 +1706,91 @@ mod tests {
              and in the GrantDeniedPayload comment block in \
              proto/audit_events.proto; renaming or removing one is forbidden by \
              the audit-stability invariant."
+        );
+    }
+
+    /// gortyn/phase-6 (P6-16): the local-only set is SCRAPE-PROVED, in two
+    /// halves, against `proxenos-grants`'s own source — the
+    /// `grant_denial_reasons_match_the_deny_reason_source` mould.
+    ///
+    /// 1. It equals exactly the `approval_*` arms of `DenyReason::as_str`: an
+    ///    approval outcome is the one kind of reason only a local ask can
+    ///    author, so a fifth one cannot land without being classified here —
+    ///    and a reason that is NOT an approval outcome cannot be excluded from
+    ///    a relay by accident.
+    /// 2. The shared verify path constructs none of them: outside the
+    ///    cosmetic `specificity` ranking, `verify.rs`'s production code never
+    ///    names a `DenyReason::Approval*` variant. `verify` is what a PEER's
+    ///    verdict runs (the tenant), so a peer's honest refusal can never
+    ///    carry one — the reason a relay may refuse them.
+    #[test]
+    fn local_only_reasons_are_exactly_the_approval_outcomes() {
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../proxenos-grants/src/verify.rs"
+        ))
+        .expect("read proxenos-grants/src/verify.rs for the local-only scrape")
+        .replace("\r\n", "\n");
+
+        let as_str = src
+            .split_once("    pub fn as_str(&self) -> &'static str {")
+            .expect("DenyReason::as_str not found — the scrape anchor moved")
+            .1
+            .split_once("\n    }")
+            .expect("as_str body is unclosed")
+            .0;
+        let approval_arms: std::collections::BTreeSet<&str> = as_str
+            .lines()
+            .filter_map(|line| line.trim().split_once("=> \""))
+            .filter_map(|(_, rest)| rest.split_once('"').map(|(s, _)| s))
+            .filter(|s| s.starts_with("approval_"))
+            .collect();
+        let local_only: std::collections::BTreeSet<&str> =
+            LOCAL_ONLY_REASONS.iter().copied().collect();
+        assert_eq!(
+            local_only.len(),
+            LOCAL_ONLY_REASONS.len(),
+            "LOCAL_ONLY_REASONS contains a duplicate"
+        );
+        assert_eq!(
+            approval_arms, local_only,
+            "LOCAL_ONLY_REASONS must be exactly DenyReason::as_str's approval_* \
+             arms: an approval outcome only a local ask can author must be \
+             excluded from every peer-reason relay, and nothing else may be"
+        );
+        assert_eq!(
+            local_only.len(),
+            4,
+            "the four approval outcomes (PRD decision 3, O1 RULED 2026-09-29)"
+        );
+        for reason in LOCAL_ONLY_REASONS {
+            assert!(
+                GRANT_DENIAL_REASONS.contains(reason),
+                "{reason} must be a registered grant.denied reason"
+            );
+            assert!(
+                AGENT_REQUEST_REASONS.contains(reason),
+                "{reason} must be a registered agent.request reason"
+            );
+        }
+
+        // Half 2: the production code, less the one function that only ranks.
+        let production = src
+            .split_once("\n#[cfg(test)]\nmod tests")
+            .map_or(src.as_str(), |(before, _)| before);
+        let (before, after) = production
+            .split_once("fn specificity(")
+            .expect("specificity not found — the scrape anchor moved");
+        let after = after
+            .split_once("\n}\n")
+            .expect("specificity has a closing brace")
+            .1;
+        let unranked = format!("{before}{after}");
+        assert!(
+            !unranked.contains("DenyReason::Approval"),
+            "the shared verify path must never construct an approval outcome: \
+             it is what a peer's verdict runs, and an approval reason on a \
+             peer's refusal is the forgery the relays refuse"
         );
     }
 

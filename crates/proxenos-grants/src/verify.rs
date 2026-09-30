@@ -15,6 +15,7 @@
 
 use proxenos_mesh_cert::{AuthorizedSet, CurrentGrantRecord, VerifiedGrantSet};
 
+use crate::approval::EnrolledFactor;
 use crate::binding::{Binding, SIGN_KIND_SSHSIG, SIGN_KIND_USERAUTH, decode_binding};
 use crate::ledger::GrantLedger;
 use crate::{GRANT_SET_FORWARD_SKEW_SECS, GrantClass, class_max_validity_secs};
@@ -181,9 +182,13 @@ pub enum DenyReason {
     /// for different operator responses, and collapsing them would report a
     /// database fault as a policy outcome.
     LedgerUnavailable,
-    /// A covering grant is marked human-in-loop, and no live factor channel
-    /// exists to ask (ADR 0029 decision 6). Registered from birth; it becomes
-    /// reachable behavior, not a format event, when that channel ships.
+    /// A covering grant is marked human-in-loop, and this request cannot ask
+    /// for its human (ADR 0029 decision 6): this seat, door, class or sandbox
+    /// cannot prompt (gortyn/phase-6 decision 3's sharpened meaning). [`verify`]
+    /// answers it for every such record — a peer through the
+    /// `proxenos/agent/1` tenant never prompts, nor does admission or inference
+    /// egress; the local door's [`self_seat_verify`] answers it only when no
+    /// factor is enrolled.
     PromptUnavailable,
     /// The installed set's OUTER scope names a different seat than the
     /// snapshot-proved local one. Distinct from
@@ -204,6 +209,28 @@ pub enum DenyReason {
     /// that is simply unowned. The vocabulary is shared with the verdict path
     /// on purpose: `grant.denied` has one reason set, not one per layer.
     SubjectUserUnknown,
+    /// Nobody approved within the approval timeout: the ask waited in its
+    /// line or on the sheet and no answer came (gortyn/phase-6, ADR 0034's
+    /// screenless tier).
+    ///
+    /// **This and the three below are LOCAL-ONLY** (PRD decision 3). Each is
+    /// the outcome of an ask on THIS seat's local agent door, decided after
+    /// the verdict by the ask's lifecycle — no verdict function in this module
+    /// returns one. The `proxenos/agent/1` tenant never prompts, so no peer can
+    /// honestly author one, and every relay of a peer-authored reason refuses
+    /// them (`proxenos_audit::LOCAL_ONLY_REASONS`).
+    ApprovalTimeout,
+    /// The human cancelled the approval sheet.
+    ApprovalDeclined,
+    /// The approval factor did not approve: its key was invalidated, biometry
+    /// was locked out or unavailable, the session was locked, the finger did
+    /// not match, or the helper was missing, crashed or answered a signature
+    /// that does not verify. WHICH one is the row's `factor_failure`.
+    ApprovalFailed,
+    /// The ask ended before its answer was read because the CALLER went away
+    /// or the SEAT is stopping — never the human. Which actor it was is the
+    /// connection's own close row.
+    ApprovalWithdrawn,
 }
 
 impl DenyReason {
@@ -222,6 +249,10 @@ impl DenyReason {
             Self::LedgerUnavailable => "ledger_unavailable",
             Self::PromptUnavailable => "prompt_unavailable",
             Self::GrantSetScopeMismatch => "grant_set_scope_mismatch",
+            Self::ApprovalTimeout => "approval_timeout",
+            Self::ApprovalDeclined => "approval_declined",
+            Self::ApprovalFailed => "approval_failed",
+            Self::ApprovalWithdrawn => "approval_withdrawn",
         }
     }
 }
@@ -258,12 +289,18 @@ fn specificity(reason: DenyReason) -> u8 {
         DenyReason::LedgerUnavailable => 6,
         // The set- and seat-level reasons are early returns that never enter
         // the candidate accumulation (SubjectUserUnknown never even reaches
-        // `verify`), so their rank is cosmetic — but the match stays exhaustive
-        // so a new variant cannot ship unranked.
+        // `verify`), and the four approval outcomes are decided by the local
+        // door's ask AFTER the verdict (gortyn/phase-6) — whose precedence is
+        // by stage, not by this rank. So their rank is cosmetic, but the match
+        // stays exhaustive so a new variant cannot ship unranked.
         DenyReason::NoGrantSet
         | DenyReason::GrantSetStale
         | DenyReason::GrantSetScopeMismatch
-        | DenyReason::SubjectUserUnknown => 7,
+        | DenyReason::SubjectUserUnknown
+        | DenyReason::ApprovalTimeout
+        | DenyReason::ApprovalDeclined
+        | DenyReason::ApprovalFailed
+        | DenyReason::ApprovalWithdrawn => 7,
     }
 }
 
@@ -460,11 +497,12 @@ fn standing_eligibility(
 /// the bindings of the records whose window has CLOSED.
 struct Candidates<'s> {
     current: Vec<(CurrentGrantRecord<'s>, Binding)>,
-    /// Bindings of records past `expires_at` — never of a SCHEDULED record
-    /// (`now < not_before`). "Your grant expired" is the right answer only for
-    /// a window that has ended; one that has not begun yet is, today, simply
-    /// no grant (gortyn/4.6 review F-52).
-    expired: Vec<Binding>,
+    /// Bindings of records past `expires_at`, beside each record's id — never
+    /// of a SCHEDULED record (`now < not_before`). "Your grant expired" is the
+    /// right answer only for a window that has ended; one that has not begun
+    /// yet is, today, simply no grant (gortyn/4.6 review F-52). The id is for
+    /// [`self_seat_recheck`], which asks about ONE record.
+    expired: Vec<(&'s str, Binding)>,
 }
 
 fn candidates<'s>(
@@ -507,7 +545,7 @@ fn candidates<'s>(
                 && let Some(at_start) = record.valid_at(record.not_before_unix())
                 && let Ok(b) = decode_binding(profile, at_start.binding())
             {
-                expired.push(b);
+                expired.push((record.grant_id(), b));
             }
             continue;
         };
@@ -614,11 +652,37 @@ pub fn set_freshness(
 /// order**. Without a fixed order, which budget burned would depend on
 /// iteration, and a standing uncounted grant could be shadowed by a counted
 /// sibling that silently spent a use to authorize what was already free.
+///
+/// The walk itself is `standing_walk`, shared with the local door's approval
+/// entry ([`self_seat_verify`], [`self_seat_spend`]) so that the two cannot
+/// disagree about gates, eligibility, order or spending (gortyn/phase-6). Here
+/// nothing is askable: a covering `human_in_loop` record is refused
+/// `prompt_unavailable`, as it always has been.
 pub async fn verify(
     op: &ClassOperation<'_>,
     ctx: &VerifyCtx<'_>,
     ledger: &dyn GrantLedger,
 ) -> Verdict {
+    match standing_walk(op, ctx, ledger, false).await {
+        Err(reason) => Verdict::Deny(reason),
+        Ok(Walk {
+            allowed: Some(allowed),
+            ..
+        }) => Verdict::Allow {
+            grant_id: allowed.grant_id,
+        },
+        Ok(walk) => Verdict::Deny(walk.worst),
+    }
+}
+
+/// The set- and seat-level gates, in [`verify`]'s order (steps 1 and 2 of its
+/// doc): staleness, the local seat's snapshot proof, the installed set's outer
+/// scope, and any operation-named peer's membership. Yields the proved local
+/// `device_uuid` — the only seat scope a record may name.
+fn set_and_seat_gates<'s>(
+    op: &ClassOperation<'_>,
+    ctx: &VerifyCtx<'s>,
+) -> Result<&'s str, DenyReason> {
     if let Some(set) = ctx.set
         && set_freshness(
             set.issued_at_unix(),
@@ -627,31 +691,98 @@ pub async fn verify(
         )
         .stale
     {
-        return Verdict::Deny(DenyReason::GrantSetStale);
+        return Err(DenyReason::GrantSetStale);
     }
     let Some(local_device_uuid) = local_device_uuid(ctx) else {
-        return Verdict::Deny(DenyReason::SubjectSeatNotMember);
+        return Err(DenyReason::SubjectSeatNotMember);
     };
     if !set_scope_binds_local(ctx, local_device_uuid) {
-        return Verdict::Deny(DenyReason::GrantSetScopeMismatch);
+        return Err(DenyReason::GrantSetScopeMismatch);
     }
     if !peer_is_member(op, ctx, local_device_uuid) {
-        return Verdict::Deny(DenyReason::PeerNotMember);
+        return Err(DenyReason::PeerNotMember);
     }
+    Ok(local_device_uuid)
+}
+
+/// A standing record's authorization, as [`standing_walk`] found it.
+struct StandingAllow {
+    grant_id: String,
+    /// A counted use was spent for it.
+    counted: bool,
+}
+
+/// What [`standing_walk`] found.
+struct Walk<'s> {
+    /// The standing record that authorized the operation; the walk stops there.
+    allowed: Option<StandingAllow>,
+    /// The most specific reason any candidate reached — [`verify`]'s answer
+    /// when nothing authorized.
+    worst: DenyReason,
+    /// The record whose SPEND produced `worst`, when `worst` is a spend
+    /// outcome (`budget_exhausted`, `ledger_unavailable`).
+    worst_grant: Option<String>,
+    /// Covering, in-window `human_in_loop` records set aside as ALLOWANCES
+    /// instead of refused — only when the walk ran `askable` — in the walk's
+    /// own spend order (uncounted first, then counted by id).
+    allowances: Vec<CurrentGrantRecord<'s>>,
+}
+
+impl Walk<'_> {
+    /// Fold a candidate's outcome into `worst`, remembering which record's
+    /// spend produced it. [`DenyReason::max_by`] keeps the earlier reason on a
+    /// tie, so the grant named is the FIRST in walk order to reach it.
+    fn note(&mut self, reason: DenyReason, spent_against: Option<&str>) {
+        let worst = self.worst.max_by(reason);
+        if worst != self.worst {
+            self.worst = worst;
+            self.worst_grant = spent_against.map(str::to_owned);
+        }
+    }
+
+    fn denial(self) -> SelfSeatDenial {
+        SelfSeatDenial {
+            reason: self.worst,
+            grant_id: self.worst_grant,
+        }
+    }
+}
+
+/// The ONE candidate walk: [`verify`]'s steps 1–5, standing records only.
+///
+/// Every covering record is judged in `verify`'s order and a standing one is
+/// spent exactly as `verify` spends it; the first that authorizes ends the
+/// walk. An exhausted or erring counted record falls through to the next
+/// candidate. When `askable`, a covering record whose ONLY bar is its
+/// `human_in_loop` mark (it passed the class window) is set aside in
+/// [`Walk::allowances`] rather than refused — so it is never spent here, and
+/// never contributes `prompt_unavailable`. Not `askable`, it is refused by
+/// name, as [`verify`] always has.
+///
+/// **Not cancellation-safe past the ledger await** (see [`verify`]).
+async fn standing_walk<'s>(
+    op: &ClassOperation<'_>,
+    ctx: &VerifyCtx<'s>,
+    ledger: &dyn GrantLedger,
+    askable: bool,
+) -> Result<Walk<'s>, DenyReason> {
+    let local_device_uuid = set_and_seat_gates(op, ctx)?;
     let Candidates {
         current: mut matched,
         expired,
-    } = match candidates(op, ctx, local_device_uuid) {
-        Ok(c) => c,
-        Err(reason) => return Verdict::Deny(reason),
-    };
+    } = candidates(op, ctx, local_device_uuid)?;
     let expired_covering = expired
         .iter()
-        .any(|binding| binding_covers(binding, op, local_device_uuid));
-    let mut worst = if expired_covering {
-        DenyReason::GrantExpired
-    } else {
-        DenyReason::NoMatchingGrant
+        .any(|(_, binding)| binding_covers(binding, op, local_device_uuid));
+    let mut walk = Walk {
+        allowed: None,
+        worst: if expired_covering {
+            DenyReason::GrantExpired
+        } else {
+            DenyReason::NoMatchingGrant
+        },
+        worst_grant: None,
+        allowances: Vec::new(),
     };
 
     matched.sort_by(|a, b| {
@@ -665,15 +796,24 @@ pub async fn verify(
         if !binding_covers(binding, op, local_device_uuid) {
             continue;
         }
-        if let Err(reason) = standing_eligibility(record, op.class()) {
-            worst = worst.max_by(reason);
-            continue;
+        match standing_eligibility(record, op.class()) {
+            Ok(()) => {}
+            Err(DenyReason::PromptUnavailable) if askable => {
+                walk.allowances.push(*record);
+                continue;
+            }
+            Err(reason) => {
+                walk.note(reason, None);
+                continue;
+            }
         }
         match record.use_count() {
             None => {
-                return Verdict::Allow {
+                walk.allowed = Some(StandingAllow {
                     grant_id: record.grant_id().to_owned(),
-                };
+                    counted: false,
+                });
+                return Ok(walk);
             }
             Some(limit) => match ledger
                 .try_spend(
@@ -685,18 +825,271 @@ pub async fn verify(
                 .await
             {
                 Ok(true) => {
-                    return Verdict::Allow {
+                    walk.allowed = Some(StandingAllow {
                         grant_id: record.grant_id().to_owned(),
-                    };
+                        counted: true,
+                    });
+                    return Ok(walk);
                 }
-                Ok(false) => worst = worst.max_by(DenyReason::BudgetExhausted),
+                Ok(false) => walk.note(DenyReason::BudgetExhausted, Some(record.grant_id())),
                 // A ledger that cannot be read cannot be known to have uses
                 // left, so a storage fault denies — but says so by its own name.
-                Err(_) => worst = worst.max_by(DenyReason::LedgerUnavailable),
+                Err(_) => walk.note(DenyReason::LedgerUnavailable, Some(record.grant_id())),
             },
         }
     }
-    Verdict::Deny(worst)
+    Ok(walk)
+}
+
+/// One `SIGN_REQUEST` on THIS seat's own local agent door, as the approval
+/// entry judges it (gortyn/phase-6, P6-15).
+///
+/// There is no requester field, and that is the point: the entry judges the
+/// seat's OWN request by construction ([`Requester::SelfSeat`]), so a peer's
+/// request cannot even be expressed to it. The `proxenos/agent/1` tenant,
+/// which never prompts, keeps [`verify`] (PRD decision 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelfSeatSign<'a> {
+    /// The signing key's OpenSSH `SHA256:…` fingerprint.
+    pub key_fp: &'a str,
+    /// What was asked for, with the context the door proved.
+    pub kind: SignKind<'a>,
+}
+
+impl<'a> SelfSeatSign<'a> {
+    fn op(&self) -> ClassOperation<'a> {
+        ClassOperation::SshSigning {
+            key_fp: self.key_fp,
+            requester: Requester::SelfSeat,
+            kind: self.kind,
+        }
+    }
+}
+
+/// Why the approval entry refused — and, when the reason is a SPEND outcome,
+/// which record's spend produced it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelfSeatDenial {
+    /// The verifier's reason. With no factor enrolled it is exactly what
+    /// [`verify`] answers for the same operation, context and ledger.
+    pub reason: DenyReason,
+    /// The record whose spend produced `reason`, when `reason` is
+    /// `budget_exhausted` or `ledger_unavailable`; `None` otherwise. On
+    /// `ledger_unavailable` the use may or may not have been consumed (Q01):
+    /// a row names the grant and makes no claim about the spend.
+    pub grant_id: Option<String>,
+}
+
+/// What [`self_seat_verify`] decided — the local door's classification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelfSeatVerdict {
+    /// A STANDING record authorized it, exactly as [`verify`] would have: no
+    /// ask, no sheet.
+    Standing {
+        /// The authorizing record — the audit and revocation reference.
+        grant_id: String,
+        /// Its counted use was spent.
+        counted: bool,
+    },
+    /// Only an allowance covers it, and an enrolled factor could approve:
+    /// the request needs a human. NOTHING was spent on any allowance.
+    NeedsApproval,
+    /// Refused.
+    Deny(SelfSeatDenial),
+}
+
+/// What [`self_seat_spend`] decided — the fresh spend-last call under the
+/// sheet permit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApprovalSpend {
+    /// A standing record authorizes it after all: no sheet.
+    Standing {
+        /// The authorizing record.
+        grant_id: String,
+        /// Its counted use was spent.
+        counted: bool,
+    },
+    /// "Spent, pending approval": the allowance this ask spends — one use when
+    /// `counted` (a finite budget), none for an unlimited one. The ask's sheet
+    /// and row name it.
+    Pending {
+        /// The allowance spent.
+        grant_id: String,
+        /// A finite budget's use was spent (`false` for an unlimited one).
+        counted: bool,
+    },
+    /// Refused.
+    Deny(SelfSeatDenial),
+}
+
+/// The local agent door's verdict, approval-aware (gortyn/phase-6, P6-15): the
+/// classification an ask starts from, AND the standing-first pass it repeats
+/// under the sheet permit before any helper starts (R2-Q01, R3-Q01).
+///
+/// [`verify`]'s own walk — the same gates, candidates, order and spends — with
+/// ONE difference: when `factors` holds an enrolled factor, a covering
+/// in-window `human_in_loop` record is set aside as an ALLOWANCE instead of
+/// refused `prompt_unavailable`. Then:
+/// - a standing record that authorizes (uncounted first, then counted, spent
+///   exactly as `verify` spends) → [`SelfSeatVerdict::Standing`]; an
+///   exhausted or erring counted record falls through, as in `verify`;
+/// - else, if an allowance covers → [`SelfSeatVerdict::NeedsApproval`],
+///   NOTHING spent on it. This pass spends counted STANDING records and never
+///   an allowance: no non-spending read can admit a counted standing record,
+///   whose authority is its spend;
+/// - else → `verify`'s reason.
+///
+/// **"Off" is structural** (review F14): with `factors` empty nothing is
+/// askable, and the answer — reason, spends and all — is exactly [`verify`]'s.
+/// The local door passes an empty set until the ask's lifecycle lands; there
+/// is no flag to forget. Every factor kind today is user-verified at endpoint
+/// scope (Touch ID on this seat), which is what satisfies `human_in_loop` for
+/// the seat's own request (decision 3); a weaker kind would need an appended
+/// loosening field, and would be filtered out here.
+///
+/// **Not cancellation-safe past the ledger await** (see [`verify`]).
+pub async fn self_seat_verify(
+    sign: &SelfSeatSign<'_>,
+    ctx: &VerifyCtx<'_>,
+    ledger: &dyn GrantLedger,
+    factors: &[EnrolledFactor],
+) -> SelfSeatVerdict {
+    let op = sign.op();
+    match standing_walk(&op, ctx, ledger, !factors.is_empty()).await {
+        Err(reason) => SelfSeatVerdict::Deny(SelfSeatDenial {
+            reason,
+            grant_id: None,
+        }),
+        Ok(Walk {
+            allowed: Some(allowed),
+            ..
+        }) => SelfSeatVerdict::Standing {
+            grant_id: allowed.grant_id,
+            counted: allowed.counted,
+        },
+        Ok(walk) if !walk.allowances.is_empty() => SelfSeatVerdict::NeedsApproval,
+        Ok(walk) => SelfSeatVerdict::Deny(walk.denial()),
+    }
+}
+
+/// The fresh spend-last call (gortyn/phase-6, P6-15; Q04, R2-Q01 to R2-Q03,
+/// R3-Q01): run under the sheet permit AFTER the factor reported it can ask,
+/// against the LIVE set — nothing from the classification is carried over.
+///
+/// Standing-first again, exactly as [`self_seat_verify`]: a standing record
+/// that authorizes now ends the ask with no sheet
+/// ([`ApprovalSpend::Standing`]). Otherwise the allowances, in `verify`'s
+/// spend order — unlimited first, then counted by id: an unlimited one
+/// authorizes with no ledger call (`counted: false`); a counted one is spent
+/// atomically (`counted: true`); an exhausted one reports `budget_exhausted`
+/// and an erring one `ledger_unavailable` — the spend's own result, recorded
+/// first (R2-Q03) — and the next is tried. A different allowance that now
+/// covers is the one spent.
+///
+/// With `factors` empty nothing is askable, and the answer is [`verify`]'s.
+///
+/// **Not cancellation-safe past the ledger await** (see [`verify`]): the
+/// caller holds a withdrawal or a deadline until this returns.
+pub async fn self_seat_spend(
+    sign: &SelfSeatSign<'_>,
+    ctx: &VerifyCtx<'_>,
+    ledger: &dyn GrantLedger,
+    factors: &[EnrolledFactor],
+) -> ApprovalSpend {
+    let op = sign.op();
+    let mut walk = match standing_walk(&op, ctx, ledger, !factors.is_empty()).await {
+        Err(reason) => {
+            return ApprovalSpend::Deny(SelfSeatDenial {
+                reason,
+                grant_id: None,
+            });
+        }
+        Ok(walk) => walk,
+    };
+    if let Some(allowed) = walk.allowed.take() {
+        return ApprovalSpend::Standing {
+            grant_id: allowed.grant_id,
+            counted: allowed.counted,
+        };
+    }
+    for record in std::mem::take(&mut walk.allowances) {
+        let Some(limit) = record.use_count() else {
+            return ApprovalSpend::Pending {
+                grant_id: record.grant_id().to_owned(),
+                counted: false,
+            };
+        };
+        match ledger
+            .try_spend(
+                record.grant_id(),
+                limit,
+                ctx.now_unix,
+                record.expires_at_unix(),
+            )
+            .await
+        {
+            Ok(true) => {
+                return ApprovalSpend::Pending {
+                    grant_id: record.grant_id().to_owned(),
+                    counted: true,
+                };
+            }
+            Ok(false) => walk.note(DenyReason::BudgetExhausted, Some(record.grant_id())),
+            Err(_) => walk.note(DenyReason::LedgerUnavailable, Some(record.grant_id())),
+        }
+    }
+    ApprovalSpend::Deny(walk.denial())
+}
+
+/// The post-answer check (gortyn/phase-6, P6-15; R2-Q02): after a human
+/// approved, does the SPENT record still authorize THIS operation in the live
+/// context? Synchronous — no await between the answer and this read —
+/// non-spending, and it never selects another record.
+///
+/// The verifier's full non-spending check, in [`verify`]'s order: a stale set
+/// is `grant_set_stale`; a failed snapshot proof of this seat,
+/// `subject_seat_not_member` (the seat's own request names no peer to check);
+/// a set scoped to another seat, `grant_set_scope_mismatch`; no set,
+/// `no_grant_set`. Then for `grant_id` ONLY: missing, another class, seat or
+/// subject, a window not yet open, an undecodable binding, or one that no
+/// longer covers this operation — `no_matching_grant`; a window that has
+/// ended — `grant_expired`, but only when the record otherwise covers this
+/// operation; a covering record over its class window ceiling —
+/// `class_window_exceeded`. The verified factor is what the record's
+/// `human_in_loop` asks for, so it is not judged again; the budget was spent
+/// already, so it is not read.
+///
+/// Not [`covered`]: that read skips staleness, and refuses a `human_in_loop`
+/// record outright.
+pub fn self_seat_recheck(
+    sign: &SelfSeatSign<'_>,
+    ctx: &VerifyCtx<'_>,
+    grant_id: &str,
+) -> Result<(), DenyReason> {
+    let op = sign.op();
+    let local_device_uuid = set_and_seat_gates(&op, ctx)?;
+    let Candidates { current, expired } = candidates(&op, ctx, local_device_uuid)?;
+    if let Some((record, binding)) = current
+        .iter()
+        .find(|(record, _)| record.grant_id() == grant_id)
+    {
+        if !binding_covers(binding, &op, local_device_uuid) {
+            return Err(DenyReason::NoMatchingGrant);
+        }
+        // Past the class window, the only bar `standing_eligibility` knows is
+        // the `human_in_loop` mark — which the verified factor satisfies.
+        if standing_eligibility(record, op.class()) == Err(DenyReason::ClassWindowExceeded) {
+            return Err(DenyReason::ClassWindowExceeded);
+        }
+        return Ok(());
+    }
+    if expired
+        .iter()
+        .any(|(id, binding)| *id == grant_id && binding_covers(binding, &op, local_device_uuid))
+    {
+        return Err(DenyReason::GrantExpired);
+    }
+    Err(DenyReason::NoMatchingGrant)
 }
 
 impl DenyReason {
@@ -845,7 +1238,7 @@ fn signing_records_for(
         expired,
     } = candidates(&op, ctx, local)?;
     let mut found = SigningRecordsNaming {
-        named_by_expired: expired.iter().any(|binding| {
+        named_by_expired: expired.iter().any(|(_, binding)| {
             matches!(binding, Binding::SshSigningV1(binding)
                 if signing_requester_covered(binding, requester, local))
         }),
