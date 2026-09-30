@@ -1,7 +1,7 @@
 {
   "file": "docs/prds/gortyn/phase-4-mesh-agent-forwarding.md",
   "id_pattern": "P4-\\d+[a-z]?|SR-\\d+",
-  "require_registered": "^M[45]\\.\\d+[a-z]?\\.jsonl$",
+  "require_registered": "^M[456]\\.\\d+[a-z]?\\.jsonl$",
   "records": {
     "M4.1": { "anchor": "*Close texts (2026-09-17, gortyn/4.1 — " },
     "M4.2": { "anchor": "**4.2 — the key-holding seat**" },
@@ -12,6 +12,7 @@
     "M5.1": { "file": "docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md", "id_pattern": "P5-\\d+[a-z]?", "anchor": "*Close texts (2026-09-28, gortyn/5.1 — " },
     "M5.2": { "file": "docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md", "id_pattern": "P5-\\d+[a-z]?", "anchor": "*Close texts (2026-09-28, gortyn/5.2 — " },
     "M5.3": { "file": "docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md", "id_pattern": "P5-\\d+[a-z]?", "anchor": "*Close texts (2026-09-28, gortyn/5.3 — ", "end": "**Fleet-ops window**" },
-    "M5.4": { "file": "docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md", "id_pattern": "P5-\\d+[a-z]?", "anchor": "*Close texts (2026-09-28, gortyn/5.4 — " }
+    "M5.4": { "file": "docs/prds/gortyn/phase-5-sandbox-mesh-ssh.md", "id_pattern": "P5-\\d+[a-z]?", "anchor": "*Close texts (2026-09-28, gortyn/5.4 — " },
+    "M6.0": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "G\\d+", "anchor": "*Close texts (2026-09-29, gortyn/6.0 — ", "end": "### Numbered normative items" }
   }
 }
