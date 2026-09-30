@@ -633,6 +633,25 @@ ruled one at a time. The kickoff's question number is in brackets.
          without an approval — superseding Q04's "no streak step". A fresh
          STANDING allow under the permit neither advances nor resets it: it
          is not a human approval.
+     - *Amended 2026-09-29 (Codex round 3's R3-Q01; the operator's
+       ruling).* **The classification under the permit is the entry's
+       ordinary standing-first pass**, run again: it spends COUNTED standing
+       records exactly as today and never the allowance. "Without spending"
+       above means "without spending the allowance": no non-spending read
+       can admit a counted standing record, whose authority is its spend
+       (`verify.rs:656-697`; the ledger seam has no read). An uncounted
+       standing record, or a counted one whose spend succeeds, allows — no
+       helper, the permit released at once, the streak untouched (R2-Q04).
+       A counted standing record that is exhausted or errs FALLS THROUGH, as
+       `verify` does, to the next candidate: an allowance that still covers
+       goes on to readiness and its own fresh spend (R2-Q03 applies to that
+       spend); with nothing covering, the verifier's worst reason, no
+       allowance spent, and the streak advances (it held the permit). The
+       permit is held throughout; a standing spend is one ledger call,
+       bounded by `SPEND_TIMEOUT` (10 s). Standing coverage that appears
+       during readiness is caught by the spend-last call's own standing-first
+       order: a standing allow there dismisses the helper and the sign
+       proceeds.
      - `Verdict` stays unchanged for inference egress, admission and the
        tenant. At `7f86d69b`, four production matches consume it (eight arms):
        `kernel/src/grant_plane.rs:633`, `daemon/src/grants/signing.rs:428`,
@@ -1052,10 +1071,13 @@ enrolled):
    denies `approval_withdrawn`, `counted = false` (O1).
 4. **Readiness** (review F1). On acquiring the permit, proxd checks
    withdrawal, then the deadline (decision 3, Q03); either ends the ask
-   unspent. It then re-classifies against the live set without spending
-   (R2-Q01): standing coverage now → the sign proceeds with no helper; no
-   coverage → the verifier's reason, nothing spent. Only an allowance-only
-   request goes on. proxd spawns `proxenos-approval sign`, which answers
+   unspent. It then re-runs the entry's standing-first pass against the live
+   set (R2-Q01, R3-Q01): it spends counted standing records as today and
+   never the allowance. A standing allow → the sign proceeds with no helper;
+   an exhausted or erring counted standing record falls through; no
+   coverage → the verifier's reason, the allowance unspent. Only a request
+   an allowance still covers goes on. proxd spawns `proxenos-approval sign`,
+   which answers
    `ready` once its key loads and LocalAuthentication can evaluate, or a
    typed fault → `approval_failed`, nothing spent. After `ready`, it checks
    withdrawal and the deadline again (review G5, O1): either ends the ask
@@ -1633,10 +1655,13 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     spend and "spent, pending approval". `Verdict` and every other caller are
     unchanged. The call under the permit is FRESH against the live set;
     nothing from classification is carried but the enqueue deadline (Q04).
-    Two non-spending reads (R2-Q01, R2-Q02): a CLASSIFICATION under the
-    permit, before any helper starts; and, after the answer, the verifier's
-    full check of this operation against the spent record (membership,
-    scope, subject, seat, window, binding) in the live context.
+    Two more reads: a CLASSIFICATION under the permit, before any helper
+    starts, which is the entry's own standing-first pass — it spends counted
+    standing records as today and never the allowance, and an exhausted or
+    erring standing record falls through (R2-Q01, R3-Q01); and, after the
+    answer, the verifier's full NON-spending check of this operation against
+    the spent record (membership, scope, subject, seat, window, binding) in
+    the live context (R2-Q02).
   - The post-answer check keeps `GrantPlane`'s context assembly and the
     verifier's order (`grant_plane.rs:617-633`, `verify.rs:617-699`): an
     unknown owner is `subject_user_unknown`; a missing or invalid local
@@ -1719,8 +1744,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
 - **P6-20 — the count-asks orchestration.**
   - Classify → the sandbox's line → the daemon-wide permit (one sheet
     daemon-wide; round-robin across sandboxes, H1; the timeout from enqueue,
-    over both waits) → withdrawal/deadline check → fresh non-spending
-    classification (R2-Q01) → readiness (the helper's `ready`) → another
+    over both waits) → withdrawal/deadline check → the fresh standing-first
+    classification, which never spends the allowance (R2-Q01, R3-Q01) →
+    readiness (the helper's `ready`) → another
     deadline check → fresh spend-last entry → request + sheet → signature
     verify + the full post-answer check (R2-Q02) → row. A queued timeout,
     a withdrawal before the spend (O1), an expired deadline at the permit or
@@ -1780,7 +1806,13 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     allowance revoked or expired while its ask is queued → the verifier's
     reason, nothing spent, the streak ADVANCED (R2-Q04); a standing record
     installed while queued → allowed with no sheet and NO helper started,
-    even with the helper missing (R2-Q01), the streak unchanged; a same-id
+    even with the helper missing (R2-Q01), the streak unchanged; R3-Q01: a
+    finite standing record installed while queued → its use spent, no
+    helper; an EXHAUSTED counted standing record plus a covering allowance →
+    falls through to readiness and the sheet; a standing ledger error plus
+    a covering allowance → falls through likewise; standing coverage that
+    appears during readiness → the helper dismissed, the sign proceeds; a
+    same-id
     narrowing that drops this destination during the sheet, then an
     approval → the verifier's reason, marked approved (R2-Q02); the
     enforcing seat's membership removed during the sheet, likewise; EOF
@@ -2076,7 +2108,9 @@ amendments, and the invariants delta.
   > spend remains counted if the deadline or withdrawal prevents the sheet.
   > A spend that errs or finds exhaustion keeps its own reason ahead of a
   > retained withdrawal or deadline (R2-Q03). Classification runs afresh
-  > under the permit before starting the helper, and the spend-last call
+  > under the permit before starting the helper — the entry's standing-first
+  > pass, spending counted standing records as today and never the
+  > allowance (R3-Q01) — and the spend-last call
   > re-reads the live set after readiness (R2-Q01). A valid helper answer is
   > followed synchronously by the full non-spending check against the spent
   > record in the live context; a failing check denies with the verifier's
@@ -2907,6 +2941,25 @@ commit (`7c74c9be`) after the driving session checked each tree citation.
    and decision 6 (dated), the thesis, P6-7, P6-14, P6-26, the drafted
    failure line, G7, P6-3, arm 8, the data inventory, §Open O6,
    `future/0170`, `future/0171`.
+
+### Codex round 3 — 2026-09-29 (GPT-6 Astra, against `d58bf6c3`)
+
+**Verdict: BLOCK**, on one question. Codex's corrections — the round-2
+answers carried to their remaining live sites, the exact post-answer
+reasons, factor-field presence from readiness, `audit` classification
+without a permit — landed as one commit (`7a70cb0c`) after the driving
+session checked the new citations.
+
+**The operator's ruling:**
+1. **R3-Q01 — the classification under the permit is the entry's own
+   standing-first pass.** A non-spending read cannot admit a counted
+   standing record, whose authority is its spend. So the pass spends
+   counted standing records exactly as today and never the allowance; an
+   exhausted or erring standing record falls through, as `verify` does, to
+   a covering allowance (readiness, then its own spend) or to the
+   verifier's worst reason; the permit is held throughout. Where it
+   landed: decision 5 (dated), the flow's step 4, P6-15, P6-20, P6-21, the
+   drafted invariant text.
 
 ## References
 
