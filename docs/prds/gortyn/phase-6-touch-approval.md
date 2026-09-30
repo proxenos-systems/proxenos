@@ -1457,7 +1457,7 @@ is additive under the same table.
 | **6.1 the factor, INERT** | `proxenos-approval` promoted from the spike; the request encoding + verify; the enrollment file; the factor-kind set; the `[approval]` keys; shipping in three channels. No verdict change | P6-1…P6-6; `M6.1.jsonl` |
 | **6.2 legibility** | The comment pointer (inert until 6.4c); the notice content and glosses; delivery on the container tier and the VM tiers (tag 18, image rebuilds) | P6-7…P6-10; `M6.2.jsonl` |
 | **6.3 surfaces** | The ruled `GrantDiff.swift` edit + the tripwire; `allowance new \| reissue`; the app cue; the operator docs. Disjoint from the Rust core | P6-11…P6-14; `M6.3.jsonl` |
-| **6.4a the verdict vocabulary, INERT** | The SelfSeat entry with no enrolled factor passed in (so it answers as today); the reasons + local-only exclusion; the audit appends; the tag-28 axis + recipe field; tenant pins. Needs no helper (O4) | P6-15…P6-19; `M6.4.jsonl` (its half) |
+| **6.4a the verdict vocabulary, INERT** | The SelfSeat entry with no enrolled factor passed in (so it answers as today); the reasons + local-only exclusion; the audit appends; the tag-28 axis + recipe field; tenant pins. Needs no helper (O4) | P6-15…P6-19; `M6.4.jsonl` (its half) — *calibrated 2026-09-30 (6.4a): `results/M6.4a.jsonl`; the record grammar is one object per file, so 6.4b and 6.4c keep `M6.4b` and `M6.4c`* |
 | **6.4b the ask's lifecycle, DARK** | The count-asks orchestration (the line, the backoff, the permit, the classification, readiness, the spend, the sheet, the post-answer check); cancellation, EOF, shutdown; posture. Proved against the fake helper; the door does not route to it yet | P6-20, P6-21, P6-23; `M6.4.jsonl` (its 6.4b part) |
 | **6.4c the door goes live** | The door's axis read; coverage + the listing and pointer wired; the sheet text; the door routed to 6.4b's orchestration. **Ship gate (6.4b + 6.4c): a code-complete security review of the integrated diff (Fable), findings dispositioned, before any fleet work** | P6-22, P6-24; `M6.4.jsonl` (its 6.4c part) |
 | **6.5 ceremony + evaluate + close** | The fleet-ops window (phone app first, enroll, the first allowances); the flagship at `on` on mac-dev; the normative text; `0.29.0`; `tools/release/verify-close.sh 0.29.0` exits 0 | P6-25…P6-27; `M6-fleet-ops.md`, `M6.5.jsonl` + `M6.5-real-fleet.md` |
@@ -2057,6 +2057,204 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     withheld from peers; `retains_key` stays standing-only.
   - *Pin:* the tenant tests, and the splice: route a peer to the approval
     entry → red.
+
+*Close texts (2026-09-30, gortyn/6.4a — the verdict vocabulary, INERT; built
+unattended overnight on sub-PR #443 (`gortyn/6.4a-verdict`), the plan greenlit
+PROCEED by the gortyn-arbiter, whose rulings on calls A–G are in the PR.
+Evidence [`results/M6.4a.jsonl`](results/M6.4a.jsonl), one object per file, so
+6.4b and 6.4c keep their own (`M6.4b`, `M6.4c`); the `M6.4` mentions further
+down read as the range. Splice run ids: panoptest `discriminate` runs on the
+code head `2fe67f10`, each `kind: met`, each run's failing set checked
+against the tests it names; after that head, `33306fa5` added one audit test
+row and the splices' shrunk proptest seeds, and no production code changed.
+Q1 is answered in P6-15, Q2 and Q4 in P6-18, Q3 in P6-17.*
+
+- **P6-15 — the SelfSeat approval entry.** Shipped (`38e887e3`; the door's
+  wiring `b232a3db`; a rustdoc fix `2fe67f10`). `verify`'s candidate loop is
+  lifted, unchanged in behaviour, into ONE private walk that `verify` and the
+  entry share, so the two cannot disagree about gates, eligibility, order or
+  spends, and "an empty factor set answers exactly as `verify`" holds by
+  construction. Q1: new types beside `Verdict`, which keeps its production
+  matches untouched. `SelfSeatSign { key_fp, kind }` has no requester field,
+  so a peer's request cannot be expressed to the entry.
+  `self_seat_verify(&SelfSeatSign, &VerifyCtx, &dyn GrantLedger,
+  &[EnrolledFactor]) -> SelfSeatVerdict` (`Standing { grant_id, counted }`,
+  `NeedsApproval`, `Deny(SelfSeatDenial)`) is the standing-first pass for BOTH
+  classification reads, before the queue and under the permit: it spends
+  counted standing records as `verify` does and never an allowance.
+  `self_seat_spend(..) -> ApprovalSpend` (`Standing`, `Pending { grant_id,
+  counted }`, `Deny`) is the fresh spend-last call (Q04): nothing carried from
+  classification, allowances unlimited first then counted by id, the spend's
+  own result first (R2-Q03). `self_seat_recheck(&SelfSeatSign, &VerifyCtx,
+  grant_id) -> Result<(), DenyReason>` is the post-answer check (R2-Q02):
+  synchronous, non-spending, the spent id only, in `verify`'s order and
+  reasons. `SelfSeatDenial { reason, grant_id }` names the record whose spend
+  produced `budget_exhausted` or `ledger_unavailable` (Q01's `grant_id`).
+  `GrantPlane::{self_seat_verify, self_seat_spend, self_seat_recheck}`
+  assemble the ONE context; the daemon builds no `VerifyCtx`. The set is 6.1's
+  `proxenos_grants::approval::EnrolledFactor`. Differs from the spec in three
+  decided details. The local door is already ROUTED through the entry with
+  an empty set (`NO_ENROLLED_FACTORS`; arbiter call A): the routing keys on
+  the requester TYPE, never on whether a snapshot came with the request, and
+  `NeedsApproval`, unreachable while the set is empty, maps to
+  `prompt_unavailable`. `candidates()`'s expired list now carries each
+  record's id, so the recheck's `grant_expired` is for the spent id only. The
+  two classification reads are one function called twice. Pinned by
+  `verify_table` (every row unchanged); `self_seat_table` (22 cases: the
+  order, the fall-throughs, the spend call, and each recheck reason,
+  including a lost seat against a misaddressed set and a narrowed binding
+  against an expired window); `self_seat_proptest` (512 cases, three
+  properties against an independent oracle: with no factor the entry IS
+  `verify`, reasons and ledger counts alike; the classification and the
+  spend call match the oracle); the plane's
+  `the_self_seat_entry_answers_in_the_planes_context`,
+  `the_self_seat_entry_denies_before_any_context_like_verify` and
+  `the_self_seat_entry_reads_the_effective_staleness_ceiling`; and the door's
+  `the_seats_own_allowance_only_request_is_prompt_unavailable_as_before`.
+  DISCRIMINATED: an empty set treated as askable, in the classification
+  (run `20260930-102251Z-88716-000000`) and in the spend call (run
+  `20260930-102300Z-89005-000000`); the classification spending the
+  allowance (run `20260930-102309Z-89231-000000`); the recheck skipping
+  staleness (run `20260930-102318Z-89453-000000`), choosing by coverage
+  instead of by id (run `20260930-102327Z-89746-000000`), calling an
+  uncovered expired id `grant_expired` (run
+  `20260930-102350Z-90488-000000`), and ignoring the class ceiling (run
+  `20260930-102357Z-90692-000000`); the spend call taking counted
+  allowances first (run `20260930-102333Z-89963-000000`) and skipping
+  standing-first (run `20260930-102342Z-90182-000000`). The door's routing
+  through the entry cannot be observed while the set is empty, by
+  construction.
+- **P6-16 — the four reasons, local-only.** Shipped (`4fefc253`, `b75b2da4`;
+  the glosses in the merge `35b87835`). `DenyReason::{ApprovalTimeout,
+  ApprovalDeclined, ApprovalFailed, ApprovalWithdrawn}` (`approval_timeout`
+  … `approval_withdrawn`) rank in `specificity`'s cosmetic group: the verdict
+  never accumulates them, since the ask decides them after it.
+  `GRANT_DENIAL_REASONS` 12 → 16, `AGENT_REQUEST_REASONS` 41 → 45, the proto
+  comment "exactly the sixteen", the broker's REASONS 34 → 38 and its
+  sixteen-row deny table, `mesh_agent.rs`'s budget arithmetic (45 × 4 × 2 ×
+  1440), and every prose count in `invariants.md` and
+  `.claude/rules/mesh.md`. `proxenos_audit::LOCAL_ONLY_REASONS` (the four) is
+  the second exclusion list, read by BOTH peer-reason relays: the agent relay
+  gate still accepts 36 of 45 (45 − 5 door-authored − 4 local-only). 6.2
+  merged first, so the merge added the four `AGENT_REFUSAL_GLOSSES` entries
+  verbatim from §The normative surface (`approval_failed` as the 6.0 session
+  amended it). Differs from the spec: the tag-102 ssh-dial relay
+  (`relayable_deny_reason`) refuses the four too, the ruled local-only
+  property applied at a second relay the PRD did not enumerate (arbiter call
+  B). Admission never prompts, so a target's `approval_*` is a lie; that
+  relay still passes exactly gortyn/1.1's twelve, and `invariants.md` and
+  `.claude/rules/mesh.md` state the rule, not only the count. The set lives in
+  `proxenos-audit`, so the two relays read one const (call C). Pinned by
+  `local_only_reasons_are_exactly_the_approval_outcomes` (the set equals the
+  `approval_*` arms of `DenyReason::as_str`, scraped, and `verify.rs`'s
+  production code constructs none of them), `the_relay_gate_table`,
+  `a_remote_approval_outcome_is_recorded_as_unregistered_never_as_a_decision`,
+  `refused_reason_relay_is_registry_gated` (the four become the fixed token;
+  exactly twelve relay),
+  `the_relay_gate_excludes_exactly_the_reasons_this_door_authors` (the width,
+  36), and 6.2's compile-time gloss bijection with its twin
+  `agent_refusal_glosses_cover_every_registered_reason`. DISCRIMINATED: the
+  agent gate's exclusion dropped (run `20260930-102403Z-90882-000000`, the
+  end-to-end pin; run `20260930-102920Z-96381-000000`, the gate table; the
+  width scrape stays green under it by design, since it pins the partition,
+  not the gate); the dial relay's exclusion dropped (run
+  `20260930-102410Z-91160-000000`); a local-only set without
+  `approval_withdrawn` (run `20260930-102418Z-91362-000000`); `verify`
+  constructing an approval reason (run `20260930-102438Z-91788-000000`); and
+  a reason without its gloss, which fails to compile (`E0080`, the
+  bijection's own message).
+- **P6-17 — the audit appends.** Shipped (`514ec550`; one test row
+  `33306fa5`). Q3, the next free numbers on each payload:
+  `GrantAllowedPayload` 7 `optional bool human_in_loop`, 8 `string
+  factor_kind`, 9 `string factor_policy`, 10 `string factor_key_fp`, 11
+  `string factor_registration`, 12 `optional uint64 approval_wait_ms`, 13
+  `optional uint32 approval_timeout_secs`; `GrantDeniedPayload` the same
+  seven at 8–14, then 15 `string grant_id`, 16 `optional bool counted`, 17
+  `optional uint32 approval_backoff_secs`, 18 `optional bool approved`, 19
+  `optional string factor_failure`. The four factor strings and `grant_id`
+  are plain, since `""` is never a legal value; a measured 0 ms wait is
+  meaningful, so `approval_wait_ms` is `optional`. No `approval_steal_focus`
+  (O7). Kinds stay 60. No existing row literal sets a new field, so every row
+  6.4a writes is byte-identical to today's; the test client renders the new
+  fields with their presence (`null`, never a default). Differs from the
+  spec: nothing. Pinned by
+  `grant_approval_fields_round_trip_with_their_presence` (a
+  `ledger_unavailable` denial's `counted` round-trips ABSENT; `approved`
+  exists only where set; an exhausted spend after readiness keeps its factor
+  fields with `approved` absent),
+  `a_row_without_approval_fields_is_the_pre_phase_6_row`,
+  `decode_payload_renders_grant_verdict_kinds`,
+  `proto_audited_markers_match_registered_kinds` (60), and the door's
+  full-row equality. DISCRIMINATED: the renderer reading an absent `counted`
+  as `false` (run `20260930-102504Z-92304-000000`); a 6.4a verdict row
+  gaining an approval field (run `20260930-102526Z-92723-000000`).
+- **P6-18 — the tag-28 axis and the recipe field.** Shipped (`02d2a322`, the
+  axis; `6102cf54`, recipe field 27 and the app's carry; `7f61d8cf`, the
+  CLI). Q2: tag 28 is `AgentBrokeringGrant agent_brokering = 28`, in place,
+  with `enum AgentApprovalProto { AGENT_APPROVAL_DENY = 0;
+  AGENT_APPROVAL_PROMPT = 1; }` and `AgentApprovalProto approval = 1`, no
+  `optional`: absent and `deny` are ONE meaning, so zero is the answer, not a
+  default hiding one. A `deny` grant encodes byte-identical to the legacy
+  unit blob, an old blob decodes `deny`, and an unknown rung fails decode
+  CLOSED. `CapabilityGrant::AgentBrokering { approval: AgentApproval }`,
+  `deny < prompt`; `grant_kind_str` is unchanged. Q4 (O2), just the axis:
+  `CapabilityCheckPass::agent_approval() -> Option<AgentApproval>` reports
+  the HELD grant's rung from the one judgment; the constructor stays private
+  (the `compile_fail` doctest follows the new field), with no probe and no
+  later read. Recipe field 27, `proxenos.capabilities.v1.AgentApprovalProto
+  agent_approval = 27`: `deny` encodes ABSENT, so every existing
+  `content_hash` holds; `prompt` is refused without `agent_brokering` and
+  beside `agent_forward_target`, and an unknown rung at decode, by the
+  daemon at registration and not only client-side. `recipe_launch`
+  pre-issues exactly the recipe's rung; raw create requires presence, which
+  either rung satisfies, and keeps the supplied capability. The app carries
+  the axis in `RecipeView` for round-trip fidelity, with no editor control
+  (call E); `recipe register --agent-approval deny|prompt`; a CHANGELOG line
+  saying it is inert until the phase lands. Differs from the spec: nothing
+  beyond the Q2 and Q4 answers. Pinned by
+  `the_tag_28_axis_is_in_place_and_every_old_reading_narrows`,
+  `the_approval_rung_strings_are_one_mapping`,
+  `the_agent_approval_axis_orders_deny_below_prompt` and
+  `either_agent_approval_rung_is_incomparable_across_variants` (the table),
+  `agent_approval_axis_is_a_total_order_with_deny_at_the_bottom` (the
+  proptest),
+  `one_presence_check_reports_the_held_approval_rung_without_a_probe`,
+  `a_deny_grant_neither_satisfies_nor_attenuates_to_prompt`,
+  `a_descriptor_without_field_27_decodes_deny_and_hashes_unchanged`,
+  `decode_refuses_an_unknown_approval_rung`,
+  `encode_rejects_invalid_descriptor`,
+  `register_refuses_an_approval_rung_no_door_could_ask_over_the_wire`,
+  `a_launch_preissues_exactly_the_recipes_approval_rung`,
+  `a_raw_create_preserves_the_supplied_approval_rung`,
+  `recipe_editor_preserves_an_approval_rung_it_does_not_touch`, and the
+  CLI's `parses_recipe_register_with_an_agent_approval_rung` and
+  `register_approval_lands_as_declared_and_refuses_where_nothing_can_ask`.
+  DISCRIMINATED: `deny` attenuating to `prompt` (run
+  `20260930-102547Z-93084-000000`); an unknown grant rung decoded as `deny`
+  (run `20260930-102607Z-93437-000000`); the pass reporting the REQUIRED
+  rung (run `20260930-102625Z-93782-000000`; the raw-create pin stays green
+  under it, since it reads the stored grant); raw create requiring `prompt`
+  (run `20260930-102646Z-94139-000000`); the launch pre-issuing `deny` for a
+  `prompt` recipe (run `20260930-102707Z-94535-000000`); a `prompt` recipe
+  without brokering admitted (run `20260930-102727Z-94884-000000`); an
+  unknown recipe rung decoded as `deny` (run
+  `20260930-102737Z-95081-000000`).
+- **P6-19 — the tenant, unchanged.** Shipped (`b232a3db`). The tenant keeps
+  `verify_against`; a peer never reaches the approval entry, keys only an
+  allowance covers stay withheld from peers, and `retains_key` stays
+  standing-only. Differs from the spec: nothing. Pinned by
+  `a_peer_is_judged_by_verify_never_by_the_approval_entry` (a peer with and
+  without its request's snapshot; the contrast: judged as the seat, the
+  peer-only grant covers nothing),
+  `an_allowance_the_seat_could_ask_for_still_refuses_the_peer` (one allowance
+  naming the seat and the peer: the entry answers `NeedsApproval` for the
+  seat with a factor enrolled, while the peer has the key withheld and its
+  sign refused `prompt_unavailable`, with nothing reaching the upstream), and
+  `retains_key_stays_standing_only_for_a_key_only_an_allowance_covers`.
+  DISCRIMINATED: a peer with no snapshot routed to the entry (run
+  `20260930-102747Z-95277-000000`); the tenant routed to the entry (run
+  `20260930-102759Z-95588-000000`); `retains_key` reading the naming set
+  (run `20260930-102810Z-95814-000000`).
 
 **6.4b — the ask's lifecycle, dark** (*split from the old 6.4b on
 2026-09-29, the operator's ruling, after the Codex rounds roughly doubled
