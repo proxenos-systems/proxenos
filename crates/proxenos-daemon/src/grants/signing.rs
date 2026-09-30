@@ -363,7 +363,9 @@ async fn self_seat_verdict(plane: &GrantPlane, op: &OwnedSignOp, now: u64) -> (V
 ///
 /// The local door calls `signing_verdict_asking` since gortyn/6.4c; this
 /// entry, which brings no ask, is kept for the admission door's tables
-/// (`ssh.rs`), where it is the one-point-three-callers demonstration.
+/// (`ssh.rs`), where it is the one-point-three-callers demonstration. Those
+/// tables are its only callers, so it is mesh-gated as they are.
+#[cfg(feature = "mesh")]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn signing_verdict(
     plane: &Arc<GrantPlane>,
@@ -389,7 +391,9 @@ pub(crate) async fn signing_verdict(
 /// still there gets it back and holds it across its upstream exchange.
 ///
 /// A verdict task that did not complete returns no permit: its refusal
-/// contacts no upstream, so there is nothing left for it to bound.
+/// contacts no upstream, so there is nothing left for it to bound. Mesh-gated
+/// as its two callers are: the tenant and [`signing_verdict`].
+#[cfg(feature = "mesh")]
 pub(crate) async fn signing_verdict_holding(
     plane: &Arc<GrantPlane>,
     audit: &Arc<dyn AuditLog>,
