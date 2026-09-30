@@ -687,6 +687,16 @@ pub enum RecipeCommand {
         /// does not cover is refused.
         #[arg(long, value_name = "DEVICE_UUID", requires = "agent_brokering")]
         agent_forward: Option<String>,
+        /// The approval rung this recipe's agent door carries (gortyn/phase-6):
+        /// `deny` (the default, and today's behaviour everywhere) or `prompt`,
+        /// which lets the door ask this seat's operator to approve a signing
+        /// request that only a human-in-loop grant covers. Inert until
+        /// gortyn/phase-6 lands: no door asks yet. `prompt` requires
+        /// `--agent-brokering` and is refused beside `--agent-forward`; the
+        /// recipe's own validation refuses both, the rule the daemon runs
+        /// again at registration, so `deny` stays legal on every recipe.
+        #[arg(long, value_enum, default_value = "deny")]
+        agent_approval: AgentApprovalArg,
         /// Append an `Ssh` egress destination (repeatable; gortyn/3.4). A
         /// bare `HOST` admits the scheme default, port 22; a nonstandard port
         /// is declared explicitly as `HOST:PORT` (ADR 0037 — the label is a
@@ -774,6 +784,19 @@ pub enum TierArg {
     /// micro-VM — refused `unavailable` on a KVM-less host).
     #[value(name = "virtualized")]
     SeparateKernel,
+}
+
+/// The approval rung `recipe register --agent-approval` declares
+/// (gortyn/phase-6). Clap renders exactly `deny` / `prompt`; the `main.rs`
+/// mapper sets the built descriptor's `agent_approval`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AgentApprovalArg {
+    /// Only standing grants authorize — the default, and what an absent
+    /// field on the wire means.
+    Deny,
+    /// The agent door may ask the operator (inert until gortyn/phase-6
+    /// lands).
+    Prompt,
 }
 
 /// Which built-in harness `recipe register` builds the descriptor for. Clap
@@ -1442,6 +1465,47 @@ mod tests {
                 .kind(),
             clap::error::ErrorKind::MissingRequiredArgument
         );
+    }
+
+    /// gortyn/phase-6: `--agent-approval` takes exactly `deny` / `prompt`,
+    /// defaults to `deny`, and — unlike `--agent-forward` — carries no clap
+    /// pairing: `deny` is legal on every recipe, and the refusal of `prompt`
+    /// without brokering is the recipe's own validation (the daemon's rule),
+    /// pinned in `main.rs`'s `register_approval_tests`.
+    #[test]
+    fn parses_recipe_register_with_an_agent_approval_rung() {
+        let register = |extra: &[&'static str]| {
+            let mut argv = vec!["proxenos-test-client", "recipe", "register", "--name", "x"];
+            argv.extend_from_slice(extra);
+            Args::try_parse_from(argv)
+        };
+        let rung_of = |args: Args| match args.command {
+            Command::Recipe(RecipeCommand::Register { agent_approval, .. }) => agent_approval,
+            other => panic!("unexpected: {other:?}"),
+        };
+        assert_eq!(rung_of(register(&[]).unwrap()), AgentApprovalArg::Deny);
+        assert_eq!(
+            rung_of(register(&["--agent-approval", "deny"]).unwrap()),
+            AgentApprovalArg::Deny
+        );
+        assert_eq!(
+            rung_of(register(&["--agent-brokering", "--agent-approval", "prompt"]).unwrap()),
+            AgentApprovalArg::Prompt
+        );
+        // No clap pairing: the parse admits `prompt` alone, so the refusal
+        // an operator sees is the recipe rule's own text.
+        assert_eq!(
+            rung_of(register(&["--agent-approval", "prompt"]).unwrap()),
+            AgentApprovalArg::Prompt
+        );
+        // The KIND matters: `is_err()` alone would also pass on an argv typo.
+        for bad in ["ask", "Prompt", "allow", ""] {
+            assert_eq!(
+                register(&["--agent-approval", bad]).expect_err(bad).kind(),
+                clap::error::ErrorKind::InvalidValue,
+                "{bad:?}"
+            );
+        }
     }
 
     /// The Hermes demo's whole register line parses: `--harness hermes`

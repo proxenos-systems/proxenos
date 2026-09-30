@@ -31,6 +31,18 @@ it. The commit that bumps the workspace version moves those entries under a new
   the control channel and is written by the guest's entrypoint, so it needs
   a guest image built from this release; an older image logs the new frame
   and ignores it. Windows (HCS) sandboxes have no agent door and no file.
+- **Recipes carry an SSH-agent approval setting, `deny` by default — inert
+  until gortyn/phase-6 lands.** `recipe register --agent-approval prompt`
+  declares that the recipe's agent door may ask this seat's operator to
+  approve a signing request; `recipe get` and `recipe list` print it as
+  `agent_approval`, and the agent-brokering capability a launch issues
+  carries the same setting. No door asks yet, so a `prompt` recipe behaves
+  exactly like a `deny` one. proxd refuses `prompt` on a recipe without
+  agent brokering or beside a forward target, and refuses a value it does
+  not know. Existing recipes and capabilities read as `deny` and are
+  unchanged byte for byte, so their content hashes do not move; the desktop
+  app has no control for the setting yet and keeps it when it saves a
+  recipe.
 
 ## 0.28.0 — 2026-09-28
 
