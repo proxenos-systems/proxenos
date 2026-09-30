@@ -779,6 +779,11 @@ impl NativeMacOsVmBackend {
             .write()
             .await
             .remove(&sandbox_id);
+        self.control
+            .pending_notices
+            .write()
+            .await
+            .remove(&sandbox_id);
     }
 
     /// Best-effort stop with a 12-second outer timeout (longer
@@ -982,6 +987,22 @@ impl NativeMacOsVmBackend {
                 .await
                 .insert(sandbox_id, files);
         }
+        // gortyn/6.2 (P6-10): an agent door gets a refusal-notice slot,
+        // registered before the start like the tables above, so a notice set
+        // before the guest dials in is still delivered at the handshake. The
+        // door holds the other end (`open_on` below); a forwarding mount's
+        // door writes no notice and drops it, which retires the slot.
+        let notice = if plan.agent.is_some() {
+            let (notice, slot) = crate::agent::RefusalNotice::slot();
+            self.control
+                .pending_notices
+                .write()
+                .await
+                .insert(sandbox_id, slot);
+            Some(notice)
+        } else {
+            None
+        };
 
         // R23: the spawned task, not this caller future, owns the start slot
         // and AVF callback. A 30s caller timeout requests rollback but cannot
@@ -1169,6 +1190,7 @@ impl NativeMacOsVmBackend {
             pending_nonces: self.control.pending_nonces.clone(),
             pending_credentials: self.control.pending_credentials.clone(),
             pending_client_files: self.control.pending_client_files.clone(),
+            pending_notices: self.control.pending_notices.clone(),
             egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
         });
@@ -1231,8 +1253,8 @@ impl NativeMacOsVmBackend {
         // every request's audit row can carry its FK; the `AgentScope` is
         // fixed HERE, by this listener — the one production constructor on
         // this tier, never reachable from a guest byte.
-        let agent_task = match (agent_listener, self.agent.as_ref(), plan.agent) {
-            (Some(agent_listener), Some(sink), Some(channel)) => {
+        let agent_task = match (agent_listener, self.agent.as_ref(), plan.agent, notice) {
+            (Some(agent_listener), Some(sink), Some(channel), Some(notice)) => {
                 let handle = channel.open_on(
                     sink.as_ref(),
                     crate::agent::AgentScope {
@@ -1240,6 +1262,7 @@ impl NativeMacOsVmBackend {
                         session: by_session,
                         capability: channel.capability,
                     },
+                    notice,
                 );
                 Some(tokio::spawn(run_agent_listener_loop(
                     agent_listener,
@@ -1461,6 +1484,11 @@ impl NativeMacOsVmBackend {
             .await
             .remove(&sandbox_id);
         self.control
+            .pending_notices
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
             .live_control_channels
             .write()
             .await
@@ -1529,6 +1557,12 @@ impl super::NativeSandboxBackend for NativeMacOsVmBackend {
             pending_client_files: self
                 .control
                 .pending_client_files
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_notices: self
+                .control
+                .pending_notices
                 .read()
                 .await
                 .contains_key(&sandbox_id),
@@ -2246,6 +2280,15 @@ mod tests {
                 .await
                 .pending_client_files
         );
+        // gortyn/6.2: the agent door's refusal-notice slot is a pre-start
+        // registration like the rest.
+        backend
+            .control
+            .pending_notices
+            .write()
+            .await
+            .insert(sandbox_id, crate::agent::RefusalNotice::slot().1);
+        assert!(backend.teardown_snapshot(sandbox_id).await.pending_notices);
 
         backend
             .rollback_pre_start_registrations(sandbox_id, cid)
@@ -2458,7 +2501,11 @@ mod tests {
                 Some(_) => self.mesh,
             }
         }
-        fn open(&self, scope: crate::agent::AgentScope) -> crate::agent::AgentChannelHandle {
+        fn open(
+            &self,
+            scope: crate::agent::AgentScope,
+            _notice: crate::agent::RefusalNotice,
+        ) -> crate::agent::AgentChannelHandle {
             self.opened.lock().unwrap().push(scope);
             let (tx, _rx) = tokio::sync::mpsc::channel(1);
             crate::agent::AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())

@@ -302,6 +302,53 @@ fn ssh_client_files_frame_round_trips_and_pins_tag_17() {
     assert!(matches!(back.body, Some(ScfBody::SshClientFiles(f)) if f.known_hosts.is_empty()));
 }
 
+/// gortyn/6.2: `AgentRefusalNotice` is `SandboxControlFrame.body` tag 18
+/// (append-only). Pins the number on the wire — tag 18, wire type 2, is the
+/// key `0x92 0x01` — and its one field, `line = 1` (`bytes`, so a guest
+/// decoder can never fault on its UTF-8).
+#[test]
+fn agent_refusal_notice_frame_round_trips_and_pins_tag_18() {
+    use prost::Message as _;
+    use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
+    use proxenos_proto::sandbox_control::{AgentRefusalNotice, SandboxControlFrame};
+
+    let line = b"proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=key_not_covered \
+                 key=- timeout_secs=- meaning=\"no grant lets this sandbox use this key; ask your \
+                 user\"\n";
+    let frame = SandboxControlFrame {
+        body: Some(ScfBody::AgentRefusalNotice(AgentRefusalNotice {
+            line: line.to_vec(),
+        })),
+    };
+    let bytes = frame.encode_to_vec();
+    assert_eq!(&bytes[..2], &[0x92, 0x01], "body tag 18, wire type 2");
+    assert_eq!(SandboxControlFrame::decode(&bytes[..]).unwrap(), frame);
+    let inner = AgentRefusalNotice {
+        line: b"x\n".to_vec(),
+    }
+    .encode_to_vec();
+    assert_eq!(
+        inner,
+        [0x0a, 0x02, b'x', b'\n'],
+        "line = 1, length-delimited"
+    );
+}
+
+/// The refusal notice's ONE file name on every tier: the daemon's (the
+/// container tier's control directory) and the entrypoint's (a VM guest's
+/// `/run/proxenos`).
+#[test]
+fn the_refusal_notice_has_one_file_name_on_every_tier() {
+    assert_eq!(
+        proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME,
+        proxenos_agent_entrypoint::AGENT_REFUSAL_FILENAME
+    );
+    assert_eq!(
+        proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME,
+        "agent-refusal"
+    );
+}
+
 // ---- gortyn/4.3 (P4-33): the agent mount's forwarding fields --------------
 
 /// A canonical device uuid, the only spelling the wire carries.

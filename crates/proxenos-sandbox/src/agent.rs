@@ -130,12 +130,224 @@ pub struct PlannedAgentChannel {
 impl PlannedAgentChannel {
     /// `open` or `open_forward`, per the mount's forward target. ONE site for
     /// the selection so no backend can pick the wrong door: the three tiers
-    /// differ in their listener plumbing, never in this.
-    pub fn open_on(&self, sink: &dyn AgentConnectionSink, scope: AgentScope) -> AgentChannelHandle {
+    /// differ in their listener plumbing, never in this. The refusal notice
+    /// goes to the LOCAL door only (gortyn/6.2): a forwarding mount's
+    /// refusals are the key-holding seat's or the path's, and its door writes
+    /// no notice, so the backend's handle is simply dropped there.
+    pub fn open_on(
+        &self,
+        sink: &dyn AgentConnectionSink,
+        scope: AgentScope,
+        notice: RefusalNotice,
+    ) -> AgentChannelHandle {
         match &self.forward {
-            None => sink.open(scope),
+            None => sink.open(scope, notice),
             Some(forward) => sink.open_forward(scope, forward.clone()),
         }
+    }
+}
+
+/// The refusal notice's name inside a sandbox's `/run/proxenos` (gortyn/6.2,
+/// P6-8 to P6-10). The container tier's control directory holds it on the
+/// host, bound read-only at `/run/proxenos`; a VM guest's entrypoint writes it
+/// onto its own tmpfs from a tag-18 frame.
+pub const AGENT_REFUSAL_FILENAME: &str = "agent-refusal";
+
+/// Where the local agent door publishes ONE sandbox's refusal notice
+/// (gortyn/6.2). Built by the sandbox's backend at create — the one party that
+/// knows the tier — and handed to the daemon's door beside the [`AgentScope`]
+/// ([`AgentConnectionSink::open`]), so the door needs no path, registry or
+/// backend handle of its own and `AgentScope` stays `Copy` and byte-unchanged.
+/// Every clone is the same sandbox's notice; no two sandboxes share one.
+///
+/// The door calls [`Self::publish`] on every refusal BEFORE answering it (the
+/// PRD's flow, step 9; Q07). The latest refusal wins, and a line byte-identical
+/// to the one already published — `at=` included — is coalesced, not
+/// rewritten (P6-8).
+#[derive(Clone)]
+pub struct RefusalNotice(Arc<NoticeTarget>);
+
+enum NoticeTarget {
+    /// The container tier (P6-9; the kickoff's Q4: the file, no frame): the
+    /// sandbox's control directory on the host,
+    /// `<state_dir>/sandbox-sockets/<id>`, which the guest sees read-only at
+    /// `/run/proxenos` — so the guest can read the notice and never write
+    /// it. `last` is what the file holds, and its lock serializes the
+    /// compare, the write and the rename of every publish to this sandbox.
+    #[cfg(unix)]
+    ControlDir {
+        dir: std::path::PathBuf,
+        last: std::sync::Mutex<Option<String>>,
+    },
+    /// The VM tiers (P6-10; Q07): the per-sandbox latest-value slot the
+    /// control channel's owner task drains as tag 18. Setting it takes no
+    /// exec or PTY capacity, and repeated notices collapse to the newest.
+    Slot(tokio::sync::watch::Sender<Option<Arc<str>>>),
+}
+
+/// The VM tiers' receiving end of a notice slot: the control channel's owner
+/// task sends each newest value as a tag-18 frame
+/// ([`crate::backend::control_channel::LiveControlChannel::spawn`]).
+pub type NoticeSlot = tokio::sync::watch::Receiver<Option<Arc<str>>>;
+
+/// What one [`RefusalNotice::publish`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Published {
+    /// The notice now holds the new line.
+    Replaced,
+    /// It already held exactly these bytes, so nothing was rewritten (P6-8).
+    Coalesced,
+}
+
+impl RefusalNotice {
+    /// The container tier's notice: the file `agent-refusal` in `dir`, the
+    /// sandbox's control directory. The directory is never created here —
+    /// a sandbox whose directory is gone has no guest left to read it.
+    #[cfg(unix)]
+    pub fn control_dir(dir: std::path::PathBuf) -> Self {
+        Self(Arc::new(NoticeTarget::ControlDir {
+            dir,
+            last: std::sync::Mutex::new(None),
+        }))
+    }
+
+    /// A VM tier's notice and the slot its control channel drains.
+    pub fn slot() -> (Self, NoticeSlot) {
+        let (sender, receiver) = tokio::sync::watch::channel(None);
+        (Self(Arc::new(NoticeTarget::Slot(sender))), receiver)
+    }
+
+    /// Publish `line` — the notice file's whole content — returning once it
+    /// is where the guest reads it: renamed into the control directory
+    /// (container), or set in the slot (VM; the frame follows as soon as the
+    /// channel's shared connection is free — a slot is not a promise of zero
+    /// delay behind a frame already being written). An error leaves the
+    /// previous notice in place, and it is the door's to log: the notice is
+    /// legibility, never a control, so a failed write never changes an
+    /// answer.
+    pub async fn publish(&self, line: String) -> std::io::Result<Published> {
+        match &*self.0 {
+            NoticeTarget::Slot(slot) => {
+                let line: Arc<str> = line.into();
+                let replaced = slot.send_if_modified(|current| {
+                    if current.as_deref() == Some(&*line) {
+                        false
+                    } else {
+                        *current = Some(line.clone());
+                        true
+                    }
+                });
+                Ok(if replaced {
+                    Published::Replaced
+                } else {
+                    Published::Coalesced
+                })
+            }
+            #[cfg(unix)]
+            NoticeTarget::ControlDir { .. } => {
+                // The blocking half owns the lock, the compare, the write and
+                // the rename together: a caller cancelled mid-publish (its
+                // connection torn down) cannot leave a half-published line or
+                // interleave with the next writer.
+                let target = Arc::clone(&self.0);
+                tokio::task::spawn_blocking(move || target.write_control_dir(&line))
+                    .await
+                    .map_err(std::io::Error::other)?
+            }
+        }
+    }
+
+    /// TEST SEAM (compiled only for this crate's tests and, through the
+    /// `test-seams` feature, a dependent's `[dev-dependencies]` — never a
+    /// release build, never a runtime knob). Hold this notice's writer: every
+    /// publish to a CONTAINER notice blocks, before its staging file even
+    /// exists, until the hold drops — for the pin that a refusal is not
+    /// answered while its notice is still being written (P6-9). `None` for a
+    /// VM slot, which has no writer to hold.
+    #[cfg(all(unix, any(test, feature = "test-seams")))]
+    pub fn hold_writer(&self) -> Option<NoticeWriterHold<'_>> {
+        match &*self.0 {
+            NoticeTarget::ControlDir { last, .. } => Some(NoticeWriterHold(
+                last.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )),
+            NoticeTarget::Slot(_) => None,
+        }
+    }
+}
+
+/// A held container-notice writer ([`RefusalNotice::hold_writer`]).
+#[cfg(all(unix, any(test, feature = "test-seams")))]
+pub struct NoticeWriterHold<'a>(
+    #[allow(dead_code, reason = "held for its Drop, never read")]
+    std::sync::MutexGuard<'a, Option<String>>,
+);
+
+#[cfg(all(unix, any(test, feature = "test-seams")))]
+impl std::fmt::Debug for NoticeWriterHold<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NoticeWriterHold").finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for RefusalNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &*self.0 {
+            #[cfg(unix)]
+            NoticeTarget::ControlDir { dir, .. } => f
+                .debug_struct("RefusalNotice::ControlDir")
+                .field("dir", dir)
+                .finish_non_exhaustive(),
+            NoticeTarget::Slot(_) => f
+                .debug_struct("RefusalNotice::Slot")
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+impl NoticeTarget {
+    /// The container tier's write: coalesce a byte-identical line, else
+    /// publish `line` as the file's whole content — staged under a fresh
+    /// random sibling name opened `O_CREAT | O_EXCL | O_NOFOLLOW` at 0644
+    /// (and `fchmod`ed, so the daemon's umask is irrelevant), then renamed
+    /// over `agent-refusal`, which replaces whatever entry holds that name
+    /// and never follows it. A failure unlinks the staged name and leaves
+    /// the previous notice whole.
+    #[cfg(unix)]
+    fn write_control_dir(&self, line: &str) -> std::io::Result<Published> {
+        use std::io::Write as _;
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let Self::ControlDir { dir, last } = self else {
+            unreachable!("only a ControlDir notice is written to a directory");
+        };
+        let mut last = last
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last.as_deref() == Some(line) {
+            return Ok(Published::Coalesced);
+        }
+        let staged = dir.join(format!(
+            ".{AGENT_REFUSAL_FILENAME}.{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o644)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&staged)?;
+        let written = file
+            .write_all(line.as_bytes())
+            .and_then(|()| file.set_permissions(std::fs::Permissions::from_mode(0o644)));
+        drop(file);
+        if let Err(error) =
+            written.and_then(|()| std::fs::rename(&staged, dir.join(AGENT_REFUSAL_FILENAME)))
+        {
+            let _ = std::fs::remove_file(&staged);
+            return Err(error);
+        }
+        *last = Some(line.to_owned());
+        Ok(Published::Replaced)
     }
 }
 
@@ -235,8 +447,10 @@ pub trait AgentConnectionSink: Send + Sync {
 
     /// Open the channel after the sandbox's database row has been stored.
     /// The create path checked this presence capability for the launching
-    /// session; the daemon checks it again for every request.
-    fn open(&self, scope: AgentScope) -> AgentChannelHandle;
+    /// session; the daemon checks it again for every request. `notice` is
+    /// where the door publishes this sandbox's refusals (gortyn/6.2): a
+    /// SIBLING of `scope`, which stays `Copy` and byte-unchanged.
+    fn open(&self, scope: AgentScope, notice: RefusalNotice) -> AgentChannelHandle;
 
     /// Open a FORWARDING channel (gortyn/4.3). `open`'s contract plus the
     /// tag-29 capability, which the daemon rechecks per forwarded request
@@ -384,7 +598,7 @@ mod forwarding_tests {
             fn available(&self, _forward_target: Option<&str>) -> bool {
                 self.0
             }
-            fn open(&self, _scope: AgentScope) -> AgentChannelHandle {
+            fn open(&self, _scope: AgentScope, _: RefusalNotice) -> AgentChannelHandle {
                 unreachable!("the gate never opens")
             }
             fn open_forward(&self, _: AgentScope, _: AgentForwardScope) -> AgentChannelHandle {
@@ -527,7 +741,7 @@ mod forwarding_tests {
             fn available(&self, _forward_target: Option<&str>) -> bool {
                 true
             }
-            fn open(&self, scope: AgentScope) -> AgentChannelHandle {
+            fn open(&self, scope: AgentScope, _: RefusalNotice) -> AgentChannelHandle {
                 self.local.lock().unwrap().push(scope);
                 handle()
             }
@@ -561,7 +775,7 @@ mod forwarding_tests {
             capability,
             forward: None,
         }
-        .open_on(&sink, scope);
+        .open_on(&sink, scope, RefusalNotice::slot().0);
         assert_eq!(sink.local.lock().unwrap().len(), 1);
         assert!(sink.forward.lock().unwrap().is_empty());
 
@@ -569,7 +783,7 @@ mod forwarding_tests {
             capability,
             forward: Some(forward.clone()),
         }
-        .open_on(&sink, scope);
+        .open_on(&sink, scope, RefusalNotice::slot().0);
         assert_eq!(
             sink.local.lock().unwrap().len(),
             1,
@@ -583,6 +797,150 @@ mod forwarding_tests {
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    // ============================================================
+    // gortyn/6.2: the refusal notice's two targets.
+    // ============================================================
+
+    fn inode(path: &std::path::Path) -> u64 {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::symlink_metadata(path).unwrap().ino()
+    }
+
+    fn dot_names(dir: &std::path::Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with('.'))
+            .collect()
+    }
+
+    /// The container tier (P6-8, P6-9): a line lands as `agent-refusal`, a
+    /// regular file at 0644 with exactly those bytes; a BYTE-identical line
+    /// is coalesced — not rewritten, the inode unchanged — and any other
+    /// line replaces it (a rename: a new inode); a line equal to an OLDER
+    /// one is still a replacement (the latest wins, never a stale memory).
+    /// No staging name is ever left behind. Splices: dropping the compare
+    /// (every line rewritten) or comparing against the first line ever
+    /// written each turn this red.
+    #[tokio::test]
+    async fn a_control_dir_notice_coalesces_only_the_byte_identical_line() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let notice = RefusalNotice::control_dir(dir.path().to_path_buf());
+        let file = dir.path().join(AGENT_REFUSAL_FILENAME);
+        assert!(!file.exists(), "absent until the first refusal");
+
+        let a = "proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=a\n";
+        let b = "proxenos-agent-refusal/1 at=2026-09-29T17:04:32Z reason=a\n";
+        assert_eq!(notice.publish(a.into()).await.unwrap(), Published::Replaced);
+        let first = inode(&file);
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), a);
+
+        assert_eq!(
+            notice.publish(a.into()).await.unwrap(),
+            Published::Coalesced
+        );
+        assert_eq!(
+            inode(&file),
+            first,
+            "a byte-identical line is not rewritten"
+        );
+
+        assert_eq!(notice.publish(b.into()).await.unwrap(), Published::Replaced);
+        assert_ne!(inode(&file), first, "a changed `at=` is a new line");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), b);
+
+        assert_eq!(notice.publish(a.into()).await.unwrap(), Published::Replaced);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), a);
+        assert!(
+            dot_names(dir.path()).is_empty(),
+            "{:?}",
+            dot_names(dir.path())
+        );
+    }
+
+    /// The writer never follows a link: a symlink planted at the notice's
+    /// name is replaced by the published file (rename acts on the entry),
+    /// and the link's target is untouched. And it never creates the
+    /// directory: with the control directory gone the publish fails, typed,
+    /// and nothing appears.
+    #[tokio::test]
+    async fn a_control_dir_notice_never_follows_a_link_or_creates_its_directory() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("control");
+        std::fs::create_dir(&dir).unwrap();
+        let victim = parent.path().join("victim");
+        std::fs::write(&victim, b"precious").unwrap();
+        std::os::unix::fs::symlink(&victim, dir.join(AGENT_REFUSAL_FILENAME)).unwrap();
+
+        let notice = RefusalNotice::control_dir(dir.clone());
+        notice.publish("line\n".into()).await.unwrap();
+        let meta = std::fs::symlink_metadata(dir.join(AGENT_REFUSAL_FILENAME)).unwrap();
+        assert!(meta.file_type().is_file(), "{:?}", meta.file_type());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+
+        let gone = parent.path().join("gone");
+        let orphan = RefusalNotice::control_dir(gone.clone());
+        assert!(orphan.publish("line\n".into()).await.is_err());
+        assert!(!gone.exists(), "the notice must never create the directory");
+    }
+
+    /// A held writer (the P6-9 door-order pin's seam) stalls a publish
+    /// before its staging file even exists; dropping the hold lets it land.
+    #[tokio::test]
+    async fn a_held_writer_stalls_the_publish_until_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let notice = RefusalNotice::control_dir(dir.path().to_path_buf());
+        let hold = notice
+            .hold_writer()
+            .expect("a container notice has a writer");
+        let publishing = tokio::spawn({
+            let notice = notice.clone();
+            async move { notice.publish("line\n".into()).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(
+            !publishing.is_finished(),
+            "the publish must wait for the writer"
+        );
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+        drop(hold);
+        assert_eq!(
+            publishing.await.unwrap().unwrap(),
+            Published::Replaced,
+            "released, the publish lands"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(AGENT_REFUSAL_FILENAME)).unwrap(),
+            "line\n"
+        );
+        assert!(RefusalNotice::slot().0.hold_writer().is_none());
+    }
+
+    /// The VM tiers' slot: the newest line always wins, a byte-identical one
+    /// is coalesced (no change for the owner task to send), and lines set
+    /// while nobody drains collapse to the last one.
+    #[tokio::test]
+    async fn a_slot_notice_keeps_the_newest_line_and_coalesces_repeats() {
+        let (notice, mut slot) = RefusalNotice::slot();
+        assert!(slot.borrow().is_none());
+        for n in 0..100 {
+            assert_eq!(
+                notice.publish(format!("line {n}\n")).await.unwrap(),
+                Published::Replaced
+            );
+        }
+        assert!(slot.has_changed().unwrap());
+        assert_eq!(slot.borrow_and_update().as_deref(), Some("line 99\n"));
+        assert_eq!(
+            notice.publish("line 99\n".into()).await.unwrap(),
+            Published::Coalesced
+        );
+        assert!(!slot.has_changed().unwrap(), "a repeat raises no change");
+    }
 
     /// gortyn/3.2 S9: the agent accept loop DROPS a refused connection and
     /// keeps accepting. With a one-slot queue nobody drains, the first

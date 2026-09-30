@@ -707,6 +707,7 @@ impl Rig {
             let cov = Coverage {
                 keys: &keys,
                 advisory: self.advisory,
+                approval: None,
             };
             let step = match self.conn.next(&cov) {
                 Ok(Some(s)) => s,

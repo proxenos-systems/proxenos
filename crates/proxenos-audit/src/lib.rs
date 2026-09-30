@@ -713,6 +713,272 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
     "stream_lost",
 ];
 
+/// The fixed gloss each [`AGENT_REQUEST_REASONS`] member carries into a
+/// sandbox's refusal notice (gortyn/6.2, P6-8): the `meaning="…"` field of
+/// `/run/proxenos/agent-refusal`, the one line an agent inside the sandbox
+/// reads to learn why the brokered agent refused it (the ssh-agent protocol's
+/// FAILURE carries no text). Each gloss says what happened and what to do,
+/// and never invites a blind retry where retrying cannot help.
+///
+/// A BIJECTION with [`AGENT_REQUEST_REASONS`], held at compile time: a
+/// registered reason with no gloss, a gloss for an unregistered reason, a
+/// duplicate, or a gloss outside the content rule (non-empty, at most
+/// [`AGENT_REFUSAL_GLOSS_MAX_BYTES`] bytes of printable ASCII, no `"` or `\`,
+/// so it quotes safely and carries no free text an LLM reader could take
+/// for data) fails the BUILD — never a blank at runtime. So a reason append
+/// (gortyn/6.4a's four approval reasons, say) cannot land without its gloss.
+/// Order is free; the entries follow the registry's for review.
+///
+/// The words are UI copy, reviewable and changeable (the notice is versioned
+/// by its first token, not by these); the PRD drafted `prompt_unavailable`'s,
+/// and the rest were drafted at gortyn/6.2 for the operator to re-voice.
+pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
+    (
+        "forbidden_type",
+        "this agent never adds, removes or locks keys; only listing keys and signing are available",
+    ),
+    (
+        "unknown_type",
+        "the agent does not know this request type; only listing keys and signing are available",
+    ),
+    (
+        "unsupported_extension",
+        "the agent does not support this protocol extension; only session-bind and query are available",
+    ),
+    (
+        "malformed",
+        "the request did not parse (a client bug, or an unsupported key or data format); resending it unchanged fails again",
+    ),
+    (
+        "tainted",
+        "this agent connection saw agent forwarding and now refuses every request; use a new connection without forwarding",
+    ),
+    (
+        "bind_malformed",
+        "the session-bind message did not parse, so this connection's destination is not proven",
+    ),
+    (
+        "bind_forwarding",
+        "agent forwarding (ssh -A or ForwardAgent) is not allowed through this sandbox; this connection now refuses everything",
+    ),
+    (
+        "bind_session_id_empty",
+        "the session-bind carried an empty session id, so this connection's destination is not proven",
+    ),
+    (
+        "bind_session_id_too_long",
+        "the session-bind carried a session id over 128 bytes, so this connection's destination is not proven",
+    ),
+    (
+        "already_bound",
+        "this agent connection is already bound to an SSH session; use one agent connection per SSH session",
+    ),
+    (
+        "bind_signature_invalid",
+        "the server's host key signature in the session-bind did not verify, so the destination is not proven",
+    ),
+    (
+        "bind_signature_unsupported",
+        "the session-bind signature cannot be checked (SHA-1 ssh-rsa, or a mismatched algorithm); the destination is not proven",
+    ),
+    (
+        "hostkey_certificate_unsupported",
+        "the server's host key is a certificate, which this agent does not accept as a destination",
+    ),
+    (
+        "unsupported_hostkey_algorithm",
+        "the server's host key type is not supported (ed25519, ecdsa-nistp256/384/521 and ssh-rsa are)",
+    ),
+    (
+        "hostkey_invalid",
+        "the server's host key is malformed, so the destination is not proven",
+    ),
+    (
+        "hostkey_weak",
+        "the server's host key is a weak key, a forgery signal; the destination is refused",
+    ),
+    (
+        "bind_session_mismatch",
+        "the sign request names a different SSH session than this connection is bound to; use one agent connection per SSH session",
+    ),
+    (
+        "destination_disagreement",
+        "the sign request names a different server than this connection is bound to",
+    ),
+    (
+        "bound_connection_non_userauth",
+        "this connection is bound to an SSH login and signs only that login; use a new agent connection for other signing",
+    ),
+    (
+        "key_not_covered",
+        "no grant lets this sandbox use this key; ask your user",
+    ),
+    (
+        "subject_user_unknown",
+        "this seat has no owner user to hold grants yet; ask your user",
+    ),
+    (
+        "no_grant_set",
+        "this seat has no grant set installed; ask your user",
+    ),
+    (
+        "grant_set_stale",
+        "this seat's grants are out of date and refuse until a fresh set installs; retry later or ask your user",
+    ),
+    (
+        "no_matching_grant",
+        "no grant covers this key for this destination, user or signing namespace; ask your user",
+    ),
+    (
+        "grant_expired",
+        "the grant covering this request has expired; ask your user to renew it",
+    ),
+    (
+        "peer_not_member",
+        "the requesting seat is not a current fleet member; ask your user",
+    ),
+    (
+        "subject_seat_not_member",
+        "this seat is not bound in its fleet membership, so its grants cannot apply; ask your user",
+    ),
+    (
+        "class_window_exceeded",
+        "the grant covering this request is valid for longer than its class allows and must be re-issued; ask your user",
+    ),
+    // The OPERATOR words this one (the PRD's gloss list: "the allowance is
+    // used up (the operator words it)"). A placeholder in the PRD's register
+    // until then, true for a counted standing grant as well as an allowance.
+    (
+        "budget_exhausted",
+        "the use budget of the grant covering this request is spent; do not retry until your user renews it",
+    ),
+    (
+        "ledger_unavailable",
+        "the use ledger could not be read, so nothing was signed; retry shortly",
+    ),
+    (
+        "prompt_unavailable",
+        "this sandbox may not ask for approval; the request is outside what was pre-approved",
+    ),
+    (
+        "grant_set_scope_mismatch",
+        "the installed grant set is scoped to a different seat, so it cannot apply; ask your user",
+    ),
+    (
+        "upstream_unavailable",
+        "the operator's SSH agent could not be reached; retry later or ask your user",
+    ),
+    (
+        "upstream_failed",
+        "the operator's SSH agent refused or answered unusably (the key may not be loaded, or the agent is locked); ask your user",
+    ),
+    (
+        "capability_denied",
+        "this sandbox's permission to use the SSH agent was revoked or has lapsed, and the connection is closed; ask your user",
+    ),
+    (
+        "self_dial",
+        "this sandbox's agent forwards to this same seat, which is refused; ask your user",
+    ),
+    (
+        "peer_stream_limit",
+        "the key-holding seat holds its limit of streams from this seat; retry later on a new connection",
+    ),
+    (
+        "sign_capacity",
+        "the key-holding seat is at its concurrent signing limit; retry shortly",
+    ),
+    (
+        "unregistered_refusal_reason",
+        "the key-holding seat refused for a reason this seat does not recognize; ask your user",
+    ),
+    (
+        "peer_unreachable",
+        "the key-holding seat could not be reached; retry later on a new connection",
+    ),
+    (
+        "stream_lost",
+        "the connection to the key-holding seat was lost; retry on a new connection",
+    ),
+];
+
+/// The longest gloss [`AGENT_REFUSAL_GLOSSES`] admits, in bytes. A sanity
+/// bound on the drafts, not a normative number: the load-bearing property is
+/// that the notice stays ONE line an agent reads whole; raise it if a
+/// re-voiced gloss needs the room.
+pub const AGENT_REFUSAL_GLOSS_MAX_BYTES: usize = 160;
+
+/// The gloss for a registered agent refusal reason, or `None` for any other
+/// string. `None` is unreachable for a reason the door emits — every one is
+/// in [`AGENT_REQUEST_REASONS`] (scrape-proved), and the table is a
+/// compile-time bijection with it.
+pub fn agent_refusal_gloss(reason: &str) -> Option<&'static str> {
+    AGENT_REFUSAL_GLOSSES
+        .iter()
+        .find(|(registered, _)| *registered == reason)
+        .map(|(_, gloss)| *gloss)
+}
+
+/// `a == b`, usable in a `const` context.
+const fn const_str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// P6-8's completeness rule, as a build failure: [`AGENT_REFUSAL_GLOSSES`]
+/// is a bijection with [`AGENT_REQUEST_REASONS`] and every gloss obeys the
+/// content rule.
+const _: () = {
+    assert!(
+        AGENT_REFUSAL_GLOSSES.len() == AGENT_REQUEST_REASONS.len(),
+        "AGENT_REFUSAL_GLOSSES must hold exactly one gloss per AGENT_REQUEST_REASONS entry"
+    );
+    let mut r = 0;
+    while r < AGENT_REQUEST_REASONS.len() {
+        let mut found = 0;
+        let mut g = 0;
+        while g < AGENT_REFUSAL_GLOSSES.len() {
+            if const_str_eq(AGENT_REFUSAL_GLOSSES[g].0, AGENT_REQUEST_REASONS[r]) {
+                found += 1;
+            }
+            g += 1;
+        }
+        assert!(
+            found == 1,
+            "every AGENT_REQUEST_REASONS entry needs exactly one AGENT_REFUSAL_GLOSSES entry"
+        );
+        r += 1;
+    }
+    let mut g = 0;
+    while g < AGENT_REFUSAL_GLOSSES.len() {
+        let gloss = AGENT_REFUSAL_GLOSSES[g].1.as_bytes();
+        assert!(
+            !gloss.is_empty() && gloss.len() <= AGENT_REFUSAL_GLOSS_MAX_BYTES,
+            "an agent refusal gloss must be non-empty and at most AGENT_REFUSAL_GLOSS_MAX_BYTES"
+        );
+        let mut i = 0;
+        while i < gloss.len() {
+            let b = gloss[i];
+            assert!(
+                b >= 0x20 && b <= 0x7e && b != b'"' && b != b'\\',
+                "an agent refusal gloss must be printable ASCII with no quote or backslash"
+            );
+            i += 1;
+        }
+        g += 1;
+    }
+};
+
 /// Append-only reason-string set for
 /// [`proxenos_proto::audit::PoolRemovedPayload`]. Mirrors the comment block in
 /// `proto/audit_events.proto`. Adding a reason here is permitted; renaming or
@@ -1019,6 +1285,49 @@ mod tests {
         "peer_unreachable",
         "stream_lost",
     ];
+
+    /// gortyn/6.2 P6-8: the runtime twin of the compile-time bijection
+    /// beside [`AGENT_REFUSAL_GLOSSES`] — every registered reason resolves
+    /// to its gloss and nothing else does; the content rule holds; and the
+    /// PRD's drafted text is used verbatim. The `const` block is the guard
+    /// (a reason appended without a gloss does not compile); this names it.
+    #[test]
+    fn agent_refusal_glosses_cover_every_registered_reason() {
+        let reasons: std::collections::BTreeSet<&str> =
+            AGENT_REQUEST_REASONS.iter().copied().collect();
+        let glossed: std::collections::BTreeSet<&str> =
+            AGENT_REFUSAL_GLOSSES.iter().map(|(r, _)| *r).collect();
+        assert_eq!(
+            glossed.len(),
+            AGENT_REFUSAL_GLOSSES.len(),
+            "a duplicate gloss"
+        );
+        assert_eq!(glossed, reasons);
+        for reason in AGENT_REQUEST_REASONS {
+            let gloss =
+                agent_refusal_gloss(reason).unwrap_or_else(|| panic!("{reason} has no gloss"));
+            assert!(
+                !gloss.is_empty() && gloss.len() <= AGENT_REFUSAL_GLOSS_MAX_BYTES,
+                "{reason}: {gloss}"
+            );
+            assert!(
+                gloss
+                    .bytes()
+                    .all(|b| (0x20..=0x7e).contains(&b) && b != b'"' && b != b'\\'),
+                "{reason}: {gloss}"
+            );
+        }
+        for unregistered in ["", "not_a_reason", "KEY_NOT_COVERED", "key_not_covered "] {
+            assert_eq!(agent_refusal_gloss(unregistered), None, "{unregistered:?}");
+        }
+        assert_eq!(
+            agent_refusal_gloss("prompt_unavailable"),
+            Some(
+                "this sandbox may not ask for approval; the request is outside what was pre-approved"
+            ),
+            "the PRD's drafted gloss (§The normative surface), verbatim"
+        );
+    }
 
     #[test]
     fn agent_request_reason_strings_round_trip() {

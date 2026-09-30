@@ -53,7 +53,7 @@ use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
 use proxenos_sandbox::agent::{
     AGENT_DRIVEN_LIMIT, AGENT_QUEUE_DEPTH, AgentChannelHandle, AgentForwardScope, AgentScope,
-    BoxedAgentStream,
+    BoxedAgentStream, RefusalNotice,
 };
 use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
@@ -82,6 +82,9 @@ pub(crate) mod forward;
 pub(crate) mod host_door;
 #[cfg(all(unix, feature = "mesh"))]
 pub(crate) mod mesh_forward;
+// gortyn/6.2: the refusal notice's line (P6-8); the door publishes it before
+// answering any refusal.
+pub(crate) mod notice;
 
 #[derive(Clone)]
 pub(crate) struct AgentBroker {
@@ -238,8 +241,15 @@ fn render(id: Option<CapabilityId>) -> String {
 impl AgentBroker {
     /// The caller owns connection lifetime, including sandbox teardown. The
     /// verifier separately owns its spend/audit task if this future is dropped.
-    pub async fn serve<S>(&self, scope: AgentScope, mut socket: S, stop: CancellationToken)
-    where
+    /// `notice` is this sandbox's refusal notice (gortyn/6.2), which `drive`
+    /// publishes before it answers any refusal.
+    pub async fn serve<S>(
+        &self,
+        scope: AgentScope,
+        notice: RefusalNotice,
+        mut socket: S,
+        stop: CancellationToken,
+    ) where
         S: AsyncRead + AsyncWrite + Unpin,
     {
         let sandbox = scope.sandbox;
@@ -249,7 +259,7 @@ impl AgentBroker {
         let reason = tokio::select! {
             biased;
             () = stop.cancelled() => "sandbox_closed",
-            reason = self.drive(scope, &connection, &mut socket, &mut requests) => reason,
+            reason = self.drive(scope, &notice, &connection, &mut socket, &mut requests) => reason,
         };
         // Drop the stream before the final audit await so teardown promptly
         // revokes access even if the audit store is busy.
@@ -293,6 +303,7 @@ impl AgentBroker {
     async fn drive<S>(
         &self,
         scope: AgentScope,
+        notice: &RefusalNotice,
         connection: &str,
         socket: &mut S,
         requests: &mut u64,
@@ -317,6 +328,7 @@ impl AgentBroker {
                     // and audit both bypass it; the audit row below retains
                     // the actual three-valued posture.
                     advisory: self.plane.posture() != EnforcePosture::On,
+                    approval: None,
                 };
                 let step = match driver.next(&coverage) {
                     Ok(Some(step)) => step,
@@ -336,7 +348,12 @@ impl AgentBroker {
                     .await
                 {
                     drop(step); // Any unresolved effect poisons the connection; close below.
+                    // gortyn/6.2: the capability site's refusal is a refusal
+                    // like any other, so its notice lands before the FAILURE
+                    // byte and the close; it carries the row's own reason.
+                    let line = notice::notice_for_row(time::OffsetDateTime::now_utc(), &denied.row);
                     self.record_request(denied.actor, denied.row, started).await;
+                    publish_notice(notice, sandbox, line).await;
                     let _ = socket.write_all(&[0, 0, 0, 1, 5]).await;
                     return denied.close_reason;
                 }
@@ -354,6 +371,7 @@ impl AgentBroker {
                                     &Coverage {
                                         keys: &fresh,
                                         advisory: self.plane.posture() != EnforcePosture::On,
+                                        approval: None,
                                     },
                                 )
                             }
@@ -442,8 +460,15 @@ impl AgentBroker {
                 );
                 row.presence_capability = scope.capability.0.to_string();
                 stamp_connection(&mut row, bind_attempt, tainted);
+                // gortyn/6.2 (P6-8, P6-9; the flow's step 9, Q07): a refusal's
+                // notice is where the guest reads it BEFORE the refusal is
+                // answered — the container's file renamed into place, a VM
+                // tier's slot set. `None` for a served request (an `audit`
+                // advisory collapse included), so nothing is written.
+                let line = notice::notice_for_row(time::OffsetDateTime::now_utc(), &row);
                 self.record_request(RowActor::Sandbox(sandbox), row, started)
                     .await;
+                publish_notice(notice, sandbox, line).await;
                 if socket.write_all(&reply).await.is_err() {
                     return "io";
                 }
@@ -743,12 +768,14 @@ impl AgentBroker {
     }
 
     /// The LOCAL door. The forwarding door is [`forward::AgentDoors`], which
-    /// is also the sink the daemon installs.
-    pub(crate) fn open(&self, scope: AgentScope) -> AgentChannelHandle {
+    /// is also the sink the daemon installs. Every connection of the sandbox
+    /// shares its one `notice` (gortyn/6.2).
+    pub(crate) fn open(&self, scope: AgentScope, notice: RefusalNotice) -> AgentChannelHandle {
         let broker = self.clone();
         open_door(&self.shutdown, &self.work, move |socket, stop| {
             let broker = broker.clone();
-            async move { broker.serve(scope, socket, stop).await }
+            let notice = notice.clone();
+            async move { broker.serve(scope, notice, socket, stop).await }
         })
     }
 }
@@ -801,6 +828,24 @@ where
         }
     });
     AgentChannelHandle::new(sender, stop)
+}
+
+/// Publish one refusal's notice (gortyn/6.2) where the sandbox reads it,
+/// returning once it is there. The notice is legibility, never a control: a
+/// failed write is a WARN, the previous notice stays, and the refusal is
+/// answered regardless.
+async fn publish_notice(notice: &RefusalNotice, sandbox: SandboxId, line: Option<String>) {
+    let Some(line) = line else {
+        return;
+    };
+    if let Err(error) = notice.publish(line).await {
+        tracing::warn!(
+            target: "agent",
+            %sandbox,
+            %error,
+            "agent refusal notice not written; the refusal is answered regardless"
+        );
+    }
 }
 
 /// The capability site's refusal, whole: the row, the close reason, and who
@@ -1003,6 +1048,9 @@ pub(crate) fn micros(started: Instant) -> u64 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod notice_tests;
 
 #[cfg(all(test, unix))]
 mod forward_tests;
