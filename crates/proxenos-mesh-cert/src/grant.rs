@@ -1888,8 +1888,10 @@ impl CurrentGrantRecord<'_> {
     /// for a record whose binding covers the operation, after the class-window
     /// ceiling: a marked grant never authorizes on its own. Its shared verify
     /// path denies it with the named `prompt_unavailable` reason; only the
-    /// seat's own local agent door can spend it, and only after an enrolled,
-    /// user-verified factor approves (gortyn/phase-6).
+    /// seat's own local agent door can spend it, by an ask from a sandbox
+    /// allowed to ask with an enrolled, user-verified factor — the use is
+    /// spent BEFORE the sheet, answered or not, and a sign follows only the
+    /// factor's approval (gortyn/phase-6).
     pub fn human_in_loop(&self) -> bool {
         self.record.payload.human_in_loop
     }

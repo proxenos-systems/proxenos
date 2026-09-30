@@ -687,14 +687,17 @@ pub enum RecipeCommand {
         /// does not cover is refused.
         #[arg(long, value_name = "DEVICE_UUID", requires = "agent_brokering")]
         agent_forward: Option<String>,
-        /// The approval rung this recipe's agent door carries (gortyn/phase-6):
-        /// `deny` (the default, and today's behaviour everywhere) or `prompt`,
-        /// which lets the door ask this seat's operator to approve a signing
-        /// request that only a human-in-loop grant covers. Inert until
-        /// gortyn/phase-6 lands: no door asks yet. `prompt` requires
-        /// `--agent-brokering` and is refused beside `--agent-forward`; the
-        /// recipe's own validation refuses both, the rule the daemon runs
-        /// again at registration, so `deny` stays legal on every recipe.
+        /// The approval rung this recipe's agent door carries (gortyn/phase-6),
+        /// for a signing request only a human-in-loop grant covers. `deny`
+        /// (the default): refused `prompt_unavailable` at posture `on`.
+        /// `prompt`: at `on` the local agent door asks this seat's operator
+        /// (Touch ID on a Mac with a factor enrolled), and each ask spends
+        /// one use of the allowance, answered or not; at `audit` the would-be
+        /// ask is recorded and spends with no sheet; `off` evaluates nothing.
+        /// `prompt` requires `--agent-brokering` and is refused beside
+        /// `--agent-forward`; the recipe's own validation refuses both, the
+        /// rule the daemon runs again at registration, so `deny` stays legal
+        /// on every recipe.
         #[arg(long, value_enum, default_value = "deny")]
         agent_approval: AgentApprovalArg,
         /// Append an `Ssh` egress destination (repeatable; gortyn/3.4). A
@@ -791,11 +794,11 @@ pub enum TierArg {
 /// mapper sets the built descriptor's `agent_approval`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum AgentApprovalArg {
-    /// Only standing grants authorize — the default, and what an absent
-    /// field on the wire means.
+    /// Only standing grants authorize at posture `on` — the default, and
+    /// what an absent field on the wire means.
     Deny,
-    /// The agent door may ask the operator (inert until gortyn/phase-6
-    /// lands).
+    /// The local agent door may ask the operator (Touch ID, posture `on`);
+    /// each ask spends one use of the allowance.
     Prompt,
 }
 

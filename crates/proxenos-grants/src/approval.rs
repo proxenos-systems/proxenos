@@ -4,10 +4,14 @@
 //! The runtime-approval factor's vocabulary and its request (gortyn/phase-6,
 //! ADR 0034's screenless tier).
 //!
-//! A `human_in_loop` record is spent at the local agent door only after a
-//! user-verified factor signs a fresh request that proxd built. This module
-//! owns the two halves of that exchange that must never drift between the
-//! builder and the checker, and it stays pure like the rest of the crate:
+//! A `human_in_loop` record is spendable only at the seat's own local agent
+//! door, by an ask from a sandbox allowed to ask, with a user-verified factor
+//! enrolled. Each ask spends one use BEFORE its sheet, answered or not (an
+//! unlimited record counts nothing), and an `audit`-posture would-be ask
+//! spends with no sheet; what the factor's signature over a fresh request that
+//! proxd built decides is whether that spent use signs. This module owns the
+//! two halves of that exchange that must never drift between the builder and
+//! the checker, and it stays pure like the rest of the crate:
 //!
 //! - **The request** ([`ApprovalRequest`]) — the exact bytes the factor signs.
 //!   A domain label, then the OPERATION KIND, then a fresh nonce, then a digest

@@ -648,13 +648,18 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
 /// 2). The `proxenos/agent/1` tenant never prompts, and neither does admission
 /// or inference egress (decision 7), so no peer can honestly author one — and
 /// a forged `approval_declined` would read on the relaying seat's chain as a
-/// human's decision. So every relay of a PEER-authored reason refuses them,
-/// reading this ONE list so the relays cannot drift: the dialing seat's agent
-/// relay gate (`relayed_reason`, beside its `DOOR_AUTHORED_REASONS`) turns each
-/// into `unregistered_refusal_reason`, which keeps its accepted set at 36 while
-/// the registered set grows; and the fleet-SSH dial door (tag 102,
+/// human's decision. So both REGISTRY-GATED relays of a peer's refusal reason
+/// refuse them, reading this ONE list so they cannot drift: the dialing seat's
+/// agent relay gate (`relayed_reason`, beside its `DOOR_AUTHORED_REASONS`)
+/// turns each into `unregistered_refusal_reason`, which keeps its accepted set
+/// at 36 while the registered set grows; and the fleet-SSH dial door (tag 102,
 /// `relayable_deny_reason`) does the same for a target's admission refusal,
-/// so it still relays exactly gortyn/1.1's twelve.
+/// so it still relays exactly gortyn/1.1's twelve. Two peer-refusal paths
+/// consult no registry and so not this list either: the a2a peer-audit
+/// refusal (an IPC error message) and the fleet inference dial (a WARN line
+/// and the error body) print the peer's own words, attributed to the peer,
+/// and neither writes the reason to this seat's chain (the gortyn/phase-6
+/// security review's S12).
 ///
 /// Scrape-proved (`local_only_reasons_are_exactly_the_approval_outcomes`): the
 /// list equals exactly the `approval_*` arms of `DenyReason::as_str`, so a fifth

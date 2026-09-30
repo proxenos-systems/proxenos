@@ -8,7 +8,8 @@
 //! **Live since gortyn/6.4c.** The local agent door asks through the ask's
 //! lifecycle (`grants::signing::ask`, gortyn/6.4b), which runs this runner;
 //! the sheet's text is `sheet`'s. At startup: the settings' validation, on
-//! every platform, and one line naming the helper and the enrolled factor.
+//! every platform, and one line stating what the posture does with an ask and
+//! naming the helper and the enrolled factor.
 //!
 //! The request the factor signs and its verify are `proxenos_grants::approval`
 //! (pure); this module owns only the I/O around them.
@@ -134,14 +135,27 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// One startup line: the effective timeout, where the helper was resolved,
-/// and what is enrolled. The operator's check that the factor is in place
-/// before the first ask (gortyn/6.5's enrollment step reads it). `helper` is
-/// the path the door will use, resolved ONCE by the caller.
+/// One startup line: what the grant posture does with an ask, the effective
+/// timeout, where the helper was resolved, and what is enrolled. The
+/// operator's check that the factor is in place before the first ask
+/// (gortyn/6.5's enrollment step reads it). `helper` is the path the door
+/// will use, resolved ONCE by the caller; `posture` is the seat's, fixed for
+/// this boot.
+///
+/// The line states the posture's facts (P6-23), never more: at `off` signing
+/// is not evaluated and nothing asks; at `audit` a would-be ask is recorded
+/// and spends a use, with no sheet; at `on` the door asks for a sandbox whose
+/// approval axis is `prompt` (the security review's S13: it said the door
+/// asks at every posture).
 ///
 /// Off macOS there is no factor by construction (the non-Mac stub), and the
 /// line says so rather than reading a directory no helper could use.
-pub(crate) fn log_startup(settings: &Settings, state_dir: &Path, helper: Option<&Path>) {
+pub(crate) fn log_startup(
+    settings: &Settings,
+    state_dir: &Path,
+    helper: Option<&Path>,
+    posture: proxenos_kernel::EnforcePosture,
+) {
     #[cfg(target_os = "macos")]
     {
         let uid = rustix::process::geteuid().as_raw();
@@ -165,13 +179,27 @@ pub(crate) fn log_startup(settings: &Settings, state_dir: &Path, helper: Option<
                 )
             })
             .collect();
+        let what = match posture {
+            proxenos_kernel::EnforcePosture::Off => {
+                "runtime approval: posture off, signing is not evaluated and nothing asks"
+            }
+            proxenos_kernel::EnforcePosture::Audit => {
+                "runtime approval: posture audit, a would-be ask is recorded and spends a use; \
+                 no sheet is shown"
+            }
+            proxenos_kernel::EnforcePosture::On => {
+                "runtime approval: posture on, the local agent door asks for a sandbox whose \
+                 approval axis is prompt"
+            }
+        };
         tracing::info!(
             target: "approval",
+            posture = posture.as_str(),
             timeout_secs = settings.timeout_secs,
             helper = %helper.map_or_else(|| "(unresolved)".into(), |p| p.display().to_string()),
             helper_present = helper.is_some_and(Path::is_file),
             factors = ?factors,
-            "runtime approval: the local agent door asks for a sandbox allowed to ask"
+            "{what}"
         );
     }
     #[cfg(not(target_os = "macos"))]
@@ -179,6 +207,7 @@ pub(crate) fn log_startup(settings: &Settings, state_dir: &Path, helper: Option<
         let _ = (state_dir, helper);
         tracing::info!(
             target: "approval",
+            posture = posture.as_str(),
             timeout_secs = settings.timeout_secs,
             "runtime approval: no factor on this platform"
         );
