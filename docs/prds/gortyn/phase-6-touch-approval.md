@@ -108,7 +108,11 @@ so" holds only when fetches go around the allowance: fetch over HTTPS and
 push over ssh (`remote.<name>.pushurl`), or a standing read-only key for
 fetch and the write key under the allowance, chosen per host alias.
 Otherwise every fetch, pull and background clone to that host raises a
-sheet. P6-14 documents both setups, the flagship's arm 9 proves one, 6.5
+sheet. And an approval covers one ssh LOGIN (R2-Q09): the setup must also
+turn off connection sharing for the push host (`ControlPath none`) and name
+exactly one identity (`IdentitiesOnly yes` with one `IdentityFile`), or a
+push over an already-open connection raises no sheet. P6-14 documents both
+setups, the flagship's arm 9 proves one, 6.5
 measures sheets per session with and without it, and `future/0171` has a
 recipe write it.
 
@@ -639,7 +643,12 @@ ruled one at a time. The kickoff's question number is in brackets.
      One touch = one signature is legible. "Touch once for N signatures over
      M minutes" would be a counted budget with a time scope, and it meets the
      broker's no-idle-deadline decision (`agent.rs:38-43`). Git over SSH signs
-     once per connection, so a push is one touch.
+     once per connection, so a push is one touch. *Amended 2026-09-29
+     (Codex round 2's R2-Q09):* only on a FRESH connection. An approval
+     covers one ssh LOGIN; everything over that connection, and any session
+     multiplexed onto it while it stays open (`ControlMaster`), rides it,
+     so a sandbox that keeps a connection open can push again without a
+     sheet. Per-command approval is `future/0170`'s.
    - **Reversibility.** ONE-WAY for minted records: a record says "N uses",
      and redefining a use later changes what every installed allowance means.
      That is why it was ruled before the first allowance is minted.
@@ -691,6 +700,13 @@ ruled one at a time. The kickoff's question number is in brackets.
        at `on`: at `off` and `audit` nothing is refused for approval, and
        the advisory filter keeps today's fingerprint comments. The list runs
        in three tiers (P6-22).
+       *Amended 2026-09-29 (Codex round 2's R2-Q11; the operator's
+       ruling):* the hint states a POSSIBILITY — "some uses may need human
+       approval" / "some uses may not be available to this sandbox" —
+       because a standing record can cover every operation an allowance
+       does (a fully shadowed allowance), and then no use needs approval.
+       Computing binding containment to decide would be new machinery; G7
+       still fixes the words.
      - **The notice file** `/run/proxenos/agent-refusal`:
        - it holds the door's LATEST refusal of ANY reason as one line;
        - every field is a registered string or a fixed per-reason gloss;
@@ -1119,11 +1135,11 @@ re-voice before 6.3 and 6.4b land.
   per guest):
 
   ```
-  sign_and_send_pubkey: signing failed for ED25519 "SHA256:9fT2…Qk proxenos: some uses need human approval; why: /run/proxenos/agent-refusal" from agent: agent refused operation
+  sign_and_send_pubkey: signing failed for ED25519 "SHA256:9fT2…Qk proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal" from agent: agent refused operation
   ```
 
   For a sandbox that cannot ask (O6), the comment reads `proxenos: some uses
-  are not available to this sandbox; why: /run/proxenos/agent-refusal` (the
+  may not be available to this sandbox; why: /run/proxenos/agent-refusal` (the
   key-level wording is Q06's; G7 fixes the final texts).
 
 - **The notice** (one line, every field registered or fixed):
@@ -1319,7 +1335,7 @@ Xcode installed) with the operator present for the touches.
   comment, in the AVF guest and the container guest (their OpenSSH versions),
   for `userauth` and for `ssh-keygen -Y sign`; whether a comment carrying the
   pointer survives each client's rendering — both comment variants, "some
-  uses need human approval" and "some uses are not available to this
+  uses may need human approval" and "some uses may not be available to this
   sandbox" (O6, worded by Q06).
 - **G8 — the build.** `swiftc` from the repo with no Xcode project; the
   codesign flags each channel needs.
@@ -1394,7 +1410,7 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     blob, the creation time. Written by `proxenos-approval enroll`, mode 0600.
   - proxd reads it with `lstat` (no symlink), checks mode and owner, and
     treats absent or malformed as NO factor (not askable: at `on` the door
-    still lists a human-in-loop key, with the "some uses are not available
+    still lists a human-in-loop key, with the "some uses may not be available
     to this sandbox" comment, and refuses an approval-only request for it
     `prompt_unavailable` — O6, Q06, RULED; review G3). At `off` and `audit`
     the plain comments remain (P6-7). A present file whose key is invalidated
@@ -1440,10 +1456,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     `sshsig` may be human-in-loop-covered for `userauth`) — the identities
     comment names the pointer, and it is TRUE for this sandbox (O6, RULED):
     - where the sandbox can ask (axis `prompt`, a factor enrolled):
-      `<fingerprint> proxenos: some uses need human approval; why:
+      `<fingerprint> proxenos: some uses may need human approval; why:
       /run/proxenos/agent-refusal`;
     - where it cannot (axis `deny`, or no factor):
-      `<fingerprint> proxenos: some uses are not available to this sandbox;
+      `<fingerprint> proxenos: some uses may not be available to this sandbox;
       why: /run/proxenos/agent-refusal`.
     
     The exact texts follow G7. A key only standing records cover keeps
@@ -1456,7 +1472,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     can already be listed at `off` or `audit`, where the existing advisory
     filter lists all plain upstream keys (`identities.rs:193-228`).
   - *Pin:* an identities table over posture × axis × factor (no decoration
-    at `off` or `audit`; a mixed-coverage key carries it): the askable comment only
+    at `off` or `audit`; a mixed-coverage key carries it; a FULLY shadowed
+    allowance's key carries the "may" hint while its signs go through on
+    the standing record with no sheet, R2-Q11): the askable comment only
     where the sandbox can ask, the unavailable one otherwise, none on a
     standing-only key; the comment carries no guest byte.
 - **P6-8 — the notice's content.**
@@ -1584,8 +1602,12 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     (key, host, user — never fetch versus push); the two setups (fetch over
     HTTPS with a `pushurl` over ssh; or a standing read-only deploy key for
     fetch and the write key under the allowance, chosen per host alias with
-    `IdentityFile` + `IdentitiesOnly`); and the key-order trap (a read-only
-    key listed first makes a push FAIL rather than ask).
+    `IdentityFile` + `IdentitiesOnly`); the key-order trap (a read-only key
+    listed first makes a push FAIL rather than ask); and, since an approval
+    covers one ssh login (R2-Q09), connection sharing off for the push host
+    (`ControlPath none`) and exactly one identity (`IdentitiesOnly yes`, one
+    `IdentityFile`). Cooperative setup, not enforcement: a sandbox that
+    keeps a connection open rides its one approval.
   - *Pin:* the app's pane test for the cue.
 
 **6.4a — the verdict vocabulary, inert**
@@ -1843,12 +1865,15 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   5. an act outside every allowance → no sheet, denied as today;
   6. the tampered prompt: P6-2's splices + the live negative;
   7. `approval_declined`;
-  8. an axis-`deny` recipe: the key listed with its "some uses are not
+  8. an axis-`deny` recipe: the key listed with its "some uses may not be
      available to this sandbox" comment, a sign refused
      `prompt_unavailable`, no sheet (O6);
   9. a realistic harness session under the one-touch-per-push setup
-     (Q14): its fetches and background clones raise no sheet, and each push
-     raises exactly one. 6.5's evaluation COUNTS sheets per session with and
+     (Q14), with connection sharing off (R2-Q09): its fetches and background
+     clones raise no sheet, and each push raises exactly one. One more case
+     with sharing ON records that a second push over the open connection
+     raises no sheet — the documented limit, not a defect. 6.5's evaluation
+     COUNTS sheets per session with and
      without the setup and records both in `M6.5-real-fleet.md`.
   
   Each notice is read after the refusal returns. *The predicate (Codex
@@ -1915,7 +1940,7 @@ compiling splice with its predicted red.
 | Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
 | Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (kind, policy, key fp, registration, wait, effective timeout and focus, grant id, counted, backoff, approved) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
 | The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten; ends with the sandbox |
-| Key-comment pointer | One of two fixed strings ("some uses need human approval" / "some uses are not available to this sandbox" — O6, Q06), at `on` only, + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
+| Key-comment pointer | One of two fixed strings ("some uses may need human approval" / "some uses may not be available to this sandbox" — O6, Q06), at `on` only, + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
 | `[approval]` config | `timeout_secs`, `steal_focus` | `config.toml` → proxd at startup | `<state_dir>/config.toml` | Until edited |
 | Ceremony artifacts | The allowance manifest, grant-set bytes, the phone's diff screenshots | The operator's Mac → the repo's transcripts | `results/transcripts/M6-ops-*` | Permanent in git |
 | The demo video (decision 10; review F9) | A screen recording of the flagship build: the sheet's text (sandbox label, destination, user, allowance id, key fingerprint) and the terminal | The operator's Mac → design partners, at the operator's discretion | Outside the repo; its hash in `M6.5-real-fleet.md` | Operator-managed; not evidence |
@@ -2172,7 +2197,8 @@ rulings. **O1 and O6 need the operator's ruling before 6.4a lands** (both RULED
   - **The ruling.** (a), refined (its wording and order refined again by
     the Codex round's Q06 and Q13 — decision 6, P6-7, P6-22): the comment
     on a listed human-in-loop key at `on` is a KEY-level claim — "some
-    uses need human approval" where it can ask, "some uses are not available
+    uses may need human approval" where it can ask, "some uses may not be
+    available
     to this sandbox" where it cannot. At `off` and `audit`, comments stay
     plain. An agent reading `ssh-add -l` sees that hint (P6-7); the specific
     refusal is in the notice. Why (a):
@@ -2802,6 +2828,18 @@ commit (`7c74c9be`) after the driving session checked each tree citation.
    (one active sheet, 31 queued asks, standing signs in flight); any
    explicit `ExitTimeOut` still waits on that number. Where it landed: the
    flow's step 8 (dated), the normative notice text, P6-21, P6-26.
+4. **R2-Q09 to R2-Q11, the claims.** An approval covers one ssh LOGIN:
+   everything over that connection and any session multiplexed onto it
+   rides it, so the one-touch-per-push setup turns connection sharing off
+   and names exactly one identity, and arm 9 records the sharing-on case as
+   the documented limit. `future/0170`'s force-review claim is scoped to
+   the operator's brokered keys: a force-review recipe must also declare no
+   egress route to those hosts' ssh or other remote-execution ports. The
+   key comment states a possibility ("some uses may need human approval"),
+   true even for a fully shadowed allowance. Where it landed: decision 5
+   and decision 6 (dated), the thesis, P6-7, P6-14, P6-26, the drafted
+   failure line, G7, P6-3, arm 8, the data inventory, §Open O6,
+   `future/0170`, `future/0171`.
 
 ## References
 

@@ -47,8 +47,14 @@ Tailscale SSH terminates ssh in its daemon.
   command renders by its own rule (a placeholder is useless for a command):
   escaped, monospaced, with the full text available.
 - **Force review.** A recipe that grants this door and no agent brokering
-  gives the sandbox no key of its own: its only route to a shell anywhere is
-  through the review.
+  gives the sandbox no BROKERED key: review is its only route that uses the
+  operator's keys. That alone does not force every shell through review
+  (Codex round 2's R2-Q10): egress passes CONNECT bytes through
+  (`sandbox/src/egress/proxy.rs`), so a host that accepts a password, a
+  credential the sandbox holds, or a key it generates is reachable
+  directly. A force-review recipe must also declare no egress route to
+  those hosts' ssh or other remote-execution ports; the review then covers
+  every shell the sandbox can open with the operator's authority.
 - **Classifier.** An operator-configured policy may let some commands run
   without a touch. Its input is text the sandbox chose, so a model
   classifier is a prompt-injection target: rules the operator writes may

@@ -34,8 +34,17 @@
   and `IdentitiesOnly yes`, and a `pushurl` naming the alias). Tag 17
   already delivers the sandbox's `ssh_config`; it carries no public-key
   file, so the alias needs a new `SshClientFiles` field. That field is
-  additive: an old entrypoint ignores it, the alias then names a missing
-  file, and the push fails closed.
+  additive: an old entrypoint ignores it and the alias then names a missing
+  file. The push fails closed only when that file is the alias's ONE
+  identity (`IdentitiesOnly yes`) and no shared connection is open
+  (Codex round 2's R2-Q09): `IdentityFile` lines add up, and a multiplexed
+  connection authenticates nothing anew.
+
+Either setup also needs connection sharing OFF for the push host
+(`ControlPath none`): an approval covers one ssh login, so a push over an
+already-open connection raises no sheet. The recipe writes that line too;
+it is a cooperative setup, not enforcement against a sandbox that keeps a
+connection open (per-command review is `future/0170`'s).
 
 Key ORDER alone does not work: ssh logs in with the first key the forge
 accepts, so a read-only key listed first makes a push fail rather than ask.
