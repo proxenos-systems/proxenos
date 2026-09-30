@@ -100,6 +100,9 @@ pub(super) struct Context {
     /// The VM tier's queued SSH client files (gortyn/3.3), cleared with the
     /// credentials so an unobserved exit before the handshake leaves none.
     pub pending_client_files: Arc<RwLock<HashMap<SandboxId, PendingClientFiles>>>,
+    /// The agent door's refusal-notice slot (gortyn/6.2), cleared with the
+    /// client files for the same reason.
+    pub pending_notices: Arc<RwLock<HashMap<SandboxId, crate::agent::NoticeSlot>>>,
     /// Egress proxy, when wired. The sandbox's policy registration is
     /// removed here so an unobserved exit does not leak it — the three
     /// `unregister_sandbox_policy` call sites used to be in `destroy()`
@@ -325,6 +328,7 @@ async fn run(mut ctx: Context) {
         .write()
         .await
         .remove(&ctx.sandbox_id);
+    ctx.pending_notices.write().await.remove(&ctx.sandbox_id);
     if let Some(egress) = &ctx.egress {
         egress.unregister_sandbox_policy(ctx.sandbox_id).await;
     }

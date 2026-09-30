@@ -147,5 +147,13 @@ tokio = { workspace = true, features = [
 tokio-util.workspace = true
 tracing-subscriber.workspace = true
 
+[features]
+# gortyn/6.2: test seams a DEPENDENT crate's tests need, never a production
+# build — the broker's `generators` idiom. Today one: holding a container
+# refusal notice's writer (`RefusalNotice::hold_writer`), for the daemon's
+# door-order pin (P6-9). Enabled only from proxenos-daemon's
+# [dev-dependencies]; resolver 3 keeps it out of every non-test build.
+test-seams = []
+
 [lints]
 workspace = true

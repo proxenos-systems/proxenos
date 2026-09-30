@@ -407,7 +407,11 @@ impl AgentConnectionSink for StubAgentSink {
             Some(_) => self.mesh,
         }
     }
-    fn open(&self, scope: AgentScope) -> AgentChannelHandle {
+    fn open(
+        &self,
+        scope: AgentScope,
+        _notice: proxenos_sandbox::agent::RefusalNotice,
+    ) -> AgentChannelHandle {
         self.opened.lock().unwrap().push(scope);
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
         AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())

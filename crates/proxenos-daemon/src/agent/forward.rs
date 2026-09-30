@@ -48,7 +48,7 @@ use proxenos_audit::{AGENT_REQUEST_REASONS, AuditLogExt as _};
 use proxenos_kernel::EnforcePosture;
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
 use proxenos_sandbox::agent::{
-    AgentChannelHandle, AgentConnectionSink, AgentForwardScope, AgentScope,
+    AgentChannelHandle, AgentConnectionSink, AgentForwardScope, AgentScope, RefusalNotice,
 };
 use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Step};
 use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder, encode_frame};
@@ -262,7 +262,9 @@ impl AgentConnectionSink for AgentDoors {
         self.broker.available(forward_target)
     }
 
-    fn open(&self, scope: AgentScope) -> AgentChannelHandle {
+    /// The local door. Its refusal notice is not written yet: the door
+    /// publishes it from the next change (gortyn/6.2).
+    fn open(&self, scope: AgentScope, _notice: RefusalNotice) -> AgentChannelHandle {
         self.broker.open(scope)
     }
 

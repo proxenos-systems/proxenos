@@ -794,6 +794,11 @@ impl NativeLinuxBackend {
                         session: by_session,
                         capability: channel.capability,
                     },
+                    // gortyn/6.2 (P6-9): the container tier's notice is a
+                    // file in this sandbox's control directory, which the
+                    // guest reads through the read-only bind and cannot
+                    // write (the kickoff's Q4: no frame on this tier).
+                    crate::agent::RefusalNotice::control_dir(control_socket_dir.clone()),
                 );
                 Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
                     listener, handle, sandbox_id,
@@ -1379,6 +1384,12 @@ impl super::NativeSandboxBackend for NativeLinuxBackend {
             pending_client_files: self
                 .control
                 .pending_client_files
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_notices: self
+                .control
+                .pending_notices
                 .read()
                 .await
                 .contains_key(&sandbox_id),
@@ -2383,7 +2394,11 @@ mod tests {
                 Some(_) => self.mesh,
             }
         }
-        fn open(&self, _scope: crate::agent::AgentScope) -> crate::agent::AgentChannelHandle {
+        fn open(
+            &self,
+            _scope: crate::agent::AgentScope,
+            _notice: crate::agent::RefusalNotice,
+        ) -> crate::agent::AgentChannelHandle {
             unreachable!("this table never reaches an admission")
         }
         fn open_forward(

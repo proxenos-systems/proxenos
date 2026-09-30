@@ -334,6 +334,21 @@ fn agent_refusal_notice_frame_round_trips_and_pins_tag_18() {
     );
 }
 
+/// The refusal notice's ONE file name on every tier: the daemon's (the
+/// container tier's control directory) and the entrypoint's (a VM guest's
+/// `/run/proxenos`).
+#[test]
+fn the_refusal_notice_has_one_file_name_on_every_tier() {
+    assert_eq!(
+        proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME,
+        proxenos_agent_entrypoint::AGENT_REFUSAL_FILENAME
+    );
+    assert_eq!(
+        proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME,
+        "agent-refusal"
+    );
+}
+
 // ---- gortyn/4.3 (P4-33): the agent mount's forwarding fields --------------
 
 /// A canonical device uuid, the only spelling the wire carries.

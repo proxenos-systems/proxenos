@@ -139,6 +139,9 @@ pub struct TeardownSnapshot {
     pub pending_credentials: bool,
     /// Pre-handshake SSH client files are still retained.
     pub pending_client_files: bool,
+    /// A pre-handshake refusal-notice slot is still retained (gortyn/6.2;
+    /// the VM tiers' agent doors register one).
+    pub pending_notices: bool,
     /// An egress policy is still registered with the proxy. `None` = this
     /// backend has no egress proxy wired.
     pub egress_policy: Option<bool>,

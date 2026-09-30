@@ -116,6 +116,14 @@ pub(crate) struct ControlHost {
     /// The container tier never populates it. Daemon restarts forfeit
     /// pending entries the same way `pending_nonces` does.
     pub(crate) pending_client_files: Arc<RwLock<HashMap<SandboxId, PendingClientFiles>>>,
+    /// The VM tiers' refusal-notice slots (gortyn/6.2, P6-10), registered at
+    /// `create()` for a sandbox with an agent door and handed to its
+    /// `LiveControlChannel` at the handshake (step 4), so a notice set before
+    /// the guest dialled in is still delivered. Cleared wherever
+    /// `pending_client_files` is; the container tier (a file) and HCS (no
+    /// agent door) never register one. Daemon restarts forfeit pending
+    /// entries the same way `pending_nonces` does.
+    pub(crate) pending_notices: Arc<RwLock<HashMap<SandboxId, crate::agent::NoticeSlot>>>,
     /// Active control-channel state per sandbox. Populated by
     /// `accept_control_handshake` after handshake; consulted by
     /// `exec_in`/`signal`. Cleared by `destroy()` and by the
@@ -139,6 +147,7 @@ impl ControlHost {
             pending_nonces: Arc::new(RwLock::new(HashMap::new())),
             pending_credentials: Arc::new(RwLock::new(HashMap::new())),
             pending_client_files: Arc::new(RwLock::new(HashMap::new())),
+            pending_notices: Arc::new(RwLock::new(HashMap::new())),
             live_control_channels: Arc::new(RwLock::new(HashMap::new())),
             next_exec_id: Arc::new(AtomicI64::new(1)),
         }
@@ -239,8 +248,12 @@ impl ControlHost {
         // files (5b), so the `CredentialEnv` and `SshClientFiles` frames are
         // ordered ahead of any exec. `exec_in` returns `not_found` until the
         // insert in step 6, so the first exec a caller lands necessarily
-        // arrives after both.
-        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
+        // arrives after both. gortyn/6.2: the channel takes the sandbox's
+        // refusal-notice slot here (a VM tier's agent door only); a notice
+        // is independent of those frames and of exec, so its order among
+        // them is immaterial.
+        let notices = self.pending_notices.write().await.remove(&hello.sandbox_id);
+        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn, notices);
         let outgoing = channel.outgoing.clone();
 
         // 5. H.3: deliver pending credentials. The control_channel
@@ -1335,6 +1348,192 @@ mod tests {
                 .await
                 .contains_key(&sandbox_id)
         );
+    }
+
+    // ============================================================
+    // gortyn/6.2 (P6-10, Q07): the refusal notice's latest-value slot,
+    // beside the 64-frame exec/PTY FIFO.
+    // ============================================================
+
+    fn signal_frame(exec_id: i64) -> SandboxControlFrame {
+        SandboxControlFrame {
+            body: Some(ScfBody::SignalRequest(ScSignalRequest {
+                exec_id,
+                signal: 0,
+            })),
+        }
+    }
+
+    /// Read guest-side frames until `done` says so: the signals' exec ids
+    /// in arrival order, and every notice line in arrival order.
+    async fn read_until(
+        guest: &mut Connection,
+        done: impl Fn(&[i64], &[String]) -> bool,
+    ) -> (Vec<i64>, Vec<String>) {
+        let (mut signals, mut notices) = (Vec::new(), Vec::new());
+        while !done(&signals, &notices) {
+            let frame = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                guest.recv::<SandboxControlFrame>(),
+            )
+            .await
+            .expect("the owner task keeps sending")
+            .unwrap()
+            .expect("the channel stays open");
+            match frame.body {
+                Some(ScfBody::SignalRequest(s)) => signals.push(s.exec_id),
+                Some(ScfBody::AgentRefusalNotice(n)) => {
+                    notices.push(String::from_utf8(n.line).unwrap());
+                }
+                other => panic!("unexpected frame {other:?}"),
+            }
+        }
+        (signals, notices)
+    }
+
+    /// Notices take NO FIFO capacity and collapse to the newest value: with
+    /// the owner task not yet run, the FIFO's whole depth of exec-class
+    /// frames still fits (`try_send`, which the old design would have
+    /// failed once notices held slots) while 512 notices are set around
+    /// them; the guest then receives every FIFO frame in order and exactly
+    /// ONE notice — the newest. Splice: routing notices through the FIFO
+    /// turns this red (the 65th `try_send` fails, and 512 notices arrive).
+    #[tokio::test]
+    async fn refusal_notices_take_no_fifo_slot_and_collapse_to_the_newest() {
+        use crate::backend::control_channel::OUTGOING_CAPACITY;
+        let (daemon, mut guest) = conn_pair();
+        let (notice, slot) = crate::agent::RefusalNotice::slot();
+        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, Some(slot));
+        let mut last = String::new();
+        for i in 0..OUTGOING_CAPACITY {
+            channel
+                .outgoing
+                .try_send(signal_frame(i as i64))
+                .expect("a notice must never hold an exec/PTY slot");
+            for j in 0..8 {
+                last = format!("notice {:05}\n", i * 8 + j);
+                notice.publish(last.clone()).await.unwrap();
+            }
+        }
+        let (signals, notices) = read_until(&mut guest, |s, n| {
+            s.len() == OUTGOING_CAPACITY && !n.is_empty()
+        })
+        .await;
+        assert_eq!(signals, (0..OUTGOING_CAPACITY as i64).collect::<Vec<_>>());
+        assert_eq!(
+            notices,
+            vec![last],
+            "pending notices collapse to the newest"
+        );
+    }
+
+    /// A flood interleaved with exec traffic while the owner task RUNS:
+    /// every FIFO frame arrives in order, the notices that arrive are a
+    /// strictly increasing subsequence of those set (latest-wins can skip,
+    /// never reorder or repeat), and the guest ends on the newest.
+    #[tokio::test]
+    async fn a_notice_flood_interleaved_with_exec_traffic_ends_on_the_newest() {
+        let (daemon, mut guest) = conn_pair();
+        let (notice, slot) = crate::agent::RefusalNotice::slot();
+        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, Some(slot));
+        let (sent_signals, sent_notices) = (200i64, 2000usize);
+        let reader = tokio::spawn(async move {
+            read_until(&mut guest, |s, n| {
+                s.len() == sent_signals as usize
+                    && n.last().map(String::as_str) == Some("notice 01999\n")
+            })
+            .await
+        });
+        let mut next_signal = 0i64;
+        for n in 0..sent_notices {
+            notice.publish(format!("notice {n:05}\n")).await.unwrap();
+            if n % 10 == 0 && next_signal < sent_signals {
+                channel
+                    .outgoing
+                    .send(signal_frame(next_signal))
+                    .await
+                    .unwrap();
+                next_signal += 1;
+            }
+            if n % 7 == 0 {
+                tokio::task::yield_now().await;
+            }
+        }
+        let (signals, notices) = tokio::time::timeout(std::time::Duration::from_secs(10), reader)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(signals, (0..sent_signals).collect::<Vec<_>>());
+        assert!(notices.windows(2).all(|w| w[0] < w[1]), "{notices:?}");
+        assert_eq!(notices.last().unwrap(), "notice 01999\n");
+    }
+
+    /// A notice set BEFORE the guest dials in is held by the pending slot
+    /// and delivered once the handshake hands it to the channel; the slot
+    /// leaves the pending table then. A closed slot (the door gone) retires
+    /// the arm: the channel keeps serving its FIFO.
+    #[tokio::test]
+    async fn a_notice_set_before_the_handshake_is_delivered_after_it() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let nonce = [5u8; 32];
+        th.host
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        let (notice, slot) = crate::agent::RefusalNotice::slot();
+        th.host
+            .pending_notices
+            .write()
+            .await
+            .insert(sandbox_id, slot);
+        notice.publish("early\n".into()).await.unwrap();
+
+        let (daemon, mut guest) = conn_pair();
+        th.host
+            .accept_control_handshake(
+                &StubAttribution {
+                    attributed: Some(sandbox_id),
+                },
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 9,
+                },
+            )
+            .await
+            .expect("handshake should succeed");
+        assert!(
+            !th.host
+                .pending_notices
+                .read()
+                .await
+                .contains_key(&sandbox_id)
+        );
+        let ready = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert!(matches!(
+            ready.body,
+            Some(server_frame::Body::SandboxControlReady(_))
+        ));
+        let (_, notices) = read_until(&mut guest, |_, n| !n.is_empty()).await;
+        assert_eq!(notices, vec!["early\n".to_string()]);
+
+        // The door goes away: the arm retires, the FIFO still flows.
+        drop(notice);
+        let channel = th
+            .host
+            .live_control_channels
+            .read()
+            .await
+            .get(&sandbox_id)
+            .cloned()
+            .unwrap();
+        channel.outgoing.send(signal_frame(7)).await.unwrap();
+        let (signals, notices) = read_until(&mut guest, |s, _| !s.is_empty()).await;
+        assert_eq!((signals, notices), (vec![7], vec![]));
     }
 
     /// The nonce pop happens BEFORE the attribution lookup (the
