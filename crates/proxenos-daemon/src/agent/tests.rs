@@ -144,6 +144,22 @@ impl Rig {
                 // build a forwarding mount, so the flag is never consulted.
                 mesh_configured: false,
                 plane,
+                // gortyn/6.4c: no helper, so no factor — this door never asks.
+                approvals: Arc::new(crate::grants::signing::ask::Approvals::new(
+                    &crate::approval::Settings { timeout_secs: 30 },
+                    None,
+                    dir.path(),
+                    0,
+                )),
+                sheets: Arc::new(crate::approval::sheet::SheetSources::new(
+                    proxenos_sandbox::SandboxStore::new(store.pool().clone()),
+                    Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+                        store.pool().clone(),
+                        audit.clone(),
+                    )),
+                    Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
+                    Vec::new(),
+                )),
                 audit,
             }),
             root,
@@ -223,7 +239,9 @@ impl Rig {
         let scope = self.scope;
         let notice = self.notice.clone();
         let task = tokio::spawn(async move {
-            broker.serve(scope, notice, socket, child).await;
+            broker
+                .serve(scope, notice, Arc::new(SandboxLine::new()), socket, child)
+                .await;
         });
         (client, stop, task)
     }
@@ -1351,6 +1369,7 @@ async fn client_framing_and_io_close_reasons_follow_the_drained_bytes() {
             .serve(
                 rig.scope,
                 rig.notice.clone(),
+                Arc::new(SandboxLine::new()),
                 socket,
                 CancellationToken::new(),
             )
@@ -2058,7 +2077,17 @@ async fn two_sandboxes_on_one_door_keep_their_own_notices() {
         let broker = rig.broker.clone();
         let notice = other_notice.clone();
         let stop = other_stop.clone();
-        async move { broker.serve(other_scope, notice, socket, stop).await }
+        async move {
+            broker
+                .serve(
+                    other_scope,
+                    notice,
+                    Arc::new(SandboxLine::new()),
+                    socket,
+                    stop,
+                )
+                .await
+        }
     });
     let (mut client, stop, task) = rig.connect();
 

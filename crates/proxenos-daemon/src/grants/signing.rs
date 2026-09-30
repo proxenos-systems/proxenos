@@ -13,7 +13,7 @@
 //! |---|---|---|
 //! | requester | `SelfSeat` | `Peer(uuid)`, resolved per request from the connection |
 //! | membership set | the LIVE handle | the request's own snapshot (`verify_against`) |
-//! | verdict | the approval entry (`self_seat_verify`, `verify`'s own walk); with an ask's inputs an allowance-only request is ASKED (`ask`, gortyn/6.4b — dark until 6.4c routes the door to it) | `verify_against`: never the entry, never a prompt |
+//! | verdict | the approval entry, through `signing_verdict_asking` (gortyn/6.4c): a standing record signs with `verify`'s own walk, and an allowance-only request is ASKED (`ask`, gortyn/6.4b) | `verify_against`: never the entry, never a prompt |
 //! | posture | `off` signs unevaluated, `audit` signs advisory | ENFORCED at every posture |
 //!
 //! **Enforcement is a property of the requester TYPE, not a posture read**
@@ -65,9 +65,8 @@ const NO_ENROLLED_FACTORS: &[EnrolledFactor] = &[];
 // gortyn/6.4b: the ask's lifecycle — the sandbox's line, its backoff, THE
 // sheet permit, readiness, the spend, the sheet and the post-answer check
 // (P6-20, P6-21, P6-23). Unix-only like its one caller, the sandbox agent
-// door; dark until gortyn/6.4c routes the door to `signing_verdict_asking`.
+// door, which reaches it through `signing_verdict_asking` (gortyn/6.4c).
 #[cfg(unix)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod ask;
 #[cfg(unix)]
 pub(crate) use ask::AskInputs;
@@ -152,6 +151,12 @@ pub(crate) struct SigningDecision {
     pub advisory_denial: Option<DenyReason>,
     /// True only when the authorizing verdict consumed a counted use.
     pub spent: bool,
+    /// The effective `[approval] timeout_secs` an ASK ran under — the value
+    /// its grant row records as `approval_timeout_secs`, from the same field
+    /// — and `None` for every verdict that was not an ask. The door's refusal
+    /// notice carries it (gortyn/6.4c; 6.2's `timeout_secs=<n or ->`), so the
+    /// notice never says what the row does not.
+    pub approval_timeout_secs: Option<u32>,
 }
 
 /// Metadata retained when a peer cancels after its verdict has been computed.
@@ -355,6 +360,11 @@ async fn self_seat_verdict(plane: &GrantPlane, op: &OwnedSignOp, now: u64) -> (V
 /// Spawn-isolated because `verify`
 /// commits its ledger spend inside `try_spend`, and a dropped `JoinHandle`
 /// does not cancel a task.
+///
+/// The local door calls [`signing_verdict_asking`] since gortyn/6.4c; this
+/// entry, which brings no ask, is kept for the admission door's tables
+/// (`ssh.rs`), where it is the one-point-three-callers demonstration.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn signing_verdict(
     plane: &Arc<GrantPlane>,
     audit: &Arc<dyn AuditLog>,
@@ -401,7 +411,6 @@ pub(crate) async fn signing_verdict_holding(
 /// request carrying its own snapshot, never reaches the ask — its inputs are
 /// dropped unread and it is judged by `verify` exactly as before (P6-19).
 #[cfg(unix)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn signing_verdict_asking(
     plane: &Arc<GrantPlane>,
     audit: &Arc<dyn AuditLog>,
@@ -435,6 +444,7 @@ async fn verdict_task(
                 grant_id: None,
                 advisory_denial: None,
                 spent: false,
+                approval_timeout_secs: None,
             },
             permit,
         );
@@ -661,6 +671,7 @@ async fn record_signing(
                 grant_id: Some(grant_id),
                 advisory_denial: None,
                 spent,
+                approval_timeout_secs: fields.timeout_secs,
             }
         }
         Verdict::Deny(reason) => {
@@ -769,6 +780,7 @@ async fn record_signing(
                 grant_id: None,
                 advisory_denial: advisory.then_some(reason),
                 spent: false,
+                approval_timeout_secs: fields.timeout_secs,
             }
         }
     }

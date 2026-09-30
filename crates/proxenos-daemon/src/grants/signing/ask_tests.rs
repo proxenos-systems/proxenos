@@ -1652,6 +1652,87 @@ async fn the_sheet_names_the_allowance_the_spend_chose() {
     assert_eq!(rig.ledger.uses("a-counted"), 0, "the counted one untouched");
 }
 
+/// gortyn/6.4c (6.2's slot; the arbiter's call H): the decision the door
+/// reads carries the effective timeout EXACTLY when, and exactly as, the
+/// ask's grant row records it — one source, so the notice can never say what
+/// the row does not. Every ask-path refusal carries it (a declined sheet, an
+/// exhausted allowance and a ledger error under the permit, a queued
+/// timeout); a standing sign and an axis-`deny` refusal were no ask: `None`.
+#[tokio::test]
+async fn the_decision_carries_the_timeout_its_row_records() {
+    fn recorded(row: &Row) -> Option<u32> {
+        match row {
+            Row::Allowed(row) => row.approval_timeout_secs,
+            Row::Denied(row) => row.approval_timeout_secs,
+        }
+    }
+    // Under the permit: a declined sheet, an exhausted allowance, a ledger
+    // error — each on a fresh rig, a multi-second timeout (slow runners).
+    for case in ["declined", "exhausted", "ledger"] {
+        let rig = Rig::new(EnforcePosture::On);
+        rig.install(&[allowance("allow").uses(3)]);
+        match case {
+            "exhausted" => rig.ledger.exhaust("allow", 3),
+            "ledger" => rig.ledger.fail("allow"),
+            _ => {}
+        }
+        let a = sandbox(1);
+        let ask = rig.spawn(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()));
+        if case == "declined" {
+            let pid = rig.nth_started(1).await;
+            rig.request(&pid).await;
+            rig.answer(&pid, "declined");
+        }
+        let decision = ask.await.unwrap();
+        assert_eq!(decision.approval_timeout_secs, Some(30), "{case}");
+        assert_eq!(
+            recorded(&rig.row(a)),
+            decision.approval_timeout_secs,
+            "{case}"
+        );
+    }
+    // Queued: the one sheet permit held elsewhere, so the ask times out in
+    // the line.
+    let rig = Rig::with(
+        EnforcePosture::On,
+        15,
+        Duration::from_millis(20),
+        Helper::Puppet,
+    );
+    rig.install(&[allowance("allow")]);
+    let held = rig.approvals.hold_sheet().await;
+    let a = sandbox(1);
+    let decision = rig
+        .sign(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()))
+        .await;
+    drop(held);
+    assert_eq!(denied(&decision), DenyReason::ApprovalTimeout);
+    assert_eq!(decision.approval_timeout_secs, Some(15));
+    assert_eq!(recorded(&rig.row(a)), Some(15));
+    // No ask: a standing sign, and an axis-`deny` refusal.
+    let rig = Rig::new(EnforcePosture::On);
+    rig.install(&[standing("standing")]);
+    let s = sandbox(2);
+    let decision = rig
+        .sign(s, rig.inputs(&Rig::line(), "S", rig.withdrawal()))
+        .await;
+    assert_eq!(decision.verdict, SigningVerdict::Sign);
+    assert_eq!(decision.approval_timeout_secs, None);
+    assert_eq!(recorded(&rig.row(s)), None);
+    let rig = Rig::new(EnforcePosture::On);
+    rig.install(&[allowance("allow")]);
+    let d = sandbox(3);
+    let decision = rig
+        .sign(
+            d,
+            rig.inputs_axis(&Rig::line(), "D", rig.withdrawal(), AgentApproval::Deny),
+        )
+        .await;
+    assert_eq!(denied(&decision), DenyReason::PromptUnavailable);
+    assert_eq!(decision.approval_timeout_secs, None);
+    assert_eq!(recorded(&rig.row(d)), None);
+}
+
 /// A caller that goes away MID-SHEET: the sheet is dismissed (the helper
 /// killed) and the row is `approval_withdrawn` with the spend it made —
 /// counted for a finite allowance, never for an unlimited one.

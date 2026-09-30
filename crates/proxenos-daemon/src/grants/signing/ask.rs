@@ -5,11 +5,11 @@
 //! screenless tier): a seat's OWN sign request that only an allowance covers,
 //! asked of the seat's human through `proxenos-approval`.
 //!
-//! **Dark until gortyn/6.4c.** The door (`crate::agent`) still calls
-//! [`super::signing_verdict`], which passes no [`AskInputs`]; the door goes
-//! live when it calls [`super::signing_verdict_asking`] with the held axis,
-//! the sheet text and its withdrawal watch. Everything here is proved against
-//! the fake helper (`ask_tests.rs`).
+//! **LIVE since gortyn/6.4c.** The door (`crate::agent`) calls
+//! [`super::signing_verdict_asking`] for every local sign, with the held axis
+//! (O2), the sheet's source (P6-24), its withdrawal watch and the sign as
+//! forwarded (P6-2). Everything here is proved against the fake helper
+//! (`ask_tests.rs`, and the door's `approval_tests.rs`).
 //!
 //! **The order** (the PRD's flow, steps 3–9; P6-20):
 //!
@@ -72,8 +72,8 @@ const BACKOFF_CAP_DOUBLINGS: u32 = 4;
 pub(crate) const SIDE_BUFFER_CAP: usize = proxenos_ssh_agent_broker::MAX_FRAME_LEN + 4;
 
 /// The daemon-wide approval state: THE sheet permit, the helper, where the
-/// enrolled factors are, and the effective timeout. One per daemon run
-/// (gortyn/6.4c builds it beside the other `AgentBroker` handles).
+/// enrolled factors are, and the effective timeout. One per daemon run, on
+/// the `AgentBroker` (gortyn/6.4c).
 #[derive(Debug)]
 pub(crate) struct Approvals {
     /// ONE sheet daemon-wide (decision 5). FIFO-fair; only the head of each
@@ -147,6 +147,14 @@ impl Approvals {
         self.second * self.timeout_secs
     }
 
+    /// Whether a sandbox holding `axis` can ask on this seat: its axis is
+    /// `prompt`, a helper exists, and a factor is enrolled — the same read an
+    /// ask makes ([`Self::enrolled`]). The door's identities answer reads it
+    /// for the pointer its comment carries (P6-7, O6), per request.
+    pub(crate) async fn can_ask(&self, axis: AgentApproval) -> bool {
+        !self.enrolled(axis).await.is_empty()
+    }
+
     /// What this request may ask with. The axis decides first: `deny` is no
     /// factor, whatever is enrolled (decision 7, "blocked, and it says so" —
     /// the entry then answers `prompt_unavailable`). No helper is no factor
@@ -200,9 +208,9 @@ pub(crate) fn next_streak(k: u32, step: StreakStep) -> u32 {
 }
 
 /// One sandbox's line (H1) and backoff (H2). Created with the sandbox's door
-/// (gortyn/6.4c: `AgentBroker::open`, once per sandbox) and shared by its
-/// connections, so it lives exactly as long as the sandbox can ask — no
-/// daemon-wide map to grow (Q1).
+/// (`AgentBroker::open`, once per sandbox) and shared by its connections, so
+/// it lives exactly as long as the sandbox can ask — no daemon-wide map to
+/// grow (Q1).
 #[derive(Debug)]
 pub(crate) struct SandboxLine {
     /// One place: the head of the line is the only ask of this sandbox that
@@ -1027,10 +1035,10 @@ pub(crate) enum Client {
     Failed,
 }
 
-/// The door's half of the withdrawal watch (P6-21, Q3), for gortyn/6.4c's
-/// `drive`: await `verdict` while reading the client, so a caller that goes
-/// away mid-ask withdraws it (`withdraw` cancelled) instead of holding a
-/// sheet for a signature nobody will receive.
+/// The door's half of the withdrawal watch (P6-21, Q3), in `drive`: await
+/// `verdict` while reading the client, so a caller that goes away mid-ask
+/// withdraws it (`withdraw` cancelled) instead of holding a sheet for a
+/// signature nobody will receive.
 ///
 /// Reads in the `select!` itself, not in a second task: the socket is the
 /// door's `&mut` borrow. `read` is cancel-safe, so a byte is either kept or

@@ -4,7 +4,7 @@
 //! The sheet's text (gortyn/phase-6, P6-24; decision 8, O3, Q05): what the
 //! Touch ID sheet says an ask is for, built from the daemon's OWN records.
 //!
-//! macOS shows it as "proxenos-approval is trying to <this text>." — the one
+//! macOS shows it as "proxenos-approval is trying to `<this text>`." — the one
 //! line the operator reads at the moment of decision. It is CONTEXT, never a
 //! diff (decision 8), and names:
 //! - what is being signed: a login to a destination as a user (`userauth`),
@@ -470,6 +470,9 @@ impl SheetDraft {
              {allowance}",
             self.action, self.asker, self.key
         );
+        // The caps make this true for every input (pinned by the maximal and
+        // the property tables); a text over it would lose its allowance.
+        debug_assert!(text.chars().count() <= MAX_SHEET_CHARS, "{text}");
         SheetText::new(&text).expect("every part is rule-checked ASCII or fixed text")
     }
 }

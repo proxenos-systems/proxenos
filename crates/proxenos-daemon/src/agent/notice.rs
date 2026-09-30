@@ -65,13 +65,19 @@ pub(crate) fn notice_line(
 /// writes nothing). The reason is the ROW's: the notice consumes it and
 /// never authors one. The key is re-parsed from the row against the
 /// fingerprint grammar, so nothing but a well-formed `SHA256:` fingerprint
-/// can ever reach the file (`-` otherwise).
-pub(crate) fn notice_for_row(at: OffsetDateTime, row: &AgentRequestPayload) -> Option<String> {
+/// can ever reach the file (`-` otherwise). `timeout_secs` is the effective
+/// timeout an ASK ran under — the value the request's grant row records
+/// (gortyn/6.4c) — and `None` (`-`) for every refusal that was not an ask.
+pub(crate) fn notice_for_row(
+    at: OffsetDateTime,
+    row: &AgentRequestPayload,
+    timeout_secs: Option<u32>,
+) -> Option<String> {
     if row.outcome != "refused" {
         return None;
     }
     let key = Fingerprint::parse(&row.key_fingerprint).ok();
-    let line = notice_line(at, &row.reason, key.as_ref(), None);
+    let line = notice_line(at, &row.reason, key.as_ref(), timeout_secs);
     if line.is_none() {
         // Unreachable past the compile-time bijection; if it ever fires, the
         // reason is off the registry, which is its own defect — say so loudly

@@ -222,7 +222,14 @@ async fn main() -> anyhow::Result<()> {
     // (gortyn/6.1); the line records the helper and the factor for the
     // operator.
     let approval_settings = approval::Settings::resolve(launch.approval.as_ref())?;
-    approval::log_startup(&approval_settings, &state_dir);
+    // gortyn/6.4c: the helper the local agent door runs, resolved ONCE here —
+    // re-resolving later could follow a swapped selfhost `current` link to
+    // another build's helper (`approval::runner::resolve_helper_path`).
+    #[cfg(unix)]
+    let approval_helper = approval::runner::resolve_helper_path();
+    #[cfg(not(unix))]
+    let approval_helper: Option<std::path::PathBuf> = None;
+    approval::log_startup(&approval_settings, &state_dir, approval_helper.as_deref());
 
     let store = Store::open(&state_dir)
         .await
@@ -774,6 +781,26 @@ async fn main() -> anyhow::Result<()> {
             shutdown: shutdown.clone(),
             work: agent_work.clone(),
             pins: ssh_pins.clone(),
+            // gortyn/6.4c: runtime approval at the local door — ONE approval
+            // state per daemon (THE sheet permit, the helper, the enrolled
+            // factors, the effective timeout) and the sheet's sources: the
+            // daemon's own records, and the operator's trust stores for a
+            // destination's name (P6-24).
+            approvals: Arc::new(grants::signing::ask::Approvals::new(
+                &approval_settings,
+                approval_helper.clone(),
+                &state_dir,
+                rustix::process::geteuid().as_raw(),
+            )),
+            sheets: Arc::new(approval::sheet::SheetSources::new(
+                proxenos_sandbox::SandboxStore::new(store.pool().clone()),
+                Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+                    store.pool().clone(),
+                    audit.clone(),
+                )),
+                ssh_pins.clone(),
+                operator_known_hosts_sources(),
+            )),
         },
         forwarder: agent_forwarder.clone(),
     };

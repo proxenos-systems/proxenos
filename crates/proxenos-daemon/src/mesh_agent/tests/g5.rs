@@ -538,6 +538,22 @@ impl G5 {
                 upstream: None,
                 mesh_configured: true,
                 plane: r_plane,
+                // gortyn/6.4c: no helper, so no factor — this door never asks.
+                approvals: Arc::new(crate::grants::signing::ask::Approvals::new(
+                    &crate::approval::Settings { timeout_secs: 30 },
+                    None,
+                    r_dir.path(),
+                    0,
+                )),
+                sheets: Arc::new(crate::approval::sheet::SheetSources::new(
+                    proxenos_sandbox::SandboxStore::new(r_store.pool().clone()),
+                    Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+                        r_store.pool().clone(),
+                        r_audit.clone(),
+                    )),
+                    Arc::new(proxenos_kernel::ssh::SshPinStore::new(r_dir.path())),
+                    Vec::new(),
+                )),
                 audit: r_audit.clone(),
                 pins: Arc::new(proxenos_kernel::ssh::SshPinStore::new(r_dir.path())),
             },
