@@ -341,6 +341,9 @@ impl KernelSshHandler {
                             counted: spent,
                             advisory,
                             peer_device_uuid: dialer,
+                            // gortyn/phase-6's approval fields stay ABSENT:
+                            // admission never asks a human (decision 7).
+                            ..Default::default()
                         },
                         None,
                         None,
@@ -392,6 +395,9 @@ impl KernelSshHandler {
                                 // agent tenant's alone, and ABSENT says "not reported" rather
                                 // than "none".
                                 suppressed: None,
+                                // gortyn/phase-6's approval fields stay ABSENT:
+                                // admission never asks a human (decision 7).
+                                ..Default::default()
                             },
                             None,
                             None,

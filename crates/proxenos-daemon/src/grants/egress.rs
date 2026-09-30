@@ -208,6 +208,9 @@ impl GrantEgressAuthorizer {
                             // DESIGN (future/0021), and `route.decided` carries
                             // `actor_sandbox` one row away on this same chain.
                             peer_device_uuid: String::new(),
+                            // gortyn/phase-6's approval fields stay ABSENT:
+                            // inference egress never asks a human (decision 7).
+                            ..Default::default()
                         },
                         None,
                         None,
@@ -245,6 +248,9 @@ impl GrantEgressAuthorizer {
                                 // agent tenant's alone, and ABSENT says "not reported" rather
                                 // than "none".
                                 suppressed: None,
+                                // gortyn/phase-6's approval fields stay ABSENT:
+                                // inference egress never asks a human (decision 7).
+                                ..Default::default()
                             },
                             None,
                             None,

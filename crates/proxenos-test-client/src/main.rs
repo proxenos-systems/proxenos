@@ -685,6 +685,12 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
             }),
             Err(_) => unknown_payload(bytes),
         },
+        // gortyn/phase-6: the runtime-approval appends ride both verdict kinds,
+        // rendered like every `optional` above — `null` for absent, never a
+        // default. `counted: null` on a denial is Q01's "no claim about a
+        // spend" (a `ledger_unavailable`), which a flagship reader must not
+        // see as `false`; `approved` exists only on an approved-then-lapsed
+        // denial.
         "grant.allowed" => match audit_proto::GrantAllowedPayload::decode(bytes) {
             Ok(p) => json!({
                 "grant_id": p.grant_id,
@@ -693,6 +699,13 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "counted": p.counted,
                 "advisory": p.advisory,
                 "peer_device_uuid": p.peer_device_uuid,
+                "human_in_loop": p.human_in_loop,
+                "factor_kind": opt_string(&p.factor_kind),
+                "factor_policy": opt_string(&p.factor_policy),
+                "factor_key_fp": opt_string(&p.factor_key_fp),
+                "factor_registration": opt_string(&p.factor_registration),
+                "approval_wait_ms": p.approval_wait_ms,
+                "approval_timeout_secs": p.approval_timeout_secs,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -705,6 +718,18 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "peer_device_uuid": p.peer_device_uuid,
                 "presenting_endpoint_id": p.presenting_endpoint_id,
                 "suppressed": p.suppressed,
+                "human_in_loop": p.human_in_loop,
+                "factor_kind": opt_string(&p.factor_kind),
+                "factor_policy": opt_string(&p.factor_policy),
+                "factor_key_fp": opt_string(&p.factor_key_fp),
+                "factor_registration": opt_string(&p.factor_registration),
+                "approval_wait_ms": p.approval_wait_ms,
+                "approval_timeout_secs": p.approval_timeout_secs,
+                "grant_id": opt_string(&p.grant_id),
+                "counted": p.counted,
+                "approval_backoff_secs": p.approval_backoff_secs,
+                "approved": p.approved,
+                "factor_failure": p.factor_failure,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -5238,6 +5263,7 @@ mod audit_payload_tests {
             counted: false,
             advisory: false,
             peer_device_uuid: String::new(),
+            ..Default::default()
         };
         let v = decode_payload("grant.allowed", &allowed.encode_to_vec());
         no_stub(&v);
@@ -5246,6 +5272,16 @@ mod audit_payload_tests {
         assert_eq!(v["enforcement_point"], "ssh_signing");
         assert_eq!(v["counted"], false);
         assert_eq!(v["advisory"], false);
+        // No ask made this row: every approval field renders `null`.
+        for key in [
+            "human_in_loop",
+            "factor_kind",
+            "factor_key_fp",
+            "approval_wait_ms",
+            "approval_timeout_secs",
+        ] {
+            assert!(v[key].is_null(), "{key} must render null when absent");
+        }
 
         let denied = audit_proto::GrantDeniedPayload {
             reason: "no_matching_grant".into(),
@@ -5255,6 +5291,7 @@ mod audit_payload_tests {
             peer_device_uuid: "peer".into(),
             presenting_endpoint_id: "ep".into(),
             suppressed: None,
+            ..Default::default()
         };
         let v = decode_payload("grant.denied", &denied.encode_to_vec());
         no_stub(&v);
@@ -5262,6 +5299,45 @@ mod audit_payload_tests {
         assert_eq!(v["advisory"], true);
         assert_eq!(v["peer_device_uuid"], "peer");
         assert_eq!(v["presenting_endpoint_id"], "ep");
+        for key in ["grant_id", "counted", "approved", "factor_failure"] {
+            assert!(v[key].is_null(), "{key} must render null when absent");
+        }
+
+        // gortyn/phase-6 (P6-17): the approval appends keep their presence.
+        // A ledger fault at the spend names the allowance and makes NO claim
+        // about a spend — `counted` renders `null`, never `false`.
+        let ledger = audit_proto::GrantDeniedPayload {
+            reason: "ledger_unavailable".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            human_in_loop: Some(true),
+            grant_id: "github-push-mac-dev".into(),
+            counted: None,
+            approval_timeout_secs: Some(30),
+            ..Default::default()
+        };
+        let v = decode_payload("grant.denied", &ledger.encode_to_vec());
+        assert_eq!(v["grant_id"], "github-push-mac-dev");
+        assert!(v["counted"].is_null(), "absent `counted` is not `false`");
+        assert_eq!(v["human_in_loop"], true);
+        assert_eq!(v["approval_timeout_secs"], 30);
+        let lapsed = audit_proto::GrantDeniedPayload {
+            reason: "approval_failed".into(),
+            counted: Some(false),
+            approved: Some(true),
+            factor_kind: "macos_secure_enclave".into(),
+            factor_failure: Some("not_matched".into()),
+            approval_wait_ms: Some(0),
+            approval_backoff_secs: Some(60),
+            ..ledger.clone()
+        };
+        let v = decode_payload("grant.denied", &lapsed.encode_to_vec());
+        assert_eq!(v["counted"], false, "a present false is rendered false");
+        assert_eq!(v["approved"], true);
+        assert_eq!(v["factor_kind"], "macos_secure_enclave");
+        assert_eq!(v["factor_failure"], "not_matched");
+        assert_eq!(v["approval_wait_ms"], 0, "a measured 0 ms is not null");
+        assert_eq!(v["approval_backoff_secs"], 60);
 
         let posture = audit_proto::GrantPostureResolvedPayload {
             posture: "on".into(),

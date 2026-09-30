@@ -436,6 +436,10 @@ async fn record_signing(
                         counted: spent,
                         advisory,
                         peer_device_uuid,
+                        // gortyn/phase-6's approval fields: written by the
+                        // ask's lifecycle (6.4b) for a human-in-loop record,
+                        // absent on every standing verdict — every row today.
+                        ..Default::default()
                     },
                     None,
                     None,
@@ -506,6 +510,11 @@ async fn record_signing(
                             // and a real count, zero included, when a budget
                             // ran (gortyn/4.2 P4-27).
                             suppressed: budget.as_ref().map(|_| suppressed),
+                            // gortyn/phase-6's approval fields: written by the
+                            // ask's lifecycle (6.4b) for a human-in-loop
+                            // record, absent on every verifier denial — every
+                            // row today.
+                            ..Default::default()
                         },
                         None,
                         None,

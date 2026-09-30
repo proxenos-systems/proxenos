@@ -1037,10 +1037,7 @@ mod tests {
                 reason: (*reason).to_string(),
                 class: "inference-egress".to_string(),
                 enforcement_point: "inference_egress".to_string(),
-                advisory: false,
-                peer_device_uuid: String::new(),
-                presenting_endpoint_id: String::new(),
-                suppressed: None,
+                ..Default::default()
             };
             let decoded = proxenos_proto::audit::GrantDeniedPayload::decode(
                 payload.encode_to_vec().as_slice(),
@@ -1048,6 +1045,157 @@ mod tests {
             .expect("decode GrantDeniedPayload");
             assert_eq!(&decoded.reason, reason);
         }
+    }
+
+    /// gortyn/phase-6 (P6-17): the runtime-approval appends keep their
+    /// PRESENCE through the wire. The load-bearing row is `counted` absent: a
+    /// `ledger_unavailable` on the approval path makes no claim about a spend
+    /// (Q01), so it must read back ABSENT — never as `false`, which would claim
+    /// "known unspent". `approved` likewise exists only where set (R2-Q05),
+    /// and `factor_failure` only on an `approval_failed` row.
+    #[test]
+    fn grant_approval_fields_round_trip_with_their_presence() {
+        use prost::Message;
+        use proxenos_proto::audit::{GrantAllowedPayload, GrantDeniedPayload};
+
+        let decode_denied =
+            |p: &GrantDeniedPayload| GrantDeniedPayload::decode(p.encode_to_vec().as_slice());
+
+        // A ledger fault at the spend: the grant named, `counted` ABSENT.
+        let ledger = GrantDeniedPayload {
+            reason: "ledger_unavailable".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            human_in_loop: Some(true),
+            grant_id: "github-push-mac-dev".into(),
+            counted: None,
+            approval_timeout_secs: Some(30),
+            approval_wait_ms: Some(0),
+            ..Default::default()
+        };
+        let back = decode_denied(&ledger).expect("decode");
+        assert_eq!(back.counted, None, "absent stays absent — never false");
+        assert_eq!(back.grant_id, "github-push-mac-dev");
+        assert_eq!(back.approval_wait_ms, Some(0), "a measured 0 ms survives");
+        assert_eq!(back.approved, None);
+        assert_eq!(back.factor_failure, None);
+        assert_eq!(back, ledger);
+
+        // A known unspent exit and a finite spend are the two PRESENT values.
+        for counted in [false, true] {
+            let row = GrantDeniedPayload {
+                reason: "approval_timeout".into(),
+                counted: Some(counted),
+                approval_backoff_secs: Some(60),
+                ..ledger.clone()
+            };
+            assert_eq!(decode_denied(&row).unwrap().counted, Some(counted));
+        }
+
+        // An approved-then-lapsed denial: the verifier's reason, the factor
+        // engaged, `approved` present and true.
+        let lapsed = GrantDeniedPayload {
+            reason: "no_matching_grant".into(),
+            counted: Some(true),
+            factor_kind: "macos_secure_enclave".into(),
+            factor_policy: "biometry_current_set".into(),
+            factor_key_fp: format!("sha256:{}", "ab".repeat(32)),
+            factor_registration: "seat_enrolled".into(),
+            approved: Some(true),
+            ..ledger.clone()
+        };
+        assert_eq!(decode_denied(&lapsed).unwrap(), lapsed);
+
+        // A failed factor names which way it failed.
+        let failed = GrantDeniedPayload {
+            reason: "approval_failed".into(),
+            counted: Some(true),
+            factor_failure: Some("not_matched".into()),
+            ..lapsed.clone()
+        };
+        let back = decode_denied(&failed).unwrap();
+        assert_eq!(back.factor_failure.as_deref(), Some("not_matched"));
+        assert_eq!(back.approved, Some(true), "carried from the base row");
+
+        let allowed = GrantAllowedPayload {
+            grant_id: "github-push-mac-dev".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            counted: true,
+            human_in_loop: Some(true),
+            factor_kind: "macos_secure_enclave".into(),
+            factor_policy: "biometry_current_set".into(),
+            factor_key_fp: format!("sha256:{}", "cd".repeat(32)),
+            factor_registration: "seat_enrolled".into(),
+            approval_wait_ms: Some(877),
+            approval_timeout_secs: Some(30),
+            ..Default::default()
+        };
+        assert_eq!(
+            GrantAllowedPayload::decode(allowed.encode_to_vec().as_slice()).unwrap(),
+            allowed
+        );
+    }
+
+    /// gortyn/phase-6 (P6-17), the INERT half: a `grant.*` row that sets no
+    /// approval field — every row 6.4a writes — is BYTE-IDENTICAL to a
+    /// pre-phase-6 row, and a pre-phase-6 row reads back with every approval
+    /// field absent (a legacy denial's `counted` is `None`, not `false`). The
+    /// expected bytes are spelled out field by field, so an approval field that
+    /// started being emitted by default would change them.
+    #[test]
+    fn a_row_without_approval_fields_is_the_pre_phase_6_row() {
+        use prost::Message;
+        use proxenos_proto::audit::{GrantAllowedPayload, GrantDeniedPayload};
+
+        fn field(tag: u8, value: &str) -> Vec<u8> {
+            let mut out = vec![(tag << 3) | 2, u8::try_from(value.len()).unwrap()];
+            out.extend_from_slice(value.as_bytes());
+            out
+        }
+
+        let denied = GrantDeniedPayload {
+            reason: "prompt_unavailable".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            advisory: true,
+            ..Default::default()
+        };
+        let mut expected = field(1, "prompt_unavailable");
+        expected.extend(field(2, "ssh-signing"));
+        expected.extend(field(3, "ssh_signing"));
+        expected.extend([4 << 3, 1]); // advisory = true, a varint
+        assert_eq!(denied.encode_to_vec(), expected);
+        let back = GrantDeniedPayload::decode(expected.as_slice()).unwrap();
+        assert_eq!(
+            (
+                back.human_in_loop,
+                back.counted,
+                back.approved,
+                back.factor_failure,
+                back.approval_wait_ms,
+                back.approval_timeout_secs,
+                back.approval_backoff_secs,
+            ),
+            (None, None, None, None, None, None, None)
+        );
+        assert!(back.grant_id.is_empty() && back.factor_kind.is_empty());
+
+        let allowed = GrantAllowedPayload {
+            grant_id: "g-sign".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            counted: true,
+            ..Default::default()
+        };
+        let mut expected = field(1, "g-sign");
+        expected.extend(field(2, "ssh-signing"));
+        expected.extend(field(3, "ssh_signing"));
+        expected.extend([4 << 3, 1]); // counted = true
+        assert_eq!(allowed.encode_to_vec(), expected);
+        let back = GrantAllowedPayload::decode(expected.as_slice()).unwrap();
+        assert_eq!(back.human_in_loop, None);
+        assert_eq!(back.approval_timeout_secs, None);
     }
 
     /// The seven `AGENT_REQUEST_REASONS` entries the broker crate does NOT

@@ -517,6 +517,9 @@ impl Inner {
                 peer_device_uuid: requester.to_owned(),
                 presenting_endpoint_id: hex(&peer),
                 suppressed: Some(suppressed),
+                // gortyn/phase-6's approval fields stay ABSENT: the tenant
+                // never prompts (decision 2).
+                ..Default::default()
             },
             None,
             None,
