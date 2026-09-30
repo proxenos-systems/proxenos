@@ -1884,9 +1884,12 @@ impl CurrentGrantRecord<'_> {
     }
 
     /// Whether use requires a live human decision — see
-    /// [`GrantRecordPayload::human_in_loop`]. The verdict layer checks this
-    /// before consulting the binding: a marked grant denies with the named
-    /// `prompt_unavailable` reason until a live factor channel exists.
+    /// [`GrantRecordPayload::human_in_loop`]. The verdict layer reads it only
+    /// for a record whose binding covers the operation, after the class-window
+    /// ceiling: a marked grant never authorizes on its own. Its shared verify
+    /// path denies it with the named `prompt_unavailable` reason; only the
+    /// seat's own local agent door can spend it, and only after an enrolled,
+    /// user-verified factor approves (gortyn/phase-6).
     pub fn human_in_loop(&self) -> bool {
         self.record.payload.human_in_loop
     }

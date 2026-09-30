@@ -41,7 +41,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use proxenos_grants::{ClassOperation, DenyReason, GrantClass, GrantLedger, Verdict, VerifyCtx};
+use proxenos_grants::approval::EnrolledFactor;
+use proxenos_grants::{
+    ApprovalSpend, ClassOperation, DenyReason, GrantClass, GrantLedger, SelfSeatDenial,
+    SelfSeatSign, SelfSeatVerdict, Verdict, VerifyCtx,
+};
 use proxenos_mesh_cert::{AuthorizedSet, VerifiedGrantSet};
 use proxenos_types::UserId;
 
@@ -175,8 +179,10 @@ pub struct GrantPlane {
     /// The seat-local use-count ledger. `dyn` because `proxenos_grants::verify`
     /// consumes it that way — the plane adds no second dispatch of its own.
     ///
-    /// Read by [`Self::verify`] and by nothing else — a spend is the last step
-    /// of a verdict, never an operation the plane offers on its own.
+    /// Read by the verdict entries ([`Self::verify`] and its siblings, and the
+    /// local door's approval entry, [`Self::self_seat_verify`] and
+    /// [`Self::self_seat_spend`]) and by nothing else — a spend is the last
+    /// step of a verdict, never an operation the plane offers on its own.
     ledger: Arc<dyn GrantLedger>,
     /// The LIVE installed membership set — the same `Arc` the mesh supervisor's
     /// install gate writes. Read-only here; the supervisor stays the one writer.
@@ -641,6 +647,131 @@ impl GrantPlane {
         (verdict, spent)
     }
 
+    /// The local agent door's approval-aware verdict (gortyn/phase-6, P6-15):
+    /// [`proxenos_grants::self_seat_verify`] in the plane's ONE context — the
+    /// classification an ask starts from, and the standing-first pass it
+    /// repeats under the sheet permit before any helper starts.
+    ///
+    /// The daemon reaches the entry ONLY through here, never by building its
+    /// own `VerifyCtx` (the context anti-fork, this type's reason to exist):
+    /// the effective staleness ceiling, the proved seat and the latched
+    /// subject come from [`Self::ctx`], and the LIVE membership handle is
+    /// read per call — the local door has no per-request snapshot. The
+    /// pre-context denials are [`Self::verify`]'s.
+    ///
+    /// `factors` is the enrolled-factor set. Empty, nothing is askable and
+    /// the answer is exactly [`Self::verify_with_spend`]'s — the structural
+    /// "off" (review F14).
+    ///
+    /// **Not cancellation-safe past the ledger await**, like [`Self::verify`].
+    pub async fn self_seat_verify(
+        &self,
+        sign: &SelfSeatSign<'_>,
+        factors: &[EnrolledFactor],
+        now_unix: u64,
+    ) -> SelfSeatVerdict {
+        let snapshot = self
+            .authorized
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(subject_user) = self.subject_user() else {
+            return SelfSeatVerdict::Deny(pre_context_denial(DenyReason::SubjectUserUnknown));
+        };
+        let Some(seat) = snapshot
+            .sole_device_uuid_of(&self.local_endpoint_id)
+            .map(str::to_owned)
+        else {
+            return SelfSeatVerdict::Deny(pre_context_denial(DenyReason::SubjectSeatNotMember));
+        };
+        let installed = self.installed();
+        let ctx = self.ctx(
+            &snapshot,
+            &seat,
+            &subject_user,
+            installed.as_deref(),
+            now_unix,
+        );
+        proxenos_grants::self_seat_verify(sign, &ctx, &*self.ledger, factors).await
+    }
+
+    /// The fresh spend-last call (gortyn/phase-6, P6-15; Q04):
+    /// [`proxenos_grants::self_seat_spend`] in the plane's context, against
+    /// the LIVE set read NOW — nothing from the classification survives the
+    /// wait for the permit and the factor's readiness.
+    ///
+    /// **Not cancellation-safe past the ledger await**, like [`Self::verify`].
+    pub async fn self_seat_spend(
+        &self,
+        sign: &SelfSeatSign<'_>,
+        factors: &[EnrolledFactor],
+        now_unix: u64,
+    ) -> ApprovalSpend {
+        let snapshot = self
+            .authorized
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(subject_user) = self.subject_user() else {
+            return ApprovalSpend::Deny(pre_context_denial(DenyReason::SubjectUserUnknown));
+        };
+        let Some(seat) = snapshot
+            .sole_device_uuid_of(&self.local_endpoint_id)
+            .map(str::to_owned)
+        else {
+            return ApprovalSpend::Deny(pre_context_denial(DenyReason::SubjectSeatNotMember));
+        };
+        let installed = self.installed();
+        let ctx = self.ctx(
+            &snapshot,
+            &seat,
+            &subject_user,
+            installed.as_deref(),
+            now_unix,
+        );
+        proxenos_grants::self_seat_spend(sign, &ctx, &*self.ledger, factors).await
+    }
+
+    /// The post-answer check (gortyn/phase-6, P6-15; R2-Q02):
+    /// [`proxenos_grants::self_seat_recheck`] for the SPENT `grant_id`, in the
+    /// plane's context. Synchronous — one read of each lock and no await, so
+    /// nothing can interleave between the helper's answer and this judgment —
+    /// and non-spending. Its pre-context denials are [`Self::verify`]'s: no
+    /// latched subject is `subject_user_unknown`, no sole `device_uuid` for
+    /// this process's endpoint `subject_seat_not_member`.
+    pub fn self_seat_recheck(
+        &self,
+        sign: &SelfSeatSign<'_>,
+        grant_id: &str,
+        now_unix: u64,
+    ) -> Result<(), DenyReason> {
+        // Cloned out like every other entry's, so no guard is held while the
+        // installed set's own lock is read.
+        let snapshot = self
+            .authorized
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(subject_user) = self.subject_user() else {
+            return Err(DenyReason::SubjectUserUnknown);
+        };
+        let Some(seat) = snapshot.sole_device_uuid_of(&self.local_endpoint_id) else {
+            return Err(DenyReason::SubjectSeatNotMember);
+        };
+        let installed = self.installed();
+        proxenos_grants::self_seat_recheck(
+            sign,
+            &self.ctx(
+                &snapshot,
+                seat,
+                &subject_user,
+                installed.as_deref(),
+                now_unix,
+            ),
+            grant_id,
+        )
+    }
+
     /// Is `op` still authorized RIGHT NOW against `set`, ignoring budgets —
     /// the retention predicate the mesh sweep asks (gortyn/1.1).
     ///
@@ -788,6 +919,15 @@ impl GrantPlane {
                 self.effective_staleness_secs(s)
             }),
         }
+    }
+}
+
+/// A denial raised before any `VerifyCtx` exists — it names no grant, because
+/// no record was read.
+fn pre_context_denial(reason: DenyReason) -> SelfSeatDenial {
+    SelfSeatDenial {
+        reason,
+        grant_id: None,
     }
 }
 
@@ -1665,4 +1805,221 @@ mod tests {
             "the next window says it again"
         );
     }
+
+    // =========================================================================
+    // The local door's approval entry (gortyn/phase-6, P6-15)
+    // =========================================================================
+
+    const KEY_FP: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    /// The P-256 base point, uncompressed: a valid key for a factor whose
+    /// signatures these tests never check (the entry reads only the SET's
+    /// presence; the verify is `proxenos-grants`' `approval` module's).
+    const P256_GENERATOR: [u8; 65] = [
+        0x04, 0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4,
+        0x40, 0xf2, 0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8,
+        0x98, 0xc2, 0x96, 0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a,
+        0x7c, 0x0f, 0x9e, 0x16, 0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40,
+        0x68, 0x37, 0xbf, 0x51, 0xf5,
+    ];
+
+    fn a_factor() -> Vec<EnrolledFactor> {
+        use proxenos_grants::approval::{
+            FactorKind, FactorPolicy, FactorPublicKey, FactorRegistration,
+        };
+        vec![EnrolledFactor {
+            kind: FactorKind::MacosSecureEnclave,
+            policy: FactorPolicy::BiometryCurrentSet,
+            registration: FactorRegistration::SeatEnrolled,
+            public_key: FactorPublicKey::from_sec1(&P256_GENERATOR).expect("the base point"),
+        }]
+    }
+
+    fn git_signature() -> SelfSeatSign<'static> {
+        SelfSeatSign {
+            key_fp: KEY_FP,
+            kind: proxenos_grants::SignKind::Sshsig { namespace: "git" },
+        }
+    }
+
+    /// A set carrying ONE `ssh-signing` allowance ("g-allow", human-in-loop)
+    /// covering the seat's own `git` signatures with `KEY_FP`.
+    fn allowance_set(
+        root: &MeshRoot,
+        refresh: Option<u64>,
+        issued_at: u64,
+        use_count: Option<u32>,
+    ) -> VerifiedGrantSet {
+        let binding = encode_binding(&Binding::SshSigningV1(
+            proxenos_grants::SshSigningBindingV1 {
+                allow_self_requester: true,
+                key_fingerprints: vec![KEY_FP.into()],
+                kinds: vec![proxenos_grants::binding::SIGN_KIND_SSHSIG.into()],
+                sshsig_namespaces: vec!["git".into()],
+                ..Default::default()
+            },
+        ))
+        .expect("fixture binding");
+        let record = root
+            .mint_grant_record(
+                proxenos_mesh_cert::GRANT_SSH_SIGNING_PROFILE_V1,
+                GrantRecordPayload {
+                    format_version: proxenos_mesh_cert::GRANT_SSH_SIGNING_PROFILE_V1
+                        .format_version(),
+                    grant_id: "g-allow".to_owned(),
+                    subject_user: USER.into(),
+                    seat_device_uuid: SEAT.into(),
+                    class: GrantClass::SshSigning.discriminant(),
+                    binding,
+                    not_before_unix: NOW - 60,
+                    expires_at_unix: NOW + 3600,
+                    use_count,
+                    human_in_loop: true,
+                },
+            )
+            .expect("mint record");
+        let signed = root
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                1,
+                issued_at,
+                None,
+                refresh,
+                vec![record],
+            )
+            .expect("sign set");
+        verify_grant_set(&signed, &root.root_public_sec1(), SEAT).expect("verify set")
+    }
+
+    /// Through the plane, in its ONE context: with no factor the allowance is
+    /// `prompt_unavailable` (the structural off — P6-15); with one, the ask is
+    /// classified unspent, spent under the permit, and rechecked after.
+    #[tokio::test]
+    async fn the_self_seat_entry_answers_in_the_planes_context() {
+        let root = MeshRoot::generate();
+        let ledger = Arc::new(BudgetLedger::default());
+        let plane = armed_plane(&root, ledger.clone(), DEFAULT_CEILING);
+        plane.install_if_greater(allowance_set(&root, None, NOW, Some(2)));
+
+        assert_eq!(
+            plane.self_seat_verify(&git_signature(), &[], NOW).await,
+            SelfSeatVerdict::Deny(SelfSeatDenial {
+                reason: DenyReason::PromptUnavailable,
+                grant_id: None,
+            })
+        );
+        assert_eq!(
+            plane
+                .self_seat_verify(&git_signature(), &a_factor(), NOW)
+                .await,
+            SelfSeatVerdict::NeedsApproval
+        );
+        assert_eq!(
+            plane
+                .self_seat_spend(&git_signature(), &a_factor(), NOW)
+                .await,
+            ApprovalSpend::Pending {
+                grant_id: "g-allow".into(),
+                counted: true,
+            }
+        );
+        assert_eq!(
+            plane.self_seat_recheck(&git_signature(), "g-allow", NOW),
+            Ok(())
+        );
+        assert_eq!(
+            plane.self_seat_recheck(&git_signature(), "g-other", NOW),
+            Err(DenyReason::NoMatchingGrant),
+            "the check is for the spent id only"
+        );
+    }
+
+    /// The same two pre-context denials `verify` gives, on all three calls.
+    #[tokio::test]
+    async fn the_self_seat_entry_denies_before_any_context_like_verify() {
+        let root = MeshRoot::generate();
+        let unowned = GrantPlane::new(
+            Arc::new(AlwaysSpends),
+            Arc::new(RwLock::new(snapshot_with(&root, &[SEAT]))),
+            endpoint(1),
+            None,
+            DEFAULT_CEILING,
+            EnforcePosture::On,
+        );
+        let unenrolled = GrantPlane::new(
+            Arc::new(AlwaysSpends),
+            Arc::new(RwLock::new(snapshot_with(&root, &[SEAT]))),
+            endpoint(9),
+            Some(UserId(USER.parse().expect("fixture user uuid"))),
+            DEFAULT_CEILING,
+            EnforcePosture::On,
+        );
+        for (plane, reason) in [
+            (&unowned, DenyReason::SubjectUserUnknown),
+            (&unenrolled, DenyReason::SubjectSeatNotMember),
+        ] {
+            plane.install_if_greater(allowance_set(&root, None, NOW, None));
+            let denial = SelfSeatDenial {
+                reason,
+                grant_id: None,
+            };
+            assert_eq!(
+                plane
+                    .self_seat_verify(&git_signature(), &a_factor(), NOW)
+                    .await,
+                SelfSeatVerdict::Deny(denial.clone())
+            );
+            assert_eq!(
+                plane
+                    .self_seat_spend(&git_signature(), &a_factor(), NOW)
+                    .await,
+                ApprovalSpend::Deny(denial)
+            );
+            assert_eq!(
+                plane.self_seat_recheck(&git_signature(), "g-allow", NOW),
+                Err(reason)
+            );
+        }
+    }
+
+    /// The context anti-fork (P6-15): the entry reads the EFFECTIVE staleness
+    /// ceiling the plane assembles — a signer's one-hour cadence binds a seat
+    /// configured for ninety days, on the classification AND the post-answer
+    /// check. The same age with no declared cadence passes, so the denial is
+    /// the narrowing's.
+    #[tokio::test]
+    async fn the_self_seat_entry_reads_the_effective_staleness_ceiling() {
+        const HOUR: u64 = 3600;
+        let root = MeshRoot::generate();
+        let plane = armed_plane(&root, Arc::new(AlwaysSpends), 90 * DAY);
+        plane.install_if_greater(allowance_set(&root, Some(HOUR), NOW - 2 * HOUR, None));
+        assert_eq!(
+            plane
+                .self_seat_verify(&git_signature(), &a_factor(), NOW)
+                .await,
+            SelfSeatVerdict::Deny(SelfSeatDenial {
+                reason: DenyReason::GrantSetStale,
+                grant_id: None,
+            })
+        );
+        assert_eq!(
+            plane.self_seat_recheck(&git_signature(), "g-allow", NOW),
+            Err(DenyReason::GrantSetStale)
+        );
+
+        let plane = armed_plane(&root, Arc::new(AlwaysSpends), 90 * DAY);
+        plane.install_if_greater(allowance_set(&root, None, NOW - 2 * HOUR, None));
+        assert_eq!(
+            plane
+                .self_seat_verify(&git_signature(), &a_factor(), NOW)
+                .await,
+            SelfSeatVerdict::NeedsApproval
+        );
+        assert_eq!(
+            plane.self_seat_recheck(&git_signature(), "g-allow", NOW),
+            Ok(())
+        );
+    }
+
+    const DEFAULT_CEILING: u64 = proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS;
 }
