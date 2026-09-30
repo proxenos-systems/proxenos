@@ -237,6 +237,13 @@ leaves the chain short, never long, so the ledger stays the authority and
 nothing overspends. A ledger fault on an approval records no claim about a
 spend: `counted` is absent.
 
+*Amended 2026-09-29 (the gortyn/phase-6 Codex round 2's R2-Q05 and R2-Q08;
+the operator's ruling).* A denial also records whether a human had approved
+(`approved`, true only when the authority lapsed after an approval); the
+factor fields say only that the factor was engaged. The chain makes no
+remaining-balance claim, since a pruned ledger counter restarts for a reused
+id; grant ids are never reused.
+
 ### 10. Runtime approval respects the enforcement posture
 
 The gate participates in `off` / `audit` / `on` like every other grant-plane

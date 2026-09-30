@@ -332,6 +332,16 @@ ruled one at a time. The kickoff's question number is in brackets.
        backoff in force when a queued ask timed out without reaching the
        sheet (decision 5), absent otherwise — so a backed-off ask says so on
        its own row rather than reading as a starved one.
+     - `optional bool approved` (*added 2026-09-29, Codex round 2's R2-Q05;
+       the operator's ruling*): `true` only on an approved-then-lapsed
+       denial — the human approved, and the post-answer check refused (Q04,
+       R2-Q02) — and absent on every other row. The factor fields then mean
+       only "the factor was engaged" (readiness was reached), never "a human
+       approved": a spend that finds the allowance exhausted or errs after
+       readiness carries them with no approval. Q04's inference ("a verifier
+       reason WITH factor fields means approved") is superseded; a field on
+       a payload this phase already extends costs no reason and no relay
+       change.
      
      **`counted` retains its existing meaning:** a finite budget was spent
      (`proto/audit_events.proto:798-802`), not merely that a sheet was
@@ -352,8 +362,13 @@ ruled one at a time. The kickoff's question number is in brackets.
        undercount: a spend that commits after `SPEND_TIMEOUT` fires reads as
        `ledger_unavailable` (`kernel/src/grant_ledger.rs:29-34`), and a
        best-effort append can lose a row with no marker
-       (`audit/src/lib.rs:175-188`). So a display may show uses the ledger
-       will refuse, never the reverse, and nothing overspends. The rows
+       (`audit/src/lib.rs:175-188`). So nothing overspends: the ledger
+       decides. (*Amended 2026-09-29, Codex round 2's R2-Q08:* no
+       remaining-balance claim follows either — the ledger prunes a counter
+       30 days after its record expires, so a REUSED id starts a fresh
+       counter while the chain still holds its old spends. Grant ids are
+       never reused; the chain states recorded spends, not what remains.) The
+       rows
        count per grant ID, not since an install: the ledger counter is keyed
        by id and survives a reinstall. A `ledger_unavailable` denial on the
        approval path carries `grant_id` and leaves `counted` ABSENT, meaning
@@ -1177,11 +1192,13 @@ is the existing file ceremony (`phase-1-grant-ceremony-runbook.md` §3: the
 | Convert to standing | an ordinary compose: omit the allowance, add a standing record | REVOKED + ADDED, unpaired (the record's `human_in_loop` differs) | A widening; never a touch |
 
 A reissue takes effect at install; a use spent against the old id stays on
-the chain under the old id. Pick a fresh id: the ledger counter is keyed by
-id and outlives an omission (until 30 days past the record's expiry), so a
-reused id carries its old spends on any seat that still holds them (Q08). The RECORDED spent count is chain-derived
-(decision 3), so "how many are left" is a query, not a ledger read — an
-upper bound on what remains, since the chain can only undercount (Q01).
+the chain under the old id. NEVER reuse a grant id (R2-Q08): the ledger
+counter is keyed by id and outlives an omission until 30 days past the
+record's expiry, then is pruned, so a reused id either carries old spends
+or starts fresh while the chain still holds them. The phone already flags
+a re-appearing id (`previouslyRevokedAtSeq`, `GrantDiff.swift:31-38`). The
+chain gives RECORDED spends (decision 3); it makes no claim about what
+remains — the ledger decides.
 
 ## Additivity: the paper walk
 
@@ -1601,10 +1618,13 @@ Every "Pin" below is an intent; its exact shape is the build session's.
   - Decision 3's fields on both payloads (the explicit `human_in_loop` marker
     and the optional `approval_steal_focus` included); `grant_id` and
     `optional bool counted` and `optional uint32 approval_backoff_secs` (H2)
-    on `grant.denied`. Presence is explicit where zero is a meaningful value;
-    `counted` is absent on a `ledger_unavailable` (Q01). Kinds stay 60.
+    on `grant.denied`, and `optional bool approved` there (R2-Q05). Presence
+    is explicit where zero is a meaningful value; `counted` is absent on a
+    `ledger_unavailable` (Q01). Kinds stay 60.
   - *Pin:* the proto tests, including a denial whose `counted` round-trips
-    ABSENT (never read back as `false`);
+    ABSENT (never read back as `false`), and `approved` present only on an
+    approved-then-lapsed denial — an exhausted or erring spend after
+    readiness carries factor fields with `approved` absent;
     `proto_audited_markers_match_registered_kinds` stays green at 60.
 - **P6-18 — the tag-28 axis and the recipe field.**
   - Tag 28 gets its own message: `approval` (`deny | prompt`), absent =
@@ -1701,7 +1721,7 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     during a spend that finds the allowance exhausted → `budget_exhausted`
     (R2-Q03); a revocation or expiry during the sheet, then an approval →
     the verifier's reason, `counted = true` for a finite spend (`false` for
-    an unlimited allowance), factor fields present, the streak reset; a
+    an unlimited allowance), `approved = true`, the streak reset; a
     second allowance covering after the first is revoked → the second is
     spent and named in the challenge and the row.
   - The point of no return (Q03): the helper's answer line. *Pin:* both
@@ -1879,7 +1899,7 @@ compiling splice with its predicted red.
 | Sheet text | Sandbox label, recipe name, destination, user or namespace (O3), short key fingerprint, allowance id | proxd → the helper → LocalAuthentication → the screen | Not stored; the row keeps its FIELDS, not the text | On screen for the ask's life |
 | Factor signature | P-256 ECDSA over the request | The Secure Enclave → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
-| Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (kind, policy, key fp, registration, wait, effective timeout and focus, grant id, counted, backoff) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
+| Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (kind, policy, key fp, registration, wait, effective timeout and focus, grant id, counted, backoff, approved) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
 | The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten; ends with the sandbox |
 | Key-comment pointer | One of two fixed strings ("some uses need human approval" / "some uses are not available to this sandbox" — O6, Q06), at `on` only, + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
 | `[approval]` config | `timeout_secs`, `steal_focus` | `config.toml` → proxd at startup | `<state_dir>/config.toml` | Until edited |
@@ -2752,6 +2772,14 @@ commit (`7c74c9be`) after the driving session checked each tree citation.
    the permit, and a fresh standing allow neither advances nor resets it.
    Where it landed: decision 5 (dated), the flow's steps 4, 5, 7 and 8,
    P6-15, P6-20, P6-21.
+2. **R2-Q05 and R2-Q08, what the rows say.** `grant.denied` gains `optional
+   bool approved`, true only on an approved-then-lapsed denial; factor
+   fields mean only that the factor was engaged, since an exhausted or
+   erring spend after readiness carries them with no approval. It replaces
+   Q04's inference. The chain states recorded spends and makes no
+   remaining-balance claim, and grant ids are never reused (a pruned
+   counter restarts). Where it landed: decision 3 (dated), the allowance-
+   authoring note, P6-17, P6-21, the data inventory, ADR 0034 decision 9.
 
 ## References
 
