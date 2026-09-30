@@ -302,8 +302,10 @@ jobs:
     # and a scalar would have to pick ONE label. `proxenos-ci` reads like a
     # future fleet-wide pool label, and the day it lands on a Linux box a
     # scalar match would route macOS jobs there silently. Unset ⇒ hosted
-    # macos-14, instantly, independent of the Linux levers.
-    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-14"') }}
+    # macos-15, instantly, independent of the Linux levers — 15, not 14,
+    # because the approval-helper smoke below needs Swift 6 and the macOS 15
+    # SDK (scripts/build-approval-helper-macos.sh).
+    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-15"') }}
     # A self-hosted runner that wedges would otherwise hold a job for the
     # 6-hour default (the linux lane's timeout rationale). Hosted baseline is
     # ~5m; 60 covers a cold self-hosted build, tighten after measurement.
@@ -408,9 +410,11 @@ jobs:
         # warm-up becomes a fast no-op and cold test binaries exec at full speed;
         # if it does NOT (the scan may be AMFI rather than Gatekeeper — unverified),
         # the warm-up still handles it. The runner is destroyed after the job, so
-        # there is no security cost. macos-14 is Sonoma, where this works from the
-        # CLI without the GUI confirmation Sequoia+ added. `|| true`: never fail
-        # the job if Apple changes the flag's behavior.
+        # there is no security cost. The CLI form works only on Sonoma; the
+        # hosted fallback has been macos-15 (Sequoia) since the approval helper
+        # needed its SDK, where the CLI form waits on a GUI confirmation that
+        # never comes — a no-op, so there the warm-up alone carries it.
+        # `|| true`: never fail the job if Apple changes the flag's behavior.
         #
         # Hosted only, and not just because Sequoia+ ignores the CLI form: on
         # owned hardware this would be a PERSISTENT Gatekeeper-off, and fulla
@@ -1060,7 +1064,9 @@ jobs:
     # history, unsigned short-retention dev bundles, the ref gate). macOS
     # deltas only:
     #
-    # HOSTED macos-14, never the self-hosted mac. The macos gate lane runs
+    # HOSTED macos-15, never the self-hosted mac — 15, not 14, because the
+    # approval helper built below needs Swift 6 and the macOS 15 SDK, which
+    # hosted macos-14's default toolchain lacks. The macos gate lane runs
     # every PR's unreviewed code on the self-hosted runner and deliberately
     # preserves a warm target/ across runs — so that machine must never
     # attest a bundle. This is the same security call as the linux producer,
@@ -1076,7 +1082,7 @@ jobs:
     # under the same contract for `run:`/`branch:`.
     if: github.ref == 'refs/heads/main'
     needs: guest-image-macos
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     permissions:
       contents: read

@@ -34,6 +34,13 @@
 //! change. An empty answer is a state, not an error: it is also exactly what
 //! a locked upstream agent returns; the daemon's health line, not these
 //! counts, tells the two apart.
+//!
+//! gortyn/6.2 (P6-7): a key a human-in-loop record covers is listed too, and
+//! at an enforcing posture its comment is the fingerprint followed by an
+//! [`ApprovalPointer`] — the only non-fingerprint text an answer carries,
+//! fixed, and true for the sandbox it is shown to. The hook is
+//! [`Coverage::approval`]; until the local door fills it (gortyn/6.4c) it is
+//! `None` everywhere and every answer is byte-identical to before.
 
 use crate::fingerprint::Fingerprint;
 use crate::framing::encode_frame;
@@ -61,12 +68,95 @@ pub struct Coverage<'a> {
     /// The daemon's verdict door collapses `audit` denials the same way; this
     /// flag keeps the broker from being the one point where `audit` refuses.
     pub advisory: bool,
+    /// gortyn/6.2 (P6-7): the keys the door lists because a human-in-loop
+    /// record covers them — standing coverage notwithstanding (a key standing
+    /// for `sshsig` may need an allowance for `userauth`) — and the pointer
+    /// their comment carries for THIS sandbox. `None` on every door today:
+    /// the local door fills it at gortyn/6.4c (P6-22, which also owns the
+    /// listing's order), and the forwarding door and the `proxenos/agent/1`
+    /// tenant keep it `None` for good (the tenant withholds human-in-loop
+    /// keys, P6-19).
+    pub approval: Option<ApprovalKeys<'a>>,
 }
 
 impl Coverage<'_> {
-    /// Whether a grant covers `fp`.
+    /// Whether a grant covers `fp`: a standing one, or a human-in-loop one
+    /// the door lists ([`Self::approval`]). A request naming an
+    /// approval-covered key therefore reaches the verdict — which decides
+    /// whether this sandbox may ask — and is never refused `key_not_covered`
+    /// here (P6-22's second coverage read).
     pub fn covers(&self, fp: &Fingerprint) -> bool {
         self.keys.contains(fp)
+            || self
+                .approval
+                .is_some_and(|approval| approval.keys.contains(fp))
+    }
+
+    /// The comment a listed key carries: its fingerprint, followed by the
+    /// approval pointer iff a human-in-loop record covers it AND the posture
+    /// enforces. Under `advisory` (`off` / `audit`) nothing is refused for
+    /// approval, so every key keeps its plain fingerprint (decision 6, Q06).
+    fn comment(&self, fp: &Fingerprint) -> String {
+        match self.approval {
+            Some(approval) if !self.advisory && approval.keys.contains(fp) => {
+                format!("{fp} {}", approval.pointer.text())
+            }
+            _ => fp.as_str().to_owned(),
+        }
+    }
+}
+
+/// The human-in-loop half of a [`Coverage`] (gortyn/6.2, P6-7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApprovalKeys<'a> {
+    /// Every key a human-in-loop `ssh-signing` record naming this seat
+    /// covers, parsed. Membership is the whole test.
+    pub keys: &'a [Fingerprint],
+    /// What those keys' comments tell this sandbox.
+    pub pointer: ApprovalPointer,
+}
+
+/// The pointer a human-in-loop key's comment carries at `on` (gortyn/6.2,
+/// P6-7): a claim about the KEY — "some uses may …" — so it stays true for
+/// a key with mixed coverage, for an operation nothing covers, and for an
+/// allowance a standing record fully shadows (R2-Q11); the notice file it
+/// names carries the specific refusal. OpenSSH prints the comment inside
+/// its sign-failure line (`sign_and_send_pubkey: signing failed for ED25519
+/// "<comment>" from agent: agent refused operation`), which is how the one
+/// line an agent reads points it at the reason. The texts are final as
+/// measured by 6.0's G7 in the AVF and container guests (OpenSSH
+/// 10.0p2): printed verbatim, `;` `:` `/` intact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalPointer {
+    /// This sandbox can ask: its tag-28 axis is `prompt` and the seat has a
+    /// factor enrolled.
+    Askable,
+    /// It cannot: axis `deny`, or no factor enrolled (O6).
+    Unavailable,
+}
+
+impl ApprovalPointer {
+    /// The one mapping from the sandbox's two facts to its pointer: askable
+    /// iff the axis is `prompt` AND a factor is enrolled.
+    pub fn for_sandbox(axis_prompt: bool, factor_enrolled: bool) -> Self {
+        if axis_prompt && factor_enrolled {
+            Self::Askable
+        } else {
+            Self::Unavailable
+        }
+    }
+
+    /// The text after the fingerprint, exactly as G7 measured it.
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::Askable => {
+                "proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal"
+            }
+            Self::Unavailable => {
+                "proxenos: some uses may not be available to this sandbox; why: \
+                 /run/proxenos/agent-refusal"
+            }
+        }
     }
 }
 
@@ -105,11 +195,11 @@ pub enum IdentitiesError {
     },
     /// The filtered answer would not fit in one frame. Reachable from an
     /// answer that itself arrived in one frame: every listed comment is
-    /// rewritten to the 50-byte fingerprint, so an upstream near the ceiling
-    /// with shorter comments re-encodes past it (2048 P-256 keys with empty
-    /// comments arrive in 229 KiB and would leave in 324 KiB). A legitimate
-    /// operator state, refused typed — the sandbox gets FAILURE for the whole
-    /// list — never a panic.
+    /// rewritten to the 50-byte fingerprint (longer again with the approval
+    /// pointer, P6-7), so an upstream near the ceiling with shorter comments
+    /// re-encodes past it (2048 P-256 keys with empty comments arrive in 229
+    /// KiB and would leave in 324 KiB). A legitimate operator state, refused
+    /// typed — the sandbox gets FAILURE for the whole list — never a panic.
     #[error("the filtered identities answer exceeds the frame ceiling")]
     AnswerOverCeiling,
 }
@@ -188,16 +278,18 @@ pub fn encode_identities_answer(identities: &[Identity<'_>]) -> Result<Vec<u8>, 
 }
 
 /// Filter the upstream's list by `coverage`: covered plain keys in upstream
-/// order, every comment rewritten to the key's fingerprint, certificates
-/// withheld, uncovered keys withheld or (advisory) listed and counted.
+/// order, every comment rewritten to the key's fingerprint (plus the
+/// approval pointer on a human-in-loop key when the posture enforces,
+/// P6-7), certificates withheld, uncovered keys withheld or (advisory)
+/// listed and counted.
 pub fn filter(
     identities: &[Identity<'_>],
     coverage: &Coverage<'_>,
 ) -> Result<Filtered, IdentitiesError> {
     let mut counts = IdentitiesCounts::default();
-    // The fingerprint strings must outlive the borrowed pairs handed to the
+    // The comment strings must outlive the borrowed pairs handed to the
     // encoder, so they are computed first and borrowed after.
-    let mut kept: Vec<(&[u8], Fingerprint)> = Vec::new();
+    let mut kept: Vec<(&[u8], String)> = Vec::new();
     for id in identities {
         if id.is_certificate() {
             counts.withheld_certificates += 1;
@@ -214,13 +306,13 @@ pub fn filter(
             }
         }
         counts.listed += 1;
-        kept.push((id.blob, fp));
+        kept.push((id.blob, coverage.comment(&fp)));
     }
     let listed: Vec<Identity<'_>> = kept
         .iter()
-        .map(|(blob, fp)| Identity {
+        .map(|(blob, comment)| Identity {
             blob,
-            comment: fp.as_str().as_bytes(),
+            comment: comment.as_bytes(),
         })
         .collect();
     let frame = encode_identities_answer(&listed)?;

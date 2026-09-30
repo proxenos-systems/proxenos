@@ -587,6 +587,7 @@ fn every_recorded_identities_answer_filters_to_the_recorded_blob_with_the_finger
                     &Coverage {
                         keys: &keys,
                         advisory: false,
+                        approval: None,
                     },
                 )
                 .unwrap();
@@ -611,6 +612,7 @@ fn every_recorded_identities_answer_filters_to_the_recorded_blob_with_the_finger
                     &Coverage {
                         keys: &[],
                         advisory: false,
+                        approval: None,
                     },
                 )
                 .unwrap();

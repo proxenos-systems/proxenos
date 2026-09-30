@@ -48,7 +48,7 @@ use proxenos_audit::{AGENT_REQUEST_REASONS, AuditLogExt as _, LOCAL_ONLY_REASONS
 use proxenos_kernel::EnforcePosture;
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
 use proxenos_sandbox::agent::{
-    AgentChannelHandle, AgentConnectionSink, AgentForwardScope, AgentScope,
+    AgentChannelHandle, AgentConnectionSink, AgentForwardScope, AgentScope, RefusalNotice,
 };
 use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Step};
 use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder, encode_frame};
@@ -74,6 +74,7 @@ const DIRECTION_DIALED: &str = "dialed";
 const PASS_THROUGH: Coverage<'static> = Coverage {
     keys: &[],
     advisory: true,
+    approval: None,
 };
 
 /// The attestation slot a sandbox door ALWAYS sends, so that on an honest
@@ -277,8 +278,8 @@ impl AgentConnectionSink for AgentDoors {
         self.broker.available(forward_target)
     }
 
-    fn open(&self, scope: AgentScope) -> AgentChannelHandle {
-        self.broker.open(scope)
+    fn open(&self, scope: AgentScope, notice: RefusalNotice) -> AgentChannelHandle {
+        self.broker.open(scope, notice)
     }
 
     /// The local door's accept loop, verbatim ([`open_door`]): this door

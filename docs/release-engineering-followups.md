@@ -308,7 +308,7 @@ links here rather than carrying the detail inline.
      the scheduled matrix cannot address pool members directly.
   2. Make every `pull_request` and `merge_group` gate structurally
      GitHub-hosted; do not rely only on an unset variable. Verify `linux` →
-     `ubuntu-latest`, `linux-app-build` → `ubuntu-22.04`, `macos` → `macos-14`,
+     `ubuntu-latest`, `linux-app-build` → `ubuntu-22.04`, `macos` → `macos-15`,
      and `windows` → `windows-latest`. **Windows loses no coverage at the
      flip:** the hosted arm has run the full hermetic gate — clippy with the
      prover, nextest, doctests, rustdoc — since #321, so no trusted-hardware
