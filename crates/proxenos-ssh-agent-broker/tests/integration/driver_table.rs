@@ -1192,6 +1192,10 @@ fn the_session_id_cap_also_refuses_unbound_and_hostbound_only_requests() {
     }
 }
 
+/// And gortyn/6.4c (P6-2): what the pending sign REPORTS as its request —
+/// the key blob, the data and the flags an approval signs over — is the
+/// frame it then forwards, RSA's flags 2 and 4 included. Splice: the
+/// accessor re-deriving the flags (or the data) turns this red.
 #[test]
 fn an_allowed_sign_forwards_the_clients_frame_byte_identically() {
     use proxenos_ssh_agent_broker::generators::UserKeyBlob;
@@ -1230,7 +1234,25 @@ fn an_allowed_sign_forwards_the_clients_frame_byte_identically() {
         let mut conn = Connection::new();
         conn.push(&frame).unwrap();
         let forward = match conn.next(&cov).unwrap().expect("the effect") {
-            Step::Sign(p) => p.allow(),
+            Step::Sign(p) => {
+                let request = p.request();
+                assert_eq!(
+                    (request.key_blob, request.data, request.flags),
+                    (key.as_slice(), data.as_slice(), flags),
+                    "{pkalg} / {flags}: the request as the approval sees it"
+                );
+                let reframed = encode_frame(
+                    kind::SIGN_REQUEST,
+                    &encode_sign_request(request.key_blob, request.data, request.flags).bytes,
+                )
+                .unwrap();
+                let forward = p.allow();
+                assert_eq!(
+                    *forward.upstream_frame, reframed,
+                    "{pkalg} / {flags}: the approved request is the forwarded frame"
+                );
+                forward
+            }
             other => panic!("{other:?}"),
         };
         assert_eq!(*forward.upstream_frame, frame, "{pkalg} / {flags}");

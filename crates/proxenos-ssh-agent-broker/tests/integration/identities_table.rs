@@ -468,6 +468,12 @@ fn expected_with_comments(entries: &[(&[u8], String)]) -> Vec<u8> {
 /// key its plain fingerprint; at `off`/`audit` (advisory) every comment is
 /// plain. No upstream comment byte ever reaches the answer. Splices:
 /// decorating at advisory, or dropping the decoration, each turn this red.
+///
+/// gortyn/6.4c: 6.2 pinned the enforcing answer in UPSTREAM order while the
+/// order was still P6-22's to decide; it is now the three tiers — standing
+/// only (0), mixed (2), allowance only (1) — and upstream order at advisory
+/// (`the_listing_runs_in_three_tiers_only_at_enforcement` pins the order
+/// itself).
 #[test]
 fn the_approval_pointer_decorates_human_in_loop_keys_only_where_the_posture_enforces() {
     let up = Upstream::new();
@@ -489,11 +495,19 @@ fn the_approval_pointer_decorates_human_in_loop_keys_only_where_the_posture_enfo
                 }
             };
             let enforcing = !advisory;
-            let want = expected_with_comments(&[
-                (&up.blobs[0], comment(0, false)),
-                (&up.blobs[1], comment(1, enforcing)),
-                (&up.blobs[2], comment(2, enforcing)),
-            ]);
+            let want = if enforcing {
+                expected_with_comments(&[
+                    (&up.blobs[0], comment(0, false)),
+                    (&up.blobs[2], comment(2, true)),
+                    (&up.blobs[1], comment(1, true)),
+                ])
+            } else {
+                expected_with_comments(&[
+                    (&up.blobs[0], comment(0, false)),
+                    (&up.blobs[1], comment(1, false)),
+                    (&up.blobs[2], comment(2, false)),
+                ])
+            };
             assert_eq!(got.frame, want, "{pointer:?}, advisory {advisory}");
             assert_eq!(
                 got.counts,
@@ -508,6 +522,83 @@ fn the_approval_pointer_decorates_human_in_loop_keys_only_where_the_posture_enfo
             }
         }
     }
+}
+
+/// gortyn/6.4c (P6-22, Q13): with the hook at an enforcing posture the
+/// listing runs in three tiers — keys only standing records cover, then keys
+/// both cover, then keys only allowances cover — upstream order WITHIN a
+/// tier (a stable order). Q13's case: key A (standing for `sshsig`, an
+/// allowance for `userauth`: mixed) listed upstream FIRST, key B (standing
+/// only) second — B is listed first. At advisory, and with no hook, the
+/// upstream order stands; the reorder moves no count. Splices: the sort
+/// unstable within a tier, applied at advisory, or dropped — each red.
+#[test]
+fn the_listing_runs_in_three_tiers_only_at_enforcement() {
+    let keys: Vec<Vec<u8>> = (0..6u8)
+        .map(|seed| TestKey::from_seed(KeyAlgorithm::Ed25519, [seed + 1; 32]).public_blob())
+        .collect();
+    let fp = |i: usize| Fingerprint::of_blob(&keys[i]);
+    let identities: Vec<Identity<'_>> = keys
+        .iter()
+        .map(|blob| Identity {
+            blob,
+            comment: b"operator label",
+        })
+        .collect();
+    // Upstream order 0..6: 0 mixed, 1 standing, 2 allowance, 3 standing,
+    // 4 mixed, 5 allowance.
+    let standing = vec![fp(0), fp(1), fp(3), fp(4)];
+    let human_in_loop = vec![fp(0), fp(2), fp(4), fp(5)];
+    let order = |coverage: &Coverage<'_>| -> Vec<Fingerprint> {
+        let out = filter(&identities, coverage).unwrap();
+        parse_identities_answer(&out.frame[5..])
+            .unwrap()
+            .iter()
+            .map(|id| Fingerprint::of_blob(id.blob))
+            .collect()
+    };
+    let on = with_approval(&standing, &human_in_loop, ApprovalPointer::Askable, false);
+    assert_eq!(
+        order(&on),
+        [fp(1), fp(3), fp(0), fp(4), fp(2), fp(5)],
+        "standing only, then mixed, then allowance only — upstream order within each"
+    );
+    assert_eq!(
+        filter(&identities, &on).unwrap().counts,
+        counts(6, 0, 0, 0),
+        "the order moves no count"
+    );
+    let audit = with_approval(&standing, &human_in_loop, ApprovalPointer::Askable, true);
+    assert_eq!(
+        order(&audit),
+        (0..6).map(fp).collect::<Vec<_>>(),
+        "advisory: the upstream order"
+    );
+    let no_hook = enforcing(&standing);
+    assert_eq!(
+        order(&no_hook),
+        [fp(0), fp(1), fp(3), fp(4)],
+        "no hook (the tenant, the forwarding door): upstream order"
+    );
+    // Q13's case, exactly: A mixed and listed first upstream, B standing.
+    let (a, b) = (fp(0), fp(1));
+    let q13 = [identities[0], identities[1]];
+    let out = filter(
+        &q13,
+        &with_approval(
+            &[a.clone(), b.clone()],
+            std::slice::from_ref(&a),
+            ApprovalPointer::Unavailable,
+            false,
+        ),
+    )
+    .unwrap();
+    let listed: Vec<Fingerprint> = parse_identities_answer(&out.frame[5..])
+        .unwrap()
+        .iter()
+        .map(|id| Fingerprint::of_blob(id.blob))
+        .collect();
+    assert_eq!(listed, [b, a], "Q13: B (standing only) before A (mixed)");
 }
 
 /// A key no record covers is still withheld at enforcement with the hook
