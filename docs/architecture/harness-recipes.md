@@ -27,6 +27,7 @@ harness-specific bits:
 | `mount_spec` | Mount *structure* only: `(MountRole, guest_path, read_write)` triples. Roles (`Workspace`, `Harness`) are bound to host paths at **launch time** — the recipe never stores host paths. |
 | `network_policy` | A full `NetworkPolicy` (the phase-3 type). The single source for both launches and tag-60. A destination may declare `Ssh` (ADR 0037): the dogfood recipe adds `{github.com, Ssh}` beside its `Https` entries; the seeds stay three `Https`/443 destinations, pinned by `harness_egress_policy_is_a_closed_setup_only_allowlist`. |
 | `agent_brokering` (gortyn/3.2) | Explicit opt-in to the sandbox SSH-agent socket (recipe proto tag 25; old descriptors decode `false`). Existing recipes never opt in automatically. |
+| `agent_approval` (gortyn/phase-6) | The agent door's approval rung, `deny` or `prompt` (recipe proto field 27; absent = `deny`): whether the sandbox may ask the seat's operator (Touch ID on a Mac, posture `on`) for a signature only a human-in-loop allowance covers, each ask spending one use. `prompt` requires `agent_brokering` and is refused beside `agent_forward_target`; `recipe_launch` pre-issues tag 28 at exactly this rung. |
 | `setup_command` | Optional one-shot provisioning exec (the Claude Code default: `npm install -g @anthropic-ai/claude-code`). |
 | `entrypoint` | The harness invocation, returned to the caller for a follow-up interactive exec — not persisted state. |
 | `endpoint_config` | `(base_url, api_flavor, model_override)` — resolved into injected env per flavor (`ANTHROPIC_*` / `OPENAI_*`). |
@@ -165,11 +166,18 @@ does not mint them. So `recipe_launch`
    injection code; failures (credential missing/revoked/not owned) abort
    BEFORE create with an error naming the enroll step.
 4. **`AgentBrokering`** (gortyn/3.2) iff the recipe declares
-   `agent_brokering`: a presence-only `UnitGrant` (tag 28), minted, checked,
-   and installed into the `AgentSocket` directive before create; never
-   template-seeded; re-checked at every agent request, including requests on
-   an existing connection, before any upstream contact or signing verdict.
-   Revocation refuses that next request and closes its client connection.
+   `agent_brokering`: tag 28, its own `AgentBrokeringGrant` message since
+   gortyn/phase-6 — presence PLUS the approval axis (`deny < prompt`),
+   pre-issued at EXACTLY the recipe's `agent_approval` rung (field 27;
+   `deny` when absent), so a `prompt` recipe's launch issues the power to
+   raise a sheet and spend an allowance every `prompt` sandbox on the seat
+   shares (`future/0168`). Minted, checked, and installed into the
+   `AgentSocket` directive before create; never template-seeded; re-checked
+   at every agent request, including requests on an existing connection,
+   before any upstream contact or signing verdict. Revocation refuses that
+   next request and closes its client connection — an ask already past its
+   check can still spend one use and raise one sheet within one approval
+   timeout (the gortyn/phase-6 security review's S7).
 5. **`SshDial`** (gortyn/5.1 P5-1b) iff the recipe declares `<uuid>.mesh`
    fleet seats: ONE session-bound instance (tag 27) over exactly those seats,
    canonical and deduplicated. Its id reaches the sandbox's egress
