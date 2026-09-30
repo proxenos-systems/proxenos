@@ -9,8 +9,9 @@
 //! crate is compiled BOTH as a
 //! binary (the sandbox-internal PID 1, cross-built to
 //! `{x86_64,aarch64}-unknown-linux-musl`) AND as a library — the library
-//! target exists solely to export two all-targets items,
-//! [`SECCOMP_ALLOWLIST`] and [`EGRESS_RELAY_ADDR`], so `proxenos-sandbox`
+//! target exists solely to export three all-targets items,
+//! [`SECCOMP_ALLOWLIST`], [`EGRESS_RELAY_ADDR`] and
+//! [`AGENT_REFUSAL_FILENAME`], so `proxenos-sandbox`
 //! can dev-depend on it for lockstep tests without pulling this crate's
 //! Linux-only dependencies (landlock / seccompiler / prost) into its own
 //! build.
@@ -337,6 +338,13 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
 /// same value as `proxenos_sandbox::egress::EGRESS_RELAY_ADDR`; the
 /// lockstep test there keeps the two from drifting.
 pub const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
+
+/// The refusal notice's file name under the guest's `/run/proxenos`
+/// (gortyn/6.2): the entrypoint writes it there from a tag-18 frame on the
+/// VM tiers. The container tier's daemon writes the same name into the
+/// sandbox's control directory as `proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME`;
+/// the lockstep test there keeps the two from drifting.
+pub const AGENT_REFUSAL_FILENAME: &str = "agent-refusal";
 
 // The production handshake is portable; compile its parser tests on every
 // host without pulling in the Linux-only sandbox dependencies.
