@@ -204,6 +204,28 @@ pub enum DenyReason {
     /// that is simply unowned. The vocabulary is shared with the verdict path
     /// on purpose: `grant.denied` has one reason set, not one per layer.
     SubjectUserUnknown,
+    /// Nobody approved within the approval timeout: the ask waited in its
+    /// line or on the sheet and no answer came (gortyn/phase-6, ADR 0034's
+    /// screenless tier).
+    ///
+    /// **This and the three below are LOCAL-ONLY** (PRD decision 3). Each is
+    /// the outcome of an ask on THIS seat's local agent door, decided after
+    /// the verdict by the ask's lifecycle — no verdict function in this module
+    /// returns one. The `proxenos/agent/1` tenant never prompts, so no peer can
+    /// honestly author one, and every relay of a peer-authored reason refuses
+    /// them (`proxenos_audit::LOCAL_ONLY_REASONS`).
+    ApprovalTimeout,
+    /// The human cancelled the approval sheet.
+    ApprovalDeclined,
+    /// The approval factor did not approve: its key was invalidated, biometry
+    /// was locked out or unavailable, the session was locked, the finger did
+    /// not match, or the helper was missing, crashed or answered a signature
+    /// that does not verify. WHICH one is the row's `factor_failure`.
+    ApprovalFailed,
+    /// The ask ended before its answer was read because the CALLER went away
+    /// or the SEAT is stopping — never the human. Which actor it was is the
+    /// connection's own close row.
+    ApprovalWithdrawn,
 }
 
 impl DenyReason {
@@ -222,6 +244,10 @@ impl DenyReason {
             Self::LedgerUnavailable => "ledger_unavailable",
             Self::PromptUnavailable => "prompt_unavailable",
             Self::GrantSetScopeMismatch => "grant_set_scope_mismatch",
+            Self::ApprovalTimeout => "approval_timeout",
+            Self::ApprovalDeclined => "approval_declined",
+            Self::ApprovalFailed => "approval_failed",
+            Self::ApprovalWithdrawn => "approval_withdrawn",
         }
     }
 }
@@ -258,12 +284,18 @@ fn specificity(reason: DenyReason) -> u8 {
         DenyReason::LedgerUnavailable => 6,
         // The set- and seat-level reasons are early returns that never enter
         // the candidate accumulation (SubjectUserUnknown never even reaches
-        // `verify`), so their rank is cosmetic — but the match stays exhaustive
-        // so a new variant cannot ship unranked.
+        // `verify`), and the four approval outcomes are decided by the local
+        // door's ask AFTER the verdict (gortyn/phase-6) — whose precedence is
+        // by stage, not by this rank. So their rank is cosmetic, but the match
+        // stays exhaustive so a new variant cannot ship unranked.
         DenyReason::NoGrantSet
         | DenyReason::GrantSetStale
         | DenyReason::GrantSetScopeMismatch
-        | DenyReason::SubjectUserUnknown => 7,
+        | DenyReason::SubjectUserUnknown
+        | DenyReason::ApprovalTimeout
+        | DenyReason::ApprovalDeclined
+        | DenyReason::ApprovalFailed
+        | DenyReason::ApprovalWithdrawn => 7,
     }
 }
 

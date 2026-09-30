@@ -630,6 +630,38 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
     "ledger_unavailable",
     "prompt_unavailable",
     "grant_set_scope_mismatch",
+    // gortyn/phase-6: the four approval outcomes — LOCAL-ONLY, see
+    // [`LOCAL_ONLY_REASONS`].
+    "approval_timeout",
+    "approval_declined",
+    "approval_failed",
+    "approval_withdrawn",
+];
+
+/// The registered reasons only THIS seat can author (gortyn/phase-6, PRD
+/// decision 3): the four outcomes of an approval ask on the local agent door.
+/// **Append-only**, and a subset of [`GRANT_DENIAL_REASONS`] (so of
+/// [`AGENT_REQUEST_REASONS`] too).
+///
+/// Why they are local-only: an approval is asked only at the local door of the
+/// seat holding the enrolled factor, for that seat's own sandboxes (decision
+/// 2). The `proxenos/agent/1` tenant never prompts, and neither does admission
+/// or inference egress (decision 7), so no peer can honestly author one — and
+/// a forged `approval_declined` would read on the relaying seat's chain as a
+/// human's decision. So a relay of a PEER-authored reason refuses them: the
+/// dialing seat's agent relay gate (`relayed_reason`, beside its
+/// `DOOR_AUTHORED_REASONS`) turns each into `unregistered_refusal_reason`,
+/// which keeps its accepted set at 36 while the registered set grows.
+///
+/// Scrape-proved (`local_only_reasons_are_exactly_the_approval_outcomes`): the
+/// list equals exactly the `approval_*` arms of `DenyReason::as_str`, so a fifth
+/// approval outcome cannot land unclassified, and the shared verify path
+/// constructs none of them.
+pub const LOCAL_ONLY_REASONS: &[&str] = &[
+    "approval_timeout",
+    "approval_declined",
+    "approval_failed",
+    "approval_withdrawn",
 ];
 
 /// Append-only `enforcement_point` discriminant set for
@@ -644,17 +676,20 @@ pub const GRANT_ENFORCEMENT_POINTS: &[&str] = &["inference_egress", "ssh_admissi
 /// string an `agent.request` row's `reason` can carry, on either seat.
 ///
 /// Three producers, one registry. The ssh-agent broker crate's own refusal
-/// vocabulary (34 strings, the union of four `as_str` tables and its literal
-/// refusal sites); the daemon door's `capability_denied`, which the broker
-/// never emits; and this phase's six, produced by the mesh tenant and by the
+/// vocabulary (38 strings, the union of four `as_str` tables and its literal
+/// refusal sites — among them all sixteen `DenyReason` strings, which a sign
+/// refusal relays); the daemon door's `capability_denied`, which the broker
+/// never emits; and gortyn/4.2's six, produced by the mesh tenant and by the
 /// dialing door's own mapping. Registering them HERE is what the dialing
 /// seat's relay gate reads: a remote reason is recorded verbatim iff it is in
-/// this array AND is not one the dialing door itself authors, and otherwise
-/// becomes the one fixed string `unregistered_refusal_reason` — so version
-/// skew stays visible, no remote-authored text enters the local chain, and no
-/// remote can write that seat's own verdict or its own account of the path
-/// (gortyn/4.4's amendment to P4-41; the excluded five are declared beside the
-/// gate as `DOOR_AUTHORED_REASONS`, leaving 36 accepted).
+/// this array AND is neither one the dialing door itself authors nor one only
+/// a local ask can author, and otherwise becomes the one fixed string
+/// `unregistered_refusal_reason` — so version skew stays visible, no
+/// remote-authored text enters the local chain, and no remote can write that
+/// seat's own verdict, its own account of the path, or a human's approval
+/// decision (gortyn/4.4's amendment to P4-41; the door's five are declared
+/// beside the gate as `DOOR_AUTHORED_REASONS`, and gortyn/phase-6 excludes the
+/// four [`LOCAL_ONLY_REASONS`], leaving 36 accepted of the 45).
 /// [`GRANT_DENIAL_REASONS`] is a strict subset of this array, so the gate does
 /// not consult it separately.
 ///
@@ -711,6 +746,13 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
     "unregistered_refusal_reason",
     "peer_unreachable",
     "stream_lost",
+    // gortyn/phase-6 — the four approval outcomes: grant-plane deny reasons
+    // like the twelve above, which the broker relays verbatim from a local
+    // verdict, and LOCAL-ONLY ([`LOCAL_ONLY_REASONS`]).
+    "approval_timeout",
+    "approval_declined",
+    "approval_failed",
+    "approval_withdrawn",
 ];
 
 /// Append-only reason-string set for
@@ -1048,7 +1090,7 @@ mod tests {
         // string rides the hash chain.
         //
         // The anchor is the broker's TEST file rather than its source, and that
-        // is a deliberate second-best. The 34 strings are the union of four
+        // is a deliberate second-best. The 38 strings are the union of four
         // `as_str` tables and a handful of literal `Record::refused` sites, so
         // the source has no single anchor; landing one there would be a change
         // to the protocol-core crate, whose diff over gortyn/phase-4 must stay
@@ -1167,6 +1209,91 @@ mod tests {
              and in the GrantDeniedPayload comment block in \
              proto/audit_events.proto; renaming or removing one is forbidden by \
              the audit-stability invariant."
+        );
+    }
+
+    /// gortyn/phase-6 (P6-16): the local-only set is SCRAPE-PROVED, in two
+    /// halves, against `proxenos-grants`'s own source — the
+    /// `grant_denial_reasons_match_the_deny_reason_source` mould.
+    ///
+    /// 1. It equals exactly the `approval_*` arms of `DenyReason::as_str`: an
+    ///    approval outcome is the one kind of reason only a local ask can
+    ///    author, so a fifth one cannot land without being classified here —
+    ///    and a reason that is NOT an approval outcome cannot be excluded from
+    ///    a relay by accident.
+    /// 2. The shared verify path constructs none of them: outside the
+    ///    cosmetic `specificity` ranking, `verify.rs`'s production code never
+    ///    names a `DenyReason::Approval*` variant. `verify` is what a PEER's
+    ///    verdict runs (the tenant), so a peer's honest refusal can never
+    ///    carry one — the reason a relay may refuse them.
+    #[test]
+    fn local_only_reasons_are_exactly_the_approval_outcomes() {
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../proxenos-grants/src/verify.rs"
+        ))
+        .expect("read proxenos-grants/src/verify.rs for the local-only scrape")
+        .replace("\r\n", "\n");
+
+        let as_str = src
+            .split_once("    pub fn as_str(&self) -> &'static str {")
+            .expect("DenyReason::as_str not found — the scrape anchor moved")
+            .1
+            .split_once("\n    }")
+            .expect("as_str body is unclosed")
+            .0;
+        let approval_arms: std::collections::BTreeSet<&str> = as_str
+            .lines()
+            .filter_map(|line| line.trim().split_once("=> \""))
+            .filter_map(|(_, rest)| rest.split_once('"').map(|(s, _)| s))
+            .filter(|s| s.starts_with("approval_"))
+            .collect();
+        let local_only: std::collections::BTreeSet<&str> =
+            LOCAL_ONLY_REASONS.iter().copied().collect();
+        assert_eq!(
+            local_only.len(),
+            LOCAL_ONLY_REASONS.len(),
+            "LOCAL_ONLY_REASONS contains a duplicate"
+        );
+        assert_eq!(
+            approval_arms, local_only,
+            "LOCAL_ONLY_REASONS must be exactly DenyReason::as_str's approval_* \
+             arms: an approval outcome only a local ask can author must be \
+             excluded from every peer-reason relay, and nothing else may be"
+        );
+        assert_eq!(
+            local_only.len(),
+            4,
+            "the four approval outcomes (PRD decision 3, O1 RULED 2026-09-29)"
+        );
+        for reason in LOCAL_ONLY_REASONS {
+            assert!(
+                GRANT_DENIAL_REASONS.contains(reason),
+                "{reason} must be a registered grant.denied reason"
+            );
+            assert!(
+                AGENT_REQUEST_REASONS.contains(reason),
+                "{reason} must be a registered agent.request reason"
+            );
+        }
+
+        // Half 2: the production code, less the one function that only ranks.
+        let production = src
+            .split_once("\n#[cfg(test)]\nmod tests")
+            .map_or(src.as_str(), |(before, _)| before);
+        let (before, after) = production
+            .split_once("fn specificity(")
+            .expect("specificity not found — the scrape anchor moved");
+        let after = after
+            .split_once("\n}\n")
+            .expect("specificity has a closing brace")
+            .1;
+        let unranked = format!("{before}{after}");
+        assert!(
+            !unranked.contains("DenyReason::Approval"),
+            "the shared verify path must never construct an approval outcome: \
+             it is what a peer's verdict runs, and an approval reason on a \
+             peer's refusal is the forgery the relays refuse"
         );
     }
 

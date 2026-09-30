@@ -103,8 +103,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   on a listener with no caller auth by design); `enforcement_point`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) is ONE append-only
   field rather than three kinds — the verdict is the event, the point is where
-  it happened; `grant.denied`'s `reason` is exactly the twelve
-  `DenyReason::as_str()` strings, mirrored as
+  it happened; `grant.denied`'s `reason` is exactly the
+  `DenyReason::as_str()` strings (twelve at gortyn/1.1; sixteen since
+  gortyn/phase-6 appended its four local-only approval outcomes), mirrored as
   `proxenos_audit::GRANT_DENIAL_REASONS` and pinned set-equal to
   `proxenos-grants`'s own match arms by a source-reading tripwire, so a new
   variant cannot ship unregistered; `advisory` is on BOTH verdict payloads so
@@ -5161,10 +5162,14 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `AGENT_REQUEST_REASONS` and then excludes `DOOR_AUTHORED_REASONS`, the ONE
   list of the five this door authors: `capability_denied` (its own verdict),
   `peer_unreachable`, `self_dial` and `stream_lost` (its own account of the
-  path) and `unregistered_refusal_reason` (the gate's own fallback). Anything
+  path) and `unregistered_refusal_reason` (the gate's own fallback). Since
+  gortyn/phase-6 it also excludes `proxenos_audit::LOCAL_ONLY_REASONS`, the
+  four approval outcomes only a local ask can author (`approval_timeout`,
+  `approval_declined`, `approval_failed`, `approval_withdrawn`; the tenant
+  never prompts, so a remote one is a forgery of a human's decision). Anything
   else becomes that fixed fallback string. The accepted set is therefore 36
-  of the 41 registered: the broker crate's 34 plus the two only the
-  key-holding seat's serve loop authors (`peer_stream_limit`,
+  of the 45 registered: the broker crate's 38 less those four, plus the two
+  only the key-holding seat's serve loop authors (`peer_stream_limit`,
   `sign_capacity`). The gate returns the LOCAL `&'static str` and runs
   before the door's WARN, so a remote refusal reason never reaches this
   seat's chain or a log line. A remote could otherwise write this seat's own
@@ -5174,6 +5179,9 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `the_relay_gate_excludes_exactly_the_reasons_this_door_authors` (the five
   scraped against the door's sources, so a sixth producer cannot land
   unclassified), `the_two_key_holding_reasons_are_authored_by_the_serving_seat`,
+  `local_only_reasons_are_exactly_the_approval_outcomes` (the four scraped
+  against `DenyReason::as_str`, and the shared verify path shown to construct
+  none), `a_remote_approval_outcome_is_recorded_as_unregistered_never_as_a_decision`,
   and the twins `the_relay_gate_table` + `the_relay_gate_never_records_remote_text`.
   **A PATH failure is recorded as the path's, never as the upstream's.** An
   unset forwarder, a failed dial and a failed handshake are
@@ -5228,7 +5236,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
 - **The three verdict kinds are append-only and carry ALL-None actors**
   (`grant.allowed`, `grant.denied`, `grant.set_aging`) — attribution is
   in-payload, the `mesh.inference_denied` discipline. `GRANT_DENIAL_REASONS`
-  (12 strings, closed at twelve) and `GRANT_ENFORCEMENT_POINTS`
+  (16 strings: gortyn/1.1's twelve, then gortyn/phase-6's four local-only
+  approval outcomes, `LOCAL_ONLY_REASONS`) and `GRANT_ENFORCEMENT_POINTS`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) are append-only from
   birth, as is `ceiling_source` (`signer` | `local`). A source-reading tripwire
   scrapes `DenyReason::as_str`'s arms and asserts set-equality with the
@@ -5295,9 +5304,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   The numbers are MEASURED, and the measurement is recorded beside them and in
   `docs/prds/gortyn/phase-4-mesh-agent-forwarding.md`: the security-review
   rerun measured 14,754 verdict-denial events/s with every WARN enabled and
-  5,544 populated pair rows/s. The conservative bound uses all 41 registered
-  reasons, not the incomplete original seven-reason sample: 49.2 budgeted
-  refusal rows/s across nine members. These are local measurements and a
+  5,544 populated pair rows/s. The conservative bound uses all 45 registered
+  reasons (41 until gortyn/phase-6's four approval outcomes, which this seat
+  never writes), not the incomplete original seven-reason sample: 54.0
+  budgeted refusal rows/s across nine members. These are local measurements and a
   bound on that component, not a total audit/log disk-growth cap.
 - **The advisory aging band reports once per installed set, in EVERY posture
   including `off`.** `grant.set_aging` fires when the set's age passes half the

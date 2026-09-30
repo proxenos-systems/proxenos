@@ -810,12 +810,15 @@ message GrantAllowedPayload {
 
 // AUDITED: kind = "grant.denied"
 // gortyn/1.1: an enforcement point asked the grant plane and the plane
-// REFUSED. `reason` is APPEND-ONLY FROM BIRTH and is exactly the twelve
+// REFUSED. `reason` is APPEND-ONLY FROM BIRTH and is exactly the sixteen
 // `proxenos_grants::DenyReason::as_str()` strings: subject_user_unknown,
 // no_grant_set, grant_set_stale, no_matching_grant, grant_expired,
 // peer_not_member, subject_seat_not_member, class_window_exceeded,
 // budget_exhausted, ledger_unavailable, prompt_unavailable,
-// grant_set_scope_mismatch. The set is mirrored as
+// grant_set_scope_mismatch, and gortyn/phase-6's four approval outcomes
+// approval_timeout, approval_declined, approval_failed, approval_withdrawn —
+// LOCAL-ONLY: written only by this seat's local agent door, never relayed from
+// a peer (`proxenos_audit::LOCAL_ONLY_REASONS`). The set is mirrored as
 // `proxenos_audit::GRANT_DENIAL_REASONS`, and a tripwire test reads
 // verify.rs's own match arms so a new DenyReason cannot land unregistered.
 //

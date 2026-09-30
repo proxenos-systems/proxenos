@@ -44,7 +44,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
-use proxenos_audit::{AGENT_REQUEST_REASONS, AuditLogExt as _};
+use proxenos_audit::{AGENT_REQUEST_REASONS, AuditLogExt as _, LOCAL_ONLY_REASONS};
 use proxenos_kernel::EnforcePosture;
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
 use proxenos_sandbox::agent::{
@@ -190,11 +190,12 @@ pub(crate) const DOOR_AUTHORED_REASONS: &[&str] = &[
     "unregistered_refusal_reason",
 ];
 
-/// The relay gate (P4-41 as amended at gortyn/4.4): a remote reason is
-/// recorded only if it is in this seat's OWN registered vocabulary AND is not
-/// one this door itself authors, and then as the LOCAL string, so no
-/// remote-authored byte enters the chain or a log line. Anything else is the
-/// one fixed string, which keeps version skew visible.
+/// The relay gate (P4-41 as amended at gortyn/4.4 and gortyn/phase-6): a
+/// remote reason is recorded only if it is in this seat's OWN registered
+/// vocabulary AND is neither one this door itself authors nor one only a local
+/// ask can author, and then as the LOCAL string, so no remote-authored byte
+/// enters the chain or a log line. Anything else is the one fixed string,
+/// which keeps version skew visible.
 ///
 /// `GRANT_DENIAL_REASONS` is a strict subset of `AGENT_REQUEST_REASONS`, so it
 /// is not consulted separately — chaining it was a no-op.
@@ -211,10 +212,23 @@ pub(crate) const DOOR_AUTHORED_REASONS: &[&str] = &[
 /// the PATH is recorded as such … never as a fault of the key-holding seat's
 /// upstream agent") in the mirror direction.
 ///
-/// The accepted set is therefore the broker crate's own 34 refusal reasons plus
-/// the 2 only the KEY-HOLDING seat's serve loop authors (`peer_stream_limit`,
-/// `sign_capacity`) — **36**. It is stated by construction, not hand-picked:
-/// [`DOOR_AUTHORED_REASONS`] is scraped against the door's sources, and
+/// # Why the four approval outcomes are refused (gortyn/phase-6, PRD decision 3)
+///
+/// `approval_timeout`, `approval_declined`, `approval_failed` and
+/// `approval_withdrawn` are [`LOCAL_ONLY_REASONS`]: only an ask on a seat's own
+/// local door writes one, and the key-holding seat's tenant never prompts, so
+/// no peer can honestly author one. Accepted, a forged `approval_declined`
+/// would read on this seat's chain as a HUMAN's decision about a request no
+/// human was ever asked about. They become the fixed string like the door's
+/// own five, by the same one-list, scraped discipline (the list and its proof
+/// live in `proxenos-audit`, beside the vocabulary they classify).
+///
+/// The accepted set is therefore the broker crate's own 38 refusal reasons,
+/// less those four, plus the 2 only the KEY-HOLDING seat's serve loop authors
+/// (`peer_stream_limit`, `sign_capacity`) — **36**, of the 45 registered. It is
+/// stated by construction, not hand-picked: [`DOOR_AUTHORED_REASONS`] is
+/// scraped against the door's sources, [`LOCAL_ONLY_REASONS`] against the
+/// verdict's own vocabulary, and
 /// `the_two_key_holding_reasons_are_authored_by_the_serving_seat` pins the two.
 ///
 /// `self_dial` is refused with the rest although K can essentially never author
@@ -227,7 +241,9 @@ pub(crate) fn relayed_reason(remote: &str) -> &'static str {
         .iter()
         .copied()
         .find(|registered| *registered == remote)
-        .filter(|registered| !DOOR_AUTHORED_REASONS.contains(registered))
+        .filter(|registered| {
+            !DOOR_AUTHORED_REASONS.contains(registered) && !LOCAL_ONLY_REASONS.contains(registered)
+        })
         .unwrap_or("unregistered_refusal_reason")
 }
 

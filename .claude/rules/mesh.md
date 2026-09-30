@@ -139,7 +139,8 @@ only cross-cutting rules.
   local connection (a dialer-seen violation RESETS); a refusal is final for
   its request; nothing ever falls back to this seat's own agent.
 - The relay gate records a remote reason only if registered here AND not one
-  the door authors (the 36; the 5 `DOOR_AUTHORED_REASONS`, scraped), else
+  the door authors nor a local-only approval outcome (the 36 of 45; the 5
+  `DOOR_AUTHORED_REASONS` and the 4 `LOCAL_ONLY_REASONS`, each scraped), else
   `unregistered_refusal_reason`; a PATH failure is `peer_unreachable` /
   `stream_lost`, never `upstream_*`.
 - A target equal to the local seat never dials (`self_dial`); each door's
