@@ -2935,6 +2935,29 @@ kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
   DISCRIMINATED: a shown recipe name alone (run
   `20260930-204130Z-19650-000000`; both pins red), on the fix's working tree
   before its commit.
+  *Amended 2026-09-30 (the fix diff's light pass, D5, nit; fixed under the
+  operator's standing approval as the completion of S2's approved disposition,
+  [`phase-6-code-security-review.md`](phase-6-code-security-review.md)):* a
+  fleet seat is named under the same whole-store rule. The pin store's seat is
+  looked up only once every listed trust store is read: an `@revoked` line for
+  the key in ANY file names nothing, a seat included, and so does a file past
+  the cap — a seat keeps operator revocations, never operator trust, as the
+  guest's derived `known_hosts` keeps them (that derivation withholds a seat's
+  pins too when a revocation could go unprocessed). Unrevoked, the seat still
+  outranks any name a store gives its key. As built at S2, the pin-store lookup
+  returned before any file was read, so a pinned seat key the operator had
+  revoked was still named (`seat 8c1f…e2`), and `destination`'s doc claimed
+  every file is read before anything is decided. Display only: the verifier
+  never reads `known_hosts`. Pinned by
+  `the_destination_comes_from_the_operators_stores_by_host_key`, now with a
+  pinned seat: named over both stores' names, named by nothing when revoked in
+  either store, and named by nothing beside a store past the cap.
+  DISCRIMINATED: the seat looked up before the stores are read, S2's as-built
+  order (run `20260930-222741Z-80786-000000`; red on the revocation in the
+  operator's store); a store past the cap still naming a seat (run
+  `20260930-222808Z-81116-000000`). Each ran on the fix's working tree before
+  its commit, selected the one test, and failed on its named assertion after a
+  rebuild of the spliced crate.
 - **P6-21 — cancellation, EOF, shutdown: the door-level addendum** (6.4b's call
   G). Shipped (`bd0c01ea`). Every local sign's verdict runs inside
   `watch_client` with a per-sign withdrawal token (a child of shutdown, cancelled
