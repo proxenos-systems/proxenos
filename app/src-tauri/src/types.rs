@@ -470,6 +470,14 @@ pub struct EndpointConfigView {
     pub model_override: Option<String>,
 }
 
+/// `RecipeView::agent_approval`'s value when an older frontend omits it: the
+/// bottom rung, `AgentApproval::Deny.as_str()`. A literal because this module
+/// stays free of the desktop-only crates (the codegen check runs without
+/// them); `recipes.rs` maps both ways through the one `as_str` mapping.
+fn default_agent_approval() -> String {
+    "deny".to_owned()
+}
+
 /// One harness recipe, projected for the recipes pane (v1.0/8.5) —
 /// the FULL descriptor, both a command result and a command input
 /// (the editor round-trips it through the canonical domain
@@ -512,6 +520,13 @@ pub struct RecipeView {
     #[serde(default)]
     #[ts(type = "string | null")]
     pub agent_forward_target: Option<String>,
+    /// gortyn/phase-6: the approval rung the recipe's agent capability is
+    /// issued with — `"deny"` (the default) | `"prompt"` (the canonical
+    /// `AgentApproval::as_str` set). Carried for ROUND-TRIP FIDELITY, like
+    /// `agent_forward_target`: an app-side save must never silently narrow a
+    /// `prompt` recipe registered elsewhere. The pane has no editor for it.
+    #[serde(default = "default_agent_approval")]
+    pub agent_approval: String,
     pub credential_handles: Vec<CredentialHandleRefView>,
     pub endpoint_config: EndpointConfigView,
     /// `"session"` | `"one_shot"` (canonical `lifetime_str` set).

@@ -494,7 +494,10 @@ See also `docs/architecture/capabilities.md`,
   `gortyn/3.2` the `agent_brokering = 28` variant — the sandbox SSH-agent
   door's PRESENCE grant (the signature scope belongs to the factor-signed
   `ssh-signing` grant, never to this variant): pre-issued by `recipe_launch`
-  iff the recipe declares `agent_brokering`, re-checked at every REQUEST
+  iff the recipe declares `agent_brokering` — with EXACTLY the recipe's
+  approval rung (field 27; `deny` when it says nothing) since gortyn/phase-6,
+  pinned by `a_launch_preissues_exactly_the_recipes_approval_rung` —
+  re-checked at every REQUEST
   (inside the drain loop, before any upstream contact, independent of posture
   — a once-per-accept check is the regression the G1 rig's held-connection
   assertion and `revoked_presence_capability_refuses_existing_sockets_before_upstream`
@@ -569,7 +572,14 @@ See also `docs/architecture/capabilities.md`,
   and a rewrite would move the hash of a recipe nobody edited; `""` = absent,
   so every pre-4.3 descriptor BLOB decodes to the local upstream with its hash
   byte-equal, pinned by
-  `a_descriptor_without_field_26_decodes_absent_and_hashes_unchanged` — and
+  `a_descriptor_without_field_26_decodes_absent_and_hashes_unchanged` —
+  gortyn/phase-6's `RecipeProto.agent_approval = 27` (the capability wire
+  enum `AgentApprovalProto`, reused so the declared rung is the issued one;
+  `deny` the zero, encoded ABSENT, so every pre-phase-6 descriptor decodes to
+  `deny` with its hash byte-equal, pinned by
+  `a_descriptor_without_field_27_decodes_deny_and_hashes_unchanged`; `prompt`
+  requires `agent_brokering` and is refused beside `agent_forward_target`; an
+  unknown rung is refused on decode) — and
   `AgentSocketMountProto.forward_target_device_uuid = 2` /
   `forward_capability_id = 3`, present together or the create refuses
   (`bad_request` at the kernel door, `unavailable` at the backend floor),

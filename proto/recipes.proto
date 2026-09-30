@@ -127,4 +127,15 @@ message HarnessRecipeProto {
   // `content_hash` is over these encoded bytes). "" = absent = the local
   // upstream, so old descriptors decode absent.
   string agent_forward_target = 26;
+  // gortyn/phase-6: the approval rung `recipe_launch` pre-issues on this
+  // recipe's tag-28 capability — whether its sandbox may ASK the seat's human
+  // for a signature only an allowance covers. The capability wire enum, reused
+  // so the declared rung is byte-identical to the issued one (the
+  // `network_policy` precedent). DENY is the zero and encodes ABSENT, so every
+  // pre-phase-6 descriptor decodes to `deny` with its content hash unchanged,
+  // and a deny recipe never carries the field. `prompt` requires
+  // `agent_brokering` and is refused beside `agent_forward_target` (a
+  // forwarding door never asks: the key-holding seat's verdict is remote, and
+  // its tenant never prompts); an unknown rung is refused on decode.
+  proxenos.capabilities.v1.AgentApprovalProto agent_approval = 27;
 }

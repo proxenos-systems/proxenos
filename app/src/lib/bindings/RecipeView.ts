@@ -63,7 +63,15 @@ agent_brokering: boolean,
  * Carried for ROUND-TRIP FIDELITY here so an app-side save cannot clear a
  * target set elsewhere; the editor surface for it is P4-47.
  */
-agent_forward_target: string | null, credential_handles: Array<CredentialHandleRefView>, endpoint_config: EndpointConfigView, 
+agent_forward_target: string | null, 
+/**
+ * gortyn/phase-6: the approval rung the recipe's agent capability is
+ * issued with — `"deny"` (the default) | `"prompt"` (the canonical
+ * `AgentApproval::as_str` set). Carried for ROUND-TRIP FIDELITY, like
+ * `agent_forward_target`: an app-side save must never silently narrow a
+ * `prompt` recipe registered elsewhere. The pane has no editor for it.
+ */
+agent_approval: string, credential_handles: Array<CredentialHandleRefView>, endpoint_config: EndpointConfigView, 
 /**
  * `"session"` | `"one_shot"` (canonical `lifetime_str` set).
  */

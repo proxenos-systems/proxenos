@@ -498,6 +498,7 @@ pub(crate) fn recipe(name: &str) -> HarnessRecipe {
         network_policy: policy(),
         agent_brokering: false,
         agent_forward_target: None,
+        agent_approval: proxenos_capabilities::AgentApproval::Deny,
         credential_handles: vec![],
         endpoint_config: EndpointConfig {
             base_url: "http://127.0.0.1:8080/v1".into(),
@@ -1208,6 +1209,65 @@ async fn mitm_recipe_is_refused_by_the_create_gate() {
     }
     assert!(fake.creates.lock().unwrap().is_empty());
     assert_eq!(count_kind(&h.audit, "recipe.launched").await, 0);
+}
+
+/// gortyn/phase-6 (P6-18): `recipe_launch` pre-issues tag 28 with EXACTLY the
+/// recipe's approval rung — `deny` for a recipe that says nothing, `prompt` for
+/// one that declares it — and the one presence check the door runs reports
+/// that held rung (O2).
+#[tokio::test]
+async fn a_launch_preissues_exactly_the_recipes_approval_rung() {
+    use proxenos_capabilities::AgentApproval;
+    for rung in [AgentApproval::Deny, AgentApproval::Prompt] {
+        let fake = Arc::new(FakeSandboxRegistry::new(0));
+        let h = harness(Some(fake.clone())).await;
+        let mut recipe = recipe("with-agent");
+        recipe.agent_brokering = true;
+        recipe.agent_approval = rung;
+        let id = h.recipes.register_recipe(recipe, h.session).await.unwrap();
+        recipe_launch(&h.kernel, h.user, h.session, id, params())
+            .await
+            .unwrap();
+        let capability = fake.creates.lock().unwrap()[0]
+            .spec_mounts
+            .iter()
+            .find_map(|mount| match mount {
+                Mount::AgentSocket {
+                    capability_id: Some(id),
+                    ..
+                } => Some(*id),
+                _ => None,
+            })
+            .expect("the launch resolves the agent capability");
+        let cap = h
+            .kernel
+            .capabilities
+            .get(capability)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            cap.grant,
+            CapabilityGrant::AgentBrokering { approval: rung },
+            "exactly the recipe's rung, never a default or an upgrade"
+        );
+        let pass = h
+            .kernel
+            .capabilities
+            .check(
+                capability,
+                &CapabilityGrant::agent_brokering_presence(),
+                CheckContext {
+                    calling_task: None,
+                    calling_session: Some(h.session),
+                    calling_sandbox: None,
+                    operation_summary: "test".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(pass.agent_approval(), Some(rung));
+    }
 }
 
 #[tokio::test]
