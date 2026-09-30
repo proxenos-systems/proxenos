@@ -1082,11 +1082,16 @@ enrolled):
    typed fault → `approval_failed`, nothing spent. After `ready`, it checks
    withdrawal and the deadline again (review G5, O1): either ends the ask
    unspent, before the fresh spend-last call.
-5. The entry runs afresh against the live set (Q04) and admits the use,
-   spending a finite allowance atomically; an unlimited allowance needs no
-   ledger call; a change during readiness is honoured, since this call
-   re-reads the set. Exhausted → `budget_exhausted`, no sheet. A ledger
-   error → `ledger_unavailable` with `grant_id` and no `counted`, no sheet,
+5. The entry runs afresh against the live set (Q04), standing-first again
+   (R3-Q01). A standing allow dismisses the ready helper, releases the
+   permit and sandbox line, and proceeds with its actual standing spend
+   bit and unchanged streak; no approval request follows. A counted
+   standing candidate that exhausts or errs still falls through. If an
+   allowance authorizes instead, this call spends it atomically when finite;
+   an unlimited allowance needs no ledger call. A change during readiness
+   is honoured, since this call re-reads the set. Exhausted →
+   `budget_exhausted`, no sheet. A ledger error → `ledger_unavailable` with
+   `grant_id` and no `counted`, no sheet,
    and the sandbox's H2 streak advances (Q01). The spend's own result is
    recorded first: a withdrawal or deadline noticed during an erring or
    exhausted spend leaves that result's reason (R2-Q03). A deadline that
@@ -1810,11 +1815,17 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     finite standing record installed while queued → its use spent, no
     helper; an EXHAUSTED counted standing record plus a covering allowance →
     falls through to readiness and the sheet; a standing ledger error plus
-    a covering allowance → falls through likewise; standing coverage that
-    appears during readiness → the helper dismissed, the sign proceeds; a
-    same-id
-    narrowing that drops this destination during the sheet, then an
-    approval → the verifier's reason, marked approved (R2-Q02); the
+    a covering allowance → falls through likewise; with no covering
+    allowance or later standing allow, exhaustion → `budget_exhausted`,
+    `counted = false`, and a ledger error → `ledger_unavailable`, `counted`
+    absent: no helper, `approved` and factor fields absent, the streak
+    advanced, the permit and sandbox line released. A STANDING ALLOW from
+    the fresh pass after readiness → the helper dismissed, the sign
+    proceeds, the streak unchanged; include both uncounted and successfully
+    spent counted records. A newly covering but exhausted or erring counted
+    standing record still falls through, never authorizes by coverage
+    alone. A same-id narrowing that drops this destination during the sheet,
+    then an approval → the verifier's reason, marked approved (R2-Q02); the
     enforcing seat's membership removed during the sheet, likewise; EOF
     during a spend that errs → `ledger_unavailable`, `counted` absent, and
     during a spend that finds the allowance exhausted → `budget_exhausted`
