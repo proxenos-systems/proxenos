@@ -2812,6 +2812,34 @@ kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
   `20260930-175130Z-3967-000000`); the read not withdrawable (run
   `20260930-175138Z-4354-000000`); the challenge over other data (run
   `20260930-175328Z-8336-000000`).
+  *Amended 2026-09-30 (the code-complete security review's S2, minor,
+  confirmed; approved by the operator,
+  [`phase-6-code-security-review.md`](phase-6-code-security-review.md)):* the
+  operator's trust stores are read as ONE store, the way the guest's derived
+  `known_hosts` applies them (the backends concatenate the same files and apply
+  revocations store-wide). Every listed file is read before anything is
+  decided: an `@revoked` line for the key in ANY file names nothing (the
+  host-key form); otherwise the FIRST file in lookup order that names the key
+  names it. A file longer than the 4 MiB cap is never cut silently: it is read
+  to one byte past the cap and, if longer, names nothing for every key — a
+  revocation past the cut would go unseen, and an unprocessed revocation never
+  widens trust (the derivation's rule). As built at 6.4c, the lookup returned
+  on the first file that named the key, so an `@revoked` line in
+  `/etc/ssh/ssh_known_hosts` never beat a stale name in `~/.ssh/known_hosts`
+  (the reverse order was caught), and a revocation past a silent 4 MiB cut was
+  never seen. Display only: the verifier never reads `known_hosts`. Pinned by
+  `the_destination_comes_from_the_operators_stores_by_host_key`, now over two
+  real stores: a name and a revocation in each file order, the first store's
+  name over a later one, a later store naming a key the first does not, a store
+  of exactly the cap (read whole), one byte past it, and a later store past it
+  beside the first store's name. DISCRIMINATED: returning on the first file's
+  name (run `20260930-203428Z-14851-000000`); a revocation ignored across files
+  (run `20260930-203514Z-16574-000000`); a revocation that clears only the names
+  read before it, the reverse file order alone (run
+  `20260930-203606Z-17199-000000`); a file cut silently at the cap (run
+  `20260930-203520Z-16810-000000`). Each ran on the fix's working tree before
+  its commit (the committed code is that tree), each selected the one test,
+  which failed on its named assertion after a rebuild of the spliced crate.
 - **P6-21 — cancellation, EOF, shutdown: the door-level addendum** (6.4b's call
   G). Shipped (`bd0c01ea`). Every local sign's verdict runs inside
   `watch_client` with a per-sign withdrawal token (a child of shutdown, cancelled

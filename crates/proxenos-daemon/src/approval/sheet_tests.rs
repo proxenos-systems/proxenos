@@ -652,7 +652,10 @@ struct Rig {
     sources: SheetSources,
     recipes: Arc<Recipes>,
     pins: Arc<proxenos_kernel::ssh::SshPinStore>,
+    /// The operator's own store, first in lookup order (`~/.ssh/known_hosts`).
     known_hosts: PathBuf,
+    /// The system store, after it (`/etc/ssh/ssh_known_hosts`).
+    system_known_hosts: PathBuf,
     pool: sqlx::SqlitePool,
     /// The owner and the session every seeded sandbox names.
     user: String,
@@ -669,11 +672,16 @@ impl Rig {
         let recipes = Arc::new(Recipes::default());
         let pins = Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path()));
         let known_hosts = dir.path().join("known_hosts");
+        let system_known_hosts = dir.path().join("ssh_known_hosts");
         let sources = SheetSources::new(
             proxenos_sandbox::SandboxStore::new(pool.clone()),
             recipes.clone(),
             pins.clone(),
-            vec![dir.path().join("absent"), known_hosts.clone()],
+            vec![
+                dir.path().join("absent"),
+                known_hosts.clone(),
+                system_known_hosts.clone(),
+            ],
         );
         let now = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
@@ -692,6 +700,7 @@ impl Rig {
             recipes,
             pins,
             known_hosts,
+            system_known_hosts,
             pool,
             user,
             session,
@@ -824,6 +833,14 @@ async fn a_recipe_is_named_only_by_its_stored_hash() {
 /// The destination by the PROVED host key: the pin store's seat first, then
 /// the operator's `known_hosts` (a missing file skipped), then the host key;
 /// an `@revoked` key is named by nothing.
+///
+/// The trust stores are read as ONE store, the way the guest's derived
+/// `known_hosts` applies them (the security review's S2): an `@revoked` line
+/// in EITHER file names nothing, in both file orders; unrevoked, the first
+/// file that names the key names it; and a file past the cap names nothing,
+/// even with the name at its top — a revocation past a silent cut would go
+/// unseen. Splices: returning on the first file's name, or reading a file
+/// cut at the cap as if whole, each turn this red.
 #[tokio::test]
 async fn the_destination_comes_from_the_operators_stores_by_host_key() {
     let rig = Rig::new().await;
@@ -871,6 +888,81 @@ async fn the_destination_comes_from_the_operators_stores_by_host_key() {
             short(&host_fp)
         ),
         "a revoked key is named by nothing"
+    );
+
+    let unnamed = format!(
+        "sign in to a host with host key {} as \"git\"",
+        short(&host_fp)
+    );
+    let named = line("github.com", 9);
+    let revoked = format!("@revoked {}", line("*", 9));
+    for (what, user_store, system_store) in [
+        (
+            "a name in the operator's store, revoked in the system's",
+            &named,
+            &revoked,
+        ),
+        (
+            "revoked in the operator's store, a name in the system's",
+            &revoked,
+            &named,
+        ),
+    ] {
+        std::fs::write(&rig.known_hosts, user_store).unwrap();
+        std::fs::write(&rig.system_known_hosts, system_store).unwrap();
+        assert_eq!(
+            head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+            unnamed,
+            "{what}"
+        );
+    }
+
+    std::fs::write(&rig.known_hosts, line("github.com", 9)).unwrap();
+    std::fs::write(&rig.system_known_hosts, line("gitlab.example.com", 9)).unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        "sign in to github.com as \"git\"",
+        "unrevoked: the first store that names the key"
+    );
+    std::fs::write(&rig.known_hosts, line("other.example.com", 8)).unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        "sign in to gitlab.example.com as \"git\"",
+        "a later store names a key the first does not"
+    );
+
+    // The name at the top, a comment filling the file to exactly the cap:
+    // read whole, named. One byte more and the file names nothing — in
+    // either store, whichever store holds the name.
+    let at_cap = {
+        let mut text = format!("{}\n#", line("github.com", 9));
+        let cap = usize::try_from(MAX_KNOWN_HOSTS_BYTES).unwrap();
+        text.push_str(&"x".repeat(cap - text.len()));
+        text
+    };
+    std::fs::write(&rig.system_known_hosts, "").unwrap();
+    std::fs::write(&rig.known_hosts, &at_cap).unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        "sign in to github.com as \"git\"",
+        "a store of exactly the cap is read whole"
+    );
+    std::fs::write(&rig.known_hosts, format!("{at_cap}x")).unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        unnamed,
+        "a store past the cap names nothing"
+    );
+    std::fs::write(&rig.known_hosts, line("github.com", 9)).unwrap();
+    std::fs::write(
+        &rig.system_known_hosts,
+        format!("#{}", "x".repeat(at_cap.len())),
+    )
+    .unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        unnamed,
+        "a later store past the cap: its unseen tail could revoke the first's name"
     );
 
     let seat = "8c1f0000-0000-4000-8000-0000000000e2";

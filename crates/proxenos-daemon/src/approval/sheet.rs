@@ -23,8 +23,9 @@
 //!   "no recipe";
 //! - the destination: the PROVED host key's seat in the pin store, else a
 //!   plain name the operator's own `known_hosts` gives that key (the trust
-//!   stores every backend derives a guest's `known_hosts` from), else the
-//!   host key itself;
+//!   stores every backend derives a guest's `known_hosts` from, read whole
+//!   and as one store: an `@revoked` line in any of them names nothing),
+//!   else the host key itself;
 //! - the allowance: the one the spend chose (Q04), known only after the
 //!   spend — so a [`SheetDraft`] is FINISHED then, synchronously.
 //!
@@ -76,7 +77,8 @@ const RECIPE_HASH_PREFIX: usize = 12;
 /// v4 uuid; no agent chooses it.
 const SANDBOX_ID_PREFIX: usize = 8;
 
-/// The most of one `known_hosts` file the destination lookup reads.
+/// The most of one `known_hosts` file the destination lookup reads. A longer
+/// file names nothing (`SheetSources::destination`).
 const MAX_KNOWN_HOSTS_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The one rendering rule (O3): `s` if it is 1 to `cap` characters, every one
@@ -248,6 +250,17 @@ impl SheetSources {
 
     /// The proved host key's name: a fleet seat the pin store pins it to,
     /// else a plain name the operator's `known_hosts` gives it.
+    ///
+    /// The trust stores are ONE store, as the guest's derived `known_hosts`
+    /// is (the backends concatenate the same files and apply revocations
+    /// store-wide): EVERY listed file is read before anything is decided, an
+    /// `@revoked` line for the key in ANY file names nothing, and otherwise
+    /// the first file in lookup order that names the key names it. A file
+    /// longer than the cap is never cut silently: a revocation past the cut
+    /// could not be seen, so an oversize file names nothing for every key —
+    /// an unprocessed revocation never widens trust (the derivation's own
+    /// rule). A file that is missing or unreadable is skipped, as the
+    /// derivation treats it as empty.
     async fn destination(&self, fp: &str) -> DestinationFacts {
         let Ok(fp) = Fingerprint::parse(fp) else {
             // Off the grammar the broker produces: named by nothing.
@@ -257,29 +270,39 @@ impl SheetSources {
         let known_hosts = self.known_hosts.clone();
         let host_key = fp.as_str().to_owned();
         let lookup = move || {
+            let unnamed = || DestinationFacts::HostKey(fp.as_str().to_owned());
             if let Ok(Some(seat)) = pins.device_for_hostkey(&fp) {
                 return DestinationFacts::Seat(seat);
             }
+            let mut named = None;
             for path in &known_hosts {
                 let Ok(file) = std::fs::File::open(path) else {
                     continue;
                 };
+                // One byte past the cap, so a cut is seen rather than taken
+                // for the end of the file.
                 let mut bytes = Vec::new();
                 if file
-                    .take(MAX_KNOWN_HOSTS_BYTES)
+                    .take(MAX_KNOWN_HOSTS_BYTES + 1)
                     .read_to_end(&mut bytes)
                     .is_err()
                 {
                     continue;
                 }
+                if bytes.len() as u64 > MAX_KNOWN_HOSTS_BYTES {
+                    return unnamed();
+                }
                 match known_host_name(&String::from_utf8_lossy(&bytes), &fp) {
-                    KnownHost::Named(name) => return DestinationFacts::Named(name),
-                    // The operator revoked this key: no name vouches for it.
-                    KnownHost::Revoked => break,
+                    // The operator revoked this key: no name vouches for it,
+                    // whichever file holds the name.
+                    KnownHost::Revoked => return unnamed(),
+                    KnownHost::Named(name) => {
+                        named.get_or_insert(name);
+                    }
                     KnownHost::Unknown => {}
                 }
             }
-            DestinationFacts::HostKey(fp.as_str().to_owned())
+            named.map_or_else(unnamed, DestinationFacts::Named)
         };
         tokio::task::spawn_blocking(lookup)
             .await
