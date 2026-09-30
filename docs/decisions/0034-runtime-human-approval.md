@@ -6,6 +6,15 @@
 > `future/0063` with a third legitimate role for a screenless hardware factor;
 > `future/0063` now records that role and points here for it. Paired with
 > `future/0097`, which builds the revocation path on this doctrine.
+> **Amended:** 2026-09-29 — the gortyn/phase-6 planning (Touch ID runtime
+> approval on a local Mac, `docs/prds/gortyn/phase-6-touch-approval.md`):
+> names a Mac's Secure Enclave key behind Touch ID as a screenless factor
+> (decision 2); each ASK spends (decision 4); biometry-only is user-verified
+> (decision 6); the four typed no-approval reasons (decision 8); recorded
+> spends are chain-derived and the kind total 60 (decision 9); `audit` shows
+> no prompt (decision 10); the inventories, the approval surface, the
+> consequences and the acceptance criterion follow. Status stays Draft; it
+> flips at that phase's close, on its recorded flagship.
 
 ## Context
 
@@ -62,6 +71,10 @@ not disturb its refusal of the ordinary-ceremony-signer role.
 
 - **Screenless tier** — a factor that cannot render what it is approving. A
   YubiKey touch is here. A YubiKey PIN + touch is *also* here.
+  - *Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* A Mac's Secure Enclave key behind Touch ID is here too. The
+    macOS sheet does show text, but the text is the daemon's — the same
+    daemon whose lies this ADR assumes — so it is context, not a trusted
+    display.
 - **Trusted-display tier** — a factor that renders a reviewable diff before it
   signs. Today that is the phone, and only the phone.
 
@@ -107,6 +120,29 @@ ledger and each approval spends against it, reusing the machinery that already
 reports `budget_exhausted`. An exhausted allowance denies exactly as it does
 today.
 
+*Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* Each ASK
+spends, not each approval: a finite use is spent AFTER the factor reports it
+can ask and BEFORE the prompt, answered or not. The allowance bounds the
+prompts a human can be shown as well as the acts they can approve. An
+unlimited allowance still asks, but consumes no counted budget. One prompt
+is shown at a time, asks queue in order within a sandbox and take turns
+across sandboxes (the gortyn/phase-6 design review's H1, the operator's
+ruling), and a sandbox whose asks held the sheet permit and ended without
+an approval backs off exponentially (H2; the Codex round's Q10). This
+includes failures before readiness, exhausted allowances and ledger faults;
+asks ending while queued do not advance it. Q02 includes unlimited
+allowances, whose asks spend no counted budget; `audit` has no such streak.
+A fresh standing allow under the permit neither advances nor resets the
+streak (Codex round 2's R2-Q04).
+
+A queued timeout, a withdrawal before spending, a deadline expired at the
+permit or after readiness but before spending, and a fault before readiness
+spend nothing. A deadline or withdrawal during a successful finite spend
+leaves that use spent with no prompt; a post-readiness fault can likewise
+prevent a prompt without refunding a spend. An exhausted allowance raises
+no prompt. Cancellation never abandons an in-flight ledger spend. These
+are the PRD's readiness, deadline and O1 rules, not a refund policy.
+
 Rationale: minting an ephemeral grant would create a second, short-lived
 authority object whose attenuation, audit, and revocation semantics would all
 need to be defined and would all be places to get it wrong. Spending a budget
@@ -134,6 +170,16 @@ it:
 - **Touch alone** — scoped to the endpoint the human is physically at.
 - **PIN + touch** — fleet-wide scope.
 
+*Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* A biometry-only factor — Touch ID with no passcode fallback,
+the key invalidated when the enrolled fingers change — verifies the USER, not only presence; whether that licenses fleet scope is
+the live channel's decision, not this amendment's. gortyn/phase-6 uses it at
+endpoint scope only: the Mac's own sandboxes. What satisfies a record marked
+human-in-the-loop is a user-verified factor whose approval scope covers the
+enforcing seat — Touch ID at the seat now; PIN + touch at fleet scope, and the
+phone at any scope (decision 7), later. A weaker factor needs an appended
+loosening field on the record, which an older verifier ignores and so stays
+strict.
+
 Both are the same approval tier and both are reducing-only. The PIN is
 proportionate to what a stolen token could cost, which is a genuine security
 property, unlike a PIN used to pretend a screenless approval became a sighted
@@ -156,17 +202,50 @@ typed and distinguishable from a policy denial, so a human reading it can tell
 resolve identically to denied, matching nono's `ApprovalBackend` on the one
 design point where it is unambiguously right.
 
+*Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* The typed reasons are `approval_timeout` (no answer in the
+bound), `approval_declined` (the human refused), `approval_failed` (the
+factor could not be used) and `approval_withdrawn` (the caller went away or
+the seat is stopping before an answer — the fourth added by the gortyn/phase-6
+design review's O1, the operator's ruling), appended to the grant plane's
+denial vocabulary.
+They are local-only: no peer can honestly author one, so the forwarding door
+refuses them from a peer. An exhausted allowance keeps the existing
+`budget_exhausted`.
+
 ### 9. The approving factor is recorded, and so is what it consumed
 
-The audit records the factor class and its key provenance, the scope decided,
-the allowance consumed, and the resulting budget position — not merely that a
-human said yes. An entry that records approval without recording *which
-pre-authorization was spent* cannot answer the question an auditor will actually
-ask.
+The audit records the factor class and its key provenance when engaged, the
+scope decided, the allowance consumed, and the observed spend and outcome.
+It makes no remaining-balance claim (R2-Q08, below). An entry that records
+approval without recording *which pre-authorization was spent* cannot answer
+the question an auditor will actually ask.
 
 Whether this needs new audit kinds or extends existing ones is an
 implementation question with a known bar: ADR 0013 and ADR 0023 each landed a
 whole backend with zero new kinds, and 57 is the current registered total.
+
+*Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* The total is 60, and the screenless tier adds no kind: the
+factor kind, its policy, its key fingerprint, its registration, the wait and
+the effective timeout, and whether the deciding record was human-in-the-loop
+are appended to the existing `grant.allowed` and `grant.denied` rows, with the spent allowance's id and whether a use was
+counted on the denial too. The budget position is DERIVED from the chain (the
+counted rows for that allowance), not read from the ledger, whose one-method
+seat stays frozen until `future/0119` widens it once.
+
+*Amended 2026-09-29 (the gortyn/phase-6 Codex round's Q01; the operator's
+ruling).* What the chain gives is RECORDED spends, a lower bound. A spend
+that commits after the ledger's timeout, or a best-effort row that is lost,
+leaves the chain short, never long, so the ledger stays the authority and
+nothing overspends. A ledger fault on an approval records no claim about a
+spend: `counted` is absent.
+
+*Amended 2026-09-29 (the gortyn/phase-6 Codex round 2's R2-Q05 and R2-Q08;
+the operator's ruling).* A denial also records whether a human had approved
+(`optional bool approved`, true only when the authority lapsed after an
+approval, absent otherwise); the factor fields say only that the factor
+was engaged, from readiness. The chain makes no remaining-balance claim,
+since a pruned ledger counter restarts for a reused id; grant ids are never
+reused.
 
 ### 10. Runtime approval respects the enforcement posture
 
@@ -175,13 +254,20 @@ consumer. Under `audit` a runtime approval is computed and recorded and the
 operation proceeds regardless, which is how the prompt's own defects get found
 on a live seat before anyone depends on it.
 
+*Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* Under `audit` the verdict is computed and the would-be ask is
+recorded, but the human is NOT asked: no prompt is shown, the operation
+proceeds, and the row says it would have asked. A prompt whose answer cannot
+change the outcome would teach the human to touch without reading.
+
 ## Data inventory
 
 | Stream | What's in it | Where it flows | Where it's stored | Retention |
 |---|---|---|---|---|
 | Approval request | Scope, the act being acknowledged, the allowance id, a nonce | Daemon → local approver surface → factor | RAM only; never persisted | Life of the request; discarded at resolution or timeout |
 | Approval response | Factor signature over the request, factor provenance | Factor → daemon | RAM; the decision lands in the audit chain | Signature discarded after verification; the audit row is permanent |
-| Audit row | Factor class, provenance, scope, allowance consumed, budget position, outcome | Daemon → local audit chain | Local hash-chained store | Permanent, append-only |
+| Audit row | Factor class and provenance when engaged, scope, allowance consumed, recorded spend and outcome; `approved` on approved-then-lapsed denials only | Daemon → local audit chain | Local hash-chained store | Permanent, append-only |
+| Factor enrollment (amended 2026-09-29) | A Mac factor's public key and its Secure-Enclave-wrapped key handle, the factor kind and policy | Enrollment → local disk → daemon | A local file, owner-only | Until re-enrollment or removal |
+| Refusal notice (amended 2026-09-29) | The latest refusal's reason, key fingerprint, timeout and a fixed gloss — registered strings only | Daemon → the sandbox that asked | Inside that sandbox only | Overwritten; ends with the sandbox |
 
 No approval artifact crosses a machine boundary in this ADR. The fleet-scoped
 case is `future/0097`'s and its inventory is there.
@@ -190,7 +276,8 @@ case is `future/0097`'s and its inventory is there.
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
-| Factor private key | YubiKey PIV slot, or phone Secure Enclave | Hardware-held, non-extractable | No one; the device signs, the key never leaves |
+| Factor private key | YubiKey PIV slot, or phone Secure Enclave, or (amended 2026-09-29) a Mac's Secure Enclave behind Touch ID | Hardware-held, non-extractable | No one; the device signs, the key never leaves |
+| Mac factor key handle (amended 2026-09-29) | The enrollment file | A Secure-Enclave-wrapped handle, not the key | The same local user by design; each use still needs an enrolled finger at that Mac, and the handle is useless on any other |
 | PIN | Human memory; entered on the token | Never transits the daemon | The human and the token's own verifier |
 | Request nonce | Daemon RAM | Plaintext, ephemeral | The daemon process |
 | Signature | Daemon RAM during verification | Plaintext, discarded after | The daemon process |
@@ -212,6 +299,10 @@ the hole the ceremony's diff screen was built to close.
   class of act, the principal it applies to, the budget, and the expiry. At the
   trusted-display tier the phone renders the act itself as a diff, in the same
   vocabulary ADR 0030 established for membership rows.
+  *Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* A Mac's Touch ID sheet shows the daemon's text: which
+  sandbox asked, the destination, the allowance being spent. It is context,
+  deliberately not shaped like a diff, and a lying daemon can make it say
+  anything; decision 3 is still the bound.
 - **Can a compromised composer change what is signed without changing what the
   approver sees?** At the screenless tier, yes — trivially, and that is assumed.
   The mitigation is not detection but reachability: the artifact a screenless
@@ -264,9 +355,17 @@ possible at all.
   `key_provenance` is appendable and verifier policy already discriminates on
   it, so the format cost is small — but it is not zero, and it should be
   sequenced with whatever other schema event is in flight rather than cut alone.
+  *Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* The Mac's Touch ID factor is registered seat-local, by an
+  enrollment file, so it adds no verifier policy over grant records: at touch
+  alone and endpoint scope, a compromised daemon already holds the agent it
+  guards. A phone-signed registration is a later, additive second source, for
+  the fleet scope where the approving seat is not the enforcing one.
 - **A new denial reason vocabulary.** "No approver answered" and "allowance
   exhausted" are distinguishable outcomes and both need typed reasons, which are
   append-only once shipped.
+  *Amended 2026-09-29 (gortyn/phase-6 planning; its PRD's decision 9).* "Allowance exhausted" is the existing `budget_exhausted`;
+  "no approver answered" is `approval_timeout`, joined by `approval_declined`,
+  `approval_failed` and `approval_withdrawn` (decision 8).
 
 ## Alternatives considered
 
@@ -297,7 +396,8 @@ The merge gate is a recorded flagship, in the house pattern:
 1. A recipe carrying a phone-signed runtime allowance with a finite budget.
 2. An agent hitting the boundary that allowance covers; a prompt raised; a
    YubiKey touch; the operation proceeding; the budget decremented in the
-   ledger.
+   ledger. *(Amended 2026-09-29: a user-verified touch — Touch ID at the Mac in
+   gortyn/phase-6 — in place of "a YubiKey touch".)*
 3. The same boundary hit again after the budget is exhausted, denied with the
    typed exhausted reason, transcript captured.
 4. A prompt raised and **not** answered, resolving to denied inside its bound,

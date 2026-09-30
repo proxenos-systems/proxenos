@@ -14,9 +14,13 @@
 > the seq-5 ceremony, then G6's in-flight revocation under the epoch-24 and
 > epoch-25 ceremonies, then phase 5's sandbox-widened admission records and
 > the first signing records to serve a sandbox under the epoch-27 / seq-9
-> ceremony. The live factor channel is the next candidate, unplanned; its ADR
-> takes gortyn/phase-4's as-built requester model and counted-budget evidence
-> as inputs, and gortyn/phase-5's sandbox requester shape.
+> ceremony. **gortyn/phase-6 — Touch ID runtime approval on a local Mac, ADR
+> 0034's screenless tier — is PLANNED (2026-09-29; the PRD's decisions are
+> locked, its design review is next).** The full live factor channel (phone
+> approvals, YubiKey-held factor keys) stays the candidate after it, additive
+> to phase-6; its ADR takes gortyn/phase-4's as-built requester model and
+> counted-budget evidence as inputs, and gortyn/phase-5's sandbox requester
+> shape.
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
 > to ten) — phase-5 is NOT the generation close. Stated intent: gortyn stays
@@ -69,6 +73,10 @@ phase-1  capability grant model  (producer: record family, verifier, ledger, reg
                         └──► phase-5  sandbox → mesh SSH (phase-2's dialer and
                                       pins behind the egress proxy; phase-3's
                                       brokered signature)
+                                 │
+                                 └──► phase-6  Touch ID runtime approval on a
+                                               local Mac (phase-1's human-in-loop
+                                               record, spent at phase-3's door)
 ```
 
 Phase-1's increment-0 spike (gates G1–G6) proves one shared verify path across
@@ -197,9 +205,59 @@ a requester shape — a sandbox on the seat itself signing for a fleet hop —
 that the live channel's prompt should be designed with in hand, the
 2026-09-17 argument again.
 
+### gortyn/phase-6 — Touch ID runtime approval on a local Mac — **PLANNED** ([PRD](phase-6-touch-approval.md))
+
+A sandbox's brokered signature can wait for the operator's finger:
+- the phone signs a budgeted `human_in_loop` `ssh-signing` record — an
+  **allowance** — through the existing file ceremony;
+- when only that record covers a request, proxd shows a Touch ID sheet naming
+  the sandbox, the destination and the allowance, and a Secure Enclave key
+  behind biometry-only LocalAuthentication signs proxd's challenge;
+- each admitted ASK spends one finite-budget use, answered or not;
+  unanswered, declined, failed and withdrawn asks deny with their own
+  reasons, and at `on` the key-comment pointer tells the agent where to
+  read why (`/run/proxenos/agent-refusal`). At `off` and `audit`, comments
+  stay plain. An unlimited allowance still asks at `on`, but
+  consumes no counted budget; exits before spending consume none either.
+
+Scoped 2026-09-28 at the phase-5 close (a design-partner demo, and
+`future/0153`'s recorded demand); planned 2026-09-29, and reviewed the
+same day: a Fable design review, the operator's rulings, and four Codex
+rounds, all to CLEAR.
+
+*Decisions locked 2026-09-29* (the PRD's §Locked decisions):
+- **Scope.** The Mac's own sandboxes only; the `proxenos/agent/1` tenant and
+  host door are unchanged. At `on`, Linux's local door refuses a
+  human-in-loop-only request with a legible `prompt_unavailable`; Windows
+  has no agent door, and HCS continues to refuse the directive.
+- **The factor.** A Secure Enclave key behind `.biometryCurrentSet`, no
+  passcode fallback, spawned as the Swift helper `proxenos-approval`; no new
+  crate and no new `unsafe`.
+- **Surface.** No new audit kind (60), IPC tag or grant format; four
+  appended local-only reasons; appended `grant.*` fields; tag 28 gains a
+  recipe-declared `deny | prompt` axis (absent = `deny`); a new
+  `SandboxControlFrame` tag 18 for the refusal notice.
+- **The surfaces.** A ruled edit of the phone's human-in-loop copy, with a
+  factor-kind tripwire; `mesh-root allowance new | reissue` and a
+  REISSUED row on the phone (standing renewals pair too).
+- **Milestones**, in execution order: 6.0 a spike on mac-dev; 6.1 the factor
+  (inert); 6.2 legibility; 6.3 the surfaces; 6.4a the verdict vocabulary
+  (inert) and 6.4b the live door, whose ship gate is a code-complete security
+  review; 6.5 the ceremony, a text flagship at `on` on mac-dev, and the close
+  at `0.29.0`. About twice phase-5's size, ~10 sessions in five waves.
+
+*Sequencing decided 2026-09-28, ahead of the full live channel:* the
+screenless tier needs no live channel — the allowance rides the file ceremony
+and the touch happens at the seat — and the full channel must stay additive to
+it (the PRD's §Additivity walks a YubiKey factor and the phone against every
+seam this phase ships).
+
 ## Candidate later phases (unnumbered — candidates, not commitments)
 
-- **Live factor channel** (the next candidate) — the prompt-class / mint-on-demand round trip to
+- **Live factor channel** (the next candidate after gortyn/phase-6, which
+  takes ADR 0034's screenless tier — a Touch ID touch at the Mac spending a
+  phone-signed allowance; phone approvals and YubiKey-held factor keys remain
+  here, additive to phase-6) — the prompt-class / mint-on-demand round trip to
   the phone. Deliberately NOT in phases 1–3: Proxenos Root's bounded egress
   and file-based ceremony I/O are load-bearing invariants, so a live channel
   is its own designed phase with its own ADR. Entry gate: the standing-grant
