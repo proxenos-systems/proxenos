@@ -49,7 +49,12 @@ fn forward_to(seats: &[&str]) -> CapabilityGrant {
 }
 
 fn brokering(id: u128, issued: i64) -> Capability {
-    user_bound(id, CapabilityGrant::AgentBrokering, issued, None)
+    user_bound(
+        id,
+        CapabilityGrant::agent_brokering_presence(),
+        issued,
+        None,
+    )
 }
 
 fn forward(id: u128, seats: &[&str], issued: i64) -> Capability {
@@ -131,7 +136,7 @@ fn the_selector_table() {
             // shadow the live newer one and refuse a door that is armed.
             name: "an expired oldest half never shadows a live newer one",
             rows: vec![
-                user_bound(9, CapabilityGrant::AgentBrokering, 0, Some(5)),
+                user_bound(9, CapabilityGrant::agent_brokering_presence(), 0, Some(5)),
                 brokering(10, 100),
                 user_bound(19, forward_to(&[SEAT]), 0, Some(5)),
                 forward(20, &[SEAT], 100),
@@ -141,7 +146,7 @@ fn the_selector_table() {
         Case {
             name: "an expired pair arms nothing",
             rows: vec![
-                user_bound(9, CapabilityGrant::AgentBrokering, 0, Some(5)),
+                user_bound(9, CapabilityGrant::agent_brokering_presence(), 0, Some(5)),
                 user_bound(19, forward_to(&[SEAT]), 0, Some(5)),
             ],
             want: None,
@@ -175,7 +180,12 @@ fn id_of(n: u128) -> CapabilityId {
 #[test]
 fn expiry_is_judged_against_the_instant_the_caller_passes() {
     let rows = vec![
-        user_bound(10, CapabilityGrant::AgentBrokering, 0, Some(100)),
+        user_bound(
+            10,
+            CapabilityGrant::agent_brokering_presence(),
+            0,
+            Some(100),
+        ),
         user_bound(20, forward_to(&[SEAT]), 0, Some(100)),
     ];
     assert!(pick_pair(&rows, SEAT, at(99)).is_some(), "live at 99");
@@ -436,7 +446,7 @@ mod proptests {
             .enumerate()
             .map(|(n, (is_brokering, seats, issued, expires))| {
                 let grant = if *is_brokering {
-                    CapabilityGrant::AgentBrokering
+                    CapabilityGrant::agent_brokering_presence()
                 } else {
                     forward_to(
                         &seats
@@ -466,7 +476,10 @@ mod proptests {
             let find = |id: CapabilityId| rows.iter().find(|c| c.id == id).expect("a chosen id is one of the rows");
             let presence = find(presence);
             let forward = find(forward);
-            prop_assert!(matches!(presence.grant, CapabilityGrant::AgentBrokering));
+            prop_assert!(
+                matches!(presence.grant, CapabilityGrant::AgentBrokering { .. }),
+                "the presence half is a tag-28 grant"
+            );
             prop_assert!(required.is_at_most_as_permissive_as(&forward.grant));
             for cap in [presence, forward] {
                 prop_assert!(cap.expires_at.is_none_or(|e| e > now()));
@@ -491,7 +504,7 @@ mod proptests {
             let rows = build(&rows);
             let required = forward_to(&[SEAT]);
             let live = |c: &Capability| c.expires_at.is_none_or(|e| e > now());
-            let has_presence = rows.iter().any(|c| live(c) && matches!(c.grant, CapabilityGrant::AgentBrokering));
+            let has_presence = rows.iter().any(|c| live(c) && matches!(c.grant, CapabilityGrant::AgentBrokering { .. }));
             let has_forward = rows.iter().any(|c| live(c) && required.is_at_most_as_permissive_as(&c.grant));
             prop_assert_eq!(pick_pair(&rows, SEAT, now()).is_some(), has_presence && has_forward);
         }

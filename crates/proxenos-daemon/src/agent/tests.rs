@@ -267,7 +267,7 @@ async fn seed_sandbox(pool: &sqlx::SqlitePool) -> AgentScope {
         .bind(sandbox.0.to_string()).bind(USER).bind(&session).bind(&capability).bind(&now).execute(pool).await.unwrap();
     let agent = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'agent_brokering', ?, ?, ?, ?, ?, 'agent-test')")
-        .bind(agent.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::AgentBrokering))
+        .bind(agent.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::agent_brokering_presence()))
         .bind(USER).bind(&session).bind(&session).bind(&now).execute(pool).await.unwrap();
     AgentScope {
         sandbox,

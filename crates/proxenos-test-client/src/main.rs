@@ -1149,11 +1149,14 @@ fn agent_forward_grant(seat: &str) -> Vec<u8> {
     .encode_to_vec()
 }
 
-/// The tag-28 half: `AgentBrokering`, a unit grant carrying no seat.
+/// The tag-28 half: `AgentBrokering`, carrying no seat — presence, with the
+/// approval axis at its default `deny` (gortyn/phase-6: the host door is a
+/// forwarding door and never asks a human). The encoding is the legacy unit
+/// grant's, byte for byte.
 fn agent_brokering_grant() -> Vec<u8> {
     cap_proto::CapabilityGrantProto {
         variant: Some(cap_proto::capability_grant_proto::Variant::AgentBrokering(
-            cap_proto::UnitGrant {},
+            cap_proto::AgentBrokeringGrant::default(),
         )),
     }
     .encode_to_vec()

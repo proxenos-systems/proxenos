@@ -44,14 +44,14 @@ pub use engine::{CapabilityEngine, CapabilityEngineImpl};
 pub use seed::default_templates;
 
 pub use codec::{
-    GRANT_KIND_STRINGS, binding_kind_from_str, binding_kind_of, binding_kind_str, cred_op_to_proto,
-    decode_grant, encode_grant, grant_kind_str, network_policy_to_proto, proto_to_cred_op,
-    proto_to_network_policy,
+    GRANT_KIND_STRINGS, agent_approval_to_proto, binding_kind_from_str, binding_kind_of,
+    binding_kind_str, cred_op_to_proto, decode_grant, encode_grant, grant_kind_str,
+    network_policy_to_proto, proto_to_agent_approval, proto_to_cred_op, proto_to_network_policy,
 };
 pub use error::CapabilityError;
 pub use grant::{
-    Attenuable, CapabilityGrant, CredentialOperation, HostPattern, HttpMethod, HttpMethodSet,
-    IsolationTier, PathGlob, PathGlobError,
+    AgentApproval, Attenuable, CapabilityGrant, CredentialOperation, HostPattern, HttpMethod,
+    HttpMethodSet, IsolationTier, PathGlob, PathGlobError,
 };
 pub use pass::CapabilityCheckPass;
 pub use policy::{

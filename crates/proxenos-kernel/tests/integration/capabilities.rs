@@ -206,7 +206,7 @@ async fn list_scope_user_live_is_unrevoked_and_user_bound() {
     let user_bound = wire_issue_bound(
         &mut conn,
         4,
-        &CapabilityGrant::AgentBrokering,
+        &CapabilityGrant::agent_brokering_presence(),
         "user",
         "user-live-fixture",
     )
@@ -221,7 +221,7 @@ async fn list_scope_user_live_is_unrevoked_and_user_bound() {
     wire_issue_bound(
         &mut conn,
         6,
-        &CapabilityGrant::AgentBrokering,
+        &CapabilityGrant::agent_brokering_presence(),
         "session",
         "session-bound-fixture",
     )

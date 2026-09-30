@@ -649,7 +649,7 @@ pub(crate) async fn create_sandbox_in_process(
             user_id,
             session_id,
             &id.0.to_string(),
-            &CapabilityGrant::AgentBrokering,
+            &CapabilityGrant::agent_brokering_presence(),
             "sandbox_create_agent_brokering",
         )
         .await?

@@ -287,7 +287,7 @@ pub(crate) fn pick_pair(
     };
     let presence = oldest(live().filter(|cap| {
         use proxenos_capabilities::Attenuable as _;
-        CapabilityGrant::AgentBrokering.is_at_most_as_permissive_as(&cap.grant)
+        CapabilityGrant::agent_brokering_presence().is_at_most_as_permissive_as(&cap.grant)
     }))?;
     let forward = oldest(live().filter(|cap| {
         use proxenos_capabilities::Attenuable as _;

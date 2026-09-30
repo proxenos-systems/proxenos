@@ -447,7 +447,7 @@ async fn insert_sandbox(pool: &sqlx::SqlitePool, session: &str) -> AgentScope {
         capability: insert_capability(
             pool,
             session,
-            &CapabilityGrant::AgentBrokering,
+            &CapabilityGrant::agent_brokering_presence(),
             "agent_brokering",
         )
         .await,
@@ -588,7 +588,7 @@ impl DoorRig {
             &self.pool,
             USER,
             &issuer,
-            &CapabilityGrant::AgentBrokering,
+            &CapabilityGrant::agent_brokering_presence(),
             "agent_brokering",
             OffsetDateTime::now_utc(),
         )
@@ -2104,7 +2104,10 @@ async fn another_users_pair_never_arms_the_host_door() {
     let (stranger, stranger_session) = insert_stranger(&rig.pool).await;
     let older = OffsetDateTime::now_utc() - time::Duration::hours(1);
     for (grant, kind) in [
-        (CapabilityGrant::AgentBrokering, "agent_brokering"),
+        (
+            CapabilityGrant::agent_brokering_presence(),
+            "agent_brokering",
+        ),
         (
             CapabilityGrant::AgentForward {
                 target_device_uuids: vec![FORWARD_TARGET.to_owned()],
@@ -2163,7 +2166,7 @@ async fn a_session_bound_pair_never_arms_the_host_door_and_the_engine_judges_not
     insert_capability(
         &rig.pool,
         &rig.session,
-        &CapabilityGrant::AgentBrokering,
+        &CapabilityGrant::agent_brokering_presence(),
         "agent_brokering",
     )
     .await;

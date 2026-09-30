@@ -49,7 +49,7 @@ pub(crate) struct CreateCall {
     /// (v1.0/phase-5). Separate from the literal values; the supervisor resolves
     /// these post-handshake.
     spec_env_credentials: Vec<(String, String)>,
-    spec_mounts: Vec<Mount>,
+    pub(crate) spec_mounts: Vec<Mount>,
     spec_networking_is_dns_allow_list: bool,
     spec_label: String,
     spec_name_hint: String,
@@ -1245,7 +1245,7 @@ async fn opted_in_launch_preissues_the_presence_capability_and_records_recipe_pr
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(cap.grant, CapabilityGrant::AgentBrokering);
+    assert_eq!(cap.grant, CapabilityGrant::agent_brokering_presence());
     assert_eq!(cap.owner_user, h.user);
     assert_eq!(cap.bound_to_session, Some(h.session));
     assert_eq!(cap.bound_to_task, None);
@@ -1253,7 +1253,7 @@ async fn opted_in_launch_preissues_the_presence_capability_and_records_recipe_pr
         .capabilities
         .check(
             capability,
-            &CapabilityGrant::AgentBrokering,
+            &CapabilityGrant::agent_brokering_presence(),
             CheckContext {
                 calling_task: None,
                 calling_session: Some(h.session),

@@ -642,7 +642,10 @@ impl G5 {
             .await
             .unwrap();
         for (kind, grant) in [
-            ("agent_brokering", CapabilityGrant::AgentBrokering),
+            (
+                "agent_brokering",
+                CapabilityGrant::agent_brokering_presence(),
+            ),
             (
                 "agent_forward",
                 CapabilityGrant::AgentForward {
@@ -875,7 +878,7 @@ async fn seed_forwarding_sandbox(
 
     let brokering = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'agent_brokering', ?, ?, ?, ?, ?, 'g5')")
-        .bind(brokering.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::AgentBrokering))
+        .bind(brokering.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::agent_brokering_presence()))
         .bind(USER).bind(&session).bind(&session).bind(&now).execute(pool).await.unwrap();
     let forward = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'agent_forward', ?, ?, ?, ?, ?, 'g5')")

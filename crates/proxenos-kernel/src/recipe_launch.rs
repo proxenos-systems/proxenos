@@ -441,7 +441,7 @@ pub async fn recipe_launch(
         let agent = kernel
             .capabilities
             .issue(
-                CapabilityGrant::AgentBrokering,
+                CapabilityGrant::agent_brokering_presence(),
                 CapabilityBinding::Session(session_id),
                 user_id,
                 session_id,

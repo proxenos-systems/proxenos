@@ -491,23 +491,39 @@ See also `docs/architecture/capabilities.md`,
   lattice, `ssh_dial_is_never_template_seeded` for the seed,
   `a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats` for
   the issuance), and
-  `gortyn/3.2` the `agent_brokering = 28` variant — a `UnitGrant`, the sandbox
-  SSH-agent door's PRESENCE grant (the signature scope belongs to the
-  factor-signed `ssh-signing` grant, never to this variant): pre-issued by
-  `recipe_launch` iff the recipe declares `agent_brokering`, re-checked at
-  every REQUEST (inside the drain loop, before any upstream contact,
-  independent of posture — a once-per-accept check is the regression the
-  G1 rig's held-connection assertion and
-  `revoked_presence_capability_refuses_existing_sockets_before_upstream`
-  catch), `Attenuable` matches itself only, never
-  template-seeded (the owner set stays 8); pinned by
+  `gortyn/3.2` the `agent_brokering = 28` variant — the sandbox SSH-agent
+  door's PRESENCE grant (the signature scope belongs to the factor-signed
+  `ssh-signing` grant, never to this variant): pre-issued by `recipe_launch`
+  iff the recipe declares `agent_brokering`, re-checked at every REQUEST
+  (inside the drain loop, before any upstream contact, independent of posture
+  — a once-per-accept check is the regression the G1 rig's held-connection
+  assertion and `revoked_presence_capability_refuses_existing_sockets_before_upstream`
+  catch), never template-seeded (the owner set stays 8). Since gortyn/phase-6
+  it is `AgentBrokering { approval }`, in ITS OWN wire message
+  `AgentBrokeringGrant` (was the shared `UnitGrant`) at the SAME tag, carrying
+  the approval axis `AgentApproval` (`deny | prompt`, `deny < prompt`, whether
+  the sandbox may ask its seat's human for a signature only an allowance
+  covers). In place, unlike tag 6's move to 26: the legacy unit meant the
+  lattice BOTTOM, exactly `deny`, the new message's proto zero — so an old
+  blob decodes to `deny`, a `deny` encodes byte-identical to the old blob,
+  an old decoder reads `prompt` as presence-only, and a rung this build does
+  not know fails decode closed. Every presence check (the door, raw create,
+  the host door's arming) requires `agent_brokering_presence()`, the bottom,
+  which either held rung satisfies; the one check's pass reports the HELD
+  rung it judged (`CapabilityCheckPass::agent_approval`, O2), so no probe
+  and no second read. `grant_kind_str` stays `agent_brokering`. Pinned by
   `agent_presence_uses_tag_28_and_cannot_replace_other_grants` for the tag,
+  `the_tag_28_axis_is_in_place_and_every_old_reading_narrows` for the in-place
+  decode, the twins `the_agent_approval_axis_orders_deny_below_prompt` +
+  `agent_approval_axis_is_a_total_order_with_deny_at_the_bottom` for the order,
+  `one_presence_check_reports_the_held_approval_rung_without_a_probe` and
+  `a_deny_grant_neither_satisfies_nor_attenuates_to_prompt` at the engine,
   `opted_in_launch_preissues_the_presence_capability_and_records_recipe_provenance`
   for the issuance,
   `agent_create_requires_its_capability_and_cannot_assert_recipe_provenance`
-  for the raw create, and
-  `revoked_presence_capability_refuses_existing_sockets_before_upstream` for
-  the per-request check, and
+  and `a_raw_create_preserves_the_supplied_approval_rung` for the raw create,
+  and `revoked_presence_capability_refuses_existing_sockets_before_upstream`
+  for the per-request check, and
   `gortyn/4.3` the `agent_forward = 29` variant (`AgentForward
   { target_device_uuids }` — the mesh agent-forwarding DIALING seat's
   engine-plane grant; `SshDial`'s EXACT uuid-set subset attenuation under its
