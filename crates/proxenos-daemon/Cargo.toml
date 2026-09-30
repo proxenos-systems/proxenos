@@ -127,6 +127,11 @@ proxenos-ipc.workspace = true
 proxenos-types.workspace = true
 # `process`: the runtime-approval runner spawns `proxenos-approval` (gortyn/phase-6).
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "sync", "process"] }
+# gortyn/6.4b: `OsRng`, the per-ask 32-byte nonce the approval factor signs
+# over. Promoted from dev-dependencies; graph-neutral — rand_core 0.6 is
+# already in the shipped graph through p256 (proxenos-grants, proxenos-kernel,
+# the broker) and proxenos-mesh-cert.
+rand_core.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -167,10 +172,10 @@ tokio = { workspace = true, features = ["process"] }
 # gortyn/1.1 Chunk D: the G3 live leg (src/grants/spike.rs, mesh feature)
 # binds a raw dialer endpoint beside the supervised seat. iroh only to mint
 # the dialer's SecretKey — TransportKey deliberately exposes no secret — and
-# rand_core for its seed. Both already transitive via the default `mesh`
-# feature; dev-only, so the shipped graph is unchanged.
+# rand_core (now a normal dependency, above) for its seed. iroh is already
+# transitive via the default `mesh` feature; dev-only, so the shipped graph is
+# unchanged.
 iroh.workspace = true
-rand_core.workspace = true
 # gortyn/4.2 P4-30: the attested slot's invariance twin. In-module rather than
 # `tests/*_proptest.rs` because proxd is a BINARY crate and an integration
 # target cannot construct `KernelAgentHandler`; the table twin sits beside it.
