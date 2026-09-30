@@ -22,10 +22,11 @@
 //!   stored hash's prefix alone, never the name of whatever the store holds
 //!   now (Q05); a raw-created sandbox shows "no recipe";
 //! - the destination: the PROVED host key's seat in the pin store, else a
-//!   plain name the operator's own `known_hosts` gives that key (the trust
-//!   stores every backend derives a guest's `known_hosts` from, read whole
-//!   and as one store: an `@revoked` line in any of them names nothing),
-//!   else the host key itself;
+//!   plain name the operator's own `known_hosts` gives that key, else the
+//!   host key itself. The trust stores every backend derives a guest's
+//!   `known_hosts` from are read whole and as one store before anything is
+//!   named: an `@revoked` line in any of them names nothing, a pinned seat
+//!   included;
 //! - the allowance: the one the spend chose (Q04), known only after the
 //!   spend — so a [`SheetDraft`] is FINISHED then, synchronously.
 //!
@@ -152,7 +153,8 @@ pub(crate) enum ActionFacts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DestinationFacts {
-    /// The pin store's seat for the proved host key (a device uuid).
+    /// The pin store's seat for the proved host key (a device uuid), which
+    /// no trust store revokes.
     Seat(String),
     /// A plain name the operator's `known_hosts` gives the proved host key.
     Named(String),
@@ -258,18 +260,23 @@ impl SheetSources {
     }
 
     /// The proved host key's name: a fleet seat the pin store pins it to,
-    /// else a plain name the operator's `known_hosts` gives it.
+    /// else a plain name the operator's `known_hosts` gives it — unless a
+    /// trust store revokes the key.
     ///
     /// The trust stores are ONE store, as the guest's derived `known_hosts`
     /// is (the backends concatenate the same files and apply revocations
-    /// store-wide): EVERY listed file is read before anything is decided, an
-    /// `@revoked` line for the key in ANY file names nothing, and otherwise
-    /// the first file in lookup order that names the key names it. A file
-    /// longer than the cap is never cut silently: a revocation past the cut
-    /// could not be seen, so an oversize file names nothing for every key —
-    /// an unprocessed revocation never widens trust (the derivation's own
-    /// rule). A file that is missing or unreadable is skipped, as the
-    /// derivation treats it as empty.
+    /// store-wide): EVERY listed file is read before anything is decided,
+    /// the pin store's seat included, and an `@revoked` line for the key in
+    /// ANY file names nothing. Unrevoked, a key the pin store pins is named
+    /// by its seat, whatever a file calls it — a seat keeps operator
+    /// revocations, never operator trust, as the guest's derivation keeps
+    /// them; any other key is named by the first file in lookup order that
+    /// names it. A file longer than the cap is never cut silently: a
+    /// revocation past the cut could not be seen, so an oversize file names
+    /// nothing for every key, a seat's included — an unprocessed revocation
+    /// never widens trust (the derivation's own rule, which withholds a
+    /// seat's pins too). A file that is missing or unreadable is skipped, as
+    /// the derivation treats it as empty.
     async fn destination(&self, fp: &str) -> DestinationFacts {
         let Ok(fp) = Fingerprint::parse(fp) else {
             // Off the grammar the broker produces: named by nothing.
@@ -280,9 +287,6 @@ impl SheetSources {
         let host_key = fp.as_str().to_owned();
         let lookup = move || {
             let unnamed = || DestinationFacts::HostKey(fp.as_str().to_owned());
-            if let Ok(Some(seat)) = pins.device_for_hostkey(&fp) {
-                return DestinationFacts::Seat(seat);
-            }
             let mut named = None;
             for path in &known_hosts {
                 let Ok(file) = std::fs::File::open(path) else {
@@ -303,13 +307,18 @@ impl SheetSources {
                 }
                 match known_host_name(&String::from_utf8_lossy(&bytes), &fp) {
                     // The operator revoked this key: no name vouches for it,
-                    // whichever file holds the name.
+                    // whichever file holds the name, and no pin does either.
                     KnownHost::Revoked => return unnamed(),
                     KnownHost::Named(name) => {
                         named.get_or_insert(name);
                     }
                     KnownHost::Unknown => {}
                 }
+            }
+            // Only now, with every store read: a pin outranks a store's name,
+            // never a store's revocation.
+            if let Ok(Some(seat)) = pins.device_for_hostkey(&fp) {
+                return DestinationFacts::Seat(seat);
             }
             named.map_or_else(unnamed, DestinationFacts::Named)
         };

@@ -914,15 +914,21 @@ async fn a_recipe_is_named_only_by_its_stored_hash() {
 
 /// The destination by the PROVED host key: the pin store's seat first, then
 /// the operator's `known_hosts` (a missing file skipped), then the host key;
-/// an `@revoked` key is named by nothing.
+/// an `@revoked` key is named by nothing, not even by its seat.
 ///
 /// The trust stores are read as ONE store, the way the guest's derived
 /// `known_hosts` applies them (the security review's S2): an `@revoked` line
 /// in EITHER file names nothing, in both file orders; unrevoked, the first
 /// file that names the key names it; and a file past the cap names nothing,
 /// even with the name at its top — a revocation past a silent cut would go
-/// unseen. Splices: returning on the first file's name, or reading a file
-/// cut at the cap as if whole, each turn this red.
+/// unseen. A pinned seat is named only once every store is read (the fix
+/// diff's light pass, D5): the seat outranks any name a store gives its
+/// key, never a revocation in either store nor a store past the cap — a
+/// seat keeps operator revocations, never operator trust, as the guest's
+/// derivation keeps them. Splices: returning on the first file's name,
+/// reading a file cut at the cap as if whole, looking the seat up before
+/// the stores are read, or letting a store past the cap name a seat, each
+/// turn this red.
 #[tokio::test]
 async fn the_destination_comes_from_the_operators_stores_by_host_key() {
     let rig = Rig::new().await;
@@ -1047,15 +1053,42 @@ async fn the_destination_comes_from_the_operators_stores_by_host_key() {
         "a later store past the cap: its unseen tail could revoke the first's name"
     );
 
+    // A fleet seat keeps the operator's revocations, never the operator's
+    // trust: its seat outranks every name the stores give its key, but not a
+    // revocation in either store, nor a store past the cap.
     let seat = "8c1f0000-0000-4000-8000-0000000000e2";
     let served = format!(
         "ssh-ed25519 {}",
         base64::engine::general_purpose::STANDARD.encode(host.public_blob())
     );
     rig.pins.pin_or_verify(seat, &[served]).unwrap();
+    std::fs::write(&rig.system_known_hosts, line("gitlab.example.com", 9)).unwrap();
     assert_eq!(
         head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
         "sign in to seat 8c1f…e2 as \"git\"",
-        "a fleet seat the pin store names comes first"
+        "a fleet seat the pin store names comes before any store's name"
+    );
+    for (what, user_store, system_store) in [
+        ("a seat revoked in the operator's store", &revoked, &named),
+        ("a seat revoked in the system's store", &named, &revoked),
+    ] {
+        std::fs::write(&rig.known_hosts, user_store).unwrap();
+        std::fs::write(&rig.system_known_hosts, system_store).unwrap();
+        assert_eq!(
+            head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+            unnamed,
+            "{what}"
+        );
+    }
+    std::fs::write(&rig.known_hosts, &named).unwrap();
+    std::fs::write(
+        &rig.system_known_hosts,
+        format!("#{}", "x".repeat(at_cap.len())),
+    )
+    .unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        unnamed,
+        "a seat beside a store past the cap: its unseen tail could revoke the seat's key"
     );
 }

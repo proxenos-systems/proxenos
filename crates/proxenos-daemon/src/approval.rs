@@ -143,10 +143,16 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 /// this boot.
 ///
 /// The line states the posture's facts (P6-23), never more: at `off` signing
-/// is not evaluated and nothing asks; at `audit` a would-be ask is recorded
-/// and spends a use, with no sheet; at `on` the door asks for a sandbox whose
-/// approval axis is `prompt` (the security review's S13: it said the door
-/// asks at every posture).
+/// is not evaluated and nothing asks; at `audit` a would-be ask is recorded,
+/// and spends a use when the sandbox's approval axis is `prompt` and a factor
+/// is enrolled, with no sheet (Q06: judged as `on` would judge it); at `on`
+/// the door asks for a sandbox whose approval axis is `prompt` when a factor
+/// is enrolled and the helper is present (the security review's S13: it said
+/// the door asks at every posture). The factor and the helper are stated as
+/// the condition, never branched on here: the enrollment is read per ask, so
+/// a factor enrolled after startup asks without a restart, and the fields
+/// beside the text show whether the condition holds at boot (the fix diff's
+/// light pass, D2: the line said the door asks with `factors=[]` beside it).
 ///
 /// Off macOS there is no factor by construction (the non-Mac stub), and the
 /// line says so rather than reading a directory no helper could use.
@@ -184,12 +190,13 @@ pub(crate) fn log_startup(
                 "runtime approval: posture off, signing is not evaluated and nothing asks"
             }
             proxenos_kernel::EnforcePosture::Audit => {
-                "runtime approval: posture audit, a would-be ask is recorded and spends a use; \
-                 no sheet is shown"
+                "runtime approval: posture audit, a would-be ask is recorded, and spends a use \
+                 when the sandbox's approval axis is prompt and a factor is enrolled; no sheet \
+                 is shown"
             }
             proxenos_kernel::EnforcePosture::On => {
                 "runtime approval: posture on, the local agent door asks for a sandbox whose \
-                 approval axis is prompt"
+                 approval axis is prompt when a factor is enrolled and the helper is present"
             }
         };
         tracing::info!(

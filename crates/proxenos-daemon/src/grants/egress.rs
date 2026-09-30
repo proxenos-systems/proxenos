@@ -908,22 +908,26 @@ mod tests {
                 }
             }
         }
+        let src = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
         let mut files = Vec::new();
-        rs_files(
-            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
-            &mut files,
-        );
+        rs_files(src, &mut files);
         assert!(!files.is_empty(), "scanned zero daemon sources");
-        let (mut calls, mut offenders) = (0, Vec::new());
+        let (mut calls, mut offenders) = (std::collections::BTreeMap::new(), Vec::new());
         for path in &files {
             let code = code_only(&std::fs::read_to_string(path).expect("read source"));
             let spans = combinator_spans(&code);
             let lines: Vec<&str> = code.lines().collect();
+            // `/`-separated on every host, so the table below reads the same.
+            let file = path
+                .strip_prefix(src)
+                .expect("a daemon source")
+                .to_string_lossy()
+                .replace('\\', "/");
             for (n, line) in lines.iter().enumerate() {
                 if !SPENDING_CALLS.iter().any(|needle| line.contains(needle)) {
                     continue;
                 }
-                calls += 1;
+                *calls.entry(file.clone()).or_insert(0) += 1;
                 let wrapped = spans.iter().any(|&(from, to)| (from..=to).contains(&n))
                     || lines[n.saturating_sub(3)..=n]
                         .iter()
@@ -933,10 +937,31 @@ mod tests {
                 }
             }
         }
-        // The needles still find the call sites: nine production ones at the
-        // security review (the ask's four, the entry's classification, the
-        // verdict task's two, egress's and ssh's), plus the tests'.
-        assert!(calls >= 9, "the scan found only {calls} spending calls");
+        // The needles still find every call site, file by file, so a lexer
+        // slip that empties one file goes red (the fix diff's light pass, D1:
+        // a floor of nine on the total passed with all of `ask.rs` blanked).
+        // Fourteen lines at the security review: the nine production
+        // grant-plane calls (`ask.rs`'s four; `signing.rs`'s three, the
+        // entry's classification and the verdict task's two; `egress.rs`'s
+        // and `ssh.rs`'s one each), `ask.rs`'s factor check
+        // (`public_key.verify(`, a needle match that is no grant-plane call),
+        // and four in tests. A new call site changes this table on purpose.
+        let expected: std::collections::BTreeMap<String, usize> = [
+            ("agent/tests.rs", 1),
+            ("approval/runner_tests.rs", 2),
+            ("grants/egress.rs", 1),
+            ("grants/signing.rs", 3),
+            ("grants/signing/ask.rs", 5),
+            ("mesh_agent/tests.rs", 1),
+            ("ssh.rs", 1),
+        ]
+        .into_iter()
+        .map(|(file, n)| (file.to_owned(), n))
+        .collect();
+        assert_eq!(
+            calls, expected,
+            "the spending calls the scan found, file by file"
+        );
         assert!(
             offenders.is_empty(),
             "a grant verdict is wrapped in a cancelling combinator at {offenders:?}. \
