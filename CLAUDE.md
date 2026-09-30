@@ -33,12 +33,12 @@ Maintainer notes (stripped from agent context; visible on Read):
 Mac, ADR 0034's screenless tier) PLANNED and REVIEWED 2026-09-29 (Fable,
 then four Codex rounds, to CLEAR); its 6.0 spike next.
 Fleet at epoch 28 / grant seq 10 / 5 members (the 2026-09-30 trim moved frigg
-and fulla to the iPad test mesh, `tools/fleet/test-mesh.md`), proxd seats
-loopback-only behind the mesh (the Windows seats still answer on :22);
-enforcement `on` at mac-dev — STANDING — off elsewhere, so the certs-only
-re-mint before the certs lapse 2026-10-30 (owed by 2026-10-23; the four
-standing grants 2026-12-20) is load-bearing: under `on` a lapse is a silent
-git outage in sandboxes.
+and fulla to the iPad test mesh, `tools/fleet/test-mesh.md`, and retired the
+stale `mac` seat), proxd seats loopback-only behind the mesh (the Windows seats
+still answer on :22); enforcement `on` at mac-dev — STANDING — off elsewhere,
+so the certs-only re-mint before the certs lapse 2026-10-30 (owed by
+2026-10-23; the four standing grants 2026-12-20) is load-bearing: under `on` a
+lapse is a silent git outage in sandboxes.
 
 Registered audit kinds total **60**; workspace version **0.28.0** (the
 gortyn/phase-5 close). Closed phases:
