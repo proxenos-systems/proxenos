@@ -1459,7 +1459,7 @@ is additive under the same table.
 | **6.3 surfaces** | The ruled `GrantDiff.swift` edit + the tripwire; `allowance new \| reissue`; the app cue; the operator docs. Disjoint from the Rust core | P6-11…P6-14; `M6.3.jsonl` |
 | **6.4a the verdict vocabulary, INERT** | The SelfSeat entry with no enrolled factor passed in (so it answers as today); the reasons + local-only exclusion; the audit appends; the tag-28 axis + recipe field; tenant pins. Needs no helper (O4) | P6-15…P6-19; `M6.4.jsonl` (its half) — *calibrated 2026-09-30 (6.4a): `results/M6.4a.jsonl`; the record grammar is one object per file, so 6.4b and 6.4c keep `M6.4b` and `M6.4c`* |
 | **6.4b the ask's lifecycle, DARK** | The count-asks orchestration (the line, the backoff, the permit, the classification, readiness, the spend, the sheet, the post-answer check); cancellation, EOF, shutdown; posture. Proved against the fake helper; the door does not route to it yet | P6-20, P6-21, P6-23; `M6.4.jsonl` (its 6.4b part) — *calibrated 2026-09-30 (6.4b): `results/M6.4b.jsonl`, one object per file* |
-| **6.4c the door goes live** | The door's axis read; coverage + the listing and pointer wired; the sheet text; the door routed to 6.4b's orchestration. **Ship gate (6.4b + 6.4c): a code-complete security review of the integrated diff (Fable), findings dispositioned, before any fleet work** | P6-22, P6-24; `M6.4.jsonl` (its 6.4c part) |
+| **6.4c the door goes live** | The door's axis read; coverage + the listing and pointer wired; the sheet text; the door routed to 6.4b's orchestration. **Ship gate (6.4b + 6.4c): a code-complete security review of the integrated diff (Fable), findings dispositioned, before any fleet work** | P6-22, P6-24; `M6.4.jsonl` (its 6.4c part) — *calibrated 2026-09-30 (6.4c): `results/M6.4c.jsonl`, one object per file* |
 | **6.5 ceremony + evaluate + close** | The fleet-ops window (phone app first, enroll, the first allowances); the flagship at `on` on mac-dev; the normative text; `0.29.0`; `tools/release/verify-close.sh 0.29.0` exits 0 | P6-25…P6-27; `M6-fleet-ops.md`, `M6.5.jsonl` + `M6.5-real-fleet.md` |
 
 Integration touch points: 6.2 and 6.4a meet at the reason sets (whichever
@@ -2684,6 +2684,167 @@ orchestration)
     imitating a trusted name, text imitating the sheet's own wording, an
     oversize name; a raw-created sandbox ("no recipe"); a recipe replaced
     after launch (the stored hash prefix, never the new name).
+
+*Close texts (2026-09-30, gortyn/6.4c — the door goes live; built unattended
+overnight on sub-PR #448 (`gortyn/6.4c-door`), the plan greenlit PROCEED by the
+gortyn-arbiter, whose rulings on calls A–J are in the PR and the morning report.
+Evidence [`results/M6.4c.jsonl`](results/M6.4c.jsonl) (one object per file),
+recorded after #448 merges on a follow-up branch (the #444 precedent). Splice run
+ids: panoptest `discriminate` runs on the code head `bd0c01ea`, each `kind: met`,
+each run's failing set checked against the tests it names and none a compile
+error. Nothing here is clause 1: no real sheet was raised; every pin drives a
+fake helper. The kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed
+door-level pins (its call G) close as a P6-21 addendum.*
+
+- **P6-22 — coverage and the axis at the door.** Shipped (`87e52ee8`, the two
+  reads; `54ed6e51`, the tiers; `bd0c01ea`, the door). The two reads come from
+  ONE context: `signing_key_coverage` runs the shared walk for the STANDING
+  records (exactly `covered_signing_keys`) and for a new `Allowance`
+  eligibility — a `human_in_loop` record inside its class window, exactly what
+  the approval entry can spend — behind `GrantPlane::signing_key_coverage`, so
+  the daemon still builds no `VerifyCtx`. Q1: the three tiers are computed in
+  the broker's `filter` — standing only, then mixed, then allowance only,
+  upstream order within a tier (a stable sort) — only when the hook is filled
+  at an enforcing posture; the tenant and the forwarding door pass `None`, so
+  their answers are byte-identical by construction (P6-19). The door: `off`
+  reads nothing (today's unevaluated listing); `audit` and `on` read both sets
+  and the pre-check admits standing ∪ allowance, so an explicit request for an
+  allowance-covered key reaches the verdict — `prompt_unavailable` with the
+  notice where the sandbox cannot ask, an ask where it can — never
+  `key_not_covered`; the pointer is `ApprovalPointer::for_sandbox(axis ==
+  prompt, the seat can ask)`, read per identities request; the axis is the rung
+  the ONE presence check judged (`CapabilityCheckPass::agent_approval()`, O2),
+  read at the one site, no probe, no `get()`, and `None` reads `deny`. Differs
+  from the spec in three decided details. The pre-check set is standing ∪
+  allowance, NARROWER than the tenant's naming read: an over-window record's
+  key keeps `key_not_covered` at the local door (the arbiter's call B; widening
+  is one line, the operator's). At `audit` an allowance-only key's
+  `agent.request` row now says `key_covered: true` (it said `false`): what `on`
+  does (call B). 6.2's two pins that fixed upstream order under the hook
+  (`the_approval_pointer_decorates_human_in_loop_keys_only_where_the_posture_enforces`,
+  `the_pointer_rides_exactly_the_human_in_loop_keys_at_enforcement`) moved to
+  the tiers (call A). Pinned by
+  `the_door_listing_reads_standing_and_allowance_keys_apart` (the grants table),
+  `the_two_reads_match_the_oracle_and_the_naming_read` (a 512-case oracle
+  proptest: standing is the pre-phase-6 read, and standing ∪ allowance ∪ the
+  over-window keys IS the naming read), `the_door_coverage_reads_both_sets_in_the_planes_context`,
+  `the_listing_runs_in_three_tiers_only_at_enforcement` (Q13's case: B before
+  A), `the_coverage_table` (the door over posture × axis × factor: the listing,
+  its order and comments, the row's `key_covered`, the verdict and notice for an
+  explicit allowance-only request, a helper only where a sheet can appear, the
+  uncovered key still `key_not_covered`),
+  `the_standing_only_key_lists_before_the_mixed_key_and_stays_there`
+  (exhausting B's counted standing record keeps its tier, its sign then reports
+  `budget_exhausted`, and the mixed key's standing `sshsig` signs with no
+  helper), `a_revoked_tag_28_refuses_before_any_sheet`, and every P6-19 tenant
+  pin unchanged. DISCRIMINATED: the tiers dropped (run
+  `20260930-174947Z-98225-000000`); the tiers applied at advisory (run
+  `20260930-174954Z-98527-000000`); the order unstable within a tier (run
+  `20260930-175000Z-98841-000000`); the door losing `advisory` (run
+  `20260930-175005Z-99138-000000`); the pointer blind to the axis (run
+  `20260930-175010Z-99426-000000`); the allowance keys dropped from the
+  pre-check (run `20260930-175020Z-121-000000`); the axis not read from the
+  pass (run `20260930-175027Z-499-000000`: the table decodes a would-be ask's
+  `grant.allowed` where the `deny` axis's refusal was pinned); an over-window
+  record classed as an allowance (run `20260930-175035Z-1204-000000`). Not
+  discriminable by behaviour: `off` doing a coverage read — the advisory
+  listing is the same either way — held by construction (`coverage` returns
+  before any read at `off`).
+- **P6-24 — the sheet's text.** Shipped (`7d57d2fd`; the door's wiring
+  `bd0c01ea`). Built only from daemon-side records (`approval/sheet.rs`): the
+  sandbox row's label and STORED recipe hash; the recipe named by that hash and
+  nothing else — removed or replaced renders the stored hash's 12-hex prefix,
+  never the store's current name, and a raw create renders "no recipe" beside
+  the label and the id prefix (Q05); the destination by the PROVED host key — the
+  pin store's seat (`seat 8c1f…e2`), else the first plain name the operator's own
+  `known_hosts` gives the key (`$HOME/.ssh/known_hosts`, `/etc/ssh/ssh_known_hosts`
+  — the trust stores the backends derive a guest's `known_hosts` from; hashed,
+  negated and wildcard patterns and CA lines name nothing, an `@revoked` line
+  wins, each file read up to 4 MiB), else the host key; the user or namespace
+  the verdict judged; the short key fingerprint; the SPENT allowance. ONE
+  rendering rule (O3): 1 to cap characters from `[A-Za-z0-9._:@+/=_-]` (label and
+  recipe 48, host 64, user and namespace 32, the allowance the grant-id grammar's
+  own 128); a failing user or namespace renders a fixed placeholder, any other
+  failing string its record's short unforgeable id; a user the spent allowance
+  does not pin (`any_user`) renders `(any user permitted)`. The facts are read
+  UNDER the permit, after the fresh classification and before readiness,
+  withdrawal and the deadline above the read (an exit there is unspent, the
+  streak advanced), and the text is finished synchronously after the spend with
+  the spent id (Q04; the arbiter's call C). Q2: 6.0's G1 measured 512
+  characters shown, cut with no marker; every text is at most 511
+  (`MAX_SHEET_CHARS`) by the caps, and nothing is truncated — a string over its
+  cap renders its fallback; the live check on a real sheet is 6.5's flagship.
+  Differs from the spec: the operator has not re-voiced the sheet, so the PRD's
+  draft ships, plus four phrasings it lacks, each for the operator to re-voice
+  (call D): "sign in to a host with host key SHA256:…" (the draft's "with key",
+  disambiguated from the signing key), "sign in to an unidentified host" (a
+  proved-unbound login), `sign with namespace "x"` for a namespace other than
+  `git`, and "this ask uses one use" kept on an unlimited allowance. Pinned by
+  `the_rendering_rule_admits_exactly_the_conservative_set`,
+  `the_drafted_sheet_is_the_prds_text`, `the_sheet_table`,
+  `hostile_names_render_as_their_fallbacks` (a quote, a newline, a non-ASCII
+  look-alike hyphen or dot, text imitating the sheet's own wording, an oversize
+  name — as users, namespaces, labels, recipe names and destination names),
+  `the_longest_sheet_fits_and_ends_with_the_allowance` and its 512-case twin
+  `any_records_render_a_bounded_printable_sheet`, `the_known_hosts_table`,
+  `a_recipe_is_named_only_by_its_stored_hash` (current, replaced, removed, a
+  refused name; against a real store),
+  `the_destination_comes_from_the_operators_stores_by_host_key`,
+  `the_sheet_names_the_allowance_the_spend_chose`,
+  `an_exit_while_the_sheet_is_read_spends_nothing_and_starts_no_helper`, and the
+  door's `an_approved_ask_signs_and_its_sheet_is_the_daemons_text` (the exact
+  sheet, and P6-2: the challenge is the digest of the FORWARDED frame).
+  DISCRIMINATED: the rule admitting a space (run
+  `20260930-175046Z-1701-000000`); the rule uncapped (run
+  `20260930-175053Z-2107-000000`); a host cap past the budget (run
+  `20260930-175103Z-2609-000000`); the recipe looked up by name (run
+  `20260930-175110Z-2923-000000`); a revoked host key still named (run
+  `20260930-175117Z-3283-000000`); the any-user mark never shown (run
+  `20260930-175125Z-3598-000000`); the sheet naming another allowance (run
+  `20260930-175130Z-3967-000000`); the read not withdrawable (run
+  `20260930-175138Z-4354-000000`); the challenge over other data (run
+  `20260930-175328Z-8336-000000`).
+- **P6-21 — cancellation, EOF, shutdown: the door-level addendum** (6.4b's call
+  G). Shipped (`bd0c01ea`). Every local sign's verdict runs inside
+  `watch_client` with a per-sign withdrawal token (a child of shutdown, cancelled
+  by the watch on the caller's EOF, drop-guarded so a sandbox stop withdraws the
+  detached ask); what the watch reads is replayed into the driver after the
+  request's reply and before its next frame; once the caller has left, the socket
+  is never read again, every later sign is withdrawn before it can ask (a queued
+  `approval_withdrawn`, `counted = false`, no helper), and the connection closes
+  `eof` (`io` on a socket error; `framing` for a partial replayed tail). The
+  refusal notice carries an ask's effective `timeout_secs` through
+  `SigningDecision`, from the same field the grant row records (6.2's slot; call
+  H). Differs from the spec in two ruled details. A reply write that fails after
+  the watch saw EOF closes `eof`, not `io` (O1: the actor is the caller; call
+  F). A sandbox stop mid-ask writes NO `agent.request` row for that request —
+  phase-3's documented teardown gap (`agent.rs`'s module doc; invariants.md: the
+  close row's `connection_id` join fails when cancellation removed the request
+  rows) — so a stop joins its withdrawn ask by SANDBOX (the grant row's actor),
+  not by `connection_id`, while the EOF case joins by `connection_id`; pinned as
+  an ABSENCE and handed to the security review with its two closing shapes
+  (call G); daemon shutdown is the same shape. Residuals: the live SIGTERM with
+  a real sheet up stays OWED (6.4b's call F, 6.5's); past the side buffer's cap a
+  pipelined client's EOF is seen only at the ask's own bound (6.4b's residual).
+  Pinned by `eof_before_the_answer_withdraws_the_ask_and_closes_eof`,
+  `eof_just_after_an_ok_is_an_approval_and_closes_eof` (deterministic: the
+  approval's row held while the door's watch reads the EOF),
+  `a_sandbox_stop_mid_sheet_withdraws_the_ask_and_closes_sandbox_closed`,
+  `a_request_pipelined_behind_an_ask_is_served_after_it`,
+  `a_sign_pipelined_behind_a_gone_client_is_withdrawn_without_a_sheet`,
+  `a_partial_frame_behind_a_gone_client_closes_framing`,
+  `an_unanswered_ask_times_out_and_its_notice_carries_the_timeout`,
+  `the_decision_carries_the_timeout_its_row_records`, and the broker's
+  `an_allowed_sign_forwards_the_clients_frame_byte_identically` (the pending
+  sign's request is the forwarded frame, RSA flags 2 and 4). DISCRIMINATED: the
+  watch unwired (run `20260930-175148Z-4643-000000`); the pipelined bytes
+  dropped (run `20260930-175206Z-5556-000000`); a gone client's sign not
+  withdrawn (run `20260930-175223Z-5915-000000`); a failed write after EOF closing
+  `io` (run `20260930-175241Z-6305-000000`); the drop guard removed (run
+  `20260930-175248Z-6749-000000`); the notice without the timeout (run
+  `20260930-175302Z-7238-000000`); the decision's timeout not the row's (run
+  `20260930-175311Z-7683-000000`); the request re-deriving its flags (run
+  `20260930-175319Z-8024-000000`).
 
 **6.5 — ceremony, evaluate, close**
 
