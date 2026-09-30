@@ -11,7 +11,9 @@
 //! `ready-line`); reads the request and the sheet; appends the sheet to
 //! `sheets` and publishes the request as `req.<pid>`; then prints whatever
 //! the test writes to `answer.<pid>`. Every wait is a file the test controls,
-//! so an ordering is set by the test, never by a sleep.
+//! so an ordering is set by the test, never by a sleep. A puppet whose rig is
+//! gone exits: a helper the code under test failed to kill (a splice of
+//! `kill_on_drop`, a leaked pending ask) must not spin on after its test.
 
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::PermissionsExt as _;
@@ -650,7 +652,7 @@ IFS= read -r sheet || exit 0
 printf '%s\n' "$sheet" >> "$D/sheets"
 printf '%s' "$req" > "$D/.req.$$"
 mv "$D/.req.$$" "$D/req.$$"
-while [ ! -f "$D/answer.$$" ]; do sleep 0.02; done
+while [ ! -f "$D/answer.$$" ]; do [ -d "$D" ] || exit 0; sleep 0.02; done
 cat "$D/answer.$$"
 "#,
         dir = dir.display()
