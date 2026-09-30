@@ -45,9 +45,9 @@ pub use binding::{
 pub use ledger::{GrantLedger, LedgerError};
 pub use verify::{
     ApprovalSpend, ClassOperation, DenyReason, Requester, SelfSeatDenial, SelfSeatSign,
-    SelfSeatVerdict, SetFreshness, SignKind, SigningRecordsNaming, Verdict, VerifyCtx, covered,
-    covered_signing_keys, self_seat_recheck, self_seat_spend, self_seat_verify, set_freshness,
-    sign_verdict, signing_records_naming, verify,
+    SelfSeatVerdict, SetFreshness, SignKind, SigningKeyCoverage, SigningRecordsNaming, Verdict,
+    VerifyCtx, covered, covered_signing_keys, self_seat_recheck, self_seat_spend, self_seat_verify,
+    set_freshness, sign_verdict, signing_key_coverage, signing_records_naming, verify,
 };
 
 use proxenos_mesh_cert::{

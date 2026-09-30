@@ -1646,6 +1646,106 @@ fn the_naming_read_includes_prompt_marked_and_over_window_records_the_standing_u
     assert!(found.named);
 }
 
+/// **gortyn/phase-6 P6-22.** The local door's listing reads the STANDING and
+/// the ALLOWANCE keys apart, from one context: a key only a standing record
+/// covers, a key only an allowance covers, and a MIXED key (standing for
+/// `sshsig`, an allowance for `userauth`) — which the union of named keys
+/// cannot tell from either. A counted standing record stays standing (the
+/// read spends nothing and reads no budget); an over-window allowance is in
+/// neither set but still named; an expired one and a peer-only one are in
+/// neither and not named. `standing` is the pre-phase-6 read exactly.
+/// Splices: an over-window allowance classed as one, or the mixed key missing
+/// from either set, turn this red.
+#[test]
+fn the_door_listing_reads_standing_and_allowance_keys_apart() {
+    use proxenos_grants::{covered_signing_keys, signing_key_coverage, signing_records_naming};
+    const A: &str = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const B: &str = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA";
+    const C: &str = "SHA256:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA";
+    const D: &str = "SHA256:DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDA";
+    const E: &str = "SHA256:EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEA";
+    const F: &str = "SHA256:FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFA";
+    let root = MeshRoot::generate();
+    let snap = snapshot_with(&root, &[SEAT, PEER]);
+    let keyed = |id: &str, keys: &[&str], binding: proxenos_grants::Binding, human: bool| {
+        let proxenos_grants::Binding::SshSigningV1(mut b) = binding else {
+            unreachable!()
+        };
+        b.key_fingerprints = sorted(keys);
+        let mut p = record_payload(
+            id,
+            GrantClass::SshSigning,
+            &proxenos_grants::Binding::SshSigningV1(b),
+        );
+        p.human_in_loop = human;
+        p
+    };
+    let sshsig = || signing_binding_sshsig(&["git"]);
+    let userauth = || signing_binding_userauth(&["git"], &[HOST_FP]);
+    let mut counted = keyed("counted", &[A], sshsig(), false);
+    counted.use_count = Some(1);
+    let mut over = keyed("over", &[D], userauth(), true);
+    over.expires_at_unix =
+        over.not_before_unix + class_max_validity_secs(GrantClass::SshSigning) + 1;
+    let mut expired = keyed("expired", &[E], userauth(), true);
+    expired.not_before_unix = NOW - 7200;
+    expired.expires_at_unix = NOW - 60;
+    let peer_only = {
+        let proxenos_grants::Binding::SshSigningV1(mut b) = userauth() else {
+            unreachable!()
+        };
+        b.allow_self_requester = false;
+        b.requester_device_uuids = vec![PEER.into()];
+        keyed(
+            "peer",
+            &[F],
+            proxenos_grants::Binding::SshSigningV1(b),
+            true,
+        )
+    };
+    let set = signed_set(
+        &root,
+        vec![
+            counted,
+            keyed("allowance-b", &[B], userauth(), true),
+            keyed("standing-c", &[C], sshsig(), false),
+            keyed("allowance-c", &[C], userauth(), true),
+            over,
+            expired,
+            peer_only,
+        ],
+    );
+    let context = ctx(&snap, Some(&set), NOW);
+    let coverage = signing_key_coverage(Requester::SelfSeat, &context);
+    assert_eq!(
+        coverage.standing,
+        [A, C],
+        "standing only, and the mixed key"
+    );
+    assert_eq!(
+        coverage.allowance,
+        [B, C],
+        "allowance only, and the mixed key"
+    );
+    assert_eq!(
+        coverage.standing,
+        covered_signing_keys(Requester::SelfSeat, &context),
+        "the standing read is the pre-phase-6 read"
+    );
+    assert_eq!(
+        signing_records_naming(Requester::SelfSeat, &context)
+            .unwrap()
+            .keys,
+        [A, B, C, D],
+        "the over-window allowance is named, in neither set"
+    );
+    assert_eq!(
+        signing_key_coverage(Requester::SelfSeat, &ctx(&snap, None, NOW)),
+        proxenos_grants::SigningKeyCoverage::default(),
+        "no set, no coverage"
+    );
+}
+
 /// The `Err` arm carries the SEAT's own faults under their own reasons, so an
 /// open-time refusal names what is actually wrong instead of blaming the
 /// requester with `no_matching_grant`.
