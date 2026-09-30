@@ -7,7 +7,10 @@
 // helper — timing and raw-error diagnostics on stderr as JSON lines, because
 // the spike's job is to record what macOS actually returns.
 //
-//   proxenos-approval enroll <file> [--any]      create the key, write the file
+//   proxenos-approval enroll <file> [--any|--no-biometry]
+//                                                create the key, write the file (--no-biometry: a
+//                                                CONTROL key for G2's other-Mac leg — it signs with
+//                                                no sheet, so a refusal elsewhere is the Enclave's)
 //   proxenos-approval sign <file> [flags]        ready → read request + reason → ok|declined|failed
 //   proxenos-approval probe <file>               readiness only (spawn→ready latency, G3 pre-ready faults)
 //   proxenos-approval selftest-sign <file>       sign a fixed message (no parent), print ok|failed
@@ -266,7 +269,9 @@ diag("start", ["cmd": cmd, "flags": Array(flags).sorted(), "signing": selfSignin
 switch cmd {
 case "enroll":
     let policy: SecAccessControlCreateFlags =
-        flags.contains("--any") ? [.privateKeyUsage, .biometryAny] : [.privateKeyUsage, .biometryCurrentSet]
+        flags.contains("--no-biometry")
+        ? [.privateKeyUsage]
+        : flags.contains("--any") ? [.privateKeyUsage, .biometryAny] : [.privateKeyUsage, .biometryCurrentSet]
     let ctx = LAContext()
     var laErr: NSError?
     diag("session", sessionState())
@@ -286,7 +291,8 @@ case "enroll":
         let formatter = ISO8601DateFormatter()
         let enrollment = Enrollment(
             format: 1, factor_kind: "macos_secure_enclave",
-            policy: flags.contains("--any") ? "biometry_any" : "biometry_current_set",
+            policy: flags.contains("--no-biometry")
+                ? "none_control" : flags.contains("--any") ? "biometry_any" : "biometry_current_set",
             public_key_x963_hex: hex(key.publicKey.x963Representation),
             blob_b64: key.dataRepresentation.base64EncodedString(),
             created_at: formatter.string(from: Date()),
