@@ -40,7 +40,11 @@ message SandboxControlFrame {
     // entrypoint. The container tier gets the same two files by a
     // read-only bind of its control directory; a VM has no such bind.
     SshClientFiles ssh_client_files = 17;
-    // Tags 18+ unallocated.
+    // gortyn/6.2: the brokered agent's latest refusal notice for the VM
+    // tiers, daemon -> entrypoint. The container tier gets the same file
+    // through its read-only control-directory bind.
+    AgentRefusalNotice agent_refusal_notice = 18;
+    // Tags 19+ unallocated.
     //
     // Rationale: on macOS, the AVF backend exposes a single
     // per-VM `VZVirtioSocketListener` on port 52000. New
@@ -228,4 +232,29 @@ message PtyClose {
 message SshClientFiles {
   bytes ssh_config = 1;
   bytes known_hosts = 2;
+}
+
+// Daemon -> entrypoint (gortyn/6.2): the sandbox's refusal notice for the VM
+// tiers — the latest refusal the local agent door answered, of any reason,
+// which the entrypoint installs as `/run/proxenos/agent-refusal` (a sibling
+// temp name opened O_EXCL | O_NOFOLLOW, renamed into place, mode 0644). The
+// file is absent until the first refusal. The ssh-agent protocol's FAILURE
+// carries no text, so this file (and the pointer in a human-in-loop key's
+// comment) is how an agent in the sandbox learns why it was refused.
+//
+// `line` is the file's exact content, its trailing newline included —
+// byte-identical to the container tier's file: one line,
+// `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered> key=<SHA256
+// fingerprint or -> timeout_secs=<n or -> meaning="<fixed gloss>"`. Every
+// field is a registered string or a fixed gloss; no guest byte but the
+// fingerprint of the key the request named, no free text, no secret. The
+// first token versions the grammar.
+//
+// Sent from a per-sandbox latest-value slot, never the exec/PTY queue: the
+// newest notice always wins and repeated ones collapse, so a notice may be
+// skipped but never delivered out of order. An empty `line` is a fault, not
+// a delivery: the entrypoint logs it and writes nothing. An entrypoint that
+// predates this tag logs the unknown frame and carries on.
+message AgentRefusalNotice {
+  bytes line = 1;
 }
