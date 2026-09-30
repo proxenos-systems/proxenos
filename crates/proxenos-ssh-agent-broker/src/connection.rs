@@ -54,7 +54,7 @@ use crate::message::{
     parse_extension, query_response, reply, success,
 };
 use crate::session_bind::ConnectionState;
-use crate::tbs::{parse_sign_request, parse_tbs};
+use crate::tbs::{SignRequest, parse_sign_request, parse_tbs};
 use crate::verdict::SignContext;
 
 /// How one request was answered.
@@ -541,6 +541,15 @@ impl<'c> SignPending<'c> {
     /// `context().sign_kind()` to build the grant operation.
     pub fn context(&self) -> &SignContext {
         &self.record.as_ref().expect("whole until resolved").context
+    }
+
+    /// The request's three fields exactly as [`Self::allow`] will forward
+    /// them — re-split from the SAME frame, so what an approval signs over is
+    /// the forwarded frame (gortyn/phase-6, P6-2): the key blob, the data and
+    /// the flags, RSA's 2 and 4 included.
+    pub fn request(&self) -> SignRequest<'_> {
+        parse_sign_request(self.frame.payload())
+            .expect("the request split once at dispatch, so it splits again")
     }
 
     fn take(&mut self) -> (&'c mut Connection, SignRecord) {

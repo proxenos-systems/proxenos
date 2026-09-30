@@ -134,6 +134,11 @@ proptest! {
     /// followed by the pointer iff a human-in-loop record covers it AND the
     /// posture enforces. So the only text beyond a fingerprint is one of
     /// the two fixed pointers, and no upstream comment byte survives.
+    ///
+    /// gortyn/6.4c (P6-22, Q13): and the ORDER is the three tiers at
+    /// enforcement — standing only, mixed, allowance only, each in upstream
+    /// order (a stable partition) — and the upstream order at advisory. 6.2
+    /// pinned upstream order here while the order was still P6-22's.
     #[test]
     fn the_pointer_rides_exactly_the_human_in_loop_keys_at_enforcement(
         list in upstream_with_approval(),
@@ -167,13 +172,24 @@ proptest! {
                 pointer,
             }),
         };
-        let expected: Vec<&[u8]> = list
+        let tier = |b: &[u8]| {
+            let fp = Fingerprint::of_blob(b);
+            match (advisory, standing.contains(&fp), human_in_loop.contains(&fp)) {
+                (true, _, _) | (false, _, false) => 0,
+                (false, true, true) => 1,
+                (false, false, true) => 2,
+            }
+        };
+        let covered: Vec<&[u8]> = list
             .iter()
             .filter(|(b, _, _, _)| {
                 let fp = Fingerprint::of_blob(b);
                 advisory || standing.contains(&fp) || human_in_loop.contains(&fp)
             })
             .map(|(b, _, _, _)| b.as_slice())
+            .collect();
+        let expected: Vec<&[u8]> = (0..=2)
+            .flat_map(|t| covered.iter().copied().filter(move |b| tier(b) == t))
             .collect();
         let out = filter(&identities, &coverage).expect("small lists fit");
         let kept = parse_identities_answer(&out.frame[5..]).expect("the filter's output parses");

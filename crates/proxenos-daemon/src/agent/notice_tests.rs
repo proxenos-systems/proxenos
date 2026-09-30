@@ -104,21 +104,44 @@ fn only_a_refused_row_writes_and_its_key_must_parse() {
         },
         ..Default::default()
     };
-    assert_eq!(notice_for_row(at, &row("served", "", key.as_str())), None);
+    assert_eq!(
+        notice_for_row(at, &row("served", "", key.as_str()), None),
+        None
+    );
     // The predicate is the OUTCOME, never the reason field: a served row
     // writes nothing even if a reason string rode along (no door writes one
     // today — `request_row` blanks it — which is why this row is built by
     // hand; it pins the trigger itself).
     assert_eq!(
-        notice_for_row(at, &row("served", "no_matching_grant", key.as_str())),
+        notice_for_row(at, &row("served", "no_matching_grant", key.as_str()), None),
         None
     );
     assert_eq!(
-        notice_for_row(at, &row("refused", "no_matching_grant", key.as_str())),
+        notice_for_row(at, &row("refused", "no_matching_grant", key.as_str()), None),
         notice_line(at, "no_matching_grant", Some(&key), None)
     );
+    // gortyn/6.4c: an ASK's refusal carries the timeout its grant row
+    // records; the line takes it as given, and a refusal that was no ask
+    // (`None`) keeps `-`.
+    assert_eq!(
+        notice_for_row(
+            at,
+            &row("refused", "approval_timeout", key.as_str()),
+            Some(30)
+        ),
+        notice_line(at, "approval_timeout", Some(&key), Some(30))
+    );
+    assert!(
+        notice_for_row(
+            at,
+            &row("refused", "approval_declined", key.as_str()),
+            Some(90)
+        )
+        .unwrap()
+        .contains(" timeout_secs=90 ")
+    );
     for hostile in ["SHA256:bad", "git; rm -rf /", "SHA256:\"quoted\"", "x\ny"] {
-        let line = notice_for_row(at, &row("refused", "key_not_covered", hostile)).unwrap();
+        let line = notice_for_row(at, &row("refused", "key_not_covered", hostile), None).unwrap();
         assert!(line.contains(" key=- "), "{hostile:?} → {line}");
         assert!(!line.contains(hostile), "{hostile:?} leaked into {line}");
         assert_eq!(line.matches('\n').count(), 1, "one line: {line:?}");
@@ -228,7 +251,7 @@ proptest! {
             "sandbox", "connection", record, posture, CoverageCheck::at(posture), None, None, 0,
         );
         let refused = row.outcome == "refused";
-        let line = notice_for_row(at("2026-09-29T17:04:31Z"), &row);
+        let line = notice_for_row(at("2026-09-29T17:04:31Z"), &row, None);
         prop_assert_eq!(line.is_some(), refused);
         if let Some(line) = line {
             let parsed = parse_notice(&line);

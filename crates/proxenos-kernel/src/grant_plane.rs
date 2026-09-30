@@ -860,6 +860,36 @@ impl GrantPlane {
         )
     }
 
+    /// The local agent door's two coverage reads (gortyn/phase-6, P6-22): the
+    /// keys a STANDING record covers and the keys an ALLOWANCE covers, kept
+    /// apart so the door can list them in three tiers, and read in ONE
+    /// context — one membership snapshot and one installed set — so the two
+    /// halves never describe different installs. The live handle, like
+    /// [`Self::covered_signing_keys`]; no spend, no budget, no staleness.
+    /// The seat's own faults (no subject, no sole seat) cover nothing.
+    pub fn signing_key_coverage(
+        &self,
+        requester: proxenos_grants::Requester<'_>,
+        now_unix: u64,
+    ) -> proxenos_grants::SigningKeyCoverage {
+        let snapshot = self
+            .authorized
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(subject) = self.subject_user() else {
+            return proxenos_grants::SigningKeyCoverage::default();
+        };
+        let Some(seat) = snapshot.sole_device_uuid_of(&self.local_endpoint_id) else {
+            return proxenos_grants::SigningKeyCoverage::default();
+        };
+        let installed = self.installed();
+        proxenos_grants::signing_key_coverage(
+            requester,
+            &self.ctx(&snapshot, seat, &subject, installed.as_deref(), now_unix),
+        )
+    }
+
     /// Every `ssh-signing` record that NAMES this requester, against a
     /// CALLER-SUPPLIED snapshot (gortyn/4.2, P4-15 + P4-18).
     ///
@@ -1932,6 +1962,47 @@ mod tests {
             Err(DenyReason::NoMatchingGrant),
             "the check is for the spent id only"
         );
+    }
+
+    /// The local door's two coverage reads through the plane (P6-22): the
+    /// allowance's key is in the ALLOWANCE set and not the standing one; the
+    /// standing half is the plane's own `covered_signing_keys`; and a seat
+    /// with no owner, or not in the snapshot, covers nothing in either half.
+    #[test]
+    fn the_door_coverage_reads_both_sets_in_the_planes_context() {
+        let root = MeshRoot::generate();
+        let plane = armed_plane(&root, Arc::new(AlwaysSpends), DEFAULT_CEILING);
+        plane.install_if_greater(allowance_set(&root, None, NOW, Some(2)));
+        let coverage = plane.signing_key_coverage(proxenos_grants::Requester::SelfSeat, NOW);
+        assert_eq!(coverage.allowance, [KEY_FP]);
+        assert!(coverage.standing.is_empty());
+        assert_eq!(
+            coverage.standing,
+            plane.covered_signing_keys(proxenos_grants::Requester::SelfSeat, NOW)
+        );
+        let unowned = GrantPlane::new(
+            Arc::new(AlwaysSpends),
+            Arc::new(RwLock::new(snapshot_with(&root, &[SEAT]))),
+            endpoint(1),
+            None,
+            DEFAULT_CEILING,
+            EnforcePosture::On,
+        );
+        let unenrolled = GrantPlane::new(
+            Arc::new(AlwaysSpends),
+            Arc::new(RwLock::new(snapshot_with(&root, &[SEAT]))),
+            endpoint(9),
+            Some(UserId(USER.parse().expect("fixture user uuid"))),
+            DEFAULT_CEILING,
+            EnforcePosture::On,
+        );
+        for plane in [&unowned, &unenrolled] {
+            plane.install_if_greater(allowance_set(&root, None, NOW, None));
+            assert_eq!(
+                plane.signing_key_coverage(proxenos_grants::Requester::SelfSeat, NOW),
+                proxenos_grants::SigningKeyCoverage::default()
+            );
+        }
     }
 
     /// The same two pre-context denials `verify` gives, on all three calls.

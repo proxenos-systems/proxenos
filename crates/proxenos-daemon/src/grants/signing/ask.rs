@@ -5,11 +5,11 @@
 //! screenless tier): a seat's OWN sign request that only an allowance covers,
 //! asked of the seat's human through `proxenos-approval`.
 //!
-//! **Dark until gortyn/6.4c.** The door (`crate::agent`) still calls
-//! [`super::signing_verdict`], which passes no [`AskInputs`]; the door goes
-//! live when it calls [`super::signing_verdict_asking`] with the held axis,
-//! the sheet text and its withdrawal watch. Everything here is proved against
-//! the fake helper (`ask_tests.rs`).
+//! **LIVE since gortyn/6.4c.** The door (`crate::agent`) calls
+//! [`super::signing_verdict_asking`] for every local sign, with the held axis
+//! (O2), the sheet's source (P6-24), its withdrawal watch and the sign as
+//! forwarded (P6-2). Everything here is proved against the fake helper
+//! (`ask_tests.rs`, and the door's `approval_tests.rs`).
 //!
 //! **The order** (the PRD's flow, steps 3–9; P6-20):
 //!
@@ -23,10 +23,13 @@
 //! at the permit: withdrawal / deadline already due → a queued exit
 //! the fresh standing-first classification (R2-Q01, R3-Q01) — standing allow:
 //!    both permits released, no helper
+//! the sheet's names from the daemon's records (P6-24) — reads only;
+//!    withdrawal, then the deadline, above them — nothing spent
 //! readiness (`ready`) — a fault spends nothing (review F1)
 //! withdrawal / deadline again — nothing spent
 //! the fresh spend-last call (Q04) — NEVER cancelled: withdrawal and deadline
 //!    are retained and read after it; its own result first (R2-Q03)
+//! the sheet's text finished for the SPENT allowance — synchronous
 //! the request + the sheet — withdrawal, deadline, answer (Q03, one biased order)
 //! the answer line: the point of no return — verify, recheck (R2-Q02), no await
 //! ```
@@ -58,6 +61,7 @@ use super::{ApprovalFields, now_unix};
 use crate::approval::Settings;
 use crate::approval::enrollment::{self, Enrollment};
 use crate::approval::runner::{self, Answer, Readiness, SheetText};
+use crate::approval::sheet::{SheetDraft, SheetSources};
 
 /// The backoff's cap: `timeout × 2^4` = 16 × the timeout (H2).
 const BACKOFF_CAP_DOUBLINGS: u32 = 4;
@@ -68,8 +72,8 @@ const BACKOFF_CAP_DOUBLINGS: u32 = 4;
 pub(crate) const SIDE_BUFFER_CAP: usize = proxenos_ssh_agent_broker::MAX_FRAME_LEN + 4;
 
 /// The daemon-wide approval state: THE sheet permit, the helper, where the
-/// enrolled factors are, and the effective timeout. One per daemon run
-/// (gortyn/6.4c builds it beside the other `AgentBroker` handles).
+/// enrolled factors are, and the effective timeout. One per daemon run, on
+/// the `AgentBroker` (gortyn/6.4c).
 #[derive(Debug)]
 pub(crate) struct Approvals {
     /// ONE sheet daemon-wide (decision 5). FIFO-fair; only the head of each
@@ -143,6 +147,14 @@ impl Approvals {
         self.second * self.timeout_secs
     }
 
+    /// Whether a sandbox holding `axis` can ask on this seat: its axis is
+    /// `prompt`, a helper exists, and a factor is enrolled — the same read an
+    /// ask makes ([`Self::enrolled`]). The door's identities answer reads it
+    /// for the pointer its comment carries (P6-7, O6), per request.
+    pub(crate) async fn can_ask(&self, axis: AgentApproval) -> bool {
+        !self.enrolled(axis).await.is_empty()
+    }
+
     /// What this request may ask with. The axis decides first: `deny` is no
     /// factor, whatever is enrolled (decision 7, "blocked, and it says so" —
     /// the entry then answers `prompt_unavailable`). No helper is no factor
@@ -196,9 +208,9 @@ pub(crate) fn next_streak(k: u32, step: StreakStep) -> u32 {
 }
 
 /// One sandbox's line (H1) and backoff (H2). Created with the sandbox's door
-/// (gortyn/6.4c: `AgentBroker::open`, once per sandbox) and shared by its
-/// connections, so it lives exactly as long as the sandbox can ask — no
-/// daemon-wide map to grow (Q1).
+/// (`AgentBroker::open`, once per sandbox) and shared by its connections, so
+/// it lives exactly as long as the sandbox can ask — no daemon-wide map to
+/// grow (Q1).
 #[derive(Debug)]
 pub(crate) struct SandboxLine {
     /// One place: the head of the line is the only ask of this sandbox that
@@ -297,14 +309,74 @@ pub(crate) struct ForwardedRequest {
     pub flags: u32,
 }
 
+/// Where an ask's sheet text comes from (P6-24).
+pub(crate) enum SheetSource {
+    /// The door's: the daemon's own records, read under the permit and
+    /// finished with the allowance the spend chose ([`SheetSources`]).
+    Records(Arc<SheetSources>),
+    /// A fixed text — the lifecycle's own tables, which pin the order and
+    /// the spend, not the words.
+    #[cfg(test)]
+    Fixed(SheetText),
+    /// A fixed text whose resolution waits for `release` after signalling
+    /// `entered` — the tables' seam on the draft's own await.
+    #[cfg(test)]
+    Held {
+        text: SheetText,
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    },
+}
+
+/// A sheet resolved under the permit, before its allowance is known.
+enum Sheet {
+    Draft(SheetDraft),
+    #[cfg(test)]
+    Fixed(SheetText),
+}
+
+impl Sheet {
+    /// The text for the spent allowance — synchronous, between the spend and
+    /// the sheet, where nothing awaits.
+    fn text(&self, plane: &GrantPlane, grant_id: &str) -> SheetText {
+        match self {
+            Self::Draft(draft) => draft.finish(grant_id, permits_any_user(plane, grant_id)),
+            #[cfg(test)]
+            Self::Fixed(text) => text.clone(),
+        }
+    }
+}
+
+/// Whether the SPENT allowance's binding permits any remote user — then a
+/// login's user on the sheet is the guest's choice, and the sheet says so
+/// (O3). Display only, never authority. A record that cannot be read (gone
+/// since the spend, say) reads as `true`: marking a user the allowance
+/// pinned overstates the guest's choice; the other way would hide it.
+fn permits_any_user(plane: &GrantPlane, grant_id: &str) -> bool {
+    let Some(set) = plane.installed() else {
+        return true;
+    };
+    set.records()
+        .iter()
+        .find(|record| record.grant_id() == grant_id)
+        .and_then(|record| record.valid_at(now_unix()))
+        .and_then(|current| {
+            proxenos_grants::decode_binding(current.profile(), current.binding()).ok()
+        })
+        .is_none_or(|binding| match binding {
+            proxenos_grants::Binding::SshSigningV1(binding) => binding.any_user,
+            _ => true,
+        })
+}
+
 /// What the door hands one ask (gortyn/6.4c supplies each).
 pub(crate) struct AskInputs {
     approvals: Arc<Approvals>,
     line: Arc<SandboxLine>,
     /// The tag-28 rung the door's ONE capability check judged (O2).
     axis: AgentApproval,
-    /// The sheet's text (P6-24), from daemon-side records only.
-    sheet: SheetText,
+    /// Where the sheet's text comes from (P6-24): daemon-side records only.
+    sheet: SheetSource,
     /// Cancelled when the ask must be withdrawn (O1): the caller went away —
     /// the door's EOF watch ([`watch_client`]) or its drop guard — or the seat
     /// is stopping (a child of `AgentBroker.shutdown`).
@@ -341,7 +413,7 @@ impl AskInputs {
         approvals: Arc<Approvals>,
         line: Arc<SandboxLine>,
         axis: AgentApproval,
-        sheet: SheetText,
+        sheet: SheetSource,
         withdraw: CancellationToken,
         request: ForwardedRequest,
     ) -> Self {
@@ -789,6 +861,46 @@ impl Run<'_> {
             factor: factor.cloned(),
             failure,
         };
+        // The sheet's names, from the daemon's records (P6-24): read HERE,
+        // under the permit and before the helper — so a standing sign never
+        // pays for the lookup, and a recipe removed while the ask waited
+        // already reads as removed. Reads only: a withdrawal or the deadline
+        // abandons them, nothing spent. The allowance it names is the spend's
+        // (Q04), so the text is finished after the spend.
+        let sheet = match &self.inputs.sheet {
+            SheetSource::Records(sources) => tokio::select! {
+                biased;
+                () = self.inputs.withdraw.cancelled() => {
+                    return unspent(DenyReason::ApprovalWithdrawn, None, None);
+                }
+                () = tokio::time::sleep_until(self.deadline) => {
+                    return unspent(DenyReason::ApprovalTimeout, None, None);
+                }
+                facts = sources.facts(self.sandbox, &self.sign) => {
+                    Sheet::Draft(SheetDraft::from_facts(&facts))
+                }
+            },
+            #[cfg(test)]
+            SheetSource::Fixed(text) => Sheet::Fixed(text.clone()),
+            #[cfg(test)]
+            SheetSource::Held {
+                text,
+                entered,
+                release,
+            } => {
+                entered.notify_one();
+                tokio::select! {
+                    biased;
+                    () = self.inputs.withdraw.cancelled() => {
+                        return unspent(DenyReason::ApprovalWithdrawn, None, None);
+                    }
+                    () = tokio::time::sleep_until(self.deadline) => {
+                        return unspent(DenyReason::ApprovalTimeout, None, None);
+                    }
+                    () = release.notified() => Sheet::Fixed(text.clone()),
+                }
+            }
+        };
         // Readiness (review F1): a fault here spends nothing.
         let pending = tokio::select! {
             biased;
@@ -863,6 +975,8 @@ impl Run<'_> {
                 sandbox_id: &sandbox_id,
             },
         );
+        // The sheet's text, for THIS allowance: synchronous, nothing awaits.
+        let sheet = sheet.text(self.plane, &grant_id);
         // Withdrawal, then the deadline, then the answer — one biased order
         // (Q03; the runner orders the last two). Dropping the pending ask
         // kills the helper, which dismisses its sheet.
@@ -871,7 +985,7 @@ impl Run<'_> {
         let answer = tokio::select! {
             biased;
             () = self.inputs.withdraw.cancelled() => None,
-            answer = pending.ask(&request, &self.inputs.sheet, self.deadline) => Some(answer),
+            answer = pending.ask(&request, &sheet, self.deadline) => Some(answer),
         };
         // The answer line is the point of no return: from here nothing awaits,
         // and a later withdrawal affects delivery only.
@@ -921,10 +1035,10 @@ pub(crate) enum Client {
     Failed,
 }
 
-/// The door's half of the withdrawal watch (P6-21, Q3), for gortyn/6.4c's
-/// `drive`: await `verdict` while reading the client, so a caller that goes
-/// away mid-ask withdraws it (`withdraw` cancelled) instead of holding a
-/// sheet for a signature nobody will receive.
+/// The door's half of the withdrawal watch (P6-21, Q3), in `drive`: await
+/// `verdict` while reading the client, so a caller that goes away mid-ask
+/// withdraws it (`withdraw` cancelled) instead of holding a sheet for a
+/// signature nobody will receive.
 ///
 /// Reads in the `select!` itself, not in a second task: the socket is the
 /// door's `&mut` borrow. `read` is cancel-safe, so a byte is either kept or

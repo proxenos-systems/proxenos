@@ -39,8 +39,16 @@
 //! at an enforcing posture its comment is the fingerprint followed by an
 //! [`ApprovalPointer`] — the only non-fingerprint text an answer carries,
 //! fixed, and true for the sandbox it is shown to. The hook is
-//! [`Coverage::approval`]; until the local door fills it (gortyn/6.4c) it is
-//! `None` everywhere and every answer is byte-identical to before.
+//! [`Coverage::approval`], which only the seat's own local door fills
+//! (gortyn/6.4c); the forwarding door and the `proxenos/agent/1` tenant pass
+//! `None`, and their answers are byte-identical to before.
+//!
+//! gortyn/6.4c (P6-22, Q13): with the hook filled at an enforcing posture,
+//! the listed keys come in THREE TIERS — keys only standing records cover,
+//! then keys both cover, then keys only allowances cover — in upstream order
+//! within a tier. A preference, not a guarantee: a stock client tends to try
+//! a key that needs no sheet first, while the verifier's standing-first rule
+//! is what holds per request. Under `advisory` the upstream order stands.
 
 use crate::fingerprint::Fingerprint;
 use crate::framing::encode_frame;
@@ -71,11 +79,10 @@ pub struct Coverage<'a> {
     /// gortyn/6.2 (P6-7): the keys the door lists because a human-in-loop
     /// record covers them — standing coverage notwithstanding (a key standing
     /// for `sshsig` may need an allowance for `userauth`) — and the pointer
-    /// their comment carries for THIS sandbox. `None` on every door today:
-    /// the local door fills it at gortyn/6.4c (P6-22, which also owns the
-    /// listing's order), and the forwarding door and the `proxenos/agent/1`
-    /// tenant keep it `None` for good (the tenant withholds human-in-loop
-    /// keys, P6-19).
+    /// their comment carries for THIS sandbox. The local door fills it
+    /// (gortyn/6.4c, P6-22, which also orders the listing in three tiers);
+    /// the forwarding door and the `proxenos/agent/1` tenant keep it `None`
+    /// for good (the tenant withholds human-in-loop keys, P6-19).
     pub approval: Option<ApprovalKeys<'a>>,
 }
 
@@ -90,6 +97,19 @@ impl Coverage<'_> {
             || self
                 .approval
                 .is_some_and(|approval| approval.keys.contains(fp))
+    }
+
+    /// A listed key's tier (P6-22, Q13): 0 when only standing records cover
+    /// it, 1 when both kinds do, 2 when only a human-in-loop record does. All
+    /// 0 unless the hook is filled and the posture enforces, so the upstream
+    /// order stands for the tenant, the forwarding door and `off`/`audit`.
+    fn tier(&self, fp: &Fingerprint) -> u8 {
+        match self.approval {
+            Some(approval) if !self.advisory && approval.keys.contains(fp) => {
+                if self.keys.contains(fp) { 1 } else { 2 }
+            }
+            _ => 0,
+        }
     }
 
     /// The comment a listed key carries: its fingerprint, followed by the
@@ -278,7 +298,9 @@ pub fn encode_identities_answer(identities: &[Identity<'_>]) -> Result<Vec<u8>, 
 }
 
 /// Filter the upstream's list by `coverage`: covered plain keys in upstream
-/// order, every comment rewritten to the key's fingerprint (plus the
+/// order — or, with the approval hook at an enforcing posture, in P6-22's
+/// three tiers (standing only, mixed, allowance only), upstream order within
+/// each — every comment rewritten to the key's fingerprint (plus the
 /// approval pointer on a human-in-loop key when the posture enforces,
 /// P6-7), certificates withheld, uncovered keys withheld or (advisory)
 /// listed and counted.
@@ -289,7 +311,7 @@ pub fn filter(
     let mut counts = IdentitiesCounts::default();
     // The comment strings must outlive the borrowed pairs handed to the
     // encoder, so they are computed first and borrowed after.
-    let mut kept: Vec<(&[u8], String)> = Vec::new();
+    let mut kept: Vec<(u8, &[u8], String)> = Vec::new();
     for id in identities {
         if id.is_certificate() {
             counts.withheld_certificates += 1;
@@ -306,11 +328,14 @@ pub fn filter(
             }
         }
         counts.listed += 1;
-        kept.push((id.blob, coverage.comment(&fp)));
+        kept.push((coverage.tier(&fp), id.blob, coverage.comment(&fp)));
     }
+    // Stable: upstream order within a tier, and no move at all while every
+    // tier is 0.
+    kept.sort_by_key(|(tier, ..)| *tier);
     let listed: Vec<Identity<'_>> = kept
         .iter()
-        .map(|(blob, comment)| Identity {
+        .map(|(_, blob, comment)| Identity {
             blob,
             comment: comment.as_bytes(),
         })

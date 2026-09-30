@@ -1152,6 +1152,40 @@ pub fn covered_signing_keys(requester: Requester<'_>, ctx: &VerifyCtx<'_>) -> Ve
         .unwrap_or_default()
 }
 
+/// The local agent door's two coverage reads (gortyn/phase-6, P6-22), from
+/// ONE context — one snapshot of the installed set, so a listing never mixes
+/// two installs.
+///
+/// The door lists keys in three tiers — standing only, then mixed, then
+/// allowance only (Q13) — and the union of named keys cannot find the MIXED
+/// tier: a key a standing record covers for `sshsig` and an allowance covers
+/// for `userauth` is simply "named". So the two memberships are kept apart.
+/// Like [`covered_signing_keys`], neither read skips a budget-exhausted record
+/// (coverage reads no ledger) and neither spends.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SigningKeyCoverage {
+    /// Keys a STANDING record covers — exactly [`covered_signing_keys`].
+    pub standing: Vec<String>,
+    /// Keys an ALLOWANCE covers: a `human_in_loop` record inside its class
+    /// window — exactly the records the approval entry can spend
+    /// ([`self_seat_spend`]). An over-window record is neither: the verdict
+    /// refuses it `class_window_exceeded`. Sorted and deduplicated.
+    pub allowance: Vec<String>,
+}
+
+/// [`SigningKeyCoverage`] for this requester (gortyn/phase-6, P6-22): the
+/// shared walk behind [`covered_signing_keys`] and
+/// [`signing_records_naming`], run for the standing and the allowance
+/// records against the same `ctx`.
+pub fn signing_key_coverage(requester: Requester<'_>, ctx: &VerifyCtx<'_>) -> SigningKeyCoverage {
+    SigningKeyCoverage {
+        standing: covered_signing_keys(requester, ctx),
+        allowance: signing_records_for(requester, ctx, Eligibility::Allowance)
+            .map(|found| found.keys)
+            .unwrap_or_default(),
+    }
+}
+
 /// What the `ssh-signing` records say about a requester, WITHOUT the standing
 /// eligibility filter — every record that NAMES it, prompt-marked and
 /// over-window ones included (gortyn/4.2, P4-15 and P4-18).
@@ -1201,12 +1235,18 @@ enum Eligibility {
     /// Only records that authorize automatically today — the identities
     /// filter's rule ([`standing_eligibility`]).
     StandingOnly,
+    /// Only records the approval entry can spend as ALLOWANCES: those
+    /// [`standing_eligibility`] refuses for exactly one bar, the
+    /// `human_in_loop` mark — the window is judged first, so an over-window
+    /// record is not one (gortyn/phase-6, P6-22).
+    Allowance,
     /// Every record that names the requester, whatever the verdict would then
     /// say about it.
     Any,
 }
 
-/// The ONE walk behind [`covered_signing_keys`] and [`signing_records_naming`].
+/// The ONE walk behind [`covered_signing_keys`], [`signing_records_naming`]
+/// and [`signing_key_coverage`].
 ///
 /// Sharing it is the construction that makes P4-15's open gate and P4-18's
 /// sign pre-check consistent by definition: the two answers differ only in
@@ -1252,6 +1292,10 @@ fn signing_records_for(
         let keep = match eligibility {
             Eligibility::StandingOnly => {
                 standing_eligibility(&record, GrantClass::SshSigning).is_ok()
+            }
+            Eligibility::Allowance => {
+                standing_eligibility(&record, GrantClass::SshSigning)
+                    == Err(DenyReason::PromptUnavailable)
             }
             Eligibility::Any => true,
         };

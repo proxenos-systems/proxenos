@@ -12,8 +12,8 @@
 //!
 //! Audit shape, and the one gap in it. A signing request produces up to two
 //! rows in order: the grant verdict (`grant.allowed` / `grant.denied`, with
-//! the ledger spend) is committed by `signing_verdict` in a detached task so
-//! that dropping this connection can never lose a consumed use; the request
+//! the ledger spend) is committed by `signing_verdict_asking` in a detached
+//! task so that dropping this connection can never lose a consumed use; the request
 //! row (`agent.request`) is written by `record_request` only after the
 //! upstream reply, because the row reports the outcome. `serve` races the
 //! sandbox's stop token (`biased`) against `drive`, so teardown that lands
@@ -25,6 +25,20 @@
 //! `cancellation_after_a_counted_spend_keeps_its_audit_without_signing`
 //! (the grant row lands, the upstream never sees the sign); the absent
 //! request row is the documented consequence, not a defect to close.
+//!
+//! gortyn/6.4c: the door is live for runtime approval. A request only an
+//! allowance covers, from a sandbox whose tag-28 axis is `prompt`, on a seat
+//! with an enrolled factor, is ASKED (the ask's lifecycle is
+//! `grants::signing::ask`). The same gap then covers a sandbox stop mid-ask:
+//! the dropped `drive` withdraws the detached ask through its drop guard, the
+//! ask's `grant.denied approval_withdrawn` lands with the sandbox as its
+//! actor, the close row reads `sandbox_closed` — and no `agent.request` row
+//! is written for that request, so a stop joins its withdrawn ask by SANDBOX,
+//! not by `connection_id` (pinned as an absence by
+//! `a_sandbox_stop_mid_sheet_withdraws_the_ask_and_closes_sandbox_closed`).
+//! Daemon shutdown is the same shape. A caller that leaves mid-ask is
+//! different: the door's EOF watch withdraws the ask, `drive` writes the
+//! request row, and the close row reads `eof` — joined by `connection_id`.
 //!
 //! Backpressure, and the recorded non-goal (gortyn/3.2 S9). `serve` drives
 //! at most 32 connections per sandbox and `open`'s queue holds 32 more, so
@@ -47,7 +61,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
-use proxenos_capabilities::{CapabilityEngine, CapabilityGrant, CheckContext};
+use proxenos_capabilities::{AgentApproval, CapabilityEngine, CapabilityGrant, CheckContext};
 use proxenos_grants::Requester;
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
@@ -58,7 +72,7 @@ use proxenos_sandbox::agent::{
 use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Record, Step, UpstreamFailure};
 use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder};
-use proxenos_ssh_agent_broker::identities::Coverage;
+use proxenos_ssh_agent_broker::identities::{ApprovalKeys, ApprovalPointer, Coverage};
 use proxenos_ssh_agent_broker::message::kind;
 use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
 use proxenos_ssh_agent_broker::verdict::SignKindTag;
@@ -69,7 +83,11 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use zeroize::Zeroizing;
 
-use crate::grants::signing::{SigningRequest, SigningVerdict, signing_verdict};
+use crate::approval::sheet::SheetSources;
+use crate::grants::signing::ask::{
+    Approvals, Client, ForwardedRequest, SandboxLine, SheetSource, watch_client,
+};
+use crate::grants::signing::{AskInputs, SigningRequest, SigningVerdict, signing_verdict_asking};
 
 // gortyn/4.3: the forwarding door. Mesh-crate-free, so it and its tests build
 // on the mesh-less lane; the mesh adapter behind its seam is the gated half.
@@ -101,6 +119,13 @@ pub(crate) struct AgentBroker {
     pub plane: Arc<GrantPlane>,
     pub audit: Arc<dyn AuditLog>,
     pub pins: Arc<proxenos_kernel::ssh::SshPinStore>,
+    /// gortyn/6.4c: the daemon-wide approval state — THE sheet permit, the
+    /// helper resolved once at startup, where the factors are enrolled, and
+    /// the effective timeout. ONE per daemon.
+    pub approvals: Arc<Approvals>,
+    /// gortyn/6.4c (P6-24): where a sheet's names come from — the daemon's
+    /// own records, read per ask.
+    pub sheets: Arc<SheetSources>,
 }
 
 /// WHO is asking, for the one capability site and the one driver.
@@ -231,6 +256,10 @@ pub(crate) struct Checked {
     pub(crate) forward: Option<CapabilityId>,
     /// The host door's owner, for the rows this request writes.
     pub(crate) owner: Option<UserId>,
+    /// gortyn/6.4c (O2): the tag-28 rung the presence check JUDGED — the held
+    /// grant's, read from the one check's pass, never by a second check or a
+    /// later read. Only the local door reads it (whether its sandbox may ask).
+    pub(crate) approval: AgentApproval,
 }
 
 /// A capability id as a row field; empty when there was none to name.
@@ -242,11 +271,13 @@ impl AgentBroker {
     /// The caller owns connection lifetime, including sandbox teardown. The
     /// verifier separately owns its spend/audit task if this future is dropped.
     /// `notice` is this sandbox's refusal notice (gortyn/6.2), which `drive`
-    /// publishes before it answers any refusal.
+    /// publishes before it answers any refusal; `line` is its approval line
+    /// and backoff (gortyn/6.4c, H1/H2), shared by its connections.
     pub async fn serve<S>(
         &self,
         scope: AgentScope,
         notice: RefusalNotice,
+        line: Arc<SandboxLine>,
         mut socket: S,
         stop: CancellationToken,
     ) where
@@ -259,7 +290,7 @@ impl AgentBroker {
         let reason = tokio::select! {
             biased;
             () = stop.cancelled() => "sandbox_closed",
-            reason = self.drive(scope, &notice, &connection, &mut socket, &mut requests) => reason,
+            reason = self.drive(scope, &line, &notice, &connection, &mut socket, &mut requests) => reason,
         };
         // Drop the stream before the final audit await so teardown promptly
         // revokes access even if the audit store is busy.
@@ -289,20 +320,58 @@ impl AgentBroker {
             .await;
     }
 
-    fn keys(&self) -> Vec<Fingerprint> {
-        if !self.plane.posture().evaluates() {
-            return Vec::new();
+    /// The door's coverage for one read (P6-22). At `off` nothing is read:
+    /// every plain upstream key is listed unevaluated, as always — an empty
+    /// set here is not an empty answer. At `audit` and `on`, the keys a
+    /// STANDING record covers and the keys an ALLOWANCE covers, from one read
+    /// of the installed set; at `audit` the broker neither orders nor
+    /// decorates (advisory), so the listing is today's while the rows'
+    /// `key_covered` says what `on` would do.
+    fn coverage(&self) -> DoorCoverage {
+        let posture = self.plane.posture();
+        if !posture.evaluates() {
+            return DoorCoverage {
+                standing: Vec::new(),
+                allowance: None,
+                advisory: true,
+            };
         }
-        self.plane
-            .covered_signing_keys(Requester::SelfSeat, now_unix())
-            .into_iter()
-            .filter_map(|key| Fingerprint::parse(&key).ok())
-            .collect()
+        let read = self
+            .plane
+            .signing_key_coverage(Requester::SelfSeat, now_unix());
+        let parse = |keys: Vec<String>| -> Vec<Fingerprint> {
+            keys.into_iter()
+                .filter_map(|key| Fingerprint::parse(&key).ok())
+                .collect()
+        };
+        DoorCoverage {
+            standing: parse(read.standing),
+            allowance: Some(parse(read.allowance)),
+            advisory: posture != EnforcePosture::On,
+        }
+    }
+
+    /// P6-7's pointer for THIS sandbox (O6, Q06): askable iff its axis — the
+    /// rung the one capability check judged (O2) — is `prompt` AND this seat
+    /// can ask (a helper, a factor enrolled: the ask's own read). Read per
+    /// request, and only where a comment will carry it.
+    async fn pointer(&self, coverage: &DoorCoverage, axis: AgentApproval) -> ApprovalPointer {
+        let decorated = !coverage.advisory
+            && coverage
+                .allowance
+                .as_ref()
+                .is_some_and(|keys| !keys.is_empty());
+        let prompt = axis == AgentApproval::Prompt;
+        ApprovalPointer::for_sandbox(
+            prompt,
+            decorated && prompt && self.approvals.can_ask(axis).await,
+        )
     }
 
     async fn drive<S>(
         &self,
         scope: AgentScope,
+        sandbox_line: &Arc<SandboxLine>,
         notice: &RefusalNotice,
         connection: &str,
         socket: &mut S,
@@ -317,27 +386,42 @@ impl AgentBroker {
         let mut bind_attempt = None;
         let mut tainted = false;
         let mut buffer = Zeroizing::new([0u8; 8192]);
+        // gortyn/6.4c: set once the door's EOF watch saw the caller leave (or
+        // its socket fail) while a verdict was pending. From then on the
+        // socket is never read again: what the watch buffered is served in
+        // order, every later sign is withdrawn before it can ask, and the
+        // connection ends.
+        let mut left: Option<Client> = None;
+        // What the watch read while a verdict was pending, owed to the driver
+        // after that request's reply and before its next frame.
+        let mut replay: Option<Zeroizing<Vec<u8>>> = None;
         loop {
             // Drain complete frames before reading again: this also handles a
             // client that pipelines several requests in one socket write.
             loop {
-                let keys = self.keys();
-                let coverage = Coverage {
-                    keys: &keys,
-                    // The pure driver's boolean bypasses only coverage. Off
-                    // and audit both bypass it; the audit row below retains
-                    // the actual three-valued posture.
-                    advisory: self.plane.posture() != EnforcePosture::On,
-                    approval: None,
-                };
-                let step = match driver.next(&coverage) {
+                // The watched bytes go in after the previous request's reply,
+                // before anything read later, so replies stay in request order
+                // (6.4b's call G).
+                if let Some(bytes) = replay.take()
+                    && driver.push(&bytes).is_err()
+                {
+                    return "framing";
+                }
+                // The pre-check reads membership only (`covers`: standing ∪
+                // allowance, so an explicit request for a key an allowance
+                // covers reaches the verdict, never `key_not_covered` — the
+                // pure driver's boolean still bypasses coverage at `off` and
+                // `audit`; the row keeps the three-valued posture). The
+                // pointer is the identities answer's, computed per request.
+                let coverage = self.coverage();
+                let step = match driver.next(&coverage.view(ApprovalPointer::Unavailable)) {
                     Ok(Some(step)) => step,
                     Ok(None) => break,
                     Err(_) => return "framing",
                 };
                 *requests += 1;
                 let started = Instant::now();
-                if let Err(denied) = self
+                let checked = match self
                     .check_request_capabilities(
                         &Ask::Local(scope),
                         connection,
@@ -347,33 +431,35 @@ impl AgentBroker {
                     )
                     .await
                 {
-                    drop(step); // Any unresolved effect poisons the connection; close below.
-                    // gortyn/6.2: the capability site's refusal is a refusal
-                    // like any other, so its notice lands before the FAILURE
-                    // byte and the close; it carries the row's own reason.
-                    let line = notice::notice_for_row(time::OffsetDateTime::now_utc(), &denied.row);
-                    self.record_request(denied.actor, denied.row, started).await;
-                    publish_notice(notice, sandbox, line).await;
-                    let _ = socket.write_all(&[0, 0, 0, 1, 5]).await;
-                    return denied.close_reason;
-                }
+                    Ok(checked) => checked,
+                    Err(denied) => {
+                        drop(step); // Any unresolved effect poisons the connection; close below.
+                        // gortyn/6.2: the capability site's refusal is a refusal
+                        // like any other, so its notice lands before the FAILURE
+                        // byte and the close; it carries the row's own reason.
+                        let line = notice::notice_for_row(
+                            time::OffsetDateTime::now_utc(),
+                            &denied.row,
+                            None,
+                        );
+                        self.record_request(denied.actor, denied.row, started).await;
+                        publish_notice(notice, sandbox, line).await;
+                        let _ = socket.write_all(&[0, 0, 0, 1, 5]).await;
+                        return denied.close_reason;
+                    }
+                };
                 let mut grant_id = None;
                 let mut advisory_denial = None;
+                let mut timeout_secs = None;
                 let mut close_after_reply = None;
                 let (reply, record) = match step {
                     Step::Reply { frame, record } => (frame, record),
                     Step::Identities(pending) => {
                         match self.round_trip(&mut upstream, &[0, 0, 0, 1, 11]).await {
                             Ok(frame) => {
-                                let fresh = self.keys();
-                                pending.answer(
-                                    &frame,
-                                    &Coverage {
-                                        keys: &fresh,
-                                        advisory: self.plane.posture() != EnforcePosture::On,
-                                        approval: None,
-                                    },
-                                )
+                                let fresh = self.coverage();
+                                let pointer = self.pointer(&fresh, checked.approval).await;
+                                pending.answer(&frame, &fresh.view(pointer))
                             }
                             Err(error) => {
                                 close_after_reply = error.close_reason();
@@ -390,7 +476,33 @@ impl AgentBroker {
                     }
                     Step::Sign(pending) => {
                         let context = pending.context();
-                        let decision = signing_verdict(
+                        let signed = pending.request();
+                        // O1's withdrawal, for this sign: a child of the
+                        // daemon's shutdown; the EOF watch cancels it when the
+                        // caller leaves; its guard cancels it if this future
+                        // is dropped (a sandbox stop), so the DETACHED ask
+                        // still ends and writes its row. A caller already
+                        // gone: withdrawn before it can take a place.
+                        let withdraw = self.shutdown.child_token();
+                        if left.is_some() {
+                            withdraw.cancel();
+                        }
+                        let _withdrawn_if_dropped = withdraw.clone().drop_guard();
+                        let ask = AskInputs::new(
+                            self.approvals.clone(),
+                            sandbox_line.clone(),
+                            // O2: the rung the one presence check judged.
+                            checked.approval,
+                            SheetSource::Records(self.sheets.clone()),
+                            withdraw.clone(),
+                            // The approved frame IS the forwarded frame (P6-2).
+                            ForwardedRequest {
+                                key_blob: signed.key_blob.to_vec(),
+                                data: Zeroizing::new(signed.data.to_vec()),
+                                flags: signed.flags,
+                            },
+                        );
+                        let verdict = signing_verdict_asking(
                             &self.plane,
                             &self.audit,
                             &self.work,
@@ -412,10 +524,25 @@ impl AgentBroker {
                                 // create — the verdict rows' actor_sandbox.
                                 sandbox: Some(sandbox),
                             },
-                        )
-                        .await;
+                            ask,
+                        );
+                        // The caller is watched for the verdict's whole wait
+                        // (P6-21, Q3): its EOF withdraws the ask, and what it
+                        // pipelines meanwhile is kept for the driver.
+                        let decision = if left.is_some() {
+                            verdict.await
+                        } else {
+                            let (decision, bytes, client) =
+                                watch_client(socket, &withdraw, verdict).await;
+                            replay = Some(bytes);
+                            if client != Client::Open {
+                                left = Some(client);
+                            }
+                            decision
+                        };
                         grant_id = decision.grant_id;
                         advisory_denial = decision.advisory_denial;
+                        timeout_secs = decision.approval_timeout_secs;
                         match decision.verdict {
                             SigningVerdict::Refuse { reason } => pending.deny(reason),
                             SigningVerdict::Sign => {
@@ -464,17 +591,36 @@ impl AgentBroker {
                 // notice is where the guest reads it BEFORE the refusal is
                 // answered — the container's file renamed into place, a VM
                 // tier's slot set. `None` for a served request (an `audit`
-                // advisory collapse included), so nothing is written.
-                let line = notice::notice_for_row(time::OffsetDateTime::now_utc(), &row);
+                // advisory collapse included), so nothing is written. An ask's
+                // refusal carries the timeout its row records (gortyn/6.4c).
+                let line =
+                    notice::notice_for_row(time::OffsetDateTime::now_utc(), &row, timeout_secs);
                 self.record_request(RowActor::Sandbox(sandbox), row, started)
                     .await;
                 publish_notice(notice, sandbox, line).await;
                 if socket.write_all(&reply).await.is_err() {
-                    return "io";
+                    // A caller the watch saw leave is the actor of this
+                    // failure too (O1's close-row meaning), not the socket.
+                    return if left == Some(Client::Gone) {
+                        "eof"
+                    } else {
+                        "io"
+                    };
                 }
                 if let Some(reason) = close_after_reply {
                     return reason;
                 }
+            }
+            match left {
+                Some(Client::Gone) => {
+                    return if driver.finish().is_ok() {
+                        "eof"
+                    } else {
+                        "framing"
+                    };
+                }
+                Some(Client::Failed) => return "io",
+                Some(Client::Open) | None => {}
             }
             match socket.read(&mut buffer[..]).await {
                 Ok(0) => {
@@ -595,7 +741,7 @@ impl AgentBroker {
             calling_sandbox: ask.sandbox(),
             operation_summary: ask.operation().into(),
         };
-        if self
+        let Ok(presence_pass) = self
             .capabilities
             .check(
                 presence,
@@ -603,15 +749,22 @@ impl AgentBroker {
                 context(),
             )
             .await
-            .is_err()
-        {
+        else {
             return Err(refuse(Some(presence), None, actor));
-        }
+        };
+        // O2 (gortyn/6.4c): the rung THIS check judged — the held grant's —
+        // never a probe with `prompt` and never a later `get()`, so
+        // `capability_denied` keeps its one producer. A pass reporting none
+        // cannot come from a tag-28 check; read as `deny`, fail-closed.
+        let approval = presence_pass
+            .agent_approval()
+            .unwrap_or(AgentApproval::Deny);
         let Some((forward, target)) = forward else {
             return Ok(Checked {
                 presence,
                 forward: None,
                 owner,
+                approval,
             });
         };
         if self
@@ -632,6 +785,7 @@ impl AgentBroker {
             presence,
             forward: Some(forward),
             owner,
+            approval,
         })
     }
 
@@ -773,13 +927,21 @@ impl AgentBroker {
 
     /// The LOCAL door. The forwarding door is [`forward::AgentDoors`], which
     /// is also the sink the daemon installs. Every connection of the sandbox
-    /// shares its one `notice` (gortyn/6.2).
+    /// shares its one `notice` (gortyn/6.2) and its one approval line and
+    /// backoff (gortyn/6.4c, H1/H2): created HERE, once per sandbox, and
+    /// dropped with the door — no daemon-wide map to grow (Q1).
     pub(crate) fn open(&self, scope: AgentScope, notice: RefusalNotice) -> AgentChannelHandle {
         let broker = self.clone();
+        let sandbox_line = Arc::new(SandboxLine::new());
         open_door(&self.shutdown, &self.work, move |socket, stop| {
             let broker = broker.clone();
             let notice = notice.clone();
-            async move { broker.serve(scope, notice, socket, stop).await }
+            let sandbox_line = sandbox_line.clone();
+            async move {
+                broker
+                    .serve(scope, notice, sandbox_line, socket, stop)
+                    .await
+            }
         })
     }
 }
@@ -910,6 +1072,32 @@ pub(crate) async fn read_frame<S: AsyncRead + Unpin>(
         .next_frame()
         .map_err(|_| UpstreamError::Framing)?
         .ok_or(UpstreamError::Framing)
+}
+
+/// The local door's coverage for one read (gortyn/6.4c, P6-22): the keys a
+/// standing record covers, the keys an allowance covers (`None` at `off`,
+/// where nothing is read), and whether the posture is advisory (`off` or
+/// `audit`: the broker then neither refuses for coverage, nor orders the
+/// listing, nor decorates a comment).
+struct DoorCoverage {
+    standing: Vec<Fingerprint>,
+    allowance: Option<Vec<Fingerprint>>,
+    advisory: bool,
+}
+
+impl DoorCoverage {
+    /// The broker's view, with the pointer a human-in-loop key's comment
+    /// carries for this sandbox.
+    fn view(&self, pointer: ApprovalPointer) -> Coverage<'_> {
+        Coverage {
+            keys: &self.standing,
+            advisory: self.advisory,
+            approval: self
+                .allowance
+                .as_deref()
+                .map(|keys| ApprovalKeys { keys, pointer }),
+        }
+    }
 }
 
 /// Whether a row's key-coverage check RAN — what the presence of
@@ -1055,6 +1243,11 @@ mod tests;
 
 #[cfg(test)]
 mod notice_tests;
+
+// gortyn/6.4c: the door goes live — P6-22's coverage table, P6-24 through the
+// door, and the door-level pins 6.4b owed.
+#[cfg(test)]
+mod approval_tests;
 
 #[cfg(all(test, unix))]
 mod forward_tests;

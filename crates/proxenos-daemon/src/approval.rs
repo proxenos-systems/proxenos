@@ -5,11 +5,10 @@
 //! screenless tier): the `[approval]` settings, the enrollment read, and the
 //! `proxenos-approval` helper runner.
 //!
-//! **Inert at gortyn/6.1.** The factor exists, ships and verifies, and nothing
-//! asks it: no verdict path calls the runner until the ask's lifecycle lands
-//! (6.4b) and the door routes to it (6.4c). What runs in production today is
-//! the settings' startup validation, on every platform, and one startup line
-//! naming the helper and the enrolled factor.
+//! **Live since gortyn/6.4c.** The local agent door asks through the ask's
+//! lifecycle (`grants::signing::ask`, gortyn/6.4b), which runs this runner;
+//! the sheet's text is `sheet`'s. At startup: the settings' validation, on
+//! every platform, and one line naming the helper and the enrolled factor.
 //!
 //! The request the factor signs and its verify are `proxenos_grants::approval`
 //! (pure); this module owns only the I/O around them.
@@ -18,19 +17,22 @@ use std::path::Path;
 
 use crate::config::ApprovalFileConfig;
 
-// Unix-only: uid and mode checks. Read in production only on macOS (the
-// startup line), so a Linux build compiles it for its tests alone until the
-// verdict entry takes the enrolled set (gortyn/6.4b).
+// Unix-only: uid and mode checks. Read per ask by the door's lifecycle; off
+// macOS no helper exists, so the read never runs there (the non-Mac stub).
 #[cfg(unix)]
 #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub(crate) mod enrollment;
-// Inert until gortyn/6.4b's lifecycle drives an ask through it; only
-// `resolve_helper_path` runs in production today (the startup line). Unix-only
-// like its one future caller, the sandbox agent door (`agent` is `cfg(unix)`;
-// Windows has no agent transport, so no ask can exist there).
+// The helper runner the ask's lifecycle drives. Unix-only like its one
+// caller, the sandbox agent door (`agent` is `cfg(unix)`; Windows has no
+// agent transport, so no ask can exist there). Off macOS parts of it are
+// unreachable (no helper resolves), hence the allow outside tests.
 #[cfg(unix)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod runner;
+// gortyn/6.4c (P6-24): the sheet's text, from the daemon's own records.
+// Unix-only like the runner that shows it.
+#[cfg(unix)]
+pub(crate) mod sheet;
 
 /// The only values `[approval] timeout_secs` may take (decision 6, O8). An
 /// enumerated set, not a range: an operator picks a posture, and a typo cannot
@@ -134,15 +136,15 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 
 /// One startup line: the effective timeout, where the helper was resolved,
 /// and what is enrolled. The operator's check that the factor is in place
-/// before the first ask exists (gortyn/6.5's enrollment step reads it).
+/// before the first ask (gortyn/6.5's enrollment step reads it). `helper` is
+/// the path the door will use, resolved ONCE by the caller.
 ///
 /// Off macOS there is no factor by construction (the non-Mac stub), and the
 /// line says so rather than reading a directory no helper could use.
-pub(crate) fn log_startup(settings: &Settings, state_dir: &Path) {
+pub(crate) fn log_startup(settings: &Settings, state_dir: &Path, helper: Option<&Path>) {
     #[cfg(target_os = "macos")]
     {
         let uid = rustix::process::geteuid().as_raw();
-        let helper = runner::resolve_helper_path();
         let read = enrollment::read_enrolled(&enrollment::factors_dir(state_dir), uid);
         for (path, why) in &read.rejected {
             tracing::warn!(
@@ -166,15 +168,15 @@ pub(crate) fn log_startup(settings: &Settings, state_dir: &Path) {
         tracing::info!(
             target: "approval",
             timeout_secs = settings.timeout_secs,
-            helper = %helper.as_deref().map_or_else(|| "(unresolved)".into(), |p| p.display().to_string()),
-            helper_present = helper.as_deref().is_some_and(Path::is_file),
+            helper = %helper.map_or_else(|| "(unresolved)".into(), |p| p.display().to_string()),
+            helper_present = helper.is_some_and(Path::is_file),
             factors = ?factors,
-            "runtime approval: nothing asks yet (gortyn/6.1, inert)"
+            "runtime approval: the local agent door asks for a sandbox allowed to ask"
         );
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = state_dir;
+        let _ = (state_dir, helper);
         tracing::info!(
             target: "approval",
             timeout_secs = settings.timeout_secs,

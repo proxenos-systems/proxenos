@@ -56,12 +56,28 @@ async fn broker(upstream: bool, mesh_configured: bool) -> (TempDir, AgentBroker)
         EnforcePosture::Off,
     ));
     let broker = AgentBroker {
-        capabilities: Arc::new(CapabilityEngineImpl::new(pool, audit.clone())),
+        capabilities: Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone())),
         shutdown: CancellationToken::new(),
         work: TaskTracker::new(),
         upstream: upstream.then(|| dir.path().join("upstream.sock")),
         mesh_configured,
         plane,
+        // gortyn/6.4c: no helper, so no factor — this door never asks.
+        approvals: Arc::new(crate::grants::signing::ask::Approvals::new(
+            &crate::approval::Settings { timeout_secs: 30 },
+            None,
+            dir.path(),
+            0,
+        )),
+        sheets: Arc::new(crate::approval::sheet::SheetSources::new(
+            proxenos_sandbox::SandboxStore::new(pool.clone()),
+            Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+                pool.clone(),
+                audit.clone(),
+            )),
+            Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
+            Vec::new(),
+        )),
         audit,
         pins: Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
     };
@@ -1186,7 +1202,9 @@ async fn a_door_at_on_with_no_grants_forwards_a_sign_and_relays_identities_unfil
     let stop = CancellationToken::new();
     let (broker, scope, child) = (rig.doors.broker.clone(), rig.scope, stop.clone());
     let notice = proxenos_sandbox::agent::RefusalNotice::slot().0;
-    let local_task = tokio::spawn(async move { broker.serve(scope, notice, socket, child).await });
+    let line = Arc::new(crate::grants::signing::ask::SandboxLine::new());
+    let local_task =
+        tokio::spawn(async move { broker.serve(scope, notice, line, socket, child).await });
     assert_eq!(exchange(&mut local, &rig.sign()).await, FAILURE_BYTES);
     stop.cancel();
     ends(local_task).await;

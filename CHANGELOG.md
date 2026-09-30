@@ -13,13 +13,37 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ### Added
 
+- **A sandbox's SSH signature can wait for your Touch ID (macOS).** When a
+  sandbox's agent asks this seat's own agent door to sign with a key that
+  only a human-in-loop grant (an "allowance", signed on the phone) covers,
+  and the sandbox may ask (its agent-brokering capability says `prompt` —
+  a recipe's `--agent-approval prompt`, or the same capability supplied at
+  a raw create), and a Touch ID factor is enrolled
+  (`proxenos-approval enroll`), and grant enforcement is `on`, proxd now
+  shows a Touch ID sheet instead of refusing. The sheet names what is being
+  signed (the destination by its host key in your own `known_hosts` or pin
+  store, the user or the git namespace), the sandbox and its recipe, the
+  key and the allowance; a touch signs, Cancel refuses
+  `approval_declined`, and no answer within `[approval] timeout_secs`
+  (default 30) refuses `approval_timeout`. Each ask spends one use of a
+  finite allowance, answered or not. Keys a standing grant covers sign as
+  before, with no sheet, and are listed first. At `audit` nothing is
+  shown: the sign proceeds and the chain records that it would have
+  asked; at `off` nothing changes. A sandbox that may not ask (the default
+  `deny`, or no enrolled factor, or a Linux seat) is refused
+  `prompt_unavailable` for such a key, and at `on` it is now listed to it
+  with the comment `proxenos: some uses may not be available to this
+  sandbox; why: /run/proxenos/agent-refusal` (`… may need human approval
+  …` where it can ask) so the refusal says where to look. Mounts that
+  forward to another seat are unchanged.
 - **A sandboxed agent can read why the brokered SSH agent refused it.** A
   sandbox whose agent socket this seat's own agent door serves (not a mount
   that forwards to another seat) now has `/run/proxenos/agent-refusal`: one
   line holding the door's latest refusal, whatever the reason —
   `proxenos-agent-refusal/1 at=<UTC second> reason=<registered reason>
-  key=<fingerprint of the key the request named, or -> timeout_secs=-
-  meaning="<fixed explanation>"`. The ssh-agent protocol's failure reply
+  key=<fingerprint of the key the request named, or -> timeout_secs=<the
+  approval timeout for a refused Touch ID ask, or -> meaning="<fixed
+  explanation>"`. The ssh-agent protocol's failure reply
   carries no text, so this file is how a harness learns, say, that no grant
   covers its key. Every field is a registered string or a fixed explanation;
   nothing the sandbox sent reaches the file except the fingerprint of the
@@ -31,13 +55,12 @@ it. The commit that bumps the workspace version moves those entries under a new
   the control channel and is written by the guest's entrypoint, so it needs
   a guest image built from this release; an older image logs the new frame
   and ignores it. Windows (HCS) sandboxes have no agent door and no file.
-- **Recipes carry an SSH-agent approval setting, `deny` by default — inert
-  until gortyn/phase-6 lands.** `recipe register --agent-approval prompt`
-  declares that the recipe's agent door may ask this seat's operator to
-  approve a signing request; `recipe get` and `recipe list` print it as
+- **Recipes carry an SSH-agent approval setting, `deny` by default.**
+  `recipe register --agent-approval prompt` declares that the recipe's
+  agent door may ask this seat's operator to approve a signing request
+  (the Touch ID entry above); `recipe get` and `recipe list` print it as
   `agent_approval`, and the agent-brokering capability a launch issues
-  carries the same setting. No door asks yet, so a `prompt` recipe behaves
-  exactly like a `deny` one. proxd refuses `prompt` on a recipe without
+  carries the same setting. proxd refuses `prompt` on a recipe without
   agent brokering or beside a forward target, and refuses a value it does
   not know. Existing recipes and capabilities read as `deny` and are
   unchanged byte for byte, so their content hashes do not move; the desktop
