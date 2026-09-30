@@ -8,6 +8,11 @@
 # `com.apple.security.virtualization` for AVF — must be signed on its own
 # first, then the app re-sealed over it.
 #
+# The runtime-approval helper (`proxenos-approval`, gortyn/phase-6) rides
+# beside proxd at Contents/MacOS/proxenos-approval — proxd finds it beside its
+# own resolved executable — and is signed in the same inside-out pass with
+# `--identifier proxenos-approval` and NO entitlements.
+#
 # Signing identity is `SIGN_IDENTITY` (default `-`, ad-hoc). The ad-hoc
 # build proves the bundle structure + helper plumbing locally; a real
 # Developer ID identity + notarization is the founder-in-the-loop step
@@ -86,6 +91,8 @@ notarize_dmg() {
 #    (see assets/macos-guest/build.sh — a devbox concern).
 echo "==> building proxd (release)"
 cargo build --release -p proxenos-daemon
+echo "==> building proxenos-approval (swiftc)"
+"${REPO_ROOT}/scripts/build-approval-helper-macos.sh"
 
 # 2. Stage proxd as the Tauri externalBin sidecar (triple-suffixed).
 echo "==> staging proxd sidecar"
@@ -128,6 +135,12 @@ if [[ -z "${APP}" || ! -d "${APP}" ]]; then
 fi
 echo "==> bundled app: ${APP}"
 
+# 3b. The approval helper, beside proxd. Copied in after `tauri build` (the
+#     bundle is re-sealed below, so the seal covers it) rather than declared
+#     as a second externalBin: Tauri would triple-suffix its source name, and
+#     the helper's FILE name is what the Touch ID sheet shows the operator.
+cp "${REPO_ROOT}/target/release/proxenos-approval" "${APP}/Contents/MacOS/proxenos-approval"
+
 # 4. Inside-out signing: nested proxd (with its entitlements) FIRST, then
 #    re-seal the app wrapper over it (no --deep — that would re-sign proxd
 #    WITHOUT the entitlements, the exact bug we are avoiding).
@@ -136,6 +149,10 @@ echo "==> signing proxd (virtualization entitlement)"
 # lockstep with scripts/codesign-proxd-macos.sh (one app to the keychain).
 codesign --force --options runtime --entitlements "${ENTITLEMENTS}" \
          --identifier proxd -s "${SIGN_IDENTITY}" "${APP}/Contents/MacOS/proxd"
+echo "==> signing proxenos-approval (no entitlements)"
+codesign --force --options runtime --identifier proxenos-approval \
+         -s "${SIGN_IDENTITY}" "${APP}/Contents/MacOS/proxenos-approval"
+"${REPO_ROOT}/scripts/check-approval-helper-macos.sh" "${APP}/Contents/MacOS/proxenos-approval"
 echo "==> re-sealing the app bundle"
 codesign --force --options runtime -s "${SIGN_IDENTITY}" "${APP}"
 echo "==> verifying the bundle seal"

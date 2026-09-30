@@ -18,6 +18,12 @@ prost.workspace = true
 # The record/set format, the verified types, and the class discriminants. This
 # crate owns everything the binding bytes mean; mesh-cert owns the bytes.
 proxenos-mesh-cert.workspace = true
+# The runtime-approval verify (gortyn/phase-6, `approval`): P-256 ECDSA over the
+# request with an enrolled factor's key, and SHA-256 for the request digest and
+# the factor fingerprint. Both already in this crate's graph through
+# proxenos-mesh-cert, which verifies grant sets the same way.
+p256.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 # `canonical_endpoint_host` (gortyn/1.1 Chunk E): the compose-side twin of the
 # daemon's `egress_endpoint_host` MUST normalize through the same parser, or
@@ -26,9 +32,6 @@ thiserror.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-# The external-seam round-trip proptest signs as the phone does: a raw P-256
-# signature over the seam's signing bytes, reattached via the assemblers.
-p256.workspace = true
 proptest.workspace = true
 # Test-only: reads the committed approval-render fixture (Chunk E) to
 # validate its INPUTS against the binding codecs.

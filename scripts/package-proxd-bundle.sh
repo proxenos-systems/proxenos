@@ -82,6 +82,13 @@ done
 [[ -n "$OS"   ]] || die "--os is required"
 [[ -n "$ARCH" ]] || die "--arch is required"
 [[ ${#BINARIES[@]} -gt 0 ]] || die "at least one --binary is required"
+# A macOS bundle carries the runtime-approval helper beside proxd
+# (gortyn/phase-6, P6-6): a seat installing one without it would have a factor
+# it cannot ask, and learn so only at the first ask.
+if [[ "$OS" == "macos" ]]; then
+    [[ " ${BINARIES[*]} " == *" proxenos-approval "* ]] \
+        || die "a macos bundle must carry --binary proxenos-approval (scripts/build-approval-helper-macos.sh builds it)"
+fi
 
 FROM="${FROM:-${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/release}"
 OUT="${OUT:-${REPO_ROOT}/dist}"
@@ -153,7 +160,10 @@ extra_sources=("${REPO_ROOT}/tools/selfhost/selfhost")
 if [[ "$OS" == "macos" ]]; then
     # Both halves of signing, or neither: the script alone resolves its
     # entitlements repo-relative and would fail on a checkout-free seat.
+    # The helper check rides along too: the codesign script runs it after
+    # signing the approval helper, and selfhost runs it on install.
     extra_sources+=("${REPO_ROOT}/scripts/codesign-proxd-macos.sh"
+                    "${REPO_ROOT}/scripts/check-approval-helper-macos.sh"
                     "${REPO_ROOT}/crates/proxenos-daemon/proxd.entitlements")
 fi
 extra_sources+=("${EXTRAS[@]+"${EXTRAS[@]}"}")

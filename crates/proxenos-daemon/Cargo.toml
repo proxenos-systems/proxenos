@@ -125,7 +125,8 @@ proxenos-backends.workspace = true
 proxenos-sandbox.workspace = true
 proxenos-ipc.workspace = true
 proxenos-types.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "sync"] }
+# `process`: the runtime-approval runner spawns `proxenos-approval` (gortyn/phase-6).
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "sync", "process"] }
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -171,6 +172,10 @@ rand_core.workspace = true
 # `tests/*_proptest.rs` because proxd is a BINARY crate and an integration
 # target cannot construct `KernelAgentHandler`; the table twin sits beside it.
 proptest.workspace = true
+# gortyn/phase-6 P6-1: the runner table signs as the factor does (P-256 over
+# the approval request) to prove the runner's `ok` composes with the verify.
+# Already in the shipped graph via proxenos-grants; dev-only as a direct edge.
+p256.workspace = true
 
 # Phase 12 (M12.5b slice F): the Windows daemon e2e launches a console helper
 # child alongside proxd (the split's separate privileged process) and resolves

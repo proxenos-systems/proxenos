@@ -16,9 +16,17 @@
 # what makes that hold across differently-named builds). Full Developer ID signing for
 # release/notarization remains a separate release-engineering item.
 #
+# It also signs the runtime-approval helper, `proxenos-approval`, when one sits
+# beside the daemon (gortyn/phase-6, P6-6) — or at HELPER_PATH when given: the
+# same identity, `--identifier proxenos-approval`, the hardened runtime, and NO
+# entitlements. proxd finds the helper beside its own resolved executable, so
+# "beside" is exactly where every channel puts it. A daemon with no helper
+# beside it (a test binary, a pre-helper build) signs alone.
+#
 # Usage:
-#   scripts/codesign-proxd-macos.sh                 # signs target/release/proxd
-#   scripts/codesign-proxd-macos.sh PATH            # signs PATH instead
+#   scripts/codesign-proxd-macos.sh                 # signs target/release/proxd (+ its helper)
+#   scripts/codesign-proxd-macos.sh PATH            # signs PATH instead (+ the helper beside it)
+#   scripts/codesign-proxd-macos.sh PATH HELPER     # signs PATH and the helper at HELPER
 #   PROFILE=debug scripts/codesign-proxd-macos.sh   # signs target/debug/proxd
 #   PROXD_SIGN_ID="Developer ID Application: ..." \
 #     scripts/codesign-proxd-macos.sh               # stable identity, no keychain re-prompts
@@ -76,5 +84,31 @@ codesign \
     "${BINARY}"
 
 echo "codesign-proxd-macos.sh: signed ${BINARY} (identity: ${SIGN_ID})"
+# Explicit, not left to being the script's last command (which is how a
+# missing entitlement used to fail the run before the helper step followed).
 codesign -d --entitlements - "${BINARY}" 2>&1 | grep -F com.apple.security.virtualization >/dev/null \
-    && echo "codesign-proxd-macos.sh: verified com.apple.security.virtualization entitlement present"
+    || { echo "codesign-proxd-macos.sh: ${BINARY} lacks com.apple.security.virtualization" >&2; exit 1; }
+echo "codesign-proxd-macos.sh: verified com.apple.security.virtualization entitlement present"
+
+# The approval helper. Its identifier is pinned for the reason proxd's is, and
+# one more: the biometric domain-state hash the helper checks at every ask is
+# salted by the code identifier, so a helper signed under another identifier
+# would read every enrollment as a changed finger set (6.0, G2). No
+# entitlements: the helper uses none.
+HELPER="${2:-$(dirname "${BINARY}")/proxenos-approval}"
+if [[ -n "${2:-}" && ! -f "${HELPER}" ]]; then
+    echo "codesign-proxd-macos.sh: helper not found at ${HELPER}" >&2
+    exit 1
+fi
+if [[ -f "${HELPER}" ]]; then
+    codesign \
+        --sign "${SIGN_ID}" \
+        --identifier proxenos-approval \
+        --force \
+        --options runtime \
+        "${HELPER}"
+    # Beside this script in a checkout, and in a macOS bundle alike.
+    "$(dirname "${BASH_SOURCE[0]}")/check-approval-helper-macos.sh" "${HELPER}" >/dev/null \
+        || { echo "codesign-proxd-macos.sh: the signed helper fails its check: ${HELPER}" >&2; exit 1; }
+    echo "codesign-proxd-macos.sh: signed ${HELPER} (identity: ${SIGN_ID})"
+fi

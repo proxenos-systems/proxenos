@@ -128,3 +128,16 @@ fixtures or consolidate the requirements onto different records.
   requires exactly three records in a fixed order. Boundary behaviour remains
   covered in-code by
   `the_set_record_ceiling_holds_at_both_edges_at_mint_and_at_verify`.
+
+## The approval request vector (gortyn/phase-6, P6-2)
+
+`approval-cryptokit-v1.json` is the `approval_table` fixture's `ssh-sign`
+request. It was built INDEPENDENTLY in Swift from the layout
+`proxenos_grants::approval::ApprovalRequest::ssh_sign` documents, then signed
+by CryptoKit's `P256.Signing` with a fixed software key. That is the API the
+helper's Secure Enclave key shares (`rawRepresentation`, SHA-256 prehash).
+`a_cryptokit_signature_over_the_swift_built_request_verifies` requires the
+Rust builder to produce the same bytes, and requires `p256` to accept the
+signature. The generator is `approval-cryptokit-v1.swift`. CryptoKit's ECDSA
+is randomized, so regenerating it changes `signature_hex`, but never
+`request_hex` or `public_key_hex`.

@@ -29,6 +29,7 @@
 
 #![deny(missing_docs)]
 
+pub mod approval;
 pub mod binding;
 pub mod ledger;
 pub mod verify;
