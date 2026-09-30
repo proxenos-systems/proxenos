@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# Build `proxenos-approval`, the runtime-approval factor's helper
+# (gortyn/phase-6, P6-6), with the Command Line Tools' swiftc — no Xcode
+# project (6.0, G8) — and sign it AD-HOC with the pinned identifier, so the
+# binary is well-formed before any seat re-signs it with its own identity.
+#
+# Usage:
+#   scripts/build-approval-helper-macos.sh            # -> ${CARGO_TARGET_DIR:-target}/${PROFILE:-release}/proxenos-approval
+#   scripts/build-approval-helper-macos.sh OUT_PATH   # -> OUT_PATH (its file name must be proxenos-approval)
+#
+# The file is named exactly `proxenos-approval` wherever it lands: macOS
+# shows the helper's FILE name on the Touch ID sheet ("proxenos-approval is
+# trying to ..."), so a stamp never goes into the name (6.0, G1). proxd finds
+# it beside its own resolved executable, so a dev build's helper sits beside
+# target/<profile>/proxd.
+#
+# The identifier is pinned for a second reason: the biometric domain-state hash
+# the helper compares at every ask is salted by the code identifier, so every
+# channel must sign `--identifier proxenos-approval` or an enrollment made
+# under one channel reads as a changed finger set under another (6.0, G2).
+
+set -euo pipefail
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+    echo "build-approval-helper-macos.sh: skipping (not on macOS)" >&2
+    exit 0
+fi
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROFILE="${PROFILE:-release}"
+OUT="${1:-${CARGO_TARGET_DIR:-${REPO_ROOT}/target}/${PROFILE}/proxenos-approval}"
+
+[[ "$(basename "$OUT")" == proxenos-approval ]] \
+    || { echo "build-approval-helper-macos.sh: the output must be named proxenos-approval (got $(basename "$OUT"))" >&2; exit 1; }
+command -v swiftc >/dev/null 2>&1 \
+    || { echo "build-approval-helper-macos.sh: swiftc not found — install the Command Line Tools (xcode-select --install)" >&2; exit 1; }
+
+# The host's architecture: the helper runs beside a proxd built for the same
+# host. macOS 14 is the app's floor (tauri.conf.json minimumSystemVersion).
+TARGET="$(uname -m)-apple-macos14.0"
+mkdir -p "$(dirname "$OUT")"
+# Built to a temp name and renamed: a running proxd may have this path's
+# helper mid-ask, and rename leaves its inode alone.
+TMP="$(dirname "$OUT")/.proxenos-approval.build.$$"
+trap 'rm -f "$TMP"' EXIT
+swiftc -O -swift-version 6 -target "$TARGET" \
+    "${REPO_ROOT}/macos/proxenos-approval/main.swift" -o "$TMP"
+codesign --force --sign - --identifier proxenos-approval --options runtime "$TMP"
+mv -f "$TMP" "$OUT"
+trap - EXIT
+
+"${REPO_ROOT}/scripts/check-approval-helper-macos.sh" "$OUT"
+echo "build-approval-helper-macos.sh: built ${OUT} (${TARGET}, ad-hoc)"
