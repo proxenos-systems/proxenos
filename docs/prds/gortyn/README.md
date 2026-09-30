@@ -205,7 +205,7 @@ a requester shape — a sandbox on the seat itself signing for a fleet hop —
 that the live channel's prompt should be designed with in hand, the
 2026-09-17 argument again.
 
-### gortyn/phase-6 — Touch ID runtime approval on a local Mac — **PLANNED** ([PRD](phase-6-touch-approval.md))
+### gortyn/phase-6 — Touch ID runtime approval on a local Mac — **PLANNED** ([PRD](phase-6-touch-approval.md); 6.4b + 6.4c's [code security review](phase-6-code-security-review.md))
 
 A sandbox's brokered signature can wait for the operator's finger:
 - the phone signs a budgeted `human_in_loop` `ssh-signing` record — an

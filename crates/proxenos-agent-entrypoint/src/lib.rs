@@ -14,7 +14,10 @@
 //! [`AGENT_REFUSAL_FILENAME`], so `proxenos-sandbox`
 //! can dev-depend on it for lockstep tests without pulling this crate's
 //! Linux-only dependencies (landlock / seccompiler / prost) into its own
-//! build.
+//! build. On Linux it also exports the `/run/proxenos` writer
+//! (`publish_run_file`, hidden from the docs), for ONE test there: the
+//! guest run dir's tmpfs size is pinned against this writer's own page use,
+//! not a model of it.
 //!
 //! Everything that touches those dependencies stays behind
 //! `#[cfg(target_os = "linux")]`, so the library still compiles on macOS
@@ -367,3 +370,14 @@ mod seccomp_filter;
 /// other targets. Defined in the crate's `linux` module.
 #[cfg(target_os = "linux")]
 pub use linux::run;
+
+/// The ONE writer for every file the daemon publishes into a VM guest's
+/// `/run/proxenos` (tags 17 and 18), exported for `proxenos-sandbox`'s
+/// sizing test only (the gortyn/phase-6 security review's S8): the guest run
+/// dir's tmpfs is sized for the largest client files plus a notice REWRITE,
+/// whose staging sibling holds a page beside the old notice until the
+/// rename, and the test runs this writer at exactly that size. Nothing else
+/// outside the crate calls it.
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use linux::publish_run_file;

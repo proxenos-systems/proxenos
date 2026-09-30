@@ -127,7 +127,9 @@ fn the_rendering_rule_admits_exactly_the_conservative_set() {
 // ============================================================================
 
 /// The PRD's drafted sheet, verbatim (§The normative surface, as 6.0's G1
-/// amended it: no final period — macOS adds its own).
+/// amended it: no final period — macOS adds its own; and as the security
+/// review's S3 amended it: the shown recipe name carries its stored
+/// content-hash prefix).
 #[test]
 fn the_drafted_sheet_is_the_prds_text() {
     let f = facts(
@@ -137,9 +139,9 @@ fn the_drafted_sheet_is_the_prds_text() {
     assert_eq!(
         text(&f, "github-push-mac-dev", false),
         format!(
-            "sign in to github.com as \"git\" for sandbox \"demo-agent\" (recipe claude-code) \
-             with key {} — one signature; this ask uses one use of allowance \
-             \"github-push-mac-dev\"",
+            "sign in to github.com as \"git\" for sandbox \"demo-agent\" \
+             (recipe claude-code #3f9a1c2d4e5f…) with key {} — one signature; this ask uses \
+             one use of allowance \"github-push-mac-dev\"",
             short(&fp(1))
         )
     );
@@ -168,7 +170,7 @@ fn the_sheet_table() {
             true,
             format!(
                 "sign in to github.com as \"git\" (any user permitted) for sandbox \
-                 \"demo-agent\" (recipe claude-code){}",
+                 \"demo-agent\" (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
         ),
@@ -183,7 +185,7 @@ fn the_sheet_table() {
             true,
             format!(
                 "sign a git commit (namespace \"git\") for sandbox \"demo-agent\" \
-                 (recipe claude-code){}",
+                 (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
         ),
@@ -197,7 +199,8 @@ fn the_sheet_table() {
             ),
             false,
             format!(
-                "sign with namespace \"file\" for sandbox \"demo-agent\" (recipe claude-code){}",
+                "sign with namespace \"file\" for sandbox \"demo-agent\" \
+                 (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
         ),
@@ -210,7 +213,7 @@ fn the_sheet_table() {
             false,
             format!(
                 "sign in to seat 8c1f…e2 as \"dustin\" for sandbox \"demo-agent\" \
-                 (recipe claude-code){}",
+                 (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
         ),
@@ -223,7 +226,7 @@ fn the_sheet_table() {
             false,
             format!(
                 "sign in to a host with host key {} as \"git\" for sandbox \"demo-agent\" \
-                 (recipe claude-code){}",
+                 (recipe claude-code #3f9a1c2d4e5f…){}",
                 short(&host_key),
                 tail("a")
             ),
@@ -237,7 +240,7 @@ fn the_sheet_table() {
             false,
             format!(
                 "sign in to an unidentified host as \"git\" for sandbox \"demo-agent\" \
-                 (recipe claude-code){}",
+                 (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
         ),
@@ -349,7 +352,7 @@ fn hostile_names_render_as_their_fallbacks() {
         );
         assert!(
             label.contains(&format!(
-                "for sandbox {SANDBOX_PREFIX} (recipe claude-code)"
+                "for sandbox {SANDBOX_PREFIX} (recipe claude-code #3f9a1c2d4e5f…)"
             )),
             "{bad:?}: {label}"
         );
@@ -381,6 +384,82 @@ fn hostile_names_render_as_their_fallbacks() {
             assert!(!rendered.contains(bad), "{bad:?} reached the sheet");
         }
     }
+}
+
+/// The trusted recipe's content hash, and another recipe's (S3, S14).
+const TRUSTED_HASH: &str = "3f9a1c2d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9";
+const OTHER_HASH: &str = "9e8d7c6b5a4f30211203f4e5d6c7b8a90a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
+/// A launched sandbox's sheet (label `recipe:<name>`, as `recipe_launch` sets
+/// it) for `recipe`.
+fn launched_sheet(recipe: RecipeFacts) -> String {
+    text(
+        &facts(
+            row("recipe:claude-code", recipe),
+            login(DestinationFacts::Named("github.com".into()), "git"),
+        ),
+        "a",
+        false,
+    )
+}
+
+fn current_with(name: &str, hash: &str) -> RecipeFacts {
+    RecipeFacts::Current {
+        hash: hash.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+/// The security review's S3: the rule admits ASCII look-alikes, case
+/// variants and reused names — every one of these passes it — so a SHOWN
+/// recipe name carries its stored content-hash prefix, the one part of the
+/// text an agent that registers recipes does not choose. A look-alike, a case
+/// variant and another recipe reusing the trusted name each differ from the
+/// trusted recipe's sheet in that part. Splice: showing the name alone turns
+/// this red (the reused name renders the trusted sheet byte for byte).
+#[test]
+fn the_recipe_hash_is_the_unforgeable_part() {
+    let trusted = launched_sheet(current_with("claude-code", TRUSTED_HASH));
+    assert!(
+        trusted.contains("(recipe claude-code #3f9a1c2d4e5f…)"),
+        "{trusted}"
+    );
+    for (what, name) in [
+        ("an ASCII look-alike", "cIaude-code"),
+        ("a case variant", "Claude-code"),
+        ("the trusted name, reused by another recipe", "claude-code"),
+    ] {
+        assert_eq!(
+            shown(name, RECIPE_CAP),
+            Some(name),
+            "{what} passes the rule"
+        );
+        let imitation = launched_sheet(current_with(name, OTHER_HASH));
+        assert!(
+            imitation.contains(&format!("(recipe {name} #9e8d7c6b5a4f…)")),
+            "{what}: {imitation}"
+        );
+        assert!(!imitation.contains("3f9a1c2d4e5f"), "{what}: {imitation}");
+        assert_ne!(imitation, trusted, "{what}");
+    }
+}
+
+/// The security review's S14: `unknown` passes the rule, so a recipe named
+/// `unknown` must never render the words of the `recipe unknown` fallback (a
+/// store read that failed). Splice: showing the name alone turns this red.
+#[test]
+fn a_recipe_named_unknown_never_reads_as_the_read_failure() {
+    let fallback = launched_sheet(RecipeFacts::Unknown {
+        hash: TRUSTED_HASH.to_owned(),
+    });
+    assert!(fallback.contains("(recipe unknown) with key"), "{fallback}");
+    let named = launched_sheet(current_with("unknown", OTHER_HASH));
+    assert!(
+        named.contains("(recipe unknown #9e8d7c6b5a4f…) with key"),
+        "{named}"
+    );
+    assert!(!named.contains("(recipe unknown)"), "{named}");
+    assert_ne!(named, fallback);
 }
 
 // ============================================================================
@@ -652,7 +731,10 @@ struct Rig {
     sources: SheetSources,
     recipes: Arc<Recipes>,
     pins: Arc<proxenos_kernel::ssh::SshPinStore>,
+    /// The operator's own store, first in lookup order (`~/.ssh/known_hosts`).
     known_hosts: PathBuf,
+    /// The system store, after it (`/etc/ssh/ssh_known_hosts`).
+    system_known_hosts: PathBuf,
     pool: sqlx::SqlitePool,
     /// The owner and the session every seeded sandbox names.
     user: String,
@@ -669,11 +751,16 @@ impl Rig {
         let recipes = Arc::new(Recipes::default());
         let pins = Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path()));
         let known_hosts = dir.path().join("known_hosts");
+        let system_known_hosts = dir.path().join("ssh_known_hosts");
         let sources = SheetSources::new(
             proxenos_sandbox::SandboxStore::new(pool.clone()),
             recipes.clone(),
             pins.clone(),
-            vec![dir.path().join("absent"), known_hosts.clone()],
+            vec![
+                dir.path().join("absent"),
+                known_hosts.clone(),
+                system_known_hosts.clone(),
+            ],
         );
         let now = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
@@ -692,6 +779,7 @@ impl Rig {
             recipes,
             pins,
             known_hosts,
+            system_known_hosts,
             pool,
             user,
             session,
@@ -757,8 +845,8 @@ fn sshsig<'a>(key_fp: &'a str) -> SelfSeatSign<'a> {
 /// says "no recipe" beside its label and id prefix; a recipe launched and
 /// then REPLACED by a same-named recipe (or removed) shows its STORED hash's
 /// prefix, never the name the store holds now; the recipe still current is
-/// named by its hash. Splice: looking the recipe up by name turns the
-/// replaced case red.
+/// named by its hash, and shown with that hash's prefix (S3). Splice: looking
+/// the recipe up by name turns the replaced case red.
 #[tokio::test]
 async fn a_recipe_is_named_only_by_its_stored_hash() {
     let rig = Rig::new().await;
@@ -782,8 +870,11 @@ async fn a_recipe_is_named_only_by_its_stored_hash() {
     assert!(
         rig.sheet(sandbox, sshsig(&key_fp), false)
             .await
-            .contains("for sandbox \"demo-agent\" (recipe claude-code)"),
-        "the current recipe, by its hash"
+            .contains(&format!(
+                "for sandbox \"demo-agent\" (recipe claude-code #{}…)",
+                &launched_hash[..12]
+            )),
+        "the current recipe, by its hash, its name beside the stored hash's prefix"
     );
 
     let replaced = recipe("claude-code", "2");
@@ -824,6 +915,14 @@ async fn a_recipe_is_named_only_by_its_stored_hash() {
 /// The destination by the PROVED host key: the pin store's seat first, then
 /// the operator's `known_hosts` (a missing file skipped), then the host key;
 /// an `@revoked` key is named by nothing.
+///
+/// The trust stores are read as ONE store, the way the guest's derived
+/// `known_hosts` applies them (the security review's S2): an `@revoked` line
+/// in EITHER file names nothing, in both file orders; unrevoked, the first
+/// file that names the key names it; and a file past the cap names nothing,
+/// even with the name at its top — a revocation past a silent cut would go
+/// unseen. Splices: returning on the first file's name, or reading a file
+/// cut at the cap as if whole, each turn this red.
 #[tokio::test]
 async fn the_destination_comes_from_the_operators_stores_by_host_key() {
     let rig = Rig::new().await;
@@ -871,6 +970,81 @@ async fn the_destination_comes_from_the_operators_stores_by_host_key() {
             short(&host_fp)
         ),
         "a revoked key is named by nothing"
+    );
+
+    let unnamed = format!(
+        "sign in to a host with host key {} as \"git\"",
+        short(&host_fp)
+    );
+    let named = line("github.com", 9);
+    let revoked = format!("@revoked {}", line("*", 9));
+    for (what, user_store, system_store) in [
+        (
+            "a name in the operator's store, revoked in the system's",
+            &named,
+            &revoked,
+        ),
+        (
+            "revoked in the operator's store, a name in the system's",
+            &revoked,
+            &named,
+        ),
+    ] {
+        std::fs::write(&rig.known_hosts, user_store).unwrap();
+        std::fs::write(&rig.system_known_hosts, system_store).unwrap();
+        assert_eq!(
+            head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+            unnamed,
+            "{what}"
+        );
+    }
+
+    std::fs::write(&rig.known_hosts, line("github.com", 9)).unwrap();
+    std::fs::write(&rig.system_known_hosts, line("gitlab.example.com", 9)).unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        "sign in to github.com as \"git\"",
+        "unrevoked: the first store that names the key"
+    );
+    std::fs::write(&rig.known_hosts, line("other.example.com", 8)).unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        "sign in to gitlab.example.com as \"git\"",
+        "a later store names a key the first does not"
+    );
+
+    // The name at the top, a comment filling the file to exactly the cap:
+    // read whole, named. One byte more and the file names nothing — in
+    // either store, whichever store holds the name.
+    let at_cap = {
+        let mut text = format!("{}\n#", line("github.com", 9));
+        let cap = usize::try_from(MAX_KNOWN_HOSTS_BYTES).unwrap();
+        text.push_str(&"x".repeat(cap - text.len()));
+        text
+    };
+    std::fs::write(&rig.system_known_hosts, "").unwrap();
+    std::fs::write(&rig.known_hosts, &at_cap).unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        "sign in to github.com as \"git\"",
+        "a store of exactly the cap is read whole"
+    );
+    std::fs::write(&rig.known_hosts, format!("{at_cap}x")).unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        unnamed,
+        "a store past the cap names nothing"
+    );
+    std::fs::write(&rig.known_hosts, line("github.com", 9)).unwrap();
+    std::fs::write(
+        &rig.system_known_hosts,
+        format!("#{}", "x".repeat(at_cap.len())),
+    )
+    .unwrap();
+    assert_eq!(
+        head(&rig.sheet(sandbox, login(&key_fp, &host_fp), false).await),
+        unnamed,
+        "a later store past the cap: its unseen tail could revoke the first's name"
     );
 
     let seat = "8c1f0000-0000-4000-8000-0000000000e2";

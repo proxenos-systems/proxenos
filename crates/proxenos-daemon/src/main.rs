@@ -218,9 +218,9 @@ async fn main() -> anyhow::Result<()> {
 
     // gortyn/phase-6 (P6-5): the `[approval]` table, validated on EVERY platform
     // before any state is touched, like `[grants]` above — an out-of-set
-    // timeout refuses startup naming the key and the set. Nothing asks yet
-    // (gortyn/6.1); the line records the helper and the factor for the
-    // operator.
+    // timeout refuses startup naming the key and the set. The door asks since
+    // gortyn/6.4c; the startup line states what the resolved posture does with
+    // an ask, and records the helper and the factor for the operator.
     let approval_settings = approval::Settings::resolve(launch.approval.as_ref())?;
     // gortyn/6.4c: the helper the local agent door runs, resolved ONCE here —
     // re-resolving later could follow a swapped selfhost `current` link to
@@ -229,7 +229,12 @@ async fn main() -> anyhow::Result<()> {
     let approval_helper = approval::runner::resolve_helper_path();
     #[cfg(not(unix))]
     let approval_helper: Option<std::path::PathBuf> = None;
-    approval::log_startup(&approval_settings, &state_dir, approval_helper.as_deref());
+    approval::log_startup(
+        &approval_settings,
+        &state_dir,
+        approval_helper.as_deref(),
+        grant_settings.posture,
+    );
 
     let store = Store::open(&state_dir)
         .await

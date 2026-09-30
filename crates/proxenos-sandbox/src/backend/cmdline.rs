@@ -574,7 +574,9 @@ mod tests {
     /// The AVF line is byte-for-byte the one a live guest booted with: the
     /// `/proc/cmdline` of a seeded-`claude-code`-shaped sandbox on mac-dev
     /// (2026-09-24, 1,120 bytes), with its random sandbox id and nonce
-    /// swapped for the placeholders.
+    /// swapped for the placeholders — and the run dir's tmpfs size swapped
+    /// for today's constant, which the security review's S8 raised by two
+    /// pages after that boot (the same eight digits, so the length holds).
     #[test]
     fn the_macos_vm_line_is_the_one_a_live_guest_booted() {
         let observed = "proxenos.sandbox_id=38745f3c-7b3f-4c67-878e-a7a545405a77 proxenos.nonce=d5d4b76695fc1ef479ad8d712b2ac1646d559ea806a39b625ab81777b4fa9949 proxenos.transport=vsock console=hvc0 root=/dev/vda ro init=/sbin/proxenos-init proxenos.env.0=ANTHROPIC_BASE_URL=http://127.0.0.1:52002 proxenos.env.1=ANTHROPIC_API_KEY=proxenos-keyless-local proxenos.env.2=ANTHROPIC_MODEL=m proxenos.env.3=HOME=/harness proxenos.env.4=TMPDIR=/harness proxenos.env.5=npm_config_prefix=/harness/.npm-global proxenos.env.6=PATH=/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin proxenos.env.7=PROXENOS_EGRESS_PROXY=127.0.0.2:3128 proxenos.env.8=http_proxy=http://127.0.0.2:3128 proxenos.env.9=https_proxy=http://127.0.0.2:3128 proxenos.env.10=HTTP_PROXY=http://127.0.0.2:3128 proxenos.env.11=HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.12=NO_PROXY=localhost,127.0.0.1,::1 proxenos.env.13=no_proxy=localhost,127.0.0.1,::1 proxenos.env.14=PROXENOS_INFERENCE_LISTEN=127.0.0.1:52002 proxenos.mount.0=proxenos_mount_0:/workspace:rw proxenos.mount.1=proxenos_mount_1:/harness:rw proxenos.tmpfs.0=/run/proxenos:16785408"
@@ -585,6 +587,13 @@ mod tests {
             .replace(
                 "d5d4b76695fc1ef479ad8d712b2ac1646d559ea806a39b625ab81777b4fa9949",
                 &"ff".repeat(32),
+            )
+            .replace(
+                "proxenos.tmpfs.0=/run/proxenos:16785408",
+                &format!(
+                    "proxenos.tmpfs.0=/run/proxenos:{}",
+                    super::super::GUEST_RUN_DIR_TMPFS_BYTES
+                ),
             );
         assert_eq!(observed.len(), 1120);
         let built = guest_kernel_cmdline(
@@ -608,7 +617,7 @@ mod tests {
         assert!(fc.ends_with(
             "proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw \
              proxenos.mount9p.1=52004:proxenos_share_1:/harness:rw \
-             proxenos.tmpfs.0=/run/proxenos:16785408"
+             proxenos.tmpfs.0=/run/proxenos:16793600"
         ));
 
         let win = guest_kernel_cmdline(GuestCmdlineShape::WindowsVm, &spec, EGRESS_AND_INFERENCE)

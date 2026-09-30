@@ -17,14 +17,15 @@
 //! byte the guest sent, except the user and the namespace the verdict itself
 //! judged:
 //! - the label and the recipe's STORED content hash: the sandbox's row;
-//! - the recipe's name: the recipe store, looked up by that hash. A recipe
-//!   since removed or replaced shows the stored hash's prefix, never the name
-//!   of whatever the store holds now (Q05); a raw-created sandbox shows
-//!   "no recipe";
+//! - the recipe's name: the recipe store, looked up by that hash, and shown
+//!   beside that hash's prefix. A recipe since removed or replaced shows the
+//!   stored hash's prefix alone, never the name of whatever the store holds
+//!   now (Q05); a raw-created sandbox shows "no recipe";
 //! - the destination: the PROVED host key's seat in the pin store, else a
 //!   plain name the operator's own `known_hosts` gives that key (the trust
-//!   stores every backend derives a guest's `known_hosts` from), else the
-//!   host key itself;
+//!   stores every backend derives a guest's `known_hosts` from, read whole
+//!   and as one store: an `@revoked` line in any of them names nothing),
+//!   else the host key itself;
 //! - the allowance: the one the spend chose (Q04), known only after the
 //!   spend — so a [`SheetDraft`] is FINISHED then, synchronously.
 //!
@@ -32,11 +33,19 @@
 //! [`SheetDraft::from_facts`] is its one application): a name is shown only if
 //! it is 1 to `cap` characters from `[A-Za-z0-9._:@+/=_-]` — no space, quote,
 //! bracket, control or non-ASCII character, so no name can imitate the
-//! sheet's own wording, or a trusted name with a look-alike glyph. A name
-//! that fails is replaced by its record's short unforgeable id (the sandbox
-//! id's prefix, the recipe's content-hash prefix, the host key), or — a user,
-//! a namespace — by a fixed placeholder. A user the spent allowance does not
-//! pin (`any_user`) is the guest's choice, and the sheet says so.
+//! sheet's own wording, and no non-ASCII look-alike glyph reaches it. A name that
+//! fails is replaced by its record's short unforgeable id (the sandbox id's
+//! prefix, the recipe's content-hash prefix, the host key), or — a user, a
+//! namespace — by a fixed placeholder. A user the spent allowance does not pin
+//! (`any_user`) is the guest's choice, and the sheet says so.
+//!
+//! The rule cannot stop an ASCII look-alike (`cIaude-code` for `claude-code`),
+//! a case variant, or a name reused by another recipe, and a recipe name is
+//! what an agent that can register recipes chooses. So a SHOWN recipe name
+//! always carries its stored content-hash prefix beside it (`recipe
+//! claude-code #3f9a1c2d4e5f…`; the security review's S3): a look-alike or a
+//! reused name differs from the trusted text in a part no agent chooses, and a
+//! recipe named `unknown` never reads as the `recipe unknown` fallback (S14).
 //!
 //! **The length** (Q2): macOS shows at most 512 characters of the reason and
 //! cuts the rest with no marker (6.0, G1). Every string is capped so that the
@@ -69,14 +78,16 @@ const NAMESPACE_CAP: usize = 32;
 /// The grant-id grammar's own ceiling, so a canonical id always shows whole.
 const ALLOWANCE_CAP: usize = proxenos_mesh_cert::GRANT_MAX_ID_BYTES;
 
-/// How much of a recipe's content hash a fallback shows: 48 bits, so an agent
-/// that can register recipes cannot grind one whose prefix reads as another's.
+/// How much of a recipe's content hash the sheet shows — beside a shown name,
+/// or in place of a name that fails the rule: 48 bits, so an agent that can
+/// register recipes cannot grind one whose prefix reads as another's.
 const RECIPE_HASH_PREFIX: usize = 12;
 /// How much of the sandbox id a fallback shows. The id is the daemon's random
 /// v4 uuid; no agent chooses it.
 const SANDBOX_ID_PREFIX: usize = 8;
 
-/// The most of one `known_hosts` file the destination lookup reads.
+/// The most of one `known_hosts` file the destination lookup reads. A longer
+/// file names nothing (`SheetSources::destination`).
 const MAX_KNOWN_HOSTS_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The one rendering rule (O3): `s` if it is 1 to `cap` characters, every one
@@ -248,6 +259,17 @@ impl SheetSources {
 
     /// The proved host key's name: a fleet seat the pin store pins it to,
     /// else a plain name the operator's `known_hosts` gives it.
+    ///
+    /// The trust stores are ONE store, as the guest's derived `known_hosts`
+    /// is (the backends concatenate the same files and apply revocations
+    /// store-wide): EVERY listed file is read before anything is decided, an
+    /// `@revoked` line for the key in ANY file names nothing, and otherwise
+    /// the first file in lookup order that names the key names it. A file
+    /// longer than the cap is never cut silently: a revocation past the cut
+    /// could not be seen, so an oversize file names nothing for every key —
+    /// an unprocessed revocation never widens trust (the derivation's own
+    /// rule). A file that is missing or unreadable is skipped, as the
+    /// derivation treats it as empty.
     async fn destination(&self, fp: &str) -> DestinationFacts {
         let Ok(fp) = Fingerprint::parse(fp) else {
             // Off the grammar the broker produces: named by nothing.
@@ -257,29 +279,39 @@ impl SheetSources {
         let known_hosts = self.known_hosts.clone();
         let host_key = fp.as_str().to_owned();
         let lookup = move || {
+            let unnamed = || DestinationFacts::HostKey(fp.as_str().to_owned());
             if let Ok(Some(seat)) = pins.device_for_hostkey(&fp) {
                 return DestinationFacts::Seat(seat);
             }
+            let mut named = None;
             for path in &known_hosts {
                 let Ok(file) = std::fs::File::open(path) else {
                     continue;
                 };
+                // One byte past the cap, so a cut is seen rather than taken
+                // for the end of the file.
                 let mut bytes = Vec::new();
                 if file
-                    .take(MAX_KNOWN_HOSTS_BYTES)
+                    .take(MAX_KNOWN_HOSTS_BYTES + 1)
                     .read_to_end(&mut bytes)
                     .is_err()
                 {
                     continue;
                 }
+                if bytes.len() as u64 > MAX_KNOWN_HOSTS_BYTES {
+                    return unnamed();
+                }
                 match known_host_name(&String::from_utf8_lossy(&bytes), &fp) {
-                    KnownHost::Named(name) => return DestinationFacts::Named(name),
-                    // The operator revoked this key: no name vouches for it.
-                    KnownHost::Revoked => break,
+                    // The operator revoked this key: no name vouches for it,
+                    // whichever file holds the name.
+                    KnownHost::Revoked => return unnamed(),
+                    KnownHost::Named(name) => {
+                        named.get_or_insert(name);
+                    }
                     KnownHost::Unknown => {}
                 }
             }
-            DestinationFacts::HostKey(fp.as_str().to_owned())
+            named.map_or_else(unnamed, DestinationFacts::Named)
         };
         tokio::task::spawn_blocking(lookup)
             .await
@@ -425,7 +457,7 @@ impl SheetDraft {
                 let label = shown(label, LABEL_CAP);
                 let recipe = match recipe {
                     RecipeFacts::Current { hash, name } => match shown(name, RECIPE_CAP) {
-                        Some(name) => format!("recipe {name}"),
+                        Some(name) => format!("recipe {name} #{}…", prefix(hash)),
                         None => format!("recipe #{}…", prefix(hash)),
                     },
                     RecipeFacts::Gone { hash } => format!("recipe #{}…", prefix(hash)),

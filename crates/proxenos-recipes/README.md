@@ -14,12 +14,20 @@ resolves a stored recipe + launch-time params into the existing
 `NetworkPolicy` capabilities the recipe declares before calling create.
 
 The `agent_brokering` declaration defaults to false. Opting in makes launch
-pre-issue the presence-only `AgentBrokering` capability and resolve an
-`AgentSocket` directive beside the control socket. Linux realizes it as
-`/run/proxenos/agent.sock`; unsupported VM backends refuse explicitly.
-`SSH_AUTH_SOCK` cannot also come from `extra_env` or a credential entry on
-an opted-in recipe. The declaration survives proto/app round trips and is
-included in the canonical recipe hash persisted at sandbox birth.
+pre-issue the `AgentBrokering` capability (tag 28) and resolve an
+`AgentSocket` directive beside the control socket. Linux realizes the
+directive as `/run/proxenos/agent.sock`; unsupported VM backends refuse
+explicitly. `SSH_AUTH_SOCK` cannot also come from `extra_env` or a
+credential entry on an opted-in recipe. The declaration survives proto/app
+round trips and is included in the canonical recipe hash persisted at
+sandbox birth.
+
+Tag 28 is presence plus, since gortyn/phase-6, the approval axis, pre-issued
+at exactly the recipe's `agent_approval` rung (`deny` or `prompt`; `deny`
+when absent). A `prompt` recipe's sandboxes may ask the seat's operator
+(Touch ID on a Mac, posture `on`) for a signature only a human-in-loop
+allowance covers, each ask spending one use; `prompt` requires
+`agent_brokering` and is refused beside `agent_forward_target`.
 
 ## Shape
 

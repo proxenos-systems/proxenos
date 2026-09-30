@@ -1030,12 +1030,16 @@ async fn an_approved_ask_signs_and_its_sheet_is_the_daemons_text() {
     let pid = rig.sheet_up(1).await;
     let digest = rig.fp(1).to_string();
     let digest = digest.strip_prefix("SHA256:").unwrap();
+    // The seeded recipe the sandbox was launched from, by its content hash.
+    let recipe_hash =
+        proxenos_recipes::content_hash(&proxenos_recipes::claude_code_broker_recipe()).unwrap();
     assert_eq!(
         rig.sheets(),
         [format!(
             "sign in to github.com as \"git\" (any user permitted) for sandbox \"demo-agent\" \
-             (recipe claude-code) with key SHA256:{}…{} — one signature; this ask uses one use \
-             of allowance \"github-push-mac-dev\"",
+             (recipe claude-code #{}…) with key SHA256:{}…{} — one signature; this ask uses \
+             one use of allowance \"github-push-mac-dev\"",
+            &recipe_hash[..12],
             &digest[..4],
             &digest[digest.len() - 2..]
         )]

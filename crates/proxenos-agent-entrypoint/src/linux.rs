@@ -1117,10 +1117,10 @@ fn write_ssh_client_files(
 ///   never follows either); the previous file, if any, is left whole.
 ///
 /// Inside a VM every guest process is root and the VM is the boundary
-/// (see [`bind_agent_socket`]), so this is defence in depth: a planted or
+/// (see `bind_agent_socket`), so this is defence in depth: a planted or
 /// raced name misleads only its planter, and never makes PID 1 write
 /// through a link it did not create.
-fn publish_run_file(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+pub fn publish_run_file(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     publish_run_file_via(dir, name, bytes, random_suffix)
 }
 
