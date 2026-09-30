@@ -2423,7 +2423,7 @@ For the operator's Codex rounds after the Fable review, in priority order:
 - **Guest-image friction.** The AVF prebuilt gate; hosted macOS CI's EMPTY AVF
   image; Firecracker's rootdisk on frigg (an operator step). 6.2 runs in wave
   2, with the most slack before the verdict lands.
-- **Scope, measured.** About twice phase-5 and ~10 sessions, against the
+- **Scope, measured.** About twice phase-5 and ~11 sessions, against the
   kickoff's 4–6: the operator added the notice file with VM delivery, the
   axis, the composer sugar, the phone pairing, the config and the cue. The
   demo path is 6.0 → 6.1 → 6.4a → 6.4b → 6.4c + 6.3's phone copy → 6.5;
@@ -2513,7 +2513,7 @@ Phase-6, bottom-up from precedent commits (Rust, before the over-run):
 ~7,000–10,000 test** (phase-5's over-run applied; tests at the measured ~3:1
 ratio), plus Swift ~430–810 (spike, helper, phone), scripts and CI ~150–300,
 Svelte ~20–50, and tools ~600–1,000 (the M6.5 validator; `tools/gortyn-m54` is
-995). **About twice phase-5**, and ~10 build sessions against the kickoff's
+995). **About twice phase-5**, and ~11 build sessions against the kickoff's
 4–6.
 
 **Sessions** (the operator's fast-track ruling, 2026-09-29; ‖ = concurrent;
