@@ -380,6 +380,27 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: approval helper (swiftc build, shipped-helper check, protocol smoke)
+        # gortyn/phase-6 P6-6: the PR lane builds `proxenos-approval` with swiftc
+        # (the bundle jobs below run on main only). The build script signs it
+        # ad-hoc and runs check-approval-helper-macos.sh (name, identifier,
+        # hardened runtime, no entitlements). The smoke drives the REAL binary
+        # with no factor file: it must print the version line, then exactly one
+        # typed failure, and nothing on stderr (P6-1). A headless runner has no
+        # GUI session, so the first readiness check may answer
+        # `session_locked`; one with a session reaches the missing file.
+        run: |
+          d="${RUNNER_TEMP}/approval"
+          mkdir -p "$d"
+          scripts/build-approval-helper-macos.sh "$d/proxenos-approval"
+          "$d/proxenos-approval" sign "$d/absent.json" >"$d/out" 2>"$d/err"
+          cat "$d/out"
+          [ "$(sed -n 1p "$d/out")" = proxenos-approval/1 ]
+          grep -Eqx 'failed (session_locked|helper_unavailable)' <(sed -n 2p "$d/out")
+          [ "$(wc -l <"$d/out")" -eq 2 ]
+          [ ! -s "$d/err" ] || { echo "the helper wrote to stderr:"; cat "$d/err"; exit 1; }
+          rc=0; "$d/proxenos-approval" >"$d/usage" 2>"$d/err" || rc=$?
+          [ "$rc" -eq 64 ] && [ "$(sed -n 2p "$d/usage")" = "failed usage" ] && [ ! -s "$d/err" ]
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it
         # costs nothing to drop macOS's exec-time security assessment entirely:
@@ -1102,18 +1123,24 @@ jobs:
         # register_backend is guarded on it being executable (see the linux
         # twin's comment for the green-by-skip failure mode).
         run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
+      - name: Build the approval helper (swiftc)
+        # gortyn/phase-6 P6-6: `proxenos-approval` beside proxd in
+        # target/release, signed AD-HOC with the pinned identifier and checked;
+        # the seat re-signs it with its own identity at install, as it does
+        # proxd. package-proxd-bundle.sh refuses a macOS bundle without it.
+        run: scripts/build-approval-helper-macos.sh
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout (see the linux
         # twin). --os macos also stages codesign-proxd-macos.sh +
-        # proxd.entitlements into the bundle: the SEAT signs at install, no
-        # CI runner holds an identity.
+        # check-approval-helper-macos.sh + proxd.entitlements into the bundle:
+        # the SEAT signs at install, no CI runner holds an identity.
         run: |
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
           scripts/package-proxd-bundle.sh \
             --os macos --arch arm64 \
             --binary proxd --binary proxenos-test-client \
-            --binary proxenos-ssh \
+            --binary proxenos-ssh --binary proxenos-approval \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
@@ -1397,9 +1424,10 @@ jobs:
         # Every authored .rs under crates/, app/src-tauri (the control-plane
         # app's Rust core, v1.0/8.3), AND ios/ (the mesh-cert-ffi shim
         # workspace, byzantion/1.5) must carry the AGPL-3.0-only SPDX header,
-        # and every authored .swift under ios/ (the Proxenos Root app) its
-        # Swift-comment flavor (docs/architecture/invariants.md ->
-        # "Licensing & contribution").
+        # and every authored .swift under ios/ (the Proxenos Root app), macos/
+        # (the proxenos-approval helper, gortyn/phase-6), crates/ (test-vector
+        # generators) and spikes/ its Swift-comment flavor
+        # (docs/architecture/invariants.md -> "Licensing & contribution").
         # A file copied out of the repo then carries its license with it, so
         # cross-contamination into the proprietary service repo is visible.
         run: |
@@ -1407,7 +1435,7 @@ jobs:
           if [ -n "$missing" ]; then
             echo "::error::Rust sources missing the AGPL-3.0-only SPDX header:"; echo "$missing"; exit 1
           fi
-          swift_missing=$(find ios -name '*.swift' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
+          swift_missing=$(find ios macos crates spikes -name '*.swift' -not -path '*/target/*' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
           if [ -n "$swift_missing" ]; then
             echo "::error::Swift sources missing the AGPL-3.0-only SPDX header:"; echo "$swift_missing"; exit 1
           fi
@@ -1422,7 +1450,7 @@ jobs:
           if [ -n "$holder_missing" ]; then
             echo "::error::Rust sources missing the Proxenos Systems PBC holder line:"; echo "$holder_missing"; exit 1
           fi
-          swift_missing=$(find ios -name '*.swift' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
+          swift_missing=$(find ios macos crates spikes -name '*.swift' -not -path '*/target/*' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
           if [ -n "$swift_missing" ]; then
             echo "::error::Swift sources missing the Proxenos Systems PBC holder line:"; echo "$swift_missing"; exit 1
           fi

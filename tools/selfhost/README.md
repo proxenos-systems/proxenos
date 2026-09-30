@@ -250,12 +250,28 @@ The honest posture is "unattested test build, operator-acked":
 matching client, plus the updater from the bundle:
 
 ```
-bin/proxd-<sha>                    the daemon
+bin/builds/<sha>/proxd             the daemon
+bin/builds/<sha>/proxenos-approval the Touch ID approval helper (macOS; gortyn/phase-6)
+bin/proxd-<sha> -> builds/<sha>/proxd
 bin/proxd-<sha>.origin             provenance sidecar (origin, attested, run/branch/sha)
 bin/proxenos-test-client-<sha>     the client for THAT daemon
 bin/current -> proxd-<sha>         what the service runs
 bin/test-client -> …-<sha>         moves with `current`, never ahead of it
 bin/selfhost                       the updater, refreshed from the bundle
+```
+
+Each build has its own directory because proxd finds `proxenos-approval`
+beside its own RESOLVED executable (resolved once at startup), so a rollback
+can never pair one build's daemon with another's helper — and the helper's
+file name stays exactly `proxenos-approval`, the name the Touch ID sheet shows
+("proxenos-approval is trying to …"). Installs from before gortyn/6.1 are flat
+`bin/proxd-<sha>` files; both shapes coexist, roll back and prune alike. On
+macOS the seat signs the helper with the same `PROXD_SIGN_ID` as proxd,
+`--identifier proxenos-approval`, no entitlements, and
+`check-approval-helper-macos.sh` refuses anything else. `status` shows whether
+the running build has a helper and whether a factor is enrolled.
+
+```
 
 (gortyn/2.2 follow-up: the bundle now carries a THIRD binary, `proxenos-ssh` —
 the OpenSSH ProxyCommand/KnownHostsCommand client. selfhost stages only `proxd` +
