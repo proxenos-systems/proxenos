@@ -327,7 +327,12 @@ See also `docs/architecture/capabilities.md`,
   (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
   operator on every later `ssh`, in a product that ships writable host binds;
   a sandbox holding a writable `Bind` over that directory — or over the
-  directory the client binary lives in — could rewrite them. The third hook
+  directory the client binary lives in — could rewrite them. That directory
+  also holds the approval helper on macOS (`proxenos-approval`,
+  gortyn/phase-6): the one host executable a sandbox can have proxd run on
+  demand, as the operator and outside every sandbox, by one signing request
+  on a human-in-loop key — so the warning names it beside the client binary
+  (the phase-6 security review's S1). The third hook
   is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
   every sandbox's control, inference and agent sockets, beside the audit
   database and the pin store. A bind in EITHER mode exposes the sockets,

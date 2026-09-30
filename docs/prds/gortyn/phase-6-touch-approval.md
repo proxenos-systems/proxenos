@@ -1868,6 +1868,18 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     refusal has not yet been answered; on the REAL Linux gate
     (`tools/fleet/remote-gate`), since the privileged tier false-passes on
     macOS.
+  - *Residual, recorded 2026-09-30 (the code-complete security review's S9,
+    nit — the verifier downgraded it from minor; 6.2's own F7; approved by
+    the operator as a residual, no code change):* a notice write already on
+    the blocking pool when teardown removes the control dir can land its
+    staging file between `remove_dir_all`'s listing and its `rmdir`; the
+    `rmdir` then fails (ignored), the rename succeeds, and one notice file
+    and its directory stay under the daemon-private
+    `<state_dir>/sandbox-sockets/` until the next `reconcile_at_startup`
+    wipes it. In the other interleavings the write fails and the door WARNs
+    for a sandbox already gone. A microseconds-wide window; no authority,
+    functional or cross-sandbox effect (the ids are uuids; the guest that
+    would read the file is gone).
 - **P6-10 — delivery, the VM tiers.**
   - A new `SandboxControlFrame` tag 18 carrying the line. *Amended
     2026-09-29 (the Codex round's Q07; the operator's ruling — was
@@ -2205,6 +2217,17 @@ Q1 is answered in P6-15, Q2 and Q4 in P6-18, Q3 in P6-17.*
   constructing an approval reason (run `20260930-102438Z-91788-000000`); and
   a reason without its gloss, which fails to compile (`E0080`, the
   bijection's own message).
+  *Amended 2026-09-30 (the code-complete security review's S12, nit,
+  confirmed; approved by the operator):* "BOTH peer-reason relays" means
+  both REGISTRY-GATED relays of a peer's refusal reason: the agent relay gate
+  and the tag-102 dial relay, which is where `invariants.md` already scopes
+  it. Two peer-refusal paths consult no registry and so not this list
+  either: the a2a peer-audit refusal (an IPC error message, "the serving seat
+  refused: …") and the fleet inference dial (a WARN line and the error body,
+  "peer refused: …"). Both predate the phase, print the peer's own words
+  attributed to the peer, and write nothing to this seat's chain, so no ruled
+  property breaks; `LOCAL_ONLY_REASONS`' rustdoc said "every relay", and now
+  names the two gated relays and the two ungated paths. Doc only; no pin.
 - **P6-17 — the audit appends.** Shipped (`514ec550`; one test row
   `33306fa5`). Q3, the next free numbers on each payload:
   `GrantAllowedPayload` 7 `optional bool human_in_loop`, 8 `string
@@ -2491,7 +2514,15 @@ P6-20 and P6-21, Q3 and Q4 in P6-21.*
   does not cover — flagged for 6.5's delta. Call E: the `grant_set_stale` window
   never withholds a row that records a spend or an approval (`counted` true or
   absent, `approved`); every other stale row, an ask's included, keeps the one
-  window (invariants.md's "any row for a request whose verdict SPENT a use").
+  window — an EXCEPTION to invariants.md's stale-window rule, which the
+  invariants delta now carries. *Corrected 2026-09-30 (the code-complete
+  security review's S5): this cited invariants.md's "any row for a request
+  whose verdict SPENT a use", which is the mesh tenant's refusal-budget rule,
+  a separate rule that replaces the window on that path, not the stale
+  window's; call E was unpinned until
+  `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`
+  (dropping `records_spend` turns it red, run
+  `20260930-205825Z-28117-000000`).*
   Call I: `Approvals` carries a private one-second unit (a literal
   `Duration::from_secs(1)` in production, pinned) that only the test constructor
   shrinks, so the tables run in milliseconds while rows keep config seconds.
@@ -2945,6 +2976,16 @@ kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
   `20260930-175302Z-7238-000000`); the decision's timeout not the row's (run
   `20260930-175311Z-7683-000000`); the request re-deriving its flags (run
   `20260930-175319Z-8024-000000`).
+  *Amended 2026-09-30 (the code-complete security review's S6, nit — the
+  verifier downgraded it from minor; approved by the operator):* "every later
+  sign is withdrawn before it can ask" holds at posture `on`, where an ask
+  has waits to withdraw from. At `audit` there is no ask and nothing to
+  withdraw: a would-be ask behind a gone caller is judged as at `on` and, like
+  a counted standing record at every posture, spends one use of a finite
+  allowance with no sheet (`grant.allowed` advisory, counted, human-in-loop),
+  where `on` records a queued `approval_withdrawn`, `counted = false` — P6-23's
+  `audit` as built and O5's budget parity (an advisory refusal still signs, so
+  an unspent row there would forward a signature with no debit). Doc only.
 
 *Ruled 2026-09-30 (the operator): call B — kept as landed (the local door's
 pre-check stays standing ∪ allowance; any later widening is pre-check-only,
@@ -3046,7 +3087,7 @@ compiling splice with its predicted red.
 | Sheet text | Sandbox label, recipe name, destination, user or namespace (O3), short key fingerprint, allowance id | proxd → the helper → LocalAuthentication → the screen | Not stored; the row keeps its FIELDS, not the text | On screen for the ask's life |
 | Factor signature | P-256 ECDSA over the request | The Secure Enclave → the helper → proxd | RAM | Discarded after verification |
 | Enrollment file | Format, factor kind, policy, SEC1 public key, the Secure Enclave-wrapped key blob, created_at | `proxenos-approval enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/`, one file per factor, mode 0600 | Until re-enrollment or removal |
-| Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (human-in-loop marker, kind, policy, key fp, registration, wait, effective timeout, grant id, counted; backoff and approved on denials only) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
+| Approval rows | `grant.allowed` / `grant.denied` + decision 3's fields (human-in-loop marker, kind, policy, key fp, registration, wait, effective timeout, grant id, counted; backoff, approved and `factor_failure` on denials only — `factor_failure` names which way the factor failed on an `approval_failed` row, e.g. `not_matched` or `biometry_locked_out`: the record of a person's failed attempt to approve; *added 2026-09-30, the security review's S17*) | proxd → the seat's audit chain | `audit_entries` | Permanent (hash chain) |
 | The notice | One line: time, reason, key fingerprint, timeout, gloss | proxd → the control dir (container) or tag 18 → the entrypoint (VM) → the guest's `/run/proxenos/agent-refusal` | The control dir on the host; the guest's tmpfs | Latest only, overwritten; ends with the sandbox |
 | Key-comment pointer | One of two fixed strings ("some uses may need human approval" / "some uses may not be available to this sandbox" — O6, Q06), at `on` only, + the key fingerprint | proxd → each identities answer → the guest's ssh client | Not stored | Per answer |
 | `[approval]` config | `timeout_secs` | `config.toml` → proxd at startup | `<state_dir>/config.toml` | Until edited |
@@ -3117,7 +3158,19 @@ amendments, and the invariants delta.
 
 ## The invariants delta (drafted 2026-09-29; lands at 6.5, final at close)
 
-- **§Mesh / the grant plane**, a new paragraph:
+*Amended 2026-09-30 by the code-complete security review
+([`phase-6-code-security-review.md`](phase-6-code-security-review.md): S11,
+S5, S7 and S12, approved by the operator).* The new paragraph's home is
+named: §Factor-signed grant plane (the draft said "§Mesh / the grant plane",
+which is no invariants.md section). Anchors now cite a bullet by its bold
+headline, since line numbers drift (the draft's `:4962-4975` and
+`:5158-5174` had come to point at unrelated text). What 6.4a already landed
+is marked LANDED. And the draft gains what it missed: the entry the local
+door calls, the proto's `grant_id` and factor-presence comments, the four
+factor value sets, both peer-reason relays, the stale window's exception
+(call E), and the tag-28 revocation lag.
+
+- **§Factor-signed grant plane**, a new paragraph:
 
   > **Runtime approval consumes; it never creates (gortyn/phase-6, ADR
   > 0034).** A `human_in_loop` record is spendable at runtime only at the
@@ -3145,45 +3198,105 @@ amendments, and the invariants delta.
   > reason and `approved = true`, without selecting another record (R2-Q02,
   > R2-Q05). A later withdrawal affects delivery only (Q03).
   > An unanswered, declined, failed or withdrawn ask denies with its own
-  > reason; those four reasons are local-only (the relay gate refuses them
-  > from a peer). The `proxenos/agent/1` tenant never
+  > reason; those four reasons are local-only: both registry-gated relays of
+  > a peer's refusal reason refuse them (the dialing seat's agent relay gate
+  > and the fleet-SSH dial door, tag 102), and the two peer-refusal paths
+  > that consult no registry, the a2a peer-audit refusal and the fleet
+  > inference dial, print a peer's words attributed to the peer and never
+  > write them to this seat's chain (S12). The `proxenos/agent/1` tenant never
   > prompts. The sheet is context, never a diff; its text is the daemon's.
+  > The tag-28 check is per REQUEST, so a revocation reaches the sandbox's
+  > NEXT request, not an ask already past its check: that ask can still spend
+  > one use and raise one sheet within one approval timeout (at most 90 s),
+  > about one per sandbox under the backoff; destroying the sandbox withdraws
+  > its asks at once (S7, a recorded residual; O2 forbids a second engine
+  > check).
 
-- **§Capabilities**, the tag-28 bullet: `agent_brokering` carries its own
-  message with the `approval` axis (`deny | prompt`, absent = `deny`, `deny <
-  prompt`), in place — the legacy unit is the bottom, unlike tag 6's. Replace
-  the existing `UnitGrant` / "matches itself only" wording
-  (`invariants.md:493-509` at `7f86d69b`); record O2's judged-value accessor
-  without widening construction of `CapabilityCheckPass`.
-- **§Factor-signed grant plane**, existing paragraphs to amend as well as
-  the new runtime-approval paragraph:
-  - the relay gate (`invariants.md:5158-5174`): 45 registered reasons, the
-    second local-only exclusion set, and still 36 relay-accepted reasons;
-  - the context anti-fork (`:4962-4975`): the local approval entry still
-    goes through `GrantPlane`; the other enforcement entries keep `verify`;
-  - distinguish local O6 listing from the tenant's standing-only identities
-    read (`:5023-5029`); the tenant's two-read rule stays unchanged.
+- **§Capabilities**, the tag-28 bullet: LANDED at 6.4a (`02d2a322`): tag 28's
+  own `AgentBrokeringGrant` message with the `approval` axis, in place, and
+  O2's judged-value accessor (`CapabilityCheckPass::agent_approval`). What
+  remains for 6.5: one clause on its "re-checked at every REQUEST" — a
+  revocation reaches the NEXT request; an ask already past its check can
+  still spend one use and raise one sheet within one approval timeout (S7).
+- **§Factor-signed grant plane**, existing bullets to amend as well as the
+  new runtime-approval paragraph:
+  - the relay gate (the bullet whose paragraph opens **The relay gate: a
+    remote reason is recorded only if this seat registered it AND this door
+    does not author it**): LANDED at 6.4a (`4fefc253`, `b75b2da4`) — 45
+    registered reasons, the second local-only exclusion set, still 36
+    relay-accepted; the tag-102 relay's exclusion likewise (the ssh dial door
+    bullet: "The four local-only approval outcomes … are refused like any
+    peer-authored string");
+  - the context anti-fork (**There are exactly THREE enforcement points, and
+    they share ONE verify path**): ssh signing's production entries are
+    `signing_verdict_asking` at the local agent door (it asks) and
+    `signing_verdict_holding` on the `proxenos/agent/1` tenant;
+    `signing_verdict`, which the bullet names as the door's entry, has had
+    only test callers since 6.4c (S11). The local approval entry still goes
+    through `GrantPlane` (`self_seat_verify`, `self_seat_spend`,
+    `self_seat_recheck`); the other enforcement entries keep `verify`. Its
+    "a source test forbids wrapping a verdict in a cancelling combinator"
+    now covers every async `GrantPlane` entry, phase 6's two included, and a
+    call anywhere inside a `select!` or `timeout(` (the security review's
+    S4);
+  - distinguish the local door's O6 listing — at `on`, three tiers (standing
+    only, mixed, allowance only; upstream order within a tier) with the
+    fixed pointer on a human-in-loop key — from the tenant's standing-only
+    identities read (**The two coverage reads are different lists, from the
+    same snapshot.**, in the tenant's bullet); the tenant's two-read rule
+    stays unchanged;
+  - the stale window (**A `grant_set_stale` denial is audited once per class
+    per window; every other reason is unsuppressed.**), a new clause (6.4b's
+    call E; the security review's S5): the window never withholds a row that
+    records a spend (`counted` true, or absent after a ledger error) or a
+    human's approval (`approved`); every other stale row, an ask's included,
+    keeps the one window. Pinned by
+    `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
 - **§Sandboxing**:
   - `SandboxControlFrame` tag 18, the refusal notice (VM tiers); the
     container tier's notice rides the read-only control dir;
   - the notice's content rule (registered strings and fixed glosses only;
     latest refusal; per sandbox);
-  - the entrypoint's writer never follows a link (`O_EXCL | O_NOFOLLOW`).
+  - the entrypoint's writer never follows a link (`O_EXCL | O_NOFOLLOW`);
+  - the guest `/run/proxenos` tmpfs holds tag 17's largest files AND a
+    notice rewrite (`MAX_FRAME_BYTES + 4 * 4096`; P6-10 as amended, S8), so
+    the frame cap stays the ONE limit an operator meets.
 - **§Audit & identity**: the appended `grant.*` fields; kinds stay 60;
   `counted` continues to report a finite-budget spend, and is absent on an
   approval-path `ledger_unavailable` denial: no claim about a spend (Q01).
   `grant.denied` gains `optional bool approved`: true only on an
   approved-then-lapsed denial and absent otherwise (R2-Q05). Factor fields
-  record engagement from readiness, not approval; the chain records spends
-  with Q01's lower-bound qualification, never a remaining balance (R2-Q08).
-- **§Control-plane app + distribution**, launch defaults
-  (`invariants.md:2521-2536`): the inventory gains the third file-only table,
-  `[approval]`, with `timeout_secs` (O7 dropped `steal_focus`), parsed on
-  every platform. The app's key-scoped write surface stays unchanged.
+  record engagement from readiness, not approval — except a fresh standing
+  allow found by the spend-last call after readiness, whose `grant.allowed`
+  carries none (6.4b's call D: there they would read as a human's approval);
+  the chain records spends with Q01's lower-bound qualification, never a
+  remaining balance (R2-Q08). Also (S11):
+  - the verdict-kinds bullet (**The three verdict kinds are append-only and
+    carry ALL-None actors**) lists the four closed factor value sets beside
+    `GRANT_DENIAL_REASONS`, `GRANT_ENFORCEMENT_POINTS` and `ceiling_source`:
+    `factor_kind`, `factor_policy`, `factor_registration` and
+    `factor_failure`, append-only, one mapping each
+    (`proxenos_grants::approval`'s `FactorKind`, `FactorPolicy`,
+    `FactorRegistration`, `FactorFailure`; pinned by
+    `the_factor_vocabularies_are_append_only`);
+  - `proto/audit_events.proto`: `GrantDeniedPayload.grant_id`'s comment
+    ("The allowance an approval-path refusal spent, or tried to spend")
+    becomes "the record an approval-path refusal spent or tried to spend:
+    the allowance, or a counted STANDING record whose spend faulted under
+    the permit" (P6-15's `SelfSeatDenial`; flagged by 6.4b's call D); and
+    the factor fields' "present once proxd has read the helper's `ready`"
+    gains call D's exception above.
+- **§Control-plane app + distribution**, launch defaults (**The daemon
+  launch-defaults config file is the ONE sanctioned daemon-behaviour
+  addition**): the inventory gains the third file-only table, `[approval]`,
+  with `timeout_secs` (O7 dropped `steal_focus`), parsed on every platform.
+  The app's key-scoped write surface stays unchanged.
 - **CLAUDE.md / `.claude/rules/mesh.md`**: one headline for the consume-only
-  rule in the rules file, plus its existing relay headline's new exclusion
-  set. Keep the one capability-check site and the no-IDLE-deadline headline;
-  an active ask's deadline does not add an idle socket deadline.
+  rule in the rules file. The relay headline's new exclusion set is LANDED
+  at 6.4a (mesh.md's tag-102 line and "The relay gate records a remote reason
+  only if registered here …"). Keep the one capability-check site and the
+  no-IDLE-deadline headline; an active ask's deadline does not add an idle
+  socket deadline.
 
 ## Considered alternatives (recorded to avoid re-litigation)
 
@@ -3468,6 +3581,18 @@ For the operator's Codex rounds after the Fable review, in priority order:
   (`future/0168`). The
   operator's remedies: destroy the sandbox, or revoke its agent-brokering
   capability (tag 28).
+  *Residual, recorded 2026-09-30 (the code-complete security review's S7,
+  minor, confirmed; the operator's disposition: a documented residual, no
+  behaviour change):* the two remedies do not act at the same moment. A
+  tag-28 revocation reaches the sandbox's NEXT request (the per-request
+  check, phase-3's rule), not an ask already past its check: that ask can
+  still take the permit, spend one use and raise one sheet — naming the
+  sandbox just cut off — within one approval timeout of the revocation
+  (at most 90 s), and a touch on that sheet still signs. The backoff makes
+  it about one such ask per sandbox. Destroying the sandbox withdraws its
+  asks at once (the drop guard), though a use already spent stays spent.
+  O2 forbids a second engine check of the capability; a non-auditing
+  validity read before the spend would be a separate operator ruling.
 - **A sheet held up to 90 s meets shutdown and vanished callers** (*was 120
   s, until O8*). EOF and
   shutdown dismiss it and still write the spent ask's row (P6-21; Codex focus
