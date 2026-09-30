@@ -17,10 +17,10 @@
 //! byte the guest sent, except the user and the namespace the verdict itself
 //! judged:
 //! - the label and the recipe's STORED content hash: the sandbox's row;
-//! - the recipe's name: the recipe store, looked up by that hash. A recipe
-//!   since removed or replaced shows the stored hash's prefix, never the name
-//!   of whatever the store holds now (Q05); a raw-created sandbox shows
-//!   "no recipe";
+//! - the recipe's name: the recipe store, looked up by that hash, and shown
+//!   beside that hash's prefix. A recipe since removed or replaced shows the
+//!   stored hash's prefix alone, never the name of whatever the store holds
+//!   now (Q05); a raw-created sandbox shows "no recipe";
 //! - the destination: the PROVED host key's seat in the pin store, else a
 //!   plain name the operator's own `known_hosts` gives that key (the trust
 //!   stores every backend derives a guest's `known_hosts` from, read whole
@@ -33,11 +33,19 @@
 //! [`SheetDraft::from_facts`] is its one application): a name is shown only if
 //! it is 1 to `cap` characters from `[A-Za-z0-9._:@+/=_-]` — no space, quote,
 //! bracket, control or non-ASCII character, so no name can imitate the
-//! sheet's own wording, or a trusted name with a look-alike glyph. A name
-//! that fails is replaced by its record's short unforgeable id (the sandbox
-//! id's prefix, the recipe's content-hash prefix, the host key), or — a user,
-//! a namespace — by a fixed placeholder. A user the spent allowance does not
-//! pin (`any_user`) is the guest's choice, and the sheet says so.
+//! sheet's own wording, and no non-ASCII look-alike glyph reaches it. A name that
+//! fails is replaced by its record's short unforgeable id (the sandbox id's
+//! prefix, the recipe's content-hash prefix, the host key), or — a user, a
+//! namespace — by a fixed placeholder. A user the spent allowance does not pin
+//! (`any_user`) is the guest's choice, and the sheet says so.
+//!
+//! The rule cannot stop an ASCII look-alike (`cIaude-code` for `claude-code`),
+//! a case variant, or a name reused by another recipe, and a recipe name is
+//! what an agent that can register recipes chooses. So a SHOWN recipe name
+//! always carries its stored content-hash prefix beside it (`recipe
+//! claude-code #3f9a1c2d4e5f…`; the security review's S3): a look-alike or a
+//! reused name differs from the trusted text in a part no agent chooses, and a
+//! recipe named `unknown` never reads as the `recipe unknown` fallback (S14).
 //!
 //! **The length** (Q2): macOS shows at most 512 characters of the reason and
 //! cuts the rest with no marker (6.0, G1). Every string is capped so that the
@@ -70,8 +78,9 @@ const NAMESPACE_CAP: usize = 32;
 /// The grant-id grammar's own ceiling, so a canonical id always shows whole.
 const ALLOWANCE_CAP: usize = proxenos_mesh_cert::GRANT_MAX_ID_BYTES;
 
-/// How much of a recipe's content hash a fallback shows: 48 bits, so an agent
-/// that can register recipes cannot grind one whose prefix reads as another's.
+/// How much of a recipe's content hash the sheet shows — beside a shown name,
+/// or in place of a name that fails the rule: 48 bits, so an agent that can
+/// register recipes cannot grind one whose prefix reads as another's.
 const RECIPE_HASH_PREFIX: usize = 12;
 /// How much of the sandbox id a fallback shows. The id is the daemon's random
 /// v4 uuid; no agent chooses it.
@@ -448,7 +457,7 @@ impl SheetDraft {
                 let label = shown(label, LABEL_CAP);
                 let recipe = match recipe {
                     RecipeFacts::Current { hash, name } => match shown(name, RECIPE_CAP) {
-                        Some(name) => format!("recipe {name}"),
+                        Some(name) => format!("recipe {name} #{}…", prefix(hash)),
                         None => format!("recipe #{}…", prefix(hash)),
                     },
                     RecipeFacts::Gone { hash } => format!("recipe #{}…", prefix(hash)),

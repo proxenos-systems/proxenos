@@ -1295,6 +1295,16 @@ re-voice before 6.3 and 6.4c land.
     so the length cap (P6-24) keeps the whole text under 512. Each string
     is capped so that the allowance and "this ask uses one use" can never
     be the part cut; the draft is about 175.
+
+  *Amended 2026-09-30 (the code-complete security review's S3 and S14; the
+  operator's approval):* a SHOWN recipe name carries its stored content-hash
+  prefix, so the draft reads `… for sandbox "demo-agent" (recipe claude-code
+  #3f9a1c2d4e5f…) with key …` (+15 characters; the longest text stays within
+  511). O3's rule admits ASCII look-alikes, case variants and reused names;
+  the prefix is the part of the text an agent that registers recipes does not
+  choose, and a recipe named `unknown` no longer reads as the `recipe unknown`
+  fallback. The words stay the operator's to re-voice with call D's four (the
+  6.5 kickoff).
 - **The agent's failure line** (OpenSSH echoes the key comment; G7 confirms
   per guest):
 
@@ -2840,6 +2850,28 @@ kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
   `20260930-203520Z-16810-000000`). Each ran on the fix's working tree before
   its commit (the committed code is that tree), each selected the one test,
   which failed on its named assertion after a rebuild of the spliced crate.
+  *Amended 2026-09-30 (the code-complete security review's S3, minor,
+  plausible, and S14, nit, confirmed; approved by the operator):* a SHOWN
+  recipe name always carries its stored content-hash prefix (`recipe
+  claude-code #3f9a1c2d4e5f…`; the fallback for a name the rule refuses is
+  unchanged, `recipe #3f9a1c2d4e5f…`). The rule admits `[A-Za-z0-9]`, so an
+  ASCII look-alike (`cIaude-code`), a case variant or a reused recipe name
+  passed it and rendered verbatim, with no unforgeable part beside it; and
+  `unknown` passes it, so a recipe named `unknown` rendered the `recipe
+  unknown` fallback's exact words. The module doc's claim that no name can
+  imitate a trusted name with a look-alike glyph is corrected: the rule stops
+  non-ASCII glyphs; the hash prefix answers the ASCII ones. The label stays as
+  it was (`recipe:<name>` for a launch); the recipe beside it now differs in
+  the prefix. S3 stays PLAUSIBLE, not confirmed: whether `I` and `l` read alike
+  on the real sheet's font is 6.5's flagship to see. Pinned by
+  `the_recipe_hash_is_the_unforgeable_part` (a look-alike, a case variant and a
+  reused name, each rule-passing, each differing from the trusted sheet in the
+  prefix) and `a_recipe_named_unknown_never_reads_as_the_read_failure`; the
+  drafted-sheet, table, real-store and door tests now expect the prefix
+  (`the_drafted_sheet_is_the_prds_text` pins the draft as amended above).
+  DISCRIMINATED: a shown recipe name alone (run
+  `20260930-204130Z-19650-000000`; both pins red), on the fix's working tree
+  before its commit.
 - **P6-21 — cancellation, EOF, shutdown: the door-level addendum** (6.4b's call
   G). Shipped (`bd0c01ea`). Every local sign's verdict runs inside
   `watch_client` with a per-sign withdrawal token (a child of shutdown, cancelled

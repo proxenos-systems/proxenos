@@ -127,7 +127,9 @@ fn the_rendering_rule_admits_exactly_the_conservative_set() {
 // ============================================================================
 
 /// The PRD's drafted sheet, verbatim (§The normative surface, as 6.0's G1
-/// amended it: no final period — macOS adds its own).
+/// amended it: no final period — macOS adds its own; and as the security
+/// review's S3 amended it: the shown recipe name carries its stored
+/// content-hash prefix).
 #[test]
 fn the_drafted_sheet_is_the_prds_text() {
     let f = facts(
@@ -137,9 +139,9 @@ fn the_drafted_sheet_is_the_prds_text() {
     assert_eq!(
         text(&f, "github-push-mac-dev", false),
         format!(
-            "sign in to github.com as \"git\" for sandbox \"demo-agent\" (recipe claude-code) \
-             with key {} — one signature; this ask uses one use of allowance \
-             \"github-push-mac-dev\"",
+            "sign in to github.com as \"git\" for sandbox \"demo-agent\" \
+             (recipe claude-code #3f9a1c2d4e5f…) with key {} — one signature; this ask uses \
+             one use of allowance \"github-push-mac-dev\"",
             short(&fp(1))
         )
     );
@@ -168,7 +170,7 @@ fn the_sheet_table() {
             true,
             format!(
                 "sign in to github.com as \"git\" (any user permitted) for sandbox \
-                 \"demo-agent\" (recipe claude-code){}",
+                 \"demo-agent\" (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
         ),
@@ -183,7 +185,7 @@ fn the_sheet_table() {
             true,
             format!(
                 "sign a git commit (namespace \"git\") for sandbox \"demo-agent\" \
-                 (recipe claude-code){}",
+                 (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
         ),
@@ -197,7 +199,8 @@ fn the_sheet_table() {
             ),
             false,
             format!(
-                "sign with namespace \"file\" for sandbox \"demo-agent\" (recipe claude-code){}",
+                "sign with namespace \"file\" for sandbox \"demo-agent\" \
+                 (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
         ),
@@ -210,7 +213,7 @@ fn the_sheet_table() {
             false,
             format!(
                 "sign in to seat 8c1f…e2 as \"dustin\" for sandbox \"demo-agent\" \
-                 (recipe claude-code){}",
+                 (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
         ),
@@ -223,7 +226,7 @@ fn the_sheet_table() {
             false,
             format!(
                 "sign in to a host with host key {} as \"git\" for sandbox \"demo-agent\" \
-                 (recipe claude-code){}",
+                 (recipe claude-code #3f9a1c2d4e5f…){}",
                 short(&host_key),
                 tail("a")
             ),
@@ -237,7 +240,7 @@ fn the_sheet_table() {
             false,
             format!(
                 "sign in to an unidentified host as \"git\" for sandbox \"demo-agent\" \
-                 (recipe claude-code){}",
+                 (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
         ),
@@ -349,7 +352,7 @@ fn hostile_names_render_as_their_fallbacks() {
         );
         assert!(
             label.contains(&format!(
-                "for sandbox {SANDBOX_PREFIX} (recipe claude-code)"
+                "for sandbox {SANDBOX_PREFIX} (recipe claude-code #3f9a1c2d4e5f…)"
             )),
             "{bad:?}: {label}"
         );
@@ -381,6 +384,82 @@ fn hostile_names_render_as_their_fallbacks() {
             assert!(!rendered.contains(bad), "{bad:?} reached the sheet");
         }
     }
+}
+
+/// The trusted recipe's content hash, and another recipe's (S3, S14).
+const TRUSTED_HASH: &str = "3f9a1c2d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9";
+const OTHER_HASH: &str = "9e8d7c6b5a4f30211203f4e5d6c7b8a90a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
+/// A launched sandbox's sheet (label `recipe:<name>`, as `recipe_launch` sets
+/// it) for `recipe`.
+fn launched_sheet(recipe: RecipeFacts) -> String {
+    text(
+        &facts(
+            row("recipe:claude-code", recipe),
+            login(DestinationFacts::Named("github.com".into()), "git"),
+        ),
+        "a",
+        false,
+    )
+}
+
+fn current_with(name: &str, hash: &str) -> RecipeFacts {
+    RecipeFacts::Current {
+        hash: hash.to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+/// The security review's S3: the rule admits ASCII look-alikes, case
+/// variants and reused names — every one of these passes it — so a SHOWN
+/// recipe name carries its stored content-hash prefix, the one part of the
+/// text an agent that registers recipes does not choose. A look-alike, a case
+/// variant and another recipe reusing the trusted name each differ from the
+/// trusted recipe's sheet in that part. Splice: showing the name alone turns
+/// this red (the reused name renders the trusted sheet byte for byte).
+#[test]
+fn the_recipe_hash_is_the_unforgeable_part() {
+    let trusted = launched_sheet(current_with("claude-code", TRUSTED_HASH));
+    assert!(
+        trusted.contains("(recipe claude-code #3f9a1c2d4e5f…)"),
+        "{trusted}"
+    );
+    for (what, name) in [
+        ("an ASCII look-alike", "cIaude-code"),
+        ("a case variant", "Claude-code"),
+        ("the trusted name, reused by another recipe", "claude-code"),
+    ] {
+        assert_eq!(
+            shown(name, RECIPE_CAP),
+            Some(name),
+            "{what} passes the rule"
+        );
+        let imitation = launched_sheet(current_with(name, OTHER_HASH));
+        assert!(
+            imitation.contains(&format!("(recipe {name} #9e8d7c6b5a4f…)")),
+            "{what}: {imitation}"
+        );
+        assert!(!imitation.contains("3f9a1c2d4e5f"), "{what}: {imitation}");
+        assert_ne!(imitation, trusted, "{what}");
+    }
+}
+
+/// The security review's S14: `unknown` passes the rule, so a recipe named
+/// `unknown` must never render the words of the `recipe unknown` fallback (a
+/// store read that failed). Splice: showing the name alone turns this red.
+#[test]
+fn a_recipe_named_unknown_never_reads_as_the_read_failure() {
+    let fallback = launched_sheet(RecipeFacts::Unknown {
+        hash: TRUSTED_HASH.to_owned(),
+    });
+    assert!(fallback.contains("(recipe unknown) with key"), "{fallback}");
+    let named = launched_sheet(current_with("unknown", OTHER_HASH));
+    assert!(
+        named.contains("(recipe unknown #9e8d7c6b5a4f…) with key"),
+        "{named}"
+    );
+    assert!(!named.contains("(recipe unknown)"), "{named}");
+    assert_ne!(named, fallback);
 }
 
 // ============================================================================
@@ -766,8 +845,8 @@ fn sshsig<'a>(key_fp: &'a str) -> SelfSeatSign<'a> {
 /// says "no recipe" beside its label and id prefix; a recipe launched and
 /// then REPLACED by a same-named recipe (or removed) shows its STORED hash's
 /// prefix, never the name the store holds now; the recipe still current is
-/// named by its hash. Splice: looking the recipe up by name turns the
-/// replaced case red.
+/// named by its hash, and shown with that hash's prefix (S3). Splice: looking
+/// the recipe up by name turns the replaced case red.
 #[tokio::test]
 async fn a_recipe_is_named_only_by_its_stored_hash() {
     let rig = Rig::new().await;
@@ -791,8 +870,11 @@ async fn a_recipe_is_named_only_by_its_stored_hash() {
     assert!(
         rig.sheet(sandbox, sshsig(&key_fp), false)
             .await
-            .contains("for sandbox \"demo-agent\" (recipe claude-code)"),
-        "the current recipe, by its hash"
+            .contains(&format!(
+                "for sandbox \"demo-agent\" (recipe claude-code #{}…)",
+                &launched_hash[..12]
+            )),
+        "the current recipe, by its hash, its name beside the stored hash's prefix"
     );
 
     let replaced = recipe("claude-code", "2");
