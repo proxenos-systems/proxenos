@@ -1073,11 +1073,17 @@ enrolled):
    inside launchd's default ExitTimeOut", unmeasured):* on SIGTERM the
    sheet is dismissed and every ask's row is written by the drain before
    the store closes (`agent_work.wait()` is unbounded, `main.rs:2140-2144`);
-   the drain's worst case is one in-flight spend (`SPEND_TIMEOUT`, 10 s)
-   plus one append. The plist sets no `ExitTimeOut`
-   (`app/src-tauri/src/launchd.rs:70-90`), and launchd's default is
-   "system-defined" (`launchd.plist(5)`), so 6.4b MEASURES the drain with an
-   in-flight ask on mac-dev (P6-21). An explicit `ExitTimeOut` goes into the
+   the drain is ALL outstanding durable work, not one ask: every ask's row
+   (up to 32 driven connections per sandbox, `sandbox/src/agent.rs:30`),
+   the close rows and any standing verdicts in flight, all through one
+   serialized audit writer (`audit/src/sqlite.rs:38-44`), and a
+   verification may await more than one counted candidate. No worst case
+   is derived from the one sheet permit (*amended 2026-09-29, Codex round
+   2's R2-Q07*; the first amendment said "one spend plus one append"). The
+   plist sets no `ExitTimeOut` (`app/src-tauri/src/launchd.rs:70-90`), and
+   launchd's default is "system-defined" (`launchd.plist(5)`), so 6.4b
+   MEASURES the drain under a saturated workload on mac-dev (P6-21). An
+   explicit `ExitTimeOut` goes into the
    app and selfhost plists only if that measurement comes near the default.
    A SIGKILL before the drain ends loses the row, never the ledger's
    fail-closed spend; Q01's recorded-spends lower bound covers it.
@@ -1152,8 +1158,9 @@ re-voice before 6.3 and 6.4b land.
   latest-value slot, so the newest notice always wins and never takes an
   exec or PTY slot — and the door writes the notice BEFORE it answers the
   refusal. Delivery across the agent socket and the control channel is
-  still unordered, so a reader polls briefly for an `at=` at or after its
-  refusal (P6-10).
+  still unordered, so a reader polls briefly for an `at=` no earlier than
+  its own host-clock time T0, floored to the second, taken before the
+  request (R2-Q06; P6-26's predicate).
 - **The phone's human-in-loop row** (`GrantDiff.swift:379-392`, the true
   branch). Today: "Requires a live human decision per use — no channel exists
   yet, so this grant DENIES until one does". Draft:
@@ -1706,9 +1713,10 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     after a successful spend, each with its reason and `counted`;
     the `agent.request` row joins its connection's close row (`eof` vs
     `sandbox_closed`); the splice: `select!` around `try_spend` → a lost row.
-    Q11: a SIGTERM with an in-flight ask on mac-dev, the time from SIGTERM to
-    "shutdown complete" RECORDED in `M6.4.jsonl` (the input to any explicit
-    `ExitTimeOut`).
+    Q11, R2-Q07: a SIGTERM on mac-dev under a SATURATED workload — one
+    active sheet, 31 asks queued in the same sandbox, and standing signs in
+    flight from another — the time from SIGTERM to "shutdown complete"
+    RECORDED in `M6.4.jsonl` (the input to any explicit `ExitTimeOut`).
   - The authority after the wait (Q04, R2-Q01 to R2-Q04). *Pin:* an
     allowance revoked or expired while its ask is queued → the verifier's
     reason, nothing spent, the streak ADVANCED (R2-Q04); a standing record
@@ -1843,10 +1851,16 @@ Every "Pin" below is an intent; its exact shape is the build session's.
      raises exactly one. 6.5's evaluation COUNTS sheets per session with and
      without the setup and records both in `M6.5-real-fleet.md`.
   
-  Each notice is read after the refusal returns, polling for an `at=` at or
-  after the refusal for up to a limit 6.2 measures and records; a stale
-  `at=` past that limit is a finding (review F10; Q07 — the two channels are
-  unordered, so an immediate read is not the test).
+  Each notice is read after the refusal returns. *The predicate (Codex
+  round 2's R2-Q06; the operator's ruling):* before sending the request,
+  the rig records T0, the HOST clock floored to the second (`at=` is
+  written by proxd, on the host clock, at one-second resolution). It passes
+  when the notice shows this refusal's reason and key with `at ≥ T0`,
+  within the delivery limit 6.2 measures and records; past that limit it
+  is a finding (review F10, Q07). Arms whose notice lines would repeat run
+  at least one second apart, so byte-identical coalescing (P6-8) cannot
+  hide a publication. Comparing against the client's receipt time can
+  never pass reliably and is not the test.
   - The demo video: separate, non-evidence, its hash in the record.
   - *Record:* `M6.5.jsonl` + `M6.5-real-fleet.md` (clause 1).
 - **P6-27 — the normative text and the close.**
@@ -2780,6 +2794,14 @@ commit (`7c74c9be`) after the driving session checked each tree citation.
    remaining-balance claim, and grant ids are never reused (a pruned
    counter restarts). Where it landed: decision 3 (dated), the allowance-
    authoring note, P6-17, P6-21, the data inventory, ADR 0034 decision 9.
+3. **R2-Q06 and R2-Q07, the evidence.** The flagship's freshness predicate
+   is `at ≥ T0`, T0 being the rig's host clock floored to the second before
+   it sends the request, within 6.2's measured limit, with repeated lines a
+   second apart. The shutdown claim is that all outstanding durable work
+   drains before the store closes, and 6.4b measures a saturated workload
+   (one active sheet, 31 queued asks, standing signs in flight); any
+   explicit `ExitTimeOut` still waits on that number. Where it landed: the
+   flow's step 8 (dated), the normative notice text, P6-21, P6-26.
 
 ## References
 
