@@ -702,13 +702,202 @@ mod tests {
         );
     }
 
-    /// A STRUCTURAL tripwire, not a behavioral one: `proxenos_grants::verify`
-    /// is not cancellation-safe past the ledger await, so no daemon call site
-    /// may wrap it in a `timeout(`/`select!` that abandons it. A behavioral
-    /// test cannot see this — the defect only fires under a client disconnect
-    /// racing a spend — so the source itself is the assertion.
+    /// Every spending `GrantPlane` entry, as a call site spells it: `verify`
+    /// and its three twins (`_with_spend(` covers the spend-reporting pair),
+    /// and gortyn/phase-6's two (the approval entry's standing-first
+    /// classification and its spend-last call), which the scan missed until
+    /// the code-complete security review's S4.
+    const SPENDING_CALLS: &[&str] = &[
+        ".verify(",
+        ".verify_against(",
+        "_with_spend(",
+        ".self_seat_verify(",
+        ".self_seat_spend(",
+    ];
+
+    /// `src` with every comment and every string and char literal blanked to
+    /// spaces, newlines kept, so names and brackets are matched on code alone
+    /// (a comment that says "never inside a `select!`" is not a combinator).
+    fn code_only(src: &str) -> String {
+        fn ident(b: u8) -> bool {
+            b.is_ascii_alphanumeric() || b == b'_'
+        }
+        let b = src.as_bytes();
+        let mut out = b.to_vec();
+        let blank = |out: &mut Vec<u8>, from: usize, to: usize| {
+            for c in &mut out[from..to.min(b.len())] {
+                if *c != b'\n' {
+                    *c = b' ';
+                }
+            }
+        };
+        let mut i = 0;
+        while i < b.len() {
+            match b[i] {
+                b'/' if b.get(i + 1) == Some(&b'/') => {
+                    let end = b[i..]
+                        .iter()
+                        .position(|&c| c == b'\n')
+                        .map_or(b.len(), |p| i + p);
+                    blank(&mut out, i, end);
+                    i = end;
+                }
+                b'/' if b.get(i + 1) == Some(&b'*') => {
+                    let (mut depth, mut j) = (1, i + 2);
+                    while j < b.len() && depth > 0 {
+                        if b[j..].starts_with(b"/*") {
+                            depth += 1;
+                            j += 2;
+                        } else if b[j..].starts_with(b"*/") {
+                            depth -= 1;
+                            j += 2;
+                        } else {
+                            j += 1;
+                        }
+                    }
+                    blank(&mut out, i, j);
+                    i = j;
+                }
+                b'"' => {
+                    // A raw string is `r`, then N `#`, then the quote; its end
+                    // is the quote followed by N `#`, with no escapes inside.
+                    let hashes = b[..i].iter().rev().take_while(|&&c| c == b'#').count();
+                    let r = i.checked_sub(hashes + 1);
+                    let raw = r.is_some_and(|r| {
+                        b[r] == b'r'
+                            && (r == 0
+                                || !ident(b[r - 1])
+                                || (b[r - 1] == b'b' && (r == 1 || !ident(b[r - 2]))))
+                    });
+                    let mut j = i + 1;
+                    if raw {
+                        let close: Vec<u8> = std::iter::once(b'"')
+                            .chain(std::iter::repeat_n(b'#', hashes))
+                            .collect();
+                        while j < b.len() && !b[j..].starts_with(&close) {
+                            j += 1;
+                        }
+                        j += close.len();
+                    } else {
+                        while j < b.len() && b[j] != b'"' {
+                            j += if b[j] == b'\\' { 2 } else { 1 };
+                        }
+                        j += 1;
+                    }
+                    blank(&mut out, i, j);
+                    i = j;
+                }
+                b'\'' => {
+                    // A char literal (`'x'`, `'"'`, `'{'`, `'\n'`, `'…'`), or
+                    // else a lifetime or a label, which stays code.
+                    let end = if b.get(i + 1) == Some(&b'\\') {
+                        b.get(i + 3..)
+                            .and_then(|rest| rest.iter().position(|&c| c == b'\''))
+                            .map(|p| i + 3 + p)
+                    } else {
+                        let width = src[i + 1..].chars().next().map_or(0, char::len_utf8);
+                        (b.get(i + 1 + width) == Some(&b'\'')).then_some(i + 1 + width)
+                    };
+                    match end {
+                        Some(end) => {
+                            blank(&mut out, i, end + 1);
+                            i = end + 1;
+                        }
+                        None => i += 1,
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        String::from_utf8(out).expect("only whole literals and comments were blanked")
+    }
+
+    /// Every line range, 0-based and inclusive, that a cancelling combinator's
+    /// arguments span in `code`: the brackets after a `select!`, and the
+    /// parentheses of a `timeout(`.
+    fn combinator_spans(code: &str) -> Vec<(usize, usize)> {
+        let b = code.as_bytes();
+        let line_of = |at: usize| b[..at].iter().filter(|&&c| c == b'\n').count();
+        let close = |open: usize| -> usize {
+            let (o, c) = match b[open] {
+                b'{' => (b'{', b'}'),
+                b'[' => (b'[', b']'),
+                _ => (b'(', b')'),
+            };
+            let mut depth = 0usize;
+            for (j, &x) in b.iter().enumerate().skip(open) {
+                if x == o {
+                    depth += 1;
+                } else if x == c {
+                    depth -= 1;
+                    if depth == 0 {
+                        return j;
+                    }
+                }
+            }
+            b.len() - 1
+        };
+        let mut spans = Vec::new();
+        for (at, _) in code.match_indices("select!") {
+            let open = b[at + "select!".len()..]
+                .iter()
+                .position(|c| !c.is_ascii_whitespace())
+                .map(|p| at + "select!".len() + p);
+            if let Some(open) = open.filter(|&o| matches!(b[o], b'{' | b'(' | b'[')) {
+                spans.push((line_of(at), line_of(close(open))));
+            }
+        }
+        for (at, needle) in code.match_indices("timeout(") {
+            spans.push((line_of(at), line_of(close(at + needle.len() - 1))));
+        }
+        spans
+    }
+
+    /// A STRUCTURAL tripwire, not a behavioral one: a grant verdict is not
+    /// cancellation-safe past the ledger await — `proxenos_grants::verify`
+    /// commits a spend inside `try_spend` — so no daemon call site may run a
+    /// spending entry inside a `timeout(`/`select!` that can abandon it. A
+    /// behavioral test cannot see this — the defect only fires under a client
+    /// disconnect racing a spend — so the source itself is the assertion.
+    ///
+    /// A call is an offender when it sits INSIDE a combinator's arguments,
+    /// however far below the combinator (the shape the ask's own withdrawable
+    /// reads use), or has one within the three lines above it (the wrapped
+    /// call rustfmt breaks). Comments and literals are blanked first. The
+    /// needles are `SPENDING_CALLS`, and every async `GrantPlane` method (each
+    /// awaits the ledger) must match one, so a new spending entry cannot slip
+    /// past the scan as phase 6's two did (the security review's S4). Splice:
+    /// wrapping the ask's standing-first classification in a withdrawal
+    /// `select!` turns this red.
     #[test]
     fn no_daemon_call_site_wraps_a_verdict_in_a_cancelling_combinator() {
+        let plane = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../proxenos-kernel/src/grant_plane.rs"
+        ))
+        .expect("read the grant plane");
+        let entries: Vec<&str> = plane
+            .lines()
+            .filter_map(|l| l.trim_start().strip_prefix("pub async fn "))
+            .filter_map(|l| l.split(['(', '<']).next())
+            .collect();
+        assert!(
+            entries.contains(&"self_seat_spend"),
+            "the grant plane's async entries were not read: {entries:?}"
+        );
+        let unscanned: Vec<&&str> = entries
+            .iter()
+            .filter(|name| {
+                let call = format!(".{name}(");
+                !SPENDING_CALLS.iter().any(|needle| call.contains(needle))
+            })
+            .collect();
+        assert!(
+            unscanned.is_empty(),
+            "async GrantPlane entries the scan does not look for: {unscanned:?}. Each \
+             awaits the ledger, so each is a spending entry: add it to SPENDING_CALLS."
+        );
+
         fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).expect("read daemon src") {
                 let path = entry.expect("dir entry").path();
@@ -725,45 +914,61 @@ mod tests {
             &mut files,
         );
         assert!(!files.is_empty(), "scanned zero daemon sources");
-        let mut offenders = Vec::new();
+        let (mut calls, mut offenders) = (0, Vec::new());
         for path in &files {
-            let src = std::fs::read_to_string(path).expect("read source");
-            let lines: Vec<&str> = src.lines().collect();
+            let code = code_only(&std::fs::read_to_string(path).expect("read source"));
+            let spans = combinator_spans(&code);
+            let lines: Vec<&str> = code.lines().collect();
             for (n, line) in lines.iter().enumerate() {
-                // `_with_spend(` covers the spend-reporting twins every
-                // enforcement point now calls; matching only the two plain
-                // names let those escape the scan.
-                if !line.contains(".verify(")
-                    && !line.contains(".verify_against(")
-                    && !line.contains("_with_spend(")
-                {
+                if !SPENDING_CALLS.iter().any(|needle| line.contains(needle)) {
                     continue;
                 }
-                // The combinator WRAPS the call, so it sits on the same line
-                // or a few lines above it once rustfmt breaks the arguments —
-                // and the wrapped form is exactly what an innocent call site
-                // rustfmts into, so a same-line-only check would miss the
-                // likeliest offender. Three lines of lookback covers the
-                // wrapped shape (combinator, duration, verdict call, each on
-                // its own line, plus one comment between); a combinator
-                // further away than that is not wrapping this call.
-                let window = &lines[n.saturating_sub(3)..=n];
-                if window
-                    .iter()
-                    .any(|l| l.contains("timeout(") || l.contains("select!"))
-                {
+                calls += 1;
+                let wrapped = spans.iter().any(|&(from, to)| (from..=to).contains(&n))
+                    || lines[n.saturating_sub(3)..=n]
+                        .iter()
+                        .any(|l| l.contains("timeout(") || l.contains("select!"));
+                if wrapped {
                     offenders.push(format!("{}:{}", path.display(), n + 1));
                 }
             }
         }
+        // The needles still find the call sites: nine production ones at the
+        // security review (the ask's four, the entry's classification, the
+        // verdict task's two, egress's and ssh's), plus the tests'.
+        assert!(calls >= 9, "the scan found only {calls} spending calls");
         assert!(
             offenders.is_empty(),
             "a grant verdict is wrapped in a cancelling combinator at {offenders:?}. \
              `proxenos_grants::verify` commits its ledger spend inside `try_spend`; \
              abandoning that future consumes a use no caller observes. Run the \
              verdict as `tokio::spawn(...).await` instead (see \
-             `GrantEgressAuthorizer::verdict`)."
+             `GrantEgressAuthorizer::verdict`), and never inside a `select!` arm."
         );
+    }
+
+    /// The scanner's own table: what `code_only` blanks and what
+    /// `combinator_spans` sees, so a lexer slip cannot quietly empty the
+    /// tripwire above.
+    #[test]
+    fn the_combinator_scan_reads_code_not_comments_or_literals() {
+        let src = "let a = '\"'; // select! {\nlet b = \"timeout( .verify(\";\n\
+                   let c = r#\"select! \"# ;\nlet d: &'static str = x;\n\
+                   tokio::select! {\n    biased;\n    () = w.cancelled() => {}\n    \
+                   v = plane.self_seat_verify(s) => v,\n}\n\
+                   timeout(d,\n    plane.verify(op),\n).await;\n";
+        let code = code_only(src);
+        assert_eq!(code.lines().count(), src.lines().count(), "newlines kept");
+        let lines: Vec<&str> = code.lines().collect();
+        assert!(!lines[0].contains("select!"), "a comment: {:?}", lines[0]);
+        assert!(!lines[1].contains(".verify("), "a string: {:?}", lines[1]);
+        assert!(
+            !lines[2].contains("select!"),
+            "a raw string: {:?}",
+            lines[2]
+        );
+        assert!(lines[3].contains("&'static str = x"), "a lifetime is code");
+        assert_eq!(combinator_spans(&code), vec![(4, 8), (9, 11)]);
     }
 
     /// A stale set denies EVERY request in the class, so its row is written

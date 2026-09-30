@@ -357,6 +357,12 @@ impl Rig {
     }
 
     fn install(&self, records: &[Rec]) {
+        self.install_issued(records, now_s());
+    }
+
+    /// [`Self::install`], the set signed as issued at `issued_at`: it goes
+    /// stale `DEFAULT_MAX_SET_STALENESS_SECS` after that.
+    fn install_issued(&self, records: &[Rec], issued_at: u64) {
         let now = now_s();
         let records: Vec<GrantRecord> = records
             .iter()
@@ -395,7 +401,7 @@ impl Rig {
         let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
         let signed = self
             .root
-            .sign_grant_set(GRANT_SET_PROFILE_V1, seq, now, None, None, records)
+            .sign_grant_set(GRANT_SET_PROFILE_V1, seq, issued_at, None, None, records)
             .unwrap();
         self.plane.install_if_greater(
             verify_grant_set(&signed, &self.root.root_public_sec1(), SEAT).unwrap(),
@@ -2259,6 +2265,68 @@ async fn a_lapse_during_the_sheet_refuses_the_approval_marked_approved() {
             assert_eq!(line.streak(), (0, None), "{label}: an approval resets");
         }
     }
+}
+
+/// 6.4b's call E, pinned (the security review's S5): the `grant_set_stale`
+/// window — one row per class per window — never withholds a row that
+/// records a SPEND or a human's APPROVAL. The set goes stale while the sheet
+/// is up, AFTER this window's stale row was already written: the human
+/// approves, the recheck refuses `grant_set_stale` marked `approved` with the
+/// use counted, and that row IS on the chain. An unspent stale ask in the
+/// same window keeps the one window: no row. Splice: dropping `records_spend`
+/// from the window's condition turns this red (the approved row withheld).
+#[tokio::test]
+async fn a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval() {
+    let ceiling = proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS;
+    let rig = Rig::with(
+        EnforcePosture::On,
+        60,
+        Duration::from_millis(200),
+        Helper::Puppet,
+    );
+    // Fresh for two whole seconds more, then stale (`age > ceiling`).
+    rig.install_issued(&[allowance("allow").uses(3)], now_s() + 2 - ceiling);
+    // This window's `grant_set_stale` row is already written: the one
+    // suppression rule answers yes once per class per window.
+    let window = now_s() / ceiling;
+    assert!(
+        rig.plane
+            .should_audit_stale_denial(proxenos_grants::GrantClass::SshSigning, now_s()),
+        "a fresh rig has not written this window's stale row"
+    );
+
+    let a = sandbox(1);
+    let ask = rig.spawn(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()));
+    let pid = rig.nth_started(1).await;
+    rig.request(&pid).await;
+    tokio::time::sleep(Duration::from_millis(3_200)).await;
+    rig.approve(&pid).await;
+    assert_eq!(denied(&ask.await.unwrap()), DenyReason::GrantSetStale);
+    let Row::Denied(row) = rig.row(a) else {
+        panic!("the approved-then-stale ask's row is a denial")
+    };
+    assert_eq!(row.reason, "grant_set_stale");
+    assert_eq!(row.approved, Some(true), "the human's approval is recorded");
+    assert_eq!(row.counted, Some(true), "the finite spend is recorded");
+    assert_eq!(rig.ledger.uses("allow"), 1);
+
+    // The same window, an ask the stale set refuses before it spends: the one
+    // window holds, and nothing is written.
+    if now_s() / ceiling != window {
+        eprintln!("the stale window rolled over mid-test; the unspent half is not judged");
+        return;
+    }
+    let b = sandbox(2);
+    let decision = rig
+        .sign(b, rig.inputs(&Rig::line(), "B", rig.withdrawal()))
+        .await;
+    assert_eq!(denied(&decision), DenyReason::GrantSetStale);
+    assert!(
+        rig.rows().iter().all(|(sandbox, _)| *sandbox != Some(b)),
+        "an unspent stale refusal keeps the one window: {:?}",
+        rig.rows()
+    );
+    assert_eq!(rig.ledger.uses("allow"), 1, "nothing spent");
 }
 
 /// A second allowance that covers after the first is revoked BEFORE the fresh
