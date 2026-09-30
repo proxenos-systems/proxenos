@@ -99,6 +99,12 @@ impl SheetText {
             && !text.chars().any(char::is_control);
         ok.then(|| Self(text.to_owned()))
     }
+
+    /// The text, for the sheet's tables.
+    #[cfg(test)]
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// The helper's first phase.

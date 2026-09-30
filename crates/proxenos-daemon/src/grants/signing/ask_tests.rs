@@ -449,11 +449,26 @@ impl Rig {
         withdraw: CancellationToken,
         axis: AgentApproval,
     ) -> AskInputs {
+        self.inputs_from(
+            line,
+            SheetSource::Fixed(SheetText::new(sheet).unwrap()),
+            withdraw,
+            axis,
+        )
+    }
+
+    fn inputs_from(
+        &self,
+        line: &Arc<SandboxLine>,
+        sheet: SheetSource,
+        withdraw: CancellationToken,
+        axis: AgentApproval,
+    ) -> AskInputs {
         AskInputs::new(
             self.approvals.clone(),
             line.clone(),
             axis,
-            SheetText::new(sheet).unwrap(),
+            sheet,
             withdraw,
             ForwardedRequest {
                 key_blob: KEY_BLOB.to_vec(),
@@ -1524,6 +1539,117 @@ async fn a_withdrawal_at_readiness_kills_the_helper_unspent() {
         assert_eq!(rig.ledger.uses("allow"), 0);
         assert_eq!(line.streak().0, 1, "{gone:?}: it held the permit");
     }
+}
+
+/// gortyn/6.4c (P6-24; the arbiter's call C): the sheet's names are read
+/// under the permit, AFTER the fresh classification and BEFORE the helper,
+/// with the withdrawal and then the deadline above the read. An exit while
+/// they are read is an ask that held the permit and ended without an
+/// approval: nothing spent (`counted = false`), no factor fields (readiness
+/// never reached), no helper started, and the streak advanced (Q10). The
+/// read is held open through the tables' seam, so each exit lands INSIDE it.
+#[tokio::test]
+async fn an_exit_while_the_sheet_is_read_spends_nothing_and_starts_no_helper() {
+    for (withdraw, want) in [
+        (true, DenyReason::ApprovalWithdrawn),
+        (false, DenyReason::ApprovalTimeout),
+    ] {
+        let rig = Rig::with(
+            EnforcePosture::On,
+            30,
+            Duration::from_millis(100),
+            Helper::Puppet,
+        );
+        rig.install(&[allowance("allow").uses(3)]);
+        let (a, line) = (sandbox(1), Rig::line());
+        let (entered, release) = (
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        let token = rig.withdrawal();
+        let inputs = rig.inputs_from(
+            &line,
+            SheetSource::Held {
+                text: SheetText::new("A").unwrap(),
+                entered: entered.clone(),
+                release,
+            },
+            token.clone(),
+            AgentApproval::Prompt,
+        );
+        let ask = rig.spawn(a, inputs);
+        tokio::time::timeout(Duration::from_secs(10), entered.notified())
+            .await
+            .expect("the ask reaches the sheet's read");
+        if withdraw {
+            token.cancel();
+        }
+        assert_eq!(denied(&ask.await.unwrap()), want);
+        let Row::Denied(row) = rig.row(a) else {
+            panic!()
+        };
+        assert_eq!(row.reason, want.as_str());
+        assert_eq!(row.counted, Some(false), "{want:?}: nothing spent");
+        assert_eq!(row.factor_kind, "", "{want:?}: readiness never reached");
+        assert_eq!(row.human_in_loop, Some(true));
+        assert!(rig.started().is_empty(), "{want:?}: no helper");
+        assert_eq!(rig.ledger.uses("allow"), 0);
+        assert_eq!(line.streak().0, 1, "{want:?}: it held the permit");
+    }
+}
+
+/// P6-24 through the ask, with the door's own source: the sheet is resolved
+/// from the daemon's records under the permit and names the allowance the
+/// SPEND chose (Q04) — here the unlimited one, which the spend-last call takes
+/// before the counted one although the counted one sorts first by id. With no
+/// sandbox row (none seeded) the sheet names the sandbox by its id prefix and
+/// says the recipe is unknown; with no store naming the host key, the host
+/// key itself. Splice: finishing the sheet with any id but the spent one turns
+/// this red.
+#[tokio::test]
+async fn the_sheet_names_the_allowance_the_spend_chose() {
+    let rig = Rig::new(EnforcePosture::On);
+    rig.install(&[allowance("a-counted").uses(3), allowance("b-unlimited")]);
+    let records = rig.dir.path().join("records");
+    std::fs::create_dir(&records).unwrap();
+    let store = proxenos_store::Store::open(&records).await.unwrap();
+    let audit: Arc<dyn proxenos_audit::AuditLog> = rig.audit.clone();
+    let sources = Arc::new(crate::approval::sheet::SheetSources::new(
+        proxenos_sandbox::SandboxStore::new(store.pool().clone()),
+        Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+            store.pool().clone(),
+            audit,
+        )),
+        Arc::new(proxenos_kernel::ssh::SshPinStore::new(&records)),
+        Vec::new(),
+    ));
+    let a = sandbox(1);
+    let token = rig.withdrawal();
+    let inputs = rig.inputs_from(
+        &Rig::line(),
+        SheetSource::Records(sources),
+        token,
+        AgentApproval::Prompt,
+    );
+    let ask = rig.spawn(a, inputs);
+    let pid = rig.nth_started(1).await;
+    rig.approve(&pid).await;
+    assert_eq!(ask.await.unwrap().verdict, SigningVerdict::Sign);
+    let short = |fp: &str| {
+        let digest = fp.strip_prefix("SHA256:").unwrap();
+        format!("SHA256:{}…{}", &digest[..4], &digest[digest.len() - 2..])
+    };
+    assert_eq!(
+        rig.sheets(),
+        [format!(
+            "sign in to a host with host key {} as \"git\" (any user permitted) for sandbox \
+             01010101… (recipe unknown) with key {} — one signature; this ask uses one use \
+             of allowance \"b-unlimited\"",
+            short(HOST_FP),
+            short(KEY_FP)
+        )]
+    );
+    assert_eq!(rig.ledger.uses("a-counted"), 0, "the counted one untouched");
 }
 
 /// A caller that goes away MID-SHEET: the sheet is dismissed (the helper

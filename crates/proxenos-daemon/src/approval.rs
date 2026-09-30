@@ -31,6 +31,11 @@ pub(crate) mod enrollment;
 #[cfg(unix)]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod runner;
+// gortyn/6.4c (P6-24): the sheet's text, from the daemon's own records.
+// Unix-only like the runner that shows it.
+#[cfg(unix)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod sheet;
 
 /// The only values `[approval] timeout_secs` may take (decision 6, O8). An
 /// enumerated set, not a range: an operator picks a posture, and a typo cannot
