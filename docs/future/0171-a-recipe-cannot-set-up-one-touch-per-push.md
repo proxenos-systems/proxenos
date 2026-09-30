@@ -4,11 +4,12 @@
 > **Kind:** deferred-feature
 > **Blocking:** Not blocking. A gortyn/phase-6 allowance approves an ssh
 > SIGNATURE for a key, host and user, made at login before git says whether
-> it will fetch or push. So an allowance for `git@github.com` raises a sheet
-> for every fetch, pull, clone and background clone (Claude Code clones its
-> plugin marketplace over ssh right after `/login`, `future/0153`), not
-> only for pushes. One touch per push needs fetches to go around the
-> allowance, and the phase only DOCUMENTS the two setups that do it (P6-14),
+> it will fetch or push. So an allowance for `git@github.com` also raises a
+> sheet for a fresh ssh login for a fetch, pull, clone or background clone
+> (Claude Code clones its plugin marketplace over ssh right after `/login`,
+> `future/0153`). Reusing that login raises no sheet (R2-Q09). One touch per
+> push needs fetches to go around the allowance and fresh logins for pushes;
+> the phase only DOCUMENTS the two setups that do it (P6-14),
 > so each operator configures them by hand inside the sandbox. Raised at the
 > gortyn/phase-6 Codex round (2026-09-29, Q14, the operator's ruling):
 > manual setup is the ergonomic gap most likely to push people back to

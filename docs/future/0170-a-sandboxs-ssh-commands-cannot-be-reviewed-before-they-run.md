@@ -71,11 +71,13 @@ verifier refuses human-in-loop records. Two layers then enforce it, and
 Proxenos controls only the first.
 
 - **proxd guarantees:** only a sandbox the owner allowed to ask can ask;
-  only that key, to that host's key, as that user; one touch per use (and a
-  count, if set), at enforcement `on`. Audit appends are best-effort: the
-  chain records observed spends, with the Q01 lower-bound qualification,
-  rather than guaranteeing a row for every ask. At `audit`, signing proceeds
-  without a touch (P6-23).
+  only that key, to that host's key, as that user; one touch per userauth
+  signature (and a count, if set), at enforcement `on`. That approval
+  covers the ssh login: more sessions on the same connection can run the
+  forced command again without another touch (R2-Q09). Audit appends are
+  best-effort: the chain records observed spends, with the Q01 lower-bound
+  qualification, rather than guaranteeing a row for every ask. At `audit`,
+  signing proceeds without a touch (P6-23).
 - **The target must guarantee** (Proxenos can neither set nor check it):
   - the `authorized_keys` line is `restrict,command="sudo -n <exact
     command>" <key>`. sshd then runs exactly that whatever the client asks;

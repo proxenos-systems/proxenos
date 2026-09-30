@@ -29,14 +29,17 @@
 ## Why the phase stops at a backoff
 
 The drain is a denial of service against the allowance, plus prompts: it
-is not an authority breach. Every signature still needs the operator's
-touch, and only inside what the phone signed. The isolation it lacks is a
-feature, and the phase's review kept it out of scope.
+is not an authority breach. Every signature authorized by an allowance at
+`on` still needs the operator's touch, and only inside what the phone signed.
+The isolation it lacks is a feature, and the phase's review kept it out of
+scope.
 
 The current streak counts asks that held the sheet permit and ended without
 an approval (Q10), including pre-readiness faults, exhaustion and ledger
-errors, for finite and unlimited allowances. Queued exits do not count;
-`audit` bypasses the line and backoff. At the 30 s default, immediate
+errors, for finite and unlimited allowances. A request reclassified to a
+standing allow under the permit neither advances nor resets the streak
+(R2-Q04). Queued exits do not count; `audit` bypasses the line and backoff.
+At the 30 s default, immediate
 non-approvals permit 11 acquisitions in the first hour and 7.5 an hour at
 the cap; pre-readiness failures show no sheet and spend nothing. The
 full-timeout figures above describe that workload, not all outcomes or the

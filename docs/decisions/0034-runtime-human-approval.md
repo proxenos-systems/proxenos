@@ -132,6 +132,8 @@ an approval backs off exponentially (H2; the Codex round's Q10). This
 includes failures before readiness, exhausted allowances and ledger faults;
 asks ending while queued do not advance it. Q02 includes unlimited
 allowances, whose asks spend no counted budget; `audit` has no such streak.
+A fresh standing allow under the permit neither advances nor resets the
+streak (Codex round 2's R2-Q04).
 
 A queued timeout, a withdrawal before spending, a deadline expired at the
 permit or after readiness but before spending, and a fault before readiness
@@ -212,11 +214,11 @@ refuses them from a peer. An exhausted allowance keeps the existing
 
 ### 9. The approving factor is recorded, and so is what it consumed
 
-The audit records the factor class and its key provenance, the scope decided,
-the allowance consumed, and the resulting budget position — not merely that a
-human said yes. An entry that records approval without recording *which
-pre-authorization was spent* cannot answer the question an auditor will actually
-ask.
+The audit records the factor class and its key provenance when engaged, the
+scope decided, the allowance consumed, and the observed spend and outcome.
+It makes no remaining-balance claim (R2-Q08, below). An entry that records
+approval without recording *which pre-authorization was spent* cannot answer
+the question an auditor will actually ask.
 
 Whether this needs new audit kinds or extends existing ones is an
 implementation question with a known bar: ADR 0013 and ADR 0023 each landed a
@@ -239,10 +241,11 @@ spend: `counted` is absent.
 
 *Amended 2026-09-29 (the gortyn/phase-6 Codex round 2's R2-Q05 and R2-Q08;
 the operator's ruling).* A denial also records whether a human had approved
-(`approved`, true only when the authority lapsed after an approval); the
-factor fields say only that the factor was engaged. The chain makes no
-remaining-balance claim, since a pruned ledger counter restarts for a reused
-id; grant ids are never reused.
+(`optional bool approved`, true only when the authority lapsed after an
+approval, absent otherwise); the factor fields say only that the factor
+was engaged, from readiness. The chain makes no remaining-balance claim,
+since a pruned ledger counter restarts for a reused id; grant ids are never
+reused.
 
 ### 10. Runtime approval respects the enforcement posture
 
@@ -262,7 +265,7 @@ change the outcome would teach the human to touch without reading.
 |---|---|---|---|---|
 | Approval request | Scope, the act being acknowledged, the allowance id, a nonce | Daemon → local approver surface → factor | RAM only; never persisted | Life of the request; discarded at resolution or timeout |
 | Approval response | Factor signature over the request, factor provenance | Factor → daemon | RAM; the decision lands in the audit chain | Signature discarded after verification; the audit row is permanent |
-| Audit row | Factor class, provenance, scope, allowance consumed, budget position, outcome | Daemon → local audit chain | Local hash-chained store | Permanent, append-only |
+| Audit row | Factor class and provenance when engaged, scope, allowance consumed, recorded spend and outcome; `approved` on approved-then-lapsed denials only | Daemon → local audit chain | Local hash-chained store | Permanent, append-only |
 | Factor enrollment (amended 2026-09-29) | A Mac factor's public key and its Secure-Enclave-wrapped key handle, the factor kind and policy | Enrollment → local disk → daemon | A local file, owner-only | Until re-enrollment or removal |
 | Refusal notice (amended 2026-09-29) | The latest refusal's reason, key fingerprint, timeout and a fixed gloss — registered strings only | Daemon → the sandbox that asked | Inside that sandbox only | Overwritten; ends with the sandbox |
 
