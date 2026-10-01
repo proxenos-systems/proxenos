@@ -244,6 +244,9 @@ re-derive them.
   [forums 93373](https://developer.apple.com/forums/thread/93373), and
   explicitly for erase-then-restore on the same hardware,
   [forums 682480](https://developer.apple.com/forums/thread/682480).
+  Observed on hardware 2026-09-30 (`future/0069`, iPadOS 27.0.1): an
+  encrypted AND an unencrypted Finder backup each restored the baseline,
+  the anchor and the root's blob to the same device.
   **Consequence: a same-device restore is a rollback vector for these
   items.** The Apple API doc's "do not migrate to a new device" wording
   rules out only OTHER devices — a common misreading.
@@ -268,11 +271,16 @@ re-derive them.
   can succeed on a restored blob whose key is dead
   ([forums 749819](https://developer.apple.com/forums/thread/749819)) —
   there is no API to probe staleness short of attempting the operation.
-  **Unresolved on hardware:** Finder's "Restore Backup" does not
-  factory-erase, no anti-replay boundary on the documented list fires, and
-  DTS has never addressed that flow — a restored phone plausibly CAN still
-  sign there. The witness is designed to be correct under either outcome;
-  the drill that settles it empirically is `future/0069`.
+  **Observed on hardware** (`future/0069`, 2026-09-30, macOS 27.0 /
+  iPadOS 27.0.1; record `docs/prds/gortyn/results/restore-drill-0069.md`):
+  Finder's "Restore Backup" ERASES the device before restoring, for an
+  encrypted and an unencrypted backup alike, so the no-erase flow this
+  review had left unresolved was not available to test. After each
+  restore the root's blob loaded (the app read "root ready") and the
+  first Sign failed at the SE (`CryptoTokenKit` `-10`, "unable to sign
+  digest") — the use-time failure described above. The witness is correct
+  under either outcome; through Finder on this platform, a restored phone
+  could not sign.
 - **App container files** marked excluded-from-backup die on restore but
   also on app deletion, and the exclusion attribute is non-sticky under
   common file operations (Apple: re-set it on every save) — which is why

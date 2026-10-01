@@ -4697,9 +4697,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   restore moves both items together by design; that case belongs to
   the restore witness + reconciliation above (the baseline/anchor/root
   items ride encrypted and iCloud backups UID-wrapped and DO restore
-  same-device — the verified matrix and the one hardware-unresolved
-  flow are `mesh-cert-crypto-review.md` → "Platform custody" +
-  `future/0069`). Recovery of a corrupt-or-absent blob beside a
+  same-device; the 2026-09-30 hardware drill, `future/0069` (resolved),
+  saw the same from an unencrypted Finder backup, and saw Finder's
+  "Restore Backup" erase first so the restored SE root could not sign —
+  the matrix is `mesh-cert-crypto-review.md` → "Platform custody").
+  Recovery of a corrupt-or-absent blob beside a
   surviving anchor SEEDS the rebuild from the anchor
   (`recoveryBaseline`: epoch = max(anchor, confirmation) — the manual
   confirmation honored only upward; ledger keys under sentinel epoch

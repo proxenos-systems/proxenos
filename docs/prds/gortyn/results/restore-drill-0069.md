@@ -23,7 +23,7 @@
 >   failed at Sign every time. This is consistent with erase being the SE
 >   anti-replay boundary.
 >
-> This record does not close `future/0069`.
+> This record resolves `future/0069`.
 
 ## Setup
 
