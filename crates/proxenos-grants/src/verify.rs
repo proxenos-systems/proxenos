@@ -801,7 +801,14 @@ async fn standing_walk<'s>(
         match standing_eligibility(record, op.class()) {
             Ok(()) => {}
             Err(DenyReason::PromptUnavailable) if askable => {
-                let any_user = matches!(binding, Binding::SshSigningV1(b) if b.any_user);
+                // The sheet's "(any user permitted)", display only. Exhaustive,
+                // so a new binding that can cover a sign must decide it here.
+                let any_user = match binding {
+                    Binding::SshSigningV1(b) => b.any_user,
+                    // `binding_covers` never lets these cover a sign; if one
+                    // did, overstating the guest's choice is the safe side.
+                    Binding::SshAdmissionV1(_) | Binding::InferenceEgressV1(_) => true,
+                };
                 walk.allowances.push((*record, any_user));
                 continue;
             }
