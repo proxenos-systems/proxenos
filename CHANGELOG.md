@@ -67,6 +67,16 @@ it. The commit that bumps the workspace version moves those entries under a new
   app has no control for the setting yet and keeps it when it saves a
   recipe.
 
+### Fixed
+
+- **A hosted-inference or fleet-SSH request that disconnects while its
+  grant is checked no longer loses its audit row.** Both checks already
+  finished spending a counted grant use after the caller went away, but
+  the caller wrote the `grant.allowed` row. A request cancelled while the
+  ledger was busy could therefore consume one use with no record. The row
+  is now written by the same background task that spends the use (the
+  gortyn/6 security Codex review, SC-Q04).
+
 ## 0.28.0 — 2026-09-28
 
 ### Added

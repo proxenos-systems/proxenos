@@ -1,8 +1,9 @@
 # gortyn/6.4b + 6.4c code security review — 2026-09-30
 
 > **Status:** recorded; the fix diff's light pass is recorded (5 nits, all
-> fixed on `gortyn/6-security-lightpass`); the Codex round is pending (its
-> section below is a placeholder). **18 unique findings: no
+> fixed on `gortyn/6-security-lightpass`); the Codex round is CLEAR after
+> one round (ten commits on `gortyn/6-security-codex`, #456; five questions,
+> each ruled by the operator). **18 unique findings: no
 > critical, no major; 8 minor, 10 nit.** 13 confirmed, 3 downgraded (minor →
 > nit), 1 plausible, 1 refuted. Every one is dispositioned on
 > `gortyn/6-security-fixes` (sub-PR into `gortyn/phase-6`): 3 behaviour fixes
@@ -268,9 +269,124 @@ fits the amend-in-place convention.
   every run id matches; the range figures reproduce (63 commits, 157 files,
   108 code files); `b7a24359` adds docs only.
 
-## The Codex round
+## The Codex round — 2026-09-30
 
-*Pending: the operator runs the Codex round until CLEAR and records it here.*
+An independent Codex review (GPT-6 Astra, run by the operator in the Codex
+TUI) read the branch at `b23137c2`, after the fixes and the light pass. It
+followed the brief's nine trust boundaries and checked its list of
+statements and numbers. Its verdict was CLEAR after one round, with ten
+commits (`b23137c2..6f4bddc6`, #456). It raised five questions, and the
+operator answered all of them during the round. It also fixed five defects
+without asking (SC-F01 to SC-F05).
+
+Codex's own sandbox refused the gate twice: first the tests' local socket
+binds, then the `AF_ROUTE` socket the mesh tests open. The operator then let
+it run the test commands, and `git add`/`git commit`, outside the sandbox.
+Its file edits stayed inside.
+
+The questions:
+
+- **SC-Q01, the teardown order.** P6-20's close text and the ask's module
+  doc said every exit settles the streak first, then drops the helper. In
+  the code the helper goes first: `PendingAsk::ask` consumes the pending
+  ask, so its child is dropped as the run ends, before `line.settle` runs.
+  The operator ruled that the relative order is not a requirement. Three
+  things are required, and the code does all three:
+  - the streak settles before the line is released;
+  - the helper is dropped before the sheet permit is released;
+  - the row is written only after both permits.
+
+  The module doc and a dated P6-20 correction now say so (`d735facf`).
+- **SC-Q02, the drop-before-permit pin.** Nothing pinned that order.
+  Delaying the helper's drop 250 ms past its answer left all 517 daemon
+  tests green. The operator approved a third test-only hook, beside 6.4b's
+  `on_sheet` and `on_answer`: an observer that fires after the child is
+  dropped. The new pin
+  `the_helper_drops_while_the_sheet_and_line_permits_are_held` asserts that
+  both permits are still held at that point, across approval, decline,
+  failure, timeout and withdrawal (`ab4d75e3`).
+- **SC-Q03, S7's time bound.** The residual said an ask already past its
+  tag-28 check could raise a sheet within one approval timeout of the
+  revocation, at most 90 s. In fact the timeout starts at enqueue, after the
+  initial enrollment read and classification, and a stalled blocking pool
+  can delay those indefinitely. The operator ruled documentation only. S7
+  above, the PRD's Risks and the drafted delta now state the enqueue-based
+  deadline (`eab6ef4a`).
+- **SC-Q04, a detached spend's lost row.** Egress and SSH admission ran the
+  spending verdict in a detached task but wrote its audit row from the
+  caller. A caller cancelled during a held spend therefore left one use
+  consumed and no row, against invariants.md's rule that a disconnected
+  client never leaves a consumed use unobserved. This predates phase 6, and
+  the operator ruled to fix both paths here. Each detached task now owns its
+  verdict through the append (`ec1c1c69`). The pins are
+  `a_cancelled_egress_caller_keeps_the_completed_spends_row` and
+  `a_cancelled_admission_caller_keeps_the_completed_spends_row`.
+- **SC-Q05, the sheet's any-user mark.** The mark came from rereading the
+  live set after the spend. A same-id narrowing during the ledger await
+  could therefore hide `(any user permitted)`, although the use came from
+  the broader binding. After talking through the trade-offs, the operator
+  ruled that the sheet describes the spent allowance, as P6-24 says.
+  `ApprovalSpend::Pending` now carries the spent binding's `any_user`; the
+  post-answer recheck still enforces the current binding (`6f4bddc6`).
+
+Fixed without a question:
+
+- **SC-F01.** The enrollment reread under the sheet permit awaited the
+  blocking pool directly. A saturated pool could therefore hold the
+  daemon-wide permit past a withdrawal or the deadline. The reread now sits
+  in the same biased withdrawal-then-deadline `select!` as the other reads
+  (`16a21352`).
+- **SC-F02.** A denial's `human_in_loop` was reread from the live set after
+  the ledger await, so replacing or removing the deciding record could
+  change or erase the mark. The walk now returns the deciding record's mark
+  with the denial, and `SelfSeatDenial` gains `human_in_loop` (`aff9cf6c`).
+- **SC-F03, SC-F04, SC-F05.** Three pins that a mutation survived now
+  discriminate:
+  - the pre-phase-6 recipe hash is checked against an independent fixture
+    encoded at the merge-base (`27454ffa`);
+  - the standing-fallback pins start from a nonzero streak (`7f10a956`);
+  - the stale-set pin covers an unlimited approval (`44db2a81`).
+
+Each behaviour change carries a dated PRD amendment. Each new or repaired
+pin was spliced red through the `discriminate` suite: eight runs, all MET:
+
+- `20261001-040537Z-52940-000000`
+- `20261001-041821Z-67135-000000`
+- `20261001-043002Z-77664-000000`
+- `20261001-043744Z-85324-000000`
+- `20261001-044857Z-92734-000000`
+- `20261001-045339Z-145-000000`
+- `20261001-050550Z-15030-000000`
+- `20261001-051439Z-33599-000000`
+
+No wire, proto, audit kind, reason or dependency changed; kinds stay 60.
+
+Codex also checked the brief's claims against the tree, and they held:
+
+- the review's counts: 8 minor and 10 nit; 13 confirmed, 3 downgraded, 1
+  plausible and 1 refuted; 182 sound items;
+- both range figures;
+- the sheet's 485-character worst case;
+- S8's 4100 pages;
+- D1's 14 lines across seven files;
+- 60 kinds across #451 and #452;
+- the reason arithmetic: the agent relay passes 45 − 5 − 4 = 36 and the SSH
+  dial relay 16 − 4 = 12.
+
+It did not run Linux, live AVF, a real Touch ID sheet or the live drain;
+those stay owed to 6.5.
+
+The driving session confirmed each commit: signed, carrying the `GPT-6
+Astra` trailer, and nothing pushed during the round. It read every
+production diff and re-ran the full gate, the no-mesh clippy, the tracker
+lint and the evidence validation on `6f4bddc6`. All passed, and workspace
+nextest ran 2,858 tests, all passing, with 16 skipped.
+
+On the record's branch, the driving session added one hardening commit
+of its own (`02b67fd4`). The any-user value an allowance carries is now
+an exhaustive match over the binding kinds, so a future binding that can
+cover a sign must decide it. The two kinds that never cover a sign keep
+the conservative `true` that the replaced reread gave them.
 
 ## What this changes for 6.5
 
@@ -290,4 +406,10 @@ fits the amend-in-place convention.
 - **The invariants delta** carries the six S11 gaps, call E's stale-window
   exception, the tag-28 revocation lag and the new tmpfs size; its anchors
   are by headline, and what 6.4a landed is marked LANDED.
+- **The Codex round** changes no sheet phrasing, notice text, startup line
+  or image. Its fixes are inside the daemon and the verifier: the
+  enrollment reread honours withdrawal and the deadline (SC-F01), a
+  denial row keeps the deciding record's mark (SC-F02), egress and
+  SSH-admission rows survive a cancelled caller (SC-Q04), and the
+  any-user mark describes the spent binding (SC-Q05).
 - No wire, audit kind, reason, proto or dependency change; kinds stay 60.
