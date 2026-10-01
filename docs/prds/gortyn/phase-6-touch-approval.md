@@ -2607,6 +2607,18 @@ P6-20 and P6-21, Q3 and Q4 in P6-21.*
   and the close text remain unchanged. No splice is required for this
   documentation-only correction.
 
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F05):*
+  call E protects a human's approval even when no finite use was spent.
+  S5's pin exercised only a finite allowance, so removing the `approved`
+  exception from `records_spend` still passed it. The same pin,
+  `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`,
+  now also approves an unlimited allowance after the set goes stale, with
+  the stale window already consumed, and requires its uncounted approval
+  row. Production behaviour is unchanged. DISCRIMINATED: deleting
+  `|| fields.approved == Some(true)` loses that row (run
+  `20261001-045339Z-145-000000`, one selected, one failed); the original
+  pin passed the same splice. Restored byte for byte.
+
   *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F01):* the
   enrollment reread under the sheet permit now observes withdrawal, then
   the enqueue deadline, before its answer. As built, it awaited the
