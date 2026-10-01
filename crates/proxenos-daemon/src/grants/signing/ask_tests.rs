@@ -183,6 +183,7 @@ struct Rec {
     human_in_loop: bool,
     uses: Option<u32>,
     dest: &'static str,
+    any_user: bool,
     expires_in: u64,
 }
 
@@ -192,6 +193,7 @@ fn standing(id: &'static str) -> Rec {
         human_in_loop: false,
         uses: None,
         dest: HOST_FP,
+        any_user: true,
         expires_in: 3600,
     }
 }
@@ -372,8 +374,12 @@ impl Rig {
                     requester_device_uuids: vec![],
                     key_fingerprints: vec![KEY_FP.into()],
                     kinds: vec![SIGN_KIND_USERAUTH.into()],
-                    any_user: true,
-                    users: vec![],
+                    any_user: rec.any_user,
+                    users: if rec.any_user {
+                        vec![]
+                    } else {
+                        vec!["git".into()]
+                    },
                     any_destination: false,
                     dest_hostkey_fingerprints: vec![rec.dest.into()],
                     allow_unbound_destination: false,
@@ -1807,6 +1813,84 @@ async fn the_sheet_names_the_allowance_the_spend_chose() {
         )]
     );
     assert_eq!(rig.ledger.uses("a-counted"), 0, "the counted one untouched");
+}
+
+/// SC-Q05: display the binding that supplied the use, even if the live set
+/// narrows, widens or omits it while the ledger is finishing. Current authority
+/// still decides the post-answer recheck; display metadata never authorizes.
+#[tokio::test]
+async fn the_sheets_any_user_mark_belongs_to_the_spent_binding() {
+    for (spent_any_user, replacement) in [(true, Some(false)), (false, Some(true)), (false, None)] {
+        let rig = Rig::new(EnforcePosture::On);
+        let original = Rec {
+            any_user: spent_any_user,
+            ..allowance("allow").uses(3)
+        };
+        rig.install(std::slice::from_ref(&original));
+        let records = rig.dir.path().join("records");
+        std::fs::create_dir(&records).unwrap();
+        let store = proxenos_store::Store::open(&records).await.unwrap();
+        let audit: Arc<dyn proxenos_audit::AuditLog> = rig.audit.clone();
+        let sources = Arc::new(crate::approval::sheet::SheetSources::new(
+            proxenos_sandbox::SandboxStore::new(store.pool().clone()),
+            Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+                store.pool().clone(),
+                audit,
+            )),
+            Arc::new(proxenos_kernel::ssh::SshPinStore::new(&records)),
+            Vec::new(),
+        ));
+        let (entered, release) = rig.ledger.hold("allow", Ok(true));
+        let a = sandbox(1);
+        let inputs = rig.inputs_from(
+            &Rig::line(),
+            SheetSource::Records(sources),
+            rig.withdrawal(),
+            AgentApproval::Prompt,
+        );
+        let ask = rig.spawn(a, inputs);
+        tokio::time::timeout(Duration::from_secs(5), entered)
+            .await
+            .unwrap()
+            .unwrap();
+        match replacement {
+            Some(any_user) => rig.install(&[Rec {
+                any_user,
+                ..original
+            }]),
+            None => rig.install(&[]),
+        }
+        release.send(()).unwrap();
+        let pid = rig.nth_started(1).await;
+        rig.approve(&pid).await;
+        let decision = ask.await.unwrap();
+        let sheets = rig.sheets();
+        assert_eq!(sheets.len(), 1);
+        assert_eq!(
+            sheets[0].contains("(any user permitted)"),
+            spent_any_user,
+            "spent={spent_any_user}, replacement={replacement:?}: {}",
+            sheets[0]
+        );
+        assert!(sheets[0].contains("as \"git\""));
+        assert!(sheets[0].ends_with("of allowance \"allow\""));
+        assert_eq!(rig.ledger.uses("allow"), 1);
+        if replacement.is_some() {
+            assert_eq!(decision.verdict, SigningVerdict::Sign);
+            let Row::Allowed(row) = rig.row(a) else {
+                panic!("approval row")
+            };
+            assert!(row.counted);
+            assert_eq!(row.human_in_loop, Some(true));
+        } else {
+            assert_eq!(denied(&decision), DenyReason::NoMatchingGrant);
+            let Row::Denied(row) = rig.row(a) else {
+                panic!("lapsed approval row")
+            };
+            assert_eq!(row.counted, Some(true));
+            assert_eq!(row.approved, Some(true));
+        }
+    }
 }
 
 /// gortyn/6.4c (6.2's slot; the arbiter's call H): the decision the door

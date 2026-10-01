@@ -339,35 +339,13 @@ enum Sheet {
 impl Sheet {
     /// The text for the spent allowance — synchronous, between the spend and
     /// the sheet, where nothing awaits.
-    fn text(&self, plane: &GrantPlane, grant_id: &str) -> SheetText {
+    fn text(&self, grant_id: &str, any_user: bool) -> SheetText {
         match self {
-            Self::Draft(draft) => draft.finish(grant_id, permits_any_user(plane, grant_id)),
+            Self::Draft(draft) => draft.finish(grant_id, any_user),
             #[cfg(test)]
             Self::Fixed(text) => text.clone(),
         }
     }
-}
-
-/// Whether the SPENT allowance's binding permits any remote user — then a
-/// login's user on the sheet is the guest's choice, and the sheet says so
-/// (O3). Display only, never authority. A record that cannot be read (gone
-/// since the spend, say) reads as `true`: marking a user the allowance
-/// pinned overstates the guest's choice; the other way would hide it.
-fn permits_any_user(plane: &GrantPlane, grant_id: &str) -> bool {
-    let Some(set) = plane.installed() else {
-        return true;
-    };
-    set.records()
-        .iter()
-        .find(|record| record.grant_id() == grant_id)
-        .and_then(|record| record.valid_at(now_unix()))
-        .and_then(|current| {
-            proxenos_grants::decode_binding(current.profile(), current.binding()).ok()
-        })
-        .is_none_or(|binding| match binding {
-            proxenos_grants::Binding::SshSigningV1(binding) => binding.any_user,
-            _ => true,
-        })
 }
 
 /// What the door hands one ask (gortyn/6.4c supplies each).
@@ -529,7 +507,9 @@ async fn would_ask(
         ApprovalSpend::Standing { grant_id, counted } => {
             Asked::plain(Verdict::Allow { grant_id }, counted)
         }
-        ApprovalSpend::Pending { grant_id, counted } => Asked {
+        ApprovalSpend::Pending {
+            grant_id, counted, ..
+        } => Asked {
             verdict: Verdict::Allow { grant_id },
             spent: counted,
             fields: Some(ApprovalFields {
@@ -945,7 +925,7 @@ impl Run<'_> {
         // commits inside `try_spend`, and a dropped spend would consume a use
         // no row records. A withdrawal or the deadline during it is RETAINED
         // and read after it, and the spend's own result comes first (R2-Q03).
-        let (grant_id, counted) = match self
+        let (grant_id, counted, any_user) = match self
             .plane
             .self_seat_spend(&self.sign, &factors, now_unix())
             .await
@@ -963,7 +943,11 @@ impl Run<'_> {
                     failure: None,
                 };
             }
-            ApprovalSpend::Pending { grant_id, counted } => (grant_id, counted),
+            ApprovalSpend::Pending {
+                grant_id,
+                counted,
+                any_user,
+            } => (grant_id, counted, any_user),
         };
         let spent = |reason, failure, approved| Ending::Spent {
             reason,
@@ -994,7 +978,7 @@ impl Run<'_> {
             },
         );
         // The sheet's text, for THIS allowance: synchronous, nothing awaits.
-        let sheet = sheet.text(self.plane, &grant_id);
+        let sheet = sheet.text(&grant_id, any_user);
         // Withdrawal, then the deadline, then the answer — one biased order
         // (Q03; the runner orders the last two). Dropping the pending ask
         // kills the helper, which dismisses its sheet.

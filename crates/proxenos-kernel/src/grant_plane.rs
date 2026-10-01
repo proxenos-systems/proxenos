@@ -1953,6 +1953,7 @@ mod tests {
             ApprovalSpend::Pending {
                 grant_id: "g-allow".into(),
                 counted: true,
+                any_user: false,
             }
         );
         assert_eq!(

@@ -380,7 +380,8 @@ async fn the_spend_call_spends_a_finite_allowance_one_use_at_a_time() {
             self_seat_spend(&sshsig(), &c, &ledger, &factor()).await,
             ApprovalSpend::Pending {
                 grant_id: ALLOW.into(),
-                counted: true
+                counted: true,
+                any_user: false,
             }
         );
         assert_eq!(ledger.spent_count(ALLOW), spent);
@@ -408,7 +409,8 @@ async fn an_unlimited_allowance_is_pending_uncounted_without_a_ledger_call() {
         .await,
         ApprovalSpend::Pending {
             grant_id: ALLOW.into(),
-            counted: false
+            counted: false,
+            any_user: false,
         }
     );
 }
@@ -431,7 +433,8 @@ async fn the_spend_call_prefers_an_unlimited_allowance_to_a_counted_one() {
         self_seat_spend(&sshsig(), &ctx(&snap, Some(&set), NOW), &ledger, &factor()).await,
         ApprovalSpend::Pending {
             grant_id: "z-unlimited".into(),
-            counted: false
+            counted: false,
+            any_user: false,
         }
     );
     assert_eq!(ledger.spent_count("a-counted"), 0);
@@ -463,7 +466,8 @@ async fn the_spend_call_takes_a_standing_record_first() {
         self_seat_spend(&sshsig(), &c, &ledger, &factor()).await,
         ApprovalSpend::Pending {
             grant_id: ALLOW.into(),
-            counted: true
+            counted: true,
+            any_user: false,
         }
     );
 }
@@ -520,7 +524,8 @@ async fn the_spend_call_spends_whichever_allowance_covers_now() {
         .await,
         ApprovalSpend::Pending {
             grant_id: "second".into(),
-            counted: true
+            counted: true,
+            any_user: false,
         }
     );
     assert_eq!(ledger.spent_count("first"), 0);

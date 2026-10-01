@@ -3006,6 +3006,22 @@ kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
   `20260930-175130Z-3967-000000`); the read not withdrawable (run
   `20260930-175138Z-4354-000000`); the challenge over other data (run
   `20260930-175328Z-8336-000000`).
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-Q05):*
+  the operator ruled that the sheet describes the spent allowance version.
+  `ApprovalSpend::Pending` now carries its binding's `any_user` value from
+  the shared candidate walk, and sheet finishing uses that value. As built,
+  finishing reread the live set after spending: a same-id narrowing to the
+  requested user during the ledger await hid `(any user permitted)` even
+  though the spent binding permitted any user. Widening could add the mark;
+  omission took the conservative `true` fallback. The pin
+  `the_sheets_any_user_mark_belongs_to_the_spent_binding` holds the spend
+  while the installed binding narrows, widens or disappears, then requires
+  the spent version's mark and one counted row. The omission still refuses
+  after approval: the full live authorization recheck is unchanged.
+  DISCRIMINATED: restoring the live-set reread hides the required mark (run
+  `20261001-051439Z-33599-000000`, one selected, one failed). Restored byte
+  for byte. This is internal display metadata; no wire or reason changes.
+
   *Amended 2026-09-30 (the code-complete security review's S2, minor,
   confirmed; approved by the operator,
   [`phase-6-code-security-review.md`](phase-6-code-security-review.md)):* the

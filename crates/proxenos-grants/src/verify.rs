@@ -725,7 +725,8 @@ struct Walk<'s> {
     /// Covering, in-window `human_in_loop` records set aside as ALLOWANCES
     /// instead of refused — only when the walk ran `askable` — in the walk's
     /// own spend order (uncounted first, then counted by id).
-    allowances: Vec<CurrentGrantRecord<'s>>,
+    /// Each record retains its binding's any-user display metadata.
+    allowances: Vec<(CurrentGrantRecord<'s>, bool)>,
 }
 
 impl<'s> Walk<'s> {
@@ -800,7 +801,8 @@ async fn standing_walk<'s>(
         match standing_eligibility(record, op.class()) {
             Ok(()) => {}
             Err(DenyReason::PromptUnavailable) if askable => {
-                walk.allowances.push(*record);
+                let any_user = matches!(binding, Binding::SshSigningV1(b) if b.any_user);
+                walk.allowances.push((*record, any_user));
                 continue;
             }
             Err(reason) => {
@@ -922,6 +924,9 @@ pub enum ApprovalSpend {
         grant_id: String,
         /// A finite budget's use was spent (`false` for an unlimited one).
         counted: bool,
+        /// Whether the spent binding permitted any remote user. Sheet context
+        /// only; the post-answer recheck still enforces the current binding.
+        any_user: bool,
     },
     /// Refused.
     Deny(SelfSeatDenial),
@@ -1019,11 +1024,12 @@ pub async fn self_seat_spend(
             counted: allowed.counted,
         };
     }
-    for record in std::mem::take(&mut walk.allowances) {
+    for (record, any_user) in std::mem::take(&mut walk.allowances) {
         let Some(limit) = record.use_count() else {
             return ApprovalSpend::Pending {
                 grant_id: record.grant_id().to_owned(),
                 counted: false,
+                any_user,
             };
         };
         match ledger
@@ -1039,6 +1045,7 @@ pub async fn self_seat_spend(
                 return ApprovalSpend::Pending {
                     grant_id: record.grant_id().to_owned(),
                     counted: true,
+                    any_user,
                 };
             }
             Ok(false) => walk.note(DenyReason::BudgetExhausted, Some(record)),
