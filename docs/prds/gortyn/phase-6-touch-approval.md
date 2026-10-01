@@ -2322,6 +2322,19 @@ Q1 is answered in P6-15, Q2 and Q4 in P6-18, Q3 in P6-17.*
   without brokering admitted (run `20260930-102727Z-94884-000000`); an
   unknown recipe rung decoded as `deny` (run
   `20260930-102737Z-95081-000000`).
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F03):*
+  the old-descriptor hash pin compared two hashes computed by the current
+  implementation. Prefixing both hash inputs with the decoded approval rung
+  changed every historical hash while the pin stayed green. The same named
+  pin now also decodes a fixed descriptor encoded with the schemas at
+  `993236b4`, checks exact re-encoding, and checks its independently fixed
+  SHA-256. The binary fixture and its textproto input are kept together in
+  `crates/proxenos-recipes/tests/vectors/`. Production behaviour is unchanged.
+  DISCRIMINATED: prefixing the hash input with `agent_approval.as_str()`
+  fails the historical hash assertion (run
+  `20261001-043744Z-85324-000000`, one selected test, one failure); the
+  original test passed that same splice. Restored byte for byte.
+
 - **P6-19 — the tenant, unchanged.** Shipped (`b232a3db`). The tenant keeps
   `verify_against`; a peer never reaches the approval entry, keys only an
   allowance covers stay withheld from peers, and `retains_key` stays

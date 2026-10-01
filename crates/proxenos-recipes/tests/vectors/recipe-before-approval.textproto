@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# Encoded with proto/ from 993236b4, before gortyn/phase-6 field 27.
+id: "00000000-0000-0000-0000-000000000011"
+name: "legacy-broker"
+recipe_version: "1"
+entrypoint: "ssh"
+kind_requested: SANDBOX_KIND_REQUEST_NATIVE
+limits { memory_bytes: 4294967296 cpu_millicores: 2000 wall_time_ms: 14400000 }
+network_policy { allowed_destinations { exact: "example.com" protocols: PROTOCOL_HTTPS } }
+endpoint_config { base_url: "http://127.0.0.1:8080/v1" api_flavor: API_FLAVOR_ANTHROPIC }
+lifetime: LIFETIME_SESSION
+enabled: true
+agent_brokering: true
