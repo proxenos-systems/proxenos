@@ -9,6 +9,47 @@ the commit that makes it: what changed, and what an operator has to do about
 it. The commit that bumps the workspace version moves those entries under a new
 `## <version> — <date>` heading.
 
+## Unreleased
+
+### Added
+
+- **`sandbox attach` from the CLI no longer needs a capability.** Before, it
+  required an `--exec-cap` minted in the same short-lived CLI session, which
+  in practice meant hand-minting a user-bound exec capability. Now
+  `proxenos-test-client sandbox attach <sandbox>` mints its own, the way the
+  app's terminal pane does: scoped to exactly that sandbox's name and bound to
+  the client's session, so it is revoked when the client exits. This adds no
+  authority. The session already holds the owner's `CapabilityIssue`, and the
+  daemon still checks ownership and the exec capability before the attach. The
+  target can be a UUID, a unique UUID prefix, or the exact name (an ambiguous
+  name lists the candidates). The program defaults to `/bin/sh`. The
+  capability is scoped by name, as the app's always has been; the client
+  refuses to mint for a wildcard name (`*`, `**`, `…/**`) and asks for
+  `--exec-cap`.
+- **`sandbox attach --tmux [SESSION]`** starts or rejoins a tmux session in the
+  sandbox, so closing your terminal detaches instead of ending the work. It
+  works on the macOS guest, whose image now ships `tmux` (and `ncurses-term`,
+  for terminals beyond `ncurses-base` such as alacritty and wezterm; Ghostty's
+  and kitty's own `$TERM` values, which Debian does not ship, are sent as
+  `xterm-256color`). Inside tmux,
+  closing the terminal no longer stops what runs there: Destroy the sandbox,
+  or let its wall clock end it. Any process in the sandbox can drive the
+  session, so a pane is not isolated from the agent.
+
+### Changed
+
+- **`sandbox attach` filters the sandbox's output by default.** The client
+  drops the escape sequences that make a terminal act on the host: clipboard
+  writes (OSC 52 and kitty's 5522), file transfer (iTerm2's OSC 1337, kitty's
+  5113), desktop notifications (OSC 9, 99, 777), tmux passthrough and iTerm2's
+  tmux integration (DCS `tmux;`, `1000p`), and C1 controls whether raw 8-bit
+  or UTF-8-encoded. It also drops malformed UTF-8 (overlongs, stray bytes,
+  cut-off sequences), so a terminal never decodes anything but well-formed
+  text. A dropped sequence is replaced by ST (`ESC \`). Everything else passes
+  unchanged.
+  `--raw-output` turns the filter off. Details:
+  `docs/architecture/harness-recipes.md` §"A terminal on a running sandbox".
+
 ## 0.28.0 — 2026-09-28
 
 ### Added
