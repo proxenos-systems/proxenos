@@ -2178,6 +2178,39 @@ Q1 is answered in P6-15, Q2 and Q4 in P6-18, Q3 in P6-17.*
   standing-first (run `20260930-102342Z-90182-000000`). The door's routing
   through the entry cannot be observed while the set is empty, by
   construction.
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-Q04):*
+  the operator authorized repairing the two older callers here. Inference
+  egress and SSH admission already detached verification, but left the row
+  on the caller's future. Cancelling that caller during a successful counted
+  spend lost its row, contradicting the grant-plane invariant's detached
+  verdict guarantee. Each task now owns verification through the audit
+  append; policy, posture and the absence of approval fields are unchanged.
+  Pins: `a_cancelled_egress_caller_keeps_the_completed_spends_row` and
+  `a_cancelled_admission_caller_keeps_the_completed_spends_row` cancel and
+  join the caller during a held spend, then require its one completed spend
+  and one counted row. DISCRIMINATED: restoring the old production paths
+  loses both rows (run `20261001-050550Z-15030-000000`, two selected, two
+  failed). Both files restored byte for byte. This is the operator's scoped
+  cancellation repair, not a widening of the approval entry.
+
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F02):*
+  `SelfSeatDenial` also carries `human_in_loop`, present exactly when it
+  names a spending record. The shared walk retains that record from the
+  context it judged and returns its id and mark together. The daemon's
+  three approval-denial sites now use that mark. As built, they reread the
+  live set after the ledger await: replacing an allowance with a standing
+  record at the same id could record `false` for an allowance's failed
+  spend; removing it could erase the mark. Both contradict decision 3's
+  "deciding candidate" and P6-20's call D. The pin
+  `a_denial_keeps_the_deciding_records_mark_across_replacement` holds an
+  erring or exhausted spend while a newer set flips the mark or removes
+  the record, at `on` and `audit`; it also covers a standing denial under
+  the permit. The self-seat table now asserts the mark alongside each
+  denial. DISCRIMINATED: restoring the daemon's live-set reread yields
+  `Some(false)` instead of `Some(true)`, run
+  `20261001-043002Z-77664-000000` (one selected test, one failure). Restored
+  the file byte for byte. No decision, reason, wire or spend-order change.
+
 - **P6-16 — the four reasons, local-only.** Shipped (`4fefc253`, `b75b2da4`;
   the glosses in the merge `35b87835`). `DenyReason::{ApprovalTimeout,
   ApprovalDeclined, ApprovalFailed, ApprovalWithdrawn}` (`approval_timeout`
@@ -2304,6 +2337,19 @@ Q1 is answered in P6-15, Q2 and Q4 in P6-18, Q3 in P6-17.*
   without brokering admitted (run `20260930-102727Z-94884-000000`); an
   unknown recipe rung decoded as `deny` (run
   `20260930-102737Z-95081-000000`).
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F03):*
+  the old-descriptor hash pin compared two hashes computed by the current
+  implementation. Prefixing both hash inputs with the decoded approval rung
+  changed every historical hash while the pin stayed green. The same named
+  pin now also decodes a fixed descriptor encoded with the schemas at
+  `993236b4`, checks exact re-encoding, and checks its independently fixed
+  SHA-256. The binary fixture and its textproto input are kept together in
+  `crates/proxenos-recipes/tests/vectors/`. Production behaviour is unchanged.
+  DISCRIMINATED: prefixing the hash input with `agent_approval.as_str()`
+  fails the historical hash assertion (run
+  `20261001-043744Z-85324-000000`, one selected test, one failure); the
+  original test passed that same splice. Restored byte for byte.
+
 - **P6-19 — the tenant, unchanged.** Shipped (`b232a3db`). The tenant keeps
   `verify_against`; a peer never reaches the approval entry, keys only an
   allowance covers stay withheld from peers, and `retains_key` stays
@@ -2563,6 +2609,68 @@ P6-20 and P6-21, Q3 and Q4 in P6-21.*
   `20260930-162800Z-5849-000000`); a peer (run `20260930-162957Z-10564-000000`)
   or a snapshot-carrying seat request (run `20260930-163010Z-11010-000000`)
   reaching the ask.
+
+  *Corrected 2026-09-30 (the gortyn/6 security Codex review, SC-Q01):* the
+  helper is dropped as the run ends, then the streak settles, then the sheet
+  permit and the line are released, then the row is written. The close text
+  above and the module doc had reversed the first two steps; the module doc
+  now describes the actual order. The operator ruled that their relative
+  order is not a requirement: the streak must settle before the line is
+  released, the helper must be dropped before the sheet permit is released,
+  and the row must follow release of both permits. The existing code meets
+  those three requirements. This corrects the description only; behaviour
+  and the close text remain unchanged. No splice is required for this
+  documentation-only correction.
+
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F05):*
+  call E protects a human's approval even when no finite use was spent.
+  S5's pin exercised only a finite allowance, so removing the `approved`
+  exception from `records_spend` still passed it. The same pin,
+  `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`,
+  now also approves an unlimited allowance after the set goes stale, with
+  the stale window already consumed, and requires its uncounted approval
+  row. Production behaviour is unchanged. DISCRIMINATED: deleting
+  `|| fields.approved == Some(true)` loses that row (run
+  `20261001-045339Z-145-000000`, one selected, one failed); the original
+  pin passed the same splice. Restored byte for byte.
+
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F01):* the
+  enrollment reread under the sheet permit now observes withdrawal, then
+  the enqueue deadline, before its answer. As built, it awaited the
+  blocking pool directly: a saturated pool could retain the daemon-wide
+  permit past both withdrawal and timeout, with no row until the read
+  finished. This read spends nothing; the following standing-first
+  classification and the spend-last call remain uncancellable. An exit
+  during the reread writes one unspent approval refusal, no factor fields,
+  and advances the streak because the ask held the permit. The pin
+  `an_exit_while_enrollment_is_reread_releases_the_permit_unspent` saturates
+  the real blocking pool after initial classification and before admission,
+  then checks EOF, shutdown and timeout while that pool stays held. It
+  checks the reason, row, count, absent factor, no helper, no spend, streak
+  and permit release. DISCRIMINATED: restoring the direct await makes the
+  ask fail to finish after withdrawal, run
+  `20261001-040537Z-52940-000000` (one selected test, one failure). The
+  instrument used this worktree's absolute root because `--root .` passed
+  nextest an invalid relative tool-config path; that earlier instrument
+  error measured no tests. No normative rule changes (P6-20, P6-21).
+
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-Q02):* the
+  helper-before-permit order now has a direct, synchronous observation pin,
+  `the_helper_drops_while_the_sheet_and_line_permits_are_held`. As built,
+  the order was correct, but retaining the ready helper for 250 ms after
+  returning its answer still passed all 517 daemon tests. The existing
+  one-sheet and eventual-kill tests did not discriminate that violation.
+  The operator approved a third test-only hook: a field dropped immediately
+  after the owned child observes both permits at destruction, without an
+  await. The pin covers declined, failed, timed-out, withdrawn and approved
+  asks; its answering puppet remains alive until killed. This observes
+  child drop and its kill request, not the instant the OS finishes reaping.
+  DISCRIMINATED: the same delayed-drop splice fails the new pin because no
+  child drop was observed before verdict completion, run
+  `20261001-041821Z-67135-000000` (one selected test, one failure). The runner
+  was restored byte for byte. No production behaviour or teardown
+  requirement changes; the original close text remains above.
+
 - **P6-21 — cancellation, EOF, shutdown.** Shipped (`80bdcc54`, the waits and
   the spend boundary; `fa283858`, the door's EOF watch and the answer line's
   pins; `e67ecccb`, the drain; `35d9282e`, `fbf6fde0` and `9f8da832`: test
@@ -2662,6 +2770,19 @@ P6-20 and P6-21, Q3 and Q4 in P6-21.*
   untracked by the drain (run `20260930-162921Z-9578-000000`). *Ruled
   2026-09-30 (the operator): call H's extension to a second hook accepted;
   P6-21 closes at 6.4b; the live SIGTERM leg is owed by 6.5.*
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F04):*
+  R2-Q04's standing-fallback pins started at streak zero, so a wrong reset
+  passed both. They now start at streak three with its backoff elapsed and
+  require that streak to survive a standing allow, both under the permit
+  before readiness and after readiness, for counted and uncounted standing
+  records. The pins remain
+  `a_standing_record_installed_while_queued_signs_with_no_helper` and
+  `a_standing_allow_after_readiness_dismisses_the_helper`. Production
+  behaviour is unchanged. DISCRIMINATED: returning `Reset` for
+  `Ending::Standing`, instead of `Keep`, fails both pins (run
+  `20261001-044857Z-92734-000000`, two selected, two failed); both original
+  pins passed that same splice. Restored byte for byte.
+
 - **P6-23 — posture.** Shipped (`80bdcc54`). `off` signs unevaluated, as before.
   `on` asks when the held axis is `prompt` and a factor is enrolled; axis
   `deny`, no factor, or no helper (every non-Mac seat: the enrollment is never
@@ -2885,6 +3006,22 @@ kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
   `20260930-175130Z-3967-000000`); the read not withdrawable (run
   `20260930-175138Z-4354-000000`); the challenge over other data (run
   `20260930-175328Z-8336-000000`).
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-Q05):*
+  the operator ruled that the sheet describes the spent allowance version.
+  `ApprovalSpend::Pending` now carries its binding's `any_user` value from
+  the shared candidate walk, and sheet finishing uses that value. As built,
+  finishing reread the live set after spending: a same-id narrowing to the
+  requested user during the ledger await hid `(any user permitted)` even
+  though the spent binding permitted any user. Widening could add the mark;
+  omission took the conservative `true` fallback. The pin
+  `the_sheets_any_user_mark_belongs_to_the_spent_binding` holds the spend
+  while the installed binding narrows, widens or disappears, then requires
+  the spent version's mark and one counted row. The omission still refuses
+  after approval: the full live authorization recheck is unchanged.
+  DISCRIMINATED: restoring the live-set reread hides the required mark (run
+  `20261001-051439Z-33599-000000`, one selected, one failed). Restored byte
+  for byte. This is internal display metadata; no wire or reason changes.
+
   *Amended 2026-09-30 (the code-complete security review's S2, minor,
   confirmed; approved by the operator,
   [`phase-6-code-security-review.md`](phase-6-code-security-review.md)):* the
@@ -3242,6 +3379,17 @@ factor value sets, both peer-reason relays, the stale window's exception
   remains for 6.5: one clause on its "re-checked at every REQUEST" — a
   revocation reaches the NEXT request; an ask already past its check can
   still spend one use and raise one sheet within one approval timeout (S7).
+
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-Q03):*
+  the S7 time bound in this capability clause and the drafted runtime-approval
+  paragraph above starts at enqueue, after initial enrollment and
+  classification, not at capability revocation. Those earlier awaits have
+  no established finite bound. Backoff delays unanswered asks and is not a
+  guarantee of only one post-revocation ask per sandbox. Destroying the
+  sandbox signals withdrawal; uncancellable spending still finishes and
+  records its result. The operator ruled documentation-only correction:
+  the one capability check and the enqueue-based timeout are unchanged.
+
 - **§Factor-signed grant plane**, existing bullets to amend as well as the
   new runtime-approval paragraph:
   - the relay gate (the bullet whose paragraph opens **The relay gate: a
@@ -3617,6 +3765,17 @@ For the operator's Codex rounds after the Fable review, in priority order:
   asks at once (the drop guard), though a use already spent stays spent.
   O2 forbids a second engine check of the capability; a non-auditing
   validity read before the spend would be a separate operator ruling.
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-Q03):*
+  as built, initial enrollment and classification precede enqueue and its
+  deadline. A stalled enrollment read can resume more than 90 s after
+  revocation and only then start the approval timeout. Thus the preceding
+  revocation-to-sheet bound does not hold: the deadline is at most 90 s
+  after enqueue, with no finite bound established before enqueue. Backoff
+  delays unanswered asks, but does not limit already-checked requests to
+  one per sandbox; an approval resets it. Destruction signals withdrawal,
+  which an in-flight uncancellable spend observes after retaining the
+  spend's own result. The operator approved correcting the documentation
+  only. Behaviour is unchanged; no splice is required.
 - **A sheet held up to 90 s meets shutdown and vanished callers** (*was 120
   s, until O8*). EOF and
   shutdown dismiss it and still write the spent ask's row (P6-21; Codex focus

@@ -479,6 +479,20 @@ mod tests {
     /// differently, so the first half cannot hold vacuously.
     #[test]
     fn a_descriptor_without_field_27_decodes_deny_and_hashes_unchanged() {
+        // SC-F03: an independent pre-field-27 wire fixture, encoded by
+        // protoc with the schemas at 993236b4. Its textproto input lives
+        // beside it. Comparing two current-code hashes cannot pin history.
+        let legacy = include_bytes!("../tests/vectors/recipe-before-approval.bin");
+        let historical = decode_recipe(legacy).expect("pre-phase-6 descriptor");
+        assert_eq!(historical.agent_approval, AgentApproval::Deny);
+        assert!(historical.agent_brokering);
+        assert_eq!(encode_recipe(&historical).unwrap(), legacy);
+        assert_eq!(
+            crate::content_hash(&historical).unwrap(),
+            "30eee27f5010ee6965c713dc254dad71ed1d63aaacd69d43c4cfe381ccb006ff",
+            "the stored recipe's pre-phase-6 hash must not move"
+        );
+
         let before = sample();
         assert_eq!(before.agent_approval, AgentApproval::Deny);
         let blob = encode_recipe(&before).expect("encode");

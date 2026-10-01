@@ -293,7 +293,9 @@ fn classified(v: SelfSeatVerdict) -> Outcome {
 fn spent_call(v: ApprovalSpend) -> Outcome {
     match v {
         ApprovalSpend::Standing { grant_id, counted } => Outcome::Standing(grant_id, counted),
-        ApprovalSpend::Pending { grant_id, counted } => Outcome::Pending(grant_id, counted),
+        ApprovalSpend::Pending {
+            grant_id, counted, ..
+        } => Outcome::Pending(grant_id, counted),
         ApprovalSpend::Deny(d) => Outcome::Deny(d.reason, d.grant_id),
     }
 }

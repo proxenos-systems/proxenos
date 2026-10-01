@@ -34,11 +34,12 @@
 //! the answer line: the point of no return — verify, recheck (R2-Q02), no await
 //! ```
 //!
-//! **Every exit** settles the sandbox's streak first, then the helper is gone
-//! (dropped: `kill_on_drop` dismisses its sheet), then the sheet permit and the
-//! line are released, and only then is the row written — so the next ask of
-//! the sandbox never reads a stale backoff, and no sheet waits on an audit
-//! append.
+//! **Every exit** drops the helper as the run ends (`kill_on_drop` dismisses
+//! its sheet), then settles the sandbox's streak, then releases the sheet
+//! permit and the line, and only then writes the row. The streak settles
+//! before the line is released, so the sandbox's next ask never reads a stale
+//! backoff. The helper is dropped before the sheet permit is released, and
+//! both permits are released before the audit append, so no sheet waits on it.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -338,35 +339,13 @@ enum Sheet {
 impl Sheet {
     /// The text for the spent allowance — synchronous, between the spend and
     /// the sheet, where nothing awaits.
-    fn text(&self, plane: &GrantPlane, grant_id: &str) -> SheetText {
+    fn text(&self, grant_id: &str, any_user: bool) -> SheetText {
         match self {
-            Self::Draft(draft) => draft.finish(grant_id, permits_any_user(plane, grant_id)),
+            Self::Draft(draft) => draft.finish(grant_id, any_user),
             #[cfg(test)]
             Self::Fixed(text) => text.clone(),
         }
     }
-}
-
-/// Whether the SPENT allowance's binding permits any remote user — then a
-/// login's user on the sheet is the guest's choice, and the sheet says so
-/// (O3). Display only, never authority. A record that cannot be read (gone
-/// since the spend, say) reads as `true`: marking a user the allowance
-/// pinned overstates the guest's choice; the other way would hide it.
-fn permits_any_user(plane: &GrantPlane, grant_id: &str) -> bool {
-    let Some(set) = plane.installed() else {
-        return true;
-    };
-    set.records()
-        .iter()
-        .find(|record| record.grant_id() == grant_id)
-        .and_then(|record| record.valid_at(now_unix()))
-        .and_then(|current| {
-            proxenos_grants::decode_binding(current.profile(), current.binding()).ok()
-        })
-        .is_none_or(|binding| match binding {
-            proxenos_grants::Binding::SshSigningV1(binding) => binding.any_user,
-            _ => true,
-        })
 }
 
 /// What the door hands one ask (gortyn/6.4c supplies each).
@@ -386,18 +365,20 @@ pub(crate) struct AskInputs {
     hooks: Hooks,
 }
 
-/// The tables' two seams on Q03's order — test-only and synchronous: each can
-/// only cancel a token, and nothing awaits at either point. `sheet` fires the
-/// instant before the sheet's `select!`, `answer` the instant the helper's
+/// The tables' two seams on Q03's order — test-only and synchronous: `sheet`
+/// fires the instant before the sheet's `select!`, `answer` the instant the helper's
 /// answer line is read. Without them the two orders they pin cannot be
 /// staged: tokio learns a pipe's readiness only when its driver runs, so a
 /// withdrawal and an answer never land at one poll by timing alone, and
 /// nothing awaits after the answer.
+/// `helper_drop` observes the ready helper's child destruction (SC-Q02),
+/// so a pin can read the permits at the actual drop. It adds no await.
 #[cfg(test)]
 #[derive(Default)]
 struct Hooks {
     sheet: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     answer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    helper_drop: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[cfg(test)]
@@ -444,6 +425,16 @@ impl AskInputs {
         *self
             .hooks
             .answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn on_helper_drop(self, hook: impl FnOnce() + Send + 'static) -> Self {
+        *self
+            .hooks
+            .helper_drop
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
         self
@@ -516,7 +507,9 @@ async fn would_ask(
         ApprovalSpend::Standing { grant_id, counted } => {
             Asked::plain(Verdict::Allow { grant_id }, counted)
         }
-        ApprovalSpend::Pending { grant_id, counted } => Asked {
+        ApprovalSpend::Pending {
+            grant_id, counted, ..
+        } => Asked {
             verdict: Verdict::Allow { grant_id },
             spent: counted,
             fields: Some(ApprovalFields {
@@ -526,7 +519,7 @@ async fn would_ask(
         },
         ApprovalSpend::Deny(denial) => Asked {
             fields: Some(ApprovalFields {
-                human_in_loop: decided_by(plane, denial.grant_id.as_deref()),
+                human_in_loop: denial.human_in_loop,
                 counted: known_unspent(denial.reason),
                 grant_id: denial.grant_id,
                 ..ApprovalFields::default()
@@ -541,21 +534,6 @@ async fn would_ask(
 /// `false`, but a ledger error makes no claim about a spend — absent (Q01).
 fn known_unspent(reason: DenyReason) -> Option<bool> {
     (reason != DenyReason::LedgerUnavailable).then_some(false)
-}
-
-/// A verifier refusal's `human_in_loop`: the mark of the record it names —
-/// what decided it (`budget_exhausted`, `ledger_unavailable`) — read from the
-/// installed set; absent when it names none (coverage lost), or the record
-/// has since left the set. Decision 3's meaning, "the deciding candidate was
-/// a human-in-loop record", never "this row is an ask's".
-fn decided_by(plane: &GrantPlane, grant_id: Option<&str>) -> Option<bool> {
-    let grant_id = grant_id?;
-    plane
-        .installed()?
-        .records()
-        .iter()
-        .find(|record| record.grant_id() == grant_id)
-        .map(|record| record.human_in_loop())
 }
 
 /// Where an ask ended — everything its row and its sandbox's streak need.
@@ -817,10 +795,29 @@ impl Run<'_> {
     }
 
     async fn under_permit(&self) -> Ending {
+        // Until the fresh classification decides otherwise, this is an
+        // allowance ask. The enrollment reread is read-only and must not
+        // hold the sheet permit beyond withdrawal or the enqueue deadline.
+        let unspent = |reason, factor: Option<&EnrolledFactor>, failure| Ending::Unspent {
+            reason,
+            grant_id: None,
+            human_in_loop: Some(true),
+            factor: factor.cloned(),
+            failure,
+        };
+        let enrolled = tokio::select! {
+            biased;
+            () = self.inputs.withdraw.cancelled() => {
+                return unspent(DenyReason::ApprovalWithdrawn, None, None);
+            }
+            () = tokio::time::sleep_until(self.deadline) => {
+                return unspent(DenyReason::ApprovalTimeout, None, None);
+            }
+            enrolled = self.inputs.approvals.enrolled(self.inputs.axis) => enrolled,
+        };
         // The fresh standing-first classification, BEFORE any helper
         // (R2-Q01, R3-Q01): it spends counted standing records as today and
         // never the allowance. Not cancellable past its ledger await.
-        let enrolled = self.inputs.approvals.enrolled(self.inputs.axis).await;
         let factors: Vec<EnrolledFactor> = enrolled.iter().map(|e| e.factor.clone()).collect();
         match self
             .plane
@@ -832,7 +829,7 @@ impl Run<'_> {
             }
             SelfSeatVerdict::Deny(denial) => {
                 return Ending::Unspent {
-                    human_in_loop: decided_by(self.plane, denial.grant_id.as_deref()),
+                    human_in_loop: denial.human_in_loop,
                     reason: denial.reason,
                     grant_id: denial.grant_id,
                     factor: None,
@@ -852,14 +849,6 @@ impl Run<'_> {
                 factor: None,
                 failure: None,
             };
-        };
-        // From here the ask's allowance is what decides, until the spend.
-        let unspent = |reason, factor: Option<&EnrolledFactor>, failure| Ending::Unspent {
-            reason,
-            grant_id: None,
-            human_in_loop: Some(true),
-            factor: factor.cloned(),
-            failure,
         };
         // The sheet's names, from the daemon's records (P6-24): read HERE,
         // under the permit and before the helper — so a standing sign never
@@ -915,6 +904,15 @@ impl Run<'_> {
                 Readiness::DeadlinePassed => return unspent(DenyReason::ApprovalTimeout, None, None),
             },
         };
+        #[cfg(test)]
+        let pending = pending.with_child_drop_observer(
+            self.inputs
+                .hooks
+                .helper_drop
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
         let factor = &enrollment.factor;
         // After `ready`: still nothing spent (G5, O1).
         if self.withdrawn() {
@@ -927,7 +925,7 @@ impl Run<'_> {
         // commits inside `try_spend`, and a dropped spend would consume a use
         // no row records. A withdrawal or the deadline during it is RETAINED
         // and read after it, and the spend's own result comes first (R2-Q03).
-        let (grant_id, counted) = match self
+        let (grant_id, counted, any_user) = match self
             .plane
             .self_seat_spend(&self.sign, &factors, now_unix())
             .await
@@ -938,14 +936,18 @@ impl Run<'_> {
             }
             ApprovalSpend::Deny(denial) => {
                 return Ending::Unspent {
-                    human_in_loop: decided_by(self.plane, denial.grant_id.as_deref()),
+                    human_in_loop: denial.human_in_loop,
                     reason: denial.reason,
                     grant_id: denial.grant_id,
                     factor: Some(factor.clone()),
                     failure: None,
                 };
             }
-            ApprovalSpend::Pending { grant_id, counted } => (grant_id, counted),
+            ApprovalSpend::Pending {
+                grant_id,
+                counted,
+                any_user,
+            } => (grant_id, counted, any_user),
         };
         let spent = |reason, failure, approved| Ending::Spent {
             reason,
@@ -976,7 +978,7 @@ impl Run<'_> {
             },
         );
         // The sheet's text, for THIS allowance: synchronous, nothing awaits.
-        let sheet = sheet.text(self.plane, &grant_id);
+        let sheet = sheet.text(&grant_id, any_user);
         // Withdrawal, then the deadline, then the answer — one biased order
         // (Q03; the runner orders the last two). Dropping the pending ask
         // kills the helper, which dismisses its sheet.

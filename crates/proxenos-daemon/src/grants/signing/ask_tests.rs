@@ -183,6 +183,7 @@ struct Rec {
     human_in_loop: bool,
     uses: Option<u32>,
     dest: &'static str,
+    any_user: bool,
     expires_in: u64,
 }
 
@@ -192,6 +193,7 @@ fn standing(id: &'static str) -> Rec {
         human_in_loop: false,
         uses: None,
         dest: HOST_FP,
+        any_user: true,
         expires_in: 3600,
     }
 }
@@ -372,8 +374,12 @@ impl Rig {
                     requester_device_uuids: vec![],
                     key_fingerprints: vec![KEY_FP.into()],
                     kinds: vec![SIGN_KIND_USERAUTH.into()],
-                    any_user: true,
-                    users: vec![],
+                    any_user: rec.any_user,
+                    users: if rec.any_user {
+                        vec![]
+                    } else {
+                        vec!["git".into()]
+                    },
                     any_destination: false,
                     dest_hostkey_fingerprints: vec![rec.dest.into()],
                     allow_unbound_destination: false,
@@ -684,6 +690,7 @@ printf '%s' "$req" > "$D/.req.$$"
 mv "$D/.req.$$" "$D/req.$$"
 while [ ! -f "$D/answer.$$" ]; do [ -d "$D" ] || exit 0; sleep 0.02; done
 cat "$D/answer.$$"
+if [ -f "$D/hold-after-answer" ]; then exec sleep 30; fi
 "#,
         dir = dir.display()
     )
@@ -917,6 +924,75 @@ async fn one_sheet_at_a_time_daemon_wide() {
     rig.approve(&pid_b).await;
     assert_eq!(first.await.unwrap().verdict, SigningVerdict::Sign);
     assert_eq!(second.await.unwrap().verdict, SigningVerdict::Sign);
+}
+
+/// SC-Q02: helper destruction precedes release of BOTH permits. The observer
+/// is dropped after the child field itself, and records the permits without
+/// awaiting. A puppet that answers stays alive until the runner drops it.
+/// Splice: deferring PendingAsk's drop past its answer turns this red, even
+/// though the earlier eventual-kill and one-sheet tests still passed.
+#[tokio::test]
+async fn the_helper_drops_while_the_sheet_and_line_permits_are_held() {
+    for ending in ["declined", "failed", "timeout", "withdrawn", "approved"] {
+        let rig = Rig::with(
+            EnforcePosture::On,
+            30,
+            Duration::from_millis(100),
+            Helper::Puppet,
+        );
+        rig.install(&[allowance("allow").uses(3)]);
+        std::fs::write(rig.file("hold-after-answer"), "").unwrap();
+        let line = Rig::line();
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let token = rig.withdrawal();
+        let inputs = rig.inputs(&line, "A", token.clone()).on_helper_drop({
+            let (observed, approvals, line) =
+                (observed.clone(), rig.approvals.clone(), line.clone());
+            move || {
+                observed
+                    .lock()
+                    .unwrap()
+                    .push((approvals.sheet.available_permits(), line.held()));
+            }
+        });
+        let ask = rig.spawn(sandbox(1), inputs);
+        let pid = rig.nth_started(1).await;
+        rig.request(&pid).await;
+        let reason = match ending {
+            "declined" => {
+                rig.answer(&pid, "declined");
+                Some(DenyReason::ApprovalDeclined)
+            }
+            "failed" => {
+                rig.answer(&pid, "failed not_matched");
+                Some(DenyReason::ApprovalFailed)
+            }
+            "timeout" => Some(DenyReason::ApprovalTimeout),
+            "withdrawn" => {
+                token.cancel();
+                Some(DenyReason::ApprovalWithdrawn)
+            }
+            "approved" => {
+                rig.approve(&pid).await;
+                None
+            }
+            _ => unreachable!(),
+        };
+        let decision = ask.await.unwrap();
+        assert_eq!(
+            *observed.lock().unwrap(),
+            [(0, true)],
+            "{ending}: the child must drop once, while both permits are held"
+        );
+        assert_eq!(rig.approvals.sheet.available_permits(), 1, "{ending}");
+        assert!(!line.held(), "{ending}");
+        if let Some(reason) = reason {
+            assert_eq!(denied(&decision), reason, "{ending}");
+        } else {
+            assert_eq!(decision.verdict, SigningVerdict::Sign, "{ending}");
+        }
+        assert!(rig.gone(&pid).await, "{ending}: the helper is killed");
+    }
 }
 
 /// Q1: the permit stays FIFO across a cancelled waiter. X holds the sheet; A,
@@ -1547,6 +1623,87 @@ async fn a_withdrawal_at_readiness_kills_the_helper_unspent() {
     }
 }
 
+/// P6-20/P6-21: the enrollment reread under the permit is a cancellable
+/// read, before the standing-first classification's uncancellable spend.
+/// Saturate the REAL blocking pool after classification and before admission,
+/// so the reread cannot finish until after the ask has written its row.
+#[test]
+fn an_exit_while_enrollment_is_reread_releases_the_permit_unspent() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        for gone in [Some(Gone::Eof), Some(Gone::Shutdown), None] {
+            let rig = Rig::with(
+                EnforcePosture::On,
+                30,
+                Duration::from_millis(100),
+                Helper::Puppet,
+            );
+            rig.install(&[allowance("allow").uses(3)]);
+            let held = rig.approvals.hold_sheet().await;
+            let (a, line) = (sandbox(1), Rig::line());
+            let token = rig.withdrawal();
+            let ask = rig.spawn(a, rig.inputs(&line, "A", token.clone()));
+            rig.until("classification completed, waiting for the sheet", || {
+                line.held()
+            })
+            .await;
+
+            let (entered, started) = oneshot::channel();
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            // Dropping `release` also unblocks the worker on a test panic,
+            // so runtime shutdown cannot hang waiting for this fixture.
+            let worker = tokio::task::spawn_blocking(move || {
+                entered.send(()).unwrap();
+                let _ = blocked.recv();
+            });
+            started.await.unwrap();
+            drop(held);
+            // A released semaphore can reserve its permit for a waiter
+            // before that task is polled. Let the woken ask run into the
+            // blocked read before withdrawing; the streak assertion below
+            // rejects a withdrawal caught at the queued-exit boundary.
+            tokio::task::yield_now().await;
+            rig.until("the ask holds the sheet for its enrollment reread", || {
+                rig.approvals.sheet.available_permits() == 0
+            })
+            .await;
+            let want = if let Some(gone) = gone {
+                gone.fire(&rig, &token);
+                DenyReason::ApprovalWithdrawn
+            } else {
+                DenyReason::ApprovalTimeout
+            };
+            let decision = tokio::time::timeout(Duration::from_secs(5), ask)
+                .await
+                .expect("the ask must finish while the blocking pool remains saturated")
+                .unwrap();
+            assert_eq!(denied(&decision), want);
+            let Row::Denied(row) = rig.row(a) else {
+                panic!()
+            };
+            assert_eq!(row.reason, want.as_str());
+            assert_eq!(row.counted, Some(false));
+            assert_eq!(row.human_in_loop, Some(true));
+            assert_eq!(row.factor_kind, "");
+            assert_eq!(row.grant_id, "");
+            assert_eq!(row.approved, None);
+            assert!(row.approval_wait_ms.is_some());
+            assert_eq!(row.approval_timeout_secs, Some(30));
+            assert_eq!(rig.ledger.uses("allow"), 0);
+            assert!(rig.started().is_empty());
+            assert_eq!(line.streak().0, 1, "an admitted non-approval advances");
+            assert!(!line.held(), "the completed ask releases the line");
+            assert_eq!(rig.approvals.sheet.available_permits(), 1);
+            drop(release);
+            worker.await.unwrap();
+        }
+    });
+}
+
 /// gortyn/6.4c (P6-24; the arbiter's call C): the sheet's names are read
 /// under the permit, AFTER the fresh classification and BEFORE the helper,
 /// with the withdrawal and then the deadline above the read. An exit while
@@ -1656,6 +1813,84 @@ async fn the_sheet_names_the_allowance_the_spend_chose() {
         )]
     );
     assert_eq!(rig.ledger.uses("a-counted"), 0, "the counted one untouched");
+}
+
+/// SC-Q05: display the binding that supplied the use, even if the live set
+/// narrows, widens or omits it while the ledger is finishing. Current authority
+/// still decides the post-answer recheck; display metadata never authorizes.
+#[tokio::test]
+async fn the_sheets_any_user_mark_belongs_to_the_spent_binding() {
+    for (spent_any_user, replacement) in [(true, Some(false)), (false, Some(true)), (false, None)] {
+        let rig = Rig::new(EnforcePosture::On);
+        let original = Rec {
+            any_user: spent_any_user,
+            ..allowance("allow").uses(3)
+        };
+        rig.install(std::slice::from_ref(&original));
+        let records = rig.dir.path().join("records");
+        std::fs::create_dir(&records).unwrap();
+        let store = proxenos_store::Store::open(&records).await.unwrap();
+        let audit: Arc<dyn proxenos_audit::AuditLog> = rig.audit.clone();
+        let sources = Arc::new(crate::approval::sheet::SheetSources::new(
+            proxenos_sandbox::SandboxStore::new(store.pool().clone()),
+            Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+                store.pool().clone(),
+                audit,
+            )),
+            Arc::new(proxenos_kernel::ssh::SshPinStore::new(&records)),
+            Vec::new(),
+        ));
+        let (entered, release) = rig.ledger.hold("allow", Ok(true));
+        let a = sandbox(1);
+        let inputs = rig.inputs_from(
+            &Rig::line(),
+            SheetSource::Records(sources),
+            rig.withdrawal(),
+            AgentApproval::Prompt,
+        );
+        let ask = rig.spawn(a, inputs);
+        tokio::time::timeout(Duration::from_secs(5), entered)
+            .await
+            .unwrap()
+            .unwrap();
+        match replacement {
+            Some(any_user) => rig.install(&[Rec {
+                any_user,
+                ..original
+            }]),
+            None => rig.install(&[]),
+        }
+        release.send(()).unwrap();
+        let pid = rig.nth_started(1).await;
+        rig.approve(&pid).await;
+        let decision = ask.await.unwrap();
+        let sheets = rig.sheets();
+        assert_eq!(sheets.len(), 1);
+        assert_eq!(
+            sheets[0].contains("(any user permitted)"),
+            spent_any_user,
+            "spent={spent_any_user}, replacement={replacement:?}: {}",
+            sheets[0]
+        );
+        assert!(sheets[0].contains("as \"git\""));
+        assert!(sheets[0].ends_with("of allowance \"allow\""));
+        assert_eq!(rig.ledger.uses("allow"), 1);
+        if replacement.is_some() {
+            assert_eq!(decision.verdict, SigningVerdict::Sign);
+            let Row::Allowed(row) = rig.row(a) else {
+                panic!("approval row")
+            };
+            assert!(row.counted);
+            assert_eq!(row.human_in_loop, Some(true));
+        } else {
+            assert_eq!(denied(&decision), DenyReason::NoMatchingGrant);
+            let Row::Denied(row) = rig.row(a) else {
+                panic!("lapsed approval row")
+            };
+            assert_eq!(row.counted, Some(true));
+            assert_eq!(row.approved, Some(true));
+        }
+    }
 }
 
 /// gortyn/6.4c (6.2's slot; the arbiter's call H): the decision the door
@@ -2082,6 +2317,8 @@ async fn a_standing_record_installed_while_queued_signs_with_no_helper() {
         rig.install(&[allowance("allow").uses(3)]);
         let permit = rig.approvals.hold_sheet().await;
         let (a, line) = (sandbox(1), Rig::line());
+        // R2-Q04: preserve an existing streak; resetting zero is invisible.
+        line.preload(3);
         let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
         rig.until("queued", || line.held()).await;
         let mut standing = standing("standing");
@@ -2102,7 +2339,7 @@ async fn a_standing_record_installed_while_queued_signs_with_no_helper() {
         assert_eq!(rig.ledger.uses("allow"), 0);
         assert_eq!(
             line.streak(),
-            (0, None),
+            (3, None),
             "a standing allow neither advances nor resets"
         );
     }
@@ -2179,6 +2416,8 @@ async fn a_standing_allow_after_readiness_dismisses_the_helper() {
         rig.install(&[allowance("allow").uses(3)]);
         rig.hold_ready();
         let (a, line) = (sandbox(1), Rig::line());
+        // R2-Q04: preserve an existing streak; resetting zero is invisible.
+        line.preload(3);
         let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
         let pid = rig.nth_started(1).await;
         let mut standing = standing("standing");
@@ -2198,7 +2437,7 @@ async fn a_standing_allow_after_readiness_dismisses_the_helper() {
         assert_eq!(row.factor_kind, "", "no factor field on a standing allow");
         assert_eq!(row.counted, uses.is_some());
         assert_eq!(rig.ledger.uses("allow"), 0);
-        assert_eq!(line.streak(), (0, None));
+        assert_eq!(line.streak(), (3, None));
     }
 }
 
@@ -2269,7 +2508,8 @@ async fn a_lapse_during_the_sheet_refuses_the_approval_marked_approved() {
 
 /// 6.4b's call E, pinned (the security review's S5): the `grant_set_stale`
 /// window — one row per class per window — never withholds a row that
-/// records a SPEND or a human's APPROVAL. The set goes stale while the sheet
+/// records a SPEND or a human's APPROVAL, including an unlimited allowance.
+/// The set goes stale while the sheet
 /// is up, AFTER this window's stale row was already written: the human
 /// approves, the recheck refuses `grant_set_stale` marked `approved` with the
 /// use counted, and that row IS on the chain. An unspent stale ask in the
@@ -2277,56 +2517,68 @@ async fn a_lapse_during_the_sheet_refuses_the_approval_marked_approved() {
 /// from the window's condition turns this red (the approved row withheld).
 #[tokio::test]
 async fn a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval() {
-    let ceiling = proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS;
-    let rig = Rig::with(
-        EnforcePosture::On,
-        60,
-        Duration::from_millis(200),
-        Helper::Puppet,
-    );
-    // Fresh for two whole seconds more, then stale (`age > ceiling`).
-    rig.install_issued(&[allowance("allow").uses(3)], now_s() + 2 - ceiling);
-    // This window's `grant_set_stale` row is already written: the one
-    // suppression rule answers yes once per class per window.
-    let window = now_s() / ceiling;
-    assert!(
-        rig.plane
-            .should_audit_stale_denial(proxenos_grants::GrantClass::SshSigning, now_s()),
-        "a fresh rig has not written this window's stale row"
-    );
+    // SC-F05: approval alone must bypass the stale window, even uncounted.
+    for finite in [true, false] {
+        let ceiling = proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS;
+        let rig = Rig::with(
+            EnforcePosture::On,
+            60,
+            Duration::from_millis(200),
+            Helper::Puppet,
+        );
+        // Fresh for two whole seconds more, then stale (`age > ceiling`).
+        let record = if finite {
+            allowance("allow").uses(3)
+        } else {
+            allowance("allow")
+        };
+        rig.install_issued(&[record], now_s() + 2 - ceiling);
+        // This window's `grant_set_stale` row is already written: the one
+        // suppression rule answers yes once per class per window.
+        let window = now_s() / ceiling;
+        assert!(
+            rig.plane
+                .should_audit_stale_denial(proxenos_grants::GrantClass::SshSigning, now_s()),
+            "a fresh rig has not written this window's stale row"
+        );
 
-    let a = sandbox(1);
-    let ask = rig.spawn(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()));
-    let pid = rig.nth_started(1).await;
-    rig.request(&pid).await;
-    tokio::time::sleep(Duration::from_millis(3_200)).await;
-    rig.approve(&pid).await;
-    assert_eq!(denied(&ask.await.unwrap()), DenyReason::GrantSetStale);
-    let Row::Denied(row) = rig.row(a) else {
-        panic!("the approved-then-stale ask's row is a denial")
-    };
-    assert_eq!(row.reason, "grant_set_stale");
-    assert_eq!(row.approved, Some(true), "the human's approval is recorded");
-    assert_eq!(row.counted, Some(true), "the finite spend is recorded");
-    assert_eq!(rig.ledger.uses("allow"), 1);
+        let a = sandbox(1);
+        let ask = rig.spawn(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()));
+        let pid = rig.nth_started(1).await;
+        rig.request(&pid).await;
+        tokio::time::sleep(Duration::from_millis(3_200)).await;
+        rig.approve(&pid).await;
+        assert_eq!(denied(&ask.await.unwrap()), DenyReason::GrantSetStale);
+        let Row::Denied(row) = rig.row(a) else {
+            panic!("the approved-then-stale ask's row is a denial")
+        };
+        assert_eq!(row.reason, "grant_set_stale");
+        assert_eq!(row.approved, Some(true), "the human's approval is recorded");
+        assert_eq!(
+            row.counted,
+            Some(finite),
+            "the spend accounting is recorded"
+        );
+        assert_eq!(rig.ledger.uses("allow"), u32::from(finite));
 
-    // The same window, an ask the stale set refuses before it spends: the one
-    // window holds, and nothing is written.
-    if now_s() / ceiling != window {
-        eprintln!("the stale window rolled over mid-test; the unspent half is not judged");
-        return;
+        // The same window, an ask the stale set refuses before it spends: the one
+        // window holds, and nothing is written.
+        if now_s() / ceiling != window {
+            eprintln!("the stale window rolled over mid-test; the unspent half is not judged");
+            continue;
+        }
+        let b = sandbox(2);
+        let decision = rig
+            .sign(b, rig.inputs(&Rig::line(), "B", rig.withdrawal()))
+            .await;
+        assert_eq!(denied(&decision), DenyReason::GrantSetStale);
+        assert!(
+            rig.rows().iter().all(|(sandbox, _)| *sandbox != Some(b)),
+            "an unspent stale refusal keeps the one window: {:?}",
+            rig.rows()
+        );
+        assert_eq!(rig.ledger.uses("allow"), u32::from(finite), "nothing spent");
     }
-    let b = sandbox(2);
-    let decision = rig
-        .sign(b, rig.inputs(&Rig::line(), "B", rig.withdrawal()))
-        .await;
-    assert_eq!(denied(&decision), DenyReason::GrantSetStale);
-    assert!(
-        rig.rows().iter().all(|(sandbox, _)| *sandbox != Some(b)),
-        "an unspent stale refusal keeps the one window: {:?}",
-        rig.rows()
-    );
-    assert_eq!(rig.ledger.uses("allow"), 1, "nothing spent");
 }
 
 /// A second allowance that covers after the first is revoked BEFORE the fresh
@@ -2947,5 +3199,70 @@ async fn seed_sandboxes(pool: &sqlx::SqlitePool, sandboxes: &[SandboxId]) {
         sqlx::query("INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, authorizing_capability, spec_payload, limits_payload, effective_cpu_millicores, created_at, label) VALUES (?, 'native_linux', 'ask-test', ?, ?, ?, X'', X'', 1000, ?, 'ask-test')")
             .bind(sandbox.0.to_string()).bind(USER).bind(&session).bind(&capability).bind(&now)
             .execute(pool).await.unwrap();
+    }
+}
+
+/// SC-F02: the denial's mark belongs to the candidate the held spend judged,
+/// even if a replacement changes its kind or removes it before the row.
+#[tokio::test]
+async fn a_denial_keeps_the_deciding_records_mark_across_replacement() {
+    for (posture, human) in [
+        (EnforcePosture::On, true),
+        (EnforcePosture::Audit, true),
+        (EnforcePosture::On, false),
+    ] {
+        for result in [Err(()), Ok(false)] {
+            for removed in [false, true] {
+                let rig = Rig::new(posture);
+                rig.install(&[allowance("allow").uses(3)]);
+                let permit = if human {
+                    None
+                } else {
+                    Some(rig.approvals.hold_sheet().await)
+                };
+                let (a, line) = (sandbox(1), Rig::line());
+                let (entered, release) = rig.ledger.hold("allow", result);
+                let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
+                if !human {
+                    // The ask classified against an allowance. Its fresh
+                    // under-permit pass will instead try this standing record.
+                    rig.until("the ask queued", || line.held()).await;
+                    rig.install(&[standing("allow").uses(3)]);
+                    drop(permit);
+                }
+                entered.await.unwrap();
+                if removed {
+                    rig.install(&[]);
+                } else if human {
+                    rig.install(&[standing("allow").uses(3)]);
+                } else {
+                    rig.install(&[allowance("allow").uses(3)]);
+                }
+                release.send(()).unwrap();
+                ask.await.unwrap();
+                let Row::Denied(row) = rig.row(a) else {
+                    panic!("expected denial")
+                };
+                let label =
+                    format!("{posture:?}, human={human}, removed={removed}, result={result:?}");
+                assert_eq!(
+                    row.human_in_loop,
+                    Some(human),
+                    "{label}: the deciding record's mark"
+                );
+                assert_eq!(row.grant_id, "allow", "{label}");
+                assert_eq!(
+                    row.reason,
+                    if result.is_err() {
+                        "ledger_unavailable"
+                    } else {
+                        "budget_exhausted"
+                    },
+                    "{label}"
+                );
+                assert_eq!(row.counted, result.ok().map(|_| false), "{label}");
+                assert!(rig.sheets().is_empty(), "{label}");
+            }
+        }
     }
 }

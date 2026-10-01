@@ -98,10 +98,15 @@ fn allowance(id: &str, use_count: Option<u32>) -> GrantRecordPayload {
     }
 }
 
-fn denial(reason: DenyReason, grant_id: Option<&str>) -> SelfSeatDenial {
+fn denial(
+    reason: DenyReason,
+    grant_id: Option<&str>,
+    human_in_loop: Option<bool>,
+) -> SelfSeatDenial {
     SelfSeatDenial {
         reason,
         grant_id: grant_id.map(str::to_owned),
+        human_in_loop,
     }
 }
 
@@ -139,11 +144,11 @@ async fn an_empty_factor_set_answers_prompt_unavailable_exactly_as_verify() {
     );
     assert_eq!(
         self_seat_verify(&sshsig(), &c, &ledger, &[]).await,
-        SelfSeatVerdict::Deny(denial(DenyReason::PromptUnavailable, None))
+        SelfSeatVerdict::Deny(denial(DenyReason::PromptUnavailable, None, None))
     );
     assert_eq!(
         self_seat_spend(&sshsig(), &c, &ledger, &[]).await,
-        ApprovalSpend::Deny(denial(DenyReason::PromptUnavailable, None))
+        ApprovalSpend::Deny(denial(DenyReason::PromptUnavailable, None, None))
     );
     assert_eq!(
         ledger.spent_count(ALLOW),
@@ -183,7 +188,11 @@ async fn an_empty_factor_set_spends_a_standing_record_exactly_as_verify() {
     }
     assert_eq!(
         self_seat_verify(&sshsig(), &c, &entry, &[]).await,
-        SelfSeatVerdict::Deny(denial(DenyReason::BudgetExhausted, Some("s-counted")))
+        SelfSeatVerdict::Deny(denial(
+            DenyReason::BudgetExhausted,
+            Some("s-counted"),
+            Some(false)
+        ))
     );
     assert_eq!(
         verify(&sshsig_op(), &c, &reference).await,
@@ -286,7 +295,11 @@ async fn a_standing_ledger_error_falls_through_and_otherwise_names_its_grant() {
     let c = ctx(&snap, Some(&alone), NOW);
     assert_eq!(
         self_seat_verify(&sshsig(), &c, &FaultyLedger, &factor()).await,
-        SelfSeatVerdict::Deny(denial(DenyReason::LedgerUnavailable, Some("b-counted")))
+        SelfSeatVerdict::Deny(denial(
+            DenyReason::LedgerUnavailable,
+            Some("b-counted"),
+            Some(false)
+        ))
     );
     assert_eq!(
         verify(&sshsig_op(), &c, &FaultyLedger).await,
@@ -296,7 +309,11 @@ async fn a_standing_ledger_error_falls_through_and_otherwise_names_its_grant() {
     spend_to(&ledger, "b-counted", 1).await;
     assert_eq!(
         self_seat_verify(&sshsig(), &c, &ledger, &factor()).await,
-        SelfSeatVerdict::Deny(denial(DenyReason::BudgetExhausted, Some("b-counted")))
+        SelfSeatVerdict::Deny(denial(
+            DenyReason::BudgetExhausted,
+            Some("b-counted"),
+            Some(false)
+        ))
     );
 }
 
@@ -314,7 +331,7 @@ async fn an_allowance_over_the_class_ceiling_is_refused_not_asked() {
     let ledger = MemoryLedger::new();
     assert_eq!(
         self_seat_verify(&sshsig(), &ctx(&snap, Some(&set), NOW), &ledger, &factor()).await,
-        SelfSeatVerdict::Deny(denial(DenyReason::ClassWindowExceeded, None))
+        SelfSeatVerdict::Deny(denial(DenyReason::ClassWindowExceeded, None, None))
     );
 }
 
@@ -343,7 +360,7 @@ async fn an_allowance_naming_only_a_peer_is_not_the_seats() {
             &factor()
         )
         .await,
-        SelfSeatVerdict::Deny(denial(DenyReason::NoMatchingGrant, None))
+        SelfSeatVerdict::Deny(denial(DenyReason::NoMatchingGrant, None, None))
     );
 }
 
@@ -363,14 +380,15 @@ async fn the_spend_call_spends_a_finite_allowance_one_use_at_a_time() {
             self_seat_spend(&sshsig(), &c, &ledger, &factor()).await,
             ApprovalSpend::Pending {
                 grant_id: ALLOW.into(),
-                counted: true
+                counted: true,
+                any_user: false,
             }
         );
         assert_eq!(ledger.spent_count(ALLOW), spent);
     }
     assert_eq!(
         self_seat_spend(&sshsig(), &c, &ledger, &factor()).await,
-        ApprovalSpend::Deny(denial(DenyReason::BudgetExhausted, Some(ALLOW)))
+        ApprovalSpend::Deny(denial(DenyReason::BudgetExhausted, Some(ALLOW), Some(true)))
     );
 }
 
@@ -391,7 +409,8 @@ async fn an_unlimited_allowance_is_pending_uncounted_without_a_ledger_call() {
         .await,
         ApprovalSpend::Pending {
             grant_id: ALLOW.into(),
-            counted: false
+            counted: false,
+            any_user: false,
         }
     );
 }
@@ -414,7 +433,8 @@ async fn the_spend_call_prefers_an_unlimited_allowance_to_a_counted_one() {
         self_seat_spend(&sshsig(), &ctx(&snap, Some(&set), NOW), &ledger, &factor()).await,
         ApprovalSpend::Pending {
             grant_id: "z-unlimited".into(),
-            counted: false
+            counted: false,
+            any_user: false,
         }
     );
     assert_eq!(ledger.spent_count("a-counted"), 0);
@@ -446,7 +466,8 @@ async fn the_spend_call_takes_a_standing_record_first() {
         self_seat_spend(&sshsig(), &c, &ledger, &factor()).await,
         ApprovalSpend::Pending {
             grant_id: ALLOW.into(),
-            counted: true
+            counted: true,
+            any_user: false,
         }
     );
 }
@@ -466,7 +487,11 @@ async fn a_ledger_error_at_the_allowance_spend_names_the_allowance() {
             &factor()
         )
         .await,
-        ApprovalSpend::Deny(denial(DenyReason::LedgerUnavailable, Some(ALLOW)))
+        ApprovalSpend::Deny(denial(
+            DenyReason::LedgerUnavailable,
+            Some(ALLOW),
+            Some(true)
+        ))
     );
 }
 
@@ -499,7 +524,8 @@ async fn the_spend_call_spends_whichever_allowance_covers_now() {
         .await,
         ApprovalSpend::Pending {
             grant_id: "second".into(),
-            counted: true
+            counted: true,
+            any_user: false,
         }
     );
     assert_eq!(ledger.spent_count("first"), 0);

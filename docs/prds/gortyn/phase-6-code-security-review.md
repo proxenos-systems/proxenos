@@ -134,7 +134,7 @@ Linux-only and was spliced on odin's real Linux gate.
 | S3 | minor | plausible | O3's rule admits ASCII look-alikes (`cIaude-code`), case variants and reused names, which rendered verbatim with no unforgeable part; the module doc claimed no look-alike could pass | **fixed** (`af6d3211`, P6-24 and the drafted sheet amended): a shown recipe name always carries its stored content-hash prefix (`recipe claude-code #3f9a1c2d4e5f…`, +15 characters, still within 511); the doc corrected. Still PLAUSIBLE: the glyphs on the real sheet are 6.5's flagship to see | `the_recipe_hash_is_the_unforgeable_part` (a look-alike, a case variant and a reused name, each rule-passing, each differing in the prefix); a shown name alone (`20260930-204130Z-19650-000000`, both S3's and S14's pins red) |
 | S4 | minor | confirmed | The cancelling-combinator tripwire's needles missed phase 6's two spending entries (`self_seat_verify`, `self_seat_spend`) at all five call sites, and its three-line lookback missed a `select!` whose arm sits further below | **fixed** (`83dba4c2`): five needles; every async `GrantPlane` entry must match one (scraped); comments and literals blanked; a call anywhere inside a `select!`/`timeout(` is an offender | `no_daemon_call_site_wraps_a_verdict_in_a_cancelling_combinator`: the ask's classification wrapped in a withdrawal `select!`, nine lines below it (`20260930-205800Z-27659-000000`); `.self_seat_spend(` dropped from the needles (`20260930-205819Z-27956-000000`); the lexer's own table `the_combinator_scan_reads_code_not_comments_or_literals` |
 | S5 | minor | confirmed | 6.4b's call E (the stale window never withholds a row recording a spend or an approval) had no pin, contradicted invariants.md's stale-window rule, and cited the mesh refusal-budget rule | **fixed** (`83dba4c2`; `1f575aa0` for the delta line and call E's corrected citation in P6-20) | `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`: `records_spend` dropped (`20260930-205825Z-28117-000000`) |
-| S7 | minor | confirmed | A tag-28 revocation reaches the NEXT request; an ask already past its check can still spend one use, raise one sheet and sign within one approval timeout | **residual** (`1f575aa0`): stated in the Risks drain remedy and in the invariants delta; destroying the sandbox withdraws at once; a non-auditing validity read would be a separate ruling (O2 forbids a second engine check) | doc |
+| S7 | minor | confirmed | A tag-28 revocation reaches the NEXT request; an ask already past its check can still spend one use, raise one sheet and sign; the timeout starts at enqueue, after initial enrollment and classification (SC-Q03) | **residual** (`1f575aa0`): stated in the Risks drain remedy and in the invariants delta; destroying the sandbox withdraws at once; a non-auditing validity read would be a separate ruling (O2 forbids a second engine check) | doc |
 | S8 | minor | confirmed | The VM guest `/run/proxenos` tmpfs was sized for tag 17 alone (`MAX_FRAME_BYTES + 2 * 4096`); near its ceiling a second notice failed `ENOSPC` and the first stayed for the sandbox's life | **fixed** (`3d120b81`, P6-10 amended; `1cda3962`, its doc follow-up: the run-dir writer S8 made public linked a private item, which CI's Linux `doc` step refused): `MAX_FRAME_BYTES + 4 * 4096`, the rationale names the notice | `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite` (Linux: a real tmpfs at exactly the size, in a fresh user + mount namespace, through the entrypoint's own writer). odin, `tools/fleet/remote-gate fast`: passed at the fix; with the pre-fix size spelled back everywhere, the pin alone red, `exit 84 … agent-refusal: No space left on device (os error 28)` |
 | S10 | minor | confirmed | `harness-recipes.md`, `sandboxing.md` and three READMEs still called tag 28 presence-only and every listed comment the bare fingerprint | **fixed** (`1c1d7891`) | doc |
 | S11 | minor | confirmed | The drafted invariants delta missed six as-built changes and re-listed items 6.4a had landed; its anchors had drifted | **fixed** (`1f575aa0`): the six gaps, LANDED marks, headline anchors, the section named | doc |
@@ -163,12 +163,17 @@ settled every question the build met.
   request at the door (the ONE site; O2 forbids a second engine check), so a
   revocation or an expiry reaches the sandbox's NEXT request. An ask already
   past its check can still take the permit, spend one use, raise one sheet
-  naming the sandbox just cut off, and sign on a touch, within one approval
-  timeout of the revocation (at most 90 s); the backoff makes it about one
-  such ask per sandbox. Destroying the sandbox withdraws its asks at once (a
-  use already spent stays spent). Recorded in the PRD's Risks and the
-  invariants delta. A non-auditing validity read of the presence capability
-  before the spend would be a separate operator ruling.
+  naming the sandbox just cut off, and sign on a touch. The approval deadline
+  is one configured timeout (at most 90 s) from enqueue, after initial
+  enrollment and classification; those earlier awaits establish no finite
+  revocation-to-sheet bound. Backoff delays unanswered asks; it does not
+  guarantee only one post-revocation ask per sandbox. Destroying the sandbox
+  signals withdrawal for its asks (a use already spent stays spent). Recorded
+  in the PRD's Risks and the invariants delta. A non-auditing validity read of
+  the presence capability before the spend would be a separate operator
+  ruling. *Corrected 2026-09-30 (the gortyn/6 security Codex review,
+  SC-Q03):* the operator approved correcting these timing claims only;
+  the one-check behaviour is unchanged.
 - **S9 — a container notice write racing teardown** (6.2's F7). A write
   already on the blocking pool when teardown removes the control dir can land
   its staging file between `remove_dir_all`'s listing and its `rmdir`,
@@ -254,7 +259,8 @@ fits the amend-in-place convention.
   consumed; the corrected citation is right.
 - *S13, apart from D2:* `log_startup` has one caller; the posture is fixed at
   construction; both platform branches log it; nothing parses the old line.
-- *S1, S7, S9, S10, S11, S12, S15, S16, S17:* the texts match the code and the
+- *S1, S7, S9, S10, S11, S12, S15, S16, S17:* with S7's timing correction
+  above (SC-Q03), the texts match the code and the
   dispositions; S11's headline anchors, cited symbols, tests and LANDED
   commits resolve; S12's two ungated paths exist as described.
 - *The record's numbers:* 8 minor and 10 nit; 13 confirmed, 3 downgraded, 1

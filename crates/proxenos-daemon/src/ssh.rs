@@ -89,6 +89,7 @@ const DIAL_KIND_COLD: &str = "cold";
 /// the target side of the stream bridge: an admission carries the seat's
 /// sshd host public keys (the dialer's pin material) and the seat-local
 /// splice destination.
+#[derive(Clone)]
 pub(crate) struct KernelSshHandler {
     plane: Arc<GrantPlane>,
     audit: Arc<dyn AuditLog>,
@@ -233,13 +234,15 @@ impl SshHandler for KernelSshHandler {
         // in full: `verify` commits its ledger spend inside `try_spend`, and a
         // dropped `JoinHandle` does not cancel a task. The mesh serve task can
         // be aborted with its connection at any await, so the spend must not
-        // ride the caller's future.
-        let plane = self.plane.clone();
+        // ride the caller's future. Its row, including the append await,
+        // belongs to that same detached task (SC-Q04).
+        let handler = self.clone();
         let target_service = open.target_service.clone();
         let dialer_owned = dialer.clone();
         let now = now_unix();
-        let (verdict, spent) = match tokio::spawn(async move {
-            plane
+        match tokio::spawn(async move {
+            let (verdict, spent) = handler
+                .plane
                 .verify_against_with_spend(
                     &ClassOperation::SshAdmission {
                         dialer: &dialer_owned,
@@ -247,6 +250,16 @@ impl SshHandler for KernelSshHandler {
                     },
                     &set,
                     now,
+                )
+                .await;
+            handler
+                .record_admission(
+                    verdict,
+                    spent,
+                    advisory,
+                    dialer_owned,
+                    peer,
+                    &target_service,
                 )
                 .await
         })
@@ -259,11 +272,17 @@ impl SshHandler for KernelSshHandler {
                     error = %e,
                     "the ssh admission verdict task did not complete; refusing"
                 );
-                (Verdict::Deny(DenyReason::LedgerUnavailable), false)
+                self.record_admission(
+                    Verdict::Deny(DenyReason::LedgerUnavailable),
+                    false,
+                    advisory,
+                    dialer,
+                    peer,
+                    &open.target_service,
+                )
+                .await
             }
-        };
-        self.record_admission(verdict, spent, advisory, dialer, peer, &open.target_service)
-            .await
+        }
     }
 
     fn retains(&self, peer: MeshId, set: &AuthorizedSet, target_service: &str) -> bool {
@@ -1579,6 +1598,7 @@ mod tests {
     struct HeldLedger {
         entered: tokio::sync::Notify,
         release: tokio::sync::Notify,
+        spent: std::sync::atomic::AtomicUsize,
     }
 
     #[async_trait::async_trait]
@@ -1586,8 +1606,45 @@ mod tests {
         async fn try_spend(&self, _: &str, _: u32, _: u64, _: u64) -> Result<bool, LedgerError> {
             self.entered.notify_one();
             self.release.notified().await;
+            self.spent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(true)
         }
+    }
+
+    /// SC-Q04: the caller may disappear during a committed spend. The row
+    /// must outlive it along with the verdict, rather than await a dead caller.
+    #[tokio::test]
+    async fn a_cancelled_admission_caller_keeps_the_completed_spends_row() {
+        let ledger = Arc::new(HeldLedger::default());
+        let rig = Arc::new(Rig::with_ledger(EnforcePosture::On, ledger.clone()));
+        rig.grant(Some(1));
+        let owners = Arc::strong_count(&rig.plane);
+        let asking = rig.clone();
+        let caller = tokio::spawn(async move { asking.admit().await });
+        tokio::time::timeout(std::time::Duration::from_secs(5), ledger.entered.notified())
+            .await
+            .expect("the verdict reaches its spend");
+        assert_eq!(Arc::strong_count(&rig.plane), owners + 1);
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        ledger.release.notify_one();
+        // Wait for the detached work to finish, not merely for an audit
+        // callback to start. This also fails promptly if no row is written.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while Arc::strong_count(&rig.plane) != owners {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the detached verdict and row complete");
+        assert_eq!(ledger.spent.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(rig.audit.kinds(), vec!["grant.allowed"]);
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert_eq!(row.grant_id, "g-ssh");
+        assert_eq!(row.enforcement_point, ADMISSION_POINT);
+        assert!(row.counted);
+        assert!(!row.advisory);
+        assert_eq!(row.peer_device_uuid, DIALER);
     }
 
     /// **gortyn/4.6 review F-38** (pre-existing on main). `counted` is the
