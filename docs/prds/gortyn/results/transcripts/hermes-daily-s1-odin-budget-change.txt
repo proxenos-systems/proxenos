@@ -1,0 +1,31 @@
+2026-10-01T20:26:20Z
+{
+  "ok": true
+}
+removed
+{
+  "backend_management": "external",
+  "backend_version": null,
+  "batch_behavior": "rewards_batch",
+  "concurrency_budget": 16,
+  "concurrency_profile": {
+    "serializes_with_queue": 8
+  },
+  "credential": null,
+  "endpoint_url": "http://127.0.0.1:8004/v1",
+  "id": "5d8ee217-7827-4032-a6f0-8475e16adade",
+  "kind": "vllm",
+  "last_probed_at": null,
+  "memory_ceiling_bytes": null,
+  "model_filter": [],
+  "node": "odin",
+  "paging_policy": "pinned",
+  "reachability": "unreachable",
+  "sovereignty_default": "local",
+  "trust_class_isolation": "shared"
+}
+2026-10-01T20:26:20Z
+20:26:26 502
+20:26:36 502
+20:26:46 200
+{'id': '5d8ee217-7827-4032-a6f0-8475e16adade', 'concurrency_budget': 16, 'reachability': 'reachable', 'last_probed_at': '2026-10-01T20:26:36.016680486Z', 'backend_version': '0.1.dev21691+g622912b9b'}

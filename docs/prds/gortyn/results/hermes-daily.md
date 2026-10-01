@@ -12,7 +12,7 @@
 
 Held for S0–S1. The seats were deliberately not rolled (operator ruling, 2026-10-01).
 
-**Seats** (mac-dev = thor, AVF tier; odin-dev = odin):
+**Seats** (mac-dev = thor, AVF tier; odin-dev = odin; `hermes-daily-s1-preflight.txt`):
 - Both run `proxd-7d72e46` (0.27.2). It is the unattested branch bundle from `gortyn/phase-5`, CI run
   `36487631890`.
 - The app is `cdd25b1`.
@@ -22,9 +22,10 @@ Held for S0–S1. The seats were deliberately not rolled (operator ruling, 2026-
 - Unit `vllm-qwen38fn`, image `ghcr.io/local-inference-lab/vllm@sha256:bf2c8f5d…7522`.
 - Effective flags: `--max-num-seqs 16`, `--max-model-len 262144`, fp8 KV, prefix caching, MTP 3,
   `--reasoning-parser qwen3`, `--tool-call-parser qwen3_xml`.
-- KV pool 676,874 tokens (`/metrics` `kv_cache_size_tokens`).
+- KV pool 676,874 tokens (`/metrics` `kv_cache_size_tokens`). Flags and cache config are in
+  `hermes-daily-s0-odin-vllm.txt`.
 
-**Hermes:** Agent v0.21.4 (tag `v2026.9.21`).
+**Hermes:** Agent v0.21.4 (tag `v2026.9.21`; `hermes-daily-s1-install-d2.txt`).
 
 **Recipe:** **`hermes-fn` = `e90e6954-4be9-4434-8814-ccfbeb1a4498`**, registered from the CLI as
 `--harness hermes --model qwen3.8-flash-next-vllm --tier virtualized`.
@@ -36,7 +37,7 @@ Held for S0–S1. The seats were deliberately not rolled (operator ruling, 2026-
 Path: mac-dev `127.0.0.1:8645` → router → mesh → odin. It is the same path a sandbox uses, minus the
 guest's vsock relay.
 
-**D1 — upstream #72901 (tool calls leaking into text on the streaming path):** no leak in 104 requests
+**D1 — upstream #72901 (tool calls leaking into text on the streaming path):** no leak in 52 requests
 (`hermes-daily-s0-d1-host.jsonl`).
 
 | Mode | One-tool prompt | Two-tool prompt |
@@ -53,8 +54,9 @@ guest's vsock relay.
 **D3 — leftover connections:** each inference request leaves one mesh QUIC connection open, on both
 seats (`hermes-daily-s0-d3-counts.jsonl`).
 - After 50 sequential requests plus D1's 52, mac-dev logged 102 `conn_registered we_dialed` to odin-dev
-  and **0** `conn_closed`. odin-dev's count nets to the same 102.
-- Its other 32 closes were `a2a-done` fleet polls.
+  and **0** `conn_closed`. odin-dev's count nets to the same 102: 134 registered from mac-dev, and
+  all 32 of its closes were `a2a-done` fleet polls (`hermes-daily-s0-d3-odin-recount.txt`; the live
+  script's odin-side field read empty because the journal lines carry ANSI color codes).
 - The counts held at +2 min, +12 min, and 3 min after D1, all long past the 30 s QUIC idle timeout.
 - The dial leg drops its handle without closing it (`crates/proxenos-mesh/src/inference.rs:714-715`).
   iroh's 5 s transport keep-alive holds the connection open.
@@ -62,7 +64,7 @@ seats (`hermes-daily-s0-d3-counts.jsonl`).
 ## S1a — inference baseline through the sandbox channel (2026-10-01, unattended)
 
 **D2:** the guest's `$OPENAI_BASE_URL/models` lists `qwen3.8-flash-next-vllm`. A cold Hermes install
-took 27 s.
+took 27 s (`setup_report.wall_time_elapsed_ms = 27319`; `hermes-daily-s1-install-d2.txt`).
 
 **D1, re-confirmed in the guest:** 12/12 PASS, thinking on and off, one- and two-tool prompts
 (`hermes-daily-s1-d1-sandbox.jsonl`). `model.streaming` stays at its default (on).
@@ -70,21 +72,22 @@ took 27 s.
 **D4 — the budget mechanism** (`hermes-daily-s1-d4-reps.jsonl`):
 - At budget 8, C=8 short requests all returned 200, at 741 tok/s aggregate.
 - C=9 got exactly one 502 per rep: `all candidate backends were unreachable: peer refused: saturated`.
+  The two C=9 runs were separate invocations, so both records carry `rep: 0`.
 - That is odin's `concurrency_budget` refusing on the mesh path. Nothing queues.
 
 **Budget 8 → 16 on odin-dev** (operator-approved):
 - The CLI has no backend update command, so it was `backend remove` of `0cfc6dd1…` and then
   `backend register` with identical flags except `--concurrency-budget 16` (queue depth stays 8).
 - The new backend is **`5d8ee217-7827-4032-a6f0-8475e16adade`**.
-- mac-dev routed to it again after ~25 s.
+- mac-dev routed to it again after ~25 s (`hermes-daily-s1-odin-budget-change.txt`).
 
 **The ladder** (`hermes-daily-s1-ladder-reps.jsonl`, `-samples.jsonl`):
 - `tools/hermes-daily/ladder.py` ran in the guest through the brokered channel, at budget 16.
 - Output length is pinned with `ignore_eos` and thinking is off. Each cell is the median of 3 reps.
 - Shapes:
   - **short:** ~1.1K unique input tokens → 512 output tokens.
-  - **agent:** a ~12K prefix shared by every request plus ~4K unique tokens, about 16K input in all →
-    1024 output tokens.
+  - **agent:** a ~12K prefix shared by every request plus ~4K unique tokens, about 18K input tokens in
+    all (vLLM's `prompt_tokens_total` deltas) → 1024 output tokens.
 
 | Shape | C | OK / requests | Aggregate tok/s | TTFT p50 | TTFT p95 |
 |---|---|---|---|---|---|
@@ -104,15 +107,25 @@ took 27 s.
 | agent | 20 | 49/60 (11 × 502) | 662 | 3.66 s | 16.4 s |
 
 What the table shows:
-- **The Proxenos path adds no meaningful overhead.** In-guest C8 short (548 tok/s) and C16 short
-  (755 tok/s) bracket odin's own local C8 figure (709 tok/s, `llm_decode_bench`).
+- **No path overhead is visible at this resolution, but there is no like-for-like baseline here.**
+  - The ladder's aggregate counts wall time including prefill and TTFT, so its C8 short figure (548
+    tok/s at 512-token outputs) is not comparable to a decode-only number.
+  - The closest comparison: D4's C8 at 1024-token outputs reached 741 tok/s in the guest, and C1 short
+    reached 199 tok/s. odin's own `llm_decode_bench` measured C8 decode 709 tok/s and C1 182 tok/s
+    during the vLLM cutover; those runs are not committed to this repo.
 - **The ceiling is vLLM's KV-state budget, not the request count.** odin's `/metrics`:
-  - vLLM never ran more than **15 short** or **11 agent-shaped** requests at once, at KV usage 94–96%.
+  - vLLM never ran more than **15 short** or **11 agent-shaped** requests at once, at KV usage of
+    92–97%.
   - The rest waited inside vLLM (peak waiting 11).
-  - There were **10 preemptions**, all on the agent rungs at C ≥ 10.
-- **Each running request took about 6% of KV whatever its length.** With 676K tokens of pool, that is
-  far more than a 1.6K-token request needs. The cause is not established; the hybrid model's
-  per-sequence state is the hypothesis.
+  - There were **10 preemptions**, all on the agent rungs from C=12 up. The timing is inferred from
+    the sampler's ticks; the rep records carry no timestamps.
+- **KV per running request is large and only weakly length-dependent:** about 6.4% for a short
+  request (~1.6K tokens) and 8.5–8.9% for an agent-shaped one (~19K), from `kv_cache_usage_perc` ÷
+  `num_requests_running` in the samples.
+  - The pool is 676,874 tokens (`hermes-daily-s0-odin-vllm.txt`), so 6.4% is far more than 1.6K tokens
+    need.
+  - The cause is not established. The hypothesis is the hybrid model's per-sequence state, allocated
+    in 3008-token mamba-aligned blocks.
 - **Past C=12 the tail latency breaks:** agent TTFT p95 goes 4.0 s at C=12 → 15.8 s at C=16, for +17%
   throughput.
 - **The budget check can overshoot.** One C=20 agent rep admitted 17 requests at budget 16. The check
@@ -125,16 +138,19 @@ operator ruled that fitting more is worth reduced per-request speed. Hermes's
 KV knee; S3 measures 10.
 
 **Leftover connections: confirmed, with a cost.**
-- During the ladder, mac-dev registered 426 more connections to odin-dev and closed none.
-- The table compares mac-dev's proxd at three points:
+- During the ladder, mac-dev registered 426 more connections to odin-dev and closed none. The S1
+  discriminators and smoke runs before and after it added a few dozen more, uncounted.
+- mac-dev's proxd at four points. `ps %CPU` is a decaying average sampled every ~7 s; `top` samples
+  every 5 s.
 
-  | proxd on mac-dev | Idle CPU | RSS |
-  |---|---|---|
-  | Before the load | 0.4–1% | ~400 MB |
-  | After ~540 leftover connections | 6–57% idle, fluctuating, quiet logs, no sandboxes running | 496 MB |
-  | After a same-build restart (`tools/selfhost/selfhost stop && start`) | 0.1–0.8% | 388 MB |
+  | Point | CPU | RSS | Source |
+  |---|---|---|---|
+  | First sampler ticks, before the ladder | 0.7–1.7% | 416 MB | `-ladder-samples.jsonl`, 20:27:41–48 |
+  | Idle tail after the ladder (0 requests running, no sandboxes) | 12.5–110.7% | 476 MB | `-ladder-samples.jsonl`, 20:36:17–20:37:05 |
+  | Just before the restart (`top`) | 5.9–8.1% | 496 MB | `hermes-daily-s1-hconn-restart.txt` |
+  | 45 s after a same-build restart (`tools/selfhost/selfhost stop && start`) | 0.1–0.8% | 388 MB | `hermes-daily-s1-hconn-restart.txt` |
 
-- odin-dev, which accepts those connections, stayed at 0.5–0.7% CPU.
+- odin-dev, which accepts those connections, stayed at 0.7% CPU throughout (`-ladder-samples.jsonl`).
 - The connections persist until a proxd restart, an epoch sweep or a network loss.
 
 **Hermes configuration**, set once in the harness folder; it persists across launches because the
@@ -154,8 +170,8 @@ builder rewrites only the model block and `terminal.cwd`:
 - Scripted fan-out therefore needs `delegation.oneshot_max_children: 0` (unlimited). Concurrency
   remains capped by `max_concurrent_children`.
 - With that set, three child sessions started within 25 ms of each other and ran their `terminal` calls
-  concurrently. The fan-out took about 3 s, and the counts matched the host's `wc -l`.
-- Hermes's `state.db` holds the session and message rows.
+  concurrently. The fan-out took about 3 s, and the counts matched the host's `wc -l`. The rows are in
+  Hermes's `state.db` (`hermes-daily-s1-fanout-messages.txt`, rows 7–22).
 
 **Credential check:** `/harness/.hermes` holds no secrets. `api_key: ''` is keyless; the only matches
 were commented placeholders and skill documentation.
