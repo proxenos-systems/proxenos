@@ -2743,6 +2743,19 @@ P6-20 and P6-21, Q3 and Q4 in P6-21.*
   untracked by the drain (run `20260930-162921Z-9578-000000`). *Ruled
   2026-09-30 (the operator): call H's extension to a second hook accepted;
   P6-21 closes at 6.4b; the live SIGTERM leg is owed by 6.5.*
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F04):*
+  R2-Q04's standing-fallback pins started at streak zero, so a wrong reset
+  passed both. They now start at streak three with its backoff elapsed and
+  require that streak to survive a standing allow, both under the permit
+  before readiness and after readiness, for counted and uncounted standing
+  records. The pins remain
+  `a_standing_record_installed_while_queued_signs_with_no_helper` and
+  `a_standing_allow_after_readiness_dismisses_the_helper`. Production
+  behaviour is unchanged. DISCRIMINATED: returning `Reset` for
+  `Ending::Standing`, instead of `Keep`, fails both pins (run
+  `20261001-044857Z-92734-000000`, two selected, two failed); both original
+  pins passed that same splice. Restored byte for byte.
+
 - **P6-23 — posture.** Shipped (`80bdcc54`). `off` signs unevaluated, as before.
   `on` asks when the held axis is `prompt` and a factor is enrolled; axis
   `deny`, no factor, or no helper (every non-Mac seat: the enrollment is never

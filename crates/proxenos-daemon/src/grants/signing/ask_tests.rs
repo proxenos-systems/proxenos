@@ -2233,6 +2233,8 @@ async fn a_standing_record_installed_while_queued_signs_with_no_helper() {
         rig.install(&[allowance("allow").uses(3)]);
         let permit = rig.approvals.hold_sheet().await;
         let (a, line) = (sandbox(1), Rig::line());
+        // R2-Q04: preserve an existing streak; resetting zero is invisible.
+        line.preload(3);
         let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
         rig.until("queued", || line.held()).await;
         let mut standing = standing("standing");
@@ -2253,7 +2255,7 @@ async fn a_standing_record_installed_while_queued_signs_with_no_helper() {
         assert_eq!(rig.ledger.uses("allow"), 0);
         assert_eq!(
             line.streak(),
-            (0, None),
+            (3, None),
             "a standing allow neither advances nor resets"
         );
     }
@@ -2330,6 +2332,8 @@ async fn a_standing_allow_after_readiness_dismisses_the_helper() {
         rig.install(&[allowance("allow").uses(3)]);
         rig.hold_ready();
         let (a, line) = (sandbox(1), Rig::line());
+        // R2-Q04: preserve an existing streak; resetting zero is invisible.
+        line.preload(3);
         let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
         let pid = rig.nth_started(1).await;
         let mut standing = standing("standing");
@@ -2349,7 +2353,7 @@ async fn a_standing_allow_after_readiness_dismisses_the_helper() {
         assert_eq!(row.factor_kind, "", "no factor field on a standing allow");
         assert_eq!(row.counted, uses.is_some());
         assert_eq!(rig.ledger.uses("allow"), 0);
-        assert_eq!(line.streak(), (0, None));
+        assert_eq!(line.streak(), (3, None));
     }
 }
 
