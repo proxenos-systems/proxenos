@@ -387,18 +387,20 @@ pub(crate) struct AskInputs {
     hooks: Hooks,
 }
 
-/// The tables' two seams on Q03's order — test-only and synchronous: each can
-/// only cancel a token, and nothing awaits at either point. `sheet` fires the
-/// instant before the sheet's `select!`, `answer` the instant the helper's
+/// The tables' two seams on Q03's order — test-only and synchronous: `sheet`
+/// fires the instant before the sheet's `select!`, `answer` the instant the helper's
 /// answer line is read. Without them the two orders they pin cannot be
 /// staged: tokio learns a pipe's readiness only when its driver runs, so a
 /// withdrawal and an answer never land at one poll by timing alone, and
 /// nothing awaits after the answer.
+/// `helper_drop` observes the ready helper's child destruction (SC-Q02),
+/// so a pin can read the permits at the actual drop. It adds no await.
 #[cfg(test)]
 #[derive(Default)]
 struct Hooks {
     sheet: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     answer: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    helper_drop: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[cfg(test)]
@@ -445,6 +447,16 @@ impl AskInputs {
         *self
             .hooks
             .answer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn on_helper_drop(self, hook: impl FnOnce() + Send + 'static) -> Self {
+        *self
+            .hooks
+            .helper_drop
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
         self
@@ -927,6 +939,15 @@ impl Run<'_> {
                 Readiness::DeadlinePassed => return unspent(DenyReason::ApprovalTimeout, None, None),
             },
         };
+        #[cfg(test)]
+        let pending = pending.with_child_drop_observer(
+            self.inputs
+                .hooks
+                .helper_drop
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
         let factor = &enrollment.factor;
         // After `ready`: still nothing spent (G5, O1).
         if self.withdrawn() {

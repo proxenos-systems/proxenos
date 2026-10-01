@@ -684,6 +684,7 @@ printf '%s' "$req" > "$D/.req.$$"
 mv "$D/.req.$$" "$D/req.$$"
 while [ ! -f "$D/answer.$$" ]; do [ -d "$D" ] || exit 0; sleep 0.02; done
 cat "$D/answer.$$"
+if [ -f "$D/hold-after-answer" ]; then exec sleep 30; fi
 "#,
         dir = dir.display()
     )
@@ -917,6 +918,75 @@ async fn one_sheet_at_a_time_daemon_wide() {
     rig.approve(&pid_b).await;
     assert_eq!(first.await.unwrap().verdict, SigningVerdict::Sign);
     assert_eq!(second.await.unwrap().verdict, SigningVerdict::Sign);
+}
+
+/// SC-Q02: helper destruction precedes release of BOTH permits. The observer
+/// is dropped after the child field itself, and records the permits without
+/// awaiting. A puppet that answers stays alive until the runner drops it.
+/// Splice: deferring PendingAsk's drop past its answer turns this red, even
+/// though the earlier eventual-kill and one-sheet tests still passed.
+#[tokio::test]
+async fn the_helper_drops_while_the_sheet_and_line_permits_are_held() {
+    for ending in ["declined", "failed", "timeout", "withdrawn", "approved"] {
+        let rig = Rig::with(
+            EnforcePosture::On,
+            30,
+            Duration::from_millis(100),
+            Helper::Puppet,
+        );
+        rig.install(&[allowance("allow").uses(3)]);
+        std::fs::write(rig.file("hold-after-answer"), "").unwrap();
+        let line = Rig::line();
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let token = rig.withdrawal();
+        let inputs = rig.inputs(&line, "A", token.clone()).on_helper_drop({
+            let (observed, approvals, line) =
+                (observed.clone(), rig.approvals.clone(), line.clone());
+            move || {
+                observed
+                    .lock()
+                    .unwrap()
+                    .push((approvals.sheet.available_permits(), line.held()));
+            }
+        });
+        let ask = rig.spawn(sandbox(1), inputs);
+        let pid = rig.nth_started(1).await;
+        rig.request(&pid).await;
+        let reason = match ending {
+            "declined" => {
+                rig.answer(&pid, "declined");
+                Some(DenyReason::ApprovalDeclined)
+            }
+            "failed" => {
+                rig.answer(&pid, "failed not_matched");
+                Some(DenyReason::ApprovalFailed)
+            }
+            "timeout" => Some(DenyReason::ApprovalTimeout),
+            "withdrawn" => {
+                token.cancel();
+                Some(DenyReason::ApprovalWithdrawn)
+            }
+            "approved" => {
+                rig.approve(&pid).await;
+                None
+            }
+            _ => unreachable!(),
+        };
+        let decision = ask.await.unwrap();
+        assert_eq!(
+            *observed.lock().unwrap(),
+            [(0, true)],
+            "{ending}: the child must drop once, while both permits are held"
+        );
+        assert_eq!(rig.approvals.sheet.available_permits(), 1, "{ending}");
+        assert!(!line.held(), "{ending}");
+        if let Some(reason) = reason {
+            assert_eq!(denied(&decision), reason, "{ending}");
+        } else {
+            assert_eq!(decision.verdict, SigningVerdict::Sign, "{ending}");
+        }
+        assert!(rig.gone(&pid).await, "{ending}: the helper is killed");
+    }
 }
 
 /// Q1: the permit stays FIFO across a cancelled waiter. X holds the sheet; A,

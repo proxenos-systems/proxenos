@@ -2596,6 +2596,23 @@ P6-20 and P6-21, Q3 and Q4 in P6-21.*
   nextest an invalid relative tool-config path; that earlier instrument
   error measured no tests. No normative rule changes (P6-20, P6-21).
 
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-Q02):* the
+  helper-before-permit order now has a direct, synchronous observation pin,
+  `the_helper_drops_while_the_sheet_and_line_permits_are_held`. As built,
+  the order was correct, but retaining the ready helper for 250 ms after
+  returning its answer still passed all 517 daemon tests. The existing
+  one-sheet and eventual-kill tests did not discriminate that violation.
+  The operator approved a third test-only hook: a field dropped immediately
+  after the owned child observes both permits at destruction, without an
+  await. The pin covers declined, failed, timed-out, withdrawn and approved
+  asks; its answering puppet remains alive until killed. This observes
+  child drop and its kill request, not the instant the OS finishes reaping.
+  DISCRIMINATED: the same delayed-drop splice fails the new pin because no
+  child drop was observed before verdict completion, run
+  `20261001-041821Z-67135-000000` (one selected test, one failure). The runner
+  was restored byte for byte. No production behaviour or teardown
+  requirement changes; the original close text remains above.
+
 - **P6-21 — cancellation, EOF, shutdown.** Shipped (`80bdcc54`, the waits and
   the spend boundary; `fa283858`, the door's EOF watch and the answer line's
   pins; `e67ecccb`, the drain; `35d9282e`, `fbf6fde0` and `9f8da832`: test

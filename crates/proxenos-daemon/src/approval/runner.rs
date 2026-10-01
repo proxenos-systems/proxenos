@@ -140,8 +140,34 @@ pub(crate) enum Answer {
 #[derive(Debug)]
 pub(crate) struct PendingAsk {
     _child: Child,
+    // Struct fields drop in declaration order: observe AFTER the owned
+    // child, not merely at a checkpoint before its destruction (SC-Q02).
+    #[cfg(test)]
+    after_child_drop: AfterChildDrop,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct AfterChildDrop(Option<Box<dyn FnOnce() + Send>>);
+
+#[cfg(test)]
+impl std::fmt::Debug for AfterChildDrop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("AfterChildDrop")
+            .field(&self.0.is_some())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+impl Drop for AfterChildDrop {
+    fn drop(&mut self) {
+        if let Some(observe) = self.0.take() {
+            observe();
+        }
+    }
 }
 
 /// Spawn `<helper> sign <factor_file>` and read its readiness, with the
@@ -195,6 +221,8 @@ pub(crate) async fn start_sign(helper: &Path, factor_file: &Path, deadline: Inst
     match result {
         Ok(()) => Readiness::Ready(Box::new(PendingAsk {
             _child: child,
+            #[cfg(test)]
+            after_child_drop: AfterChildDrop::default(),
             stdin,
             stdout,
         })),
@@ -203,6 +231,15 @@ pub(crate) async fn start_sign(helper: &Path, factor_file: &Path, deadline: Inst
 }
 
 impl PendingAsk {
+    #[cfg(test)]
+    pub(crate) fn with_child_drop_observer(
+        mut self: Box<Self>,
+        observe: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Box<Self> {
+        self.after_child_drop = AfterChildDrop(observe);
+        self
+    }
+
     /// Hand the helper the request and the sheet text, and read its one
     /// answer — the deadline first, then the answer (Q03). The answer line is
     /// the point of no return: once this returns an [`Answer`] other than
