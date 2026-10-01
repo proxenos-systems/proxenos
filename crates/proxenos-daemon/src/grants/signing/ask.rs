@@ -539,7 +539,7 @@ async fn would_ask(
         },
         ApprovalSpend::Deny(denial) => Asked {
             fields: Some(ApprovalFields {
-                human_in_loop: decided_by(plane, denial.grant_id.as_deref()),
+                human_in_loop: denial.human_in_loop,
                 counted: known_unspent(denial.reason),
                 grant_id: denial.grant_id,
                 ..ApprovalFields::default()
@@ -554,21 +554,6 @@ async fn would_ask(
 /// `false`, but a ledger error makes no claim about a spend — absent (Q01).
 fn known_unspent(reason: DenyReason) -> Option<bool> {
     (reason != DenyReason::LedgerUnavailable).then_some(false)
-}
-
-/// A verifier refusal's `human_in_loop`: the mark of the record it names —
-/// what decided it (`budget_exhausted`, `ledger_unavailable`) — read from the
-/// installed set; absent when it names none (coverage lost), or the record
-/// has since left the set. Decision 3's meaning, "the deciding candidate was
-/// a human-in-loop record", never "this row is an ask's".
-fn decided_by(plane: &GrantPlane, grant_id: Option<&str>) -> Option<bool> {
-    let grant_id = grant_id?;
-    plane
-        .installed()?
-        .records()
-        .iter()
-        .find(|record| record.grant_id() == grant_id)
-        .map(|record| record.human_in_loop())
 }
 
 /// Where an ask ended — everything its row and its sandbox's streak need.
@@ -864,7 +849,7 @@ impl Run<'_> {
             }
             SelfSeatVerdict::Deny(denial) => {
                 return Ending::Unspent {
-                    human_in_loop: decided_by(self.plane, denial.grant_id.as_deref()),
+                    human_in_loop: denial.human_in_loop,
                     reason: denial.reason,
                     grant_id: denial.grant_id,
                     factor: None,
@@ -971,7 +956,7 @@ impl Run<'_> {
             }
             ApprovalSpend::Deny(denial) => {
                 return Ending::Unspent {
-                    human_in_loop: decided_by(self.plane, denial.grant_id.as_deref()),
+                    human_in_loop: denial.human_in_loop,
                     reason: denial.reason,
                     grant_id: denial.grant_id,
                     factor: Some(factor.clone()),

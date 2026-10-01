@@ -721,29 +721,30 @@ struct Walk<'s> {
     worst: DenyReason,
     /// The record whose SPEND produced `worst`, when `worst` is a spend
     /// outcome (`budget_exhausted`, `ledger_unavailable`).
-    worst_grant: Option<String>,
+    worst_grant: Option<CurrentGrantRecord<'s>>,
     /// Covering, in-window `human_in_loop` records set aside as ALLOWANCES
     /// instead of refused — only when the walk ran `askable` — in the walk's
     /// own spend order (uncounted first, then counted by id).
     allowances: Vec<CurrentGrantRecord<'s>>,
 }
 
-impl Walk<'_> {
+impl<'s> Walk<'s> {
     /// Fold a candidate's outcome into `worst`, remembering which record's
     /// spend produced it. [`DenyReason::max_by`] keeps the earlier reason on a
     /// tie, so the grant named is the FIRST in walk order to reach it.
-    fn note(&mut self, reason: DenyReason, spent_against: Option<&str>) {
+    fn note(&mut self, reason: DenyReason, spent_against: Option<CurrentGrantRecord<'s>>) {
         let worst = self.worst.max_by(reason);
         if worst != self.worst {
             self.worst = worst;
-            self.worst_grant = spent_against.map(str::to_owned);
+            self.worst_grant = spent_against;
         }
     }
 
     fn denial(self) -> SelfSeatDenial {
         SelfSeatDenial {
             reason: self.worst,
-            grant_id: self.worst_grant,
+            grant_id: self.worst_grant.map(|record| record.grant_id().to_owned()),
+            human_in_loop: self.worst_grant.map(|record| record.human_in_loop()),
         }
     }
 }
@@ -831,10 +832,10 @@ async fn standing_walk<'s>(
                     });
                     return Ok(walk);
                 }
-                Ok(false) => walk.note(DenyReason::BudgetExhausted, Some(record.grant_id())),
+                Ok(false) => walk.note(DenyReason::BudgetExhausted, Some(*record)),
                 // A ledger that cannot be read cannot be known to have uses
                 // left, so a storage fault denies — but says so by its own name.
-                Err(_) => walk.note(DenyReason::LedgerUnavailable, Some(record.grant_id())),
+                Err(_) => walk.note(DenyReason::LedgerUnavailable, Some(*record)),
             },
         }
     }
@@ -878,6 +879,10 @@ pub struct SelfSeatDenial {
     /// `ledger_unavailable` the use may or may not have been consumed (Q01):
     /// a row names the grant and makes no claim about the spend.
     pub grant_id: Option<String>,
+    /// The deciding record's mark, from the SAME set the spend judged (SC-F02).
+    /// Present exactly when `grant_id` is; a later install must not change
+    /// whether an exhausted or erring spend judged an allowance.
+    pub human_in_loop: Option<bool>,
 }
 
 /// What [`self_seat_verify`] decided — the local door's classification.
@@ -959,6 +964,7 @@ pub async fn self_seat_verify(
         Err(reason) => SelfSeatVerdict::Deny(SelfSeatDenial {
             reason,
             grant_id: None,
+            human_in_loop: None,
         }),
         Ok(Walk {
             allowed: Some(allowed),
@@ -1002,6 +1008,7 @@ pub async fn self_seat_spend(
             return ApprovalSpend::Deny(SelfSeatDenial {
                 reason,
                 grant_id: None,
+                human_in_loop: None,
             });
         }
         Ok(walk) => walk,
@@ -1034,8 +1041,8 @@ pub async fn self_seat_spend(
                     counted: true,
                 };
             }
-            Ok(false) => walk.note(DenyReason::BudgetExhausted, Some(record.grant_id())),
-            Err(_) => walk.note(DenyReason::LedgerUnavailable, Some(record.grant_id())),
+            Ok(false) => walk.note(DenyReason::BudgetExhausted, Some(record)),
+            Err(_) => walk.note(DenyReason::LedgerUnavailable, Some(record)),
         }
     }
     ApprovalSpend::Deny(walk.denial())

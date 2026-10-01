@@ -2178,6 +2178,24 @@ Q1 is answered in P6-15, Q2 and Q4 in P6-18, Q3 in P6-17.*
   standing-first (run `20260930-102342Z-90182-000000`). The door's routing
   through the entry cannot be observed while the set is empty, by
   construction.
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F02):*
+  `SelfSeatDenial` also carries `human_in_loop`, present exactly when it
+  names a spending record. The shared walk retains that record from the
+  context it judged and returns its id and mark together. The daemon's
+  three approval-denial sites now use that mark. As built, they reread the
+  live set after the ledger await: replacing an allowance with a standing
+  record at the same id could record `false` for an allowance's failed
+  spend; removing it could erase the mark. Both contradict decision 3's
+  "deciding candidate" and P6-20's call D. The pin
+  `a_denial_keeps_the_deciding_records_mark_across_replacement` holds an
+  erring or exhausted spend while a newer set flips the mark or removes
+  the record, at `on` and `audit`; it also covers a standing denial under
+  the permit. The self-seat table now asserts the mark alongside each
+  denial. DISCRIMINATED: restoring the daemon's live-set reread yields
+  `Some(false)` instead of `Some(true)`, run
+  `20261001-043002Z-77664-000000` (one selected test, one failure). Restored
+  the file byte for byte. No decision, reason, wire or spend-order change.
+
 - **P6-16 — the four reasons, local-only.** Shipped (`4fefc253`, `b75b2da4`;
   the glosses in the merge `35b87835`). `DenyReason::{ApprovalTimeout,
   ApprovalDeclined, ApprovalFailed, ApprovalWithdrawn}` (`approval_timeout`

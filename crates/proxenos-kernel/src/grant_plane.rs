@@ -958,6 +958,7 @@ fn pre_context_denial(reason: DenyReason) -> SelfSeatDenial {
     SelfSeatDenial {
         reason,
         grant_id: None,
+        human_in_loop: None,
     }
 }
 
@@ -1936,6 +1937,7 @@ mod tests {
             SelfSeatVerdict::Deny(SelfSeatDenial {
                 reason: DenyReason::PromptUnavailable,
                 grant_id: None,
+                human_in_loop: None,
             })
         );
         assert_eq!(
@@ -2033,6 +2035,7 @@ mod tests {
             let denial = SelfSeatDenial {
                 reason,
                 grant_id: None,
+                human_in_loop: None,
             };
             assert_eq!(
                 plane
@@ -2071,6 +2074,7 @@ mod tests {
             SelfSeatVerdict::Deny(SelfSeatDenial {
                 reason: DenyReason::GrantSetStale,
                 grant_id: None,
+                human_in_loop: None,
             })
         );
         assert_eq!(

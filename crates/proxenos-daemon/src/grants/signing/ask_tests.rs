@@ -3100,3 +3100,68 @@ async fn seed_sandboxes(pool: &sqlx::SqlitePool, sandboxes: &[SandboxId]) {
             .execute(pool).await.unwrap();
     }
 }
+
+/// SC-F02: the denial's mark belongs to the candidate the held spend judged,
+/// even if a replacement changes its kind or removes it before the row.
+#[tokio::test]
+async fn a_denial_keeps_the_deciding_records_mark_across_replacement() {
+    for (posture, human) in [
+        (EnforcePosture::On, true),
+        (EnforcePosture::Audit, true),
+        (EnforcePosture::On, false),
+    ] {
+        for result in [Err(()), Ok(false)] {
+            for removed in [false, true] {
+                let rig = Rig::new(posture);
+                rig.install(&[allowance("allow").uses(3)]);
+                let permit = if human {
+                    None
+                } else {
+                    Some(rig.approvals.hold_sheet().await)
+                };
+                let (a, line) = (sandbox(1), Rig::line());
+                let (entered, release) = rig.ledger.hold("allow", result);
+                let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
+                if !human {
+                    // The ask classified against an allowance. Its fresh
+                    // under-permit pass will instead try this standing record.
+                    rig.until("the ask queued", || line.held()).await;
+                    rig.install(&[standing("allow").uses(3)]);
+                    drop(permit);
+                }
+                entered.await.unwrap();
+                if removed {
+                    rig.install(&[]);
+                } else if human {
+                    rig.install(&[standing("allow").uses(3)]);
+                } else {
+                    rig.install(&[allowance("allow").uses(3)]);
+                }
+                release.send(()).unwrap();
+                ask.await.unwrap();
+                let Row::Denied(row) = rig.row(a) else {
+                    panic!("expected denial")
+                };
+                let label =
+                    format!("{posture:?}, human={human}, removed={removed}, result={result:?}");
+                assert_eq!(
+                    row.human_in_loop,
+                    Some(human),
+                    "{label}: the deciding record's mark"
+                );
+                assert_eq!(row.grant_id, "allow", "{label}");
+                assert_eq!(
+                    row.reason,
+                    if result.is_err() {
+                        "ledger_unavailable"
+                    } else {
+                        "budget_exhausted"
+                    },
+                    "{label}"
+                );
+                assert_eq!(row.counted, result.ok().map(|_| false), "{label}");
+                assert!(rig.sheets().is_empty(), "{label}");
+            }
+        }
+    }
+}
