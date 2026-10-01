@@ -66,6 +66,7 @@ pub(crate) fn egress_endpoint_host(endpoint_url: &str) -> Option<String> {
 }
 
 /// The seat's `inference-egress` enforcement point.
+#[derive(Clone)]
 pub(crate) struct GrantEgressAuthorizer {
     plane: Arc<GrantPlane>,
     /// The seat's audit chain. Held separately from anything else so the audit
@@ -98,14 +99,15 @@ impl GrantEgressAuthorizer {
     /// and reporting a fault as a policy answer would send an operator to fix
     /// a grant that was never consulted.
     ///
-    /// The second half of the answer is whether the verdict SPENT a counted
-    /// use, read from the grant set the verdict itself judged — never from
-    /// the live set after the ledger await (gortyn/4.6 review F-38).
-    async fn verdict(&self, op: OwnedEgressOp) -> (Verdict, bool) {
-        let plane = self.plane.clone();
+    /// The verdict's counted-use report and its audit row stay together in
+    /// this task, including the append await (SC-Q04). Both describe the set
+    /// the verdict judged, never a live reread after the ledger await.
+    async fn verdict(&self, op: OwnedEgressOp, advisory: bool) -> EgressVerdict {
+        let authorizer = self.clone();
         let now = now_unix();
         match tokio::spawn(async move {
-            plane
+            let (verdict, spent) = authorizer
+                .plane
                 .verify_with_spend(
                     &ClassOperation::InferenceEgress {
                         provider: &op.provider,
@@ -115,7 +117,8 @@ impl GrantEgressAuthorizer {
                     },
                     now,
                 )
-                .await
+                .await;
+            authorizer.record(verdict, spent, advisory).await
         })
         .await
         {
@@ -126,7 +129,12 @@ impl GrantEgressAuthorizer {
                     error = %e,
                     "the egress verdict task did not complete; denying"
                 );
-                (Verdict::Deny(DenyReason::LedgerUnavailable), false)
+                self.record(
+                    Verdict::Deny(DenyReason::LedgerUnavailable),
+                    false,
+                    advisory,
+                )
+                .await
             }
         }
     }
@@ -157,15 +165,16 @@ impl EgressAuthorizer for GrantEgressAuthorizer {
                 .record(Verdict::Deny(DenyReason::NoMatchingGrant), false, advisory)
                 .await;
         };
-        let (verdict, spent) = self
-            .verdict(OwnedEgressOp {
+        self.verdict(
+            OwnedEgressOp {
                 provider: op.provider.clone(),
                 endpoint_host,
                 model: op.model.clone(),
                 request_class: op.request_class.clone(),
-            })
-            .await;
-        self.record(verdict, spent, advisory).await
+            },
+            advisory,
+        )
+        .await
     }
 }
 
@@ -636,6 +645,7 @@ mod tests {
     struct HeldLedger {
         entered: tokio::sync::Notify,
         release: tokio::sync::Notify,
+        spent: std::sync::atomic::AtomicUsize,
     }
 
     #[async_trait::async_trait]
@@ -643,8 +653,44 @@ mod tests {
         async fn try_spend(&self, _: &str, _: u32, _: u64, _: u64) -> Result<bool, LedgerError> {
             self.entered.notify_one();
             self.release.notified().await;
+            self.spent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(true)
         }
+    }
+
+    /// SC-Q04: the caller may disappear during a committed spend. The row
+    /// must outlive it along with the verdict, rather than await a dead caller.
+    #[tokio::test]
+    async fn a_cancelled_egress_caller_keeps_the_completed_spends_row() {
+        let ledger = Arc::new(HeldLedger::default());
+        let rig = Arc::new(Rig::new(EnforcePosture::On, ledger.clone()));
+        rig.grant(Some(1));
+        let owners = Arc::strong_count(&rig.plane);
+        let asking = rig.clone();
+        let caller = tokio::spawn(async move { asking.ask().await });
+        tokio::time::timeout(std::time::Duration::from_secs(5), ledger.entered.notified())
+            .await
+            .expect("the verdict reaches its spend");
+        assert_eq!(Arc::strong_count(&rig.plane), owners + 1);
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        ledger.release.notify_one();
+        // Wait for the detached work to finish, not merely for an audit
+        // callback to start. This also fails promptly if no row is written.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while Arc::strong_count(&rig.plane) != owners {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the detached verdict and row complete");
+        assert_eq!(ledger.spent.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(rig.audit.kinds(), vec!["grant.allowed"]);
+        let row: audit_proto::GrantAllowedPayload = rig.audit.sole();
+        assert_eq!(row.grant_id, "g-egress");
+        assert_eq!(row.enforcement_point, ENFORCEMENT_POINT);
+        assert!(row.counted);
+        assert!(!row.advisory);
     }
 
     /// **gortyn/4.6 review F-38** (pre-existing on main). `counted` is the

@@ -2178,6 +2178,21 @@ Q1 is answered in P6-15, Q2 and Q4 in P6-18, Q3 in P6-17.*
   standing-first (run `20260930-102342Z-90182-000000`). The door's routing
   through the entry cannot be observed while the set is empty, by
   construction.
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-Q04):*
+  the operator authorized repairing the two older callers here. Inference
+  egress and SSH admission already detached verification, but left the row
+  on the caller's future. Cancelling that caller during a successful counted
+  spend lost its row, contradicting the grant-plane invariant's detached
+  verdict guarantee. Each task now owns verification through the audit
+  append; policy, posture and the absence of approval fields are unchanged.
+  Pins: `a_cancelled_egress_caller_keeps_the_completed_spends_row` and
+  `a_cancelled_admission_caller_keeps_the_completed_spends_row` cancel and
+  join the caller during a held spend, then require its one completed spend
+  and one counted row. DISCRIMINATED: restoring the old production paths
+  loses both rows (run `20261001-050550Z-15030-000000`, two selected, two
+  failed). Both files restored byte for byte. This is the operator's scoped
+  cancellation repair, not a widening of the approval entry.
+
   *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F02):*
   `SelfSeatDenial` also carries `human_in_loop`, present exactly when it
   names a spending record. The shared walk retains that record from the
