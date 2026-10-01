@@ -1,12 +1,16 @@
 # future/0069 — on-device restore drill: witness death and SE-key survival
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
 > **Blocking:** Not blocking. Operator-run hardware drill backing the
 > gortyn/1.1 session-H restore witness (`ceremony-restore-witness`,
 > `RestoreReconciliation` suite); the guard is designed to be safe under
 > EITHER outcome of the one unresolved platform question, so the drill
 > sharpens the threat model rather than gating a release.
+> **Resolved:** the restore drill (2026-09-30) — witness death observed on
+> hardware after encrypted AND unencrypted same-device restores; Finder's
+> "Restore Backup" erased first on iPadOS 27, and the restored SE root
+> failed at Sign. Record: `docs/prds/gortyn/results/restore-drill-0069.md`.
 
 The session-H restore-reconciliation gate rests on platform behavior
 verified against Apple documentation and DTS statements (recorded with
@@ -44,3 +48,30 @@ Either (b) outcome is handled by shipped code — usable → the gate + human
 floor carry the case; unusable → signing fails loudly at the SE layer —
 so this entry closes with the evidence recorded and the threat-model
 "Found later" M2 residual updated to name the observed behavior.
+
+## Resolution (2026-09-30)
+
+Run on a spare iPad (iPadOS 27.0.1, macOS 27.0 / Finder 27.0) holding the
+test mesh's throwaway root, against real seats; the record and its
+transcripts are `docs/prds/gortyn/results/restore-drill-0069.md`.
+
+1. **Witness death: matched.** After a same-device restore the baseline and
+   anchor came back and the witness did not; the reconciliation banner
+   appeared on import. Observed for an encrypted AND an unencrypted Finder
+   backup. The replay ledger rolled back with the records (an
+   already-signed request re-imported without refusal).
+2. **SE-key survival under the no-erase flow: not available to test.**
+   Finder's "Restore Backup" erased the device before restoring, for both
+   backup kinds, so the premise above (Finder does not factory-erase) did
+   not hold on this OS. After each restore the root's blob loaded and the
+   first Sign failed at the SE (`CryptoTokenKit -10`, "unable to sign
+   digest", no Touch ID prompt) — consistent with erase as the SE
+   anti-replay boundary.
+3. **Witness re-arm after a reconciled ceremony: not observable** — no
+   ceremony could complete on a restored root. The re-arm path is the same
+   `store.save` that armed the witness on every completed ceremony of the
+   drill (an import after root-2's genesis showed no banner).
+
+The threat-model M2 residual and `mesh-cert-crypto-review.md` → "Platform
+custody" now name the observed behaviour. The recovery cost the drill
+surfaced is `future/0173`.
