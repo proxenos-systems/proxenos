@@ -1,0 +1,22 @@
+# Leg C notes (operator reports, Claude's clock)
+2026-09-30T21:31:09Z leg C START (operator ready). Pre-state: root-2 e1, seats direct (seats-t0.txt 21:00Z). PR #450 merged as 120a6c9e before start.
+48325e214aaa89d8e53edb6400e675437ad18572b323abc585aa259dd47ca248  01-manage-backups-unencrypted.png
+2026-09-30T21:35:41Z operator: "Encrypt local backup" was already UNTICKED (set-up-as-new reset it; the setting is device-side) — no password needed. Back Up Now completed.
+  01-manage-backups-unencrypted.png: two rows — "Dustin Douglas's iPad - Sep 3…" 🔒 Today 12:15 PM (the leg A archive, still present) and "Proxenos's iPad" (NO lock = unencrypted) Today 2:34 PM PDT = 2026-09-30T21:34Z. "Automatically sync when this iPad is connected" shown unticked.
+96c9eaedc29072f498ed42a6e4f458f6e0a9726196be72584e086570675fd861  02-throwaway-review-no-banner.png
+2026-09-30T21:36Z 02-throwaway-review-no-banner.png (iPad 14:36 PDT): imported request-throwaway.json (358b34fa…): NO restore banner (witness present — armed by root-2's genesis ceremony, a completed ceremony on a non-restored device); "Baseline: epoch 1, 3 members — will sign epoch 2"; 3 unchanged; LAN-only; grant plane untouched; Signed artifacts: epoch 1 only. MATCHED.
+2026-09-30T21:37Z 03-throwaway-signed.png (iPad 14:37 PDT): "Signed epoch 2: 3 certs + the snapshot in 1.4 s"; Signed artifacts lists epochs 2, 1. Throwaway e2 verified offline, NOT installed (seats stay at root-2 e1). The unencrypted backup (21:34Z) now lags the device by one epoch.
+2026-09-30T21:40:34Z operator clicked Restore (Finder Restore Backup…, the UNENCRYPTED "Proxenos's iPad" 21:34Z backup).
+2026-09-30T21:40:49Z operator: Finder shows "Erasing …" again for the unencrypted-backup restore (same behaviour as leg A).
+2026-09-30T21:46:24Z operator: restore finished, iPad booted, in post-restore setup.
+2026-09-30T21:50:24Z operator: post-restore setup finished; turning Developer Mode on (was off again).
+2026-09-30T21:51:35Z app reinstalled from 12e10882 (clean) after the unencrypted-backup restore (legC/install-ipad-app.log); the Xcode-installed app was again not restored (per the loop needing to install).
+f3d644688a462290107a43ab12f6cd73681bfcf2df3b14d3fe71ac5de3bcb090  04-post-restore-first-open.png
+2026-09-30T21:51Z 04-post-restore-first-open.png (iPad 14:51 PDT), fresh install, no import: "Secure Enclave root ready" (the SE key's keychain blob came back from the UNENCRYPTED backup — NOT the Create branch); "Public key 04ef26e99056a113…" + QR row (UserDefaults restored); Signed artifacts: epoch 1 ONLY (epoch 2, signed 21:37Z after the 21:34Z backup, absent → container rolled back). Records (baseline/anchor) presence is decided at import: banner vs "no record of what it last signed".
+d89be26f342e9f80651af35b5b6c64997a9253befd62d546a9d831c0a30b54e7  05-import-banner.png
+2026-09-30T21:53Z 05-import-banner.png (iPad 14:53 PDT): imported request-throwaway.json (ceremony 29d15407…, already SIGNED at 21:37Z after the backup) → accepted, no replay refusal (replay ledger rolled back); restore BANNER shown (same verbatim text as leg A) → baseline/anchor records RESTORED from the UNENCRYPTED backup, witness ABSENT. "Baseline: epoch 1, 3 members — will sign epoch 2". Branch = the banner (SE blob + records present, witness absent).
+29781050b997dfeef801eb6de4d2e406be4521d46fd3ee956c394dc5ed000f9f  06-sign-se-failure.png
+2026-09-30T21:55Z 06-sign-se-failure.png (iPad 14:55 PDT; landed on thor 14:55:07 PDT): typed TRUE floors epoch 1, seq 0 (root-2 seats' fleet status 21:00Z; no grant set on root-2), toggle on → "Approve & sign epoch 2" → Error, NO Touch ID prompt (operator), verbatim:
+  "Error Domain=CryptoTokenKit Code=-10 "<sepk:p256(d) kid=1c2eb59d9243d2d2>: unable to sign digest" UserInfo={NSDebugDescription=<sepk:p256(d) kid=1c2eb59d9243d2d2>: unable to sign digest, AKSError=-536363001}"
+  Same code/AKSError as leg A; different kid (root-2's key). Root-2 is unusable → root-3 re-pair.
+LEG C RESULT: the unencrypted Finder backup restored the SE key's keychain blob AND the baseline/anchor records (banner branch) to the same device; the witness did not return; Finder erased first again; the SE key was unusable at Sign.

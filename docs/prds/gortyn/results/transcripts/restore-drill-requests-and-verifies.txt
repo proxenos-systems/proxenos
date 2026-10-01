@@ -1,0 +1,121 @@
+# 2026-09-30T19:09:45Z installed snapshot = /Users/dustin/m24-artifacts/ipad-test-mesh/root-1/snapshot-2.bin (seats' sha f46a769b…)
+/Users/dustin/m24-artifacts/ipad-test-mesh/root-1/snapshot-2.bin: epoch 2, 3 installed member(s) (structural decode — the phone's baseline diff is the gate)
+existing: 7d679f6f-3ab9-4a88-86d3-39c052002f50 (keys verbatim from the installed cert)
+existing: 4538a13d-86f4-49bc-bcae-dd836bd90072 (keys verbatim from the installed cert)
+existing: 3a883740-bf57-416a-b492-b7651cdfa8a9 (keys verbatim from the installed cert)
+grants: none — the grant plane is structurally untouched by this ceremony
+wrote /Users/dustin/Documents/proxenos-restore-drill/legA/request-phantom.json (version 5, installed_epoch 2, 3 existing, 0 new, 0 relays — LAN-only, grants none, fresh ceremony_id)
+f46a769bd263d082f7f1ac6b17aed3f772d7cb02abb99b7fa585d195aead7a76  /Users/dustin/m24-artifacts/ipad-test-mesh/root-1/snapshot-2.bin
+9dc6f75d721614678348090bf4c4aaed778a7da823c9fc59db7610268c1fd24e  /Users/dustin/Documents/proxenos-restore-drill/legA/request-phantom.json
+{"version":5,"ceremony_id":"37d1d1ef-a0b8-4c5c-a256-70e38468da90","installed_epoch":2,"existing":["7d679f6f-3ab9-4a88-86d3-39c052002f50","4538a13d-86f4-49bc-bcae-dd836bd90072","3a883740-bf57-416a-b492-b7651cdfa8a9"],"new":0,"relays":[],"grants":{"op":"none"}}
+
+# 2026-09-30T19:24:41Z phantom epoch 3 artifacts (AirDropped 12:23 PDT = 19:23Z) — NOT INSTALLED anywhere
+d356a6e9af0e938099b4bc52be38f5808075789c18d7089633af3da3a50680e5  02-signed-result.png
+abffb68aa52e8d33cc002cc15217b60367b940d50e19464205e932cedcaabd8b  snapshot-3.bin
+145240df682a76023a7bc43eea63b428101a0cc90fb7b0c7334295567d1332bc  root-pub.sec1
+145240df682a76023a7bc43eea63b428101a0cc90fb7b0c7334295567d1332bc  /Users/dustin/m24-artifacts/ipad-test-mesh/root-1/root-pub.sec1
+root-pub.sec1 == root-1's
+Error: usage: verify_snapshot <snapshot.bin> <root-pub.sec1> [production|allow-dev-software]  (default: production)
+## verify_snapshot
+{
+  "admitted": [
+    {
+      "confirmation_words": "delta-river-winter-avocado",
+      "device_uuid": "3a883740-bf57-416a-b492-b7651cdfa8a9"
+    },
+    {
+      "confirmation_words": "tango-illinois-paris-diet",
+      "device_uuid": "4538a13d-86f4-49bc-bcae-dd836bd90072"
+    },
+    {
+      "confirmation_words": "carpet-eleven-wolfram-black",
+      "device_uuid": "7d679f6f-3ab9-4a88-86d3-39c052002f50"
+    }
+  ],
+  "epoch": 3,
+  "member_count": 3,
+  "policy": "production",
+  "verified": true
+}
+## dump_members
+{
+  "epoch": 3,
+  "format_version": 3,
+  "member_count": 3,
+  "members": [
+    {
+      "capability_pubkey": "35ba3e3976034c74a41d1d8ef97f52bfacaf4fb011feac666b4d04455daa340f",
+      "device_uuid": "7d679f6f-3ab9-4a88-86d3-39c052002f50",
+      "endpoint_id": "8f346143235f2b955d2060413bfd39b8269e0f0c1e397a14fdec90e54703b79d"
+    },
+    {
+      "capability_pubkey": "14ea1fb3c5bc2bcaca18486be6c511180721cd0c2164821e7e7194d2f838d91d",
+      "device_uuid": "4538a13d-86f4-49bc-bcae-dd836bd90072",
+      "endpoint_id": "a307e7f0e21853f1e80dea9c063b57755766b02acaf09d2cda686362dad36dd4"
+    },
+    {
+      "capability_pubkey": "16a3098367e4bb1c2f9d72c3ff86f4fab10b62e3be63194436318ceb6de90cd3",
+      "device_uuid": "3a883740-bf57-416a-b492-b7651cdfa8a9",
+      "endpoint_id": "e35c6ae53e8af4c130cf3e6d64845170dd31a77d1660941d470db98ff9eeda8f"
+    }
+
+wrote /Users/dustin/Documents/proxenos-restore-drill/repair/request-t1.json: ceremony_id 63a2b1c0-f58f-422b-a0bf-248ff934d341, 3 new, epoch 0, LAN-only, grants none
+2db5a71b70afc6e885e8a84537a24d4506d2927645283c6c6884b9ba286ad974  request-t1.json
+{"version":5,"installed_epoch":0,"existing":[],"relays":[],"grants":{"op":"none"},"new":[{"proposed_petname":"frigg","endpoint_id":"8f346143"},{"proposed_petname":"fulla","endpoint_id":"a307e7f0"},{"proposed_petname":"saga","endpoint_id":"e35c6ae5"}]}
+# 2026-09-30T20:11:59Z root-2 e1 verify (AirDropped 13:10 PDT = 20:10Z)
+cec35f68ec30f8a2a9d9b4f8eb13ca4481b6d32d8ecbbacee277505d8368187f  /Users/dustin/Documents/proxenos-restore-drill/repair/03-genesis-signed.png
+b36d8840a0682c3ac872a8adb5e5e00dabca9bf6c6845b51ff81403b70c39dc8  /Users/dustin/m24-artifacts/ipad-test-mesh/root-2/root-pub.sec1
+5cec3df2dad2697be0baf13aa8ad246943d7db8fb85b3c4cdd367b624542dcab  /Users/dustin/m24-artifacts/ipad-test-mesh/root-2/snapshot-1.bin
+fingerprint (first 16 of sha256(root-pub.sec1)): b36d8840a0682c3a  — iPad showed b36d 8840 a068 2c3a
+{
+  "admitted": [
+    {
+      "confirmation_words": "winner-black-oscar-crazy",
+      "device_uuid": "5e733f00-b4df-498b-b0e5-5a004d7c474a"
+    },
+    {
+      "confirmation_words": "edward-oven-fillet-potato",
+      "device_uuid": "7fde52b1-3eed-4f76-a484-a18f9741fed0"
+    },
+    {
+      "confirmation_words": "low-bravo-saturn-tennis",
+      "device_uuid": "a6607db3-066a-4cfe-b718-b76e4c157739"
+    }
+  ],
+  "epoch": 1,
+  "member_count": 3,
+  "policy": "production",
+  "verified": true
+}
+{"device_uuid":"a6607db3-066a-4cfe-b718-b76e4c157739","endpoint_id":"8f346143"}
+{"device_uuid":"5e733f00-b4df-498b-b0e5-5a004d7c474a","endpoint_id":"a307e7f0"}
+{"device_uuid":"7fde52b1-3eed-4f76-a484-a18f9741fed0","endpoint_id":"e35c6ae5"}
+
+# 2026-09-30T21:00:20Z leg C throwaway request vs root-2 installed snapshot-1 (seats' sha 5cec3df2…)
+/Users/dustin/m24-artifacts/ipad-test-mesh/root-2/snapshot-1.bin: epoch 1, 3 installed member(s) (structural decode — the phone's baseline diff is the gate)
+existing: a6607db3-066a-4cfe-b718-b76e4c157739 (keys verbatim from the installed cert)
+existing: 5e733f00-b4df-498b-b0e5-5a004d7c474a (keys verbatim from the installed cert)
+existing: 7fde52b1-3eed-4f76-a484-a18f9741fed0 (keys verbatim from the installed cert)
+grants: none — the grant plane is structurally untouched by this ceremony
+wrote /Users/dustin/Documents/proxenos-restore-drill/legC/request-throwaway.json (version 5, installed_epoch 1, 3 existing, 0 new, 0 relays — LAN-only, grants none, fresh ceremony_id)
+5cec3df2dad2697be0baf13aa8ad246943d7db8fb85b3c4cdd367b624542dcab  /Users/dustin/m24-artifacts/ipad-test-mesh/root-2/snapshot-1.bin
+358b34fa19a5712e9c718e5f814efb2e741d8986aed166d9ee3f4c81f43e12d0  /Users/dustin/Documents/proxenos-restore-drill/legC/request-throwaway.json
+{"version":5,"ceremony_id":"29d15407-50e2-44a3-af3b-19acb0208f91","installed_epoch":1,"existing":["a6607db3-066a-4cfe-b718-b76e4c157739","5e733f00-b4df-498b-b0e5-5a004d7c474a","7fde52b1-3eed-4f76-a484-a18f9741fed0"],"new":0,"relays":[],"grants":{"op":"none"}}
+
+# 2026-09-30T21:38:29Z throwaway epoch 2 (root-2), AirDropped 14:37 PDT = 21:37Z — NOT INSTALLED anywhere
+386d293b287ff260bc9d4a97c19656ba86c416fad07a9b5d19e53de6c48b8c44  /Users/dustin/Documents/proxenos-restore-drill/legC/03-throwaway-signed.png
+b36d8840a0682c3ac872a8adb5e5e00dabca9bf6c6845b51ff81403b70c39dc8  /Users/dustin/Documents/proxenos-restore-drill/legC/throwaway/root-pub.sec1
+0d848a4da0f945aa54eaf413701d2b0ad65d56991dfbf48420c685db69c58a0f  /Users/dustin/Documents/proxenos-restore-drill/legC/throwaway/snapshot-2.bin
+root-pub == root-2's
+{"epoch":2,"member_count":3,"verified":true}
+
+wrote /Users/dustin/Documents/proxenos-restore-drill/legC/request-t1-root3.json: ceremony_id fd361d41-38cb-4f33-9930-9791cfd2ac6e, 3 new, epoch 0, LAN-only, grants none
+c37158f0f3a10ac98e2273a5f8e1a276f66b6355551b90bd5b74a3a7e0550023  /Users/dustin/Documents/proxenos-restore-drill/legC/request-t1-root3.json
+# 2026-09-30T22:10:44Z root-3 e1 verify (AirDropped 15:10 PDT = 22:10Z)
+c38b91347bddbdb7f4e0105181de136a4b1205c14d93a96a6a87852c9d5f57ee  /Users/dustin/m24-artifacts/ipad-test-mesh/root-3/root-pub.sec1
+6419b3291429c941fc1e7dd2732f7d092fe7191c8e36ceeda4ddbc8092f73897  /Users/dustin/m24-artifacts/ipad-test-mesh/root-3/snapshot-1.bin
+fingerprint: c38b91347bddbdb7 — iPad showed c38b 9134 7bdd bdb7
+{"epoch":1,"member_count":3,"verified":true,"admitted":[{"device_uuid":"10805c8e-772b-4500-ace7-97a4c0e10f4d","confirmation_words":"artist-tango-india-august"},{"device_uuid":"629c8d24-95d3-4070-a3e8-3b7f95f5f502","confirmation_words":"pluto-lima-orange-yankee"},{"device_uuid":"6d995146-af71-4ea3-b489-0a1ab919c2f1","confirmation_words":"single-missouri-failed-vermont"}]}
+{"device_uuid":"10805c8e-772b-4500-ace7-97a4c0e10f4d","endpoint_id":"8f346143"}
+{"device_uuid":"6d995146-af71-4ea3-b489-0a1ab919c2f1","endpoint_id":"a307e7f0"}
+{"device_uuid":"629c8d24-95d3-4070-a3e8-3b7f95f5f502","endpoint_id":"e35c6ae5"}
