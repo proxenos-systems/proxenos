@@ -34,11 +34,12 @@
 //! the answer line: the point of no return — verify, recheck (R2-Q02), no await
 //! ```
 //!
-//! **Every exit** settles the sandbox's streak first, then the helper is gone
-//! (dropped: `kill_on_drop` dismisses its sheet), then the sheet permit and the
-//! line are released, and only then is the row written — so the next ask of
-//! the sandbox never reads a stale backoff, and no sheet waits on an audit
-//! append.
+//! **Every exit** drops the helper as the run ends (`kill_on_drop` dismisses
+//! its sheet), then settles the sandbox's streak, then releases the sheet
+//! permit and the line, and only then writes the row. The streak settles
+//! before the line is released, so the sandbox's next ask never reads a stale
+//! backoff. The helper is dropped before the sheet permit is released, and
+//! both permits are released before the audit append, so no sheet waits on it.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};

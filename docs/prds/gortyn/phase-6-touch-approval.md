@@ -2563,6 +2563,19 @@ P6-20 and P6-21, Q3 and Q4 in P6-21.*
   `20260930-162800Z-5849-000000`); a peer (run `20260930-162957Z-10564-000000`)
   or a snapshot-carrying seat request (run `20260930-163010Z-11010-000000`)
   reaching the ask.
+
+  *Corrected 2026-09-30 (the gortyn/6 security Codex review, SC-Q01):* the
+  helper is dropped as the run ends, then the streak settles, then the sheet
+  permit and the line are released, then the row is written. The close text
+  above and the module doc had reversed the first two steps; the module doc
+  now describes the actual order. The operator ruled that their relative
+  order is not a requirement: the streak must settle before the line is
+  released, the helper must be dropped before the sheet permit is released,
+  and the row must follow release of both permits. The existing code meets
+  those three requirements. This corrects the description only; behaviour
+  and the close text remain unchanged. No splice is required for this
+  documentation-only correction.
+
 - **P6-21 — cancellation, EOF, shutdown.** Shipped (`80bdcc54`, the waits and
   the spend boundary; `fa283858`, the door's EOF watch and the answer line's
   pins; `e67ecccb`, the drain; `35d9282e`, `fbf6fde0` and `9f8da832`: test
