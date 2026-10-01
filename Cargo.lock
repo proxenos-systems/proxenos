@@ -5970,6 +5970,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
+ "proptest",
  "prost",
  "proxenos-ipc",
  "proxenos-mesh-cert",

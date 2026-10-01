@@ -38,5 +38,10 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "sig
 uuid.workspace = true
 zeroize.workspace = true
 
+[dev-dependencies]
+# The attach output filter's property twin (tests/attach_filter_proptest.rs);
+# already a workspace dependency.
+proptest.workspace = true
+
 [lints]
 workspace = true
