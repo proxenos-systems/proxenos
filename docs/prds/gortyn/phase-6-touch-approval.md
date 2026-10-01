@@ -3348,6 +3348,17 @@ factor value sets, both peer-reason relays, the stale window's exception
   remains for 6.5: one clause on its "re-checked at every REQUEST" — a
   revocation reaches the NEXT request; an ask already past its check can
   still spend one use and raise one sheet within one approval timeout (S7).
+
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-Q03):*
+  the S7 time bound in this capability clause and the drafted runtime-approval
+  paragraph above starts at enqueue, after initial enrollment and
+  classification, not at capability revocation. Those earlier awaits have
+  no established finite bound. Backoff delays unanswered asks and is not a
+  guarantee of only one post-revocation ask per sandbox. Destroying the
+  sandbox signals withdrawal; uncancellable spending still finishes and
+  records its result. The operator ruled documentation-only correction:
+  the one capability check and the enqueue-based timeout are unchanged.
+
 - **§Factor-signed grant plane**, existing bullets to amend as well as the
   new runtime-approval paragraph:
   - the relay gate (the bullet whose paragraph opens **The relay gate: a
@@ -3723,6 +3734,17 @@ For the operator's Codex rounds after the Fable review, in priority order:
   asks at once (the drop guard), though a use already spent stays spent.
   O2 forbids a second engine check of the capability; a non-auditing
   validity read before the spend would be a separate operator ruling.
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-Q03):*
+  as built, initial enrollment and classification precede enqueue and its
+  deadline. A stalled enrollment read can resume more than 90 s after
+  revocation and only then start the approval timeout. Thus the preceding
+  revocation-to-sheet bound does not hold: the deadline is at most 90 s
+  after enqueue, with no finite bound established before enqueue. Backoff
+  delays unanswered asks, but does not limit already-checked requests to
+  one per sandbox; an approval resets it. Destruction signals withdrawal,
+  which an in-flight uncancellable spend observes after retaining the
+  spend's own result. The operator approved correcting the documentation
+  only. Behaviour is unchanged; no splice is required.
 - **A sheet held up to 90 s meets shutdown and vanished callers** (*was 120
   s, until O8*). EOF and
   shutdown dismiss it and still write the spent ask's row (P6-21; Codex focus
