@@ -1547,6 +1547,87 @@ async fn a_withdrawal_at_readiness_kills_the_helper_unspent() {
     }
 }
 
+/// P6-20/P6-21: the enrollment reread under the permit is a cancellable
+/// read, before the standing-first classification's uncancellable spend.
+/// Saturate the REAL blocking pool after classification and before admission,
+/// so the reread cannot finish until after the ask has written its row.
+#[test]
+fn an_exit_while_enrollment_is_reread_releases_the_permit_unspent() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        for gone in [Some(Gone::Eof), Some(Gone::Shutdown), None] {
+            let rig = Rig::with(
+                EnforcePosture::On,
+                30,
+                Duration::from_millis(100),
+                Helper::Puppet,
+            );
+            rig.install(&[allowance("allow").uses(3)]);
+            let held = rig.approvals.hold_sheet().await;
+            let (a, line) = (sandbox(1), Rig::line());
+            let token = rig.withdrawal();
+            let ask = rig.spawn(a, rig.inputs(&line, "A", token.clone()));
+            rig.until("classification completed, waiting for the sheet", || {
+                line.held()
+            })
+            .await;
+
+            let (entered, started) = oneshot::channel();
+            let (release, blocked) = std::sync::mpsc::channel::<()>();
+            // Dropping `release` also unblocks the worker on a test panic,
+            // so runtime shutdown cannot hang waiting for this fixture.
+            let worker = tokio::task::spawn_blocking(move || {
+                entered.send(()).unwrap();
+                let _ = blocked.recv();
+            });
+            started.await.unwrap();
+            drop(held);
+            // A released semaphore can reserve its permit for a waiter
+            // before that task is polled. Let the woken ask run into the
+            // blocked read before withdrawing; the streak assertion below
+            // rejects a withdrawal caught at the queued-exit boundary.
+            tokio::task::yield_now().await;
+            rig.until("the ask holds the sheet for its enrollment reread", || {
+                rig.approvals.sheet.available_permits() == 0
+            })
+            .await;
+            let want = if let Some(gone) = gone {
+                gone.fire(&rig, &token);
+                DenyReason::ApprovalWithdrawn
+            } else {
+                DenyReason::ApprovalTimeout
+            };
+            let decision = tokio::time::timeout(Duration::from_secs(5), ask)
+                .await
+                .expect("the ask must finish while the blocking pool remains saturated")
+                .unwrap();
+            assert_eq!(denied(&decision), want);
+            let Row::Denied(row) = rig.row(a) else {
+                panic!()
+            };
+            assert_eq!(row.reason, want.as_str());
+            assert_eq!(row.counted, Some(false));
+            assert_eq!(row.human_in_loop, Some(true));
+            assert_eq!(row.factor_kind, "");
+            assert_eq!(row.grant_id, "");
+            assert_eq!(row.approved, None);
+            assert!(row.approval_wait_ms.is_some());
+            assert_eq!(row.approval_timeout_secs, Some(30));
+            assert_eq!(rig.ledger.uses("allow"), 0);
+            assert!(rig.started().is_empty());
+            assert_eq!(line.streak().0, 1, "an admitted non-approval advances");
+            assert!(!line.held(), "the completed ask releases the line");
+            assert_eq!(rig.approvals.sheet.available_permits(), 1);
+            drop(release);
+            worker.await.unwrap();
+        }
+    });
+}
+
 /// gortyn/6.4c (P6-24; the arbiter's call C): the sheet's names are read
 /// under the permit, AFTER the fresh classification and BEFORE the helper,
 /// with the withdrawal and then the deadline above the read. An exit while

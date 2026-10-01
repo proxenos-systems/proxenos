@@ -2576,6 +2576,26 @@ P6-20 and P6-21, Q3 and Q4 in P6-21.*
   and the close text remain unchanged. No splice is required for this
   documentation-only correction.
 
+  *Amended 2026-09-30 (the gortyn/6 security Codex review, SC-F01):* the
+  enrollment reread under the sheet permit now observes withdrawal, then
+  the enqueue deadline, before its answer. As built, it awaited the
+  blocking pool directly: a saturated pool could retain the daemon-wide
+  permit past both withdrawal and timeout, with no row until the read
+  finished. This read spends nothing; the following standing-first
+  classification and the spend-last call remain uncancellable. An exit
+  during the reread writes one unspent approval refusal, no factor fields,
+  and advances the streak because the ask held the permit. The pin
+  `an_exit_while_enrollment_is_reread_releases_the_permit_unspent` saturates
+  the real blocking pool after initial classification and before admission,
+  then checks EOF, shutdown and timeout while that pool stays held. It
+  checks the reason, row, count, absent factor, no helper, no spend, streak
+  and permit release. DISCRIMINATED: restoring the direct await makes the
+  ask fail to finish after withdrawal, run
+  `20261001-040537Z-52940-000000` (one selected test, one failure). The
+  instrument used this worktree's absolute root because `--root .` passed
+  nextest an invalid relative tool-config path; that earlier instrument
+  error measured no tests. No normative rule changes (P6-20, P6-21).
+
 - **P6-21 — cancellation, EOF, shutdown.** Shipped (`80bdcc54`, the waits and
   the spend boundary; `fa283858`, the door's EOF watch and the answer line's
   pins; `e67ecccb`, the drain; `35d9282e`, `fbf6fde0` and `9f8da832`: test

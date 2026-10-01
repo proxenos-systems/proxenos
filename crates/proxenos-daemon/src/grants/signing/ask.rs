@@ -818,10 +818,29 @@ impl Run<'_> {
     }
 
     async fn under_permit(&self) -> Ending {
+        // Until the fresh classification decides otherwise, this is an
+        // allowance ask. The enrollment reread is read-only and must not
+        // hold the sheet permit beyond withdrawal or the enqueue deadline.
+        let unspent = |reason, factor: Option<&EnrolledFactor>, failure| Ending::Unspent {
+            reason,
+            grant_id: None,
+            human_in_loop: Some(true),
+            factor: factor.cloned(),
+            failure,
+        };
+        let enrolled = tokio::select! {
+            biased;
+            () = self.inputs.withdraw.cancelled() => {
+                return unspent(DenyReason::ApprovalWithdrawn, None, None);
+            }
+            () = tokio::time::sleep_until(self.deadline) => {
+                return unspent(DenyReason::ApprovalTimeout, None, None);
+            }
+            enrolled = self.inputs.approvals.enrolled(self.inputs.axis) => enrolled,
+        };
         // The fresh standing-first classification, BEFORE any helper
         // (R2-Q01, R3-Q01): it spends counted standing records as today and
         // never the allowance. Not cancellable past its ledger await.
-        let enrolled = self.inputs.approvals.enrolled(self.inputs.axis).await;
         let factors: Vec<EnrolledFactor> = enrolled.iter().map(|e| e.factor.clone()).collect();
         match self
             .plane
@@ -853,14 +872,6 @@ impl Run<'_> {
                 factor: None,
                 failure: None,
             };
-        };
-        // From here the ask's allowance is what decides, until the spend.
-        let unspent = |reason, factor: Option<&EnrolledFactor>, failure| Ending::Unspent {
-            reason,
-            grant_id: None,
-            human_in_loop: Some(true),
-            factor: factor.cloned(),
-            failure,
         };
         // The sheet's names, from the daemon's records (P6-24): read HERE,
         // under the permit and before the helper — so a standing sign never
