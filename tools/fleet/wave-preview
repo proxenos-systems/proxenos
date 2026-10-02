@@ -44,6 +44,9 @@
 # without a conflict. On 0 the worktree is removed with `git worktree remove`
 # unless --keep; otherwise it is kept and its path printed.
 #
+# Before any merge, refuse configured merge drivers and attributes outside
+# default/-merge, text and binary in the base or any pinned head (also union).
+#
 # Test seams: WAVE_PREVIEW_REMOTE_GATE replaces the remote-gate command (the
 # hermetic table records FLEET_SYNC_ROOT + args without ssh);
 # WAVE_PREVIEW_WORKTREE fixes the worktree path. See tools/fleet/README.md.
@@ -158,6 +161,85 @@ wt="$(cd "$wt" && pwd -P)"
 trap 'echo "wave-preview: interrupted; worktree kept at ${wt}" >&2; exit 130' INT TERM HUP
 g() { git -C "$wt" "$@"; }
 say "${mode} preview of ${#prs[@]} PR(s) onto ${base:0:12} (${base_from}) in ${wt}"
+
+# Refuse merge behavior the queue cannot reproduce, before merging even the
+# first PR. Query in the preview so worktree config and conditional includes
+# have exactly the context used by the merges below.
+merge_config_status=0
+merge_config="$(g config --includes --show-origin --show-scope --name-only \
+  --get-regexp '^merge\..*\.driver$' 2>&1)" || merge_config_status=$?
+case "$merge_config_status" in
+  0)
+    printf '%s\n' "$merge_config" | sed 's/^/  | /' >&2
+    refuse "configured merge driver(s) are unsupported; worktree kept at ${wt}" ;;
+  1) ;;
+  *)
+    printf '%s\n' "$merge_config" >&2
+    refuse "cannot inspect merge driver configuration; worktree kept at ${wt}" ;;
+esac
+
+# The default driver is selected when merge is unspecified; union here is
+# just as unsafe as merge=union in an attributes file.
+default_status=0
+default_driver="$(g config --get merge.default 2>&1)" || default_status=$?
+case "$default_status" in
+  0)
+    case "$default_driver" in
+      ""|text|binary) ;;
+      *) refuse "merge.default=${default_driver} selects an unsupported merge driver; worktree kept at ${wt}" ;;
+    esac ;;
+  1) ;;
+  *) refuse "cannot inspect merge.default: ${default_driver}; worktree kept at ${wt}" ;;
+esac
+
+# Resolve tree attributes separately from local overrides: info/attributes
+# must not hide a forbidden rule committed in a head. This bare view only
+# reads shared objects; it never changes the merge worktree's configuration.
+attr_gitdir="$(mktemp -d "${TMPDIR:-/tmp}/wave-preview-attrs.XXXXXX")"
+trap 'find "$attr_gitdir" -depth -delete' EXIT
+git init -q --bare --template= --object-format="$(g rev-parse --show-object-format)" "$attr_gitdir" \
+  || refuse "cannot create attribute reader; worktree kept at ${wt}"
+g rev-parse --path-format=absolute --git-path objects >"$attr_gitdir/objects/info/alternates"
+trees=("$base" "${heads[@]}")
+for tree in "${trees[@]}"; do
+  # Use paths from the whole wave: a head's attribute rule can select a file
+  # introduced by another PR, even though it is absent in that head's tree.
+  g ls-tree -r -t -z --name-only "$tree" >>"$attr_gitdir/paths" \
+    || refuse "cannot list ${tree:0:12}; worktree kept at ${wt}"
+done
+
+check_merge_attributes() { # tree, report label, git command + options
+  local tree="$1" label="$2" findings; shift 2
+  if ! findings="$("$@" check-attr --source="$tree" -z --stdin merge <"$attr_gitdir/paths" |
+    node -e '
+      const chunks = [];
+      process.stdin.on("data", b => chunks.push(b));
+      process.stdin.on("end", () => {
+        const fields = Buffer.concat(chunks).toString("utf8").split("\0");
+        if (fields.pop() !== "" || fields.length % 3 !== 0) throw Error("malformed attribute output");
+        const allowed = new Set(["unspecified", "unset", "text", "binary"]), bad = new Set();
+        for (let i = 0; i < fields.length; i += 3) {
+          if (fields[i + 1] !== "merge") throw Error("unexpected attribute output");
+          if (!allowed.has(fields[i + 2])) bad.add(JSON.stringify(fields[i]) + " merge=" + JSON.stringify(fields[i + 2]));
+        }
+        for (const finding of bad) console.log(finding);
+        process.exitCode = bad.size ? 1 : 0;
+      });')"; then
+    [ -z "$findings" ] || printf '%s\n' "$findings" | sed 's/^/  | /' >&2
+    refuse "${label}: unsupported merge attribute(s) or attribute read failed; worktree kept at ${wt}"
+  fi
+}
+for i in "${!trees[@]}"; do
+  tree="${trees[$i]}"
+  if [ "$i" = 0 ]; then label="base ${tree:0:12}"
+  else j=$((i - 1)); label="#${prs[$j]} ${tree:0:12}"; fi
+  check_merge_attributes "$tree" "$label (tree attributes)" \
+    env GIT_ATTR_NOSYSTEM=1 git --git-dir="$attr_gitdir" -c core.attributesFile=/dev/null
+  check_merge_attributes "$tree" "$label (preview attributes)" git -C "$wt"
+done
+find "$attr_gitdir" -depth -delete
+trap - EXIT
+say "merge policy: checked configuration and base + ${#heads[@]} pinned head tree(s)"
 
 # Parse complete diff3 hunks before trusting the block bounds. Literal or
 # non-default markers are ambiguous, so refuse them rather than resolve prose.

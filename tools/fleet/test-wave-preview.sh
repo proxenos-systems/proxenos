@@ -21,7 +21,9 @@ tmp="$(cd "$tmp" && pwd -P)"
 mkdir -p "$tmp/bin" "$tmp/gh" "$tmp/rows"
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1
+real_git="$(command -v git)"
+git config --global core.attributesFile /dev/null
 git config --global user.name 'wave-preview test'
 git config --global user.email 'test@example.invalid'
 git config --global commit.gpgsign false
@@ -57,6 +59,26 @@ if [ -n "${FAKE_GATE_SIGNAL:-}" ]; then kill -"$FAKE_GATE_SIGNAL" "$(cat "$FAKE_
 exit "${FAKE_GATE_EXIT:-0}"
 EOF
 chmod +x "$tmp/bin/gh" "$tmp/bin/fake-remote-gate"
+
+# Add per-worktree config immediately after creation, so a guard accidentally
+# querying the main checkout would miss this configured driver.
+cat >"$tmp/bin/git" <<'EOF'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  if [ "$arg" = check-attr ] && [ "${FAKE_ATTRIBUTE_READ_FAILURE:-0}" = 1 ]; then
+    echo 'fake git: attribute read failed' >&2
+    exit 9
+  fi
+done
+"$REAL_GIT" "$@"
+st=$?
+if [ "$st" = 0 ] && [ "${FAKE_NEW_WORKTREE_DRIVER:-0}" = 1 ] &&
+  [ "${3:-}" = worktree ] && [ "${4:-}" = add ]; then
+  "$REAL_GIT" -C "$7" config --worktree merge.review-worktree.driver true || exit $?
+fi
+exit "$st"
+EOF
+chmod +x "$tmp/bin/git"
 
 # --- fixture repo --------------------------------------------------------------
 
@@ -275,14 +297,27 @@ mkpr 282 OPEN false main 'remove_nul; added "feature 282"'
 mkpr 283 OPEN false main 'remove_nul; added "feature 283"'
 base="$original_base"
 
+# Merge policy snapshots: unsupported attrs in the base, only in a later head,
+# via a nested macro, and targeting a path another PR introduces.
+mkpr 301 OPEN false main "echo 'src/a.txt merge=review-keepours' >.gitattributes"
+mkpr 302 OPEN false main "echo 'src/a.txt merge=union' >.gitattributes; line2 two-302"
+mkpr 303 OPEN false main "printf 'src/a.txt merge=text\\nsrc/b.txt -merge\\nsrc/c.txt merge=binary\\n' >.gitattributes"
+mkpr 304 OPEN false main "echo '[attr]review merge=review-keepours' >.gitattributes; echo '*.txt review' >src/.gitattributes"
+mkpr 305 OPEN false main "echo 'src/new.txt merge=union' >.gitattributes"
+mkpr 306 OPEN false main "printf 'base\\n' >src/new.txt"
+base="$(sha 306)"
+mkpr 307 OPEN false main "printf 'left\\n' >src/new.txt"
+mkpr 308 OPEN false main "printf 'right\\n' >src/new.txt"
+base="$original_base"
+
 # --- rows --------------------------------------------------------------------
 
 # run <row> <args...>: the tool from the fixture's main checkout, with the
 # preview worktree pinned to .claude/worktrees/<row>.
 run() {
   local name="$1" d pid killer status; shift
-  d="$tmp/rows/$name"; mkdir -p "$d"; : >"$d/gh-calls"
-  (cd "${FAKE_CALLER_DIR:-$repo}" && PATH="$tmp/bin:$PATH" FAKE_GH_REPO_ROOT="$repo" FAKE_GH_STATE="$tmp/gh" FAKE_GH_LOG="$d/gh-calls" \
+  d="$tmp/rows/$name"; mkdir -p "$d/tmp"; : >"$d/gh-calls"
+  (cd "${FAKE_CALLER_DIR:-$repo}" && PATH="$tmp/bin:$PATH" REAL_GIT="$real_git" TMPDIR="$d/tmp" FAKE_GH_REPO_ROOT="$repo" FAKE_GH_STATE="$tmp/gh" FAKE_GH_LOG="$d/gh-calls" \
     FAKE_GATE_LOG="$d/gate" FAKE_GATE_EXIT="${FAKE_GATE_EXIT:-0}" \
     FAKE_PREVIEW_PID_FILE="$d/preview-pid" FAKE_LOCAL_GATE_LOG="$d/local-gate" TRACKER_STUB_LOG="$d/tracker" \
     WAVE_PREVIEW_REMOTE_GATE="$tmp/bin/fake-remote-gate" \
@@ -317,6 +352,14 @@ done_row() {
   printf 'FAIL  %s\n%s' "$cur" "$errs"
   sed 's/^/    | /' "$tmp/rows/$cur/out"
 }
+policy_refused() {
+  want_exit 2
+  want 'temporary attribute reader was removed' empty_dir "$tmp/rows/$cur/tmp"
+  want 'no merge ran before policy refusal' not_grep -Eq '^>> #[0-9]+ [0-9a-f]{12}: merge$' "$tmp/rows/$cur/out"
+  want 'the worktree still has its base commit' same "$(git -C "$(wt "$cur")" rev-parse HEAD 2>/dev/null)" "${1:-$base}"
+  want 'no gate for a refused merge policy' absent "$tmp/rows/$cur/gate"
+}
+empty_dir() { [ -d "$1" ] && [ -z "$(ls -A "$1")" ]; }
 not_grep() { ! grep "$@"; }
 absent() { [ ! -e "$1" ]; }
 present() { [ -e "$1" ]; }
@@ -782,6 +825,141 @@ PATH="$tmp/bin:$PATH" FAKE_GH_REPO_ROOT="$(pwd -P)" FAKE_GH_STATE="$tmp/gh" FAKE
 echo $? >"$d/status"
 want_exit 99
 want 'the refusal is recorded' grep -Fq 'unexpected call: pr merge 11 --merge' "$d/calls.unexpected"
+done_row
+
+# Config presence is refused even when no path selects the driver.
+start configured-driver-global
+git config --global merge.review-global.driver true
+run configured-driver-global 11
+policy_refused
+want_out 'merge.review-global.driver'
+want_out 'global'
+git config --global --unset merge.review-global.driver
+done_row
+
+start configured-driver-system
+printf '[merge "review-system"]\n    driver = true\n' >"$tmp/system-driver.config"
+GIT_CONFIG_NOSYSTEM=0 GIT_CONFIG_SYSTEM="$tmp/system-driver.config" run configured-driver-system 11
+policy_refused
+want_out 'merge.review-system.driver'
+want_out 'system'
+done_row
+
+start configured-driver-local
+git -C "$repo" config merge.review-local.driver true
+run configured-driver-local 11
+policy_refused
+want_out 'merge.review-local.driver'
+want_out 'local'
+git -C "$repo" config --unset merge.review-local.driver
+done_row
+
+start configured-driver-worktree
+git -C "$repo" config extensions.worktreeConfig true
+FAKE_NEW_WORKTREE_DRIVER=1 run configured-driver-worktree 11
+policy_refused
+want_out 'merge.review-worktree.driver'
+want_out 'worktree'
+git -C "$repo" config --unset extensions.worktreeConfig
+done_row
+
+start configured-driver-include
+printf '[merge "review-include"]\n    driver = true\n' >"$tmp/included-driver.config"
+include_key="includeIf.gitdir:$repo/.git/worktrees/configured-driver-include.path"
+git config --global "$include_key" "$tmp/included-driver.config"
+run configured-driver-include 11
+policy_refused
+want_out 'merge.review-include.driver'
+want_out "$tmp/included-driver.config"
+git config --global --unset "$include_key"
+done_row
+
+start configured-driver-env
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.review-env.driver GIT_CONFIG_VALUE_0=true run configured-driver-env 11
+policy_refused
+want_out 'merge.review-env.driver'
+want_out 'command'
+done_row
+
+start configured-driver-command
+GIT_CONFIG_PARAMETERS="'merge.review-command.driver=true'" run configured-driver-command 11
+policy_refused
+want_out 'merge.review-command.driver'
+want_out 'command'
+done_row
+
+start default-driver-union
+git config --global merge.default union
+run default-driver-union 21 22
+policy_refused
+want_out 'merge.default=union'
+git config --global --unset merge.default
+done_row
+
+start custom-attribute-base
+run custom-attribute-base --replay --base "$(sha 301)" "11=$(sha 11)"
+policy_refused "$(sha 301)"
+want_out 'base '
+want_out '"src/a.txt" merge="review-keepours"'
+done_row
+
+start custom-attribute-head
+run custom-attribute-head 11 301
+policy_refused
+want_out '#301 '
+want_out '"src/a.txt" merge="review-keepours"'
+done_row
+
+start union-attribute
+run union-attribute 21 302
+policy_refused
+want_out '"src/a.txt" merge="union"'
+done_row
+
+start union-attribute-info-mask
+printf '*.txt merge=text\n' >"$repo/.git/info/attributes"
+run union-attribute-info-mask 21 302
+policy_refused
+want_out '"src/a.txt" merge="union"'
+rm "$repo/.git/info/attributes"
+done_row
+
+start custom-attribute-nested
+run custom-attribute-nested 304
+policy_refused
+want_out '"src/a.txt" merge="review-keepours"'
+done_row
+
+start union-attribute-later-path
+run union-attribute-later-path 305 307 308
+policy_refused
+want_out '"src/new.txt" merge="union"'
+done_row
+
+start union-attribute-global
+printf 'src/a.txt merge=union\n' >"$tmp/global-attributes"
+git config --global core.attributesFile "$tmp/global-attributes"
+run union-attribute-global 11
+policy_refused
+want_out '"src/a.txt" merge="union"'
+git config --global core.attributesFile /dev/null
+done_row
+
+start attribute-read-failure
+FAKE_ATTRIBUTE_READ_FAILURE=1 run attribute-read-failure 11
+policy_refused
+want_out 'attribute read failed'
+done_row
+
+start merge-policy-clean
+git config --global merge.default text
+run merge-policy-clean 303 11 12
+want_exit 0
+want_out 'merge policy: checked configuration and base + 3 pinned head tree(s)'
+want_line '^#12  [0-9a-f]{12}  clean  step '
+want 'temporary attribute reader was removed' empty_dir "$tmp/rows/$cur/tmp"
+want 'allowed merge attributes still remove a green worktree' absent "$(wt merge-policy-clean)"
+git config --global --unset merge.default
 done_row
 
 if [ "$fails" -ne 0 ]; then echo "test-wave-preview: $fails row(s) FAILED"; exit 1; fi

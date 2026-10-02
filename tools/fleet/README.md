@@ -242,6 +242,11 @@ is printed.
 view` reads), push, sign or bypass hooks (`--no-verify`), resolve a real
 conflict, or `rm -rf` anything. Its merges are local, unsigned
 (`commit.gpgsign=false`) preview commits.
+Before any merge it refuses configured `merge.<name>.driver` keys at every
+scope the preview sees, and merge attributes outside default/`-merge`, `text`
+and `binary` in the base or any pinned head; `union` is refused too, including
+`merge.default=union`. It checks both committed attributes and local overrides,
+and does not normalize merge configuration.
 
 `tools/fleet/test-wave-preview.sh` is the hermetic table (panoptest
 `wave-preview-table`): a fixture repo with a stub tracker, a mocked `gh` that
