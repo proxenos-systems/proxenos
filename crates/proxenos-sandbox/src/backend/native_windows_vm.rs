@@ -381,6 +381,9 @@ impl NativeWindowsVmBackend {
                 actual: SandboxKind::WasmInstance,
             });
         }
+        // Every guest path rides the kernel command line; validated before
+        // the sandbox id exists.
+        super::validate_guest_mount_paths(&spec.mounts)?;
 
         let sandbox_id = SandboxId(Uuid::new_v4());
         // The compute-system GUID IS the HvSocket `VmId`. Random 128-bit — no CID

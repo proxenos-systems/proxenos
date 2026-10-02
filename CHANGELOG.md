@@ -46,6 +46,53 @@ it. The commit that bumps the workspace version moves those entries under a new
   size that is not on a list (3 cores, 1.5 cores, or more than this computer
   has) still shows its own value. Nothing to do.
 
+### Security
+
+- **A sandbox's mount destinations can no longer widen its own confinement.**
+  A guest mount path was copied verbatim into two strings that split on a
+  separator: the guest's Landlock path lists, which split on `:`, and the VM
+  tiers' kernel command line, which splits on whitespace. A tmpfs at `/x:/`
+  therefore granted the sandbox Landlock write access to `/`. On a rootless
+  Linux daemon that is the shared base image every later sandbox boots from,
+  and a caller limited to sandboxes without writable host binds could still
+  ask for it. A space in a path could add kernel command-line tokens, such as
+  one that turns off the Firecracker guest's seccomp. So could a character
+  such as `à`: the guest kernel splits its command line byte by byte, and
+  counts byte 0xA0 (the second byte of `à`) as a space. These were found by
+  code review. Sandbox create now refuses a guest mount path that holds a
+  `:`, whitespace, a `"`, a control character or any non-ASCII character,
+  that is not absolute or not in normal form (`/tmp/`, `/a/../b`), that is
+  `/` itself, that lies at or under `/dev`, `/proc` or `/sys` (the kernel's
+  own filesystems, which the sandbox's own plumbing reads), or that is
+  longer than 4,095 bytes. The refusal is a `bad_request` that names the
+  path and the rule, on every backend. A refusal for a forbidden character
+  also names its code point, including `:` (`U+003A`). Recipe registration and launch refuse
+  the same paths. On macOS, refusal happens before a sandbox identity or
+  guest CID is allocated. Oversized non-UTF-8 paths also use an escaped
+  prefix and byte length, keeping refusal output bounded. What to do:
+  nothing, unless a recipe or script mounts at
+  such a path. If one does, spell the path plainly in ASCII (`/tmp`, not
+  `/tmp/`), and move any mount under `/dev`, `/proc` or `/sys` (a larger
+  `/dev/shm`, say) elsewhere. A recipe stored earlier with such a path still
+  lists, but will not launch until it is registered again with a plain path.
+
+- **A literal env value can no longer forge a guest kernel parameter, or
+  stop a VM from booting.** On the VM tiers (Firecracker, macOS, Windows)
+  each literal env entry rides the guest's kernel command line. Values with
+  whitespace or control characters were already refused, but the guest
+  kernel reads the line byte by byte, and treats byte 0xA0 as a space and
+  `"` as a quote. A value holding `à` (whose second byte is 0xA0) could add
+  a kernel parameter such as `lsm=…`; a value holding `"` merged every
+  token after it, and the VM did not boot. Sandbox create now refuses, on
+  the VM tiers, a literal value holding a `"` or any character whose UTF-8
+  holds byte 0xA0. Other non-ASCII text (`José`, `日本語`) is still
+  accepted on macOS and Windows. On Firecracker, whose command-line loader
+  takes only printable ASCII, a non-ASCII literal is now refused at create
+  instead of failing at the VMM. Each refusal is a `bad_request` naming the
+  entry, never the value. The container tier is unaffected. What to do: nothing, unless a
+  recipe's `extra_env` or a script's env carries such a value; pass it
+  through a file or a credential instead.
+
 ## 0.28.1 — 2026-10-01
 
 ### Fixed

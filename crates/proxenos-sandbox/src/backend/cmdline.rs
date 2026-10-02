@@ -112,6 +112,21 @@ pub(crate) fn guest_env_literals(
             EnvValue::Literal(v) => {
                 // R24: refuse before it can reach a kernel command line.
                 super::validate_cmdline_env_literal(&entry.name, v)?;
+                // Firecracker's loader (linux-loader's `Cmdline`) takes only
+                // printable ASCII, so a literal R24 admits (`José`) would fail
+                // later, at the VMM's boot-source call. Refuse it here, typed;
+                // the other VM tiers carry it whole (`future/0187`).
+                if shape == GuestCmdlineShape::Firecracker
+                    && let Some(c) = v.chars().find(|c| !c.is_ascii())
+                {
+                    return Err(SandboxError::InvalidLimits(format!(
+                        "env entry {:?} cannot ride the Firecracker kernel command line: \
+                         value contains U+{:04X}, and Firecracker's command-line loader \
+                         accepts only printable ASCII",
+                        entry.name,
+                        u32::from(c)
+                    )));
+                }
                 literal_env.push(format!("{}={v}", entry.name));
             }
             EnvValue::Credential {
@@ -454,7 +469,10 @@ pub(crate) fn assemble_guest_cmdline(
 /// The command line `shape`'s `create` would build for `spec` with
 /// `channels` wired — the same three calls, with a fixed-width placeholder
 /// sandbox id and nonce (the real ones are a UUID and 32 random bytes in
-/// hex, so the length is exact). Refuses exactly as `create` would.
+/// hex, so the length is exact). Applies the shared path, env-literal, mount
+/// serialization and line-budget checks, including Firecracker's ASCII-only
+/// literal transport. The run-dir guard, channel availability and live VMM
+/// validation remain outside this measurement helper.
 ///
 /// For measurement: the seeded-recipe fit test builds each recipe's line
 /// with this, so a recipe that crosses the kernel's ceiling fails CI rather
@@ -465,6 +483,7 @@ pub fn guest_kernel_cmdline(
     spec: &SandboxSpec,
     channels: GuestChannels,
 ) -> Result<String, SandboxError> {
+    super::validate_guest_mount_paths(&spec.mounts)?;
     let (literal_env, _) = guest_env_literals(shape, spec, channels)?;
     let mount_tokens = match shape {
         GuestCmdlineShape::Firecracker => firecracker_mount_tokens(&spec.mounts, true)?.0,
@@ -639,6 +658,352 @@ mod tests {
         let ceiling = GuestCmdlineShape::Firecracker.cmdline_ceiling();
         assert!(super::super::check_kernel_cmdline_budget(&"a".repeat(1952), ceiling).is_ok());
         assert!(super::super::check_kernel_cmdline_budget(&"a".repeat(1953), ceiling).is_err());
+    }
+
+    /// A spec carrying only `mounts` — no env, no networking — so the line
+    /// below holds nothing but the mount plan and the platform plumbing.
+    fn spec_with_mounts(mounts: Vec<Mount>) -> SandboxSpec {
+        SandboxSpec {
+            mounts,
+            env: Vec::new(),
+            networking: NetworkingMode::None,
+            ..brokered_claude_code_spec()
+        }
+    }
+
+    /// HIGH-1 of the #459 `/tmp`-lens review (2026-10-01): a `:` in a guest
+    /// mount path split the Firecracker guest's Landlock RW list.
+    ///
+    /// The list rides `PROXENOS_LANDLOCK_RW_PATHS` joined on `:`, and the
+    /// entrypoint splits it on `:` (`apply_landlock_from_env`). A tmpfs at
+    /// `/x:/` therefore granted the guest landlock RW on `/` — and a tmpfs is
+    /// admitted to a `SandboxLifecycle` holder attenuated to
+    /// `allow_writable_binds: false`. The first half reads the hazard off the
+    /// env string alone (the instrument: the token builder has no defence of
+    /// its own); the second is the door, which must refuse the spec typed.
+    #[test]
+    fn a_colon_guest_path_is_refused_before_it_splits_the_landlock_rw_list() {
+        // `/x:/` is the review's repro; `/x:/usr` is in normal form, so the
+        // `:` rule alone stands between it and landlock RW on `/usr`.
+        for (guest, injected) in [("/x:/", "/"), ("/x:/usr", "/usr")] {
+            let spec = spec_with_mounts(vec![Mount::Tmpfs {
+                guest: guest.into(),
+                size_bytes: 1 << 20,
+            }]);
+            let [_, rw] = landlock_env_tokens(&spec);
+            let entries: Vec<&str> = rw
+                .strip_prefix("PROXENOS_LANDLOCK_RW_PATHS=")
+                .expect("the RW token")
+                .split(':')
+                .filter(|entry| !entry.is_empty())
+                .collect();
+            assert!(
+                entries.contains(&injected),
+                "instrument: the entrypoint's split must yield {injected:?} as its own RW \
+                 entry, got {entries:?}"
+            );
+
+            match guest_kernel_cmdline(
+                GuestCmdlineShape::Firecracker,
+                &spec,
+                GuestChannels::default(),
+            ) {
+                Err(SandboxError::FeatureUnsupported(message))
+                    if message.contains(&format!("{guest:?}")) && message.contains("':'") => {}
+                other => panic!(
+                    "a {guest:?} tmpfs must be refused typed, naming the path and the rule; got \
+                     {other:?} (the guest would arm landlock RW on {entries:?})"
+                ),
+            }
+        }
+    }
+
+    /// HIGH-2 of the same review: whitespace in a guest mount path forged
+    /// kernel-command-line tokens on all three VM shapes.
+    ///
+    /// The mount tokens embed the guest path raw, and the guest splits the
+    /// line with `split_whitespace` (the UNICODE set — R24's class, which
+    /// `validate_cmdline_env_literal` closed for env literals only). Each row
+    /// reads the forged token off the line the shape's own builders assemble
+    /// (the instrument), then asks the door, which must refuse it typed.
+    #[test]
+    fn a_whitespace_guest_path_is_refused_before_it_forges_a_cmdline_token() {
+        const FORGED: &str = "proxenos.seccomp=off";
+        for separator in [' ', '\t', '\u{a0}', '\u{85}', '\u{2028}'] {
+            let guest = format!("/a{separator}{FORGED}{separator}/b");
+            let mounts = [
+                Mount::Tmpfs {
+                    guest: guest.clone().into(),
+                    size_bytes: 1 << 20,
+                },
+                Mount::Bind {
+                    host: "/tmp/h".into(),
+                    guest: guest.clone().into(),
+                    readonly: false,
+                },
+            ];
+            for mount in mounts {
+                let spec = spec_with_mounts(vec![mount]);
+                for shape in [
+                    GuestCmdlineShape::Firecracker,
+                    GuestCmdlineShape::MacOsVm,
+                    GuestCmdlineShape::WindowsVm,
+                ] {
+                    let tokens = match shape {
+                        GuestCmdlineShape::Firecracker => {
+                            firecracker_mount_tokens(&spec.mounts, true).unwrap().0
+                        }
+                        GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
+                        GuestCmdlineShape::WindowsVm => {
+                            crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT)
+                                .unwrap()
+                                .0
+                        }
+                    };
+                    let line = assemble_guest_cmdline(
+                        shape,
+                        SandboxId(uuid::Uuid::max()),
+                        &"ff".repeat(32),
+                        &[],
+                        &tokens,
+                    )
+                    .unwrap();
+                    assert!(
+                        line.split_whitespace().any(|token| token == FORGED),
+                        "instrument: {shape:?} {guest:?} must forge {FORGED:?} in {line:?}"
+                    );
+
+                    match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
+                        Err(SandboxError::FeatureUnsupported(message))
+                            if message.contains("whitespace") => {}
+                        other => panic!(
+                            "{shape:?}: a guest path holding {separator:?} must be refused typed; \
+                             got {other:?}"
+                        ),
+                    }
+                }
+            }
+        }
+    }
+
+    /// The residual the adversarial pass found past `char::is_whitespace`:
+    /// the guest KERNEL tokenizes its command line by byte (`next_arg` tests
+    /// `isspace` on each byte), and its ctype table counts 0xA0, Latin-1's
+    /// no-break space, as a space (`_S|_SP` at 160 in `lib/ctype.c`, read on
+    /// odin's 7.2.5 tree). 0xA0 is also a UTF-8 continuation byte: `à` is
+    /// `C3 A0`. So a path the guest's own `split_whitespace` reads as one
+    /// token is two to the kernel, and the second is a kernel parameter the
+    /// path's author chose: `lsm=capability…` leaves Landlock out of the
+    /// guest's LSM list. The instrument splits each line as the kernel does;
+    /// the door must refuse the path typed.
+    #[test]
+    fn a_non_ascii_guest_path_is_refused_before_the_kernel_splits_it() {
+        let kernel_args = |line: &str| -> Vec<Vec<u8>> {
+            line.as_bytes()
+                .split(|byte| matches!(byte, 0x09..=0x0d | 0x20 | 0xa0))
+                .filter(|arg| !arg.is_empty())
+                .map(<[u8]>::to_vec)
+                .collect()
+        };
+        let guest = "/a\u{e0}lsm=capability";
+        assert!(!guest.chars().any(char::is_whitespace));
+        let spec = spec_with_mounts(vec![Mount::Tmpfs {
+            guest: guest.into(),
+            size_bytes: 1 << 20,
+        }]);
+        for shape in [
+            GuestCmdlineShape::Firecracker,
+            GuestCmdlineShape::MacOsVm,
+            GuestCmdlineShape::WindowsVm,
+        ] {
+            let tokens = match shape {
+                GuestCmdlineShape::Firecracker => {
+                    firecracker_mount_tokens(&spec.mounts, true).unwrap().0
+                }
+                GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
+                GuestCmdlineShape::WindowsVm => {
+                    crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT)
+                        .unwrap()
+                        .0
+                }
+            };
+            let line = assemble_guest_cmdline(
+                shape,
+                SandboxId(uuid::Uuid::max()),
+                &"ff".repeat(32),
+                &[],
+                &tokens,
+            )
+            .unwrap();
+            assert!(
+                !line
+                    .split_whitespace()
+                    .any(|token| token.starts_with("lsm=")),
+                "instrument: the guest's own parse sees one token in {line:?}"
+            );
+            assert!(
+                kernel_args(&line)
+                    .iter()
+                    .any(|arg| arg.starts_with(b"lsm=capability")),
+                "instrument: {shape:?}'s kernel must see a forged lsm= parameter in {line:?}"
+            );
+
+            match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
+                Err(SandboxError::FeatureUnsupported(message)) if message.contains("not ASCII") => {
+                }
+                other => panic!(
+                    "{shape:?}: a guest path the kernel splits must be refused typed; got {other:?}"
+                ),
+            }
+        }
+    }
+
+    /// The guest kernel's own tokenizer, `next_arg` in `lib/cmdline.c`: it
+    /// skips `isspace` bytes, then reads an argument up to the next `isspace`
+    /// byte outside double quotes, and a `"` anywhere toggles the quote. Its
+    /// `isspace` is the Latin-1 ctype table's: 0x09–0x0D, 0x20 and 0xA0 (`_S`
+    /// at 160, read on odin's 7.2.5 tree).
+    fn kernel_next_args(line: &str) -> Vec<String> {
+        let space = |byte: u8| matches!(byte, 0x09..=0x0d | 0x20 | 0xa0);
+        let bytes = line.as_bytes();
+        let mut args = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            while i < bytes.len() && space(bytes[i]) {
+                i += 1;
+            }
+            if i == bytes.len() {
+                break;
+            }
+            let start = i;
+            let mut in_quote = false;
+            while i < bytes.len() && (in_quote || !space(bytes[i])) {
+                if bytes[i] == b'"' {
+                    in_quote = !in_quote;
+                }
+                i += 1;
+            }
+            args.push(String::from_utf8_lossy(&bytes[start..i]).into_owned());
+        }
+        args
+    }
+
+    /// R24, revisited (#459's Linux review, lens 2, and this PR's
+    /// adversarial pass). R24 refused a literal holding Unicode whitespace or
+    /// a control character, which is what the ENTRYPOINT splits on. The guest
+    /// KERNEL tokenizes the same line by byte: 0xA0 inside a character's UTF-8
+    /// (`à` is C3 A0) is a space to it, so `X=aàlsm=capability` hands the
+    /// kernel a clean `lsm=capability` argument (Landlock left out of the
+    /// guest's LSM list); and `"` opens a quote that swallows every token
+    /// after it (the run dir's tmpfs, Firecracker's appended devices), so the
+    /// VM does not boot. The instrument reads both off the assembled line; the
+    /// door, `guest_env_literals` on every VM shape, must refuse them typed.
+    #[test]
+    fn a_literal_the_guest_kernel_would_split_or_quote_is_refused() {
+        let tokens = vec![super::super::guest_run_dir_tmpfs_token(0)];
+        // Every row is judged before the test fails, so a red run shows each
+        // instrument holding and each admitted row.
+        let mut admitted: Vec<String> = Vec::new();
+        let rows: [(&str, &str); 4] = [
+            ("a\u{e0}lsm=capability", "0xA0"),
+            ("x\u{120}lsm=capability", "0xA0"),
+            ("a\"b", "quoting"),
+            ("\"", "quoting"),
+        ];
+        for (value, rule) in rows {
+            let literal = format!("X={value}");
+            for shape in [
+                GuestCmdlineShape::Firecracker,
+                GuestCmdlineShape::MacOsVm,
+                GuestCmdlineShape::WindowsVm,
+            ] {
+                let line = assemble_guest_cmdline(
+                    shape,
+                    SandboxId(uuid::Uuid::max()),
+                    &"ff".repeat(32),
+                    std::slice::from_ref(&literal),
+                    &tokens,
+                )
+                .unwrap();
+                let ours: Vec<&str> = line.split_whitespace().collect();
+                let kernels = kernel_next_args(&line);
+                assert!(
+                    ours.contains(&format!("proxenos.env.0={literal}").as_str()),
+                    "instrument: the entrypoint reads the literal as one token in {line:?}"
+                );
+                if rule == "0xA0" {
+                    assert!(
+                        kernels.iter().any(|arg| arg == "lsm=capability"),
+                        "instrument: {shape:?}'s kernel must see a forged `lsm=capability` in \
+                         {kernels:?}"
+                    );
+                } else {
+                    assert!(
+                        ours.iter().any(|t| t.starts_with("proxenos.tmpfs.0="))
+                            && !kernels
+                                .iter()
+                                .any(|arg| arg.starts_with("proxenos.tmpfs.0=")),
+                        "instrument: {shape:?}'s kernel must lose the run-dir token inside the \
+                         quote: {kernels:?}"
+                    );
+                }
+
+                let spec = SandboxSpec {
+                    env: vec![EnvEntry {
+                        name: "X".into(),
+                        value: EnvValue::Literal(value.into()),
+                    }],
+                    ..spec_with_mounts(Vec::new())
+                };
+                match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
+                    Err(SandboxError::InvalidLimits(message)) if message.contains(rule) => {
+                        assert!(!message.contains("lsm=capability"), "never echo the value");
+                    }
+                    other => {
+                        admitted.push(format!("{shape:?} {value:?} (wants {rule}): {other:?}"))
+                    }
+                }
+            }
+        }
+        assert!(
+            admitted.is_empty(),
+            "every row must be refused typed, naming its rule; admitted:\n{}",
+            admitted.join("\n")
+        );
+    }
+
+    /// R24 admits non-ASCII text a kernel reads whole (`José`), but
+    /// Firecracker's command-line loader takes only printable ASCII, so such a
+    /// literal used to fail late, at the VMM. Firecracker's door refuses it
+    /// typed, naming the code point and never the value; AVF and HCS carry it.
+    #[test]
+    fn firecracker_refuses_a_literal_its_loader_cannot_carry() {
+        for value in ["Jos\u{e9}", "\u{65e5}\u{672c}"] {
+            let spec = SandboxSpec {
+                env: vec![EnvEntry {
+                    name: "GIT_AUTHOR_NAME".into(),
+                    value: EnvValue::Literal(value.into()),
+                }],
+                ..spec_with_mounts(Vec::new())
+            };
+            match guest_kernel_cmdline(
+                GuestCmdlineShape::Firecracker,
+                &spec,
+                GuestChannels::default(),
+            ) {
+                Err(SandboxError::InvalidLimits(message)) => {
+                    assert!(message.contains("printable ASCII"), "{message}");
+                    assert!(message.contains("U+"), "names the code point: {message}");
+                    assert!(!message.contains(value), "never echo the value: {message}");
+                }
+                other => panic!("Firecracker must refuse {value:?} typed, got {other:?}"),
+            }
+            for shape in [GuestCmdlineShape::MacOsVm, GuestCmdlineShape::WindowsVm] {
+                let line = guest_kernel_cmdline(shape, &spec, GuestChannels::default())
+                    .unwrap_or_else(|e| panic!("{shape:?} carries {value:?}: {e:?}"));
+                assert!(line.contains(&format!("GIT_AUTHOR_NAME={value}")), "{line}");
+            }
+        }
     }
 
     /// The agent channel's env appears exactly once even when the spec

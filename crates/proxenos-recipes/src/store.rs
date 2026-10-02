@@ -101,6 +101,8 @@ impl RecipeStore {
     /// where it would be used.
     pub async fn insert_recipe(&self, r: &HarnessRecipe) -> Result<(), RecipeError> {
         r.network_policy.check_mesh_shape()?;
+        // The guest-path rules' writer door, by the same reasoning.
+        r.check_guest_mount_paths()?;
         let blob = encode_recipe(r)?;
         let now = now_ts()?;
         sqlx::query(
@@ -160,6 +162,7 @@ impl RecipeStore {
         // The shape rule's other writer door (P5-1a): the new shape is
         // checked before it replaces anything.
         new.network_policy.check_mesh_shape()?;
+        new.check_guest_mount_paths()?;
         let blob = encode_recipe(new)?;
         let now = now_ts()?;
         sqlx::query(
