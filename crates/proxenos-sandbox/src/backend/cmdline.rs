@@ -217,10 +217,13 @@ pub(crate) fn guest_env_literals(
 /// dir every VM sandbox gets as this backend's OWN tmpfs (the
 /// `proxenos.tmpfs.<i>` token `create()` synthesizes, mounted over the
 /// rootdisk's baked empty dir). It is RW for PID 1 — the RW rights are
-/// `AccessFs::from_all` — because the entrypoint must `bind(2)` the agent
-/// socket there (`MAKE_SOCK`) and write the delivered SSH client files
-/// (`MAKE_REG`, `WRITE_FILE`, the temp+rename). Unconditional, like the
-/// tmpfs itself.
+/// `AccessFs::from_all` less the two device-node rights — because the
+/// entrypoint must `bind(2)` the agent socket there (`MAKE_SOCK`) and write
+/// the delivered SSH client files (`MAKE_REG`, `WRITE_FILE`, the
+/// temp+rename). Unconditional, like the tmpfs itself. `/tmp` follows on
+/// the same terms (the backend's own tmpfs, [`GUEST_TMP_DIR`]) unless a
+/// spec mount is at or under `/tmp` ([`mounts_at_or_under_guest_tmp`]), in
+/// which case each such mount's entry names its own path.
 ///
 /// RO is always non-empty (`/`), so the entrypoint's env-gated landlock pass
 /// always arms. The AVF/HCS backends emit neither var, keeping their
@@ -246,6 +249,9 @@ pub(crate) fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
         })
         .collect();
     rw.push(PathBuf::from(super::GUEST_RUN_DIR));
+    if !mounts_at_or_under_guest_tmp(&spec.mounts) {
+        rw.push(PathBuf::from(GUEST_TMP_DIR));
+    }
     let join = |paths: &[PathBuf]| {
         paths
             .iter()
@@ -259,6 +265,43 @@ pub(crate) fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
     ]
 }
 
+/// The Firecracker guest's `/tmp`. The rootdisk is read-only (`EROFS`), so
+/// without a tmpfs here nothing in the guest can create a file or socket in
+/// `/tmp` — tmux's server socket (`sandbox attach --tmux`) among them. The
+/// container tier mounts a `/tmp` tmpfs in its OCI spec; this is that
+/// tmpfs on this tier, mounted by the same pre-MAC prelude as the run dir.
+/// The AVF and HCS guests do not get one (AVF's tmux socket lives in its
+/// writable `/run`).
+pub(crate) const GUEST_TMP_DIR: &str = "/tmp";
+
+/// The `/tmp` tmpfs's `size=` on both Linux tiers (this tier's prelude
+/// token, the container tier's OCI mount): half the sandbox's memory,
+/// which is what the kernel gives an unsized tmpfs, with a 1 MiB floor
+/// (`size=0` would mean unlimited). Stated rather than assumed: here the
+/// guest's RAM bounds it, on the container tier the memory cgroup does,
+/// and there tmpfs pages outlive an OOM kill until destroy, so half the
+/// limit is all `/tmp` can hold onto. Allocated lazily, like every tmpfs.
+pub(crate) fn guest_tmp_tmpfs_bytes(memory_bytes: u64) -> u64 {
+    (memory_bytes / 2).max(1 << 20)
+}
+
+/// Whether a spec mount (a tmpfs, or a Bind of either mode) is at or under
+/// `/tmp`. Then the platform's `/tmp` stays out of the landlock RW set on
+/// both Linux tiers: a `/tmp` rule would cover every mount beneath it
+/// (landlock rules are a union down the hierarchy), and each of those
+/// names its own path instead. On this tier the backend's `/tmp` tmpfs is
+/// not added either: mounted after the spec's mounts, it would hide them.
+///
+/// Lexical, by path component (`/tmpdata` is not under `/tmp`). It does
+/// not fold `..`: it relies on the create doors' guest-path validation
+/// refusing a path not in normal form, so `/etc/../tmp` never gets here.
+pub(crate) fn mounts_at_or_under_guest_tmp(mounts: &[Mount]) -> bool {
+    mounts.iter().any(|m| match m {
+        Mount::Tmpfs { guest, .. } | Mount::Bind { guest, .. } => guest.starts_with(GUEST_TMP_DIR),
+        _ => false,
+    })
+}
+
 /// A writable `Bind` the Firecracker tier serves as a 9p share: its share
 /// index (the port offset and the `proxenos_share_<i>` aname) and host root.
 pub(crate) type P9Share = (usize, PathBuf);
@@ -268,14 +311,17 @@ pub(crate) type P9Share = (usize, PathBuf);
 ///
 /// A writable Bind is `proxenos.mount9p.<i>=<port>:proxenos_share_<i>:<guest>:rw`,
 /// a tmpfs `proxenos.tmpfs.<n>=<guest>:<size>`; the channel directives emit
-/// nothing. The guest run dir's tmpfs token comes last (gortyn/3.3: platform
-/// plumbing, never recipe content). Refuses, typed, a read-only Bind, more
+/// nothing. The guest run dir's tmpfs token comes after the spec's (gortyn/3.3:
+/// platform plumbing, never recipe content), then the guest `/tmp` tmpfs
+/// ([`GUEST_TMP_DIR`]) unless a spec mount is at or under `/tmp`
+/// ([`mounts_at_or_under_guest_tmp`]). Refuses, typed, a read-only Bind, more
 /// than [`MAX_P9_SHARES`] shares, and any writable share when
 /// `landlock_for_shares` is false — the per-thread landlock restriction is
 /// the share server's SOLE filesystem-confinement boundary, so a host that
 /// cannot arm it is refused rather than served unconfined.
 pub(crate) fn firecracker_mount_tokens(
     mounts: &[Mount],
+    memory_bytes: u64,
     landlock_for_shares: bool,
 ) -> Result<(Vec<String>, Vec<P9Share>), SandboxError> {
     let mut mount_tokens: Vec<String> = Vec::new();
@@ -336,6 +382,13 @@ pub(crate) fn firecracker_mount_tokens(
         }
     }
     mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
+    if !mounts_at_or_under_guest_tmp(mounts) {
+        mount_tokens.push(format!(
+            "proxenos.tmpfs.{}={GUEST_TMP_DIR}:{}",
+            tmpfs_n + 1,
+            guest_tmp_tmpfs_bytes(memory_bytes)
+        ));
+    }
     Ok((mount_tokens, p9_shares))
 }
 
@@ -486,7 +539,9 @@ pub fn guest_kernel_cmdline(
     super::validate_guest_mount_paths(&spec.mounts)?;
     let (literal_env, _) = guest_env_literals(shape, spec, channels)?;
     let mount_tokens = match shape {
-        GuestCmdlineShape::Firecracker => firecracker_mount_tokens(&spec.mounts, true)?.0,
+        GuestCmdlineShape::Firecracker => {
+            firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true)?.0
+        }
         GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
         GuestCmdlineShape::WindowsVm => {
             crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT)?.0
@@ -623,12 +678,14 @@ mod tests {
         let fc = guest_kernel_cmdline(GuestCmdlineShape::Firecracker, &spec, EGRESS_AND_INFERENCE)
             .unwrap();
         assert!(fc.contains(" proxenos.seccomp=allowlist "));
-        assert!(fc.contains("PROXENOS_LANDLOCK_RW_PATHS=/workspace:/harness:/run/proxenos"));
-        assert!(fc.ends_with(
+        assert!(fc.contains("PROXENOS_LANDLOCK_RW_PATHS=/workspace:/harness:/run/proxenos:/tmp"));
+        assert!(fc.ends_with(&format!(
             "proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw \
              proxenos.mount9p.1=52004:proxenos_share_1:/harness:rw \
-             proxenos.tmpfs.0=/run/proxenos:16785408"
-        ));
+             proxenos.tmpfs.0=/run/proxenos:16785408 \
+             proxenos.tmpfs.1=/tmp:{}",
+            guest_tmp_tmpfs_bytes(spec.limits.memory_bytes)
+        )));
 
         let win = guest_kernel_cmdline(GuestCmdlineShape::WindowsVm, &spec, EGRESS_AND_INFERENCE)
             .unwrap();
@@ -751,7 +808,9 @@ mod tests {
                 ] {
                     let tokens = match shape {
                         GuestCmdlineShape::Firecracker => {
-                            firecracker_mount_tokens(&spec.mounts, true).unwrap().0
+                            firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true)
+                                .unwrap()
+                                .0
                         }
                         GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
                         GuestCmdlineShape::WindowsVm => {
@@ -818,7 +877,9 @@ mod tests {
         ] {
             let tokens = match shape {
                 GuestCmdlineShape::Firecracker => {
-                    firecracker_mount_tokens(&spec.mounts, true).unwrap().0
+                    firecracker_mount_tokens(&spec.mounts, spec.limits.memory_bytes, true)
+                        .unwrap()
+                        .0
                 }
                 GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
                 GuestCmdlineShape::WindowsVm => {
@@ -1035,5 +1096,90 @@ mod tests {
                 crate::agent::AGENT_GUEST_SOCKET
             )]
         );
+    }
+
+    /// The Firecracker guest's `/tmp` tmpfs: added after the run dir unless
+    /// a spec mount is at or under `/tmp` (a tmpfs or a writable Bind, any of
+    /// which the platform tmpfs would hide), sized at half the guest's RAM
+    /// with a floor so it is never `size=0` (unlimited).
+    #[test]
+    fn firecracker_tmp_tmpfs_table() {
+        let run_dir = |i: usize| super::super::guest_run_dir_tmpfs_token(i);
+        let mib = 1u64 << 20;
+        let rows: Vec<(&str, Vec<Mount>, u64, Vec<String>)> = vec![
+            (
+                "no mounts: the run dir, then /tmp at half of 256 MiB",
+                vec![],
+                256 * mib,
+                vec![run_dir(0), format!("proxenos.tmpfs.1=/tmp:{}", 128 * mib)],
+            ),
+            (
+                "a spec tmpfs elsewhere shifts both indices",
+                vec![Mount::Tmpfs {
+                    guest: PathBuf::from("/scratch"),
+                    size_bytes: mib,
+                }],
+                64 * mib,
+                vec![
+                    format!("proxenos.tmpfs.0=/scratch:{mib}"),
+                    run_dir(1),
+                    format!("proxenos.tmpfs.2=/tmp:{}", 32 * mib),
+                ],
+            ),
+            (
+                "a spec tmpfs at /tmp: no second one",
+                vec![Mount::Tmpfs {
+                    guest: PathBuf::from("/tmp"),
+                    size_bytes: mib,
+                }],
+                64 * mib,
+                vec![format!("proxenos.tmpfs.0=/tmp:{mib}"), run_dir(1)],
+            ),
+            (
+                "a writable Bind at /tmp/ (trailing slash): no tmpfs over it",
+                vec![Mount::Bind {
+                    host: PathBuf::from("/srv/t"),
+                    guest: PathBuf::from("/tmp/"),
+                    readonly: false,
+                }],
+                64 * mib,
+                vec![
+                    "proxenos.mount9p.0=52003:proxenos_share_0:/tmp/:rw".to_string(),
+                    run_dir(0),
+                ],
+            ),
+            (
+                "a tiny guest still gets a bounded /tmp, never size=0",
+                vec![],
+                1,
+                vec![run_dir(0), format!("proxenos.tmpfs.1=/tmp:{mib}")],
+            ),
+            (
+                "a spec mount under /tmp: no /tmp tmpfs over it",
+                vec![Mount::Tmpfs {
+                    guest: PathBuf::from("/tmp/work"),
+                    size_bytes: mib,
+                }],
+                64 * mib,
+                vec![format!("proxenos.tmpfs.0=/tmp/work:{mib}"), run_dir(1)],
+            ),
+            (
+                "a sibling sharing the prefix is not under /tmp",
+                vec![Mount::Tmpfs {
+                    guest: PathBuf::from("/tmpdata"),
+                    size_bytes: mib,
+                }],
+                64 * mib,
+                vec![
+                    format!("proxenos.tmpfs.0=/tmpdata:{mib}"),
+                    run_dir(1),
+                    format!("proxenos.tmpfs.2=/tmp:{}", 32 * mib),
+                ],
+            ),
+        ];
+        for (label, mounts, memory, want) in rows {
+            let (tokens, _) = firecracker_mount_tokens(&mounts, memory, true).unwrap();
+            assert_eq!(tokens, want, "{label}");
+        }
     }
 }

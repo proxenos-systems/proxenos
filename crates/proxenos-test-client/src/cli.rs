@@ -262,6 +262,24 @@ fn canonical_device_uuid(raw: &str) -> Result<String, String> {
     }
 }
 
+/// A tmux session name, which lands in the server socket's name
+/// (`/run/proxenos-tmux-<name>.sock` in the macOS guest, the label
+/// `proxenos-<name>` on Linux): 1-32 characters of `[A-Za-z0-9_-]`, so it
+/// cannot leave that directory or collide with a dotfile.
+/// Refused at parse time, before the client opens a socket.
+#[cfg(unix)]
+fn tmux_session_name(raw: &str) -> Result<String, String> {
+    let ok = (1..=32).contains(&raw.len())
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if ok {
+        Ok(raw.to_owned())
+    } else {
+        Err("a session name is 1-32 characters of [A-Za-z0-9_-] (it names a socket path)".into())
+    }
+}
+
 #[derive(Debug, Subcommand)]
 pub enum CredCommand {
     /// Enroll a new credential. Reads the secret from stdin via
@@ -405,23 +423,84 @@ pub enum SandboxCommand {
     /// local terminal goes raw and the connection mode-switches into
     /// the PTY relay after the daemon's OK; Ctrl-C is byte 0x03 to
     /// the guest, and the session ends when the command exits (e.g.
-    /// `exit` in a shell). Unix-only (termios raw mode); Windows ConPTY
-    /// attach is a later milestone.
+    /// `exit` in a shell). Each attach starts a FRESH process: closing
+    /// the terminal hangs it up (SIGHUP); there is no reattach
+    /// (docs/future/0019) except through `--tmux`. Unix-only (termios
+    /// raw mode); Windows ConPTY attach is a later milestone.
+    ///
+    /// Typed at the start of a line (as in ssh), `~.` detaches — the
+    /// connection closes, which hangs the program up like closing the
+    /// terminal — and `~~` sends one `~`; only when stdin is a terminal.
+    /// On the way out the client resets the terminal modes a full-screen
+    /// program leaves on (mouse, bracketed paste, alternate screen, keypad,
+    /// colors). Exit status: the program's own, 128+N if signal N killed
+    /// it, 255 if the session ended without one (detached, the connection
+    /// failed, or a signal ended the client); the printed record says why.
     #[cfg(unix)]
     Attach {
-        sandbox_id: String,
-        /// CapabilityId of the `SandboxExec` cap covering the sandbox.
+        /// The sandbox: its UUID, a unique UUID prefix (4+ hex chars),
+        /// its exact name, or the name it was launched under (`hermes-fn`
+        /// for `hermes-fn-8f314de0`). Only running sandboxes match; an
+        /// ambiguous target lists the candidates.
+        sandbox: String,
+        /// CapabilityId of a `SandboxExec` cap covering the sandbox. Each
+        /// invocation is a fresh session, so only a capability bound to the
+        /// user (`cap issue --binding user`) can work here. Normally
+        /// omitted: the client then mints its own, scoped to exactly this
+        /// sandbox's name and bound to this session (revoked when the
+        /// client exits) — what the app's terminal pane does. No new
+        /// authority: the daemon checks ownership and the exec capability
+        /// exactly as before.
         #[arg(long)]
-        exec_cap: String,
-        /// argv; pass repeatedly. The first entry is the program.
-        #[arg(long = "arg", required = true)]
+        exec_cap: Option<String>,
+        /// argv; pass repeatedly. The first entry is the program. Default:
+        /// `/bin/sh`.
+        #[arg(long = "arg")]
         argv: Vec<String>,
+        /// Run (or rejoin) a tmux session instead: `--tmux` for session
+        /// "main", `--tmux=NAME` for another (1-32 of [A-Za-z0-9_-]).
+        /// Closing the terminal then only detaches, and the next `--tmux`
+        /// attach rejoins it. tmux ships in the macOS, Linux container and
+        /// Linux micro-VM guests; a Windows (HCS) sandbox refuses --tmux
+        /// before anything is minted. Note what it changes:
+        /// closing the terminal no longer stops what runs inside — Destroy
+        /// or the wall clock does — and any process in the sandbox can
+        /// drive the session. Copy-mode copies reach your clipboard only
+        /// with --raw-output: tmux sends them to your terminal as OSC 52,
+        /// which the output filter drops.
+        #[arg(
+            long,
+            value_name = "SESSION",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "main",
+            value_parser = tmux_session_name,
+            conflicts_with = "argv"
+        )]
+        tmux: Option<String>,
         /// Extra literal env (KEY=VALUE); pass repeatedly.
         #[arg(long = "env")]
         env: Vec<String>,
         /// Working directory inside the sandbox.
         #[arg(long, default_value = "")]
         cwd: String,
+        /// The guest PTY's `TERM`. Default: yours, except Ghostty's and
+        /// kitty's `xterm-*` names, which no Debian package carries and
+        /// which are sent as `xterm-256color`. (`--env TERM=` cannot do
+        /// this: the daemon sets TERM after the env.) Every Unix guest has
+        /// `ghostty` and `kitty` entries: `--term ghostty` uses them.
+        #[arg(long, value_name = "TERM")]
+        term: Option<String>,
+        /// Write the sandbox's output to the terminal unfiltered. By
+        /// default the client drops the escape sequences that make a
+        /// terminal act on the HOST — clipboard writes (OSC 52 and kin),
+        /// file transfer, desktop notifications, kitty graphics and every
+        /// other APC/PM/SOS string, tmux passthrough, iTerm2's tmux
+        /// integration, kitty remote control, C1 controls in any encoding,
+        /// malformed UTF-8 — because the program in the sandbox is
+        /// untrusted. Inline images need this flag.
+        #[arg(long, default_value_t = false)]
+        raw_output: bool,
     },
     /// Send a signal to a sandbox.
     Signal {
@@ -1839,6 +1918,126 @@ mod tests {
                 assert!(matches!(class, ClassArg::Large));
             }
             other => panic!("expected Pool Class Set, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    fn parse_attach(extra: &[&str]) -> Result<SandboxCommand, clap::Error> {
+        let mut argv = vec!["proxenos-test-client", "sandbox", "attach"];
+        argv.extend_from_slice(extra);
+        Args::try_parse_from(argv).map(|a| match a.command {
+            Command::Sandbox(cmd) => cmd,
+            other => panic!("expected Sandbox, got {other:?}"),
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attach_needs_no_exec_cap_or_argv() {
+        match parse_attach(&["hermes-fn"]).unwrap() {
+            SandboxCommand::Attach {
+                sandbox,
+                exec_cap,
+                argv,
+                tmux,
+                raw_output,
+                ..
+            } => {
+                assert_eq!(sandbox, "hermes-fn");
+                assert_eq!(exec_cap, None);
+                assert!(argv.is_empty());
+                assert_eq!(tmux, None);
+                assert!(!raw_output, "the output filter is on by default");
+            }
+            other => panic!("expected Attach, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attach_tmux_session_defaults_to_main() {
+        let bare = parse_attach(&["sbx", "--tmux"]).unwrap();
+        assert!(matches!(bare, SandboxCommand::Attach { tmux: Some(ref s), .. } if s == "main"));
+        let named = parse_attach(&["sbx", "--tmux=work"]).unwrap();
+        assert!(matches!(named, SandboxCommand::Attach { tmux: Some(ref s), .. } if s == "work"));
+    }
+
+    /// `--tmux` takes its name only with `=`, so a sandbox after it is the
+    /// positional, not the session.
+    #[cfg(unix)]
+    #[test]
+    fn attach_tmux_does_not_swallow_the_sandbox() {
+        match parse_attach(&["--tmux", "mybox"]).unwrap() {
+            SandboxCommand::Attach { sandbox, tmux, .. } => {
+                assert_eq!(sandbox, "mybox");
+                assert_eq!(tmux.as_deref(), Some("main"));
+            }
+            other => panic!("expected Attach, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attach_tmux_refuses_a_session_name_that_could_leave_run() {
+        let long = format!("--tmux={}", "x".repeat(33));
+        for bad in [
+            "--tmux=",
+            "--tmux=../x",
+            "--tmux=a/b",
+            "--tmux=a b",
+            "--tmux=sémi",
+            &long,
+        ] {
+            let err = parse_attach(&["sbx", bad]).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::ValueValidation,
+                "{bad:?}"
+            );
+        }
+        assert!(parse_attach(&["sbx", "--tmux=Work_1-2"]).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attach_term_overrides_the_request() {
+        match parse_attach(&["sbx", "--term", "ghostty"]).unwrap() {
+            SandboxCommand::Attach { term, .. } => assert_eq!(term.as_deref(), Some("ghostty")),
+            other => panic!("expected Attach, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attach_tmux_conflicts_with_argv() {
+        let err = parse_attach(&["sbx", "--tmux", "--arg", "/bin/sh"]).unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attach_keeps_explicit_exec_cap_and_raw_output() {
+        match parse_attach(&[
+            "sbx",
+            "--exec-cap",
+            "cap-1",
+            "--raw-output",
+            "--arg",
+            "bash",
+        ])
+        .unwrap()
+        {
+            SandboxCommand::Attach {
+                exec_cap,
+                raw_output,
+                argv,
+                ..
+            } => {
+                assert_eq!(exec_cap.as_deref(), Some("cap-1"));
+                assert!(raw_output);
+                assert_eq!(argv, vec!["bash"]);
+            }
+            other => panic!("expected Attach, got {other:?}"),
         }
     }
 

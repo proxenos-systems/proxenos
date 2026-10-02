@@ -77,6 +77,20 @@ ENV DEBIAN_FRONTEND=noninteractive
 # /run/proxenos/agent.sock → vsock 52007 → the daemon's agent door
 # (ADR 0037); the same package the Linux base image ships at 3.2.
 #
+# `tmux` (the cli-attach change): `sandbox attach --tmux` starts or rejoins
+# a named session, so closing the operator's terminal detaches instead of
+# hanging the work up (an attach is otherwise a fresh process that SIGHUP
+# ends; no PTY reattach, docs/future/0019). The client puts the server
+# socket directly in /run (`-S /run/proxenos-tmux-<session>.sock`): `/` and
+# `/tmp` are read-only here, and of the guest's two tmpfs mounts /run is the
+# writable one (/run/proxenos is the platform's; docs/future/0151).
+# `ncurses-term`: the CLI forwards the host's $TERM, and ncurses-base
+# carries only the common entries; terminals such as alacritty or wezterm
+# need this package's terminfo for tmux and full-screen programs to start.
+# It also ships `ghostty`, `kitty` and `kitty-direct`, but not the
+# `xterm-ghostty`/`xterm-kitty` names those terminals set, which the CLI
+# sends as `xterm-256color` (`--term ghostty` picks the real entry here).
+#
 # `--no-install-recommends` keeps the other recommended packages
 # (firmware blobs, busybox-init, etc.) out — saves ~40MB.
 RUN apt-get update \
@@ -87,10 +101,14 @@ RUN apt-get update \
         curl \
         git \
         openssh-client \
+        tmux \
+        ncurses-term \
  && rm -rf /var/lib/apt/lists/*
 
 # Git's SSH transport must be runnable in the packaged rootfs.
 RUN ssh -V
+# The attach session manager must be runnable too.
+RUN tmux -V
 
 # gortyn/3.3 (ADR 0037 clause 4, the VM-tier realization): route every
 # OpenSSH client through the per-sandbox stanza. On the container tier

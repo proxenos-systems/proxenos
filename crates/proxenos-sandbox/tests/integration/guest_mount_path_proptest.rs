@@ -152,9 +152,15 @@ fn path_copies(shape: GuestCmdlineShape) -> usize {
 
 /// Path admission and line capacity are independent. Within the budget,
 /// both readers see exactly one tmpfs token and Firecracker has one RW entry.
+///
+/// Firecracker's own `/tmp` tmpfs, and its RW entry, are left out when the
+/// caller's mount is at or under `/tmp`, so the line is measured against a
+/// reference path on the same side of that line.
 fn assert_rides_as_one_item(path: &str, shape: GuestCmdlineShape) -> Result<(), TestCaseError> {
-    let short_len = tmpfs_line(shape, "/a").unwrap().len();
-    let expected_len = short_len + path_copies(shape) * (path.len() - 2);
+    let under_tmp = Path::new(path).starts_with("/tmp");
+    let reference = if under_tmp { "/tmp" } else { "/a" };
+    let short_len = tmpfs_line(shape, reference).unwrap().len();
+    let expected_len = short_len + path_copies(shape) * (path.len() - reference.len());
     let result = tmpfs_line(shape, path);
     if expected_len > shape.cmdline_ceiling() {
         let expected = format!(
@@ -194,18 +200,24 @@ fn assert_rides_as_one_item(path: &str, shape: GuestCmdlineShape) -> Result<(), 
             .split(':')
             .filter(|entry| !entry.is_empty())
             .collect();
-        prop_assert_eq!(rw, vec![path, "/run/proxenos"]);
+        let mut expected_rw = vec![path, "/run/proxenos"];
+        if !under_tmp {
+            expected_rw.push("/tmp");
+        }
+        prop_assert_eq!(rw, expected_rw);
     }
     let tmpfs: Vec<&&str> = tokens
         .iter()
         .filter(|t| t.starts_with("proxenos.tmpfs."))
         .collect();
-    // Firecracker and AVF append their run-dir tmpfs; the HCS translator
-    // carries only the caller's tmpfs here.
-    let expected_tmpfs = if shape == GuestCmdlineShape::WindowsVm {
-        1
-    } else {
-        2
+    // Firecracker and AVF append their run-dir tmpfs, and Firecracker its
+    // `/tmp` tmpfs unless the caller's mount displaces it; the HCS
+    // translator carries only the caller's tmpfs here.
+    let expected_tmpfs = match shape {
+        GuestCmdlineShape::WindowsVm => 1,
+        GuestCmdlineShape::MacOsVm => 2,
+        GuestCmdlineShape::Firecracker if under_tmp => 2,
+        GuestCmdlineShape::Firecracker => 3,
     };
     prop_assert_eq!(tmpfs.len(), expected_tmpfs, "{:?}", tmpfs);
     let expected_token = format!("proxenos.tmpfs.0={path}:{}", 1u64 << 20);
@@ -250,6 +262,22 @@ fn long_paths_obey_the_path_limit_and_cmdline_budget_independently() {
                     matches!(tmpfs_line(shape, &path), Err(SandboxError::FeatureUnsupported(message)) if message == refusal)
                 );
             }
+        }
+    }
+}
+
+/// The clean-path generator rarely spells `tmp`, so the oracle's under-`/tmp`
+/// side is pinned here on every shape.
+#[test]
+fn a_path_at_or_under_tmp_rides_as_one_item() {
+    for shape in [
+        GuestCmdlineShape::Firecracker,
+        GuestCmdlineShape::MacOsVm,
+        GuestCmdlineShape::WindowsVm,
+    ] {
+        for path in ["/tmp", "/tmp/a", "/tmpdata"] {
+            assert_eq!(check_guest_mount_path(Path::new(path)), Ok(()));
+            assert_rides_as_one_item(path, shape).unwrap();
         }
     }
 }

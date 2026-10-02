@@ -316,6 +316,120 @@ ids, the entrypoint, and the prost-encoded setup `ExecutionReportProto`.
 operator surface (the `pool`/`backend` subcommand precedent; each invocation
 auto-discovers the session's `recipe_manage` capability).
 
+### A terminal on a running sandbox: `sandbox attach`
+
+`proxenos-test-client sandbox attach <sandbox>` opens the same interactive PTY
+the app's terminal pane does (tag 91), in the terminal you run it from:
+
+```
+proxenos-test-client sandbox attach hermes-fn          # a shell (/bin/sh)
+proxenos-test-client sandbox attach 3e40 --arg hermes  # a program, by id prefix
+proxenos-test-client sandbox attach hermes-fn --tmux   # start or rejoin tmux session "main"
+proxenos-test-client sandbox attach --tmux=work hermes-fn  # session "work"
+```
+
+- **The target** is a UUID, a unique UUID prefix (4+ hex characters), the
+  exact name, or the name the sandbox was launched under: the backends name a
+  sandbox `<name>-<first 8 of its id>` (`hermes-fn-8f314de0` for a
+  `hermes-fn` launch), so `hermes-fn` finds it when no sandbox is named
+  `hermes-fn` exactly and no id starts with it. More than one match lists the
+  candidates and asks for an id. Before anything else the client prints
+  `attaching to <id> (<name>)` to stderr: a short prefix or a launch name can
+  match a sandbox other than the one you meant.
+- **No capability to pass.** The client mints its own `SandboxExec`, scoped to
+  exactly that sandbox's name and bound to its own session, so it is revoked
+  when the client exits (a crashed daemon leaves it unrevoked, though no later
+  session can use it: `future/0175`); the app's pane does the same. It adds
+  no authority:
+  the session already holds the owner's `CapabilityIssue` (ADR 0007 D2), and
+  the daemon still checks that the caller owns the sandbox, then the exec
+  capability, before the mode switch. It replaces the old workaround of
+  minting a user-bound exec capability (`cap issue --binding user`), which
+  outlived the client; `--exec-cap` still takes one, and only a user-bound
+  capability can work there, since each invocation is a fresh session. Two
+  edges: the capability is scoped by NAME, so it would also cover another of
+  the same user's sandboxes with the identical name (the app's and `recipe
+  launch`'s are scoped the same way; the id suffix makes that one sandbox in
+  practice), and the client refuses to mint for a name the lattice treats as
+  a wildcard (`*`, `**`, `…/**`). That refusal is defense in depth: every
+  backend appends `-<8 hex>` to a sandbox's name, so no running sandbox can
+  carry such a name today. That the lattice reads `*` inside a name, `?` and
+  `[…]` literally, which both minting sites (this client and the app's
+  `attach.rs`) rely on, is pinned by
+  `sandbox_exec_names_are_literal_except_the_wildcards`.
+- **Each attach is a fresh process.** Closing the terminal hangs it up
+  (SIGHUP); there is no reattach (`docs/future/0019`). `--tmux` (session
+  `main`) or `--tmux=NAME` is the way around it on the macOS, Linux container
+  and Linux micro-VM tiers, whose guest images ship tmux (and `ncurses-term`):
+  closing the terminal then only detaches, and the next attach with the same
+  session rejoins the same shell. Every guest root is read-only, so the server
+  socket goes in the tier's writable tmpfs, and the client picks it from the
+  sandbox's kind. On Linux it names the server `-L proxenos-<NAME>`, so tmux
+  keeps the socket in its own `/tmp/tmux-<uid>/`, which it creates 0700 and
+  checks for owner and mode before use; that `/tmp` is the container tier's
+  OCI tmpfs (writable since #459: landlock had kept it read-only) or the
+  Firecracker guest's backend tmpfs, each at half the sandbox's memory and
+  absent from landlock's write set when the recipe mounts anything at or
+  under `/tmp`. In the AVF guest, where `/` and `/tmp` are read-only
+  (`future/0151`), it is `-S /run/proxenos-tmux-<NAME>.sock` (of the two
+  tmpfs mounts there `/run` is the writable one, `/run/proxenos` the
+  platform's). Every guest runs its execs as one uid (root), so the workload
+  shares that directory with you and can pre-create the socket a later
+  attach rejoins. The Windows
+  (HCS) guest has no tmux; `--tmux` is refused there before anything is
+  minted. The client runs `tmux -u` and sends `LANG=C.UTF-8` unless you set
+  LANG, so tmux draws UTF-8 rather than `_`. Two things change with tmux:
+  closing the terminal no longer stops what runs inside — Destroy or the wall
+  clock does — and any process in the sandbox can drive the session
+  (`send-keys`), so a pane is not isolated from the agent. Copy-mode copies
+  reach your clipboard only under `--raw-output`: tmux sends them to your
+  terminal as OSC 52, which the output filter drops.
+- **Leaving.** Type `~.` at the start of a line (as in ssh) to detach: the
+  connection closes, which hangs the program up exactly as closing the
+  terminal does (`~~` sends one `~`; only when stdin is a terminal). On every
+  exit the client resets the terminal modes a full-screen program leaves on —
+  alternate screen (only if it was left on), mouse reporting, focus events,
+  bracketed paste, kitty keyboard flags, modifyOtherKeys, cursor and keypad
+  modes, colors, an open hyperlink, the character set — before it restores
+  the line discipline, also under `--raw-output`. A SIGTERM, SIGINT, SIGHUP or
+  SIGQUIT sent to the client ends the session the same way rather than
+  leaving the terminal raw. The exit status is the program's own, 128+N if
+  signal N killed it, and 255 if the session ended without one (detached, a
+  signal, a failed connection); the printed JSON carries the reason. Piped
+  (non-terminal) input ends with a ^D, so a shell reading it exits.
+- **The output is filtered.** The sandbox's bytes reach your terminal
+  emulator, and the program writing them is untrusted. The client drops:
+  clipboard access (OSC 52, kitty's 5522); file transfer (iTerm2's OSC 1337,
+  kitty's 5113); desktop notifications (OSC 9 — ConEmu's `9;4` progress with
+  it — 99, 777); every APC, PM and SOS string, which takes kitty's graphics
+  protocol with it (it can make kitty, Ghostty, WezTerm and Konsole read a
+  HOST file by a path the sandbox names); tmux's passthrough wrapper (a DCS
+  whose final byte is `t` and body starts `mux;`, whatever parameters precede
+  it); iTerm2's tmux integration (every DCS whose final byte is `p`, which
+  takes ReGIS and DECRSTS with it); kitty's own DCS family, remote control
+  included (`@kitty-…`); C1 controls in any encoding (raw 8-bit or
+  UTF-8-encoded, e.g. `C2 9D`); and malformed UTF-8 (overlongs, stray bytes,
+  cut-off sequences), so the terminal only ever decodes well-formed text. It
+  reads escapes the way a DEC/VT500 parser does (vte, tmux, xterm): a control
+  character or DEL inside an escape cannot split one, and what is ambiguous
+  between parsers is dropped. A dropped sequence becomes ST (`ESC \`).
+  What still reaches the terminal, the same trust as `ssh` to an untrusted
+  host: titles (and a host tmux's window name), hyperlinks (OSC 8, whose text
+  can lie about its target), the working-directory report (OSC 7, which
+  steers where the terminal opens its next tab), colors, shell-integration
+  marks, CSI sequences, other DCS strings, and whatever parser bugs your
+  emulator has. Inline images need `--raw-output`, which turns the filter off.
+  The app's xterm.js pane loads no clipboard, file or image addon, so it needs
+  none.
+- Unix only (termios raw mode). It forwards `$TERM`, except Ghostty's and
+  kitty's own names, `xterm-ghostty` and `xterm-kitty`: trixie's
+  `ncurses-term` (in every Unix guest image) ships `ghostty`, `kitty` and
+  `kitty-direct` but neither `xterm-*` alias, so they are sent as
+  `xterm-256color`. `--term` sets the guest's TERM outright (`--term
+  ghostty`); `--env TERM=` cannot, because the daemon sets TERM after the
+  env. The window size is read from stdin (or the controlling terminal), so
+  `attach … | tee log` sizes the guest right.
+
 ## The seeded defaults (`claude-code`, `pi`, `opencode`)
 
 v1.0 seeds **three** brokered defaults (`proxenos-recipes/src/defaults.rs`) — the
@@ -692,15 +806,15 @@ in. The guest login is a separate grant; the host's stays as it is.
 - Toolchains install into the `harness` folder as userland — rustup (hosts
   `static.rust-lang.org`, `sh.rustup.rs`, `index.crates.io`,
   `static.crates.io`, `*.githubusercontent.com`) and pixi/conda-forge for the
-  C toolchain, `protoc`, z3, libseccomp, dbus, Python, rsync and tmux. The
-  pixi route is unverified.
-- The guest image has no tmux. Closing the terminal pane ends the running
-  `claude` (no PTY reattach, `docs/future/0019`), but the conversation
-  survives: attach again and `/resume` reopens it. What tmux would add is an
-  in-flight turn and split windows. A socket under `TMUX_TMPDIR=/harness` may
-  well work — guest root owns its virtio-fs files (`0:0 700` as created) and
-  a socket binds there — but ssh ControlMaster needs a real tmpfs
-  (`future/0151`).
+  C toolchain, `protoc`, z3, libseccomp, dbus, Python and rsync (tmux is in
+  the macOS guest image). The pixi route is unverified.
+- Closing the terminal pane ends the running `claude` (no PTY reattach,
+  `docs/future/0019`), but the conversation survives: attach again and
+  `/resume` reopens it. To keep an in-flight turn running across a closed
+  terminal, attach from the CLI with `--tmux` and run `claude` inside it
+  (§"A terminal on a running sandbox"); every Unix guest image ships tmux,
+  and on the macOS guest the client puts its socket directly in `/run`, the
+  guest's writable tmpfs (`future/0151`).
 - `remote-gate` runs from a sandbox since gortyn/phase-5
   (§"Declaring a fleet seat"). It needs a hand-written `fleet.env` and a
   staged `rsync` (`future/0163`), and it PASSED `fast` from AVF to odin-dev
