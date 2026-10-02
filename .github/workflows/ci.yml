@@ -742,7 +742,7 @@ jobs:
           git diff --exit-code src/lib/bindings
           # `git diff` misses a binding the export wrote that was never committed.
           untracked="$(git ls-files --others --exclude-standard -- src/lib/bindings)"
-          [ -z "$untracked" ] || { printf 'untracked binding: %s\n' $untracked; exit 1; }
+          [ -z "$untracked" ] || { while IFS= read -r f; do echo "untracked binding: $f"; done <<<"$untracked"; exit 1; }
       - name: Type-check (svelte-check + tsc)
         run: bun run check
       - name: Production build
@@ -1826,6 +1826,8 @@ jobs:
     # throwaway repos under a tempdir, running-script-guard starts real
     # `bash` processes, and the .githooks/commit-msg fixtures ride along
     # (same fail-silent argument: a broken commit-msg hook rejects nothing).
+    # scripts/ci-gate-table.py rides here for the same reason: a ci-gate that
+    # wrongly passes is silent until the run it should have stopped merges.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -1839,6 +1841,8 @@ jobs:
         run: python3 .claude/hooks/running-script-guard.py --test
       - name: commit-msg hook self-test
         run: .githooks/commit-msg --test
+      - name: ci-gate table (scripts/ci-gate-table.py)
+        run: python3 scripts/ci-gate-table.py
 
   fuzz:
     # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):
@@ -1970,3 +1974,50 @@ jobs:
           name: fuzz-artifacts-${{ github.run_id }}
           path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
           if-no-files-found: ignore
+
+  ci-gate:
+    # The one check a merge waits on. A required check that is SKIPPED counts
+    # as passing, so requiring the lanes themselves lets a failed or missing
+    # preflight output skip every lane and still merge green; this job runs
+    # under `always()` and turns that into a red. It also keeps the required
+    # set in one place: a new job joins `needs` here, and
+    # scripts/ci-gate-table.py fails when one is missing.
+    #
+    # The bundle producers stay out (main-only, 60-90 min timeouts): a PR or
+    # queue entry never runs them, and verify-close.sh judges them on the push
+    # run instead.
+    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verdict over every gate job
+        # Every lane must succeed with preflight's `run` exactly "true". The one
+        # exception is preflight's own skip of a post-merge push to main
+        # (`run` exactly "false"), where the PR already tested the tree: there
+        # the lanes behind preflight may be skipped, never failed or cancelled,
+        # and preflight and the guest image still have to succeed.
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
+            ["linux", "macos", "windows", "app", "linux-app-build", "license", "ee",
+             "docs-tracker", "agent-hooks", "fuzz"] as $may_skip
+            | .preflight.outputs.run as $run
+            | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
+            | [ if $run == "true" or $run == "false" then empty
+                else "preflight run output is \($run | tojson), not \"true\" or \"false\"" end,
+                if $run == "false" and ($push_skip | not)
+                then "run=false skips lanes only on a push to main, not \($event) on \($ref)" else empty end,
+                (to_entries[] | select(.value.result != "success")
+                  | select(($push_skip and .value.result == "skipped" and (.key | IN($may_skip[]))) | not)
+                  | "\(.key): \(.value.result)")
+              ] | .[]' <<<"$NEEDS")"
+          if [ -n "$reasons" ]; then
+            while IFS= read -r reason; do echo "::error::ci-gate: $reason"; done <<<"$reasons"
+            exit 1
+          fi
+          echo "ci-gate: green ($EVENT on $REF)"
