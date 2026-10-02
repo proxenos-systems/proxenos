@@ -213,6 +213,19 @@ put wrong-workflow head head1; put wrong-workflow list head1
 job wrong-workflow 9400 macos failure; job wrong-workflow 9401 macos success
 resolve wrong-workflow macos 0 9401/head1 'resolved main HEAD'
 
+scenario multiple-runs
+put multiple-runs head head1; put multiple-runs list $'head1\nprev1'
+# Re-runs retain their ID. Separate pushes can still revisit the same SHA,
+# e.g. main moving away and then back to it; neither run may hide the other.
+{ run_json 9451 completed failure; run_json 9452 completed success; } \
+  | jq -s '{workflow_runs:.}' >"$tmp/multiple-runs/runs.head1"
+job multiple-runs 9451 macos failure; job multiple-runs 9452 macos success
+run multiple-runs prev1 9453 completed success; job multiple-runs 9453 macos success
+resolve multiple-runs macos 0 9452/head1 'resolved main HEAD'
+# If the first run is green, prefer it and never probe the second run.
+job multiple-runs 9451 linux success; : >"$tmp/multiple-runs/joberr.9452"
+resolve multiple-runs linux 0 9451/head1 'resolved main HEAD'
+
 scenario list-unreadable
 put list-unreadable head head1; : >"$tmp/list-unreadable/listfail"
 resolve list-unreadable macos 1 - "cannot list main's recent commits"

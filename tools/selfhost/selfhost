@@ -480,28 +480,32 @@ resolve_latest_run() {
         line="$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${sha}&event=push&branch=main" \
             --jq '.workflow_runs[] | select(.path == ".github/workflows/ci.yml") | [.id, .status, (.conclusion // "")] | @tsv' 2>/dev/null)" \
             || die "cannot read the CI runs for main commit ${sha:0:7} from the GitHub API"
-        line="${line%%$'\n'*}"
         if [ -z "$line" ]; then
             if [ "$sha" = "$head" ]; then head_reason="no push run registered yet"; fi
             continue
         fi
-        IFS=$'\t' read -r run_id run_status _ <<<"$line"
-        job="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/jobs?per_page=100&filter=latest" \
-            --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | (.conclusion // \"\")" 2>/dev/null)" \
-            || die "cannot read the jobs of run ${run_id} from the GitHub API"
-        if [ "$job" = success ]; then
-            LATEST_RUN_ID="$run_id"
-            LATEST_RUN_SHA="$sha"
-            break
-        fi
-        passed=$((passed + 1))
-        if [ "$sha" = "$head" ]; then
-            if [ -z "$job" ]; then
-                head_reason="run ${run_id} is ${run_status} and has no finished proxd-artifact-${os} job (still building, or this platform's producer never ran)"
-            else
-                head_reason="run ${run_id}: proxd-artifact-${os} ${job}"
+        # A re-run keeps its ID, but separate pushes can revisit a SHA.
+        # A failed run must not hide a green build of this SAME commit and
+        # make us install an older commit instead. Keep API order within a SHA.
+        while IFS=$'\t' read -r run_id run_status _; do
+            job="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/jobs?per_page=100&filter=latest" \
+                --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | (.conclusion // \"\")" 2>/dev/null)" \
+                || die "cannot read the jobs of run ${run_id} from the GitHub API"
+            if [ "$job" = success ]; then
+                LATEST_RUN_ID="$run_id"
+                LATEST_RUN_SHA="$sha"
+                break
             fi
-        fi
+            passed=$((passed + 1))
+            if [ "$sha" = "$head" ]; then
+                if [ -z "$job" ]; then
+                    head_reason="run ${run_id} is ${run_status} and has no finished proxd-artifact-${os} job (still building, or this platform's producer never ran)"
+                else
+                    head_reason="run ${run_id}: proxd-artifact-${os} ${job}"
+                fi
+            fi
+        done <<<"$line"
+        if [ -n "$LATEST_RUN_ID" ]; then break; fi
     done <<<"$order"
     [ -n "$LATEST_RUN_ID" ] \
         || die "none of main's newest ${LATEST_WALK_MAX} commits has a push run with a successful proxd-artifact-${os} job (artifacts expire after 14 days; a new platform lane may not have published one yet)"
