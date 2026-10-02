@@ -167,6 +167,14 @@ links here rather than carrying the detail inline.
   drafts remain the filing mirror), and publishing them ahead of the filing would
   be a self-disclosure against absolute-novelty jurisdictions. Owner: counsel +
   DD; verify filed-status as a hard checklist line at the public flip.
+  (9) **Provenance timestamps (added 2026-09-30)** — anchor an independent
+  timestamp on each release tag's commit, and periodically on `main` before the
+  public flip: OpenTimestamps (stamp the commit hash) or an RFC 3161 timestamp
+  authority. Store the proofs in `corporate-records/`, not this repo. At the
+  public flip, request a Software Heritage archive of the repository. Why:
+  commit signatures prove authorship, not time — the dates inside a commit are
+  signer-asserted — and one anchored commit vouches for every commit before it
+  through the hash chain.
   See `docs/architecture/licensing-and-contribution.md`.
 - **Claude Code PR-review Action — billing confirmation (0.8.2; posting fix applied +
   validated 2026-06-17)**: `.github/workflows/claude-code-review.yml` is

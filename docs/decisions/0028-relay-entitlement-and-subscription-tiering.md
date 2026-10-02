@@ -160,6 +160,15 @@ decision 1: a comp is named, per-mesh, operator-signed-off, and time-boxed
 operator-authorized," and the anonymous self-serve machinery decision 1
 descopes stays dead.
 
+> ⚠ **As built (byzantion/10.3–10.4):** the service's routes are
+> `GET /healthz` and `POST /v1/voucher` always, plus `POST /v1/subscribe/nonce`,
+> `POST /v1/subscribe` and `POST /v1/appstore/notifications`, mounted only when
+> the App Store rail is configured (an unconfigured deployment does not have
+> them at all): two routes without the rail and five with it, against the
+> three written above. The no-admin-HTTP-surface property holds: `router()` in
+> `ee/crates/proxenos-entitlementd/src/routes.rs` mounts nothing else, and
+> `comp` remains the on-box CLI writing the store directly.
+
 `future/0039`'s **activation-gate machinery is deliberately NOT built
 here**: the entitlement service IS the entitlement source — self-gating it
 is circular (its "entitlement" is possession of the issuer key and rail

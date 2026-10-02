@@ -30,9 +30,10 @@ An `axum` router (`router()` over `EndpointState`):
 | `POST /v1/embeddings` | Typed not-supported (flavor-correct error; pools are generative-only per the phase-2 filter) |
 | `GET /healthz` | Liveness |
 
-The two flavors map 1:1 onto `ApiFlavor` and become a **routing hard-filter**:
-`/v1/messages` admits `Mlx` (oMLX speaks messages natively) + `Anthropic`
-backends; `/v1/chat/completions` admits `Mlx` + `OpenAiCompatible`. There is
+The two flavors map 1:1 onto `ApiFlavor` and become a **routing hard-filter**
+(`flavor_admits_kind`): the local engines (`Mlx`, `LmStudio`, `Vllm`,
+`LlamaCpp`) are admitted on both; `/v1/messages` adds `Anthropic`, and
+`/v1/chat/completions` adds `OpenAiCompatible` + `OpenAi`. There is
 **no cross-flavor translation in v1** (recorded v1.x): translating streaming
 deltas faithfully is hard, and a half-faithful layer is worse than an honest
 flavor near-miss (`FilterStage::Flavor`).
@@ -66,7 +67,9 @@ sources serve the **same router**, differing only in the
    scoped to this path): any request carrying a browser `Origin`, or a
    non-loopback `Host`, is `403`'d before dispatch, which closes the
    DNS-rebinding-via-browser vector while leaving CLI/SDK harness clients
-   (which send neither a browser `Origin` nor a foreign `Host`) served.
+   (which send neither a browser `Origin` nor a foreign `Host`) served. The
+   operator-facing guide to connecting apps is
+   [`docs/user/local-endpoint.md`](../user/local-endpoint.md).
 2. **The per-sandbox inference channel** (below): each sandbox's accepted
    connections are served through a `ChannelListener` — an
    `axum::serve::Listener` over an mpsc of already-accepted byte streams —
