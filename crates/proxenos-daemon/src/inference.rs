@@ -985,6 +985,36 @@ mod tests {
         }
     }
 
+    /// How long the release assertion below waits for both seats to drop
+    /// their inference connections. Held under the serving seat's idle
+    /// linger (const-asserted), so the serving seat's backstop close cannot
+    /// pass the assertion for a requester that never closed its own.
+    const CONN_RELEASE_WINDOW: Duration = Duration::from_secs(5);
+    const _: () = assert!(
+        CONN_RELEASE_WINDOW.as_secs() < proxenos_mesh::inference::IDLE_CONNECTION_LINGER.as_secs()
+    );
+
+    /// Every request's mesh connection is request-scoped: once no request
+    /// is in flight, BOTH seats' registries must drop back to zero
+    /// inference connections — the dialing seat's (`we_dialed`) and the
+    /// serving seat's (`they_dialed`). Call it BEFORE the teardown cancel,
+    /// which closes every connection and would hide a leftover.
+    async fn assert_inference_conns_released(f: &Fleet) {
+        let started = std::time::Instant::now();
+        loop {
+            let a = f.a.client.registered_connections().await.unwrap();
+            let b = f.b.client.registered_connections().await.unwrap();
+            if a == 0 && b == 0 {
+                return;
+            }
+            assert!(
+                started.elapsed() < CONN_RELEASE_WINDOW,
+                "inference connections left open: dialing seat {a}, serving seat {b}"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     async fn drain(mut body: tokio::sync::mpsc::Receiver<Result<Vec<u8>, String>>) -> Vec<u8> {
         let mut out = Vec::new();
         while let Some(item) = body.recv().await {
@@ -1164,6 +1194,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(f.b.router_state.in_flight(&backend), 0);
+        assert_inference_conns_released(&f).await;
 
         shutdown.cancel();
         f.a.token.cancel();
@@ -1325,6 +1356,9 @@ mod tests {
                 "saturated",
             ]
         );
+        // Six refusals and one served stream: seven dialed connections,
+        // every one closed — a refusal is a request's end too.
+        assert_inference_conns_released(&f).await;
 
         f.a.token.cancel();
         f.b.token.cancel();
@@ -1514,6 +1548,9 @@ mod tests {
                 && f.b.router_state.in_flight(&backend) == 0
                 && f.a.router_state.in_flight(&backend) == 0
             {
+                // The walked-away request's connection is closed too, not
+                // just its stream.
+                assert_inference_conns_released(&f).await;
                 shutdown.cancel();
                 f.a.token.cancel();
                 f.b.token.cancel();
@@ -1600,15 +1637,21 @@ mod tests {
             matches!(&got, Err(A2aCallError::Unreachable(_))),
             "a revoked peer must not redial: {got:?}"
         );
+        // The swept connection is gone from both registries, and the
+        // refused redial registered nothing.
+        assert_inference_conns_released(&f).await;
 
         f.a.token.cancel();
         f.b.token.cancel();
     }
 
-    /// The heartbeat proof: a backend that stays silent PAST the untouched
-    /// ~30 s QUIC idle timeout still serves — `InfProgress` keeps the
-    /// stream alive through the load window. (The slow test in this module
-    /// BY DESIGN: the idle timeout is real and deliberately not shortened.)
+    /// The heartbeat proof: a backend silent for 35 s — past the requester's
+    /// ~30 s first-frame window — still serves, because every `InfProgress`
+    /// resets that window. Without the heartbeats the requester would time
+    /// it out before the header. Despite the name, this is not a QUIC idle-timeout
+    /// test: iroh's 5 s transport keepalive holds a reachable peer's
+    /// connection regardless (gortyn/4.1 P4-8). (The slow test in this module
+    /// BY DESIGN: the window is real and deliberately not shortened.)
     #[tokio::test]
     async fn serve_through_load_survives_the_idle_timeout() {
         const SSE: &[u8] = b"data: slow-ok\n\n";
@@ -1635,10 +1678,11 @@ mod tests {
         assert_eq!(reply.status, 200);
         assert!(
             started.elapsed() >= Duration::from_secs(30),
-            "the fixture must actually cross the idle-timeout window"
+            "the fixture must actually cross the first-frame window"
         );
         let body = drain(reply.body).await;
         assert_eq!(&body[..], SSE);
+        assert_inference_conns_released(&f).await;
 
         f.a.token.cancel();
         f.b.token.cancel();

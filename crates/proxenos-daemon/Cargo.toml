@@ -167,6 +167,11 @@ tokio = { workspace = true, features = ["process"] }
 # feature; dev-only, so the shipped graph is unchanged.
 iroh.workspace = true
 rand_core.workspace = true
+# The two-seat inference rig (src/inference.rs, mesh feature) asserts every
+# request's mesh connection is closed through the supervisor's registry count,
+# which proxenos-mesh exposes only under this test feature. The feature implies
+# nothing, so the no-mesh opt-out's test build still gets an empty crate.
+proxenos-mesh = { workspace = true, features = ["test-registry-count"] }
 # gortyn/4.2 P4-30: the attested slot's invariance twin. In-module rather than
 # `tests/*_proptest.rs` because proxd is a BINARY crate and an integration
 # target cannot construct `KernelAgentHandler`; the table twin sits beside it.

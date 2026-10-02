@@ -40,8 +40,8 @@ so the certs-only re-mint before the certs lapse 2026-10-30 (owed by
 2026-10-23; the four standing grants 2026-12-20) is load-bearing: under `on` a
 lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **60**; workspace version **0.28.0** (the
-gortyn/phase-5 close). Closed phases:
+Registered audit kinds total **60**; workspace version **0.28.1** (a patch:
+the fleet inference connection leak). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
 
@@ -334,9 +334,11 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   fan out to author, integrate into ONE branch; `main` still moves once.
 - **A numbered normative item does not close without a per-item close-text
   line** (what shipped, the deviation, the pinning test *proved to
-  discriminate*). A named test alone is not proof. Mutant-shaped proofs run via
-  `panoptest check integrity-file`; semantic mutations no generator emits stay
-  hand-spliced, observed through the `discriminate` suite.
+  discriminate*); a named test alone is not proof. A measured correction of a
+  fact classifies EVERY prose-sweep hit (`docs/plan-template.md` §Evidence).
+- Mutant-shaped discrimination proofs run via `panoptest check integrity-file`;
+  semantic mutations no generator emits stay hand-spliced, observed through
+  the `discriminate` suite.
 - **Show the commit message for review before running `git commit`**; bodies
   are verbose (what changed, tests, deps, deviations).
 - **Draft commit messages on a local model by default**: the `local-draft`
@@ -346,6 +348,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - Run `/code-review` and other review workflows from an **Opus 5** session
   unless the review is what the budget is for — workflow agents inherit the
   session model (129 security-review agents ran on Fable in 30 days).
+- **Review question for every per-request resource** (connection, stream,
+  task, permit, counter): where is it released on each exit path, and which
+  test pins that release? (`RouterState`'s balance rule, generalized.)
 - One commit per logical unit of work.
 - When compacting, preserve: the active kickoff path, the commit table state,
   modified files, and the gate commands.

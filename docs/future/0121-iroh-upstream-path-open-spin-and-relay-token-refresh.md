@@ -123,6 +123,34 @@ down each such retry burns a new path ID on every held connection (path_id 2,
 Proxenos supplies exactly that shape: 2–3 held connections per peer plus the
 30 s fleet-view pull dial (`crates/proxenos-daemon/src/fleet.rs`).
 
+**Corrected 2026-10-01: the held connections were counted, and there were more
+than 2–3.** Before 0.28.1, every remote inference request left its
+`proxenos/inference/1` connection open on both seats. The dialing seat's held
+count toward a peer it routed inference to therefore grew with every request.
+Counts are from mac-dev's since-start logs in the two evidence folders, with
+ANSI codes stripped:
+
+- **2026-09-18:** 5 `we_dialed` registrations to odin-dev (`718e2d6d`), and no
+  `conn_closed` line anywhere in the log. One of the 5 is the presence
+  connection (02:44:05Z, followed by its `presence_changed … to=up`). The log
+  cannot split the other 4 between inference and the one cached ssh
+  connection, because the line names no kind (`docs/future/0138`). Outbound
+  `connect{alpn=…}` spans to odin-dev show both kinds open later. The capture
+  above counted five lockstep connection IDs.
+- **2026-09-28:** at the 04:42:07Z link drop, 21 `we_dialed` connections to
+  odin-dev were open. All had been registered since the start 29 h earlier, and
+  none had closed. After the presence connection's `keepalive_timeout` at
+  04:43:24Z, 20 non-presence connections remained. One closed at 04:52:16Z.
+  The other 19 closed together at 04:59:48–51Z with
+  `transport_error("timed out")`, alongside the redialed presence connection
+  (20 `conn_closed` lines in that burst).
+
+The leak did not cause the spin. The re-queue in steps 1–2 above does, and any
+fresh dial arms it. The leak compounded it: step 2 multiplies the queue by the
+number of blocked connections K per tick, and step 4 sends one packet per
+connection per queue entry. The counted K toward odin-dev was 5, then 21,
+where 2–3 was assumed.
+
 ### Ruled out (each measured, not argued)
 
 - **IPv6 / `EHOSTUNREACH`** — the symptom that started the investigation. The
