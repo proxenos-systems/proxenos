@@ -75,8 +75,17 @@ enum Command {
     /// reports the elevation / Hyper-V-Administrators posture. Gates on
     /// **capability, not Windows edition** (HCS runs on Windows Home).
     /// Windows-only: on other hosts it reports "not applicable" and
-    /// succeeds.
-    Virtualization,
+    /// succeeds. On Linux it probes the Firecracker micro-VM tier instead
+    /// (`/dev/kvm` + the pinned `firecracker`, resolved the way the daemon
+    /// resolves it, including `<state_dir>/config.toml`).
+    Virtualization {
+        /// The daemon's state directory, whose `config.toml` may set
+        /// `firecracker_binary` (Linux only). Default: the daemon's default
+        /// state dir. A selfhost seat passes its own
+        /// (`~/.proxenos/selfhost/state`).
+        #[arg(long)]
+        state_dir: Option<std::path::PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -93,7 +102,7 @@ async fn main() -> Result<()> {
         Command::Probe { service } => probe(&service).await,
         Command::CleanTest => clean_test().await,
         // Synchronous, read-only shell-outs — no need for the async runtime.
-        Command::Virtualization => virtualization(),
+        Command::Virtualization { state_dir } => virtualization(state_dir),
     }
 }
 
@@ -284,17 +293,19 @@ fn hypervisor_signal(systeminfo_stdout: &str) -> Option<bool> {
 /// probes the HCS tier (v1.0/phase-12); on Linux it probes the Firecracker micro-VM
 /// tier (byzantion/8.1, ADR 0023); on macOS the tier is AVF and always present when
 /// the daemon runs, so there is nothing to probe.
-fn virtualization() -> Result<()> {
+fn virtualization(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     #[cfg(windows)]
     {
+        let _ = state_dir;
         virtualization_windows()
     }
     #[cfg(target_os = "linux")]
     {
-        virtualization_linux()
+        virtualization_linux(state_dir)
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
+        let _ = state_dir;
         println!(
             "OK: (not applicable — this host's sandbox tier is Apple Virtualization \
              Framework, always available to the daemon; there is nothing to probe)."
@@ -311,14 +322,73 @@ fn virtualization() -> Result<()> {
 #[cfg(target_os = "linux")]
 const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
 
+/// The VMM the daemon would spawn, in the daemon's precedence order: env
+/// `PROXENOS_FIRECRACKER_BINARY` ▸ config.toml `firecracker_binary` ▸ a
+/// `firecracker` beside the running executable ▸ the bare `PATH` name.
+///
+/// A LOCKSTEP COPY of `proxenos-daemon`'s `config::resolve_firecracker_binary`
+/// (this binary is backend- and daemon-crate-free, the reason
+/// `FIRECRACKER_PINNED_VERSION_LINE` is duplicated too). Change the two
+/// together; both carry the same precedence table test. The beside-the-
+/// executable arm looks next to THIS binary, which matches the daemon's
+/// answer when the doctor sits beside `proxd`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn resolve_firecracker_binary(
+    env: Option<std::ffi::OsString>,
+    config: Option<&str>,
+    beside_exe: Option<std::path::PathBuf>,
+) -> std::path::PathBuf {
+    env.map(std::path::PathBuf::from)
+        .or_else(|| config.map(std::path::PathBuf::from))
+        .or(beside_exe)
+        .unwrap_or_else(|| std::path::PathBuf::from("firecracker"))
+}
+
+/// A `firecracker` file in the running executable's directory, if one exists
+/// (lockstep with the daemon's `config::firecracker_beside_exe`).
+#[cfg(target_os = "linux")]
+fn firecracker_beside_exe() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let candidate = exe.parent()?.join("firecracker");
+    candidate.is_file().then_some(candidate)
+}
+
+/// The daemon's default state dir on Linux: `$XDG_DATA_HOME/proxenos`, else
+/// `~/.local/share/proxenos`. A copy of `proxenos_store::default_state_dir`'s
+/// Linux arm (the store crate is not a dependency here).
+#[cfg(target_os = "linux")]
+fn default_state_dir_linux() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share"))
+        })
+        .map(|base| base.join("proxenos"))
+}
+
+/// `firecracker_binary` from a config.toml body. `Ok(None)` when the key is
+/// absent; `Err` when the file does not parse or the key is not a string —
+/// the daemon refuses to start on either, so the doctor reports it.
+#[cfg(target_os = "linux")]
+fn firecracker_binary_from_config(body: &str) -> Result<Option<String>> {
+    let table: toml::Table = toml::from_str(body).context("parse config.toml")?;
+    match table.get("firecracker_binary") {
+        None => Ok(None),
+        Some(toml::Value::String(s)) => Ok(Some(s.clone())),
+        Some(other) => anyhow::bail!(
+            "`firecracker_binary` must be a string, found {}",
+            other.type_str()
+        ),
+    }
+}
+
 /// The Linux probe body (byzantion/8.1): the two capability checks that gate the
 /// micro-VM tier — `/dev/kvm` opens read-write AND the pinned `firecracker` binary
 /// resolves and reports the pinned version line. On a capable host it prints `OK:`
 /// and exits 0; otherwise `FAIL:` with the remediation and exits 1. Self-contained
 /// (`std::fs` + a `--version` shell-out); no `proxenos-sandbox` dependency.
 #[cfg(target_os = "linux")]
-fn virtualization_linux() -> Result<()> {
-    use std::path::PathBuf;
+fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     use std::process::Command as ProcCommand;
 
     println!("Linux micro-VM (Firecracker) sandbox-tier capability probe (byzantion/8.1):");
@@ -341,10 +411,38 @@ fn virtualization_linux() -> Result<()> {
         }
     }
 
-    // (2) the pinned firecracker binary — env ▸ default PATH `firecracker`.
-    let binary: PathBuf = std::env::var_os("PROXENOS_FIRECRACKER_BINARY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("firecracker"));
+    // (2) the pinned firecracker binary, resolved as the daemon resolves it:
+    // env ▸ config.toml ▸ beside this executable ▸ PATH.
+    let config_value = match state_dir.or_else(default_state_dir_linux) {
+        Some(dir) => {
+            let path = dir.join("config.toml");
+            match std::fs::read_to_string(&path) {
+                Ok(body) => match firecracker_binary_from_config(&body) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        println!("  config.toml `{}`: NOT usable ({e:#})", path.display());
+                        failures.push(format!(
+                            "`{}` does not parse ({e:#}) — the daemon refuses to start on it",
+                            path.display()
+                        ));
+                        None
+                    }
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => {
+                    println!("  config.toml `{}`: NOT readable ({e})", path.display());
+                    failures.push(format!("`{}` is not readable ({e})", path.display()));
+                    None
+                }
+            }
+        }
+        None => None,
+    };
+    let binary = resolve_firecracker_binary(
+        std::env::var_os("PROXENOS_FIRECRACKER_BINARY"),
+        config_value.as_deref(),
+        firecracker_beside_exe(),
+    );
     match ProcCommand::new(&binary).arg("--version").output() {
         Ok(out) => {
             let first = String::from_utf8_lossy(&out.stdout)
@@ -361,8 +459,8 @@ fn virtualization_linux() -> Result<()> {
                 );
                 failures.push(format!(
                     "firecracker at `{}` reports {first:?}, but the pinned line is \
-                     {FIRECRACKER_PINNED_VERSION_LINE}x — install the pinned release per \
-                     docs/decisions/0023-evidence/spike/get-firecracker.sh",
+                     {FIRECRACKER_PINNED_VERSION_LINE}x — a Linux proxd bundle ships the \
+                     pinned VMM beside proxd (assets/firecracker-vmm/fetch.sh fetches it)",
                     binary.display()
                 ));
             }
@@ -370,8 +468,9 @@ fn virtualization_linux() -> Result<()> {
         Err(e) => {
             println!("  firecracker `{}`: NOT runnable ({e})", binary.display());
             failures.push(format!(
-                "firecracker binary `{}` is not runnable ({e}) — install per \
-                 docs/decisions/0023-evidence/spike/get-firecracker.sh, or point \
+                "firecracker binary `{}` is not runnable ({e}) — a Linux proxd bundle \
+                 ships it beside proxd; otherwise fetch the pinned release \
+                 (assets/firecracker-vmm/fetch.sh) and point \
                  PROXENOS_FIRECRACKER_BINARY / config.toml `firecracker_binary` at it",
                 binary.display()
             ));
@@ -652,7 +751,122 @@ mod tests {
     #[test]
     fn virtualization_subcommand() {
         let parsed = Args::try_parse_from(["proxenos-doctor", "virtualization"]).unwrap();
-        assert!(matches!(parsed.command, Command::Virtualization));
+        assert!(matches!(
+            parsed.command,
+            Command::Virtualization { state_dir: None }
+        ));
+        let parsed =
+            Args::try_parse_from(["proxenos-doctor", "virtualization", "--state-dir", "/s"])
+                .unwrap();
+        assert!(matches!(
+            parsed.command,
+            Command::Virtualization { state_dir: Some(ref d) } if d.as_path() == std::path::Path::new("/s")
+        ));
+    }
+
+    /// The same precedence table as `proxenos-daemon`'s
+    /// `firecracker_binary_precedence_table` — the two resolvers are lockstep
+    /// copies, so the two tables must stay row-for-row identical.
+    #[test]
+    fn firecracker_binary_precedence_table() {
+        struct Row {
+            why: &'static str,
+            env: Option<&'static str>,
+            config: Option<&'static str>,
+            beside: Option<&'static str>,
+            want: &'static str,
+        }
+        const BESIDE: Option<&str> = Some("/opt/bundle/firecracker");
+        let rows = [
+            Row {
+                why: "env wins over everything",
+                env: Some("/env/fc"),
+                config: Some("/cfg/fc"),
+                beside: BESIDE,
+                want: "/env/fc",
+            },
+            Row {
+                why: "config wins over the bundled sibling",
+                env: None,
+                config: Some("/cfg/fc"),
+                beside: BESIDE,
+                want: "/cfg/fc",
+            },
+            Row {
+                why: "the bundled sibling wins over PATH",
+                env: None,
+                config: None,
+                beside: BESIDE,
+                want: "/opt/bundle/firecracker",
+            },
+            Row {
+                why: "nothing set: the bare PATH name",
+                env: None,
+                config: None,
+                beside: None,
+                want: "firecracker",
+            },
+            Row {
+                why: "env alone",
+                env: Some("/env/fc"),
+                config: None,
+                beside: None,
+                want: "/env/fc",
+            },
+            Row {
+                why: "config alone",
+                env: None,
+                config: Some("/cfg/fc"),
+                beside: None,
+                want: "/cfg/fc",
+            },
+        ];
+        for r in rows {
+            assert_eq!(
+                resolve_firecracker_binary(
+                    r.env.map(std::ffi::OsString::from),
+                    r.config,
+                    r.beside.map(std::path::PathBuf::from),
+                ),
+                std::path::PathBuf::from(r.want),
+                "{}",
+                r.why
+            );
+        }
+    }
+
+    /// The doctor reads config.toml now (it used to ignore it while its
+    /// remedy text told the operator to set it).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn config_toml_firecracker_binary_is_read() {
+        assert_eq!(
+            firecracker_binary_from_config("firecracker_binary = \"/opt/fc\"\n").unwrap(),
+            Some("/opt/fc".to_string())
+        );
+        assert_eq!(
+            firecracker_binary_from_config("http_listen = \"127.0.0.1:8645\"\n").unwrap(),
+            None
+        );
+        assert!(firecracker_binary_from_config("firecracker_binary = 7\n").is_err());
+        assert!(firecracker_binary_from_config("not = [toml").is_err());
+    }
+
+    /// Lockstep with the daemon's test of the same name: the bundled VMM's
+    /// pin must sit inside this binary's copy of the probe line.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bundled_firecracker_pin_is_inside_the_probe_line() {
+        let script = include_str!("../../../assets/firecracker-vmm/fetch.sh");
+        let version = script
+            .lines()
+            .find_map(|l| l.strip_prefix("FC_VERSION=\""))
+            .and_then(|v| v.strip_suffix('"'))
+            .expect("fetch.sh pins FC_VERSION=\"vX.Y.Z\"");
+        assert!(
+            version.starts_with(FIRECRACKER_PINNED_VERSION_LINE),
+            "fetch.sh pins {version}, outside the doctor's {FIRECRACKER_PINNED_VERSION_LINE}x line"
+        );
     }
 
     #[test]
