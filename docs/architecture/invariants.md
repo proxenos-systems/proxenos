@@ -992,19 +992,42 @@ See also `docs/architecture/sandboxing.md`,
   `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`, and the
   `/dev/pts` directory — `DEFAULT_WRITABLE_DEVICES` in `linux.rs`): they sit under
   the RO `/` rule so reads pass but writes would `EACCES`, yet opening `/dev/null`
-  `O_RDWR` (git at startup) or `O_TRUNC` (`cmd > /dev/null`) is routine, and PTY
+  `O_RDWR` (git at startup) or `O_TRUNC` (`cmd > /dev/null`) is routine, PTY
   attach (v1.0/8.1) opens `/dev/ptmx` (→ `pts/ptmx`) + the slaves `/dev/pts/<n>`
-  `O_RDWR` and drives them with `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSWINSZ`/`TIOCSCTTY` —
-  device ioctls landlock ABI 5 (kernel ≥ 6.10) newly gates behind
-  `AccessFs::IoctlDev`. The set is a fixed runtime constant, not spec-derived; the
-  `/dev/pts` rule cascades over the subtree (covering slaves the kernel creates
-  after `restrict_self`), and every other `/dev/*` path stays write-denied by the
-  RO `/` rule. Without it a rootless sandbox cannot run `git` (or most ordinary
-  tools), and PTY attach fails `EACCES`/`EPERM`. The `/dev/pts` **devpts mount**
-  itself (the OCI spec's `build_mounts`, `oci_spec.rs`) and this grant are the two
-  halves of the youki PTY substrate — both live-found absent at the v1.0/8.1 youki
-  PTY twin (the AVF guest had devpts from its VM boot and applies no landlock, so
-  only the native-Linux path hit it).
+  `O_RDWR` and drives them with `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSWINSZ`/`TIOCSCTTY`,
+  and ssh, git and less open `/dev/tty` `O_RDWR` to prompt in an attach — device
+  ioctls landlock ABI 5 (kernel ≥ 6.10) newly gates behind `AccessFs::IoctlDev`.
+  Each rule's descriptor is an `O_PATH` open (`landlock_path_fd`), never an open
+  of the device: PID 1 has no controlling terminal, so a real open of `/dev/tty`
+  fails `ENXIO`. (Until #459's review the musl build's `landlock::PathFd` opened
+  `O_RDONLY` — std's `O_ACCMODE` mask strips `O_PATH` on musl — and the `/dev/tty`
+  grant was silently skipped on both landlocked tiers; covered by
+  `landlock_path_fd_is_o_path`, `live_linux_pty_tty_hardening` and
+  `live_fc_pty_tty_hardening`.) An absent node is skipped; any other failure is
+  skipped with a `WARN:` line on the entrypoint's stderr. The set is a fixed
+  runtime constant, not spec-derived; the `/dev/pts` rule cascades over the
+  subtree (covering slaves the kernel creates after `restrict_self`), and every
+  other `/dev/*` path stays write-denied by the RO `/` rule. Without it a rootless
+  sandbox cannot run `git` (or most ordinary tools), and PTY attach fails
+  `EACCES`/`EPERM`. The `/dev/pts` **devpts mount** and this grant are the two
+  halves of the PTY substrate on both landlocked tiers, each live-found absent
+  twice: at the v1.0/8.1 youki PTY twin and at the first Firecracker attach
+  (#459). On the container tier the devpts half is the OCI spec's `build_mounts`
+  (`oci_spec.rs`; `newinstance`, `nosuid`, `noexec`, capped at
+  `DEVPTS_MAX_PTYS` of the host's shared pty pool) over the OCI default `/dev`.
+  On Firecracker it is the `/sbin/proxenos-init` trampoline
+  (`assets/firecracker-guest/Containerfile`): it makes `/dev/pts`, mounts a
+  `nosuid,noexec,newinstance` devpts there and points `/dev/ptmx` at
+  `pts/ptmx`; each step's failure goes to the guest console and fails closed at
+  `openpty`. That `/dev` is the guest kernel's FULL devtmpfs, every node the
+  kernel registers (`/dev/vda`, `/dev/mem` and `/dev/kmsg` among them), all
+  readable under the RO `/` rule, not the OCI default set. The Firecracker guest
+  kernel (6.6.87) is below landlock ABI 5, so `IoctlDev` is dropped there
+  (best-effort) and landlock gates no device ioctl; the in-guest seccomp filter
+  refuses `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` with `EPERM` instead
+  (`DENIED_TTY_IOCTLS`), since a Firecracker exec keeps every capability
+  (`docs/future/0182`). The AVF guest has devpts from its VM boot and applies no
+  landlock.
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
@@ -1682,10 +1705,15 @@ See also `docs/architecture/sandboxing.md`,
   initramfs moves its own tmpfs onto `/run`, so a baked directory is shadowed), on
   Firecracker the rootdisk's baked directory, in the guest's landlock RW set
   UNCONDITIONALLY (`landlock_env_tokens_table`). Every Firecracker sandbox also
-  gets `/tmp` as a backend tmpfs (half the guest's RAM) unless the spec mounts
-  `/tmp`, in the guest's landlock RW set (`firecracker_tmp_tmpfs_table`); the
-  container tier's OCI `/tmp` tmpfs is in its landlock RW set likewise
-  (`the_oci_tmp_tmpfs_is_writable_unless_the_spec_mounts_tmp`). AVF and Firecracker refuse
+  gets `/tmp` as a backend tmpfs (half the guest's RAM) unless a spec mount is at
+  or under `/tmp`, in the guest's landlock RW set (`firecracker_tmp_tmpfs_table`);
+  the container tier's OCI `/tmp` tmpfs (half the memory limit) is in its landlock
+  RW set likewise (`the_oci_tmp_tmpfs_is_writable_unless_the_spec_mounts_tmp`).
+  With a spec mount at or under `/tmp`, `/tmp` stays out of the RW set on both
+  tiers, so no `/tmp` rule covers a mount beneath it (the check is lexical, by
+  component, and relies on the create doors refusing guest paths not in normal
+  form). The VM prelude mounts every tmpfs token `nosuid,nodev`, as the container
+  tier's tmpfs mounts are. AVF and Firecracker refuse
   `Bind` (read-only or writable) and `Tmpfs` destinations that equal, contain,
   or lie below `/run/proxenos`, before starting the VM, as `bad_request` through
   the existing `FeatureUnsupported` error. The check compares POSIX path
@@ -3104,10 +3132,15 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   orphaning the row (reason `daemon_restart` — the alive-survivor branch).
 
 - **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
-  entrypoint (the seccomp allow-list via two stacked seccompiler filters —
-  `clone3`→`ENOSYS`, install order load-bearing; landlock with tier-local RW
-  paths = the tmpfs mounts plus (byzantion/9.3) the writable-`Bind`
-  9p-share mountpoints; NNP); the applier is `all(linux, x86_64)`.
+  entrypoint (the seccomp allow-list via three stacked seccompiler filters —
+  `clone3`→`ENOSYS`, install order load-bearing, and an `ioctl` override that
+  refuses `DENIED_TTY_IOCTLS` (`TIOCSTI`, `TIOCCONS`, `TIOCLINUX`) with `EPERM`,
+  the request compared as a 32-bit word, because a Firecracker exec keeps every
+  capability (`docs/future/0182`); the override narrows `ioctl` and adds no
+  syscall, pinned by `denied_tty_ioctls_return_eperm_and_other_ioctls_pass`;
+  landlock with tier-local RW paths = the tmpfs mounts plus (byzantion/9.3) the
+  writable-`Bind` 9p-share mountpoints, each granted every right but
+  `MakeChar`/`MakeBlock` on both tiers; NNP); the applier is `all(linux, x86_64)`.
   RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
   mounts realize PER ROLE (byzantion/9.5): the workspace role is a 9p share
   when a host path is supplied and guest tmpfs when not, while the harness

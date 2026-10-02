@@ -42,7 +42,9 @@ it. The commit that bumps the workspace version moves those entries under a new
   LANG, so non-ASCII text draws correctly. Inside tmux, closing the terminal
   no longer stops what runs there: Destroy the sandbox, or let its wall clock
   end it. Any process in the sandbox can drive the session, so a pane is not
-  isolated from the agent. The session name needs the `=`: write
+  isolated from the agent. Copy-mode copies reach your clipboard only with
+  `--raw-output`: tmux sends them to your terminal as OSC 52, which the
+  output filter drops. The session name needs the `=`: write
   `--tmux=work`, because `--tmux work` reads `work` as the sandbox.
 - **`sandbox attach` leaves your terminal as it found it.** Type `~.` at the
   start of a line to detach (`~~` sends a `~`). On every exit, including a

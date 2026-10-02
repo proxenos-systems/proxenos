@@ -381,7 +381,9 @@ proxenos-test-client sandbox attach --tmux=work hermes-fn  # session "work"
   LANG, so tmux draws UTF-8 rather than `_`. Two things change with tmux:
   closing the terminal no longer stops what runs inside — Destroy or the wall
   clock does — and any process in the sandbox can drive the session
-  (`send-keys`), so a pane is not isolated from the agent.
+  (`send-keys`), so a pane is not isolated from the agent. Copy-mode copies
+  reach your clipboard only under `--raw-output`: tmux sends them to your
+  terminal as OSC 52, which the output filter drops.
 - **Leaving.** Type `~.` at the start of a line (as in ssh) to detach: the
   connection closes, which hangs the program up exactly as closing the
   terminal does (`~~` sends one `~`; only when stdin is a terminal). On every

@@ -465,7 +465,9 @@ pub enum SandboxCommand {
         /// before anything is minted. Note what it changes:
         /// closing the terminal no longer stops what runs inside — Destroy
         /// or the wall clock does — and any process in the sandbox can
-        /// drive the session.
+        /// drive the session. Copy-mode copies reach your clipboard only
+        /// with --raw-output: tmux sends them to your terminal as OSC 52,
+        /// which the output filter drops.
         #[arg(
             long,
             value_name = "SESSION",
