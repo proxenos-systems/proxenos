@@ -193,7 +193,7 @@ changelog_union() {
 has_markers() { grep -qE '^(<<<<<<<|>>>>>>>)( |$)' "$1"; }
 
 classes=() steps=() details=() fixes=""
-conflicts=0 stopped=0
+conflicts=0 stopped=0 index_red=0
 for i in "${!prs[@]}"; do
   n="${prs[$i]}" sha="${heads[$i]}"
   steps+=(""); details+=("")
@@ -270,7 +270,10 @@ for i in "${!prs[@]}"; do
       idx_status=0
       idx_out="$(cd "$wt" && node tools/tracker/tracker.mjs index 2>&1)" || idx_status=$?
       printf '%s\n' "$idx_out" | sed 's/^/  | /'
-      [ "$idx_status" = 0 ] || listing="${listing} · tracker.mjs index exited ${idx_status} (lint will show why)"
+      if [ "$idx_status" != 0 ]; then
+        index_red=1
+        listing="${listing} · tracker.mjs index exited ${idx_status} (preview validation failed)"
+      fi
     fi
     while IFS= read -r f; do
       if has_markers "$wt/$f"; then
@@ -304,19 +307,15 @@ for i in "${!prs[@]}"; do
 done
 
 lint="not run" lint_out="" ev="not run" ev_out="" gate_v="not run" gate_detail=""
-red=0 busy=0
+red="$index_red" busy=0
 if [ "$stopped" = 1 ]; then
   gate_detail=" (--stop-on-conflict stopped the wave)"
 else
   say "tracker.mjs lint + evidence.mjs validate on the final tree"
   st=0; lint_out="$(cd "$wt" && node tools/tracker/tracker.mjs lint 2>&1)" || st=$?
   if [ "$st" = 0 ]; then lint=green; else lint="RED (exit $st)"; red=1; fi
-  if [ -e "$wt/tools/evidence/evidence.mjs" ]; then
-    st=0; ev_out="$(cd "$wt" && node tools/evidence/evidence.mjs validate 2>&1)" || st=$?
-    if [ "$st" = 0 ]; then ev=green; else ev="RED (exit $st)"; red=1; fi
-  else
-    ev="skipped (no tools/evidence/evidence.mjs in this tree)"
-  fi
+  st=0; ev_out="$(cd "$wt" && node tools/evidence/evidence.mjs validate 2>&1)" || st=$?
+  if [ "$st" = 0 ]; then ev=green; else ev="RED (exit $st)"; red=1; fi
 
   gate_status() { # $1 = label, $2 = exit status
     case "$2" in
@@ -369,6 +368,7 @@ for i in "${!prs[@]}"; do
   echo "$line"
   [ -z "${details[$i]}" ] || echo "            ${details[$i]}"
 done
+[ "$index_red" = 0 ] || echo "index     RED (regeneration failed; see merge output)"
 echo "lint      ${lint}"
 [ -z "$lint_out" ] || printf '%s\n' "$lint_out" | sed 's/^/  | /'
 echo "evidence  ${ev}"

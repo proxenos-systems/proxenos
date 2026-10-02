@@ -86,13 +86,14 @@ for (const d of ['docs/future', 'docs/decisions']) {
     else if (next !== cur) { console.log(`${p}: stale index`); bad = 1; }
   }
 }
+if (cmd === 'index') process.exit(Number(process.env.TRACKER_STUB_INDEX_EXIT || 0));
 if (cmd === 'lint') {
   if (existsSync('LINT_RED')) { console.log('LINT_RED present'); bad = 1; }
   console.log(bad ? 'stub lint: findings' : 'stub lint OK');
   process.exit(bad);
 }
 EOF
-echo "console.log('stub evidence OK');" >"$repo/tools/evidence/evidence.mjs"
+echo "console.log('stub evidence OK'); process.exit(Number(process.env.EVIDENCE_STUB_EXIT || 0));" >"$repo/tools/evidence/evidence.mjs"
 cat >"$repo/scripts/gate.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "pwd=$(pwd -P) args=$*" >"${FAKE_LOCAL_GATE_LOG:-/dev/null}"
@@ -189,6 +190,8 @@ base="$(sha 151)"
 mkpr 152 OPEN false main "rm CHANGELOG.md && ln -s docs/future/README.md CHANGELOG.md && echo '# 0002 b' >docs/future/0002-b.md && $reindex"
 mkpr 153 OPEN false main "rm CHANGELOG.md && ln -s docs/decisions/README.md CHANGELOG.md && echo '# 0003 c' >docs/future/0003-c.md && $reindex"
 base="$original_base"
+
+mkpr 161 OPEN false main 'rm tools/evidence/evidence.mjs'
 
 # --- rows --------------------------------------------------------------------
 
@@ -462,6 +465,42 @@ run lint-red 81
 want_exit 1
 want_out 'lint      RED (exit 1)'
 want_out '  | LINT_RED present'
+done_row
+
+# A later green lint cannot erase an earlier failed regeneration command.
+start index-command-red
+TRACKER_STUB_INDEX_EXIT=7 run index-command-red 31 32
+want_exit 1
+want_out 'tracker.mjs index exited 7'
+want_out 'lint      green'
+want_out 'index     RED'
+want_line '^#32  [0-9a-f]{12}  MECHANICAL  step '
+done_row
+
+start index-command-red-with-busy
+TRACKER_STUB_INDEX_EXIT=7 FAKE_GATE_EXIT=75 run index-command-red-with-busy 31 32
+want_exit 1
+want_out 'remote fast BUSY (exit 75)'
+done_row
+
+start index-command-red-after-stop
+TRACKER_STUB_INDEX_EXIT=7 run index-command-red-after-stop --stop-on-conflict 31 32 23
+want_exit 1
+want_line '^#23  [0-9a-f]{12}  not previewed'
+want 'no gate after the stop' absent "$tmp/rows/index-command-red-after-stop/gate"
+done_row
+
+start evidence-missing
+run evidence-missing 161
+want_exit 1
+want_out 'evidence  RED (exit 1)'
+want 'validation red keeps the worktree' present "$(wt evidence-missing)"
+done_row
+
+start evidence-red
+EVIDENCE_STUB_EXIT=5 run evidence-red --gate none 11
+want_exit 1
+want_out 'evidence  RED (exit 5)'
 done_row
 
 start existing-worktree

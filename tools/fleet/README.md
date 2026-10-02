@@ -196,7 +196,9 @@ a detached worktree `.claude/worktrees/wave-preview-<UTC>-<pid>` (an existing
 path is refused). Then on the final tree it runs `tracker.mjs lint` +
 `evidence.mjs validate` (full output in the report) and the gate:
 `FLEET_SYNC_ROOT=<worktree> tools/fleet/remote-gate fast` by default, run from
-this checkout so its gitignored `fleet.env` is found.
+this checkout so its gitignored `fleet.env` is found. A failed index regeneration
+keeps validation red even if final lint passes; a missing evidence validator is
+also red.
 
 - **Live mode** (default) reads each PR with `gh pr view`: OPEN, based on `main`,
   not a draft (a draft cannot be merged, so it cannot be enqueued). It fetches
