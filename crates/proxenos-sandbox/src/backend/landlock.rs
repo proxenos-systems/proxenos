@@ -17,7 +17,8 @@
 //! - `PROXENOS_LANDLOCK_RW_PATHS` — colon-separated; each path is
 //!   granted `AccessFs::from_all(ABI::V2)` (writable + traversal).
 //!   Includes `Mount::Bind { readonly: false }` and `Mount::Tmpfs`
-//!   guest paths.
+//!   guest paths, and `/tmp`, the tmpfs the OCI spec always mounts
+//!   (`oci_spec::build_mounts`), unless the spec mounts `/tmp` itself.
 //!
 //! [`compute_paths`] is pure: it walks the [`SandboxSpec`] mount
 //! list and returns `(ro, rw)` `Vec<PathBuf>` tuples. The caller in
@@ -98,6 +99,23 @@ pub fn compute_paths(spec: &SandboxSpec) -> (Vec<PathBuf>, Vec<PathBuf>) {
         }
     }
 
+    // The OCI spec mounts a `/tmp` tmpfs (nosuid, nodev, 1777) on every
+    // container, plainly meant to be written; under the RO `/` rule it was
+    // write-denied all the same, so nothing in a sandbox could create a
+    // file or socket there (`sandbox attach --tmux` puts its server socket
+    // there). The Firecracker guest's `/tmp` tmpfs gets the same grant
+    // (`cmdline::landlock_env_tokens`). A spec that mounts `/tmp` itself
+    // has already put its own entry in.
+    let spec_mounts_tmp = spec.mounts.iter().any(|m| match m {
+        SbMount::Bind { guest, .. } | SbMount::Tmpfs { guest, .. } => {
+            guest.as_path() == std::path::Path::new("/tmp")
+        }
+        _ => false,
+    });
+    if !spec_mounts_tmp {
+        rw.push(PathBuf::from("/tmp"));
+    }
+
     (ro, rw)
 }
 
@@ -172,5 +190,31 @@ mod tests {
             size_bytes: 1024 * 1024,
         }]));
         assert!(rw.contains(&PathBuf::from("/scratch")));
+    }
+
+    /// The OCI spec's own `/tmp` tmpfs is writable: `/tmp` is in the RW set
+    /// with no mounts at all, exactly once, and a spec that mounts `/tmp`
+    /// (writable or not) is left to its own entry.
+    #[test]
+    fn the_oci_tmp_tmpfs_is_writable_unless_the_spec_mounts_tmp() {
+        let tmp = PathBuf::from("/tmp");
+        let (ro, rw) = compute_paths(&fixture_spec(vec![]));
+        assert_eq!(rw, vec![tmp.clone()]);
+        assert!(!ro.contains(&tmp));
+        let (_ro, rw) = compute_paths(&fixture_spec(vec![Mount::Tmpfs {
+            guest: tmp.clone(),
+            size_bytes: 1 << 20,
+        }]));
+        assert_eq!(rw, vec![tmp.clone()], "the spec's tmpfs entry, once");
+        let (ro, rw) = compute_paths(&fixture_spec(vec![Mount::Bind {
+            host: PathBuf::from("/host/t"),
+            guest: PathBuf::from("/tmp/"),
+            readonly: true,
+        }]));
+        assert!(ro.contains(&PathBuf::from("/tmp/")));
+        assert!(
+            rw.is_empty(),
+            "a read-only bind at /tmp stays read-only: {rw:?}"
+        );
     }
 }

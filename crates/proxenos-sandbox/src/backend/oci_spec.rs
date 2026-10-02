@@ -984,7 +984,8 @@ mod tests {
             .iter()
             .find(|e| e.starts_with("PROXENOS_LANDLOCK_RW_PATHS="))
             .expect("RW_PATHS env present");
-        assert_eq!(rw, "PROXENOS_LANDLOCK_RW_PATHS=");
+        // The OCI spec's own `/tmp` tmpfs (landlock::compute_paths).
+        assert_eq!(rw, "PROXENOS_LANDLOCK_RW_PATHS=/tmp");
     }
 
     // -- v1.0/3.4: egress proxy-env injection --
