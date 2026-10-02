@@ -255,6 +255,26 @@ EOF
 chmod +x "$tmp/hooks/pre-merge-commit"
 git config --global core.hooksPath "$tmp/hooks"
 
+# A binary conflict may leave an ours-side file containing a literal, valid
+# diff3 example. Its markers must not be mistaken for Git's conflict output.
+binary_example() {
+  printf '\n<<<<<<< example\n- literal ours\n||||||| example\n=======\n- literal theirs\n>>>>>>> example\n' >>CHANGELOG.md
+}
+mkpr 261 OPEN false main "printf '\\0binary ours' >>CHANGELOG.md; binary_example"
+mkpr 263 OPEN false main "added 'feature 263'; binary_example"
+mkpr 262 OPEN false main "printf '\\0binary theirs' >>CHANGELOG.md; binary_example"
+mkpr 271 OPEN false main "echo 'CHANGELOG.md -merge' >.gitattributes; added 'feature 271'; binary_example"
+mkpr 272 OPEN false main "echo 'CHANGELOG.md -merge' >.gitattributes; added 'feature 272'; binary_example"
+
+mkpr 281 OPEN false main "printf '\\0' >>CHANGELOG.md; binary_example"
+base="$(sha 281)"
+remove_nul() {
+  node -e "const fs=require('fs');fs.writeFileSync('CHANGELOG.md',Buffer.from([...fs.readFileSync('CHANGELOG.md')].filter(b=>b!==0)))"
+}
+mkpr 282 OPEN false main 'remove_nul; added "feature 282"'
+mkpr 283 OPEN false main 'remove_nul; added "feature 283"'
+base="$original_base"
+
 # --- rows --------------------------------------------------------------------
 
 # run <row> <args...>: the tool from the fixture's main checkout, with the
@@ -432,6 +452,34 @@ run changelog-binary 101 102
 want_exit 3
 want_line '^#102  [0-9a-f]{12}  EJECTED — NOT GATED'
 want 'their binary change is not merged' same "$(git -C "$(wt changelog-binary)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 101):CHANGELOG.md")"
+done_row
+
+start changelog-binary-literal-hunk
+run changelog-binary-literal-hunk 261 262
+want_exit 3
+want_line '^#262  [0-9a-f]{12}  EJECTED'
+want 'the binary blob is not rewritten as a union' same "$(git -C "$(wt changelog-binary-literal-hunk)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 261):CHANGELOG.md")"
+done_row
+
+start changelog-binary-theirs
+run changelog-binary-theirs 263 262
+want_exit 3
+want_line '^#262  [0-9a-f]{12}  EJECTED'
+want 'theirs-only NUL still rejects the literal hunk' same "$(git -C "$(wt changelog-binary-theirs)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 263):CHANGELOG.md")"
+done_row
+
+start changelog-binary-base
+run changelog-binary-base 281 282 283
+want_exit 3
+want_line '^#283  [0-9a-f]{12}  EJECTED'
+want 'base-only NUL still rejects the literal hunk' same "$(git -C "$(wt changelog-binary-base)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 282):CHANGELOG.md")"
+done_row
+
+start changelog-binary-attribute
+run changelog-binary-attribute 271 272
+want_exit 3
+want_line '^#272  [0-9a-f]{12}  EJECTED'
+want 'a binary merge attribute does not accept a literal hunk' same "$(git -C "$(wt changelog-binary-attribute)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 271):CHANGELOG.md")"
 done_row
 
 start changelog-marker-size
