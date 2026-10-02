@@ -51,8 +51,9 @@
 //! Milestone 4.4b: BEFORE either dispatch, the entrypoint applies
 //! a landlock ruleset derived from two env vars:
 //! `PROXENOS_LANDLOCK_RO_PATHS` (colon-separated; granted
-//! `Read|Execute`) and `PROXENOS_LANDLOCK_RW_PATHS` (granted
-//! `from_all(V2)`). Empty / unset env => no restriction. Errors
+//! `Read|Execute`) and `PROXENOS_LANDLOCK_RW_PATHS` (granted every
+//! ABI-5 right but `MakeChar`/`MakeBlock`). Empty / unset env => no
+//! restriction. Errors
 //! abort with exit 64. The macOS VM path leaves both env vars
 //! unset (the VM boundary is the isolation; landlock would be
 //! redundant inside the guest), so the landlock pass becomes a
@@ -222,8 +223,8 @@ const DEFAULT_WRITABLE_DEVICES: &[&str] = &[
 /// vars produce no restriction (permits dev paths that don't set
 /// them, and the macOS AVF VM path where the VM boundary is the
 /// isolation). Both vars present and non-empty triggers a landlock
-/// ruleset that grants `Read|Execute` on RO paths,
-/// `from_all(V2)` on RW paths, and rejects everything else.
+/// ruleset that grants `Read|Execute` on RO paths, every right
+/// but `MakeChar`/`MakeBlock` on RW paths, and rejects everything else.
 ///
 /// Verifies `PR_GET_NO_NEW_PRIVS` is set first — the kernel
 /// requires NNP to call `landlock_restrict_self`, and Proxenos
@@ -271,7 +272,7 @@ fn apply_landlock_from_env() -> Result<(), String> {
     // See docs/architecture/invariants.md (rootless RO).
     let abi = ABI::V5;
     let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;
-    let rw_access = AccessFs::from_all(abi);
+    let rw_access = rw_path_access(abi);
     // File-applicable rights for the standard /dev nodes (see
     // DEFAULT_WRITABLE_DEVICES): ReadFile|WriteFile covers `O_RDWR`
     // (git's startup open), Truncate covers the `O_TRUNC` that shell
@@ -347,6 +348,17 @@ fn apply_landlock_from_env() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// The rights a `PROXENOS_LANDLOCK_RW_PATHS` entry gets: every right `abi`
+/// handles except `MakeChar` and `MakeBlock`. No tier can create a device
+/// node anyway (`mknod`/`mknodat` are outside both seccomp allow-lists, and
+/// a container exec has no `CAP_MKNOD`), and the VM tmpfs mounts are
+/// `nodev`; leaving the two rights out keeps a writable path from ever
+/// holding one, should the allow-list change.
+fn rw_path_access(abi: landlock::ABI) -> landlock::BitFlags<landlock::AccessFs> {
+    use landlock::{Access, AccessFs};
+    AccessFs::from_all(abi) & !(AccessFs::MakeChar | AccessFs::MakeBlock)
 }
 
 /// True if `/` is mounted read-only — the root daemon's rootfs-RO
@@ -468,7 +480,17 @@ fn mount_shares_from_cmdline() -> Result<(), String> {
             .rsplit_once(':')
             .ok_or_else(|| format!("malformed proxenos.tmpfs token: {spec:?}"))?;
         let data = format!("size={size}");
-        mount_one("tmpfs", guest, "tmpfs", 0, Some(&data))?;
+        // nosuid,nodev as on the container tier's tmpfs mounts
+        // (`oci_spec.rs`): no setuid binary and no device node on a
+        // writable scratch path. That covers the run dir, the Firecracker
+        // `/tmp` and every spec tmpfs, on each VM tier this prelude serves.
+        mount_one(
+            "tmpfs",
+            guest,
+            "tmpfs",
+            libc::MS_NOSUID | libc::MS_NODEV,
+            Some(&data),
+        )?;
     }
     Ok(())
 }
@@ -2639,6 +2661,20 @@ mod tests {
                 .iter()
                 .all(|d| d.starts_with("/dev/")),
             "every entry must be an absolute /dev node: {DEFAULT_WRITABLE_DEVICES:?}"
+        );
+    }
+
+    /// A writable path never gets the device-node rights; everything else
+    /// ABI 5 handles it keeps (tmux needs `MakeSock`, editors `MakeReg`,
+    /// `Truncate`, `Refer` for a cross-directory rename).
+    #[test]
+    fn rw_path_access_leaves_out_device_creation() {
+        use landlock::{ABI, Access, AccessFs};
+        let rw = rw_path_access(ABI::V5);
+        assert!(!rw.contains(AccessFs::MakeChar) && !rw.contains(AccessFs::MakeBlock));
+        assert_eq!(
+            rw | AccessFs::MakeChar | AccessFs::MakeBlock,
+            AccessFs::from_all(ABI::V5)
         );
     }
 

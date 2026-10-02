@@ -202,12 +202,13 @@ pub(crate) fn guest_env_literals(
 /// dir every VM sandbox gets as this backend's OWN tmpfs (the
 /// `proxenos.tmpfs.<i>` token `create()` synthesizes, mounted over the
 /// rootdisk's baked empty dir). It is RW for PID 1 — the RW rights are
-/// `AccessFs::from_all` — because the entrypoint must `bind(2)` the agent
-/// socket there (`MAKE_SOCK`) and write the delivered SSH client files
-/// (`MAKE_REG`, `WRITE_FILE`, the temp+rename). Unconditional, like the
-/// tmpfs itself. `/tmp` follows on the same terms (the backend's own
-/// tmpfs, [`GUEST_TMP_DIR`]) unless the spec put a mount there itself, in
-/// which case that mount's entry already names it.
+/// `AccessFs::from_all` less the two device-node rights — because the
+/// entrypoint must `bind(2)` the agent socket there (`MAKE_SOCK`) and write
+/// the delivered SSH client files (`MAKE_REG`, `WRITE_FILE`, the
+/// temp+rename). Unconditional, like the tmpfs itself. `/tmp` follows on
+/// the same terms (the backend's own tmpfs, [`GUEST_TMP_DIR`]) unless a
+/// spec mount is at or under `/tmp` ([`mounts_at_or_under_guest_tmp`]), in
+/// which case each such mount's entry names its own path.
 ///
 /// RO is always non-empty (`/`), so the entrypoint's env-gated landlock pass
 /// always arms. The AVF/HCS backends emit neither var, keeping their
@@ -233,7 +234,7 @@ pub(crate) fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
         })
         .collect();
     rw.push(PathBuf::from(super::GUEST_RUN_DIR));
-    if !declares_guest_tmp(&spec.mounts) {
+    if !mounts_at_or_under_guest_tmp(&spec.mounts) {
         rw.push(PathBuf::from(GUEST_TMP_DIR));
     }
     let join = |paths: &[PathBuf]| {
@@ -258,26 +259,30 @@ pub(crate) fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
 /// writable `/run`).
 pub(crate) const GUEST_TMP_DIR: &str = "/tmp";
 
-/// The `/tmp` tmpfs's `size=`: half the guest's RAM, which is what the
-/// kernel gives an unsized tmpfs. The prelude token needs an explicit size
-/// (and `size=0` would mean unlimited), so the default is stated rather
-/// than assumed, with a 1 MiB floor. The container tier's `/tmp` is
-/// unsized and bounded by the sandbox's memory cgroup; here the guest's
-/// RAM is that bound, and half of it leaves the rest to the processes.
-/// Allocated lazily, like every tmpfs.
+/// The `/tmp` tmpfs's `size=` on both Linux tiers (this tier's prelude
+/// token, the container tier's OCI mount): half the sandbox's memory,
+/// which is what the kernel gives an unsized tmpfs, with a 1 MiB floor
+/// (`size=0` would mean unlimited). Stated rather than assumed: here the
+/// guest's RAM bounds it, on the container tier the memory cgroup does,
+/// and there tmpfs pages outlive an OOM kill until destroy, so half the
+/// limit is all `/tmp` can hold onto. Allocated lazily, like every tmpfs.
 pub(crate) fn guest_tmp_tmpfs_bytes(memory_bytes: u64) -> u64 {
     (memory_bytes / 2).max(1 << 20)
 }
 
-/// Whether the spec mounts something at `/tmp` itself (a tmpfs, or a
-/// writable Bind served as a 9p share). Then the backend's own `/tmp`
-/// tmpfs is not added: mounted after the spec's mounts, it would hide
-/// them.
-fn declares_guest_tmp(mounts: &[Mount]) -> bool {
+/// Whether a spec mount (a tmpfs, or a Bind of either mode) is at or under
+/// `/tmp`. Then the platform's `/tmp` stays out of the landlock RW set on
+/// both Linux tiers: a `/tmp` rule would cover every mount beneath it
+/// (landlock rules are a union down the hierarchy), and each of those
+/// names its own path instead. On this tier the backend's `/tmp` tmpfs is
+/// not added either: mounted after the spec's mounts, it would hide them.
+///
+/// Lexical, by path component (`/tmpdata` is not under `/tmp`). It does
+/// not fold `..`: it relies on the create doors' guest-path validation
+/// refusing a path not in normal form, so `/etc/../tmp` never gets here.
+pub(crate) fn mounts_at_or_under_guest_tmp(mounts: &[Mount]) -> bool {
     mounts.iter().any(|m| match m {
-        Mount::Tmpfs { guest, .. } | Mount::Bind { guest, .. } => {
-            guest.as_path() == std::path::Path::new(GUEST_TMP_DIR)
-        }
+        Mount::Tmpfs { guest, .. } | Mount::Bind { guest, .. } => guest.starts_with(GUEST_TMP_DIR),
         _ => false,
     })
 }
@@ -293,7 +298,8 @@ pub(crate) type P9Share = (usize, PathBuf);
 /// a tmpfs `proxenos.tmpfs.<n>=<guest>:<size>`; the channel directives emit
 /// nothing. The guest run dir's tmpfs token comes after the spec's (gortyn/3.3:
 /// platform plumbing, never recipe content), then the guest `/tmp` tmpfs
-/// ([`GUEST_TMP_DIR`]) unless the spec mounts `/tmp` itself. Refuses, typed, a read-only Bind, more
+/// ([`GUEST_TMP_DIR`]) unless a spec mount is at or under `/tmp`
+/// ([`mounts_at_or_under_guest_tmp`]). Refuses, typed, a read-only Bind, more
 /// than [`MAX_P9_SHARES`] shares, and any writable share when
 /// `landlock_for_shares` is false — the per-thread landlock restriction is
 /// the share server's SOLE filesystem-confinement boundary, so a host that
@@ -361,7 +367,7 @@ pub(crate) fn firecracker_mount_tokens(
         }
     }
     mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
-    if !declares_guest_tmp(mounts) {
+    if !mounts_at_or_under_guest_tmp(mounts) {
         mount_tokens.push(format!(
             "proxenos.tmpfs.{}={GUEST_TMP_DIR}:{}",
             tmpfs_n + 1,
@@ -724,7 +730,7 @@ mod tests {
     }
 
     /// The Firecracker guest's `/tmp` tmpfs: added after the run dir unless
-    /// the spec mounts `/tmp` itself (a tmpfs or a writable Bind, either of
+    /// a spec mount is at or under `/tmp` (a tmpfs or a writable Bind, any of
     /// which the platform tmpfs would hide), sized at half the guest's RAM
     /// with a floor so it is never `size=0` (unlimited).
     #[test]
@@ -778,6 +784,28 @@ mod tests {
                 vec![],
                 1,
                 vec![run_dir(0), format!("proxenos.tmpfs.1=/tmp:{mib}")],
+            ),
+            (
+                "a spec mount under /tmp: no /tmp tmpfs over it",
+                vec![Mount::Tmpfs {
+                    guest: PathBuf::from("/tmp/work"),
+                    size_bytes: mib,
+                }],
+                64 * mib,
+                vec![format!("proxenos.tmpfs.0=/tmp/work:{mib}"), run_dir(1)],
+            ),
+            (
+                "a sibling sharing the prefix is not under /tmp",
+                vec![Mount::Tmpfs {
+                    guest: PathBuf::from("/tmpdata"),
+                    size_bytes: mib,
+                }],
+                64 * mib,
+                vec![
+                    format!("proxenos.tmpfs.0=/tmpdata:{mib}"),
+                    run_dir(1),
+                    format!("proxenos.tmpfs.2=/tmp:{}", 32 * mib),
+                ],
             ),
         ];
         for (label, mounts, memory, want) in rows {

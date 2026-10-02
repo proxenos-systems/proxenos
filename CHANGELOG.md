@@ -58,14 +58,17 @@ it. The commit that bumps the workspace version moves those entries under a new
 - **Container-tier sandboxes can write `/tmp`.** The OCI spec always mounted
   a `/tmp` tmpfs, but the in-sandbox landlock ruleset left it under the
   read-only `/` rule, so nothing could create a file or socket there. It is
-  now in the landlock write set, unless the recipe mounts `/tmp` itself.
+  now in the landlock write set, unless the recipe mounts anything at or
+  under `/tmp`, and sized at half the sandbox's memory limit (it was
+  unsized).
 - **Firecracker (Linux micro-VM) sandboxes get a writable `/tmp`.** The
   backend mounts a tmpfs there, beside `/run/proxenos`, the twin of the
   container tier's `/tmp`: sized at half the guest's RAM (the kernel's default
   for an unsized tmpfs; allocated only as written) and in the guest's landlock
-  write set. A recipe that mounts `/tmp` itself keeps its own mount. Before,
-  `/tmp` was part of the read-only root, so nothing could create a file or
-  socket there.
+  write set. A recipe that mounts anything at or under `/tmp` keeps its own
+  mounts and gets no `/tmp` tmpfs. Before, `/tmp` was part of the read-only
+  root, so nothing could create a file or socket there. Every tmpfs the VM
+  guests mount is now `nosuid,nodev`, as on the container tier.
 - **`sandbox attach` works on Firecracker sandboxes.** The guest never had a
   devpts at `/dev/pts` (devtmpfs hid the image's mountpoint), and its
   `/dev/ptmx` was outside the in-guest landlock device grant, so every

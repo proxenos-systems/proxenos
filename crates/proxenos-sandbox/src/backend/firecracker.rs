@@ -669,8 +669,8 @@ impl FirecrackerBackend {
         // own tmpfs, mounted by the prelude before landlock arms (its RW grant
         // is in the landlock env). The agent socket is bound there and the
         // client files land there. Then `/tmp`, this tier's twin of the
-        // container tier's `/tmp` tmpfs (where `attach --tmux` puts its
-        // socket), unless the spec mounts `/tmp` itself.
+        // container tier's `/tmp` tmpfs (where `attach --tmux` keeps its
+        // socket), unless a spec mount is at or under `/tmp`.
         let (mount_tokens, p9_shares) = super::cmdline::firecracker_mount_tokens(
             &spec.mounts,
             spec.limits.memory_bytes,
@@ -2675,6 +2675,15 @@ mod tests {
                     size_bytes: 1 << 20,
                 }],
                 vec!["/tmp", "/run/proxenos"],
+            ),
+            (
+                "a mount under /tmp names only itself: no /tmp rule over it",
+                vec![Mount::Bind {
+                    host: PathBuf::from("/srv/w"),
+                    guest: PathBuf::from("/tmp/w"),
+                    readonly: false,
+                }],
+                vec!["/tmp/w", "/run/proxenos"],
             ),
         ];
         for (label, mounts, expected) in rows {

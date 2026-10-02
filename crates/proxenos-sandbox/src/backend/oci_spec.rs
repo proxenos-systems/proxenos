@@ -392,7 +392,24 @@ fn build_mounts(
                 "mode=0620",
             ],
         )?,
-        simple_mount("/tmp", "tmpfs", "tmpfs", &["nosuid", "nodev", "mode=1777"])?,
+        // Sized like the Firecracker guest's `/tmp`: half the memory
+        // limit. Its pages are charged to the sandbox's memory cgroup and
+        // outlive an OOM kill until destroy, so the cap is what `/tmp` can
+        // pin of that limit.
+        simple_mount(
+            "/tmp",
+            "tmpfs",
+            "tmpfs",
+            &[
+                "nosuid",
+                "nodev",
+                "mode=1777",
+                &format!(
+                    "size={}",
+                    super::cmdline::guest_tmp_tmpfs_bytes(spec.limits.memory_bytes)
+                ),
+            ],
+        )?,
         // NB: `/run/proxenos` is NOT a tmpfs here. The `DaemonSocket`
         // mount (translate_mount below) bind-mounts the per-sandbox
         // control DIRECTORY onto `/run/proxenos`, which both creates the
@@ -913,6 +930,36 @@ mod tests {
             !opts.iter().any(|o| o.starts_with("gid=")),
             "gid must be omitted (unmapped in the single-id userns): {opts:?}"
         );
+    }
+
+    /// The OCI `/tmp` tmpfs is sized at half the memory limit, as the
+    /// Firecracker guest's is, and keeps nosuid/nodev.
+    #[test]
+    fn build_spec_sizes_tmp_at_half_the_memory_limit() {
+        let spec = fixture_spec();
+        let oci = build_spec(
+            &spec,
+            fixture_ctx(Path::new("/x"), Path::new("/y"), &"0".repeat(64)),
+            &[],
+        )
+        .unwrap();
+        let tmp = oci
+            .mounts()
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|m| m.destination() == Path::new("/tmp"))
+            .expect("/tmp tmpfs present");
+        let opts = tmp.options().as_ref().expect("/tmp options set");
+        let half = (spec.limits.memory_bytes / 2).to_string();
+        assert!(
+            opts.iter()
+                .any(|o| o.strip_prefix("size=") == Some(half.as_str())),
+            "size= half the memory limit: {opts:?}"
+        );
+        for want in ["nosuid", "nodev"] {
+            assert!(opts.iter().any(|o| o == want), "{want}: {opts:?}");
+        }
     }
 
     #[test]

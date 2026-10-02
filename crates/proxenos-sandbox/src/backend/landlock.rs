@@ -15,10 +15,12 @@
 //!   Always includes `/` (the rootfs) plus any `Mount::Bind { readonly: true }`
 //!   guest paths from the spec.
 //! - `PROXENOS_LANDLOCK_RW_PATHS` — colon-separated; each path is
-//!   granted `AccessFs::from_all(ABI::V2)` (writable + traversal).
-//!   Includes `Mount::Bind { readonly: false }` and `Mount::Tmpfs`
-//!   guest paths, and `/tmp`, the tmpfs the OCI spec always mounts
-//!   (`oci_spec::build_mounts`), unless the spec mounts `/tmp` itself.
+//!   granted every right of `AccessFs::from_all(ABI::V5)` (writable +
+//!   traversal; the entrypoint requests ABI 5 best-effort) except
+//!   `MakeChar` and `MakeBlock`. Includes `Mount::Bind { readonly: false }`
+//!   and `Mount::Tmpfs` guest paths, and `/tmp`, the tmpfs the OCI spec
+//!   always mounts (`oci_spec::build_mounts`), unless a spec mount is at
+//!   or under `/tmp`.
 //!
 //! [`compute_paths`] is pure: it walks the [`SandboxSpec`] mount
 //! list and returns `(ro, rw)` `Vec<PathBuf>` tuples. The caller in
@@ -104,16 +106,18 @@ pub fn compute_paths(spec: &SandboxSpec) -> (Vec<PathBuf>, Vec<PathBuf>) {
     // write-denied all the same, so nothing in a sandbox could create a
     // file or socket there (`sandbox attach --tmux` puts its server socket
     // there). The Firecracker guest's `/tmp` tmpfs gets the same grant
-    // (`cmdline::landlock_env_tokens`). A spec that mounts `/tmp` itself
-    // has already put its own entry in.
-    let spec_mounts_tmp = spec.mounts.iter().any(|m| match m {
-        SbMount::Bind { guest, .. } | SbMount::Tmpfs { guest, .. } => {
-            guest.as_path() == std::path::Path::new("/tmp")
-        }
-        _ => false,
-    });
-    if !spec_mounts_tmp {
-        rw.push(PathBuf::from("/tmp"));
+    // (`cmdline::landlock_env_tokens`).
+    //
+    // Not when a spec mount is at or under `/tmp`: landlock rules are a
+    // union down the hierarchy, so a `/tmp` RW rule would make a read-only
+    // Bind beneath it writable to landlock, leaving only the mount's RO
+    // flag, which exempts special files (a FIFO in the host directory)
+    // and does not stop a rename through the tmpfs parent. Each spec
+    // mount carries its own entry instead. The check is lexical: it relies
+    // on the create doors' guest-path validation refusing a path not in
+    // normal form (`/etc/../tmp`).
+    if !super::cmdline::mounts_at_or_under_guest_tmp(&spec.mounts) {
+        rw.push(PathBuf::from(super::cmdline::GUEST_TMP_DIR));
     }
 
     (ro, rw)
@@ -193,8 +197,8 @@ mod tests {
     }
 
     /// The OCI spec's own `/tmp` tmpfs is writable: `/tmp` is in the RW set
-    /// with no mounts at all, exactly once, and a spec that mounts `/tmp`
-    /// (writable or not) is left to its own entry.
+    /// with no mounts at all, exactly once, and a spec with a mount at or
+    /// under `/tmp` (writable or not) is left to its own entries.
     #[test]
     fn the_oci_tmp_tmpfs_is_writable_unless_the_spec_mounts_tmp() {
         let tmp = PathBuf::from("/tmp");
@@ -216,5 +220,25 @@ mod tests {
             rw.is_empty(),
             "a read-only bind at /tmp stays read-only: {rw:?}"
         );
+        // Below /tmp: a read-only Bind keeps only its RO entry (a /tmp RW
+        // rule would cover it), and a writable mount there names itself.
+        let (ro, rw) = compute_paths(&fixture_spec(vec![Mount::Bind {
+            host: PathBuf::from("/host/ro"),
+            guest: PathBuf::from("/tmp/ro"),
+            readonly: true,
+        }]));
+        assert!(ro.contains(&PathBuf::from("/tmp/ro")));
+        assert!(rw.is_empty(), "no /tmp RW rule over a RO bind: {rw:?}");
+        let (_ro, rw) = compute_paths(&fixture_spec(vec![Mount::Tmpfs {
+            guest: PathBuf::from("/tmp/scratch"),
+            size_bytes: 1 << 20,
+        }]));
+        assert_eq!(rw, vec![PathBuf::from("/tmp/scratch")]);
+        // A sibling that merely shares the prefix is not under /tmp.
+        let (_ro, rw) = compute_paths(&fixture_spec(vec![Mount::Tmpfs {
+            guest: PathBuf::from("/tmpdata"),
+            size_bytes: 1 << 20,
+        }]));
+        assert_eq!(rw, vec![PathBuf::from("/tmpdata"), tmp]);
     }
 }
