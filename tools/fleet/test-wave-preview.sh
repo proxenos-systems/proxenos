@@ -193,6 +193,35 @@ base="$original_base"
 
 mkpr 161 OPEN false main 'rm tools/evidence/evidence.mjs'
 
+# Birthday-search two actual commit objects with the same seven-digit prefix.
+# Both objects exist locally, but the currently fetched PR head is only one.
+collision_pins="$(cd "$repo" && node --input-type=module <<'EOF'
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const trees = [git('rev-parse', 'pr11^{tree}'), git('rev-parse', 'pr12^{tree}')];
+const parent = git('rev-parse', 'main'), seen = new Map();
+for (let i = 0; i < 200000; i++) {
+  const side = i % 2;
+  const body = Buffer.from(`tree ${trees[side]}\nparent ${parent}\nauthor Test <test@example.invalid> 1111111111 +0000\ncommitter Test <test@example.invalid> 1111111111 +0000\n\nnonce ${i}\n`);
+  const sha = createHash('sha1').update(`commit ${body.length}\0`).update(body).digest('hex');
+  const prefix = sha.slice(0, 7), prev = seen.get(prefix);
+  if (prev && prev.side !== side) {
+    for (const buf of [prev.body, body]) execFileSync('git', ['hash-object', '-w', '-t', 'commit', '--stdin'], { input: buf });
+    console.log(`${prev.sha} ${sha} ${prefix}`);
+    process.exit(0);
+  }
+  seen.set(prefix, { sha, side, body });
+}
+throw new Error('no abbreviation collision found');
+EOF
+)"
+read -r approved_collision current_collision collision_pin <<<"$collision_pins"
+git -C "$repo" push -q origin "$current_collision:refs/pull/171/head"
+printf 'OPEN\tfalse\tmain\t%s\tPR 171\n' "$current_collision" >"$tmp/gh/171"
+hex_ref=abcdef0
+git -C "$repo" branch "$hex_ref" "$(sha 11)"
+
 # --- rows --------------------------------------------------------------------
 
 # run <row> <args...>: the tool from the fixture's main checkout, with the
@@ -414,6 +443,42 @@ start approved-pin-mismatch
 run approved-pin-mismatch 11=0000000
 want_exit 2
 want_out 'it moved since approval'
+done_row
+
+start approved-pin-ambiguous
+run approved-pin-ambiguous "171=$collision_pin"
+want_exit 2
+want_out 'not an unambiguous commit SHA'
+want 'the approved object really shares the prefix' same "${approved_collision:0:7}" "$collision_pin"
+want 'no worktree for an ambiguous approval' absent "$(wt approved-pin-ambiguous)"
+done_row
+
+start approved-pin-abbreviated
+run approved-pin-abbreviated "11=$(sha 11 | cut -c1-12)"
+want_exit 0
+done_row
+
+start replay-hex-ref
+run replay-hex-ref --replay --base "$base" "11=$hex_ref"
+want_exit 2
+want_out 'is a ref, not a commit SHA'
+done_row
+
+start replay-base-hex-ref
+run replay-base-hex-ref --replay --base "$hex_ref" "11=$(sha 11)"
+want_exit 2
+want_out 'is a ref, not a commit SHA'
+done_row
+
+start replay-base-symbolic-ref
+run replay-base-symbolic-ref --replay --base main "11=$(sha 11)"
+want_exit 2
+want_out '--base must be 7-40 hex digits'
+done_row
+
+start replay-abbreviated
+run replay-abbreviated --replay --base "$base" "11=$(sha 11 | cut -c1-12)"
+want_exit 0
 done_row
 
 start replay-without-base

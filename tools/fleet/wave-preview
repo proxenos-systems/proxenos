@@ -93,6 +93,8 @@ done
 [ "${#prs[@]}" -gt 0 ] || usage "no PRs given"
 if [ "$replay" = 1 ]; then
   [ -n "$base_arg" ] || usage "--replay needs --base SHA"
+  [[ "$base_arg" =~ ^[0-9a-fA-F]{7,40}$ ]] || usage "--base must be 7-40 hex digits"
+  base_arg="$(printf '%s' "$base_arg" | tr 'A-F' 'a-f')"
   for i in "${!prs[@]}"; do
     [ -n "${pins[$i]}" ] || usage "--replay needs <pr>=SHA on every PR (#${prs[$i]} is unpinned)"
   done
@@ -106,9 +108,11 @@ if [ "$replay" = 1 ]; then
   mode=REPLAY
   base="$(rg rev-parse --verify --quiet "${base_arg}^{commit}")" \
     || refuse "--base ${base_arg} is not a commit in this clone (fetch it first)"
+  case "$base" in "$base_arg"*) ;; *) refuse "--base ${base_arg} is a ref, not a commit SHA" ;; esac
   for i in "${!prs[@]}"; do
     h="$(rg rev-parse --verify --quiet "${pins[$i]}^{commit}")" \
       || refuse "#${prs[$i]}=${pins[$i]} is not a commit in this clone (fetch it first)"
+    case "$h" in "${pins[$i]}"*) ;; *) refuse "#${prs[$i]}=${pins[$i]} is a ref, not a commit SHA" ;; esac
     heads+=("$h"); titles+=("")
   done
   base_from="--base"
@@ -134,6 +138,13 @@ else
   for i in "${!prs[@]}"; do
     rg cat-file -e "${heads[$i]}^{commit}" 2>/dev/null \
       || refuse "#${prs[$i]}'s head ${heads[$i]:0:12} is not in refs/pull/${prs[$i]}/head yet (gh is ahead of the ref); retry"
+    if [ -n "${pins[$i]}" ]; then
+      approved="$(rg rev-parse --verify --quiet "${pins[$i]}^{commit}" 2>/dev/null)" \
+        || refuse "#${prs[$i]}=${pins[$i]} is not an unambiguous commit SHA in this clone"
+      case "$approved" in "${pins[$i]}"*) ;; *) refuse "#${prs[$i]}=${pins[$i]} is a ref, not a commit SHA" ;; esac
+      [ "$approved" = "${heads[$i]}" ] \
+        || refuse "#${prs[$i]}'s head is ${heads[$i]:0:12}, not the approved ${approved:0:12} — it moved since approval"
+    fi
   done
   base="$(rg rev-parse --verify "origin/main^{commit}")"
   base_from="origin/main"

@@ -204,9 +204,11 @@ also red.
   not a draft (a draft cannot be merged, so it cannot be enqueued). It fetches
   `origin/main` + `refs/pull/N/head`, pins every head, and re-reads the heads at
   the end — a moved head voids the preview. `<pr>=SHA` is the approved head; a
-  different current head is refused.
+  different current head is refused. Abbreviations must resolve unambiguously
+  to that exact commit in this clone.
 - **`--replay`** is for merged history: `--base` and `=SHA` on every PR, no
   PR-state checks or fetches, each SHA must exist locally; the report says REPLAY.
+  Base and head pins are 7–40 hex digits; symbolic refs are refused.
 
 **Classes.** Any textual conflict means the queue will eject that PR (GitHub
 cannot build its merge-group commit). The class decides only whether the preview
