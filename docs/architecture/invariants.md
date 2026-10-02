@@ -1012,12 +1012,13 @@ See also `docs/architecture/sandboxing.md`,
   destination. It runs at:
   - the registry's create door, before dispatch and before any tier lookup;
   - each backend's own door, before its sandbox id exists: native_linux
-    `create`, Firecracker `create_with_placement`, AVF `plan_create` and HCS
-    `create`;
+    `create`, Firecracker `create_with_placement`, AVF `create` (`plan_create`
+    keeps its own check for direct planning callers) and HCS `create`;
   - `guest_kernel_cmdline`, so the measured line refuses as create would.
   The refusal is `bad_request`, through the existing `FeatureUnsupported`. It
   names the `{:?}`-escaped path and the rule, and an offending character by code
-  point. It writes no audit row, because no sandbox exists yet (the run-dir guard
+  point. A path over the byte bound is named by its first 64 characters and its
+  length, so untrusted input is never echoed unbounded. It writes no audit row, because no sandbox exists yet (the run-dir guard
   precedent). The path reaches two separator-delimited strings verbatim, and
   neither has an escape:
   - The guest's `:`-joined Landlock lists, on the container tier and in the
@@ -1039,6 +1040,9 @@ See also `docs/architecture/sandboxing.md`,
   interface for recipe storage. This is the `/run/proxenos` reservation's
   reasoning, on every tier, with the same refusal: "overlaps the reserved guest
   directory …; choose a non-overlapping destination".
+  The comparison is lexical: a symlink inside the guest image is not resolved,
+  so an admitted path can still reach a reserved directory through the image
+  (Debian's `/etc/mtab` → `/proc/mounts`; `future/0186`).
   Recipes apply the same function through `HarnessRecipe::check_guest_mount_paths`
   at the writer doors (`insert_recipe`, `reseed_if_unmodified`) and at
   `resolve_launch`. They do NOT apply it in `validate()`, because decode runs
@@ -1068,10 +1072,14 @@ See also `docs/architecture/sandboxing.md`,
   after it so the VM does not boot; or a character whose UTF-8 holds a byte the
   kernel's `isspace` accepts — 0xA0 inside `à` (C3 A0) made `X=aàlsm=capability`
   a clean `lsm=capability` to the kernel. The byte rule, not ASCII-only: a literal
-  is user text, and other non-ASCII (`José`) reads whole to both readers. The
-  container tier carries literals in the OCI env vector and is unaffected. Pinned
-  by `a_value_that_could_forge_a_cmdline_token_is_refused`,
-  `a_literal_the_guest_kernel_would_split_or_quote_is_refused` and
+  is user text, and other non-ASCII (`José`) reads whole to both readers. On
+  Firecracker alone, whose command-line loader (linux-loader's `Cmdline`) takes
+  only printable ASCII, `guest_env_literals` also refuses a non-ASCII literal,
+  typed, before the VMM is asked (`future/0187`). The container tier carries
+  literals in the OCI env vector and is unaffected. Pinned by
+  `a_value_that_could_forge_a_cmdline_token_is_refused`,
+  `a_literal_the_guest_kernel_would_split_or_quote_is_refused`,
+  `firecracker_refuses_a_literal_its_loader_cannot_carry` and
   `an_admitted_literal_is_one_token_to_both_readers`.
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
