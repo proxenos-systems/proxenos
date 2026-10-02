@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! R24 as a property: a literal env entry the VM create doors admit rides the
-//! guest kernel command line as exactly ONE token to BOTH of its readers — the
+//! R24 as a property: a literal env entry the shared line builder admits rides
+//! the guest kernel command line as exactly ONE token to BOTH readers — the
 //! entrypoint's `split_whitespace` (Unicode) and the guest kernel's own
 //! `next_arg` (byte-wise Latin-1 `isspace`, `"` quoting). The table twin is
 //! `backend::tests::a_value_that_could_forge_a_cmdline_token_is_refused`; the
 //! discriminating test is
 //! `backend::cmdline::tests::a_literal_the_guest_kernel_would_split_or_quote_is_refused`.
+//! This checks token safety, not live VMM acceptance of the assembled line.
 
 use proptest::prelude::*;
 use proxenos_sandbox::backend::cmdline::{GuestChannels, GuestCmdlineShape, guest_kernel_cmdline};
@@ -17,8 +18,10 @@ use proxenos_sandbox::{
 };
 use std::time::Duration;
 
-/// The guest kernel's `next_arg` (`lib/cmdline.c`): skip `isspace` bytes,
-/// read to the next `isspace` byte outside quotes, `"` toggling the quote.
+/// Token boundaries from the guest kernel's `next_arg` (`lib/cmdline.c`):
+/// skip `isspace` bytes, then read to the next one outside quotes. This
+/// does not model quote stripping or name/value splitting; admitted literals
+/// have no quotes, and this test compares whole-token boundaries.
 fn kernel_next_args(line: &str) -> Vec<String> {
     let space = |byte: u8| matches!(byte, 0x09..=0x0d | 0x20 | 0xa0);
     let bytes = line.as_bytes();
@@ -91,8 +94,8 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(2048))]
 
     /// Admitted ⇒ both readers see the same tokens, and the literal is one of
-    /// them, whole. Refused ⇒ the value held something one reader splits or
-    /// quotes on.
+    /// them, whole. Refused ⇒ the value violates the whitespace, control,
+    /// quote or kernel-space-byte rule. Controls need not split either reader.
     #[test]
     fn an_admitted_literal_is_one_token_to_both_readers(
         chars in prop::collection::vec(value_char(), 0..16),

@@ -5,19 +5,23 @@
 //! twin; HIGH-1/HIGH-2 of the #459 `/tmp`-lens review).
 //!
 //! Whatever [`check_guest_mount_path`] admits is a fixed point of the ONE
-//! normalizer, holds none of the banned characters, and survives both
-//! separator-delimited strings it rides as exactly ONE item: one entry of the
-//! guest's `:`-split Landlock RW list, and one mount token of the
-//! whitespace-split kernel command line. The generator is biased toward the
+//! normalizer and holds none of the banned characters. If the assembled line
+//! fits its separate byte budget, the path survives as exactly ONE tmpfs
+//! token and, on Firecracker, one entry of the `:`-split Landlock RW list.
+//! Longer admitted paths must get the typed line-budget refusal. The
+//! generators cover both length boundaries and are biased toward the
 //! characters that matter (`/`, `.`, `:`, `"`, Unicode whitespace, controls,
 //! non-ASCII — `à` carries the 0xA0 byte the guest kernel splits on),
 //! so the rejection space is explored rather than sampled by luck.
 
 use proptest::prelude::*;
 use proxenos_sandbox::backend::cmdline::{GuestChannels, GuestCmdlineShape, guest_kernel_cmdline};
-use proxenos_sandbox::backend::{check_guest_mount_path, normalize_guest_path};
+use proxenos_sandbox::backend::{
+    MAX_GUEST_MOUNT_PATH_BYTES, check_guest_mount_path, normalize_guest_path,
+};
 use proxenos_sandbox::{
-    Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
+    Mount, NetworkingMode, ResourceLimits, SandboxError, SandboxKindRequest, SandboxSpec,
+    WasiFeatures,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -45,7 +49,31 @@ fn candidate() -> impl Strategy<Value = String> {
         // Under (or at) a reserved kernel filesystem often enough to matter.
         1 => (prop::sample::select(vec!["/dev", "/proc", "/sys"]), chars())
             .prop_map(|(dir, chars)| format!("{dir}{}", chars.into_iter().collect::<String>())),
+        2 => prop::sample::select(vec![
+            "/dev", "/dev/shm", "/proc", "/proc/sys", "/sys", "/sys/fs",
+            "/devices/a", "/process", "/system", "//a", "/a/.", "/a/..",
+            "/../../a", "/a/", "/a:/b", "/a\"b", "/a\0b", "/aàb",
+        ]).prop_map(str::to_owned),
+        2 => prop::sample::select(vec![4094, 4095, 4096, 4097, 8192]).prop_map(long_path),
+        1 => (2usize..=8192).prop_map(long_path),
     ]
+}
+
+/// Exactly `len` ASCII bytes in normal form, with components at most 201
+/// bytes. A one-byte remainder extends the last component, not a trailing `/`.
+fn long_path(len: usize) -> String {
+    assert!(len >= 2);
+    let mut path = String::new();
+    while path.len() < len {
+        let remaining = len - path.len();
+        if remaining == 1 {
+            path.push('a');
+        } else {
+            path.push('/');
+            path.push_str(&"a".repeat((remaining - 1).min(200)));
+        }
+    }
+    path
 }
 
 /// At or under `/dev`, `/proc` or `/sys`, the kernel's own filesystems.
@@ -55,17 +83,22 @@ fn reserved(path: &str) -> bool {
         .any(|dir| path == *dir || path.starts_with(&format!("{dir}/")))
 }
 
-/// Admitted paths by construction: `/` then 1–6 components drawn from a
-/// clean alphabet that still includes dots inside names.
+/// Admitted paths by construction: short punctuation-bearing components or
+/// long normal ASCII paths, including the validator's exact byte ceiling.
 fn clean_path() -> impl Strategy<Value = String> {
-    prop::collection::vec("[a-zA-Z0-9_.=,+@-]{1,8}", 1..6)
+    let short = prop::collection::vec("[a-zA-Z0-9_.=,+@-]{1,8}", 1..=6)
         .prop_map(|parts| format!("/{}", parts.join("/")))
         .prop_filter("a `.`/`..` component is not a name", |path| {
             path.split('/').skip(1).all(|c| c != "." && c != "..")
-        })
-        .prop_filter("not under a reserved kernel filesystem", |path| {
-            !reserved(path)
-        })
+        });
+    prop_oneof![
+        3 => short,
+        1 => (2usize..=MAX_GUEST_MOUNT_PATH_BYTES).prop_map(long_path),
+        1 => Just(long_path(MAX_GUEST_MOUNT_PATH_BYTES)),
+    ]
+    .prop_filter("not under a reserved kernel filesystem", |path| {
+        !reserved(path)
+    })
 }
 
 fn spec(mounts: Vec<Mount>) -> SandboxSpec {
@@ -96,48 +129,136 @@ fn spec(mounts: Vec<Mount>) -> SandboxSpec {
     }
 }
 
-/// The admitted path survives the Firecracker line as exactly one Landlock
-/// RW entry (the guest's `:` split, its empty-entry filter included) and as
-/// exactly one tmpfs token (the guest's `split_whitespace`).
-fn assert_rides_as_one_item(path: &str) -> Result<(), TestCaseError> {
-    let line = guest_kernel_cmdline(
-        GuestCmdlineShape::Firecracker,
+fn tmpfs_line(shape: GuestCmdlineShape, path: &str) -> Result<String, SandboxError> {
+    guest_kernel_cmdline(
+        shape,
         &spec(vec![Mount::Tmpfs {
             guest: PathBuf::from(path),
             size_bytes: 1 << 20,
         }]),
         GuestChannels::default(),
     )
-    .map_err(|error| TestCaseError::fail(format!("{path:?} admitted, line refused: {error}")))?;
+}
+
+/// The tmpfs token carries the path once; Firecracker also carries it in
+/// the Landlock RW list. Changing `/a` changes no other bytes in this spec.
+fn path_copies(shape: GuestCmdlineShape) -> usize {
+    if shape == GuestCmdlineShape::Firecracker {
+        2
+    } else {
+        1
+    }
+}
+
+/// Path admission and line capacity are independent. Within the budget,
+/// both readers see exactly one tmpfs token and Firecracker has one RW entry.
+fn assert_rides_as_one_item(path: &str, shape: GuestCmdlineShape) -> Result<(), TestCaseError> {
+    let short_len = tmpfs_line(shape, "/a").unwrap().len();
+    let expected_len = short_len + path_copies(shape) * (path.len() - 2);
+    let result = tmpfs_line(shape, path);
+    if expected_len > shape.cmdline_ceiling() {
+        let expected = format!(
+            "guest kernel command line is {expected_len} bytes, over this backend's {}-byte ceiling",
+            shape.cmdline_ceiling()
+        );
+        prop_assert!(
+            matches!(&result, Err(SandboxError::InvalidLimits(message)) if message.starts_with(&expected)),
+            "expected line-budget refusal: {:?}",
+            result
+        );
+        return Ok(());
+    }
+    let line = result.map_err(|error| TestCaseError::fail(format!("{path:?}: {error}")))?;
+    prop_assert_eq!(line.len(), expected_len);
     let tokens: Vec<&str> = line.split_whitespace().collect();
-    let rw: Vec<&str> = tokens
-        .iter()
-        .find_map(|t| t.split_once("=PROXENOS_LANDLOCK_RW_PATHS=").map(|(_, v)| v))
-        .ok_or_else(|| TestCaseError::fail("no RW list"))?
-        .split(':')
-        .filter(|entry| !entry.is_empty())
+    // Quotes are refused, so the kernel's token boundaries are just its
+    // byte-wise isspace set. Compare them with the entrypoint's Unicode split.
+    prop_assert!(!line.contains('"'));
+    let kernel_tokens: Vec<&[u8]> = line
+        .as_bytes()
+        .split(|byte| matches!(byte, 0x09..=0x0d | 0x20 | 0xa0))
+        .filter(|token| !token.is_empty())
         .collect();
-    prop_assert_eq!(rw, vec![path, "/run/proxenos"]);
+    prop_assert_eq!(
+        kernel_tokens,
+        tokens
+            .iter()
+            .map(|token| token.as_bytes())
+            .collect::<Vec<_>>()
+    );
+    if shape == GuestCmdlineShape::Firecracker {
+        let rw: Vec<&str> = tokens
+            .iter()
+            .find_map(|t| t.split_once("=PROXENOS_LANDLOCK_RW_PATHS=").map(|(_, v)| v))
+            .ok_or_else(|| TestCaseError::fail("no RW list"))?
+            .split(':')
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        prop_assert_eq!(rw, vec![path, "/run/proxenos"]);
+    }
     let tmpfs: Vec<&&str> = tokens
         .iter()
         .filter(|t| t.starts_with("proxenos.tmpfs."))
         .collect();
-    prop_assert_eq!(
-        tmpfs.len(),
-        2,
-        "the spec tmpfs and the run dir: {:?}",
-        tmpfs
-    );
+    // Firecracker and AVF append their run-dir tmpfs; the HCS translator
+    // carries only the caller's tmpfs here.
+    let expected_tmpfs = if shape == GuestCmdlineShape::WindowsVm {
+        1
+    } else {
+        2
+    };
+    prop_assert_eq!(tmpfs.len(), expected_tmpfs, "{:?}", tmpfs);
     let expected_token = format!("proxenos.tmpfs.0={path}:{}", 1u64 << 20);
     prop_assert_eq!(*tmpfs[0], expected_token.as_str());
     Ok(())
 }
 
+#[test]
+fn long_paths_obey_the_path_limit_and_cmdline_budget_independently() {
+    for shape in [
+        GuestCmdlineShape::Firecracker,
+        GuestCmdlineShape::MacOsVm,
+        GuestCmdlineShape::WindowsVm,
+    ] {
+        let largest_fitting_path = 2
+            + (shape.cmdline_ceiling() - tmpfs_line(shape, "/a").unwrap().len())
+                / path_copies(shape);
+        for len in [
+            2,
+            200,
+            201,
+            202,
+            largest_fitting_path - 1,
+            largest_fitting_path,
+            largest_fitting_path + 1,
+            4094,
+            4095,
+            4096,
+            4097,
+            8192,
+        ] {
+            let path = long_path(len);
+            assert_eq!(path.len(), len);
+            assert_eq!(normalize_guest_path(&path), path);
+            if len <= MAX_GUEST_MOUNT_PATH_BYTES {
+                assert_eq!(check_guest_mount_path(Path::new(&path)), Ok(()));
+                assert_rides_as_one_item(&path, shape).unwrap();
+            } else {
+                let refusal = check_guest_mount_path(Path::new(&path)).unwrap_err();
+                assert!(refusal.contains(&format!("is {len} bytes, over the 4095-byte limit")));
+                assert!(
+                    matches!(tmpfs_line(shape, &path), Err(SandboxError::FeatureUnsupported(message)) if message == refusal)
+                );
+            }
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2048))]
 
-    /// Whatever is admitted is normal, clean, and rides as one item; whatever
-    /// is not normal or carries a banned character is refused.
+    /// Every admitted path is normal and clean, and either rides as one item
+    /// or exceeds the separate line budget. Every rejection has a path rule.
     #[test]
     fn an_admitted_path_is_normal_clean_and_rides_as_one_item(path in candidate()) {
         let banned =
@@ -148,12 +269,14 @@ proptest! {
                 prop_assert_eq!(normalize_guest_path(&path), path.clone());
                 prop_assert!(!path.chars().any(banned), "{:?}", path);
                 prop_assert!(!reserved(&path), "{:?}", path);
-                assert_rides_as_one_item(&path)?;
+                prop_assert!(path.len() <= MAX_GUEST_MOUNT_PATH_BYTES);
+                assert_rides_as_one_item(&path, GuestCmdlineShape::Firecracker)?;
             }
             Err(refusal) => {
                 prop_assert!(refusal.starts_with("guest mount path "), "{:?}", refusal);
                 prop_assert!(
-                    !path.starts_with('/')
+                    path.len() > MAX_GUEST_MOUNT_PATH_BYTES
+                        || !path.starts_with('/')
                         || path.chars().any(banned)
                         || normalize_guest_path(&path) != path
                         || normalize_guest_path(&path) == "/"
@@ -171,10 +294,11 @@ proptest! {
         prop_assert_eq!(normalize_guest_path(&once), once);
     }
 
-    /// The rules are not vacuous: every clean path is admitted, and rides.
+    /// The rules are not vacuous: clean paths through 4,095 bytes are admitted;
+    /// the assembled line either preserves their tokens or refuses its budget.
     #[test]
     fn a_clean_path_is_admitted(path in clean_path()) {
         prop_assert_eq!(check_guest_mount_path(Path::new(&path)), Ok(()));
-        assert_rides_as_one_item(&path)?;
+        assert_rides_as_one_item(&path, GuestCmdlineShape::Firecracker)?;
     }
 }

@@ -7,13 +7,13 @@
 //! A guest mount path reaches two separator-delimited strings verbatim: the
 //! guest's `:`-joined Landlock path lists and the VM tiers' whitespace-split
 //! kernel command line. [`check_guest_mount_path`] is the ONE rule set; these
-//! rows pin each rule and its refusal text, and then every create-door shape
-//! that can be driven on any host (`guest_kernel_cmdline`, which refuses
-//! exactly as each VM backend's `create` would) answers each rule with that
-//! same text. The backend doors proper are pinned beside their backends
+//! rows pin each rule and its refusal text. Each VM serialization shape can
+//! be driven on any host through `guest_kernel_cmdline`, which applies the
+//! same path rule without running the backend's full preflight. The actual
+//! backend doors are pinned beside their backends
 //! (`registry::create_refuses_a_guest_path_that_would_inject_before_any_backend_runs`,
 //! `firecracker::create_refuses_a_guest_path_that_would_inject`, and the AVF
-//! `avf_plan_refuses_a_guest_path_that_would_inject`); the recipe doors in
+//! `avf_create_refuses_a_guest_path_before_allocating_identity`); the recipe doors in
 //! `proxenos-recipes/tests/registry.rs`.
 
 use proxenos_sandbox::backend::cmdline::{GuestChannels, GuestCmdlineShape, guest_kernel_cmdline};

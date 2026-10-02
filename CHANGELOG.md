@@ -82,8 +82,10 @@ it. The commit that bumps the workspace version moves those entries under a new
   a kernel parameter such as `lsm=…`; a value holding `"` merged every
   token after it, and the VM did not boot. Sandbox create now refuses, on
   the VM tiers, a literal value holding a `"` or any character whose UTF-8
-  holds byte 0xA0; other non-ASCII text (`José`, `日本語`) is still
-  accepted. The refusal is a `bad_request` naming the entry, never the
+  holds byte 0xA0. This byte check still accepts other non-ASCII text (`José`,
+  `日本語`); Firecracker's loader separately requires an ASCII command line,
+  so those literals still fail on that tier. The refusal from the byte check
+  is a `bad_request` naming the entry, never the
   value. The container tier is unaffected. What to do: nothing, unless a
   recipe's `extra_env` or a script's env carries such a value; pass it
   through a file or a credential instead.
