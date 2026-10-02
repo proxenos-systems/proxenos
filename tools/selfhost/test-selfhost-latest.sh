@@ -177,6 +177,7 @@ resolve head-unregistered macos 0 6001/prev1 'no push run registered yet' '' 'pa
 scenario none-green
 put none-green head head1; put none-green list $'head1\nprev1\nold1'
 run none-green head1 7001 completed failure; job none-green 7001 macos failure
+run none-green prev1 7002 completed failure; job none-green 7002 macos failure
 # A green commit immediately OUTSIDE the cap makes deleting the cap go red.
 run none-green old1 7003 completed success; job none-green 7003 macos success
 resolve none-green macos 1 - 'expire after 14 days' 'LATEST_WALK_MAX=2'
@@ -280,6 +281,24 @@ put head-deduped head head1; put head-deduped list $'head1\nhead1\nprev1'
 run head-deduped head1 9901 completed failure; job head-deduped 9901 macos failure
 run head-deduped prev1 9902 completed success; job head-deduped 9902 macos success
 resolve head-deduped macos 0 9902/prev1 'passed over 1' 'LATEST_WALK_MAX=2'
+
+scenario dense-history
+put dense-history head head1
+{ echo head1; for i in $(seq 1 40); do echo "branch$i"; done; echo prev1; } >"$tmp/dense-history/list"
+run dense-history head1 9951 completed failure; job dense-history 9951 macos failure
+run dense-history prev1 9952 completed success; job dense-history 9952 macos success
+resolve dense-history macos 0 9952/prev1 'passed over 1'
+
+scenario probe-limit
+put probe-limit head head1
+# HEAD absent from the 100-entry listing: its prepend still consumes one probe.
+{ for i in $(seq 1 99); do echo "branch$i"; done; echo prev1; } >"$tmp/probe-limit/list"
+run probe-limit head1 9961 completed failure; job probe-limit 9961 macos failure
+run probe-limit prev1 9962 completed success; job probe-limit 9962 macos success
+resolve probe-limit macos 1 - '100 total commit probes'
+OUT="$(cat "$tmp/probe-limit/calls")"
+probes="$(awk '/^gh api .*actions\/runs\?head_sha=/ { n++ } END { print n+0 }' "$tmp/probe-limit/calls")"
+if [ "$probes" -eq 100 ]; then verdict probe-limit-count ok; else verdict probe-limit-count "probed $probes commits, expected 100"; fi
 
 # --- prepare_artifact and refuse_downgrade ------------------------------------
 

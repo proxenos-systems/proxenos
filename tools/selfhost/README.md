@@ -173,15 +173,17 @@ deploy itself reported success. The build belongs in CI.
 **How `latest` picks a build.** From commits, not from `gh run list`: GitHub's
 run listing is intermittently stale (on 2026-10-02 the same query returned
 09-28 runs first, then today's half an hour later). `selfhost` reads main's
-HEAD, then walks the commit listing (at most 40 unique commits, including
-HEAD and merged branch history) asking for each one's **push runs on main**
-and each run's `proxd-artifact-<os>` job. The first success wins. If HEAD itself has no green
+HEAD, then walks the commit listing, checking at most 40 commits with
+**CI push runs on main** and each run's `proxd-artifact-<os>` job. Commits
+without a matching push run consume only the separate 100-commit probe budget,
+which includes the prepended HEAD. The first success wins. If HEAD itself has no green
 build for this platform (still building, failed, or its run not registered
 yet) it says so and installs the newest green one, naming how many builds it
 passed over. An API error stops the install; it is never read as "no run". The
 attested manifest must name the commit it resolved. (The `branch:` lane still
-uses the run listing: `docs/future/0191`.) The commit budget is not a time
-window; a dense merge history can exhaust it before an older green main build.
+uses the run listing: `docs/future/0191`.) The budgets are not a time
+window; a green main build outside either limit requires an explicit source
+or a later update after a newer main build succeeds.
 
 An older installed `bin/selfhost` keeps its old resolver until a successful
 bundle update replaces it. For the first update using this fix, run
