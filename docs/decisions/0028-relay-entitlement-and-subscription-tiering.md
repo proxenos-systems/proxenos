@@ -316,3 +316,398 @@ The full build shape — milestones, resolved code shapes, the capstone's
 falsifiable arms (`results/M10.6.jsonl`), test matrices — is the
 byzantion/phase-10 PRD
 ([`docs/prds/byzantion/phase-10-billing-and-subscription.md`](../prds/byzantion/phase-10-billing-and-subscription.md)).
+
+## Amendment (proposed 2026-10-01, ratification pending): a free relay tier, and the price
+
+**This section is PROPOSED, not ratified.** Until the header carries an
+`Amended:` line with a `Ratified-by` line, decisions 1–3 above stand as
+written, and nothing here is built. On ratification the header gains those
+lines (the decision 1 pattern), and this title drops "proposed".
+
+It is a dated amendment rather than a new ADR, so the relay-entitlement story
+stays in one place (the ADR 0037 precedent). Decision 1 named its own revisit
+trigger: "a deliberate product decision to add a funnel tier". The operator
+made that decision on 2026-10-01. The free-tier machinery decision 1 descoped
+is preserved in [`future/0046`](../future/0046-hosted-relay-tiering-and-free-tier-gate.md)
+§2–§4, with §5's `tier=free` voucher.
+
+This section holds the decisions and the rules that bind the build. Everything
+else is design input in
+[`future/0190`](../future/0190-a-free-relay-tier-design-input.md):
+- the platform facts;
+- the bounds;
+- the data inventory;
+- the approval surface;
+- custody;
+- the disclosure copy;
+- evidence;
+- the risks;
+- the open findings and open questions for the PRD phase.
+
+### The operator's decisions
+
+Recorded as the operator stated them. Decisions 1–11 were made on 2026-10-01,
+and 12–14 on 2026-10-02.
+
+1. **Surfacing the endpoint is free:** the phone app and the local endpoint.
+   The reasons are the PBC charter and driving the network. There is no
+   per-app metering and no developer revenue share, so
+   [`future/0041`](../future/0041-phone-app-packaging-and-third-party-surfacing.md)
+   §3's one-token-per-device contract stands as written.
+2. **Revenue comes from paid relays.** People should want to buy access
+   because the paid relays are better, faster and more reliable.
+3. **Free relays exist.** They are testing-grade, with a hard bandwidth budget
+   and a lower SLA.
+4. **Price lean: $9.99/yr per mesh** as the main monetization option. This is
+   a lean, not a final price.
+5. **The free budget is a per-relay-box limit.** Throttling each box is the
+   knob that controls spend.
+6. **The operator may block-list free meshes suspected of abuse**, for example
+   constant large scp transfers. Evading a block means spinning up a fresh
+   mesh, and the operator accepts that.
+7. **Paid relays have budgets too**, with significantly higher limits.
+8. **A free mesh is admitted by presenting its root key**, meaning the root
+   PUBLIC key. The private key never leaves the phone.
+9. **Tracking net traffic per mesh, per relay, is acceptable to the
+   operator.** The operator asked for a second take on this one; a privacy
+   review of this amendment is it.
+10. **Free-tier registration is keyed per device, not per Apple Account.**
+    - iOS uses DeviceCheck: per-device bits held at Apple, plus a last-update
+      time.
+    - Android uses Play Integrity device recall (beta). Google stores three
+      custom bits per device. They survive app reinstall and factory reset,
+      are kept for three years after the last read or write, and each write
+      records a date. The server writes them with an integrity token, and the
+      integrity verdict also rejects emulators and compromised devices.
+    - The rule: one free mesh per device. The bit's write date bounds how
+      often a device can re-register (re-rooting after loss).
+    - The record lives at Apple or Google. entitlementd stores nothing per
+      device.
+    - An Android Root app does not exist yet, so the Android path is design
+      input.
+11. **Avoid a $0.99 purchase unless it is strictly necessary.** If it ever
+    becomes necessary, it applies to both iOS and Android, as a one-time
+    purchase that permanently unlocks free-relay access for that device. It
+    is not an Android-only fallback. The default free registration on both
+    platforms is per-device keying, with no purchase.
+12. **Free admission is stateless, and free boxes are relay-only.**
+    - At connect, a seat presents its FREE voucher plus its DeviceCert.
+    - The relay checks four things:
+      - the voucher's issuer signature;
+      - the cert's root signature;
+      - that the cert's root equals the voucher's root;
+      - that the cert's endpoint id equals the handshake-proven `EndpointId`.
+    - Free boxes hold no snapshot, no slot membership and no warming. They
+      never act as coordinator for free meshes, which coordinate through their
+      own embedded coordinator (ADR 0020) or by members re-feeding each other.
+    - Accepted residual: a revoked device keeps free-relay access until its
+      cert's `not_after`.
+
+    *Annotation (proposed, S2 round 2):* "until its cert's `not_after`" holds
+    only because binding rule 2a's sweep enforces it. A live iroh connection
+    never re-presents its token. Without the sweep, a removed device would
+    stay connected past `not_after`, for as long as its home-relay connection
+    lasts.
+13. **Sequencing.**
+    - The free relay tier is built as its own PRD-scoped phase, generated in a
+      later session. It comes alongside or just before the phone app
+      (`future/0041` Track B), which it mainly serves.
+    - The $9.99/yr price change (decision 2) may move separately, ahead of the
+      free tier. The App Store Connect change is the operator's.
+14. **Deleting and renewing a free registration both require root
+    proof-of-possession.**
+    - The proof is a signature by the mesh root over a single-use server
+      nonce, under a new domain label in `proxenos-mesh-cert`.
+    - It follows the subscribe-bind precedent
+      (`ee/crates/proxenos-entitlementd/src/pop.rs`, byzantion/10.4 H5(b)).
+      That module's comment names the attack class: knowing a root key "would
+      be enough to … rebind a paying mesh's transaction away from it".
+    - The label's exact bytes are a build detail; the operator ruled the
+      approach.
+
+### What changes in decisions 1–5 and 7 (on ratification)
+
+- **Decision 1 is reversed.**
+  - Proxenos-managed relays serve two tiers, free and paid. An unpaid mesh
+    gets the free relays, hole-punch assist included. BYO relays and LAN-only
+    meshes are unaffected.
+  - The copy rule "relay-assisted connectivity is the paid feature, full stop"
+    no longer holds. Paid relays are sold as the better relays. Free relays
+    are described as testing-grade, with a hard budget and a lower SLA.
+- **Decision 2 changes its price, not its unit.**
+  - The unit stays the mesh, keyed by `root_pub_hash`. The lean is $9.99/yr,
+    replacing $2.99/mo · $29.99/yr. The monthly SKU and the 14-day trial stay
+    open. The price may move ahead of the free tier (decision 13).
+  - Re-checked on decision 2's own cost basis, the heavy mesh no longer pays
+    its own way at $9.99/yr. The paid per-box budget (operator decision 7) is
+    what bounds that worst case now. The figures are in `future/0190`.
+- **Decision 3 gains a FREE tier value (proposed; stop and ask).** It is
+  drafted, not decided. No vector or code is edited. The tier gate stays in
+  the library (binding rule 13). `future/0190` §5 has the impact.
+- **Decision 4's comp paragraph** said the anonymous self-serve machinery
+  "stays dead". On free boxes it returns, bounded by the rules below.
+  entitlementd gains free registration, renewal and delete routes.
+- **Decision 5's bounds.**
+  - "No root-derived value is sent to Apple" is restated in rule 5's terms
+    and covers Google too: nothing Apple or Google could link to the root
+    without entitlementd's discarded nonce.
+  - Root's egress bound gains DeviceCheck and App Attest, both OS-mediated
+    calls to Apple. How the bound is restated is an open question.
+  - Root's rule "nothing root-signed leaves except the subscribe-bind proof"
+    gains decision 14's proof.
+  - The trial is no longer "the only free relay path".
+- **Decision 7 applies to paid boxes only.**
+  - Free boxes have no slot registry, no warming, no slot creation and no
+    coordinator role. Admission there is decision 12's stateless check.
+  - Decision 7's other half, re-checking live connections, carries over as
+    binding rule 2a.
+
+### The binding rules (proposed)
+
+These bind the build of free relays. Each one carries forward into the
+invariants at the build.
+
+1. **Separate tiers, separate boxes.**
+   - **Disjoint suffixes.** Free relays run on separate boxes, under a managed
+     suffix that is DISJOINT from every paid suffix under label-suffix
+     matching: sibling names, never nested. Seats match on label suffix
+     (`crates/proxenos-mesh/src/endpoint.rs:139`), and deployed seats default
+     to `relay.proxenos.systems`. So a free suffix nested under it would
+     receive every PAID voucher.
+   - **One tier per box.** A free box admits FREE vouchers only, and a paid
+     box refuses them.
+   - **One tier per voucher.** A seat presents a voucher only to relays of its
+     own tier.
+   - **A FREE-only route.** FREE vouchers are served only on a route or
+     request flag that pre-free-tier seats never call. An old seat doesn't
+     verify the voucher it caches, so it would attach a FREE voucher to paid
+     relays.
+   - **`/v1/voucher` hides FREE status.** A request without the FREE flag
+     answers a FREE-only root exactly as an unknown root (`404 unknown_root`).
+     FREE status can be learned only on the FREE route or flag.
+   - **One generic refusal.** A tier mismatch is refused with the same string
+     as any invalid voucher, and is never logged with the tier.
+   - **Paid boxes change first.** Before the first FREE mint, paid boxes
+     return that generic refusal and log slot-less lines at `debug`
+     ([`future/0188`](../future/0188-the-relays-default-journal-records-client-addresses.md)).
+2. **Stateless admission (decision 12).**
+   - **No voucher-only admission.** The four checks must all pass.
+   - **Checks 2 and 3 are ONE call:**
+     `verify_cert(cert, voucher.root_pub_sec1, now, VerifierPolicy::Production)`.
+     It byte-compares the cert's issuer claim to that anchor, and refuses any
+     `chain_depth` other than 1. A deeper chain is a format event.
+   - **The token's length is capped before decode.** The cap is the operator's
+     number.
+   - **Nothing held per mesh.** A free box holds no snapshot, no slot and no
+     warming window, and never coordinates for a free mesh.
+   - **Framing is closed against strangers.** A stranger can't hold a
+     DeviceCert under the victim's root that binds its own endpoint. Three
+     parties can, until that cert's `not_after` (`future/0130`):
+     - a removed device;
+     - an older cert of a current device;
+     - a thief of a seat's transport key.
+
+   2a. **Live connections are re-checked.**
+   - **The record.** Each live connection's RAM record carries
+     `expires = min(cert.not_after, voucher.expires_at)`.
+   - **The sweep.** A periodic sweep, the decision 7 sibling, runs on each
+     deny-list reload and each tick. It targets:
+     - every connection past `expires`;
+     - every live connection whose root is on the deny-list.
+   - **How it targets.** It always calls `Clients::disconnect(endpoint_id,
+     Some(connection_id))`, never `None`.
+   - **It re-targets every tick** until `on_disconnect` clears the record.
+     iroh admits a connection before it registers it, so an early disconnect
+     can miss.
+   - **One exit.** A record leaves ONLY through `on_disconnect`. The per-root
+     count changes only at `on_connect` and `on_disconnect`.
+3. **One refusal before the proof.**
+   - **One string.** Every refusal before the voucher-and-cert proof passes
+     uses ONE identical string. That string does NOT carry the `entitlement:`
+     prefix, so the seat's forced voucher refresh doesn't fire on the free
+     path.
+   - **Order.** The deny-list is read only after the proof.
+   - **Specific refusals come after the proof.** "Blocked", "mesh at its cap"
+     and "box full" are visible only then.
+   - **Fetch cadence.** The seat bounds its free-route voucher fetches to the
+     daily cadence. entitlementd keeps no per-root fetch record to enforce
+     it.
+   - **Local diagnosis.** The seat diagnoses its own cert and voucher expiry
+     locally.
+4. **Per-device registration, with a cooldown.**
+   - **The bit gates new registrations only.** One is allowed if the bit is
+     unset, or if its last write is older than a cooldown (the operator's
+     number).
+   - **Order.** The nonce, the attestation or integrity check, and a
+     per-source RAM rate limit all come BEFORE a global single-flight lock.
+     After each successful write, a hold of at least the platform's
+     propagation delay applies.
+   - **What it bounds.** The per-device bound limits the RATE of new meshes,
+     not how many free meshes a device holds.
+5. **The registration binding.**
+   - **No linkable value.** No value reaches Apple or Google that they could
+     link to the root without entitlementd's discarded nonce.
+   - **What each proof carries.** The App Attest attestation challenge is the
+     bare nonce. Only the assertion carries H(root ‖ nonce). On Android, the
+     Play Integrity request hash is H(root ‖ nonce).
+   - **App Attest is required on Apple platforms.** There is no Apple-platform
+     registration without a verified App Attest attestation. DeviceCheck works
+     on a Mac; App Attest doesn't.
+   - **Nothing per device.** entitlementd keeps nothing per device, App Attest
+     keys included.
+6. **The per-root free-registration row.**
+   - **Its shape.** It is a `WITHOUT ROWID` table keyed only by
+     `root_pub_hash`, with no surrogate id and no `created_at` or
+     `updated_at`. Its expiry rounds up to at least a week, preferably a
+     month.
+   - **Its class.** It is the same class of record as "root X is paid", held
+     only at `ee/`.
+   - **Delete and renew need root proof-of-possession** (decision 14).
+   - **Renewal only extends.** It extends an existing, unexpired row, and
+     never creates one. For an absent or expired root, it answers exactly as
+     for an unregistered root. It never touches the device bit, and a seat's
+     voucher refresh never extends the expiry.
+   - **Proposed: renewal needs root PoP only, with no platform proof.** It
+     spends no device bit. Dropping the platform proof also avoids a fresh
+     App Attest key per renewal (Apple counts attested keys per device).
+   - **Proposed: registration also carries root PoP.** Root holds the key, so
+     this costs nothing, and it closes the non-consensual row (S2 round 2,
+     L9). Without it, anyone holding a root public key can create a row for
+     that root.
+   - **Paid activation.** A free row SURVIVES paid activation and lapses at its
+     own expiry, so a lapsed trial doesn't hit the cooldown. A free
+     registration for a root with an active paid row is a no-op.
+   - **Delete warning.** Root's copy warns that after a delete, this phone
+     can't register again until the cooldown passes.
+7. **Structural limits are the main control.** Free boxes bound each mesh
+   with:
+   - **A per-connection rate.**
+   - **A per-mesh live-connection cap:** a RAM-only count of live connections
+     per root, held in our `AccessControl` with no slot.
+   - **A per-endpoint cap inside it:** at most one active and one inactive
+     connection per `EndpointId`. iroh-relay keeps older same-endpoint
+     connections open as inactive, so older duplicates are disconnected.
+   - **A per-box hard cap.**
+
+   In v1 the per-connection rate, not a block, is the control for bulk
+   transfer. A block is for blatant cases, and rests only on cert-proven
+   connections.
+8. **No durable per-mesh usage record.**
+   - **Counters deferred.** Per-mesh traffic counters wait until an upstream
+     iroh-relay feature request lands.
+   - **The fallback.** A patched pin, only on real abuse; it is a security
+     review (CLAUDE.md).
+   - **If counters are ever built:** RAM-only, keyed by the root fingerprint
+     only, and never joined with the `ee/` linkage.
+   - **Decision 7's rule stands:** a durable per-mesh usage record "is an
+     explicit ADR-0020 reopening event, never a slide".
+9. **Logging and retention on free boxes.**
+   - **Identifying lines at `debug`.** Every line that names a root, an
+     endpoint or a connection emits at `debug`: access, sweep, deny-list and
+     cap-eviction lines alike. Summary lines at info carry counts only.
+   - **An INFO ceiling in code.** Free mode applies a global INFO ceiling in
+     code, whatever `RUST_LOG` says. `iroh_relay` stays at `error`, and the
+     subscriber prints no span fields.
+   - **`events_jsonl` is unset.**
+   - **The journal** is volatile, or has a stated `MaxRetentionSec`.
+   - **Per-IP accounting is forbidden.** That covers packet capture, per-socket
+     counters (`ss -ti`), conntrack accounting, flow export and nftables `log`
+     statements. The one exception is an nftables rate meter with a timeout
+     and no `log`.
+   - **Widening the logging.** The proposed form is bounded: at most N hours;
+     volatile storage deleted at the end; announced publicly beforehand, with
+     start and end times; and never feeding a deny-list entry. Whether to keep
+     this exception or drop it is the operator's call.
+
+   The same exposure is live on fsn1 today (`future/0188`).
+10. **Logging at entitlementd.**
+    - **No logs on the free routes.** The registration, renewal and delete
+      routes keep no log, and neither do their proxies.
+    - **No per-root identifier at any level** on the free routes: no root, no
+      row id, and no hash prefix. On every other route, none at info or above.
+    - **Retention.** Log retention is named in days and configured.
+
+    The same exposure is live for paid today ([`future/0189`](../future/0189-the-entitlement-service-logs-each-roots-voucher-fetches.md)).
+11. **The deny-list.**
+    - **What it is.** An operator-authored enforcement record with no usage
+      value.
+    - **What an entry holds.** A root fingerprint and an expiry. Nothing else.
+    - **No other evidence.** A block records nothing outside its entry.
+    - **Its source of truth** is not version-controlled.
+    - **Expiry.** Entries expire (the number is the operator's), and are
+      pruned on each reload and each tick.
+    - **No snapshots.** Free boxes are kept out of provider snapshots.
+    - **No automatic blocks.** Any automatic, threshold-triggered block is a
+      durable usage-derived record, and so an ADR 0020 reopening event.
+12. **Disclosure obligations.** Before free relays ship, the following are
+    disclosed in Root, the desktop Fleet pane, the pricing page and the
+    release note:
+    - **What Proxenos stores:** the root fingerprint and when the registration
+      ends. No device ID.
+    - **What Apple or Google keep, and for how long,** including that the mark
+      may outlive an erase or a resale.
+    - **What Apple sees:** each check, and an App Attest attestation per
+      registration.
+    - **The voucher-fetch timing.**
+    - **What a free relay sees:**
+      - the mesh's public key and its custody class;
+      - each device's keys and device ID;
+      - the rest of the cert: its user id, role and allowed routes (fixed
+        values today);
+      - when the device's certificate was last signed;
+      - its IP;
+      - which devices talk to each other through it.
+    - **The per-connection and per-mesh limits.**
+    - **Cross-mesh liveness,** including to former members.
+    - **The tier oracle,** on the FREE route.
+    - **A removed device** keeps free-relay access until its cert expires. It
+      can use the mesh's free allowance meanwhile, and could get the mesh
+      blocked.
+    - **The cooldown** that follows a delete.
+    - **Blocks and their expiry.**
+
+    The copy is drafted in `future/0190` §10.
+13. **The tier gate stays in the library.**
+    - **`verify_voucher` is unchanged**
+      (`crates/proxenos-mesh-cert/src/voucher.rs:492`): PAID-only, with the
+      same signature and behaviour.
+    - **A distinct `verify_free_voucher`** returns a distinct
+      `VerifiedFreeVoucher`, so the paid gate cannot compile against a FREE
+      voucher.
+    - **A SEPARATE FREE issuer key,** trusted only on free boxes. Pinning a key
+      is not a wire-format change.
+14. **The wire formats.**
+    - **The FREE tier value (stop and ask).** It changes a golden-vectored
+      signed format, and waits on the operator's ruling: a v1 value or a v2
+      label.
+    - **The connect token** (voucher plus DeviceCert) is a new UNSIGNED wire
+      shape, built from two already-signed artifacts.
+    - **Decision 14's root proof-of-possession** is a new signed artifact,
+      under its own domain label. The approach is ruled. The label bytes, the
+      golden vectors and the approval-surface answers (`future/0190` §8) are
+      build detail.
+
+### Alternative considered
+
+**Membership-based admission was rejected on 2026-10-02 (decision 12).** Under
+it, free boxes would have coordinated for free meshes, with warming off. It
+had three costs:
+- it needed [`future/0058`](../future/0058-coordinator-publish-requires-an-admitted-fetch.md)'s
+  milestone-sized closure;
+- it needed a coordinator role on every free box;
+- it would have shown every free mesh's full snapshot to the box.
+
+The details are in `future/0190` §15.
+
+### What this amendment does not change
+
+- **ADR 0012 §1, the hard boundary.** A block refuses service. It never
+  changes what a seat trusts, never touches a cert or a binding, and never
+  reaches a seat as trust state.
+- **Paid relays, as built under decisions 4–7.** The one exception is rule 1:
+  a tier mismatch gets the generic refusal string, and slot-less lines move
+  to `debug`. `verify_voucher`, every PAID voucher and its golden vectors
+  stay byte for byte.
+- **ADR 0019 decision 2.** Nothing rides the snapshot. The DeviceCert
+  presented at connect is the seat's own cert, not the snapshot.
+- **BYO relays and LAN-only meshes.**
