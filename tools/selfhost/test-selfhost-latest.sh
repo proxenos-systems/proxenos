@@ -25,6 +25,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
 
 STALE_RUN=99999999
+case "$(uname -m)" in x86_64 | amd64) HOSTARCH=x86_64 ;; *) HOSTARCH=arm64 ;; esac
 
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -71,16 +72,24 @@ case "$*" in
     [ -e "$FAKE/joberr.$id" ] && exit 1
     if [ -e "$FAKE/jobs.$id" ]; then jq -sr "{jobs: .} | $4" "$FAKE/jobs.$id"
     else echo '{"jobs":[]}' | jq -r "$4"; fi ;;
-  # A run's artifact list: live by default (named as the production --jq asks),
-  # or the raw fixture artifacts.<id>.
+  # Artifact names are independent of the production query, so a wrong name
+  # or a missing name filter cannot manufacture its own passing fixture.
   "api $R/actions/runs/"*"/artifacts?per_page=100 --jq "*)
     id="${2#"$R"/actions/runs/}"; id="${id%%/*}"
     [ -e "$FAKE/artifactserr.$id" ] && exit 1
-    if [ -e "$FAKE/artifacts.$id" ]; then jq -r "$4" "$FAKE/artifacts.$id"
+    if [ -e "$FAKE/artifacts.$id" ]; then jq -r "$4" "$FAKE/artifacts.$id" || exit $?
     else
-      n="$(sed -n 's/.*\.name == "\([^"]*\)".*/\1/p' <<<"$4")"
-      jq -n --arg n "$n" '{artifacts: [{name: $n, expired: false}]}' | jq -r "$4"
-    fi ;;
+      jq -n --arg arch "$HOSTARCH" '{artifacts: [
+        {name: ("proxd-macos-" + $arch), expired: false},
+        {name: ("proxd-linux-" + $arch), expired: false}
+      ]}' | jq -r "$4" || exit $?
+    fi
+    case "$*" in
+      *" --paginate")
+        [ -e "$FAKE/artifactpageerr.$id" ] && exit 1
+        [ ! -e "$FAKE/artifacts.$id.next" ] || jq -r "$4" "$FAKE/artifacts.$id.next" || exit $? ;;
+    esac
+    exit 0 ;;
   "api $R/compare/"*)
     [ -e "$FAKE/comparefail" ] && exit 1
     cat "$FAKE/compare" ;;
@@ -112,7 +121,7 @@ echo "zstd $*" >>"$FAKE/calls"
 cat "$2"
 EOF
 chmod +x "$tmp/bin/gh" "$tmp/bin/zstd"
-export STALE_RUN
+export STALE_RUN HOSTARCH
 
 fails=0
 scenario() { rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1"; }
@@ -445,7 +454,6 @@ if grep -q '^zstd' "$tmp/att-fails/calls"; then OUT="$(cat "$tmp/att-fails/calls
 # bhead / blist are its head and commit listing; runs are branch-bundles.yml
 # dispatch runs carrying .event / .head_branch so the shim can filter like the API.
 BR=feat/x
-case "$(uname -m)" in x86_64 | amd64) HOSTARCH=x86_64 ;; *) HOSTARCH=arm64 ;; esac
 case "$(uname -s)" in Darwin) HOSTOS=macos ;; *) HOSTOS=linux ;; esac
 
 # bbrun <scenario> <sha> <id> <status> <conclusion> [event] [head_branch] [workflow path]
@@ -543,6 +551,49 @@ bbscenario bb-artifact-expired-only head1 head1 prev1
 bbrun bb-artifact-expired-only head1 7721 completed success; job bb-artifact-expired-only 7721 macos success; bbartifact bb-artifact-expired-only 7721 expired macos
 bbresolve bb-artifact-expired-only macos 1 - "head1 (run 7721), has no live bundle" "$DISPATCH_HINT"
 
+# A live artifact with the wrong name must not make this platform installable.
+bbscenario bb-artifact-wrong-name head1 head1 prev1
+bbrun bb-artifact-wrong-name head1 7731 completed success; job bb-artifact-wrong-name 7731 macos success
+jq -nc --arg n "proxd-macos-$HOSTARCH-extra" '{artifacts: [{name: $n, expired: false}]}' >"$tmp/bb-artifact-wrong-name/artifacts.7731"
+bbrun bb-artifact-wrong-name prev1 7732 completed success; job bb-artifact-wrong-name 7732 macos success
+bbresolve bb-artifact-wrong-name macos 0 7732/prev1
+
+# An artifact API error is fatal, even when an older bundle would be live.
+bbscenario bb-artifacts-unreadable head1 head1 prev1
+bbrun bb-artifacts-unreadable head1 7741 completed success; job bb-artifacts-unreadable 7741 macos success
+: >"$tmp/bb-artifacts-unreadable/artifactserr.7741"
+bbrun bb-artifacts-unreadable prev1 7742 completed success; job bb-artifacts-unreadable 7742 macos success
+bbresolve bb-artifacts-unreadable macos 1 - 'cannot read the artifacts of run 7741'
+
+# A run can have more than 100 artifacts: its bundle may be on page two.
+bbscenario bb-artifacts-next-page head1 head1 prev1
+bbrun bb-artifacts-next-page head1 7751 completed success; job bb-artifacts-next-page 7751 macos success
+jq -nc '{total_count: 101, artifacts: [range(100) | {name: ("other-" + tostring), expired: false}]}' >"$tmp/bb-artifacts-next-page/artifacts.7751"
+jq -nc --arg n "proxd-macos-$HOSTARCH" '{total_count: 101, artifacts: [{name: $n, expired: false}]}' >"$tmp/bb-artifacts-next-page/artifacts.7751.next"
+bbrun bb-artifacts-next-page prev1 7752 completed success; job bb-artifacts-next-page 7752 macos success
+bbresolve bb-artifacts-next-page macos 0 7751/head1
+
+# Failure on a later page stays fatal, even if page one had a live bundle.
+bbscenario bb-artifacts-next-page-error head1 head1 prev1
+bbrun bb-artifacts-next-page-error head1 7761 completed success; job bb-artifacts-next-page-error 7761 macos success
+jq -nc --arg n "proxd-macos-$HOSTARCH" '{total_count: 101, artifacts: ([{name: $n, expired: false}] + [range(99) | {name: ("other-" + tostring), expired: false}])}' >"$tmp/bb-artifacts-next-page-error/artifacts.7761"
+: >"$tmp/bb-artifacts-next-page-error/artifactpageerr.7761"
+bbrun bb-artifacts-next-page-error prev1 7762 completed success; job bb-artifacts-next-page-error 7762 macos success
+bbresolve bb-artifacts-next-page-error macos 1 - 'cannot read the artifacts of run 7761'
+
+# An expired namesake does not hide a live artifact of the same name.
+bbscenario bb-artifact-mixed-states head1 head1
+bbrun bb-artifact-mixed-states head1 7771 completed success; job bb-artifact-mixed-states 7771 macos success
+jq -nc --arg n "proxd-macos-$HOSTARCH" '{artifacts: [{name: $n, expired: true}, {name: $n, expired: false}]}' >"$tmp/bb-artifact-mixed-states/artifacts.7771"
+bbresolve bb-artifact-mixed-states macos 0 7771/head1
+
+# The inner continue skips the expired run, not the whole commit.
+bbscenario bb-expired-run-same-commit head1 head1 prev1
+bbrun bb-expired-run-same-commit head1 7781 completed success; job bb-expired-run-same-commit 7781 macos success; bbartifact bb-expired-run-same-commit 7781 expired macos
+bbrun bb-expired-run-same-commit head1 7782 completed success; job bb-expired-run-same-commit 7782 macos success
+bbrun bb-expired-run-same-commit prev1 7783 completed success; job bb-expired-run-same-commit 7783 macos success
+bbresolve bb-expired-run-same-commit macos 0 7782/head1
+
 # The same walker serves `latest`: an expired main bundle is skipped there too.
 scenario latest-artifact-expired
 put latest-artifact-expired head head1; put latest-artifact-expired list $'head1\nprev1'
@@ -550,6 +601,23 @@ run latest-artifact-expired head1 7801 completed success; job latest-artifact-ex
 bbartifact latest-artifact-expired 7801 expired macos
 run latest-artifact-expired prev1 7802 completed success; job latest-artifact-expired 7802 macos success
 resolve latest-artifact-expired macos 0 7802/prev1 'has no green proxd-artifact-macos'
+
+# Pagination and later-page failures also apply to the attested main lane.
+scenario latest-artifacts-next-page
+put latest-artifacts-next-page head head1; put latest-artifacts-next-page list $'head1\nprev1'
+run latest-artifacts-next-page head1 7811 completed success; job latest-artifacts-next-page 7811 macos success
+jq -nc '{total_count: 101, artifacts: [range(100) | {name: ("other-" + tostring), expired: false}]}' >"$tmp/latest-artifacts-next-page/artifacts.7811"
+jq -nc --arg n "proxd-macos-$HOSTARCH" '{total_count: 101, artifacts: [{name: $n, expired: false}]}' >"$tmp/latest-artifacts-next-page/artifacts.7811.next"
+run latest-artifacts-next-page prev1 7812 completed success; job latest-artifacts-next-page 7812 macos success
+resolve latest-artifacts-next-page macos 0 7811/head1 'resolved main HEAD'
+
+scenario latest-artifacts-next-page-error
+put latest-artifacts-next-page-error head head1; put latest-artifacts-next-page-error list $'head1\nprev1'
+run latest-artifacts-next-page-error head1 7821 completed success; job latest-artifacts-next-page-error 7821 macos success
+jq -nc --arg n "proxd-macos-$HOSTARCH" '{total_count: 101, artifacts: ([{name: $n, expired: false}] + [range(99) | {name: ("other-" + tostring), expired: false}])}' >"$tmp/latest-artifacts-next-page-error/artifacts.7821"
+: >"$tmp/latest-artifacts-next-page-error/artifactpageerr.7821"
+run latest-artifacts-next-page-error prev1 7822 completed success; job latest-artifacts-next-page-error 7822 macos success
+resolve latest-artifacts-next-page-error macos 1 - 'cannot read the artifacts of run 7821'
 
 # bb-handoff: fetch_artifact branch:<n> resolves, then runs the unchanged run: arm.
 bb_handoff() { # <name> <ack 0|1> <manifest sha> <want exit> <needle> [absent]

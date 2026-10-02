@@ -514,8 +514,10 @@ resolve_anchored_run() {
                 --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | (.conclusion // \"\")" 2>/dev/null)" \
                 || die "cannot read the jobs of run ${run_id} from the GitHub API"
             if [ "$job" = success ]; then
+                # Bundles can be beyond page one; a failed later page must
+                # remain an API error rather than a skip to an older commit.
                 art="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/artifacts?per_page=100" \
-                    --jq ".artifacts[] | select(.name == \"${name}\") | (.expired | tostring)" 2>/dev/null)" \
+                    --jq ".artifacts[] | select(.name == \"${name}\") | (.expired | tostring)" --paginate 2>/dev/null)" \
                     || die "cannot read the artifacts of run ${run_id} from the GitHub API"
                 if printf '%s\n' "$art" | grep -qx false; then
                     ANCHORED_RUN_ID="$run_id"
