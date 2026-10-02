@@ -64,6 +64,15 @@ must be reserved **behind** the commercial license.
    Bitwarden/GitLab pattern — the strongest David-vs-Goliath prior art, already
    cited in 0009.
 
+   > ⚠ **As built under ADR 0028 (2026-07-22):** the first `ee/` crate,
+   > `proxenos-entitlementd` (byzantion/10.3), is the entitlement service
+   > itself. ADR 0028 decision 4 deliberately did not build the activation-gate
+   > machinery (gating the entitlement source on itself is circular), so
+   > `future/0039` stays Open and the activation check waits for the second
+   > `ee/` crate. The relay entitlement shipped as a signed voucher (P-256, in
+   > `proxenos-mesh-cert`; ADR 0028 decision 3), not a JWT. This decision's text
+   > is unchanged.
+
 3. **The zero-knowledge boundary is a hard floor on what stays open.** No feature
    whose openness is necessary to verify the coordinator cannot see plaintext (or
    cannot forge mesh trust) may move into the commercial tier, regardless of how
