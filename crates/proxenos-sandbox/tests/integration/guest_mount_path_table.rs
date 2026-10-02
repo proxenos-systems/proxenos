@@ -110,9 +110,9 @@ fn guest_mount_path_refuses_each_rule_naming_the_path_and_the_rule() {
         // HIGH-1: the Landlock list separator.
         (
             "/x:/".into(),
-            "contains ':', the separator of the guest's Landlock",
+            "contains ':' (U+003A), the separator of the guest's Landlock",
         ),
-        ("/mnt/c:data".into(), "contains ':'"),
+        ("/mnt/c:data".into(), "contains ':' (U+003A)"),
         // HIGH-2: every whitespace the guest's `split_whitespace` splits on.
         ("/a b".into(), "contains whitespace U+0020"),
         ("/a\tb".into(), "contains whitespace U+0009"),

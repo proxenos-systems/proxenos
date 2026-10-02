@@ -441,9 +441,10 @@ pub fn check_guest_mount_path(guest: &std::path::Path) -> Result<(), String> {
     {
         let code = format!("U+{:04X}", u32::from(c));
         return refuse(match c {
-            ':' => "contains ':', the separator of the guest's Landlock path lists, so the \
-                    one path would split into several Landlock entries"
-                .into(),
+            ':' => format!(
+                "contains ':' ({code}), the separator of the guest's Landlock path lists, so the \
+                 one path would split into several Landlock entries"
+            ),
             '"' => format!(
                 "contains '\"' ({code}), the guest kernel command line's quoting character, \
                  which would join the tokens after it"

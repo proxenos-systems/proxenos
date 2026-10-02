@@ -65,7 +65,8 @@ it. The commit that bumps the workspace version moves those entries under a new
   `/` itself, that lies at or under `/dev`, `/proc` or `/sys` (the kernel's
   own filesystems, which the sandbox's own plumbing reads), or that is
   longer than 4,095 bytes. The refusal is a `bad_request` that names the
-  path and the rule, on every backend. Recipe registration and launch refuse
+  path and the rule, on every backend. A refusal for a forbidden character
+  also names its code point, including `:` (`U+003A`). Recipe registration and launch refuse
   the same paths. On macOS, refusal happens before a sandbox identity or
   guest CID is allocated. What to do: nothing, unless a recipe or script mounts at
   such a path. If one does, spell the path plainly in ASCII (`/tmp`, not
