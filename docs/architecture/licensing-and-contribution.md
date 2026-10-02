@@ -31,8 +31,9 @@ multi-user audit/observability — is the commercial tier: source-available unde
 excluded from the default workspace build, and activated only against a valid
 entitlement JWT (the Bitwarden/GitLab open-core shape). Revenue comes from that
 `ee/` layer plus the hosted service and a commercial license (below); the core's
-job is adoption, auditability, and trust. (`ee/` is built in a later mesh phase —
-it does not exist in the tree yet.)
+job is adoption, auditability, and trust. (`ee/` is in the tree as its own cargo
+workspace; its first crate, `proxenos-entitlementd`, is ADR 0028's entitlement
+service.)
 
 ## Why the commercial `ee/` layer can live in-repo — the copyright-ownership shield
 
@@ -105,7 +106,7 @@ make-or-break; everything else is hygiene.
 ## Intra-repo license-boundary rules (normative — enforced as invariants)
 
 The full rules are in [`invariants.md`](invariants.md); in summary, the in-repo
-`ee/` layer (built in a later mesh phase — it does not exist yet) must:
+`ee/` layer (in the tree; its first crate is `proxenos-entitlementd`) must:
 
 - carry the commercial **`LicenseRef`** SPDX header (not AGPL) on every authored
   file, and be **excluded from the default workspace build** (the AGPL workspace
