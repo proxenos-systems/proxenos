@@ -64,6 +64,19 @@ FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f547
 #   bash             -- harness shell-script compatibility (trixie-slim
 #                       ships only dash as /bin/sh). Priority: required,
 #                       so usually already present; listed for intent.
+#   tmux             -- `sandbox attach --tmux` starts or rejoins a named
+#                       session, so closing the operator's terminal
+#                       detaches instead of hanging the work up (an attach
+#                       is otherwise a fresh process that SIGHUP ends; no
+#                       PTY reattach, docs/future/0019). The client puts
+#                       the server socket in /tmp, this tier's writable
+#                       tmpfs. The same package line as the AVF and
+#                       Firecracker guests.
+#   ncurses-term     -- the CLI forwards the host's $TERM, and
+#                       ncurses-base carries only the common entries;
+#                       alacritty, wezterm, ghostty, kitty and others need
+#                       this package's terminfo for tmux and full-screen
+#                       programs to start.
 # Node.js comes from the donor stage above (COPY --from=node after
 # the cleanup), not apt — see the donor-stage comment. This reverses
 # the pre-phase-4 "Node deliberately not here" stance now that the
@@ -73,6 +86,7 @@ FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f547
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git wget bash openssh-client \
+      tmux ncurses-term \
  && apt-get clean
 
 # Aggressive cleanup. The savings: ~10-15 MB compressed depending on
@@ -115,6 +129,8 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 
 # Git's SSH transport must be runnable in the cleaned runtime image.
 RUN ssh -V
+# The attach session manager must be runnable too.
+RUN tmux -V
 
 # gortyn/3.2 (ADR 0037 clause 4): route every OpenSSH client through the
 # per-sandbox stanza proxd writes into the read-only control directory.

@@ -1697,13 +1697,13 @@ async fn sandbox_dispatch(
             term,
             raw_output,
         } => {
-            let argv = attach_argv(argv, tmux.as_deref());
             let env = attach_env(env, tmux.is_some());
             sandbox_attach(
                 conn,
                 sandbox,
                 exec_cap.as_deref(),
                 argv,
+                tmux.as_deref(),
                 env,
                 cwd,
                 term.as_deref(),
@@ -1910,21 +1910,19 @@ impl Drop for RawModeGuard {
 }
 
 /// The argv an attach runs. `--tmux` starts or rejoins a named session
-/// whose socket lives directly in `/run`: `/` and `/tmp` are read-only in
-/// the AVF guest (docs/future/0151), and of its two tmpfs mounts `/run`
-/// is the writable one (`/run/proxenos` is the platform's). The session
-/// name, already checked by clap (`cli::tmux_session_name`), lands in that
-/// path. `-u`: the client is UTF-8 whatever the guest's locale says (it
-/// has none by default), or tmux draws non-ASCII as `_`. Without
+/// whose server socket lives in `socket_dir` ([`tmux_socket_dir`]); the
+/// session name, already checked by clap (`cli::tmux_session_name`), lands
+/// in that path. `-u`: the client is UTF-8 whatever the guest's locale says
+/// (it has none by default), or tmux draws non-ASCII as `_`. Without
 /// `--tmux`, `--arg`, else the app terminal's `/bin/sh`.
 #[cfg(unix)]
-fn attach_argv(argv: &[String], tmux: Option<&str>) -> Vec<String> {
-    if let Some(session) = tmux {
+fn attach_argv(argv: &[String], tmux: Option<(&str, &str)>) -> Vec<String> {
+    if let Some((session, socket_dir)) = tmux {
         return vec![
             "tmux".into(),
             "-u".into(),
             "-S".into(),
-            format!("/run/proxenos-tmux-{session}.sock"),
+            format!("{socket_dir}/proxenos-tmux-{session}.sock"),
             "new-session".into(),
             "-A".into(),
             "-s".into(),
@@ -1935,6 +1933,31 @@ fn attach_argv(argv: &[String], tmux: Option<&str>) -> Vec<String> {
         return vec!["/bin/sh".into()];
     }
     argv.to_vec()
+}
+
+/// Where `--tmux` puts its server socket on a sandbox of `kind`, the
+/// discriminant the daemon reports (`proxenos_sandbox::codec::kind_str`,
+/// append-only; matched as the stored string, so a kind this client has
+/// never heard of is refused rather than guessed). Each guest root is
+/// read-only, so the socket goes in the tier's writable tmpfs: `/run` in
+/// the AVF guest (`/` and `/tmp` are read-only there, docs/future/0151;
+/// `/run/proxenos` is the platform's), `/tmp` on the container tier (its
+/// OCI spec mounts one) and in the Firecracker guest (the backend mounts
+/// one). The Windows HCS guest image ships no tmux.
+#[cfg(unix)]
+fn tmux_socket_dir(kind: &str) -> anyhow::Result<&'static str> {
+    match kind {
+        "native_macos_vm" => Ok("/run"),
+        "native_linux" | "native_linux_vm" => Ok("/tmp"),
+        "native_windows_vm" => Err(anyhow!(
+            "--tmux is unavailable on a native_windows_vm sandbox: the Windows (HCS) guest \
+             image ships no tmux. Attach without --tmux."
+        )),
+        other => Err(anyhow!(
+            "--tmux is unavailable on a {other:?} sandbox: only the macOS, Linux container \
+             and Linux micro-VM guests ship tmux"
+        )),
+    }
 }
 
 /// The env an attach sends. Under `--tmux`, `LANG=C.UTF-8` unless the
@@ -2050,11 +2073,11 @@ fn match_attach_target(
 
 /// The `TERM` the guest PTY gets: the host's, except Ghostty's and kitty's
 /// own names, `xterm-ghostty` and `xterm-kitty`. trixie's `ncurses-term`
-/// ships `ghostty`, `kitty` and `kitty-direct` but neither `xterm-*` alias,
-/// and the base and Firecracker images carry no `ncurses-term` at all, so
-/// tmux and full-screen programs could not start under those names. They
-/// get `xterm-256color`, the usual fallback on a remote host without the
-/// terminal's own entry; `--term` picks another.
+/// (in every Unix guest image) ships `ghostty`, `kitty` and `kitty-direct`
+/// but neither `xterm-*` alias, so tmux and full-screen programs could not
+/// start under those names. They get `xterm-256color`, the usual fallback
+/// on a remote host without the terminal's own entry; `--term` picks
+/// another (`ghostty`, say).
 #[cfg(unix)]
 fn guest_term(host_term: &str) -> String {
     match host_term {
@@ -2104,7 +2127,8 @@ async fn sandbox_attach(
     conn: &mut Connection,
     target: &str,
     exec_capability_id: Option<&str>,
-    argv: Vec<String>,
+    argv: &[String],
+    tmux: Option<&str>,
     env: Vec<String>,
     cwd: &str,
     term: Option<&str>,
@@ -2115,6 +2139,12 @@ async fn sandbox_attach(
 
     let summary = resolve_attach_target(conn, target).await?;
     let sandbox_id = summary.id.as_str();
+    // The socket directory depends on the tier; a tier without tmux is
+    // refused here, before anything is minted or the terminal changes.
+    let argv = match tmux {
+        Some(session) => attach_argv(argv, Some((session, tmux_socket_dir(&summary.kind)?))),
+        None => attach_argv(argv, None),
+    };
     // Before anything is minted or the terminal changes: a short prefix or
     // a launch name can match a sandbox other than the one meant.
     eprintln!("attaching to {} ({})", summary.id, summary.name);
@@ -5838,7 +5868,7 @@ mod attach_tests {
         assert_eq!(attach_argv(&[], None), vec!["/bin/sh"]);
         assert_eq!(attach_argv(&["hermes".into()], None), vec!["hermes"]);
         assert_eq!(
-            attach_argv(&[], Some("main")),
+            attach_argv(&[], Some(("main", "/run"))),
             vec![
                 "tmux",
                 "-u",
@@ -5850,6 +5880,28 @@ mod attach_tests {
                 "main"
             ]
         );
+        assert_eq!(
+            attach_argv(&[], Some(("work", "/tmp")))[3],
+            "/tmp/proxenos-tmux-work.sock"
+        );
+    }
+
+    #[test]
+    fn tmux_socket_dir_follows_the_tier_and_refuses_one_without_tmux() {
+        assert_eq!(tmux_socket_dir("native_macos_vm").unwrap(), "/run");
+        assert_eq!(tmux_socket_dir("native_linux").unwrap(), "/tmp");
+        assert_eq!(tmux_socket_dir("native_linux_vm").unwrap(), "/tmp");
+        let windows = tmux_socket_dir("native_windows_vm")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            windows.contains("native_windows_vm") && windows.contains("no tmux"),
+            "{windows}"
+        );
+        for other in ["wasm_instance", "", "Native_Linux"] {
+            let e = tmux_socket_dir(other).unwrap_err().to_string();
+            assert!(e.contains(&format!("{other:?}")), "{e}");
+        }
     }
 
     #[test]

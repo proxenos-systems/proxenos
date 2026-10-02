@@ -3622,6 +3622,196 @@ pub async fn attach_read_exit(
     }
 }
 
+/// What `proxenos-test-client sandbox attach --tmux=t` sends on a tier
+/// whose writable tmpfs is `socket_dir` (the client's `attach_argv`,
+/// `attach_env` and `tmux_socket_dir`): `-u` and `LANG=C.UTF-8`, so tmux
+/// draws UTF-8, and the socket in `socket_dir`.
+pub fn tmux_attach_request(
+    sandbox_id: &str,
+    exec_capability_id: &str,
+    socket_dir: &str,
+) -> proto::SandboxAttachRequest {
+    proto::SandboxAttachRequest {
+        sandbox_id: sandbox_id.into(),
+        exec_capability_id: exec_capability_id.into(),
+        argv: vec![
+            "tmux".into(),
+            "-u".into(),
+            "-S".into(),
+            format!("{socket_dir}/proxenos-tmux-t.sock"),
+            "new-session".into(),
+            "-A".into(),
+            "-s".into(),
+            "t".into(),
+        ],
+        env: vec!["LANG=C.UTF-8".into()],
+        working_dir: String::new(),
+        rows: 24,
+        cols: 80,
+        term: "xterm-256color".into(),
+    }
+}
+
+/// The `sandbox attach --tmux` reattach drive, backend-neutral like
+/// [`drive_live_pty_attach`]; each tier's file contributes its gate, the
+/// kind it requests and expects, and the tier's socket directory.
+///
+/// Attach into a tmux session, set a variable in the pane's shell and print
+/// a UTF-8 needle, DROP the connection (the entrypoint hangs the tmux client
+/// up, exactly as closing a terminal does), attach again with the same
+/// request, and read the variable back. Only the SAME shell in the SAME tmux
+/// server has it: a hangup that took the server down would make
+/// `new-session -A` start a fresh one, where the variable is unset. (A
+/// background process is no marker: it can outlive a dead server.) The
+/// rejoined session must have exactly one client: the first was hung up,
+/// not left attached. A guest image without tmux, or a tier this host
+/// cannot create, skips with the reason.
+pub async fn drive_live_tmux_reattach(
+    kind_requested: sbx::SandboxKindRequestProto,
+    expected_kind: &str,
+    socket_dir: &str,
+    test_name: &str,
+) -> Result<()> {
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
+    let mut limits = minimal_limits();
+    limits.wall_time_ms = 180_000;
+    let spec = sbx::SandboxSpecProto {
+        kind_requested: kind_requested as i32,
+        limits: Some(limits),
+        mounts: vec![daemon_socket_mount()],
+        env: vec![],
+        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: format!("live-e2e {test_name}"),
+        recipe_content_hash: String::new(),
+        name_hint: "tmux-reattach".into(),
+        policy: None,
+    }
+    .encode_to_vec();
+    let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
+        Ok(c) => c.sandbox_id,
+        Err(e) => {
+            eprintln!("skipping {test_name}: sandbox create unavailable on this host: {e}");
+            return Ok(());
+        }
+    };
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    anyhow::ensure!(
+        summary.kind == expected_kind,
+        "expected {expected_kind}, got {}",
+        summary.kind
+    );
+    let socket_path = wait_for_discovery_file(
+        &d.state_dir.path().join("socket-path"),
+        Duration::from_secs(5),
+    )
+    .await?;
+    let exec_grant = encode_grant(&CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![summary.name.clone()],
+    });
+    // Destroy on EVERY exit, a failed assertion included: a Firecracker VM
+    // outlives a killed daemon, so an early `?` would orphan it.
+    let outcome = tmux_reattach_steps(&socket_path, &sandbox_id, &exec_grant, socket_dir).await;
+    let destroyed = sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await;
+    let tmux_present = outcome?;
+    destroyed?;
+    if tmux_present {
+        eprintln!(
+            "{test_name}: PASS on {expected_kind} — the pane's shell outlived a dropped attach and \
+             was rejoined; the dropped client was hung up; UTF-8 drawn"
+        );
+    } else {
+        eprintln!(
+            "skipping {test_name}: the guest image has no tmux (an image from before it \
+             shipped? rebuild it, or unset the prebuilt-image env to rebuild)"
+        );
+    }
+    Ok(())
+}
+
+/// The steps of [`drive_live_tmux_reattach`] once the sandbox exists.
+/// `Ok(false)`: the guest has no tmux (a skip, not a failure).
+async fn tmux_reattach_steps(
+    socket_path: &Path,
+    sandbox_id: &str,
+    exec_grant: &[u8],
+    socket_dir: &str,
+) -> Result<bool> {
+    // 0. Is tmux in this guest image at all? An image from before it
+    //    shipped skips here rather than failing below.
+    let (mut p, mut prid) = open_attach_session(socket_path).await?;
+    let pcap = issue_capability_on(&mut p, &mut prid, exec_grant, "tmux-probe").await?;
+    attach_until_ready(
+        &mut p,
+        &mut prid,
+        sandbox_id,
+        &pcap,
+        &[
+            "sh",
+            "-c",
+            "command -v tmux >/dev/null && r=yes || r=no; echo \"probe:$r:end\"",
+        ],
+        24,
+        80,
+    )
+    .await?;
+    let probe = attach_read_until(&mut p, ":end", Duration::from_secs(30)).await?;
+    drop(p);
+    if !probe.contains("probe:yes:end") {
+        return Ok(false);
+    }
+
+    // 1. First attach: start the session, set the marker in the pane's
+    //    shell. The quotes split every needle, so the line discipline's
+    //    echo of OUR input can never satisfy a read.
+    let (mut a, mut arid) = open_attach_session(socket_path).await?;
+    let acap = issue_capability_on(&mut a, &mut arid, exec_grant, "tmux-1").await?;
+    let request = tmux_attach_request(sandbox_id, &acap, socket_dir);
+    attach_until_ready_with(&mut a, &mut arid, &request).await?;
+    attach_stdin(&mut a, b"PM=alive$((40+2)); echo \"RE\"\"ADY1\"\n").await?;
+    attach_read_until(&mut a, "READY1", Duration::from_secs(60)).await?;
+    // tmux draws UTF-8 only for a client it knows is UTF-8 (`-u`,
+    // `LANG=C.UTF-8`); otherwise each character becomes `_`. Printed from
+    // octal escapes, so the echo of the command cannot match.
+    attach_stdin(&mut a, b"printf 'U8:\\303\\251\\346\\274\\242:8U\\n'\n").await?;
+    attach_read_until(&mut a, "U8:\u{e9}\u{6f22}:8U", Duration::from_secs(30)).await?;
+    // Closing a terminal: the connection goes, the daemon hangs the guest
+    // PTY up, and the tmux CLIENT dies of it.
+    drop(a);
+
+    // 2. Second attach, same request: `-A` joins the surviving session.
+    let (mut b, mut brid) = open_attach_session(socket_path).await?;
+    let bcap = issue_capability_on(&mut b, &mut brid, exec_grant, "tmux-2").await?;
+    let request = tmux_attach_request(sandbox_id, &bcap, socket_dir);
+    attach_until_ready_with(&mut b, &mut brid, &request).await?;
+    attach_stdin(&mut b, b"echo \"$PM\"\n").await?;
+    attach_read_until(&mut b, "alive42", Duration::from_secs(60)).await?;
+    // The first client is gone: hung up, not merely detached from view.
+    // Polled, since the hangup races this attach.
+    let clients = format!(
+        "for i in 1 2 3 4 5 6 7 8 9 10; do n=$(tmux -S {socket_dir}/proxenos-tmux-t.sock \
+         list-clients | wc -l); [ \"$n\" -eq 1 ] && break; sleep 1; done; \
+         echo \"CL\"\"IENTS=$n;\"\n"
+    );
+    attach_stdin(&mut b, clients.as_bytes()).await?;
+    let mut transcript = attach_read_until(&mut b, "CLIENTS=", Duration::from_secs(60)).await?;
+    if !transcript
+        .rsplit("CLIENTS=")
+        .next()
+        .is_some_and(|count| count.contains(';'))
+    {
+        transcript += &attach_read_until(&mut b, ";", Duration::from_secs(5)).await?;
+    }
+    anyhow::ensure!(
+        transcript.contains("CLIENTS=1;"),
+        "the first tmux client was not hung up (want exactly one client); transcript: {transcript:?}"
+    );
+    drop(b);
+    Ok(true)
+}
+
 /// The 8.1 live drive (acceptance #1): a real interactive PTY session
 /// against a real guest on whichever backend the wrapper names —
 /// attach a shell, prove the echo round trip, the initial winsize, a

@@ -263,8 +263,9 @@ fn canonical_device_uuid(raw: &str) -> Result<String, String> {
 }
 
 /// A tmux session name, which lands in the server socket's path
-/// (`/run/proxenos-tmux-<name>.sock`): 1-32 characters of
-/// `[A-Za-z0-9_-]`, so it cannot leave `/run` or collide with a dotfile.
+/// (`<dir>/proxenos-tmux-<name>.sock`, `<dir>` being `/run` or `/tmp` by
+/// tier): 1-32 characters of `[A-Za-z0-9_-]`, so it cannot leave that
+/// directory or collide with a dotfile.
 /// Refused at parse time, before the client opens a socket.
 #[cfg(unix)]
 fn tmux_session_name(raw: &str) -> Result<String, String> {
@@ -459,8 +460,9 @@ pub enum SandboxCommand {
         /// Run (or rejoin) a tmux session instead: `--tmux` for session
         /// "main", `--tmux=NAME` for another (1-32 of [A-Za-z0-9_-]).
         /// Closing the terminal then only detaches, and the next `--tmux`
-        /// attach rejoins it. tmux ships in the macOS guest image only;
-        /// elsewhere the attach fails visibly. Note what it changes:
+        /// attach rejoins it. tmux ships in the macOS, Linux container and
+        /// Linux micro-VM guests; a Windows (HCS) sandbox refuses --tmux
+        /// before anything is minted. Note what it changes:
         /// closing the terminal no longer stops what runs inside — Destroy
         /// or the wall clock does — and any process in the sandbox can
         /// drive the session.
@@ -483,7 +485,7 @@ pub enum SandboxCommand {
         /// The guest PTY's `TERM`. Default: yours, except Ghostty's and
         /// kitty's `xterm-*` names, which no Debian package carries and
         /// which are sent as `xterm-256color`. (`--env TERM=` cannot do
-        /// this: the daemon sets TERM after the env.) The macOS guest has
+        /// this: the daemon sets TERM after the env.) Every Unix guest has
         /// `ghostty` and `kitty` entries: `--term ghostty` uses them.
         #[arg(long, value_name = "TERM")]
         term: Option<String>,

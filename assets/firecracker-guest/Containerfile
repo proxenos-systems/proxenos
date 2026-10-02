@@ -41,7 +41,12 @@ ENV DEBIAN_FRONTEND=noninteractive
 # (ADR 0037); the same package the Linux base image ships at 3.2. `kmod` is NOT
 # needed: the Firecracker guest kernel builds virtio-vsock / virtio-blk in (=y),
 # so nothing is modprobe'd at boot (contrast the AVF guest, whose distro cloud
-# kernel ships those as modules). `--no-install-recommends` keeps
+# kernel ships those as modules). `tmux` + `ncurses-term`: `sandbox attach
+# --tmux` starts or rejoins a named session whose server socket the client
+# puts in /tmp (a tmpfs on this tier, mounted at boot like /run/proxenos), so a
+# closed terminal detaches instead of hanging the work up; the terminfo covers
+# the $TERM values the CLI forwards. The same package line as the AVF guest
+# and the Linux base image. `--no-install-recommends` keeps
 # firmware/busybox-init out.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -49,10 +54,14 @@ RUN apt-get update \
         curl \
         git \
         openssh-client \
+        tmux \
+        ncurses-term \
  && rm -rf /var/lib/apt/lists/*
 
 # Git's SSH transport must be runnable in the packaged rootfs.
 RUN ssh -V
+# The attach session manager must be runnable too.
+RUN tmux -V
 
 # gortyn/3.3 (ADR 0037 clause 4, the VM-tier realization): route every OpenSSH
 # client through the per-sandbox stanza, which arrives over the control channel
@@ -103,6 +112,9 @@ RUN ln -s /sbin/proxenos-agent-entrypoint /usr/local/bin/proxenos-agent-entrypoi
 #     baked; the landlock RW set names it too.
 #   /dev/pts -- the devpts instance the trampoline mounts for PTY attach
 #     (the youki PTY-twin lesson: a missing /dev/pts breaks openpty).
+#   /tmp -- not baked here: Debian's own (1777) is the mountpoint for the
+#     backend's /tmp tmpfs, the container tier's twin (where `sandbox attach
+#     --tmux` puts its socket); in the landlock RW set like /run/proxenos.
 # /proc and /sys already exist in the Debian base rootfs; the trampoline mounts
 # them (the RO-rootdisk boot has no initramfs to pre-mount pseudo-filesystems).
 RUN mkdir -p /workspace /scratch /harness /run/proxenos /dev/pts
