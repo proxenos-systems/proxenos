@@ -5,6 +5,9 @@
 > **Original decision:** ~May 2026; backfilled 2026-05-21 from conversation history
 > **Related:** [architecture/principles.md](../architecture/principles.md) Principle 2, [decisions/0001-language-rust.md](./0001-language-rust.md)
 > **Owner:** founder
+> **Amended:** 2026-10-01 — decision 4 and the "no exception" row now govern the
+> control surface; the v1.0/phase-7 host inference listener is recorded as a
+> bounded exception, after the fact (see the Amendment section).
 
 ## Context
 
@@ -65,6 +68,46 @@ Concretely:
 - **Inference backends bind to `127.0.0.1` on their own host** ([ADR-0003](./0003-inference-backends.md), [Amendment 02](../architecture/amendments/02-inference-backends.md)). The daemon talks to them over loopback HTTP; the inference backend is not exposed off the host. This is consistent with this ADR: the inference backend is a separate process that the daemon happens to use HTTP to talk to, not a TCP API the daemon exposes.
 - **Capability machinery** ([Amendment 05](../architecture/amendments/05-capability-framework-as-foundation.md)). Once a connection is accepted, capability checks gate every operation. Peer-credential verification establishes "this connection is from the daemon's UID"; capabilities establish "this caller is authorized to do *this*."
 - **Sandboxed harness execution** ([Amendment 06](../architecture/amendments/06-platform-with-sandboxed-harnesses.md)). Sandboxes reach the daemon via a bind-mounted UDS (Linux) or a per-VM virtio-vsock listener (macOS). Both preserve the no-TCP rule.
+
+## Amendment (recorded 2026-10-01): the host inference listener
+
+v1.0/phase-7 shipped an HTTP listener on `127.0.0.1`: the inference endpoint's
+host listener, `http_listen`. v1.0/8r turned it on by default in the packaged
+app. This ADR was not amended at the time, and the listener is the alternative
+its table rejects as "better but still wrong": HTTP on `127.0.0.1` with origin
+enforcement. This section records the exception, and its limits.
+
+**What still holds.** The decision holds in full for the daemon's control
+surface. The IPC is a Unix socket or named pipe with peer-credential checks,
+and `proxenos_ipc::Listener::bind()` still takes a path. Nothing on the host
+listener reaches the IPC, capabilities, credentials, sandboxes or the mesh's
+control plane.
+
+**The exception.** The inference data plane alone may listen on loopback TCP.
+The product promise needs it: unmodified OpenAI- and Anthropic-API clients use
+the endpoint (Amendment 03's "unified OpenAI-compatible endpoint"; Amendment
+04's "point Open WebUI at Proxenos"), and those clients don't speak Unix
+sockets. Its bounds:
+
+1. Loopback only, checked three times: at startup, at bind, and by an
+   accept-time peer filter. Never off-box, never TLS.
+2. A request carrying an `Origin` header, or a non-loopback `Host`, is refused
+   before dispatch. That is the answer to this ADR's browser threat, and the
+   `Host` check is the DNS-rebinding defence the rejected alternative lacked.
+3. No caller authentication and no token (`future/0021`). Per-principal
+   authentication lives at the mesh ingress.
+4. The routes are the inference routes only. Adding a control or management
+   route to this listener needs its own ADR.
+5. The operator can see it and turn it off, in Settings.
+
+**What it does not answer.** This ADR's second motivation, other user accounts
+on the same machine, stays open: any local account can use the listener.
+`future/0179` tracks it, and the user guide tells the operator of a shared
+machine to turn the listener off.
+
+**This ADR's text now reads:** decision 4 and the "no exception is granted"
+row apply to the control surface. The Context and Rationale stand, as the
+reason the exception is this narrow.
 
 ## Alternatives considered
 
