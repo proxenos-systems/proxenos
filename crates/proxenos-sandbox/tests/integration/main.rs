@@ -9,9 +9,12 @@
 mod attach_channel;
 mod attribution;
 mod base_image;
+mod cmdline_env_literal_proptest;
 mod codec;
 mod egress_uds;
 mod firecracker;
+mod guest_mount_path_proptest;
+mod guest_mount_path_table;
 mod lifecycle_parity;
 mod native_linux;
 mod native_macos_vm;

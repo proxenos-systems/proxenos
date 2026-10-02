@@ -306,26 +306,214 @@ pub(crate) fn validate_guest_run_dir_mounts(mounts: &[crate::Mount]) -> Result<(
             crate::Mount::Bind { guest, .. } | crate::Mount::Tmpfs { guest, .. } => guest,
             _ => continue,
         };
-        let mut components: Vec<&[u8]> = Vec::new();
-        for component in guest.as_os_str().as_bytes().split(|byte| *byte == b'/') {
-            match component {
-                b"" | b"." => {}
-                b".." => {
-                    components.pop();
-                }
-                _ => components.push(component),
-            }
-            if components.as_slice() == [b"var".as_slice(), b"run".as_slice()] {
-                components.clear();
-                components.push(b"run");
-            }
-        }
+        let components = fold_guest_components(guest.as_os_str().as_bytes(), true);
         if components.starts_with(&reserved) || reserved.starts_with(&components) {
             return Err(SandboxError::FeatureUnsupported(format!(
                 "VM mount destination {} overlaps the reserved guest run directory \
                  {GUEST_RUN_DIR}; choose a non-overlapping destination",
                 guest.display()
             )));
+        }
+    }
+    Ok(())
+}
+
+/// POSIX lexical folding of a guest path's components: empty and `.`
+/// components vanish, `..` pops (never above the root). With `fold_var_run`,
+/// the shipped images' `/var/run -> /run` alias folds as soon as it is
+/// visited, BEFORE a following `..` (`/var/run/..` names `/`). The ONE
+/// normalizer: the run-dir guard folds with the alias, and
+/// [`normalize_guest_path`] without it.
+fn fold_guest_components(path: &[u8], fold_var_run: bool) -> Vec<&[u8]> {
+    let mut components: Vec<&[u8]> = Vec::new();
+    for component in path.split(|byte| *byte == b'/') {
+        match component {
+            b"" | b"." => {}
+            b".." => {
+                components.pop();
+            }
+            _ => components.push(component),
+        }
+        if fold_var_run && components.as_slice() == [b"var".as_slice(), b"run".as_slice()] {
+            components.clear();
+            components.push(b"run");
+        }
+    }
+    components
+}
+
+/// The lexical normal form of a guest path: `/` followed by its folded
+/// components joined with `/` (no alias folding — a guest symlink is the
+/// guest's business). A path [`check_guest_mount_path`] admits is its own
+/// normal form. Public for the property tests; not an API.
+#[doc(hidden)]
+pub fn normalize_guest_path(path: &str) -> String {
+    let mut normal = String::with_capacity(path.len());
+    for component in fold_guest_components(path.as_bytes(), false) {
+        normal.push('/');
+        // Splitting valid UTF-8 on the ASCII `/` keeps every piece valid, so
+        // the lossy conversion never substitutes anything.
+        normal.push_str(&String::from_utf8_lossy(component));
+    }
+    if normal.is_empty() {
+        normal.push('/');
+    }
+    normal
+}
+
+/// The longest guest mount path a spec may declare, in bytes: Linux's
+/// `PATH_MAX` (4096 in `include/uapi/linux/limits.h`, which counts the NUL)
+/// less the NUL. Every guest is a Linux kernel, so a longer path can only
+/// fail at its `mount(2)` with `ENAMETOOLONG` — after the sandbox id exists,
+/// and on the container tier after the bundle does. Refusing at the door is
+/// the same answer, typed and early. The VM tiers' kernel command line
+/// (2,047 bytes) is the tighter bound there, and stays its own check.
+pub const MAX_GUEST_MOUNT_PATH_BYTES: usize = 4095;
+
+/// The guest directories no spec mount may land at or under, on any tier:
+/// the kernel's own filesystems. The OCI runtime mounts them on the container
+/// tier and the guest prelude on the VM tiers, and the sandbox's own plumbing
+/// reads them — the entrypoint reads `/proc/cmdline`, PTY attach opens
+/// `/dev/ptmx` — so a spec mount there would silently swap a kernel interface
+/// for recipe storage. The `/run/proxenos` reservation's reasoning, on every
+/// tier (#459's Linux review, lens 2).
+pub const RESERVED_GUEST_MOUNT_DIRS: [&str; 3] = ["/dev", "/proc", "/sys"];
+
+/// Refuse a guest mount path that could be read as anything other than the
+/// one path its spec spelled — the ONE rule set every create door and the
+/// recipe writer and launch doors apply (`Bind` and `Tmpfs` destinations).
+///
+/// The path reaches two separator-delimited strings verbatim: the guest's
+/// Landlock path lists (`PROXENOS_LANDLOCK_{RO,RW}_PATHS`, joined and split on
+/// `:` — on the container tier and in the Firecracker guest), and the VM
+/// tiers' kernel command line (the `proxenos.tmpfs.<i>` / `proxenos.mount*`
+/// tokens and the Firecracker Landlock env literal, split by the guest with
+/// `split_whitespace`). Neither has an escape. So a `:` split one mount into
+/// extra Landlock entries — a tmpfs at `/x:/` granted landlock RW on `/`, the
+/// rootless container tier's only RO barrier over the shared base image —
+/// and whitespace forged command-line tokens (`proxenos.seccomp=off`), the
+/// R24 class `validate_cmdline_env_literal` closed for env literals only.
+///
+/// Rules, in the order they answer:
+/// - at most [`MAX_GUEST_MOUNT_PATH_BYTES`] bytes, and valid UTF-8;
+/// - POSIX-absolute: starts with `/` (never host `Path::is_absolute`, which
+///   is false for `/workspace` on a Windows host);
+/// - no `:`; no whitespace (`char::is_whitespace`, the UNICODE set the guest
+///   entrypoint splits on); no `"`, the guest kernel's own quoting character,
+///   which could join the tokens after it (the VMM-appended ones on
+///   Firecracker); no control character (`char::is_control`, NUL included);
+/// - ASCII only. The guest KERNEL tokenizes its command line by byte, and its
+///   ctype table counts 0xA0 (Latin-1's no-break space) as a space — a byte
+///   inside many characters' UTF-8 (`à` is `C3 A0`), so a path the entrypoint
+///   reads as one token is two to the kernel, the second a kernel parameter
+///   of the author's choosing (`lsm=…`). Firecracker refuses a non-ASCII
+///   command line outright, so on that tier this only moves a late VMM
+///   failure to the door; one rule keeps a recipe portable across tiers;
+/// - not the guest root: a mount at `/` would hide the image the sandbox
+///   boots from, and `/` is exactly the RW entry the `:` forgery minted;
+/// - already in normal form ([`normalize_guest_path`]): no empty, `.` or `..`
+///   component and no trailing `/`. Refused, never rewritten, so the spec's
+///   spelling is the path every backend and every later lexical check sees;
+/// - not at or under a [`RESERVED_GUEST_MOUNT_DIRS`] entry. The comparison is
+///   by component on the normal form, so `/devices` is not `/dev`.
+///
+/// The `Err` is the whole refusal sentence: the path, `{:?}`-escaped, then
+/// the rule, naming an offending character by code point. Overlong paths
+/// show only a prefix and their byte length: 64 characters for UTF-8, or
+/// 64 encoded bytes escaped as ASCII for a non-UTF-8 path.
+pub fn check_guest_mount_path(guest: &std::path::Path) -> Result<(), String> {
+    let Some(path) = guest.to_str() else {
+        let bytes = guest.as_os_str().as_encoded_bytes();
+        if bytes.len() > MAX_GUEST_MOUNT_PATH_BYTES {
+            return Err(format!(
+                "guest mount path \"{}\"… is {} bytes, over the {MAX_GUEST_MOUNT_PATH_BYTES}-byte limit \
+                 (first 64 encoded bytes shown; path is not valid UTF-8)",
+                bytes[..64].escape_ascii(),
+                bytes.len()
+            ));
+        }
+        return Err(format!("guest mount path {guest:?} is not valid UTF-8"));
+    };
+    if path.len() > MAX_GUEST_MOUNT_PATH_BYTES {
+        let head: String = path.chars().take(64).collect();
+        return Err(format!(
+            "guest mount path {head:?}… is {} bytes, over the {MAX_GUEST_MOUNT_PATH_BYTES}-byte \
+             limit (the guest kernel's PATH_MAX, less its NUL)",
+            path.len()
+        ));
+    }
+    let refuse = |rule: String| Err(format!("guest mount path {path:?} {rule}"));
+    if !path.starts_with('/') {
+        return refuse("is not absolute: it must start with '/'".into());
+    }
+    if let Some(c) = path
+        .chars()
+        .find(|c| *c == ':' || *c == '"' || !c.is_ascii() || c.is_whitespace() || c.is_control())
+    {
+        let code = format!("U+{:04X}", u32::from(c));
+        return refuse(match c {
+            ':' => format!(
+                "contains ':' ({code}), the separator of the guest's Landlock path lists, so the \
+                 one path would split into several Landlock entries"
+            ),
+            '"' => format!(
+                "contains '\"' ({code}), the guest kernel command line's quoting character, \
+                 which would join the tokens after it"
+            ),
+            c if c.is_whitespace() => format!(
+                "contains whitespace {code}, which separates the guest kernel command line's \
+                 tokens, so the path would forge extra tokens"
+            ),
+            c if c.is_control() => format!("contains control character {code}"),
+            _ => format!(
+                "contains {code}, which is not ASCII: the guest kernel splits its command \
+                 line by byte, and byte 0xA0, inside many characters' UTF-8, is a space to it"
+            ),
+        });
+    }
+    let normal = normalize_guest_path(path);
+    if normal == "/" {
+        return refuse(
+            "names the guest root: a mount there would hide the image the sandbox boots from"
+                .into(),
+        );
+    }
+    if normal != path {
+        // No spelling is suggested across a `..`: the guest kernel resolves
+        // a symlink BEFORE the `..` that follows it (the image's `/var/run`
+        // alias makes `/var/run/..` the root, not `/var`), so the lexical fold
+        // is only a guess at what the author meant there.
+        let hint = if path.split('/').any(|component| component == "..") {
+            String::new()
+        } else {
+            format!(": write it as {normal:?}")
+        };
+        return refuse(format!(
+            "is not in normal form{hint} (no empty, '.' or '..' component, no trailing '/')"
+        ));
+    }
+    if let Some(dir) = RESERVED_GUEST_MOUNT_DIRS.iter().find(|dir| {
+        path.strip_prefix(**dir)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }) {
+        return refuse(format!(
+            "overlaps the reserved guest directory {dir}; choose a non-overlapping destination"
+        ));
+    }
+    Ok(())
+}
+
+/// [`check_guest_mount_path`] over every `Bind` and `Tmpfs` destination of a
+/// spec, as `bad_request` through the existing `FeatureUnsupported` (the 8
+/// IPC codes are append-only). The registry's create door runs it before
+/// dispatch, and each backend's `create` runs it again before its sandbox id
+/// exists, so a backend driven directly is covered too. A refusal writes no
+/// audit row: like the run-dir guard and R24, it answers a malformed spec
+/// before any sandbox exists, so there is no `sandbox.create_failed` to file.
+pub(crate) fn validate_guest_mount_paths(mounts: &[crate::Mount]) -> Result<(), SandboxError> {
+    for mount in mounts {
+        if let crate::Mount::Bind { guest, .. } | crate::Mount::Tmpfs { guest, .. } = mount {
+            check_guest_mount_path(guest).map_err(SandboxError::FeatureUnsupported)?;
         }
     }
     Ok(())
@@ -353,12 +541,25 @@ pub(crate) fn validate_guest_run_dir_mounts(mounts: &[crate::Mount]) -> Result<(
 /// "values must be whitespace-free, which the backend's cmdline carry already
 /// requires" — and no backend enforced it.
 ///
+/// The same line has a SECOND reader: the guest kernel's own `next_arg`, which
+/// splits by BYTE on its Latin-1 `isspace` (0x09–0x0D, 0x20 and 0xA0 — `_S` at
+/// 160 in `lib/ctype.c`) and honours `"` as a quote. 0xA0 sits inside many
+/// characters' UTF-8 (`à` is C3 A0), so `X=aàlsm=capability` is one token to
+/// the entrypoint and a clean `lsm=capability` to the kernel (Landlock left
+/// out of the guest's LSM list); a `"` joins every token after it, so the VM
+/// does not boot (#459's Linux review, lens 2).
+///
 /// Rules:
 /// - `name` matches the POSIX environment-variable grammar
 ///   `[A-Za-z_][A-Za-z0-9_]*`, which excludes `=` and every separator.
-/// - neither `name` nor `value` contains whitespace or a control character.
-///   Whitespace is `char::is_whitespace`, i.e. the UNICODE set the guest's
+/// - `value` contains no whitespace and no control character. Whitespace is
+///   `char::is_whitespace`, i.e. the UNICODE set the guest's
 ///   `split_whitespace` actually splits on — not just ASCII.
+/// - `value` contains no `"`, and no character whose UTF-8 holds a byte the
+///   kernel's `isspace` accepts ([`holds_a_kernel_space_byte`]). This is the
+///   byte rule, not ASCII-only: a literal is user text (`GIT_AUTHOR_NAME=José`
+///   is legitimate), and the byte set is exactly the kernel's tokenizer, so it
+///   closes the forgery without refusing text the kernel reads whole.
 ///
 /// The container tier is unaffected: `split_env` puts literals in the OCI
 /// process env, which is a length-prefixed vector, not a whitespace-split
@@ -386,7 +587,35 @@ pub(crate) fn validate_cmdline_env_literal(name: &str, value: &str) -> Result<()
             name,
         ));
     }
+    if value.contains('"') {
+        return Err(refuse(
+            "value contains '\"', the guest kernel's quoting character, which would join \
+             every token after it (the VM would not boot)",
+            name,
+        ));
+    }
+    if let Some(c) = value.chars().find(|c| holds_a_kernel_space_byte(*c)) {
+        return Err(refuse(
+            &format!(
+                "value contains U+{:04X}, whose UTF-8 holds byte 0xA0, a space to the guest \
+                 kernel's command-line parser, so it would forge a separate token",
+                u32::from(c)
+            ),
+            name,
+        ));
+    }
     Ok(())
+}
+
+/// Whether `c`'s UTF-8 holds a byte the guest kernel's command-line parser
+/// splits on: its `isspace` over the Latin-1 ctype table, 0x09–0x0D, 0x20 and
+/// 0xA0. The ASCII ones are already whitespace to Rust; 0xA0 is also a UTF-8
+/// continuation byte (`à` C3 A0, `Ġ` C4 A0, …).
+fn holds_a_kernel_space_byte(c: char) -> bool {
+    let mut utf8 = [0u8; 4];
+    c.encode_utf8(&mut utf8)
+        .bytes()
+        .any(|byte| matches!(byte, 0x09..=0x0d | 0x20 | 0xa0))
 }
 
 /// Refuse a guest kernel command line longer than `ceiling` — the bytes the
@@ -584,6 +813,15 @@ mod tests {
             "x\u{2028}y",
             // Control characters can terminate or corrupt the line.
             "x\0y",
+            // The guest KERNEL's byte-wise `isspace`: 0xA0 inside UTF-8, as
+            // the second byte (`à` C3 A0, `Ġ` C4 A0) or the third (U+08A0,
+            // E0 A2 A0).
+            "x\u{e0}lsm=capability",
+            "x\u{120}y",
+            "x\u{8a0}y",
+            // The kernel's quoting character.
+            "a\"b",
+            "\"",
         ] {
             assert!(
                 validate_cmdline_env_literal("SAFE_NAME", hostile).is_err(),
@@ -615,6 +853,11 @@ mod tests {
             ("PROXENOS_LANDLOCK_RW_PATHS", "/tmp:/workspace:/home/agent"),
             ("_LEADING_UNDERSCORE", ""),
             ("ANTHROPIC_BASE_URL", "http://proxenos.broker:8645/v1"),
+            // Non-ASCII text whose UTF-8 holds no 0xA0 byte: the kernel reads
+            // it whole, so it stays admitted (the byte rule, not ASCII-only).
+            ("GIT_AUTHOR_NAME", "José"),
+            ("GREETING", "naïve-日本語"),
+            ("SINGLE_QUOTED", "it's"),
         ] {
             assert!(
                 validate_cmdline_env_literal(name, value).is_ok(),

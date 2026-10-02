@@ -236,6 +236,11 @@ impl SandboxRegistry for SandboxRegistryImpl {
         by_session: SessionId,
         egress: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
+        // The ONE create door every backend shares: a guest mount path that
+        // would split a Landlock list or forge a kernel-command-line token is
+        // refused here, before dispatch and before any tier lookup, so the
+        // answer is the spec's on every host (the backends re-check).
+        crate::backend::validate_guest_mount_paths(&spec.mounts)?;
         if let Some(refusal) = agent_socket_refused_by_platform(&spec.mounts) {
             return Err(refusal);
         }
