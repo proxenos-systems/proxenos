@@ -42,8 +42,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # needed: the Firecracker guest kernel builds virtio-vsock / virtio-blk in (=y),
 # so nothing is modprobe'd at boot (contrast the AVF guest, whose distro cloud
 # kernel ships those as modules). `tmux` + `ncurses-term`: `sandbox attach
-# --tmux` starts or rejoins a named session whose server socket the client
-# puts in /tmp (a tmpfs on this tier, mounted at boot like /run/proxenos), so a
+# --tmux` starts or rejoins a named session (`-L proxenos-<session>`: tmux's
+# own /tmp/tmux-0/, on the /tmp tmpfs mounted at boot like /run/proxenos), so a
 # closed terminal detaches instead of hanging the work up; the terminfo covers
 # the $TERM values the CLI forwards. The same package line as the AVF guest
 # and the Linux base image. `--no-install-recommends` keeps

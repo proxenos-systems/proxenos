@@ -364,13 +364,18 @@ proxenos-test-client sandbox attach --tmux=work hermes-fn  # session "work"
   closing the terminal then only detaches, and the next attach with the same
   session rejoins the same shell. Every guest root is read-only, so the server
   socket goes in the tier's writable tmpfs, and the client picks it from the
-  sandbox's kind: `/run/proxenos-tmux-<NAME>.sock` in the AVF guest (`/` and
-  `/tmp` are read-only there, `future/0151`; of its two tmpfs mounts `/run` is
-  the writable one, `/run/proxenos` the platform's), and
-  `/tmp/proxenos-tmux-<NAME>.sock` on the container tier (its OCI spec's
-  `/tmp` tmpfs, writable since #459: landlock had kept it read-only) and in
-  the Firecracker guest (the backend mounts one, at half the guest's RAM,
-  unless the recipe mounts `/tmp` itself). The Windows
+  sandbox's kind. On Linux it names the server `-L proxenos-<NAME>`, so tmux
+  keeps the socket in its own `/tmp/tmux-<uid>/`, which it creates 0700 and
+  checks for owner and mode before use; that `/tmp` is the container tier's
+  OCI tmpfs (writable since #459: landlock had kept it read-only) or the
+  Firecracker guest's backend tmpfs, each at half the sandbox's memory and
+  absent from landlock's write set when the recipe mounts anything at or
+  under `/tmp`. In the AVF guest, where `/` and `/tmp` are read-only
+  (`future/0151`), it is `-S /run/proxenos-tmux-<NAME>.sock` (of the two
+  tmpfs mounts there `/run` is the writable one, `/run/proxenos` the
+  platform's). Every guest runs its execs as one uid (root), so the workload
+  shares that directory with you and can pre-create the socket a later
+  attach rejoins. The Windows
   (HCS) guest has no tmux; `--tmux` is refused there before anything is
   minted. The client runs `tmux -u` and sends `LANG=C.UTF-8` unless you set
   LANG, so tmux draws UTF-8 rather than `_`. Two things change with tmux:

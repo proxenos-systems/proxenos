@@ -68,9 +68,10 @@ FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f547
 #                       session, so closing the operator's terminal
 #                       detaches instead of hanging the work up (an attach
 #                       is otherwise a fresh process that SIGHUP ends; no
-#                       PTY reattach, docs/future/0019). The client puts
-#                       the server socket in /tmp, this tier's writable
-#                       tmpfs. The same package line as the AVF and
+#                       PTY reattach, docs/future/0019). The client names
+#                       the server `-L proxenos-<session>`, so tmux keeps
+#                       its socket in /tmp/tmux-0/ on this tier's writable
+#                       /tmp tmpfs. The same package line as the AVF and
 #                       Firecracker guests.
 #   ncurses-term     -- the CLI forwards the host's $TERM, and
 #                       ncurses-base carries only the common entries;

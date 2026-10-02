@@ -24,8 +24,9 @@
 //!   PROXENOS_LIVE_PTY_TESTS=1 cargo test -p proxenos-daemon --test integration attach_live_e2e -- --nocapture
 //!
 //! The two `--tmux` reattach twins of the AVF test (`common::
-//! drive_live_tmux_reattach`) put the socket in `/tmp`, the writable tmpfs
-//! on both Linux tiers. The container one is gated like the PTY drive (and
+//! drive_live_tmux_reattach`) name the server `-L proxenos-t`, as the client
+//! does on Linux: tmux's own 0700 `/tmp/tmux-0/`, in the writable `/tmp`
+//! tmpfs of both Linux tiers. The container one is gated like the PTY drive (and
 //! needs a base image with tmux); the Firecracker one, like the other
 //! micro-VM live arms, self-skips when the tier cannot be created (it needs
 //! KVM, `PROXENOS_FIRECRACKER_BINARY` and a proxd built with
@@ -56,7 +57,7 @@ async fn live_linux_tmux_session_survives_a_dropped_attach() -> Result<()> {
     drive_live_tmux_reattach(
         sbx::SandboxKindRequestProto::SandboxKindRequestNative,
         "native_linux",
-        "/tmp",
+        ["-L", "proxenos-t"],
         test_name,
     )
     .await
@@ -70,7 +71,7 @@ async fn live_fc_tmux_session_survives_a_dropped_attach() -> Result<()> {
     drive_live_tmux_reattach(
         sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm,
         "native_linux_vm",
-        "/tmp",
+        ["-L", "proxenos-t"],
         "live_fc_tmux_session_survives_a_dropped_attach",
     )
     .await

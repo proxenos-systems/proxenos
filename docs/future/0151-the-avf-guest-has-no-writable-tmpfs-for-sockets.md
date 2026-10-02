@@ -68,8 +68,8 @@ the guest image). ControlMaster's `link()` still needs a real tmpfs, so options
 
 The cli-attach change (PR #459) put `tmux` (and `ncurses-term`) in every Unix
 guest image, and `proxenos-test-client sandbox attach --tmux` starts its
-server with `-S <dir>/proxenos-tmux-<session>.sock`. In the AVF guest `<dir>`
-is `/run`, directly, not `TMPDIR=/harness`, so the 2026-09-25 `/harness`
+server in the AVF guest with `-S /run/proxenos-tmux-<session>.sock`: `/run`,
+directly, not `TMPDIR=/harness`, so the 2026-09-25 `/harness`
 ownership reasoning above stays unrun. The live test
 `live_macos_tmux_session_survives_a_dropped_attach` passes there (a session
 outlives a dropped attach and is rejoined). So a shipped feature now relies
@@ -81,7 +81,8 @@ The Linux tiers do not lean on it: the container tier's OCI spec mounts a
 `/tmp` tmpfs, which the same PR put in that tier's landlock write set (it had
 been read-only under the `/` rule), and the PR gave the Firecracker guest one
 (a backend-mounted tmpfs beside `/run/proxenos`, in its landlock RW set), so
-the client puts the socket in `/tmp` there. That is option 2 above, on Firecracker; the AVF guest
-is now the one Unix tier without a writable `/tmp`. Options 1 and 2 would give
-it a promised home, at which point the client's AVF socket path
-(`tmux_socket_dir`) moves with it.
+on both the client names the server `-L proxenos-<session>` and tmux keeps the
+socket in its own 0700 `/tmp/tmux-<uid>/`. That is option 2 above, on
+Firecracker; the AVF guest is now the one Unix tier without a writable `/tmp`.
+Options 1 and 2 would give it a promised home, at which point the client's AVF
+socket path (`tmux_socket_args`) moves with it.

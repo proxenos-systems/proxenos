@@ -57,11 +57,12 @@ all three Unix guest images: the macOS AVF guest (`assets/macos-guest/`),
 the Linux base image the container tier (`native_linux`) runs on
 (`assets/base-image/`), and the Firecracker guest (`assets/firecracker-guest/`).
 The socket goes in each tier's writable tmpfs, chosen by the client from the
-sandbox's kind: `/run` in the AVF guest, `/tmp` on the container tier (its OCI
+sandbox's kind: `/run` in the AVF guest (`-S`), and on Linux tmux's own 0700
+`/tmp/tmux-<uid>/` (`-L proxenos-<session>`) on the container tier (its OCI
 `/tmp` tmpfs, now in that tier's landlock write set) and in the Firecracker
 guest (a `/tmp` tmpfs the backend now mounts, at half the guest's RAM, unless
-the recipe mounts `/tmp` itself; the same PR made PTY attach work there at
-all: devpts and `/dev/ptmx` in the guest's init). The
+the recipe mounts anything at or under `/tmp`; the same PR made PTY attach
+work there at all: devpts and `/dev/ptmx` in the guest's init). The
 live test `drive_live_tmux_reattach` runs on each tier
 (`live_macos_tmux_session_survives_a_dropped_attach`,
 `live_linux_tmux_session_survives_a_dropped_attach`,

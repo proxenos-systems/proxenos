@@ -3623,13 +3623,14 @@ pub async fn attach_read_exit(
 }
 
 /// What `proxenos-test-client sandbox attach --tmux=t` sends on a tier
-/// whose writable tmpfs is `socket_dir` (the client's `attach_argv`,
-/// `attach_env` and `tmux_socket_dir`): `-u` and `LANG=C.UTF-8`, so tmux
-/// draws UTF-8, and the socket in `socket_dir`.
+/// whose server is named by `socket`, the two tmux arguments the client's
+/// `tmux_socket_args` gives that tier (`-S <path>` or `-L <label>`; its
+/// `attach_argv` and `attach_env`): `-u` and `LANG=C.UTF-8`, so tmux draws
+/// UTF-8.
 pub fn tmux_attach_request(
     sandbox_id: &str,
     exec_capability_id: &str,
-    socket_dir: &str,
+    socket: [&str; 2],
 ) -> proto::SandboxAttachRequest {
     proto::SandboxAttachRequest {
         sandbox_id: sandbox_id.into(),
@@ -3637,8 +3638,8 @@ pub fn tmux_attach_request(
         argv: vec![
             "tmux".into(),
             "-u".into(),
-            "-S".into(),
-            format!("{socket_dir}/proxenos-tmux-t.sock"),
+            socket[0].into(),
+            socket[1].into(),
             "new-session".into(),
             "-A".into(),
             "-s".into(),
@@ -3654,7 +3655,7 @@ pub fn tmux_attach_request(
 
 /// The `sandbox attach --tmux` reattach drive, backend-neutral like
 /// [`drive_live_pty_attach`]; each tier's file contributes its gate, the
-/// kind it requests and expects, and the tier's socket directory.
+/// kind it requests and expects, and the tier's two socket arguments.
 ///
 /// Attach into a tmux session, set a variable in the pane's shell and print
 /// a UTF-8 needle, DROP the connection (the entrypoint hangs the tmux client
@@ -3664,12 +3665,14 @@ pub fn tmux_attach_request(
 /// `new-session -A` start a fresh one, where the variable is unset. (A
 /// background process is no marker: it can outlive a dead server.) The
 /// rejoined session must have exactly one client: the first was hung up,
-/// not left attached. A guest image without tmux, or a tier this host
-/// cannot create, skips with the reason.
+/// not left attached. Under `-L` the server's directory is tmux's own
+/// `/tmp/tmux-<uid>/`, mode 0700 and owned by the caller (root). A guest
+/// image without tmux, or a tier this host cannot create, skips with the
+/// reason.
 pub async fn drive_live_tmux_reattach(
     kind_requested: sbx::SandboxKindRequestProto,
     expected_kind: &str,
-    socket_dir: &str,
+    socket: [&str; 2],
     test_name: &str,
 ) -> Result<()> {
     let mut d = LiveDaemon::spawn().await?;
@@ -3713,7 +3716,7 @@ pub async fn drive_live_tmux_reattach(
     });
     // Destroy on EVERY exit, a failed assertion included: a Firecracker VM
     // outlives a killed daemon, so an early `?` would orphan it.
-    let outcome = tmux_reattach_steps(&socket_path, &sandbox_id, &exec_grant, socket_dir).await;
+    let outcome = tmux_reattach_steps(&socket_path, &sandbox_id, &exec_grant, socket).await;
     let destroyed = sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await;
     let tmux_present = outcome?;
     destroyed?;
@@ -3737,7 +3740,7 @@ async fn tmux_reattach_steps(
     socket_path: &Path,
     sandbox_id: &str,
     exec_grant: &[u8],
-    socket_dir: &str,
+    socket: [&str; 2],
 ) -> Result<bool> {
     // 0. Is tmux in this guest image at all? An image from before it
     //    shipped skips here rather than failing below.
@@ -3768,7 +3771,7 @@ async fn tmux_reattach_steps(
     //    echo of OUR input can never satisfy a read.
     let (mut a, mut arid) = open_attach_session(socket_path).await?;
     let acap = issue_capability_on(&mut a, &mut arid, exec_grant, "tmux-1").await?;
-    let request = tmux_attach_request(sandbox_id, &acap, socket_dir);
+    let request = tmux_attach_request(sandbox_id, &acap, socket);
     attach_until_ready_with(&mut a, &mut arid, &request).await?;
     attach_stdin(&mut a, b"PM=alive$((40+2)); echo \"RE\"\"ADY1\"\n").await?;
     attach_read_until(&mut a, "READY1", Duration::from_secs(60)).await?;
@@ -3784,30 +3787,38 @@ async fn tmux_reattach_steps(
     // 2. Second attach, same request: `-A` joins the surviving session.
     let (mut b, mut brid) = open_attach_session(socket_path).await?;
     let bcap = issue_capability_on(&mut b, &mut brid, exec_grant, "tmux-2").await?;
-    let request = tmux_attach_request(sandbox_id, &bcap, socket_dir);
+    let request = tmux_attach_request(sandbox_id, &bcap, socket);
     attach_until_ready_with(&mut b, &mut brid, &request).await?;
     attach_stdin(&mut b, b"echo \"$PM\"\n").await?;
     attach_read_until(&mut b, "alive42", Duration::from_secs(60)).await?;
     // The first client is gone: hung up, not merely detached from view.
     // Polled, since the hangup races this attach.
+    let [flag, name] = socket;
     let clients = format!(
-        "for i in 1 2 3 4 5 6 7 8 9 10; do n=$(tmux -S {socket_dir}/proxenos-tmux-t.sock \
+        "for i in 1 2 3 4 5 6 7 8 9 10; do n=$(tmux {flag} {name} \
          list-clients | wc -l); [ \"$n\" -eq 1 ] && break; sleep 1; done; \
          echo \"CL\"\"IENTS=$n;\"\n"
     );
     attach_stdin(&mut b, clients.as_bytes()).await?;
-    let mut transcript = attach_read_until(&mut b, "CLIENTS=", Duration::from_secs(60)).await?;
-    if !transcript
-        .rsplit("CLIENTS=")
-        .next()
-        .is_some_and(|count| count.contains(';'))
-    {
-        transcript += &attach_read_until(&mut b, ";", Duration::from_secs(5)).await?;
-    }
+    let count = attach_read_field(&mut b, "CLIENTS").await?;
     anyhow::ensure!(
-        transcript.contains("CLIENTS=1;"),
-        "the first tmux client was not hung up (want exactly one client); transcript: {transcript:?}"
+        count == "1",
+        "the first tmux client was not hung up (want exactly one client): {count:?}"
     );
+    if flag == "-L" {
+        // tmux's own socket directory: created by tmux, 0700, root's, and
+        // the server's socket inside it.
+        let dir = format!(
+            "d=${{TMUX_TMPDIR:-/tmp}}/tmux-$(id -u); \
+             echo \"SOCK\"\"DIR=$(stat -c %a:%u \"$d\"):$(test -S \"$d/{name}\" && echo sock);\"\n"
+        );
+        attach_stdin(&mut b, dir.as_bytes()).await?;
+        let seen = attach_read_field(&mut b, "SOCKDIR").await?;
+        anyhow::ensure!(
+            seen == "700:0:sock",
+            "want tmux's own 0700 root-owned socket directory holding {name}: {seen:?}"
+        );
+    }
     drop(b);
     Ok(true)
 }

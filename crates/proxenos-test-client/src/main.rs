@@ -1910,19 +1910,19 @@ impl Drop for RawModeGuard {
 }
 
 /// The argv an attach runs. `--tmux` starts or rejoins a named session
-/// whose server socket lives in `socket_dir` ([`tmux_socket_dir`]); the
-/// session name, already checked by clap (`cli::tmux_session_name`), lands
-/// in that path. `-u`: the client is UTF-8 whatever the guest's locale says
-/// (it has none by default), or tmux draws non-ASCII as `_`. Without
-/// `--tmux`, `--arg`, else the app terminal's `/bin/sh`.
+/// whose server is named by `socket` ([`tmux_socket_args`]); the session
+/// name, already checked by clap (`cli::tmux_session_name`), lands in that
+/// name. `-u`: the client is UTF-8 whatever the guest's locale says (it
+/// has none by default), or tmux draws non-ASCII as `_`. Without `--tmux`,
+/// `--arg`, else the app terminal's `/bin/sh`.
 #[cfg(unix)]
-fn attach_argv(argv: &[String], tmux: Option<(&str, &str)>) -> Vec<String> {
-    if let Some((session, socket_dir)) = tmux {
+fn attach_argv(argv: &[String], tmux: Option<(&str, [String; 2])>) -> Vec<String> {
+    if let Some((session, [flag, socket])) = tmux {
         return vec![
             "tmux".into(),
             "-u".into(),
-            "-S".into(),
-            format!("{socket_dir}/proxenos-tmux-{session}.sock"),
+            flag,
+            socket,
             "new-session".into(),
             "-A".into(),
             "-s".into(),
@@ -1935,20 +1935,34 @@ fn attach_argv(argv: &[String], tmux: Option<(&str, &str)>) -> Vec<String> {
     argv.to_vec()
 }
 
-/// Where `--tmux` puts its server socket on a sandbox of `kind`, the
+/// How `--tmux` names the session's server on a sandbox of `kind`, the
 /// discriminant the daemon reports (`proxenos_sandbox::codec::kind_str`,
 /// append-only; matched as the stored string, so a kind this client has
-/// never heard of is refused rather than guessed). Each guest root is
-/// read-only, so the socket goes in the tier's writable tmpfs: `/run` in
-/// the AVF guest (`/` and `/tmp` are read-only there, docs/future/0151;
-/// `/run/proxenos` is the platform's), `/tmp` on the container tier (its
-/// OCI spec mounts one) and in the Firecracker guest (the backend mounts
-/// one). The Windows HCS guest image ships no tmux.
+/// never heard of is refused rather than guessed): the two tmux arguments
+/// before `new-session`. Each guest root is read-only, so the socket goes
+/// in the tier's writable tmpfs.
+/// - On Linux (the container tier's OCI `/tmp`, the Firecracker guest's
+///   backend `/tmp`): `-L proxenos-<session>`. tmux then keeps the socket
+///   in its own `$TMUX_TMPDIR/tmux-<uid>/` (`/tmp/tmux-0/`), which it
+///   creates 0700 and refuses to use unless the caller owns it and no one
+///   else can enter it. A fixed `-S` path in the 1777 `/tmp` skipped those
+///   checks.
+/// - In the AVF guest: `-S /run/proxenos-tmux-<session>.sock`. `/` and
+///   `/tmp` are read-only there (docs/future/0151); `/run` is its writable
+///   tmpfs (`/run/proxenos` is the platform's).
+/// - The Windows HCS guest image ships no tmux.
+///
+/// Pinned assumption: one uid per guest. Every exec and attach runs as
+/// guest root (uid 0) on every tier, so the workload shares `tmux-0/` with
+/// the operator's session and can pre-create the socket a later
+/// `new-session -A` rejoins (disclosed; the output filter stays on). What
+/// `-L` adds is the cross-uid half: should a workload ever run as another
+/// uid, tmux's owner and mode checks keep it out of root's directory.
 #[cfg(unix)]
-fn tmux_socket_dir(kind: &str) -> anyhow::Result<&'static str> {
+fn tmux_socket_args(kind: &str, session: &str) -> anyhow::Result<[String; 2]> {
     match kind {
-        "native_macos_vm" => Ok("/run"),
-        "native_linux" | "native_linux_vm" => Ok("/tmp"),
+        "native_macos_vm" => Ok(["-S".into(), format!("/run/proxenos-tmux-{session}.sock")]),
+        "native_linux" | "native_linux_vm" => Ok(["-L".into(), format!("proxenos-{session}")]),
         "native_windows_vm" => Err(anyhow!(
             "--tmux is unavailable on a native_windows_vm sandbox: the Windows (HCS) guest \
              image ships no tmux. Attach without --tmux."
@@ -2139,10 +2153,13 @@ async fn sandbox_attach(
 
     let summary = resolve_attach_target(conn, target).await?;
     let sandbox_id = summary.id.as_str();
-    // The socket directory depends on the tier; a tier without tmux is
-    // refused here, before anything is minted or the terminal changes.
+    // The socket depends on the tier; a tier without tmux is refused
+    // here, before anything is minted or the terminal changes.
     let argv = match tmux {
-        Some(session) => attach_argv(argv, Some((session, tmux_socket_dir(&summary.kind)?))),
+        Some(session) => attach_argv(
+            argv,
+            Some((session, tmux_socket_args(&summary.kind, session)?)),
+        ),
         None => attach_argv(argv, None),
     };
     // Before anything is minted or the terminal changes: a short prefix or
@@ -5867,8 +5884,12 @@ mod attach_tests {
     fn attach_argv_defaults_tmux_and_explicit() {
         assert_eq!(attach_argv(&[], None), vec!["/bin/sh"]);
         assert_eq!(attach_argv(&["hermes".into()], None), vec!["hermes"]);
+        let socket = |a: &str, b: &str| [a.to_string(), b.to_string()];
         assert_eq!(
-            attach_argv(&[], Some(("main", "/run"))),
+            attach_argv(
+                &[],
+                Some(("main", socket("-S", "/run/proxenos-tmux-main.sock")))
+            ),
             vec![
                 "tmux",
                 "-u",
@@ -5881,17 +5902,28 @@ mod attach_tests {
             ]
         );
         assert_eq!(
-            attach_argv(&[], Some(("work", "/tmp")))[3],
-            "/tmp/proxenos-tmux-work.sock"
+            attach_argv(&[], Some(("work", socket("-L", "proxenos-work"))))[1..4],
+            ["-u", "-L", "proxenos-work"]
         );
     }
 
+    /// Linux names the server with `-L` (tmux's own 0700, owner-checked
+    /// `tmux-<uid>/` directory), never a fixed path in the 1777 `/tmp`; the
+    /// AVF guest keeps its `-S` path in `/run`.
     #[test]
-    fn tmux_socket_dir_follows_the_tier_and_refuses_one_without_tmux() {
-        assert_eq!(tmux_socket_dir("native_macos_vm").unwrap(), "/run");
-        assert_eq!(tmux_socket_dir("native_linux").unwrap(), "/tmp");
-        assert_eq!(tmux_socket_dir("native_linux_vm").unwrap(), "/tmp");
-        let windows = tmux_socket_dir("native_windows_vm")
+    fn tmux_socket_args_follow_the_tier_and_refuse_one_without_tmux() {
+        assert_eq!(
+            tmux_socket_args("native_macos_vm", "main").unwrap(),
+            ["-S", "/run/proxenos-tmux-main.sock"]
+        );
+        for linux in ["native_linux", "native_linux_vm"] {
+            assert_eq!(
+                tmux_socket_args(linux, "work").unwrap(),
+                ["-L", "proxenos-work"],
+                "{linux}"
+            );
+        }
+        let windows = tmux_socket_args("native_windows_vm", "main")
             .unwrap_err()
             .to_string();
         assert!(
@@ -5899,7 +5931,7 @@ mod attach_tests {
             "{windows}"
         );
         for other in ["wasm_instance", "", "Native_Linux"] {
-            let e = tmux_socket_dir(other).unwrap_err().to_string();
+            let e = tmux_socket_args(other, "main").unwrap_err().to_string();
             assert!(e.contains(&format!("{other:?}")), "{e}");
         }
     }

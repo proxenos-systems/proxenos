@@ -262,10 +262,10 @@ fn canonical_device_uuid(raw: &str) -> Result<String, String> {
     }
 }
 
-/// A tmux session name, which lands in the server socket's path
-/// (`<dir>/proxenos-tmux-<name>.sock`, `<dir>` being `/run` or `/tmp` by
-/// tier): 1-32 characters of `[A-Za-z0-9_-]`, so it cannot leave that
-/// directory or collide with a dotfile.
+/// A tmux session name, which lands in the server socket's name
+/// (`/run/proxenos-tmux-<name>.sock` in the macOS guest, the label
+/// `proxenos-<name>` on Linux): 1-32 characters of `[A-Za-z0-9_-]`, so it
+/// cannot leave that directory or collide with a dotfile.
 /// Refused at parse time, before the client opens a socket.
 #[cfg(unix)]
 fn tmux_session_name(raw: &str) -> Result<String, String> {

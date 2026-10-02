@@ -34,8 +34,10 @@ it. The commit that bumps the workspace version moves those entries under a new
   ending the work. It works on the macOS, Linux container and Linux micro-VM
   tiers, whose guest images now ship `tmux` (and `ncurses-term`, for terminals
   beyond `ncurses-base` such as alacritty, wezterm, ghostty and kitty). The
-  server socket goes in the tier's writable tmpfs: `/run` in the macOS guest,
-  `/tmp` on Linux. A Windows sandbox has no tmux and refuses `--tmux` up
+  server socket goes in the tier's writable tmpfs: `/run` in the macOS guest;
+  on Linux the client names the server `-L proxenos-<session>`, so tmux keeps
+  the socket in its own `/tmp/tmux-<uid>/`, created 0700 and checked for
+  owner and mode. A Windows sandbox has no tmux and refuses `--tmux` up
   front. The client runs `tmux -u` and sends `LANG=C.UTF-8` unless you set
   LANG, so non-ASCII text draws correctly. Inside tmux, closing the terminal
   no longer stops what runs there: Destroy the sandbox, or let its wall clock
