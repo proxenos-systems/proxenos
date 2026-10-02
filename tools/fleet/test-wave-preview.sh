@@ -365,6 +365,10 @@ absent() { [ ! -e "$1" ]; }
 present() { [ -e "$1" ]; }
 same() { [ "$1" = "$2" ]; }
 not_listed() { ! git -C "$repo" worktree list --porcelain | grep -Fqx "worktree $1"; }
+resolves_to_commit() {
+  local sha; sha="$(sed -n 's/^resolution: #[0-9]*  git show \([0-9a-f]*\)$/\1/p' "$tmp/rows/$1/out" | head -1)"
+  [ -n "$sha" ] && [ "$(git -C "$repo" cat-file -t "$sha")" = commit ]
+}
 in_tree() { git -C "$(wt "$1")" cat-file -e "HEAD:$2"; }
 not_in_tree() { ! in_tree "$1" "$2"; }
 gh_calls() { [ "$(wc -l <"$tmp/rows/$1/gh-calls" | tr -d ' ')" = "$2" ]; }
@@ -416,9 +420,28 @@ want_line '^#22  [0-9a-f]{12}  EJECTED — NOT GATED — semantic conflicts unkn
 want_out 'src/a.txt (not a mechanical class)'
 want_line '^#23  [0-9a-f]{12}  clean  step '
 want_out 'Enqueue #22 after #21 lands, then take main and re-preview.'
-want 'the PR after the eject is in the tree' in_tree textual-conflict src/d.txt
 want 'the gate still ran' present "$tmp/rows/textual-conflict/gate"
-want 'a conflict keeps the worktree' present "$(wt textual-conflict)"
+want 'a conflict removes the worktree' absent "$(wt textual-conflict)"
+want 'and unregisters it' not_listed "$(wt textual-conflict)"
+want_out 'worktree  removed'
+done_row
+
+start keep-on-conflict
+run keep-on-conflict --keep 21 22 23
+want_exit 3
+want 'the PR after the eject is in the tree' in_tree keep-on-conflict src/d.txt
+want '--keep keeps the worktree on a conflict' present "$(wt keep-on-conflict)"
+want_out "worktree  kept at $(wt keep-on-conflict)"
+done_row
+
+# A MECHANICAL wave: the worktree goes, the step commit stays showable.
+start mechanical-removed-prints-resolution
+run mechanical-removed-prints-resolution 31 32
+want_exit 3
+want 'the worktree is removed' absent "$(wt mechanical-removed-prints-resolution)"
+want_line '^resolution: #32  git show [0-9a-f]{40}$'
+want_out 'git gc prunes them in about two weeks'
+want 'the printed sha resolves to a commit' resolves_to_commit mechanical-removed-prints-resolution
 done_row
 
 start stop-on-conflict
@@ -428,6 +451,13 @@ want_line '^#22  [0-9a-f]{12}  EJECTED'
 want_line '^#23  [0-9a-f]{12}  not previewed \(--stop-on-conflict\)'
 want 'no PR after the stop is merged' not_in_tree stop-on-conflict src/d.txt
 want 'no gate after the stop' absent "$tmp/rows/stop-on-conflict/gate"
+done_row
+
+start stop-on-conflict-removes
+run stop-on-conflict-removes --stop-on-conflict 21 22 23
+want_exit 3
+want 'the worktree is removed' absent "$(wt stop-on-conflict-removes)"
+want 'and unregistered' not_listed "$(wt stop-on-conflict-removes)"
 done_row
 
 # Both add a doc and regenerate: the conflict sits inside the index block.
@@ -442,7 +472,7 @@ want 'no lint after mechanical stop' not_grep -qx lint "$tmp/rows/stop-on-mechan
 done_row
 
 start index-conflict
-run index-conflict 31 32
+run index-conflict --keep 31 32
 want_exit 3
 want_line '^#32  [0-9a-f]{12}  MECHANICAL  step '
 want_out 'docs/future/README.md (index block only)'
@@ -476,7 +506,7 @@ want 'two blocks do not invoke regeneration' not_tracker_index index-duplicate-b
 done_row
 
 start changelog-union
-run changelog-union 51 52
+run changelog-union --keep 51 52
 want_exit 3
 want_line '^#52  [0-9a-f]{12}  MECHANICAL  step '
 want_out 'CHANGELOG.md (both-added: union)'
@@ -491,42 +521,42 @@ want_out 'CHANGELOG.md (a hunk with a non-empty diff3 base'
 done_row
 
 start changelog-binary
-run changelog-binary 101 102
+run changelog-binary --keep 101 102
 want_exit 3
 want_line '^#102  [0-9a-f]{12}  EJECTED — NOT GATED'
 want 'their binary change is not merged' same "$(git -C "$(wt changelog-binary)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 101):CHANGELOG.md")"
 done_row
 
 start changelog-binary-literal-hunk
-run changelog-binary-literal-hunk 261 262
+run changelog-binary-literal-hunk --keep 261 262
 want_exit 3
 want_line '^#262  [0-9a-f]{12}  EJECTED'
 want 'the binary blob is not rewritten as a union' same "$(git -C "$(wt changelog-binary-literal-hunk)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 261):CHANGELOG.md")"
 done_row
 
 start changelog-binary-theirs
-run changelog-binary-theirs 263 262
+run changelog-binary-theirs --keep 263 262
 want_exit 3
 want_line '^#262  [0-9a-f]{12}  EJECTED'
 want 'theirs-only NUL still rejects the literal hunk' same "$(git -C "$(wt changelog-binary-theirs)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 263):CHANGELOG.md")"
 done_row
 
 start changelog-binary-base
-run changelog-binary-base 281 282 283
+run changelog-binary-base --keep 281 282 283
 want_exit 3
 want_line '^#283  [0-9a-f]{12}  EJECTED'
 want 'base-only NUL still rejects the literal hunk' same "$(git -C "$(wt changelog-binary-base)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 282):CHANGELOG.md")"
 done_row
 
 start changelog-binary-attribute
-run changelog-binary-attribute 271 272
+run changelog-binary-attribute --keep 271 272
 want_exit 3
 want_line '^#272  [0-9a-f]{12}  EJECTED'
 want 'a binary merge attribute does not accept a literal hunk' same "$(git -C "$(wt changelog-binary-attribute)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 271):CHANGELOG.md")"
 done_row
 
 start changelog-marker-size
-run changelog-marker-size 111 112
+run changelog-marker-size --keep 111 112
 want_exit 3
 want_line '^#112  [0-9a-f]{12}  EJECTED — NOT GATED'
 want 'the nonempty-base conflict is not committed' same "$(git -C "$(wt changelog-marker-size)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 111):CHANGELOG.md")"
@@ -540,14 +570,14 @@ want 'non-content conflicts must not invoke index' not_tracker_index changelog-s
 done_row
 
 start changelog-crlf
-run changelog-crlf 121 122 123
+run changelog-crlf --keep 121 122 123
 want_exit 3
 want_line '^#123  [0-9a-f]{12}  MECHANICAL  step '
 want 'CRLF entries survive in order' before changelog-crlf CHANGELOG.md $'- feature 122\r' $'- feature 123\r'
 done_row
 
 start changelog-literal-separator
-run changelog-literal-separator 131 132 133
+run changelog-literal-separator --keep 131 132 133
 want_exit 3
 want_line '^#133  [0-9a-f]{12}  EJECTED — NOT GATED'
 want 'a nonempty literal base is not unioned' same "$(git -C "$(wt changelog-literal-separator)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 132):CHANGELOG.md")"
@@ -568,7 +598,7 @@ want_out 'CHANGELOG.md (not a both-modified conflict)'
 done_row
 
 start rename-rename
-run rename-rename 221 222
+run rename-rename --keep 221 222
 want_exit 3
 want_line '^#222  [0-9a-f]{12}  EJECTED'
 want 'the ejection preserves the kept rename' in_tree rename-rename src/ours.txt

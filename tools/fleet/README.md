@@ -234,9 +234,10 @@ kept PR, its step commit and delta against the cumulative tree.
 
 **Exit:** 0 green · 1 lint or gate red (beats 75 and 3) · 75 the fleet box was
 busy (passed through from `remote-gate`) · 3 a conflict predicted · 2 usage, a
-refused PR, a moved head, or a merge that failed without a conflict. On 0 the
-worktree is removed (`git worktree remove`) unless `--keep`; otherwise its path
-is printed.
+refused PR, a moved head, or a merge that failed without a conflict. On 0 or 3
+the worktree is removed (`git worktree remove`) unless `--keep`, and exit 3
+prints `resolution: git show <sha>` per MECHANICAL entry; every other exit keeps
+it and prints its path.
 
 **What it never does:** write to GitHub (the only `gh` calls are the two `pr
 view` reads), push, sign or bypass hooks (`--no-verify`), resolve a real
