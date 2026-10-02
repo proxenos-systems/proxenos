@@ -37,21 +37,33 @@ case "$*" in
     cat "$FAKE/head" ;;
   "api $R/commits?sha=main&per_page=100 --jq .[].sha") [ -e "$FAKE/listfail" ] && exit 1
     cat "$FAKE/list" ;;
+  # The branch lane: a branch's head and commit listing (one branch per scenario).
+  "api $R/branches/"*" --jq .commit.sha")
+    [ -e "$FAKE/nobranch" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    cat "$FAKE/bhead" ;;
+  "api $R/commits?sha="*"&per_page=100 --jq .[].sha") [ -e "$FAKE/listfail" ] && exit 1
+    cat "$FAKE/blist" ;;
   "api $R/actions/runs?head_sha="*)
     sha="${2#"$R"/actions/runs?head_sha=}"; sha="${sha%%&*}"
     [ -e "$FAKE/err.$sha" ] && exit 1
+    # The real endpoint filters on event= and branch=; fixtures that carry
+    # .event / .head_branch are filtered the same way (others pass through), so
+    # a query that drops either parameter sees the decoys.
+    qe="$(sed -n 's/.*[?&]event=\([^&]*\).*/\1/p' <<<"$2")"
+    qb="$(sed -n 's/.*[?&]branch=\([^&]*\).*/\1/p' <<<"$2")"
+    serve() { jq -c --arg e "$qe" --arg b "$qb" '.workflow_runs |= map(select(($e == "" or (.event // $e) == $e) and ($b == "" or (.head_branch // $b) == $b)))' "$1" | jq -r "$5"; }
     # The unfiltered query also sees pull_request runs; the push+main one does not.
     case "$*" in
       *"event=push&branch=main"*) f="$FAKE/runs.$sha" ;;
       *) f="$FAKE/prruns.$sha"; [ -e "$f" ] || f="$FAKE/runs.$sha" ;;
     esac
     [ -e "$f" ] || { echo '{"workflow_runs":[]}' | jq -r "$4"; exit $?; }
-    jq -r "$4" "$f" || exit $?
+    serve "$f" "$@" || exit $?
     # gh --paginate evaluates --jq on each page and fails if a later GET fails.
     case "$*" in
       *" --paginate")
         [ -e "$FAKE/pageerr.$sha" ] && exit 1
-        [ ! -e "$f.next" ] || jq -r "$4" "$f.next" ;;
+        [ ! -e "$f.next" ] || serve "$f.next" "$@" ;;
     esac
     exit 0 ;;
   "api $R/actions/runs/"*"/jobs?per_page=100&filter=latest --jq "*)
@@ -59,6 +71,16 @@ case "$*" in
     [ -e "$FAKE/joberr.$id" ] && exit 1
     if [ -e "$FAKE/jobs.$id" ]; then jq -sr "{jobs: .} | $4" "$FAKE/jobs.$id"
     else echo '{"jobs":[]}' | jq -r "$4"; fi ;;
+  # A run's artifact list: live by default (named as the production --jq asks),
+  # or the raw fixture artifacts.<id>.
+  "api $R/actions/runs/"*"/artifacts?per_page=100 --jq "*)
+    id="${2#"$R"/actions/runs/}"; id="${id%%/*}"
+    [ -e "$FAKE/artifactserr.$id" ] && exit 1
+    if [ -e "$FAKE/artifacts.$id" ]; then jq -r "$4" "$FAKE/artifacts.$id"
+    else
+      n="$(sed -n 's/.*\.name == "\([^"]*\)".*/\1/p' <<<"$4")"
+      jq -n --arg n "$n" '{artifacts: [{name: $n, expired: false}]}' | jq -r "$4"
+    fi ;;
   "api $R/compare/"*)
     [ -e "$FAKE/comparefail" ] && exit 1
     cat "$FAKE/compare" ;;
@@ -71,7 +93,15 @@ case "$*" in
     cp "$FAKE/bundle.tar" "$9/$7-fixture.tar.zst" ;;
   # The stale listing the old resolver trusted.
   "run list "*) echo "$STALE_RUN" ;;
-  "run view "*) echo success ;;
+  # run view <id> --repo R --json <fields> --jq <expr>: the run: arm's reads.
+  # Metadata and jobs come from fixtures when present; anything else is green.
+  "run view "*)
+    id="$3"
+    case "$7" in
+      jobs) if [ -e "$FAKE/jobs.$id" ]; then jq -sr "{jobs: .} | $9" "$FAKE/jobs.$id"; else echo success; fi ;;
+      workflowName,*) if [ -e "$FAKE/runview.$id" ]; then jq -r "$9" "$FAKE/runview.$id"; else exit 99; fi ;;
+      *) echo success ;;
+    esac ;;
   *) echo "fake gh: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF
@@ -409,6 +439,141 @@ if [ "$order" = ordered ]; then verdict call-order-sequence ok; else verdict cal
 scenario att-fails; put att-fails compare ahead; : >"$tmp/att-fails/attfail"
 prepare att-fails 1 'provenance verification FAILED' none "$SHA_A" ":"
 if grep -q '^zstd' "$tmp/att-fails/calls"; then OUT="$(cat "$tmp/att-fails/calls")"; verdict att-fails-no-extract 'extracted before the attestation passed'; else verdict att-fails-no-extract ok; fi
+
+# --- the branch: lane (resolve_branch_run) ------------------------------------
+# One branch per scenario, feat/x (slashed on purpose: the API paths take it raw).
+# bhead / blist are its head and commit listing; runs are branch-bundles.yml
+# dispatch runs carrying .event / .head_branch so the shim can filter like the API.
+BR=feat/x
+case "$(uname -m)" in x86_64 | amd64) HOSTARCH=x86_64 ;; *) HOSTARCH=arm64 ;; esac
+case "$(uname -s)" in Darwin) HOSTOS=macos ;; *) HOSTOS=linux ;; esac
+
+# bbrun <scenario> <sha> <id> <status> <conclusion> [event] [head_branch] [workflow path]
+bbrun() {
+  run_json "$3" "$4" "$5" "${8:-.github/workflows/branch-bundles.yml}" \
+    | jq -c --arg e "${6:-workflow_dispatch}" --arg b "${7:-$BR}" '. + {event: $e, head_branch: $b}' >>"$tmp/$1/runs.$2.lines"
+  jq -s '{workflow_runs: .}' "$tmp/$1/runs.$2.lines" >"$tmp/$1/runs.$2"
+}
+# bbscenario <name> <head> <listing...>: a branch at <head> with that commit listing.
+bbscenario() { local n="$1" h="$2"; shift 2; scenario "$n"; put "$n" bhead "$h"; printf '%s\n' "$@" >"$tmp/$n/blist"; }
+# bbartifact <scenario> <id> <expired|absent>: this host's bundle artifact is not live.
+bbartifact() {
+  case "$3" in
+    expired) jq -nc --arg n "proxd-$4-$HOSTARCH" '{artifacts: [{name: $n, expired: true}]}' >"$tmp/$1/artifacts.$2" ;;
+    absent) echo '{"artifacts":[]}' >"$tmp/$1/artifacts.$2" ;;
+  esac
+}
+# bbresolve <name> <os> <want exit> <want run/sha|-> <needle|-> [needle2|-] [absent|-]
+bbresolve() {
+  local name="$1" os="$2" want_exit="$3" want="$4" needle="${5:--}" needle2="${6:--}" absent="${7:--}" why=ok
+  drive "$name" "resolve_branch_run $os $BR; echo \"RESOLVED=\$ANCHORED_RUN_ID/\$ANCHORED_RUN_SHA\""
+  if [ "$STATUS" -ne "$want_exit" ]; then why="exit $STATUS, expected $want_exit"
+  elif [ "$want" != - ] && ! grep -Fq "RESOLVED=$want" <<<"$OUT"; then why="did not resolve $want"
+  elif [ "$needle" != - ] && ! grep -Fq -- "$needle" <<<"$OUT"; then why="missing: $needle"
+  elif [ "$needle2" != - ] && ! grep -Fq -- "$needle2" <<<"$OUT"; then why="missing: $needle2"
+  elif [ "$absent" != - ] && grep -Fq -- "$absent" <<<"$OUT"; then why="unexpected: $absent"
+  elif grep -q '^gh run list' "$tmp/$name/calls"; then why="called the run listing"
+  fi
+  verdict "$name/$os" "$why"
+}
+DISPATCH_HINT="gh workflow run branch-bundles.yml --ref $BR"
+
+# HEAD was dispatched and bundled: no warning.
+bbscenario bb-head-bundled head1 head1 prev1
+bbrun bb-head-bundled head1 7001 completed success; job bb-head-bundled 7001 macos success
+bbrun bb-head-bundled prev1 7000 completed success; job bb-head-bundled 7000 macos success
+bbresolve bb-head-bundled macos 0 7001/head1 "resolved branch:$BR -> run:7001" - 'has no bundle'
+
+# HEAD is newer than the last dispatch: use the older bundled commit, and say so.
+bbscenario bb-head-behind head2 head2 head1 prev1
+bbrun bb-head-behind head1 7101 completed success; job bb-head-behind 7101 macos success
+bbresolve bb-head-behind macos 0 7101/head1 "HEAD head2 has no bundle for this platform" "bundled commit head1 (run 7101)"
+
+# Nothing dispatched: both ways out are named, and the listing is not consulted.
+bbscenario bb-none-bundled head1 head1 prev1
+bbresolve bb-none-bundled macos 1 - "$DISPATCH_HINT" "--from run:<id>"
+
+# Rebased after dispatching: the dispatched sha is off the branch, so its run is never reached.
+bbscenario bb-rebased-away new1 new1 new0
+bbrun bb-rebased-away old1 7201 completed success; job bb-rebased-away 7201 macos success
+bbresolve bb-rebased-away macos 1 - "no longer on the branch" "--from run:<id>"
+OUT="$(cat "$tmp/bb-rebased-away/calls")"
+if grep -q 'head_sha=old1' "$tmp/bb-rebased-away/calls"; then verdict bb-rebased-away-unprobed 'probed a commit that is not on the branch'; else verdict bb-rebased-away-unprobed ok; fi
+
+# Deleted branch: the head read 404s.
+bbscenario bb-branch-missing head1 head1; : >"$tmp/bb-branch-missing/nobranch"
+bbresolve bb-branch-missing macos 1 - "was deleted" "--from run:<id>"
+
+# A probe error is fatal, never a skip to an older green bundle.
+bbscenario bb-api-error head1 head1 prev1; : >"$tmp/bb-api-error/err.head1"
+bbrun bb-api-error prev1 7301 completed success; job bb-api-error 7301 macos success
+bbresolve bb-api-error macos 1 - "cannot read the CI runs for branch '$BR' commit head1"
+
+# A green dispatch run on the SAME sha from another branch is not this branch's.
+bbscenario bb-decoy-branch head1 head1 prev1
+bbrun bb-decoy-branch head1 7401 completed success workflow_dispatch other/branch; job bb-decoy-branch 7401 macos success
+bbrun bb-decoy-branch prev1 7402 completed success; job bb-decoy-branch 7402 macos success
+bbresolve bb-decoy-branch macos 0 7402/prev1
+
+# A non-dispatch run of the same workflow on the same sha and branch is ignored.
+bbscenario bb-decoy-event head1 head1 prev1
+bbrun bb-decoy-event head1 7501 completed success push; job bb-decoy-event 7501 macos success
+bbrun bb-decoy-event prev1 7502 completed success; job bb-decoy-event 7502 macos success
+bbresolve bb-decoy-event macos 0 7502/prev1
+
+# Exact-name contract: another platform's green job does not count.
+bbscenario bb-other-platform head1 head1 prev1
+bbrun bb-other-platform head1 7601 completed success; job bb-other-platform 7601 macos success; job bb-other-platform 7601 linux failure
+bbrun bb-other-platform prev1 7602 completed success; job bb-other-platform 7602 macos failure; job bb-other-platform 7602 linux success
+bbresolve bb-other-platform macos 0 7601/head1
+bbresolve bb-other-platform linux 0 7602/prev1 "HEAD head1 has no bundle"
+
+# Branch bundles live 7 days: a green job whose artifact expired is "no bundle".
+bbscenario bb-artifact-expired head1 head1 prev1
+bbrun bb-artifact-expired head1 7701 completed success; job bb-artifact-expired 7701 macos success; bbartifact bb-artifact-expired 7701 expired macos
+bbrun bb-artifact-expired prev1 7702 completed success; job bb-artifact-expired 7702 macos success
+bbresolve bb-artifact-expired macos 0 7702/prev1 "expired or was never uploaded" "1 run(s) without a live bundle passed over"
+# ...and a run whose artifact list has no such bundle at all is the same.
+bbscenario bb-artifact-absent head1 head1 prev1
+bbrun bb-artifact-absent head1 7711 completed success; job bb-artifact-absent 7711 macos success; bbartifact bb-artifact-absent 7711 absent macos
+bbrun bb-artifact-absent prev1 7712 completed success; job bb-artifact-absent 7712 macos success
+bbresolve bb-artifact-absent macos 0 7712/prev1
+# Nothing live left: the message names the expired run and the way out.
+bbscenario bb-artifact-expired-only head1 head1 prev1
+bbrun bb-artifact-expired-only head1 7721 completed success; job bb-artifact-expired-only 7721 macos success; bbartifact bb-artifact-expired-only 7721 expired macos
+bbresolve bb-artifact-expired-only macos 1 - "head1 (run 7721), has no live bundle" "$DISPATCH_HINT"
+
+# The same walker serves `latest`: an expired main bundle is skipped there too.
+scenario latest-artifact-expired
+put latest-artifact-expired head head1; put latest-artifact-expired list $'head1\nprev1'
+run latest-artifact-expired head1 7801 completed success; job latest-artifact-expired 7801 macos success
+bbartifact latest-artifact-expired 7801 expired macos
+run latest-artifact-expired prev1 7802 completed success; job latest-artifact-expired 7802 macos success
+resolve latest-artifact-expired macos 0 7802/prev1 'has no green proxd-artifact-macos'
+
+# bb-handoff: fetch_artifact branch:<n> resolves, then runs the unchanged run: arm.
+bb_handoff() { # <name> <ack 0|1> <manifest sha> <want exit> <needle> [absent]
+  local name="$1" ack="$2" msha="$3" want_exit="$4" needle="$5" absent="${6:--}" why=ok
+  bbscenario "$name" "$SHA_A" "$SHA_A"
+  put "$name" download-id 7901
+  bbrun "$name" "$SHA_A" 7901 completed success; job "$name" 7901 "$HOSTOS" success
+  jq -nc --arg s "$SHA_A" --arg b "$BR" '{workflowName: "Branch bundles", headBranch: $b, headSha: $s}' >"$tmp/$name/runview.7901"
+  drive "$name" "$BUNDLE
+    mk $msha
+    ACK_UNATTESTED=$ack
+    fetch_artifact branch:$BR
+    prepare_artifact \"\$FETCHED_TARBALL\"
+    echo HANDED=\$ARTIFACT_RUN_ID/\$ARTIFACT_RUN_SHA/\$ARTIFACT_UNATTESTED"
+  if [ "$STATUS" -ne "$want_exit" ]; then why="exit $STATUS, expected $want_exit"
+  elif ! grep -Fq -- "$needle" <<<"$OUT"; then why="missing: $needle"
+  elif [ "$absent" != - ] && grep -Fq -- "$absent" "$tmp/$name/calls"; then why="unexpected call: $absent"
+  elif grep -q '^gh run list' "$tmp/$name/calls"; then why="called the run listing"
+  fi
+  verdict "$name" "$why"
+}
+bb_handoff bb-handoff 1 "$SHA_A" 0 "HANDED=7901/$SHA_A/1"
+bb_handoff bb-handoff-noack 0 "$SHA_A" 1 'refusing run 7901' 'run download'
+bb_handoff bb-handoff-mismatch 1 "$SHA_B" 1 'wrong artifact for this run'
 
 # Executing via stdin has no BASH_SOURCE[0]; it must still dispatch help.
 # Only help is exercised, with a temporary home and no daemon/service calls.
