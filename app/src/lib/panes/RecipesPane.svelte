@@ -18,6 +18,7 @@
     credentialsList,
     describeError,
     hostOs,
+    recipeCpuLadder,
     recipeLaunchesRecent,
     recipeLaunchSubmit,
     recipeRemove,
@@ -54,6 +55,11 @@
   let setupText = $state("");
   let dialogError: string | null = $state(null);
   let busy = $state(false);
+  /** The CPU dropdown's millicore choices: 1 core, then every even
+   * count up to this host's CPU count (built Rust-side, where its unit
+   * tests live); fetched once on mount, like `hostPlatform`. */
+  let cpuLadder: number[] = $state([]);
+  void recipeCpuLadder().then((l) => (cpuLadder = l));
 
   // ---- The launch dialog ----
   let launchEl: HTMLDialogElement | undefined;
@@ -444,7 +450,6 @@
   }
 
   const MEMORY_LADDER = [1, 2, 4, 8, 16, 32, 64].map((g) => g * 1024 ** 3);
-  const CPU_LADDER = [1000, 2000, 4000, 8000, 16000];
   const WALL_LADDER = [
     15 * 60_000,
     3600_000,
@@ -952,7 +957,7 @@
       <label>
         CPU
         <select bind:value={editing.limits.cpu_millicores}>
-          {#each withCurrent(CPU_LADDER, editing.limits.cpu_millicores) as c (c)}
+          {#each withCurrent(cpuLadder, editing.limits.cpu_millicores) as c (c)}
             <option value={c}>{c / 1000} core{c === 1000 ? "" : "s"}</option>
           {/each}
         </select>

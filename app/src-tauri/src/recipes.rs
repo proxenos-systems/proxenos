@@ -557,6 +557,32 @@ pub fn host_os() -> &'static str {
     std::env::consts::OS
 }
 
+/// The recipe editor's CPU choices, in millicores (see [`cpu_ladder`]),
+/// bounded by the app host's CPU count. As with [`host_os`], the app's
+/// host is the daemon's. The list is a convenience, not a guard: no
+/// daemon path validates `cpu_millicores` against the host, and the
+/// pane still shows a stored value that is off this list.
+#[tauri::command]
+pub fn recipe_cpu_ladder() -> Vec<u32> {
+    cpu_ladder(std::thread::available_parallelism().ok())
+}
+
+/// The ladder's top when the host's CPU count cannot be read: the old
+/// fixed list's top, so an unreadable count never shortens the list.
+const FALLBACK_CPU_CORES: usize = 16;
+
+/// One core, then every even core count up to `host_cpus` (operator
+/// ruling, 2026-10-01). 1 stays for tiny sandboxes; odd counts above 1
+/// are left out to keep the list short, so an odd host stops one below
+/// its own count.
+fn cpu_ladder(host_cpus: Option<std::num::NonZeroUsize>) -> Vec<u32> {
+    let top = host_cpus.map_or(FALLBACK_CPU_CORES, std::num::NonZeroUsize::get);
+    std::iter::once(1)
+        .chain((2..=top).step_by(2))
+        .map_while(|cores| u32::try_from(cores).ok()?.checked_mul(1000))
+        .collect()
+}
+
 /// The calling user's sandboxes (owner-scoped server-side; no
 /// capability — the `get`/`list` rule).
 #[tauri::command]
@@ -760,6 +786,44 @@ mod tests {
                 "clearing a target is a real edit and must move the hash"
             );
         }
+    }
+
+    // ---- the editor's CPU ladder (operator ruling, 2026-10-01) ----
+
+    fn host(cpus: usize) -> Option<std::num::NonZeroUsize> {
+        Some(std::num::NonZeroUsize::new(cpus).unwrap())
+    }
+
+    /// The operator's case: 12 cores on an 18-core Mac was not on the old
+    /// fixed 1/2/4/8/16 list. Now it is 1, then every even count, up to and
+    /// including the host's own count.
+    #[test]
+    fn cpu_ladder_is_one_then_every_even_core_count_up_to_the_host() {
+        assert_eq!(
+            cpu_ladder(host(18)),
+            [
+                1000, 2000, 4000, 6000, 8000, 10000, 12000, 14000, 16000, 18000
+            ]
+        );
+    }
+
+    /// No odd count above 1, so an odd host stops one below its own count,
+    /// and the ladder never offers more cores than the host has.
+    #[test]
+    fn cpu_ladder_never_offers_an_odd_count_above_one_or_more_than_the_host() {
+        assert_eq!(cpu_ladder(host(11)), [1000, 2000, 4000, 6000, 8000, 10000]);
+        assert_eq!(cpu_ladder(host(2)), [1000, 2000]);
+        assert_eq!(cpu_ladder(host(1)), [1000]);
+    }
+
+    /// An unreadable host count keeps the old list's 16-core top rather
+    /// than shrinking the choices.
+    #[test]
+    fn cpu_ladder_without_a_host_count_tops_out_at_sixteen_cores() {
+        assert_eq!(
+            cpu_ladder(None),
+            [1000, 2000, 4000, 6000, 8000, 10000, 12000, 14000, 16000]
+        );
     }
 
     // ---- gortyn/5.1 P5-1a: the replace path's shape guard (Codex Q5, Q8) ----

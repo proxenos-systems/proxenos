@@ -9,6 +9,18 @@ the commit that makes it: what changed, and what an operator has to do about
 it. The commit that bumps the workspace version moves those entries under a new
 `## <version> — <date>` heading.
 
+## Unreleased
+
+### Changed
+
+- **The app's recipe editor offers CPU counts up to this computer's own.** The
+  CPU list used to stop at 1, 2, 4, 8 and 16 cores, so a recipe could not ask
+  for 12 cores on an 18-core Mac. It now offers 1 core, then every even count
+  up to the number of CPUs the computer reports: 2, 4, 6 … 18 on an 18-core
+  Mac, and up to 10 on an 11-core one. A recipe saved with a count that is not
+  on the list (3 cores, 1.5, or more than this computer has) still shows its
+  own value. Nothing to do.
+
 ## 0.28.1 — 2026-10-01
 
 ### Fixed

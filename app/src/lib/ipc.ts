@@ -487,6 +487,13 @@ export function hostOs(): Promise<string> {
   return invoke<string>("host_os");
 }
 
+/** The recipe editor's CPU choices in millicores: 1 core, then every
+ * even count up to the app host's CPU count (the host is the
+ * daemon's). */
+export function recipeCpuLadder(): Promise<number[]> {
+  return invoke<number[]>("recipe_cpu_ladder");
+}
+
 /** The operator's sandboxes (owner-scoped daemon-side). */
 export function sandboxesList(
   includeTerminated: boolean,
