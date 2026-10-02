@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 70150c2ea413620e8af5bebc747512d630ed0cf4d1d8e7f16483189b5077c002 # shrinks to rows = [(false, [true], 1, None), (false, [true], 1, None), (true, [], 0, None)]
+cc 97b6f81bd9ea9c3e00f87eef4da5d25e86d538aa757e7a1e28f64360e1dca70d # shrinks to socket_dir = [], other_dir = ["l"], stem = "l", extension = None, trailing = ""
