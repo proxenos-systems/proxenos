@@ -320,7 +320,7 @@ byzantion/phase-10 PRD
 ## Amendment (proposed 2026-10-01, ratification pending): a free relay tier, and the price
 
 **This section is PROPOSED, not ratified.** Until the header carries an
-`Amended:` line with a `Ratified-by` line, decisions 1–3 above stand as
+`Amended:` line with a `Ratified-by` line, all seven decisions above stand as
 written, and nothing here is built. On ratification the header gains those
 lines (the decision 1 pattern), and this title drops "proposed".
 
