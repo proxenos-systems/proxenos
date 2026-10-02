@@ -2582,8 +2582,8 @@ Capabilities above; this section covers the app + the distribution build.)
   package-manager/script-runner only (Vite bundles; nothing ships under Bun);
   `svelte-check` is in the gate; `bun audit` runs in the scheduled
   non-blocking advisories lane (`docs/release-engineering-followups.md`).
-  Never upgrade Bun across its Zig→Rust rewrite boundary until the Rust core
-  is the soaked stable channel (a v1.0/phase-8 design decision).
+  Bun is pinned: `.bun-version` is the one version CI installs, and the guest
+  images' Bun donor is digest-pinned to the same release, in lockstep.
 - **No layout-shifting UI — reserve space, don't reflow.** A UI element that
   appears, disappears, or resizes MUST NOT move already-placed elements. Give
   transient/conditional content a *reserved* slot that fills in place — an
