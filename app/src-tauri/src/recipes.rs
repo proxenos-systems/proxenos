@@ -583,6 +583,94 @@ fn cpu_ladder(host_cpus: Option<std::num::NonZeroUsize>) -> Vec<u32> {
         .collect()
 }
 
+/// The recipe editor's memory choices, in bytes (see [`memory_ladder`]),
+/// bounded by the app host's memory, less [`memory_reserve`], where the app
+/// can read it. Like the CPU list, it is a convenience, not a guard, and the
+/// pane still shows a stored value that is off it.
+#[tauri::command]
+pub fn recipe_memory_ladder() -> Vec<u64> {
+    memory_ladder(host_memory_bytes())
+}
+
+/// The host's memory for the ladder's bound. macOS reuses the Pools pane's
+/// `sysctl hw.memsize` read; elsewhere this tries `/proc/meminfo`, so Linux
+/// gets its `MemTotal` and a host without the file gets `None`. Kept out of
+/// `pools::host_memory_total` on purpose: that feeds the Pools memory
+/// view's "reserved" segment (host total minus a backend's ceiling), which
+/// assumes unified memory and would misread a Linux GPU backend's VRAM
+/// ceiling. `cfg!`, not `#[cfg]`, so every platform compiles both arms.
+fn host_memory_bytes() -> Option<u64> {
+    if cfg!(target_os = "macos") {
+        crate::pools::host_memory_total()
+    } else {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .as_deref()
+            .and_then(meminfo_total_bytes)
+    }
+}
+
+/// `MemTotal` from `/proc/meminfo` text, in bytes (the kernel's `kB` is
+/// KiB).
+fn meminfo_total_bytes(meminfo: &str) -> Option<u64> {
+    meminfo
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))?
+        .split_whitespace()
+        .next()?
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(1024)
+}
+
+const GIB: u64 = 1 << 30;
+
+/// The ladder's top when the host's memory cannot be read: the old fixed
+/// list's top, so an unknown host never shortens the list. No reserve is
+/// taken from it, since there is no host total to take one from.
+const FALLBACK_MEMORY_BYTES: u64 = 64 * GIB;
+
+/// The memory the list leaves for the host itself (operator ruling,
+/// 2026-10-01): 4 GiB on hosts up to 32 GiB, 8 GiB up to 64 GiB, and
+/// 12 GiB above that.
+///
+/// The reserve is counted ONCE against the host, not per sandbox. On this
+/// 128 GiB Mac the budget is 116 GiB, so two 48 GB sandboxes fit (96 ≤ 116)
+/// and three do not. The editor can only bound ONE sandbox's size, so it
+/// offers sizes up to host − reserve. Summing the running sandboxes against
+/// that budget is the daemon's job, and no daemon path does it yet
+/// (`docs/future/0177`).
+fn memory_reserve(host_bytes: u64) -> u64 {
+    if host_bytes <= 32 * GIB {
+        4 * GIB
+    } else if host_bytes <= 64 * GIB {
+        8 * GIB
+    } else {
+        12 * GIB
+    }
+}
+
+/// 1 GB, then each power of two, followed from 8 GB up by its 1.5× step:
+/// 1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128, … GB (operator ruling,
+/// 2026-10-01: multiples of 12 GB are likelier picks than odd core
+/// counts). Every entry after 1 GB is at most `host_bytes` less
+/// [`memory_reserve`]: 96 on a 128 GiB host, 48 on 64, 24 on 32, 12 on 16.
+/// A budget that falls between steps is not itself added: Linux's
+/// `MemTotal` is never round, so it would read as, say, "54.7 GB". 1 GB is
+/// always offered, so the list is never empty.
+fn memory_ladder(host_bytes: Option<u64>) -> Vec<u64> {
+    let top = host_bytes.map_or(FALLBACK_MEMORY_BYTES, |host| {
+        host.saturating_sub(memory_reserve(host))
+    });
+    // 2 GiB up to 2^62 bytes, the last power of two whose 1.5× step fits a u64.
+    let steps = (1..=32)
+        .map(|k| GIB << k)
+        .flat_map(|p| std::iter::once(p).chain((p >= 8 * GIB).then_some(p + p / 2)));
+    std::iter::once(GIB)
+        .chain(steps.take_while(|&bytes| bytes <= top))
+        .collect()
+}
+
 /// The calling user's sandboxes (owner-scoped server-side; no
 /// capability — the `get`/`list` rule).
 #[tauri::command]
@@ -824,6 +912,87 @@ mod tests {
             cpu_ladder(None),
             [1000, 2000, 4000, 6000, 8000, 10000, 12000, 14000, 16000]
         );
+    }
+
+    // ---- the editor's memory ladder (operator ruling, 2026-10-01) ----
+
+    fn gib(sizes: &[u64]) -> Vec<u64> {
+        sizes.iter().map(|g| g * GIB).collect()
+    }
+
+    /// The ruling's four hosts: 128 GiB keeps 12 and tops out at 96 (a 116
+    /// budget), 64 keeps 8 and tops out at 48 (56), 32 keeps 4 and tops out
+    /// at 24 (28), and 16 keeps 4 and tops out at 12. On this Mac
+    /// `hw.memsize` is exactly 2^37, the 128 case.
+    #[test]
+    fn memory_ladder_tops_out_at_the_host_less_its_reserve() {
+        assert_eq!(
+            memory_ladder(Some(128 * GIB)),
+            gib(&[1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96])
+        );
+        assert_eq!(
+            memory_ladder(Some(64 * GIB)),
+            gib(&[1, 2, 4, 8, 12, 16, 24, 32, 48])
+        );
+        assert_eq!(
+            memory_ladder(Some(32 * GIB)),
+            gib(&[1, 2, 4, 8, 12, 16, 24])
+        );
+        assert_eq!(memory_ladder(Some(16 * GIB)), gib(&[1, 2, 4, 8, 12]));
+    }
+
+    /// The step boundaries are inclusive: exactly 32 GiB keeps 4, exactly 64
+    /// keeps 8, and one byte more moves up a step. The list cannot show this
+    /// (32 GiB tops out at 24 whether 4 or 8 is kept, and 64 at 48 whether 8
+    /// or 12 is), so the reserve is checked directly.
+    #[test]
+    fn memory_reserve_steps_up_just_past_32_and_64_gib() {
+        assert_eq!(memory_reserve(32 * GIB), 4 * GIB);
+        assert_eq!(memory_reserve(32 * GIB + 1), 8 * GIB);
+        assert_eq!(memory_reserve(64 * GIB), 8 * GIB);
+        assert_eq!(memory_reserve(64 * GIB + 1), 12 * GIB);
+    }
+
+    /// A Linux `MemTotal` sits a little under the installed size. A 64 GB
+    /// box reading 62.8 GiB keeps 8 and stops at 48, the same as an exact 64.
+    /// A 16 GB box reading 15.5 GiB keeps 4 and stops at 8, one step below
+    /// an exact 16. The budget itself is never added to the list.
+    #[test]
+    fn memory_ladder_never_offers_more_than_a_non_round_host_less_its_reserve() {
+        assert_eq!(
+            memory_ladder(Some(65_843_204 * 1024)),
+            gib(&[1, 2, 4, 8, 12, 16, 24, 32, 48])
+        );
+        assert_eq!(memory_ladder(Some(16_303_000 * 1024)), gib(&[1, 2, 4, 8]));
+    }
+
+    /// An unreadable host keeps the old list's 64 GB top. No reserve comes
+    /// off it, since there is no host total to take one from. It now has 12,
+    /// 24 and 48 in it, so the list is never shorter than it was.
+    #[test]
+    fn memory_ladder_without_a_host_total_tops_out_at_64_gib_with_no_reserve() {
+        assert_eq!(
+            memory_ladder(None),
+            gib(&[1, 2, 4, 8, 12, 16, 24, 32, 48, 64])
+        );
+    }
+
+    /// A host the reserve swallows whole still gets the 1 GB floor rather
+    /// than an empty list.
+    #[test]
+    fn memory_ladder_keeps_the_1_gib_floor_on_a_host_the_reserve_swallows() {
+        assert_eq!(memory_ladder(Some(4 * GIB)), gib(&[1]));
+        assert_eq!(memory_ladder(Some(512 << 20)), gib(&[1]));
+    }
+
+    #[test]
+    fn meminfo_total_is_memtotal_in_bytes_or_absent() {
+        let meminfo = "MemTotal:       65843204 kB\n\
+                       MemFree:        12345678 kB\n\
+                       MemAvailable:   40000000 kB\n";
+        assert_eq!(meminfo_total_bytes(meminfo), Some(65_843_204 * 1024));
+        assert_eq!(meminfo_total_bytes("MemFree: 1 kB\n"), None);
+        assert_eq!(meminfo_total_bytes("MemTotal: lots kB\n"), None);
     }
 
     // ---- gortyn/5.1 P5-1a: the replace path's shape guard (Codex Q5, Q8) ----

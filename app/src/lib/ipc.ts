@@ -494,6 +494,13 @@ export function recipeCpuLadder(): Promise<number[]> {
   return invoke<number[]>("recipe_cpu_ladder");
 }
 
+/** The recipe editor's memory choices in bytes: 1, 2, 4, 8, 12, 16, 24,
+ * 32, 48, 64, … GB, up to the app host's memory less a reserve for the
+ * host where it can be read, else 64 GB. */
+export function recipeMemoryLadder(): Promise<number[]> {
+  return invoke<number[]>("recipe_memory_ladder");
+}
+
 /** The operator's sandboxes (owner-scoped daemon-side). */
 export function sandboxesList(
   includeTerminated: boolean,

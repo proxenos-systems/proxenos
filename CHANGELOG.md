@@ -13,13 +13,23 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ### Changed
 
-- **The app's recipe editor offers CPU counts up to this computer's own.** The
-  CPU list used to stop at 1, 2, 4, 8 and 16 cores, so a recipe could not ask
-  for 12 cores on an 18-core Mac. It now offers 1 core, then every even count
-  up to the number of CPUs the computer reports: 2, 4, 6 … 18 on an 18-core
-  Mac, and up to 10 on an 11-core one. A recipe saved with a count that is not
-  on the list (3 cores, 1.5, or more than this computer has) still shows its
-  own value. Nothing to do.
+- **The app's recipe editor offers more CPU and memory sizes, bounded by this
+  computer.** The CPU list used to stop at 1, 2, 4, 8 and 16 cores, so a
+  recipe could not ask for 12 cores on an 18-core Mac. It now offers 1 core,
+  then every even count up to the number of CPUs the computer reports: 2, 4,
+  6 … 18 on an 18-core Mac, and up to 10 on an 11-core one. The memory list
+  adds 12, 24, 48 and 96 GB (and so on) between the powers of two: 1, 2, 4, 8,
+  12, 16, 24, 32, 48, 64, 96, 128 … GB. On macOS and Linux it runs up to the
+  computer's memory less a reserve for the computer itself: 4 GB on a
+  computer with up to 32 GB, 8 GB up to 64 GB, and 12 GB above that. So it
+  ends at 96 GB on a 128 GB Mac, 48 on 64, 24 on 32 and 12 on 16. Linux
+  reports a little less than the installed memory, so a 16 GB Linux machine's
+  list ends at 8. If the app cannot read the computer's memory, the list stops
+  at 64 GB, as before. The reserve bounds one sandbox's size. Nothing yet
+  checks the sandboxes running at once against the computer's memory
+  ([future/0177](docs/future/0177-running-sandboxes-memory-is-never-checked-against-the-host.md)).
+  A recipe saved with a size that is not on a list (3 cores, 1.5 cores, or
+  more than this computer has) still shows its own value. Nothing to do.
 
 ## 0.28.1 — 2026-10-01
 

@@ -21,6 +21,7 @@
     recipeCpuLadder,
     recipeLaunchesRecent,
     recipeLaunchSubmit,
+    recipeMemoryLadder,
     recipeRemove,
     recipeSave,
     recipesList,
@@ -60,6 +61,11 @@
    * tests live); fetched once on mount, like `hostPlatform`. */
   let cpuLadder: number[] = $state([]);
   void recipeCpuLadder().then((l) => (cpuLadder = l));
+  /** The memory dropdown's byte choices: 1, 2, 4, 8, 12, 16, 24, 32,
+   * 48, 64, … GB up to this host's memory less a reserve for the host
+   * (64 GB when unreadable), built Rust-side like `cpuLadder`. */
+  let memoryLadder: number[] = $state([]);
+  void recipeMemoryLadder().then((l) => (memoryLadder = l));
 
   // ---- The launch dialog ----
   let launchEl: HTMLDialogElement | undefined;
@@ -449,7 +455,6 @@
       : [...ladder, current].sort((a, b) => a - b);
   }
 
-  const MEMORY_LADDER = [1, 2, 4, 8, 16, 32, 64].map((g) => g * 1024 ** 3);
   const WALL_LADDER = [
     15 * 60_000,
     3600_000,
@@ -949,7 +954,7 @@
       <label>
         Memory
         <select bind:value={editing.limits.memory_bytes}>
-          {#each withCurrent(MEMORY_LADDER, editing.limits.memory_bytes) as b (b)}
+          {#each withCurrent(memoryLadder, editing.limits.memory_bytes) as b (b)}
             <option value={b}>{gb(b)} GB</option>
           {/each}
         </select>

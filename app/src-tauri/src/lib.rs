@@ -113,6 +113,7 @@ pub fn run() {
             recipes::recipe_launch_submit,
             recipes::host_os,
             recipes::recipe_cpu_ladder,
+            recipes::recipe_memory_ladder,
             recipes::sandboxes_list,
             recipes::sandbox_destroy,
             recipes::recipe_launches_recent,
