@@ -465,8 +465,9 @@ The seat's own journal keeps it durably. It is listed in §7.
 
 ## 7. Data inventory
 
-This extends the phase-10 PRD's per-party inventory. Each new stream is a
-block below. Retention says how long the datum lasts and what ends it.
+This extends the byzantion/phase-10 PRD's per-party inventory. Each new
+stream is a block below. Retention says how long the datum lasts and what
+ends it.
 
 **Free registration request**
 - *Holds:*
