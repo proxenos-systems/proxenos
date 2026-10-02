@@ -65,6 +65,10 @@ case "$*" in
   "attestation verify "*)
     [ -e "$FAKE/attfail" ] && exit 1
     exit 0 ;;
+  "run download "*)
+    [ "$4" = --repo ] && [ "$5" = test/repo ] && [ "$6" = --name ] && [ "$8" = --dir ] || exit 99
+    [ "$3" = "$(cat "$FAKE/download-id")" ] || exit 1
+    cp "$FAKE/bundle.tar" "$9/$7-fixture.tar.zst" ;;
   # The stale listing the old resolver trusted.
   "run list "*) echo "$STALE_RUN" ;;
   "run view "*) echo success ;;
@@ -331,6 +335,29 @@ prepare() {
 }
 SHA_A=aaaaaaa1111111111111111111111111111111aa
 SHA_B=bbbbbbb2222222222222222222222222222222bb
+
+# Connect the actual fetch arm to prepare_artifact; separate function tests
+# would miss a subshell losing the globals between resolution and preparation.
+fetch_prepare() {
+  local name="$1" manifest_sha="$2" want_exit="$3" needle="$4" why=ok
+  scenario "$name"
+  put "$name" head "$SHA_A"; put "$name" list "$SHA_A"
+  put "$name" download-id 9971
+  run "$name" "$SHA_A" 9971 completed success
+  job "$name" 9971 macos success; job "$name" 9971 linux success
+  drive "$name" "$BUNDLE
+    mk $manifest_sha
+    fetch_artifact latest
+    prepare_artifact \"\$FETCHED_TARBALL\"
+    echo FETCHED=\$LATEST_RUN_ID/\$LATEST_RUN_SHA"
+  if [ "$STATUS" -ne "$want_exit" ]; then why="exit $STATUS, expected $want_exit"
+  elif ! grep -Fq -- "$needle" <<<"$OUT"; then why="missing: $needle"
+  elif grep -q '^gh run list' "$tmp/$name/calls"; then why="called the run listing"
+  fi
+  verdict "$name" "$why"
+}
+fetch_prepare fetch-bind-match "$SHA_A" 0 "FETCHED=9971/$SHA_A"
+fetch_prepare fetch-bind-mismatch "$SHA_B" 1 'resolved main commit'
 
 # 10. The attested bytes must be the commit the resolver chose.
 scenario bind-mismatch; put bind-mismatch compare ahead
