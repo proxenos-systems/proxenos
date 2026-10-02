@@ -409,6 +409,15 @@ pub enum SandboxCommand {
     /// the terminal hangs it up (SIGHUP); there is no reattach
     /// (docs/future/0019) except through `--tmux`. Unix-only (termios
     /// raw mode); Windows ConPTY attach is a later milestone.
+    ///
+    /// Typed at the start of a line (as in ssh), `~.` detaches — the
+    /// connection closes, which hangs the program up like closing the
+    /// terminal — and `~~` sends one `~`; only when stdin is a terminal.
+    /// On the way out the client resets the terminal modes a full-screen
+    /// program leaves on (mouse, bracketed paste, alternate screen, keypad,
+    /// colors). Exit status: the program's own, 128+N if signal N killed
+    /// it, 255 if the session ended without one (detached, the connection
+    /// failed, or a signal ended the client); the printed record says why.
     #[cfg(unix)]
     Attach {
         /// The sandbox: its UUID, a unique UUID prefix (4+ hex chars),

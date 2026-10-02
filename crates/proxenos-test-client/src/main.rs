@@ -11,6 +11,8 @@
 
 #[cfg(unix)]
 mod attach_filter;
+#[cfg(unix)]
+mod attach_tty;
 mod cli;
 
 use anyhow::{Context, anyhow};
@@ -90,9 +92,15 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
     let _ = close_session(&mut conn).await;
 
     println!("{}", serde_json::to_string_pretty(&result)?);
-    // The one command that reports a run rather than a value: the exec
-    // driver's verdict rides the exit status so a runner can gate on it
-    // without parsing stdout (the record is still printed in full).
+    // The commands that report a run rather than a value: the exec
+    // driver's verdict, and an attach's program status, ride the exit
+    // status so a runner can gate on it without parsing stdout (the record
+    // is still printed in full).
+    if let Some(status) = result.get("exit_status").and_then(Value::as_u64) {
+        return Ok(std::process::ExitCode::from(
+            u8::try_from(status).unwrap_or(u8::MAX),
+        ));
+    }
     Ok(if result.get("all_steps_ok") == Some(&Value::Bool(false)) {
         std::process::ExitCode::FAILURE
     } else {
@@ -2090,11 +2098,9 @@ async fn sandbox_attach(
     };
 
     let stdin_is_tty = rustix::termios::isatty(std::io::stdin().as_fd());
+    let stdout_is_tty = rustix::termios::isatty(std::io::stdout().as_fd());
     let (rows, cols) = if stdin_is_tty {
-        match rustix::termios::tcgetwinsize(std::io::stdout().as_fd()) {
-            Ok(ws) => (u32::from(ws.ws_row), u32::from(ws.ws_col)),
-            Err(_) => (0, 0),
-        }
+        local_winsize().unwrap_or((0, 0))
     } else {
         (0, 0)
     };
@@ -2124,8 +2130,17 @@ async fn sandbox_attach(
     }
 
     // Mode switch done: from here the connection carries
-    // AttachClientFrame / AttachServerFrame. Go raw, pump stdin on a
-    // blocking thread, translate SIGWINCH into resize frames.
+    // AttachClientFrame / AttachServerFrame. The signal handlers go in
+    // BEFORE raw mode: a SIGTERM, SIGINT, SIGHUP or SIGQUIT from outside
+    // (in raw mode ^C is a byte, not a signal) would otherwise kill the
+    // client with the terminal still raw. Each ends the loop instead, so
+    // the epilogue and the termios restore below run.
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut winch = signal(SignalKind::window_change()).context("install SIGWINCH handler")?;
+    let mut sigterm = signal(SignalKind::terminate()).context("install SIGTERM handler")?;
+    let mut sigint = signal(SignalKind::interrupt()).context("install SIGINT handler")?;
+    let mut sighup = signal(SignalKind::hangup()).context("install SIGHUP handler")?;
+    let mut sigquit = signal(SignalKind::quit()).context("install SIGQUIT handler")?;
     let raw = if stdin_is_tty {
         Some(RawModeGuard::enable()?)
     } else {
@@ -2148,8 +2163,6 @@ async fn sandbox_attach(
             }
         }
     });
-    let mut winch = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())
-        .context("install SIGWINCH handler")?;
 
     // `stdin_rx` becomes None after local-EOF so the select stops
     // polling a closed receiver (output keeps relaying — a piped
@@ -2157,12 +2170,21 @@ async fn sandbox_attach(
     let mut stdin_rx = Some(stdin_rx);
     let mut filter = (!raw_output).then(attach_filter::OutputFilter::new);
     let mut filtered = Vec::new();
+    // `~.` is the operator's way out; only a person at a terminal types
+    // it, so piped input is never scanned for it.
+    let mut escape = stdin_is_tty.then(attach_tty::EscapeScanner::new);
+    let mut alt_screen = attach_tty::AltScreenObserver::default();
     enum Step {
         Stdin(Option<Vec<u8>>),
         Winch,
+        Signal(&'static str),
         Inbound(Result<Option<proto::AttachServerFrame>, proxenos_ipc::IpcError>),
     }
-    let exit = loop {
+    enum End {
+        Exit(proto::AttachExit),
+        Detached(String),
+    }
+    let end = loop {
         let step = tokio::select! {
             inbound = conn.recv::<proto::AttachServerFrame>() => Step::Inbound(inbound),
             chunk = async {
@@ -2172,6 +2194,10 @@ async fn sandbox_attach(
                 }
             } => Step::Stdin(chunk),
             _ = winch.recv() => Step::Winch,
+            _ = sigterm.recv() => Step::Signal("SIGTERM"),
+            _ = sigint.recv() => Step::Signal("SIGINT"),
+            _ = sighup.recv() => Step::Signal("SIGHUP"),
+            _ = sigquit.recv() => Step::Signal("SIGQUIT"),
         };
         match step {
             Step::Inbound(Ok(Some(frame))) => match frame.body {
@@ -2184,53 +2210,117 @@ async fn sandbox_attach(
                         }
                         None => &chunk,
                     };
+                    alt_screen.observe(bytes);
                     let mut out = std::io::stdout().lock();
-                    out.write_all(bytes).context("write stdout")?;
-                    out.flush().context("flush stdout")?;
+                    if let Err(e) = out.write_all(bytes).and_then(|()| out.flush()) {
+                        break End::Detached(format!("writing the output failed: {e}"));
+                    }
                 }
-                Some(proto::attach_server_frame::Body::Exit(e)) => break Some(e),
+                Some(proto::attach_server_frame::Body::Exit(e)) => break End::Exit(e),
                 None => {}
             },
-            // Daemon closed without an exit frame (sandbox teardown /
-            // daemon shutdown): treat as detached.
-            Step::Inbound(Ok(None) | Err(_)) => break None,
+            Step::Inbound(Ok(None)) => {
+                break End::Detached(
+                    "the daemon closed the connection without the program's exit status \
+                     (sandbox teardown or daemon shutdown)"
+                        .to_string(),
+                );
+            }
+            Step::Inbound(Err(e)) => {
+                break End::Detached(format!("reading from the daemon failed: {e}"));
+            }
             Step::Stdin(Some(chunk)) => {
-                let frame = proto::AttachClientFrame {
-                    body: Some(proto::attach_client_frame::Body::StdinChunk(chunk)),
+                let (send, detach) = match escape.as_mut() {
+                    Some(scanner) => {
+                        let mut send = Vec::with_capacity(chunk.len());
+                        let detach = scanner.scan(&chunk, &mut send);
+                        (send, detach)
+                    }
+                    None => (chunk, false),
                 };
-                if conn.send(&frame).await.is_err() {
-                    break None;
+                if !send.is_empty() {
+                    let frame = proto::AttachClientFrame {
+                        body: Some(proto::attach_client_frame::Body::StdinChunk(send)),
+                    };
+                    if let Err(e) = conn.send(&frame).await {
+                        break End::Detached(format!("sending input failed: {e}"));
+                    }
+                }
+                if detach {
+                    break End::Detached("detached with ~.".to_string());
                 }
             }
-            Step::Stdin(None) => stdin_rx = None,
-            Step::Winch => {
-                if let Ok(ws) = rustix::termios::tcgetwinsize(std::io::stdout().as_fd()) {
+            Step::Stdin(None) => {
+                stdin_rx = None;
+                // A frame carries bytes, not an end-of-input, so piped
+                // input's end is the line discipline's: ^D. Without it a
+                // shell reading the pipe would wait forever.
+                if !stdin_is_tty {
                     let frame = proto::AttachClientFrame {
-                        body: Some(proto::attach_client_frame::Body::Resize(
-                            proto::AttachResize {
-                                rows: u32::from(ws.ws_row),
-                                cols: u32::from(ws.ws_col),
-                            },
-                        )),
+                        body: Some(proto::attach_client_frame::Body::StdinChunk(vec![0x04])),
                     };
-                    if conn.send(&frame).await.is_err() {
-                        break None;
+                    if let Err(e) = conn.send(&frame).await {
+                        break End::Detached(format!("sending end-of-input failed: {e}"));
                     }
                 }
             }
+            Step::Winch => {
+                if let Some((rows, cols)) = local_winsize() {
+                    let frame = proto::AttachClientFrame {
+                        body: Some(proto::attach_client_frame::Body::Resize(
+                            proto::AttachResize { rows, cols },
+                        )),
+                    };
+                    if let Err(e) = conn.send(&frame).await {
+                        break End::Detached(format!("sending a resize failed: {e}"));
+                    }
+                }
+            }
+            Step::Signal(name) => break End::Detached(format!("{name} received")),
         }
     };
 
-    // Restore the terminal BEFORE the summary prints.
+    // Put the terminal back BEFORE the summary prints: modes first (they
+    // ride the output stream), then the line discipline. Not a filtering
+    // decision, so `--raw-output` gets it too. A tee'd session (stdout a
+    // pipe, stdin the terminal) still reaches a terminal, hence either.
+    if stdout_is_tty || stdin_is_tty {
+        let mut out = std::io::stdout().lock();
+        let _ = out
+            .write_all(&attach_tty::reset_epilogue(alt_screen.alt_screen()))
+            .and_then(|()| out.flush());
+    }
     drop(raw);
-    match exit {
-        Some(e) => Ok(json!({
+    Ok(match end {
+        End::Exit(e) => json!({
             "sandbox_id": sandbox_id,
             "exit_code": e.exit_code,
             "signal": e.signal,
-        })),
-        None => Ok(json!({ "sandbox_id": sandbox_id, "detached": true })),
-    }
+            "exit_status": attach_tty::exit_status(e.exit_code, e.signal),
+        }),
+        End::Detached(reason) => json!({
+            "sandbox_id": sandbox_id,
+            "detached": true,
+            "reason": reason,
+            "exit_status": attach_tty::DETACHED_STATUS,
+        }),
+    })
+}
+
+/// The local terminal's size: from stdin (the terminal the operator types
+/// in), else the controlling terminal, so `attach … | tee log` still sizes
+/// the guest PTY right.
+#[cfg(unix)]
+fn local_winsize() -> Option<(u32, u32)> {
+    use std::os::fd::AsFd;
+    let ws = match rustix::termios::tcgetwinsize(std::io::stdin().as_fd()) {
+        Ok(ws) => ws,
+        Err(_) => {
+            let tty = std::fs::File::open("/dev/tty").ok()?;
+            rustix::termios::tcgetwinsize(tty.as_fd()).ok()?
+        }
+    };
+    Some((u32::from(ws.ws_row), u32::from(ws.ws_col)))
 }
 
 async fn sandbox_signal(
