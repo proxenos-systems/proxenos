@@ -1005,6 +1005,82 @@ See also `docs/architecture/sandboxing.md`,
   halves of the youki PTY substrate — both live-found absent at the v1.0/8.1 youki
   PTY twin (the AVF guest had devpts from its VM boot and applies no landlock, so
   only the native-Linux path hit it).
+- **Every guest mount path is validated at create: absolute, in normal form, not
+  `/`, not at or under `/dev`, `/proc` or `/sys`, at most 4,095 bytes, and
+  printable ASCII without `:`, `"` or whitespace.** `check_guest_mount_path`
+  (`backend/mod.rs`) is the ONE rule set, over every `Bind` and `Tmpfs`
+  destination. It runs at:
+  - the registry's create door, before dispatch and before any tier lookup;
+  - each backend's own door, before its sandbox id exists: native_linux
+    `create`, Firecracker `create_with_placement`, AVF `create` (`plan_create`
+    keeps its own check for direct planning callers) and HCS `create`;
+  - `guest_kernel_cmdline`, so the measured line refuses as create would.
+  The refusal is `bad_request`, through the existing `FeatureUnsupported`. It
+  names the `{:?}`-escaped path and the rule, and an offending character by code
+  point. A path over the byte bound is named by its first 64 characters and its
+  length, so untrusted input is never echoed unbounded. It writes no audit row, because no sandbox exists yet (the run-dir guard
+  precedent). The path reaches two separator-delimited strings verbatim, and
+  neither has an escape:
+  - The guest's `:`-joined Landlock lists, on the container tier and in the
+    Firecracker guest. A tmpfs at `/x:/` granted Landlock RW on `/`. That is the
+    rootless tier's only RO barrier over the shared base image, and a holder with
+    `allow_writable_binds: false` could reach it.
+  - The VM tiers' kernel command line. The entrypoint splits it on Unicode
+    whitespace, and the guest KERNEL splits it byte by byte, where its ctype
+    counts 0xA0 (inside many characters' UTF-8) as a space and `"` as a quote. A
+    space or a `à` forged tokens (`proxenos.seccomp=off`, `lsm=…`).
+  Paths are refused, never rewritten: the spec's spelling is the path every
+  later lexical check sees, so a `/tmp` comparison needs no `..` folding. The
+  lexical fold is shared with the run-dir guard (`fold_guest_components`).
+  `/dev`, `/proc` and `/sys` (`RESERVED_GUEST_MOUNT_DIRS`) are reserved at and
+  under, compared by component (`/devices` is not `/dev`). The container runtime
+  or the guest prelude mounts the kernel's own filesystems there, and the
+  sandbox's plumbing reads them (the entrypoint reads `/proc/cmdline`; PTY
+  attach opens `/dev/ptmx`), so a spec mount would silently swap a kernel
+  interface for recipe storage. This is the `/run/proxenos` reservation's
+  reasoning, on every tier, with the same refusal: "overlaps the reserved guest
+  directory …; choose a non-overlapping destination".
+  The comparison is lexical: a symlink inside the guest image is not resolved,
+  so an admitted path can still reach a reserved directory through the image
+  (Debian's `/etc/mtab` → `/proc/mounts`; `future/0186`).
+  Recipes apply the same function through `HarnessRecipe::check_guest_mount_paths`
+  at the writer doors (`insert_recipe`, `reseed_if_unmodified`) and at
+  `resolve_launch`. They do NOT apply it in `validate()`, because decode runs
+  `validate()` and a pre-rule row must still list (the P5-1a pattern); the
+  refusal there is `RecipeError::InvalidGuestPath`, mapped to `bad_request`.
+  `MAX_GUEST_MOUNT_PATH_BYTES = 4095` is Linux PATH_MAX less its NUL. Pinned by
+  `guest_mount_path_table`, `guest_mount_path_proptest`,
+  `a_colon_guest_path_is_refused_before_it_splits_the_landlock_rw_list`,
+  `a_whitespace_guest_path_is_refused_before_it_forges_a_cmdline_token`,
+  `a_non_ascii_guest_path_is_refused_before_the_kernel_splits_it`,
+  `create_refuses_a_guest_path_that_would_inject_before_any_backend_runs`,
+  `create_refuses_a_guest_path_that_would_inject`,
+  `avf_plan_refuses_a_guest_path_that_would_inject`,
+  `register_and_reseed_refuse_a_guest_path_that_would_inject` and
+  `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
+  half still trusts the separator (`future/0180`).
+- **A literal env entry rides a VM guest's kernel command line only as ONE token to
+  both of its readers (R24).** The Firecracker, AVF and HCS backends carry each
+  `EnvValue::Literal` as a `proxenos.env.<i>=NAME=value` token on the guest kernel
+  command line, which two tokenizers read: the entrypoint's `split_whitespace`
+  (Unicode) and the guest kernel's own `next_arg` (byte-wise Latin-1 `isspace` —
+  0x09–0x0D, 0x20 and 0xA0 — with `"` as a quote). `validate_cmdline_env_literal`,
+  run by `guest_env_literals` for every VM shape before the VM exists, refuses as
+  `bad_request` (`InvalidLimits`, naming the entry, never echoing the value): a
+  `NAME` outside `[A-Za-z_][A-Za-z0-9_]*`; a value holding whitespace
+  (`char::is_whitespace`) or a control character; a `"`, which joins every token
+  after it so the VM does not boot; or a character whose UTF-8 holds a byte the
+  kernel's `isspace` accepts — 0xA0 inside `à` (C3 A0) made `X=aàlsm=capability`
+  a clean `lsm=capability` to the kernel. The byte rule, not ASCII-only: a literal
+  is user text, and other non-ASCII (`José`) reads whole to both readers. On
+  Firecracker alone, whose command-line loader (linux-loader's `Cmdline`) takes
+  only printable ASCII, `guest_env_literals` also refuses a non-ASCII literal,
+  typed, before the VMM is asked (`future/0187`). The container tier carries
+  literals in the OCI env vector and is unaffected. Pinned by
+  `a_value_that_could_forge_a_cmdline_token_is_refused`,
+  `a_literal_the_guest_kernel_would_split_or_quote_is_refused`,
+  `firecracker_refuses_a_literal_its_loader_cannot_carry` and
+  `an_admitted_literal_is_one_token_to_both_readers`.
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
@@ -2506,8 +2582,8 @@ Capabilities above; this section covers the app + the distribution build.)
   package-manager/script-runner only (Vite bundles; nothing ships under Bun);
   `svelte-check` is in the gate; `bun audit` runs in the scheduled
   non-blocking advisories lane (`docs/release-engineering-followups.md`).
-  Never upgrade Bun across its Zig→Rust rewrite boundary until the Rust core
-  is the soaked stable channel (a v1.0/phase-8 design decision).
+  Bun is pinned: `.bun-version` is the one version CI installs, and the guest
+  images' Bun donor is digest-pinned to the same release, in lockstep.
 - **No layout-shifting UI — reserve space, don't reflow.** A UI element that
   appears, disappears, or resizes MUST NOT move already-placed elements. Give
   transient/conditional content a *reserved* slot that fills in place — an

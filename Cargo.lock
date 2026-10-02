@@ -5882,6 +5882,7 @@ dependencies = [
  "nix 0.29.0",
  "oci-spec",
  "p9",
+ "proptest",
  "prost",
  "proxenos-agent-entrypoint",
  "proxenos-audit",

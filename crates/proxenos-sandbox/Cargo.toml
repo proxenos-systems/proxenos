@@ -130,6 +130,8 @@ proxenos-agent-entrypoint = { path = "../proxenos-agent-entrypoint" }
 # so the integration tests can drive the broker without needing a
 # Secret Service implementation in the test environment.
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
+# The guest-mount-path property tests (`tests/integration/guest_mount_path_proptest.rs`).
+proptest.workspace = true
 tempfile.workspace = true
 # `test-util` on top of the runtime features: paused-clock tests only
 # (`start_paused` drives the control-hello deadline in zero wall-clock

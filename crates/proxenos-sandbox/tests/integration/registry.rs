@@ -43,7 +43,11 @@ use uuid::Uuid;
 /// user/session/cap to mint passes).
 struct Fixture {
     _tmp: TempDir,
+    state_dir: std::path::PathBuf,
     registry: SandboxRegistryImpl,
+    /// The container backend the registry dispatches `Native` to, held so
+    /// a test can knock on the backend's own door as well.
+    native: Arc<NativeLinuxBackend>,
     sandbox_store: Arc<SandboxStore>,
     attribution: Arc<Attribution>,
     capabilities: Arc<dyn CapabilityEngine>,
@@ -126,14 +130,16 @@ async fn build_fixture() -> Fixture {
     }));
 
     let registry = SandboxRegistryImpl::new(
-        backend,
+        backend.clone(),
         SandboxStore::new(pool.clone()),
         attribution.clone(),
     );
 
     Fixture {
         _tmp: tmp,
+        state_dir,
         registry,
+        native: backend,
         sandbox_store,
         attribution,
         capabilities,
@@ -289,6 +295,140 @@ async fn create_native_vm_request_refuses_tier_unavailable() {
         matches!(err, SandboxError::TierUnavailable(_)),
         "expected TierUnavailable, got {err:?}"
     );
+}
+
+/// HIGH-1/HIGH-2 of the #459 `/tmp`-lens review (2026-10-01) at the
+/// registry door, which every backend's create crosses, and at the container
+/// backend's own door.
+///
+/// The instrument reads the container-tier hazard off the env string alone:
+/// `build_spec` joins the Landlock RW list on `:` and the entrypoint splits it
+/// on `:`, so a tmpfs at `/x:/` grants landlock RW on `/` — on a rootless
+/// daemon the shared `${state_dir}/base-image` rootfs, whose only RO barrier
+/// is landlock. Then every row must be refused typed at the door: for `Native`
+/// before the container backend runs, and for `NativeVm` before the tier
+/// lookup answers `TierUnavailable` (no Firecracker backend is wired here), so
+/// the refusal is the spec's, never the host's. Nothing is allocated: no
+/// bundle directory, no row.
+#[tokio::test]
+async fn create_refuses_a_guest_path_that_would_inject_before_any_backend_runs() {
+    use proxenos_sandbox::Mount;
+    use proxenos_sandbox::backend::oci_spec::{BuildContext, build_spec};
+
+    let fx = build_fixture().await;
+    let spec = |kind_requested, mounts| SandboxSpec {
+        kind_requested,
+        mounts,
+        ..wasm_spec()
+    };
+
+    let colon = spec(
+        SandboxKindRequest::Native,
+        vec![Mount::Tmpfs {
+            guest: "/x:/".into(),
+            size_bytes: 1 << 20,
+        }],
+    );
+    let oci = build_spec(
+        &colon,
+        BuildContext {
+            sandbox_id: SandboxId(Uuid::nil()),
+            host_uid: 1000,
+            host_gid: 1000,
+            rootfs_path: std::path::Path::new("/rootfs"),
+            bundle_path: std::path::Path::new("/bundle"),
+            daemon_socket_path: std::path::Path::new("/run/proxenos/daemon.sock"),
+            nonce_hex: &"0".repeat(64),
+            egress_socket_path: None,
+            inference_wired: false,
+        },
+        &[],
+    )
+    .unwrap();
+    let env = oci.process().as_ref().unwrap().env().as_ref().unwrap();
+    let rw: Vec<&str> = env
+        .iter()
+        .find_map(|entry| entry.strip_prefix("PROXENOS_LANDLOCK_RW_PATHS="))
+        .expect("the RW list")
+        .split(':')
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    assert!(
+        rw.contains(&"/"),
+        "instrument: the entrypoint's split must yield `/` as its own RW entry, got {rw:?}"
+    );
+
+    let rows = [
+        ("/x:/", "':'"),
+        ("/x:/usr", "':'"),
+        ("/proc", "reserved guest directory /proc"),
+        ("/dev/shm", "reserved guest directory /dev"),
+        ("/a proxenos.seccomp=off /b", "whitespace"),
+        ("/a\u{85}b", "whitespace"),
+        ("/a\0b", "control"),
+    ];
+    for kind in [SandboxKindRequest::Native, SandboxKindRequest::NativeVm] {
+        for (guest, rule) in rows {
+            for mount in [
+                Mount::Tmpfs {
+                    guest: guest.into(),
+                    size_bytes: 1 << 20,
+                },
+                Mount::Bind {
+                    host: "/srv/ws".into(),
+                    guest: guest.into(),
+                    readonly: true,
+                },
+                Mount::Bind {
+                    host: "/srv/ws".into(),
+                    guest: guest.into(),
+                    readonly: false,
+                },
+            ] {
+                let label = format!("{kind:?} {mount:?}");
+                let err = fx
+                    .registry
+                    .create(
+                        fx.mint_pass().await,
+                        spec(kind, vec![mount.clone()]),
+                        fx.user,
+                        None,
+                        fx.session,
+                        proxenos_sandbox::EgressCapabilities::default(),
+                    )
+                    .await
+                    .unwrap_err();
+                assert!(
+                    matches!(&err, SandboxError::FeatureUnsupported(m) if m.contains(rule)),
+                    "registry door, {label}: expected the typed refusal naming {rule}, got {err:?}"
+                );
+                if kind == SandboxKindRequest::Native {
+                    let err = fx
+                        .native
+                        .create(
+                            fx.mint_pass().await,
+                            spec(kind, vec![mount]),
+                            fx.user,
+                            None,
+                            fx.session,
+                            proxenos_sandbox::EgressCapabilities::default(),
+                        )
+                        .await
+                        .unwrap_err();
+                    assert!(
+                        matches!(&err, SandboxError::FeatureUnsupported(m) if m.contains(rule)),
+                        "container backend door, {label}: expected the typed refusal naming \
+                         {rule}, got {err:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        !fx.state_dir.join("sandboxes").exists(),
+        "a refusal precedes the bundle directory"
+    );
+    assert!(fx.registry.list(fx.user, true).await.unwrap().is_empty());
 }
 
 #[tokio::test]
