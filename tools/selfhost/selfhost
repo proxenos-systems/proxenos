@@ -477,8 +477,10 @@ resolve_latest_run() {
     while read -r sha; do
         probes=$((probes + 1))
         [ "$probes" -le "$LATEST_WALK_MAX" ] || break
+        # Other workflows share the endpoint; a green CI run may be beyond
+        # its first page. A failed later page is still an API error.
         line="$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${sha}&event=push&branch=main" \
-            --jq '.workflow_runs[] | select(.path == ".github/workflows/ci.yml") | [.id, .status, (.conclusion // "")] | @tsv' 2>/dev/null)" \
+            --jq '.workflow_runs[] | select(.path == ".github/workflows/ci.yml") | [.id, .status, (.conclusion // "")] | @tsv' --paginate 2>/dev/null)" \
             || die "cannot read the CI runs for main commit ${sha:0:7} from the GitHub API"
         if [ -z "$line" ]; then
             if [ "$sha" = "$head" ]; then head_reason="no push run registered yet"; fi

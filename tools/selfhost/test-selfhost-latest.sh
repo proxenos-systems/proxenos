@@ -46,7 +46,14 @@ case "$*" in
       *) f="$FAKE/prruns.$sha"; [ -e "$f" ] || f="$FAKE/runs.$sha" ;;
     esac
     [ -e "$f" ] || { echo '{"workflow_runs":[]}' | jq -r "$4"; exit $?; }
-    jq -r "$4" "$f" ;;
+    jq -r "$4" "$f" || exit $?
+    # gh --paginate evaluates --jq on each page and fails if a later GET fails.
+    case "$*" in
+      *" --paginate")
+        [ -e "$FAKE/pageerr.$sha" ] && exit 1
+        [ ! -e "$f.next" ] || jq -r "$4" "$f.next" ;;
+    esac
+    exit 0 ;;
   "api $R/actions/runs/"*"/jobs?per_page=100&filter=latest --jq "*)
     id="${2#"$R"/actions/runs/}"; id="${id%%/*}"
     [ -e "$FAKE/joberr.$id" ] && exit 1
@@ -225,6 +232,22 @@ resolve multiple-runs macos 0 9452/head1 'resolved main HEAD'
 # If the first run is green, prefer it and never probe the second run.
 job multiple-runs 9451 linux success; : >"$tmp/multiple-runs/joberr.9452"
 resolve multiple-runs linux 0 9451/head1 'resolved main HEAD'
+
+scenario runs-next-page
+put runs-next-page head head1; put runs-next-page list $'head1\nprev1'
+# Fill page one with 30 other workflow runs, as the endpoint's default size.
+for id in $(seq 1 30); do run_json "$id" completed success .github/workflows/tracker.yml; done \
+  | jq -s '{workflow_runs:.}' >"$tmp/runs-next-page/runs.head1"
+run_json 9461 completed success | jq -s '{workflow_runs:.}' >"$tmp/runs-next-page/runs.head1.next"
+job runs-next-page 9461 macos success
+run runs-next-page prev1 9462 completed success; job runs-next-page 9462 macos success
+resolve runs-next-page macos 0 9461/head1 'resolved main HEAD'
+
+scenario runs-next-page-error
+put runs-next-page-error head head1; put runs-next-page-error list head1
+run runs-next-page-error head1 9471 completed success; job runs-next-page-error 9471 macos success
+: >"$tmp/runs-next-page-error/pageerr.head1"
+resolve runs-next-page-error macos 1 - 'cannot read the CI runs for main commit head1'
 
 scenario list-unreadable
 put list-unreadable head head1; : >"$tmp/list-unreadable/listfail"
