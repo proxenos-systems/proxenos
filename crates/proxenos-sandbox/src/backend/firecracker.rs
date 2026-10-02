@@ -664,13 +664,18 @@ impl FirecrackerBackend {
 
         // Each writable Bind: (share index, host root). Bound + served after
         // the socket dir exists, below; the guest mountpoint is consumed into
-        // the cmdline token. The guest run dir's tmpfs token comes last
-        // (gortyn/3.3): every VM sandbox gets `/run/proxenos` as its own
-        // tmpfs, mounted by the prelude before landlock arms (its RW grant is
-        // in the landlock env). The agent socket is bound there and the client
-        // files land there.
-        let (mount_tokens, p9_shares) =
-            super::cmdline::firecracker_mount_tokens(&spec.mounts, landlock_for_shares)?;
+        // the cmdline token. The guest run dir's tmpfs token follows the
+        // spec's (gortyn/3.3): every VM sandbox gets `/run/proxenos` as its
+        // own tmpfs, mounted by the prelude before landlock arms (its RW grant
+        // is in the landlock env). The agent socket is bound there and the
+        // client files land there. Then `/tmp`, this tier's twin of the
+        // container tier's `/tmp` tmpfs (where `attach --tmux` puts its
+        // socket), unless the spec mounts `/tmp` itself.
+        let (mount_tokens, p9_shares) = super::cmdline::firecracker_mount_tokens(
+            &spec.mounts,
+            spec.limits.memory_bytes,
+            landlock_for_shares,
+        )?;
 
         let p9_fd_reservation = if p9_shares.is_empty() {
             None
@@ -2588,8 +2593,10 @@ mod tests {
     /// gortyn/3.3 P3-30b: the in-guest landlock RW set names every path
     /// PID 1 writes — each tmpfs, each writable Bind's mountpoint, and
     /// (unconditionally, the tmpfs every VM sandbox gets) `/run/proxenos`
-    /// where the agent socket is bound and the client files land; RO is
-    /// always exactly `/`. A vsock-channel directive contributes no path.
+    /// where the agent socket is bound and the client files land; then
+    /// `/tmp`, this tier's own tmpfs, unless the spec mounted `/tmp`
+    /// itself; RO is always exactly `/`. A vsock-channel directive
+    /// contributes no path.
     #[test]
     fn landlock_env_tokens_table() {
         let spec = |mounts: Vec<Mount>| SandboxSpec {
@@ -2629,9 +2636,9 @@ mod tests {
         };
         let rows: Vec<(&str, Vec<Mount>, Vec<&str>)> = vec![
             (
-                "no mounts: the run dir alone",
+                "no mounts: the run dir and /tmp",
                 vec![],
-                vec!["/run/proxenos"],
+                vec!["/run/proxenos", "/tmp"],
             ),
             (
                 "the three channel directives add nothing",
@@ -2644,7 +2651,7 @@ mod tests {
                         forward_capability_id: None,
                     },
                 ],
-                vec!["/run/proxenos"],
+                vec!["/run/proxenos", "/tmp"],
             ),
             (
                 "a tmpfs and a writable Bind, in mount order, then the run dir",
@@ -2659,7 +2666,15 @@ mod tests {
                         readonly: false,
                     },
                 ],
-                vec!["/scratch", "/workspace", "/run/proxenos"],
+                vec!["/scratch", "/workspace", "/run/proxenos", "/tmp"],
+            ),
+            (
+                "a spec tmpfs at /tmp names it once, in mount order",
+                vec![Mount::Tmpfs {
+                    guest: PathBuf::from("/tmp"),
+                    size_bytes: 1 << 20,
+                }],
+                vec!["/tmp", "/run/proxenos"],
             ),
         ];
         for (label, mounts, expected) in rows {
