@@ -37,10 +37,35 @@
 //! [`crate::SECCOMP_ALLOWLIST`] exactly, so every canonical name is either
 //! given a number or explicitly classified absent. x86_64 only (the
 //! Firecracker guest is x86_64; aarch64-linux is `future/0051`).
+//!
+//! **Terminal ioctls.** The allow-list names `ioctl` with any arguments on
+//! both tiers, but a Firecracker exec is guest root with every capability
+//! (`future/0182`), where a container exec has none. A third stacked filter
+//! therefore refuses [`DENIED_TTY_IOCTLS`] with `EPERM`: `TIOCSTI` (inject
+//! input into a terminal), `TIOCCONS` (take over the console) and
+//! `TIOCLINUX`. It narrows an allowed syscall by one argument; it adds none.
 
 use std::collections::BTreeMap;
 
-use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, SeccompRule, TargetArch};
+use seccompiler::{
+    BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter,
+    SeccompRule, TargetArch,
+};
+
+/// The `ioctl` requests the in-guest filter refuses with `EPERM`, whatever
+/// the descriptor. On the container tier the same calls fail for want of
+/// `CAP_SYS_ADMIN` (another process's terminal, the console); a
+/// Firecracker exec holds every capability, so here only the filter stops
+/// one process typing into another's terminal (`TIOCSTI`) or redirecting
+/// PID 1's console (`TIOCCONS`), both shown live at #459's review.
+/// `TIOCLINUX` (the virtual-console multiplexer) goes with them: nothing in
+/// a sandbox drives a VT.
+#[allow(clippy::unnecessary_cast)] // the request type is c_int on musl, c_ulong on glibc
+pub(crate) const DENIED_TTY_IOCTLS: [(&str, u64); 3] = [
+    ("TIOCSTI", libc::TIOCSTI as u64),
+    ("TIOCCONS", libc::TIOCCONS as u64),
+    ("TIOCLINUX", libc::TIOCLINUX as u64),
+];
 
 /// Pair each `SYS_<name>` identifier with its `libc::SYS_<name>` number,
 /// deriving the display name via `stringify!` from the SAME token — so the
@@ -389,8 +414,9 @@ pub fn set_no_new_privs() -> Result<(), String> {
 
 /// Build and install the in-guest seccomp jail on the calling (PID-1,
 /// single-threaded) process. After this returns, every syscall in
-/// [`PRESENT_SYSCALLS`] is allowed with any arguments, `clone3` returns
-/// `ENOSYS`, and every other syscall returns `EPERM`.
+/// [`PRESENT_SYSCALLS`] is allowed with any arguments except `ioctl` with a
+/// request in [`DENIED_TTY_IOCTLS`], `clone3` returns `ENOSYS`, and every
+/// other syscall (and those three ioctls) returns `EPERM`.
 ///
 /// **Why two stacked filters.** `seccompiler` is a strict two-action model
 /// (one match + one mismatch action per filter), but the container tier —
@@ -408,10 +434,14 @@ pub fn set_no_new_privs() -> Result<(), String> {
 /// tie the first-seen filter's data wins):
 /// 1. the ALLOW-LIST filter first — `clone3` is NOT allow-listed, so it hits
 ///    that filter's `EPERM` default (fails safe if step 2 aborts);
-/// 2. the CLONE3 override last — most-recently-installed ⇒ evaluated first ⇒
+/// 2. the CLONE3 override after it — installed later ⇒ evaluated earlier ⇒
 ///    for `clone3`'s `ERRNO`-vs-`ERRNO` tie its `ENOSYS` is what the kernel
 ///    returns. Its `Allow` default can never re-permit anything the allow-list
-///    denied — seccomp only narrows, and `ERRNO` outranks `ALLOW`.
+///    denied — seccomp only narrows, and `ERRNO` outranks `ALLOW`;
+/// 3. the terminal-ioctl override last. It ties with nothing: its `EPERM`
+///    for the three requests outranks the `Allow` the other two return for
+///    `ioctl`, and its `Allow` default answers `clone3` and everything else
+///    below the other two filters' verdicts.
 ///
 /// Must be called AFTER the entrypoint's landlock pass and while still
 /// single-threaded (before the control loop spawns any thread), so the jail —
@@ -424,13 +454,16 @@ pub fn apply_allowlist() -> Result<(), String> {
     // leave a half-jailed process.
     let allowlist = build_allowlist_program()?;
     let clone3 = build_clone3_enosys_program()?;
+    let tty_ioctls = build_tty_ioctl_deny_program()?;
 
     // Install order is load-bearing (see the doc comment): allow-list FIRST,
-    // clone3 override LAST. `apply_filter` also runs
+    // then the clone3 override. `apply_filter` also runs
     // prctl(PR_SET_NO_NEW_PRIVS, 1) before installing.
     seccompiler::apply_filter(&allowlist)
         .map_err(|e| format!("apply allow-list seccomp filter: {e}"))?;
     seccompiler::apply_filter(&clone3).map_err(|e| format!("apply clone3 seccomp filter: {e}"))?;
+    seccompiler::apply_filter(&tty_ioctls)
+        .map_err(|e| format!("apply terminal-ioctl seccomp filter: {e}"))?;
     Ok(())
 }
 
@@ -482,6 +515,39 @@ fn build_clone3_enosys_program() -> Result<BpfProgram, String> {
     filter
         .try_into()
         .map_err(|e| format!("compile clone3 filter to BPF: {e}"))
+}
+
+/// Filter C — the terminal-ioctl override. `ioctl` whose request is in
+/// [`DENIED_TTY_IOCTLS`] → `Errno(EPERM)`; everything else → `Allow` (defer
+/// to filters A and B). The request is compared as a 32-bit word: the
+/// kernel's `ioctl` takes `unsigned int cmd`, so a caller setting the upper
+/// half of the register (`0x1_0000_5412`) still reaches `TIOCSTI`, and a
+/// 64-bit compare would let it past (flatpak's CVE-2019-10063).
+#[allow(clippy::unnecessary_cast)] // SYS_ioctl is c_long == i64 on x86_64; cast stays arch-agnostic
+fn build_tty_ioctl_deny_program() -> Result<BpfProgram, String> {
+    let mut requests = Vec::new();
+    for (name, request) in DENIED_TTY_IOCTLS {
+        let condition =
+            SeccompCondition::new(1, SeccompCmpArgLen::Dword, SeccompCmpOp::Eq, request)
+                .map_err(|e| format!("ioctl {name} condition: {e}"))?;
+        requests.push(
+            SeccompRule::new(vec![condition]).map_err(|e| format!("ioctl {name} rule: {e}"))?,
+        );
+    }
+    let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
+    rules.insert(libc::SYS_ioctl as i64, requests); // any one rule matching is a match
+
+    let filter = SeccompFilter::new(
+        rules,
+        SeccompAction::Allow, // mismatch: defer to the allow-list filter
+        SeccompAction::Errno(libc::EPERM as u32), // match: a denied terminal ioctl
+        TargetArch::x86_64,
+    )
+    .map_err(|e| format!("build terminal-ioctl filter: {e}"))?;
+
+    filter
+        .try_into()
+        .map_err(|e| format!("compile terminal-ioctl filter to BPF: {e}"))
 }
 
 #[cfg(test)]
@@ -576,6 +642,94 @@ mod tests {
             !clone3.is_empty(),
             "compiled clone3 BPF program is empty (would be rejected by apply_filter)"
         );
+        let tty_ioctls = build_tty_ioctl_deny_program()
+            .expect("terminal-ioctl override must assemble to a BPF program");
+        assert!(!tty_ioctls.is_empty());
+    }
+
+    /// The three denied requests are the kernel's numbers (x86_64 and the
+    /// asm-generic table agree), and `ioctl` itself stays allow-listed: the
+    /// override narrows a syscall, it adds none.
+    #[test]
+    fn denied_tty_ioctls_are_the_kernel_numbers_and_ioctl_stays_allowed() {
+        assert_eq!(
+            DENIED_TTY_IOCTLS,
+            [
+                ("TIOCSTI", 0x5412),
+                ("TIOCCONS", 0x541D),
+                ("TIOCLINUX", 0x541C)
+            ]
+        );
+        assert!(crate::SECCOMP_ALLOWLIST.contains(&"ioctl"));
+    }
+
+    /// Hermetic proof (no tty needed): after arming all three filters, each
+    /// denied request returns `EPERM`, also with the upper half of the
+    /// request register set, while another `ioctl` still works. On a pipe
+    /// an unfiltered `TIOCSTI` returns `ENOTTY`, so `EPERM` can only come
+    /// from the filter. Forked, like `clone3_returns_enosys_after_arming`,
+    /// and alloc-free after the fork.
+    #[test]
+    fn denied_tty_ioctls_return_eperm_and_other_ioctls_pass() {
+        let allowlist = build_allowlist_program().expect("allow-list assembles");
+        let clone3 = build_clone3_enosys_program().expect("clone3 filter assembles");
+        let tty_ioctls = build_tty_ioctl_deny_program().expect("terminal-ioctl filter assembles");
+        let mut fds: [libc::c_int; 2] = [0; 2];
+        // SAFETY: pipe(2) writes two descriptors into a valid 2-element array.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let requests: [u64; 4] = [0x5412, 0x1_0000_5412, 0x541D, 0x541C];
+
+        // SAFETY: fork() in a test process; the child performs only
+        // async-signal-safe operations (seccomp/prctl via apply_filter over
+        // pre-built programs, raw ioctl syscalls, errno reads, _exit) and
+        // never returns to the test harness.
+        match unsafe { libc::fork() } {
+            0 => {
+                let armed = seccompiler::apply_filter(&allowlist).is_ok()
+                    && seccompiler::apply_filter(&clone3).is_ok()
+                    && seccompiler::apply_filter(&tty_ioctls).is_ok();
+                if !armed {
+                    // SAFETY: async-signal-safe process exit.
+                    unsafe { libc::_exit(70) };
+                }
+                let mut byte: libc::c_char = b'x' as libc::c_char;
+                for (i, request) in requests.iter().enumerate() {
+                    // SAFETY: a raw ioctl on our own pipe with a valid
+                    // one-byte argument; the filter refuses it first.
+                    let rc = unsafe {
+                        libc::syscall(libc::SYS_ioctl, fds[0], *request, &mut byte as *mut _)
+                    };
+                    let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+                    if rc != -1 || errno != libc::EPERM {
+                        // SAFETY: async-signal-safe process exit.
+                        unsafe { libc::_exit(80 + i as libc::c_int) };
+                    }
+                }
+                let mut queued: libc::c_int = -1;
+                // SAFETY: FIONREAD writes one c_int into `queued`.
+                let rc = unsafe { libc::ioctl(fds[0], libc::FIONREAD, &mut queued) };
+                // SAFETY: async-signal-safe process exit.
+                unsafe { libc::_exit(if rc == 0 && queued == 0 { 0 } else { 90 }) };
+            }
+            -1 => panic!("fork failed: {}", std::io::Error::last_os_error()),
+            pid => {
+                let mut status = 0;
+                // SAFETY: waitpid on our own child with a valid status pointer.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                // SAFETY: closing the two pipe descriptors this test opened.
+                unsafe {
+                    libc::close(fds[0]);
+                    libc::close(fds[1]);
+                }
+                assert!(libc::WIFEXITED(status), "child did not exit normally");
+                let code = libc::WEXITSTATUS(status);
+                assert_eq!(
+                    code, 0,
+                    "child exit {code}: 0=ok, 70=arming failed, 80+i=request i of \
+                     {requests:x?} not EPERM, 90=FIONREAD refused"
+                );
+            }
+        }
     }
 
     /// The definitive behavioral proof, hermetic (no KVM): after arming the

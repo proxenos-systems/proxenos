@@ -9,6 +9,10 @@
 //! closes the session before exit. Useful as a manual smoke-test tool and
 //! as a worked example of the IPC frame protocol.
 
+#[cfg(unix)]
+mod attach_filter;
+#[cfg(unix)]
+mod attach_tty;
 mod cli;
 
 use anyhow::{Context, anyhow};
@@ -88,9 +92,15 @@ async fn main() -> anyhow::Result<std::process::ExitCode> {
     let _ = close_session(&mut conn).await;
 
     println!("{}", serde_json::to_string_pretty(&result)?);
-    // The one command that reports a run rather than a value: the exec
-    // driver's verdict rides the exit status so a runner can gate on it
-    // without parsing stdout (the record is still printed in full).
+    // The commands that report a run rather than a value: the exec
+    // driver's verdict, and an attach's program status, ride the exit
+    // status so a runner can gate on it without parsing stdout (the record
+    // is still printed in full).
+    if let Some(status) = result.get("exit_status").and_then(Value::as_u64) {
+        return Ok(std::process::ExitCode::from(
+            u8::try_from(status).unwrap_or(u8::MAX),
+        ));
+    }
     Ok(if result.get("all_steps_ok") == Some(&Value::Bool(false)) {
         std::process::ExitCode::FAILURE
     } else {
@@ -1678,12 +1688,29 @@ async fn sandbox_dispatch(
         }
         #[cfg(unix)]
         cli::SandboxCommand::Attach {
-            sandbox_id,
+            sandbox,
             exec_cap,
             argv,
+            tmux,
             env,
             cwd,
-        } => sandbox_attach(conn, sandbox_id, exec_cap, argv.clone(), env.clone(), cwd).await,
+            term,
+            raw_output,
+        } => {
+            let env = attach_env(env, tmux.is_some());
+            sandbox_attach(
+                conn,
+                sandbox,
+                exec_cap.as_deref(),
+                argv,
+                tmux.as_deref(),
+                env,
+                cwd,
+                term.as_deref(),
+                *raw_output,
+            )
+            .await
+        }
         cli::SandboxCommand::Signal {
             sandbox_id,
             signal,
@@ -1882,33 +1909,294 @@ impl Drop for RawModeGuard {
     }
 }
 
+/// The argv an attach runs. `--tmux` starts or rejoins a named session
+/// whose server is named by `socket` ([`tmux_socket_args`]); the session
+/// name, already checked by clap (`cli::tmux_session_name`), lands in that
+/// name. `-u`: the client is UTF-8 whatever the guest's locale says (it
+/// has none by default), or tmux draws non-ASCII as `_`. Without `--tmux`,
+/// `--arg`, else the app terminal's `/bin/sh`.
+#[cfg(unix)]
+fn attach_argv(argv: &[String], tmux: Option<(&str, [String; 2])>) -> Vec<String> {
+    if let Some((session, [flag, socket])) = tmux {
+        return vec![
+            "tmux".into(),
+            "-u".into(),
+            flag,
+            socket,
+            "new-session".into(),
+            "-A".into(),
+            "-s".into(),
+            session.into(),
+        ];
+    }
+    if argv.is_empty() {
+        return vec!["/bin/sh".into()];
+    }
+    argv.to_vec()
+}
+
+/// How `--tmux` names the session's server on a sandbox of `kind`, the
+/// discriminant the daemon reports (`proxenos_sandbox::codec::kind_str`,
+/// append-only; matched as the stored string, so a kind this client has
+/// never heard of is refused rather than guessed): the two tmux arguments
+/// before `new-session`. Each guest root is read-only, so the socket goes
+/// in the tier's writable tmpfs.
+/// - On Linux (the container tier's OCI `/tmp`, the Firecracker guest's
+///   backend `/tmp`): `-L proxenos-<session>`. tmux then keeps the socket
+///   in its own `$TMUX_TMPDIR/tmux-<uid>/` (`/tmp/tmux-0/`), which it
+///   creates 0700 and refuses to use unless the caller owns it and no one
+///   else can enter it. A fixed `-S` path in the 1777 `/tmp` skipped those
+///   checks.
+/// - In the AVF guest: `-S /run/proxenos-tmux-<session>.sock`. `/` and
+///   `/tmp` are read-only there (docs/future/0151); `/run` is its writable
+///   tmpfs (`/run/proxenos` is the platform's).
+/// - The Windows HCS guest image ships no tmux.
+///
+/// Pinned assumption: one uid per guest. Every exec and attach runs as
+/// guest root (uid 0) on every tier, so the workload shares `tmux-0/` with
+/// the operator's session and can pre-create the socket a later
+/// `new-session -A` rejoins (disclosed; the output filter stays on). What
+/// `-L` adds is the cross-uid half: should a workload ever run as another
+/// uid, tmux's owner and mode checks keep it out of root's directory.
+#[cfg(unix)]
+fn tmux_socket_args(kind: &str, session: &str) -> anyhow::Result<[String; 2]> {
+    match kind {
+        "native_macos_vm" => Ok(["-S".into(), format!("/run/proxenos-tmux-{session}.sock")]),
+        "native_linux" | "native_linux_vm" => Ok(["-L".into(), format!("proxenos-{session}")]),
+        "native_windows_vm" => Err(anyhow!(
+            "--tmux is unavailable on a native_windows_vm sandbox: the Windows (HCS) guest \
+             image ships no tmux. Attach without --tmux."
+        )),
+        other => Err(anyhow!(
+            "--tmux is unavailable on a {other:?} sandbox: only the macOS, Linux container \
+             and Linux micro-VM guests ship tmux"
+        )),
+    }
+}
+
+/// The env an attach sends. Under `--tmux`, `LANG=C.UTF-8` unless the
+/// operator set LANG: no locale reaches the guest otherwise, and the shell
+/// tmux starts in the pane would read non-ASCII input as bytes. (C.UTF-8 is
+/// built into trixie's glibc, `libc-bin`, so every guest image has it.)
+#[cfg(unix)]
+fn attach_env(env: &[String], tmux: bool) -> Vec<String> {
+    let mut env = env.to_vec();
+    if tmux && !env.iter().any(|e| e.starts_with("LANG=")) {
+        env.push("LANG=C.UTF-8".into());
+    }
+    env
+}
+
+/// Resolve an attach target — a UUID, a unique UUID prefix (4+ hex
+/// chars), an exact name, or failing those the name a sandbox was
+/// launched under — to the RUNNING sandbox it names. Both RPCs are
+/// owner-scoped, so only the caller's own sandboxes can match. Names carry
+/// an id suffix, but nothing makes them unique: an ambiguous target is an
+/// error listing the candidates, never a guess.
+#[cfg(unix)]
+async fn resolve_attach_target(
+    conn: &mut Connection,
+    target: &str,
+) -> anyhow::Result<proto::SandboxSummary> {
+    if uuid::Uuid::parse_str(target).is_ok() {
+        let frame = proto::ClientFrame {
+            request_id: 44,
+            body: Some(proto::client_frame::Body::SandboxGet(
+                proto::SandboxGetRequest {
+                    sandbox_id: target.to_string(),
+                },
+            )),
+        };
+        let summary = send_and_match!(
+            conn,
+            frame,
+            "SandboxGet",
+            proto::server_frame::Body::SandboxGet,
+            r => Ok(r.sandbox)
+        )?
+        .ok_or_else(|| anyhow!("no sandbox {target}"))?;
+        anyhow::ensure!(
+            summary.terminated_at.is_empty(),
+            "sandbox {} already terminated ({})",
+            summary.id,
+            summary.termination_reason
+        );
+        return Ok(summary);
+    }
+    let frame = proto::ClientFrame {
+        request_id: 43,
+        body: Some(proto::client_frame::Body::SandboxList(
+            proto::SandboxListRequest {
+                include_terminated: false,
+            },
+        )),
+    };
+    let running = send_and_match!(
+        conn,
+        frame,
+        "SandboxList",
+        proto::server_frame::Body::SandboxList,
+        r => Ok(r.sandboxes)
+    )?;
+    let mut matched = match_attach_target(running, target);
+    match matched.len() {
+        0 => Err(anyhow!(
+            "no running sandbox named {target:?} (or launched as {target:?}), and none whose id starts {target:?} (see `sandbox list`)"
+        )),
+        1 => Ok(matched.remove(0)),
+        n => {
+            let listing: Vec<String> = matched
+                .iter()
+                .map(|s| format!("  {}  {}  created {}", s.id, s.name, s.created_at))
+                .collect();
+            Err(anyhow!(
+                "{target:?} matches {n} running sandboxes; pass one id:\n{}",
+                listing.join("\n")
+            ))
+        }
+    }
+}
+
+/// The running sandboxes `target` names (`resolve_attach_target`), in two
+/// tiers. First an exact name or an id prefix: 4+ characters, hex only (a
+/// hyphen would let `8f31-` read as a prefix and a name at once). Only if
+/// that finds nothing, the name a sandbox was launched under: the backends
+/// name a sandbox `<name_hint>-<first 8 of its id>`, so `hermes-fn` finds
+/// `hermes-fn-8f314de0`, and a user's own `hermes-fn-deadbeef` with another
+/// id does not.
+#[cfg(unix)]
+fn match_attach_target(
+    running: Vec<proto::SandboxSummary>,
+    target: &str,
+) -> Vec<proto::SandboxSummary> {
+    let prefix = target.to_ascii_lowercase();
+    let is_prefix = prefix.len() >= 4 && prefix.bytes().all(|b| b.is_ascii_hexdigit());
+    let (direct, rest): (Vec<_>, Vec<_>) = running
+        .into_iter()
+        .partition(|s| s.name == target || (is_prefix && s.id.starts_with(&prefix)));
+    if !direct.is_empty() {
+        return direct;
+    }
+    rest.into_iter()
+        .filter(|s| {
+            s.id.get(..8)
+                .is_some_and(|short| s.name == format!("{target}-{short}"))
+        })
+        .collect()
+}
+
+/// The `TERM` the guest PTY gets: the host's, except Ghostty's and kitty's
+/// own names, `xterm-ghostty` and `xterm-kitty`. trixie's `ncurses-term`
+/// (in every Unix guest image) ships `ghostty`, `kitty` and `kitty-direct`
+/// but neither `xterm-*` alias, so tmux and full-screen programs could not
+/// start under those names. They get `xterm-256color`, the usual fallback
+/// on a remote host without the terminal's own entry; `--term` picks
+/// another (`ghostty`, say).
+#[cfg(unix)]
+fn guest_term(host_term: &str) -> String {
+    match host_term {
+        "xterm-ghostty" | "xterm-kitty" => "xterm-256color".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Names the capability lattice treats as covering OTHER names
+/// (`glob_pattern_is_subset`, proxenos-capabilities `grant.rs`). A
+/// self-minted exec capability for such a name would reach past this
+/// sandbox, so the client refuses to mint one and asks for `--exec-cap`.
+#[cfg(unix)]
+fn name_is_wildcard(name: &str) -> bool {
+    matches!(name, "*" | "**" | "/**") || name.ends_with("/**")
+}
+
+/// `SandboxExec` over exactly one sandbox name (grant oneof tag 7).
+#[cfg(unix)]
+fn sandbox_exec_grant(name: &str) -> Vec<u8> {
+    cap_proto::CapabilityGrantProto {
+        variant: Some(cap_proto::capability_grant_proto::Variant::SandboxExec(
+            cap_proto::SandboxExecGrant {
+                sandbox_patterns: vec![name.to_string()],
+            },
+        )),
+    }
+    .encode_to_vec()
+}
+
 /// `sandbox attach` (v1.0/8.1): send the tag-91 request, then — after
 /// the OK mode-switches the connection — relay the local terminal
 /// against the in-sandbox PTY until the child exits. Raw mode applies
 /// only when stdin is a tty (scripted/piped use skips it and sends
 /// 0x0 geometry); Ctrl-C is byte 0x03 to the guest line discipline.
+///
+/// With no `--exec-cap` the client mints its own `SandboxExec`, scoped to
+/// the sandbox's name and bound to THIS session, so it is revoked when the
+/// client exits — the app terminal's pattern (ADR 0007 scoped minting).
+/// It adds no authority: the session already holds the owner's seeded
+/// `CapabilityIssue`, and the daemon checks ownership, then the exec
+/// capability, before the mode switch, exactly as for any attach. Never a
+/// user binding: that would outlive the client.
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)] // a 1:1 CLI-flag mapper, not an API
 async fn sandbox_attach(
     conn: &mut Connection,
-    sandbox_id: &str,
-    exec_capability_id: &str,
-    argv: Vec<String>,
+    target: &str,
+    exec_capability_id: Option<&str>,
+    argv: &[String],
+    tmux: Option<&str>,
     env: Vec<String>,
     cwd: &str,
+    term: Option<&str>,
+    raw_output: bool,
 ) -> anyhow::Result<Value> {
     use std::io::Write as _;
     use std::os::fd::AsFd;
 
-    let stdin_is_tty = rustix::termios::isatty(std::io::stdin().as_fd());
-    let (rows, cols) = if stdin_is_tty {
-        match rustix::termios::tcgetwinsize(std::io::stdout().as_fd()) {
-            Ok(ws) => (u32::from(ws.ws_row), u32::from(ws.ws_col)),
-            Err(_) => (0, 0),
+    let summary = resolve_attach_target(conn, target).await?;
+    let sandbox_id = summary.id.as_str();
+    // The socket depends on the tier; a tier without tmux is refused
+    // here, before anything is minted or the terminal changes.
+    let argv = match tmux {
+        Some(session) => attach_argv(
+            argv,
+            Some((session, tmux_socket_args(&summary.kind, session)?)),
+        ),
+        None => attach_argv(argv, None),
+    };
+    // Before anything is minted or the terminal changes: a short prefix or
+    // a launch name can match a sandbox other than the one meant.
+    eprintln!("attaching to {} ({})", summary.id, summary.name);
+    let minted;
+    let exec_capability_id = match exec_capability_id {
+        Some(id) => id,
+        None => {
+            anyhow::ensure!(
+                !name_is_wildcard(&summary.name),
+                "sandbox name {:?} is a wildcard pattern; a capability minted for it would cover other sandboxes — pass --exec-cap",
+                summary.name
+            );
+            minted = issue_capability(
+                conn,
+                sandbox_exec_grant(&summary.name),
+                "session",
+                "",
+                "cli-terminal",
+            )
+            .await?;
+            minted.as_str()
         }
+    };
+
+    let stdin_is_tty = rustix::termios::isatty(std::io::stdin().as_fd());
+    let stdout_is_tty = rustix::termios::isatty(std::io::stdout().as_fd());
+    let (rows, cols) = if stdin_is_tty {
+        local_winsize().unwrap_or((0, 0))
     } else {
         (0, 0)
     };
-    let term = std::env::var("TERM").unwrap_or_default();
+    let term = match term {
+        Some(t) => t.to_string(),
+        None => guest_term(&std::env::var("TERM").unwrap_or_default()),
+    };
 
     let frame = proto::ClientFrame {
         request_id: 91,
@@ -1934,8 +2222,17 @@ async fn sandbox_attach(
     }
 
     // Mode switch done: from here the connection carries
-    // AttachClientFrame / AttachServerFrame. Go raw, pump stdin on a
-    // blocking thread, translate SIGWINCH into resize frames.
+    // AttachClientFrame / AttachServerFrame. The signal handlers go in
+    // BEFORE raw mode: a SIGTERM, SIGINT, SIGHUP or SIGQUIT from outside
+    // (in raw mode ^C is a byte, not a signal) would otherwise kill the
+    // client with the terminal still raw. Each ends the loop instead, so
+    // the epilogue and the termios restore below run.
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut winch = signal(SignalKind::window_change()).context("install SIGWINCH handler")?;
+    let mut sigterm = signal(SignalKind::terminate()).context("install SIGTERM handler")?;
+    let mut sigint = signal(SignalKind::interrupt()).context("install SIGINT handler")?;
+    let mut sighup = signal(SignalKind::hangup()).context("install SIGHUP handler")?;
+    let mut sigquit = signal(SignalKind::quit()).context("install SIGQUIT handler")?;
     let raw = if stdin_is_tty {
         Some(RawModeGuard::enable()?)
     } else {
@@ -1958,19 +2255,28 @@ async fn sandbox_attach(
             }
         }
     });
-    let mut winch = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())
-        .context("install SIGWINCH handler")?;
 
     // `stdin_rx` becomes None after local-EOF so the select stops
     // polling a closed receiver (output keeps relaying — a piped
     // driver may close stdin and still want the child's last words).
     let mut stdin_rx = Some(stdin_rx);
+    let mut filter = (!raw_output).then(attach_filter::OutputFilter::new);
+    let mut filtered = Vec::new();
+    // `~.` is the operator's way out; only a person at a terminal types
+    // it, so piped input is never scanned for it.
+    let mut escape = stdin_is_tty.then(attach_tty::EscapeScanner::new);
+    let mut alt_screen = attach_tty::AltScreenObserver::default();
     enum Step {
         Stdin(Option<Vec<u8>>),
         Winch,
+        Signal(&'static str),
         Inbound(Result<Option<proto::AttachServerFrame>, proxenos_ipc::IpcError>),
     }
-    let exit = loop {
+    enum End {
+        Exit(proto::AttachExit),
+        Detached(String),
+    }
+    let end = loop {
         let step = tokio::select! {
             inbound = conn.recv::<proto::AttachServerFrame>() => Step::Inbound(inbound),
             chunk = async {
@@ -1980,53 +2286,133 @@ async fn sandbox_attach(
                 }
             } => Step::Stdin(chunk),
             _ = winch.recv() => Step::Winch,
+            _ = sigterm.recv() => Step::Signal("SIGTERM"),
+            _ = sigint.recv() => Step::Signal("SIGINT"),
+            _ = sighup.recv() => Step::Signal("SIGHUP"),
+            _ = sigquit.recv() => Step::Signal("SIGQUIT"),
         };
         match step {
             Step::Inbound(Ok(Some(frame))) => match frame.body {
                 Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                    let bytes = match filter.as_mut() {
+                        Some(f) => {
+                            filtered.clear();
+                            f.push(&chunk, &mut filtered);
+                            &filtered
+                        }
+                        None => &chunk,
+                    };
+                    alt_screen.observe(bytes);
                     let mut out = std::io::stdout().lock();
-                    out.write_all(&chunk).context("write stdout")?;
-                    out.flush().context("flush stdout")?;
+                    if let Err(e) = out.write_all(bytes).and_then(|()| out.flush()) {
+                        break End::Detached(format!("writing the output failed: {e}"));
+                    }
                 }
-                Some(proto::attach_server_frame::Body::Exit(e)) => break Some(e),
+                Some(proto::attach_server_frame::Body::Exit(e)) => break End::Exit(e),
                 None => {}
             },
-            // Daemon closed without an exit frame (sandbox teardown /
-            // daemon shutdown): treat as detached.
-            Step::Inbound(Ok(None) | Err(_)) => break None,
+            Step::Inbound(Ok(None)) => {
+                break End::Detached(
+                    "the daemon closed the connection without the program's exit status \
+                     (sandbox teardown or daemon shutdown)"
+                        .to_string(),
+                );
+            }
+            Step::Inbound(Err(e)) => {
+                break End::Detached(format!("reading from the daemon failed: {e}"));
+            }
             Step::Stdin(Some(chunk)) => {
-                let frame = proto::AttachClientFrame {
-                    body: Some(proto::attach_client_frame::Body::StdinChunk(chunk)),
+                let (send, detach) = match escape.as_mut() {
+                    Some(scanner) => {
+                        let mut send = Vec::with_capacity(chunk.len());
+                        let detach = scanner.scan(&chunk, &mut send);
+                        (send, detach)
+                    }
+                    None => (chunk, false),
                 };
-                if conn.send(&frame).await.is_err() {
-                    break None;
+                if !send.is_empty() {
+                    let frame = proto::AttachClientFrame {
+                        body: Some(proto::attach_client_frame::Body::StdinChunk(send)),
+                    };
+                    if let Err(e) = conn.send(&frame).await {
+                        break End::Detached(format!("sending input failed: {e}"));
+                    }
+                }
+                if detach {
+                    break End::Detached("detached with ~.".to_string());
                 }
             }
-            Step::Stdin(None) => stdin_rx = None,
-            Step::Winch => {
-                if let Ok(ws) = rustix::termios::tcgetwinsize(std::io::stdout().as_fd()) {
+            Step::Stdin(None) => {
+                stdin_rx = None;
+                // A frame carries bytes, not an end-of-input, so piped
+                // input's end is the line discipline's: ^D. Without it a
+                // shell reading the pipe would wait forever.
+                if !stdin_is_tty {
                     let frame = proto::AttachClientFrame {
-                        body: Some(proto::attach_client_frame::Body::Resize(
-                            proto::AttachResize {
-                                rows: u32::from(ws.ws_row),
-                                cols: u32::from(ws.ws_col),
-                            },
-                        )),
+                        body: Some(proto::attach_client_frame::Body::StdinChunk(vec![0x04])),
                     };
-                    if conn.send(&frame).await.is_err() {
-                        break None;
+                    if let Err(e) = conn.send(&frame).await {
+                        break End::Detached(format!("sending end-of-input failed: {e}"));
                     }
                 }
             }
+            Step::Winch => {
+                if let Some((rows, cols)) = local_winsize() {
+                    let frame = proto::AttachClientFrame {
+                        body: Some(proto::attach_client_frame::Body::Resize(
+                            proto::AttachResize { rows, cols },
+                        )),
+                    };
+                    if let Err(e) = conn.send(&frame).await {
+                        break End::Detached(format!("sending a resize failed: {e}"));
+                    }
+                }
+            }
+            Step::Signal(name) => break End::Detached(format!("{name} received")),
         }
     };
 
-    // Restore the terminal BEFORE the summary prints.
-    drop(raw);
-    match exit {
-        Some(e) => Ok(json!({ "exit_code": e.exit_code, "signal": e.signal })),
-        None => Ok(json!({ "detached": true })),
+    // Put the terminal back BEFORE the summary prints: modes first (they
+    // ride the output stream), then the line discipline. Not a filtering
+    // decision, so `--raw-output` gets it too. A tee'd session (stdout a
+    // pipe, stdin the terminal) still reaches a terminal, hence either.
+    if stdout_is_tty || stdin_is_tty {
+        let mut out = std::io::stdout().lock();
+        let _ = out
+            .write_all(&attach_tty::reset_epilogue(alt_screen.alt_screen()))
+            .and_then(|()| out.flush());
     }
+    drop(raw);
+    Ok(match end {
+        End::Exit(e) => json!({
+            "sandbox_id": sandbox_id,
+            "exit_code": e.exit_code,
+            "signal": e.signal,
+            "exit_status": attach_tty::exit_status(e.exit_code, e.signal),
+        }),
+        End::Detached(reason) => json!({
+            "sandbox_id": sandbox_id,
+            "detached": true,
+            "reason": reason,
+            "exit_status": attach_tty::DETACHED_STATUS,
+        }),
+    })
+}
+
+/// The local terminal's size: from stdin (the terminal the operator types
+/// in), else the controlling terminal, so `attach … | tee log` still sizes
+/// the guest PTY right.
+#[cfg(unix)]
+fn local_winsize() -> Option<(u32, u32)> {
+    use std::os::fd::AsFd;
+    let ws = match rustix::termios::tcgetwinsize(std::io::stdin().as_fd()) {
+        Ok(ws) => ws,
+        Err(_) => {
+            let tty = std::fs::File::open("/dev/tty").ok()?;
+            rustix::termios::tcgetwinsize(tty.as_fd()).ok()?
+        }
+    };
+    Some((u32::from(ws.ws_row), u32::from(ws.ws_col)))
 }
 
 async fn sandbox_signal(
@@ -5487,5 +5873,164 @@ mod audit_payload_tests {
         assert_eq!(v["mounts"][0]["role"], "harness");
         assert_eq!(v["mounts"][0]["realization"], "tmpfs");
         assert_eq!(v["mounts"][0]["host_path"], "");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod attach_tests {
+    use super::*;
+
+    #[test]
+    fn attach_argv_defaults_tmux_and_explicit() {
+        assert_eq!(attach_argv(&[], None), vec!["/bin/sh"]);
+        assert_eq!(attach_argv(&["hermes".into()], None), vec!["hermes"]);
+        let socket = |a: &str, b: &str| [a.to_string(), b.to_string()];
+        assert_eq!(
+            attach_argv(
+                &[],
+                Some(("main", socket("-S", "/run/proxenos-tmux-main.sock")))
+            ),
+            vec![
+                "tmux",
+                "-u",
+                "-S",
+                "/run/proxenos-tmux-main.sock",
+                "new-session",
+                "-A",
+                "-s",
+                "main"
+            ]
+        );
+        assert_eq!(
+            attach_argv(&[], Some(("work", socket("-L", "proxenos-work"))))[1..4],
+            ["-u", "-L", "proxenos-work"]
+        );
+    }
+
+    /// Linux names the server with `-L` (tmux's own 0700, owner-checked
+    /// `tmux-<uid>/` directory), never a fixed path in the 1777 `/tmp`; the
+    /// AVF guest keeps its `-S` path in `/run`.
+    #[test]
+    fn tmux_socket_args_follow_the_tier_and_refuse_one_without_tmux() {
+        assert_eq!(
+            tmux_socket_args("native_macos_vm", "main").unwrap(),
+            ["-S", "/run/proxenos-tmux-main.sock"]
+        );
+        for linux in ["native_linux", "native_linux_vm"] {
+            assert_eq!(
+                tmux_socket_args(linux, "work").unwrap(),
+                ["-L", "proxenos-work"],
+                "{linux}"
+            );
+        }
+        let windows = tmux_socket_args("native_windows_vm", "main")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            windows.contains("native_windows_vm") && windows.contains("no tmux"),
+            "{windows}"
+        );
+        for other in ["wasm_instance", "", "Native_Linux"] {
+            let e = tmux_socket_args(other, "main").unwrap_err().to_string();
+            assert!(e.contains(&format!("{other:?}")), "{e}");
+        }
+    }
+
+    #[test]
+    fn attach_env_adds_a_utf8_locale_for_tmux_only() {
+        assert_eq!(attach_env(&[], true), vec!["LANG=C.UTF-8"]);
+        assert!(attach_env(&[], false).is_empty());
+        let mine = vec!["LANG=de_DE.UTF-8".to_string(), "X=1".to_string()];
+        assert_eq!(attach_env(&mine, true), mine, "the operator's LANG wins");
+    }
+
+    fn summary(id: &str, name: &str) -> proto::SandboxSummary {
+        proto::SandboxSummary {
+            id: id.into(),
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    fn ids(v: Vec<proto::SandboxSummary>) -> Vec<String> {
+        v.into_iter().map(|s| s.id).collect()
+    }
+
+    #[test]
+    fn attach_target_matches_name_prefix_then_launch_name() {
+        let a = "8f314de0-1111-4111-8111-111111111111";
+        let b = "3e40aa01-2222-4222-8222-222222222222";
+        let running = || {
+            vec![
+                summary(a, "hermes-fn-8f314de0"),
+                summary(b, "builder-3e40aa01"),
+            ]
+        };
+        assert_eq!(
+            ids(match_attach_target(running(), "hermes-fn-8f314de0")),
+            [a]
+        );
+        assert_eq!(ids(match_attach_target(running(), "3e40")), [b]);
+        assert_eq!(ids(match_attach_target(running(), "hermes-fn")), [a]);
+        assert_eq!(ids(match_attach_target(running(), "builder")), [b]);
+        assert!(match_attach_target(running(), "hermes").is_empty());
+        // Hex only: a hyphen is not an id prefix.
+        assert!(match_attach_target(running(), "8f314de0-").is_empty());
+        assert!(match_attach_target(running(), "8f3").is_empty(), "under 4");
+    }
+
+    #[test]
+    fn attach_target_launch_name_needs_the_sandboxs_own_id() {
+        let a = "8f314de0-1111-4111-8111-111111111111";
+        // Named like a launch of `hermes-fn`, but the suffix is not its id.
+        let running = vec![summary(a, "hermes-fn-deadbeef")];
+        assert!(match_attach_target(running, "hermes-fn").is_empty());
+    }
+
+    #[test]
+    fn attach_target_a_direct_match_shadows_launch_names_and_ties_list() {
+        let a = "8f314de0-1111-4111-8111-111111111111";
+        let b = "aaaa0000-2222-4222-8222-222222222222";
+        let c = "bbbb0000-3333-4333-8333-333333333333";
+        // `hermes-fn` exactly, and a launch of `hermes-fn`: the exact one.
+        let running = vec![summary(a, "hermes-fn"), summary(b, "hermes-fn-aaaa0000")];
+        assert_eq!(ids(match_attach_target(running, "hermes-fn")), [a]);
+        // Two launches of the same name: both, for the caller to list.
+        let running = vec![
+            summary(b, "hermes-fn-aaaa0000"),
+            summary(c, "hermes-fn-bbbb0000"),
+        ];
+        assert_eq!(ids(match_attach_target(running, "hermes-fn")), [b, c]);
+    }
+
+    #[test]
+    fn wildcard_names_are_refused_for_self_mint() {
+        for w in ["*", "**", "/**", "a/**"] {
+            assert!(name_is_wildcard(w), "{w:?} not treated as a wildcard");
+        }
+        for n in ["hermes-fn", "a*b", "builder-*x", "sbx-1"] {
+            assert!(!name_is_wildcard(n), "{n:?} treated as a wildcard");
+        }
+    }
+
+    #[test]
+    fn self_minted_grant_is_sandbox_exec_over_exactly_the_name() {
+        let g = cap_proto::CapabilityGrantProto::decode(sandbox_exec_grant("hermes-fn").as_slice())
+            .unwrap();
+        match g.variant {
+            Some(cap_proto::capability_grant_proto::Variant::SandboxExec(e)) => {
+                assert_eq!(e.sandbox_patterns, vec!["hermes-fn"]);
+            }
+            other => panic!("expected SandboxExec, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn guest_term_maps_only_the_names_debian_lacks() {
+        assert_eq!(guest_term("xterm-ghostty"), "xterm-256color");
+        assert_eq!(guest_term("xterm-kitty"), "xterm-256color");
+        assert_eq!(guest_term("xterm-256color"), "xterm-256color");
+        assert_eq!(guest_term("alacritty"), "alacritty");
+        assert_eq!(guest_term(""), "");
     }
 }

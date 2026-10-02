@@ -113,6 +113,7 @@ pub(crate) fn recipe_error_wire_code(err: &RecipeError) -> (&'static str, String
         | RecipeError::InvalidLaunchParams(m)
         | RecipeError::Unsupported(m)
         | RecipeError::Conflict(m) => (error_codes::BAD_REQUEST, (*m).to_string()),
+        RecipeError::InvalidGuestPath(m) => (error_codes::BAD_REQUEST, m.clone()),
         RecipeError::NotFound(m) => (error_codes::NOT_FOUND, format!("{m} not found")),
         // A bad embedded NetworkPolicy / CredentialOperation in the
         // descriptor is a malformed request, not a server fault.
@@ -532,6 +533,11 @@ mod tests {
                 E::NotFound("recipe"),
                 error_codes::NOT_FOUND,
                 "recipe not found",
+            ),
+            (
+                E::InvalidGuestPath("guest mount path \"/x:/\" contains ':'".into()),
+                error_codes::BAD_REQUEST,
+                "guest mount path \"/x:/\" contains ':'",
             ),
         ];
         for (err, want_code, want_msg) in &cases {

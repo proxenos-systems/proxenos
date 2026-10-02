@@ -13,6 +13,72 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ### Added
 
+- **Linux proxd bundles now carry the Firecracker guest image and VMM:
+  bundle-installed seats offer the micro-VM tier.** Until now every Linux
+  bundle embedded an empty placeholder, so a seat installed with `selfhost
+  update --from …` came up with the tier ABSENT.
+  - CI now builds the guest from the same commit and embeds it in every Linux
+    bundle, the branch bundles, and the release AppImage's proxd.
+  - The bundles and the AppImage also carry the pinned `firecracker` v1.16.2
+    VMM beside proxd, without the jailer, along with its Apache-2.0 license
+    texts. selfhost stages it beside the daemon.
+  - proxd and `proxenos-doctor` look for the VMM in this order:
+    `PROXENOS_FIRECRACKER_BINARY`, `firecracker_binary` in config.toml, the
+    `firecracker` beside proxd, then `PATH`. A VMM you configured still wins.
+  - `proxenos-doctor virtualization` now reads config.toml too. Pass
+    `--state-dir` for a non-default state directory.
+  - The self-hosted Firecracker tests boot the same guest and VMM, not copies
+    kept on the runner.
+
+  The only thing left for the seat to provide is read-write `/dev/kvm` for the
+  daemon's user. The proxd log line `firecracker (micro-VM) tier OFFERED`
+  confirms the tier is there. The Linux bundle grows from about 124 MB to
+  241 MB, and the first start after each update unpacks about 540 MB
+  into the state directory.
+- **`sandbox attach` from the CLI no longer needs a capability.** Before, it
+  required an `--exec-cap` minted in the same short-lived CLI session, which
+  in practice meant hand-minting a user-bound exec capability. Now
+  `proxenos-test-client sandbox attach <sandbox>` mints its own, the way the
+  app's terminal pane does: scoped to exactly that sandbox's name and bound to
+  the client's session, so it is revoked when the client exits. This adds no
+  authority. The session already holds the owner's `CapabilityIssue`, and the
+  daemon still checks ownership and the exec capability before the attach. The
+  target can be a UUID, a unique UUID prefix (hex), the exact name, or the
+  name the sandbox was launched under (`hermes-fn` finds
+  `hermes-fn-8f314de0`); an ambiguous target lists the candidates, and the
+  client prints `attaching to <id> (<name>)` to stderr first. The program
+  defaults to `/bin/sh`. The capability is scoped by name, as the app's always
+  has been; the client refuses to mint for a wildcard name (`*`, `**`,
+  `…/**`, which no backend-named sandbox can carry today) and asks for
+  `--exec-cap`, which only a user-bound capability can satisfy.
+- **`sandbox attach --tmux[=SESSION]`** starts or rejoins a tmux session in
+  the sandbox (default `main`), so closing your terminal detaches instead of
+  ending the work. It works on the macOS, Linux container and Linux micro-VM
+  tiers, whose guest images now ship `tmux` (and `ncurses-term`, for terminals
+  beyond `ncurses-base` such as alacritty, wezterm, ghostty and kitty). The
+  server socket goes in the tier's writable tmpfs: `/run` in the macOS guest;
+  on Linux the client names the server `-L proxenos-<session>`, so tmux keeps
+  the socket in its own `/tmp/tmux-<uid>/`, created 0700 and checked for
+  owner and mode. A Windows sandbox has no tmux and refuses `--tmux` up
+  front. The client runs `tmux -u` and sends `LANG=C.UTF-8` unless you set
+  LANG, so non-ASCII text draws correctly. Inside tmux, closing the terminal
+  no longer stops what runs there: Destroy the sandbox, or let its wall clock
+  end it. Any process in the sandbox can drive the session, so a pane is not
+  isolated from the agent. Copy-mode copies reach your clipboard only with
+  `--raw-output`: tmux sends them to your terminal as OSC 52, which the
+  output filter drops. The session name needs the `=`: write
+  `--tmux=work`, because `--tmux work` reads `work` as the sandbox.
+- **`sandbox attach` leaves your terminal as it found it.** Type `~.` at the
+  start of a line to detach (`~~` sends a `~`). On every exit, including a
+  SIGTERM, SIGINT, SIGHUP or SIGQUIT sent to the client, it resets the modes a
+  full-screen program can leave on (alternate screen, mouse, bracketed paste,
+  focus events, kitty keyboard flags, keypad and cursor modes, colors, the
+  character set) before restoring the line discipline. It exits with the
+  program's status (128+N for signal N), or 255 when the session ended
+  without one, with the reason in the printed JSON. `--term` sets the guest's
+  TERM; Ghostty's and kitty's `xterm-*` names are still sent as
+  `xterm-256color` by default, since no Debian package carries them.
+
 - **The app warns before a launch that would over-commit this computer's
   memory.** Before launching a recipe, the app adds the recipe's memory to
   what your running sandboxes were given. It compares the sum with the
@@ -28,6 +94,54 @@ it. The commit that bumps the workspace version moves those entries under a new
   ([future/0177](docs/future/0177-running-sandboxes-memory-is-never-checked-against-the-host.md)).
 
 ### Changed
+
+- **Container-tier sandboxes can write `/tmp`.** The OCI spec always mounted
+  a `/tmp` tmpfs, but the in-sandbox landlock ruleset left it under the
+  read-only `/` rule, so nothing could create a file or socket there. It is
+  now in the landlock write set, unless the recipe mounts anything at or
+  under `/tmp`, and sized at half the sandbox's memory limit (it was
+  unsized).
+- **Firecracker (Linux micro-VM) sandboxes get a writable `/tmp`.** The
+  backend mounts a tmpfs there, beside `/run/proxenos`, the twin of the
+  container tier's `/tmp`: sized at half the guest's RAM (the kernel's default
+  for an unsized tmpfs; allocated only as written) and in the guest's landlock
+  write set. A recipe that mounts anything at or under `/tmp` keeps its own
+  mounts and gets no `/tmp` tmpfs. Before, `/tmp` was part of the read-only
+  root, so nothing could create a file or socket there. Every tmpfs the VM
+  guests mount is now `nosuid,nodev`, as on the container tier.
+- **`sandbox attach` works on Firecracker sandboxes.** The guest never had a
+  devpts at `/dev/pts` (devtmpfs hid the image's mountpoint), and its
+  `/dev/ptmx` was outside the in-guest landlock device grant, so every
+  attach failed at `openpty`. The guest's init now makes `/dev/pts`, mounts
+  devpts with the container tier's options (`nosuid,noexec,newinstance`), and
+  points `/dev/ptmx` at `pts/ptmx`, as the container tier does; a failed step
+  is reported on the guest console. In the attach, the TIOCSTI, TIOCCONS and
+  TIOCLINUX ioctls fail with EPERM: an exec there is guest root with every
+  capability, so one process could otherwise type into another's terminal or
+  take over the console. Rebuild the Firecracker guest image
+  (`assets/firecracker-guest/build.sh`) to pick it up.
+- **`/dev/tty` works in an attach on both Linux tiers.** ssh, git and less
+  open it to prompt (a passphrase, a password, a pager); the sandbox's
+  landlock rules had silently left it out, so the open failed with
+  "Permission denied". Rebuild the base and Firecracker guest images to pick
+  it up.
+- **A container sandbox's devpts is capped at 256 ptys**, so one sandbox can
+  no longer take the host's whole shared pty pool.
+- **`sandbox attach` filters the sandbox's output by default.** The client
+  drops the escape sequences that make a terminal act on the host or read
+  host files: clipboard access (OSC 52 and kitty's 5522), file transfer
+  (iTerm2's OSC 1337, kitty's 5113), desktop notifications (OSC 9, 99, 777),
+  every APC, PM and SOS string (kitty's graphics protocol among them), tmux's
+  passthrough wrapper, iTerm2's tmux integration (every `p`-final DCS), kitty's
+  DCS family (remote control included), and C1 controls whether raw 8-bit or
+  UTF-8-encoded. It reads escapes the way a DEC/VT500 parser does, so a
+  control character, DEL or stray byte inside an escape cannot smuggle one
+  through, and it fails closed where parsers disagree. It also drops
+  malformed UTF-8 (overlongs, stray bytes, cut-off sequences), so a terminal
+  never decodes anything but well-formed text. A dropped sequence is replaced
+  by ST (`ESC \`). Titles, hyperlinks, colors and the rest pass unchanged.
+  Inline images need `--raw-output`, which turns the filter off. Details:
+  `docs/architecture/harness-recipes.md` §"A terminal on a running sandbox".
 
 - **The app's recipe editor offers more CPU and memory sizes, bounded by this
   computer.** The CPU list used to stop at 1, 2, 4, 8 and 16 cores, so a
@@ -45,6 +159,53 @@ it. The commit that bumps the workspace version moves those entries under a new
   warning above weighs the sandboxes running at once. A recipe saved with a
   size that is not on a list (3 cores, 1.5 cores, or more than this computer
   has) still shows its own value. Nothing to do.
+
+### Security
+
+- **A sandbox's mount destinations can no longer widen its own confinement.**
+  A guest mount path was copied verbatim into two strings that split on a
+  separator: the guest's Landlock path lists, which split on `:`, and the VM
+  tiers' kernel command line, which splits on whitespace. A tmpfs at `/x:/`
+  therefore granted the sandbox Landlock write access to `/`. On a rootless
+  Linux daemon that is the shared base image every later sandbox boots from,
+  and a caller limited to sandboxes without writable host binds could still
+  ask for it. A space in a path could add kernel command-line tokens, such as
+  one that turns off the Firecracker guest's seccomp. So could a character
+  such as `à`: the guest kernel splits its command line byte by byte, and
+  counts byte 0xA0 (the second byte of `à`) as a space. These were found by
+  code review. Sandbox create now refuses a guest mount path that holds a
+  `:`, whitespace, a `"`, a control character or any non-ASCII character,
+  that is not absolute or not in normal form (`/tmp/`, `/a/../b`), that is
+  `/` itself, that lies at or under `/dev`, `/proc` or `/sys` (the kernel's
+  own filesystems, which the sandbox's own plumbing reads), or that is
+  longer than 4,095 bytes. The refusal is a `bad_request` that names the
+  path and the rule, on every backend. A refusal for a forbidden character
+  also names its code point, including `:` (`U+003A`). Recipe registration and launch refuse
+  the same paths. On macOS, refusal happens before a sandbox identity or
+  guest CID is allocated. Oversized non-UTF-8 paths also use an escaped
+  prefix and byte length, keeping refusal output bounded. What to do:
+  nothing, unless a recipe or script mounts at
+  such a path. If one does, spell the path plainly in ASCII (`/tmp`, not
+  `/tmp/`), and move any mount under `/dev`, `/proc` or `/sys` (a larger
+  `/dev/shm`, say) elsewhere. A recipe stored earlier with such a path still
+  lists, but will not launch until it is registered again with a plain path.
+
+- **A literal env value can no longer forge a guest kernel parameter, or
+  stop a VM from booting.** On the VM tiers (Firecracker, macOS, Windows)
+  each literal env entry rides the guest's kernel command line. Values with
+  whitespace or control characters were already refused, but the guest
+  kernel reads the line byte by byte, and treats byte 0xA0 as a space and
+  `"` as a quote. A value holding `à` (whose second byte is 0xA0) could add
+  a kernel parameter such as `lsm=…`; a value holding `"` merged every
+  token after it, and the VM did not boot. Sandbox create now refuses, on
+  the VM tiers, a literal value holding a `"` or any character whose UTF-8
+  holds byte 0xA0. Other non-ASCII text (`José`, `日本語`) is still
+  accepted on macOS and Windows. On Firecracker, whose command-line loader
+  takes only printable ASCII, a non-ASCII literal is now refused at create
+  instead of failing at the VMM. Each refusal is a `bad_request` naming the
+  entry, never the value. The container tier is unaffected. What to do: nothing, unless a
+  recipe's `extra_env` or a script's env carries such a value; pass it
+  through a file or a credential instead.
 
 ## 0.28.1 — 2026-10-01
 

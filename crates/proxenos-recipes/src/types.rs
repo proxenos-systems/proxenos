@@ -206,6 +206,26 @@ pub struct HarnessRecipe {
 }
 
 impl HarnessRecipe {
+    /// Refuse a mount `guest_path` that fails the sandbox crate's guest-path
+    /// rules — the ONE rule set every sandbox create door applies
+    /// ([`proxenos_sandbox::backend::check_guest_mount_path`]: absolute, in
+    /// normal form, not `/`, at most 4,095 bytes, printable ASCII without
+    /// `:`, `"` or whitespace, not at or under `/dev`, `/proc` or `/sys`), so a
+    /// bad recipe is refused when it is registered, not when it launches.
+    ///
+    /// Deliberately NOT part of [`Self::validate`], which decode runs too (the
+    /// gortyn/5.1 P5-1a pattern): a stored row that predates the rules must
+    /// keep decoding and listing. It runs at the writer doors
+    /// (`insert_recipe`, `reseed_if_unmodified`) and at the use door
+    /// ([`crate::launch::resolve_launch`]).
+    pub fn check_guest_mount_paths(&self) -> Result<(), RecipeError> {
+        for m in &self.mount_spec {
+            proxenos_sandbox::backend::check_guest_mount_path(&m.guest_path)
+                .map_err(RecipeError::InvalidGuestPath)?;
+        }
+        Ok(())
+    }
+
     /// Validate the recipe-local sanity rules and proto round-trip guards.
     ///
     /// Rejects: blank `name` / `recipe_version`; a `Some` but empty (or
@@ -237,6 +257,9 @@ impl HarnessRecipe {
             "entrypoint argv[0] is blank",
         )?;
 
+        // The full guest-path rules (`:`, whitespace, normal form, …) are
+        // `check_guest_mount_paths`, not here: decode runs `validate()`, and a
+        // row stored before those rules existed must keep decoding and listing.
         let mut guests = HashSet::new();
         for m in &self.mount_spec {
             // `guest_path` is a POSIX path *inside the Linux guest*, so it must

@@ -19,16 +19,33 @@
 #      also the future/0007 ABI-ratchet carrier (kernel-config-only; the
 #      ratchet code is 0007's own item).
 #
-# Run MANUALLY on a Linux box with a container engine (typically Odin via
-# podman) — the guest kernel is built out-of-band and supplied to `build.rs`
-# via the PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE hatch (kernel builds do not
-# run at cargo time). `build.sh` invokes this if `$OUT_DIR/vmlinux` is absent,
-# then packs vmlinux + rootdisk.ext4 into proxenos-firecracker-guest.tar.zst.
+# Run out-of-band on a Linux box with a container engine — CI's
+# guest-image-firecracker job (a hosted runner), or by hand on Odin. Kernel
+# builds do not run at cargo time; the archive reaches `build.rs` via the
+# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE hatch. `build.sh` invokes this if
+# `$OUT_DIR/vmlinux` is absent, then packs vmlinux + rootdisk.ext4 into
+# proxenos-firecracker-guest.tar.zst. CI caches the vmlinux keyed on this file
+# (and build.sh): everything that decides the kernel's bytes is pinned HERE.
 #
 # Inputs (env, optional):
 #   OUT_DIR         -- where to drop vmlinux            (default: $SCRIPT_DIR/out)
 #   KERNEL_VERSION  -- linux-X.Y.Z to build             (default: 6.6.87, the LTS
 #                      series the ADR 0023 spike + the AVF/HCS guests validated)
+#   KERNEL_TARBALL_SHA256 -- sha256 of linux-$KERNEL_VERSION.tar.xz. Pinned for
+#                      the default version; REQUIRED when KERNEL_VERSION is
+#                      overridden (the build refuses an unverified tarball).
+#
+# Downloaded inputs, each pinned:
+#   - the build container: debian:trixie-slim by DIGEST, the same digest as
+#     this directory's Containerfile (bump the two in lockstep).
+#   - the kernel tarball: sha256-checked before extraction. The pin comes from
+#     kernel.org's sha256sums.asc, whose signature verifies against the
+#     "Kernel.org checksum autosigner" key (B886 8C80 BA62 A1FF FAF5 FDA9 632D
+#     3A06 589D A6B1, fetched over kernel.org WKD) — re-verify that way on a bump.
+#   NOT pinned: the apt toolchain (gcc, binutils, flex, bison) comes from the
+#   live trixie mirror on build day, as in every guest image here. A toolchain
+#   update can move the vmlinux bytes; CI's doc-baseline sha check
+#   (FCGUEST_VMLINUX_SHA256) is what notices.
 #
 # Output:
 #   $OUT_DIR/vmlinux  -- the x86_64 ELF kernel Firecracker loads via the
@@ -44,6 +61,18 @@ KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}"
 mkdir -p "$OUT_DIR"
 
 log() { echo "build-firecracker-kernel: $*" >&2; }
+
+# The build container, by digest (lockstep with ./Containerfile's Debian pin).
+BUILD_IMAGE="debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a"
+
+# linux-6.6.87.tar.xz per kernel.org's signed sha256sums.asc (see the header).
+if [[ "$KERNEL_VERSION" == "6.6.87" ]]; then
+    KERNEL_TARBALL_SHA256="${KERNEL_TARBALL_SHA256:-8957e5c2dacdbc47a16dbf1f6303ca7088409be6197a3881f752313275357ac6}"
+fi
+if [[ -z "${KERNEL_TARBALL_SHA256:-}" ]]; then
+    log "no pinned sha256 for linux-$KERNEL_VERSION.tar.xz: set KERNEL_TARBALL_SHA256 (from kernel.org's signed sha256sums.asc)"
+    exit 1
+fi
 
 if command -v podman >/dev/null 2>&1; then
     ENGINE=podman
@@ -61,7 +90,8 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
 "$ENGINE" run --rm --platform linux/amd64 \
     -v "$OUT_DIR:/out:z" \
     -e "KERNEL_VERSION=$KERNEL_VERSION" \
-    debian:trixie-slim \
+    -e "KERNEL_TARBALL_SHA256=$KERNEL_TARBALL_SHA256" \
+    "$BUILD_IMAGE" \
     bash -c '
         set -euo pipefail
         export DEBIAN_FRONTEND=noninteractive
@@ -79,6 +109,7 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
         log "fetching linux-$V.tar.xz ($SERIES)"
         curl -fsSL -o linux.tar.xz \
             "https://cdn.kernel.org/pub/linux/kernel/${SERIES}/linux-${V}.tar.xz"
+        echo "${KERNEL_TARBALL_SHA256}  linux.tar.xz" | sha256sum -c - >&2
         tar -xf linux.tar.xz
         cd "linux-$V"
         # x86_64 defconfig already carries VIRTIO_PCI/BLK-adjacent bits, SERIAL_8250,

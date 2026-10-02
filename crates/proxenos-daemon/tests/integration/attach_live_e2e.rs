@@ -22,14 +22,91 @@
 //! (`docs/future/0052`); leaving the var unset keeps `ubuntu-latest`
 //! green. To run for real:
 //!   PROXENOS_LIVE_PTY_TESTS=1 cargo test -p proxenos-daemon --test integration attach_live_e2e -- --nocapture
+//!
+//! The two `--tmux` reattach twins of the AVF test (`common::
+//! drive_live_tmux_reattach`) name the server `-L proxenos-t`, as the client
+//! does on Linux: tmux's own 0700 `/tmp/tmux-0/`, in the writable `/tmp`
+//! tmpfs of both Linux tiers. The container one is gated like the PTY drive (and
+//! needs a base image with tmux); the Firecracker one, like the other
+//! micro-VM live arms, self-skips when the tier cannot be created (it needs
+//! KVM, `PROXENOS_FIRECRACKER_BINARY` and a proxd built with
+//! `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` pointing at a guest with
+//! tmux).
 
 #![cfg(target_os = "linux")]
 
 use crate::common::*;
 use anyhow::Result;
+use proxenos_proto::sandbox as sbx;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_linux_pty_attach_interactive_session() -> Result<()> {
     let _serial = serial_guard().await;
     drive_live_pty_attach("native_linux", "live_linux_pty_attach_interactive_session").await
+}
+
+/// `--tmux` reattach on the container tier (youki).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_linux_tmux_session_survives_a_dropped_attach() -> Result<()> {
+    let test_name = "live_linux_tmux_session_survives_a_dropped_attach";
+    let _serial = serial_guard().await;
+    if let Some(reason) = live_pty_skip_reason().or_else(kernel_skip_reason) {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_tmux_reattach(
+        sbx::SandboxKindRequestProto::SandboxKindRequestNative,
+        "native_linux",
+        ["-L", "proxenos-t"],
+        test_name,
+    )
+    .await
+}
+
+/// `--tmux` reattach on the Firecracker micro-VM tier, whose `/tmp` is the
+/// backend's own tmpfs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_tmux_session_survives_a_dropped_attach() -> Result<()> {
+    let _serial = serial_guard().await;
+    drive_live_tmux_reattach(
+        sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm,
+        "native_linux_vm",
+        ["-L", "proxenos-t"],
+        "live_fc_tmux_session_survives_a_dropped_attach",
+    )
+    .await
+}
+
+/// The PTY hardening checks on the container tier: `/dev/tty` in an attach,
+/// the `/tmp` and devpts mount options. Gated like the PTY drive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_linux_pty_tty_hardening() -> Result<()> {
+    let test_name = "live_linux_pty_tty_hardening";
+    let _serial = serial_guard().await;
+    if let Some(reason) = live_pty_skip_reason().or_else(kernel_skip_reason) {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_pty_tty_hardening(
+        sbx::SandboxKindRequestProto::SandboxKindRequestNative,
+        "native_linux",
+        false,
+        test_name,
+    )
+    .await
+}
+
+/// The same on the Firecracker tier, plus the in-guest seccomp filter's
+/// EPERM for `TIOCSTI`, `TIOCCONS` and `TIOCLINUX`: an exec here is guest
+/// root with every capability, so only the filter refuses them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_pty_tty_hardening() -> Result<()> {
+    let _serial = serial_guard().await;
+    drive_live_pty_tty_hardening(
+        sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm,
+        "native_linux_vm",
+        true,
+        "live_fc_pty_tty_hardening",
+    )
+    .await
 }

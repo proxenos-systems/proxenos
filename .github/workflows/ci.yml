@@ -90,8 +90,14 @@ jobs:
           fi
 
   linux:
-    needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    # guest-image-firecracker feeds the self-hosted Firecracker live step this
+    # commit's guest. `!cancelled()` keeps the lane running when that image
+    # build fails, and its last step then FAILS naming it: `linux` is a
+    # required check and the image job is not, and a job skipped by a failed
+    # `needs` reports success — so without both, a PR that breaks the guest
+    # build would merge green and then break main's proxd-artifact-linux.
+    needs: [preflight, guest-image-firecracker]
+    if: ${{ !cancelled() && needs.preflight.outputs.run == 'true' }}
     # One repo variable is the whole failover lever. Unset (the default) routes
     # here exactly as before; set to the self-hosted label it routes to frigg,
     # and unsetting it reverts instantly with no deploy. Every self-hosted
@@ -252,16 +258,27 @@ jobs:
             echo "::error::the no-mesh proxd graph contains iroh — the opt-out silently regained the mesh stack"; exit 1
           fi
           echo "no-mesh opt-out holds: refusal arm clippy-clean + tested; graph iroh-free."
+      - name: Fetch this commit's Firecracker guest image (self-hosted only)
+        if: runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: firecracker-guest-image
+          path: ${{ runner.temp }}/fc-guest
       - name: test (firecracker live tier, self-hosted only)
         # A COVERAGE GAIN, not a speedup. Hosted runners expose no /dev/kvm, so
         # byzantion/8.x's micro-VM tier is structurally unrunnable there and has
         # only ever been exercised on a devbox. Bare metal with /dev/kvm makes it
         # a first-class CI lane: measured 5 tests in 11.3s on frigg.
         #
-        # The artifact paths come from the RUNNER's environment (the host's
-        # toolchain env file exports PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,
-        # GUEST_ROOTDISK}), so this workflow names no host-specific path and a
-        # runner without them simply reports and skips.
+        # The GUEST is this commit's: guest-image-firecracker built it and the
+        # step above fetched it. The tests boot two plain files, so the archive
+        # is unpacked ONCE into RUNNER_TEMP (the runner's disk, emptied per
+        # job) and deleted on exit. The VMM is the one the Linux bundle ships:
+        # assets/firecracker-vmm/fetch.sh fetches the same pinned, sha256-
+        # checked release into the same directory. The runner env file's
+        # PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK} are
+        # overridden here, never read; a runner without read-write /dev/kvm
+        # reports and skips.
         #
         # PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE is deliberately NOT set.
         # Setting it makes every proxd-spawning test unpack a ~540 MB guest into
@@ -273,14 +290,41 @@ jobs:
         if: runner.environment == 'self-hosted'
         env:
           PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+          FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
         run: |
-          if [ ! -x "${PROXENOS_FIRECRACKER_BINARY:-}" ] \
-            || [ ! -f "${PROXENOS_FIRECRACKER_GUEST_KERNEL:-}" ] \
-            || [ ! -f "${PROXENOS_FIRECRACKER_GUEST_ROOTDISK:-}" ]; then
-            echo "::notice::Firecracker artifacts absent on this runner; skipping the live micro-VM tier."
+          set -euo pipefail
+          if [ "$FC_GUEST_RESULT" != success ]; then
+            echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
             exit 0
           fi
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::notice::/dev/kvm is not read-write on this runner; skipping the live micro-VM tier."
+            exit 0
+          fi
+          dir="${RUNNER_TEMP}/fc-guest"
+          trap 'rm -rf "$dir"' EXIT
+          assets/firecracker-vmm/fetch.sh "$dir/vmm"
+          export PROXENOS_FIRECRACKER_BINARY="$dir/vmm/firecracker"
+          archive="$dir/proxenos-firecracker-guest.tar.zst"
+          [ -s "$archive" ] || { echo "::error::guest archive missing or empty: $archive"; exit 1; }
+          zstd -dc "$archive" | tar -C "$dir" -xf - vmlinux rootdisk.ext4
+          rm -f "$archive"
+          export PROXENOS_FIRECRACKER_GUEST_KERNEL="$dir/vmlinux"
+          export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$dir/rootdisk.ext4"
+          sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
           cargo nextest run -p proxenos-sandbox --profile ci -E 'test(/^firecracker::live_/)'
+      - name: Require this commit's Firecracker guest image
+        # On every runner, hosted fallback included, and last, so the rest of
+        # the lane has already reported. See the job header for why the
+        # required `linux` check must carry the image build's result.
+        env:
+          FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
+        run: |
+          if [ "$FC_GUEST_RESULT" != success ]; then
+            echo "::error::guest-image-firecracker did not succeed (${FC_GUEST_RESULT}): this commit cannot build the Firecracker guest that the Linux proxd bundle embeds."
+            exit 1
+          fi
+          echo "guest-image-firecracker: success"
       - name: Report build-cache disk usage
         # Report only, never delete: eviction is a host concern (a daily
         # cargo-sweep timer), because a cleanup step here would add latency to
@@ -836,10 +880,153 @@ jobs:
           if-no-files-found: error
 
   # DRIFT CONTRACT: .github/workflows/branch-bundles.yml carries dispatch-
-  # triggered COPIES of the five producer jobs below (this one through
-  # proxd-artifact-windows). A change to any of them must be mirrored there;
-  # its header enumerates the deliberate deltas (no ref gates, NO attestation,
-  # cache-read-only, 7-day retention, branch-flavored summaries).
+  # triggered COPIES of the six producer jobs below (guest-image-firecracker
+  # through proxd-artifact-windows). A change to any of them must be mirrored
+  # there; its header enumerates the deliberate deltas (no ref gates, NO
+  # attestation, cache-read-only, 7-day retention, branch-flavored summaries).
+  guest-image-firecracker:
+    # Build the Firecracker micro-VM guest (ELF vmlinux + read-only ext4
+    # rootdisk) from THIS commit, for two consumers:
+    #   1. proxd-artifact-linux embeds it through the
+    #      PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE hatch, so a seat installed
+    #      from the bundle offers the micro-VM tier — the parity the macOS and
+    #      Windows producers already have with their guests. Before this job
+    #      every Linux bundle embedded the empty placeholder and the tier came
+    #      up ABSENT on bundle-installed seats.
+    #   2. the self-hosted `linux` lane's Firecracker live step boots its two
+    #      files, so the live tier tests the guest this commit builds, not the
+    #      runner-local copies that went stale whenever the guest changed.
+    #
+    # Unlike the main-only guest-image-{macos,windows}, this runs on EVERY
+    # pull_request and push: consumer 2 is a PR lane. Like them it has NO
+    # `needs: preflight` (preflight skips the normal-merge case, and a skipped
+    # image would skip the bundle). HOSTED: the image ends up inside an
+    # attested bundle, so it is never built on the self-hosted pool that runs
+    # unreviewed PR code (proxd-artifact-linux's security call). x86_64 only
+    # (aarch64-linux is docs/future/0051).
+    #
+    # The kernel cache is the guest-image-windows design with two deltas,
+    # both because this job also runs PR code: (a) only `main` SAVES (a PR run
+    # restores main's entry and never writes shared cache state — the
+    # branch-bundles delta 3 rule); (b) there is NO gh-cache-delete eviction,
+    # so the job's token never carries actions:write. Eviction is instead made
+    # unnecessary for the realistic case: the doc-baseline sha is IN the key,
+    # so re-capturing the baseline moves the key rather than leaving a
+    # mismatched entry behind. A restore that still mismatches (corruption, a
+    # poisoned entry) is dropped and rebuilt, never shipped, and the warning
+    # names the key for the operator to delete.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      # The doc-baseline vmlinux sha-256 (docs/build/base-image.md, "Firecracker
+      # guest kernel"). The kernel cache below is keyed on it, verifies every
+      # restore against it, and gates every save on it. A kernel repin updates
+      # this constant, branch-bundles.yml's and release.yml's copies, and the
+      # doc baseline in the same commit.
+      FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Restore the kernel cache (vmlinux)
+        # The kernel's true inputs all live in two files: build-kernel.sh
+        # holds the version default, the tarball sha256, the digest-pinned
+        # build container and the CONFIG delta (there is no patch set);
+        # build.sh passes KERNEL_VERSION through. build.sh phase [5/6] skips
+        # the kernel build whenever $OUT_DIR/vmlinux exists — the restore IS
+        # the integration; the rootdisk/entrypoint half rebuilds every run,
+        # so nothing workspace-derived can go stale. No restore-keys: another
+        # script version's kernel is never an acceptable fallback.
+        id: kernel-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/guest/vmlinux
+          key: fcguest-kernel-${{ runner.os }}-${{ env.FCGUEST_VMLINUX_SHA256 }}-${{ hashFiles('assets/firecracker-guest/build-kernel.sh', 'assets/firecracker-guest/build.sh') }}
+      - name: Verify the restored vmlinux against the doc baseline
+        if: steps.kernel-cache.outputs.cache-hit == 'true'
+        env:
+          KERNEL_CACHE_KEY: ${{ steps.kernel-cache.outputs.cache-primary-key }}
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
+            echo "restored vmlinux matches the doc-baseline sha"
+          else
+            echo "::warning::restored vmlinux does not match FCGUEST_VMLINUX_SHA256; rebuilding from source. The entry is bad: delete it with 'gh cache delete ${KERNEL_CACHE_KEY}'"
+            rm -f "${OUT_DIR}/vmlinux"
+          fi
+      - name: Rust toolchain (rust-toolchain.toml)
+        # x86_64-unknown-linux-musl comes from rust-toolchain.toml's target
+        # list; the kernel builds inside the digest-pinned trixie container.
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install zstd + protoc
+        # Same rationale as guest-image-macos: the entrypoint pulls
+        # proxenos-proto (build.rs needs protoc), the archive packs with
+        # zstd.
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Build the guest image
+        id: build
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          if [ -f "$OUT_DIR/vmlinux" ]; then kernel_cached=true; else kernel_cached=false; fi
+          start=$(date +%s)
+          assets/firecracker-guest/build.sh
+          echo "seconds=$(( $(date +%s) - start ))" >>"$GITHUB_OUTPUT"
+          echo "kernel_cached=$kernel_cached" >>"$GITHUB_OUTPUT"
+      - name: Gate the kernel cache save on the doc baseline
+        # main only, and only a freshly built kernel (a miss, or the mismatch
+        # drop above): caching a drifted build (the unpinned apt toolchain
+        # moved) would enshrine the wrong expectation — a loud every-run
+        # rebuild is the honest state until the pin is reconciled. The
+        # artifact ships either way.
+        id: kernel-fresh
+        if: github.ref == 'refs/heads/main' && steps.build.outputs.kernel_cached != 'true'
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
+            echo "cacheable=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::freshly built vmlinux does not match FCGUEST_VMLINUX_SHA256; not caching it (reconcile the pin with docs/build/base-image.md)"
+            echo "cacheable=false" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.kernel-fresh.outputs.cacheable == 'true'
+        with:
+          path: ${{ runner.temp }}/guest/vmlinux
+          key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: firecracker-guest-image
+          path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+      - name: Summary
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          SECONDS_TAKEN: ${{ steps.build.outputs.seconds }}
+          KERNEL_CACHED: ${{ steps.build.outputs.kernel_cached }}
+        run: |
+          img="$OUT_DIR/proxenos-firecracker-guest.tar.zst"
+          {
+            echo "### Firecracker guest image"
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| archive sha256 | \`$(sha256sum "$img" | cut -d' ' -f1)\` |"
+            echo "| archive size | $(stat -c %s "$img") bytes |"
+            echo "| vmlinux sha256 | \`$(sha256sum "$OUT_DIR/vmlinux" | cut -d' ' -f1)\` |"
+            echo "| rootdisk sha256 | \`$(sha256sum "$OUT_DIR/rootdisk.ext4" | cut -d' ' -f1)\` |"
+            echo "| kernel from cache | ${KERNEL_CACHED} |"
+            echo "| build.sh wall | ${SECONDS_TAKEN}s |"
+          } >>"$GITHUB_STEP_SUMMARY"
+
   proxd-artifact-linux:
     # Publish a standalone `proxd` bundle a seat installs with no toolchain and
     # no checkout (docs/future/0028; tools/selfhost/selfhost `update --from`).
@@ -880,7 +1067,14 @@ jobs:
     # the merge tree equals the tested PR head — the normal merge case, and
     # correct for TESTS, which already ran. Publishing is not redundant: skip it
     # and the merge produces no bundle at all. Gate on the ref alone.
+    #
+    # The Firecracker guest comes from guest-image-firecracker (this commit's
+    # build) and the pinned `firecracker` VMM rides beside proxd
+    # (assets/firecracker-vmm/fetch.sh; ADR 0023 decision 7, as built
+    # 2026-10-01), so the bundle offers the micro-VM tier on any seat with
+    # read-write /dev/kvm.
     if: github.ref == 'refs/heads/main'
+    needs: guest-image-firecracker
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     permissions:
@@ -913,7 +1107,24 @@ jobs:
         uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:
           tool: protoc
-      - name: Build proxd + proxenos-test-client + proxenos-ssh (release, real base image)
+      - name: Fetch the real Firecracker guest image
+        # Without it build.rs embeds the empty placeholder and every seat
+        # installing this bundle comes up with the micro-VM tier ABSENT — the
+        # silent capability downgrade the macOS/Windows producers refuse.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: firecracker-guest-image
+          path: ${{ runner.temp }}/guest
+      - name: Point the prebuilt hatch at the image
+        # -s, not -f: an EMPTY file is exactly the degraded hatch this step
+        # exists to avoid, so refuse it as loudly as a missing one. This job
+        # runs no tests, so the job-wide export cannot reach the ENOSPC trap
+        # (every proxd-spawning test unpacking the guest into /tmp).
+        run: |
+          img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
+          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Build proxd + proxenos-test-client + proxenos-ssh (release, real base image + Firecracker guest)
         # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
         # via Docker (preinstalled here), so the published proxd can create
         # sandboxes. Zstd level stays at build.sh's default 12 (~7s) — level 22
@@ -925,6 +1136,12 @@ jobs:
         # without it installs a daemon with NO backend registered and reports
         # success. Green-by-skip is the failure mode this lane must not have.
         run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
+      - name: Fetch the pinned Firecracker VMM
+        # The bundle carries the VMM beside proxd (ADR 0023 decision 7, as
+        # built 2026-10-01): fetch.sh downloads the upstream release, refuses
+        # it unless the tarball and binary match the sha256 pins in the
+        # script, and never extracts the jailer.
+        run: assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
         # gitignored, and an ignored directory survives `git clean -ffd` — so on
@@ -939,6 +1156,7 @@ jobs:
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh \
+            --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
@@ -972,6 +1190,8 @@ jobs:
             echo "| bundle | \`$(basename "$bundle")\` |"
             echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
             echo "| size | $(du -h "$bundle" | cut -f1) |"
+            echo "| firecracker guest sha256 | \`$(sha256sum "$PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE" | cut -d' ' -f1)\` |"
+            echo "| firecracker VMM | $(sed -n 's/^FC_VERSION=//p' "${RUNNER_TEMP}/fc-vmm/component.env"), sha256 \`$(sed -n 's/^FC_BIN_SHA256=//p' "${RUNNER_TEMP}/fc-vmm/component.env")\` |"
             echo "| commit | \`${{ github.sha }}\` |"
             echo "| rustc | \`$(rustc -V)\` |"
             echo
@@ -979,6 +1199,8 @@ jobs:
             echo '```'
             echo 'selfhost update --from latest'
             echo '```'
+            echo
+            echo 'The bundle carries the pinned firecracker VMM beside proxd; the micro-VM tier also needs read-write /dev/kvm on the seat (docs/build/base-image.md).'
           } >>"$GITHUB_STEP_SUMMARY"
 
   guest-image-macos:
