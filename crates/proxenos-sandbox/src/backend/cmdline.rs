@@ -470,9 +470,9 @@ pub(crate) fn assemble_guest_cmdline(
 /// `channels` wired — the same three calls, with a fixed-width placeholder
 /// sandbox id and nonce (the real ones are a UUID and 32 random bytes in
 /// hex, so the length is exact). Applies the shared path, env-literal, mount
-/// serialization and line-budget checks. Backend preflight checks, including
-/// the run-dir guard, channel availability and VMM loader restrictions, are
-/// outside this measurement helper.
+/// serialization and line-budget checks, including Firecracker's ASCII-only
+/// literal transport. The run-dir guard, channel availability and live VMM
+/// validation remain outside this measurement helper.
 ///
 /// For measurement: the seeded-recipe fit test builds each recipe's line
 /// with this, so a recipe that crosses the kernel's ceiling fails CI rather
