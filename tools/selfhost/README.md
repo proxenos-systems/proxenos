@@ -156,7 +156,7 @@ a **CI-built bundle** instead, so a seat needs neither a Rust toolchain nor a
 checkout:
 
 ```
-selfhost update --from latest              # newest ci.yml bundle from main
+selfhost update --from latest              # newest green ci.yml bundle from main
 selfhost update --from v0.24.1             # the bundle attached to that release
 selfhost update --from ./proxd-linux-x86_64-abc1234.tar.zst
 selfhost update --from run:12345678 --accept-unattested     # a branch-bundles run
@@ -169,6 +169,18 @@ updated**; on frigg that is an ~11 GiB build sharing a 30 GiB box with two
 12 GiB CI guests, and on 2026-08-18 the kernel resolved the contention by
 OOM-killing a guest. Half the CI pool went down for eight hours while the
 deploy itself reported success. The build belongs in CI.
+
+**How `latest` picks a build.** From commits, not from `gh run list`: GitHub's
+run listing is intermittently stale (on 2026-10-02 the same query returned
+09-28 runs first, then today's half an hour later). `selfhost` reads main's
+HEAD, then walks main's commits newest first (at most 40, about the 14-day
+artifact window) asking for each one's **push run on main** and that run's
+`proxd-artifact-<os>` job. The first success wins. If HEAD itself has no green
+build for this platform (still building, failed, or its run not registered
+yet) it says so and installs the newest green one, naming how many builds it
+passed over. An API error stops the install; it is never read as "no run". The
+attested manifest must name the commit it resolved. (The `branch:` lane still
+uses the run listing: `docs/future/0191`.)
 
 **What is verified, in order, before anything is installed:**
 
@@ -187,9 +199,11 @@ deploy itself reported success. The build belongs in CI.
    *some* attestation matches the commit — possibly two different ones. This
    forces a single attestation to carry the whole claim.
 5. **No downgrade** — the attested commit must not be an ancestor of the
-   running build's (GitHub compare API); `latest` resolves through a run
-   listing that has returned weeks-old runs. Skipped, with a warning, when the
-   comparison is unavailable; overridden per run by `SELFHOST_ALLOW_DOWNGRADE=1`.
+   running build's (GitHub compare API). A `diverged` pair (typically a branch
+   build moving to main) cannot be ordered from here: it installs with a
+   warning, and `selfhost rollback` restores the running build. Skipped, with a
+   warning, when the comparison is unavailable; overridden per run by
+   `SELFHOST_ALLOW_DOWNGRADE=1`.
 6. **Smoke** — the existing isolated boot, exactly as for a local build.
 
 Any failure aborts and the running daemon keeps serving. Two details worth
@@ -480,7 +494,7 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 | `SELFHOST_ARTIFACT_TAG` | _(unset)_ | Env twin of `--tag` (names the release a local file came from) |
 | `SELFHOST_GH_REPO` | `proxenos-systems/proxenos` | Repo to fetch bundles + verify provenance against |
 | `SELFHOST_ALLOW_UNATTESTED` | `0` | `1` accepts a bundle **you built yourself** with no attestation. Does NOT cover branch bundles — their ack is `--accept-unattested`, flag-only by design (no env twin). |
-| `SELFHOST_ALLOW_DOWNGRADE` | `0` | `1` accepts an attested bundle whose commit is OLDER than the running build. Refused otherwise: the bundle's attested commit is compared with the running build's (GitHub compare API), because `--from latest` resolves through a run listing that can be stale. `selfhost rollback` is the usual way back. |
+| `SELFHOST_ALLOW_DOWNGRADE` | `0` | `1` accepts an attested bundle whose commit is OLDER than the running build. Refused otherwise: the bundle's attested commit is compared with the running build's (GitHub compare API), which also catches a path or tag that names an older commit. `selfhost rollback` is the usual way back. |
 | `SELFHOST_BASE_IMAGE` | _(unset)_ | Real Linux base image → a **sandbox-capable** proxd (unset = routing-only). Must live outside `target/`. |
 | `SELFHOST_MACOS_GUEST_IMAGE` | _(unset)_ | Real macOS/AVF guest image → sandbox-capable on macOS (unset = routing-only). |
 | `SELFHOST_BACKENDS` | _(unset)_ | Newline-separated `backend register` arg-strings, one backend/line, kind-agnostic (unset = none registered). |
