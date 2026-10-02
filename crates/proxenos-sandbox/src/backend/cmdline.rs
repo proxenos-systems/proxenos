@@ -112,6 +112,21 @@ pub(crate) fn guest_env_literals(
             EnvValue::Literal(v) => {
                 // R24: refuse before it can reach a kernel command line.
                 super::validate_cmdline_env_literal(&entry.name, v)?;
+                // Firecracker's loader (linux-loader's `Cmdline`) takes only
+                // printable ASCII, so a literal R24 admits (`José`) would fail
+                // later, at the VMM's boot-source call. Refuse it here, typed;
+                // the other VM tiers carry it whole (`future/0187`).
+                if shape == GuestCmdlineShape::Firecracker
+                    && let Some(c) = v.chars().find(|c| !c.is_ascii())
+                {
+                    return Err(SandboxError::InvalidLimits(format!(
+                        "env entry {:?} cannot ride the Firecracker kernel command line: \
+                         value contains U+{:04X}, and Firecracker's command-line loader \
+                         accepts only printable ASCII",
+                        entry.name,
+                        u32::from(c)
+                    )));
+                }
                 literal_env.push(format!("{}={v}", entry.name));
             }
             EnvValue::Credential {
@@ -955,6 +970,40 @@ mod tests {
             "every row must be refused typed, naming its rule; admitted:\n{}",
             admitted.join("\n")
         );
+    }
+
+    /// R24 admits non-ASCII text a kernel reads whole (`José`), but
+    /// Firecracker's command-line loader takes only printable ASCII, so such a
+    /// literal used to fail late, at the VMM. Firecracker's door refuses it
+    /// typed, naming the code point and never the value; AVF and HCS carry it.
+    #[test]
+    fn firecracker_refuses_a_literal_its_loader_cannot_carry() {
+        for value in ["Jos\u{e9}", "\u{65e5}\u{672c}"] {
+            let spec = SandboxSpec {
+                env: vec![EnvEntry {
+                    name: "GIT_AUTHOR_NAME".into(),
+                    value: EnvValue::Literal(value.into()),
+                }],
+                ..spec_with_mounts(Vec::new())
+            };
+            match guest_kernel_cmdline(
+                GuestCmdlineShape::Firecracker,
+                &spec,
+                GuestChannels::default(),
+            ) {
+                Err(SandboxError::InvalidLimits(message)) => {
+                    assert!(message.contains("printable ASCII"), "{message}");
+                    assert!(message.contains("U+"), "names the code point: {message}");
+                    assert!(!message.contains(value), "never echo the value: {message}");
+                }
+                other => panic!("Firecracker must refuse {value:?} typed, got {other:?}"),
+            }
+            for shape in [GuestCmdlineShape::MacOsVm, GuestCmdlineShape::WindowsVm] {
+                let line = guest_kernel_cmdline(shape, &spec, GuestChannels::default())
+                    .unwrap_or_else(|e| panic!("{shape:?} carries {value:?}: {e:?}"));
+                assert!(line.contains(&format!("GIT_AUTHOR_NAME={value}")), "{line}");
+            }
+        }
     }
 
     /// The agent channel's env appears exactly once even when the spec

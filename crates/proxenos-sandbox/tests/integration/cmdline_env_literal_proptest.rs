@@ -95,7 +95,8 @@ proptest! {
 
     /// Admitted ⇒ both readers see the same tokens, and the literal is one of
     /// them, whole. Refused ⇒ the value violates the whitespace, control,
-    /// quote or kernel-space-byte rule. Controls need not split either reader.
+    /// quote or kernel-space-byte rule, or (Firecracker only) is not ASCII.
+    /// Controls need not split either reader.
     #[test]
     fn an_admitted_literal_is_one_token_to_both_readers(
         chars in prop::collection::vec(value_char(), 0..16),
@@ -108,6 +109,9 @@ proptest! {
         let value: String = chars.into_iter().collect();
         match guest_kernel_cmdline(shape, &spec(value.clone()), GuestChannels::default()) {
             Ok(line) => {
+                if shape == GuestCmdlineShape::Firecracker {
+                    prop_assert!(value.is_ascii(), "Firecracker admitted {:?}", value);
+                }
                 let ours: Vec<&str> = line.split_whitespace().collect();
                 let kernels = kernel_next_args(&line);
                 prop_assert_eq!(&ours, &kernels.iter().map(String::as_str).collect::<Vec<_>>());
@@ -122,6 +126,7 @@ proptest! {
                             || c.is_control()
                             || c == '"'
                             || c.encode_utf8(&mut utf8).bytes().any(|b| b == 0xa0)
+                            || (shape == GuestCmdlineShape::Firecracker && !c.is_ascii())
                     }),
                     "{:?} refused for no rule: {}", value, refusal
                 );
