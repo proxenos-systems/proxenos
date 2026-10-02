@@ -148,32 +148,46 @@ trap 'echo "wave-preview: interrupted; worktree kept at ${wt}" >&2; exit 130' IN
 g() { git -C "$wt" "$@"; }
 say "${mode} preview of ${#prs[@]} PR(s) onto ${base:0:12} (${base_from}) in ${wt}"
 
-# 0 when every conflict hunk in $1 sits strictly inside the one tracker:index
-# block. A begin/end marker inside a hunk shows up as a second marker or as a
-# marker past the first hunk, so either is a refusal.
+# Parse complete diff3 hunks before trusting the block bounds. Literal or
+# non-default markers are ambiguous, so refuse them rather than resolve prose.
 index_only() {
   awk -v B="$INDEX_BEGIN" -v E="$INDEX_END" '
-    $0 == B { nb++; bl = NR }
-    $0 == E { ne++; el = NR }
-    !inh && /^<<<<<<<( |$)/ { inh = 1; nh++; if (!first) first = NR; next }
-    inh && /^>>>>>>>( |$)/ { inh = 0; last = NR; next }
-    END { exit !(nb == 1 && ne == 1 && nh > 0 && !inh && bl < first && last < el) }' "$1"
+    { line = $0; sub(/\r$/, "", line) }
+    line == B { nb++; bl = NR }
+    line == E { ne++; el = NR }
+    line ~ /^<<<<<<<( |$)/ {
+      if (st != 0) bad = 1
+      st = 1; nh++; if (!first) first = NR; next
+    }
+    line ~ /^\|\|\|\|\|\|\|( |$)/ { if (st != 1) bad = 1; st = 2; next }
+    line == "=======" { if (st != 2) bad = 1; st = 3; next }
+    line ~ /^>>>>>>>( |$)/ { if (st != 3) bad = 1; st = 0; last = NR; next }
+    line ~ /^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)/ { bad = 1 }
+    END { exit !(nb == 1 && ne == 1 && nh > 0 && st == 0 && !bad && bl < first && last < el) }' "$1"
 }
 
-# Prints $1 with every diff3 hunk replaced by ours then theirs; exits 1 (output
-# unusable) when any hunk has a non-empty base or no base section at all.
+# Prints $1 with every diff3 hunk replaced by ours then theirs. Require at
+# least one complete hunk: Git also leaves binary conflicts unmerged, without
+# markers. Reject out-of-order/literal markers and any non-empty base.
 changelog_union() {
   awk '
-    st == 0 && /^<<<<<<<( |$)/ { st = 1; o = ""; t = ""; nbase = 0; next }
-    st == 1 && /^\|\|\|\|\|\|\|( |$)/ { st = 2; next }
-    st == 1 && /^=======$/ { bad = 1; st = 3; next }
-    st == 2 && /^=======$/ { st = 3; next }
-    st == 3 && /^>>>>>>>( |$)/ { if (nbase) bad = 1; printf "%s%s", o, t; st = 0; next }
+    { line = $0; sub(/\r$/, "", line) }
+    line ~ /^<<<<<<<( |$)/ {
+      if (st != 0) bad = 1
+      st = 1; nh++; o = ""; t = ""; nbase = 0; next
+    }
+    line ~ /^\|\|\|\|\|\|\|( |$)/ { if (st != 1) bad = 1; st = 2; next }
+    line == "=======" { if (st != 2) bad = 1; st = 3; next }
+    line ~ /^>>>>>>>( |$)/ {
+      if (st != 3 || nbase) bad = 1
+      printf "%s%s", o, t; st = 0; next
+    }
+    line ~ /^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)/ { bad = 1 }
     st == 1 { o = o $0 "\n"; next }
     st == 2 { nbase++; next }
     st == 3 { t = t $0 "\n"; next }
     { print }
-    END { exit (bad || st != 0) }' "$1"
+    END { exit (bad || st != 0 || nh == 0) }' "$1"
 }
 
 has_markers() { grep -qE '^(<<<<<<<|>>>>>>>)( |$)' "$1"; }
@@ -219,10 +233,13 @@ for i in "${!prs[@]}"; do
 
   ejected=0 listing="" mech_index=0 mech_changelog=""
   while IFS= read -r f; do
+    modes="$(g ls-files -u -- "$f" | awk '{print $1}' | sort -u)"
     stages="$(g ls-files -u -- "$f" | awk '{print $3}' | sort -u | tr -d '\n')"
     why=""
     if [ "$stages" != 123 ]; then
       why="not a both-modified conflict"
+    elif [ -L "$wt/$f" ] || printf '%s\n' "$modes" | grep -qEv '^(100644|100755)$'; then
+      why="not a regular-file content conflict"
     else
       case "$f" in
         docs/future/README.md|docs/decisions/README.md)
@@ -230,7 +247,7 @@ for i in "${!prs[@]}"; do
           else why="conflict outside the tracker:index block"; fi ;;
         CHANGELOG.md)
           if changelog_union "$wt/$f" >/dev/null; then why="union"; mech_changelog="$f"
-          else why="a hunk with a non-empty diff3 base"; fi ;;
+          else why="a hunk with a non-empty diff3 base, or unsupported conflict markers"; fi ;;
         *) why="not a mechanical class" ;;
       esac
     fi

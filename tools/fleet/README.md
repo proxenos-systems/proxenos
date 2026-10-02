@@ -215,6 +215,9 @@ keeps the PR so the gate still sees its code:
   whose hunks all sit inside the `tracker:index` block (resolved by `tracker.mjs
   index`), or `CHANGELOG.md` whose every diff3 hunk has an empty base (both sides
   added: a preview-only union, ours then theirs — never `merge=union`). Kept.
+  Classification requires complete diff3 hunks in regular files; binary conflicts,
+  symlinks and ambiguous or unsupported marker syntax are EJECTED. CRLF hunks
+  are supported.
 - **EJECTED** — anything else: `merge --abort`, the files listed, the rest of the
   wave still merges (`--stop-on-conflict` stops instead). The line says **NOT
   GATED — semantic conflicts unknown until it takes main**: an eject hides that

@@ -16,7 +16,7 @@ set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/wave-preview-test.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+trap 'find "$tmp" -depth -delete' EXIT
 tmp="$(cd "$tmp" && pwd -P)"
 mkdir -p "$tmp/bin" "$tmp/gh" "$tmp/rows"
 
@@ -150,6 +150,46 @@ mkpr 81 OPEN false main 'echo red >LINT_RED'
 mkpr 91 OPEN false main 'echo h >src/h.txt'
 echo 0123456789abcdef0123456789abcdef01234567 >"$tmp/gh/91.now"
 
+# Binary and non-default conflict markers used to pass the union parser without
+# a single recognized hunk; committing the working copy then lost their side.
+mkpr 101 OPEN false main "printf '\\0ours' >>CHANGELOG.md"
+mkpr 102 OPEN false main "printf '\\0theirs' >>CHANGELOG.md"
+mkpr 111 OPEN false main "echo 'CHANGELOG.md conflict-marker-size=9' >.gitattributes && sed -i.bak 's/^- old entry$/- old entry (111)/' CHANGELOG.md && rm CHANGELOG.md.bak"
+mkpr 112 OPEN false main "echo 'CHANGELOG.md conflict-marker-size=9' >.gitattributes && sed -i.bak 's/^- old entry$/- old entry (112)/' CHANGELOG.md && rm CHANGELOG.md.bak"
+
+# Git emits CRLF conflict markers when the conflicted text uses CRLF. Keep the
+# base in a separate PR so both branches really have a CRLF merge base.
+mkpr 121 OPEN false main "node -e \"const fs=require('fs');fs.writeFileSync('CHANGELOG.md',fs.readFileSync('CHANGELOG.md','utf8').replace(/\\n/g,'\\r\\n'))\""
+original_base="$base"
+base="$(sha 121)"
+added_crlf() {
+  FEATURE="$1" node -e "const fs=require('fs');fs.writeFileSync('CHANGELOG.md',fs.readFileSync('CHANGELOG.md','utf8').replace('### Added\\r\\n','### Added\\r\\n\\r\\n- '+process.env.FEATURE+'\\r\\n'))"
+}
+mkpr 122 OPEN false main 'added_crlf "feature 122"'
+mkpr 123 OPEN false main 'added_crlf "feature 123"'
+base="$original_base"
+
+# A literal separator in the diff3 base is content, not the real separator.
+# Both sides replace it; the old union accepted an apparently empty base.
+mkpr 131 OPEN false main "sed -i.bak 's/^- old entry$/=======/' CHANGELOG.md && rm CHANGELOG.md.bak"
+base="$(sha 131)"
+mkpr 132 OPEN false main "sed -i.bak 's/^=======$/- replacement 132/' CHANGELOG.md && rm CHANGELOG.md.bak"
+mkpr 133 OPEN false main "sed -i.bak 's/^=======$/- replacement 133/' CHANGELOG.md && rm CHANGELOG.md.bak"
+base="$original_base"
+
+# A marker-looking content line must not close the index hunk early. The real
+# hunk spans the end boundary, which occurs only in its diff3 base.
+mkpr 141 OPEN false main "sed -i.bak 's/<!-- tracker:index:end -->/>>>>>>> literal 141/' docs/future/README.md && rm docs/future/README.md.bak"
+mkpr 142 OPEN false main "sed -i.bak 's/<!-- tracker:index:end -->/>>>>>>> literal 142/' docs/future/README.md && rm docs/future/README.md.bak"
+
+# A symlink conflict carries three stages too. Following the ours-side link
+# would inspect another file's valid index conflict and lose the link change.
+mkpr 151 OPEN false main 'rm CHANGELOG.md && ln -s src/a.txt CHANGELOG.md'
+base="$(sha 151)"
+mkpr 152 OPEN false main "rm CHANGELOG.md && ln -s docs/future/README.md CHANGELOG.md && echo '# 0002 b' >docs/future/0002-b.md && $reindex"
+mkpr 153 OPEN false main "rm CHANGELOG.md && ln -s docs/decisions/README.md CHANGELOG.md && echo '# 0003 c' >docs/future/0003-c.md && $reindex"
+base="$original_base"
+
 # --- rows --------------------------------------------------------------------
 
 # run <row> <args...>: the tool from the fixture's main checkout, with the
@@ -275,6 +315,14 @@ want_out 'docs/future/README.md (conflict outside the tracker:index block)'
 want 'the index was not regenerated' not_tracker_index index-markers-outside
 done_row
 
+start index-literal-close-boundary
+run index-literal-close-boundary 141 142
+want_exit 1
+want_line '^#142  [0-9a-f]{12}  EJECTED — NOT GATED'
+want_out 'docs/future/README.md (conflict outside the tracker:index block)'
+want 'a boundary conflict must not invoke index' not_tracker_index index-literal-close-boundary
+done_row
+
 start changelog-union
 run changelog-union 51 52
 want_exit 3
@@ -287,7 +335,42 @@ start changelog-nonempty-base
 run changelog-nonempty-base 61 62
 want_exit 3
 want_line '^#62  [0-9a-f]{12}  EJECTED — NOT GATED'
-want_out 'CHANGELOG.md (a hunk with a non-empty diff3 base)'
+want_out 'CHANGELOG.md (a hunk with a non-empty diff3 base'
+done_row
+
+start changelog-binary
+run changelog-binary 101 102
+want_exit 3
+want_line '^#102  [0-9a-f]{12}  EJECTED — NOT GATED'
+want 'their binary change is not merged' same "$(git -C "$(wt changelog-binary)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 101):CHANGELOG.md")"
+done_row
+
+start changelog-marker-size
+run changelog-marker-size 111 112
+want_exit 3
+want_line '^#112  [0-9a-f]{12}  EJECTED — NOT GATED'
+want 'the nonempty-base conflict is not committed' same "$(git -C "$(wt changelog-marker-size)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 111):CHANGELOG.md")"
+done_row
+
+start changelog-symlink
+run changelog-symlink 151 152 153
+want_exit 3
+want_line '^#153  [0-9a-f]{12}  EJECTED — NOT GATED'
+want 'non-content conflicts must not invoke index' not_tracker_index changelog-symlink
+done_row
+
+start changelog-crlf
+run changelog-crlf 121 122 123
+want_exit 3
+want_line '^#123  [0-9a-f]{12}  MECHANICAL  step '
+want 'CRLF entries survive in order' before changelog-crlf CHANGELOG.md $'- feature 122\r' $'- feature 123\r'
+done_row
+
+start changelog-literal-separator
+run changelog-literal-separator 131 132 133
+want_exit 3
+want_line '^#133  [0-9a-f]{12}  EJECTED — NOT GATED'
+want 'a nonempty literal base is not unioned' same "$(git -C "$(wt changelog-literal-separator)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 132):CHANGELOG.md")"
 done_row
 
 # The line itself carries the warning, wherever an eject is reported.
