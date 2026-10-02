@@ -66,7 +66,8 @@ it. The commit that bumps the workspace version moves those entries under a new
   own filesystems, which the sandbox's own plumbing reads), or that is
   longer than 4,095 bytes. The refusal is a `bad_request` that names the
   path and the rule, on every backend. Recipe registration and launch refuse
-  the same paths. What to do: nothing, unless a recipe or script mounts at
+  the same paths. On macOS, refusal happens before a sandbox identity or
+  guest CID is allocated. What to do: nothing, unless a recipe or script mounts at
   such a path. If one does, spell the path plainly in ASCII (`/tmp`, not
   `/tmp/`), and move any mount under `/dev`, `/proc` or `/sys` (a larger
   `/dev/shm`, say) elsewhere. A recipe stored earlier with such a path still
