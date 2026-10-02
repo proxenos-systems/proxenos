@@ -19,6 +19,7 @@
     describeError,
     hostOs,
     recipeCpuLadder,
+    recipeLaunchMemoryCheck,
     recipeLaunchesRecent,
     recipeLaunchSubmit,
     recipeMemoryLadder,
@@ -31,6 +32,7 @@
     type AllowedDestinationView,
     type CredentialView,
     type LaunchMountArg,
+    type MemoryOvercommit,
     type RecipeLaunchEvent,
     type RecipeView,
     type SandboxView,
@@ -72,6 +74,11 @@
   let launching: RecipeView | null = $state(null);
   /** role -> picked host path. */
   let launchPaths: Record<string, string> = $state({});
+  /** The over-budget warning, a second modal over the launch dialog: the
+   * pre-launch check's numbers and which launch button asked. */
+  let overEl: HTMLDialogElement | undefined;
+  let overcommit: { over: MemoryOvercommit; thenAttach: boolean } | null =
+    $state(null);
   /** The app host's OS (`"linux"` / `"macos"` / `"windows"`) — the
    * platform half of the tier-aware launch skip; fetched once (it
    * cannot change under a running app). */
@@ -346,7 +353,38 @@
     vmTier || (launchRoles.length > 0 && launchRoles.every((r) => launchPaths[r])),
   );
 
+  /** Check the host's memory budget first (Rust-side,
+   * `memory_budget_check`); over it, warn and let the operator decide.
+   * The check is advisory, so a failed check launches as before: the
+   * launch reports its own errors. */
   async function submitLaunch(thenAttach: boolean) {
+    if (!launching) return;
+    busy = true;
+    dialogError = null;
+    const over = await recipeLaunchMemoryCheck(
+      launching.limits.memory_bytes,
+    ).catch(() => null);
+    if (over) {
+      busy = false;
+      overcommit = { over, thenAttach };
+      overEl?.showModal();
+      return;
+    }
+    await launchNow(thenAttach);
+  }
+
+  function launchAnyway() {
+    const thenAttach = overcommit?.thenAttach ?? false;
+    overEl?.close();
+    void launchNow(thenAttach);
+  }
+
+  /** Whole GB to one decimal: the budget and Linux totals are not round. */
+  function gbText(bytes: number): string {
+    return `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB`;
+  }
+
+  async function launchNow(thenAttach: boolean) {
     if (!launching) return;
     busy = true;
     dialogError = null;
@@ -722,6 +760,41 @@
       >
         {busy ? "Submitting…" : "Launch & attach"}
       </button>
+    </div>
+  {/if}
+</dialog>
+
+<!-- Out of flow (a modal over the launch dialog), so nothing on screen
+     shifts when the warning appears (no-CLS). -->
+<dialog
+  bind:this={overEl}
+  class="editor"
+  onclose={() => (overcommit = null)}
+>
+  {#if overcommit && launching}
+    {@const o = overcommit.over}
+    {@const host = hostPlatform === "macos" ? "Mac" : "computer"}
+    <h3>Over this {host}'s memory budget</h3>
+    <p>
+      Launching <span class="mono">{launching.name}</span>
+      ({gbText(o.new_bytes)}) would bring running sandboxes to
+      {gbText(o.total_bytes)} — over this {host}'s {gbText(o.budget_bytes)}
+      budget ({gbText(o.host_bytes)} − {gbText(o.reserve_bytes)} reserve).
+      {#if o.running_count === 0}
+        No other sandboxes are running.
+      {:else}
+        {o.running_count}
+        {o.running_count === 1 ? "sandbox is" : "sandboxes are"} using
+        {gbText(o.running_bytes)}.
+      {/if}
+    </p>
+    <p class="hint">
+      A sandbox takes memory only as it uses it, so this can work. If the
+      sandboxes fill what they were given, this {host} runs short of memory.
+    </p>
+    <div class="actions">
+      <button class="btn" onclick={() => overEl?.close()}>Cancel</button>
+      <button class="btn primary" onclick={launchAnyway}>Launch anyway</button>
     </div>
   {/if}
 </dialog>

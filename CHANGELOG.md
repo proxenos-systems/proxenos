@@ -11,6 +11,22 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ## Unreleased
 
+### Added
+
+- **The app warns before a launch that would over-commit this computer's
+  memory.** Before launching a recipe, the app adds the recipe's memory to
+  what your running sandboxes were given. It compares the sum with the
+  computer's memory less the reserve: the memory list's reserve, counted
+  once. Over that, a warning gives the numbers and offers Launch anyway or
+  Cancel. For example: "Launching hermes-fn (48 GB) would bring running
+  sandboxes to 144 GB — over this Mac's 116 GB budget (128 GB − 12 GB
+  reserve). 2 sandboxes are using 96 GB." A sandbox takes memory only as it
+  uses it, so launching anyway can be fine. The check counts only your own
+  sandboxes, and covers only launches from the app, not from the command
+  line or strategos. It is skipped when the app cannot read the computer's
+  memory. proxd itself does not check this yet
+  ([future/0177](docs/future/0177-running-sandboxes-memory-is-never-checked-against-the-host.md)).
+
 ### Changed
 
 - **The app's recipe editor offers more CPU and memory sizes, bounded by this
@@ -25,11 +41,10 @@ it. The commit that bumps the workspace version moves those entries under a new
   ends at 96 GB on a 128 GB Mac, 48 on 64, 24 on 32 and 12 on 16. Linux
   reports a little less than the installed memory, so a 16 GB Linux machine's
   list ends at 8. If the app cannot read the computer's memory, the list stops
-  at 64 GB, as before. The reserve bounds one sandbox's size. Nothing yet
-  checks the sandboxes running at once against the computer's memory
-  ([future/0177](docs/future/0177-running-sandboxes-memory-is-never-checked-against-the-host.md)).
-  A recipe saved with a size that is not on a list (3 cores, 1.5 cores, or
-  more than this computer has) still shows its own value. Nothing to do.
+  at 64 GB, as before. The reserve bounds one sandbox's size; the launch
+  warning above weighs the sandboxes running at once. A recipe saved with a
+  size that is not on a list (3 cores, 1.5 cores, or more than this computer
+  has) still shows its own value. Nothing to do.
 
 ## 0.28.1 — 2026-10-01
 

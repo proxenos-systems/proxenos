@@ -114,6 +114,7 @@ pub fn run() {
             recipes::host_os,
             recipes::recipe_cpu_ladder,
             recipes::recipe_memory_ladder,
+            recipes::recipe_launch_memory_check,
             recipes::sandboxes_list,
             recipes::sandbox_destroy,
             recipes::recipe_launches_recent,

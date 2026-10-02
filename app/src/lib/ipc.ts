@@ -24,6 +24,7 @@ import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
 import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
+import type { MemoryOvercommit } from "./bindings/MemoryOvercommit";
 import type { LocalEngineProbe } from "./bindings/LocalEngineProbe";
 import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
 import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
@@ -70,6 +71,7 @@ export type {
   SandboxView,
   RecipeLaunchEvent,
   LaunchMountArg,
+  MemoryOvercommit,
   LocalEngineProbe,
   LaunchAgentStatus,
   ProxdRefreshState,
@@ -499,6 +501,17 @@ export function recipeCpuLadder(): Promise<number[]> {
  * host where it can be read, else 64 GB. */
 export function recipeMemoryLadder(): Promise<number[]> {
   return invoke<number[]>("recipe_memory_ladder");
+}
+
+/** The pre-launch memory check: `null` to launch (the recipe fits this
+ * host's memory budget, or the host's memory is unknown), else the
+ * numbers for the over-budget warning. Advisory only. */
+export function recipeLaunchMemoryCheck(
+  memoryBytes: number,
+): Promise<MemoryOvercommit | null> {
+  return invoke<MemoryOvercommit | null>("recipe_launch_memory_check", {
+    memoryBytes,
+  });
 }
 
 /** The operator's sandboxes (owner-scoped daemon-side). */

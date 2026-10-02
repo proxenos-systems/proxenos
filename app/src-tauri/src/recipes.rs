@@ -26,7 +26,8 @@ use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
 use crate::types::{
     AllowedDestinationView, AppError, CredentialHandleRefView, EndpointConfigView, EnvVarView,
-    LaunchMountArg, RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView, SandboxView,
+    LaunchMountArg, MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView, RecipeMountView,
+    RecipeView, SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
@@ -671,6 +672,62 @@ fn memory_ladder(host_bytes: Option<u64>) -> Vec<u64> {
         .collect()
 }
 
+/// The launch dialog's pre-launch memory check (operator ruling,
+/// 2026-10-01), standing in until the daemon admits launches against the
+/// host itself (`docs/future/0177`). `None` means launch: the recipe fits,
+/// or the host's memory cannot be read. See [`memory_budget_check`].
+///
+/// "Running" is this user's live sandboxes from [`sandboxes_list`]. That
+/// read is owner-scoped daemon-side, so another user's sandboxes on a
+/// multi-seat host are not counted. Neither is a launch still in flight,
+/// whose row the daemon has not written yet. Only the app's launches are
+/// checked; the CLI and strategos never ask.
+#[tauri::command]
+pub async fn recipe_launch_memory_check(
+    state: tauri::State<'_, DaemonState>,
+    memory_bytes: u64,
+) -> Result<Option<MemoryOvercommit>, AppError> {
+    let sandboxes = sandboxes_list(state, false).await?;
+    Ok(memory_budget_check(
+        host_memory_bytes(),
+        &sandboxes,
+        memory_bytes,
+    ))
+}
+
+/// Would `new_bytes` on top of the live sandboxes' caps go over the
+/// host's budget, its memory less [`memory_reserve`]? The reserve is
+/// counted ONCE against the host, never per sandbox. The budget is
+/// inclusive: a total exactly at it fits, the same as the editor's list
+/// (which offers a step equal to the budget). A terminated sandbox holds
+/// no memory, so only rows with no `terminated_at` count. An unknown host
+/// total skips the check: no guess.
+fn memory_budget_check(
+    host_bytes: Option<u64>,
+    sandboxes: &[SandboxView],
+    new_bytes: u64,
+) -> Option<MemoryOvercommit> {
+    let host_bytes = host_bytes?;
+    let reserve_bytes = memory_reserve(host_bytes);
+    let budget_bytes = host_bytes.saturating_sub(reserve_bytes);
+    let running: Vec<u64> = sandboxes
+        .iter()
+        .filter(|s| s.terminated_at.is_none())
+        .map(|s| s.memory_bytes)
+        .collect();
+    let running_bytes = running.iter().fold(0u64, |sum, &b| sum.saturating_add(b));
+    let total_bytes = running_bytes.saturating_add(new_bytes);
+    (total_bytes > budget_bytes).then(|| MemoryOvercommit {
+        host_bytes,
+        reserve_bytes,
+        budget_bytes,
+        running_bytes,
+        running_count: u32::try_from(running.len()).unwrap_or(u32::MAX),
+        new_bytes,
+        total_bytes,
+    })
+}
+
 /// The calling user's sandboxes (owner-scoped server-side; no
 /// capability — the `get`/`list` rule).
 #[tauri::command]
@@ -983,6 +1040,100 @@ mod tests {
     fn memory_ladder_keeps_the_1_gib_floor_on_a_host_the_reserve_swallows() {
         assert_eq!(memory_ladder(Some(4 * GIB)), gib(&[1]));
         assert_eq!(memory_ladder(Some(512 << 20)), gib(&[1]));
+    }
+
+    // ---- the pre-launch memory check (operator ruling, 2026-10-01) ----
+
+    fn sandbox(memory_gib: u64, terminated: bool) -> SandboxView {
+        SandboxView {
+            id: String::new(),
+            kind: "native_macos_vm".into(),
+            name: String::new(),
+            owning_task: None,
+            created_at: "2026-10-01T00:00:00Z".into(),
+            terminated_at: terminated.then(|| "2026-10-01T01:00:00Z".into()),
+            termination_reason: None,
+            memory_bytes: memory_gib * GIB,
+            cpu_millicores: 2000,
+        }
+    }
+
+    /// The operator's example on this 128 GiB Mac (a 116 GiB budget): two
+    /// 48 GB sandboxes are running, and a third 48 GB launch would bring
+    /// them to 144. These are the numbers the warning prints.
+    #[test]
+    fn budget_check_reports_the_numbers_when_a_launch_goes_over() {
+        let running = [sandbox(48, false), sandbox(48, false)];
+        assert_eq!(
+            memory_budget_check(Some(128 * GIB), &running, 48 * GIB),
+            Some(MemoryOvercommit {
+                host_bytes: 128 * GIB,
+                reserve_bytes: 12 * GIB,
+                budget_bytes: 116 * GIB,
+                running_bytes: 96 * GIB,
+                running_count: 2,
+                new_bytes: 48 * GIB,
+                total_bytes: 144 * GIB,
+            })
+        );
+    }
+
+    /// Under the budget there is nothing to say: 48 + 48 + 16 = 112 ≤ 116.
+    /// This also pins the reserve to once per host. Taken once per
+    /// sandbox, the budget would be 128 − 3 × 12 = 92, and this launch
+    /// would warn.
+    #[test]
+    fn budget_check_is_silent_under_the_budget_with_the_reserve_counted_once() {
+        let running = [sandbox(48, false), sandbox(48, false)];
+        assert_eq!(
+            memory_budget_check(Some(128 * GIB), &running, 16 * GIB),
+            None
+        );
+    }
+
+    /// The budget is inclusive: 48 + 48 + 20 = 116 exactly fits, and one
+    /// byte more does not.
+    #[test]
+    fn budget_check_is_inclusive_at_the_budget() {
+        let running = [sandbox(48, false), sandbox(48, false)];
+        assert_eq!(
+            memory_budget_check(Some(128 * GIB), &running, 20 * GIB),
+            None
+        );
+        assert!(memory_budget_check(Some(128 * GIB), &running, 20 * GIB + 1).is_some());
+    }
+
+    /// A terminated sandbox holds no memory: 48 running plus a 64 launch is
+    /// 112 and fits, though counting the terminated 64 would make it 176.
+    #[test]
+    fn budget_check_ignores_terminated_sandboxes() {
+        let sandboxes = [sandbox(48, false), sandbox(64, true)];
+        assert_eq!(
+            memory_budget_check(Some(128 * GIB), &sandboxes, 64 * GIB),
+            None
+        );
+        let over = memory_budget_check(Some(128 * GIB), &sandboxes, 96 * GIB).unwrap();
+        assert_eq!((over.running_count, over.running_bytes), (1, 48 * GIB));
+    }
+
+    /// With nothing running, the launch is weighed alone: 96 fits, and a
+    /// stored 128 GB recipe (off the editor's list) does not.
+    #[test]
+    fn budget_check_with_no_running_sandboxes_weighs_the_launch_alone() {
+        assert_eq!(memory_budget_check(Some(128 * GIB), &[], 96 * GIB), None);
+        let over = memory_budget_check(Some(128 * GIB), &[], 128 * GIB).unwrap();
+        assert_eq!(
+            (over.running_count, over.running_bytes, over.total_bytes),
+            (0, 0, 128 * GIB)
+        );
+    }
+
+    /// An unknown host total skips the check, whatever is running. There is
+    /// no guess.
+    #[test]
+    fn budget_check_skips_an_unknown_host() {
+        let running = [sandbox(48, false), sandbox(48, false)];
+        assert_eq!(memory_budget_check(None, &running, 1024 * GIB), None);
     }
 
     #[test]
