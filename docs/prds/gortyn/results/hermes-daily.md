@@ -10,7 +10,8 @@
 
 ## Pins
 
-Held for S0–S1. The seats were deliberately not rolled (operator ruling, 2026-10-01).
+Held for S0–S1a. The seats were deliberately not rolled (operator ruling, 2026-10-01). S1b moved them
+to 0.28.2 (§S1b).
 
 **Seats** (mac-dev = thor, AVF tier; odin-dev = odin; `hermes-daily-s1-preflight.txt`):
 - Both run `proxd-7d72e46` (0.27.2). It is the unattested branch bundle from `gortyn/phase-5`, CI run
@@ -176,6 +177,86 @@ builder rewrites only the model block and `terminal.cwd`:
 **Credential check:** `/harness/.hermes` holds no secrets. `api_key: ''` is keyless; the only matches
 were commented placeholders and skill documentation.
 
-**Owed by S1b** (operator at the Mac):
-- the app editor pass (8 GiB / 4 vCPU), which mints a new recipe id (future/0142);
-- app-side Destroy of an orphaned sandbox.
+**Owed by S1b** (operator at the Mac): the app editor pass and app-side Destroy of an orphaned
+sandbox. Both were done in S1b, below.
+
+## S1b — with the operator at the Mac (2026-10-02)
+
+Raw data: `hermes-daily-s1b.txt`.
+
+**New pins.** Both seats moved to **0.28.2**, `proxd-a0fa773`, attested (`ci.yml` @ main). That release
+carries 0.28.1's inference-connection fix and `sandbox attach --tmux`. The app stayed at `cdd25b1`
+(0.27.2).
+
+Two things went wrong during the roll:
+- **`selfhost update --from latest` resolved to `55f09b6`,** a 09-28 build.
+  - It picks the newest completed `ci.yml` run on main from `gh run list --branch main`. GitHub's
+    listing is intermittently stale: the same query returned 09-28's runs at 18:3xZ and today's at
+    19:01Z.
+  - On odin-dev the downgrade guard refused it.
+  - mac-dev's previous build was a `gortyn/phase-5` branch build, and it **diverged** from `55f09b6`.
+    The guard lets a diverged build through, so mac-dev would have installed a pre-0.28.0 build
+    without a warning.
+  - Both seats were rolled instead from run `37046185489`'s bundles, downloaded and passed as a path.
+    A path gets the same attestation checks.
+- **odin-dev came up with the micro-VM tier ABSENT.**
+  - The seat's old `selfhost`, which predates the bundled VMM, ran the update. It installed the new
+    `selfhost` but did not stage `firecracker`.
+  - A second install of the same bundle, run by the new script, staged it, and proxd logged `tier
+    OFFERED`.
+  - odin-dev's ssh runs through odin's own proxd, so the restart drops the session that started the
+    update (future/0164). The second install was run detached.
+
+**Recipe:** **`hermes-fn` = `9e129255-d1da-430f-8f30-d0578f6d80fe`**, from the app save at 18:50Z.
+- The id history: `e90e6954` → `d827b3bd` (the 2026-10-01 pass: 8 vCPU and the Rust egress) →
+  `9e129255`. Every save mints a new id (future/0142).
+- **`d827b3bd` held 4 GiB, not the 32 GiB the S2 handoff recorded.** A sandbox launched from it got
+  `memory_bytes` 4294967296. The 10-01 pass changed only the CPU.
+- After the save, a launched guest reads `nproc` 8 and `MemTotal` 32818832 kB, so the 0.27.2 app's
+  memory field does save.
+- The guest's `/run` is a 3.2 GiB tmpfs, and `/` is the read-only image. A cargo target dir on `/run`
+  therefore has about 3 GiB.
+
+**App-side Destroy of an orphan: works.**
+- The run:
+  - `recipe launch d827b3bd --exec 'echo up; sleep 900'`, then SIGKILL the CLI at 18:47:06Z.
+  - The sandbox, `2a8f1fbd`, stayed active, with its VM process alive.
+  - The operator clicked Destroy in the app. The row closed at 18:49:21.868Z (`killed:9`), the VM
+    exited, and the list emptied (`sandbox.destroyed`, seq 584648).
+- **Finding: a killed client's session outlives it while an exec is in flight.**
+  - The launching session `341e5a4e` was not closed at the kill. Its `sandbox.exec_failed`, its 10
+    `capability.revoked` rows and its `session.closed` all landed at 18:49:21.77Z, when Destroy ended
+    the `sleep`. That is 2 min 15 s after the client died.
+  - Until then, the session's egress and SSH grants stayed live with no client.
+  - future/0073 assumes a launch's grants die with its session. Here the session itself waited on
+    the exec.
+- **Finding: the app keeps a dead daemon session.**
+  - After the seat's proxd restarted, the app's Sandbox Recipes pane showed `send to daemon: i/o
+    error: Broken pipe (os error 32)`. It rendered **"No recipes"** and **"Nothing running"**, while
+    the sidebar still read "connected".
+  - Settings → reconnect cleared it.
+  - In `app/src-tauri/src/daemon.rs` on main, only `daemon_status` drops a dead session (it pings).
+    The other commands return the error and keep the session.
+- `sandbox.destroyed` carries `actor_user` but an empty `actor_session`. The app session that clicked
+  Destroy is not in that column; S5 decodes the payload before calling it a gap.
+
+**`sandbox attach --tmux` in a real terminal** (Ghostty, recipe `9e129255`, sandbox `5636754c`
+launched with `--keep`):
+- Two attaches, each with a self-minted capability:
+  - Each session issued 8 capabilities, the 7 owner capabilities plus the exec capability.
+  - Each revoked all 8 and closed when its client detached: `e4eff537` at 18:52:56Z, `8b85b9ff` at
+    18:56:37Z.
+  - Each attach's end is recorded as `sandbox.exec_failed` (seq 585625 and 585647), not
+    `exec_completed`.
+- What the operator saw:
+  - The tmux session `main` survived the detach. A `sleep 600 &` started in the first attach was still
+    there in the second.
+  - Inside tmux, `$TERM` is `tmux-256color`.
+  - `héllo 日本` rendered correctly.
+  - The terminal came back clean after `~.`.
+  - A lone `~` followed by Enter reaches bash, which expands it to `/harness`. That is expected:
+    like ssh, only `~.` and `~~` are escapes.
+- **Gap: the CLI cannot destroy a sandbox it did not launch in the same session.**
+  - `sandbox destroy` needs a lifecycle capability from the same session; the CLI can't mint its
+    own, the way attach now mints an exec one.
+  - So Destroy was done from the app again (19:00:07Z).
