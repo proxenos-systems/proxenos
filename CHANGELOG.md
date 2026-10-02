@@ -74,7 +74,10 @@ it. The commit that bumps the workspace version moves those entries under a new
   `/dev/ptmx` was outside the in-guest landlock device grant, so every
   attach failed at `openpty`. The guest's init now makes `/dev/pts`, mounts
   devpts with the container tier's options, and points `/dev/ptmx` at
-  `pts/ptmx`, as the container tier does. Rebuild the Firecracker guest image
+  `pts/ptmx`, as the container tier does. In the attach, the TIOCSTI,
+  TIOCCONS and TIOCLINUX ioctls fail with EPERM: an exec there is guest root
+  with every capability, so one process could otherwise type into another's
+  terminal or take over the console. Rebuild the Firecracker guest image
   (`assets/firecracker-guest/build.sh`) to pick it up.
 - **`sandbox attach` filters the sandbox's output by default.** The client
   drops the escape sequences that make a terminal act on the host or read
