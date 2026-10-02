@@ -216,3 +216,18 @@ The table between the markers is generated from the note headers by
 - The issue is a build/CI failure → it goes in an issue tracker (GitHub Issues, JIRA, etc.), not here.
 
 This directory is for "small, slow-decay improvements." Not for tactical work.
+
+## Count before you state a number
+
+A note that says how many resources were held (connections, tasks, file
+descriptors, memory) counts them before it states the number. Count by kind,
+from the logs or a measurement, and give the method beside the number: the
+command or log query, the window, and the host. A figure nobody counted is
+labelled as an estimate and is never the only number in the note. This holds
+for an incident's "What happened" and for a mechanism's account of what it
+holds.
+
+**Why:** future/0121 first said Proxenos supplies "2–3 held connections per
+peer". Nobody had counted them. The logs showed five, and later about twenty.
+An uncounted figure reads like a measurement, and the next reader sizes the
+fix to it.

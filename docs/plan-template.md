@@ -95,6 +95,30 @@ schema — grammar, registry and collect procedure in
 push by CI's `docs-tracker` job. *When* to collect is the session plan's second
 rule, below.
 
+**A measurement that corrects a stated fact closes with a sweep, not a list.**
+When a measurement or experiment corrects a mechanism, a timeout, a lifetime or
+a bound, the item's close text (or, outside a milestone, the correcting
+commit's body or record) attaches a `scripts/prose-grep.sh` sweep for each of
+the mechanism's terms across `crates/`, and `docs/` too where the fact is
+documented: `scripts/prose-grep.sh '<term>' crates/ docs/`, one run per term,
+using the bare words and the identifiers rather than a remembered sentence.
+Record the commands and **classify every hit**: true as written, corrected
+here, or wrong and filed as `future/NNNN`. The plan commits to that sweep. It
+does not name the comments to fix in advance: such a list is a guess about
+where the claim lives, and the sweep measures it.
+
+**Why:** gortyn/4.1 scoped P4-8's correction in advance to "whichever of the
+tree's two comments (`inference.rs`, `ssh.rs`)" the measurement showed wrong.
+The measurement (`ab112c25`, 2026-09-17) proved that iroh's 5 s keep-alive
+keeps the 30 s QUIC idle timeout from firing on a reachable peer, and one
+paragraph was corrected. Other claims of the same fact were never examined. One
+of them, the `serve_remote` doc comment ("an idle survivor dies to the
+untouched QUIC idle timeout"), sat in the same file, about 450 lines below the
+rewritten paragraph. The mesh dials a connection per inference request and
+never closes it on the strength of that claim, so every connection stayed up,
+and the leak ran for months. `grep -n idle` on that one file would have shown
+the claim, and the sweep tool had been in the tree since 2026-08-20.
+
 **Evidence:** _item → clause, per record; or "none — the gate expresses every claim"_
 
 ## Alternatives considered
@@ -149,7 +173,9 @@ whole class of defects:
       change is disclosed, or an explicit "no user-visible change."
 - [ ] The Evidence line is filled in: each record names the clause that earns
       it, or an explicit "none" — a record for a claim the gate already
-      expresses is transcription.
+      expresses is transcription. Any item whose measurement may correct a
+      stated fact commits to the classified sweep, not to a list of comments
+      named in advance.
 - [ ] If the work spans more than one session: the session plan names the
       session that opens the draft PR (the first one that pushes) and places
       every evidence collection after a CI-green push.
