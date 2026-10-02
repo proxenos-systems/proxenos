@@ -201,6 +201,8 @@ The table between the markers is generated from the note headers by
 | [0171](./0171-a-recipe-cannot-set-up-one-touch-per-push.md) | A recipe cannot set up one touch per push | Open | deferred-feature | — | Not blocking. A gortyn/phase-6 allowance approves an ssh SIGNATURE for a key, host and user, made at login before git says whether it will fetch or push. So an allowance for `git@github.com` also raises a sheet for a fresh ssh login for a fetch, pull, clone or background clone (Claude Code clones its plugin marketplace over ssh right after `/login`, `future/0153`). Reusing that login raises no sheet (R2-Q09). One touch per push needs fetches to go around the allowance and fresh logins for pushes; the phase only DOCUMENTS the two setups that do it (P6-14), so each operator configures them by hand inside the sandbox. Raised at the gortyn/phase-6 Codex round (2026-09-29, Q14, the operator's ruling): manual setup is the ergonomic gap most likely to push people back to standing grants. |
 | [0172](./0172-advisories-cannot-see-a-vendored-crate.md) | `cargo deny check advisories` cannot see a vendored crate | Open | limitation | — | Not blocking; it only affects advisories filed against the vendored crates themselves. Every `third_party/<crate>` resolves through `[patch.crates-io]` as a PATH source, and cargo-deny does not match a path-sourced crate against the advisory database, so an advisory for `arcbox-vz`, `p9` or `iroh` (vendored since 0.27.2, PR #413) shows up in no lane. The only cover is a manual check: #413's iroh invariant asks for one at each iroh release; `arcbox-vz` and `p9` have none. |
 | [0173](./0173-proxenos-root-cannot-recover-from-a-dead-key.md) | Proxenos Root cannot recover from a dead Secure Enclave key without an erase | Open | deferred-refinement | — | Not blocking. A dead root key fails loudly at Sign, and the recovery works: erase the device, set it up as new, and run the ADR 0014 re-pair (`tools/fleet/test-mesh.md`). That recovery was measured at 16–24 minutes, and most of it is the erase and the device setup, not the re-pair. |
+| [0174](./0174-a-backend-that-stalls-mid-response-holds-its-request.md) | A backend that stalls mid-response holds its request until the client gives up | Open | limitation | — | Not blocking. Nothing in proxd ends a response whose backend stops sending after its headers. The endpoint's dispatch client has a connect timeout only, and the fleet inference plane has no application timeout after `InfRespHeader` (by design). The QUIC idle timeout does not end it either: iroh's 5 s transport keepalive stops it firing while the serving seat is reachable. The request holds its in-flight slot, and, cross-node, its mesh stream and connection on both seats, until the client gives up. Read from the code and the gortyn/4.1 P4-8 measurement; not reproduced. |
+| [0177](./0177-running-sandboxes-memory-is-never-checked-against-the-host.md) | Running sandboxes' memory is never checked against the host's | Open | limitation | — | Not blocking. No daemon path checks the sum of the running sandboxes' `memory_bytes` against the host's memory, and no VM backend attaches a memory balloon. A VM guest that fills its page cache during a long build grows toward its whole allocation and keeps it until it exits, so several large sandboxes can together commit more memory than the host has. The app warns before its own launches that would go over host − reserve. The daemon still checks nothing, so the CLI and strategos are not covered. Read from the code; host memory pressure has not been measured. |
 <!-- tracker:index:end -->
 
 ## When to add a note here
@@ -216,3 +218,18 @@ The table between the markers is generated from the note headers by
 - The issue is a build/CI failure → it goes in an issue tracker (GitHub Issues, JIRA, etc.), not here.
 
 This directory is for "small, slow-decay improvements." Not for tactical work.
+
+## Count before you state a number
+
+A note that says how many resources were held (connections, tasks, file
+descriptors, memory) counts them before it states the number. Count by kind,
+from the logs or a measurement, and give the method beside the number: the
+command or log query, the window, and the host. A figure nobody counted is
+labelled as an estimate and is never the only number in the note. This holds
+for an incident's "What happened" and for a mechanism's account of what it
+holds.
+
+**Why:** future/0121 first said Proxenos supplies "2–3 held connections per
+peer". Nobody had counted them. The logs showed five, and later about twenty.
+An uncounted figure reads like a measurement, and the next reader sizes the
+fix to it.

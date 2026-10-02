@@ -22,9 +22,12 @@
 //! length-prefixed prost discipline ([`crate::coord::MAX_FRAME_LEN`]-capped)
 //! — shared helpers, same cap.
 //!
-//! Connections are REQUEST-SCOPED by design (the iroh ~30 s idle timeout is
-//! the M1.3 lesson): the outbound side dials, runs one stream, and closes —
-//! redial is the posture, nothing assumes a held-open a2a connection.
+//! Connections are REQUEST-SCOPED by design: the outbound side dials, runs
+//! one stream, and closes — redial is the posture, nothing assumes a
+//! held-open a2a connection. The close is load-bearing: iroh's transport
+//! keepalive holds a reachable peer's idle connection open past the QUIC
+//! idle timeout (the `inference` module docs; the M1.3 idle-timeout lesson
+//! holds only for an unreachable peer), so nothing else would end it.
 //! Serving-side a2a connections register in the supervisor registry so the
 //! epoch sweep tears them down like any other; they carry NO presence
 //! machinery (no pinger/attendant, no presence derivation input).
@@ -189,7 +192,7 @@ pub trait A2aHandler: Send + Sync {
 }
 
 /// Serve sequential request streams on one accepted a2a connection until it
-/// closes (peer close, idle timeout, or the epoch sweep's teardown — the
+/// closes (peer close, transport loss, or the epoch sweep's teardown — the
 /// registry watcher reports closure; this loop just exits).
 pub(crate) async fn serve_conn(
     conn: Arc<dyn MeshConn>,
@@ -406,8 +409,9 @@ async fn call_inner(
         }
     }
     .await;
-    // Request-scoped by design: close before returning (the M1.3 idle-timeout
-    // lesson — nothing holds an a2a connection open).
+    // Request-scoped by design: close before returning. Nothing else would:
+    // iroh's transport keepalive holds a reachable peer's idle connection
+    // open past the QUIC idle timeout.
     conn.close(CLOSE_SHUTDOWN, b"a2a-done");
     result
 }
