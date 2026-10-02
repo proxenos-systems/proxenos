@@ -24,6 +24,7 @@ import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
 import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
+import type { MemoryOvercommit } from "./bindings/MemoryOvercommit";
 import type { LocalEngineProbe } from "./bindings/LocalEngineProbe";
 import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
 import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
@@ -70,6 +71,7 @@ export type {
   SandboxView,
   RecipeLaunchEvent,
   LaunchMountArg,
+  MemoryOvercommit,
   LocalEngineProbe,
   LaunchAgentStatus,
   ProxdRefreshState,
@@ -485,6 +487,31 @@ export function recipeLaunchSubmit(
  * `native_vm` role mounts are guest tmpfs, no host paths). */
 export function hostOs(): Promise<string> {
   return invoke<string>("host_os");
+}
+
+/** The recipe editor's CPU choices in millicores: 1 core, then every
+ * even count up to the app host's CPU count (the host is the
+ * daemon's). */
+export function recipeCpuLadder(): Promise<number[]> {
+  return invoke<number[]>("recipe_cpu_ladder");
+}
+
+/** The recipe editor's memory choices in bytes: 1, 2, 4, 8, 12, 16, 24,
+ * 32, 48, 64, … GB, up to the app host's memory less a reserve for the
+ * host where it can be read, else 64 GB. */
+export function recipeMemoryLadder(): Promise<number[]> {
+  return invoke<number[]>("recipe_memory_ladder");
+}
+
+/** The pre-launch memory check: `null` to launch (the recipe fits this
+ * host's memory budget, or the host's memory is unknown), else the
+ * numbers for the over-budget warning. Advisory only. */
+export function recipeLaunchMemoryCheck(
+  memoryBytes: number,
+): Promise<MemoryOvercommit | null> {
+  return invoke<MemoryOvercommit | null>("recipe_launch_memory_check", {
+    memoryBytes,
+  });
 }
 
 /** The operator's sandboxes (owner-scoped daemon-side). */
