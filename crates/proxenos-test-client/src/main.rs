@@ -1694,16 +1694,19 @@ async fn sandbox_dispatch(
             tmux,
             env,
             cwd,
+            term,
             raw_output,
         } => {
-            let argv = attach_argv(argv, tmux.as_deref())?;
+            let argv = attach_argv(argv, tmux.as_deref());
+            let env = attach_env(env, tmux.is_some());
             sandbox_attach(
                 conn,
                 sandbox,
                 exec_cap.as_deref(),
                 argv,
-                env.clone(),
+                env,
                 cwd,
+                term.as_deref(),
                 *raw_output,
             )
             .await
@@ -1907,42 +1910,52 @@ impl Drop for RawModeGuard {
 }
 
 /// The argv an attach runs. `--tmux` starts or rejoins a named session
-/// whose socket lives under `/run`: `/` and `/tmp` are read-only in the
-/// AVF guest (docs/future/0151), and `/run` is its one tmpfs. The session
-/// name lands in that path, hence the narrow alphabet. Without `--tmux`,
-/// `--arg`, else the app terminal's `/bin/sh`.
+/// whose socket lives directly in `/run`: `/` and `/tmp` are read-only in
+/// the AVF guest (docs/future/0151), and of its two tmpfs mounts `/run`
+/// is the writable one (`/run/proxenos` is the platform's). The session
+/// name, already checked by clap (`cli::tmux_session_name`), lands in that
+/// path. `-u`: the client is UTF-8 whatever the guest's locale says (it
+/// has none by default), or tmux draws non-ASCII as `_`. Without
+/// `--tmux`, `--arg`, else the app terminal's `/bin/sh`.
 #[cfg(unix)]
-fn attach_argv(argv: &[String], tmux: Option<&str>) -> anyhow::Result<Vec<String>> {
+fn attach_argv(argv: &[String], tmux: Option<&str>) -> Vec<String> {
     if let Some(session) = tmux {
-        let ok = (1..=32).contains(&session.len())
-            && session
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-        anyhow::ensure!(
-            ok,
-            "--tmux session name must be 1-32 characters of [A-Za-z0-9_-] (it names a socket path); got {session:?}"
-        );
-        return Ok(vec![
+        return vec![
             "tmux".into(),
+            "-u".into(),
             "-S".into(),
             format!("/run/proxenos-tmux-{session}.sock"),
             "new-session".into(),
             "-A".into(),
             "-s".into(),
             session.into(),
-        ]);
+        ];
     }
     if argv.is_empty() {
-        return Ok(vec!["/bin/sh".into()]);
+        return vec!["/bin/sh".into()];
     }
-    Ok(argv.to_vec())
+    argv.to_vec()
+}
+
+/// The env an attach sends. Under `--tmux`, `LANG=C.UTF-8` unless the
+/// operator set LANG: no locale reaches the guest otherwise, and the shell
+/// tmux starts in the pane would read non-ASCII input as bytes. (C.UTF-8 is
+/// built into trixie's glibc, `libc-bin`, so every guest image has it.)
+#[cfg(unix)]
+fn attach_env(env: &[String], tmux: bool) -> Vec<String> {
+    let mut env = env.to_vec();
+    if tmux && !env.iter().any(|e| e.starts_with("LANG=")) {
+        env.push("LANG=C.UTF-8".into());
+    }
+    env
 }
 
 /// Resolve an attach target — a UUID, a unique UUID prefix (4+ hex
-/// chars), or an exact name — to the RUNNING sandbox it names. Both RPCs
-/// are owner-scoped, so only the caller's own sandboxes can match. Names
-/// carry an id suffix, but nothing makes them unique: an ambiguous target
-/// is an error listing the candidates, never a guess.
+/// chars), an exact name, or failing those the name a sandbox was
+/// launched under — to the RUNNING sandbox it names. Both RPCs are
+/// owner-scoped, so only the caller's own sandboxes can match. Names carry
+/// an id suffix, but nothing makes them unique: an ambiguous target is an
+/// error listing the candidates, never a guess.
 #[cfg(unix)]
 async fn resolve_attach_target(
     conn: &mut Connection,
@@ -1988,15 +2001,10 @@ async fn resolve_attach_target(
         proto::server_frame::Body::SandboxList,
         r => Ok(r.sandboxes)
     )?;
-    let prefix = target.to_ascii_lowercase();
-    let is_prefix = prefix.len() >= 4 && prefix.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
-    let mut matched: Vec<proto::SandboxSummary> = running
-        .into_iter()
-        .filter(|s| s.name == target || (is_prefix && s.id.starts_with(&prefix)))
-        .collect();
+    let mut matched = match_attach_target(running, target);
     match matched.len() {
         0 => Err(anyhow!(
-            "no running sandbox named {target:?} or with an id starting {target:?} (see `sandbox list`)"
+            "no running sandbox named {target:?} (or launched as {target:?}), and none whose id starts {target:?} (see `sandbox list`)"
         )),
         1 => Ok(matched.remove(0)),
         n => {
@@ -2012,12 +2020,41 @@ async fn resolve_attach_target(
     }
 }
 
-/// The `TERM` the guest PTY gets: the host's, except for terminals whose
-/// terminfo Debian does not ship — Ghostty's and kitty's are in neither
-/// `ncurses-base` nor `ncurses-term` (checked against the trixie guest
-/// base) — which would leave tmux and full-screen programs unable to start.
-/// Those get `xterm-256color`, the usual fallback on a remote host without
-/// the terminal's own entry.
+/// The running sandboxes `target` names (`resolve_attach_target`), in two
+/// tiers. First an exact name or an id prefix: 4+ characters, hex only (a
+/// hyphen would let `8f31-` read as a prefix and a name at once). Only if
+/// that finds nothing, the name a sandbox was launched under: the backends
+/// name a sandbox `<name_hint>-<first 8 of its id>`, so `hermes-fn` finds
+/// `hermes-fn-8f314de0`, and a user's own `hermes-fn-deadbeef` with another
+/// id does not.
+#[cfg(unix)]
+fn match_attach_target(
+    running: Vec<proto::SandboxSummary>,
+    target: &str,
+) -> Vec<proto::SandboxSummary> {
+    let prefix = target.to_ascii_lowercase();
+    let is_prefix = prefix.len() >= 4 && prefix.bytes().all(|b| b.is_ascii_hexdigit());
+    let (direct, rest): (Vec<_>, Vec<_>) = running
+        .into_iter()
+        .partition(|s| s.name == target || (is_prefix && s.id.starts_with(&prefix)));
+    if !direct.is_empty() {
+        return direct;
+    }
+    rest.into_iter()
+        .filter(|s| {
+            s.id.get(..8)
+                .is_some_and(|short| s.name == format!("{target}-{short}"))
+        })
+        .collect()
+}
+
+/// The `TERM` the guest PTY gets: the host's, except Ghostty's and kitty's
+/// own names, `xterm-ghostty` and `xterm-kitty`. trixie's `ncurses-term`
+/// ships `ghostty`, `kitty` and `kitty-direct` but neither `xterm-*` alias,
+/// and the base and Firecracker images carry no `ncurses-term` at all, so
+/// tmux and full-screen programs could not start under those names. They
+/// get `xterm-256color`, the usual fallback on a remote host without the
+/// terminal's own entry; `--term` picks another.
 #[cfg(unix)]
 fn guest_term(host_term: &str) -> String {
     match host_term {
@@ -2062,6 +2099,7 @@ fn sandbox_exec_grant(name: &str) -> Vec<u8> {
 /// capability, before the mode switch, exactly as for any attach. Never a
 /// user binding: that would outlive the client.
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)] // a 1:1 CLI-flag mapper, not an API
 async fn sandbox_attach(
     conn: &mut Connection,
     target: &str,
@@ -2069,6 +2107,7 @@ async fn sandbox_attach(
     argv: Vec<String>,
     env: Vec<String>,
     cwd: &str,
+    term: Option<&str>,
     raw_output: bool,
 ) -> anyhow::Result<Value> {
     use std::io::Write as _;
@@ -2076,6 +2115,9 @@ async fn sandbox_attach(
 
     let summary = resolve_attach_target(conn, target).await?;
     let sandbox_id = summary.id.as_str();
+    // Before anything is minted or the terminal changes: a short prefix or
+    // a launch name can match a sandbox other than the one meant.
+    eprintln!("attaching to {} ({})", summary.id, summary.name);
     let minted;
     let exec_capability_id = match exec_capability_id {
         Some(id) => id,
@@ -2104,7 +2146,10 @@ async fn sandbox_attach(
     } else {
         (0, 0)
     };
-    let term = guest_term(&std::env::var("TERM").unwrap_or_default());
+    let term = match term {
+        Some(t) => t.to_string(),
+        None => guest_term(&std::env::var("TERM").unwrap_or_default()),
+    };
 
     let frame = proto::ClientFrame {
         request_id: 91,
@@ -5790,15 +5835,13 @@ mod attach_tests {
 
     #[test]
     fn attach_argv_defaults_tmux_and_explicit() {
-        assert_eq!(attach_argv(&[], None).unwrap(), vec!["/bin/sh"]);
+        assert_eq!(attach_argv(&[], None), vec!["/bin/sh"]);
+        assert_eq!(attach_argv(&["hermes".into()], None), vec!["hermes"]);
         assert_eq!(
-            attach_argv(&["hermes".into()], None).unwrap(),
-            vec!["hermes"]
-        );
-        assert_eq!(
-            attach_argv(&[], Some("main")).unwrap(),
+            attach_argv(&[], Some("main")),
             vec![
                 "tmux",
+                "-u",
                 "-S",
                 "/run/proxenos-tmux-main.sock",
                 "new-session",
@@ -5810,11 +5853,70 @@ mod attach_tests {
     }
 
     #[test]
-    fn attach_argv_refuses_a_session_name_that_could_leave_run() {
-        for bad in ["", "../x", "a/b", "a b", "x".repeat(33).as_str(), "sémi"] {
-            assert!(attach_argv(&[], Some(bad)).is_err(), "accepted {bad:?}");
+    fn attach_env_adds_a_utf8_locale_for_tmux_only() {
+        assert_eq!(attach_env(&[], true), vec!["LANG=C.UTF-8"]);
+        assert!(attach_env(&[], false).is_empty());
+        let mine = vec!["LANG=de_DE.UTF-8".to_string(), "X=1".to_string()];
+        assert_eq!(attach_env(&mine, true), mine, "the operator's LANG wins");
+    }
+
+    fn summary(id: &str, name: &str) -> proto::SandboxSummary {
+        proto::SandboxSummary {
+            id: id.into(),
+            name: name.into(),
+            ..Default::default()
         }
-        assert!(attach_argv(&[], Some("Work_1-2")).is_ok());
+    }
+
+    fn ids(v: Vec<proto::SandboxSummary>) -> Vec<String> {
+        v.into_iter().map(|s| s.id).collect()
+    }
+
+    #[test]
+    fn attach_target_matches_name_prefix_then_launch_name() {
+        let a = "8f314de0-1111-4111-8111-111111111111";
+        let b = "3e40aa01-2222-4222-8222-222222222222";
+        let running = || {
+            vec![
+                summary(a, "hermes-fn-8f314de0"),
+                summary(b, "builder-3e40aa01"),
+            ]
+        };
+        assert_eq!(
+            ids(match_attach_target(running(), "hermes-fn-8f314de0")),
+            [a]
+        );
+        assert_eq!(ids(match_attach_target(running(), "3e40")), [b]);
+        assert_eq!(ids(match_attach_target(running(), "hermes-fn")), [a]);
+        assert_eq!(ids(match_attach_target(running(), "builder")), [b]);
+        assert!(match_attach_target(running(), "hermes").is_empty());
+        // Hex only: a hyphen is not an id prefix.
+        assert!(match_attach_target(running(), "8f314de0-").is_empty());
+        assert!(match_attach_target(running(), "8f3").is_empty(), "under 4");
+    }
+
+    #[test]
+    fn attach_target_launch_name_needs_the_sandboxs_own_id() {
+        let a = "8f314de0-1111-4111-8111-111111111111";
+        // Named like a launch of `hermes-fn`, but the suffix is not its id.
+        let running = vec![summary(a, "hermes-fn-deadbeef")];
+        assert!(match_attach_target(running, "hermes-fn").is_empty());
+    }
+
+    #[test]
+    fn attach_target_a_direct_match_shadows_launch_names_and_ties_list() {
+        let a = "8f314de0-1111-4111-8111-111111111111";
+        let b = "aaaa0000-2222-4222-8222-222222222222";
+        let c = "bbbb0000-3333-4333-8333-333333333333";
+        // `hermes-fn` exactly, and a launch of `hermes-fn`: the exact one.
+        let running = vec![summary(a, "hermes-fn"), summary(b, "hermes-fn-aaaa0000")];
+        assert_eq!(ids(match_attach_target(running, "hermes-fn")), [a]);
+        // Two launches of the same name: both, for the caller to list.
+        let running = vec![
+            summary(b, "hermes-fn-aaaa0000"),
+            summary(c, "hermes-fn-bbbb0000"),
+        ];
+        assert_eq!(ids(match_attach_target(running, "hermes-fn")), [b, c]);
     }
 
     #[test]
@@ -5840,7 +5942,7 @@ mod attach_tests {
     }
 
     #[test]
-    fn guest_term_maps_only_the_terminals_debian_lacks() {
+    fn guest_term_maps_only_the_names_debian_lacks() {
         assert_eq!(guest_term("xterm-ghostty"), "xterm-256color");
         assert_eq!(guest_term("xterm-kitty"), "xterm-256color");
         assert_eq!(guest_term("xterm-256color"), "xterm-256color");
