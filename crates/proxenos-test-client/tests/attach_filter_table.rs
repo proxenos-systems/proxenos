@@ -121,6 +121,196 @@ const CASES: &[(&str, &[u8], &[u8])] = &[
         b"a\x1bP01000p\x1b\\b",
         b"a\x1b\\b",
     ),
+    // ---- C0 and DEL inside an escape, a selector, a DCS prefix (DEC model) ----
+    (
+        "LF inside an escape executes in place; the escape continues into OSC 52",
+        b"a\x1b\n]52;c;cGF5bG9hZA==\x07b",
+        b"a\n\x1b\\b",
+    ),
+    (
+        "NUL inside an escape",
+        b"a\x1b\x00]52;c;eA==\x07b",
+        b"a\x00\x1b\\b",
+    ),
+    (
+        "DEL inside an escape is ignored; the escape continues into OSC 52",
+        b"a\x1b\x7f]52;c;eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "LF before the selector",
+        b"a\x1b]\n52;c;eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "NUL inside the selector (5 NUL 2 is 52)",
+        b"a\x1b]5\x002;c;eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "CR inside the selector (133 CR 7 is 1337)",
+        b"a\x1b]133\r7;File=name=eA==:eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "DEL inside the selector",
+        b"a\x1b]5\x7f2;c;eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "TAB before the selector is dropped like any C0, so this is 52",
+        b"a\x1b]\t52;c;eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "NUL inside a DCS parameter (1 NUL 000 is 1000)",
+        b"a\x1bP1\x00000p%begin\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    (
+        "LF before a DCS final byte (tmux's wrapper)",
+        b"a\x1bP\ntmux;\x1b\x1b]52;c;eA==\x07\x1b\\b",
+        b"a\x1b\\\x1b\x1b\\\x1b\\b",
+    ),
+    (
+        "LF inside the tmux wrapper's body prefix (dropped while matching)",
+        b"a\x1bPt\nmux;x\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    // ---- SOS, PM, APC: dropped whole ----
+    (
+        "kitty graphics APC reading a host file by path (t=f)",
+        b"a\x1b_Ga=T,f=100,t=f;L2V0Yy9wYXNzd2Q=\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    (
+        "kitty graphics APC with direct image data",
+        b"a\x1b_Ga=T,f=24,s=1,v=1;AAAA\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    ("PM string", b"a\x1b^payload\x1b\\b", b"a\x1b\\b"),
+    ("SOS string", b"a\x1bXpayload\x1b\\b", b"a\x1b\\b"),
+    ("APC aborted by CAN", b"a\x1b_Gxx\x18b", b"a\x1b\\b"),
+    (
+        "BEL does not end an APC (DEC model)",
+        b"a\x1b_G\x07hidden\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    (
+        "an APC body cannot hide an OSC 52: its ESC is judged afresh",
+        b"a\x1b_G\x1b]52;c;eA==\x07b",
+        b"a\x1b\\\x1b\\b",
+    ),
+    // ---- DCS parameters and intermediates before the final byte ----
+    (
+        "tmux wrapper behind a parameter (DCS 0 tmux;)",
+        b"a\x1bP0tmux;\x1b\x1b]52;c;QUFB\x07\x1b\\b",
+        b"a\x1b\\\x1b\x1b\\\x1b\\b",
+    ),
+    (
+        "tmux wrapper behind parameters (DCS 52;tmux;)",
+        b"a\x1bP52;tmux;AAA\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    (
+        "tmux wrapper behind an intermediate (DCS SP tmux;)",
+        b"a\x1bP tmux;AAA\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    (
+        "tmux unescapes ESC x inside a DCS body: DCS tmux ESC ; fails closed",
+        b"a\x1bPtmux\x1b;b",
+        b"a\x1b\\\x1b;b",
+    ),
+    (
+        "iTerm2 1000p behind ;",
+        b"a\x1bP;1000p%begin\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    (
+        "iTerm2 1000p behind 1;",
+        b"a\x1bP1;1000p\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    ("iTerm2 1000p behind >", b"a\x1bP>1000p\x1b\\b", b"a\x1b\\b"),
+    (
+        "every p-final DCS goes (DECRSTS, collateral)",
+        b"a\x1bP1$pdata\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    (
+        "kitty remote control",
+        b"a\x1bP@kitty-cmd{\"cmd\":\"launch\"}\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    (
+        "kitty's DCS family behind a parameter",
+        b"a\x1bP0@kitty-print|aGk=\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    (
+        "a DCS parameter run past its bound fails closed",
+        b"a\x1bP;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;q\x1b\\b",
+        b"a\x1b\\b",
+    ),
+    // ---- non-ASCII inside an escape, a selector, a DCS prefix ----
+    (
+        "ESC then a UTF-8 character: vte stays in the escape, so it becomes ST",
+        "a\x1bé]52;c;eA==\x07b".as_bytes(),
+        b"a\x1b\\]52;c;eA==\x07b",
+    ),
+    (
+        "a UTF-8 character inside the selector",
+        "a\x1b]5é2;c;eA==\x07b".as_bytes(),
+        b"a\x1b\\b",
+    ),
+    (
+        "a UTF-8 character before a DCS final byte",
+        "a\x1bPétmux;AAA\x1b\\b".as_bytes(),
+        b"a\x1b\\b",
+    ),
+    // ---- the selector's first byte ----
+    (
+        "blank before the selector (atoi skips it)",
+        b"a\x1b] 52;c;eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "sign before the selector",
+        b"a\x1b]+52;c;eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "; before the selector",
+        b"a\x1b];52;c;eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    // ---- numeric bounds ----
+    (
+        "16 leading zeros then 52",
+        b"a\x1b]000000000000000052;c;eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "17 leading zeros fail closed",
+        b"a\x1b]00000000000000000;t\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "a 6-digit selector fails closed",
+        b"a\x1b]100000;t\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "65588 would alias 52 in a wrapping u16",
+        b"a\x1b]65588;c;eA==\x07b",
+        b"a\x1b\\b",
+    ),
+    (
+        "65536 is past the u16 bound",
+        b"a\x1b]65536;t\x07b",
+        b"a\x1b\\b",
+    ),
     (
         "8-bit OSC introducer at a lead position",
         b"a\x9d52;c;eA==\x07b",
@@ -204,6 +394,74 @@ const CASES: &[(&str, &[u8], &[u8])] = &[
         b"\x1bPq#0;2;0;0;0\x1b\\",
     ),
     ("DECRQSS query", b"\x1bP$qm\x1b\\", b"\x1bP$qm\x1b\\"),
+    (
+        "16 leading zeros then ; is OSC 0, kept",
+        b"\x1b]0000000000000000;t\x07",
+        b"\x1b]0000000000000000;t\x07",
+    ),
+    (
+        "65535 is the largest kept selector",
+        b"\x1b]65535;t\x07",
+        b"\x1b]65535;t\x07",
+    ),
+    ("520 is not 52", b"\x1b]520;t\x07", b"\x1b]520;t\x07"),
+    (
+        "kitty color stack (OSC 30001)",
+        b"\x1b]30001\x1b\\",
+        b"\x1b]30001\x1b\\",
+    ),
+    (
+        "Linux console palette (OSC P, a letter)",
+        b"\x1b]P0ffffff",
+        b"\x1b]P0ffffff",
+    ),
+    (
+        "a C0 inside a kept selector is dropped",
+        b"\x1b]0\n;title\x07",
+        b"\x1b]0;title\x07",
+    ),
+    (
+        "UTF-8 in a kept OSC body",
+        "\x1b]0;é 漢\x07".as_bytes(),
+        "\x1b]0;é 漢\x07".as_bytes(),
+    ),
+    (
+        "a C0 inside an escape is written ahead of the held ESC",
+        b"\x1b\r[1mB",
+        b"\r\x1b[1mB",
+    ),
+    (
+        "DEL inside an escape is dropped",
+        b"\x1b\x7f[1mB",
+        b"\x1b[1mB",
+    ),
+    ("ESC CAN passes", b"a\x1b\x18b", b"a\x1b\x18b"),
+    (
+        "BEL before a DCS final byte is dropped",
+        b"\x1bP\x07q#0\x1b\\",
+        b"\x1bPq#0\x1b\\",
+    ),
+    (
+        "a DCS ended by ESC before its final byte",
+        b"\x1bP1\x1b[1m",
+        b"\x1bP1\x1b[1m",
+    ),
+    (
+        "a t-final DCS that is not tmux's (DECRSPS)",
+        b"\x1bP1$t1;1;1\x1b\\",
+        b"\x1bP1$t1;1;1\x1b\\",
+    ),
+    ("XTGETTCAP (+q)", b"\x1bP+q544e\x1b\\", b"\x1bP+q544e\x1b\\"),
+    (
+        "a DCS parameter run at its bound is kept",
+        b"\x1bP;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;q\x1b\\",
+        b"\x1bP;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;q\x1b\\",
+    ),
+    (
+        "UTF-8 in a kept DCS body",
+        "\x1bPqé\x1b\\".as_bytes(),
+        "\x1bPqé\x1b\\".as_bytes(),
+    ),
     (
         "a lone trailing ESC is held, not written",
         b"abc\x1b",
