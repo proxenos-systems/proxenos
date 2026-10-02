@@ -121,7 +121,7 @@ else
   refspecs=("+refs/heads/main:refs/remotes/origin/main")
   for i in "${!prs[@]}"; do
     n="${prs[$i]}"
-    line="$(gh pr view "$n" --json state,isDraft,baseRefName,headRefOid,title \
+    line="$(cd "$repo_root" && gh pr view "$n" --json state,isDraft,baseRefName,headRefOid,title \
       --jq '[.state, (.isDraft|tostring), .baseRefName, .headRefOid, .title] | @tsv')" \
       || refuse "cannot read PR #$n with gh"
     IFS=$'\t' read -r state draft baseref head title <<<"$line"
@@ -353,7 +353,7 @@ fi
 moved=""
 if [ "$mode" = LIVE ]; then
   for i in "${!prs[@]}"; do
-    now="$(gh pr view "${prs[$i]}" --json headRefOid --jq .headRefOid)" || now="(unreadable)"
+    now="$(cd "$repo_root" && gh pr view "${prs[$i]}" --json headRefOid --jq .headRefOid)" || now="(unreadable)"
     [ "$now" = "${heads[$i]}" ] \
       || moved="${moved}  #${prs[$i]}: pinned ${heads[$i]:0:12}, now ${now:0:12}"$'\n'
   done

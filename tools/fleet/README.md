@@ -200,7 +200,8 @@ this checkout so its gitignored `fleet.env` is found. A failed index regeneratio
 keeps validation red even if final lint passes; a missing evidence validator is
 also red.
 
-- **Live mode** (default) reads each PR with `gh pr view`: OPEN, based on `main`,
+- **Live mode** (default) reads each PR with `gh pr view` from this checkout:
+  OPEN, based on `main`,
   not a draft (a draft cannot be merged, so it cannot be enqueued). It fetches
   `origin/main` + `refs/pull/N/head`, pins every head, and re-reads the heads at
   the end — a moved head voids the preview. `<pr>=SHA` is the approved head; a

@@ -37,6 +37,10 @@ cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -uo pipefail
 echo "$*" >>"$FAKE_GH_LOG"
+if [ "$(pwd -P)" != "$FAKE_GH_REPO_ROOT" ]; then
+  echo "fake gh: read ran outside the tool's repository" >&2
+  exit 98
+fi
 case "$*" in
   'pr view '[0-9]*' --json state,isDraft,baseRefName,headRefOid,title --jq '*)
     cat "$FAKE_GH_STATE/$3" ;;
@@ -229,7 +233,7 @@ git -C "$repo" branch "$hex_ref" "$(sha 11)"
 run() {
   local name="$1" d pid killer status; shift
   d="$tmp/rows/$name"; mkdir -p "$d"; : >"$d/gh-calls"
-  (cd "$repo" && PATH="$tmp/bin:$PATH" FAKE_GH_STATE="$tmp/gh" FAKE_GH_LOG="$d/gh-calls" \
+  (cd "${FAKE_CALLER_DIR:-$repo}" && PATH="$tmp/bin:$PATH" FAKE_GH_REPO_ROOT="$repo" FAKE_GH_STATE="$tmp/gh" FAKE_GH_LOG="$d/gh-calls" \
     FAKE_GATE_LOG="$d/gate" FAKE_GATE_EXIT="${FAKE_GATE_EXIT:-0}" \
     FAKE_LOCAL_GATE_LOG="$d/local-gate" TRACKER_STUB_LOG="$d/tracker" \
     WAVE_PREVIEW_REMOTE_GATE="$tmp/bin/fake-remote-gate" \
@@ -295,6 +299,12 @@ want 'the gate ran fast' gate_saw clean-wave 'args=fast'
 want 'a green run removes the worktree' absent "$(wt clean-wave)"
 want 'a green run unregisters the worktree' not_listed "$(wt clean-wave)"
 want 'two reads per PR (pin + end check)' gh_calls clean-wave 4
+done_row
+
+start caller-directory
+FAKE_CALLER_DIR="$tmp" run caller-directory 11
+want_exit 0
+want 'both PR reads used the tool repository' gh_calls caller-directory 2
 done_row
 
 start keep
@@ -596,7 +606,7 @@ done_row
 # allow-list check above can fail.
 start fake-gh-refuses-a-write
 d="$tmp/rows/fake-gh-refuses-a-write"; mkdir -p "$d"; : >"$d/out"
-PATH="$tmp/bin:$PATH" FAKE_GH_STATE="$tmp/gh" FAKE_GH_LOG="$d/calls" gh pr merge 11 --merge >"$d/out" 2>&1
+PATH="$tmp/bin:$PATH" FAKE_GH_REPO_ROOT="$(pwd -P)" FAKE_GH_STATE="$tmp/gh" FAKE_GH_LOG="$d/calls" gh pr merge 11 --merge >"$d/out" 2>&1
 echo $? >"$d/status"
 want_exit 99
 want 'the refusal is recorded' grep -Fq 'unexpected call: pr merge 11 --merge' "$d/calls.unexpected"
