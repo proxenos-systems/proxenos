@@ -3490,24 +3490,33 @@ pub async fn attach_until_ready(
     rows: u32,
     cols: u32,
 ) -> Result<()> {
+    let request = proto::SandboxAttachRequest {
+        sandbox_id: sandbox_id.into(),
+        exec_capability_id: exec_capability_id.into(),
+        argv: argv.iter().map(|s| s.to_string()).collect(),
+        env: vec![],
+        working_dir: String::new(),
+        rows,
+        cols,
+        term: "xterm".into(),
+    };
+    attach_until_ready_with(conn, rid, &request).await
+}
+
+/// [`attach_until_ready`] for a caller that sets the whole request (an env,
+/// a term): the shape `proxenos-test-client sandbox attach` sends.
+pub async fn attach_until_ready_with(
+    conn: &mut Connection,
+    rid: &mut u64,
+    request: &proto::SandboxAttachRequest,
+) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let id = *rid;
         *rid += 1;
         conn.send(&proto::ClientFrame {
             request_id: id,
-            body: Some(proto::client_frame::Body::SandboxAttach(
-                proto::SandboxAttachRequest {
-                    sandbox_id: sandbox_id.into(),
-                    exec_capability_id: exec_capability_id.into(),
-                    argv: argv.iter().map(|s| s.to_string()).collect(),
-                    env: vec![],
-                    working_dir: String::new(),
-                    rows,
-                    cols,
-                    term: "xterm".into(),
-                },
-            )),
+            body: Some(proto::client_frame::Body::SandboxAttach(request.clone())),
         })
         .await?;
         let resp: proto::ServerFrame = conn
