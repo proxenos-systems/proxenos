@@ -13,9 +13,11 @@
 > phone-core crate behind a C ABI in an NE packet tunnel, loopback-only
 > OpenAI-compatible adapter, the device-token admission gate (rotation-cost
 > self-test; loopback-bind coupling = the named reopening condition on
-> synthetic-IP), tracks A/B/C with the iOS 27 provider package as the release
-> vehicle, the phase-4 namespace as a one-way door needing an ADR before
-> beta. Triggers: ~~phase-6 fleet UI~~ (EXAMINED at the phase-6 kickoff
+> synthetic-IP), tracks A/B/C — Track A done at byzantion/4.3 (ADR 0017 + the
+> ADR 0018 namespace); the iOS 27 September vehicle passed with Track B not
+> started, so its iOS facts need re-verifying; surfacing is free (operator
+> decision 2026-10-01; the one-token contract stands). Triggers: ~~phase-6
+> fleet UI~~ (EXAMINED at the phase-6 kickoff
 > 2026-07-10 and re-deferred — the reconciled plan is phone-app product work,
 > not the desktop fleet surface; the phase-6 PRD's non-goals record it) / the
 > Android app / the first mesh-client phone app. The §1 PURCHASE-surface half
@@ -91,6 +93,27 @@ the vehicle for the third-party client feature** — the self-hosted/private
 `LanguageModel` provider next to the launch cloud providers is the mindshare
 play, and the original August target rolls into the Android v0 + iOS risk
 retirement.
+
+> **Operator decision (2026-10-01): surfacing is free.** The phone app and the
+> local endpoint cost nothing to use. The reasons are the PBC charter and
+> driving the network. There is no per-app metering and no developer revenue
+> share, so the one-token-per-device contract below stands as written.
+> Revenue comes from paid relays instead: ADR 0028's amendment, proposed
+> 2026-10-01 and pending ratification
+> ([ADR 0028](../decisions/0028-relay-entitlement-and-subscription-tiering.md)).
+
+> **Refreshed (2026-10-01): three facts in this section have moved.**
+> - **Track A is done.** byzantion/4.3 bound `proxenos/inference/1`
+>   ([ADR 0017](../decisions/0017-fleet-inference-data-plane.md)), and
+>   [ADR 0018](../decisions/0018-cross-node-model-namespace.md) froze the
+>   cross-node model namespace before any external read.
+> - **The iOS 27 vehicle passed with Track B not started.** The September GM
+>   came and went. No phone-core crate and no NE code exist in the tree, so
+>   the release-vehicle framing above is history.
+> - **The iOS facts below need re-verifying.** They come from the July
+>   research rounds (2026-07-04/05), before the GM: the NE jetsam ceiling, the
+>   cross-app loopback reachability, and the provider package's shape.
+>   Re-check them before Track B starts.
 
 **Architecture.** A lean **phone-core** Rust crate over the EXISTING seam
 (`proxenos-ipc`'s `mesh` feature + `proxenos-mesh-cert`) behind a narrow
