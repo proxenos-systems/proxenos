@@ -320,5 +320,14 @@ scenario att-fails; put att-fails compare ahead; : >"$tmp/att-fails/attfail"
 prepare att-fails 1 'provenance verification FAILED' none "$SHA_A" ":"
 if grep -q '^zstd' "$tmp/att-fails/calls"; then OUT="$(cat "$tmp/att-fails/calls")"; verdict att-fails-no-extract 'extracted before the attestation passed'; else verdict att-fails-no-extract ok; fi
 
+# Executing via stdin has no BASH_SOURCE[0]; it must still dispatch help.
+# Only help is exercised, with a temporary home and no daemon/service calls.
+scenario stdin-help
+OUT="$(SELFHOST_HOME="$tmp/stdin-help/home" "$BASH" -s -- help <"$SELFHOST" 2>&1)"
+STATUS=$?
+if [ "$STATUS" -eq 0 ] && grep -Fq 'selfhost — manage' <<<"$OUT" && ! grep -q 'unbound variable' <<<"$OUT"; then
+  verdict stdin-help ok
+else verdict stdin-help "exit $STATUS, expected help without shell errors"; fi
+
 if [ "$fails" -ne 0 ]; then echo "test-selfhost-latest: $fails row(s) FAILED"; exit 1; fi
 echo 'test-selfhost-latest: every row PASSED'

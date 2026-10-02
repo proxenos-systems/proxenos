@@ -56,7 +56,9 @@
 set -euo pipefail
 
 # --- Paths ------------------------------------------------------------------
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Stdin execution has no BASH_SOURCE entry; $0 also keeps it in the executed
+# lane at dispatch. Bundle installs do not need a checkout at this path.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 # Namespaced under ~/.proxenos/selfhost so we never collide with sibling files
@@ -1596,7 +1598,7 @@ USAGE
 # --- Dispatch ---------------------------------------------------------------
 # Sourced (tools/selfhost/test-selfhost-latest.sh drives the functions above
 # directly), not executed: stop before dispatch.
-if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
+if [ "${BASH_SOURCE[0]:-$0}" != "$0" ]; then return 0; fi
 cmd="${1:-status}"
 [ $# -gt 0 ] && shift || true
 case "$cmd" in
