@@ -260,3 +260,213 @@ launched with `--keep`):
   - `sandbox destroy` needs a lifecycle capability from the same session; the CLI can't mint its
     own, the way attach now mints an exec one.
   - So Destroy was done from the app again (19:00:07Z).
+
+## S2 — a userland Rust toolchain, panoptest in the guest, the MCP wiring (2026-10-02)
+
+The operator was at the Mac for the app pass. Raw data:
+- `hermes-daily-s2-toolchain.txt`: every stage, the guest facts, and the wiring checks.
+- `hermes-daily-s2-scaling.txt`: build times and CPU.
+- `hermes-daily-s2-panoptest-mcp.txt`: panoptest's own suites and the MCP proof.
+- `hermes-daily-s2-target-glob.txt`: the first target.
+- `hermes-daily-s2-egress.txt`: egress.
+
+The drivers are [`tools/hermes-daily/s2.sh`](../../../../tools/hermes-daily/s2.sh) (guest) and
+`s2-launch.sh` (host). Each launch ran a batch of stages as `recipe launch --exec` steps.
+
+**Pins:** both seats on `proxd-a0fa773` (0.28.2); app `cdd25b1`; panoptest clone at `0654238` (v0.4.2,
+branch `hermes/s1`).
+
+**Recipe:** **`hermes-fn` = `afc2365e-ec4b-466a-bf57-10d842115948`**, from the operator's app save
+(between 20:27Z and 20:36Z), which set 16 vCPU.
+- `9e129255` had 8 vCPU / 32 GiB. Stages b1–b7 ran on it; b8 ran on `afc2365e`.
+- The egress list is unchanged.
+- `nproc` reads 16 in the guest, and `MemTotal` reads 32817736 kB.
+
+### The toolchain: rustup + zig from PyPI, with no new egress and no recipe env
+
+The chosen path is the filtered `zig cc` wrapper that S0 proved in a container. It held in the real AVF
+guest, so pixi was never tried.
+- **The gap, confirmed:** a serde-derive crate fails with ``linker `cc` not found``.
+- **rustup:** `rustup-init` comes straight from `static.rust-lang.org`. `--profile minimal` installs
+  stable rustc **1.99.0** in 15 s (502 MB).
+- **zig:** `ziglang` 0.16.0 installs into `/harness/zig-venv` with Hermes's own uv
+  (`/harness/.hermes/bin/uv`), in 15 s (388 MB).
+- **The wrapper** `/harness/bin/zigcc` calls the zig binary directly, not `python -m ziglang`:
+  - it drops `-Wl,--fix-cortex-a53-843419`, `-Wl,-O1` and `--target=*`;
+  - it maps `-lgcc_s` to `-lunwind`.
+
+  `-Wl,-O1` is new since S0. rustc passes it on release links, and zig's lld answers each one with
+  `linker stderr: ignoring deprecated linker optimization setting '1'` under rustc's `linker_messages`
+  lint. A target crate that denies warnings would fail on it. After the change the count is 0.
+- **What it builds:** a proc-macro crate with build scripts (9 s), a cc-rs C dependency (zstd, 7 s),
+  panoptest, cargo-nextest and cargo-mutants.
+- **Wiring, as a test:** a stage with the recipe's own environment (no `RUSTUP_HOME`, no `CARGO_HOME`,
+  and the recipe's PATH) builds and runs both probe crates. Three pieces make that work:
+  - rustup's homes default from `HOME=/harness`;
+  - `/harness/.cargo/config.toml` sets `[target.aarch64-unknown-linux-gnu] linker`, plus `[env] CC` and
+    `AR`;
+  - symlinks in `/harness/.local/bin` (first on the recipe's PATH) expose `cargo`, `rustc`, `rustup` and
+    `panoptest`. cargo finds `cargo-nextest` and `cargo-mutants` in `$CARGO_HOME/bin` on its own.
+
+  **The recipe's `extra_env` is unchanged**, so the wiring costs no command-line bytes, and it survives
+  Hermes's MCP env filter (below).
+- **Disk** under `/harness`: `.rustup` 502 MB, `.cargo` 607 MB with both tools installed, zig venv
+  388 MB, zig cache 125 MB.
+
+**Guest facts that shaped it:**
+- **`/run` is mounted `noexec`** (`tmpfs … nosuid,nodev,noexec`, 3.2 GiB). A cargo target dir there
+  fails at the first build script with `Permission denied`. **virtio-fs is the only writable filesystem
+  that can execute**, so the plan's tmpfs-versus-virtio-fs comparison has one arm. `/` is the read-only
+  image, 100% full.
+- **`sed -i` on virtio-fs left its replacement file at mode 0600.** The rewritten `zigcc` lost its exec
+  bit and every link failed with `could not exec the linker … Permission denied`. A file rewritten in
+  place with `>` kept its mode. The driver now writes a new file, runs `chmod 755` and `mv`, and
+  asserts `-x`. A Hermes that edits scripts with `sed -i` will hit the same thing.
+- **Guest exec runs as uid 0**, which matters for targets (below).
+- **There is no `kill` binary.** `command -v kill` finds dash's builtin; procps is absent.
+
+**Egress: no denials anywhere in S2** (30 events, 4 sandboxes). The hosts used:
+- `static.rust-lang.org` (rustup-init and the toolchain, 132.5 MB);
+- `index.crates.io` and `static.crates.io` (crates, 35.6 + 77.2 MB);
+- `pypi.org` and `files.pythonhosted.org` (ziglang, 95.2 MB);
+- `github.com` (the target clone).
+
+The first three were added on 10-01 in anticipation. The denial log confirms they are needed and that
+nothing more is: **no app egress pass was needed in S2.** pixi (conda-forge, prefix.dev) was never
+tried, so its hosts stay off the list.
+
+### Build times and the resource decision
+
+panoptest's cold `--release` build (`hermes-daily-s2-scaling.txt`):
+
+| Shape | Guest, 8 vCPU | Guest, 16 vCPU | Host |
+|---|---|---|---|
+| 1 × `-j8` | 19 s | 17 s | 14 s |
+| 1 × `-j4` | 32 s | | |
+| 1 × `-j16` (host `-j18`) | | 21 s | 12 s |
+| 2 × `-j8` concurrent | | 28 s | 17 s |
+| 4 × `-j2` concurrent | 60 s | | |
+| 4 × `-j4` concurrent | | 53 s | 31 s |
+| 8 × `-j1` / 8 × `-j2` concurrent | 117 s / 109 s | | |
+
+Other builds:
+- The test-profile build took 19 s in the guest (15 s at 16 vCPU), against 9 s on the host.
+- `cargo install --locked cargo-nextest@0.9.137` took 119 s and `cargo-mutants@27.1.0` 24 s. These are
+  the versions panoptest's fixtures pin; unpinned, `cargo install` picks nextest 0.9.146.
+
+**What the numbers say:**
+- **Saturated, the guest does one panoptest-sized cold build every 13–15 s, at 8 vCPU and at 16 alike.**
+  The host does one every 8 s, so the guest runs at about 0.6× host throughput.
+- How the jobs are split doesn't matter: 4×j2, 8×j1 and 8×j2 all land on the same rate.
+- **Doubling vCPU moved one build from 19 s to 17 s and left the ceiling where it was,** although the
+  VM process reached 1523% CPU. The limit is not the guest's CPU count.
+- **virtio-fs is a minor share of the gap.** The guest exec is root, so a tmpfs mounted with `exec` at
+  `/run/s2t` works, and the same builds were rerun with their target dirs there:
+  - 2 × `-j8` took 24 s on tmpfs, against 26–28 s on virtio-fs;
+  - 4 × `-j4` took 46 s, against 53 s.
+
+  That is about 12 s per build, against 13–14 s. During the concurrent builds the VM averaged 850–1050%
+  of a possible 1600%. The rest of the gap to the host is per-vCPU compute plus cargo's serial phases
+  (large crates, final links); these two were not separated. A tmpfs target dir is an optional
+  10–15% gain, at the cost of an in-guest root mount and RAM.
+- Memory is not the constraint: 2 × `-j8` at 16 vCPU left at least 28.5 of 32.8 GB available.
+
+**The resource decision (operator, 2026-10-02):**
+- **Recipe:** 16 vCPU (all but 2 of mac-dev's 18 cores) and 32 GiB.
+- **S3 fan-out:** about **2 children that build**, each at `CARGO_BUILD_JOBS` 8; those children can
+  spawn subagents that only do inference. The plan's target of 8–10 children assumed inference set
+  the pace; for build-heavy work, builds do.
+
+### panoptest in the guest: 144 of 146, the two known `kill` tests
+
+The CLI runs on panoptest's own suites, with the target dir on virtio-fs:
+- `self-tests` came back `violated`: 110 passed, 1 failed, in 18.6 s cold (build plus run) and 2 s warm.
+- `self-e2e` came back `violated`: 7 passed, 1 failed, in 13.0 s.
+- `cargo nextest run --no-fail-fast` gives the full count: **146 run, 144 passed, 2 failed**.
+
+The verdicts' counts are fail-fast partials: nextest cancels the rest of the run after the first
+failure, so `self-tests` reports 111 of its 138 tests. The verdict is honest; the counts are not a
+census. S3 should read them that way.
+
+- **Both failures are `Command::new("kill")` returning NotFound** (`tests/core.rs:554`,
+  `tests/mcp.rs:896`): `sigint_kills_group_and_leaves_no_verdict` and
+  `e2e_mcp_cancel_kills_the_whole_group`. They match the S0 container exactly.
+- So **M2's "panoptest's own gate passes in the guest" is not met.** The fix (`libc::kill`) is S3's
+  first Hermes coding task, as planned.
+- **The host twin** (a scratch clone, same head) is `met` on 138/138 and 8/8.
+  - Its first run failed 9 git-fixture tests: the host's global `commit.gpgsign` with `gpg.format = ssh`
+    failed under the session's sandbox.
+  - With `GIT_CONFIG_GLOBAL` pointed at an empty file it ran clean.
+  - That is a panoptest test-hermeticity finding: the fixtures inherit the user's global git config.
+
+### MCP: Hermes drives `panoptest mcp`, and `root_source` is `call`
+
+The config, set by hand in `/harness/.hermes/config.yaml` (it persists):
+
+```yaml
+mcp_servers:
+  panoptest:
+    command: /harness/.local/bin/panoptest
+    args: [mcp]
+    env:
+      HTTPS_PROXY: ${HTTPS_PROXY}
+      HTTP_PROXY: ${HTTP_PROXY}
+      NO_PROXY: ${NO_PROXY}
+    timeout: 1800
+```
+
+- **The `env` block is load-bearing.** Hermes hands a stdio MCP server only `PATH`, `HOME`, `USER`,
+  `LANG`, `LC_ALL`, `TERM`, `SHELL`, `TMPDIR` and `XDG_*` (`tools/mcp_tool_config.py:74`).
+  - Without the block, cargo inside a panoptest run has no route out, because egress is the proxy only.
+  - With it, Hermes's `${VAR}` interpolation passes the sandbox's own proxy through. The first target's
+    crate fetch started inside the MCP-spawned run: the run began at 20:24:41.474Z and
+    `index.crates.io` was reached at 20:24:41.508Z.
+- `hermes mcp add` was not used: its tool picker is interactive.
+- **The check:** `hermes mcp test panoptest` connected in 687 ms and discovered the 8 tools.
+- **The proof:** `hermes -z` was told to `start_run` panoptest's `self-tests` with
+  `root=/workspace/panoptest`, then poll `run_status`. It reported `root_source: call`, `violated`,
+  110/1. The run record on disk (`20261002-202324Z-2407-000000`) agrees: `root_source: "call"`, HEAD
+  `0654238`, not dirty. The result matches the CLI run.
+
+### The first target: rust-lang/glob → `met`, after Hermes found the cause of one failure
+
+- **Selection, by hand:** `rust-lang/glob` (`cfa2a58`). It is pure Rust, tiny, has unit and `tests/`
+  tests, and builds on stable. It ships no `Cargo.lock`, and its dev-dependencies (`tempfile`,
+  `doc-comment`) force a fresh crate fetch through the MCP-passed proxy.
+- **Attempt 1, one `hermes -z`, 28 s:**
+  1. Hermes cloned the repo into `/workspace/targets/rust-lang__glob`.
+  2. It read panoptest's own registry for the format and wrote a one-suite `panoptest.toml`:
+     `cargo nextest run`, `parser = "nextest"`, `expect = "pass"`.
+  3. It ran the suite over MCP (`root_source: call`). The verdict was **`violated`**, 13 passed and 1
+     failed: `test::test_iteration_errors`.
+- **The cause:** the test reads `/root/*` and expects `PermissionDenied`. Its own comment says it
+  assumes "the user running this test is not root", and guest exec is uid 0.
+- **Attempt 2, 117 s:** Hermes read `get_violations` and `get_output` and the test's source, and ran
+  `id -u` (0). It named that cause itself.
+  - It added a second suite, `tests-nonroot-safe`, with `-E 'not test(test::test_iteration_errors)'` and
+    a comment giving the reason. It left the original suite unchanged.
+  - Result: **`met`, 18/18**, `root_source: call`.
+- **The host twin** (macOS, same head, Hermes's `panoptest.toml`):
+  - `tests-nonroot-safe` is `met` 18/18, which **matches**.
+  - `tests` is also `met` 18/18 on the host, because the test is `cfg(not(target_os = "macos"))`. The
+    mismatch on that suite has a known cause on each side.
+- **For S3's target selection:** tests that assume a non-root user are a failure class in this guest.
+  An exclusion suite with a stated reason is the pattern; it keeps the original suite as evidence.
+
+### Gaps and findings from S2
+
+- **Proxenos:**
+  - `/run` is `noexec`, and guest exec runs as root. Both are deliberate-looking defaults, but both
+    surprise a dev-toolchain user, so the runbook says so.
+  - `sed -i` loses the mode on virtio-fs, which is worth a check against virtiofsd's
+    `fchmod`/`fchown` handling. S5 decides whether to file it.
+  - The guest is at about 0.6× host build throughput, and its ceiling doesn't move with vCPU. Target-dir
+    I/O over virtio-fs explains only 10–15% of the gap.
+- **Hermes:** the MCP env filter drops the proxy vars, and the workaround above is config-only.
+- **panoptest** (for its own `docs/future/`, at S5):
+  - the two `kill` tests;
+  - git fixtures that inherit the global git config;
+  - verdict counts that are fail-fast partials under nextest's default profile;
+  - its provenance fixtures leak a `panoptest-prov-<name>-<pid>` dir into `$TMPDIR` on every run. They
+    are removed before they are created, never after (`src/provenance.rs:241-242`, `:405-406`). Four
+    guest runs left 28 under `/harness`, which S2 deleted, and the host held 14.

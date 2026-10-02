@@ -1,0 +1,42 @@
+# S2 first target: rust-lang/glob, cloned and configured by Hermes, run over MCP
+## 28 Hermes reply (attempt 1)
+run_id: 20261002-202441Z-394-000000
+root_source: call
+verdict: violated
+counts: {"tests": {"failed": 1, "passed": 13, "run": 14, "skipped": 0}}
+head: cfa2a58f2e44373573f657ec25b3621e44714dee
+attempts: 1
+## 28 run record
+{"verdict": {"kind": "violated", "evidence": "strong", "counts": {"tests": {"run": 14, "passed": 13, "failed": 1, "skipped": 0}}, "violations_total": 1, "violations": ["glob::test::test_iteration_errors"]}, "context": {"config_root": "/workspace/targets/rust-lang__glob", "root_source": "call", "git": {"head": "cfa2a58f2e44373573f657ec25b3621e44714dee", "branch": "master", "dirty": true, "worktree_root": "/workspace/targets/rust-lang__glob", "common_dir": "/workspace/targets/rust-lang__glob/.git"}}}
+## 29 Hermes reply (diagnosis + exclusion suite)
+cause: The failing test test::test_iteration_errors assumes a non-root user who cannot read /root, but this sandbox runs as uid 0, so glob("/root/*") returns entries instead of the expected PermissionDenied error and the assertion fails on environment, not crate behavior.
+uid: 0
+run_id: 20261002-202732Z-901-000000
+root_source: call
+verdict: met
+counts: {"tests": {"failed": 0, "passed": 18, "run": 18, "skipped": 0}}
+## 29 run record
+{"verdict": {"kind": "met", "evidence": "strong", "counts": {"tests": {"run": 18, "passed": 18, "failed": 0, "skipped": 0}}}, "context": {"config_root": "/workspace/targets/rust-lang__glob", "root_source": "call", "git": {"head": "cfa2a58f2e44373573f657ec25b3621e44714dee", "branch": "master", "dirty": true, "worktree_root": "/workspace/targets/rust-lang__glob", "common_dir": "/workspace/targets/rust-lang__glob/.git"}}, "argv": ["cargo", "nextest", "run", "--tool-config-file", "panoptest:/workspace/targets/rust-lang__glob/.panoptest/runs/20261002-202732Z-901-000000/nextest-tool.toml", "--profile", "panoptest_isolated", "-E", "not test(test::test_iteration_errors)"]}
+## panoptest.toml as Hermes left it
+schema = 1
+
+[suite.tests]
+cmd = ["cargo", "nextest", "run"]
+parser = "nextest"
+expect = "pass"
+timeout = "20m"
+description = "Run the glob crate's test suite with cargo nextest"
+
+# Excludes test::test_iteration_errors only: it asserts that reading /root/*
+# yields a PermissionDenied error, which holds only for a non-root user. This
+# sandbox runs as uid 0, so root can read /root and the test fails on
+# environment, not on crate behavior.
+[suite.tests-nonroot-safe]
+cmd = ["cargo", "nextest", "run", "-E", "not test(test::test_iteration_errors)"]
+parser = "nextest"
+expect = "pass"
+timeout = "20m"
+description = "Run the glob crate's test suite with cargo nextest, excluding the root-sensitive test_iteration_errors"
+## host twin (macOS, same head cfa2a58, same toml; test_iteration_errors is cfg(not(target_os = "macos")))
+tests {"duration_secs": 2.083440917, "verdict": {"counts": {"tests": {"failed": 0, "passed": 18, "run": 18, "skipped": 0}}, "evidence": "strong", "kind": "met"}, "root_source": "cwd"}
+tests-nonroot-safe {"duration_secs": 0.210681, "verdict": {"counts": {"tests": {"failed": 0, "passed": 18, "run": 18, "skipped": 0}}, "evidence": "strong", "kind": "met"}, "root_source": "cwd"}

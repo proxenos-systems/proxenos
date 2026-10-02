@@ -1,0 +1,40 @@
+# S2 panoptest's own suites in the guest (CLI) and over Hermes MCP
+## 17-self-tests
+{"run_id": "20261002-201352Z-269-000000", "duration_secs": 18.558916925, "tool_exit": 100, "verdict": {"counts": {"tests": {"failed": 1, "passed": 110, "run": 111, "skipped": 0}}, "evidence": "strong", "kind": "violated", "violations": ["panoptest::core::sigint_kills_group_and_leaves_no_verdict"], "violations_total": 1}, "context": {"config_root": "/workspace/panoptest", "git": {"branch": "hermes/s1", "common_dir": "/workspace/panoptest/.git", "dirty": false, "head": "06542388c07ddf712c97ff5461d7d9597a9df770", "worktree_root": "/workspace/panoptest"}, "root_source": "cwd"}}
+## 18-self-e2e
+{"run_id": "20261002-201416Z-3455-000000", "duration_secs": 12.966606798, "tool_exit": 100, "verdict": {"counts": {"tests": {"failed": 1, "passed": 7, "run": 8, "skipped": 0}}, "evidence": "strong", "kind": "violated", "violations": ["panoptest::mcp::e2e_mcp_cancel_kills_the_whole_group"], "violations_total": 1}, "context": {"config_root": "/workspace/panoptest", "git": {"branch": "hermes/s1", "common_dir": "/workspace/panoptest/.git", "dirty": false, "head": "06542388c07ddf712c97ff5461d7d9597a9df770", "worktree_root": "/workspace/panoptest"}, "root_source": "cwd"}}
+## 21-self-tests-warm
+{"run_id": "20261002-201636Z-4276-000000", "duration_secs": 2.145974752, "tool_exit": 100, "verdict": {"counts": {"tests": {"failed": 1, "passed": 110, "run": 111, "skipped": 0}}, "evidence": "strong", "kind": "violated", "violations": ["panoptest::core::sigint_kills_group_and_leaves_no_verdict"], "violations_total": 1}, "context": {"config_root": "/workspace/panoptest", "git": {"branch": "hermes/s1", "common_dir": "/workspace/panoptest/.git", "dirty": false, "head": "06542388c07ddf712c97ff5461d7d9597a9df770", "worktree_root": "/workspace/panoptest"}, "root_source": "cwd"}}
+## 20 cargo nextest run --no-fail-fast (all 146)
+        FAIL [   0.065s] (103/146) panoptest::core sigint_kills_group_and_leaves_no_verdict
+        FAIL [   0.085s] (108/146) panoptest::mcp e2e_mcp_cancel_kills_the_whole_group
+     Summary [  13.910s] 146 tests run: 144 passed, 2 failed, 0 skipped
+        FAIL [   0.065s] (103/146) panoptest::core sigint_kills_group_and_leaves_no_verdict
+        FAIL [   0.085s] (108/146) panoptest::mcp e2e_mcp_cancel_kills_the_whole_group
+error: test run failed
+## cause of the 2 failures (stdout of run 20261002-201352Z-269-000000 / -201416Z-3455-)
+## 26-mcp-test
+  MCP Servers:
+  Name             Transport                      Tools        Status    
+  ──────────────── ────────────────────────────── ──────────── ──────────
+  panoptest        /harness/.local/bin/panop...   all          ✓ enabled
+  Testing 'panoptest'...
+  Transport: stdio → /harness/.local/bin/panoptest
+  Auth: none
+  ✓ Connected (687ms)
+  ✓ Tools discovered: 8
+    cancel_run                           Cancel a run started by this server: kills the runner a...
+    get_output                           Bounded excerpt from a stored run's stdout, stderr, or ...
+    get_violations                       Page through a run's immutable violations (default 10 i...
+    list_gates                           List the named gates registered in panoptest.toml
+    list_suites                          List the suites registered in panoptest.toml
+    run_status                           State of a run (running | finished | interrupted) plus,...
+    start_gate                           Start a named gate; returns {run_id} immediately while ...
+    start_run                            Start a suite run; returns {run_id} immediately while t...
+## 27-mcp-run (Hermes reply)
+run_id: 20261002-202324Z-2407-000000
+root_source: call
+verdict: violated
+counts: {"tests": {"failed": 1, "passed": 110, "run": 111, "skipped": 0}}
+## 27 run record (meta.json)
+{"verdict": {"kind": "violated", "evidence": "strong", "counts": {"tests": {"run": 111, "passed": 110, "failed": 1, "skipped": 0}}, "violations_total": 1, "violations": ["panoptest::core::sigint_kills_group_and_leaves_no_verdict"]}, "context": {"config_root": "/workspace/panoptest", "root_source": "call", "git": {"head": "06542388c07ddf712c97ff5461d7d9597a9df770", "branch": "hermes/s1", "dirty": false, "worktree_root": "/workspace/panoptest", "common_dir": "/workspace/panoptest/.git"}}, "argv": ["cargo", "nextest", "run", "--tool-config-file", "panoptest:/workspace/panoptest/.panoptest/runs/20261002-202324Z-2407-000000/nextest-tool.toml", "--profile", "panoptest_isolated", "--locked", "-E", "not test(/^e2e_/)"]}
