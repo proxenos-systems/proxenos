@@ -370,7 +370,7 @@ resolves_to_commit() {
   [ -n "$sha" ] && [ "$(git -C "$repo" cat-file -t "$sha")" = commit ]
 }
 in_tree() { git -C "$(wt "$1")" cat-file -e "HEAD:$2"; }
-not_in_tree() { ! in_tree "$1" "$2"; }
+not_in_tree() { [ -d "$(wt "$1")" ] && ! in_tree "$1" "$2"; }
 gh_calls() { [ "$(wc -l <"$tmp/rows/$1/gh-calls" | tr -d ' ')" = "$2" ]; }
 gate_saw() { grep -Fqx -- "$2" "$tmp/rows/$1/gate"; }
 not_tracker_index() { ! grep -qx index "$tmp/rows/$1/tracker" 2>/dev/null; }
@@ -445,7 +445,7 @@ want 'the printed sha resolves to a commit' resolves_to_commit mechanical-remove
 done_row
 
 start stop-on-conflict
-run stop-on-conflict --stop-on-conflict 21 22 23
+run stop-on-conflict --keep --stop-on-conflict 21 22 23
 want_exit 3
 want_line '^#22  [0-9a-f]{12}  EJECTED'
 want_line '^#23  [0-9a-f]{12}  not previewed \(--stop-on-conflict\)'
@@ -462,7 +462,7 @@ done_row
 
 # Both add a doc and regenerate: the conflict sits inside the index block.
 start stop-on-mechanical
-run stop-on-mechanical --stop-on-conflict 31 32 23
+run stop-on-mechanical --keep --stop-on-conflict 31 32 23
 want_exit 3
 want_line '^#32  [0-9a-f]{12}  MECHANICAL'
 want_line '^#23  [0-9a-f]{12}  not previewed'
