@@ -1,0 +1,419 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# Hermetic table for wave-preview's classes and exit codes. A mktemp fixture
+# repo (its own origin, its own git config) carries a stub tracker.mjs whose
+# `index` regenerates the README blocks from the docs on disk and whose `lint`
+# refuses a stale block or a conflict marker; `gh` is PATH-shimmed to the two
+# reads the tool may make (anything else is a loud failure), and the remote
+# gate is the WAVE_PREVIEW_REMOTE_GATE seam, which records FLEET_SYNC_ROOT,
+# its args and its cwd. Each row is one way the preview could mislead: a
+# conflict classed MECHANICAL that is not, an eject that drops the rest of the
+# wave, a red that reports green, a busy box that reports a verdict, a PR the
+# queue cannot take that the preview accepts. Registered in panoptest.toml.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/wave-preview-test.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+tmp="$(cd "$tmp" && pwd -P)"
+mkdir -p "$tmp/bin" "$tmp/gh" "$tmp/rows"
+
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export GIT_CONFIG_GLOBAL="$tmp/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --global user.name 'wave-preview test'
+git config --global user.email 'test@example.invalid'
+git config --global commit.gpgsign false
+git config --global init.defaultBranch main
+git config --global advice.detachedHead false
+
+# --- fakes -------------------------------------------------------------------
+
+# gh: exactly the two reads; the PR's state file is
+# "state<TAB>isDraft<TAB>baseRefName<TAB>headRefOid<TAB>title", and a `.now`
+# file is the head the end-of-run read sees (the head moved).
+cat >"$tmp/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+echo "$*" >>"$FAKE_GH_LOG"
+case "$*" in
+  'pr view '[0-9]*' --json state,isDraft,baseRefName,headRefOid,title --jq '*)
+    cat "$FAKE_GH_STATE/$3" ;;
+  'pr view '[0-9]*' --json headRefOid --jq .headRefOid')
+    if [ -e "$FAKE_GH_STATE/$3.now" ]; then cat "$FAKE_GH_STATE/$3.now"
+    else cut -f4 "$FAKE_GH_STATE/$3"; fi ;;
+  *) echo "fake gh: unexpected call: $*" | tee -a "$FAKE_GH_LOG.unexpected" >&2; exit 99 ;;
+esac
+EOF
+cat >"$tmp/bin/fake-remote-gate" <<'EOF'
+#!/usr/bin/env bash
+{ echo "FLEET_SYNC_ROOT=${FLEET_SYNC_ROOT:-}"; echo "args=$*"; echo "pwd=$(pwd -P)"; } >"$FAKE_GATE_LOG"
+exit "${FAKE_GATE_EXIT:-0}"
+EOF
+chmod +x "$tmp/bin/gh" "$tmp/bin/fake-remote-gate"
+
+# --- fixture repo --------------------------------------------------------------
+
+repo="$tmp/repo"
+git init -q --bare "$tmp/origin.git"
+git init -q "$repo"
+git -C "$repo" remote add origin "$tmp/origin.git"
+printf '%s\n' tools/fleet/wave-preview .claude/ >>"$repo/.git/info/exclude"
+mkdir -p "$repo/tools/fleet" "$repo/tools/tracker" "$repo/tools/evidence" "$repo/scripts" \
+  "$repo/docs/future" "$repo/docs/decisions" "$repo/src"
+cp "$here/wave-preview" "$repo/tools/fleet/wave-preview"
+
+cat >"$repo/tools/tracker/tracker.mjs" <<'EOF'
+// Stub: `index` renders one row per NNNN-*.md between the markers; `lint`
+// refuses a stale block, a conflict marker, or a LINT_RED file.
+import { readdirSync, readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs';
+const B = '<!-- tracker:index:begin -->', E = '<!-- tracker:index:end -->';
+const cmd = process.argv[2];
+if (process.env.TRACKER_STUB_LOG) appendFileSync(process.env.TRACKER_STUB_LOG, `${cmd}\n`);
+const render = (d) => [B, '| doc |', '|---|',
+  ...readdirSync(d).filter((f) => /^\d{4}-.*\.md$/.test(f)).sort().map((f) => `| ${f} |`), E].join('\n');
+let bad = 0;
+for (const d of ['docs/future', 'docs/decisions']) {
+  const p = `${d}/README.md`, cur = readFileSync(p, 'utf8');
+  const b = cur.indexOf(B), e = cur.indexOf(E);
+  const next = cur.slice(0, b) + render(d) + cur.slice(e + E.length);
+  if (cmd === 'index') {
+    if (next !== cur) writeFileSync(p, next);
+    console.log(`${p}: ${next !== cur ? 'regenerated' : 'unchanged'}`);
+  } else if (cmd === 'lint') {
+    if (/^(<<<<<<<|>>>>>>>)/m.test(cur)) { console.log(`${p}: conflict markers`); bad = 1; }
+    else if (next !== cur) { console.log(`${p}: stale index`); bad = 1; }
+  }
+}
+if (cmd === 'lint') {
+  if (existsSync('LINT_RED')) { console.log('LINT_RED present'); bad = 1; }
+  console.log(bad ? 'stub lint: findings' : 'stub lint OK');
+  process.exit(bad);
+}
+EOF
+echo "console.log('stub evidence OK');" >"$repo/tools/evidence/evidence.mjs"
+cat >"$repo/scripts/gate.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "pwd=$(pwd -P) args=$*" >"${FAKE_LOCAL_GATE_LOG:-/dev/null}"
+EOF
+chmod +x "$repo/scripts/gate.sh"
+printf '# Changelog\n\n## Unreleased\n\n### Added\n\n### Fixed\n\n- old entry\n\n## 0.1.0\n\n- first\n' \
+  >"$repo/CHANGELOG.md"
+printf 'one\ntwo\nthree\n' >"$repo/src/a.txt"
+echo '# 0001 a' >"$repo/docs/future/0001-a.md"
+echo '# 0001 x' >"$repo/docs/decisions/0001-x.md"
+for d in future decisions; do
+  printf '# %s\n\nProse line.\n\n<!-- tracker:index:begin -->\n<!-- tracker:index:end -->\n\nTrailing prose.\n' \
+    "$d" >"$repo/docs/$d/README.md"
+done
+(cd "$repo" && node tools/tracker/tracker.mjs index >/dev/null)
+git -C "$repo" add -A
+git -C "$repo" commit -q -m base
+git -C "$repo" push -q origin main
+base="$(git -C "$repo" rev-parse HEAD)"
+
+# mkpr <n> <state> <isDraft> <baseRefName> <edit>: a PR head off main, pushed
+# to refs/pull/<n>/head, with its gh state file.
+mkpr() {
+  git -C "$repo" checkout -q -b "pr$1" "$base"
+  (cd "$repo" && eval "$5")
+  git -C "$repo" add -A
+  git -C "$repo" commit -q -m "pr $1"
+  git -C "$repo" push -q origin "HEAD:refs/pull/$1/head"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$2" "$3" "$4" "$(git -C "$repo" rev-parse HEAD)" "PR $1" >"$tmp/gh/$1"
+  git -C "$repo" checkout -q main
+}
+sha() { cut -f4 "$tmp/gh/$1"; }
+reindex='node tools/tracker/tracker.mjs index >/dev/null'
+line2() { printf 'one\n%s\nthree\n' "$1" >src/a.txt; }
+added() { sed -i.bak "s/^### Added\$/### Added\\
+\\
+- $1/" CHANGELOG.md && rm CHANGELOG.md.bak; }
+mkpr 11 OPEN false main 'echo b >src/b.txt'
+mkpr 12 OPEN false main 'echo c >src/c.txt'
+mkpr 21 OPEN false main 'line2 two-21'
+mkpr 22 OPEN false main 'line2 two-22'
+mkpr 23 OPEN false main 'echo d >src/d.txt'
+mkpr 31 OPEN false main "echo '# 0002 b' >docs/future/0002-b.md && $reindex"
+mkpr 32 OPEN false main "echo '# 0003 c' >docs/future/0003-c.md && $reindex"
+mkpr 41 OPEN false main "sed -i.bak 's/^Prose line.\$/Prose 41./' docs/future/README.md && rm docs/future/README.md.bak"
+mkpr 42 OPEN false main "sed -i.bak 's/^Prose line.\$/Prose 42./' docs/future/README.md && rm docs/future/README.md.bak"
+mkpr 51 OPEN false main 'added "feature 51"'
+mkpr 52 OPEN false main 'added "feature 52"'
+mkpr 61 OPEN false main "sed -i.bak 's/^- old entry\$/- old entry (61)/' CHANGELOG.md && rm CHANGELOG.md.bak"
+mkpr 62 OPEN false main "sed -i.bak 's/^- old entry\$/- old entry (62)/' CHANGELOG.md && rm CHANGELOG.md.bak"
+mkpr 71 OPEN true main 'echo e >src/e.txt'
+mkpr 72 CLOSED false main 'echo f >src/f.txt'
+mkpr 73 OPEN false release 'echo g >src/g.txt'
+mkpr 81 OPEN false main 'echo red >LINT_RED'
+mkpr 91 OPEN false main 'echo h >src/h.txt'
+echo 0123456789abcdef0123456789abcdef01234567 >"$tmp/gh/91.now"
+
+# --- rows --------------------------------------------------------------------
+
+# run <row> <args...>: the tool from the fixture's main checkout, with the
+# preview worktree pinned to .claude/worktrees/<row>.
+run() {
+  local name="$1" d pid killer status; shift
+  d="$tmp/rows/$name"; mkdir -p "$d"; : >"$d/gh-calls"
+  (cd "$repo" && PATH="$tmp/bin:$PATH" FAKE_GH_STATE="$tmp/gh" FAKE_GH_LOG="$d/gh-calls" \
+    FAKE_GATE_LOG="$d/gate" FAKE_GATE_EXIT="${FAKE_GATE_EXIT:-0}" \
+    FAKE_LOCAL_GATE_LOG="$d/local-gate" TRACKER_STUB_LOG="$d/tracker" \
+    WAVE_PREVIEW_REMOTE_GATE="$tmp/bin/fake-remote-gate" \
+    WAVE_PREVIEW_WORKTREE="$repo/.claude/worktrees/$name" \
+    exec "$repo/tools/fleet/wave-preview" "$@") >"$d/out" 2>&1 &
+  pid=$!
+  # A tool that never finishes is a failed row, not a hung table. The killer
+  # gets no stdout, so its orphaned sleep cannot hold a reader's pipe open.
+  ( sleep 60; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+  killer=$!
+  wait "$pid"; status=$?
+  kill "$killer" 2>/dev/null; wait "$killer" 2>/dev/null
+  echo "$status" >"$d/status"
+}
+wt() { echo "$repo/.claude/worktrees/$1"; }
+
+fails=0 cur="" errs=""
+start() { cur="$1" errs=""; }
+miss() { errs="${errs}    - $1"$'\n'; }
+want_exit() { local s; s="$(cat "$tmp/rows/$cur/status")"; [ "$s" = "$1" ] || miss "exit $s, expected $1"; }
+want_out() { grep -Fq -- "$1" "$tmp/rows/$cur/out" || miss "output lacks: $1"; }
+want_line() { grep -Eq -- "$1" "$tmp/rows/$cur/out" || miss "no output line matches: $1"; }
+want_no_out() { ! grep -Fq -- "$1" "$tmp/rows/$cur/out" || miss "output has: $1"; }
+want() { local what="$1"; shift; "$@" >/dev/null 2>&1 || miss "$what"; }
+done_row() {
+  # Every row: the tool made no gh call outside the read allow-list.
+  if [ -s "$tmp/rows/$cur/gh-calls.unexpected" ]; then
+    miss "gh call outside the allow-list: $(cat "$tmp/rows/$cur/gh-calls.unexpected")"
+  fi
+  if [ -z "$errs" ]; then printf 'PASS  %s\n' "$cur"; return; fi
+  fails=$((fails + 1))
+  printf 'FAIL  %s\n%s' "$cur" "$errs"
+  sed 's/^/    | /' "$tmp/rows/$cur/out"
+}
+absent() { [ ! -e "$1" ]; }
+present() { [ -e "$1" ]; }
+same() { [ "$1" = "$2" ]; }
+not_listed() { ! git -C "$repo" worktree list --porcelain | grep -Fqx "worktree $1"; }
+in_tree() { git -C "$(wt "$1")" cat-file -e "HEAD:$2"; }
+not_in_tree() { ! in_tree "$1" "$2"; }
+gh_calls() { [ "$(wc -l <"$tmp/rows/$1/gh-calls" | tr -d ' ')" = "$2" ]; }
+gate_saw() { grep -Fqx -- "$2" "$tmp/rows/$1/gate"; }
+not_tracker_index() { ! grep -qx index "$tmp/rows/$1/tracker" 2>/dev/null; }
+every_eject_not_gated() {
+  local ej; ej="$(grep -E '^#[0-9]+  [0-9a-f]{12}  EJECTED' "$tmp/rows/$1/out")"
+  [ -n "$ej" ] && ! grep -vFq 'EJECTED — NOT GATED — semantic conflicts unknown until it takes main' <<<"$ej"
+}
+before() { # before <row> <file> <a> <b>: line a precedes line b, and no markers
+  local f; f="$(wt "$1")/$2"
+  ! grep -Eq '^(<<<<<<<|=======|>>>>>>>)' "$f" \
+    && [ "$(grep -Fnx -- "$3" "$f" | cut -d: -f1)" -lt "$(grep -Fnx -- "$4" "$f" | cut -d: -f1)" ]
+}
+
+start clean-wave
+run clean-wave 11 12
+want_exit 0
+want_line '^#11  [0-9a-f]{12}  clean  step '
+want_line '^#12  [0-9a-f]{12}  clean  step '
+want_out 'verdict   exit 0 — green'
+want 'FLEET_SYNC_ROOT is the preview worktree' gate_saw clean-wave "FLEET_SYNC_ROOT=$(wt clean-wave)"
+want 'the gate ran from the main checkout' gate_saw clean-wave "pwd=$repo"
+want 'the gate ran fast' gate_saw clean-wave 'args=fast'
+want 'a green run removes the worktree' absent "$(wt clean-wave)"
+want 'a green run unregisters the worktree' not_listed "$(wt clean-wave)"
+want 'two reads per PR (pin + end check)' gh_calls clean-wave 4
+done_row
+
+start keep
+run keep --keep 11 12
+want_exit 0
+want '--keep keeps the worktree' present "$(wt keep)"
+want_out "worktree  kept at $(wt keep)"
+done_row
+
+# #22 rewrites the line #21 rewrote: ejected, and #23 still merges after it.
+start textual-conflict
+run textual-conflict 21 22 23
+want_exit 3
+want_line '^#21  [0-9a-f]{12}  clean'
+want_line '^#22  [0-9a-f]{12}  EJECTED — NOT GATED — semantic conflicts unknown until it takes main'
+want_out 'src/a.txt (not a mechanical class)'
+want_line '^#23  [0-9a-f]{12}  clean  step '
+want_out 'Enqueue #22 after #21 lands, then take main and re-preview.'
+want 'the PR after the eject is in the tree' in_tree textual-conflict src/d.txt
+want 'the gate still ran' present "$tmp/rows/textual-conflict/gate"
+want 'a conflict keeps the worktree' present "$(wt textual-conflict)"
+done_row
+
+start stop-on-conflict
+run stop-on-conflict --stop-on-conflict 21 22 23
+want_exit 3
+want_line '^#22  [0-9a-f]{12}  EJECTED'
+want_line '^#23  [0-9a-f]{12}  not previewed \(--stop-on-conflict\)'
+want 'no PR after the stop is merged' not_in_tree stop-on-conflict src/d.txt
+want 'no gate after the stop' absent "$tmp/rows/stop-on-conflict/gate"
+done_row
+
+# Both add a doc and regenerate: the conflict sits inside the index block.
+start index-conflict
+run index-conflict 31 32
+want_exit 3
+want_line '^#32  [0-9a-f]{12}  MECHANICAL  step '
+want_out 'docs/future/README.md (index block only)'
+want 'tracker.mjs index was called' grep -qx index "$tmp/rows/index-conflict/tracker"
+want 'both rows, in order, no markers' before index-conflict docs/future/README.md '| 0002-b.md |' '| 0003-c.md |'
+want_out 'lint      green'
+want_out 'Enqueue #32 after #31 lands, then take main and resolve as previewed.'
+done_row
+
+start index-markers-outside
+run index-markers-outside 41 42
+want_exit 3
+want_line '^#42  [0-9a-f]{12}  EJECTED — NOT GATED'
+want_out 'docs/future/README.md (conflict outside the tracker:index block)'
+want 'the index was not regenerated' not_tracker_index index-markers-outside
+done_row
+
+start changelog-union
+run changelog-union 51 52
+want_exit 3
+want_line '^#52  [0-9a-f]{12}  MECHANICAL  step '
+want_out 'CHANGELOG.md (both-added: union)'
+want 'ours then theirs, no markers' before changelog-union CHANGELOG.md '- feature 51' '- feature 52'
+done_row
+
+start changelog-nonempty-base
+run changelog-nonempty-base 61 62
+want_exit 3
+want_line '^#62  [0-9a-f]{12}  EJECTED — NOT GATED'
+want_out 'CHANGELOG.md (a hunk with a non-empty diff3 base)'
+done_row
+
+# The line itself carries the warning, wherever an eject is reported.
+start ejected-line-says-not-gated
+run ejected-line-says-not-gated --gate none 61 62
+want_exit 3
+want 'every EJECTED line says NOT GATED' every_eject_not_gated ejected-line-says-not-gated
+want_out '#62: EJECTED, NOT GATED — semantic conflicts unknown until it takes main.'
+done_row
+
+start draft
+run draft 11 71
+want_exit 2
+want_out '#71 is a draft'
+want 'no worktree for a refused wave' absent "$(wt draft)"
+done_row
+
+start closed
+run closed 72
+want_exit 2
+want_out '#72 is CLOSED, not OPEN'
+done_row
+
+start non-main-base
+run non-main-base 73
+want_exit 2
+want_out "#73 is based on 'release', not main"
+done_row
+
+start head-moved
+run head-moved 91
+want_exit 2
+want_out 'HEAD MOVED since the pin'
+want_out "#91: pinned $(sha 91 | cut -c1-12), now 0123456789ab"
+done_row
+
+start approved-pin-mismatch
+run approved-pin-mismatch 11=0000000
+want_exit 2
+want_out 'it moved since approval'
+done_row
+
+start replay-without-base
+run replay-without-base --replay "11=$(sha 11)"
+want_exit 2
+want_out '--replay needs --base SHA'
+done_row
+
+start replay-unpinned
+run replay-unpinned --replay --base "$base" "11=$(sha 11)" 12
+want_exit 2
+want_out '#12 is unpinned'
+done_row
+
+start replay-sha-absent
+run replay-sha-absent --replay --base "$base" 11=0123456789abcdef0123
+want_exit 2
+want_out 'is not a commit in this clone'
+done_row
+
+start base-without-replay
+run base-without-replay --base "$base" 11
+want_exit 2
+want_out '--base needs --replay'
+done_row
+
+start replay-green
+run replay-green --replay --base "$base" "11=$(sha 11)" "12=$(sha 12)"
+want_exit 0
+want_out '== wave-preview REPLAY =='
+want 'replay makes no gh call' gh_calls replay-green 0
+done_row
+
+start gate-red-with-conflict
+FAKE_GATE_EXIT=1 run gate-red-with-conflict 21 22
+want_exit 1
+want_out 'gate      remote fast RED (exit 1)'
+done_row
+
+start gate-busy
+FAKE_GATE_EXIT=75 run gate-busy 11 12
+want_exit 75
+want_out 'gate      remote fast BUSY (exit 75)'
+want 'a busy box keeps the worktree' present "$(wt gate-busy)"
+done_row
+
+start lint-red
+run lint-red 81
+want_exit 1
+want_out 'lint      RED (exit 1)'
+want_out '  | LINT_RED present'
+done_row
+
+start existing-worktree
+mkdir -p "$(wt existing-worktree)"; echo keep >"$(wt existing-worktree)/sentinel"
+run existing-worktree 11
+want_exit 2
+want_out 'already exists'
+want 'the existing path is untouched' grep -qx keep "$(wt existing-worktree)/sentinel"
+want 'nothing registered there' not_listed "$(wt existing-worktree)"
+done_row
+
+start local-gate
+run local-gate --gate local 11
+want_exit 0
+want 'scripts/gate.sh fast ran inside the worktree' grep -Fqx "pwd=$(wt local-gate) args=fast" "$tmp/rows/local-gate/local-gate"
+want 'no remote gate' absent "$tmp/rows/local-gate/gate"
+done_row
+
+start gate-none
+run gate-none --gate none 11
+want_exit 0
+want_out 'gate      not run (--gate none)'
+want 'no remote gate' absent "$tmp/rows/gate-none/gate"
+want 'no local gate' absent "$tmp/rows/gate-none/local-gate"
+done_row
+
+# The instrument: the fake refuses a write loudly, so the per-row
+# allow-list check above can fail.
+start fake-gh-refuses-a-write
+d="$tmp/rows/fake-gh-refuses-a-write"; mkdir -p "$d"; : >"$d/out"
+PATH="$tmp/bin:$PATH" FAKE_GH_STATE="$tmp/gh" FAKE_GH_LOG="$d/calls" gh pr merge 11 --merge >"$d/out" 2>&1
+echo $? >"$d/status"
+want_exit 99
+want 'the refusal is recorded' grep -Fq 'unexpected call: pr merge 11 --merge' "$d/calls.unexpected"
+done_row
+
+if [ "$fails" -ne 0 ]; then echo "test-wave-preview: $fails row(s) FAILED"; exit 1; fi
+echo 'test-wave-preview: every row PASSED'
