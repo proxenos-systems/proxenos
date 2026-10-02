@@ -529,12 +529,25 @@ pub(crate) fn validate_guest_mount_paths(mounts: &[crate::Mount]) -> Result<(), 
 /// "values must be whitespace-free, which the backend's cmdline carry already
 /// requires" — and no backend enforced it.
 ///
+/// The same line has a SECOND reader: the guest kernel's own `next_arg`, which
+/// splits by BYTE on its Latin-1 `isspace` (0x09–0x0D, 0x20 and 0xA0 — `_S` at
+/// 160 in `lib/ctype.c`) and honours `"` as a quote. 0xA0 sits inside many
+/// characters' UTF-8 (`à` is C3 A0), so `X=aàlsm=capability` is one token to
+/// the entrypoint and a clean `lsm=capability` to the kernel (Landlock left
+/// out of the guest's LSM list); a `"` joins every token after it, so the VM
+/// does not boot (#459's Linux review, lens 2).
+///
 /// Rules:
 /// - `name` matches the POSIX environment-variable grammar
 ///   `[A-Za-z_][A-Za-z0-9_]*`, which excludes `=` and every separator.
-/// - neither `name` nor `value` contains whitespace or a control character.
-///   Whitespace is `char::is_whitespace`, i.e. the UNICODE set the guest's
+/// - `value` contains no whitespace and no control character. Whitespace is
+///   `char::is_whitespace`, i.e. the UNICODE set the guest's
 ///   `split_whitespace` actually splits on — not just ASCII.
+/// - `value` contains no `"`, and no character whose UTF-8 holds a byte the
+///   kernel's `isspace` accepts ([`holds_a_kernel_space_byte`]). This is the
+///   byte rule, not ASCII-only: a literal is user text (`GIT_AUTHOR_NAME=José`
+///   is legitimate), and the byte set is exactly the kernel's tokenizer, so it
+///   closes the forgery without refusing text the kernel reads whole.
 ///
 /// The container tier is unaffected: `split_env` puts literals in the OCI
 /// process env, which is a length-prefixed vector, not a whitespace-split
@@ -562,7 +575,35 @@ pub(crate) fn validate_cmdline_env_literal(name: &str, value: &str) -> Result<()
             name,
         ));
     }
+    if value.contains('"') {
+        return Err(refuse(
+            "value contains '\"', the guest kernel's quoting character, which would join \
+             every token after it (the VM would not boot)",
+            name,
+        ));
+    }
+    if let Some(c) = value.chars().find(|c| holds_a_kernel_space_byte(*c)) {
+        return Err(refuse(
+            &format!(
+                "value contains U+{:04X}, whose UTF-8 holds byte 0xA0, a space to the guest \
+                 kernel's command-line parser, so it would forge a separate token",
+                u32::from(c)
+            ),
+            name,
+        ));
+    }
     Ok(())
+}
+
+/// Whether `c`'s UTF-8 holds a byte the guest kernel's command-line parser
+/// splits on: its `isspace` over the Latin-1 ctype table, 0x09–0x0D, 0x20 and
+/// 0xA0. The ASCII ones are already whitespace to Rust; 0xA0 is also a UTF-8
+/// continuation byte (`à` C3 A0, `Ġ` C4 A0, …).
+fn holds_a_kernel_space_byte(c: char) -> bool {
+    let mut utf8 = [0u8; 4];
+    c.encode_utf8(&mut utf8)
+        .bytes()
+        .any(|byte| matches!(byte, 0x09..=0x0d | 0x20 | 0xa0))
 }
 
 /// Refuse a guest kernel command line longer than `ceiling` — the bytes the
@@ -760,6 +801,15 @@ mod tests {
             "x\u{2028}y",
             // Control characters can terminate or corrupt the line.
             "x\0y",
+            // The guest KERNEL's byte-wise `isspace`: 0xA0 inside UTF-8, as
+            // the second byte (`à` C3 A0, `Ġ` C4 A0) or the third (U+08A0,
+            // E0 A2 A0).
+            "x\u{e0}lsm=capability",
+            "x\u{120}y",
+            "x\u{8a0}y",
+            // The kernel's quoting character.
+            "a\"b",
+            "\"",
         ] {
             assert!(
                 validate_cmdline_env_literal("SAFE_NAME", hostile).is_err(),
@@ -791,6 +841,11 @@ mod tests {
             ("PROXENOS_LANDLOCK_RW_PATHS", "/tmp:/workspace:/home/agent"),
             ("_LEADING_UNDERSCORE", ""),
             ("ANTHROPIC_BASE_URL", "http://proxenos.broker:8645/v1"),
+            // Non-ASCII text whose UTF-8 holds no 0xA0 byte: the kernel reads
+            // it whole, so it stays admitted (the byte rule, not ASCII-only).
+            ("GIT_AUTHOR_NAME", "José"),
+            ("GREETING", "naïve-日本語"),
+            ("SINGLE_QUOTED", "it's"),
         ] {
             assert!(
                 validate_cmdline_env_literal(name, value).is_ok(),

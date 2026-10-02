@@ -37,6 +37,21 @@ it. The commit that bumps the workspace version moves those entries under a new
   `/dev/shm`, say) elsewhere. A recipe stored earlier with such a path still
   lists, but will not launch until it is registered again with a plain path.
 
+- **A literal env value can no longer forge a guest kernel parameter, or
+  stop a VM from booting.** On the VM tiers (Firecracker, macOS, Windows)
+  each literal env entry rides the guest's kernel command line. Values with
+  whitespace or control characters were already refused, but the guest
+  kernel reads the line byte by byte, and treats byte 0xA0 as a space and
+  `"` as a quote. A value holding `à` (whose second byte is 0xA0) could add
+  a kernel parameter such as `lsm=…`; a value holding `"` merged every
+  token after it, and the VM did not boot. Sandbox create now refuses, on
+  the VM tiers, a literal value holding a `"` or any character whose UTF-8
+  holds byte 0xA0; other non-ASCII text (`José`, `日本語`) is still
+  accepted. The refusal is a `bad_request` naming the entry, never the
+  value. The container tier is unaffected. What to do: nothing, unless a
+  recipe's `extra_env` or a script's env carries such a value; pass it
+  through a file or a credential instead.
+
 ## 0.28.1 — 2026-10-01
 
 ### Fixed

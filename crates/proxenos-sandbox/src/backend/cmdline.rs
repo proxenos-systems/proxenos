@@ -840,6 +840,120 @@ mod tests {
         }
     }
 
+    /// The guest kernel's own tokenizer, `next_arg` in `lib/cmdline.c`: it
+    /// skips `isspace` bytes, then reads an argument up to the next `isspace`
+    /// byte outside double quotes, and a `"` anywhere toggles the quote. Its
+    /// `isspace` is the Latin-1 ctype table's: 0x09–0x0D, 0x20 and 0xA0 (`_S`
+    /// at 160, read on odin's 7.2.5 tree).
+    fn kernel_next_args(line: &str) -> Vec<String> {
+        let space = |byte: u8| matches!(byte, 0x09..=0x0d | 0x20 | 0xa0);
+        let bytes = line.as_bytes();
+        let mut args = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            while i < bytes.len() && space(bytes[i]) {
+                i += 1;
+            }
+            if i == bytes.len() {
+                break;
+            }
+            let start = i;
+            let mut in_quote = false;
+            while i < bytes.len() && (in_quote || !space(bytes[i])) {
+                if bytes[i] == b'"' {
+                    in_quote = !in_quote;
+                }
+                i += 1;
+            }
+            args.push(String::from_utf8_lossy(&bytes[start..i]).into_owned());
+        }
+        args
+    }
+
+    /// R24, revisited (#459's Linux review, lens 2, and this PR's
+    /// adversarial pass). R24 refused a literal holding Unicode whitespace or
+    /// a control character, which is what the ENTRYPOINT splits on. The guest
+    /// KERNEL tokenizes the same line by byte: 0xA0 inside a character's UTF-8
+    /// (`à` is C3 A0) is a space to it, so `X=aàlsm=capability` hands the
+    /// kernel a clean `lsm=capability` argument (Landlock left out of the
+    /// guest's LSM list); and `"` opens a quote that swallows every token
+    /// after it (the run dir's tmpfs, Firecracker's appended devices), so the
+    /// VM does not boot. The instrument reads both off the assembled line; the
+    /// door, `guest_env_literals` on every VM shape, must refuse them typed.
+    #[test]
+    fn a_literal_the_guest_kernel_would_split_or_quote_is_refused() {
+        let tokens = vec![super::super::guest_run_dir_tmpfs_token(0)];
+        // Every row is judged before the test fails, so a red run shows each
+        // instrument holding and each admitted row.
+        let mut admitted: Vec<String> = Vec::new();
+        let rows: [(&str, &str); 4] = [
+            ("a\u{e0}lsm=capability", "0xA0"),
+            ("x\u{120}lsm=capability", "0xA0"),
+            ("a\"b", "quoting"),
+            ("\"", "quoting"),
+        ];
+        for (value, rule) in rows {
+            let literal = format!("X={value}");
+            for shape in [
+                GuestCmdlineShape::Firecracker,
+                GuestCmdlineShape::MacOsVm,
+                GuestCmdlineShape::WindowsVm,
+            ] {
+                let line = assemble_guest_cmdline(
+                    shape,
+                    SandboxId(uuid::Uuid::max()),
+                    &"ff".repeat(32),
+                    std::slice::from_ref(&literal),
+                    &tokens,
+                )
+                .unwrap();
+                let ours: Vec<&str> = line.split_whitespace().collect();
+                let kernels = kernel_next_args(&line);
+                assert!(
+                    ours.contains(&format!("proxenos.env.0={literal}").as_str()),
+                    "instrument: the entrypoint reads the literal as one token in {line:?}"
+                );
+                if rule == "0xA0" {
+                    assert!(
+                        kernels.iter().any(|arg| arg == "lsm=capability"),
+                        "instrument: {shape:?}'s kernel must see a forged `lsm=capability` in \
+                         {kernels:?}"
+                    );
+                } else {
+                    assert!(
+                        ours.iter().any(|t| t.starts_with("proxenos.tmpfs.0="))
+                            && !kernels
+                                .iter()
+                                .any(|arg| arg.starts_with("proxenos.tmpfs.0=")),
+                        "instrument: {shape:?}'s kernel must lose the run-dir token inside the \
+                         quote: {kernels:?}"
+                    );
+                }
+
+                let spec = SandboxSpec {
+                    env: vec![EnvEntry {
+                        name: "X".into(),
+                        value: EnvValue::Literal(value.into()),
+                    }],
+                    ..spec_with_mounts(Vec::new())
+                };
+                match guest_kernel_cmdline(shape, &spec, GuestChannels::default()) {
+                    Err(SandboxError::InvalidLimits(message)) if message.contains(rule) => {
+                        assert!(!message.contains("lsm=capability"), "never echo the value");
+                    }
+                    other => {
+                        admitted.push(format!("{shape:?} {value:?} (wants {rule}): {other:?}"))
+                    }
+                }
+            }
+        }
+        assert!(
+            admitted.is_empty(),
+            "every row must be refused typed, naming its rule; admitted:\n{}",
+            admitted.join("\n")
+        );
+    }
+
     /// The agent channel's env appears exactly once even when the spec
     /// carries a colliding entry (retain-then-push).
     #[test]
