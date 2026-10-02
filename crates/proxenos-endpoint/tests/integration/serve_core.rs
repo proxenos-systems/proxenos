@@ -340,7 +340,9 @@ async fn saturated_fast_rejects_but_budget_zero_never_does() {
 /// `serde_json::Value: IndexMut<&str>` panics for every non-object except
 /// `Null`. The panic unwound the spawned `serve_inference_conn`; the supervisor
 /// reap only warn-logs it, so each malformed request dropped one request and
-/// left one zombie registration until the QUIC idle timeout.
+/// left one zombie registration that nothing reaped: the QUIC idle timeout
+/// never fires on a reachable peer (iroh's transport keepalive), and before
+/// 0.28.1 the requester never closed its side either.
 ///
 /// `null` is included as the non-panicking sibling — `IndexMut` would have
 /// silently PROMOTED it to an object, so pre-fix it produced a forwarded

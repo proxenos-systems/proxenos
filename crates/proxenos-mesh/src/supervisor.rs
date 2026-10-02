@@ -468,9 +468,10 @@ pub(crate) enum Event {
     /// [`crate::InferenceClient`] sends these): the loop owns the mint (the
     /// `A2aCall` discipline — the capability key never leaves it) and spawns
     /// the dial leg; the leg registers the connection
-    /// (`ConnKind::Inference`, sweep-covered) and hands `(envelope, stream)`
-    /// back through the oneshot. **The loop never pumps inference bytes** —
-    /// the pump runs on the client caller's task.
+    /// (`ConnKind::Inference`, sweep-covered) and hands `(envelope, stream,
+    /// conn)` back through the oneshot — `conn` closes the connection when
+    /// the request ends. **The loop never pumps inference bytes** — the pump
+    /// runs on the client caller's task.
     InferenceDial {
         peer_device_uuid: String,
         grant_payload: Vec<u8>,
@@ -493,6 +494,11 @@ pub(crate) enum Event {
     /// `ConnKind::Inference` — the sweep covers the outbound direction
     /// exactly like the inbound one.
     InferenceOutbound { conn: Arc<dyn MeshConn> },
+    /// The count of registered `ConnKind::Inference` connections, both
+    /// directions — the leak instrument behind
+    /// [`crate::InferenceClient::registered_connections`] (test builds only).
+    #[cfg(any(test, feature = "test-registry-count"))]
+    InferenceConnCount { reply: oneshot::Sender<usize> },
     /// An outbound ssh dial (gortyn/2.1 P2-2 — the daemon's
     /// [`crate::SshClient`] sends these): loop-owned resolution is the
     /// membership lookup plus the address half of the mint with NO mint —
@@ -2811,7 +2817,8 @@ impl SupervisorCore {
                     .spawn(keepalive::watcher(conn, key, self.tx.clone()));
             }
             // An OUTBOUND inference connection: the watcher keeps registry
-            // cleanup uniform; the dial leg's pump owns the stream.
+            // cleanup uniform; the dial leg's pump owns the stream and
+            // closes the connection when its one request ends.
             Serving::Nothing => {
                 self.tasks
                     .spawn(keepalive::watcher(conn, key, self.tx.clone()));
@@ -2832,6 +2839,7 @@ impl SupervisorCore {
                     conn,
                     handler,
                     self.authorized.clone(),
+                    inference::IDLE_CONNECTION_LINGER,
                 ));
             }
             Serving::Coord(state) => {
@@ -2976,8 +2984,9 @@ impl SupervisorCore {
                         reason: String::from_utf8_lossy(&reason).into_owned(),
                     },
                     CloseCause::Transport(e) => Input::TransportError(e),
-                    // We closed it outside a teardown path (endpoint drop):
-                    // fold into the local-shutdown shape.
+                    // We closed it outside a teardown path (endpoint drop,
+                    // or an inference connection's request-scoped close on
+                    // either side): fold into the local-shutdown shape.
                     CloseCause::Local => Input::LocalShutdown,
                 };
                 self.terminate(key, input, None);
@@ -3133,6 +3142,16 @@ impl SupervisorCore {
             }
             Event::InferenceOutbound { conn } => {
                 self.register(conn, Direction::WeDialed);
+            }
+            #[cfg(any(test, feature = "test-registry-count"))]
+            Event::InferenceConnCount { reply } => {
+                let count = self
+                    .registry
+                    .values()
+                    .flatten()
+                    .filter(|c| c.kind == ConnKind::Inference)
+                    .count();
+                let _ = reply.send(count);
             }
             Event::SshDial {
                 peer_device_uuid,
@@ -14414,6 +14433,558 @@ mod tests {
                     prop_assert_eq!(set_epoch, max_epoch);
                 }
             }
+        }
+    }
+
+    /// Request-scoped inference connections (2026-10-01). Every request used
+    /// to leave one registered connection open on BOTH seats: the dial leg
+    /// dropped its handle without closing, the serving loop waited for a
+    /// second stream that never came, and iroh's transport keepalive kept
+    /// the idle timeout from ever reaping it. Two real supervisors over
+    /// loopback: A dials, B serves a scripted handler whose `pool_id` names
+    /// the request's exit path.
+    mod inference_lifecycle {
+        use super::*;
+        use crate::coord::{read_frame, write_frame};
+        use crate::inference::{
+            InfChunk, InfEnd, InfFrame, InfHeader, InferenceClient, InferenceOutcome,
+            RemoteInferenceRequest, inf_frame, serve_inference_conn,
+        };
+        use proptest::prelude::*;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const A_UUID: &str = "00000000-0000-4000-8000-0000000000e1";
+        const B_UUID: &str = "00000000-0000-4000-8000-0000000000e2";
+        const CLEAN_BODY: &[u8] = b"data: one\n\ndata: two\n\ndata: [DONE]\n\n";
+        /// Spans two outbound frames (the 1 MiB `CHUNK_BYTES`), so the clean
+        /// end proves the close waits for a multi-frame body's last byte.
+        const BIG_LEN: usize = 3 * 1024 * 1024 / 2;
+        /// How long the abandoning caller waits — well past a loopback dial
+        /// and header write, far short of the scripted stall.
+        const ABANDON_AFTER: Duration = Duration::from_millis(300);
+        /// The dialing seat's own close, as its `conn_closed` line names it
+        /// (a non-teardown local close folds into `local_shutdown`).
+        const DIALER_CLOSE: &str = "local_shutdown";
+        /// The serving seat's view of the requester's close.
+        const SERVER_SEES: &str = r#"peer_closed(code=0, reason="inference-done")"#;
+
+        /// Every way a request can end.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Exit {
+            /// A multi-chunk body read through `InfEnd`.
+            Clean,
+            /// A body larger than one frame, read through `InfEnd`.
+            Big,
+            /// `InfRefused` before the header (the saturation refusal).
+            Refused,
+            /// The upstream fails mid-body: the stream ends without `InfEnd`.
+            Truncated,
+            /// The caller drops the reply's body after the first chunk while
+            /// the upstream is still producing.
+            Cancelled,
+            /// The caller gives up before the header (drops the future).
+            Abandoned,
+        }
+
+        impl Exit {
+            const ALL: [Exit; 6] = [
+                Exit::Clean,
+                Exit::Big,
+                Exit::Refused,
+                Exit::Truncated,
+                Exit::Cancelled,
+                Exit::Abandoned,
+            ];
+
+            fn pool(self) -> &'static str {
+                match self {
+                    Exit::Clean => "clean",
+                    Exit::Big => "big",
+                    Exit::Refused => "refused",
+                    Exit::Truncated => "truncated",
+                    Exit::Cancelled => "cancelled",
+                    Exit::Abandoned => "abandoned",
+                }
+            }
+        }
+
+        /// The serving seat's handler: the request's `pool_id` picks the
+        /// outcome. `cancelled_upstreams` counts held bodies whose receiver
+        /// the serving loop dropped — the serving half of the cancel.
+        struct Scripted {
+            cancelled_upstreams: Arc<AtomicUsize>,
+        }
+
+        #[async_trait::async_trait]
+        impl InferenceHandler for Scripted {
+            async fn serve(
+                &self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                header: InfHeader,
+                _body: Vec<u8>,
+            ) -> InferenceOutcome {
+                let (tx, rx) = mpsc::channel(4);
+                match header.pool_id.as_str() {
+                    "refused" => {
+                        return InferenceOutcome::Refused {
+                            reason: "saturated".into(),
+                        };
+                    }
+                    // Stall pre-header until the requester walks away (the
+                    // serving loop then drops this future).
+                    "abandoned" => return std::future::pending().await,
+                    "clean" => {
+                        tokio::spawn(async move {
+                            for part in CLEAN_BODY.chunks(8) {
+                                let _ = tx.send(Ok(part.to_vec())).await;
+                            }
+                        });
+                    }
+                    "big" => {
+                        tokio::spawn(async move {
+                            let _ = tx.send(Ok(vec![0xA5; BIG_LEN])).await;
+                        });
+                    }
+                    "truncated" => {
+                        tokio::spawn(async move {
+                            let _ = tx.send(Ok(b"partial".to_vec())).await;
+                            let _ = tx.send(Err("upstream died".into())).await;
+                        });
+                    }
+                    "cancelled" => {
+                        let cancelled = self.cancelled_upstreams.clone();
+                        tokio::spawn(async move {
+                            let _ = tx.send(Ok(b"first".to_vec())).await;
+                            tx.closed().await;
+                            cancelled.fetch_add(1, Ordering::SeqCst);
+                        });
+                    }
+                    other => panic!("unscripted pool {other}"),
+                }
+                InferenceOutcome::Response {
+                    status: 200,
+                    headers: vec![],
+                    body: rx,
+                }
+            }
+        }
+
+        struct Pair {
+            /// The dialing seat's handle.
+            a: InferenceClient,
+            /// The serving seat's handle (only its registry count is read).
+            b: InferenceClient,
+            a_tap: mpsc::UnboundedReceiver<TapEvent>,
+            b_tap: mpsc::UnboundedReceiver<TapEvent>,
+            id_a: MeshId,
+            id_b: MeshId,
+            cancelled_upstreams: Arc<AtomicUsize>,
+            token: CancellationToken,
+            runs: Vec<tokio::task::JoinHandle<()>>,
+            _dirs: (tempfile::TempDir, tempfile::TempDir),
+        }
+
+        async fn pair() -> Pair {
+            let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let id_a = load_or_create_transport_key(&dir_a.path().join("mesh/transport.key"))
+                .unwrap()
+                .endpoint_id();
+            let id_b = load_or_create_transport_key(&dir_b.path().join("mesh/transport.key"))
+                .unwrap()
+                .endpoint_id();
+            let root = MeshRoot::generate();
+            let snap = snapshot_bytes(&root, 1, &[(id_a, A_UUID), (id_b, B_UUID)], &[]);
+            let paths_a = write_paths(dir_a.path(), &root, &snap);
+            let paths_b = write_paths(dir_b.path(), &root, &snap);
+
+            let cancelled_upstreams = Arc::new(AtomicUsize::new(0));
+            let mut cfg_b = config(&paths_b, inert_keepalive(), vec![]);
+            cfg_b.inference_handler = Some(Arc::new(Scripted {
+                cancelled_upstreams: cancelled_upstreams.clone(),
+            }));
+            let (b_tap, sup_b) = start_tapped(cfg_b).await;
+            let static_b = StaticPeer {
+                id: id_b,
+                relay_url: None,
+                hints: sup_b.bound_sockets(),
+            };
+            let (a_tap, mut sup_a) =
+                start_tapped(config(&paths_a, inert_keepalive(), vec![static_b])).await;
+            // The mint needs a key; the scripted handler verifies nothing.
+            sup_a.core.capability_key =
+                Some(proxenos_mesh_cert::CapabilityKey::from_seed(&[7u8; 32]));
+            let (a, b) = (sup_a.inference_client(), sup_b.inference_client());
+            let token = CancellationToken::new();
+            let runs = vec![
+                tokio::spawn(sup_a.run(token.clone())),
+                tokio::spawn(sup_b.run(token.clone())),
+            ];
+            Pair {
+                a,
+                b,
+                a_tap,
+                b_tap,
+                id_a,
+                id_b,
+                cancelled_upstreams,
+                token,
+                runs,
+                _dirs: (dir_a, dir_b),
+            }
+        }
+
+        fn request(exit: Exit) -> RemoteInferenceRequest {
+            RemoteInferenceRequest {
+                peer_device_uuid: B_UUID.into(),
+                grant_payload: vec![1],
+                on_behalf_of: "00000000-0000-0000-0000-000000000000".into(),
+                pool_id: exit.pool().into(),
+                flavor: "anthropic".into(),
+                stream: true,
+                headers: vec![],
+                body: b"{}".to_vec(),
+            }
+        }
+
+        /// The body to its end: `Ok` on a clean end, `Err` with what arrived
+        /// before a truncation.
+        async fn read_body(
+            body: &mut mpsc::Receiver<Result<Vec<u8>, String>>,
+        ) -> Result<Vec<u8>, Vec<u8>> {
+            let mut got = Vec::new();
+            loop {
+                match tokio::time::timeout(PATIENCE, body.recv())
+                    .await
+                    .expect("body stalled")
+                {
+                    None => return Ok(got),
+                    Some(Ok(chunk)) => got.extend_from_slice(&chunk),
+                    Some(Err(_)) => return Err(got),
+                }
+            }
+        }
+
+        /// One request on the dialing seat, ending by `exit`; asserts the
+        /// caller saw exactly that end — on the clean arms, every byte.
+        async fn drive(client: InferenceClient, exit: Exit) {
+            match exit {
+                Exit::Abandoned => {
+                    let gave_up =
+                        tokio::time::timeout(ABANDON_AFTER, client.serve_remote(request(exit)))
+                            .await;
+                    assert!(
+                        gave_up.is_err(),
+                        "the scripted stall must outlast the caller"
+                    );
+                }
+                Exit::Refused => {
+                    let got = client.serve_remote(request(exit)).await;
+                    assert!(
+                        matches!(&got, Err(A2aCallError::Refused(r)) if r == "saturated"),
+                        "{got:?}"
+                    );
+                }
+                Exit::Clean | Exit::Big | Exit::Truncated | Exit::Cancelled => {
+                    let reply = tokio::time::timeout(PATIENCE, client.serve_remote(request(exit)))
+                        .await
+                        .expect("serve timed out")
+                        .expect("the stream must begin");
+                    assert_eq!(reply.status, 200);
+                    let mut body = reply.body;
+                    match exit {
+                        Exit::Clean => {
+                            assert_eq!(read_body(&mut body).await, Ok(CLEAN_BODY.to_vec()));
+                        }
+                        Exit::Big => {
+                            let got = read_body(&mut body).await.expect("a clean end");
+                            assert!(
+                                got.len() == BIG_LEN && got.iter().all(|&b| b == 0xA5),
+                                "the multi-frame body arrived whole ({} bytes)",
+                                got.len()
+                            );
+                        }
+                        Exit::Truncated => {
+                            assert_eq!(read_body(&mut body).await, Err(b"partial".to_vec()));
+                        }
+                        _ => {
+                            let first = tokio::time::timeout(PATIENCE, body.recv())
+                                .await
+                                .expect("first chunk stalled");
+                            assert_eq!(first, Some(Ok(b"first".to_vec())));
+                            drop(body);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// Run `groups` in order, each group's requests concurrently.
+        async fn drive_groups(p: &Pair, groups: &[Vec<Exit>]) {
+            for group in groups {
+                let flights: Vec<_> = group
+                    .iter()
+                    .map(|&exit| tokio::spawn(drive(p.a.clone(), exit)))
+                    .collect();
+                for flight in flights {
+                    flight.await.expect("a request's assertions failed");
+                }
+            }
+        }
+
+        /// The release, observed three ways: `requests` attributed closes on
+        /// each seat (the dialer's own close; the requester's
+        /// `inference-done` on the serving seat — never the serving seat's
+        /// idle backstop, which names itself differently), both registries
+        /// back to zero inference connections, and every cancelled upstream
+        /// released on the serving seat.
+        async fn assert_released(p: &mut Pair, requests: usize, cancelled: usize) {
+            for (tap, peer, want, seat) in [
+                (&mut p.a_tap, p.id_b, DIALER_CLOSE, "dialing"),
+                (&mut p.b_tap, p.id_a, SERVER_SEES, "serving"),
+            ] {
+                for n in 0..requests {
+                    let ev = await_tap(
+                        tap,
+                        "an inference conn_closed",
+                        |e| matches!(e, TapEvent::Closed { peer: q, .. } if *q == peer),
+                    )
+                    .await;
+                    let TapEvent::Closed { reason, .. } = ev else {
+                        unreachable!()
+                    };
+                    assert_eq!(reason, want, "{seat} seat, close {n} of {requests}");
+                }
+            }
+            assert_eq!(
+                p.a.registered_connections().await.unwrap(),
+                0,
+                "dialing seat"
+            );
+            assert_eq!(
+                p.b.registered_connections().await.unwrap(),
+                0,
+                "serving seat"
+            );
+            let started = std::time::Instant::now();
+            while p.cancelled_upstreams.load(Ordering::SeqCst) < cancelled {
+                assert!(
+                    started.elapsed() < PATIENCE,
+                    "a cancelled request's upstream was never released"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // Nothing else closed: no second report for any connection.
+            for tap in [&mut p.a_tap, &mut p.b_tap] {
+                while let Ok(ev) = tap.try_recv() {
+                    assert!(
+                        !matches!(ev, TapEvent::Closed { .. }),
+                        "extra close: {ev:?}"
+                    );
+                }
+            }
+        }
+
+        async fn teardown(p: Pair) {
+            p.token.cancel();
+            for run in p.runs {
+                run.await.unwrap();
+            }
+        }
+
+        /// The table: N sequential clean requests, K concurrent ones (the
+        /// fleet's normal 8–16 in flight), then every exit path alone and
+        /// mixed concurrently — each request's connection closed on both
+        /// seats, attributed, and every clean body whole.
+        #[tokio::test]
+        async fn every_request_exit_closes_its_connection_on_both_seats() {
+            let mut p = pair().await;
+            let mut groups: Vec<Vec<Exit>> = vec![vec![Exit::Clean]; 3];
+            groups.push(vec![Exit::Clean; 8]);
+            groups.extend(Exit::ALL.iter().map(|&e| vec![e]));
+            groups.push(Exit::ALL.to_vec());
+            groups.push(Exit::ALL.iter().rev().copied().collect());
+            drive_groups(&p, &groups).await;
+
+            let requests = groups.iter().map(Vec::len).sum();
+            let cancelled = groups
+                .iter()
+                .flatten()
+                .filter(|&&e| e == Exit::Cancelled)
+                .count();
+            assert_released(&mut p, requests, cancelled).await;
+            teardown(p).await;
+        }
+
+        fn exit() -> impl Strategy<Value = Exit> {
+            proptest::sample::select(Exit::ALL.to_vec())
+        }
+
+        proptest! {
+            // Each case stands up two real supervisors: a handful of cases
+            // covers the orderings the table does not pin.
+            #![proptest_config(ProptestConfig::with_cases(8))]
+
+            /// Any sequence of concurrent groups of any exits releases every
+            /// connection it dialed, on both seats.
+            #[test]
+            fn any_mix_of_exits_releases_every_connection(
+                groups in proptest::collection::vec(proptest::collection::vec(exit(), 1..=4), 1..=3),
+            ) {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async {
+                    let mut p = pair().await;
+                    drive_groups(&p, &groups).await;
+                    let requests = groups.iter().map(Vec::len).sum();
+                    let cancelled =
+                        groups.iter().flatten().filter(|&&e| e == Exit::Cancelled).count();
+                    assert_released(&mut p, requests, cancelled).await;
+                    teardown(p).await;
+                });
+            }
+        }
+
+        /// A pre-2026-10-01 requester, by hand: the request out on `stream`.
+        async fn write_request(stream: &mut Box<dyn MeshStream>, exit: Exit) {
+            let frames = [
+                inf_frame::Body::Header(InfHeader {
+                    envelope: None,
+                    pool_id: exit.pool().into(),
+                    flavor: "anthropic".into(),
+                    stream: true,
+                    headers: vec![],
+                }),
+                inf_frame::Body::Chunk(InfChunk {
+                    data: b"{}".to_vec(),
+                }),
+                inf_frame::Body::End(InfEnd {}),
+            ];
+            for body in frames {
+                write_frame(stream, &InfFrame { body: Some(body) })
+                    .await
+                    .unwrap();
+            }
+        }
+
+        /// ...and the response in, to its `InfEnd` (`Ok(body)`) or
+        /// `InfRefused` (`Err(reason)`).
+        async fn read_response(stream: &mut Box<dyn MeshStream>) -> Result<Vec<u8>, String> {
+            let mut body = Vec::new();
+            loop {
+                let frame: InfFrame = tokio::time::timeout(PATIENCE, read_frame(stream))
+                    .await
+                    .expect("response stalled")
+                    .expect("response frame");
+                match frame.body {
+                    Some(inf_frame::Body::Progress(_) | inf_frame::Body::RespHeader(_)) => {}
+                    Some(inf_frame::Body::Chunk(c)) => body.extend_from_slice(&c.data),
+                    Some(inf_frame::Body::End(_)) => return Ok(body),
+                    Some(inf_frame::Body::Refused(r)) => return Err(r.reason),
+                    other => panic!("unexpected frame {other:?}"),
+                }
+            }
+        }
+
+        fn is_open(conn: &dyn MeshConn) -> bool {
+            use std::future::Future as _;
+            let closed = conn.closed();
+            let mut closed = std::pin::pin!(closed);
+            let waker = std::task::Waker::noop();
+            closed
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(waker))
+                .is_pending()
+        }
+
+        /// The serving seat's backstop for a requester that never closes (a
+        /// pre-fix one): it closes the connection `inference-idle` once the
+        /// connection has sat `linger` with no stream in progress — never
+        /// while the requester still holds a stream, however slowly it
+        /// reads, so the close cannot cut a response short; a connection
+        /// that never carried a stream is reaped the same way; and a second
+        /// stream opened in time is still served (the sequential door).
+        #[tokio::test]
+        async fn the_serving_seat_reaps_what_a_requester_leaves_open() {
+            let linger = Duration::from_millis(400);
+            let (sk_a, sk_b) = (random_secret(), random_secret());
+            let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
+            let root = MeshRoot::generate();
+            let snap = snapshot_bytes(&root, 1, &[(id_a, A_UUID), (id_b, B_UUID)], &[]);
+            let set = Arc::new(RwLock::new(set_from(&snap, &root.root_public_sec1())));
+            let a = IrohTransport::bind_local(
+                sk_a,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(set.clone()),
+            )
+            .await
+            .unwrap();
+            let b = IrohTransport::bind_local(
+                sk_b,
+                vec![INFERENCE_ALPN.to_vec()],
+                AdmissionHook::new(set.clone()),
+            )
+            .await
+            .unwrap();
+            let b_hints = b.bound_sockets();
+            let handler: Arc<dyn InferenceHandler> = Arc::new(Scripted {
+                cancelled_upstreams: Arc::new(AtomicUsize::new(0)),
+            });
+            // Accept + serve one connection the supervisor's way, KEEPING a
+            // handle (the registry's): only an explicit close ends it then.
+            let serve = || async {
+                let (dialed, accepted) =
+                    tokio::join!(a.dial(id_b, &b_hints, INFERENCE_ALPN), b.accept());
+                let accepted: Arc<dyn MeshConn> = Arc::from(accepted.unwrap());
+                tokio::spawn(serve_inference_conn(
+                    accepted.clone(),
+                    handler.clone(),
+                    set.clone(),
+                    linger,
+                ));
+                (dialed.unwrap(), accepted)
+            };
+
+            let (conn, _registry_handle) = serve().await;
+            // A SLOW reader: nothing read for three lingers after the
+            // request — the response must still arrive whole.
+            let mut s1 = conn.open_stream().await.unwrap();
+            write_request(&mut s1, Exit::Clean).await;
+            tokio::time::sleep(linger * 3).await;
+            assert_eq!(read_response(&mut s1).await, Ok(CLEAN_BODY.to_vec()));
+            // Holding the read-out stream holds the clock off too.
+            tokio::time::sleep(linger * 3).await;
+            assert!(is_open(&*conn), "closed while the requester held a stream");
+            // Ending the stream starts the linger; a second stream opened
+            // within it is served.
+            drop(s1);
+            let mut s2 = conn.open_stream().await.unwrap();
+            write_request(&mut s2, Exit::Refused).await;
+            assert_eq!(read_response(&mut s2).await, Err("saturated".into()));
+            drop(s2);
+            let ended = std::time::Instant::now();
+            let cause = tokio::time::timeout(PATIENCE, conn.closed())
+                .await
+                .expect("the serving seat must reap an idle connection");
+            assert!(ended.elapsed() >= linger, "reaped inside the linger");
+            assert_eq!(
+                cause,
+                CloseCause::Peer {
+                    code: u64::from(CLOSE_SHUTDOWN),
+                    reason: b"inference-idle".to_vec(),
+                }
+            );
+
+            // A connection that never carries a stream is reaped the same way.
+            let (bare, _registry_handle) = serve().await;
+            let cause = tokio::time::timeout(PATIENCE, bare.closed())
+                .await
+                .expect("a never-used connection must be reaped");
+            assert!(
+                matches!(cause, CloseCause::Peer { ref reason, .. } if reason == b"inference-idle")
+            );
         }
     }
 }

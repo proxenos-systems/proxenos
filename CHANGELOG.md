@@ -89,6 +89,22 @@ it. The commit that bumps the workspace version moves those entries under a new
   Inline images need `--raw-output`, which turns the filter off. Details:
   `docs/architecture/harness-recipes.md` §"A terminal on a running sandbox".
 
+## 0.28.1 — 2026-10-01
+
+### Fixed
+
+- **A seat no longer leaves a mesh connection open for every fleet inference
+  request.** Each request for a model on another seat dials its own mesh
+  connection, and until now neither seat ever closed it. iroh's keepalive held
+  each one open, so they piled up on both seats until proxd restarted. After
+  ~450 requests, an otherwise idle mac-dev proxd ran at 12.5–110.7 % CPU and
+  ~100 MB more memory; a restart brought it back to under 1 %. The requesting
+  seat now closes the connection when the request ends: finished, refused, cut
+  short, or abandoned by the client. The serving seat also closes a connection
+  its requester leaves idle for 30 s, so an updated serving seat cleans up
+  after a requesting seat still on 0.28.0. Nothing to do: the update's restart
+  frees the connections a seat already holds.
+
 ## 0.28.0 — 2026-09-28
 
 ### Added
