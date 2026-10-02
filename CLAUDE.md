@@ -224,6 +224,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
   reach its listeners (the dir, an ancestor, or a listener socket; read-only
   included) WARN at create (N12), never refuse; lexical, no symlink
   resolution. Owner-authority listeners live in the runtime dir only.
+- Every guest mount path is validated at create (registry + each backend door;
+  recipes at register and launch): absolute, normal form, not `/` nor at or
+  under `/dev`, `/proc`, `/sys`, printable ASCII without `:`, `"` or
+  whitespace — refused, never rewritten.
 - The seccomp profile is allow-list; adding a syscall is security-sensitive.
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
   degraded-host warn/ack is a pre-release step.

@@ -1005,6 +1005,56 @@ See also `docs/architecture/sandboxing.md`,
   halves of the youki PTY substrate — both live-found absent at the v1.0/8.1 youki
   PTY twin (the AVF guest had devpts from its VM boot and applies no landlock, so
   only the native-Linux path hit it).
+- **Every guest mount path is validated at create: absolute, in normal form, not
+  `/`, not at or under `/dev`, `/proc` or `/sys`, at most 4,095 bytes, and
+  printable ASCII without `:`, `"` or whitespace.** `check_guest_mount_path`
+  (`backend/mod.rs`) is the ONE rule set, over every `Bind` and `Tmpfs`
+  destination. It runs at:
+  - the registry's create door, before dispatch and before any tier lookup;
+  - each backend's own door, before its sandbox id exists: native_linux
+    `create`, Firecracker `create_with_placement`, AVF `plan_create` and HCS
+    `create`;
+  - `guest_kernel_cmdline`, so the measured line refuses as create would.
+  The refusal is `bad_request`, through the existing `FeatureUnsupported`. It
+  names the `{:?}`-escaped path and the rule, and an offending character by code
+  point. It writes no audit row, because no sandbox exists yet (the run-dir guard
+  precedent). The path reaches two separator-delimited strings verbatim, and
+  neither has an escape:
+  - The guest's `:`-joined Landlock lists, on the container tier and in the
+    Firecracker guest. A tmpfs at `/x:/` granted Landlock RW on `/`. That is the
+    rootless tier's only RO barrier over the shared base image, and a holder with
+    `allow_writable_binds: false` could reach it.
+  - The VM tiers' kernel command line. The entrypoint splits it on Unicode
+    whitespace, and the guest KERNEL splits it byte by byte, where its ctype
+    counts 0xA0 (inside many characters' UTF-8) as a space and `"` as a quote. A
+    space or a `à` forged tokens (`proxenos.seccomp=off`, `lsm=…`).
+  Paths are refused, never rewritten: the spec's spelling is the path every
+  later lexical check sees, so a `/tmp` comparison needs no `..` folding. The
+  lexical fold is shared with the run-dir guard (`fold_guest_components`).
+  `/dev`, `/proc` and `/sys` (`RESERVED_GUEST_MOUNT_DIRS`) are reserved at and
+  under, compared by component (`/devices` is not `/dev`). The container runtime
+  or the guest prelude mounts the kernel's own filesystems there, and the
+  sandbox's plumbing reads them (the entrypoint reads `/proc/cmdline`; PTY
+  attach opens `/dev/ptmx`), so a spec mount would silently swap a kernel
+  interface for recipe storage. This is the `/run/proxenos` reservation's
+  reasoning, on every tier, with the same refusal: "overlaps the reserved guest
+  directory …; choose a non-overlapping destination".
+  Recipes apply the same function through `HarnessRecipe::check_guest_mount_paths`
+  at the writer doors (`insert_recipe`, `reseed_if_unmodified`) and at
+  `resolve_launch`. They do NOT apply it in `validate()`, because decode runs
+  `validate()` and a pre-rule row must still list (the P5-1a pattern); the
+  refusal there is `RecipeError::InvalidGuestPath`, mapped to `bad_request`.
+  `MAX_GUEST_MOUNT_PATH_BYTES = 4095` is Linux PATH_MAX less its NUL. Pinned by
+  `guest_mount_path_table`, `guest_mount_path_proptest`,
+  `a_colon_guest_path_is_refused_before_it_splits_the_landlock_rw_list`,
+  `a_whitespace_guest_path_is_refused_before_it_forges_a_cmdline_token`,
+  `a_non_ascii_guest_path_is_refused_before_the_kernel_splits_it`,
+  `create_refuses_a_guest_path_that_would_inject_before_any_backend_runs`,
+  `create_refuses_a_guest_path_that_would_inject`,
+  `avf_plan_refuses_a_guest_path_that_would_inject`,
+  `register_and_reseed_refuse_a_guest_path_that_would_inject` and
+  `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
+  half still trusts the separator (`future/0180`).
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
