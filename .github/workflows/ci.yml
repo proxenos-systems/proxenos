@@ -84,7 +84,58 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 2 # the merge commit + both parents (need ^2's tree)
+          # push: the merge commit + both parents (need ^2's tree). A PR or
+          # queue entry: all of history, which the scan below must prove it read.
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 0 }}
+      - name: No push-skip directive in what will land
+        # GitHub honours `[skip ci]` and its siblings, and a `skip-checks: true`
+        # trailer, on the push to main but not on merge_group. A commit that
+        # carries one could pass the queue and then suppress main's push run,
+        # and with it the bundle producers a release close is judged on
+        # (tools/release/verify-close.sh). So it never lands. In the queue the
+        # scan is every commit the entry brings, base_sha..HEAD, all parents,
+        # the queue's own merge commit included: a preceding entry used as the
+        # base passed this same gate. On a PR it is the PR's commits plus its
+        # title, which becomes the merge message; that is an early refusal,
+        # since a title edit fires no PR run. Over-matching costs a reword.
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          carries() {
+            local status=0
+            grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks:[[:space:]]*true' <<<"$1" || status=$?
+            [ "$status" -le 1 ] || fail "grep failed with status $status"
+            return "$status"
+          }
+          case "$EVENT" in pull_request | merge_group) ;; *) fail "no directive scan defined for $EVENT" ;; esac
+          # A shallow history can omit a commit and still list the rest.
+          [ "$(git rev-parse --is-shallow-repository)" = false ] || fail "shallow checkout: the scan cannot prove it read every commit"
+          for end in "$BASE" "$HEAD_SHA"; do
+            [ -n "$end" ] || fail "the $EVENT payload has no base or head SHA"
+            git rev-parse -q --verify "$end^{commit}" >/dev/null || fail "$end is not a commit in this checkout"
+          done
+          if [ "$EVENT" = merge_group ]; then
+            git merge-base --is-ancestor "$BASE" "$HEAD_SHA" || fail "queue base $BASE is not an ancestor of $HEAD_SHA"
+          fi
+          commits="$(git rev-list "$BASE..$HEAD_SHA")"
+          found=0 scanned=0
+          while IFS= read -r commit; do
+            [ -n "$commit" ] || continue
+            scanned=$((scanned + 1))
+            message="$(git log -1 --format=%B "$commit")"
+            if carries "$message"; then echo "::error::commit $commit carries a push-skip directive"; found=1; fi
+          done <<<"$commits"
+          if [ "$EVENT" = pull_request ] && carries "$TITLE"; then
+            echo "::error::the PR title carries a push-skip directive"; found=1
+          fi
+          [ "$found" -eq 0 ] || fail "remove it before this lands: retitle (then push, for a fresh run), or replay the change as new commits on a branch from current main"
+          echo "no push-skip directive in $scanned commit(s) of $BASE..$HEAD_SHA${TITLE:+ or the PR title}"
       - id: decide
         env:
           EVENT: ${{ github.event_name }}

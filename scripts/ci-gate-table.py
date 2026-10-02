@@ -382,6 +382,127 @@ def preflight_rows(all_jobs, root):
         gh={"runs": runs(dict(run(101, differs), run_attempt="1;x")), "jobs": {"101": jobs_of(job(101))}})
 
 
+DIRECTIVES = ("[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]")
+
+
+def directive_rows(all_jobs, root):
+    pre = all_jobs["preflight"]
+    gate_step = step(pre, "- name: No push-skip directive in what will land")
+    check("directive-before-decide", pre.index("- name: No push-skip directive") < pre.index("- id: decide"))
+    check("directive-guard", "        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'\n"
+          in gate_step, gate_step[:300])
+    check("directive-env", env_of(gate_step) == {
+        "EVENT": "${{ github.event_name }}",
+        "BASE": "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}",
+        "HEAD_SHA": "${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}",
+        "TITLE": "${{ github.event.pull_request.title }}"}, repr(env_of(gate_step)))
+    check("directive-full-history", "fetch-depth: ${{ github.event_name == 'push' && 2 || 0 }}" in pre)
+    script = run_script(gate_step)
+    env = git_env(root)
+    repo = root / "scan"
+
+    def git(*args, stdin=None):
+        return subprocess.run(["git", "-C", str(repo), *args], env=env, check=True, input=stdin,
+                              capture_output=True, text=True).stdout.strip()
+
+    repo.mkdir()
+    git("init", "-q", "-b", "main")
+    (repo / "a").write_text("base\n")
+    git("add", "a")
+    git("commit", "-q", "-m", "main")
+    main = git("rev-parse", "HEAD")
+    tree = git("rev-parse", "HEAD^{tree}")
+
+    def commit(message, *parents):
+        args = ["commit-tree", tree]
+        for parent in parents:
+            args += ["-p", parent]
+        return git(*args, stdin=message)
+
+    def pr(*messages, base=main):
+        head = base
+        for message in messages:
+            head = commit(message, head)
+        return head
+
+    def row(name, want_pass, base, head, event="pull_request", title="clean title", says=(), cwd=repo):
+        marker = root / "pwned"
+        run_env = dict(env, EVENT=event, BASE=base, HEAD_SHA=head, TITLE=title if event == "pull_request" else "")
+        result = subprocess.run(["bash", "-c", script], cwd=cwd, env=run_env, capture_output=True, text=True)
+        log = result.stdout + result.stderr
+        problems = []
+        if (result.returncode == 0) != want_pass:
+            problems.append(f"want {'pass' if want_pass else 'refusal'}, exit {result.returncode}")
+        if not want_pass and "::error::" not in log:
+            problems.append("a refusal must name itself with ::error::")
+        for text in says:
+            if text not in log:
+                problems.append(f"log lacks {text!r}")
+        if marker.exists():
+            problems.append("the title was executed")
+            marker.unlink()
+        check(f"directive-{name}", not problems, "\n".join(problems) + "\n" + log)
+
+    clean = pr("first change\n\nbody\n", "second change\n")
+    row("pr-clean", True, main, clean, says=("in 2 commit(s)",))
+    for directive in DIRECTIVES:
+        mixed = directive.upper() if directive != "[no ci]" else "[No Ci]"
+        for label, text in (("lower", directive), ("mixed", mixed)):
+            head = pr("first\n", f"fix: the thing {text}\n")
+            row(f"pr-head-{directive.strip('[]').replace(' ', '-')}-{label}", False, main, head, says=(head,))
+            row(f"title-{directive.strip('[]').replace(' ', '-')}-{label}", False, main, clean, title=f"docs: {text}",
+                says=("the PR title",))
+    for label, trailer in (("spaced", "skip-checks: true"), ("unspaced", "skip-checks:true"),
+                           ("mixed", "Skip-Checks: TRUE")):
+        head = pr(f"subject\n\nbody\n\n{trailer}\n")
+        row(f"pr-trailer-{label}", False, main, head, says=(head,))
+    earlier = pr("one [skip ci]\n")
+    row("pr-earlier-commit", False, main, pr("two\n", "three\n", base=earlier), says=(earlier,))
+    side = commit("side work\n\n[ci skip]\n", main)
+    second_parent = commit("Merge side into topic\n", pr("topic\n"), side)
+    row("pr-second-parent-commit", False, main, second_parent, says=(side,))
+    row("pr-message-boundaries", True, main, pr("ends with [skip\n", "ci] starts the next\n"))
+    row("pr-directive-split-across-lines", True, main, pr("[skip\nci]\n"))
+    row("title-metacharacters-are-data", True, main, clean,
+        title=f"$(touch {root}/pwned); `touch {root}/pwned` \"' \\ $HOME")
+    row("title-metacharacters-with-directive", False, main, clean,
+        title=f"$(touch {root}/pwned) [skip ci]", says=("the PR title",))
+
+    # The queue: the entry's merge commit over main (or over the entry ahead).
+    entry = pr("feature\n")
+    row("queue-clean", True, main, commit("Merge #1\n", main, entry), event="merge_group", says=("in 2 commit(s)",))
+    queue_msg = commit("Merge #1 [skip ci]\n", main, entry)
+    row("queue-merge-message", False, main, queue_msg, event="merge_group", says=(queue_msg,))
+    title_ignored = commit("Merge #1\n", main, entry)
+    row("queue-ignores-title-env", True, main, title_ignored, event="merge_group", title="[skip ci]")
+    bad_entry = pr("bad [skip actions]\n")
+    queue_a = commit("Merge #1\n", main, bad_entry)
+    queue_b = commit("Merge #2\n", queue_a, pr("good\n"))
+    row("queue-stacked-base-is-entry-ahead", True, queue_a, queue_b, event="merge_group", says=("in 2 commit(s)",))
+    row("queue-stacked-older-base-rescans", False, main, queue_b, event="merge_group", says=(bad_entry,))
+    rebuilt = commit("Merge #2\n", main, pr("good\n"))
+    row("queue-rebuilt-without-ejected-entry", True, main, rebuilt, event="merge_group")
+    row("queue-second-parent-commit", False, main, commit("Merge #3\n", main, second_parent), event="merge_group",
+        says=(side,))
+    row("queue-base-not-ancestor", False, pr("unrelated\n"), queue_b, event="merge_group", says=("not an ancestor",))
+
+    # Unreadable or incomplete history fails closed.
+    row("empty-base", False, "", clean, says=("no base or head",))
+    row("empty-head", False, main, "", says=("no base or head",))
+    row("unknown-base", False, "0" * 40, clean, says=("is not a commit",))
+    row("unknown-head", False, main, "f" * 40, event="merge_group", says=("is not a commit",))
+    row("push-event", False, main, clean, event="push", says=("no directive scan",))
+    # Both endpoints present, the history behind the base cut off.
+    deep_base = commit("deep base\n", commit("deep root\n"))
+    git("update-ref", "refs/heads/topic", pr("a\n", "b\n", "c\n", base=deep_base))
+    shallow = root / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth=4", "--branch=topic", f"file://{repo}", str(shallow)],
+                   env=env, check=True, capture_output=True)
+    head = git("rev-parse", "topic")
+    row("shallow-checkout", False, deep_base, head, cwd=shallow, says=("shallow checkout",))
+    row("not-a-repository", False, main, head, cwd=root / "bin", says=("shallow checkout",))
+
+
 def main():
     text = WORKFLOW.read_text()
     all_jobs = jobs(text)
@@ -389,6 +510,7 @@ def main():
     verdict_rows(all_jobs["ci-gate"])
     with tempfile.TemporaryDirectory() as temp:
         preflight_rows(all_jobs, Path(temp))
+        directive_rows(all_jobs, Path(temp))
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s)")
     return int(failures != 0)
 
