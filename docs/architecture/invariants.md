@@ -1055,6 +1055,24 @@ See also `docs/architecture/sandboxing.md`,
   `register_and_reseed_refuse_a_guest_path_that_would_inject` and
   `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
   half still trusts the separator (`future/0180`).
+- **A literal env entry rides a VM guest's kernel command line only as ONE token to
+  both of its readers (R24).** The Firecracker, AVF and HCS backends carry each
+  `EnvValue::Literal` as a `proxenos.env.<i>=NAME=value` token on the guest kernel
+  command line, which two tokenizers read: the entrypoint's `split_whitespace`
+  (Unicode) and the guest kernel's own `next_arg` (byte-wise Latin-1 `isspace` —
+  0x09–0x0D, 0x20 and 0xA0 — with `"` as a quote). `validate_cmdline_env_literal`,
+  run by `guest_env_literals` for every VM shape before the VM exists, refuses as
+  `bad_request` (`InvalidLimits`, naming the entry, never echoing the value): a
+  `NAME` outside `[A-Za-z_][A-Za-z0-9_]*`; a value holding whitespace
+  (`char::is_whitespace`) or a control character; a `"`, which joins every token
+  after it so the VM does not boot; or a character whose UTF-8 holds a byte the
+  kernel's `isspace` accepts — 0xA0 inside `à` (C3 A0) made `X=aàlsm=capability`
+  a clean `lsm=capability` to the kernel. The byte rule, not ASCII-only: a literal
+  is user text, and other non-ASCII (`José`) reads whole to both readers. The
+  container tier carries literals in the OCI env vector and is unaffected. Pinned
+  by `a_value_that_could_forge_a_cmdline_token_is_refused`,
+  `a_literal_the_guest_kernel_would_split_or_quote_is_refused` and
+  `an_admitted_literal_is_one_token_to_both_readers`.
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
