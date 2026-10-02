@@ -1580,6 +1580,78 @@ async fn create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_ca
     }
 }
 
+/// HIGH-1/HIGH-2 of the #459 `/tmp`-lens review (2026-10-01) at this
+/// backend's own door. A `:` in a guest mount path split the guest's Landlock
+/// RW list (`/x:/` granted RW on `/`), and whitespace forged kernel-command-
+/// line tokens (`proxenos.seccomp=off`, the guest's whole MAC stack). Each
+/// row must be refused typed before the sandbox id is allocated: no VMM
+/// spawned, no `fc/<id>` dir, no row. The writable-Bind rows run with
+/// Landlock forced on, so the share gate cannot answer first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_refuses_a_guest_path_that_would_inject() {
+    let fx = build_fixture_with_landlock(LandlockSupport::Enforcing).await;
+    let rows = [
+        ("/x:/", "':'"),
+        ("/x:/usr", "':'"),
+        ("/a proxenos.seccomp=off /b", "whitespace"),
+        ("/a\u{2028}b", "whitespace"),
+        ("/a\0b", "control"),
+    ];
+    for (guest, rule) in rows {
+        for mount in [
+            Mount::Tmpfs {
+                guest: guest.into(),
+                size_bytes: 1 << 20,
+            },
+            Mount::Bind {
+                host: fx.state_dir.clone(),
+                guest: guest.into(),
+                readonly: false,
+            },
+        ] {
+            let mut spec = native_vm_spec();
+            spec.mounts.push(mount.clone());
+            let created = fx
+                .backend
+                .create(
+                    fx.mint_pass().await,
+                    spec,
+                    fx.user,
+                    None,
+                    fx.session,
+                    proxenos_sandbox::EgressCapabilities::default(),
+                )
+                .await;
+            // An admitted spec (the pre-fix tree, a splice) spawned a fake
+            // VMM: stop it before failing, so a red run leaks no process.
+            if let Ok(sandbox) = &created {
+                let _ = fx
+                    .backend
+                    .destroy(fx.mint_pass().await, sandbox.id, "test refusal".into())
+                    .await;
+            }
+            let err = created.unwrap_err();
+            assert!(
+                matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains(rule)),
+                "{mount:?}: expected the typed refusal naming {rule}, got {err:?}"
+            );
+        }
+    }
+    let fc_dir = fx.state_dir.join("fc");
+    assert!(
+        !fc_dir.exists() || std::fs::read_dir(&fc_dir).unwrap().next().is_none(),
+        "the refusal precedes the sandbox dir (no VMM was spawned)"
+    );
+    assert!(
+        fx.store
+            .list_active_native_linux_vm()
+            .await
+            .unwrap()
+            .is_empty(),
+        "no row"
+    );
+}
+
 // gortyn/3.3 P3-30c — the guest run dir + the client files' delivery.
 
 /// The synthesized run-dir mount must never hide an accepted recipe mount or
@@ -1588,11 +1660,14 @@ async fn create_refuses_the_agent_directive_without_an_upstream_or_a_resolved_ca
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn create_refuses_mounts_overlapping_the_guest_run_dir() {
     let fx = build_fixture_with_landlock(LandlockSupport::Unavailable).await;
-    for guest in [
-        "/run",
-        "/run/proxenos",
-        "/var/run/..",
-        "/var/run/proxenos/work",
+    const RUN_DIR_REFUSAL: &str = "reserved guest run directory /run/proxenos";
+    // `/var/run/..` names `/` once the alias folds; since the guest-path door
+    // it is refused one rule earlier, as not in normal form.
+    for (guest, needle) in [
+        ("/run", RUN_DIR_REFUSAL),
+        ("/run/proxenos", RUN_DIR_REFUSAL),
+        ("/var/run/..", "not in normal form"),
+        ("/var/run/proxenos/work", RUN_DIR_REFUSAL),
     ] {
         for mount in [
             Mount::Bind {
@@ -1637,8 +1712,8 @@ async fn create_refuses_mounts_overlapping_the_guest_run_dir() {
             }
             assert!(
                 matches!(result, Err(proxenos_sandbox::SandboxError::FeatureUnsupported(ref message))
-                    if message.contains("reserved guest run directory /run/proxenos")),
-                "{guest}: expected the reserved run-dir refusal"
+                    if message.contains(needle)),
+                "{guest}: expected the refusal naming {needle:?}"
             );
         }
     }

@@ -951,8 +951,11 @@ mod tests {
 
     #[test]
     fn translate_windows_mounts_keeps_a_colon_in_the_guest_path() {
-        // A Windows drive-letter mountpoint contains ':'; the entrypoint peels the
-        // mode off the right (`rsplit_once`), so the token stays parseable.
+        // The translator's grammar tolerates a ':' in the guest path: the
+        // entrypoint peels the mode off the right (`rsplit_once`), so the token
+        // stays parseable. The create door refuses such a path before it gets
+        // here (`check_guest_mount_path`: ':' splits the Landlock lists), so
+        // this pins the token grammar alone, as defence in depth.
         let mounts = vec![Mount::Bind {
             host: PathBuf::from(r"C:\host\ws"),
             guest: PathBuf::from("/mnt/c:data"),

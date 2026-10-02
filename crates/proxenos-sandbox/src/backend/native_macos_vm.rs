@@ -813,6 +813,9 @@ impl NativeMacOsVmBackend {
         sandbox_id: SandboxId,
         spec: &SandboxSpec,
     ) -> Result<CreatePlan, SandboxError> {
+        // Every guest path rides the kernel command line; validated before
+        // the run-dir guard folds it.
+        super::validate_guest_mount_paths(&spec.mounts)?;
         super::validate_guest_run_dir_mounts(&spec.mounts)?;
 
         // gortyn/3.3 (P3-30a): the SSH-agent gate, hoisted from the
@@ -2621,13 +2624,16 @@ mod tests {
     /// platform tmpfs exists on every VM and must not replace recipe storage.
     #[tokio::test]
     async fn avf_create_plan_refuses_mounts_overlapping_the_guest_run_dir() {
+        const RUN_DIR_REFUSAL: &str = "reserved guest run directory /run/proxenos";
         let tmp = TempDir::new().unwrap();
         let backend = test_env(&tmp).await;
-        for guest in [
-            "/run",
-            "/run/proxenos",
-            "/var/run/..",
-            "/var/run/proxenos/work",
+        // `/var/run/..` names `/` once the alias folds; since the guest-path
+        // door it is refused one rule earlier, as not in normal form.
+        for (guest, needle) in [
+            ("/run", RUN_DIR_REFUSAL),
+            ("/run/proxenos", RUN_DIR_REFUSAL),
+            ("/var/run/..", "not in normal form"),
+            ("/var/run/proxenos/work", RUN_DIR_REFUSAL),
         ] {
             for mount in [
                 Mount::Bind {
@@ -2651,7 +2657,7 @@ mod tests {
                 );
                 assert!(
                     matches!(result, Err(SandboxError::FeatureUnsupported(ref message))
-                        if message.contains("reserved guest run directory /run/proxenos")),
+                        if message.contains(needle)),
                     "{guest}: the create plan must refuse before any AVF call"
                 );
             }
@@ -3195,6 +3201,54 @@ mod tests {
             .unwrap();
         assert_eq!(run_dir_token(&plan), expected(0));
         assert!(plan.client_files.is_none());
+    }
+
+    /// HIGH-1/HIGH-2 of the #459 `/tmp`-lens review at this backend's own
+    /// door: `plan_create` (the create-time gates, before any AVF call)
+    /// refuses a guest mount path that would split a Landlock list or forge
+    /// a kernel-command-line token, for a Bind (either mode) and a tmpfs.
+    /// Pre-fix the plan was built and its mount tokens carried the path raw.
+    #[tokio::test]
+    async fn avf_plan_refuses_a_guest_path_that_would_inject() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let id = SandboxId(Uuid::new_v4());
+        let rows = [
+            ("/x:/", "':'"),
+            ("/x:/usr", "':'"),
+            ("/a proxenos.seccomp=off /b", "whitespace"),
+            ("/a\u{2028}b", "whitespace"),
+            ("/a\0b", "control"),
+        ];
+        for (guest, rule) in rows {
+            let mounts = [
+                Mount::Tmpfs {
+                    guest: PathBuf::from(guest),
+                    size_bytes: 1 << 20,
+                },
+                Mount::Bind {
+                    host: tmp.path().to_path_buf(),
+                    guest: PathBuf::from(guest),
+                    readonly: true,
+                },
+                Mount::Bind {
+                    host: tmp.path().to_path_buf(),
+                    guest: PathBuf::from(guest),
+                    readonly: false,
+                },
+            ];
+            for mount in mounts {
+                let spec = plan_spec(vec![mount.clone()], NetworkingMode::None, vec![]);
+                match backend.plan_create(id, &spec) {
+                    Err(SandboxError::FeatureUnsupported(message)) if message.contains(rule) => {}
+                    Err(other) => panic!("{guest:?} {mount:?}: wrong refusal {other:?}"),
+                    Ok(plan) => panic!(
+                        "{guest:?} {mount:?}: must be refused naming {rule}; the plan carried {:?}",
+                        plan.mount_tokens
+                    ),
+                }
+            }
+        }
     }
 
     /// The per-VM listener's accept-side backpressure (gortyn/3.3, the
