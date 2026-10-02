@@ -53,6 +53,7 @@ EOF
 cat >"$tmp/bin/fake-remote-gate" <<'EOF'
 #!/usr/bin/env bash
 { echo "FLEET_SYNC_ROOT=${FLEET_SYNC_ROOT:-}"; echo "args=$*"; echo "pwd=$(pwd -P)"; } >"$FAKE_GATE_LOG"
+if [ -n "${FAKE_GATE_SIGNAL:-}" ]; then kill -"$FAKE_GATE_SIGNAL" "$(cat "$FAKE_PREVIEW_PID_FILE")"; fi
 exit "${FAKE_GATE_EXIT:-0}"
 EOF
 chmod +x "$tmp/bin/gh" "$tmp/bin/fake-remote-gate"
@@ -101,6 +102,7 @@ echo "console.log('stub evidence OK'); process.exit(Number(process.env.EVIDENCE_
 cat >"$repo/scripts/gate.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "pwd=$(pwd -P) args=$*" >"${FAKE_LOCAL_GATE_LOG:-/dev/null}"
+exit "${FAKE_LOCAL_GATE_EXIT:-0}"
 EOF
 chmod +x "$repo/scripts/gate.sh"
 printf '# Changelog\n\n## Unreleased\n\n### Added\n\n### Fixed\n\n- old entry\n\n## 0.1.0\n\n- first\n' \
@@ -226,6 +228,33 @@ printf 'OPEN\tfalse\tmain\t%s\tPR 171\n' "$current_collision" >"$tmp/gh/171"
 hex_ref=abcdef0
 git -C "$repo" branch "$hex_ref" "$(sha 11)"
 
+mkpr 201 OPEN false main 'rm CHANGELOG.md'
+base="$(sha 201)"
+mkpr 202 OPEN false main "printf '# Changelog\\n\\n- addition 202\\n' >CHANGELOG.md"
+mkpr 203 OPEN false main "printf '# Changelog\\n\\n- addition 203\\n' >CHANGELOG.md"
+base="$original_base"
+mkpr 211 OPEN false main 'rm CHANGELOG.md'
+mkpr 212 OPEN false main "sed -i.bak 's/^- old entry$/- replacement 212/' CHANGELOG.md && rm CHANGELOG.md.bak"
+mkpr 221 OPEN false main 'git mv src/a.txt src/ours.txt'
+mkpr 222 OPEN false main 'git mv src/a.txt src/theirs.txt'
+mkpr 241 OPEN false main "node -e \"const fs=require('fs');fs.writeFileSync('CHANGELOG.md',fs.readFileSync('CHANGELOG.md','utf8').replace('### Fixed',Array.from({length:12},(_,i)=>'context '+i).join('\\n')+'\\n\\n### Fixed'))\""
+base="$(sha 241)"
+mkpr 242 OPEN false main 'added "feature 242"; sed -i.bak "s/^- old entry$/- replacement 242/" CHANGELOG.md && rm CHANGELOG.md.bak'
+mkpr 243 OPEN false main 'added "feature 243"; sed -i.bak "s/^- old entry$/- replacement 243/" CHANGELOG.md && rm CHANGELOG.md.bak'
+base="$original_base"
+mkpr 251 OPEN false main "echo '# 0002 b' >docs/future/0002-b.md && $reindex && node -e \"const fs=require('fs');const p='docs/future/README.md';fs.writeFileSync(p,'<!-- tracker:index:begin -->\\n<!-- tracker:index:end -->\\n'+fs.readFileSync(p,'utf8'))\""
+mkpr 252 OPEN false main "echo '# 0003 c' >docs/future/0003-c.md && $reindex && node -e \"const fs=require('fs');const p='docs/future/README.md';fs.writeFileSync(p,'<!-- tracker:index:begin -->\\n<!-- tracker:index:end -->\\n'+fs.readFileSync(p,'utf8'))\""
+
+# A failing pre-merge-commit leaves no unmerged index entries. This also pins
+# that the preview does not add --no-verify to its merge command.
+mkdir -p "$tmp/hooks"
+cat >"$tmp/hooks/pre-merge-commit" <<'EOF'
+#!/usr/bin/env bash
+exit "${FAKE_PRE_MERGE_EXIT:-0}"
+EOF
+chmod +x "$tmp/hooks/pre-merge-commit"
+git config --global core.hooksPath "$tmp/hooks"
+
 # --- rows --------------------------------------------------------------------
 
 # run <row> <args...>: the tool from the fixture's main checkout, with the
@@ -235,11 +264,11 @@ run() {
   d="$tmp/rows/$name"; mkdir -p "$d"; : >"$d/gh-calls"
   (cd "${FAKE_CALLER_DIR:-$repo}" && PATH="$tmp/bin:$PATH" FAKE_GH_REPO_ROOT="$repo" FAKE_GH_STATE="$tmp/gh" FAKE_GH_LOG="$d/gh-calls" \
     FAKE_GATE_LOG="$d/gate" FAKE_GATE_EXIT="${FAKE_GATE_EXIT:-0}" \
-    FAKE_LOCAL_GATE_LOG="$d/local-gate" TRACKER_STUB_LOG="$d/tracker" \
+    FAKE_PREVIEW_PID_FILE="$d/preview-pid" FAKE_LOCAL_GATE_LOG="$d/local-gate" TRACKER_STUB_LOG="$d/tracker" \
     WAVE_PREVIEW_REMOTE_GATE="$tmp/bin/fake-remote-gate" \
     WAVE_PREVIEW_WORKTREE="$repo/.claude/worktrees/$name" \
     exec "$repo/tools/fleet/wave-preview" "$@") >"$d/out" 2>&1 &
-  pid=$!
+  pid=$!; echo "$pid" >"$d/preview-pid"
   # A tool that never finishes is a failed row, not a hung table. The killer
   # gets no stdout, so its orphaned sleep cannot hold a reader's pipe open.
   ( sleep 60; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &
@@ -268,6 +297,7 @@ done_row() {
   printf 'FAIL  %s\n%s' "$cur" "$errs"
   sed 's/^/    | /' "$tmp/rows/$cur/out"
 }
+not_grep() { ! grep "$@"; }
 absent() { [ ! -e "$1" ]; }
 present() { [ -e "$1" ]; }
 same() { [ "$1" = "$2" ]; }
@@ -338,6 +368,16 @@ want 'no gate after the stop' absent "$tmp/rows/stop-on-conflict/gate"
 done_row
 
 # Both add a doc and regenerate: the conflict sits inside the index block.
+start stop-on-mechanical
+run stop-on-mechanical --stop-on-conflict 31 32 23
+want_exit 3
+want_line '^#32  [0-9a-f]{12}  MECHANICAL'
+want_line '^#23  [0-9a-f]{12}  not previewed'
+want 'no later PR after mechanical stop' not_in_tree stop-on-mechanical src/d.txt
+want 'no gate after mechanical stop' absent "$tmp/rows/stop-on-mechanical/gate"
+want 'no lint after mechanical stop' not_grep -qx lint "$tmp/rows/stop-on-mechanical/tracker"
+done_row
+
 start index-conflict
 run index-conflict 31 32
 want_exit 3
@@ -363,6 +403,13 @@ want_exit 1
 want_line '^#142  [0-9a-f]{12}  EJECTED — NOT GATED'
 want_out 'docs/future/README.md (conflict outside the tracker:index block)'
 want 'a boundary conflict must not invoke index' not_tracker_index index-literal-close-boundary
+done_row
+
+start index-duplicate-block
+run index-duplicate-block 251 252
+want_exit 1
+want_line '^#252  [0-9a-f]{12}  EJECTED'
+want 'two blocks do not invoke regeneration' not_tracker_index index-duplicate-block
 done_row
 
 start changelog-union
@@ -413,6 +460,35 @@ run changelog-literal-separator 131 132 133
 want_exit 3
 want_line '^#133  [0-9a-f]{12}  EJECTED — NOT GATED'
 want 'a nonempty literal base is not unioned' same "$(git -C "$(wt changelog-literal-separator)" rev-parse HEAD:CHANGELOG.md)" "$(git -C "$repo" rev-parse "$(sha 132):CHANGELOG.md")"
+done_row
+
+start changelog-add-add
+run changelog-add-add 201 202 203
+want_exit 3
+want_line '^#203  [0-9a-f]{12}  EJECTED'
+want_out 'CHANGELOG.md (not a both-modified conflict)'
+done_row
+
+start changelog-modify-delete
+run changelog-modify-delete 211 212
+want_exit 3
+want_line '^#212  [0-9a-f]{12}  EJECTED'
+want_out 'CHANGELOG.md (not a both-modified conflict)'
+done_row
+
+start rename-rename
+run rename-rename 221 222
+want_exit 3
+want_line '^#222  [0-9a-f]{12}  EJECTED'
+want 'the ejection preserves the kept rename' in_tree rename-rename src/ours.txt
+want 'the ejection excludes their rename' not_in_tree rename-rename src/theirs.txt
+done_row
+
+start changelog-mixed-hunks
+run changelog-mixed-hunks 241 242 243
+want_exit 3
+want_line '^#243  [0-9a-f]{12}  EJECTED'
+want 'the later nonempty-base hunk ejects the whole PR' not_grep -qx -- "- feature 243" "$(wt changelog-mixed-hunks)/CHANGELOG.md"
 done_row
 
 # The line itself carries the warning, wherever an eject is reported.
@@ -535,6 +611,29 @@ want_out 'gate      remote fast BUSY (exit 75)'
 want 'a busy box keeps the worktree' present "$(wt gate-busy)"
 done_row
 
+start busy-with-conflict
+FAKE_GATE_EXIT=75 run busy-with-conflict 21 22
+want_exit 75
+want_line '^#22  [0-9a-f]{12}  EJECTED'
+done_row
+
+start moved-over-red-busy-conflict
+FAKE_GATE_EXIT=75 run moved-over-red-busy-conflict 81 21 22 91
+want_exit 2
+want_out 'lint      RED (exit 1)'
+want_out 'remote fast BUSY (exit 75)'
+want_line '^#22  [0-9a-f]{12}  EJECTED'
+want_out 'HEAD MOVED since the pin'
+done_row
+
+start both-red-and-busy
+FAKE_LOCAL_GATE_EXIT=5 FAKE_GATE_EXIT=75 run both-red-and-busy --gate both 11
+want_exit 1
+want_out 'local fast RED (exit 5) · remote fast BUSY (exit 75)'
+want 'local gate ran in the worktree' grep -Fqx "pwd=$(wt both-red-and-busy) args=fast" "$tmp/rows/both-red-and-busy/local-gate"
+want 'remote gate got the worktree' gate_saw both-red-and-busy "FLEET_SYNC_ROOT=$(wt both-red-and-busy)"
+done_row
+
 start lint-red
 run lint-red 81
 want_exit 1
@@ -585,6 +684,31 @@ want_exit 2
 want_out 'already exists'
 want 'the existing path is untouched' grep -qx keep "$(wt existing-worktree)/sentinel"
 want 'nothing registered there' not_listed "$(wt existing-worktree)"
+done_row
+
+start existing-dangling-symlink
+ln -s "$tmp/no-such-worktree" "$(wt existing-dangling-symlink)"
+run existing-dangling-symlink 11
+want_exit 2
+want_out 'already exists'
+want 'the dangling path stays a symlink' test -L "$(wt existing-dangling-symlink)"
+want 'nothing registered there' not_listed "$(wt existing-dangling-symlink)"
+done_row
+
+start interrupted-gate
+FAKE_GATE_SIGNAL=TERM run interrupted-gate 11
+want_exit 130
+want_out "interrupted; worktree kept at $(wt interrupted-gate)"
+want 'interrupt keeps the registered worktree' present "$(wt interrupted-gate)"
+want 'interrupt produces no green verdict' not_grep -q "verdict   exit 0" "$tmp/rows/interrupted-gate/out"
+done_row
+
+start merge-hook-failure
+FAKE_PRE_MERGE_EXIT=9 run merge-hook-failure 11
+want_exit 2
+want_out 'the merge failed without a conflict'
+want 'failed merge does not run a gate' absent "$tmp/rows/merge-hook-failure/gate"
+want 'failed merge keeps its worktree' present "$(wt merge-hook-failure)"
 done_row
 
 start local-gate
