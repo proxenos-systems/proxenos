@@ -110,14 +110,15 @@ RUN ln -s /sbin/proxenos-agent-entrypoint /usr/local/bin/proxenos-agent-entrypoi
 #     live there (the daemon socket + inference stay vsock, never bind-mounts).
 #     The entrypoint creates no mountpoints, so the tmpfs needs this directory
 #     baked; the landlock RW set names it too.
-#   /dev/pts -- the devpts instance the trampoline mounts for PTY attach
-#     (the youki PTY-twin lesson: a missing /dev/pts breaks openpty).
+#   /dev/pts -- NOT baked: CONFIG_DEVTMPFS_MOUNT mounts devtmpfs over the
+#     rootdisk's /dev at boot, so a directory baked there is never seen. The
+#     trampoline makes it on the devtmpfs instead.
 #   /tmp -- not baked here: Debian's own (1777) is the mountpoint for the
 #     backend's /tmp tmpfs, the container tier's twin (where `sandbox attach
 #     --tmux` puts its socket); in the landlock RW set like /run/proxenos.
 # /proc and /sys already exist in the Debian base rootfs; the trampoline mounts
 # them (the RO-rootdisk boot has no initramfs to pre-mount pseudo-filesystems).
-RUN mkdir -p /workspace /scratch /harness /run/proxenos /dev/pts
+RUN mkdir -p /workspace /scratch /harness /run/proxenos
 
 # Boot trampoline `init=` target. Unlike the AVF trampoline (which modprobes
 # vsock/virtiofs and relies on Debian initramfs-tools having pre-mounted the
@@ -131,27 +132,35 @@ RUN mkdir -p /workspace /scratch /harness /run/proxenos /dev/pts
 # PTY attach needs two things here, both found by the first Firecracker
 # attach (cli-attach, #459), the youki twin's two-layer bug at v1.0/8.6 again:
 # - a devpts at /dev/pts. The kernel mounts devtmpfs OVER the rootdisk's /dev,
-#   hiding the baked /dev/pts directory, so the trampoline makes it first;
-#   without it the mount fails (silently) and there are no ptys.
+#   so the trampoline makes /dev/pts there first.
 # - /dev/ptmx inside the landlock device grant. On devtmpfs it is the real
 #   5:2 node, under the in-guest landlock's read-only `/` rule, so the
 #   `O_RDWR` open fails `EACCES`; the grant covers the `/dev/pts` subtree only
 #   (`DEFAULT_WRITABLE_DEVICES`). So /dev gets the container tier's OCI
-#   layout: devpts with the options `oci_spec.rs` uses, and /dev/ptmx a
-#   symlink to `pts/ptmx` (devtmpfs is writable here, before PID 1 arms
-#   anything), which the `/dev/pts` grant then covers.
+#   layout: devpts with the options `oci_spec.rs` uses (nosuid, noexec,
+#   newinstance, ptmxmode=0666, mode=0620; not its `max=`, which bounds a
+#   HOST pool this guest kernel does not share), and /dev/ptmx a symlink to
+#   `pts/ptmx` (devtmpfs is writable here, before PID 1 arms anything),
+#   which the `/dev/pts` grant then covers.
+# Each step's failure goes to the console (ttyS0, logged by the daemon as
+# "guest console: ...") and the boot goes on: a guest without the devpts
+# half still serves non-PTY execs, and every attach then fails closed at
+# `openpty` (no /dev/pts: ENOENT; /dev/ptmx left the real node: EACCES).
 RUN printf '%s\n' \
         '#!/bin/sh' \
         '# Proxenos Firecracker init trampoline (RO ext4 rootdisk, no initramfs):' \
         '# mount the pseudo-filesystems, then exec PID 1. virtio is built-in.' \
         'mount -t proc     proc   /proc    2>/dev/null' \
         'mount -t sysfs    sysfs  /sys     2>/dev/null' \
-        'mkdir -p /dev/pts' \
-        'mount -t devpts   devpts /dev/pts -o newinstance,ptmxmode=0666,mode=0620 2>/dev/null' \
-        'ln -sf pts/ptmx /dev/ptmx' \
+        'pty_off() { echo "proxenos-init: $1 failed; sandbox attach (PTY) is unavailable in this guest" >&2; }' \
+        'if mkdir -p /dev/pts; then' \
+        '  mount -t devpts devpts /dev/pts -o nosuid,noexec,newinstance,ptmxmode=0666,mode=0620 || pty_off "mount devpts on /dev/pts"' \
+        'else pty_off "mkdir /dev/pts"; fi' \
+        'ln -sf pts/ptmx /dev/ptmx || pty_off "ln -sf pts/ptmx /dev/ptmx"' \
         'exec /sbin/proxenos-agent-entrypoint "$@"' \
     > /sbin/proxenos-init \
- && chmod 0755 /sbin/proxenos-init
+ && chmod 0755 /sbin/proxenos-init \
+ && sh -n /sbin/proxenos-init
 
 # ---- Stage 2: builder (mkfs.ext4 -d helper, never packaged) ----
 FROM rootfs AS builder

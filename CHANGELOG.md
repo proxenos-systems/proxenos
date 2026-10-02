@@ -73,12 +73,20 @@ it. The commit that bumps the workspace version moves those entries under a new
   devpts at `/dev/pts` (devtmpfs hid the image's mountpoint), and its
   `/dev/ptmx` was outside the in-guest landlock device grant, so every
   attach failed at `openpty`. The guest's init now makes `/dev/pts`, mounts
-  devpts with the container tier's options, and points `/dev/ptmx` at
-  `pts/ptmx`, as the container tier does. In the attach, the TIOCSTI,
-  TIOCCONS and TIOCLINUX ioctls fail with EPERM: an exec there is guest root
-  with every capability, so one process could otherwise type into another's
-  terminal or take over the console. Rebuild the Firecracker guest image
+  devpts with the container tier's options (`nosuid,noexec,newinstance`), and
+  points `/dev/ptmx` at `pts/ptmx`, as the container tier does; a failed step
+  is reported on the guest console. In the attach, the TIOCSTI, TIOCCONS and
+  TIOCLINUX ioctls fail with EPERM: an exec there is guest root with every
+  capability, so one process could otherwise type into another's terminal or
+  take over the console. Rebuild the Firecracker guest image
   (`assets/firecracker-guest/build.sh`) to pick it up.
+- **`/dev/tty` works in an attach on both Linux tiers.** ssh, git and less
+  open it to prompt (a passphrase, a password, a pager); the sandbox's
+  landlock rules had silently left it out, so the open failed with
+  "Permission denied". Rebuild the base and Firecracker guest images to pick
+  it up.
+- **A container sandbox's devpts is capped at 256 ptys**, so one sandbox can
+  no longer take the host's whole shared pty pool.
 - **`sandbox attach` filters the sandbox's output by default.** The client
   drops the escape sequences that make a terminal act on the host or read
   host files: clipboard access (OSC 52 and kitty's 5522), file transfer

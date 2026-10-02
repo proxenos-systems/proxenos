@@ -75,3 +75,37 @@ async fn live_fc_tmux_session_survives_a_dropped_attach() -> Result<()> {
     )
     .await
 }
+
+/// The PTY hardening checks on the container tier: `/dev/tty` in an attach,
+/// the `/tmp` and devpts mount options. Gated like the PTY drive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_linux_pty_tty_hardening() -> Result<()> {
+    let test_name = "live_linux_pty_tty_hardening";
+    let _serial = serial_guard().await;
+    if let Some(reason) = live_pty_skip_reason().or_else(kernel_skip_reason) {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_pty_tty_hardening(
+        sbx::SandboxKindRequestProto::SandboxKindRequestNative,
+        "native_linux",
+        false,
+        test_name,
+    )
+    .await
+}
+
+/// The same on the Firecracker tier, plus the in-guest seccomp filter's
+/// EPERM for `TIOCSTI`, `TIOCCONS` and `TIOCLINUX`: an exec here is guest
+/// root with every capability, so only the filter refuses them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_pty_tty_hardening() -> Result<()> {
+    let _serial = serial_guard().await;
+    drive_live_pty_tty_hardening(
+        sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm,
+        "native_linux_vm",
+        true,
+        "live_fc_pty_tty_hardening",
+    )
+    .await
+}

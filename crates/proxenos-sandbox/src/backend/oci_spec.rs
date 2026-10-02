@@ -340,6 +340,17 @@ fn build_root(rootfs: &Path, readonly: bool) -> Result<Root, SandboxError> {
         .map_err(|e| SandboxError::Backend(format!("root spec: {e}")))
 }
 
+/// The devpts instance's `max=`: the most ptys one container can hold.
+/// Every `newinstance` devpts on the host draws on ONE pool,
+/// `kernel.pty.max` minus `kernel.pty.reserve` (the reserve is kept for the
+/// host's own instance): 4096 − 1024 = 3072 on odin (the kernel defaults,
+/// read 2026-10-01). Unbounded, one sandbox opening `/dev/ptmx` in a loop
+/// could take all of it, and every other container's `openpty` on the host
+/// would fail. 256 is a twelfth of that pool, so it takes twelve sandboxes
+/// at the cap to exhaust it, and it sits far above interactive use: one
+/// pty per attach and one per tmux pane (the live tmux test holds 2).
+pub(crate) const DEVPTS_MAX_PTYS: u32 = 256;
+
 /// Mounts: the standard Linux container set (/proc, /sys, /dev,
 /// /tmp tmpfs) plus user-supplied mounts from `spec.mounts`. The
 /// daemon-socket bind-mount (4.4c-1) is emitted by
@@ -379,7 +390,8 @@ fn build_mounts(
         // runc drops `gid=5` for rootless. The in-container init is the sole
         // (root) user, so the slave's group ownership is moot. `newinstance`
         // isolates the pty instance to this container; `nosuid`/`noexec`
-        // match the hardened default set.
+        // match the hardened default set; `max=` bounds its share of the
+        // host's pty pool ([`DEVPTS_MAX_PTYS`]).
         simple_mount(
             "/dev/pts",
             "devpts",
@@ -390,6 +402,7 @@ fn build_mounts(
                 "newinstance",
                 "ptmxmode=0666",
                 "mode=0620",
+                &format!("max={DEVPTS_MAX_PTYS}"),
             ],
         )?,
         // Sized like the Firecracker guest's `/tmp`: half the memory
@@ -929,6 +942,11 @@ mod tests {
         assert!(
             !opts.iter().any(|o| o.starts_with("gid=")),
             "gid must be omitted (unmapped in the single-id userns): {opts:?}"
+        );
+        // Its share of the host's pty pool is bounded.
+        assert!(
+            opts.iter().any(|o| o == "max=256"),
+            "devpts max= bounds the instance: {opts:?}"
         );
     }
 

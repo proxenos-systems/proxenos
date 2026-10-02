@@ -3812,6 +3812,194 @@ async fn tmux_reattach_steps(
     Ok(true)
 }
 
+/// Read PTY output until `KEY=<value>;` has fully arrived and return
+/// `<value>` (the last occurrence). Callers print `KEY` split by quotes
+/// (`"KE""Y=..."`), so the line discipline's echo of the command can never
+/// satisfy the read.
+async fn attach_read_field(conn: &mut Connection, key: &str) -> Result<String> {
+    let needle = format!("{key}=");
+    let mut transcript = attach_read_until(conn, &needle, Duration::from_secs(60)).await?;
+    while !transcript
+        .rsplit(needle.as_str())
+        .next()
+        .is_some_and(|rest| rest.contains(';'))
+    {
+        transcript += &attach_read_until(conn, ";", Duration::from_secs(10)).await?;
+    }
+    let rest = transcript
+        .rsplit(needle.as_str())
+        .next()
+        .unwrap_or_default();
+    Ok(rest.split(';').next().unwrap_or_default().to_string())
+}
+
+/// What [`drive_live_pty_tty_hardening`] read in the guest.
+struct TtyHardening {
+    dev_tty: String,
+    tmp_options: String,
+    pts_options: String,
+    /// `TIOCSTI`, `TIOCCONS`, `TIOCLINUX`: 0 or the errno.
+    tty_ioctls: String,
+}
+
+/// The PTY hardening drive (#459's review fixes), backend-neutral like
+/// [`drive_live_pty_attach`]. In an attached `/bin/sh`:
+/// - `/dev/tty` opens read-write and answers a terminal ioctl, which is
+///   what ssh, git and less do for a prompt;
+/// - the guest's `/tmp` is `nosuid,nodev` and sized at half the sandbox's
+///   memory (`minimal_limits`: 256 MiB, so 128 MiB);
+/// - the devpts instance is `nosuid,noexec`, and on the container tier
+///   capped (`max=`);
+/// - where `tty_ioctls_denied` (the Firecracker in-guest seccomp filter),
+///   `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` return EPERM. Elsewhere their
+///   outcome is printed, not asserted.
+///
+/// A tier this host cannot create skips with the reason.
+pub async fn drive_live_pty_tty_hardening(
+    kind_requested: sbx::SandboxKindRequestProto,
+    expected_kind: &str,
+    tty_ioctls_denied: bool,
+    test_name: &str,
+) -> Result<()> {
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
+    let mut limits = minimal_limits();
+    limits.wall_time_ms = 180_000;
+    let spec = sbx::SandboxSpecProto {
+        kind_requested: kind_requested as i32,
+        limits: Some(limits),
+        mounts: vec![daemon_socket_mount()],
+        env: vec![],
+        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: format!("live-e2e {test_name}"),
+        recipe_content_hash: String::new(),
+        name_hint: "tty-hardening".into(),
+        policy: None,
+    }
+    .encode_to_vec();
+    let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
+        Ok(c) => c.sandbox_id,
+        Err(e) => {
+            eprintln!("skipping {test_name}: sandbox create unavailable on this host: {e}");
+            return Ok(());
+        }
+    };
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    anyhow::ensure!(
+        summary.kind == expected_kind,
+        "expected {expected_kind}, got {}",
+        summary.kind
+    );
+    let socket_path = wait_for_discovery_file(
+        &d.state_dir.path().join("socket-path"),
+        Duration::from_secs(5),
+    )
+    .await?;
+    let exec_grant = encode_grant(&CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![summary.name.clone()],
+    });
+    // Destroy on EVERY exit, as the tmux drive does: a Firecracker VM
+    // outlives a killed daemon.
+    let outcome = tty_hardening_steps(&socket_path, &sandbox_id, &exec_grant).await;
+    let destroyed = sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await;
+    let seen = outcome?;
+    destroyed?;
+    eprintln!(
+        "{test_name}: /dev/tty {:?}; /tmp {:?}; /dev/pts {:?}; TIOCSTI,TIOCCONS,TIOCLINUX errno {:?}",
+        seen.dev_tty, seen.tmp_options, seen.pts_options, seen.tty_ioctls
+    );
+    anyhow::ensure!(
+        seen.dev_tty == "ok",
+        "/dev/tty did not open read-write with a working terminal ioctl: {:?}",
+        seen.dev_tty
+    );
+    let tmp: Vec<&str> = seen.tmp_options.split(',').collect();
+    for want in ["nosuid", "nodev", "size=131072k"] {
+        anyhow::ensure!(
+            tmp.contains(&want),
+            "/tmp lacks {want}: {:?}",
+            seen.tmp_options
+        );
+    }
+    let pts: Vec<&str> = seen.pts_options.split(',').collect();
+    for want in ["nosuid", "noexec"] {
+        anyhow::ensure!(
+            pts.contains(&want),
+            "/dev/pts lacks {want}: {:?}",
+            seen.pts_options
+        );
+    }
+    if expected_kind == "native_linux" {
+        anyhow::ensure!(
+            pts.iter().any(|o| o.starts_with("max=")),
+            "the container devpts has no max=: {:?}",
+            seen.pts_options
+        );
+    }
+    if tty_ioctls_denied {
+        anyhow::ensure!(
+            seen.tty_ioctls == "1,1,1",
+            "TIOCSTI, TIOCCONS and TIOCLINUX must each return EPERM (1): {:?}",
+            seen.tty_ioctls
+        );
+    }
+    eprintln!("{test_name}: PASS on {expected_kind}");
+    Ok(())
+}
+
+/// The steps of [`drive_live_pty_tty_hardening`] once the sandbox exists.
+async fn tty_hardening_steps(
+    socket_path: &Path,
+    sandbox_id: &str,
+    exec_grant: &[u8],
+) -> Result<TtyHardening> {
+    let (mut a, mut arid) = open_attach_session(socket_path).await?;
+    let cap = issue_capability_on(&mut a, &mut arid, exec_grant, "tty-hardening").await?;
+    attach_until_ready(&mut a, &mut arid, sandbox_id, &cap, &["/bin/sh"], 24, 80).await?;
+    // `stty -g` reads the terminal's settings through the /dev/tty
+    // descriptor: an ioctl (TCGETS), which landlock ABI 5 gates. In a
+    // subshell: a failed redirection on `exec` abandons the whole line.
+    attach_stdin(
+        &mut a,
+        b"if (exec 3<>/dev/tty && stty -g <&3 >/dev/null); then r=ok; else r=fail; fi; \
+          echo \"DEV\"\"TTY=$r;\"\n",
+    )
+    .await?;
+    let dev_tty = attach_read_field(&mut a, "DEVTTY").await?;
+    attach_stdin(
+        &mut a,
+        b"echo \"TMP\"\"OPTS=$(awk '$2==\"/tmp\"{print $4}' /proc/mounts);\"\n",
+    )
+    .await?;
+    let tmp_options = attach_read_field(&mut a, "TMPOPTS").await?;
+    attach_stdin(
+        &mut a,
+        b"echo \"PTS\"\"OPTS=$(awk '$2==\"/dev/pts\"{print $4}' /proc/mounts);\"\n",
+    )
+    .await?;
+    let pts_options = attach_read_field(&mut a, "PTSOPTS").await?;
+    // On the attach's own terminal (stdin): TIOCSTI injects a newline (an
+    // empty command line if it lands), TIOCCONS, TIOCLINUX. Errno 0 means
+    // the ioctl succeeded. perl is in every Debian image (perl-base).
+    attach_stdin(
+        &mut a,
+        b"perl -e '@e = map { $c = \"\\n\"; ioctl(STDIN, $_, $c) ? 0 : $!+0 } \
+          (0x5412, 0x541D, 0x541C); print \"IOC\", \"TLS=\", join(\",\", @e), \";\\n\"'\n",
+    )
+    .await?;
+    let tty_ioctls = attach_read_field(&mut a, "IOCTLS").await?;
+    attach_stdin(&mut a, b"exit 0\n").await?;
+    let _ = attach_read_exit(&mut a, Duration::from_secs(30)).await;
+    Ok(TtyHardening {
+        dev_tty,
+        tmp_options,
+        pts_options,
+        tty_ioctls,
+    })
+}
+
 /// The 8.1 live drive (acceptance #1): a real interactive PTY session
 /// against a real guest on whichever backend the wrapper names —
 /// attach a shell, prove the echo round trip, the initial winsize, a
