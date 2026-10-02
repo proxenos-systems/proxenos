@@ -31,6 +31,13 @@ mesh = [
     "dep:rand_core",
     "dep:time",
 ]
+# Test builds only (the `proxenos-credentials` `test-memory-backend` pattern):
+# exposes `InferenceClient::registered_connections`, the supervisor's count of
+# live inference connections, so the daemon's two-seat rig can assert that
+# every request's connection is gone. Enabled by proxenos-daemon's
+# dev-dependency; production builds never enable it. Implies nothing — without
+# `mesh` the crate is still empty.
+test-registry-count = []
 
 # Every dependency is optional + workspace: with `default = []` this crate is
 # genuinely empty (no deps, no code) unless `mesh` is on.
