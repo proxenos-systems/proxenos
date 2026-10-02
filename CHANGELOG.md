@@ -57,6 +57,20 @@ it. The commit that bumps the workspace version moves those entries under a new
   TERM; Ghostty's and kitty's `xterm-*` names are still sent as
   `xterm-256color` by default, since no Debian package carries them.
 
+- **The app warns before a launch that would over-commit this computer's
+  memory.** Before launching a recipe, the app adds the recipe's memory to
+  what your running sandboxes were given. It compares the sum with the
+  computer's memory less the reserve: the memory list's reserve, counted
+  once. Over that, a warning gives the numbers and offers Launch anyway or
+  Cancel. For example: "Launching hermes-fn (48 GB) would bring running
+  sandboxes to 144 GB — over this Mac's 116 GB budget (128 GB − 12 GB
+  reserve). 2 sandboxes are using 96 GB." A sandbox takes memory only as it
+  uses it, so launching anyway can be fine. The check counts only your own
+  sandboxes, and covers only launches from the app, not from the command
+  line or strategos. It is skipped when the app cannot read the computer's
+  memory. proxd itself does not check this yet
+  ([future/0177](docs/future/0177-running-sandboxes-memory-is-never-checked-against-the-host.md)).
+
 ### Changed
 
 - **Container-tier sandboxes can write `/tmp`.** The OCI spec always mounted
@@ -106,6 +120,23 @@ it. The commit that bumps the workspace version moves those entries under a new
   by ST (`ESC \`). Titles, hyperlinks, colors and the rest pass unchanged.
   Inline images need `--raw-output`, which turns the filter off. Details:
   `docs/architecture/harness-recipes.md` §"A terminal on a running sandbox".
+
+- **The app's recipe editor offers more CPU and memory sizes, bounded by this
+  computer.** The CPU list used to stop at 1, 2, 4, 8 and 16 cores, so a
+  recipe could not ask for 12 cores on an 18-core Mac. It now offers 1 core,
+  then every even count up to the number of CPUs the computer reports: 2, 4,
+  6 … 18 on an 18-core Mac, and up to 10 on an 11-core one. The memory list
+  adds 12, 24, 48 and 96 GB (and so on) between the powers of two: 1, 2, 4, 8,
+  12, 16, 24, 32, 48, 64, 96, 128 … GB. On macOS and Linux it runs up to the
+  computer's memory less a reserve for the computer itself: 4 GB on a
+  computer with up to 32 GB, 8 GB up to 64 GB, and 12 GB above that. So it
+  ends at 96 GB on a 128 GB Mac, 48 on 64, 24 on 32 and 12 on 16. Linux
+  reports a little less than the installed memory, so a 16 GB Linux machine's
+  list ends at 8. If the app cannot read the computer's memory, the list stops
+  at 64 GB, as before. The reserve bounds one sandbox's size; the launch
+  warning above weighs the sandboxes running at once. A recipe saved with a
+  size that is not on a list (3 cores, 1.5 cores, or more than this computer
+  has) still shows its own value. Nothing to do.
 
 ## 0.28.1 — 2026-10-01
 
