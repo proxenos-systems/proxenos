@@ -222,7 +222,8 @@ put wrong-workflow head head1; put wrong-workflow list head1
 # A newer run of another workflow must not hide this commit's green CI run.
 { run_json 9400 completed success .github/workflows/tracker.yml; run_json 9401 completed success; } \
   | jq -s '{workflow_runs:.}' >"$tmp/wrong-workflow/runs.head1"
-job wrong-workflow 9400 macos failure; job wrong-workflow 9401 macos success
+# Both jobs are green: skipping a failing decoy would no longer prove filtering.
+job wrong-workflow 9400 macos success; job wrong-workflow 9401 macos success
 resolve wrong-workflow macos 0 9401/head1 'resolved main HEAD'
 
 scenario multiple-runs
@@ -329,6 +330,7 @@ prepare() {
     $6
     prepare_artifact \"\$FAKE/bundle.tar\"; echo PREPARED"
   if [ "$STATUS" -ne "$want_exit" ]; then why="exit $STATUS, expected $want_exit"
+  elif [ "$want_exit" -eq 0 ] && ! grep -Fxq PREPARED <<<"$OUT"; then why="exited successfully without preparing the bundle"
   elif [ "$needle" != - ] && ! grep -Fq -- "$needle" <<<"$OUT"; then why="missing: $needle"
   fi
   verdict "$name" "$why"
@@ -385,14 +387,20 @@ guard guard-compare-down down 0 'could not compare'
 scenario call-order; put call-order compare ahead
 prepare call-order 0 PREPARED "$SHA_B" "$SHA_A" ":"
 order="$(awk -v digest="$SHA_A" '
-  /^gh attestation verify/ && !/--source-digest/ && !a { a = NR }
-  /^zstd/ && !z { z = NR }
-  /^gh attestation verify.*--source-digest/ && !s {
-    s = NR
-    pinned = /--repo test\/repo/ && /--signer-workflow test\/repo\/.github\/workflows\/ci.yml/ && /--source-ref refs\/heads\/main/ && index($0, "--source-digest " digest)
+  function pins(expect_digest,    i,r,w,f,d) {
+    for (i=1; i<NF; i++) {
+      if ($i == "--repo" && $(i+1) == "test/repo") r=1
+      if ($i == "--signer-workflow" && $(i+1) == "test/repo/.github/workflows/ci.yml") w=1
+      if ($i == "--source-ref" && $(i+1) == "refs/heads/main") f=1
+      if ($i == "--source-digest" && $(i+1) == digest) d=1
+    }
+    return r && w && f && (!expect_digest || d)
   }
+  /^gh attestation verify/ && !/--source-digest/ && !a { a = NR; ap = pins(0) }
+  /^zstd/ && !z { z = NR }
+  /^gh attestation verify.*--source-digest/ && !s { s = NR; sp = pins(1) }
   /^gh api .*\/compare\// && !c { c = NR }
-  END { if (a && z && s && c && a < z && z < s && s < c && pinned) print "ordered"; else print "BAD a=" a " zstd=" z " sd=" s " cmp=" c " pinned=" pinned }
+  END { if (a && z && s && c && a < z && z < s && s < c && ap && sp) print "ordered"; else print "BAD a=" a " zstd=" z " sd=" s " cmp=" c " first-pins=" ap " second-pins=" sp }
 ' "$tmp/call-order/calls")"
 OUT="$(cat "$tmp/call-order/calls")"
 if [ "$order" = ordered ]; then verdict call-order-sequence ok; else verdict call-order-sequence "$order"; fi
