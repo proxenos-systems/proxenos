@@ -13,6 +13,21 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ### Added
 
+- **Linux proxd bundles now carry the Firecracker guest image:
+  bundle-installed seats offer the micro-VM tier.** Until now every Linux
+  bundle embedded an empty placeholder, so a seat installed with `selfhost
+  update --from …` came up with the tier ABSENT. CI now builds the guest from
+  the same commit and embeds it in every Linux bundle, the branch bundles, and
+  the release AppImage's proxd. The self-hosted Firecracker tests boot that
+  same guest too, not a copy kept on the runner. Two things on the seat are
+  still yours to provide. The `firecracker` v1.16.x binary is not in the bundle:
+  install it (`docs/decisions/0023-evidence/spike/get-firecracker.sh`) and set
+  `firecracker_binary` in `<state_dir>/config.toml`. The daemon's user also
+  needs read-write `/dev/kvm`. The proxd log line `firecracker (micro-VM) tier
+  OFFERED` confirms the tier is there. The Linux bundle grows from about 124
+  MB to 239 MB, and the first start after each update unpacks about 540 MB
+  into the state directory.
+
 - **The app warns before a launch that would over-commit this computer's
   memory.** Before launching a recipe, the app adds the recipe's memory to
   what your running sandboxes were given. It compares the sum with the

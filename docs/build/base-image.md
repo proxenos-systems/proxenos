@@ -88,7 +88,9 @@ imagetools inspect oven/bun:1-debian`. The same three digests (Debian +
 Node + Bun) are pinned in `assets/macos-guest/Containerfile`,
 `assets/windows-guest/Containerfile`, and
 `assets/firecracker-guest/Containerfile` — bump each pin in lockstep across
-all four files.
+all four files. The Debian digest is also the build container of
+`assets/firecracker-guest/build-kernel.sh`; bump it there too (that moves the
+CI kernel-cache key, so the next `main` run rebuilds the kernel once).
 
 To bump:
 
@@ -164,11 +166,53 @@ cargo time** (the kernel compile is minutes); `build.rs` supplies it via the
 `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` hatch, else an empty placeholder
 (the tier is then absent).
 
-Build it out-of-band on a Linux host with `podman` (typically Odin), then
+**In CI** the `guest-image-firecracker` job (`ci.yml`, copied in
+`branch-bundles.yml` and `release.yml`) builds it from the same commit on a
+hosted runner and uploads it as the `firecracker-guest-image` artifact. Two
+consumers:
+
+- the Linux bundle producers (`proxd-artifact-linux`, and `appimage-linux` in
+  `release.yml`) point the hatch at it, so every Linux proxd bundle — and the
+  release AppImage's proxd — embeds the real guest;
+- the self-hosted `linux` lane's Firecracker live step unpacks it once into
+  `RUNNER_TEMP` and boots its two files, so the live tier tests this commit's
+  guest.
+
+The job caches `vmlinux` under a key made of the doc-baseline sha below plus
+the hashes of `build-kernel.sh` and `build.sh`; it verifies every restore, and
+only `main` saves, only a kernel whose sha matches the baseline. Test lanes
+never set the hatch: with a real guest embedded, every proxd-spawning test
+unpacks ~540 MB into its state dir, which produced 24 ENOSPC failures on a
+16 GiB `/tmp` at byzantion/8.5 (`docs/build/self-hosted-ci-runner.md`).
+
+**On a seat**, an embedded guest is necessary but not sufficient. The tier is
+offered only when the startup probe also passes:
+
+- `/dev/kvm` opens read-write for the daemon's user (Fedora-family ships it
+  0666; elsewhere add the user to the `kvm` group);
+- the pinned `firecracker` VMM (`v1.16.x`) resolves through
+  `PROXENOS_FIRECRACKER_BINARY` ▸ config.toml `firecracker_binary` ▸ `PATH`.
+  It is **not in the bundle** (ADR 0023 decision 7: operator-installed,
+  checksum-verified via
+  `docs/decisions/0023-evidence/spike/get-firecracker.sh`). Under the systemd
+  user unit `PATH` is short, so set `firecracker_binary` in
+  `<state_dir>/config.toml` rather than relying on a shell profile.
+
+On the seat the check is the daemon's startup log: `firecracker (micro-VM)
+tier OFFERED`, or `... ABSENT: <reason>` naming the failed probe or the empty
+embedded guest. From a checkout, `proxenos-doctor virtualization` checks the
+two host prerequisites (the doctor is not in the bundle, and it reads the env
+var and `PATH`, not config.toml). The first start after an update re-unpacks
+~540 MB into `<state_dir>/firecracker-guest/` whenever the embedded archive's
+sha changed — which is every new bundle today, since the rootdisk is not
+byte-reproducible run to run.
+
+**By hand**, build it on a Linux host with `podman` (typically Odin), then
 point the hatch at it and rebuild `proxd`:
 
 ```bash
-# Kernel compile ~3-4 min (cached in $OUT_DIR/vmlinux after the first run).
+# Measured on Odin (32 cores): ~140 s cold, ~60 s with $OUT_DIR/vmlinux
+# already present (the kernel step is skipped then).
 OUT_DIR=$(mktemp -d) \
 WORKSPACE_DIR=/path/to/project-proxenos \
 bash assets/firecracker-guest/build.sh
@@ -183,7 +227,12 @@ virtio delta (`VIRTIO_MMIO`(+cmdline devices)/`VIRTIO_BLK`/`VIRTIO_VSOCKETS`)
 + the in-guest-MAC delta (`SECURITY_LANDLOCK` + `SECCOMP_FILTER` + `MEMCG`) —
 the tier runs the full in-guest MAC stack (ADR 0023 decision 5), unlike the
 AVF/HCS guests. `make vmlinux` (ELF), not `bzImage`. x86_64 only
-(aarch64-linux is `future/0051`).
+(aarch64-linux is `future/0051`). Its downloaded inputs are pinned in
+`build-kernel.sh`: the build container is `debian:trixie-slim` by the same
+digest as the Containerfile, and the `linux-6.6.87.tar.xz` tarball is
+sha256-checked against kernel.org's signed `sha256sums.asc`. The apt toolchain
+inside the container is not pinned (as in every guest image here); the CI
+baseline check is what notices a toolchain that moved the kernel's bytes.
 
 <!-- Firecracker guest SHA-256 baselines (recorded at the byzantion/8.2 close,
      2026-07-17) are in the "Verifying a rebuild" block below, beside the
@@ -435,6 +484,14 @@ change):
 #     defconfig silently dropping 9p) and the vmlinux SHA is UNCHANGED — the
 #     rebuilt kernel is byte-identical (verified: `strings vmlinux` shows the
 #     `9pnet_fd` trans=fd transport was already compiled in).
+#     RE-CONFIRMED 2026-10-01 on Odin, byte-identical, after build-kernel.sh
+#     pinned its two downloads: the build container by the Containerfile's
+#     Debian digest, and linux-6.6.87.tar.xz by sha256 (8957e5c2…, from
+#     kernel.org's signed sha256sums.asc). The toolchain that day was gcc
+#     (Debian 14.2.0-19) and GNU ld 2.44. CI's guest-image-firecracker keys its
+#     kernel cache on this sha and refuses to cache a kernel that does not
+#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml,
+#     branch-bundles.yml and release.yml in the same commit as this baseline.
 #
 #   * Firecracker guest rootdisk (rootdisk.ext4) — RE-CAPTURED 2026-07-21 on
 #     x86_64 Odin at the byzantion/9.4 re-pin (was 87b65e65…, 2026-07-17):

@@ -265,16 +265,34 @@ exposure. The proven shape is `tools/m85/run-odin.sh`: one nextest invocation
 per arm with the env exported only inside it. So the FC step:
 
 - sets `PROXENOS_LIVE_FIRECRACKER_TESTS=1` and
-  `PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK}` **in that step only**;
+  `PROXENOS_FIRECRACKER_{GUEST_KERNEL,GUEST_ROOTDISK}` **in that step only**,
+  over the two files of the guest this commit built (below);
+- takes `PROXENOS_FIRECRACKER_BINARY` from the runner's env file — the VMM is
+  the one artifact the runner still supplies;
 - deliberately leaves `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` **unset** — the
   sandbox tier reads the kernel/rootdisk paths directly and needs no embed;
 - runs `-E 'test(/^firecracker::live_/)'` so it is one bounded invocation.
 
 Verified during the run: `/tmp` never exceeded 1%.
 
-Guest artifacts are built out-of-band (`assets/firecracker-guest/build.sh`,
-7m37s on frigg) and cached at a stable path — never at cargo time. A
-reproducibility datum worth recording: frigg's `vmlinux` came out
+**The guest comes from the PR's own commit (2026-10-01).** Until then the step
+read `GUEST_KERNEL`/`GUEST_ROOTDISK` from the runner's env file, pointing at a
+copy built by hand under `/var/lib/proxenos-ci/guest/`. That copy went stale
+whenever the guest changed, so a guest change was never tested here before it
+merged. Now the hosted `guest-image-firecracker` job builds the guest, the
+`linux` job `needs:` it, and the step downloads the artifact, unpacks it ONCE
+into `RUNNER_TEMP` (the runner's disk, not the `/tmp` tmpfs, emptied per job),
+and deletes it on exit. The runner env's two guest paths are overridden and no
+longer read. The cost is the `linux` job's start: it waits for the image job.
+With a cached kernel that is estimated at ~5 min (the Windows guest job's
+cached run takes 4m44s); a change to `build-kernel.sh` or `build.sh` costs one
+cold kernel build on the 4-core hosted runner. If the image job fails, the lane
+still runs its tests, this step skips, and the lane's last step fails naming
+the image job: `linux` is a required check and the image job is not, so the
+failure has to surface on `linux` to block a merge.
+
+The by-hand build this replaced (`assets/firecracker-guest/build.sh`, 7m37s
+on frigg) left one reproducibility datum worth recording: frigg's `vmlinux` came out
 `d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8`, **byte-identical
 to the hash recorded when the same kernel was built on Odin** — a genuine
 cross-machine reproduction. `rootdisk.ext4` did NOT match (`70f9ed88…` vs

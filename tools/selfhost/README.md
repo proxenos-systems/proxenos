@@ -270,6 +270,23 @@ survives a moved cwd, and a relative invocation retained verbatim would write a
 hook that only works from the directory it was run in.)
 ```
 
+**The micro-VM tier on a Linux seat.** A Linux bundle's `proxd` embeds the
+Firecracker guest built from the same commit (since 2026-10-01; older bundles
+embed an empty placeholder). selfhost has nothing to stage for it: `proxd`
+unpacks the guest into `$STATE_DIR/firecracker-guest/` at startup. Two
+prerequisites are the operator's, and selfhost does not provide them:
+
+- the pinned `firecracker` v1.16.x binary
+  (`docs/decisions/0023-evidence/spike/get-firecracker.sh`). The unit's `PATH`
+  does not reach a home-directory install, so name it in
+  `$STATE_DIR/config.toml`, for example
+  `firecracker_binary = "/home/<you>/fc-spike/bin/firecracker"`, and restart;
+- read-write `/dev/kvm` for the seat's user.
+
+`journalctl --user -u proxenos-dogfood | grep 'micro-VM'` shows `tier
+OFFERED` or the first unmet prerequisite (the binary is probed before the
+embedded guest).
+
 The `.origin` sidecar is written on **every** install (so absence means
 exactly "pre-sidecar install") and is what `status` and `promote` read to
 show — and warn about — an unattested branch build. It retires with its

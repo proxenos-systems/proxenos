@@ -3,11 +3,14 @@
 # packed as proxenos-firecracker-guest.tar.zst) for the Linux micro-VM backend
 # (byzantion/8.2, ADR 0023).
 #
-# Like the Windows guest (and unlike the base image / AVF guest), this is
-# invoked MANUALLY — typically on the Odin Linux devbox via podman — and
-# supplied to `build.rs` via the PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE env
-# hatch (the ~3-4 min kernel compile does not run at cargo time). It honors the
-# OUT_DIR / WORKSPACE_DIR env contract; both default for a standalone run.
+# Like the Windows guest (and unlike the base image), this never runs at cargo
+# time: the kernel compile does not belong in a `cargo build`. CI's
+# guest-image-firecracker job runs it on a hosted runner; the Linux proxd
+# bundle producers embed the archive through the
+# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE env hatch, and the self-hosted
+# Firecracker live lane boots its two files. By hand it runs on a Linux box
+# with podman (Odin). It honors the OUT_DIR / WORKSPACE_DIR env contract; both
+# default for a standalone run.
 #
 # Inputs (env, optional):
 #   OUT_DIR        -- where to drop the artifact       (default: $SCRIPT_DIR/out)
@@ -20,8 +23,8 @@
 #                            via firecracker_guest_image.rs (the .hash-sentinel
 #                            net) and the backend PUTs to /boot-source +
 #                            /drives/rootfs. Point
-#                            PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE at it for
-#                            an Odin build.
+#                            PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE at it to
+#                            embed it in proxd.
 #
 # Pipeline:
 #   1. Cross-compile proxenos-agent-entrypoint -> x86_64-unknown-linux-musl
