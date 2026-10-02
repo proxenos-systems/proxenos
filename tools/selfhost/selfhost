@@ -101,6 +101,10 @@ export PROXD_SIGN_ID="${PROXD_SIGN_ID:-Developer ID Application: Dustin Douglas 
 
 BUILT="$REPO_ROOT/target/$PROFILE/proxd"
 TEST_CLIENT="$REPO_ROOT/target/$PROFILE/proxenos-test-client"
+# The Firecracker VMM a Linux bundle ships beside proxd (ADR 0023 decision 7,
+# as built 2026-10-01). Set by prepare_artifact only; a source build has none
+# and the daemon falls back to config.toml / PATH.
+FIRECRACKER_BUILT=""
 
 # --- Prebuilt bundles (docs/future/0028) ------------------------------------
 # `update --from <ref>` installs a CI-built bundle instead of compiling here.
@@ -752,6 +756,10 @@ prepare_artifact() {
     [ -f "$BUILT" ] || die "bundle has no proxd"
     chmod +x "$BUILT" 2>/dev/null || true
     [ -f "$TEST_CLIENT" ] && chmod +x "$TEST_CLIENT" 2>/dev/null
+    if [ -f "$payload/firecracker" ]; then
+        FIRECRACKER_BUILT="$payload/firecracker"
+        chmod +x "$FIRECRACKER_BUILT" 2>/dev/null || true
+    fi
 
     # A downloaded file carries com.apple.quarantine, which makes exec fail with
     # a Gatekeeper prompt no daemon launch can answer.
@@ -863,6 +871,16 @@ stamp() {
     if [ -f "$TEST_CLIENT" ]; then
         cp "$TEST_CLIENT" "$BIN_DIR/proxenos-test-client-$stamp"
         chmod +x "$BIN_DIR/proxenos-test-client-$stamp"
+    fi
+
+    # The bundled VMM, stamped beside its daemon for the same reason as the
+    # client: point_current moves the `firecracker` alias, so a rollback
+    # restores the VMM its daemon was built and pinned against. proxd finds it
+    # as the `firecracker` beside its resolved executable (bin/), after env
+    # and config.toml.
+    if [ -n "$FIRECRACKER_BUILT" ]; then
+        cp "$FIRECRACKER_BUILT" "$BIN_DIR/firecracker-$stamp"
+        chmod 0755 "$BIN_DIR/firecracker-$stamp"
     fi
 
     if [ "$OS" = Darwin ] && [ "$ARTIFACT_SIGNED" != "" ] && [ "$ARTIFACT_SIGNED" != "null" ]; then
@@ -1107,6 +1125,14 @@ point_current() {
         # checkout's copy and otherwise warns.
         rm -f "$BIN_DIR/test-client"
     fi
+    # Same rule for the bundled VMM: no VMM stamped for this daemon (a source
+    # build, or a bundle from before 2026-10-01) means NO alias, so proxd falls
+    # back to config.toml / PATH instead of running another build's VMM.
+    if [ -f "$BIN_DIR/firecracker-$stamp" ]; then
+        ln -sfn "$BIN_DIR/firecracker-$stamp" "$BIN_DIR/firecracker"
+    else
+        rm -f "$BIN_DIR/firecracker"
+    fi
     return 0
 }
 
@@ -1184,6 +1210,7 @@ prune() {
         # otherwise every update leaves one behind forever and the retention
         # bound only ever applied to half the installation.
         rm -f "${f/\/proxd-//proxenos-test-client-}"
+        rm -f "${f/\/proxd-//firecracker-}"
         info "pruned $(basename "$f")"
     done
 }

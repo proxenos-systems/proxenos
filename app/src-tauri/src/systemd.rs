@@ -32,6 +32,13 @@
 //! `proxd` is operator-managed and already stable, so it is run in place and
 //! never copied/overwritten (`future/0028` defer-to-external).
 //!
+//! **The bundled Firecracker VMM rides with it.** A release AppImage carries
+//! the pinned `firecracker` beside its `proxd` (`$APPDIR/usr/bin/firecracker`,
+//! ADR 0023 decision 7 as built 2026-10-01), and the daemon looks for a
+//! `firecracker` beside its own executable after env and config.toml. So the
+//! copy step copies the VMM beside the stable `proxd` too, and removes a stale
+//! one when the bundle carries none.
+//!
 //! Like launchd.rs, the unit runs a BARE `proxd`; its launch settings (above
 //! all `--http-listen`, on for the loopback inference endpoint) come from
 //! `<state_dir>/config.toml`, so enabling the service also writes a default
@@ -154,26 +161,61 @@ fn exec_path_for(source: &Path, is_bundled: bool, stable: &Path) -> PathBuf {
 /// The pure copy (testable without the real state dir): create `dest`'s parent,
 /// copy via a temp file, mark it executable, then atomically rename into place.
 /// The rename (not a copy onto `dest`) is what lets a refresh replace a `proxd`
-/// that is currently running — the live process keeps the old inode, the name
-/// points at the new one (a direct copy onto a busy binary would `ETXTBSY`).
-fn deploy_proxd_copy_to(src: &Path, dest: &Path) -> Result<PathBuf, AppError> {
+/// (or the VMM beside it) that is currently running — the live process keeps
+/// the old inode, the name points at the new one (a direct copy onto a busy
+/// binary would `ETXTBSY`).
+fn deploy_executable_copy_to(src: &Path, dest: &Path) -> Result<PathBuf, AppError> {
     let dir = dest
         .parent()
-        .ok_or_else(|| AppError::local("io", "stable proxd path has no parent"))?;
+        .ok_or_else(|| AppError::local("io", "stable binary path has no parent"))?;
     std::fs::create_dir_all(dir)
         .map_err(|e| AppError::local("io", format!("create proxd bin dir: {e}")))?;
     let tmp = dest.with_extension("tmp");
-    std::fs::copy(src, &tmp)
-        .map_err(|e| AppError::local("io", format!("copy proxd to {}: {e}", tmp.display())))?;
+    std::fs::copy(src, &tmp).map_err(|e| {
+        AppError::local(
+            "io",
+            format!("copy {} to {}: {e}", src.display(), tmp.display()),
+        )
+    })?;
     let mut perms = std::fs::metadata(&tmp)
-        .map_err(|e| AppError::local("io", format!("stat staged proxd: {e}")))?
+        .map_err(|e| AppError::local("io", format!("stat staged {}: {e}", tmp.display())))?
         .permissions();
     std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
     std::fs::set_permissions(&tmp, perms)
-        .map_err(|e| AppError::local("io", format!("chmod staged proxd: {e}")))?;
+        .map_err(|e| AppError::local("io", format!("chmod staged {}: {e}", tmp.display())))?;
     std::fs::rename(&tmp, dest)
-        .map_err(|e| AppError::local("io", format!("install proxd at {}: {e}", dest.display())))?;
+        .map_err(|e| AppError::local("io", format!("install {}: {e}", dest.display())))?;
     Ok(dest.to_path_buf())
+}
+
+/// Copy a BUNDLED `proxd` to the stable path, and the Firecracker VMM the
+/// bundle carries beside it (`<dir of proxd>/firecracker`) to the stable
+/// path's sibling — where the daemon looks for it. A bundle with no VMM
+/// removes a sibling an earlier bundle left, so the daemon falls back to
+/// config.toml / `PATH` instead of running another build's VMM.
+fn deploy_bundled_copies(proxd_source: &Path, stable: &Path) -> Result<(), AppError> {
+    deploy_executable_copy_to(proxd_source, stable)?;
+    let stable_vmm = stable.with_file_name("firecracker");
+    match proxd_source
+        .parent()
+        .map(|d| d.join("firecracker"))
+        .filter(|p| p.is_file())
+    {
+        Some(vmm) => {
+            deploy_executable_copy_to(&vmm, &stable_vmm)?;
+        }
+        None => match std::fs::remove_file(&stable_vmm) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(AppError::local(
+                    "io",
+                    format!("remove stale {}: {e}", stable_vmm.display()),
+                ));
+            }
+        },
+    }
+    Ok(())
 }
 
 /// The version a `proxd` binary reports (`proxd --version` → `proxd X.Y.Z`),
@@ -291,7 +333,7 @@ fn deploy_unit(proxd_source: &Path, is_bundled: bool, restart: bool) -> Result<(
     // Only a bundled proxd is copied; an external one is run in place (and never
     // overwritten — future/0028 defer-to-external).
     if is_bundled {
-        deploy_proxd_copy_to(proxd_source, &exec_path)?;
+        deploy_bundled_copies(proxd_source, &exec_path)?;
     }
     let unit = unit_path()?;
     std::fs::create_dir_all(unit_dir()?)
@@ -541,17 +583,50 @@ mod tests {
         std::fs::write(&src, b"#!/bin/sh\necho hi\n").unwrap();
         // Non-executable source + a not-yet-existing nested dest dir.
         let dest = dir.path().join("bin/proxd");
-        let got = deploy_proxd_copy_to(&src, &dest).unwrap();
+        let got = deploy_executable_copy_to(&src, &dest).unwrap();
         assert_eq!(got, dest);
         assert!(dest.exists());
         let mode = std::fs::metadata(&dest).unwrap().permissions().mode();
         assert_eq!(mode & 0o111, 0o111, "the copied proxd must be executable");
         // A re-copy (the refresh path) overwrites an existing dest in place.
         std::fs::write(&src, b"#!/bin/sh\necho hi2\n").unwrap();
-        deploy_proxd_copy_to(&src, &dest).unwrap();
+        deploy_executable_copy_to(&src, &dest).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"#!/bin/sh\necho hi2\n");
         // No leftover temp file beside the dest.
         assert!(!dest.with_extension("tmp").exists());
+    }
+
+    /// The bundled VMM rides with the bundled proxd to the stable dir (where
+    /// the daemon looks beside its executable), executable; a later bundle
+    /// without one removes the stale copy rather than leaving another
+    /// build's VMM in place.
+    #[test]
+    fn deploy_bundled_copies_carries_the_vmm_and_drops_a_stale_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let appdir_bin = dir.path().join("AppDir/usr/bin");
+        std::fs::create_dir_all(&appdir_bin).unwrap();
+        let proxd = appdir_bin.join("proxd");
+        std::fs::write(&proxd, b"proxd").unwrap();
+        std::fs::write(appdir_bin.join("firecracker"), b"vmm").unwrap();
+        let stable = dir.path().join("state/bin/proxd");
+
+        deploy_bundled_copies(&proxd, &stable).unwrap();
+        let vmm = dir.path().join("state/bin/firecracker");
+        assert_eq!(std::fs::read(&vmm).unwrap(), b"vmm");
+        let mode = std::fs::metadata(&vmm).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "the copied VMM must be executable");
+
+        // A bundle with no VMM: proxd still deploys, the stale VMM goes.
+        std::fs::remove_file(appdir_bin.join("firecracker")).unwrap();
+        deploy_bundled_copies(&proxd, &stable).unwrap();
+        assert!(stable.exists());
+        assert!(
+            !vmm.exists(),
+            "a stale VMM from an earlier bundle must not linger"
+        );
+        // And again, with nothing to remove: not an error.
+        deploy_bundled_copies(&proxd, &stable).unwrap();
     }
 
     #[test]

@@ -8,8 +8,8 @@
 #
 #   proxd-artifact-linux, proxd-artifact-macos, proxd-artifact-windows
 #
-# (the guest-image jobs feed the macOS and Windows producers, so their failure
-# shows here as a producer that never succeeded).
+# (the guest-image jobs feed all three producers, so their failure shows here
+# as a producer that never succeeded).
 #
 #   tools/release/verify-close.sh 0.27.1
 #

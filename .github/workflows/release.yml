@@ -10,8 +10,12 @@
 # assets/macos-guest/build.sh that build.rs runs, but standalone — Linux
 # runners have native Docker) and hands it to the macOS job via artifact;
 # the macOS job points PROXENOS_PREBUILT_MACOS_GUEST_IMAGE at it, so the
-# released proxd embeds the real image. The empty-file escape hatch in
-# ci.yml is CI-TEST-ONLY and is never used here.
+# released proxd embeds the real image. The Linux twin: guest-image-firecracker
+# builds the Firecracker guest and appimage-linux points
+# PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE at it, so the AppImage's proxd and
+# the standalone Linux proxd bundle offer the micro-VM tier; both also carry
+# the pinned firecracker VMM beside proxd (assets/firecracker-vmm/fetch.sh). The empty-file
+# escape hatch in ci.yml is CI-TEST-ONLY and is never used here.
 #
 # ── Required repository secrets (founder creates these; not in the repo) ──
 #   APPLE_CERTIFICATE_P12_BASE64   base64 of the Developer ID Application .p12
@@ -114,6 +118,67 @@ jobs:
         with:
           name: macos-guest-image
           path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+
+  guest-image-firecracker:
+    name: Build Firecracker guest image (Linux)
+    # The Linux twin of `guest-image`: appimage-linux embeds it, so the
+    # released AppImage's proxd and the standalone proxd bundle offer the
+    # micro-VM tier (ci.yml's guest-image-firecracker carries the full WHY).
+    # The kernel cache is READ-ONLY here: a tag run restores main's entry
+    # and never saves (an entry saved under a tag ref serves nobody).
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # The doc-baseline vmlinux sha-256 (docs/build/base-image.md), part of
+      # the cache key. A kernel repin updates this constant, ci.yml's and
+      # branch-bundles.yml's copies, and the doc baseline in the same commit.
+      FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Restore the kernel cache (vmlinux)
+        # Same key as ci.yml's producer. build.sh phase [5/6] skips the
+        # kernel build whenever $OUT_DIR/vmlinux exists.
+        id: kernel-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/guest/vmlinux
+          key: fcguest-kernel-${{ runner.os }}-${{ env.FCGUEST_VMLINUX_SHA256 }}-${{ hashFiles('assets/firecracker-guest/build-kernel.sh', 'assets/firecracker-guest/build.sh') }}
+      - name: Verify the restored vmlinux against the doc baseline
+        if: steps.kernel-cache.outputs.cache-hit == 'true'
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
+            echo "restored vmlinux matches the doc-baseline sha"
+          else
+            echo "::warning::restored vmlinux does not match FCGUEST_VMLINUX_SHA256; rebuilding from source"
+            rm -f "${OUT_DIR}/vmlinux"
+          fi
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install zstd + protoc
+        # protoc for the entrypoint's proxenos-proto build.rs (see
+        # `guest-image`); x86_64 guest on an x86_64 runner, so no binfmt.
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Build the guest image
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/firecracker-guest/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: firecracker-guest-image
+          path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
           retention-days: 1
           if-no-files-found: error
 
@@ -224,6 +289,7 @@ jobs:
 
   appimage-linux:
     name: Build + sign AppImage (Linux)
+    needs: guest-image-firecracker
     runs-on: ubuntu-22.04
     # Job-scoped: the workflow default is contents:write for the Release
     # upload, and attesting the proxd bundle needs the two OIDC/attestation
@@ -272,7 +338,31 @@ jobs:
           tool: protoc
       - name: Allow unprivileged user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Build + sign the AppImage (real embedded base image)
+      - name: Fetch the real Firecracker guest image
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: firecracker-guest-image
+          path: ${{ runner.temp }}/guest
+      - name: Point the prebuilt hatch at the image
+        # -s, not -f: an empty file would embed the placeholder and ship a
+        # proxd whose micro-VM tier is ABSENT. Exported job-wide so the AppImage
+        # build AND the bundle step's test-client build see the same value (a
+        # flip between them reruns proxenos-sandbox's build script); this job
+        # runs no tests, so the ENOSPC trap is out of reach.
+        run: |
+          img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
+          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Fetch the pinned Firecracker VMM
+        # The AppImage carries it beside proxd (usr/bin/firecracker) and so
+        # does the standalone bundle (ADR 0023 decision 7, as built
+        # 2026-10-01). fetch.sh refuses a tarball or binary that misses its
+        # sha256 pins and never extracts the jailer. Exported job-wide for
+        # build-app-appimage-linux.sh, like the guest hatch above.
+        run: |
+          assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
+          echo "PROXENOS_FIRECRACKER_VMM_DIR=${RUNNER_TEMP}/fc-vmm" >> "$GITHUB_ENV"
+      - name: Build + sign the AppImage (real embedded base image + Firecracker guest)
         # CREATE_UPDATER_ARTIFACTS emits the signed .AppImage.tar.gz + .sig (the
         # Linux half of latest.json); tauri auto-signs via the env key. No
         # PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the real base image via
@@ -320,6 +410,7 @@ jobs:
           scripts/package-proxd-bundle.sh \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
+            --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }

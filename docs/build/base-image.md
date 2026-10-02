@@ -30,7 +30,7 @@ LTS (with npm/npx/corepack;
 `COPY --from` a digest-pinned `node:24-trixie-slim` donor stage —
 v1.0/phase-4 design-notes decision 4, every first-class harness is
 Node; the layering refinement is `docs/future/0015`), Bun (the `bun`
-binary `COPY --from` a digest-pinned `oven/bun:1-debian` donor — the
+binary `COPY --from` a digest-pinned `oven/bun:1.4.2-debian` donor — the
 in-repo offload CLI prefers it over Node, and it links only glibc so no
 extra packages are needed), and the entrypoint binary. The
 cleanup pass removes documentation, man pages, info pages, all
@@ -75,20 +75,22 @@ Current pins (in `assets/base-image/Containerfile`):
 ```
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
 FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
-FROM oven/bun:1-debian@sha256:9dba1a1b43ce28c9d7931bfc4eb00feb63b0114720a0277a8f939ae4dfc9db6f AS bun
+FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
 ```
 
 Debian digest captured 2026-05-07 via `skopeo inspect
 docker://debian:trixie-slim`. Node donor digest (multi-arch index;
 Node v24.16.0, the Active LTS) captured 2026-06-09 via `docker buildx
 imagetools inspect node:24-trixie-slim`. Bun donor digest (multi-arch
-index; Bun 1.3.14, the stable Zig `1` line — do not bump across the
-Zig->Rust rewrite boundary) captured 2026-06-17 via `docker buildx
-imagetools inspect oven/bun:1-debian`. The same three digests (Debian +
+index; Bun 1.4.2, matching `.bun-version`) captured 2026-10-01 via
+`docker buildx imagetools inspect oven/bun:1.4.2-debian` (was Bun 1.3.14,
+`9dba1a1b…`, captured 2026-06-17). The same three digests (Debian +
 Node + Bun) are pinned in `assets/macos-guest/Containerfile`,
 `assets/windows-guest/Containerfile`, and
 `assets/firecracker-guest/Containerfile` — bump each pin in lockstep across
-all four files.
+all four files. The Debian digest is also the build container of
+`assets/firecracker-guest/build-kernel.sh`; bump it there too (that moves the
+CI kernel-cache key, so the next `main` run rebuilds the kernel once).
 
 To bump:
 
@@ -164,11 +166,59 @@ cargo time** (the kernel compile is minutes); `build.rs` supplies it via the
 `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` hatch, else an empty placeholder
 (the tier is then absent).
 
-Build it out-of-band on a Linux host with `podman` (typically Odin), then
+**In CI** the `guest-image-firecracker` job (`ci.yml`, copied in
+`branch-bundles.yml` and `release.yml`) builds it from the same commit on a
+hosted runner and uploads it as the `firecracker-guest-image` artifact. Two
+consumers:
+
+- the Linux bundle producers (`proxd-artifact-linux`, and `appimage-linux` in
+  `release.yml`) point the hatch at it, so every Linux proxd bundle — and the
+  release AppImage's proxd — embeds the real guest;
+- the self-hosted `linux` lane's Firecracker live step unpacks it once into
+  `RUNNER_TEMP` and boots its two files, so the live tier tests this commit's
+  guest.
+
+The job caches `vmlinux` under a key made of the doc-baseline sha below plus
+the hashes of `build-kernel.sh` and `build.sh`; it verifies every restore, and
+only `main` saves, only a kernel whose sha matches the baseline. Test lanes
+never set the hatch: with a real guest embedded, every proxd-spawning test
+unpacks ~540 MB into its state dir, which produced 24 ENOSPC failures on a
+16 GiB `/tmp` at byzantion/8.5 (`docs/build/self-hosted-ci-runner.md`).
+
+**On a seat**, an embedded guest is necessary but not sufficient. The tier is
+offered only when the startup probe also passes:
+
+- `/dev/kvm` opens read-write for the daemon's user (Fedora-family ships it
+  0666; elsewhere add the user to the `kvm` group);
+- the pinned `firecracker` VMM (`v1.16.x`) resolves. The daemon looks in
+  this order: `PROXENOS_FIRECRACKER_BINARY` ▸ config.toml `firecracker_binary`
+  ▸ the `firecracker` beside the running `proxd` ▸ `PATH`. **A Linux bundle
+  ships it beside `proxd`** (since 2026-10-01; ADR 0023 decision 7, as built):
+  `assets/firecracker-vmm/fetch.sh` fetches upstream's x86_64 release (v1.16.2
+  today), checks the tarball and the binary against sha256 pins, and never
+  extracts the jailer. selfhost stamps it as `bin/firecracker-<sha>` with a
+  `bin/firecracker` alias that moves with `current`; the AppImage copies it
+  beside the stable `proxd`. A source build has no sibling and falls through
+  to `PATH`; under the systemd user unit `PATH` is short, so name a
+  hand-installed VMM in `<state_dir>/config.toml` instead.
+
+On the seat the check is the daemon's startup log: `firecracker (micro-VM)
+tier OFFERED`, or `... ABSENT: <reason>` naming the failed probe or the empty
+embedded guest. From a checkout, `proxenos-doctor virtualization
+[--state-dir <dir>]` checks the two host prerequisites, resolving the VMM in
+the daemon's order, config.toml included (the doctor is not in the bundle, so
+its beside-the-executable arm looks next to the doctor). The first start after
+an update re-unpacks ~540 MB into `<state_dir>/firecracker-guest/` whenever the
+embedded archive's sha changed — which is every new bundle today, since the
+rootdisk is not byte-reproducible run to run (its entrypoint compile varies;
+`future/0183`).
+
+**By hand**, build it on a Linux host with `podman` (typically Odin), then
 point the hatch at it and rebuild `proxd`:
 
 ```bash
-# Kernel compile ~3-4 min (cached in $OUT_DIR/vmlinux after the first run).
+# Measured on Odin (32 cores): ~140 s cold, ~60 s with $OUT_DIR/vmlinux
+# already present (the kernel step is skipped then).
 OUT_DIR=$(mktemp -d) \
 WORKSPACE_DIR=/path/to/project-proxenos \
 bash assets/firecracker-guest/build.sh
@@ -183,7 +233,12 @@ virtio delta (`VIRTIO_MMIO`(+cmdline devices)/`VIRTIO_BLK`/`VIRTIO_VSOCKETS`)
 + the in-guest-MAC delta (`SECURITY_LANDLOCK` + `SECCOMP_FILTER` + `MEMCG`) —
 the tier runs the full in-guest MAC stack (ADR 0023 decision 5), unlike the
 AVF/HCS guests. `make vmlinux` (ELF), not `bzImage`. x86_64 only
-(aarch64-linux is `future/0051`).
+(aarch64-linux is `future/0051`). Its downloaded inputs are pinned in
+`build-kernel.sh`: the build container is `debian:trixie-slim` by the same
+digest as the Containerfile, and the `linux-6.6.87.tar.xz` tarball is
+sha256-checked against kernel.org's signed `sha256sums.asc`. The apt toolchain
+inside the container is not pinned (as in every guest image here); the CI
+baseline check is what notices a toolchain that moved the kernel's bytes.
 
 <!-- Firecracker guest SHA-256 baselines (recorded at the byzantion/8.2 close,
      2026-07-17) are in the "Verifying a rebuild" block below, beside the
@@ -233,6 +288,34 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# Bun 1.4.2 rebuild (2026-10-01) — the Bun donor moved 1.3.14 -> 1.4.2
+# (`docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1…`); the other inputs
+# are main at `b4330a17`. The bun binary is now 79,500,640 bytes on amd64
+# (1.3.14: 91,802,480), and still needs only glibc.
+#
+#   * macOS AVF guest (proxenos-macos-guest.tar.zst) — CAPTURED 2026-10-01
+#     on Apple Silicon (this Mac) by the cargo build.rs OUT_DIR artifact:
+#       3ec2c66d5691bfcebe055de73974cc975ef3458f0d5463acc1bcdb3206f88c41
+#     152,034,773 bytes. Two OUT_DIR builds in the same tree, and both the
+#     short-name and the docker.io-qualified spelling of the FROM line,
+#     produced this exact hash. Validated in-guest by
+#     sandbox_live_e2e_macos::live_macos_happy_path_create_exec_destroy
+#     (`/usr/local/bin/bun --version` -> 1.4.2). Host-CPU-specific like
+#     every macOS baseline (zstd -T0); the runtime net is the .hash sentinel.
+#
+#   * Linux rootfs (proxenos-base-image.tar.zst) — CAPTURED 2026-10-01 on
+#     x86_64 Odin by a standalone build.sh run (podman; zstd -12, the dev
+#     default, not the release -22):
+#       5f2bb740e07e8adfdeea5dd7d70df9820b7db27b816677d279a65572422ea968
+#     111,679,619 bytes. Validated in-guest by
+#     sandbox_live_e2e::live_happy_path_create_exec_destroy on the
+#     container tier (`/usr/local/bin/bun --version` -> 1.4.2).
+#
+#   * Firecracker guest + Windows HCS guest — NOT re-captured at this bump
+#     (both are built out of band on Odin). Their Bun donor is the same
+#     amd64 manifest as the Linux rootfs above; the entries below predate
+#     it.
+#
 # gortyn/3.4 close (2026-09-15) — the images the REAL FLEET ran for the M3.4
 # collection. The gortyn/3.3 entries below predate the two entrypoint
 # commits of the 3.3 codex round — `2b8bcf87` (reap idle relay workers after
@@ -435,6 +518,14 @@ change):
 #     defconfig silently dropping 9p) and the vmlinux SHA is UNCHANGED — the
 #     rebuilt kernel is byte-identical (verified: `strings vmlinux` shows the
 #     `9pnet_fd` trans=fd transport was already compiled in).
+#     RE-CONFIRMED 2026-10-01 on Odin, byte-identical, after build-kernel.sh
+#     pinned its two downloads: the build container by the Containerfile's
+#     Debian digest, and linux-6.6.87.tar.xz by sha256 (8957e5c2…, from
+#     kernel.org's signed sha256sums.asc). The toolchain that day was gcc
+#     (Debian 14.2.0-19) and GNU ld 2.44. CI's guest-image-firecracker keys its
+#     kernel cache on this sha and refuses to cache a kernel that does not
+#     match it. A repin updates FCGUEST_VMLINUX_SHA256 in ci.yml,
+#     branch-bundles.yml and release.yml in the same commit as this baseline.
 #
 #   * Firecracker guest rootdisk (rootdisk.ext4) — RE-CAPTURED 2026-07-21 on
 #     x86_64 Odin at the byzantion/9.4 re-pin (was 87b65e65…, 2026-07-17):

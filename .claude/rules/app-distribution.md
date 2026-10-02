@@ -39,6 +39,11 @@ into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 - `proxd` resolution is installed-then-bundled; a bundled `proxd` is copied to
   `<state_dir>/bin/proxd` — the unit never ExecStart's the `$APPDIR` FUSE
   mount.
+- Linux `proxd` bundles and the release AppImage embed the REAL Firecracker
+  guest built from the same commit (a producer refuses a missing/empty one;
+  test lanes never set the hatch) and carry the sha256-pinned `firecracker`
+  VMM beside `proxd`, never the jailer; the VMM resolves env ▸ config ▸
+  beside-the-executable ▸ PATH in the daemon and the doctor alike.
 - The shipped AppImage is REPACKED to exclude bundled
   `libwayland-*`/`libepoxy` (a HARD build step); updater artifacts are signed
   AFTER the repack.

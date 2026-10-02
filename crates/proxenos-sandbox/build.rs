@@ -237,10 +237,19 @@ fn build_windows_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &
 /// `rootdisk.ext4`).
 ///
 /// **Never built at cargo time** (like the Windows guest, unlike the
-/// Linux/macOS images): building it compiles a Linux kernel (~3-4 min), which
-/// does not belong in a `cargo build`. It is produced out-of-band on a Linux
-/// box (`assets/firecracker-guest/build.sh`, run on Odin) and supplied via the
-/// prebuilt env hatch. Behavior:
+/// Linux/macOS images): building it compiles a Linux kernel (~80 s on Odin's
+/// 32 cores, several times that on a 4-core CI runner), which does not belong
+/// in a `cargo build`. `assets/firecracker-guest/build.sh` produces it
+/// out-of-band and the prebuilt env hatch supplies it:
+///
+/// - CI's `guest-image-firecracker` job builds it from the same commit and the
+///   Linux bundle producers (`proxd-artifact-linux` in `ci.yml` and
+///   `branch-bundles.yml`, `appimage-linux` in `release.yml`) set the hatch,
+///   so a bundle-installed seat embeds the real guest.
+/// - A developer build sets the hatch by hand (an image built on Odin), or
+///   leaves it unset.
+///
+/// Behavior:
 ///
 /// - `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` env-var set → copy the named
 ///   file into `OUT_DIR` and skip.
@@ -248,7 +257,9 @@ fn build_windows_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &
 ///   then comes up with the micro-VM tier absent (the doctor probe may still
 ///   pass, but the tier is offered only with a real embedded image — the macOS
 ///   empty-image posture); on other targets the const is `&[]` and the
-///   placeholder is never read.
+///   placeholder is never read. Test lanes deliberately stay on the
+///   placeholder: with a real image every proxd-spawning test unpacks ~540 MB
+///   into its state dir (the byzantion/8.5 ENOSPC on a 16 GiB `/tmp`).
 fn build_firecracker_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &str) {
     let asset_dir = workspace_dir.join("assets").join("firecracker-guest");
     for f in ["Containerfile", "build.sh", "build-kernel.sh"] {
