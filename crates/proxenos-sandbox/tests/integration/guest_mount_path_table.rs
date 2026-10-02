@@ -50,6 +50,12 @@ fn guest_mount_path_accepts_plain_absolute_normal_paths() {
         "/harness/.npm-global".to_string(),
         "/harness/.pi/agent/models.json".to_string(),
         "/run/proxenos-data".to_string(),
+        // Neighbours of the reserved kernel filesystems are not reserved.
+        "/device".to_string(),
+        "/devices/a".to_string(),
+        "/process".to_string(),
+        "/system/proc".to_string(),
+        "/srv/dev".to_string(),
         "/tmp".to_string(),
         "/a.b/c..d/...".to_string(),
         "/a=b,c;d'e".to_string(),
@@ -130,6 +136,25 @@ fn guest_mount_path_refuses_each_rule_naming_the_path_and_the_rule() {
         ("/a\0b".into(), "contains control character U+0000"),
         ("/a\u{7f}b".into(), "contains control character U+007F"),
         ("/a\u{9b}b".into(), "contains control character U+009B"),
+        // The kernel's own filesystems, AT or UNDER, on every tier.
+        ("/dev".into(), "overlaps the reserved guest directory /dev;"),
+        (
+            "/dev/shm".into(),
+            "overlaps the reserved guest directory /dev;",
+        ),
+        (
+            "/proc".into(),
+            "overlaps the reserved guest directory /proc;",
+        ),
+        (
+            "/proc/sys/kernel".into(),
+            "overlaps the reserved guest directory /proc;",
+        ),
+        ("/sys".into(), "overlaps the reserved guest directory /sys;"),
+        (
+            "/sys/fs/cgroup".into(),
+            "overlaps the reserved guest directory /sys;",
+        ),
     ];
     for (guest, rule) in rows {
         let refusal = check_guest_mount_path(Path::new(&guest))
@@ -221,6 +246,7 @@ fn every_vm_shape_refuses_each_rule_with_the_validators_text() {
         "/etc/../tmp",
         "/tmp/",
         "relative",
+        "/proc/sys",
     ];
     for shape in [
         GuestCmdlineShape::Firecracker,

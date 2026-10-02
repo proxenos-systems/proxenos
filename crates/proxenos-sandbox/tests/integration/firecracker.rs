@@ -1593,6 +1593,8 @@ async fn create_refuses_a_guest_path_that_would_inject() {
     let rows = [
         ("/x:/", "':'"),
         ("/x:/usr", "':'"),
+        ("/sys", "reserved guest directory /sys"),
+        ("/proc/sys", "reserved guest directory /proc"),
         ("/a proxenos.seccomp=off /b", "whitespace"),
         ("/a\u{2028}b", "whitespace"),
         ("/a\0b", "control"),

@@ -370,6 +370,15 @@ pub fn normalize_guest_path(path: &str) -> String {
 /// (2,047 bytes) is the tighter bound there, and stays its own check.
 pub const MAX_GUEST_MOUNT_PATH_BYTES: usize = 4095;
 
+/// The guest directories no spec mount may land at or under, on any tier:
+/// the kernel's own filesystems. The OCI runtime mounts them on the container
+/// tier and the guest prelude on the VM tiers, and the sandbox's own plumbing
+/// reads them — the entrypoint reads `/proc/cmdline`, PTY attach opens
+/// `/dev/ptmx` — so a spec mount there would silently swap a kernel interface
+/// for recipe storage. The `/run/proxenos` reservation's reasoning, on every
+/// tier (#459's Linux review, lens 2).
+pub const RESERVED_GUEST_MOUNT_DIRS: [&str; 3] = ["/dev", "/proc", "/sys"];
+
 /// Refuse a guest mount path that could be read as anything other than the
 /// one path its spec spelled — the ONE rule set every create door and the
 /// recipe writer and launch doors apply (`Bind` and `Tmpfs` destinations).
@@ -404,7 +413,9 @@ pub const MAX_GUEST_MOUNT_PATH_BYTES: usize = 4095;
 ///   boots from, and `/` is exactly the RW entry the `:` forgery minted;
 /// - already in normal form ([`normalize_guest_path`]): no empty, `.` or `..`
 ///   component and no trailing `/`. Refused, never rewritten, so the spec's
-///   spelling is the path every backend and every later lexical check sees.
+///   spelling is the path every backend and every later lexical check sees;
+/// - not at or under a [`RESERVED_GUEST_MOUNT_DIRS`] entry. The comparison is
+///   by component on the normal form, so `/devices` is not `/dev`.
 ///
 /// The `Err` is the whole refusal sentence: the path, `{:?}`-escaped, then
 /// the rule, naming an offending character by code point.
@@ -467,6 +478,14 @@ pub fn check_guest_mount_path(guest: &std::path::Path) -> Result<(), String> {
         };
         return refuse(format!(
             "is not in normal form{hint} (no empty, '.' or '..' component, no trailing '/')"
+        ));
+    }
+    if let Some(dir) = RESERVED_GUEST_MOUNT_DIRS.iter().find(|dir| {
+        path.strip_prefix(**dir)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }) {
+        return refuse(format!(
+            "overlaps the reserved guest directory {dir}; choose a non-overlapping destination"
         ));
     }
     Ok(())

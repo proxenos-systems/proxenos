@@ -361,6 +361,8 @@ async fn create_refuses_a_guest_path_that_would_inject_before_any_backend_runs()
     let rows = [
         ("/x:/", "':'"),
         ("/x:/usr", "':'"),
+        ("/proc", "reserved guest directory /proc"),
+        ("/dev/shm", "reserved guest directory /dev"),
         ("/a proxenos.seccomp=off /b", "whitespace"),
         ("/a\u{85}b", "whitespace"),
         ("/a\0b", "control"),

@@ -3216,6 +3216,8 @@ mod tests {
         let rows = [
             ("/x:/", "':'"),
             ("/x:/usr", "':'"),
+            ("/dev", "reserved guest directory /dev"),
+            ("/sys/fs/cgroup", "reserved guest directory /sys"),
             ("/a proxenos.seccomp=off /b", "whitespace"),
             ("/a\u{2028}b", "whitespace"),
             ("/a\0b", "control"),

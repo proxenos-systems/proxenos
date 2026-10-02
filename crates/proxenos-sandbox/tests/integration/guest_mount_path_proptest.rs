@@ -39,7 +39,20 @@ fn path_char() -> impl Strategy<Value = char> {
 }
 
 fn candidate() -> impl Strategy<Value = String> {
-    prop::collection::vec(path_char(), 0..24).prop_map(|chars| chars.into_iter().collect())
+    let chars = || prop::collection::vec(path_char(), 0..24);
+    prop_oneof![
+        3 => chars().prop_map(|chars| chars.into_iter().collect()),
+        // Under (or at) a reserved kernel filesystem often enough to matter.
+        1 => (prop::sample::select(vec!["/dev", "/proc", "/sys"]), chars())
+            .prop_map(|(dir, chars)| format!("{dir}{}", chars.into_iter().collect::<String>())),
+    ]
+}
+
+/// At or under `/dev`, `/proc` or `/sys`, the kernel's own filesystems.
+fn reserved(path: &str) -> bool {
+    ["/dev", "/proc", "/sys"]
+        .iter()
+        .any(|dir| path == *dir || path.starts_with(&format!("{dir}/")))
 }
 
 /// Admitted paths by construction: `/` then 1–6 components drawn from a
@@ -49,6 +62,9 @@ fn clean_path() -> impl Strategy<Value = String> {
         .prop_map(|parts| format!("/{}", parts.join("/")))
         .prop_filter("a `.`/`..` component is not a name", |path| {
             path.split('/').skip(1).all(|c| c != "." && c != "..")
+        })
+        .prop_filter("not under a reserved kernel filesystem", |path| {
+            !reserved(path)
         })
 }
 
@@ -131,6 +147,7 @@ proptest! {
                 prop_assert!(path.starts_with('/') && path != "/");
                 prop_assert_eq!(normalize_guest_path(&path), path.clone());
                 prop_assert!(!path.chars().any(banned), "{:?}", path);
+                prop_assert!(!reserved(&path), "{:?}", path);
                 assert_rides_as_one_item(&path)?;
             }
             Err(refusal) => {
@@ -139,7 +156,8 @@ proptest! {
                     !path.starts_with('/')
                         || path.chars().any(banned)
                         || normalize_guest_path(&path) != path
-                        || normalize_guest_path(&path) == "/",
+                        || normalize_guest_path(&path) == "/"
+                        || reserved(&path),
                     "{:?} refused for no rule: {:?}", path, refusal
                 );
             }
