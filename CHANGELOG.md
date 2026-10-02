@@ -25,8 +25,11 @@ it. The commit that bumps the workspace version moves those entries under a new
   - The attested bundle must be the commit `latest` resolved.
   - A `diverged` running build now installs with a warning instead of
     silently. The `behind` refusal is unchanged.
-  - Nothing to do: the next `selfhost update --from latest` behaves as before,
-    on the newest build. The `branch:` lane still uses the run listing
+  - An older installed updater retains its old resolver until replaced.
+    For the first anchored update, run `tools/selfhost/selfhost update
+    --from latest` from a checkout containing this fix; a successful update
+    from a bundle containing the fix refreshes `bin/selfhost` for subsequent
+    invocations. The `branch:` lane still uses the run listing
     (`docs/future/0191`).
 
 ## 0.28.2 — 2026-10-02
