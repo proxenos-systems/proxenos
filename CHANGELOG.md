@@ -13,6 +13,11 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ### Fixed
 
+- **`selfhost update --from branch:<name>` now resolves from the branch's
+  commits, not GitHub's stale run listing.** It skips expired bundles and warns
+  when HEAD was never dispatched. For a deleted or rebased branch, use
+  `--from run:<id>`.
+  ([#493](https://github.com/proxenos-systems/proxenos/pull/493))
 - **`selfhost update --from latest` no longer trusts GitHub's stale run
   listing.** It now takes the newest main commit with a green
   `proxd-artifact-<os>` push build, and a `diverged` running build installs
