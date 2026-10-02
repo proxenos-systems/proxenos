@@ -418,9 +418,20 @@ pub const RESERVED_GUEST_MOUNT_DIRS: [&str; 3] = ["/dev", "/proc", "/sys"];
 ///   by component on the normal form, so `/devices` is not `/dev`.
 ///
 /// The `Err` is the whole refusal sentence: the path, `{:?}`-escaped, then
-/// the rule, naming an offending character by code point.
+/// the rule, naming an offending character by code point. Overlong paths
+/// show only a prefix and their byte length: 64 characters for UTF-8, or
+/// 64 encoded bytes escaped as ASCII for a non-UTF-8 path.
 pub fn check_guest_mount_path(guest: &std::path::Path) -> Result<(), String> {
     let Some(path) = guest.to_str() else {
+        let bytes = guest.as_os_str().as_encoded_bytes();
+        if bytes.len() > MAX_GUEST_MOUNT_PATH_BYTES {
+            return Err(format!(
+                "guest mount path \"{}\"… is {} bytes, over the {MAX_GUEST_MOUNT_PATH_BYTES}-byte limit \
+                 (first 64 encoded bytes shown; path is not valid UTF-8)",
+                bytes[..64].escape_ascii(),
+                bytes.len()
+            ));
+        }
         return Err(format!("guest mount path {guest:?} is not valid UTF-8"));
     };
     if path.len() > MAX_GUEST_MOUNT_PATH_BYTES {

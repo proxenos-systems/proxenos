@@ -202,6 +202,78 @@ fn guest_mount_path_refuses_non_utf8() {
     assert_eq!(refusal, r#"guest mount path "/a\xFFb" is not valid UTF-8"#);
 }
 
+/// The UTF-8 prefix counts characters; the reported path length counts bytes.
+#[test]
+fn guest_mount_path_bounds_utf8_refusal_by_characters_not_bytes() {
+    let guest = format!("/{}", "é".repeat(4096));
+    let head = format!("/{}", "é".repeat(63));
+    let refusal = check_guest_mount_path(Path::new(&guest)).unwrap_err();
+    assert!(refusal.starts_with(&format!("guest mount path {head:?}… is 8193 bytes,")));
+    assert!(refusal.len() < 512);
+}
+
+/// Non-Unicode paths use 64 encoded bytes, escaped without lossy conversion.
+/// The prefix may contain invalid bytes, controls, or a partial UTF-8 scalar.
+#[cfg(unix)]
+#[test]
+fn guest_mount_path_bounds_non_utf8_refusals_without_lossy_conversion() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let ascii_head = format!("/{}", "a".repeat(63));
+    let split_scalar = format!("/{}", "é".repeat(32)).into_bytes()[..64].to_vec();
+    let cases = [
+        (ascii_head.as_bytes().to_vec(), ascii_head),
+        (
+            [vec![b'/'], vec![0xff; 63]].concat(),
+            format!("/{}", "\\xff".repeat(63)),
+        ),
+        (
+            [vec![b'/', b'"', b'\\', b'\n', 0], vec![b'a'; 59]].concat(),
+            format!(r#"/\"\\\n\x00{}"#, "a".repeat(59)),
+        ),
+        (split_scalar, format!("/{}\\xc3", "\\xc3\\xa9".repeat(31))),
+    ];
+    for (head, escaped) in cases {
+        assert_eq!(head.len(), 64);
+        for len in [4096, 65536] {
+            let mut bytes = vec![b'a'; len];
+            bytes[..64].copy_from_slice(&head);
+            // Also exercise an invalid byte beyond the displayed prefix.
+            bytes[len - 1] = 0xff;
+            let guest = Path::new(OsStr::from_bytes(&bytes));
+            let refusal = check_guest_mount_path(guest).unwrap_err();
+            let expected = format!(
+                "guest mount path \"{escaped}\"… is {len} bytes, over the 4095-byte limit \
+                 (first 64 encoded bytes shown; path is not valid UTF-8)"
+            );
+            assert!(
+                refusal == expected,
+                "expected a bounded escaped prefix for {len} bytes, got {} diagnostic bytes",
+                refusal.len()
+            );
+            assert!(refusal.len() < 512);
+            for shape in [
+                GuestCmdlineShape::Firecracker,
+                GuestCmdlineShape::MacOsVm,
+                GuestCmdlineShape::WindowsVm,
+            ] {
+                let result = guest_kernel_cmdline(
+                    shape,
+                    &spec(vec![Mount::Tmpfs {
+                        guest: guest.to_path_buf(),
+                        size_bytes: 1 << 20,
+                    }]),
+                    GuestChannels::default(),
+                );
+                assert!(
+                    matches!(result, Err(SandboxError::FeatureUnsupported(message)) if message == refusal)
+                );
+            }
+        }
+    }
+}
+
 fn spec(mounts: Vec<Mount>) -> SandboxSpec {
     SandboxSpec {
         kind_requested: SandboxKindRequest::NativeVm,

@@ -68,7 +68,9 @@ it. The commit that bumps the workspace version moves those entries under a new
   path and the rule, on every backend. A refusal for a forbidden character
   also names its code point, including `:` (`U+003A`). Recipe registration and launch refuse
   the same paths. On macOS, refusal happens before a sandbox identity or
-  guest CID is allocated. What to do: nothing, unless a recipe or script mounts at
+  guest CID is allocated. Oversized non-UTF-8 paths also use an escaped
+  prefix and byte length, keeping refusal output bounded. What to do:
+  nothing, unless a recipe or script mounts at
   such a path. If one does, spell the path plainly in ASCII (`/tmp`, not
   `/tmp/`), and move any mount under `/dev`, `/proc` or `/sys` (a larger
   `/dev/shm`, say) elsewhere. A recipe stored earlier with such a path still
