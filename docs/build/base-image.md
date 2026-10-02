@@ -30,7 +30,7 @@ LTS (with npm/npx/corepack;
 `COPY --from` a digest-pinned `node:24-trixie-slim` donor stage —
 v1.0/phase-4 design-notes decision 4, every first-class harness is
 Node; the layering refinement is `docs/future/0015`), Bun (the `bun`
-binary `COPY --from` a digest-pinned `oven/bun:1-debian` donor — the
+binary `COPY --from` a digest-pinned `oven/bun:1.4.2-debian` donor — the
 in-repo offload CLI prefers it over Node, and it links only glibc so no
 extra packages are needed), and the entrypoint binary. The
 cleanup pass removes documentation, man pages, info pages, all
@@ -75,16 +75,16 @@ Current pins (in `assets/base-image/Containerfile`):
 ```
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
 FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
-FROM oven/bun:1-debian@sha256:9dba1a1b43ce28c9d7931bfc4eb00feb63b0114720a0277a8f939ae4dfc9db6f AS bun
+FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
 ```
 
 Debian digest captured 2026-05-07 via `skopeo inspect
 docker://debian:trixie-slim`. Node donor digest (multi-arch index;
 Node v24.16.0, the Active LTS) captured 2026-06-09 via `docker buildx
 imagetools inspect node:24-trixie-slim`. Bun donor digest (multi-arch
-index; Bun 1.3.14, the stable Zig `1` line — do not bump across the
-Zig->Rust rewrite boundary) captured 2026-06-17 via `docker buildx
-imagetools inspect oven/bun:1-debian`. The same three digests (Debian +
+index; Bun 1.4.2, matching `.bun-version`) captured 2026-10-01 via
+`docker buildx imagetools inspect oven/bun:1.4.2-debian` (was Bun 1.3.14,
+`9dba1a1b…`, captured 2026-06-17). The same three digests (Debian +
 Node + Bun) are pinned in `assets/macos-guest/Containerfile`,
 `assets/windows-guest/Containerfile`, and
 `assets/firecracker-guest/Containerfile` — bump each pin in lockstep across
@@ -233,6 +233,34 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# Bun 1.4.2 rebuild (2026-10-01) — the Bun donor moved 1.3.14 -> 1.4.2
+# (`docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1…`); the other inputs
+# are main at `b4330a17`. The bun binary is now 79,500,640 bytes on amd64
+# (1.3.14: 91,802,480), and still needs only glibc.
+#
+#   * macOS AVF guest (proxenos-macos-guest.tar.zst) — CAPTURED 2026-10-01
+#     on Apple Silicon (this Mac) by the cargo build.rs OUT_DIR artifact:
+#       3ec2c66d5691bfcebe055de73974cc975ef3458f0d5463acc1bcdb3206f88c41
+#     152,034,773 bytes. Two OUT_DIR builds in the same tree, and both the
+#     short-name and the docker.io-qualified spelling of the FROM line,
+#     produced this exact hash. Validated in-guest by
+#     sandbox_live_e2e_macos::live_macos_happy_path_create_exec_destroy
+#     (`/usr/local/bin/bun --version` -> 1.4.2). Host-CPU-specific like
+#     every macOS baseline (zstd -T0); the runtime net is the .hash sentinel.
+#
+#   * Linux rootfs (proxenos-base-image.tar.zst) — CAPTURED 2026-10-01 on
+#     x86_64 Odin by a standalone build.sh run (podman; zstd -12, the dev
+#     default, not the release -22):
+#       5f2bb740e07e8adfdeea5dd7d70df9820b7db27b816677d279a65572422ea968
+#     111,679,619 bytes. Validated in-guest by
+#     sandbox_live_e2e::live_happy_path_create_exec_destroy on the
+#     container tier (`/usr/local/bin/bun --version` -> 1.4.2).
+#
+#   * Firecracker guest + Windows HCS guest — NOT re-captured at this bump
+#     (both are built out of band on Odin). Their Bun donor is the same
+#     amd64 manifest as the Linux rootfs above; the entries below predate
+#     it.
+#
 # gortyn/3.4 close (2026-09-15) — the images the REAL FLEET ran for the M3.4
 # collection. The gortyn/3.3 entries below predate the two entrypoint
 # commits of the 3.3 codex round — `2b8bcf87` (reap idle relay workers after
