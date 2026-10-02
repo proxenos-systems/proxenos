@@ -115,13 +115,28 @@ RUN mkdir -p /workspace /scratch /harness /run/proxenos /dev/pts
 # trampoline mounts the pseudo-filesystems the entrypoint + the in-guest MAC
 # stack need (/proc for the cmdline, /sys, /dev/pts for PTY), then execs PID 1.
 # virtio-vsock/blk are built into the kernel, so there is no modprobe.
+#
+# PTY attach needs two things here, both found by the first Firecracker
+# attach (cli-attach, #459), the youki twin's two-layer bug at v1.0/8.6 again:
+# - a devpts at /dev/pts. The kernel mounts devtmpfs OVER the rootdisk's /dev,
+#   hiding the baked /dev/pts directory, so the trampoline makes it first;
+#   without it the mount fails (silently) and there are no ptys.
+# - /dev/ptmx inside the landlock device grant. On devtmpfs it is the real
+#   5:2 node, under the in-guest landlock's read-only `/` rule, so the
+#   `O_RDWR` open fails `EACCES`; the grant covers the `/dev/pts` subtree only
+#   (`DEFAULT_WRITABLE_DEVICES`). So /dev gets the container tier's OCI
+#   layout: devpts with the options `oci_spec.rs` uses, and /dev/ptmx a
+#   symlink to `pts/ptmx` (devtmpfs is writable here, before PID 1 arms
+#   anything), which the `/dev/pts` grant then covers.
 RUN printf '%s\n' \
         '#!/bin/sh' \
         '# Proxenos Firecracker init trampoline (RO ext4 rootdisk, no initramfs):' \
         '# mount the pseudo-filesystems, then exec PID 1. virtio is built-in.' \
         'mount -t proc     proc   /proc    2>/dev/null' \
         'mount -t sysfs    sysfs  /sys     2>/dev/null' \
-        'mount -t devpts   devpts /dev/pts 2>/dev/null' \
+        'mkdir -p /dev/pts' \
+        'mount -t devpts   devpts /dev/pts -o newinstance,ptmxmode=0666,mode=0620 2>/dev/null' \
+        'ln -sf pts/ptmx /dev/ptmx' \
         'exec /sbin/proxenos-agent-entrypoint "$@"' \
     > /sbin/proxenos-init \
  && chmod 0755 /sbin/proxenos-init
