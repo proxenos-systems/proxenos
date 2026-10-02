@@ -837,3 +837,97 @@ async fn reseed_refuses_a_malformed_new_shape_and_leaves_the_row() {
     assert!(is_shape_refusal(&err), "{err}");
     assert_eq!(reg.get_recipe(&old.id).await.unwrap(), Some(old));
 }
+
+// =============================================================================
+// The guest-path rules (HIGH-1/HIGH-2 of the #459 `/tmp`-lens review)
+// =============================================================================
+
+/// One row per rule of `proxenos_sandbox::backend::check_guest_mount_path`,
+/// with the fragment its refusal names.
+const GUEST_PATH_ROWS: [(&str, &str); 9] = [
+    ("/x:/", "':'"),
+    ("/x:/usr", "':'"),
+    ("/a proxenos.seccomp=off", "whitespace U+0020"),
+    ("/a\u{2028}b", "whitespace U+2028"),
+    ("/a\0b", "control character U+0000"),
+    ("/etc/../tmp", "not in normal form"),
+    ("/tmp/", "not in normal form: write it as \"/tmp\""),
+    ("/", "guest root"),
+    ("/proc/sys", "reserved guest directory /proc"),
+];
+
+/// The writer door: a recipe whose mount `guest_path` fails the sandbox
+/// crate's guest-path rules is refused at register, naming the escaped path
+/// and the rule, with nothing persisted and nothing audited — and the reseed
+/// door refuses the same shape, leaving the prior row as it was.
+#[tokio::test]
+async fn register_and_reseed_refuse_a_guest_path_that_would_inject() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    for (guest, needle) in GUEST_PATH_ROWS {
+        let mut bad = sample_recipe("bad");
+        bad.mount_spec[0].guest_path = guest.into();
+        let err = reg.register_recipe(bad, actor).await.unwrap_err();
+        assert!(
+            matches!(&err, RecipeError::InvalidGuestPath(m)
+                if m.contains(needle) && m.contains(&format!("{guest:?}"))),
+            "{guest:?}: expected the guest-path refusal naming {needle:?}, got {err}"
+        );
+    }
+    assert!(reg.list_recipes(true).await.unwrap().is_empty());
+    assert_eq!(count_kind(&audit, "recipe.registered").await, 0);
+
+    let (old, mut new) = vm_floor_pair();
+    reg.seed_recipes(std::slice::from_ref(&old)).await.unwrap();
+    new.mount_spec[0].guest_path = "/x:/".into();
+    let err = reg
+        .reseed_recipes(&[(vec![old.clone()], new)])
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeError::InvalidGuestPath(_)), "{err}");
+    assert_eq!(reg.get_recipe(&old.id).await.unwrap(), Some(old));
+}
+
+/// The rules are NOT in `validate()`, which decode runs: a row stored before
+/// they existed (written here beneath the writer door, as an older daemon
+/// would have) still decodes and lists, and is refused at the launch door,
+/// before `recipe_launch` mints anything.
+#[tokio::test]
+async fn a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch() {
+    let (_tmp, store, _audit, reg, _actor) = open_registry().await;
+    let mut old = sample_recipe("pre-rule");
+    old.id = RecipeId(Uuid::new_v4());
+    old.mount_spec[0].guest_path = "/x:/".into();
+    let blob = proxenos_recipes::codec::encode_recipe(&old).expect("validate() admits it");
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    sqlx::query(
+        "INSERT INTO recipes (id, name, enabled, descriptor_blob, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(old.id.0.to_string())
+    .bind(&old.name)
+    .bind(old.enabled)
+    .bind(blob)
+    .bind(&now)
+    .bind(&now)
+    .execute(store.pool())
+    .await
+    .unwrap();
+
+    let listed = reg.list_recipes(true).await.unwrap();
+    assert_eq!(listed, vec![old.clone()], "the pre-rule row still lists");
+    let err = proxenos_recipes::resolve_launch(
+        &listed[0],
+        &proxenos_recipes::LaunchParams {
+            host_paths: vec![
+                (MountRole::Workspace, PathBuf::from("/srv/ws")),
+                (MountRole::Harness, PathBuf::from("/srv/harness")),
+            ],
+        },
+        |_| proxenos_recipes::MountRealization::HostBind,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(&err, RecipeError::InvalidGuestPath(m) if m.contains("\"/x:/\"")),
+        "{err}"
+    );
+}
