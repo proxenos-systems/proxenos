@@ -82,13 +82,15 @@ ENV DEBIAN_FRONTEND=noninteractive
 # a named session, so closing the operator's terminal detaches instead of
 # hanging the work up (an attach is otherwise a fresh process that SIGHUP
 # ends; no PTY reattach, docs/future/0019). The client puts the server
-# socket under /run (`-S /run/proxenos-tmux-<session>.sock`): `/` and `/tmp`
-# are read-only here and /run is the guest's one tmpfs (docs/future/0151).
+# socket directly in /run (`-S /run/proxenos-tmux-<session>.sock`): `/` and
+# `/tmp` are read-only here, and of the guest's two tmpfs mounts /run is the
+# writable one (/run/proxenos is the platform's; docs/future/0151).
 # `ncurses-term`: the CLI forwards the host's $TERM, and ncurses-base
 # carries only the common entries; terminals such as alacritty or wezterm
 # need this package's terminfo for tmux and full-screen programs to start.
-# (Ghostty's and kitty's entries are in neither package; the CLI sends
-# `xterm-256color` for those.)
+# It also ships `ghostty`, `kitty` and `kitty-direct`, but not the
+# `xterm-ghostty`/`xterm-kitty` names those terminals set, which the CLI
+# sends as `xterm-256color` (`--term ghostty` picks the real entry here).
 #
 # `--no-install-recommends` keeps the other recommended packages
 # (firmware blobs, busybox-init, etc.) out — saves ~40MB.

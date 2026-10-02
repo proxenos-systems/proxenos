@@ -1681,7 +1681,11 @@ See also `docs/architecture/sandboxing.md`,
   is the image's: on AVF the `/sbin/proxenos-init` trampoline's `mkdir` (Debian's
   initramfs moves its own tmpfs onto `/run`, so a baked directory is shadowed), on
   Firecracker the rootdisk's baked directory, in the guest's landlock RW set
-  UNCONDITIONALLY (`landlock_env_tokens_table`). AVF and Firecracker refuse
+  UNCONDITIONALLY (`landlock_env_tokens_table`). Every Firecracker sandbox also
+  gets `/tmp` as a backend tmpfs (half the guest's RAM) unless the spec mounts
+  `/tmp`, in the guest's landlock RW set (`firecracker_tmp_tmpfs_table`); the
+  container tier's OCI `/tmp` tmpfs is in its landlock RW set likewise
+  (`the_oci_tmp_tmpfs_is_writable_unless_the_spec_mounts_tmp`). AVF and Firecracker refuse
   `Bind` (read-only or writable) and `Tmpfs` destinations that equal, contain,
   or lie below `/run/proxenos`, before starting the VM, as `bad_request` through
   the existing `FeatureUnsupported` error. The check compares POSIX path

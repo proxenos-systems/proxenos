@@ -21,33 +21,72 @@ it. The commit that bumps the workspace version moves those entries under a new
   the client's session, so it is revoked when the client exits. This adds no
   authority. The session already holds the owner's `CapabilityIssue`, and the
   daemon still checks ownership and the exec capability before the attach. The
-  target can be a UUID, a unique UUID prefix, or the exact name (an ambiguous
-  name lists the candidates). The program defaults to `/bin/sh`. The
-  capability is scoped by name, as the app's always has been; the client
-  refuses to mint for a wildcard name (`*`, `**`, `…/**`) and asks for
-  `--exec-cap`.
-- **`sandbox attach --tmux [SESSION]`** starts or rejoins a tmux session in the
-  sandbox, so closing your terminal detaches instead of ending the work. It
-  works on the macOS guest, whose image now ships `tmux` (and `ncurses-term`,
-  for terminals beyond `ncurses-base` such as alacritty and wezterm; Ghostty's
-  and kitty's own `$TERM` values, which Debian does not ship, are sent as
-  `xterm-256color`). Inside tmux,
-  closing the terminal no longer stops what runs there: Destroy the sandbox,
-  or let its wall clock end it. Any process in the sandbox can drive the
-  session, so a pane is not isolated from the agent.
+  target can be a UUID, a unique UUID prefix (hex), the exact name, or the
+  name the sandbox was launched under (`hermes-fn` finds
+  `hermes-fn-8f314de0`); an ambiguous target lists the candidates, and the
+  client prints `attaching to <id> (<name>)` to stderr first. The program
+  defaults to `/bin/sh`. The capability is scoped by name, as the app's always
+  has been; the client refuses to mint for a wildcard name (`*`, `**`,
+  `…/**`, which no backend-named sandbox can carry today) and asks for
+  `--exec-cap`, which only a user-bound capability can satisfy.
+- **`sandbox attach --tmux[=SESSION]`** starts or rejoins a tmux session in
+  the sandbox (default `main`), so closing your terminal detaches instead of
+  ending the work. It works on the macOS, Linux container and Linux micro-VM
+  tiers, whose guest images now ship `tmux` (and `ncurses-term`, for terminals
+  beyond `ncurses-base` such as alacritty, wezterm, ghostty and kitty). The
+  server socket goes in the tier's writable tmpfs: `/run` in the macOS guest,
+  `/tmp` on Linux. A Windows sandbox has no tmux and refuses `--tmux` up
+  front. The client runs `tmux -u` and sends `LANG=C.UTF-8` unless you set
+  LANG, so non-ASCII text draws correctly. Inside tmux, closing the terminal
+  no longer stops what runs there: Destroy the sandbox, or let its wall clock
+  end it. Any process in the sandbox can drive the session, so a pane is not
+  isolated from the agent. The session name needs the `=`: write
+  `--tmux=work`, because `--tmux work` reads `work` as the sandbox.
+- **`sandbox attach` leaves your terminal as it found it.** Type `~.` at the
+  start of a line to detach (`~~` sends a `~`). On every exit, including a
+  SIGTERM, SIGINT, SIGHUP or SIGQUIT sent to the client, it resets the modes a
+  full-screen program can leave on (alternate screen, mouse, bracketed paste,
+  focus events, kitty keyboard flags, keypad and cursor modes, colors, the
+  character set) before restoring the line discipline. It exits with the
+  program's status (128+N for signal N), or 255 when the session ended
+  without one, with the reason in the printed JSON. `--term` sets the guest's
+  TERM; Ghostty's and kitty's `xterm-*` names are still sent as
+  `xterm-256color` by default, since no Debian package carries them.
 
 ### Changed
 
+- **Container-tier sandboxes can write `/tmp`.** The OCI spec always mounted
+  a `/tmp` tmpfs, but the in-sandbox landlock ruleset left it under the
+  read-only `/` rule, so nothing could create a file or socket there. It is
+  now in the landlock write set, unless the recipe mounts `/tmp` itself.
+- **Firecracker (Linux micro-VM) sandboxes get a writable `/tmp`.** The
+  backend mounts a tmpfs there, beside `/run/proxenos`, the twin of the
+  container tier's `/tmp`: sized at half the guest's RAM (the kernel's default
+  for an unsized tmpfs; allocated only as written) and in the guest's landlock
+  write set. A recipe that mounts `/tmp` itself keeps its own mount. Before,
+  `/tmp` was part of the read-only root, so nothing could create a file or
+  socket there.
+- **`sandbox attach` works on Firecracker sandboxes.** The guest never had a
+  devpts at `/dev/pts` (devtmpfs hid the image's mountpoint), and its
+  `/dev/ptmx` was outside the in-guest landlock device grant, so every
+  attach failed at `openpty`. The guest's init now makes `/dev/pts`, mounts
+  devpts with the container tier's options, and points `/dev/ptmx` at
+  `pts/ptmx`, as the container tier does. Rebuild the Firecracker guest image
+  (`assets/firecracker-guest/build.sh`) to pick it up.
 - **`sandbox attach` filters the sandbox's output by default.** The client
-  drops the escape sequences that make a terminal act on the host: clipboard
-  writes (OSC 52 and kitty's 5522), file transfer (iTerm2's OSC 1337, kitty's
-  5113), desktop notifications (OSC 9, 99, 777), tmux passthrough and iTerm2's
-  tmux integration (DCS `tmux;`, `1000p`), and C1 controls whether raw 8-bit
-  or UTF-8-encoded. It also drops malformed UTF-8 (overlongs, stray bytes,
-  cut-off sequences), so a terminal never decodes anything but well-formed
-  text. A dropped sequence is replaced by ST (`ESC \`). Everything else passes
-  unchanged.
-  `--raw-output` turns the filter off. Details:
+  drops the escape sequences that make a terminal act on the host or read
+  host files: clipboard access (OSC 52 and kitty's 5522), file transfer
+  (iTerm2's OSC 1337, kitty's 5113), desktop notifications (OSC 9, 99, 777),
+  every APC, PM and SOS string (kitty's graphics protocol among them), tmux's
+  passthrough wrapper, iTerm2's tmux integration (every `p`-final DCS), kitty's
+  DCS family (remote control included), and C1 controls whether raw 8-bit or
+  UTF-8-encoded. It reads escapes the way a DEC/VT500 parser does, so a
+  control character, DEL or stray byte inside an escape cannot smuggle one
+  through, and it fails closed where parsers disagree. It also drops
+  malformed UTF-8 (overlongs, stray bytes, cut-off sequences), so a terminal
+  never decodes anything but well-formed text. A dropped sequence is replaced
+  by ST (`ESC \`). Titles, hyperlinks, colors and the rest pass unchanged.
+  Inline images need `--raw-output`, which turns the filter off. Details:
   `docs/architecture/harness-recipes.md` §"A terminal on a running sandbox".
 
 ## 0.28.0 — 2026-09-28
