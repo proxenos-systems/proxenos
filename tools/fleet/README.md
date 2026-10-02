@@ -254,13 +254,13 @@ fails loudly on any call outside the two reads, and the `WAVE_PREVIEW_REMOTE_GAT
 seam in place of `remote-gate` (`WAVE_PREVIEW_WORKTREE` pins the worktree path).
 
 **Proven on** 2026-10-02's wave, `--replay`, `remote-gate fast` on odin, tool at
-`082e7fe6`:
+`baf67ac1` (after the Codex review; first run at `082e7fe6`, same verdicts):
 - The hand-run preview came back the same: #469 and #459 MECHANICAL, gate green,
   exit 3.
 - #468 then #459's pre-merge head: #459 EJECTED, NOT GATED, on `invariants.md`.
 - #459 after a docs-only take-main: the gate went RED on both semantic conflicts.
   First E0061 in `cmdline.rs`; with only that call site fixed, the guest-mount
-  proptest oracle (`path = "/A"`).
+  proptest oracle (shrinking to a one-character path such as `/A`).
 
 The pins and run details are in this paragraph's commit.
 
