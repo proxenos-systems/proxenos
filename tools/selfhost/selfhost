@@ -431,6 +431,87 @@ require_unattested_ack() {
     return 0
 }
 
+# Which main build `--from latest` installs, resolved from COMMITS, never from
+# `gh run list`. GitHub's run listing is intermittently stale: on 2026-10-02 the
+# same query returned 09-28 runs at 18:3xZ and today's at 19:01Z, and on
+# 2026-09-25 the newest run it offered was from 08-27. The commit-anchored
+# endpoints used here (commits/main, actions/runs?head_sha=, runs/<id>/jobs)
+# held steady across the same window.
+#
+# Walk main's commits newest first (HEAD, then the commit listing). For each,
+# ask for ITS push run on main: `event=push&branch=main` is load-bearing, since
+# a PR-branch commit also carries ci.yml check-runs (from pull_request runs)
+# that attestation would refuse later, at `ci.yml @ refs/heads/main`. The first
+# commit whose run has a SUCCESSFUL `proxd-artifact-<os>` job wins. That job
+# conclusion is an exact-name match (a coupling contract with ci.yml: producer
+# job ids stay `proxd-artifact-<os>` with no `name:` display override), judged
+# per job rather than per run so a failure in another platform's producer does
+# not block a good bundle for this one, and an in-progress run whose job for THIS
+# platform already succeeded is installable (as in the run: lane).
+#
+# A commit with no push run is skipped (a PR-branch commit, or HEAD whose run is
+# not registered yet). An API ERROR is fatal and never a skip: skipping a probe
+# that failed is how an older build gets picked in silence. Fail-closed has no
+# fallback to the listing, which would reintroduce the bug.
+#
+# Sets LATEST_RUN_ID / LATEST_RUN_SHA rather than echoing:
+# this function logs to stdout (the FETCHED_TARBALL idiom). LATEST_RUN_SHA is
+# what prepare_artifact binds the attested manifest to.
+LATEST_RUN_ID=""
+LATEST_RUN_SHA=""
+# About the 14-day artifact window (main lands ~39 first-parent commits in it).
+LATEST_WALK_MAX=40
+resolve_latest_run() {
+    local os="$1" head list order sha line run_id run_status job
+    local probes=0 passed=0 head_reason=""
+    LATEST_RUN_ID="" LATEST_RUN_SHA=""
+    head="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha 2>/dev/null)" \
+        || die "cannot read main's HEAD from the GitHub API (no network, or no access to $GH_REPO)"
+    [ -n "$head" ] || die "cannot read main's HEAD from the GitHub API (empty answer)"
+    list="$(gh api "repos/${GH_REPO}/commits?sha=main&per_page=100" --jq '.[].sha' 2>/dev/null)" \
+        || die "cannot list main's recent commits from the GitHub API"
+    # HEAD first (the listing can lag it), then the listing minus HEAD.
+    order="$(printf '%s\n%s\n' "$head" "$list" | awk 'NF && !seen[$0]++')"
+    while read -r sha; do
+        probes=$((probes + 1))
+        [ "$probes" -le "$LATEST_WALK_MAX" ] || break
+        line="$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${sha}&event=push&branch=main" \
+            --jq '.workflow_runs[] | select(.path == ".github/workflows/ci.yml") | [.id, .status, (.conclusion // "")] | @tsv' 2>/dev/null)" \
+            || die "cannot read the CI runs for main commit ${sha:0:7} from the GitHub API"
+        line="${line%%$'\n'*}"
+        if [ -z "$line" ]; then
+            if [ "$sha" = "$head" ]; then head_reason="no push run registered yet"; fi
+            continue
+        fi
+        IFS=$'\t' read -r run_id run_status _ <<<"$line"
+        job="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/jobs?per_page=100&filter=latest" \
+            --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | (.conclusion // \"\")" 2>/dev/null)" \
+            || die "cannot read the jobs of run ${run_id} from the GitHub API"
+        if [ "$job" = success ]; then
+            LATEST_RUN_ID="$run_id"
+            LATEST_RUN_SHA="$sha"
+            break
+        fi
+        passed=$((passed + 1))
+        if [ "$sha" = "$head" ]; then
+            if [ -z "$job" ]; then
+                head_reason="run ${run_id} is ${run_status} and has no finished proxd-artifact-${os} job (still building, or this platform's producer never ran)"
+            else
+                head_reason="run ${run_id}: proxd-artifact-${os} ${job}"
+            fi
+        fi
+    done <<<"$order"
+    [ -n "$LATEST_RUN_ID" ] \
+        || die "none of main's newest ${LATEST_WALK_MAX} commits has a push run with a successful proxd-artifact-${os} job (artifacts expire after 14 days; a new platform lane may not have published one yet)"
+    local back=""
+    if [ "$passed" -gt 0 ]; then back="; passed over ${passed} non-green main build(s)"; fi
+    if [ "$LATEST_RUN_SHA" = "$head" ]; then
+        info "resolved main HEAD ${head:0:7} -> run ${LATEST_RUN_ID}"
+    else
+        info "main HEAD ${head:0:7} has no green proxd-artifact-${os} (${head_reason:-no push run in the commits walked}); installing the newest green, ${LATEST_RUN_SHA:0:7} (run ${LATEST_RUN_ID})${back}"
+    fi
+}
+
 # Download a bundle from GitHub. `latest` takes the newest successful
 # proxd-artifact run on main; `run:<id>` / `branch:<name>` take an UNATTESTED
 # branch-bundles.yml run (ack-gated); anything else is treated as a release
@@ -528,22 +609,11 @@ fetch_artifact() {
         # with no `name:` display override (this API returns display names);
         # the jobs carry the mirror of this comment.
         #
-        # --status completed, not success: a run-level success filter couples
-        # the platforms — a failure in the OTHER platform's producer (or any
-        # unrelated job) marks the whole run non-success and would block a
-        # perfectly good bundle for this one. Run status only ensures the run
-        # is finished; the per-job exact-success conclusion here and
-        # prepare_artifact's two attestation passes are the gates.
-        run_id="$(gh run list --repo "$GH_REPO" --workflow ci.yml --branch main \
-            --status completed --limit 20 --json databaseId --jq '.[].databaseId' 2>/dev/null \
-            | while read -r id; do
-                  if gh run view "$id" --repo "$GH_REPO" --json jobs \
-                       --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | .conclusion" 2>/dev/null \
-                       | grep -qx "success"; then
-                      echo "$id"; break
-                  fi
-              done)"
-        [ -n "$run_id" ] || die "no recent completed run on main has a successful proxd-artifact-${os} job (artifacts expire after 14 days; a new platform lane may not have published one yet)"
+        # Resolution is anchored to commits, not to `gh run list` (see
+        # resolve_latest_run for why); the per-job exact-success conclusion
+        # there and prepare_artifact's two attestation passes are the gates.
+        resolve_latest_run "$os"
+        run_id="$LATEST_RUN_ID"
         gh run download "$run_id" --repo "$GH_REPO" --name "$name" --dir "$dest" \
             || die "gh run download failed for run $run_id"
     else
@@ -596,13 +666,12 @@ acquire() {
 
 # An attested install only moves FORWARD. The candidate's commit is the one the
 # attestation just bound cryptographically; the running build's comes from its
-# stamp. If the candidate is an ancestor of what is running, refuse: `latest`
-# resolves through GitHub's run listing, which has returned weeks-old runs
-# (2026-09-25 on the Mac seat: the newest "completed" run on main it offered
-# was from 2026-08-27). That time it failed safely only because the old run's
-# artifacts had expired; an unexpired stale answer would have installed an
-# OLDER attested build without a word. The check covers every attested source
-# (latest, a path, a tag), since each can name an older commit by mistake.
+# stamp. If the candidate is an ancestor of what is running, refuse. `latest`
+# no longer resolves through GitHub's run listing (resolve_latest_run), but a
+# path or a tag can still name an older commit by mistake, so the check covers
+# every attested source. `diverged` (a branch build moving to main) cannot be
+# ordered from here: it installs with a warning, because refusing it would block
+# that legitimate move.
 # `selfhost rollback` is the way back to an older build;
 # SELFHOST_ALLOW_DOWNGRADE=1 is the per-run override for a deliberate one.
 #
@@ -618,13 +687,14 @@ refuse_downgrade() {
     esac
     rel="$(gh api "repos/${GH_REPO}/compare/${running}...${candidate}" --jq .status 2>/dev/null || true)"
     case "$rel" in
-        ahead | diverged) return 0 ;;
+        ahead) return 0 ;;
+        diverged) warn "the running build ${running} and the bundle's commit ${candidate:0:7} have diverged (a branch build, or another line of history), so whether the bundle is older cannot be told from here; installing. If you did not expect this, 'selfhost rollback' restores the running build" ;;
         identical) info "the bundle is the running build (${running}); reinstalling it" ;;
         behind)
             if [ "${SELFHOST_ALLOW_DOWNGRADE:-0}" = 1 ]; then
                 warn "SELFHOST_ALLOW_DOWNGRADE=1 — installing ${candidate:0:7}, which is OLDER than the running ${running}"
             else
-                die "the bundle's commit ${candidate:0:7} is OLDER than the running build ${running} — refusing to downgrade. If this came from --from latest, GitHub's run listing was stale: retry. For an older build use 'selfhost rollback', or set SELFHOST_ALLOW_DOWNGRADE=1 for a deliberate downgrade"
+                die "the bundle's commit ${candidate:0:7} is OLDER than the running build ${running} — refusing to downgrade. For an older build use 'selfhost rollback', or set SELFHOST_ALLOW_DOWNGRADE=1 for a deliberate downgrade"
             fi ;;
         *) warn "could not compare the running build ${running} with ${candidate:0:7} (${rel:-no answer from the compare API}); installing without the downgrade check" ;;
     esac
@@ -737,6 +807,11 @@ prepare_artifact() {
             --signer-workflow "$ATT_WORKFLOW" --source-ref "$ATT_REF" \
             --source-digest "$m_sha_full" >/dev/null 2>&1 \
             || die "no single attestation binds this bundle to ${ATT_WORKFLOW} @ ${ATT_REF} at commit ${m_sha_full} — refusing to install"
+        # `latest` resolved a specific main commit; the attested bytes must be
+        # THAT commit's, so the resolver's choice and the install cannot part.
+        if [ -n "$LATEST_RUN_SHA" ] && [ "$m_sha_full" != "$LATEST_RUN_SHA" ]; then
+            die "the bundle is commit ${m_sha_full}, but --from latest resolved main commit ${LATEST_RUN_SHA} (run ${LATEST_RUN_ID}) — refusing to install"
+        fi
         refuse_downgrade "$m_sha_full"
     elif [ "$ARTIFACT_UNATTESTED" = 1 ]; then
         # The attested path binds the manifest's commit to the provenance
@@ -1519,6 +1594,9 @@ USAGE
 }
 
 # --- Dispatch ---------------------------------------------------------------
+# Sourced (tools/selfhost/test-selfhost-latest.sh drives the functions above
+# directly), not executed: stop before dispatch.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 cmd="${1:-status}"
 [ $# -gt 0 ] && shift || true
 case "$cmd" in
