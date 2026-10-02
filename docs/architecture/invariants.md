@@ -2974,7 +2974,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   The VMM binary is an external process and version-pinned (`v1.16.x`);
   since 2026-10-01 Linux bundles and the release AppImage carry the pinned
   upstream release beside `proxd` (ADR 0023 decision 7, as built;
-  sha256-pinned in `assets/firecracker-vmm/fetch.sh`). Resolution is
+  sha256-pinned by the fetch script in `assets/firecracker-vmm/`). Resolution is
   `PROXENOS_FIRECRACKER_BINARY` ▸ config `firecracker_binary` ▸ the
   `firecracker` beside the running executable ▸ PATH, identically in the
   daemon and `proxenos-doctor` (lockstep copies, one precedence table each),
