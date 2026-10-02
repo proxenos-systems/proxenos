@@ -628,6 +628,10 @@ impl FirecrackerBackend {
             });
         }
 
+        // Every guest path rides the kernel command line and the guest's
+        // `:`-joined Landlock RW list; validated before the run-dir guard
+        // folds it, and before the sandbox id exists.
+        super::validate_guest_mount_paths(&spec.mounts)?;
         super::validate_guest_run_dir_mounts(&spec.mounts)?;
 
         // Mount translation (byzantion/9.3, ADR 0026 — the ledger-11

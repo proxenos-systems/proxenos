@@ -403,6 +403,9 @@ impl NativeLinuxBackend {
         by_session: SessionId,
         egress_caps: crate::EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
+        // Before anything is allocated: a guest path is joined on `:` into
+        // the Landlock env below, the rootless tier's only RO barrier.
+        super::validate_guest_mount_paths(&spec.mounts)?;
         // gortyn/4.3: the gate's ORDER is unchanged and so is every local
         // refusal; the mount's forward target goes to the sink so it answers
         // for the right plane — this backend decides nothing about either.
