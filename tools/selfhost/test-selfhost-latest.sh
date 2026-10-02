@@ -14,6 +14,10 @@
 # called. Each call is appended to $FAKE/calls. Registered in panoptest.toml.
 set -uo pipefail
 
+# Test-only dependency: execute the production --jq expressions against JSON,
+# rather than manufacturing their output (which cannot test those expressions).
+command -v jq >/dev/null 2>&1 || { echo "test-selfhost-latest: jq is required" >&2; exit 1; }
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 SELFHOST="${SELFHOST_UNDER_TEST:-$here/selfhost}"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/selfhost-latest-test.XXXXXX")"
@@ -31,7 +35,8 @@ case "$*" in
   "api $R/commits/main --jq .sha")
     [ -e "$FAKE/headfail" ] && exit 1
     cat "$FAKE/head" ;;
-  "api $R/commits?sha=main&per_page=100 --jq .[].sha") cat "$FAKE/list" ;;
+  "api $R/commits?sha=main&per_page=100 --jq .[].sha") [ -e "$FAKE/listfail" ] && exit 1
+    cat "$FAKE/list" ;;
   "api $R/actions/runs?head_sha="*)
     sha="${2#"$R"/actions/runs?head_sha=}"; sha="${sha%%&*}"
     [ -e "$FAKE/err.$sha" ] && exit 1
@@ -40,13 +45,13 @@ case "$*" in
       *"event=push&branch=main"*) f="$FAKE/runs.$sha" ;;
       *) f="$FAKE/prruns.$sha"; [ -e "$f" ] || f="$FAKE/runs.$sha" ;;
     esac
-    [ -e "$f" ] && cat "$f"
-    exit 0 ;;
-  "api $R/actions/runs/"*"/jobs"*)
+    [ -e "$f" ] || { echo '{"workflow_runs":[]}' | jq -r "$4"; exit $?; }
+    jq -r "$4" "$f" ;;
+  "api $R/actions/runs/"*"/jobs?per_page=100&filter=latest --jq "*)
     id="${2#"$R"/actions/runs/}"; id="${id%%/*}"
-    case "$*" in *proxd-artifact-macos*) os=macos ;; *proxd-artifact-linux*) os=linux ;; *) exit 99 ;; esac
-    [ -e "$FAKE/jobs.$id.$os" ] && cat "$FAKE/jobs.$id.$os"
-    exit 0 ;;
+    [ -e "$FAKE/joberr.$id" ] && exit 1
+    if [ -e "$FAKE/jobs.$id" ]; then jq -sr "{jobs: .} | $4" "$FAKE/jobs.$id"
+    else echo '{"jobs":[]}' | jq -r "$4"; fi ;;
   "api $R/compare/"*)
     [ -e "$FAKE/comparefail" ] && exit 1
     cat "$FAKE/compare" ;;
@@ -71,18 +76,26 @@ export STALE_RUN
 fails=0
 scenario() { rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1"; }
 put() { printf '%s\n' "$3" >"$tmp/$1/$2"; }
-T=$'\t'
-# A push run for a commit: id, status, conclusion; and its per-platform job.
-run() { put "$1" "runs.$2" "$3${T}$4${T}$5"; }
-job() { put "$1" "jobs.$2.$3" "$4"; }
+# Raw API-shaped fixtures let the shim execute the actual production filters.
+run_json() {
+  jq -nc --argjson id "$1" --arg status "$2" --arg conclusion "$3" --arg path "${4:-.github/workflows/ci.yml}" \
+    '{id:$id,status:$status,conclusion:(if $conclusion == "" then null else $conclusion end),path:$path}'
+}
+run() { run_json "$3" "$4" "$5" | jq -s '{workflow_runs:.}' >"$tmp/$1/runs.$2"; }
+job() {
+  jq -nc --arg name "proxd-artifact-$3" --arg conclusion "$4" \
+    '{name:$name,conclusion:(if $conclusion == "" then null else $conclusion end)}' >>"$tmp/$1/jobs.$2"
+}
 
 # drive <scenario> <bash snippet>: run the snippet with selfhost sourced and the
 # fake gh first on PATH. Sets OUT (stdout+stderr) and STATUS.
 drive() {
   local fake="$tmp/$1"
   : >"$fake/calls"
+  # shellcheck disable=SC2016 # evaluated by the child bash, not this shell
   OUT="$(PATH="$tmp/bin:$PATH" FAKE="$fake" SELFHOST_GH_REPO=test/repo \
-    SELFHOST_HOME="$fake/home" bash -c 'source "$1"; shift; eval "$1"' _ "$SELFHOST" "$2" 2>&1)"
+    SELFHOST_HOME="$fake/home" SELFHOST_ALLOW_UNATTESTED=0 SELFHOST_ALLOW_DOWNGRADE=0 \
+    SELFHOST_ARTIFACT='' SELFHOST_ARTIFACT_REF='' SELFHOST_ARTIFACT_TAG='' "$BASH" -c 'source "$1"; shift; eval "$1"' _ "$SELFHOST" "$2" 2>&1)"
   STATUS=$?
 }
 verdict() { # <name> <ok|msg>
@@ -92,13 +105,14 @@ verdict() { # <name> <ok|msg>
     while IFS= read -r l; do printf '    | %s\n' "$l"; done <<<"$OUT"
   fi
 }
-# resolve <name> <os> <want exit> <want run id|-> <needle|-> : one resolver row.
+# resolve <name> <os> <want exit> <want run id|-> <needle|-> [setup] [absent]: one resolver row.
 resolve() {
   local name="$1" os="$2" want_exit="$3" want_run="$4" needle="$5" why=ok
   drive "$name" "${6:-:}; resolve_latest_run $os; echo \"RESOLVED=\$LATEST_RUN_ID/\$LATEST_RUN_SHA\""
   if [ "$STATUS" -ne "$want_exit" ]; then why="exit $STATUS, expected $want_exit"
   elif [ "$want_run" != - ] && ! grep -Fq "RESOLVED=$want_run" <<<"$OUT"; then why="did not resolve $want_run"
   elif [ "$needle" != - ] && ! grep -Fq -- "$needle" <<<"$OUT"; then why="missing: $needle"
+  elif [ -n "${7:-}" ] && grep -Fq -- "$7" <<<"$OUT"; then why="unexpected: $7"
   elif grep -q '^gh run list' "$tmp/$name/calls"; then why="called the run listing"
   fi
   verdict "$name/$os" "$why"
@@ -130,7 +144,8 @@ resolve head-failed macos 0 3002/prev1 'proxd-artifact-macos failure'
 scenario other-platform
 put other-platform head head1; put other-platform list $'head1\nprev1'
 run other-platform head1 4001 completed failure
-job other-platform 4001 linux success; job other-platform 4001 macos failure
+job other-platform 4001 linux success
+job other-platform 4001 macos-extra success
 run other-platform prev1 4002 completed success; job other-platform 4002 macos success
 resolve other-platform macos 0 4002/prev1 'passed over 1'
 # ... and the same commit serves linux.
@@ -141,7 +156,7 @@ resolve other-platform linux 0 4001/head1 'resolved main HEAD'
 scenario pr-noise
 put pr-noise head head1; put pr-noise list $'head1\nbranch1\nprev1'
 run pr-noise head1 5001 completed failure; job pr-noise 5001 macos failure
-put pr-noise "prruns.branch1" "5002${T}completed${T}success"; job pr-noise 5002 macos success
+run_json 5002 completed success | jq -s '{workflow_runs:.}' >"$tmp/pr-noise/prruns.branch1"; job pr-noise 5002 macos success
 run pr-noise prev1 5003 completed success; job pr-noise 5003 macos success
 resolve pr-noise macos 0 5003/prev1 -
 
@@ -149,12 +164,14 @@ resolve pr-noise macos 0 5003/prev1 -
 scenario head-unregistered
 put head-unregistered head head1; put head-unregistered list $'head1\nprev1'
 run head-unregistered prev1 6001 completed success; job head-unregistered 6001 macos success
-resolve head-unregistered macos 0 6001/prev1 'no push run registered yet'
+resolve head-unregistered macos 0 6001/prev1 'no push run registered yet' '' 'passed over'
 
 # 7. Nothing green inside the walk limit.
 scenario none-green
 put none-green head head1; put none-green list $'head1\nprev1\nold1'
 run none-green head1 7001 completed failure; job none-green 7001 macos failure
+# A green commit immediately OUTSIDE the cap makes deleting the cap go red.
+run none-green old1 7003 completed success; job none-green 7003 macos success
 resolve none-green macos 1 - 'expire after 14 days' 'LATEST_WALK_MAX=2'
 
 # 8. main's HEAD unreadable: fatal, and not a fallback to the listing.
@@ -169,6 +186,64 @@ put probe-error head head1; put probe-error list $'head1\nprev1'
 : >"$tmp/probe-error/err.head1"
 run probe-error prev1 9001 completed success; job probe-error 9001 macos success
 resolve probe-error macos 1 - 'cannot read the CI runs for main commit head1'
+
+# Additional API shapes and failure paths introduced by commit anchoring.
+scenario job-skipped
+put job-skipped head head1; put job-skipped list $'head1\nprev1'
+run job-skipped head1 9101 completed failure; job job-skipped 9101 macos skipped
+run job-skipped prev1 9102 completed success; job job-skipped 9102 macos success
+resolve job-skipped macos 0 9102/prev1 'proxd-artifact-macos skipped'
+
+scenario job-missing
+put job-missing head head1; put job-missing list $'head1\nprev1'
+run job-missing head1 9201 completed success; job job-missing 9201 linux success
+run job-missing prev1 9202 completed success; job job-missing 9202 macos success
+resolve job-missing macos 0 9202/prev1 'has no finished proxd-artifact-macos job'
+
+scenario job-green-building
+put job-green-building head head1; put job-green-building list head1
+run job-green-building head1 9301 in_progress ""; job job-green-building 9301 macos success
+resolve job-green-building macos 0 9301/head1 'resolved main HEAD'
+
+scenario wrong-workflow
+put wrong-workflow head head1; put wrong-workflow list head1
+# A newer run of another workflow must not hide this commit's green CI run.
+{ run_json 9400 completed success .github/workflows/tracker.yml; run_json 9401 completed success; } \
+  | jq -s '{workflow_runs:.}' >"$tmp/wrong-workflow/runs.head1"
+job wrong-workflow 9400 macos failure; job wrong-workflow 9401 macos success
+resolve wrong-workflow macos 0 9401/head1 'resolved main HEAD'
+
+scenario list-unreadable
+put list-unreadable head head1; : >"$tmp/list-unreadable/listfail"
+resolve list-unreadable macos 1 - "cannot list main's recent commits"
+
+scenario jobs-unreadable
+put jobs-unreadable head head1; put jobs-unreadable list $'head1\nprev1'
+run jobs-unreadable head1 9501 completed success; : >"$tmp/jobs-unreadable/joberr.9501"
+run jobs-unreadable prev1 9502 completed success; job jobs-unreadable 9502 macos success
+resolve jobs-unreadable macos 1 - 'cannot read the jobs of run 9501'
+
+scenario list-empty
+put list-empty head head1; put list-empty list ""
+run list-empty head1 9601 completed success; job list-empty 9601 macos success
+resolve list-empty macos 0 9601/head1 'resolved main HEAD'
+
+scenario head-absent
+put head-absent head head1; put head-absent list prev1
+run head-absent head1 9701 completed success; job head-absent 9701 macos success
+run head-absent prev1 9702 completed success; job head-absent 9702 macos success
+resolve head-absent macos 0 9701/head1 'resolved main HEAD'
+
+scenario head-empty
+put head-empty head ""; put head-empty list head1
+run head-empty head1 9801 completed success; job head-empty 9801 macos success
+resolve head-empty macos 1 - 'empty answer'
+
+scenario head-deduped
+put head-deduped head head1; put head-deduped list $'head1\nhead1\nprev1'
+run head-deduped head1 9901 completed failure; job head-deduped 9901 macos failure
+run head-deduped prev1 9902 completed success; job head-deduped 9902 macos success
+resolve head-deduped macos 0 9902/prev1 'passed over 1' 'LATEST_WALK_MAX=2'
 
 # --- prepare_artifact and refuse_downgrade ------------------------------------
 
@@ -227,12 +302,15 @@ guard guard-compare-down down 0 'could not compare'
 #     second pass follows it, and the downgrade compare comes last.
 scenario call-order; put call-order compare ahead
 prepare call-order 0 PREPARED "$SHA_B" "$SHA_A" ":"
-order="$(awk '
+order="$(awk -v digest="$SHA_A" '
   /^gh attestation verify/ && !/--source-digest/ && !a { a = NR }
   /^zstd/ && !z { z = NR }
-  /^gh attestation verify.*--source-digest/ && !s { s = NR }
+  /^gh attestation verify.*--source-digest/ && !s {
+    s = NR
+    pinned = /--repo test\/repo/ && /--signer-workflow test\/repo\/.github\/workflows\/ci.yml/ && /--source-ref refs\/heads\/main/ && index($0, "--source-digest " digest)
+  }
   /^gh api .*\/compare\// && !c { c = NR }
-  END { if (a && z && s && c && a < z && z < s && s < c) print "ordered"; else print "BAD a=" a " zstd=" z " sd=" s " cmp=" c }
+  END { if (a && z && s && c && a < z && z < s && s < c && pinned) print "ordered"; else print "BAD a=" a " zstd=" z " sd=" s " cmp=" c " pinned=" pinned }
 ' "$tmp/call-order/calls")"
 OUT="$(cat "$tmp/call-order/calls")"
 if [ "$order" = ordered ]; then verdict call-order-sequence ok; else verdict call-order-sequence "$order"; fi
