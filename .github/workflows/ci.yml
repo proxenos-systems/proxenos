@@ -273,11 +273,12 @@ jobs:
         # The GUEST is this commit's: guest-image-firecracker built it and the
         # step above fetched it. The tests boot two plain files, so the archive
         # is unpacked ONCE into RUNNER_TEMP (the runner's disk, emptied per
-        # job) and deleted on exit. Only the VMM binary still comes from the
-        # RUNNER's environment (its toolchain env file exports
-        # PROXENOS_FIRECRACKER_BINARY), so this workflow names no host path and
-        # a runner without it reports and skips. The runner env's
-        # GUEST_KERNEL/GUEST_ROOTDISK are overridden here, never read.
+        # job) and deleted on exit. The VMM is the one the Linux bundle ships:
+        # assets/firecracker-vmm/fetch.sh fetches the same pinned, sha256-
+        # checked release into the same directory. The runner env file's
+        # PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK} are
+        # overridden here, never read; a runner without read-write /dev/kvm
+        # reports and skips.
         #
         # PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE is deliberately NOT set.
         # Setting it makes every proxd-spawning test unpack a ~540 MB guest into
@@ -296,19 +297,21 @@ jobs:
             echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
             exit 0
           fi
-          if [ ! -x "${PROXENOS_FIRECRACKER_BINARY:-}" ]; then
-            echo "::notice::firecracker binary absent on this runner; skipping the live micro-VM tier."
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::notice::/dev/kvm is not read-write on this runner; skipping the live micro-VM tier."
             exit 0
           fi
           dir="${RUNNER_TEMP}/fc-guest"
           trap 'rm -rf "$dir"' EXIT
+          assets/firecracker-vmm/fetch.sh "$dir/vmm"
+          export PROXENOS_FIRECRACKER_BINARY="$dir/vmm/firecracker"
           archive="$dir/proxenos-firecracker-guest.tar.zst"
           [ -s "$archive" ] || { echo "::error::guest archive missing or empty: $archive"; exit 1; }
           zstd -dc "$archive" | tar -C "$dir" -xf - vmlinux rootdisk.ext4
           rm -f "$archive"
           export PROXENOS_FIRECRACKER_GUEST_KERNEL="$dir/vmlinux"
           export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$dir/rootdisk.ext4"
-          sha256sum "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
+          sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
           cargo nextest run -p proxenos-sandbox --profile ci -E 'test(/^firecracker::live_/)'
       - name: Require this commit's Firecracker guest image
         # On every runner, hosted fallback included, and last, so the rest of
@@ -1066,9 +1069,10 @@ jobs:
     # and the merge produces no bundle at all. Gate on the ref alone.
     #
     # The Firecracker guest comes from guest-image-firecracker (this commit's
-    # build), so the bundle offers the micro-VM tier on a KVM seat that has the
-    # pinned `firecracker` binary — the VMM itself stays a host prerequisite
-    # (ADR 0023 decision 7: operator-installed, not bundled in v1).
+    # build) and the pinned `firecracker` VMM rides beside proxd
+    # (assets/firecracker-vmm/fetch.sh; ADR 0023 decision 7, as built
+    # 2026-10-01), so the bundle offers the micro-VM tier on any seat with
+    # read-write /dev/kvm.
     if: github.ref == 'refs/heads/main'
     needs: guest-image-firecracker
     runs-on: ubuntu-22.04
@@ -1132,6 +1136,12 @@ jobs:
         # without it installs a daemon with NO backend registered and reports
         # success. Green-by-skip is the failure mode this lane must not have.
         run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
+      - name: Fetch the pinned Firecracker VMM
+        # The bundle carries the VMM beside proxd (ADR 0023 decision 7, as
+        # built 2026-10-01): fetch.sh downloads the upstream release, refuses
+        # it unless the tarball and binary match the sha256 pins in the
+        # script, and never extracts the jailer.
+        run: assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
         # gitignored, and an ignored directory survives `git clean -ffd` — so on
@@ -1146,6 +1156,7 @@ jobs:
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh \
+            --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
@@ -1180,6 +1191,7 @@ jobs:
             echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
             echo "| size | $(du -h "$bundle" | cut -f1) |"
             echo "| firecracker guest sha256 | \`$(sha256sum "$PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE" | cut -d' ' -f1)\` |"
+            echo "| firecracker VMM | $(sed -n 's/^FC_VERSION=//p' "${RUNNER_TEMP}/fc-vmm/component.env"), sha256 \`$(sed -n 's/^FC_BIN_SHA256=//p' "${RUNNER_TEMP}/fc-vmm/component.env")\` |"
             echo "| commit | \`${{ github.sha }}\` |"
             echo "| rustc | \`$(rustc -V)\` |"
             echo
@@ -1188,7 +1200,7 @@ jobs:
             echo 'selfhost update --from latest'
             echo '```'
             echo
-            echo 'The micro-VM tier also needs /dev/kvm and the pinned firecracker binary on the seat (docs/build/base-image.md).'
+            echo 'The bundle carries the pinned firecracker VMM beside proxd; the micro-VM tier also needs read-write /dev/kvm on the seat (docs/build/base-image.md).'
           } >>"$GITHUB_STEP_SUMMARY"
 
   guest-image-macos:

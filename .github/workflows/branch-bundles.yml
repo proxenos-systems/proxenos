@@ -185,6 +185,12 @@ jobs:
         # without it installs a daemon with NO backend registered and reports
         # success. Green-by-skip is the failure mode this lane must not have.
         run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
+      - name: Fetch the pinned Firecracker VMM
+        # The bundle carries the VMM beside proxd (ADR 0023 decision 7, as
+        # built 2026-10-01): fetch.sh downloads the upstream release, refuses
+        # it unless the tarball and binary match the sha256 pins in the
+        # script, and never extracts the jailer.
+        run: assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
         # gitignored, and an ignored directory survives `git clean -ffd` — so on
@@ -199,6 +205,7 @@ jobs:
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh \
+            --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
@@ -227,6 +234,7 @@ jobs:
             echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
             echo "| size | $(du -h "$bundle" | cut -f1) |"
             echo "| firecracker guest sha256 | \`$(sha256sum "$PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE" | cut -d' ' -f1)\` |"
+            echo "| firecracker VMM | $(sed -n 's/^FC_VERSION=//p' "${RUNNER_TEMP}/fc-vmm/component.env"), sha256 \`$(sed -n 's/^FC_BIN_SHA256=//p' "${RUNNER_TEMP}/fc-vmm/component.env")\` |"
             echo "| rustc | \`$(rustc -V)\` |"
             echo
             echo 'This run minted NO provenance attestation (branch bundles are'
@@ -236,7 +244,7 @@ jobs:
             echo 'selfhost update --from run:${{ github.run_id }} --accept-unattested'
             echo '```'
             echo
-            echo 'The micro-VM tier also needs /dev/kvm and the pinned firecracker binary on the seat (docs/build/base-image.md).'
+            echo 'The bundle carries the pinned firecracker VMM beside proxd; the micro-VM tier also needs read-write /dev/kvm on the seat (docs/build/base-image.md).'
           } >>"$GITHUB_STEP_SUMMARY"
 
   guest-image-macos:

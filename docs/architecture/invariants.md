@@ -2697,6 +2697,22 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   `proxd_refresh` re-copies before restart. An **external** `proxd` is run in
   place and never copied/overwritten (`future/0028` defer-to-external). macOS
   needs no copy (`Contents/MacOS/proxd` is already stable).
+- **Linux distribution artifacts carry the REAL Firecracker guest and the pinned
+  VMM (2026-10-01).** Every Linux `proxd` bundle (`proxd-artifact-linux` in
+  `ci.yml` and `branch-bundles.yml`) and the release AppImage (`appimage-linux`)
+  embed the guest that `guest-image-firecracker` built from the SAME commit,
+  through `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`. Each producer refuses a
+  missing or empty guest artifact (`-s`) rather than embed the placeholder, and
+  test lanes never set that hatch (the byzantion/8.5 ENOSPC). The same artifacts
+  carry the pinned upstream `firecracker` beside `proxd`
+  (`assets/firecracker-vmm/fetch.sh`: the tarball AND the binary sha256-pinned,
+  the jailer never extracted) with its upstream LICENSE / NOTICE / THIRD-PARTY,
+  and the bundle manifest + `sbom.third-party.spdx.json` record it. The
+  AppImage's VMM rides `deploy_unit`'s stable copy as `<state_dir>/bin/firecracker`
+  (a bundle without one removes a stale copy); selfhost stamps
+  `bin/firecracker-<sha>` behind an alias that moves with `current`. The pin
+  stays inside `FIRECRACKER_PINNED_VERSION_LINE` (checked by tests in the
+  daemon and the doctor). `/dev/kvm` stays the seat's.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
   tauri/linuxdeploy bundle the build host's `libwayland-*`/`libepoxy` as transitive
   GTK/WebKit deps; against a newer host Mesa the webkit web process aborts with
@@ -2955,10 +2971,16 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (the allowed set is unchanged); the two flagged deps are `seccompiler`
   (guest-entrypoint-only, x86_64) and `nix =0.29.0` (default-features off —
   libcgroups' `add_task` takes `nix::unistd::Pid`; zero new compiled code).
-  The VMM binary is external and version-pinned
-  (`v1.16.x`, checksum-verified install; `PROXENOS_FIRECRACKER_BINARY` ▸
-  config `firecracker_binary` ▸ PATH); no jailer in v1 (it cannot run
-  unprivileged — spike S6); `/dev/kvm` access rides the host's own posture.
+  The VMM binary is an external process and version-pinned (`v1.16.x`);
+  since 2026-10-01 Linux bundles and the release AppImage carry the pinned
+  upstream release beside `proxd` (ADR 0023 decision 7, as built;
+  sha256-pinned in `assets/firecracker-vmm/fetch.sh`). Resolution is
+  `PROXENOS_FIRECRACKER_BINARY` ▸ config `firecracker_binary` ▸ the
+  `firecracker` beside the running executable ▸ PATH, identically in the
+  daemon and `proxenos-doctor` (lockstep copies, one precedence table each),
+  and the version-line probe applies to every arm. No jailer in v1 (it cannot
+  run unprivileged — spike S6) and none shipped; `/dev/kvm` access rides the
+  host's own posture.
 
 - **Floor semantics; no silent tier movement, either direction.**
   `SandboxKindRequest::NativeVm` names a *minimum isolation strength*

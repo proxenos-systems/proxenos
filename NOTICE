@@ -21,3 +21,25 @@ own upstream license (NOT AGPL-3.0):
   Copyright (c) 2026 ArcBox Labs
   Texts:    third_party/arcbox-vz/LICENSE-MIT
             third_party/arcbox-vz/LICENSE-APACHE
+
+================================================================================
+Third-party binaries in Proxenos distribution artifacts
+================================================================================
+
+These are NOT part of this repository's source. Linux proxd bundles and the
+release AppImage redistribute them unmodified, each with its license texts:
+
+- firecracker  (assets/firecracker-vmm)
+  The Firecracker micro-VM monitor, upstream x86_64 release binary, version
+  v1.16.2, fetched and sha256-verified by assets/firecracker-vmm/fetch.sh.
+  The jailer from the same release is not redistributed.
+  Upstream: https://github.com/firecracker-microvm/firecracker
+  License:  Apache-2.0; the portions from The Chromium OS Authors are under
+            the BSD-style license in the upstream THIRD-PARTY file
+  Copyright 2017-2020 Amazon.com, Inc. or its affiliates
+  Portions Copyright 2017 The Chromium OS Authors
+  Texts:    assets/firecracker-vmm/LICENSE
+            assets/firecracker-vmm/NOTICE
+            assets/firecracker-vmm/THIRD-PARTY
+            (shipped as licenses/firecracker/ in a proxd bundle and as
+            usr/share/licenses/firecracker/ in the AppImage)

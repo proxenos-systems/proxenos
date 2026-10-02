@@ -190,22 +190,28 @@ offered only when the startup probe also passes:
 
 - `/dev/kvm` opens read-write for the daemon's user (Fedora-family ships it
   0666; elsewhere add the user to the `kvm` group);
-- the pinned `firecracker` VMM (`v1.16.x`) resolves through
-  `PROXENOS_FIRECRACKER_BINARY` ▸ config.toml `firecracker_binary` ▸ `PATH`.
-  It is **not in the bundle** (ADR 0023 decision 7: operator-installed,
-  checksum-verified via
-  `docs/decisions/0023-evidence/spike/get-firecracker.sh`). Under the systemd
-  user unit `PATH` is short, so set `firecracker_binary` in
-  `<state_dir>/config.toml` rather than relying on a shell profile.
+- the pinned `firecracker` VMM (`v1.16.x`) resolves. The daemon looks in
+  this order: `PROXENOS_FIRECRACKER_BINARY` ▸ config.toml `firecracker_binary`
+  ▸ the `firecracker` beside the running `proxd` ▸ `PATH`. **A Linux bundle
+  ships it beside `proxd`** (since 2026-10-01; ADR 0023 decision 7, as built):
+  `assets/firecracker-vmm/fetch.sh` fetches upstream's x86_64 release (v1.16.2
+  today), checks the tarball and the binary against sha256 pins, and never
+  extracts the jailer. selfhost stamps it as `bin/firecracker-<sha>` with a
+  `bin/firecracker` alias that moves with `current`; the AppImage copies it
+  beside the stable `proxd`. A source build has no sibling and falls through
+  to `PATH`; under the systemd user unit `PATH` is short, so name a
+  hand-installed VMM in `<state_dir>/config.toml` instead.
 
 On the seat the check is the daemon's startup log: `firecracker (micro-VM)
 tier OFFERED`, or `... ABSENT: <reason>` naming the failed probe or the empty
-embedded guest. From a checkout, `proxenos-doctor virtualization` checks the
-two host prerequisites (the doctor is not in the bundle, and it reads the env
-var and `PATH`, not config.toml). The first start after an update re-unpacks
-~540 MB into `<state_dir>/firecracker-guest/` whenever the embedded archive's
-sha changed — which is every new bundle today, since the rootdisk is not
-byte-reproducible run to run.
+embedded guest. From a checkout, `proxenos-doctor virtualization
+[--state-dir <dir>]` checks the two host prerequisites, resolving the VMM in
+the daemon's order, config.toml included (the doctor is not in the bundle, so
+its beside-the-executable arm looks next to the doctor). The first start after
+an update re-unpacks ~540 MB into `<state_dir>/firecracker-guest/` whenever the
+embedded archive's sha changed — which is every new bundle today, since the
+rootdisk is not byte-reproducible run to run (its entrypoint compile varies;
+`future/0183`).
 
 **By hand**, build it on a Linux host with `podman` (typically Odin), then
 point the hatch at it and rebuild `proxd`:

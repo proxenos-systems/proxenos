@@ -267,8 +267,11 @@ per arm with the env exported only inside it. So the FC step:
 - sets `PROXENOS_LIVE_FIRECRACKER_TESTS=1` and
   `PROXENOS_FIRECRACKER_{GUEST_KERNEL,GUEST_ROOTDISK}` **in that step only**,
   over the two files of the guest this commit built (below);
-- takes `PROXENOS_FIRECRACKER_BINARY` from the runner's env file — the VMM is
-  the one artifact the runner still supplies;
+- sets `PROXENOS_FIRECRACKER_BINARY` to the VMM the Linux bundle ships:
+  `assets/firecracker-vmm/fetch.sh` fetches the same pinned, sha256-checked
+  release into the same scratch directory (since 2026-10-01; the runner's env
+  file supplied it before). A runner without read-write `/dev/kvm` reports and
+  skips;
 - deliberately leaves `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` **unset** — the
   sandbox tier reads the kernel/rootdisk paths directly and needs no embed;
 - runs `-E 'test(/^firecracker::live_/)'` so it is one bounded invocation.
@@ -282,8 +285,9 @@ whenever the guest changed, so a guest change was never tested here before it
 merged. Now the hosted `guest-image-firecracker` job builds the guest, the
 `linux` job `needs:` it, and the step downloads the artifact, unpacks it ONCE
 into `RUNNER_TEMP` (the runner's disk, not the `/tmp` tmpfs, emptied per job),
-and deletes it on exit. The runner env's two guest paths are overridden and no
-longer read. The cost is the `linux` job's start: it waits for the image job.
+and deletes it on exit. The runner env file's three
+`PROXENOS_FIRECRACKER_*` paths are overridden and no longer read, and neither
+is `/usr/local/bin/firecracker` on the guests. The cost is the `linux` job's start: it waits for the image job.
 With a cached kernel that is estimated at ~5 min (the Windows guest job's
 cached run takes 4m44s); a change to `build-kernel.sh` or `build.sh` costs one
 cold kernel build on the 4-core hosted runner. If the image job fails, the lane

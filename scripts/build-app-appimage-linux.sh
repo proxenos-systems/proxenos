@@ -33,6 +33,13 @@
 #   APPIMAGE_OUT                 also copy the final .AppImage into this dir (CI
 #                                staging: one host-visible upload path wherever
 #                                CARGO_TARGET_DIR points)
+#   PROXENOS_FIRECRACKER_VMM_DIR the output dir of assets/firecracker-vmm/fetch.sh
+#                                (release.yml sets it): the pinned `firecracker`
+#                                VMM is added beside proxd in the repacked AppDir
+#                                (usr/bin/firecracker) with its upstream license
+#                                texts (usr/share/licenses/firecracker/). Unset,
+#                                the AppImage ships without it (warned): the
+#                                micro-VM tier then needs a host-installed VMM.
 #
 # Output: the .AppImage under <target>/release/bundle/appimage/.
 
@@ -111,6 +118,29 @@ if compgen -G "${APPDIR}/usr/lib/libwayland-*.so*" >/dev/null \
    || compgen -G "${APPDIR}/usr/lib/libepoxy.so*" >/dev/null; then
     echo "build-app-appimage-linux.sh: host-coupled libs still present after exclusion" >&2
     exit 1
+fi
+
+# The pinned Firecracker VMM (ADR 0023 decision 7, as built 2026-10-01), added
+# to the AppDir here rather than as a Tauri externalBin so the `deb`
+# convenience target does not install a /usr/bin/firecracker. It sits beside
+# proxd (usr/bin/), the sibling systemd.rs copies next to the stable proxd, and
+# so where the daemon looks after env and config.toml. The binary is static
+# (no libs for linuxdeploy to chase).
+if [[ -n "${PROXENOS_FIRECRACKER_VMM_DIR:-}" ]]; then
+    echo "==> adding the pinned firecracker VMM beside proxd"
+    for f in firecracker LICENSE NOTICE THIRD-PARTY; do
+        [[ -f "${PROXENOS_FIRECRACKER_VMM_DIR}/${f}" ]] || {
+            echo "build-app-appimage-linux.sh: ${PROXENOS_FIRECRACKER_VMM_DIR}/${f} missing (run assets/firecracker-vmm/fetch.sh)" >&2
+            exit 1
+        }
+    done
+    install -m 0755 "${PROXENOS_FIRECRACKER_VMM_DIR}/firecracker" "${APPDIR}/usr/bin/firecracker"
+    install -d "${APPDIR}/usr/share/licenses/firecracker"
+    for f in LICENSE NOTICE THIRD-PARTY; do
+        install -m 0644 "${PROXENOS_FIRECRACKER_VMM_DIR}/${f}" "${APPDIR}/usr/share/licenses/firecracker/${f}"
+    done
+else
+    echo "build-app-appimage-linux.sh: WARNING: PROXENOS_FIRECRACKER_VMM_DIR unset — this AppImage ships no firecracker VMM" >&2
 fi
 
 # appimagetool: reuse the one tauri already downloaded (the same type-2 runtime

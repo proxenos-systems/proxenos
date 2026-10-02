@@ -769,34 +769,35 @@ links here rather than carrying the detail inline.
        unrestricted.
      - The v1 floor is a deliberate decision, and the behaviour stays. The
        comment should state the trade-off accurately.
-- **Linux bundles carry the Firecracker guest, but not the VMM (recorded
-  2026-10-01).** CI's `guest-image-firecracker` job now builds the guest from
-  the same commit. Every Linux proxd bundle embeds it, and so does the release
-  AppImage's proxd, so a bundle-installed seat can offer the micro-VM tier the
-  way macOS and Windows seats offer theirs. Three things are still short of
-  that parity:
-  1. **The `firecracker` VMM is a host prerequisite.** ADR 0023 decision 7
-     keeps it operator-installed and version-pinned: "NOT bundled in v1,
-     bundling is release-engineering scope". A seat offers the tier only after
-     the operator installs `v1.16.x` (checksum-verified,
-     `docs/decisions/0023-evidence/spike/get-firecracker.sh`) and points
-     `<state_dir>/config.toml` `firecracker_binary` at it, since the systemd
-     user unit's `PATH` is short. `/dev/kvm` access is the host's own posture.
-     Before a public release, decide between two options:
-     - bundle the upstream static binary (Apache-2.0, so the bundle carries
-       its license and NOTICE; `selfhost` installs it beside `proxd` and
-       writes `firecracker_binary`);
-     - keep it a prerequisite, with an install step in the seat runbook and
-       the app's onboarding.
-     Either is a licensing and `selfhost` change, not a CI one.
-  2. **The rootdisk is not byte-reproducible.** Two builds of one commit on
-     one machine (Odin, 2026-10-01) gave the same `vmlinux` (`d3ecb779…`, the
-     doc baseline) and different `rootdisk.ext4` bytes. Each bundle therefore
-     carries a different archive sha, and a seat re-unpacks ~540 MB into
-     `<state_dir>/firecracker-guest/` on every update. This is the Firecracker
-     half of the open byte-honesty question in the `release.yml` item above.
-  3. **Size.** The guest adds ~116 MB to the Linux bundle (the archive is
-     already `zstd -19`, so the bundle's own compression gains nothing) and the
-     same to the AppImage download: 124 MB → 239 MB for the bundle, measured
-     on Odin. Fetching the guest on first use instead would be a design
-     change.
+- **Linux bundles carry the Firecracker guest and VMM (recorded
+  2026-10-01).** CI's `guest-image-firecracker` job builds the guest from the
+  same commit, and every Linux proxd bundle embeds it; so does the release
+  AppImage's proxd. A bundle-installed seat can then offer the micro-VM tier
+  the way macOS and Windows seats offer theirs. Status of the gaps:
+  1. **The `firecracker` VMM — RESOLVED (2026-10-01).** It had been a host
+     prerequisite: ADR 0023 decision 7 left bundling to release engineering.
+     The operator ruled it in, and the decision now carries an as-built note.
+     - What ships: the bundles and the AppImage carry upstream's x86_64
+       v1.16.2 binary beside `proxd`, with its LICENSE, NOTICE and
+       THIRD-PARTY. `assets/firecracker-vmm/fetch.sh` fetches it against
+       sha256 pins. The jailer is not shipped.
+     - How it is found: env ▸ config.toml ▸ beside the executable ▸ `PATH`,
+       in the daemon and the doctor alike.
+     - What the seat still provides: read-write `/dev/kvm` only, which is the
+       host's own posture.
+  2. **The rootdisk is not byte-reproducible**
+     ([future/0183](future/0183-the-firecracker-rootdisk-differs-on-every-build.md)).
+     Two builds of one tree on Odin (2026-10-01) gave the same `vmlinux`
+     (`d3ecb779…`, the doc baseline) and different `rootdisk.ext4` bytes.
+     Exactly one file differed: the `proxenos-agent-entrypoint` binary, whose
+     compile varies from run to run. The inode timestamps are pinned already.
+     So each bundle carries a different archive sha, and a seat re-unpacks
+     ~540 MB into `<state_dir>/firecracker-guest/` on every update. This is
+     the Firecracker half of the open byte-honesty question in the
+     `release.yml` item above.
+  3. **Size.** The guest adds ~115 MB to the Linux bundle, because the
+     archive is already `zstd -19` and the bundle's own compression gains
+     nothing on it. The VMM adds ~1.2 MB. The AppImage download grows the same
+     way. Measured on Odin, the bundle grew 124.0 MB → 239.3 MB with the guest
+     → 240.6 MB with the VMM. Fetching the guest on first use instead would
+     be a design change.

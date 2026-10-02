@@ -13,7 +13,8 @@
 # released proxd embeds the real image. The Linux twin: guest-image-firecracker
 # builds the Firecracker guest and appimage-linux points
 # PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE at it, so the AppImage's proxd and
-# the standalone Linux proxd bundle offer the micro-VM tier. The empty-file
+# the standalone Linux proxd bundle offer the micro-VM tier; both also carry
+# the pinned firecracker VMM beside proxd (assets/firecracker-vmm/fetch.sh). The empty-file
 # escape hatch in ci.yml is CI-TEST-ONLY and is never used here.
 #
 # ── Required repository secrets (founder creates these; not in the repo) ──
@@ -352,6 +353,15 @@ jobs:
           img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
           [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
           echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Fetch the pinned Firecracker VMM
+        # The AppImage carries it beside proxd (usr/bin/firecracker) and so
+        # does the standalone bundle (ADR 0023 decision 7, as built
+        # 2026-10-01). fetch.sh refuses a tarball or binary that misses its
+        # sha256 pins and never extracts the jailer. Exported job-wide for
+        # build-app-appimage-linux.sh, like the guest hatch above.
+        run: |
+          assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
+          echo "PROXENOS_FIRECRACKER_VMM_DIR=${RUNNER_TEMP}/fc-vmm" >> "$GITHUB_ENV"
       - name: Build + sign the AppImage (real embedded base image + Firecracker guest)
         # CREATE_UPDATER_ARTIFACTS emits the signed .AppImage.tar.gz + .sig (the
         # Linux half of latest.json); tauri auto-signs via the env key. No
@@ -400,6 +410,7 @@ jobs:
           scripts/package-proxd-bundle.sh \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
+            --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
