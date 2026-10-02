@@ -9,6 +9,30 @@ the commit that makes it: what changed, and what an operator has to do about
 it. The commit that bumps the workspace version moves those entries under a new
 `## <version> — <date>` heading.
 
+## Unreleased
+
+### Fixed
+
+- **`selfhost update --from latest` no longer trusts GitHub's run listing,
+  which is intermittently stale.** On 2026-10-02 it offered a 09-28 build
+  after two releases. A seat running a branch build compared `diverged` with
+  that build, which the downgrade guard allows, so it would have installed it
+  with no warning.
+  - `latest` now reads main's HEAD and walks main's commits, taking the first
+    whose **push run on main** has a successful `proxd-artifact-<os>` job. If
+    HEAD has no green build for the platform it says why and names the build
+    it used instead. The walk checks up to 40 commits with main CI push runs,
+    capped at 100 total commit probes. An API error stops the install.
+  - The attested bundle must be the commit `latest` resolved.
+  - A `diverged` running build now installs with a warning instead of
+    silently. The `behind` refusal is unchanged.
+  - An older installed updater retains its old resolver until replaced.
+    For the first anchored update, run `tools/selfhost/selfhost update
+    --from latest` from a checkout containing this fix; a successful update
+    from a bundle containing the fix refreshes `bin/selfhost` for subsequent
+    invocations. The `branch:` lane still uses the run listing
+    (`docs/future/0191`).
+
 ## 0.28.2 — 2026-10-02
 
 ### Added
