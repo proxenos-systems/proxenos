@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+"""Behavioral checks through the Codex hook's actual JSON stdin/stdout door."""
+
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+sys.dont_write_bytecode = True
+import pre_tool_use as adapter
+
+ROOT = Path(__file__).resolve().parents[2]
+HOOK = ROOT / ".codex/hooks/pre_tool_use.py"
+
+
+class CodexHooks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory(prefix="codex-guard-")
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.base = Path(cls.temp.name).resolve()
+        for name in ("clean", "dirty repo"):
+            repo = cls.base / name
+            repo.mkdir()
+            cls.git(repo, "init", "-q")
+            (repo / "file.txt").write_text("base\n")
+            cls.git(repo, "add", "file.txt")
+            cls.git(repo, "-c", "user.name=Guard test", "-c", "user.email=test@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+        cls.clean = cls.base / "clean"
+        cls.dirty = cls.base / "dirty repo"
+        (cls.dirty / "file.txt").write_text("keep this edit\n")
+        (cls.dirty / "untracked.txt").write_text("keep this too\n")
+        cls.script = cls.base / "running-script.sh"
+        cls.script.write_text("#!/bin/sh\nsleep 60\n")
+        cls.process = subprocess.Popen(["bash", str(cls.script)], start_new_session=True)
+        cls.addClassCleanup(cls.stop_script)
+        time.sleep(0.1)
+
+    @classmethod
+    def stop_script(cls):
+        if cls.process.poll() is None:
+            os.killpg(cls.process.pid, signal.SIGTERM)
+            cls.process.wait(timeout=5)
+
+    @staticmethod
+    def git(repo, *args):
+        return subprocess.run(["git", "-C", str(repo), *args], check=True,
+                              capture_output=True, text=True).stdout
+
+    def invoke(self, tool, command, cwd=None):
+        payload = {"hook_event_name": "PreToolUse", "tool_name": tool,
+                   "cwd": str(cwd or self.base), "tool_input": {"command": command}}
+        result = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload),
+                                capture_output=True, text=True, check=True, timeout=10)
+        self.assertEqual(result.stderr, "", result.stderr)
+        return json.loads(result.stdout)["hookSpecificOutput"] if result.stdout else {}
+
+    def test_dirty_git_denied_and_operator_escape_is_codex_specific(self):
+        result = self.invoke("Bash", "git reset --hard", self.dirty)
+        self.assertEqual(result["permissionDecision"], "deny")
+        self.assertIn("separate terminal", result["permissionDecisionReason"])
+        self.assertNotIn("Claude Code prompt", result["permissionDecisionReason"])
+        self.assertEqual((self.dirty / "file.txt").read_text(), "keep this edit\n")
+
+    def test_clean_git_and_reads_are_silent(self):
+        self.assertEqual(self.invoke("Bash", "git reset --hard", self.clean), {})
+        self.assertEqual(self.invoke("Bash", "git status --short", self.dirty), {})
+
+    def test_git_target_directory_and_shell_cd(self):
+        for command in ("git -C '{}' clean -fd".format(self.dirty),
+                        "cd '{}'; git restore -- file.txt".format(self.dirty)):
+            with self.subTest(command=command):
+                result = self.invoke("Bash", command, self.clean)
+                self.assertEqual(result["permissionDecision"], "deny")
+
+    def test_tool_side_bang_is_not_an_escape(self):
+        result = self.invoke("Bash", "! git reset --hard", self.dirty)
+        self.assertEqual(result["permissionDecision"], "deny")
+
+    def test_prose_warns_without_denial(self):
+        result = self.invoke("Bash", "rg 'served traffic' docs/")
+        self.assertIn("scripts/prose-grep.sh", result["additionalContext"])
+        self.assertNotIn("permissionDecision", result)
+        self.assertEqual(self.invoke("Bash", "rg -U 'served traffic' docs/"), {})
+
+    def test_running_script_all_patch_operations_and_multiple_files(self):
+        for operation in ("Add File", "Update File", "Delete File"):
+            with self.subTest(operation=operation):
+                patch = ("*** Begin Patch\n*** Add File: ordinary.rs\n+fn main() {{}}\n"
+                         "*** {}: {}\n*** End Patch").format(operation, self.script)
+                result = self.invoke("apply_patch", patch)
+                self.assertEqual(result["permissionDecision"], "deny")
+                self.assertIn("RUNNING SCRIPT", result["permissionDecisionReason"])
+                self.assertEqual(self.script.read_text(), "#!/bin/sh\nsleep 60\n")
+
+    def test_rename_checks_both_source_and_destination(self):
+        for source, dest in ((self.script, self.base / "new.sh"),
+                             (self.base / "new.sh", self.script)):
+            with self.subTest(source=source):
+                patch = ("*** Begin Patch\n*** Update File: {}\n*** Move to: {}\n"
+                         "@@\n-old\n+new\n*** End Patch").format(source, dest)
+                self.assertEqual(self.invoke("apply_patch", patch)["permissionDecision"], "deny")
+
+    def test_relative_path_and_header_looking_hunk_content(self):
+        patch = ("*** Begin Patch\n*** Update File: running-script.sh\n@@\n"
+                 "-sleep 60\n+sleep 61\n*** End Patch")
+        self.assertEqual(self.invoke("apply_patch", patch)["permissionDecision"], "deny")
+        patch = ("*** Begin Patch\n*** Add File: note.md\n+*** Delete File: {}\n"
+                 "*** End Patch").format(self.script)
+        self.assertEqual(self.invoke("apply_patch", patch), {})
+
+    def test_other_checkout_same_basename_and_inactive_script(self):
+        other = self.base / "other"
+        other.mkdir(exist_ok=True)
+        script = other / self.script.name
+        script.write_text("#!/bin/sh\necho inactive\n")
+        patch = "*** Begin Patch\n*** Delete File: {}\n*** End Patch".format(script)
+        self.assertEqual(self.invoke("apply_patch", patch), {})
+
+    def test_malformed_input_and_unsupported_tools_fail_open(self):
+        for payload in ("not json", "null", "[]", '{"tool_input": "bad"}'):
+            result = subprocess.run([sys.executable, str(HOOK)], input=payload,
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout, "")
+        self.assertEqual(self.invoke("unknown", "git reset --hard", self.dirty), {})
+        self.assertEqual(adapter.patch_paths("*** Delete File: running script.sh"), [])
+
+    def test_configured_command_runs_from_nested_directory(self):
+        config = json.loads((ROOT / ".codex/hooks.json").read_text())
+        command = config["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        payload = {"tool_name": "Bash", "cwd": str(self.dirty),
+                   "tool_input": {"command": "git reset --hard"}}
+        result = subprocess.run(["sh", "-c", command], cwd=ROOT / "crates",
+                                input=json.dumps(payload), capture_output=True, text=True,
+                                check=True, timeout=10)
+        self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"],
+                         "deny")
+
+
+class SkillDiscovery(unittest.TestCase):
+    def test_links_share_sources_and_preserve_invocation_policy(self):
+        originals = ROOT / ".claude/skills"
+        links = ROOT / ".agents/skills"
+        self.assertEqual({p.name for p in links.iterdir()}, {p.name for p in originals.iterdir()})
+        for source in originals.iterdir():
+            with self.subTest(skill=source.name):
+                self.assertTrue((links / source.name).is_symlink())
+                self.assertEqual((links / source.name).resolve(), source.resolve())
+                explicit = "disable-model-invocation: true" in (source / "SKILL.md").read_text()
+                policy = source / "agents/openai.yaml"
+                self.assertEqual(policy.exists(), explicit)
+                if explicit:
+                    self.assertIn("allow_implicit_invocation: false", policy.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

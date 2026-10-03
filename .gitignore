@@ -47,6 +47,12 @@ target
 !.claude/settings.json
 .claude/settings.local.json
 
+# Codex: share the hook registration and adapter, keep runtime/config local.
+/.codex/*
+!/.codex/hooks.json
+!/.codex/hooks/
+/.codex/hooks/__pycache__/
+
 # git bundles produced by local `git bundle` exports.
 *.bundle
 

@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+"""Translate Codex hook input; keep guard policy in the existing Claude hooks."""
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+SHARED = Path(__file__).resolve().parents[2] / ".claude" / "hooks"
+sys.path.insert(0, str(SHARED))
+
+
+def load_guard(name):
+    spec = importlib.util.spec_from_file_location(name, SHARED / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+CODEX_ESCAPE = (
+    "If the loss is intended, the HUMAN runs the command in a separate terminal "
+    "after inspecting these changes. The agent must report the refusal, not "
+    "retry with a prefix, another tool, or a disabled hook."
+)
+
+
+def patch_paths(command):
+    """Headers carry paths; hunk lines are prefixed and cannot be headers."""
+    lines = command.strip().splitlines()
+    if not lines or lines[0] != "*** Begin Patch" or lines[-1] != "*** End Patch":
+        return []  # The patch tool rejects malformed envelopes itself.
+    prefixes = ("*** Add File: ", "*** Update File: ", "*** Delete File: ",
+                "*** Move to: ")
+    return list(dict.fromkeys(
+        line[len(prefix):] for line in lines for prefix in prefixes
+        if line.startswith(prefix) and line[len(prefix):]
+    ))
+
+
+def check(data):
+    tool = data.get("tool_name")
+    command = (data.get("tool_input") or {}).get("command")
+    if not isinstance(command, str):
+        return None
+    output = {"hookEventName": "PreToolUse"}
+    if tool == "Bash":
+        git = load_guard("git-destructive-guard")
+        reason = git.check(data)
+        if reason:
+            output.update(permissionDecision="deny",
+                          permissionDecisionReason=reason.replace(git.ESCAPE, CODEX_ESCAPE))
+        else:
+            warning = load_guard("prose-grep-warn").check(data)
+            if warning:
+                output["additionalContext"] = warning
+    elif tool == "apply_patch":
+        running = load_guard("running-script-guard")
+        cwd = data.get("cwd") or os.getcwd()
+        paths = [os.path.join(cwd, p) for p in patch_paths(command)]
+        paths = [p for p in paths if os.path.isfile(p) and running.is_shell_script(p)]
+        if not paths:
+            return None
+        # One process snapshot per patch, rather than spawning ps per file.
+        ps = subprocess.run(["ps", "-Awwo", "pid=,args="], capture_output=True,
+                            text=True, timeout=running.PS_TIMEOUT)
+        if ps.returncode != 0:
+            return None
+        for path in paths:
+            reason = running.check({"tool_name": "Edit", "cwd": cwd,
+                                    "tool_input": {"file_path": path}}, ps_output=ps.stdout)
+            if reason:
+                output.update(permissionDecision="deny", permissionDecisionReason=reason)
+                break
+    return {"hookSpecificOutput": output} if len(output) > 1 else None
+
+
+def main():
+    try:
+        result = check(json.load(sys.stdin))
+        if result:
+            print(json.dumps(result))
+    except Exception:
+        # Same fail-open policy as the shared checks; diagnostics aren't a deny.
+        print("Codex guard could not inspect this call; protection unavailable.", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
