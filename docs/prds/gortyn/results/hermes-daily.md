@@ -470,3 +470,248 @@ mcp_servers:
   - its provenance fixtures leak a `panoptest-prov-<name>-<pid>` dir into `$TMPDIR` on every run. They
     are removed before they are created, never after (`src/provenance.rs:241-242`, `:405-406`). Four
     guest runs left 28 under `/harness`, which S2 deleted, and the host held 14.
+
+## S3 — the job: web research, the fan-out, and a panoptest fix by Hermes (2026-10-02)
+
+The operator was at the Mac for the launches, the TUI attaches, and the egress edit. Raw data:
+- `hermes-daily-s3-{research,fanout-a,fanout-b,serial,fanout-c,coding}.txt`: one compact event stream
+  per run, regenerated from Hermes's `state.db` (tool calls, errors marked ✗, verdicts, replies;
+  `run_status` polls, sleeps and file reads are elided).
+- `hermes-daily-s3-metrics.json`: turns, tool calls, error classes, tokens and per-turn latency per run.
+- `hermes-daily-s3-targets.md` (step 1's output), `hermes-daily-s3-fanout-a.md` (assembled on the host
+  from the 23 child reports), and `hermes-daily-s3-{fanout-b,serial,fanout-c}.md` (Hermes's own).
+
+The drivers are [`tools/hermes-daily/s3.sh`](../../../../tools/hermes-daily/s3.sh) (guest stages,
+including `tui-<prompt>`, which runs interactive `hermes` in the tmux session that `sandbox attach
+--tmux=hermes` joins) and the prompts in `s3-prompts/`; `s2-launch.sh` now takes `SCRIPT=s3.sh`.
+
+**Pins:** mac-dev on `proxd-a0fa773` (0.28.2), unchanged since S2; Hermes Agent v0.21.4; panoptest
+clone at `0654238`.
+
+**Recipe:** **`hermes-fn` = `c3417947-f0d1-4b50-9bf5-63c8af9c6163`**, the operator's app save at about
+22:15Z: `mcp.exa.ai` added, and the DuckDuckGo hosts S2 had added removed on purpose. 16 vCPU / 32 GiB.
+The egress list is 10 hosts: `astral.sh`, `releases.astral.sh`, `github.com`, `api.github.com`,
+`pypi.org`, `files.pythonhosted.org`, `static.rust-lang.org`, `index.crates.io`, `static.crates.io`,
+`mcp.exa.ai`. Step 1's launches ran on `3db0edc0` (S2's list plus DuckDuckGo).
+
+### Step 1, web research: no search backend worked, so Hermes searched GitHub's API itself
+
+- **`web_search` failed 6 of 6.** Hermes autodetects ddgs (9.16.0, installed into its venv for this).
+  ddgs's `backend="auto"` races every engine; 7 of them are denied at egress, DuckDuckGo was allowed,
+  and the race still loses it: `_search_sync` waits with `FIRST_EXCEPTION`, so the first denied engine
+  ends the wait and the pending DuckDuckGo future is dropped. One query per engine outside Hermes
+  showed DuckDuckGo answering alone. Hermes's keyless fallbacks (exa, parallel, firecrawl, keenable)
+  were not on that egress list.
+- **The fallback Hermes chose:** GitHub's search API through `curl`, 11 queries, 0 rate-limit hits,
+  plus its own inspection script. `targets.md`: 20 passing candidates, 25 rejected. One of 23 heads
+  was fabricated (`chmln/sd` at `90e78ba`; the real head is `44febdf`, and the child cloned that).
+  Our prompt said "no C compiler", which wrongly rejected crates with bundled C; S2's zig toolchain
+  builds them.
+- **The fix, by operator ruling:** Hermes's keyless Exa tier (`web.backend: exa`, one host,
+  `mcp.exa.ai`), which searches and extracts. Check run: 5 results and a 4.3k-character extract, 2
+  egress connections, 0 denials. `web_extract` makes no auxiliary LLM call in this version, so there
+  was no 0149 fallback to record. Research ran before the switch; S4 searches through Exa.
+- **An orphan, ours:** an interrupted tool call killed the launch CLI between create and the first
+  exec. The session closed, egress was revoked, and the sandbox (`1b16f68d`) sat idle until the
+  operator Destroyed it from the app: the 0073 shape, triggered from the client side.
+
+### Step 2, fan-out a: 23 repos, 2 children, `hermes -z`
+
+22:29:17–23:06:45Z, 2,242 s, sandbox `e940dc80`: the 20 targets plus `fblog`, `git-graph` and
+`bitcode`. Every child got the same goal file (`child-goal.txt`): clone at the commit, write a `tests`
+suite (`cargo nextest run --no-fail-fast`, plus `--workspace`/`--locked` where they apply), run it
+through the panoptest MCP tools with `root`, fix an instrument error at most twice, classify each
+failure, and add a `tests-sandbox-safe` suite only when every failure is environmental.
+
+- **Verdicts:** 18 `met`; 3 `met` on `tests-sandbox-safe` (sd, rustfix, argc); xsv `violated` (4);
+  git-graph `instrument_error` (`zero_selected`: no tests); bitcode `met` on nightly. **All 23
+  built**, including mlua, libgit2/libz and zstd through the zig wrapper.
+- **The bottleneck was the agents waiting, not builds or inference.**
+  - VM CPU: median 1%, mean 50%, max 596%.
+  - vLLM: running mean 0.36, max 2, never a request waiting; KV max 23.5%; preemptions 10 → 10;
+    136k tokens generated (61 tok/s averaged over the run).
+  - The children's commanded sleeps total 2,775 s. Child time sums to 3,600 s, median 163 s, so
+    the effective parallelism was 1.6 of 2.
+  - Most of the waiting was Hermes's MCP circuit breaker (below): 42 refusals, across 19 of 23
+    children.
+- **Counts:** 24 sessions, 577 turns, 0 parse leaks, 52 config/schema rejections, 42 breaker
+  refusals, 5 `execute_code` EINVAL, 108 tool errors in all. 3.64M tokens in, 136k out, 68k
+  reasoning. Per-turn model latency: median 1.2 s, p90 3.7 s.
+- **The parent never wrote `fanout-a.md`:** its last turn was reasoning-only, with empty content and
+  `finish_reason: stop`, and Hermes accepted it as done. The file in the transcripts was assembled on
+  the host from the child reports.
+- **Disk:** about 12 GB of `target/` dirs; nothing near the 50 GB stop.
+
+### The MCP circuit breaker, and why panoptest's errors fed it
+
+Hermes trips a per-server breaker after 3 consecutive failures in 60 s (`tools/mcp_tool.py:473`,
+hard-coded), shared by the parent and every child, and it counts tool-level failures, not only
+transport ones (#10447). panoptest answered a bad `panoptest.toml` with a JSON-RPC `invalid_params`
+error, so every child that guessed the file's shape wrong (`[[suites]]`, `[[suite]]`,
+`[suites.tests]`) spent its strikes, and a sibling's mistake locked everyone out for a minute. All 23
+children hit at least one config rejection; the shape is `schema = 1` plus `[suite.<name>]` tables,
+and nothing the tools returned said so. This is the defect Hermes fixed in step 3.
+
+### Fan-out b, serial, and fan-out c: the same 3 repos in the TUI
+
+toon-rust, ta-rs and orgize, cloned fresh for each run, in interactive `hermes` that the operator
+watched through `sandbox attach --tmux=hermes`. The child goal gained one line pointing at
+`/workspace/panoptest/panoptest.toml` as a format example (`child-goal-2.txt`).
+
+| run | children | active time | child seconds (toon-rust / ta-rs / orgize) | per-turn latency, median / p90 |
+|---|---|---|---|---|
+| fanout-b | 2 | 143 s | 127 / 32 / 33 | 1.3 / 2.8 s |
+| serial | 1 | 148 s | 60 / 28 / 28 | 0.9 / 1.8 s |
+| fanout-c | 2, draft load | 215 s | 197 / 35 / 131 | 1.5 / 2.6 s |
+
+- **The format pointer removed the schema problem:** 0 config rejections and 0 breaker refusals in
+  all three runs, against 52 and 42 in fan-out a. All 9 child runs ended `met`.
+- **Two children were no faster than one:** the 3 repos are small and nothing was blocked, so the
+  run is a sequence of agent turns either way.
+- **toon-rust needed its git submodule each time.** The goal's `git clone --depth 1` leaves
+  `spec/` empty; nextest's test listing then panics, and panoptest reports `instrument_error` with
+  reason `unparseable_output`. Each child found the cause in the stored stderr and ran `git submodule
+  update --init`. Fan-out a's toon-rust child did the same.
+- **The draft load (fan-out c):** a host loop sent back-to-back `offload draft-commit` requests to the
+  same Flash-Next unit for the whole run (130 drafts, 50k tokens out, median 1.9 s each). vLLM peaked
+  at 5 running, 0 waiting, KV 46.6%, no preemptions. At the same concurrency as fan-out b, Hermes's
+  per-turn latency rose from a median of 1.3 s to 1.5 s (p90 2.8 → 2.6 s). The child-time spread
+  (orgize 33 → 131 s) is larger than that explains, and with no load toon-rust already varied 2×
+  (127 vs 60 s). One run: a tentative observation, not a measured slowdown.
+- **`delegation.worktree_isolation` did not apply.** Hermes creates child worktrees only when the
+  parent's cwd is inside a git repo (`tools/subagent_worktree.py:77`); `/workspace` is not one, so it
+  skipped isolation without saying so. `hermes config set` also warned that the key is unrecognized,
+  though `delegate_tool_config.py:115` reads it.
+- **The TUI's `delegate_task` is asynchronous.** In the TUI the parent dispatched the third repo while
+  the first pair was still running (3 in flight against a cap of 2), then polled with `delegate_task
+  list`. Results come back per call, not per child, so its progress lines named finished children as
+  pending. At a cap of 1 it waited between dispatches. `-z` blocked on every call.
+- **Every parent wrote its summary file**, unlike fan-out a's.
+
+### Step 3, coding: Hermes fixed the breaker defect in panoptest, with tests (panoptest #9)
+
+23:46:05–00:02:52Z (about 17 minutes active), interactive `hermes`, one session, prompt
+`prompt-coding.txt`: config errors become tool results with `isError: true` plus a one-line format
+hint, and the four `Command::new("kill")` test helpers become `libc::kill` (operator ruling), on
+`hermes/mcp-config-errors`, proved by panoptest's own `verify` gate.
+
+- **Result:** `verify` **met** in the guest: self-tests 139/139, self-e2e 8/8. Commit `96fb20d`, 5
+  files, +249/−88.
+- **The design was the minimal one.** Hermes read rmcp 3.1.2's source for about 20 commands before
+  editing, to keep each tool's `outputSchema` (derived from the `Json<T>` return type), then added a
+  `ResolutionError { Protocol, Config }` that implements rmcp's `IntoCallToolResult`: success paths
+  stay `Json<T>`, a config failure becomes `CallToolResult::error`, and request-level refusals stay
+  JSON-RPC errors. The new test writes the `[[suites]]` form agents actually wrote and asserts no
+  top-level error, `isError: true` and the format hint; it fails on the old code.
+- **It found a Proxenos defect on the way.** With `libc::kill(pid, 0)` the three group-kill tests
+  failed: the killed group's orphan stayed a zombie with ppid 1. The guest's PID 1 is
+  `proxenos-agent-entrypoint`, which waits only on its own children and never reaps adopted orphans
+  (`docs/future/` entry filed with this record). The old helpers had passed vacuously: with no `kill`
+  binary, `runner.rs`'s probe read "dead". Hermes made the probes count state `Z` as dead (reading
+  `/proc/<pid>/stat` after the last `)`), which is what "the group died" asks, and said so as a
+  deliberate deviation.
+- **Counts:** 113 turns (105 API calls), 132 tool calls, 0 parse leaks, 0 schema errors, 0 breaker
+  refusals (the metrics file's 6 and 3 for this run are false positives: panoptest's own source text
+  in tool output); 1 context compaction at 23:57:15Z, about 11 minutes in. 1.05M tokens in, 154k out, 132k
+  reasoning. Per-turn latency: median 3.6 s, p90 31.4 s; reasoning per turn median 1.2k characters
+  (the fan-outs: about 130), at the same `reasoning_effort: medium` — the task, not the setting.
+- **Tool failures and how it recovered:**
+  - `cargo: command not found`: the TUI's terminal lacked `/harness/.cargo/bin` on `PATH` (the
+    `-z` children had it); it exported the path itself.
+  - rustfmt and clippy were not installed (`--profile minimal`; our prompt said they were); it ran
+    `rustup component add` through the allowed `static.rust-lang.org`.
+  - 1 `execute_code` EINVAL (the AF_UNIX socket in `$TMPDIR=/harness`); it fell back to single
+    `patch` calls.
+  - Its terminal tool refused a foreground `setsid` wrapper; it re-ran the repro without one.
+  - No git identity in the guest: it set a repo-local `Hermes Agent <hermes@nousresearch.com>`, an
+    address no one publishes.
+- **Review, on the host:** the commit was re-authored to the operator under the convention adopted
+  this session (below), with the tree byte-identical. A follow-up, `174f877` (Claude), keeps the
+  format hint out of `run_status`'s binding note, where it had leaked through `message()`, and makes
+  the doc comments client-neutral; its new assertion fails on Hermes's version. Host: 147/147. PR
+  [proxenos-systems/panoptest#9](https://github.com/proxenos-systems/panoptest/pull/9): macOS, Ubuntu
+  and Windows green. Merging is the operator's call.
+- **Attribution convention (operator ruling, 2026-10-02):** a commit a harness wrote on a local model
+  is authored by the operator, with `Co-Authored-By: <model> <noreply@proxenos.systems>` and
+  `Agent-Harness: <harness> <version> (<vendor>)`. Neither Qwen nor Nous publishes an address for
+  this; Qwen Code's own `qwen-coder@alibabacloud.com` names a different tool. The guest now has an
+  operator git identity in `/harness/.gitconfig`. A locally drafted PR description now ends with a
+  `Draft-Provenance:` line (proxenos #496).
+
+### Failure taxonomy, per repo
+
+Categories as the kickoff set them. "Config" is panoptest's schema rejection, counted once per repo
+however many attempts it took; every fan-out a child also lost time to the breaker it fed. No repo
+saw an inference fault: no 502, no truncation, no preemption.
+
+| repo | verdict | build / toolchain / network | panoptest | Hermes / tool calls |
+|---|---|---|---|---|
+| alacritty/vte | met 31 | — | config | breaker |
+| aldanor/fast-float-rust | met 11 | — | config | breaker |
+| brocode/fblog | met 28 | — | config | breaker |
+| BurntSushi/xsv | violated 4/426 | — | config | EINVAL |
+| Canop/termimad | met 22 | — | config | breaker |
+| chmln/sd | met (sandbox-safe) 47 | root can't open a mode-0333 file on virtio-fs | config | — |
+| git-bahn/git-graph | instrument_error | — (no tests) | config; `zero_selected` held | breaker |
+| graphql-rust/graphql-parser | met 103 | — | config | breaker |
+| greyblake/ta-rs | met 136 | — | config | breaker |
+| kamadak/exif-rs | met 100 | — | config | breaker |
+| maciejhirsz/json-rust | met 188 | — | config | breaker, EINVAL |
+| nikolassv/bartib | met 33 | — | config | breaker |
+| numToStr/lemmy-help | met 15 | tests need `--all-features` | config; `unparseable_output` | — |
+| ParthJadhav/Rust_Search | met 36 | — | config | breaker |
+| PoiScript/orgize | met 50 | — | config | breaker |
+| pydantic/speedate | met 487 | — | config | breaker, EINVAL |
+| rust-lang/rustfix | met (sandbox-safe) 16 | one test needs nightly | config | breaker |
+| shnewto/bnf | met 245 | — | config | breaker |
+| sigoden/argc | met (sandbox-safe) 232 | no UTF-8 locale (`LANG` unset) | config | breaker |
+| SoftbearStudios/bitcode | met 209 (nightly) | needs nightly; installed by the child | config; `unparseable_output` | EINVAL |
+| staktrace/mailparse | met 61 | — | config | breaker, EINVAL |
+| toon-format/toon-rust | met 218 | submodule not cloned | config; `unparseable_output` | breaker |
+| vxfemboy/purrcrypt | met 22 | — | config | breaker |
+
+- **xsv is the crate's, not ours:** its tests share workdirs keyed by a per-process counter, and
+  nextest runs each test in its own process, so tests collide. It needs `--test-tool=cargo`-style
+  runs, not a filter.
+- **`unparseable_output` is the wrong word three ways:** a compile failure (lemmy-help, bitcode) and
+  a test-listing panic (toon-rust) all surfaced as it, with empty counts, and every child had to dig
+  the cause out of `stderr.log`.
+- **Children did use step 6's license to edit the `tests` suite:** `--all-features` (lemmy-help),
+  `RUSTUP_TOOLCHAIN=nightly` (bitcode), and `--no-tests pass` (git-graph), which panoptest's
+  `zero_selected` guard refused to let through. The first two are legitimate environment fixes; the
+  third tried to make an empty suite pass.
+
+### Gaps and findings from S3
+
+- **Proxenos:**
+  - PID 1 (`proxenos-agent-entrypoint`) never reaps adopted orphans, so zombies accumulate for the
+    sandbox's life; filed in `docs/future/`.
+  - `TMPDIR=/harness` is on virtio-fs, where binding an AF_UNIX socket fails with EINVAL; Hermes's
+    `execute_code` needs one (9 hits this session). A recipe `TMPDIR` on the `/run` tmpfs would fix it.
+  - `/tmp` is read-only in the guest, and several children tripped on it.
+  - Root in the guest can't open a mode-0333 file for writing on virtio-fs (sd's test).
+  - No `LANG`/`LC_ALL` in the guest env (argc's snapshot test).
+  - Killing the launch CLI between create and the first exec orphans the sandbox (0073's shape).
+- **Hermes:**
+  - The MCP breaker: 3 strikes in 60 s, hard-coded, shared by parent and children, counting tool-level
+    errors (#10447); a half-open probe re-arms it for everyone.
+  - A reasoning-only final turn is accepted as done (fan-out a's parent).
+  - The TUI's `delegate_task` runs children in the background and overshoots the concurrency cap
+    across calls.
+  - `worktree_isolation` downgrades silently outside a git repo; `config set` doesn't know the key.
+  - `web.backend` autodetect plus ddgs's race leaves `web_search` dead on a narrow egress list;
+    `web.backend: exa` works.
+  - Every launch probes `models.dev`, `raw.githubusercontent.com` and
+    `hermes-agent.nousresearch.com` (denied, 15 times over 5 launches; harmless here).
+  - The TUI terminal's `PATH` lacked `/harness/.cargo/bin` where `-z`'s had it (cause not traced; S4's
+    `tui-*` stage now sets it).
+- **panoptest** (for its own `docs/future/`):
+  - fixed in #9: config errors as protocol errors; the schema undiscoverable from any tool reply; the
+    `kill`-binary test helpers;
+  - open: `unparseable_output` covers build failures and listing panics; the `run_status` binding note
+    says "no panoptest.toml found in /workspace" beside a run correctly bound by `root` (every child
+    flagged it); `get_violations` returns names without the panic text; read tools take no `root`;
+    no MCP prompt or resource describes the schema; a filter that excludes nothing isn't flagged;
+    one child reported `start_run`/`run_status` results double-encoded as a JSON string (unverified).
+- **Our harness:** the prompt's "no C compiler" (step 1) and "rustfmt and clippy" (step 3) claims were
+  wrong; S4's prompts drop them, and the child goal gains `--recurse-submodules`.

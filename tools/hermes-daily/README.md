@@ -35,6 +35,21 @@ launch JSON to the gitignored `.claude/hermes-daily/s2/`.
 
 `s2-prompts/` holds the `hermes -z` prompts the MCP and target stages read.
 
+## `s3.sh <stage>` (S3)
+
+The same shape as `s2.sh`, writing under `/workspace/.hermes-daily/s3-out`; each stage also samples the
+guest every 5 s into `<stage>.cpu` (the `/proc/stat` cpu line, loadavg, `MemAvailable`, and the
+`/harness` and `/workspace` used kB). Launch it with `SCRIPT=s3.sh s2-launch.sh <tag> <stage>...`.
+
+- `children-N`, `worktree-V`, `web-exa` set Hermes config (`delegation.*`, `web.backend`).
+- `research`, `fanout-a`, `coding`, … run `hermes -z` on a prompt in `s3-prompts/`.
+- `tui-<prompt>` runs interactive `hermes` in the tmux session `sandbox attach <id> --tmux=hermes`
+  joins, pastes `s3-prompts/prompt-<prompt>.txt`, and waits for `/exit`.
+
+`s3-prompts/child-goal*.txt` is the per-repo goal the fan-out children follow; `repos-*.txt` lists
+`<owner>/<repo> <commit> <dir>` per run. `sample.sh` gained a `vm_cpu_rss_n` field (CPU and RSS summed
+over the AVF `Virtualization.VirtualMachine` processes).
+
 ## `egress.py <events.json> [sandbox]`
 
 It summarizes `test-client network events` output by host, decision, count and bytes downloaded.

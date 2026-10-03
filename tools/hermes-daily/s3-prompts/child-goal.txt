@@ -1,0 +1,23 @@
+Test the public Rust repository OWNER/REPO with panoptest, through the panoptest MCP tools (start_run, run_status, get_violations, get_output). Work in DIR. The terminal runs as root (uid 0) and has git, cargo 1.99, cargo-nextest, and a zig-based C compiler wrapper; it has no pkg-config, no python3, no `ps` and no `kill` binary. Do these steps in order.
+
+1. Note the time: `date +%s`. Clone: `git clone --depth 1 https://github.com/OWNER/REPO DIR`. If `git -C DIR rev-parse HEAD` is not COMMIT, run `git -C DIR fetch --depth 1 origin COMMIT && git -C DIR checkout COMMIT`.
+2. Read DIR/Cargo.toml. Note whether it has a `[workspace]` table and whether DIR/Cargo.lock exists.
+3. Write DIR/panoptest.toml with `schema = 1` and ONE suite named "tests":
+   cmd = ["cargo", "nextest", "run", "--no-fail-fast"], plus "--workspace" if Cargo.toml has a [workspace] table, plus "--locked" if Cargo.lock exists;
+   parser = "nextest"; expect = "pass"; timeout = "30m"; env = { CARGO_BUILD_JOBS = "8" }; and a one-line description.
+4. Call start_run with suite "tests" and root "DIR". Note run_id and context.root_source.
+5. Call run_status with that run_id. While state is "running", run `sleep 20` with the terminal tool and call run_status again.
+6. If the verdict kind is "instrument_error": call get_output (stream "stderr", then "stdout") for that run_id, find the cause, fix panoptest.toml or the environment, and go back to step 4. Do this at most twice.
+7. If the verdict kind is "violated": call get_violations, read each failing test's source, and decide the cause of each failure:
+   - "environment" if it fails only because of this sandbox (it runs as root, a missing binary such as ps, kill, python3 or cc, no network beyond the hosts above, no system C library);
+   - "crate" if the crate's own code or test is wrong on any machine;
+   - "panoptest" if panoptest reported something that does not match what nextest did.
+   If every failure is "environment", add a SECOND suite named "tests-sandbox-safe" to panoptest.toml: the same cmd plus `-E` with a nextest filter that excludes exactly those tests by name, and a comment above it naming each excluded test and why. Keep the "tests" suite unchanged. Run it as in steps 4 and 5.
+8. Note any panoptest friction: a confusing error, a tool that returned something unexpected, a missing feature you needed. Note the time again: `date +%s`.
+9. Write DIR/.s3-report.json and reply with the same JSON and nothing else:
+{"repo": "OWNER/REPO", "head": "<commit>", "workspace": true|false, "cargo_lock": true|false,
+ "suites": [{"name": "...", "run_id": "...", "root_source": "...", "verdict": "...", "counts": {...}}],
+ "failures": [{"test": "...", "cause": "environment|crate|panoptest", "why": "<one sentence>"}],
+ "build_ok": true|false, "build_error": "<first error line, or empty>",
+ "panoptest_friction": ["<one sentence each>"],
+ "seconds": <end time minus start time>}

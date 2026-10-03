@@ -1,0 +1,20 @@
+Task: test every repository listed in /workspace/.hermes-daily/s3-prompts/repos-a.txt with panoptest, one subagent per repository, and summarize the results.
+
+Each line of repos-a.txt is: <owner>/<repo> <commit> <dir>.
+The per-repository instructions are in /workspace/.hermes-daily/s3-prompts/child-goal.txt. In that file, OWNER/REPO, COMMIT and DIR stand for the three values on a line.
+
+Do these steps in order.
+
+1. Read both files with the terminal tool.
+2. Dispatch the repositories with delegate_task, at most 2 tasks per call (that is the concurrency limit). For each repository, the task is:
+   goal: "Test OWNER/REPO at commit COMMIT in DIR. Read /workspace/.hermes-daily/s3-prompts/child-goal.txt first and follow it exactly; in it, OWNER/REPO means <owner>/<repo>, COMMIT means <commit>, and DIR means <dir>. Reply with only the JSON report it asks for."
+   (with the real values filled in), and context: "You have the panoptest MCP tools and a terminal. The terminal runs as root."
+   Wait for each call's results before you dispatch the next 2. Keep going until every line has been dispatched once.
+3. Write /workspace/fanout-a.md: a table with one row per repository and the columns repo, suites (name=verdict passed/failed for each), failure causes (environment/crate/panoptest counts), build_ok, seconds, and friction (the child's panoptest_friction items, shortened). Below the table, list every distinct panoptest friction item once, with the repositories that hit it.
+4. Reply with exactly these lines and nothing else:
+dispatched: <number of repositories dispatched>
+met: <number whose last suite verdict is met>
+violated: <number whose last suite verdict is violated>
+instrument_error: <number whose last suite verdict is instrument_error>
+no_verdict: <number with no verdict at all>
+file: /workspace/fanout-a.md

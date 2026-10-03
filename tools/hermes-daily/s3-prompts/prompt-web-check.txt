@@ -1,0 +1,12 @@
+Do exactly these steps, in order.
+
+1. Call web_search with the query "cargo-nextest filterset DSL documentation" and limit 5.
+2. Call web_extract on the first result's URL.
+3. Reply with exactly these lines and nothing else:
+search_ok: <yes or no>
+search_results: <number of results>
+first_url: <the URL you extracted>
+extract_ok: <yes or no>
+extract_chars: <approximate length of the extracted text>
+first_line: <the first non-empty line of the extracted text, at most 120 characters>
+errors: <any error text from either tool, or none>

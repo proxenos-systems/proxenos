@@ -1,0 +1,303 @@
+{
+ "research": {
+  "turns": 36,
+  "tool_calls": 42,
+  "errors": 9,
+  "schema_errors": 0,
+  "breaker": 0,
+  "einval": 2,
+  "parse_leaks": 0,
+  "compactions": 0,
+  "verdicts": [],
+  "sessions": 1,
+  "input_tokens": 300901,
+  "output_tokens": 48667,
+  "reasoning_tokens": 36713,
+  "api_calls": 36,
+  "wall_s": 332,
+  "latency_median_s": 3.0,
+  "latency_p90_s": 15.6,
+  "reasoning_chars_median": 1263.0
+ },
+ "fanout-a": {
+  "turns": 577,
+  "tool_calls": 595,
+  "errors": 108,
+  "schema_errors": 52,
+  "breaker": 42,
+  "einval": 5,
+  "parse_leaks": 0,
+  "compactions": 0,
+  "verdicts": [
+   [
+    "argc",
+    "violated"
+   ],
+   [
+    "argc",
+    "met"
+   ],
+   [
+    "toon-rust",
+    "instrument_error"
+   ],
+   [
+    "toon-rust",
+    "met"
+   ],
+   [
+    "lemmy-help",
+    "instrument_error"
+   ],
+   [
+    "sd",
+    "violated"
+   ],
+   [
+    "lemmy-help",
+    "met"
+   ],
+   [
+    "sd",
+    "met"
+   ],
+   [
+    "Rust_Search",
+    "met"
+   ],
+   [
+    "purrcrypt",
+    "met"
+   ],
+   [
+    "xsv",
+    "violated"
+   ],
+   [
+    "bartib",
+    "met"
+   ],
+   [
+    "fast-float-rust",
+    "met"
+   ],
+   [
+    "mailparse",
+    "met"
+   ],
+   [
+    "graphql-parser",
+    "met"
+   ],
+   [
+    "speedate",
+    "met"
+   ],
+   [
+    "json-rust",
+    "met"
+   ],
+   [
+    "ta-rs",
+    "met"
+   ],
+   [
+    "exif-rs",
+    "met"
+   ],
+   [
+    "vte",
+    "met"
+   ],
+   [
+    "bnf",
+    "met"
+   ],
+   [
+    "orgize",
+    "met"
+   ],
+   [
+    "rustfix",
+    "violated"
+   ],
+   [
+    "termimad",
+    "met"
+   ],
+   [
+    "rustfix",
+    "violated"
+   ],
+   [
+    "rustfix",
+    "met"
+   ],
+   [
+    "git-graph",
+    "instrument_error"
+   ],
+   [
+    "git-graph",
+    "instrument_error"
+   ],
+   [
+    "fblog",
+    "met"
+   ],
+   [
+    "bitcode",
+    "instrument_error"
+   ],
+   [
+    "bitcode",
+    "met"
+   ]
+  ],
+  "sessions": 24,
+  "input_tokens": 3644760,
+  "output_tokens": 136238,
+  "reasoning_tokens": 68274,
+  "api_calls": 577,
+  "wall_s": 2252,
+  "latency_median_s": 1.2,
+  "latency_p90_s": 3.7,
+  "reasoning_chars_median": 156
+ },
+ "fanout-b": {
+  "turns": 51,
+  "tool_calls": 54,
+  "errors": 1,
+  "schema_errors": 0,
+  "breaker": 0,
+  "einval": 0,
+  "parse_leaks": 0,
+  "compactions": 0,
+  "verdicts": [
+   [
+    "ta-rs",
+    "met"
+   ],
+   [
+    "orgize",
+    "met"
+   ],
+   [
+    "toon-rust",
+    "instrument_error"
+   ],
+   [
+    "toon-rust",
+    "met"
+   ]
+  ],
+  "sessions": 4,
+  "input_tokens": 298908,
+  "output_tokens": 8844,
+  "reasoning_tokens": 2596,
+  "api_calls": 51,
+  "wall_s": 441,
+  "latency_median_s": 1.3,
+  "latency_p90_s": 2.8,
+  "reasoning_chars_median": 138
+ },
+ "serial": {
+  "turns": 53,
+  "tool_calls": 53,
+  "errors": 2,
+  "schema_errors": 0,
+  "breaker": 0,
+  "einval": 0,
+  "parse_leaks": 0,
+  "compactions": 0,
+  "verdicts": [
+   [
+    "toon-rust",
+    "instrument_error"
+   ],
+   [
+    "toon-rust",
+    "met"
+   ],
+   [
+    "ta-rs",
+    "met"
+   ],
+   [
+    "orgize",
+    "met"
+   ]
+  ],
+  "sessions": 4,
+  "input_tokens": 256491,
+  "output_tokens": 8785,
+  "reasoning_tokens": 2602,
+  "api_calls": 53,
+  "wall_s": 399,
+  "latency_median_s": 0.9,
+  "latency_p90_s": 1.8,
+  "reasoning_chars_median": 126
+ },
+ "fanout-c": {
+  "turns": 57,
+  "tool_calls": 55,
+  "errors": 2,
+  "schema_errors": 1,
+  "breaker": 0,
+  "einval": 1,
+  "parse_leaks": 0,
+  "compactions": 0,
+  "verdicts": [
+   [
+    "ta-rs",
+    "met"
+   ],
+   [
+    "orgize",
+    "met"
+   ],
+   [
+    "toon-rust",
+    "instrument_error"
+   ],
+   [
+    "toon-rust",
+    "met"
+   ]
+  ],
+  "sessions": 4,
+  "input_tokens": 299985,
+  "output_tokens": 9280,
+  "reasoning_tokens": 2833,
+  "api_calls": 57,
+  "wall_s": 430,
+  "latency_median_s": 1.5,
+  "latency_p90_s": 2.6,
+  "reasoning_chars_median": 127
+ },
+ "coding": {
+  "turns": 113,
+  "tool_calls": 132,
+  "errors": 6,
+  "schema_errors": 3,
+  "breaker": 6,
+  "einval": 1,
+  "parse_leaks": 0,
+  "compactions": 1,
+  "verdicts": [
+   [
+    "parent",
+    "met"
+   ]
+  ],
+  "sessions": 1,
+  "input_tokens": 1046181,
+  "output_tokens": 153934,
+  "reasoning_tokens": 131757,
+  "api_calls": 105,
+  "wall_s": 1466,
+  "latency_median_s": 3.6,
+  "latency_p90_s": 31.4,
+  "reasoning_chars_median": 1233
+ }
+}
