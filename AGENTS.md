@@ -16,8 +16,8 @@ silently changing a normative rule.
   relevant entries. This is an optional link to the same private store Claude
   uses. Before updating it, resolve the link and read the store's parent
   `README.md` for its conventions. Update the existing fact files and index,
-  preserving unrelated
-  edits; memory Git synchronization is manual. Never copy private memory into
+  preserving unrelated edits; memory Git synchronization is manual.
+  Never copy private memory into
   this repository. If unavailable, mention it once and continue with the
   repository sources; do not create a replacement store.
 - Existing kickoffs under `.claude/` are shared session artifacts. Follow the
