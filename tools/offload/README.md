@@ -238,6 +238,17 @@ of the message, and no `Claude-Session:` line appears anywhere.
 visible, auditable calibration signal. (Scope: message drafting only — revisited when
 local *coding* models do substantive code work.)
 
+**PR descriptions** record it the same way, under the same key so one search finds both:
+a `Draft-Provenance:` line as the last line before the `🤖 Generated with` footer, naming
+the model that served, where it ran, and what was kept and edited. No hook checks a PR
+body, so this half rests on the `local-draft` skill:
+
+```
+Draft-Provenance: description by qwen3.8-flash-next-vllm (odin's vLLM over the mesh, via Proxenos) — kept: summary and Changes; edited: added the Testing evidence
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+```
+
 ## Runtime & sandbox notes
 
 `offload.mjs` is portable ESM (Web `fetch` + `node:` builtins only), launched by the
