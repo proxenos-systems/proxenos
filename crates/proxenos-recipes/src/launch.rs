@@ -143,6 +143,10 @@ pub fn resolve_launch(
     // validate() also enforces the credential-handle rules (no protected-var
     // target, no duplicate env_name).
     recipe.validate()?;
+    // The guest-path rules' USE door, for the same reason as the shape rule
+    // below: a row stored before the rules decodes, and is refused here,
+    // before `recipe_launch` mints anything.
+    recipe.check_guest_mount_paths()?;
     // gortyn/5.1 P5-1a: the USE door for the fleet-seat shape rule. Not a
     // re-check of a writer's work — a row stored before the rule existed
     // decodes and lists (decode never runs it), and this is where it is

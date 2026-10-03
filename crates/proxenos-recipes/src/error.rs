@@ -83,4 +83,12 @@ pub enum RecipeError {
     /// consumer (v1.0/phase-5 hosted backends).
     #[error("unsupported by the v1 launch path: {0}")]
     Unsupported(&'static str),
+
+    /// A mount `guest_path` failed the sandbox crate's guest-path rules
+    /// (`proxenos_sandbox::backend::check_guest_mount_path`): the message is
+    /// that function's whole refusal, naming the escaped path and the rule.
+    /// Raised at the writer doors and at launch, never at decode, so a row
+    /// stored before the rules existed still lists.
+    #[error("invalid recipe descriptor: {0}")]
+    InvalidGuestPath(String),
 }

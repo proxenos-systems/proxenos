@@ -186,11 +186,12 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
                 name: "HOME".into(),
                 value: "/harness".into(),
             },
-            // The guest /tmp sits on the read-only rootfs (no tmpfs in the
-            // recipe's mounts), and Claude Code dies SILENTLY at startup
+            // The AVF guest's /tmp sits on the read-only rootfs (no tmpfs in
+            // the recipe's mounts; the Firecracker guest has its own /tmp
+            // tmpfs since #459), and Claude Code dies SILENTLY at startup
             // when its embedded-ripgrep first-use test can't write the
             // temp dir (live-proven at 4.7). TMPDIR keeps node/npm/claude
-            // temp files on the writable Work mount.
+            // temp files on the writable Work mount on every tier.
             RecipeEnvEntry {
                 name: "TMPDIR".into(),
                 value: "/harness".into(),

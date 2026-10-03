@@ -51,8 +51,9 @@
 //! Milestone 4.4b: BEFORE either dispatch, the entrypoint applies
 //! a landlock ruleset derived from two env vars:
 //! `PROXENOS_LANDLOCK_RO_PATHS` (colon-separated; granted
-//! `Read|Execute`) and `PROXENOS_LANDLOCK_RW_PATHS` (granted
-//! `from_all(V2)`). Empty / unset env => no restriction. Errors
+//! `Read|Execute`) and `PROXENOS_LANDLOCK_RW_PATHS` (granted every
+//! ABI-5 right but `MakeChar`/`MakeBlock`). Empty / unset env => no
+//! restriction. Errors
 //! abort with exit 64. The macOS VM path leaves both env vars
 //! unset (the VM boundary is the isolation; landlock would be
 //! redundant inside the guest), so the landlock pass becomes a
@@ -193,6 +194,12 @@ pub fn run() {
 /// widens nothing escapable. Every OTHER path under `/dev` stays
 /// write-denied by the RO `/` rule.
 ///
+/// `/dev/tty` is what ssh, git and less open `O_RDWR` to prompt on the
+/// terminal of an attach. Its rule needs an `O_PATH` descriptor
+/// ([`landlock_path_fd`]): PID 1 has no controlling terminal, so a real
+/// open of `/dev/tty` fails `ENXIO`, and the grant was silently skipped on
+/// both Linux tiers until #459's review.
+///
 /// `/dev/pts` is the one DIRECTORY in the set (the per-container devpts
 /// instance the OCI spec mounts; see `oci_spec.rs::build_mounts`). PTY
 /// attach (v1.0/8.1) opens `/dev/ptmx` (→ `pts/ptmx`) and each slave
@@ -222,8 +229,8 @@ const DEFAULT_WRITABLE_DEVICES: &[&str] = &[
 /// vars produce no restriction (permits dev paths that don't set
 /// them, and the macOS AVF VM path where the VM boundary is the
 /// isolation). Both vars present and non-empty triggers a landlock
-/// ruleset that grants `Read|Execute` on RO paths,
-/// `from_all(V2)` on RW paths, and rejects everything else.
+/// ruleset that grants `Read|Execute` on RO paths, every right
+/// but `MakeChar`/`MakeBlock` on RW paths, and rejects everything else.
 ///
 /// Verifies `PR_GET_NO_NEW_PRIVS` is set first — the kernel
 /// requires NNP to call `landlock_restrict_self`, and Proxenos
@@ -234,7 +241,7 @@ const DEFAULT_WRITABLE_DEVICES: &[&str] = &[
 /// boundary.
 fn apply_landlock_from_env() -> Result<(), String> {
     use landlock::{
-        ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
+        ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, Ruleset, RulesetAttr,
         RulesetCreatedAttr, RulesetStatus,
     };
 
@@ -271,7 +278,7 @@ fn apply_landlock_from_env() -> Result<(), String> {
     // See docs/architecture/invariants.md (rootless RO).
     let abi = ABI::V5;
     let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;
-    let rw_access = AccessFs::from_all(abi);
+    let rw_access = rw_path_access(abi);
     // File-applicable rights for the standard /dev nodes (see
     // DEFAULT_WRITABLE_DEVICES): ReadFile|WriteFile covers `O_RDWR`
     // (git's startup open), Truncate covers the `O_TRUNC` that shell
@@ -298,7 +305,7 @@ fn apply_landlock_from_env() -> Result<(), String> {
     for p in ro.split(':').filter(|s| !s.is_empty()) {
         rs = rs
             .add_rule(PathBeneath::new(
-                PathFd::new(p).map_err(|e| format!("PathFd ro {p}: {e}"))?,
+                landlock_path_fd(p).map_err(|e| format!("open ro {p}: {e}"))?,
                 ro_access,
             ))
             .map_err(|e| format!("add_rule ro {p}: {e}"))?;
@@ -306,7 +313,7 @@ fn apply_landlock_from_env() -> Result<(), String> {
     for p in rw.split(':').filter(|s| !s.is_empty()) {
         rs = rs
             .add_rule(PathBeneath::new(
-                PathFd::new(p).map_err(|e| format!("PathFd rw {p}: {e}"))?,
+                landlock_path_fd(p).map_err(|e| format!("open rw {p}: {e}"))?,
                 rw_access,
             ))
             .map_err(|e| format!("add_rule rw {p}: {e}"))?;
@@ -315,16 +322,24 @@ fn apply_landlock_from_env() -> Result<(), String> {
     // opens /dev/null O_RDWR; everything redirects to it) work in a
     // rootless sandbox where the RO `/` rule otherwise blocks the write.
     // A node the runtime didn't provide is skipped, never fatal — these
-    // are best-effort runtime constants, not spec-required mounts.
+    // are best-effort runtime constants, not spec-required mounts. Any
+    // other failure is still a skip, but loud: it is a grant that should
+    // have been there (`/dev/tty` was skipped quietly for months).
     for dev in DEFAULT_WRITABLE_DEVICES {
-        match PathFd::new(dev) {
+        match landlock_path_fd(dev) {
             Ok(fd) => {
                 rs = rs
                     .add_rule(PathBeneath::new(fd, dev_access))
                     .map_err(|e| format!("add_rule dev {dev}: {e}"))?;
             }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                eprintln!("proxenos-agent-entrypoint: landlock: skipping absent device {dev}");
+            }
             Err(e) => {
-                eprintln!("proxenos-agent-entrypoint: landlock: skipping absent device {dev}: {e}");
+                eprintln!(
+                    "proxenos-agent-entrypoint: WARN: landlock: no grant for device {dev}, \
+                     its open failed: {e}"
+                );
             }
         }
     }
@@ -347,6 +362,40 @@ fn apply_landlock_from_env() -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// The rights a `PROXENOS_LANDLOCK_RW_PATHS` entry gets: every right `abi`
+/// handles except `MakeChar` and `MakeBlock`. No tier can create a device
+/// node anyway (`mknod`/`mknodat` are outside both seccomp allow-lists, and
+/// a container exec has no `CAP_MKNOD`), and the VM tmpfs mounts are
+/// `nodev`; leaving the two rights out keeps a writable path from ever
+/// holding one, should the allow-list change.
+fn rw_path_access(abi: landlock::ABI) -> landlock::BitFlags<landlock::AccessFs> {
+    use landlock::{Access, AccessFs};
+    AccessFs::from_all(abi) & !(AccessFs::MakeChar | AccessFs::MakeBlock)
+}
+
+/// An `O_PATH` descriptor for a landlock rule, opened without touching the
+/// file (no device `open`, no read permission needed). Not
+/// `landlock::PathFd::new`, which asks std for `O_PATH` through
+/// `OpenOptions::custom_flags`: std masks custom flags with
+/// `!libc::O_ACCMODE`, and on musl, the target of every guest build,
+/// `O_ACCMODE` is `03 | O_SEARCH` with `O_SEARCH == O_PATH`. So that open
+/// silently became `O_RDONLY`, a real open of the device, and `/dev/tty`
+/// failed `ENXIO` in PID 1, which has no controlling terminal (found at
+/// #459's review; `landlock_path_fd_is_o_path`).
+fn landlock_path_fd(path: &str) -> io::Result<std::os::fd::OwnedFd> {
+    let c_path = std::ffi::CString::new(path)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path holds a NUL byte"))?;
+    // SAFETY: `c_path` is a valid NUL-terminated string that outlives the
+    // call; `open(2)` only reads it. `O_PATH` needs no mode argument.
+    let fd = unsafe { libc::open(c_path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `fd` was just returned by a successful `open(2)`, so it is a
+    // valid descriptor nothing else owns.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
 }
 
 /// True if `/` is mounted read-only — the root daemon's rootfs-RO
@@ -468,7 +517,17 @@ fn mount_shares_from_cmdline() -> Result<(), String> {
             .rsplit_once(':')
             .ok_or_else(|| format!("malformed proxenos.tmpfs token: {spec:?}"))?;
         let data = format!("size={size}");
-        mount_one("tmpfs", guest, "tmpfs", 0, Some(&data))?;
+        // nosuid,nodev as on the container tier's tmpfs mounts
+        // (`oci_spec.rs`): no setuid binary and no device node on a
+        // writable scratch path. That covers the run dir, the Firecracker
+        // `/tmp` and every spec tmpfs, on each VM tier this prelude serves.
+        mount_one(
+            "tmpfs",
+            guest,
+            "tmpfs",
+            libc::MS_NOSUID | libc::MS_NODEV,
+            Some(&data),
+        )?;
     }
     Ok(())
 }
@@ -2639,6 +2698,44 @@ mod tests {
                 .iter()
                 .all(|d| d.starts_with("/dev/")),
             "every entry must be an absolute /dev node: {DEFAULT_WRITABLE_DEVICES:?}"
+        );
+    }
+
+    /// The landlock rule descriptors are `O_PATH`. On the musl target std's
+    /// `OpenOptions` turned the requested `O_PATH` into `O_RDONLY` (its
+    /// `O_ACCMODE` mask includes `O_PATH` there), which opened the device
+    /// itself and cost PID 1 its `/dev/tty` grant. The glibc host build
+    /// passes either way; on musl (every guest build) this is the guard:
+    /// `cargo test -p proxenos-agent-entrypoint --target
+    /// x86_64-unknown-linux-musl landlock_path_fd`.
+    #[test]
+    fn landlock_path_fd_is_o_path() {
+        for path in ["/", "/dev/null"] {
+            let fd = landlock_path_fd(path).expect(path);
+            // SAFETY: F_GETFL on a descriptor this test owns.
+            let flags = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+            assert!(flags >= 0, "F_GETFL {path}: {}", io::Error::last_os_error());
+            assert_ne!(
+                flags & libc::O_PATH,
+                0,
+                "{path} not opened O_PATH: {flags:o}"
+            );
+        }
+        let absent = landlock_path_fd("/nonexistent-proxenos-path").unwrap_err();
+        assert_eq!(absent.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// A writable path never gets the device-node rights; everything else
+    /// ABI 5 handles it keeps (tmux needs `MakeSock`, editors `MakeReg`,
+    /// `Truncate`, `Refer` for a cross-directory rename).
+    #[test]
+    fn rw_path_access_leaves_out_device_creation() {
+        use landlock::{ABI, Access, AccessFs};
+        let rw = rw_path_access(ABI::V5);
+        assert!(!rw.contains(AccessFs::MakeChar) && !rw.contains(AccessFs::MakeBlock));
+        assert_eq!(
+            rw | AccessFs::MakeChar | AccessFs::MakeBlock,
+            AccessFs::from_all(ABI::V5)
         );
     }
 

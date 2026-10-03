@@ -5,7 +5,8 @@
 //! startup (byzantion/8.2, ADR 0023 decision 3).
 //!
 //! The Linux daemon embeds `proxenos-firecracker-guest.tar.zst` (built by
-//! `assets/firecracker-guest/build.sh` on Odin and supplied to the crate's
+//! `assets/firecracker-guest/build.sh` — CI's `guest-image-firecracker` job
+//! for the bundles, or by hand on Odin — and supplied to the crate's
 //! `build.rs` via the `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` hatch — the
 //! kernel compile does not run at cargo time) and unpacks it to
 //! `${state_dir}/firecracker-guest/` on first run, or re-unpacks whenever the
@@ -50,10 +51,10 @@ use std::path::{Path, PathBuf};
 /// The raw `.tar.zst` bytes embedded into the daemon binary.
 ///
 /// On Linux: produced by `build.rs` via the
-/// `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` hatch (the manual Odin build,
-/// since the guest kernel cannot be built at cargo time). On other platforms:
-/// an empty placeholder; [`unpack_if_needed`] short-circuits before touching
-/// the byte slice.
+/// `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` hatch (the out-of-band
+/// `build.sh` run, since the guest kernel cannot be built at cargo time). On
+/// other platforms: an empty placeholder; [`unpack_if_needed`] short-circuits
+/// before touching the byte slice.
 #[cfg(target_os = "linux")]
 pub const FIRECRACKER_GUEST_IMAGE_TARBALL: &[u8] = include_bytes!(concat!(
     env!("OUT_DIR"),

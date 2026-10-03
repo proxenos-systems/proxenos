@@ -155,6 +155,16 @@ host-UID user-namespace mapping becomes in-guest hygiene, and
 ceiling joins the in-guest cgroup `memory.events` read) — discharging the
 sketch's composition note and `future/0011` point 2 for Linux.
 
+- *As-built note, 2026-10-01 (#459's review).* "Exactly as the container tier
+  does" holds for the seccomp allow-list, Landlock and cgroups, not for
+  capabilities. A container exec runs with none; a Firecracker exec is guest
+  root with the full set, because the entrypoint's capability drop is gated to
+  the container transport. The review showed one guest process typing into
+  another's terminal (`TIOCSTI`) and taking over PID 1's console (`TIOCCONS`).
+  The in-guest seccomp filter now refuses those two and `TIOCLINUX` with
+  `EPERM` (an argument rule on `ioctl`; no syscall added). The capability gap
+  itself is [future/0182](../future/0182-firecracker-exec-children-keep-full-capabilities.md).
+
 ### 6. Scope: v1 is RO-rootdisk + tmpfs; no host-visible mounts; no jailer
 
 v1 of the tier ships **no host-visible `Bind` mounts** — Firecracker has no
@@ -181,6 +191,20 @@ bundling is release-engineering scope) and the **guest kernel** we build and
 pin (digest-validated at unpack, per decision 3). The kernel config enables
 the newer Landlock ABIs — the `future/0007` ratchet's natural carrier — with
 the best-effort ratchet *code* remaining 0007's own independent item.
+
+> ⚠ **As built (2026-10-01): the binary is bundled.** This decision left
+> bundling to release engineering, and the operator ruled it in on
+> 2026-10-01. Linux proxd bundles and the release AppImage carry the upstream
+> x86_64 `firecracker` v1.16.2 beside `proxd`, with its LICENSE, NOTICE and
+> THIRD-PARTY. `assets/firecracker-vmm/fetch.sh` fetches it and refuses a
+> tarball or binary that misses its sha256 pins. The jailer is not shipped
+> (decision 6). The daemon and `proxenos-doctor` resolve the VMM as env ▸
+> config.toml `firecracker_binary` ▸ the `firecracker` beside the running
+> executable ▸ `PATH`, so an operator-installed binary still wins. The
+> startup probe's version-line check (`v1.16.`) applies to every arm; tests
+> keep the bundled pin inside it. The guest kernel half is unchanged, except
+> that CI now builds it per commit (`guest-image-firecracker`). This
+> decision's text is unchanged.
 
 ## Consequences
 

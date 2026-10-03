@@ -8,6 +8,7 @@
 #   tools/fleet/remote-gate            # full gate on the configured Linux host
 #   tools/fleet/remote-gate fast       # inner-loop gate (fmt, clippy, nextest)
 #   tools/fleet/remote-gate <args...>  # passed straight to scripts/gate.sh
+#   FLEET_SYNC_ROOT=<tree> tools/fleet/remote-gate fast  # gate another tree (wave-preview)
 #
 # Gates serialize against other heavy work on the box via tools/fleet/fleet-lock.sh
 # (exit 75 = the box was busy, distinct from a red gate). FLEET_LOCK=0 opts out.
@@ -17,7 +18,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-repo_root="$(cd "${here}/../.." && pwd -P)"
+repo_root="${FLEET_SYNC_ROOT:-$(cd "${here}/../.." && pwd -P)}"
 
 env_file="${here}/fleet.env"
 if [[ ! -f "$env_file" ]]; then

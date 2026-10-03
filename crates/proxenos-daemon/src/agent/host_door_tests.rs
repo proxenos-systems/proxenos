@@ -409,6 +409,12 @@ mod proptests {
             prop_assert_eq!(door.parent(), ipc.parent());
             prop_assert_ne!(&door, &ipc);
             for dir in [dir_of(&other_dir), dir_of(&socket_dir)] {
+                // A directory is never the socket file itself: `/l` as the
+                // socket and `/l` as "a directory" would compare a path with
+                // itself, which `starts_with` always admits.
+                if dir == ipc {
+                    continue;
+                }
                 prop_assert_eq!(door.starts_with(&dir), ipc.starts_with(&dir));
             }
         }

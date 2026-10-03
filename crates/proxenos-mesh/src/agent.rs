@@ -175,12 +175,14 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 /// The server's [`AgentProgress`] cadence, from a stream's ACCEPTANCE until
 /// it ends — idle streams included.
 ///
-/// Running the cadence on an idle accepted stream is what keeps "open early,
-/// sign late" alive across the mesh: a client may hold an agent connection
-/// for minutes before it signs, keepalive pingers exist only on presence
-/// connections, and a pending sign has no deadline at all (the upstream may
-/// be prompting a human). The cadence is also the dialer's only evidence
-/// that a long sign is still alive.
+/// The cadence runs on an idle accepted stream too, because "open early,
+/// sign late" is the normal shape: a client may hold an agent connection
+/// for minutes before it signs, and a pending sign has no deadline at all
+/// (the upstream may be prompting a human). The cadence is the dialer's only
+/// evidence that a long sign is still alive. It is NOT what keeps the
+/// connection alive: iroh's 5 s transport keepalive does that on a reachable
+/// peer (P4-8, `measure_a_silent_accepted_stream_against_the_quic_idle_timeout`),
+/// although proxd's own keepalive pingers run only on presence connections.
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 
 /// The dialer's gap timeout, for the stream's WHOLE LIFE, reset only by a

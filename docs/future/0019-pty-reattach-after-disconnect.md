@@ -4,8 +4,12 @@
 > **Kind:** deferred-feature
 > **Severity:** low
 > **Blocking:** Not blocking v1.0 (deliberate scope cut, v1.0/8.1); client
-> disconnect = SIGHUP hangup, no reattach. Trigger = an operator-facing
-> reattach need.
+> disconnect = SIGHUP hangup, no daemon-side reattach. Since #459
+> (2026-10-01) `sandbox attach --tmux` keeps a session guest-side on the
+> macOS AVF, Linux container and Linux micro-VM tiers; the Windows HCS
+> guest has no tmux. Trigger (daemon-side reattach) = an operator-facing
+> reattach need tmux cannot meet (the app's pane, scrollback, a guest
+> without tmux).
 > **Note:** Deliberate v1.0 scope cut, recorded at v1.0/8.1.
 
 ## What
@@ -42,3 +46,39 @@ laptop sleep. If it lands, the natural shape is an attach-handle table beside
 `active_attaches` plus an explicit `Detach` client frame — the wire tags for
 both extend append-only (AttachClientFrame/AttachServerFrame oneofs are clean
 extension points).
+
+## 2026-10-01: tmux is a partial answer, guest-side, on every Unix tier
+
+**What #459 gives.** `proxenos-test-client sandbox attach --tmux[=SESSION]`
+starts or rejoins a tmux session in the guest. A dropped attach still hangs
+up what it attached, but that is the tmux client; the session's shell lives
+on, and the next `--tmux` attach rejoins it. tmux and `ncurses-term` ship in
+all three Unix guest images: the macOS AVF guest (`assets/macos-guest/`),
+the Linux base image the container tier (`native_linux`) runs on
+(`assets/base-image/`), and the Firecracker guest (`assets/firecracker-guest/`).
+The socket goes in each tier's writable tmpfs, chosen by the client from the
+sandbox's kind: `/run` in the AVF guest (`-S`), and on Linux tmux's own 0700
+`/tmp/tmux-<uid>/` (`-L proxenos-<session>`) on the container tier (its OCI
+`/tmp` tmpfs, now in that tier's landlock write set) and in the Firecracker
+guest (a `/tmp` tmpfs the backend now mounts, at half the guest's RAM, unless
+the recipe mounts anything at or under `/tmp`; the same PR made PTY attach
+work there at all: devpts and `/dev/ptmx` in the guest's init). The
+live test `drive_live_tmux_reattach` runs on each tier
+(`live_macos_tmux_session_survives_a_dropped_attach`,
+`live_linux_tmux_session_survives_a_dropped_attach`,
+`live_fc_tmux_session_survives_a_dropped_attach`): the shell's variable
+survives a dropped attach, exactly one client remains after the reattach, and
+UTF-8 draws. tmux needs no syscall outside the container profile or the
+Firecracker in-guest allow-list: traced on x86_64, the three it touches that
+neither list allows (`rseq`, and ncurses' `setfsuid`/`setfsgid` around its
+terminfo opens) are denied with EPERM and tmux carries on.
+
+**What remains.**
+- The Windows HCS guest (`assets/windows-guest/`) ships no tmux, and the
+  client refuses `--tmux` there before minting anything. Not ruled a
+  pre-release item.
+- The daemon-side reattach this item describes: an attach handle that
+  outlives its connection, daemon-side scrollback, and a hangup policy that
+  tells "vanished" from "closed". tmux is a guest-side workaround: it needs
+  tmux in the guest, any process in the sandbox can drive its session, and
+  the app's terminal pane gets nothing from it.

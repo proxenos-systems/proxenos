@@ -122,6 +122,49 @@ revocation alone.
 > concession — the hosted relay must not expose it to other customers as an
 > enumeration oracle (ADR 0028 build item).
 
+> ⚠ **ADR 0028 amendment (free relay tier, 2026-10-01 — PROPOSED, ratification
+> pending):** the proposed conceded entries, all outside §1:
+> - **A per-root free-registration row**, at the `ee/` entitlement service
+>   only. It is `root_pub_hash` and an expiry rounded up to at least a week,
+>   with no row id, no timestamps and no device field. It is the same class
+>   as *"root X is paid"*. Renew and delete need root proof-of-possession
+>   (decision 14).
+>   Under the proposed registration proof, only the root's holder can create
+>   a row; without it, anyone holding a root public key could.
+> - **An expiring deny-list of root fingerprints**, at free relays only. It is
+>   durable and operator-authored. Each entry is a fingerprint and an expiry,
+>   nothing else.
+> - **What a free relay sees.** A free relay is relay-only and stateless.
+>   - At connect, it sees:
+>     - the FREE voucher, including its `issued_at`;
+>     - the whole device cert: the mesh's public key, the root's custody
+>       class (`key_provenance`), the device's keys and device ID, its user
+>       id, role and allowed routes (fixed values today), and when the cert
+>       was signed;
+>     - the device's IP.
+>   - While the device is connected, it holds one RAM record (root
+>     fingerprint, endpoint id, connection id, expiry), plus iroh-relay's
+>     note of which devices talk through it.
+>   - It holds no snapshot.
+>   - If the operator keeps rule 9's logging-widening exception, a widening
+>     window's identifying lines (at most N hours, volatile) join this entry.
+>   - A removed device keeps access until its cert's `not_after`, enforced by
+>     a sweep.
+> - **The device marks.** These live at Apple (DeviceCheck) or Google (device
+>   recall), not at Proxenos, which stores nothing per device. Apple and
+>   Google learn that a device ran a Proxenos app, and when it was checked.
+>   They never learn which mesh. Conceded residual: their call timestamps,
+>   joined with entitlementd's records, could link a root to a device and an
+>   account.
+> - **A tier oracle.** The paid voucher route, `/v1/voucher`, answers a
+>   FREE-only root exactly as an unknown root. The FREE route reveals whether
+>   a root is registered free to anyone holding its public key. Members,
+>   relays and former members all hold root public keys.
+> - **Per-mesh traffic counters at free relays: DEFERRED, not built.**
+>
+> Full inventory: [`future/0190`](../future/0190-a-free-relay-tier-design-input.md)
+> §7.
+
 ### 3. The pluggable-allocator rule
 
 The mesh IP is phone-signed into the cert; the **allocator is a separate, pluggable

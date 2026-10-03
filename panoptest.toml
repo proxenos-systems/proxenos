@@ -57,6 +57,20 @@ expect = "pass"
 timeout = "2m"
 description = "watch-pr-checks.sh calls a head green only once every pull_request run for it has completed (never on the lanes seen so far), and counts cancel and an unknown bucket as failures, and reports a new comment from each of the three sources (top-level, inline review comment, review body), with a mocked gh"
 
+[suite.selfhost-latest-table]
+cmd = ["tools/selfhost/test-selfhost-latest.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "selfhost --from latest resolves main's newest green build from commits and push runs, never the (intermittently stale) run listing: it walks past a building, failed, wrong-platform or unregistered HEAD, ignores pull_request runs, dies rather than skipping an API error, binds the attested commit to the resolved one, warns on a diverged running build and refuses a behind one, and verifies provenance before extracting, with a mocked gh"
+
+[suite.wave-preview-table]
+cmd = ["tools/fleet/test-wave-preview.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "wave-preview classes a conflict MECHANICAL only for a tracker:index-block-only README conflict or an all-empty-base CHANGELOG union and EJECTS (NOT GATED) everything else while the rest of the wave still merges, refuses a draft/closed/non-main PR, a moved head and an unpinned or absent replay SHA, lets a red lint or gate beat a conflict and passes a busy box's 75 through, and hands the gate the preview worktree as FLEET_SYNC_ROOT, in a fixture repo with a mocked gh and gate"
+
 [suite.workspace-tests]
 cmd = ["cargo", "nextest", "run", "--workspace"]
 parser = "nextest"
