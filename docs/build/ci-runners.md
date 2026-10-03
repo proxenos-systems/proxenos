@@ -79,9 +79,11 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   scoped to the ref that wrote it. `cache-cleanup.yml` deletes a pull
   request's entries when it closes, since a closed PR's cache can never be
   restored again but would otherwise out-rank older live entries under LRU.
-  The gate jobs do NOT cache on main: `preflight` skips their post-merge run
-  whenever the merge tree equals the tested PR-head tree, so a PR's first
-  push is cold and later pushes restore its own entries.
+  Most gate jobs do NOT cache on main: `preflight` skips their post-merge run
+  when the merge queue or the PR already tested that tree, so a PR's first
+  push is cold and later pushes restore its own entries. `app`, `license` and
+  `ee` run on every main push, so they restore main's entries. Merge-queue
+  runs restore but never save (`save-if`).
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45,
   macos gate 60, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.

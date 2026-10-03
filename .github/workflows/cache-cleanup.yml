@@ -13,15 +13,18 @@ name: cache-cleanup
 # The alternative considered and rejected was `save-if: github.ref ==
 # 'refs/heads/main'` on every rust-cache step (PR #322, reverted in this same
 # change). It rests on the assumption that main holds the caches PRs restore
-# from — which is FALSE here: ci.yml's gate jobs are `needs: preflight`, and
-# preflight skips the post-merge run whenever the merge tree equals the tested
-# PR-head tree, i.e. almost always. Those jobs therefore never run on main and
-# have never written a main-scoped cache; only the artifact producers, which
-# bypass preflight, have. Refusing to save on PRs did not move caching to main,
-# it turned gate caching off outright and made every PR push cold.
+# from, which was false then: ci.yml's gate jobs are `needs: preflight`, and
+# preflight skips the post-merge run almost always, so they never wrote a
+# main-scoped cache; only the artifact producers did. Refusing to save on PRs
+# did not move caching to main, it turned gate caching off outright and made
+# every PR push cold. Since the merge-queue work, `app`, `license` and `ee` run
+# on every main push and do write main's caches; the other gate lanes still
+# mostly skip there, and fuzz depends on its PR-scoped writes, so PRs keep
+# saving and this cleanup keeps removing their entries on close. (Merge-queue
+# runs save nothing: ci.yml's `save-if`.)
 #
 # Deleting on close is the fix that matches the actual lifetime: the budget
-# becomes (open PRs x their caches) + main's producers, instead of growing with
+# becomes (open PRs x their caches) + main's caches, instead of growing with
 # every PR the repository has ever had.
 #
 # Failure here is never a merge blocker — the PR is already closed and the

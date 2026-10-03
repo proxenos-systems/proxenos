@@ -259,18 +259,23 @@ links here rather than carrying the detail inline.
   coin flip. The prompt change is the actual lever. **Fastest diagnostic
   for any silent review: the `result` field**, not the check colour —
   `gh run view <id> --log | grep -A3 '"result":'`.
-- **`ci.yml` `preflight` skip-job — THROWAWAY, remove at go-public (merge queue)**:
-  the `preflight` job skips the redundant CI run on the post-merge push to `main`
-  when the merge introduced nothing beyond the already-tested PR head
-  (`tree(merge) == tree(^2)`; any interim merge changes the tree → it runs). It is
-  a stopgap for the no-merge-queue world. When the **merge queue** is enabled at
-  the go-public milestone (alongside branch protection + CLA arming), the queue's
-  `merge_group` integration run supersedes it — at that point **delete the
-  `preflight` job and the `needs: preflight` / `if:` guards on the four CI jobs**,
-  drop the `push: main` trigger, and run CI on `pull_request` + `merge_group`.
-  (Merge-queue setup is non-trivial: it also needs the `concurrency` group keyed
-  so queue entries don't cancel each other — the current `${{ github.workflow }}`
-  + `cancel-in-progress` would.)
+- **`ci.yml` `preflight` — KEPT through the merge queue (was THROWAWAY)**: the
+  plan to delete it with the `push: main` trigger at go-public is withdrawn.
+  `ci.yml` is queue-ready (`merge_group` trigger; `ci-gate`, the one job a
+  merge waits on, over every gate lane); the queue itself is a repository
+  ruleset, an operator-owned setting, and turning it off restores direct
+  merges. `push: main` stays because it carries the bundle producers, whose
+  push run `tools/release/verify-close.sh` judges. `preflight` stays so that
+  push does not re-run the lanes: it skips them when a `merge_group` run's
+  latest `ci-gate` passed for that exact commit, or, failing that (no queue,
+  or the API cannot say), when the merge tree equals the PR head's; anything
+  else runs. It also refuses a `[skip ci]`-style directive in anything about
+  to land, since one would suppress that push run. Concurrency needed no
+  change: queue refs are per entry and `main` is keyed by SHA.
+  **Main's hosted caches**: `app`, `license` and `ee` run on every `main`
+  push, so their caches stay warm. `fuzz` has no regular `main` refresh while
+  `preflight` skips it, and keeps its PR-scoped writes; revisit the remaining
+  hosted gate caches at go-public.
 - **Self-hosted Apple-Silicon AVF CI (PARTIALLY DISCHARGED — capability
   proved; recurring lane still open)**: fulla carries `avf` only on the
   definitive replacement verdict, workflow run `32515611909` at `df5b9c2`
@@ -315,7 +320,8 @@ links here rather than carrying the detail inline.
      since 2026-09-21); also delete or clear `LINUX_POOL_MEMBERS` so
      the scheduled matrix cannot address pool members directly.
   2. Make every `pull_request` and `merge_group` gate structurally
-     GitHub-hosted; do not rely only on an unset variable. Verify `linux` →
+     GitHub-hosted; do not rely only on an unset variable. (`merge_group`
+     runs now reach the same `vars.*_RUNNER` selectors as PR runs do.) Verify `linux` →
      `ubuntu-latest`, `linux-app-build` → `ubuntu-22.04`, `macos` → `macos-14`,
      and `windows` → `windows-latest`. **Windows loses no coverage at the
      flip:** the hosted arm has run the full hermetic gate — clippy with the
