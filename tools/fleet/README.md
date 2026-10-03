@@ -237,7 +237,9 @@ busy (passed through from `remote-gate`) · 3 a conflict predicted · 2 usage, a
 refused PR, a moved head, or a merge that failed without a conflict. On 0 or 3
 the worktree is removed (`git worktree remove`) unless `--keep`, and exit 3
 prints `resolution: git show <sha>` per MECHANICAL entry; every other exit keeps
-it and prints its path.
+it and prints its path. INT, TERM, or HUP before removal exits 130 and keeps the
+worktree. Once removal starts, those signals are ignored so cleanup and its
+report finish with the verdict status.
 
 **What it never does:** write to GitHub (the only `gh` calls are the two `pr
 view` reads), push, sign or bypass hooks (`--no-verify`), resolve a real

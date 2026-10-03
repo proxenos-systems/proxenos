@@ -56,6 +56,7 @@ cat >"$tmp/bin/fake-remote-gate" <<'EOF'
 #!/usr/bin/env bash
 { echo "FLEET_SYNC_ROOT=${FLEET_SYNC_ROOT:-}"; echo "args=$*"; echo "pwd=$(pwd -P)"; } >"$FAKE_GATE_LOG"
 if [ -n "${FAKE_GATE_SIGNAL:-}" ]; then kill -"$FAKE_GATE_SIGNAL" "$(cat "$FAKE_PREVIEW_PID_FILE")"; fi
+if [ "${FAKE_GATE_LOCK:-0}" = 1 ]; then git -C "$FLEET_SYNC_ROOT" worktree lock "$FLEET_SYNC_ROOT"; fi
 exit "${FAKE_GATE_EXIT:-0}"
 EOF
 chmod +x "$tmp/bin/gh" "$tmp/bin/fake-remote-gate"
@@ -75,6 +76,10 @@ st=$?
 if [ "$st" = 0 ] && [ "${FAKE_NEW_WORKTREE_DRIVER:-0}" = 1 ] &&
   [ "${3:-}" = worktree ] && [ "${4:-}" = add ]; then
   "$REAL_GIT" -C "$7" config --worktree merge.review-worktree.driver true || exit $?
+fi
+if [ "$st" = 0 ] && [ -n "${FAKE_REMOVE_SIGNAL:-}" ] &&
+  [ "${3:-}" = worktree ] && [ "${4:-}" = remove ]; then
+  kill -"$FAKE_REMOVE_SIGNAL" "$PPID"
 fi
 exit "$st"
 EOF
@@ -315,20 +320,20 @@ base="$original_base"
 # run <row> <args...>: the tool from the fixture's main checkout, with the
 # preview worktree pinned to .claude/worktrees/<row>.
 run() {
-  local name="$1" d pid killer status; shift
+  local name="$1" d killer status; shift
   d="$tmp/rows/$name"; mkdir -p "$d/tmp"; : >"$d/gh-calls"
+  # Keep the preview in the foreground: background jobs inherit ignored INT,
+  # which would make an interrupt regression pass without exercising its trap.
+  # The launcher records its PID before exec, and the watchdog bounds each row.
+  ( sleep 60; kill "$(cat "$d/preview-pid")" 2>/dev/null ) >/dev/null 2>&1 &
+  killer=$!
   (cd "${FAKE_CALLER_DIR:-$repo}" && PATH="$tmp/bin:$PATH" REAL_GIT="$real_git" TMPDIR="$d/tmp" FAKE_GH_REPO_ROOT="$repo" FAKE_GH_STATE="$tmp/gh" FAKE_GH_LOG="$d/gh-calls" \
     FAKE_GATE_LOG="$d/gate" FAKE_GATE_EXIT="${FAKE_GATE_EXIT:-0}" \
     FAKE_PREVIEW_PID_FILE="$d/preview-pid" FAKE_LOCAL_GATE_LOG="$d/local-gate" TRACKER_STUB_LOG="$d/tracker" \
     WAVE_PREVIEW_REMOTE_GATE="$tmp/bin/fake-remote-gate" \
     WAVE_PREVIEW_WORKTREE="$repo/.claude/worktrees/$name" \
-    exec "$repo/tools/fleet/wave-preview" "$@") >"$d/out" 2>&1 &
-  pid=$!; echo "$pid" >"$d/preview-pid"
-  # A tool that never finishes is a failed row, not a hung table. The killer
-  # gets no stdout, so its orphaned sleep cannot hold a reader's pipe open.
-  ( sleep 60; kill "$pid" 2>/dev/null ) >/dev/null 2>&1 &
-  killer=$!
-  wait "$pid"; status=$?
+    exec bash -c 'echo "$$" >"$FAKE_PREVIEW_PID_FILE"; exec "$@"' wave-preview "$repo/tools/fleet/wave-preview" "$@") >"$d/out" 2>&1
+  status=$?
   kill "$killer" 2>/dev/null; wait "$killer" 2>/dev/null
   echo "$status" >"$d/status"
 }
@@ -364,6 +369,7 @@ not_grep() { ! grep "$@"; }
 absent() { [ ! -e "$1" ]; }
 present() { [ -e "$1" ]; }
 same() { [ "$1" = "$2" ]; }
+listed() { git -C "$repo" worktree list --porcelain | grep -Fx "worktree $1" >/dev/null; }
 not_listed() { ! git -C "$repo" worktree list --porcelain | grep -Fqx "worktree $1"; }
 resolves_to_commit() {
   local sha; sha="$(sed -n 's/^resolution: #[0-9]*  git show \([0-9a-f]*\)$/\1/p' "$tmp/rows/$1/out" | head -1)"
@@ -424,6 +430,8 @@ want 'the gate still ran' present "$tmp/rows/textual-conflict/gate"
 want 'a conflict removes the worktree' absent "$(wt textual-conflict)"
 want 'and unregisters it' not_listed "$(wt textual-conflict)"
 want_out 'worktree  removed'
+want_no_out 'resolution:'
+want_no_out 'git gc prunes'
 done_row
 
 start keep-on-conflict
@@ -442,6 +450,24 @@ want 'the worktree is removed' absent "$(wt mechanical-removed-prints-resolution
 want_line '^resolution: #32  git show [0-9a-f]{40}$'
 want_out 'git gc prunes them in about two weeks'
 want 'the printed sha resolves to a commit' resolves_to_commit mechanical-removed-prints-resolution
+done_row
+
+start mechanical-kept-no-resolution
+run mechanical-kept-no-resolution --keep 31 32
+want_exit 3
+want 'the worktree stays with --keep' present "$(wt mechanical-kept-no-resolution)"
+want_no_out 'resolution:'
+want_no_out 'git gc prunes'
+done_row
+
+start mechanical-removal-refused
+FAKE_GATE_LOCK=1 run mechanical-removal-refused 31 32
+want_exit 3
+want 'refused removal keeps the worktree' present "$(wt mechanical-removal-refused)"
+want 'refused removal keeps it registered' listed "$(wt mechanical-removal-refused)"
+want_out '(git worktree remove refused it)'
+want_no_out 'resolution:'
+want_no_out 'git gc prunes'
 done_row
 
 start stop-on-conflict
@@ -606,9 +632,10 @@ want 'the ejection excludes their rename' not_in_tree rename-rename src/theirs.t
 done_row
 
 start changelog-mixed-hunks
-run changelog-mixed-hunks 241 242 243
+run changelog-mixed-hunks --keep 241 242 243
 want_exit 3
 want_line '^#243  [0-9a-f]{12}  EJECTED'
+want 'the inspected changelog exists' present "$(wt changelog-mixed-hunks)/CHANGELOG.md"
 want 'the later nonempty-base hunk ejects the whole PR' not_grep -qx -- "- feature 243" "$(wt changelog-mixed-hunks)/CHANGELOG.md"
 done_row
 
@@ -644,6 +671,8 @@ run head-moved 91
 want_exit 2
 want_out 'HEAD MOVED since the pin'
 want_out "#91: pinned $(sha 91 | cut -c1-12), now 0123456789ab"
+want 'a moved head keeps the worktree' present "$(wt head-moved)"
+want 'a moved head keeps it registered' listed "$(wt head-moved)"
 done_row
 
 start approved-pin-mismatch
@@ -745,6 +774,8 @@ want_out 'lint      RED (exit 1)'
 want_out 'remote fast BUSY (exit 75)'
 want_line '^#22  [0-9a-f]{12}  EJECTED'
 want_out 'HEAD MOVED since the pin'
+want 'a moved head still keeps a red/busy/conflicted worktree' present "$(wt moved-over-red-busy-conflict)"
+want 'the void worktree stays registered' listed "$(wt moved-over-red-busy-conflict)"
 done_row
 
 start both-red-and-busy
@@ -821,8 +852,47 @@ FAKE_GATE_SIGNAL=TERM run interrupted-gate 11
 want_exit 130
 want_out "interrupted; worktree kept at $(wt interrupted-gate)"
 want 'interrupt keeps the registered worktree' present "$(wt interrupted-gate)"
+want 'interrupt keeps the worktree registered' listed "$(wt interrupted-gate)"
 want 'interrupt produces no green verdict' not_grep -q "verdict   exit 0" "$tmp/rows/interrupted-gate/out"
 done_row
+
+# Unlike a background launcher, the foreground preview can trap INT too.
+for gate_signal in INT HUP; do
+  start "interrupted-gate-${gate_signal}"
+  FAKE_GATE_SIGNAL="$gate_signal" run "$cur" 11
+  want_exit 130
+  want_out "interrupted; worktree kept at $(wt "$cur")"
+  want 'interrupt keeps the worktree' present "$(wt "$cur")"
+  want 'interrupt keeps it registered' listed "$(wt "$cur")"
+  want_no_out 'verdict   exit 0'
+  done_row
+done
+
+# Deliver each trapped signal after Git has actually removed the worktree.
+# Cleanup must finish with the verdict, never claim a nonexistent kept tree.
+for cleanup_signal in INT TERM HUP; do
+  for cleanup_rc in 0 3; do
+    start "signal-after-removal-${cleanup_signal}-${cleanup_rc}"
+    if [ "$cleanup_rc" = 0 ]; then
+      FAKE_REMOVE_SIGNAL="$cleanup_signal" run "$cur" 11
+    else
+      FAKE_REMOVE_SIGNAL="$cleanup_signal" run "$cur" 31 32
+    fi
+    want_exit "$cleanup_rc"
+    want 'the worktree is removed' absent "$(wt "$cur")"
+    want 'the worktree is unregistered' not_listed "$(wt "$cur")"
+    want_out 'worktree  removed'
+    want_no_out 'interrupted; worktree kept'
+    if [ "$cleanup_rc" = 3 ]; then
+      want_line '^resolution: #32  git show [0-9a-f]{40}$'
+      want 'the resolution still resolves' resolves_to_commit "$cur"
+    else
+      want_no_out 'resolution:'
+      want_no_out 'git gc prunes'
+    fi
+    done_row
+  done
+done
 
 start merge-hook-failure
 FAKE_PRE_MERGE_EXIT=9 run merge-hook-failure 11

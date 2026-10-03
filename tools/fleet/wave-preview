@@ -491,6 +491,9 @@ esac
 echo "verdict   exit ${rc} — ${verdict}"
 
 if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && [ "$keep" = 0 ]; then
+  # Once removal starts, finish cleanup and its report with the verdict status.
+  # A late signal must not claim exit 130 and a kept worktree after deletion.
+  trap '' INT TERM HUP
   if rg worktree remove "$wt"; then
     echo "worktree  removed"
     if [ "$rc" = 3 ]; then
