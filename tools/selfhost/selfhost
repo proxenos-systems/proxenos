@@ -171,7 +171,8 @@ ARTIFACT_RUN_BRANCH=""
 ARTIFACT_RUN_SHA=""
 # COUPLING CONTRACT with .github/workflows/branch-bundles.yml: its `name:`
 # stays exactly "Branch bundles" (run: validates workflowName against it) and
-# its job ids mirror ci.yml's producers (branch: resolves by exact job name).
+# its job ids mirror ci.yml's producers (branch: resolves by exact job name),
+# and a branch run's `.path` stays .github/workflows/branch-bundles.yml.
 BB_WORKFLOW_FILE="branch-bundles.yml"
 BB_WORKFLOW_NAME="Branch bundles"
 ATTESTED=0
@@ -433,48 +434,63 @@ require_unattested_ack() {
     return 0
 }
 
-# Which main build `--from latest` installs, resolved from COMMITS, never from
+# Which build a bundle lane installs, resolved from COMMITS, never from
 # `gh run list`. GitHub's run listing is intermittently stale: on 2026-10-02 the
 # same query returned 09-28 runs at 18:3xZ and today's at 19:01Z, and on
 # 2026-09-25 the newest run it offered was from 08-27. The commit-anchored
-# endpoints used here (commits/main, actions/runs?head_sha=, runs/<id>/jobs)
-# held steady across the same window.
+# endpoints used here (commits/<ref>, actions/runs?head_sha=, runs/<id>/jobs,
+# runs/<id>/artifacts) held steady across the same window.
 #
-# Walk main's commits newest first (HEAD, then the commit listing). For each,
-# ask for ITS push run on main: `event=push&branch=main` is load-bearing, since
-# a PR-branch commit also carries ci.yml check-runs (from pull_request runs)
-# that attestation would refuse later, at `ci.yml @ refs/heads/main`. The first
-# commit whose run has a SUCCESSFUL `proxd-artifact-<os>` job wins. That job
-# conclusion is an exact-name match (a coupling contract with ci.yml: producer
-# job ids stay `proxd-artifact-<os>` with no `name:` display override), judged
-# per job rather than per run so a failure in another platform's producer does
-# not block a good bundle for this one, and an in-progress run whose job for THIS
-# platform already succeeded is installable (as in the run: lane).
+# One walker, two lanes: `latest` (main, ci.yml push runs, attested) and
+# `branch:<n>` (the branch, branch-bundles.yml dispatch runs, unattested).
+# Walk the ref's commits newest first (HEAD, then the commit listing). For
+# each, ask for ITS run of the lane's workflow: `event=<event>&branch=<ref>` is
+# load-bearing, since a PR-branch commit also carries ci.yml check-runs (from
+# pull_request runs) that attestation would refuse later, at
+# `ci.yml @ refs/heads/main`, and another branch can carry the same sha. The
+# first commit whose run has a SUCCESSFUL `proxd-artifact-<os>` job AND a live
+# (unexpired) bundle artifact wins. That job conclusion is an exact-name match
+# (a coupling contract with ci.yml and branch-bundles.yml: producer job ids stay
+# `proxd-artifact-<os>` with no `name:` display override), judged per job rather
+# than per run so a failure in another platform's producer does not block a good
+# bundle for this one, and an in-progress run whose job for THIS platform
+# already succeeded is installable (as in the run: lane). A green job whose
+# artifact expired (branch bundles live 7 days, main's 14) is "no bundle" and
+# the walk continues: a download of it would fail late without naming the cause.
 #
-# A commit with no push run is skipped (a PR-branch commit, or HEAD whose run is
-# not registered yet). An API ERROR is fatal and never a skip: skipping a probe
-# that failed is how an older build gets picked in silence. Fail-closed has no
-# fallback to the listing, which would reintroduce the bug.
+# A commit with no run is skipped (a PR-branch commit, a branch commit that was
+# never dispatched, or HEAD whose run is not registered yet). An API ERROR is
+# fatal and never a skip: skipping a probe that failed is how an older build
+# gets picked in silence. Fail-closed has no fallback to the listing, which
+# would reintroduce the bug.
 #
-# Sets LATEST_RUN_ID / LATEST_RUN_SHA rather than echoing:
-# this function logs to stdout (the FETCHED_TARBALL idiom). LATEST_RUN_SHA is
-# what prepare_artifact binds the attested manifest to.
+# Sets ANCHORED_* rather than echoing: this function logs to stdout (the
+# FETCHED_TARBALL idiom). The callers own the messages and the head read.
+ANCHORED_RUN_ID=""
+ANCHORED_RUN_SHA=""
+ANCHORED_PASSED=0
+ANCHORED_HEAD_REASON=""
+# `latest`'s outputs, kept under their own names: ANCHORED_RUN_SHA is what
+# prepare_artifact binds the attested manifest to, and only the attested lane
+# reads LATEST_RUN_*.
 LATEST_RUN_ID=""
 LATEST_RUN_SHA=""
-# Branch-history commits without a main CI push run must not crowd out green
-# main builds. Budget those build commits separately, while keeping all commit
-# probes bounded by the 100-entry listing (including the prepended HEAD).
+# Branch-history commits without a CI run must not crowd out green builds.
+# Budget those build commits separately, while keeping all commit probes
+# bounded by the 100-entry listing (including the prepended HEAD).
 LATEST_WALK_MAX=40
 LATEST_PROBE_MAX=100
-resolve_latest_run() {
-    local os="$1" head list order sha line run_id run_status job
-    local probes=0 builds=0 passed=0 head_reason=""
-    LATEST_RUN_ID="" LATEST_RUN_SHA=""
-    head="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha 2>/dev/null)" \
-        || die "cannot read main's HEAD from the GitHub API (no network, or no access to $GH_REPO)"
-    [ -n "$head" ] || die "cannot read main's HEAD from the GitHub API (empty answer)"
-    list="$(gh api "repos/${GH_REPO}/commits?sha=main&per_page=100" --jq '.[].sha' 2>/dev/null)" \
-        || die "cannot list main's recent commits from the GitHub API"
+# resolve_anchored_run <os> <ref> <head sha> <workflow path> <event>
+#                      <artifact retention days> <hint for an empty result> <label>
+resolve_anchored_run() {
+    local os="$1" ref="$2" head="$3" wf_path="$4" event="$5" days="$6" hint="$7" label="$8"
+    local arch name list order sha line run_id run_status job art
+    local probes=0 builds=0 passed=0 head_reason="" expired_id="" expired_sha=""
+    ANCHORED_RUN_ID="" ANCHORED_RUN_SHA="" ANCHORED_PASSED=0 ANCHORED_HEAD_REASON=""
+    read -r _ arch <<<"$(host_os_arch)"
+    name="proxd-${os}-${arch}"
+    list="$(gh api "repos/${GH_REPO}/commits?sha=${ref}&per_page=100" --jq '.[].sha' 2>/dev/null)" \
+        || die "cannot list ${label}'s recent commits from the GitHub API"
     # HEAD first (the listing can lag it), then the listing minus HEAD.
     order="$(printf '%s\n%s\n' "$head" "$list" | awk 'NF && !seen[$0]++')"
     while read -r sha; do
@@ -482,11 +498,11 @@ resolve_latest_run() {
         [ "$probes" -le "$LATEST_PROBE_MAX" ] || break
         # Other workflows share the endpoint; a green CI run may be beyond
         # its first page. A failed later page is still an API error.
-        line="$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${sha}&event=push&branch=main" \
-            --jq '.workflow_runs[] | select(.path == ".github/workflows/ci.yml") | [.id, .status, (.conclusion // "")] | @tsv' --paginate 2>/dev/null)" \
-            || die "cannot read the CI runs for main commit ${sha:0:7} from the GitHub API"
+        line="$(gh api "repos/${GH_REPO}/actions/runs?head_sha=${sha}&event=${event}&branch=${ref}" \
+            --jq ".workflow_runs[] | select(.path == \"${wf_path}\") | [.id, .status, (.conclusion // \"\")] | @tsv" --paginate 2>/dev/null)" \
+            || die "cannot read the CI runs for ${label} commit ${sha:0:7} from the GitHub API"
         if [ -z "$line" ]; then
-            if [ "$sha" = "$head" ]; then head_reason="no push run registered yet"; fi
+            if [ "$sha" = "$head" ]; then head_reason="no ${event} run registered yet"; fi
             continue
         fi
         builds=$((builds + 1))
@@ -498,9 +514,22 @@ resolve_latest_run() {
                 --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | (.conclusion // \"\")" 2>/dev/null)" \
                 || die "cannot read the jobs of run ${run_id} from the GitHub API"
             if [ "$job" = success ]; then
-                LATEST_RUN_ID="$run_id"
-                LATEST_RUN_SHA="$sha"
-                break
+                # Bundles can be beyond page one; a failed later page must
+                # remain an API error rather than a skip to an older commit.
+                art="$(gh api "repos/${GH_REPO}/actions/runs/${run_id}/artifacts?per_page=100" \
+                    --jq ".artifacts[] | select(.name == \"${name}\") | (.expired | tostring)" --paginate 2>/dev/null)" \
+                    || die "cannot read the artifacts of run ${run_id} from the GitHub API"
+                if printf '%s\n' "$art" | grep -qx false; then
+                    ANCHORED_RUN_ID="$run_id"
+                    ANCHORED_RUN_SHA="$sha"
+                    break
+                fi
+                if [ -z "$expired_id" ]; then expired_id="$run_id"; expired_sha="$sha"; fi
+                passed=$((passed + 1))
+                if [ "$sha" = "$head" ]; then
+                    head_reason="run ${run_id}: ${name} has expired or was never uploaded"
+                fi
+                continue
             fi
             passed=$((passed + 1))
             if [ "$sha" = "$head" ]; then
@@ -511,18 +540,61 @@ resolve_latest_run() {
                 fi
             fi
         done <<<"$line"
-        if [ -n "$LATEST_RUN_ID" ]; then break; fi
+        if [ -n "$ANCHORED_RUN_ID" ]; then break; fi
         if [ "$builds" -ge "$LATEST_WALK_MAX" ]; then break; fi
     done <<<"$order"
-    [ -n "$LATEST_RUN_ID" ] \
-        || die "no successful proxd-artifact-${os} job within ${LATEST_WALK_MAX} main CI push commits and ${LATEST_PROBE_MAX} total commit probes (artifacts expire after 14 days; a new platform lane may not have published one yet)"
-    local back=""
-    if [ "$passed" -gt 0 ]; then back="; passed over ${passed} non-green main build(s)"; fi
+    if [ -z "$ANCHORED_RUN_ID" ] && [ -n "$expired_id" ]; then
+        die "the newest ${label} build with a successful proxd-artifact-${os} job, ${expired_sha:0:7} (run ${expired_id}), has no live bundle: its ${name} artifact has expired, and nothing newer is bundled (artifacts expire after ${days} days; ${hint})"
+    fi
+    [ -n "$ANCHORED_RUN_ID" ] \
+        || die "no successful proxd-artifact-${os} job within ${LATEST_WALK_MAX} ${label} commits with a ${event} run and ${LATEST_PROBE_MAX} total commit probes (artifacts expire after ${days} days; ${hint})"
+    ANCHORED_PASSED="$passed"
+    ANCHORED_HEAD_REASON="$head_reason"
+}
+
+resolve_latest_run() {
+    local os="$1" head back=""
+    LATEST_RUN_ID="" LATEST_RUN_SHA=""
+    head="$(gh api "repos/${GH_REPO}/commits/main" --jq .sha 2>/dev/null)" \
+        || die "cannot read main's HEAD from the GitHub API (no network, or no access to $GH_REPO)"
+    [ -n "$head" ] || die "cannot read main's HEAD from the GitHub API (empty answer)"
+    resolve_anchored_run "$os" main "$head" .github/workflows/ci.yml push 14 \
+        "a new platform lane may not have published one yet" main
+    LATEST_RUN_ID="$ANCHORED_RUN_ID"
+    LATEST_RUN_SHA="$ANCHORED_RUN_SHA"
+    if [ "$ANCHORED_PASSED" -gt 0 ]; then back="; passed over ${ANCHORED_PASSED} non-green main build(s)"; fi
     if [ "$LATEST_RUN_SHA" = "$head" ]; then
         info "resolved main HEAD ${head:0:7} -> run ${LATEST_RUN_ID}"
     else
-        info "main HEAD ${head:0:7} has no green proxd-artifact-${os} (${head_reason:-no push run in the commits walked}); installing the newest green, ${LATEST_RUN_SHA:0:7} (run ${LATEST_RUN_ID})${back}"
+        info "main HEAD ${head:0:7} has no green proxd-artifact-${os} (${ANCHORED_HEAD_REASON:-no push run in the commits walked}); installing the newest green, ${LATEST_RUN_SHA:0:7} (run ${LATEST_RUN_ID})${back}"
     fi
+}
+
+# `branch:<name>`: the newest commit on the branch with a live bundle from a
+# branch-bundles.yml dispatch. HEAD is often NEWER than the last dispatched
+# commit (the workflow is dispatch-only), so a HEAD without a bundle is a
+# warning that names both commits, never a silent older pick. A rebase or
+# force-push after dispatching, or a deleted branch, leaves the dispatched sha
+# off the branch: that dies with the `--from run:<id>` way out, and there is no
+# fallback to `gh run list`.
+resolve_branch_run() {
+    local os="$1" branch="$2" head hint skipped=""
+    # Spliced raw into API paths and query strings (no jq on a bare host to
+    # percent-encode it), so refuse what would change their meaning.
+    case "$branch" in
+        *[!A-Za-z0-9._/-]*) die "branch name '$branch' has characters this lane will not put in a GitHub API path (allowed: letters, digits, . _ / -); dispatch from it and use --from run:<id>" ;;
+    esac
+    hint="dispatch one with: gh workflow run $BB_WORKFLOW_FILE --ref $branch; if you rebased or force-pushed after dispatching, or the branch was deleted, the bundled commit is no longer on the branch: use --from run:<id>"
+    head="$(gh api "repos/${GH_REPO}/branches/${branch}" --jq .commit.sha 2>/dev/null)" \
+        || die "cannot read branch '$branch' from the GitHub API (no network, no access to $GH_REPO, or the branch was deleted): for a bundle dispatched from a deleted branch use --from run:<id>"
+    [ -n "$head" ] || die "cannot read branch '$branch' from the GitHub API (empty answer)"
+    resolve_anchored_run "$os" "$branch" "$head" ".github/workflows/$BB_WORKFLOW_FILE" workflow_dispatch 7 \
+        "$hint" "branch '$branch'"
+    if [ "$ANCHORED_PASSED" -gt 0 ]; then skipped=", ${ANCHORED_PASSED} run(s) without a live bundle passed over"; fi
+    if [ "$ANCHORED_RUN_SHA" != "$head" ]; then
+        warn "branch '$branch' HEAD ${head:0:7} has no bundle for this platform (${ANCHORED_HEAD_REASON:-it was never dispatched, or the dispatch is not registered yet}); using the newest bundled commit ${ANCHORED_RUN_SHA:0:7} (run ${ANCHORED_RUN_ID})${skipped}"
+    fi
+    info "resolved branch:$branch -> run:$ANCHORED_RUN_ID"
 }
 
 # Download a bundle from GitHub. `latest` takes the newest successful
@@ -553,29 +625,18 @@ fetch_artifact() {
         *) ARTIFACT_TAG="$ref" ;;
     esac
     if [ "${ref#branch:}" != "$ref" ]; then
-        # branch:<name> is sugar over run:<id>: resolve the newest
-        # branch-bundles run on that branch whose job for THIS platform
-        # succeeded, then continue exactly as run:. Resolution happens BEFORE
-        # the ack check downstream, so the operator always acks a concrete
-        # run id, never a class of runs. Same exact-name / completed-not-
-        # success posture as `latest` below.
+        # branch:<name> is sugar over run:<id>: resolve the newest commit on
+        # the branch with a live bundle for THIS platform (resolve_branch_run),
+        # then continue exactly as run:. Resolution happens BEFORE the ack check
+        # downstream, so the operator always acks a concrete run id, never a
+        # class of runs; the run: arm re-checks the workflow, the job and the
+        # manifest-vs-run-headSha binding, so this lane adds no binding of its
+        # own.
         local bb_branch="${ref#branch:}"
         [ -n "$bb_branch" ] || die "branch: needs a branch name"
-        info "resolving the newest $BB_WORKFLOW_FILE run on '$bb_branch' with a successful proxd-artifact-${os} job..."
-        # `|| true`: under pipefail a gh failure (no such workflow yet, no
-        # network) would abort the substitution and exit with NO diagnostic;
-        # an empty run_id falls through to the die below instead.
-        run_id="$(gh run list --repo "$GH_REPO" --workflow "$BB_WORKFLOW_FILE" --branch "$bb_branch" \
-            --status completed --limit 20 --json databaseId --jq '.[].databaseId' 2>/dev/null \
-            | while read -r id; do
-                  if gh run view "$id" --repo "$GH_REPO" --json jobs \
-                       --jq ".jobs[] | select(.name == \"proxd-artifact-${os}\") | .conclusion" 2>/dev/null \
-                       | grep -qx "success"; then
-                      echo "$id"; break
-                  fi
-              done || true)"
-        [ -n "$run_id" ] || die "no completed $BB_WORKFLOW_FILE run on '$bb_branch' has a successful proxd-artifact-${os} job (branch bundles expire after 7 days; dispatch one with: gh workflow run $BB_WORKFLOW_FILE --ref $bb_branch)"
-        info "resolved branch:$bb_branch -> run:$run_id"
+        info "resolving the newest $BB_WORKFLOW_FILE bundle on '$bb_branch' with a successful proxd-artifact-${os} job..."
+        resolve_branch_run "$os" "$bb_branch"
+        run_id="$ANCHORED_RUN_ID"
         ref="run:$run_id"
     fi
     if [ "${ref#run:}" != "$ref" ]; then
@@ -1563,8 +1624,9 @@ Usage: tools/selfhost/selfhost <command> [args]
       <path>         a bundle tarball already on disk
       run:<id>       an UNATTESTED bundle from a branch-bundles.yml dispatch
                      (requires --accept-unattested, every invocation)
-      branch:<name>  newest successful branch-bundles.yml run on that branch,
-                     then as run:<id>
+      branch:<name>  newest commit on that branch with a live branch-bundles.yml
+                     bundle (resolved from commits, not the run listing; warns
+                     when HEAD itself was never bundled), then as run:<id>
   --tag <tag> pairs with a local <path> to say the file came from that RELEASE.
   Without it a local file is checked against ci.yml@main and a release asset is
   correctly rejected. Ignored (with a warning) for latest, run:, branch:, and

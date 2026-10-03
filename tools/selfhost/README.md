@@ -160,7 +160,7 @@ selfhost update --from latest              # newest green ci.yml bundle from mai
 selfhost update --from v0.24.1             # the bundle attached to that release
 selfhost update --from ./proxd-linux-x86_64-abc1234.tar.zst
 selfhost update --from run:12345678 --accept-unattested     # a branch-bundles run
-selfhost update --from branch:feat/x --accept-unattested    # newest run on that branch
+selfhost update --from branch:feat/x --accept-unattested    # newest bundled commit on that branch
 ```
 
 This exists because building on the target host is not free. `selfhost update`
@@ -180,8 +180,8 @@ which includes the prepended HEAD. The first success wins. If HEAD itself has no
 build for this platform (still building, failed, or its run not registered
 yet) it says so and installs the newest green one, naming how many builds it
 passed over. An API error stops the install; it is never read as "no run". The
-attested manifest must name the commit it resolved. (The `branch:` lane still
-uses the run listing: `docs/future/0191`.) The budgets are not a time
+attested manifest must name the commit it resolved. (`branch:` walks the same
+way: see "How `branch:` picks a build" below.) The budgets are not a time
 window; a green main build outside either limit requires an explicit source
 or a later update after a newer main build succeeds.
 
@@ -263,6 +263,19 @@ The honest posture is "unattested test build, operator-acked":
   cryptographic — exactly the trust the operator exercised by dispatching
   the run). Steps 2 and 3 run unchanged; the downgrade check in step 5 applies
   only to attested bundles.
+- **How `branch:` picks a build.** Through the same commit walker as `latest`
+  (never `gh run list`, `docs/future/0191`): the branch's head from
+  `branches/<name>`, then its commits, HEAD first, asking each for its
+  `branch-bundles.yml` `workflow_dispatch` run on that branch. The first commit
+  whose run has a successful `proxd-artifact-<os>` job **and a live artifact**
+  wins (branch bundles expire after 7 days, so an expired one is skipped, not
+  downloaded). The workflow is dispatch-only, so HEAD is often newer than the
+  last bundled commit: that prints a warning naming both and installs the
+  bundled one, and the ack names the concrete run id. A rebase or force-push
+  after dispatching, or a deleted branch, leaves the dispatched commit off the
+  branch, so nothing resolves and the error points at `--from run:<id>`
+  (there is no fallback to the listing). Branch names are limited to
+  `[A-Za-z0-9._/-]`.
 - By default, `latest` and release tags require provenance from
   `ci.yml`+main / `release.yml`+tag and verify attestation fail-closed. The
   `SELFHOST_ALLOW_UNATTESTED=1` override skips those checks; it is intended
