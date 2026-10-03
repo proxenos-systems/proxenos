@@ -24,7 +24,7 @@ name: cache-cleanup
 # runs save nothing: ci.yml's `save-if`.)
 #
 # Deleting on close is the fix that matches the actual lifetime: the budget
-# becomes (open PRs x their caches) + main's producers, instead of growing with
+# becomes (open PRs x their caches) + main's caches, instead of growing with
 # every PR the repository has ever had.
 #
 # Failure here is never a merge blocker — the PR is already closed and the
