@@ -41,8 +41,9 @@
 # Exit: 0 green · 1 lint or gate red (beats 75 and 3) · 75 the fleet box was
 # busy (passed through; beats 3) · 3 a conflict predicted · 2 usage, a refused
 # PR (draft, not OPEN, not based on main, head moved), or a merge that failed
-# without a conflict. On 0 the worktree is removed with `git worktree remove`
-# unless --keep; otherwise it is kept and its path printed.
+# without a conflict. On 0 or 3 the worktree is removed with `git worktree remove`
+# unless --keep (exit 3 prints each MECHANICAL step commit as `git show <sha>`);
+# every other exit keeps it and prints its path.
 #
 # Before any merge, refuse configured merge drivers and attributes outside
 # default/-merge, text and binary in the base or any pinned head (also union).
@@ -489,8 +490,22 @@ case "$rc" in
 esac
 echo "verdict   exit ${rc} — ${verdict}"
 
-if [ "$rc" = 0 ] && [ "$keep" = 0 ]; then
-  if rg worktree remove "$wt"; then echo "worktree  removed"
+if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && [ "$keep" = 0 ]; then
+  # Once removal starts, finish cleanup and its report with the verdict status.
+  # A late signal must not claim exit 130 and a kept worktree after deletion.
+  trap '' INT TERM HUP
+  if rg worktree remove "$wt"; then
+    echo "worktree  removed"
+    if [ "$rc" = 3 ]; then
+      resolved=0
+      for i in "${!prs[@]}"; do
+        [ "${classes[$i]}" = MECHANICAL ] || continue
+        echo "resolution: #${prs[$i]}  git show ${steps[$i]}"
+        resolved=1
+      done
+      [ "$resolved" = 0 ] \
+        || echo "            (unreachable now: git gc prunes them in about two weeks; --keep keeps the worktree)"
+    fi
   else echo "worktree  kept at ${wt} (git worktree remove refused it)"; fi
 else
   echo "worktree  kept at ${wt} (remove with: git worktree remove ${wt})"
