@@ -19,6 +19,11 @@ def main():
     step = workflow.split("  fuzz:\n", 1)[1].split("      - id: filter\n", 1)[1]
     script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("      - name:", 1)[0])
     failures = 0
+    # Fixtures supply BASE_SHA themselves; pin the Actions binding separately.
+    header = step.split("        run: |\n", 1)[0]
+    env_ok = "        env:\n          BASE_SHA: ${{ github.event.merge_group.base_sha }}\n" in header
+    print(f"{'PASS' if env_ok else 'FAIL'}  ci-filter-queue-base-env")
+    failures += int(not env_ok)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         git = root / "git"

@@ -139,6 +139,12 @@ def structure(text, all_jobs):
     others = [p.name for p in WORKFLOW.parent.glob("*.y*ml")
               if p != WORKFLOW and re.search(r"^  ci-gate:$|^    name: ci-gate$", p.read_text(), re.M)]
     check("gate-name-unique", not others, f"also in {others}")
+    # Running the extracted body cannot see a step guard or a removed CI call.
+    verdict = step(gate, "- name: Verdict over every gate job")
+    check("gate-verdict-unconditional", not re.search(r"^        if:", verdict, re.M), verdict[:300])
+    hooks = all_jobs["agent-hooks"]
+    check("agent-hooks-gate-table-wired", "      - name: ci-gate table (scripts/ci-gate-table.py)\n"
+          "        run: python3 scripts/ci-gate-table.py\n" in hooks)
 
     # The triggers: the queue's run, beside the PR and main-push runs.
     triggers = text.split("\non:\n", 1)[1].split("\n\n", 1)[0]
@@ -246,7 +252,7 @@ if args[1].startswith(repo + "workflows/ci.yml/runs?"):
 elif jobs:
     body = case.get("jobs", {}).get(jobs.group(1), {"total_count": 0, "jobs": []})
     if isinstance(body, list):  # one job list per attempt; filter=latest keeps the last
-        picked = body[-1:] if "filter=latest" in jobs.group(2).split("&") else body
+        picked = body if "filter=all" in jobs.group(2).split("&") else body[-1:]
         body = {"jobs": [job for attempt in picked for job in attempt]}
 else:
     sys.exit(99)
@@ -336,6 +342,15 @@ def preflight_rows(all_jobs, root):
     runs_url = f"api repos/{REPO}/actions/workflows/ci.yml/runs?event=merge_group&head_sha={differs}&per_page=100"
     jobs_url = f"api repos/{REPO}/actions/runs/101/jobs?filter=latest&per_page=100"
     green = {"runs": runs(run(101, differs)), "jobs": {"101": jobs_of(job(101, name="linux"), job(101))}}
+
+    # GitHub defaults an omitted jobs filter to latest, not all attempts.
+    fixture.write_text(json.dumps({"jobs": {"101": [[job(101, "failure")], [job(101)]]}}))
+    calls.write_text("")
+    filter_env = dict(env, GH_CASE=str(fixture), GH_LOG=str(calls), REPO=REPO)
+    response = subprocess.run([str(bin_dir / "gh"), "api", jobs_url.removeprefix("api ").replace("filter=latest&", "")],
+                              env=filter_env, capture_output=True, text=True)
+    check("preflight-jobs-default-filter-latest", response.returncode == 0
+          and json.loads(response.stdout)["jobs"] == [job(101)], response.stdout + response.stderr)
 
     row("pull-request-runs", True, differs, event="pull_request", gh_calls=[])
     row("merge-group-runs", True, differs, event="merge_group", gh_calls=[])
