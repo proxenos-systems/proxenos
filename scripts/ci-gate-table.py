@@ -57,8 +57,8 @@ def check(name, ok, detail=""):
 def jobs(text):
     """Job id -> its block, split on the two-space job keys under `jobs:`."""
     body = text.split("\njobs:\n", 1)[1]
-    parts = re.split(r"^  ([a-z0-9_-]+):\n", body, flags=re.M)
-    return dict(zip(parts[1::2], parts[2::2]))
+    parts = re.split(r"^  (['\"]?[A-Za-z_][A-Za-z0-9_-]*['\"]?):[^\n]*\n", body, flags=re.M)
+    return {key.strip("'\""): block for key, block in zip(parts[1::2], parts[2::2])}
 
 
 def job_key(block, key):
@@ -78,6 +78,11 @@ def step(block, marker):
     start = block.index(marker)
     following = block.find("\n      - ", start)
     return block[start:] if following == -1 else block[start:following + 1]
+
+
+def cache_steps(block):
+    for match in re.finditer(r"^      - uses: Swatinem/rust-cache@", block, re.M):
+        yield step(block[match.start():], "- uses: Swatinem/rust-cache@")
 
 
 def run_script(step_text):
@@ -111,6 +116,10 @@ def needs_json(run="true", **results):
 
 
 def structure(text, all_jobs):
+    check("jobs-valid-uppercase-id", set(jobs("\njobs:\n  linux:\n    runs-on: ubuntu-latest\n"
+          "  Audit: # another lane\n    runs-on: ubuntu-latest\n"
+          "  'Quoted':\n    runs-on: ubuntu-latest\n"
+          '  "AlsoQuoted":\n    runs-on: ubuntu-latest\n')) == {"linux", "Audit", "Quoted", "AlsoQuoted"})
     gate = all_jobs["ci-gate"]
     # Completeness, producer gating, the exact name.
     expected = set(all_jobs) - {"ci-gate"} - PRODUCERS
@@ -171,10 +180,12 @@ def structure(text, all_jobs):
     check("guard-guest-image-unconditional", job_key(all_jobs["guest-image-firecracker"], "if") is None)
 
     # Queue runs restore main's caches and write none; producers are untouched.
+    repeated = ("      - uses: Swatinem/rust-cache@v2\n        with:\n          " + SAVE_IF + "\n"
+                "      - uses: Swatinem/rust-cache@v2\n        with:\n          save-if: true\n")
+    check("cache-scan-each-occurrence", [SAVE_IF in cache for cache in cache_steps(repeated)] == [True, False])
     for name in NEEDS:
         block = all_jobs[name]
-        for match in re.finditer(r"^      - uses: Swatinem/rust-cache@", block, re.M):
-            cache = step(block, block[match.start() + 6:block.index("\n", match.start())])
+        for cache in cache_steps(block):
             check(f"cache-{name}-no-queue-save", SAVE_IF in cache, cache)
 
     # Preflight's lookup needs actions: read, and job-level permissions
