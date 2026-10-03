@@ -395,6 +395,17 @@ def preflight_rows(all_jobs, root):
             gh={"runs": runs(run(101, differs)), "jobs": {"101": body}})
     row("runs-malformed-attempt-runs", True, differs, warns=True,
         gh={"runs": runs(dict(run(101, differs), run_attempt="1;x")), "jobs": {"101": jobs_of(job(101))}})
+    for label, attempt in (("null", None), ("zero", 0), ("negative", -1), ("fractional", 1.5)):
+        row(f"runs-{label}-attempt-runs", True, differs, warns=True,
+            gh={"runs": runs(run(101, differs, attempt=attempt)),
+                "jobs": {"101": jobs_of(job(101, attempt=attempt))}})
+    missing_run, missing_job = run(101, differs), job(101)
+    del missing_run["run_attempt"]
+    del missing_job["run_attempt"]
+    row("runs-missing-attempt-runs", True, differs, warns=True,
+        gh={"runs": runs(missing_run), "jobs": {"101": jobs_of(missing_job)}})
+    row("runs-string-id-runs", True, differs, warns=True,
+        gh={"runs": runs(dict(run(101, differs), id="101")), "jobs": {"101": jobs_of(job(101))}})
 
 
 DIRECTIVES = ("[skip ci]", "[ci skip]", "[no ci]", "[skip actions]", "[actions skip]")

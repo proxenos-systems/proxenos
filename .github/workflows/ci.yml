@@ -151,7 +151,11 @@ jobs:
             echo "::warning::cannot list merge_group runs for $SHA"
           elif ! ids="$(jq -r --arg sha "$SHA" '.workflow_runs[]
                 | select(.path == ".github/workflows/ci.yml" and .event == "merge_group" and .head_sha == $sha)
-                | "\(.id) \(.run_attempt)"' <<<"$runs")"; then
+                # Missing attempts must not compare equal to missing job metadata.
+                | if ([.id, .run_attempt] | all(
+                    if type == "number" then . > 0 and . == floor else false end))
+                  then "\(.id) \(.run_attempt)"
+                  else error("invalid merge_group run id or attempt") end' <<<"$runs")"; then
             echo "::warning::unparseable merge_group run list for $SHA"
           else
             while read -r id attempt; do
