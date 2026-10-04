@@ -369,3 +369,12 @@ for (const sameBytes of [false, true]) {
     assert.equal(snapshot(dir), before);
   });
 }
+
+test('assemble: HTML comment example is not an insertion point', (t) => {
+  const dir = fixture(t);
+  const intro = HEAD + '<!--\n## 0.0.0 — example\n-->\n\n';
+  mergePr(dir, 91, { 'CHANGELOG.md': intro + OLD, 'changelog.d/x.md': frag('Fixed', 'X.') });
+  const r = run(dir, 'assemble', '0.2.0', '2026-10-05');
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8').startsWith(intro + '## 0.2.0 —'));
+});

@@ -52,6 +52,7 @@ const GREEN = [
   ['a literal-string package version', { cargo: CARGO.replace('"0.2.0"', "'0.2.0'") }],
   ['a package version at EOF', { cargo: '[workspace.package]\nversion = "0.2.0"' }],
   ['fenced heading examples', { changelog: '```md\n## Unreleased\n```\n\n' + CHANGELOG }],
+  ['commented heading examples', { changelog: '<!--\n## Unreleased\n-->\n\n<!-- one line -->\n' + CHANGELOG }],
   ['tilde and longer fences', { changelog: '  ~~~~md\n## Unreleased\n~~~\n## Unreleased\n~~~~\n\n' + CHANGELOG }],
   ['an indented version heading', { changelog: CHANGELOG.replace('## 0.2.0', '  ## 0.2.0') }],
 ];
@@ -64,6 +65,7 @@ const RED = [
   ['## Unreleased', { changelog: CHANGELOG.replace('## 0.2.0', '## Unreleased\n\n## 0.2.0') }, 'CHANGELOG.md', 5, /no `## Unreleased` section/],
   ['an indented Unreleased heading', { changelog: CHANGELOG.replace('## 0.2.0', '  ## Unreleased\n\n## 0.2.0') }, 'CHANGELOG.md', 5, /no `## Unreleased` section/],
   ['a fenced version is not a release section', { changelog: '```md\n' + CHANGELOG + '```\n' }, 'CHANGELOG.md', 0, /no `## 0\.2\.0 — <date>`/],
+  ['a commented version is not a release section', { changelog: '<!--\n' + CHANGELOG + '-->\n' }, 'CHANGELOG.md', 0, /no `## 0\.2\.0 — <date>`/],
   ['## unreleased, any case', { changelog: CHANGELOG.replace('## 0.2.0', '##  unreleased\n\n## 0.2.0') }, 'CHANGELOG.md', 5, /no `## Unreleased`/],
   ['an Unreleased heading under CRLF', { changelog: CHANGELOG.replace('## 0.2.0', '## Unreleased\n\n## 0.2.0').replaceAll('\n', '\r\n') }, 'CHANGELOG.md', 5, /Unreleased/],
   ['the workspace version has no section', { cargo: CARGO.replace('0.2.0', '0.2.1') }, 'CHANGELOG.md', 0, /no `## 0\.2\.1 — <date>` section .* assemble 0\.2\.1/],

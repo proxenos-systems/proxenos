@@ -95,15 +95,20 @@ function fragmentNames(root) {
   return names.filter((n) => n !== 'README.md').sort();
 }
 
-// Heading examples inside fenced code are not release sections. Keep source
+// Heading examples inside fences or HTML comments are not sections. Keep source
 // line numbers for both lint diagnostics and insertion without rewriting prose.
 function changelogHeadings(lines) {
   const headings = [];
   let fence = null;
+  let comment = false;
   lines.forEach((raw, line) => {
     const text = raw.replace(/\r$/, '');
     if (fence) {
       if (new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`).test(text)) fence = null;
+      return;
+    }
+    if (comment || /^ {0,3}<!--/.test(text)) {
+      comment = !text.includes('-->');
       return;
     }
     const opening = text.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
