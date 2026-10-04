@@ -7,7 +7,7 @@ This directory is the whole mechanism: one zero-dep ESM script (runs under
 header grammar** the lint enforces.
 
 ```
-node tools/tracker/tracker.mjs lint     # schemas + index freshness + citations (CI: docs-tracker)
+node tools/tracker/tracker.mjs lint     # schemas + index freshness + citations + shape + changelog (CI: docs-tracker)
 node tools/tracker/tracker.mjs cite     # the citation checks alone (they also run inside lint)
 node tools/tracker/tracker.mjs index    # regenerate the README index regions in place
 node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
@@ -149,10 +149,22 @@ treat a phase that lowers it as having traded an assertion for a green.
 nonblank lines, including lazy continuations, continued paragraphs, and nested
 content. Fenced examples cannot introduce headings or terminate the checklist;
 LF and CRLF are equivalent. It checks shape, never a byte budget.
-`lint` then runs two fixture suites and fails if either fails (so CI's
+`lint` then runs three fixture suites and fails if any fails (so CI's
 `docs-tracker` job runs them; it needs `node` and `python3`):
-`node --test tools/tracker/shape.test.mjs` (this check's boundaries) and
+`node --test tools/tracker/shape.test.mjs` (this check's boundaries),
+`node --test tools/tracker/changelog.test.mjs` (the next section's) and
 `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
+
+## CHANGELOG fragments (`lint`)
+
+`lint` also runs `lintChangelog` from `tools/release/changelog.mjs` (the
+format is [`changelog.d/README.md`](../../changelog.d/README.md)): every file in
+`changelog.d/` but its README is a `<slug>.md` fragment that parses, with a
+known section; `CHANGELOG.md` has no `## Unreleased` heading; and the
+`[workspace.package]` version in `Cargo.toml` has its `## <version>` section,
+so a bump that skipped `assemble` is red. All three read the tree alone, so
+they need no diff and run wherever `lint` runs, `tools/fleet/wave-preview`
+included.
 
 ## Generated index regions
 

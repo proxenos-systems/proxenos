@@ -91,8 +91,10 @@ function fragmentNames(root) {
   return names.filter((n) => n !== 'README.md').sort();
 }
 
-// Tree-level: every fragment parses, and CHANGELOG.md has no `## Unreleased`
-// heading (the one line every PR used to insert under — the collision point).
+// Tree-level: every fragment parses; CHANGELOG.md has no `## Unreleased`
+// heading (the one line every PR used to insert under — the collision point);
+// and the workspace version has its section, so a bump that skipped
+// `assemble` is red rather than leaving its fragments to the next version.
 export function lintChangelog(root, findings) {
   for (const name of fragmentNames(root)) {
     const rel = `${FRAGMENT_DIR}/${name}`;
@@ -110,6 +112,15 @@ export function lintChangelog(root, findings) {
         msg: `no \`## Unreleased\` section: a change adds a ${FRAGMENT_DIR}/<slug>.md fragment (${FRAGMENT_DIR}/README.md)` });
     }
   });
+  const cargo = readFileSync(path.join(root, 'Cargo.toml'), 'utf8').replace(/\r\n/g, '\n');
+  const pkg = cargo.match(/^\[workspace\.package\]\n((?:(?!\[).*\n?)*)/m);
+  const version = pkg?.[1].match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+  if (!version) {
+    findings.push({ rel: 'Cargo.toml', line: 0, msg: 'no `[workspace.package]` version to check CHANGELOG.md against' });
+  } else if (!lines.some((l) => l === `## ${version}` || l.startsWith(`## ${version} `))) {
+    findings.push({ rel: 'CHANGELOG.md', line: 0,
+      msg: `no \`## ${version} — <date>\` section for the workspace version: the bump commit runs \`node tools/release/changelog.mjs assemble ${version} <date>\`` });
+  }
 }
 
 // --- git ----------------------------------------------------------------------
