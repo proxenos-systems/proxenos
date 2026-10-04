@@ -4,27 +4,12 @@ Notable changes to Proxenos, newest first. The workspace follows SemVer and is
 pre-`1.0`: a phase close bumps the minor, and patches carry fixes between
 closes ([`docs/versioning.md`](docs/versioning.md)).
 
-**Maintenance.** A user-visible change adds its entry under **Unreleased** in
-the commit that makes it: what changed, and what an operator has to do about
-it. The commit that bumps the workspace version moves those entries under a new
-`## <version> — <date>` heading.
-
-## Unreleased
-
-### Fixed
-
-- **`selfhost update --from branch:<name>` now resolves from the branch's
-  commits, not GitHub's stale run listing.** It checks every artifact page,
-  skips expired bundles and warns when HEAD was never dispatched. For a deleted
-  or rebased branch, use `--from run:<id>`.
-  ([#493](https://github.com/proxenos-systems/proxenos/pull/493))
-- **`selfhost update --from latest` no longer trusts GitHub's stale run
-  listing.** It now takes the newest main commit with a green
-  `proxd-artifact-<os>` push build, and a `diverged` running build installs
-  with a warning. An older installed updater keeps its old resolver: for the
-  first update, run `tools/selfhost/selfhost update --from latest` from a
-  checkout containing this fix.
-  ([#490](https://github.com/proxenos-systems/proxenos/pull/490))
+**Maintenance.** A user-visible change adds one fragment,
+`changelog.d/<slug>.md`, in the commit that makes it: what changed, and what an
+operator has to do about it ([`changelog.d/README.md`](changelog.d/README.md)).
+There is no Unreleased section. The commit that bumps the workspace version
+runs `node tools/release/changelog.mjs assemble <version> <date>`, which moves
+the fragments under a new `## <version> — <date>` heading with their PR links.
 
 ## 0.28.2 — 2026-10-02
 

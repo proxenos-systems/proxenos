@@ -12,6 +12,8 @@
 //   index   regenerate the README index tables in place, between the
 //           `<!-- tracker:index:begin -->` / `<!-- tracker:index:end -->`
 //           markers. The prose around the region stays hand-written.
+//           Also: the CLAUDE.md checklist shape, and the CHANGELOG fragments
+//           (tools/release/changelog.mjs `lintChangelog`).
 //   sync    reconcile GitHub issues to the docs (one issue per doc, identity
 //           via a body marker, one-way — manual issue edits are drift and get
 //           reverted). Runs from tracker.yml on pushes to main + a daily cron.
@@ -27,6 +29,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import process from 'node:process';
+import { FRAGMENT_DIR, lintChangelog } from '../release/changelog.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
@@ -1127,10 +1130,12 @@ async function cmdLint() {
   }
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);
+  lintChangelog(REPO_ROOT, findings);
   // The shape and context-footprint fixtures ride this command so the CI
   // docs-tracker job runs them; output is shown only when one fails.
   for (const [cmd, args] of [
     ['node', ['--test', 'tools/tracker/shape.test.mjs']],
+    ['node', ['--test', 'tools/tracker/changelog.test.mjs']],
     ['python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tools/context-footprint', '-p', 'test_*.py']],
   ]) {
     try {
@@ -1142,13 +1147,15 @@ async function cmdLint() {
   }
   if (findings.length > 0) {
     report(findings);
-    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, cite, claude-md shape`);
+    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, cite, claude-md shape, changelog`);
     process.exit(1);
   }
   console.log(`tracker lint: OK (${total} docs across ${SCOPES.join(', ')})`);
   console.log(`tracker cite: OK (${citeSummary(cite)})`);
   console.log('tracker claude-md shape: OK');
-  console.log('tracker fixtures: OK (shape.test.mjs, tools/context-footprint/test_*.py)');
+  const fragments = (await readdir(path.join(REPO_ROOT, FRAGMENT_DIR)).catch(() => [])).filter((n) => n !== 'README.md');
+  console.log(`tracker changelog: OK (${fragments.length} fragment(s) in ${FRAGMENT_DIR}/)`);
+  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, tools/context-footprint/test_*.py)');
 }
 
 async function cmdCite() {

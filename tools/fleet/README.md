@@ -220,6 +220,8 @@ keeps the PR so the gate still sees its code:
   whose hunks all sit inside the `tracker:index` block (resolved by `tracker.mjs
   index`), or `CHANGELOG.md` whose every diff3 hunk has an empty base (both sides
   added: a preview-only union, ours then theirs — never `merge=union`). Kept.
+  Changes now add `changelog.d/` fragments, so only a version bump edits
+  `CHANGELOG.md` and this case is rare.
   Classification requires complete diff3 hunks in regular files; binary conflicts,
   symlinks and ambiguous or unsupported marker syntax are EJECTED. CRLF hunks
   are supported.

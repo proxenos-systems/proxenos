@@ -29,9 +29,12 @@ Within `0.x`:
   bumps stay rare and land at natural release points.
 - Nothing in code reads the digits beyond monotonic ordering: the app updater and the
   Linux daemon-refresh guard need only "newer than"; `tools/selfhost` stamps builds by
-  git SHA. A bump therefore has exactly four obligations — stay monotonic, update the
-  CLAUDE.md citation in the same commit (see "CI lockstep"), leave the closing merge's
-  bundle producers green (below), and, at release time, match a `v<version>` git tag.
+  git SHA. A bump therefore has exactly five obligations — stay monotonic, update the
+  CLAUDE.md citation in the same commit (see "CI lockstep"), assemble the
+  `changelog.d/` fragments into the version's CHANGELOG section in the same commit
+  (`node tools/release/changelog.mjs assemble <version> <date>`; `tracker.mjs lint`
+  is red until that section exists), leave the closing merge's bundle producers
+  green (below), and, at release time, match a `v<version>` git tag.
 - **A version rev's close includes its artifacts** (rule added 2026-08-23). The three
   bundle producer chains (`proxd-artifact-linux`, `guest-image-macos` →
   `proxd-artifact-macos`, `guest-image-windows` → `proxd-artifact-windows`) run on
