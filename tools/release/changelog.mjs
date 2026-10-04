@@ -139,8 +139,9 @@ export function lintChangelog(root, findings) {
     }
   });
   const cargo = readFileSync(path.join(root, 'Cargo.toml'), 'utf8').replace(/\r\n/g, '\n');
-  const pkg = cargo.match(/^\[workspace\.package\]\n((?:(?!\[).*\n?)*)/m);
-  const version = pkg?.[1].match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+  const pkg = cargo.match(/^[ \t]*\[workspace\.package\][ \t]*(?:#[^\n]*)?(?:\n|$)((?:(?![ \t]*\[).*\n?)*)/m);
+  const literal = pkg?.[1].match(/^[ \t]*version[ \t]*=[ \t]*(?:"([^"\\]*)"|'([^']*)')[ \t]*(?:#.*)?$/m);
+  const version = literal?.[1] ?? literal?.[2];
   if (!version) {
     findings.push({ rel: 'Cargo.toml', line: 0, msg: 'no `[workspace.package]` version to check CHANGELOG.md against' });
   } else if (!headings.some(({ text }) => text === `## ${version}` || text.startsWith(`## ${version} `))) {
