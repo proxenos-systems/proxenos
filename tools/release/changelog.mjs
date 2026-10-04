@@ -186,7 +186,16 @@ function isAncestor(root, a, b) {
 // The PR that brought `rel` onto `ref`, or a reason it has none.
 function resolvePr(root, ref, chain, rel) {
   const adds = git(root, ['log', '--diff-filter=A', '--format=%H', ref, '--', rel]).stdout.split('\n').filter(Boolean);
-  if (adds.length === 0) return { reason: `not on ${ref} yet (added on this branch, or ${ref} needs a fetch)` };
+  const localAdd = git(root, ['log', '-1', '--diff-filter=A', '--format=%H', 'HEAD', '--', rel]).stdout.trim();
+  const onMain = git(root, ['rev-parse', '--verify', `${ref}:${rel}`], { allowFail: true });
+  const onHead = git(root, ['rev-parse', '--verify', `HEAD:${rel}`], { allowFail: true });
+  // A slug's old, already-released history must not identify a new fragment
+  // on this branch. Check its current blob AND its addition, even if the new
+  // incarnation happens to have identical bytes.
+  if (adds.length === 0 || adds[0] !== localAdd || onMain.status !== 0 || onHead.status !== 0
+      || onMain.stdout !== onHead.stdout) {
+    return { reason: `not on ${ref} yet (added on this branch, or ${ref} needs a fetch)` };
+  }
   const added = adds[0];
   // Containment is monotonic along the first-parent line: the first commit on
   // it that contains `added` is where `added` reached `ref`.
@@ -200,6 +209,11 @@ function resolvePr(root, ref, chain, rel) {
   const landed = chain[lo];
   if (landed === added) {
     return { reason: `added by ${added.slice(0, 12)}, committed on ${ref} directly rather than merged from a PR` };
+  }
+  // An `ours` merge contains the commit in ancestry, but can omit its tree.
+  // The ancestry search remains monotonic; that alone cannot name this PR.
+  if (git(root, ['cat-file', '-e', `${landed}:${rel}`], { allowFail: true }).status !== 0) {
+    return { reason: `landing merge ${landed.slice(0, 12)} does not contain ${rel}; add its canonical PR link by hand` };
   }
   const subject = git(root, ['log', '-1', '--format=%s', landed]).stdout.trim();
   const m = subject.match(/^Merge pull request #(\d+) from /);

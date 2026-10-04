@@ -63,10 +63,12 @@ why, when any of these hold:
 - the version already has a section or isn't newer than the newest one;
 - `CHANGELOG.md` or this directory has uncommitted changes;
 - a fragment has no PR to link: it isn't on `origin/main` yet, or it reached
-  `main` other than through a "Merge pull request #N" merge.
+  `main` other than through a "Merge pull request #N" merge, or that merge's
+  tree omitted the fragment (for example, an `ours` merge).
 
 For a fragment that reached `main` without a merge commit (a rebase, squash or
-direct push), add its link by hand as the entry's last line,
+direct push), or whose merge history is ambiguous, add its link by hand as the
+entry's last line,
 `  ([#N](https://github.com/proxenos-systems/proxenos/pull/N))`, commit it, and
 run `assemble` again.
 

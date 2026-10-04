@@ -292,3 +292,71 @@ for (const heading of ['## Earlier versions', '## 0.1.0']) {
     assert.equal(snapshot(dir), before);
   });
 }
+
+test('assemble: a reused slug only on a branch must not link its released predecessor', (t) => {
+  const dir = fixture(t);
+  mergePr(dir, 70, { 'changelog.d/x.md': frag('Fixed', 'Old incarnation.') });
+  git(dir, 'rm', 'changelog.d/x.md');
+  git(dir, 'commit', '-qm', 'release old fragment');
+  git(dir, 'checkout', '-qb', 'next');
+  write(dir, { 'changelog.d/x.md': frag('Fixed', 'New incarnation.') });
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'new fragment, not merged');
+  const before = snapshot(dir);
+  const r = run(dir, 'assemble', '0.2.0', '2026-10-05');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /not on main yet/);
+  assert.equal(snapshot(dir), before);
+});
+
+test('assemble: a re-added fragment on main links the second PR', (t) => {
+  const dir = fixture(t);
+  mergePr(dir, 70, { 'changelog.d/x.md': frag('Fixed', 'Old incarnation.') });
+  git(dir, 'rm', 'changelog.d/x.md');
+  git(dir, 'commit', '-qm', 'release old fragment');
+  mergePr(dir, 71, { 'changelog.d/x.md': frag('Fixed', 'New incarnation.') });
+  const r = run(dir, 'assemble', '0.2.0', '2026-10-05');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8'), /New incarnation\.\*\*\n {2}\(\[#71\]/);
+});
+
+test('assemble: an ours merge must not own a fragment delivered by a later merge', (t) => {
+  const dir = fixture(t);
+  git(dir, 'checkout', '-qb', 'pr73');
+  write(dir, { 'changelog.d/x.md': frag('Fixed', 'Ours.') });
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'add on branch');
+  git(dir, 'checkout', '-q', 'main');
+  git(dir, 'merge', '--no-ff', '-s', 'ours', '-m', 'Merge pull request #73 from org/pr73', 'pr73');
+  git(dir, 'checkout', '-q', 'pr73');
+  write(dir, { 'unrelated.txt': 'advance branch\n' });
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'advance');
+  git(dir, 'checkout', '-q', 'main');
+  git(dir, 'merge', '--no-commit', '--no-ff', 'pr73');
+  git(dir, 'checkout', 'pr73', '--', 'changelog.d/x.md');
+  git(dir, 'commit', '-qm', 'Merge pull request #74 from org/pr73');
+  const r = run(dir, 'assemble', '0.2.0', '2026-10-05');
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /landing merge.*does not contain changelog.d\/x.md/);
+});
+
+for (const sameBytes of [false, true]) {
+  test(`assemble: refuse a branch-only incarnation even when main has the slug (same bytes: ${sameBytes})`, (t) => {
+    const dir = fixture(t);
+    mergePr(dir, 75, { 'changelog.d/x.md': frag('Fixed', 'X.') });
+    git(dir, 'checkout', '-qb', 'next');
+    if (sameBytes) {
+      git(dir, 'rm', 'changelog.d/x.md');
+      git(dir, 'commit', '-qm', 'remove old incarnation');
+    }
+    write(dir, { 'changelog.d/x.md': frag('Fixed', sameBytes ? 'X.' : 'Edited on branch.') });
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'unmerged incarnation');
+    const before = snapshot(dir);
+    const r = run(dir, 'assemble', '0.2.0', '2026-10-05');
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /not on main yet/);
+    assert.equal(snapshot(dir), before);
+  });
+}
