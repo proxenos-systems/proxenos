@@ -48,7 +48,9 @@ This prints the section the next bump would write. A fragment not yet on
 
 ## At the version bump
 
-In the bump commit, after taking `main`:
+This is one of a bump's obligations in
+[`docs/versioning.md`](../docs/versioning.md). In the bump commit, after taking
+`main`:
 
 ```sh
 node tools/release/changelog.mjs assemble <version> <YYYY-MM-DD>
