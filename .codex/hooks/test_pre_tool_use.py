@@ -6,6 +6,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -172,6 +173,23 @@ class CodexHooks(unittest.TestCase):
             with self.subTest(cwd=cwd):
                 result = self.run_configured_command(cwd)
                 self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+    def test_configured_command_falls_back_to_the_primary_checkout(self):
+        # A linked worktree on a branch that predates the adapter would otherwise
+        # run unguarded while `/hooks` lists the hook as trusted. It is guarded by
+        # the primary checkout's copy: the checkout Codex takes the definition from.
+        primary = self.base / "primary"
+        self.git(self.base, "clone", "-q", str(self.clean), str(primary))
+        (primary / ".codex/hooks").mkdir(parents=True)
+        shutil.copy(HOOK, primary / ".codex/hooks")
+        shutil.copytree(ROOT / ".claude/hooks", primary / ".claude/hooks",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        linked = self.base / "linked"
+        self.git(primary, "worktree", "add", "-q", "--detach", str(linked))
+        self.assertFalse((linked / ".codex").exists())
+        result = self.run_configured_command(linked)
+        decision = json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
+        self.assertEqual(decision.get("permissionDecision"), "deny", result.stderr)
 
 
 class SkillDiscovery(unittest.TestCase):

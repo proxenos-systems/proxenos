@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "R=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f \"$R/.codex/hooks/pre_tool_use.py\" ] || exit 0; exec python3 \"$R/.codex/hooks/pre_tool_use.py\"",
+            "command": "R=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; A=\"$R/.codex/hooks/pre_tool_use.py\"; [ -f \"$A\" ] || A=\"$(dirname \"$(git rev-parse --git-common-dir)\")/.codex/hooks/pre_tool_use.py\"; [ -f \"$A\" ] || exit 0; exec python3 \"$A\"",
             "timeout": 10,
             "statusMessage": "Checking Proxenos shared guards"
           }
