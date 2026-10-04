@@ -715,3 +715,267 @@ saw an inference fault: no 502, no truncation, no preemption.
     one child reported `start_run`/`run_status` results double-encoded as a JSON string (unverified).
 - **Our harness:** the prompt's "no C compiler" (step 1) and "rustfmt and clippy" (step 3) claims were
   wrong; S4's prompts drop them, and the child goal gains `--recurse-submodules`.
+
+## S4 — the unattended long run, mutation gates, and the resilience events (2026-10-04)
+
+The operator was at the Mac for the lid, app and restart events and slept through the long run. Raw data:
+- `hermes-daily-s4-runs.txt`: every launch (host clock), every guest stage, and the watchdog's log.
+- `hermes-daily-s4-metrics.txt`: the host sampler per run (odin vLLM, the VM process, proxd on both
+  seats, mesh connection counts).
+- `hermes-daily-s4-mutants.json` (each child's report) and Hermes's own `hermes-daily-s4-mut-b2.md`.
+- `hermes-daily-s4-openvmm.md`: the OpenVMM agent's report, unedited.
+- `hermes-daily-s4-argc-repro.txt`: the fork exhaustion, reproduced with a 1 s process count.
+- `hermes-daily-s4-events.txt`: audit rows for events 2, 3, 1 and 6, and proxd's log across the
+  restart.
+- `hermes-daily-s4-purrcrypt-timeout-log.txt`: 7 KB of a 5.4 GB mutant log.
+
+The drivers are [`tools/hermes-daily/s4.sh`](../../../../tools/hermes-daily/s4.sh) (stages as `s3.sh`,
+plus a guest sampler and [`s4-watchdog.py`](../../../../tools/hermes-daily/s4-watchdog.py) on every stage)
+and the prompts in `s4-prompts/`.
+
+**Pins:** mac-dev on `proxd-a0fa773` (0.28.2), unchanged since S2; Hermes Agent v0.21.4; panoptest
+0.4.2 on the host, and the guest clone on `hermes/mcp-config-errors` (`174f877`, merged as panoptest
+#9).
+
+**Recipes:** the operator's app saves, each a new id:
+- `b814556b`: S3's recipe plus the recipe env this session proposed, `TMPDIR=/run` and
+  `LANG=C.UTF-8`; `wall_time` 4 h. Run A.
+- **`6623dc6a-7bfc-4270-870a-94e0bc3ea146`**: the same with `wall_time` 12 h. Runs B, B2 and B3 and the
+  argc repro.
+- `19a14cfb`: `wall_time` 15 min, for events 2, 3, 1 and 6.
+
+Hermes config: `delegation.max_iterations` 500 (S3: the default 50), `max_concurrent_children` 2.
+
+### The long run: 5 h 20 min unattended, and the operator slept
+
+B3 ran 09:06:52–14:27:16Z with no one watching and ended `exit 0`: the mutation pairs (3 h 32 min), then
+OpenVMM (1 h 43 min), then the leftovers check. The sandbox destroyed itself after the last step.
+- **Nothing tripped.** No watchdog kill, no host tripwire, no inference error. The lid closed once at
+  09:13:53Z (event 4, below) and the run carried on.
+- **The bottleneck was again the agents waiting, now on cargo-mutants.** vLLM ran 0.07 requests on
+  average, at most 2, never one waiting; KV peaked at 20.3%; 251k tokens generated; no preemptions. The
+  VM process sat at a median 214% CPU, max 1614%.
+- **`-z` pairs idle a slot.** `delegate_task` blocks per call, and a call carries a pair, so a pair ends
+  with its slower child. toon-rust (2 h 16 min) held mailparse's finished slot idle for about 95
+  minutes; the 7 children took 12,733 s where dispatching into any free slot would have taken about
+  10,100 s.
+- **Polls hit the terminal's ceiling.** The goal says `sleep 150`; children drifted to `sleep 400`–`600`,
+  past the terminal tool's 420 s foreground limit, and each such poll ended in a timeout error and a
+  retry, about 7 minutes lost each time. One child noticed and kept its polls under 420 s.
+- **Zombies, measured:** from 3 to 147 over the run (peak 165, during OpenVMM). Every group kill a test
+  or cargo-mutants made left its orphans to PID 1 (future/0192).
+- **Mesh connections balanced:** mac-dev logged 481 registered and 481 closed, odin-dev 1,111 and 1,113.
+  S0's leftover-connection leak (D3) didn't recur.
+
+### Mutation gates: 9 repos, 5,396 mutants
+
+Each child added a `[suite.mutants]` (`cargo mutants --test-tool=nextest --jobs 1`, parser `mutants`,
+`expect = "all-caught"`, `timeout = "8h"`) with `TMPDIR=/harness/mutants-tmp`: cargo-mutants copies the
+tree into `$TMPDIR` and builds there, and `/run` is a noexec 3.2 GiB tmpfs.
+
+| repo | caught | missed | unviable | timeout | minutes |
+|---|---|---|---|---|---|
+| toon-format/toon-rust | 615 | 952 | 353 | 18 | 136 |
+| staktrace/mailparse | 508 | 139 | 49 | 21 | 41 |
+| BurntSushi/xsv (`--test-tool=cargo`) | 281 | 85 | 328 | 11 | 38 |
+| aldanor/fast-float-rust | 533 | 136 | 10 | 19 | 37 |
+| vxfemboy/purrcrypt | 311 | 65 | 10 | 17 | 32 |
+| nikolassv/bartib | 112 | 156 | 35 | 7 | 15 |
+| chmln/sd | 87 | 33 | 9 | 2 | 5 |
+| ParthJadhav/Rust_Search (run A) | 37 | 20 | 11 | 1 | 6 |
+| numToStr/lemmy-help (run A) | 73 | 13 | 15 | 0 | 5 |
+| microsoft/openvmm `underhill_attestation` | 174 | 111 | 30 | 9 | 19 |
+
+- **Every run but lemmy-help ended `instrument_error` / `mutant_timeout`.** One mutant that hits
+  cargo-mutants' auto-set test timeout makes it exit 3, and panoptest's parser maps that to an
+  instrument error, although the run finished and the counts are complete. Every child flagged it,
+  and `get_violations` returns nothing for such a run, so the missed list has to come from stdout.
+  lemmy-help, with no timeout, read `violated` with its 13 misses.
+- **The counts are the result.** About 1,700 surviving mutants across real crates: toon-rust's 952 of
+  1,567 viable is the largest gap; bartib's sampled misses include whole subcommands (`delete match
+  arm ("start", …)`). Sample names per repo are in `hermes-daily-s4-mutants.json`.
+- **One looping mutant can fill a disk.** purrcrypt's run directory reached 20 GB: six mutants of
+  loop counters in `cipher/mod.rs` (such as `i += 1` → `i *= 1`) make the encoder write cat words
+  forever, and nextest runs with `--nocapture`, so each mutant's log grew to 1.3–5.4 GB before its
+  timeout. The logs live under
+  the run's artifacts, and neither panoptest nor cargo-mutants caps them.
+
+### OpenVMM: one agent onboarded a 426-crate workspace in 103 minutes
+
+The operator added microsoft/openvmm to share panoptest with someone who works on it. One agent, no
+children, a 3 h box, and a prompt that listed what the guest lacks (`prompt-openvmm.txt`). Its report is
+`hermes-daily-s4-openvmm.md`; commit `9d1e9bf7`.
+- **424 of 426 crates built.** The two excluded are environmental: `consomme` links glibc's
+  `res_nsend`, which zig's libc lacks, and `guest_test_uefi` is a UEFI binary nextest tries to execute.
+- **The agent fixed 7 missing tools itself, from allowed hosts:** protoc (the grpcio-tools wheel), GNU
+  make and cmake (PyPI wheels), zig wrappers for `c++` and `ranlib`, and two Python shims it wrote,
+  `objcopy --redefine-syms` and `nm`, which the TPM reference build needs. Its first `objcopy`
+  silently corrupted archive members, and the agent fixed it.
+- **Suites:** `tests-buildable` `violated`, 3,875 of 3,935, and the agent put all 60 failures down to
+  the environment: 51 `vmm_tests` that need guest images and `/dev/kvm`, 7 `lxutil` tests that assume a
+  non-root user, a sysfs cache-topology read, a zig sanitizer trap in the TPM code, and an ARM CCA test.
+  `tests-sandbox-safe` (the same minus those) **`met`, 3,850 of 3,850**.
+- **Mutants:** `underhill_attestation` (324 mutants), after one `baseline_failed`: `-p` alone dropped
+  the workspace's `openssl-sys/vendored` feature, and the agent pointed `OPENSSL_DIR` at the workspace
+  build's copy. Its misses cluster in `initialize_platform_security`; the agent: that path needs a
+  real isolated guest, which unit tests never provide.
+- **Its panoptest notes:** suite `env` is added to a minimal environment, so `PATH` had to be set;
+  `get_violations` inlines 5 of 60 names (it read the stored `junit.xml`); `get_output` stops at
+  8 KiB, too small for a build log. Our prompt also named the table `[suites.X]`; panoptest's parse error
+  named the right key, and that cost one retry.
+
+### The fork exhaustion: one argc mutant, PID 1, and the watchdog
+
+Run B (08:33Z, all 8 mutation targets, argc included) wedged the guest at 08:37:37Z: load 20 → 174 in
+10 s, then nothing in the guest could fork. Not even the attach shell could ("Cannot fork"). The VM
+process sat at 1,200–1,475% CPU until the operator Destroyed it from the app at 08:43:31Z, 6 minutes
+later, all of it detection. Counts taken after 08:37:37Z are void: cargo-mutants kept going and recorded
+each failed spawn as `unviable`.
+
+**The attended repro pinned it** (`hermes-daily-s4-argc-repro.txt`, `cargo mutants -F
+export_argc_variables`, 9 mutants):
+- The culprit is `src/bin/argc/main.rs:321:26`, `*line == BEFORE_HOOK` → `!=`: argc then exports every
+  line but the hook as shell code, and its `cli::run_argcfile` test re-invokes argc without end.
+- The process count went from about 190 to 5,475 in 6 seconds.
+- `s4-watchdog.py` (it reads `/proc`, never forks, and `kill(-1, SIGKILL)`s at 5,000 processes or a
+  sustained load over 120) fired at 5,804. The step ended `killed:9` after 42 s, and the launch CLI
+  destroyed the sandbox 2 s later, with no operator.
+- **The kill freed nothing.** The next step's watchdog counted 5,838 processes at its start: every
+  killed process became a zombie under a PID 1 that never reaps. So a guest that fork-bombs once
+  stays unusable until it's destroyed. The watchdog turns a 6-minute wedge that needs the operator into
+  a 45-second failed launch, and that's all it can do.
+
+argc stayed out of the unattended runs from then on.
+
+### The events
+
+**Event 5, odin's vLLM restarted mid-run (B2, 08:47Z):**
+- **What happened:** `vllm-qwen38fn` restarted at 09:01:08Z and was healthy at 09:05:43Z, 269 s, with
+  no autotune hang.
+- **What Hermes saw:** during the outage, mac-dev's endpoint answered **HTTP 404 "model
+  `qwen3.8-flash-next-vllm` is not a known alias or model"**, not a 503. Hermes printed "Custom endpoint
+  didn't answer after 3 attempts", `-z` exited, and the stage failed.
+- **Why it died:** Hermes does have an outage ladder (15/30/60/60/60 s, honouring a `Retry-After` up
+  to 120 s), but only for 5xx, overload and timeouts; a model-not-found ends the run. A 503 with
+  `Retry-After` would likely have ridden it out.
+- **What the sandbox and proxd recorded:** nothing; proxd logged no WARN while serving the 404s.
+- **Recovery:** routing listed the model and answered within 27 s of `/health` 200.
+- **Data loss:** both children and the 2-hour pair. The rerun started from scratch (B3).
+
+**Event 4, the lid closed (B3, 09:13:53Z):**
+- **What happened:** three sleeps of 36, 77 and 169 s (`pmset -g log`). B3 kept running.
+- **What Hermes saw:** no errors. A child mid-`sleep` doesn't call the model, and nothing else was in
+  flight.
+- **What proxd recorded:** `host_resumed`; the relay reconnected on its own (0157 didn't recur);
+  two IPC broken-pipe WARNs on wake.
+- **Data loss:** none.
+- **Side effect:** the guest clock fell about 285 s behind the host and stayed there. Nothing
+  resyncs it after a host sleep, so B3's stage times are on the slow clock.
+
+**Event 2, `wall_time` expiry (15 min, 18:24Z):** Hermes running toon-rust mutants, force-stopped at
+287 of 1,938.
+- **When:** exactly 15:00 after create, at 18:39:44Z.
+- **What Hermes printed:** nothing. `-z` prints only at the end; the session row stays open, last
+  turn a `sleep`.
+- **The audit log is honest:** `sandbox.exec_failed reason=entrypoint_disconnected`, then
+  `sandbox.unexpected_termination termination_reason=wall_clock_exceeded`.
+- **The client isn't:** the launch CLI got `daemon error: code=internal message=internal error` with
+  no exit code or reason, and then started the next step on the dead sandbox, which failed the same way.
+- **panoptest is honest in time:** the run directory keeps its `meta.json` and `tool.pid` with no
+  verdict. The `panoptest runs` CLI calls such a run "running" for its first hour
+  (`LIVE_GRACE_SECS = 3600`), then `INSTRUMENT ERROR (interrupted)`, never a pass. This corrects an
+  earlier reading tonight that destroyed runs stay "running" forever.
+- **Recovery:** none needed; the launch ended the same second.
+- **Data loss:** the partial run. What survives on the shared mounts is the partial lists, the stdout,
+  and Hermes's rows.
+
+**Event 3, the pane closed, then reattached (the app's launch, 18:43Z):**
+- **First close, after the task had finished:** Hermes got the hangup and ended its session cleanly
+  (`cli_close`). proxd recorded the TTY exec as `sandbox.exec_failed reason=child_spawn
+  detail=exit_code=120`, the wrong reason for a hangup.
+- **Reattach:** a new exec and a fresh `hermes`, with the screen empty (future/0019).
+- **`/resume <id>` brought the conversation back in place:** the same session id, its end cleared.
+  A bare `/resume` lists recent sessions by number, and `hermes -c` continues the newest one from a
+  shell.
+- **A close mid-turn loses that turn:** the prompt and the tool call were saved, the tool result never
+  was, and the session wasn't ended. After `/resume`, the operator saw the conversation as it stood
+  after the previous answer, with the unanswered prompt not shown. Recovery is to ask again.
+- **Every fresh `hermes` probes three hosts outside the policy:** models.dev,
+  hermes-agent.nousresearch.com and raw.githubusercontent.com, all denied (as in S3).
+
+**Event 1, the app quit mid-task (18:50Z):** Hermes running `cargo fetch` on astral-sh/uv.
+- **What happened:** the app's session closed `client_disconnect`. The crates downloads in flight
+  closed cleanly (about 70 MB), and Hermes's TTY exec ended 2 s later (`child_spawn`, exit 120).
+- **The kickoff's expectation didn't hold:** it expected inference to continue and egress to be
+  revoked. But in an app launch Hermes *is* the attached exec, so quitting the app ends Hermes and its
+  tools, like a pane close. Nothing ran on, so nothing was denied.
+- **What was left:** an empty VM, holding 16 vCPU and 32 GiB, until the operator reopened the app and
+  Destroyed it at 18:52:58Z (`destroyed from the control plane`). Recovery was about 2.5 minutes, the
+  operator's wait. The 15-minute `wall_time` bounded it anyway.
+- **Data loss:** the fetch turn. The clone and the partial registry persisted.
+
+**Event 6, mac-dev's proxd restarted (18:56Z):** Hermes running toon-rust mutants, 10 recorded.
+- **What happened:** `launchctl kickstart -k`. proxd shut down cleanly (one iroh ERROR, the endpoint
+  dropped without `close`), launchd restarted it 5 s later, and it was `ready` 18.7 s after the kill.
+  About 12 s of that was re-verifying the whole audit chain, 844,514 entries.
+- **The VM died with proxd:** AVF VMs live in proxd's process. Startup reconcile recorded it honestly:
+  `orphaned_terminated=1`, `sandbox.orphan_reconciled reason=daemon_restart`, no row left active.
+- **The launch CLI** exited at once, `destroyed false`, `cleanup_error "send SandboxDestroy"`.
+- **What Hermes recorded:** its sessions stay open, with no sign they died.
+- **A relaunch 9 s after `ready` found everything:** the toolchain, the 1.5 GB cargo registry (no
+  `CARGO_HOME` needed; it defaults under `HOME=/harness`), Hermes's sessions and panoptest's run store.
+- **Nothing resumes on its own:** you relaunch, and the mutants run starts over.
+- **The app didn't reconnect:** after the restart it couldn't reach proxd ("os error 32, broken pipe"),
+  while the CLI could. Quitting and reopening the app fixed it. The app's log file has been empty since
+  09-28, so nothing recorded it.
+- **Recovery time:** under 30 s for the CLI path; the app needs a manual restart.
+
+**What every stop left behind:** each killed mutants run left its whole tree copy in
+`/harness/mutants-tmp`. That folder was 2.6 GB after run B and 6.5 GB after events 2 and 6; nothing
+cleans it. After the session the workspace's `targets/` held 66 GB (OpenVMM's 36 GB, purrcrypt's 20 GB of
+logs), and the harness folder 17 GB. The operator removed the giant logs and the scratch copies.
+
+### Gaps and findings from S4
+
+- **Proxenos:**
+  - A backend restart answers **404 model-not-found**, not a 503 with `Retry-After`. Hermes retries
+    only 5xx, so a 4.5-minute vLLM restart killed a 2-hour run. proxd logged nothing while it
+    served them.
+  - **A fork bomb can't be recovered inside the guest:** PID 1 doesn't reap (0192) and the guest has
+    no `pids` limit, so killed processes keep their slots, and only a destroy frees them. Run B was
+    wedged 6 minutes until the operator saw it. One mutant set it off.
+  - Exec replies after a `wall_time` stop or a destroy read `internal error`, though the audit log has
+    the cause; and the launch CLI goes on to the next step on a dead sandbox.
+  - A pane close or app quit is logged `child_spawn exit_code=120`.
+  - Quitting the app leaves an idle VM holding its full allocation until someone Destroys it (0073's
+    shape). The 15-minute `wall_time` was the only bound.
+  - The app doesn't reconnect after a proxd restart, and its log file stays empty.
+  - The app asks for the workspace and harness folders on every launch, under a hidden `~/.proxenos`
+    (0141). The operator: "it doesn't remember them and it's super annoying".
+  - The guest clock isn't resynced after a host sleep (285 s behind).
+  - A proxd restart takes 18.7 s, two thirds of it verifying the full audit chain.
+  - `TMPDIR` is a trade-off: `/run` lets `execute_code` bind its socket (the S3 EINVAL), but root
+    bypasses file permissions there, which broke one sd test, and it's noexec and 3.2 GiB, too small
+    for cargo-mutants. `/harness` works for builds but not sockets.
+- **Hermes:**
+  - Its outage ladder skips model-not-found; 3 quick attempts, then `-z` exits.
+  - Children pick sleeps longer than the terminal tool's 420 s ceiling, and then retry.
+  - `-z` pairs: a finished child's slot idles until its partner ends (about 45 minutes lost tonight).
+  - A turn interrupted by a pane close is lost, and `/resume` doesn't show its prompt.
+  - Sessions killed with their sandbox stay open in `hermes sessions list`.
+- **panoptest** (for its own `docs/future/`):
+  - A finished mutants run with one timeout reads `instrument_error` / `mutant_timeout`, and
+    `get_violations` then returns nothing; every child had to special-case it.
+  - No size cap on run artifacts: a 20 GB run directory from six looping mutants.
+  - An unfinished run reads "running" for an hour, then "interrupted", by age, not by checking the
+    process. So a live 8-hour run reads "interrupted" to a second reader after an hour.
+  - `get_output` stops at 4–8 KiB and `get_violations` inlines 5 names, so long missed lists and
+    build logs come from disk.
+  - Suite `env` is added to a minimal environment, so `PATH` must be set by hand (OpenVMM).
+  - The `run_status` binding note still says "no panoptest.toml found in /workspace" beside a run
+    correctly bound by `root` (every child, again).
+- **Our harness:**
+  - Editing `s4.sh` in place while a stage ran killed run A: `sh` reads its script as it goes. The
+    script is now replaced by `mv`.
+  - The OpenVMM prompt named the table `[suites.X]`.
+  - argc's tests can't be mutation-tested in this guest without a `pids` limit.

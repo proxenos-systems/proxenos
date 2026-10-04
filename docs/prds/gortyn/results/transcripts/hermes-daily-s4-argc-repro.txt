@@ -1,0 +1,110 @@
+# S4 argc fork-exhaustion repro (c1-argc, recipe 6623dc6a, 2026-10-04 18:23Z)
+
+## guest process count, 1 s samples (epoch, count)
+1791138187 183
+1791138188 183
+1791138189 183
+1791138190 208
+1791138191 214
+1791138192 223
+1791138193 203
+1791138194 204
+1791138195 192
+1791138196 189
+1791138197 187
+1791138198 188
+1791138199 189
+1791138200 185
+1791138201 225
+1791138202 191
+1791138203 188
+1791138204 207
+1791138205 191
+1791138206 191
+1791138208 190
+1791138209 185
+1791138210 184
+1791138211 206
+1791138212 191
+1791138213 187
+1791138214 185
+1791138215 220
+1791138216 191
+1791138217 189
+1791138218 221
+1791138219 191
+1791138220 186
+1791138221 188
+1791138222 673
+1791138223 1535
+1791138224 2457
+1791138225 3223
+1791138226 3749
+1791138227 4321
+1791138228 4803
+1791138229 5475
+
+## cargo-mutants (25-argc-repro.log)
+Found 9 mutants to test
+ok       Unmutated baseline in 10s build + 2s test
+ INFO Auto-set test timeout to 20s
+MISSED   src/bin/argc/main.rs:322:17: replace || with && in export_argc_variables in 1s build + 2s test
+MISSED   src/bin/argc/main.rs:321:17: replace || with && in export_argc_variables in 1s build + 2s test
+
+## outcome lists at the kill
+-- caught
+src/bin/argc/main.rs:316:5: replace export_argc_variables -> String with String::new()
+src/bin/argc/main.rs:316:5: replace export_argc_variables -> String with "xyzzy".into()
+src/bin/argc/main.rs:320:17: replace || with && in export_argc_variables
+-- missed
+src/bin/argc/main.rs:322:17: replace || with && in export_argc_variables
+src/bin/argc/main.rs:321:17: replace || with && in export_argc_variables
+-- timeout
+-- unviable
+
+## the culprit's log header
+
+*** src/bin/argc/main.rs:321:26: replace == with != in export_argc_variables
+
+*** mutation diff:
+--- src/bin/argc/main.rs
++++ replace == with != in export_argc_variables
+@@ -313,17 +313,17 @@
+ }
+ 
+ fn export_argc_variables(code: &str) -> String {
+     let mut value = code
+         .split('\n')
+         .filter(|line| {
+             line.starts_with(VARIABLE_PREFIX)
+                 || line.starts_with("declare ")
+-                || *line == BEFORE_HOOK
++                || *line != /* ~ changed by cargo-mutants ~ */ BEFORE_HOOK
+                 || *line == AFTER_HOOK
+         })
+         .map(|v| v.to_string())
+         .collect::<Vec<String>>()
+         .join(";");
+     if value.is_empty() {
+         return value;
+     } else {
+
+
+*** /harness/.rustup/toolchains/stable-aarch64-unknown-linux-gnu/bin/cargo nextest run --no-run --verbose --package=argc@1.24.0
+   Compiling argc v1.24.0 (/harness/mutants-tmp/cargo-mutants-sigoden__argc-kHFYM9.tmp)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.88s
+
+*** result: Success
+
+*** /harness/.rustup/toolchains/stable-aarch64-unknown-linux-gnu/bin/cargo nextest run --verbose --package=argc@1.24.0 -E !test(misc::escape)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+────────────
+ Nextest run ID 8390c64e-af70-44bb-8eaa-26531c7d980f with nextest profile: default
+    Starting 232 tests across 3 binaries (1 test skipped)
+       START [         ] (  1/232) argc parser::tests::test_parse_no_long_option_arg
+             command: /harness/mutants-tmp/cargo-mutants-sigoden__argc-kHFYM9.tmp/target/debug/deps/argc-5f03a20dde4dbecc --exact parser::tests::test_parse_no_long_option_arg --nocapture
+
+## launch steps (c1-argc.json)
+destroyed True all_steps_ok False
+sh /workspace/.hermes-daily/s4.sh argc-repro exit None termination killed:9 ms 42005 error None
+sh /workspace/.hermes-daily/s4.sh leftovers exit None termination killed:9 ms 1914 error None

@@ -1,0 +1,332 @@
+# S4 events 2, 3, 1, 6: audit rows (mac-dev proxd), 2026-10-04 18:23-19:00Z
+# capability.*, session.opened, routine session.closed, ssh.stream_closed, route.decided and
+# allowed network.connection_* rows are counted per minute below, not listed.
+18:23:07 recipe.launched {"exec_capability_id": "660257c3-8f65-48f7-b997-231a9705835b", "lifecycle_capability_id": "f85dce1a-f740-43d3-8ee4-97edd903bcf1", "mounts": [{"guest_path": "/workspace", "host_path": "/Users/dustin/.proxenos/hermes-fn/workspace", "read_write": true, "realization": "bind", "role": "workspace"}, {"gue
+18:23:07 sandbox.exec_started {"argv_hash": "35da38caabb0e6a8432d6425932906a014e057b61d3a026d1dd086734bf9d9ea", "authorizing_capability": "660257c3-8f65-48f7-b997-231a9705835b", "sandbox_id": "1b9a1a37-8d5f-4f35-97e0-118ca28122e1", "tty": false, "wall_time_ms": 1200000}
+18:23:42 recipe.removed {"raw_payload_bytes": 49}
+18:23:42 recipe.registered {"raw_payload_bytes": 52}
+18:23:49 sandbox.exec_failed {"argv_hash": "35da38caabb0e6a8432d6425932906a014e057b61d3a026d1dd086734bf9d9ea", "detail": "signal=9", "reason": "child_spawn", "sandbox_id": "1b9a1a37-8d5f-4f35-97e0-118ca28122e1"}
+18:23:49 sandbox.exec_started {"argv_hash": "3657b396b216e06ce7e498369e8b817f48a7b7c43a8d1e11c242b32eb8e23b36", "authorizing_capability": "660257c3-8f65-48f7-b997-231a9705835b", "sandbox_id": "1b9a1a37-8d5f-4f35-97e0-118ca28122e1", "tty": false, "wall_time_ms": 1200000}
+18:23:51 sandbox.exec_failed {"argv_hash": "3657b396b216e06ce7e498369e8b817f48a7b7c43a8d1e11c242b32eb8e23b36", "detail": "signal=9", "reason": "child_spawn", "sandbox_id": "1b9a1a37-8d5f-4f35-97e0-118ca28122e1"}
+18:23:51 sandbox.destroyed {"authorizing_capability": "f85dce1a-f740-43d3-8ee4-97edd903bcf1", "reason": "recipe launch --exec driver finished", "sandbox_id": "1b9a1a37-8d5f-4f35-97e0-118ca28122e1"}
+18:24:43 sandbox.created {"authorizing_capability": "2e0967ed-79b9-41f8-b2bb-b5c04e4ff21c", "effective_cpu_millicores": 16000, "kind": "native_macos_vm", "label": "recipe:hermes-fn", "mounts": [{"guest_path": "/workspace", "host_path": "/Users/dustin/.proxenos/hermes-fn/workspace", "read_write": true, "realization": "virtio
+18:24:44 sandbox.exec_started {"argv_hash": "98db741b67ad741684b5f83b8c6f53ebd56dac3bab02dae8b7c8bfc1266ccc00", "authorizing_capability": "8f3db4e1-2945-4b96-90fb-daca872b8661", "sandbox_id": "258752b7-8a30-49fc-952f-ea5f2fa4d384", "tty": false, "wall_time_ms": 600000}
+18:24:44 sandbox.exec_completed {"argv_hash": "98db741b67ad741684b5f83b8c6f53ebd56dac3bab02dae8b7c8bfc1266ccc00", "exit_code": 0, "peak_memory_bytes": 0, "sandbox_id": "258752b7-8a30-49fc-952f-ea5f2fa4d384", "wall_time_elapsed_ms": 3}
+18:24:44 recipe.launched {"exec_capability_id": "8f3db4e1-2945-4b96-90fb-daca872b8661", "lifecycle_capability_id": "2e0967ed-79b9-41f8-b2bb-b5c04e4ff21c", "mounts": [{"guest_path": "/workspace", "host_path": "/Users/dustin/.proxenos/hermes-fn/workspace", "read_write": true, "realization": "bind", "role": "workspace"}, {"gue
+18:24:44 sandbox.exec_started {"argv_hash": "35e9a5cf3e335dd550f112f8f34979d22cbd76ae9e93fe767ea58716da7d9a6d", "authorizing_capability": "8f3db4e1-2945-4b96-90fb-daca872b8661", "sandbox_id": "258752b7-8a30-49fc-952f-ea5f2fa4d384", "tty": false, "wall_time_ms": 3600000}
+18:39:44 sandbox.exec_failed {"argv_hash": "35e9a5cf3e335dd550f112f8f34979d22cbd76ae9e93fe767ea58716da7d9a6d", "detail": "", "reason": "entrypoint_disconnected", "sandbox_id": "258752b7-8a30-49fc-952f-ea5f2fa4d384"}
+18:39:44 sandbox.exec_started {"argv_hash": "3657b396b216e06ce7e498369e8b817f48a7b7c43a8d1e11c242b32eb8e23b36", "authorizing_capability": "8f3db4e1-2945-4b96-90fb-daca872b8661", "sandbox_id": "258752b7-8a30-49fc-952f-ea5f2fa4d384", "tty": false, "wall_time_ms": 3600000}
+18:39:44 sandbox.exec_failed {"argv_hash": "3657b396b216e06ce7e498369e8b817f48a7b7c43a8d1e11c242b32eb8e23b36", "detail": "", "reason": "entrypoint_disconnected", "sandbox_id": "258752b7-8a30-49fc-952f-ea5f2fa4d384"}
+18:39:44 sandbox.unexpected_termination {"exit_code": -1, "sandbox_id": "258752b7-8a30-49fc-952f-ea5f2fa4d384", "termination_reason": "wall_clock_exceeded"}
+18:43:24 sandbox.created {"authorizing_capability": "60118a4b-9ef1-490b-b1dc-97a823252e56", "effective_cpu_millicores": 16000, "kind": "native_macos_vm", "label": "recipe:hermes-fn", "mounts": [{"guest_path": "/workspace", "host_path": "/Users/dustin/.proxenos/hermes-fn/workspace", "read_write": true, "realization": "virtio
+18:43:24 sandbox.exec_started {"argv_hash": "98db741b67ad741684b5f83b8c6f53ebd56dac3bab02dae8b7c8bfc1266ccc00", "authorizing_capability": "963c3bed-71bb-4657-b4ec-692f3e9028b6", "sandbox_id": "d7c9e34c-b222-40f7-ac9c-814c07642bfa", "tty": false, "wall_time_ms": 600000}
+18:43:24 sandbox.exec_completed {"argv_hash": "98db741b67ad741684b5f83b8c6f53ebd56dac3bab02dae8b7c8bfc1266ccc00", "exit_code": 0, "peak_memory_bytes": 0, "sandbox_id": "d7c9e34c-b222-40f7-ac9c-814c07642bfa", "wall_time_elapsed_ms": 2}
+18:43:24 recipe.launched {"exec_capability_id": "963c3bed-71bb-4657-b4ec-692f3e9028b6", "lifecycle_capability_id": "60118a4b-9ef1-490b-b1dc-97a823252e56", "mounts": [{"guest_path": "/workspace", "host_path": "/Users/dustin/.proxenos/hermes-fn/workspace", "read_write": true, "realization": "bind", "role": "workspace"}, {"gue
+18:43:24 sandbox.exec_started {"argv_hash": "8cfde6efdfc4ed5ab1f6acbbd1ba49bf31932f84d0a4c090eb41c7d151e8b180", "authorizing_capability": "c6c773c9-b85a-4e63-87fc-613a4652363f", "sandbox_id": "d7c9e34c-b222-40f7-ac9c-814c07642bfa", "tty": true, "wall_time_ms": 0}
+18:43:30 network.connection_denied {"denial_reason": "destination_not_in_policy", "event_id": "90064ae6-5a7d-4ad9-9c59-9ab1868ce3cf"}
+18:43:30 network.connection_denied {"denial_reason": "destination_not_in_policy", "event_id": "dec5787b-10e3-46e6-b79d-fe3f8e92aae8"}
+18:43:30 network.connection_denied {"denial_reason": "destination_not_in_policy", "event_id": "d7f3f438-6b35-4ca3-af8d-4b8ceb56dc5d"}
+18:44:32 session.closed {"close_reason": "attach_closed"}
+18:44:33 sandbox.exec_failed {"argv_hash": "8cfde6efdfc4ed5ab1f6acbbd1ba49bf31932f84d0a4c090eb41c7d151e8b180", "detail": "exit_code=120", "reason": "child_spawn", "sandbox_id": "d7c9e34c-b222-40f7-ac9c-814c07642bfa"}
+18:44:56 sandbox.exec_started {"argv_hash": "8cfde6efdfc4ed5ab1f6acbbd1ba49bf31932f84d0a4c090eb41c7d151e8b180", "authorizing_capability": "575037fa-c7d6-4648-a709-004cfac81fb3", "sandbox_id": "d7c9e34c-b222-40f7-ac9c-814c07642bfa", "tty": true, "wall_time_ms": 0}
+18:44:57 network.connection_denied {"denial_reason": "destination_not_in_policy", "event_id": "3e0d8a2a-644f-4c71-a2ff-e387f5558aa8"}
+18:44:57 network.connection_denied {"denial_reason": "destination_not_in_policy", "event_id": "34857aa5-f078-4b47-a7be-d628380e1db5"}
+18:44:57 network.connection_denied {"denial_reason": "destination_not_in_policy", "event_id": "e7fafaa3-2204-4237-aee5-d94c9c06fa34"}
+18:48:30 session.closed {"close_reason": "attach_closed"}
+18:48:32 sandbox.exec_failed {"argv_hash": "8cfde6efdfc4ed5ab1f6acbbd1ba49bf31932f84d0a4c090eb41c7d151e8b180", "detail": "exit_code=120", "reason": "child_spawn", "sandbox_id": "d7c9e34c-b222-40f7-ac9c-814c07642bfa"}
+18:48:34 sandbox.exec_started {"argv_hash": "8cfde6efdfc4ed5ab1f6acbbd1ba49bf31932f84d0a4c090eb41c7d151e8b180", "authorizing_capability": "6424408e-1a46-4de6-ad0c-29b81f749e9d", "sandbox_id": "d7c9e34c-b222-40f7-ac9c-814c07642bfa", "tty": true, "wall_time_ms": 0}
+18:48:35 network.connection_denied {"denial_reason": "destination_not_in_policy", "event_id": "eba9e1f9-4f63-4be9-9e6c-06d57d21d39c"}
+18:48:35 network.connection_denied {"denial_reason": "destination_not_in_policy", "event_id": "e77ebf72-4b52-429d-ba21-50d21554e9a0"}
+18:48:35 network.connection_denied {"denial_reason": "destination_not_in_policy", "event_id": "7c500da8-5a13-4e60-8560-350db731124b"}
+18:50:22 session.closed {"close_reason": "client_disconnect"}
+18:50:22 session.closed {"close_reason": "attach_closed"}
+18:50:24 sandbox.exec_failed {"argv_hash": "8cfde6efdfc4ed5ab1f6acbbd1ba49bf31932f84d0a4c090eb41c7d151e8b180", "detail": "exit_code=120", "reason": "child_spawn", "sandbox_id": "d7c9e34c-b222-40f7-ac9c-814c07642bfa"}
+18:52:58 sandbox.destroyed {"authorizing_capability": "41033d9c-a7b2-4ea3-abe6-9845ddb749e2", "reason": "destroyed from the control plane", "sandbox_id": "d7c9e34c-b222-40f7-ac9c-814c07642bfa"}
+18:55:52 sandbox.created {"authorizing_capability": "f75b017f-ce2b-49fd-adaa-7fb5fa65b53f", "effective_cpu_millicores": 16000, "kind": "native_macos_vm", "label": "recipe:hermes-fn", "mounts": [{"guest_path": "/workspace", "host_path": "/Users/dustin/.proxenos/hermes-fn/workspace", "read_write": true, "realization": "virtio
+18:55:52 sandbox.exec_started {"argv_hash": "98db741b67ad741684b5f83b8c6f53ebd56dac3bab02dae8b7c8bfc1266ccc00", "authorizing_capability": "4c8971d1-e5d7-48a2-a684-28d99abd2804", "sandbox_id": "8d171172-b5f0-4c75-ae13-27f5dcaf4c41", "tty": false, "wall_time_ms": 600000}
+18:55:52 sandbox.exec_completed {"argv_hash": "98db741b67ad741684b5f83b8c6f53ebd56dac3bab02dae8b7c8bfc1266ccc00", "exit_code": 0, "peak_memory_bytes": 0, "sandbox_id": "8d171172-b5f0-4c75-ae13-27f5dcaf4c41", "wall_time_elapsed_ms": 2}
+18:55:52 recipe.launched {"exec_capability_id": "4c8971d1-e5d7-48a2-a684-28d99abd2804", "lifecycle_capability_id": "f75b017f-ce2b-49fd-adaa-7fb5fa65b53f", "mounts": [{"guest_path": "/workspace", "host_path": "/Users/dustin/.proxenos/hermes-fn/workspace", "read_write": true, "realization": "bind", "role": "workspace"}, {"gue
+18:55:52 sandbox.exec_started {"argv_hash": "35e9a5cf3e335dd550f112f8f34979d22cbd76ae9e93fe767ea58716da7d9a6d", "authorizing_capability": "4c8971d1-e5d7-48a2-a684-28d99abd2804", "sandbox_id": "8d171172-b5f0-4c75-ae13-27f5dcaf4c41", "tty": false, "wall_time_ms": 3600000}
+18:56:51 session.closed {"close_reason": "daemon_shutdown"}
+18:57:09 grant.posture_resolved {"max_set_staleness_secs": 7776000, "posture": "on", "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec"}
+18:57:09 sandbox.orphan_reconciled {"reason": "daemon_restart", "sandbox_id": "8d171172-b5f0-4c75-ae13-27f5dcaf4c41"}
+18:57:09 mesh.snapshot_installed {"authority_key_hex": "04e5190c47de9c6a13f7e419edcce852f5ef4be525090448af0f4c605e5a689e876f32cc81d5b249b8a3d44a37dde65afe8a49c1d357829a23858b22ade1050dae", "epoch": 28, "members": 5, "source": "file"}
+18:57:09 grant.set_installed {"authority_key_hex": "04e5190c47de9c6a13f7e419edcce852f5ef4be525090448af0f4c605e5a689e876f32cc81d5b249b8a3d44a37dde65afe8a49c1d357829a23858b22ade1050dae", "dropped_duplicate_ids": [], "dropped_unverifiable": 0, "issued_at_unix": 1790793988, "records_verified": 4, "refresh_interval_secs": 0, "revoke
+18:57:09 grant.set_aging {"age_secs": 346241, "ceiling_source": "local", "cert_not_after_unix": 1793385988, "effective_ceiling_secs": 7776000, "issued_at_unix": 1790793988, "seq": 10}
+18:57:18 sandbox.created {"authorizing_capability": "10bebb6e-5d84-48d5-9588-d98f60a2f359", "effective_cpu_millicores": 16000, "kind": "native_macos_vm", "label": "recipe:hermes-fn", "mounts": [{"guest_path": "/workspace", "host_path": "/Users/dustin/.proxenos/hermes-fn/workspace", "read_write": true, "realization": "virtio
+18:57:19 sandbox.exec_started {"argv_hash": "98db741b67ad741684b5f83b8c6f53ebd56dac3bab02dae8b7c8bfc1266ccc00", "authorizing_capability": "b61cf8dc-a4b7-4d35-b16d-cf9aab25a272", "sandbox_id": "7130102f-7264-4973-a933-2ea03fc130ba", "tty": false, "wall_time_ms": 600000}
+18:57:19 sandbox.exec_completed {"argv_hash": "98db741b67ad741684b5f83b8c6f53ebd56dac3bab02dae8b7c8bfc1266ccc00", "exit_code": 0, "peak_memory_bytes": 0, "sandbox_id": "7130102f-7264-4973-a933-2ea03fc130ba", "wall_time_elapsed_ms": 3}
+18:57:19 recipe.launched {"exec_capability_id": "b61cf8dc-a4b7-4d35-b16d-cf9aab25a272", "lifecycle_capability_id": "10bebb6e-5d84-48d5-9588-d98f60a2f359", "mounts": [{"guest_path": "/workspace", "host_path": "/Users/dustin/.proxenos/hermes-fn/workspace", "read_write": true, "realization": "bind", "role": "workspace"}, {"gue
+18:57:19 sandbox.exec_started {"argv_hash": "8fe8aa01d66addf8816acde6788d6a592c7b6e0e1bcf1fcee5738dceeef26f04", "authorizing_capability": "b61cf8dc-a4b7-4d35-b16d-cf9aab25a272", "sandbox_id": "7130102f-7264-4973-a933-2ea03fc130ba", "tty": false, "wall_time_ms": 600000}
+18:57:25 sandbox.exec_completed {"argv_hash": "8fe8aa01d66addf8816acde6788d6a592c7b6e0e1bcf1fcee5738dceeef26f04", "exit_code": 0, "peak_memory_bytes": 0, "sandbox_id": "7130102f-7264-4973-a933-2ea03fc130ba", "wall_time_elapsed_ms": 6721}
+18:57:25 sandbox.exec_started {"argv_hash": "3657b396b216e06ce7e498369e8b817f48a7b7c43a8d1e11c242b32eb8e23b36", "authorizing_capability": "b61cf8dc-a4b7-4d35-b16d-cf9aab25a272", "sandbox_id": "7130102f-7264-4973-a933-2ea03fc130ba", "tty": false, "wall_time_ms": 600000}
+18:57:27 sandbox.exec_completed {"argv_hash": "3657b396b216e06ce7e498369e8b817f48a7b7c43a8d1e11c242b32eb8e23b36", "exit_code": 0, "peak_memory_bytes": 0, "sandbox_id": "7130102f-7264-4973-a933-2ea03fc130ba", "wall_time_elapsed_ms": 1398}
+18:57:27 sandbox.exec_started {"argv_hash": "10e4d7a923c7fef4573fe8522540976a8e1f0e7f4b03727ba50a4ce5f2a86d40", "authorizing_capability": "b61cf8dc-a4b7-4d35-b16d-cf9aab25a272", "sandbox_id": "7130102f-7264-4973-a933-2ea03fc130ba", "tty": false, "wall_time_ms": 600000}
+18:57:38 sandbox.exec_completed {"argv_hash": "10e4d7a923c7fef4573fe8522540976a8e1f0e7f4b03727ba50a4ce5f2a86d40", "exit_code": 0, "peak_memory_bytes": 0, "sandbox_id": "7130102f-7264-4973-a933-2ea03fc130ba", "wall_time_elapsed_ms": 11261}
+18:57:38 sandbox.destroyed {"authorizing_capability": "10bebb6e-5d84-48d5-9588-d98f60a2f359", "reason": "recipe launch --exec driver finished", "sandbox_id": "7130102f-7264-4973-a933-2ea03fc130ba"}
+18:57:39 mesh.a2a_requested {"raw_payload_bytes": 51}
+
+## per-minute counts of the omitted kinds
+18:23 capability.checked 24
+18:23 capability.issued 88
+18:23 capability.revoked 98
+18:23 session.closed 13
+18:23 session.opened 12
+18:23 ssh.stream_closed 4
+18:24 capability.checked 29
+18:24 capability.issued 148
+18:24 capability.revoked 138
+18:24 route.decided 8
+18:24 session.closed 19
+18:24 session.opened 20
+18:24 ssh.stream_closed 5
+18:25 capability.checked 20
+18:25 capability.issued 110
+18:25 capability.revoked 110
+18:25 session.closed 15
+18:25 session.opened 15
+18:25 ssh.stream_closed 5
+18:26 capability.checked 20
+18:26 capability.issued 110
+18:26 capability.revoked 110
+18:26 session.closed 15
+18:26 session.opened 15
+18:26 ssh.stream_closed 5
+18:27 capability.checked 20
+18:27 capability.issued 110
+18:27 capability.revoked 102
+18:27 route.decided 2
+18:27 session.closed 14
+18:27 session.opened 15
+18:27 ssh.stream_closed 4
+18:28 capability.checked 16
+18:28 capability.issued 88
+18:28 capability.revoked 96
+18:28 session.closed 13
+18:28 session.opened 12
+18:28 ssh.stream_closed 5
+18:29 capability.checked 20
+18:29 capability.issued 110
+18:29 capability.revoked 110
+18:29 route.decided 2
+18:29 session.closed 15
+18:29 session.opened 15
+18:29 ssh.stream_closed 5
+18:30 capability.checked 20
+18:30 capability.issued 110
+18:30 capability.revoked 110
+18:30 session.closed 15
+18:30 session.opened 15
+18:30 ssh.stream_closed 5
+18:31 capability.checked 20
+18:31 capability.issued 110
+18:31 capability.revoked 110
+18:31 session.closed 15
+18:31 session.opened 15
+18:31 ssh.stream_closed 5
+18:32 capability.checked 20
+18:32 capability.issued 110
+18:32 capability.revoked 110
+18:32 route.decided 1
+18:32 session.closed 15
+18:32 session.opened 15
+18:32 ssh.stream_closed 5
+18:33 capability.checked 20
+18:33 capability.issued 110
+18:33 capability.revoked 110
+18:33 session.closed 15
+18:33 session.opened 15
+18:33 ssh.stream_closed 5
+18:34 capability.checked 20
+18:34 capability.issued 110
+18:34 capability.revoked 110
+18:34 session.closed 15
+18:34 session.opened 15
+18:34 ssh.stream_closed 5
+18:35 capability.checked 16
+18:35 capability.issued 88
+18:35 capability.revoked 88
+18:35 session.closed 12
+18:35 session.opened 12
+18:35 ssh.stream_closed 4
+18:36 capability.checked 20
+18:36 capability.issued 110
+18:36 capability.revoked 110
+18:36 session.closed 15
+18:36 session.opened 15
+18:36 ssh.stream_closed 5
+18:37 capability.checked 20
+18:37 capability.issued 110
+18:37 capability.revoked 110
+18:37 session.closed 15
+18:37 session.opened 15
+18:37 ssh.stream_closed 5
+18:38 capability.checked 16
+18:38 capability.issued 88
+18:38 capability.revoked 80
+18:38 session.closed 11
+18:38 session.opened 12
+18:38 ssh.stream_closed 3
+18:39 capability.checked 22
+18:39 capability.issued 110
+18:39 capability.revoked 120
+18:39 route.decided 1
+18:39 session.closed 16
+18:39 session.opened 15
+18:39 ssh.stream_closed 5
+18:40 capability.checked 20
+18:40 capability.issued 116
+18:40 capability.revoked 124
+18:40 session.closed 17
+18:40 session.opened 16
+18:40 ssh.stream_closed 5
+18:41 capability.checked 20
+18:41 capability.issued 110
+18:41 capability.revoked 110
+18:41 session.closed 15
+18:41 session.opened 15
+18:41 ssh.stream_closed 5
+18:42 capability.checked 22
+18:42 capability.issued 110
+18:42 capability.revoked 110
+18:42 session.closed 15
+18:42 session.opened 15
+18:42 ssh.stream_closed 5
+18:43 capability.checked 30
+18:43 capability.issued 121
+18:43 capability.revoked 110
+18:43 network.connection_allowed 2
+18:43 network.connection_attempted 5
+18:43 network.connection_closed 1
+18:43 route.decided 5
+18:43 session.closed 15
+18:43 session.opened 16
+18:43 ssh.stream_closed 5
+18:44 capability.checked 25
+18:44 capability.issued 118
+18:44 capability.revoked 118
+18:44 network.connection_allowed 1
+18:44 network.connection_attempted 4
+18:44 network.connection_closed 2
+18:44 route.decided 3
+18:44 session.closed 15
+18:44 session.opened 16
+18:44 ssh.stream_closed 5
+18:45 capability.checked 21
+18:45 capability.issued 117
+18:45 capability.revoked 117
+18:45 session.closed 16
+18:45 session.opened 16
+18:45 ssh.stream_closed 5
+18:46 capability.checked 16
+18:46 capability.issued 88
+18:46 capability.revoked 88
+18:46 session.closed 12
+18:46 session.opened 12
+18:46 ssh.stream_closed 4
+18:47 capability.checked 20
+18:47 capability.issued 110
+18:47 capability.revoked 110
+18:47 session.closed 15
+18:47 session.opened 15
+18:47 ssh.stream_closed 5
+18:48 capability.checked 24
+18:48 capability.issued 118
+18:48 capability.revoked 118
+18:48 network.connection_attempted 3
+18:48 route.decided 1
+18:48 session.closed 15
+18:48 session.opened 16
+18:48 ssh.stream_closed 5
+18:49 capability.checked 21
+18:49 capability.issued 117
+18:49 capability.revoked 117
+18:49 session.closed 16
+18:49 session.opened 16
+18:49 ssh.stream_closed 5
+18:50 capability.checked 29
+18:50 capability.issued 110
+18:50 capability.revoked 128
+18:50 network.connection_allowed 9
+18:50 network.connection_attempted 9
+18:50 network.connection_closed 9
+18:50 route.decided 3
+18:50 session.closed 15
+18:50 session.opened 15
+18:50 ssh.stream_closed 5
+18:51 capability.checked 20
+18:51 capability.issued 110
+18:51 capability.revoked 110
+18:51 session.closed 15
+18:51 session.opened 15
+18:51 ssh.stream_closed 5
+18:52 capability.checked 48
+18:52 capability.issued 117
+18:52 capability.revoked 110
+18:52 session.closed 15
+18:52 session.opened 16
+18:52 ssh.stream_closed 5
+18:53 capability.checked 21
+18:53 capability.issued 123
+18:53 capability.revoked 123
+18:53 session.closed 17
+18:53 session.opened 17
+18:53 ssh.stream_closed 4
+18:54 capability.checked 20
+18:54 capability.issued 110
+18:54 capability.revoked 110
+18:54 session.closed 15
+18:54 session.opened 15
+18:54 ssh.stream_closed 5
+18:55 capability.checked 25
+18:55 capability.issued 120
+18:55 capability.revoked 110
+18:55 route.decided 6
+18:55 session.closed 15
+18:55 session.opened 16
+18:55 ssh.stream_closed 5
+18:56 capability.checked 16
+18:56 capability.issued 88
+18:56 capability.revoked 111
+18:56 route.decided 3
+18:56 session.closed 14
+18:56 session.opened 12
+18:56 ssh.stream_closed 6
+18:57 capability.checked 41
+18:57 capability.issued 193
+18:57 capability.revoked 179
+18:57 session.closed 24
+18:57 session.opened 26
+18:57 ssh.stream_closed 7
+
+## proxd log around the event 6 restart (proxd.out.log, ANSI stripped)
+2026-10-04T18:56:51.042211Z  INFO proxd: shutdown signal received
+2026-10-04T18:56:51.042234Z  INFO proxd: shutdown requested
+2026-10-04T18:56:51.042363Z  INFO mesh: conn_closed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 direction=they_dialed reason=local_shutdown
+2026-10-04T18:56:51.042405Z  INFO mesh: presence_changed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 from=up to=gone reason=local_shutdown rtt_ms="-"
+2026-10-04T18:56:51.044851Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-10-04T18:56:56.080071Z  INFO proxd: raised RLIMIT_NOFILE soft_before=Some(256) soft_after=Some(10240) hard=None
+2026-10-04T18:56:56.082116Z  INFO proxd: resolved node identity node=thor
+2026-10-04T18:56:57.386672Z  INFO proxd: macOS guest image up-to-date
+2026-10-04T18:57:07.609403Z  WARN sqlx::query: slow statement: execution time exceeded alert threshold summary="SELECT id, sequence, timestamp, …" db.statement="\n\nSELECT id, sequence, timestamp, event_kind, actor_user, actor_session, actor_task, actor_sandbo
+2026-10-04T18:57:09.356741Z  INFO proxd: audit chain verified entries_checked=844514 fast_start=false
+2026-10-04T18:57:09.360974Z  INFO proxd: capability templates seeded templates_inserted=0
+2026-10-04T18:57:09.415680Z  INFO proxd: backend doctor probe ok backend_kind="keyring"
+2026-10-04T18:57:09.417966Z  INFO proxd: credential reconcile complete probed=1 orphaned_revoked=0
+2026-10-04T18:57:09.704713Z  INFO grants: grant plane resolved posture="on" seat="" subject="656beaca-4a21-4808-9da1-ead65b06bdec" staleness_ceiling_secs=7776000 set_path=/Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+2026-10-04T18:57:09.705556Z  INFO agent: upstream agent socket source="configured (config.toml)" path=/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock probe="ok"
+2026-10-04T18:57:09.706813Z  INFO proxd: macOS sandbox backend reconcile complete probed=1 orphaned_terminated=1
+2026-10-04T18:57:09.712483Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operatio
+2026-10-04T18:57:09.712845Z  INFO proxd: inference endpoint host listener enabled addr=127.0.0.1:8645
+2026-10-04T18:57:09.712935Z  INFO proxenos_endpoint: inference endpoint host listener bound (loopback-only) local=127.0.0.1:8645
+2026-10-04T18:57:09.713571Z  INFO mesh: capability key loaded capability_pub=d73949d2fee023c706dc4be4767e53419912d51a9c535a007a488f70bd27a9ac key_binding_words=mockingbird-arkansas-xray-december-carpet-friend-arizona-whiskey
+2026-10-04T18:57:09.718005Z  INFO mesh: snapshot_installed epoch=28 members=5 source=file
+2026-10-04T18:57:09.731768Z  INFO mesh: mesh_started policy=Production epoch=28 members=5 endpoint_id=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32
+2026-10-04T18:57:09.731963Z  INFO proxd: ready state_dir=/Users/dustin/.proxenos/selfhost/state socket=/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501.sock version="0.28.2"
+2026-10-04T18:57:09.736151Z  INFO grants: grant_set_installed seq=10 issued_at=1790793988 records=4 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="47a22b92-ecae-4dfc-8e0b-028ea98c47c9" source=file
+2026-10-04T18:57:09.736669Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=10 age_secs=346241 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1793385988
+2026-10-04T18:57:10.373757Z  INFO mesh: relay voucher refreshed
+2026-10-04T18:57:10.373822Z  INFO mesh: relay credential updated; cycling managed relays relays=1 credential=true
+2026-10-04T18:57:10.382349Z  INFO mesh: coordinator_connected coordinator=9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119
+2026-10-04T18:57:12.735038Z  INFO endpoint{id=7f48a6fe06}:relay-actor: iroh::socket::transports::relay::actor: home is now relay https://fsn1.relay.proxenos.systems/, was None
+2026-10-04T18:57:15.079753Z  INFO mesh: presence_changed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 from=gone to=up reason=connected rtt_ms="-"

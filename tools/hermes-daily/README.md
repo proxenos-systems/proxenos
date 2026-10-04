@@ -50,6 +50,23 @@ guest every 5 s into `<stage>.cpu` (the `/proc/stat` cpu line, loadavg, `MemAvai
 `<owner>/<repo> <commit> <dir>` per run. `sample.sh` gained a `vm_cpu_rss_n` field (CPU and RSS summed
 over the AVF `Virtualization.VirtualMachine` processes).
 
+## `s4.sh <stage>` and `s4-watchdog.py` (S4)
+
+The same shape as `s3.sh`, writing under `/workspace/.hermes-daily/s4-out`. The guest sample adds the
+`/run` used kB and a `z=` zombie count. Each stage also runs `s4-watchdog.py`, which never forks and
+`kill(-1, SIGKILL)`s every process but PID 1 when the guest passes 5,000 processes or holds a load
+above 120 for three checks; the launch then fails fast and destroys the sandbox. Stage the script into
+the guest with `cp` to a temporary name and `mv`: `sh` reads a script as it runs, so an in-place copy
+breaks a running stage.
+
+- `setup` checks the recipe env (`TMPDIR`, `LANG`), an AF_UNIX bind, and creates
+  `/harness/mutants-tmp`; `iters-N` and `children-N` set `delegation.*`.
+- `sweep` runs the 21-repo test sweep; `mut-<list>` runs the mutants prompt on `s4-prompts/<list>.txt`
+  (`<owner>/<repo> <dir> <cmd JSON>` per line); `openvmm` onboards microsoft/openvmm.
+- `argc-repro` runs argc's `export_argc_variables` mutants directly, with a 1 s process count.
+- `leftovers`, `check` and `du` report the run store, mutants scratch, zombies, toolchain and sizes
+  after a force-stop or restart.
+
 ## `egress.py <events.json> [sandbox]`
 
 It summarizes `test-client network events` output by host, decision, count and bytes downloaded.

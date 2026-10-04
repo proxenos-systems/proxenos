@@ -1,0 +1,19 @@
+Task: run a cargo-mutants gate through panoptest on every repository listed in /workspace/.hermes-daily/s4-prompts/LIST.txt, one subagent per repository, and summarize the results.
+
+Each line of LIST.txt is: <owner>/<repo> <dir> <cmd>.
+The per-repository instructions are in /workspace/.hermes-daily/s4-prompts/mutants-goal.txt. In that file, OWNER/REPO and DIR stand for the first two values on a line, and LIST means LIST.
+
+Do these steps in order.
+
+1. Read both files with the terminal tool.
+2. Dispatch the repositories with delegate_task, at most 2 tasks per call (that is the concurrency limit). For each repository, the task is:
+   goal: "Run the mutation gate for <owner>/<repo> in <dir>. Read /workspace/.hermes-daily/s4-prompts/mutants-goal.txt first and follow it exactly; in it, OWNER/REPO means <owner>/<repo>, DIR means <dir>, and the list file is /workspace/.hermes-daily/s4-prompts/LIST.txt. Reply with only the JSON report it asks for."
+   (with the real values filled in), and context: "You have the panoptest MCP tools and a terminal. The terminal runs as root. The run is long; poll patiently."
+   Wait for each call's results before you dispatch the next 2. Keep going until every line has been dispatched once.
+3. Write /workspace/s4-LIST.md with the terminal tool: a table with one row per repository and the columns repo, verdict, caught, missed, unviable, timeout, seconds. Below it, list each repository's missed_sample.
+4. Check that /workspace/s4-LIST.md exists with `wc -l /workspace/s4-LIST.md`.
+5. Reply with exactly these lines and nothing else:
+dispatched: <number of repositories dispatched>
+verdicts: <repo=verdict, comma-separated>
+missed_total: <sum of missed>
+file: /workspace/s4-LIST.md

@@ -1,0 +1,23 @@
+Run a mutation-testing gate (cargo-mutants) through panoptest on the Rust repository OWNER/REPO, which is already cloned and built in DIR. Use the panoptest MCP tools (start_run, run_status, get_violations, get_output). The goal is to MEASURE how many mutants the crate's tests miss. Do not edit the crate's source or tests, and do not try to make missed mutants pass. The terminal runs as root (uid 0). Do these steps in order.
+
+1. Note the time: `date +%s`.
+2. Find the line for OWNER/REPO in the list file your task names (/workspace/.hermes-daily/s4-prompts/<list>.txt). CMD is everything on that line after the second space: a TOML array.
+3. Edit DIR/panoptest.toml: keep every existing suite unchanged, and add (or replace, if it already exists) a suite table [suite.mutants] with exactly these keys:
+   cmd = CMD
+   parser = "mutants"
+   expect = "all-caught"
+   timeout = "8h"
+   env = { CARGO_BUILD_JOBS = "8", TMPDIR = "/harness/mutants-tmp" }
+   description = "cargo-mutants gate: missed mutants measure test strength"
+   The TMPDIR line is required: cargo-mutants builds in a copy of the tree under TMPDIR, and the default temp directory here cannot run programs.
+4. Call start_run with suite "mutants" and root "DIR". Note run_id.
+5. Call run_status with that run_id. While state is "running", run `sleep 150` with the terminal tool and call run_status again. This run can take more than an hour; keep polling.
+6. If the verdict kind is "instrument_error": read its reason. If the reason is "mutant_timeout", the run finished and the counts are valid: do NOT re-run; take the missed mutant names from the lines starting with MISSED in get_output (stream "stdout"). For any other reason, call get_output (stream "stderr", then "stdout") and quote the cause in one line; you may fix panoptest.toml once (not the crate) and go back to step 4.
+7. If the verdict kind is "violated" or "met": call get_violations and keep the first 10 missed mutant names.
+8. Note the time again: `date +%s`.
+9. Write DIR/.s4-mutants.json and reply with the same JSON and nothing else:
+{"repo": "OWNER/REPO", "run_id": "...", "verdict": "...", "reason": "<verdict reason, or empty>",
+ "counts": {"caught": 0, "missed": 0, "unviable": 0, "timeout": 0},
+ "missed_sample": ["<up to 10 names>"],
+ "panoptest_friction": ["<one sentence each>"],
+ "seconds": <end time minus start time>}
