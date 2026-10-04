@@ -55,15 +55,19 @@ export function parseFragment(text) {
   while (end > start && !lines[end - 1].trim()) end -= 1;
   const body = lines.slice(start, end);
   if (body.length === 0) return { error: 'no entry text after the section line', line: 1 };
-  if (!body[0].startsWith('- **')) {
+  const lead = body.join('\n').match(/^- \*\*(?=\S)([\s\S]+?)\*\*/);
+  if (!lead || /\s$/.test(lead[1])) {
     return { error: 'the entry is one bullet that opens with a bold lead: `- **…**`', line: start + 1 };
   }
   for (let i = 1; i < body.length; i += 1) {
-    if (!/^  \S/.test(body[i])) {
+    if (!/^  \S/.test(body[i]) || /^  (?:[-+*]\s|\d+[.)]\s|`{3,}|~{3,}|#{1,6}(?:\s|$)|>)/.test(body[i])) {
       return {
         error: 'continuation lines are indented two spaces, with no blank line or second bullet',
         line: start + i + 1,
       };
+    }
+    if (i < body.length - 1 && /^  \(\[#/.test(body[i])) {
+      return { error: 'the PR link must appear only on the entry\'s last line', line: start + i + 1 };
     }
   }
   const last = body[body.length - 1].match(LINK_LINE);
