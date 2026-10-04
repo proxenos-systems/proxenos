@@ -195,6 +195,12 @@ function resolvePr(root, ref, chain, rel) {
   const localAdd = git(root, ['log', '-1', '--diff-filter=A', '--format=%H', 'HEAD', '--', rel]).stdout.trim();
   const onMain = git(root, ['rev-parse', '--verify', `${ref}:${rel}`], { allowFail: true });
   const onHead = git(root, ['rev-parse', '--verify', `HEAD:${rel}`], { allowFail: true });
+  // A path a merge created while being finalized appears in no commit's own
+  // diff, so nothing "adds" it; say so rather than "not on main" (ruled on
+  // #498: the hand-written link is the contract, never a guess at the merge).
+  if (adds.length === 0 && onMain.status === 0) {
+    return { reason: `on ${ref}, but no commit on it adds ${rel} (a merge created it?); add its canonical PR link by hand` };
+  }
   // A slug's old, already-released history must not identify a new fragment
   // on this branch. Check its current blob AND its addition, even if the new
   // incarnation happens to have identical bytes.

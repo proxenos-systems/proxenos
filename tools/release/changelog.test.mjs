@@ -221,6 +221,17 @@ const REFUSALS = [
     git(d, 'add', '-A');
     git(d, 'commit', '-q', '-m', 'on the branch');
   }, ['0.2.0', '2026-10-05'], /no PR to link: not on main yet/],
+  ['created by a merge itself', (d) => {
+    git(d, 'checkout', '-q', '-b', 'pr72');
+    write(d, { 'unrelated.txt': 'branch\n' });
+    git(d, 'add', '-A');
+    git(d, 'commit', '-q', '-m', 'branch');
+    git(d, 'checkout', '-q', 'main');
+    git(d, 'merge', '-q', '--no-commit', '--no-ff', 'pr72');
+    write(d, { 'changelog.d/x.md': frag('Fixed', 'Merge-added.') });
+    git(d, 'add', '-A');
+    git(d, 'commit', '-q', '-m', 'Merge pull request #72 from org/pr72');
+  }, ['0.2.0', '2026-10-05'], /changelog\.d\/x\.md: no PR to link: on main, but no commit on it adds changelog\.d\/x\.md \(a merge created it\?\); add its canonical PR link by hand/],
   ['one unresolved among resolved', (d) => {
     mergePr(d, 60, { 'changelog.d/ok.md': frag('Fixed', 'Ok.') });
     git(d, 'checkout', '-q', '-b', 'bump');

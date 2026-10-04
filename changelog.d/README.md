@@ -63,8 +63,9 @@ why, when any of these hold:
 - the version already has a section or isn't newer than the newest one;
 - `CHANGELOG.md` or this directory has uncommitted changes;
 - a fragment has no PR to link: it isn't on `origin/main` yet, or it reached
-  `main` other than through a "Merge pull request #N" merge, or that merge's
-  tree omitted the fragment (for example, an `ours` merge).
+  `main` other than through a "Merge pull request #N" merge, that merge's
+  tree omitted the fragment (for example, an `ours` merge), or a merge
+  created it while being finalized, so no commit adds it.
 
 For a fragment that reached `main` without a merge commit (a rebase, squash or
 direct push), or whose merge history is ambiguous, add its link by hand as the
