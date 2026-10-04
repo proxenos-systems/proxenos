@@ -117,6 +117,22 @@ class CodexHooks(unittest.TestCase):
                  "*** End Patch").format(self.script)
         self.assertEqual(self.invoke("apply_patch", patch), {})
 
+    def test_patch_forms_the_tool_accepts_are_checked(self):
+        # Codex's parser trims marker and header lines and unwraps a heredoc;
+        # applied through apply_patch 0.160.0, each of these deletes the script.
+        for patch in ("<<'EOF'\n*** Begin Patch\n*** Delete File: {}\n*** End Patch\nEOF",
+                      "*** Begin Patch \n*** Delete File: {}\n  *** End Patch",
+                      "*** Begin Patch\n*** Add File: note.md\n+x\n  *** Delete File: {}\n"
+                      "*** End Patch",
+                      "*** Begin Patch\n*** Delete File: {} \n*** End Patch"):
+            with self.subTest(patch=patch):
+                result = self.invoke("apply_patch", patch.format(self.script.name))
+                self.assertEqual(result.get("permissionDecision"), "deny")
+        # Inside an update hunk a leading space marks context, not a header.
+        patch = ("*** Begin Patch\n*** Update File: note.md\n@@\n *** Delete File: {}\n"
+                 "-old\n+new\n*** End Patch").format(self.script)
+        self.assertEqual(self.invoke("apply_patch", patch), {})
+
     def test_other_checkout_same_basename_and_inactive_script(self):
         other = self.base / "other"
         other.mkdir(exist_ok=True)

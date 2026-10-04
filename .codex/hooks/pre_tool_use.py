@@ -30,16 +30,30 @@ CODEX_ESCAPE = (
 
 
 def patch_paths(command):
-    """Headers carry paths; hunk lines are prefixed and cannot be headers."""
+    """Headers carry paths; hunk lines are prefixed and cannot be headers.
+
+    Read as leniently as Codex's own parser (apply-patch, 0.160.0): it trims
+    the marker lines, unwraps a `<<EOF` heredoc, and trims header lines, so a
+    stricter reading here would wave through patches the tool then applies.
+    """
     lines = command.strip().splitlines()
-    if not lines or lines[0] != "*** Begin Patch" or lines[-1] != "*** End Patch":
-        return []  # The patch tool rejects malformed envelopes itself.
-    prefixes = ("*** Add File: ", "*** Update File: ", "*** Delete File: ",
-                "*** Move to: ")
-    return list(dict.fromkeys(
-        line[len(prefix):] for line in lines for prefix in prefixes
-        if line.startswith(prefix) and line[len(prefix):]
-    ))
+    if (len(lines) >= 4 and lines[0] in ("<<EOF", "<<'EOF'", '<<"EOF"')
+            and lines[-1].endswith("EOF")):
+        lines = lines[1:-1]
+    if (not lines or lines[0].strip() != "*** Begin Patch"
+            or lines[-1].strip() != "*** End Patch"):
+        return []  # The patch tool rejects these envelopes itself.
+    update = ("*** Update File: ", "*** Move to: ")
+    prefixes = ("*** Add File: ", "*** Delete File: ") + update
+    paths, in_update = [], False
+    for line in lines:
+        # Inside an update hunk a leading space marks a context line.
+        text = line.rstrip() if in_update else line.strip()
+        for prefix in prefixes:
+            if text.startswith(prefix) and text[len(prefix):]:
+                paths.append(text[len(prefix):])
+                in_update = prefix in update
+    return list(dict.fromkeys(paths))
 
 
 def check(data):
