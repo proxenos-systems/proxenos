@@ -253,3 +253,42 @@ test('usage: an unknown command or arity exits 2', (t) => {
   assert.equal(run(dir, 'frobnicate').status, 2);
   assert.equal(run(dir, 'preview', '--main').status, 2);
 });
+
+test('assemble: assembly inserts outside a fenced example', (t) => {
+  const dir = fixture(t);
+  const intro = HEAD + '```md\n## 0.0.0 — example\n```\n\n';
+  mergePr(dir, 80, { 'CHANGELOG.md': intro + OLD, 'changelog.d/x.md': frag('Fixed', 'X.') });
+  const r = run(dir, 'assemble', '0.2.0', '2026-10-05');
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8').startsWith(intro + '## 0.2.0 —'));
+});
+
+test('assemble: assembly preserves CRLF and no trailing newline', (t) => {
+  const dir = fixture(t);
+  const original = (HEAD + OLD).trimEnd().replaceAll('\n', '\r\n');
+  mergePr(dir, 80, { 'CHANGELOG.md': original, 'changelog.d/x.md': frag('Fixed', 'X.') });
+  const r = run(dir, 'assemble', '0.2.0', '2026-10-05');
+  assert.equal(r.status, 0, r.stderr);
+  const text = readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8');
+  assert.ok(!/(?<!\r)\n/.test(text));
+  assert.ok(text.endsWith(OLD.trimEnd().replaceAll('\n', '\r\n')));
+});
+
+test('assemble: version components compare numerically', (t) => {
+  const dir = fixture(t);
+  mergePr(dir, 80, { 'CHANGELOG.md': HEAD + OLD.replace('0.1.0', '0.28.9'), 'changelog.d/x.md': frag('Fixed', 'X.') });
+  const r = run(dir, 'assemble', '0.28.10', '2026-10-05');
+  assert.equal(r.status, 0, r.stderr);
+});
+
+for (const heading of ['## Earlier versions', '## 0.1.0']) {
+  test(`assemble: invalid first heading ${heading} refuses without writing`, (t) => {
+    const dir = fixture(t);
+    mergePr(dir, 80, { 'CHANGELOG.md': HEAD + OLD.replace('## 0.1.0 — 2026-01-01', heading), 'changelog.d/x.md': frag('Fixed', 'X.') });
+    const before = snapshot(dir);
+    const r = run(dir, 'assemble', '0.2.0', '2026-10-05');
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /first `## ` heading/);
+    assert.equal(snapshot(dir), before);
+  });
+}

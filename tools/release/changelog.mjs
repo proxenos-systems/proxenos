@@ -95,6 +95,28 @@ function fragmentNames(root) {
   return names.filter((n) => n !== 'README.md').sort();
 }
 
+// Heading examples inside fenced code are not release sections. Keep source
+// line numbers for both lint diagnostics and insertion without rewriting prose.
+function changelogHeadings(lines) {
+  const headings = [];
+  let fence = null;
+  lines.forEach((raw, line) => {
+    const text = raw.replace(/\r$/, '');
+    if (fence) {
+      if (new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`).test(text)) fence = null;
+      return;
+    }
+    const opening = text.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (opening && (opening[1][0] !== '`' || !opening[2].includes('`'))) {
+      fence = opening[1];
+      return;
+    }
+    const heading = text.match(/^ {0,3}##[ \t]+(.*)/);
+    if (heading) headings.push({ line, text: `## ${heading[1].replace(/[ \t]+#+[ \t]*$/, '').trimEnd()}` });
+  });
+  return headings;
+}
+
 // Tree-level: every fragment parses; CHANGELOG.md has no `## Unreleased`
 // heading (the one line every PR used to insert under — the collision point);
 // and the workspace version has its section, so a bump that skipped
@@ -109,10 +131,10 @@ export function lintChangelog(root, findings) {
     const parsed = parseFragment(readFileSync(path.join(root, rel), 'utf8'));
     if (parsed.error) findings.push({ rel, line: parsed.line, msg: parsed.error });
   }
-  const lines = readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').split(/\r?\n/);
-  lines.forEach((l, i) => {
-    if (UNRELEASED.test(l)) {
-      findings.push({ rel: 'CHANGELOG.md', line: i + 1,
+  const headings = changelogHeadings(readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').split('\n'));
+  headings.forEach(({ text, line }) => {
+    if (UNRELEASED.test(text)) {
+      findings.push({ rel: 'CHANGELOG.md', line: line + 1,
         msg: `no \`## Unreleased\` section: a change adds a ${FRAGMENT_DIR}/<slug>.md fragment (${FRAGMENT_DIR}/README.md)` });
     }
   });
@@ -121,7 +143,7 @@ export function lintChangelog(root, findings) {
   const version = pkg?.[1].match(/^version\s*=\s*"([^"]+)"/m)?.[1];
   if (!version) {
     findings.push({ rel: 'Cargo.toml', line: 0, msg: 'no `[workspace.package]` version to check CHANGELOG.md against' });
-  } else if (!lines.some((l) => l === `## ${version}` || l.startsWith(`## ${version} `))) {
+  } else if (!headings.some(({ text }) => text === `## ${version}` || text.startsWith(`## ${version} `))) {
     findings.push({ rel: 'CHANGELOG.md', line: 0,
       msg: `no \`## ${version} — <date>\` section for the workspace version: the bump commit runs \`node tools/release/changelog.mjs assemble ${version} <date>\`` });
   }
@@ -252,15 +274,17 @@ function cmdAssemble(root, version, date, flag) {
   const dirty = git(root, ['status', '--porcelain', '--', 'CHANGELOG.md', FRAGMENT_DIR]).stdout.trim();
   if (dirty) throw new Refusal(`commit or discard these first:\n${dirty}`);
   const file = path.join(root, 'CHANGELOG.md');
-  const lines = readFileSync(file, 'utf8').split('\n');
-  const unreleased = lines.findIndex((l) => UNRELEASED.test(l.replace(/\r$/, '')));
-  if (unreleased >= 0) {
-    throw new Refusal(`CHANGELOG.md:${unreleased + 1} has a \`## Unreleased\` section; move its entries into ${FRAGMENT_DIR}/ (${FRAGMENT_DIR}/README.md)`);
+  const original = readFileSync(file, 'utf8');
+  const lines = original.split('\n');
+  const headings = changelogHeadings(lines);
+  const unreleased = headings.find(({ text }) => UNRELEASED.test(text));
+  if (unreleased) {
+    throw new Refusal(`CHANGELOG.md:${unreleased.line + 1} has a \`## Unreleased\` section; move its entries into ${FRAGMENT_DIR}/ (${FRAGMENT_DIR}/README.md)`);
   }
-  const at = lines.findIndex((l) => l.startsWith('## '));
-  const newest = at >= 0 ? lines[at].match(VERSION_HEADING) : null;
+  const at = headings[0]?.line ?? -1;
+  const newest = headings[0]?.text.match(VERSION_HEADING);
   if (!newest) throw new Refusal('CHANGELOG.md: the first `## ` heading is not `## X.Y.Z — <date>`; nothing to insert above');
-  if (lines.some((l) => l === `## ${version}` || l.startsWith(`## ${version} `))) {
+  if (headings.some(({ text }) => text === `## ${version}` || text.startsWith(`## ${version} `))) {
     throw new Refusal(`CHANGELOG.md already has a ${version} section`);
   }
   const [a, b, c] = version.split('.').map(Number);
@@ -274,7 +298,8 @@ function cmdAssemble(root, version, date, flag) {
   if (unresolved.length > 0) {
     throw new Refusal(unresolved.map((e) => `${e.rel}: no PR to link: ${e.unresolved}`).join('\n'));
   }
-  const section = [`## ${version} — ${date}`, '', ...render(entries)];
+  const cr = original.match(/\r?\n/)?.[0] === '\r\n' ? '\r' : '';
+  const section = [`## ${version} — ${date}`, '', ...render(entries)].map((line) => line + cr);
   const backups = ['CHANGELOG.md', ...entries.map((e) => e.rel)].map((rel) => {
     const target = path.join(root, rel);
     const stat = lstatSync(target);
