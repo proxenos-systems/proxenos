@@ -125,7 +125,11 @@ class CodexHooks(unittest.TestCase):
                       "*** Begin Patch \n*** Delete File: {}\n  *** End Patch",
                       "*** Begin Patch\n*** Add File: note.md\n+x\n  *** Delete File: {}\n"
                       "*** End Patch",
-                      "*** Begin Patch\n*** Delete File: {} \n*** End Patch"):
+                      "*** Begin Patch\n*** Delete File: {} \n*** End Patch",
+                      "*** Begin Patch\n*** Update File: note.md\n@@\n-old\n+new\n"
+                      "*** Delete File: {} \n*** End Patch",
+                      "*** Begin Patch\n*** Update File: note.md\n*** Move to: {} \n"
+                      "@@\n-old\n+new\n*** End Patch"):
             with self.subTest(patch=patch):
                 result = self.invoke("apply_patch", patch.format(self.script.name))
                 self.assertEqual(result.get("permissionDecision"), "deny")
@@ -133,6 +137,16 @@ class CodexHooks(unittest.TestCase):
         patch = ("*** Begin Patch\n*** Update File: note.md\n@@\n *** Delete File: {}\n"
                  "-old\n+new\n*** End Patch").format(self.script)
         self.assertEqual(self.invoke("apply_patch", patch), {})
+
+    def test_non_newline_separators_stay_inside_patch_lines(self):
+        for separator in ("\f", "\r", "\u2028"):
+            with self.subTest(separator=repr(separator)):
+                patch = ("*** Begin Patch\n*** Add File: note.md\n+x{}"
+                         "*** Delete File: {}\n*** End Patch").format(separator, self.script)
+                self.assertEqual(self.invoke("apply_patch", patch), {})
+                name = "run{}script.sh".format(separator)
+                patch = "*** Begin Patch\n*** Delete File: {}\n*** End Patch".format(name)
+                self.assertEqual(adapter.patch_paths(patch), [name])
 
     def test_other_checkout_same_basename_and_inactive_script(self):
         other = self.base / "other"
@@ -150,13 +164,18 @@ class CodexHooks(unittest.TestCase):
         self.assertEqual(self.invoke("unknown", "git reset --hard", self.dirty), {})
         self.assertEqual(adapter.patch_paths("*** Delete File: running script.sh"), [])
 
-    def run_configured_command(self, cwd):
+    def run_configured_command(self, cwd, shell="sh"):
         config = json.loads((ROOT / ".codex/hooks.json").read_text())
         command = config["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         payload = {"tool_name": "Bash", "cwd": str(self.dirty),
                    "tool_input": {"command": "git reset --hard"}}
-        return subprocess.run(["sh", "-c", command], cwd=cwd, input=json.dumps(payload),
-                              capture_output=True, text=True, timeout=10)
+        # The base fixture must not discover a containing developer checkout
+        # when TMPDIR is inside one. Repositories below this ceiling still work.
+        # Git only consults ceilings while climbing, not at its starting cwd.
+        ceiling = self.base.parent if cwd == self.base else self.base
+        env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(ceiling))
+        return subprocess.run([shell, "-lc", command], cwd=cwd, input=json.dumps(payload),
+                              env=env, capture_output=True, text=True, timeout=10)
 
     def test_configured_command_runs_from_nested_directory(self):
         result = self.run_configured_command(ROOT / "crates")
@@ -190,6 +209,31 @@ class CodexHooks(unittest.TestCase):
         result = self.run_configured_command(linked)
         decision = json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
         self.assertEqual(decision.get("permissionDecision"), "deny", result.stderr)
+
+    def test_configured_command_skips_an_unreadable_adapter(self):
+        with tempfile.TemporaryDirectory(dir=self.base) as temp:
+            repo = Path(temp)
+            self.git(repo, "init", "-q")
+            hook = repo / ".codex/hooks/pre_tool_use.py"
+            hook.parent.mkdir(parents=True)
+            hook.write_text("raise AssertionError('unreadable adapter executed')\n")
+            hook.chmod(0)
+            try:
+                if os.access(hook, os.R_OK):
+                    self.skipTest("current user can read mode-000 files")
+                result = self.run_configured_command(repo)
+                self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+            finally:
+                hook.chmod(0o600)
+
+    @unittest.skipUnless(shutil.which("fish"), "fish unavailable: login-shell check not run")
+    def test_configured_command_from_fish(self):
+        quiet = self.run_configured_command(self.base, shell="fish")
+        self.assertEqual((quiet.returncode, quiet.stdout), (0, ""), quiet.stderr)
+        guarded = self.run_configured_command(ROOT / "crates", shell="fish")
+        self.assertEqual(guarded.returncode, 0, guarded.stderr)
+        decision = json.loads(guarded.stdout or "{}").get("hookSpecificOutput", {})
+        self.assertEqual(decision.get("permissionDecision"), "deny", guarded.stderr)
 
 
 class SkillDiscovery(unittest.TestCase):

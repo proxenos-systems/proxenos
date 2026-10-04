@@ -30,15 +30,17 @@ setup. Use the existing `testing` skill for platform validation of Proxenos.
 Codex 0.160.0 loads hook definitions for linked worktrees from the **primary
 checkout**, even when the worktree has its own `.codex/hooks.json`. Land this
 registration in that checkout before expecting `/hooks` to list it in linked
-worktrees. The registered command prefers the active worktree's adapter and
-falls back to the primary checkout's copy, so a worktree on an older branch is
-guarded by the primary checkout's version of the adapter and shared guard
-scripts. Keep the primary checkout on a branch that carries them: where
-neither checkout has the adapter the command exits quietly and nothing is
-guarded, although `/hooks` still lists the hook. It exits quietly because
-Codex blocks the tool call when a hook exits with status 2, which is what
-`python3` returns for a missing script. The definition lookup is pinned by
-Codex's [linked-worktree hook test](https://github.com/openai/codex/blob/main/codex-rs/app-server/tests/suite/v2/hooks_list.rs).
+worktrees. The registered command runs its launcher in `sh`, prefers the
+active worktree's readable adapter, and falls back to the primary checkout's
+copy, so a worktree on an older branch is guarded by the primary checkout's
+version of the adapter and shared guard scripts. Keep the primary checkout
+on a branch that carries them: where neither checkout has a readable adapter
+the command exits quietly and nothing is guarded, although `/hooks` still
+lists the hook. It exits quietly because Codex blocks the tool call when a
+hook exits with status 2, which is what
+`python3` returns for a missing or unreadable script. The definition lookup
+is pinned by Codex's
+[linked-worktree hook test](https://github.com/openai/codex/blob/main/codex-rs/app-server/tests/suite/v2/hooks_list.rs).
 
 The memory link is optional and contains no memory itself. The store's parent
 README defines index, fact, and archive conventions. Codex reads and updates
@@ -103,7 +105,8 @@ hook the session directory and the command text only, so a command run
 through the shell tool's `workdir` argument is checked against the session
 directory, not the one it runs in: destructive Git aimed at another worktree
 that way can pass unchecked, or be refused for the session tree's changes.
-`git -C <dir>` and `cd <dir> && …` are seen
+Use `git -C /absolute/path` or `cd /absolute/path && …`: relative paths
+still resolve against the session directory in the guard
 ([future/0193](../docs/future/0193-a-codex-hook-cannot-see-the-directory-a-command-runs-in.md)).
 Errors or missing hook trust do not imply protection. The existing Git
 commit/pre-push hooks are independent of either harness
@@ -113,6 +116,7 @@ commit/pre-push hooks are independent of either harness
 
 ```sh
 python3 .codex/hooks/test_pre_tool_use.py
+python3 .codex/hooks/test_patch_parser.py
 python3 .claude/hooks/prose-grep-warn.py --test
 python3 .claude/hooks/git-destructive-guard.py --test
 python3 .claude/hooks/running-script-guard.py --test
@@ -121,9 +125,13 @@ bun tools/tracker/tracker.mjs lint
 scripts/gate.sh
 ```
 
-The adapter tests run in the existing `agent-hooks` CI job. For client
-acceptance, use disposable fixtures to confirm dirty Git denial, running
-script denial, and a prose warning; also confirm an ordinary read still
+The adapter tests run in the existing `agent-hooks` CI job. The parser
+comparison uses the installed native Codex binary on disposable files,
+without a model session. It prints a SKIP if Codex is absent or is a launcher
+script; `PROXENOS_CODEX_BINARY` can name the native executable in that case.
+Run it without a skip after client upgrades. For client acceptance, use
+disposable fixtures to confirm dirty Git denial, running script denial,
+and a prose warning; also confirm an ordinary read still
 works. Check guide/rule selection from the root, a subdirectory, and a
 worktree, skill discovery and argument defaults in both harnesses, and memory
 read/write through the same store. Record client versions, revision, and

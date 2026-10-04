@@ -36,7 +36,10 @@ def patch_paths(command):
     the marker lines, unwraps a `<<EOF` heredoc, and trims header lines, so a
     stricter reading here would wave through patches the tool then applies.
     """
-    lines = command.strip().splitlines()
+    # Rust str::lines splits at LF (or CRLF), not at form feed, lone CR or
+    # Unicode line separators inside content and paths.
+    lines = [line[:-1] if line.endswith("\r") else line
+             for line in command.strip().split("\n")]
     if (len(lines) >= 4 and lines[0] in ("<<EOF", "<<'EOF'", '<<"EOF"')
             and lines[-1].endswith("EOF")):
         lines = lines[1:-1]

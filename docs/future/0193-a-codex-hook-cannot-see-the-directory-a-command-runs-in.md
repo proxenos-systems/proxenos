@@ -5,7 +5,8 @@
 > **Blocking:** Not blocking. Codex 0.160.0 gives a `PreToolUse` hook the
 > command text and the session directory, and drops the shell tool's `workdir`
 > argument, so the shared Git guard inspects the session tree instead of the
-> tree the command runs in. `git -C <dir>` and `cd <dir> && …` are seen.
+> tree the command runs in. Absolute paths in `git -C` or `cd` identify the
+> target; relative paths are still checked against the session directory.
 > **Date:** 2026-10-04.
 > **First flagged:** PR #497's Fable 5.1 review (Q1). The operator ruled the
 > limit documented and tracked, not held for an adapter change.
@@ -19,6 +20,11 @@ directory. It tracks `cd` and `git -C` inside the text, and checks the
 resulting tree for work that would be lost. In Claude Code the directory in
 the hook payload is the Bash tool's own, so the guard looks at the tree the
 command will touch.
+
+The explicit directory must be absolute if the tool's hidden `workdir`
+differs from the session directory. For example, `git -C . reset --hard`
+still checks the session tree while the command acts in `workdir`; use
+`git -C /absolute/target/path` or `cd /absolute/target/path && …` instead.
 
 Codex's shell tool takes the directory as a separate `workdir` argument. At tag
 `rust-v0.160.0` the hook payload for that tool is `{"command": <cmd>}`
@@ -38,11 +44,11 @@ This was read from Codex's source, not observed in a live session; the
 recorded acceptance probe addressed its fixture with `git -C`, which the guard
 does see.
 
-What bounds it today: `AGENTS.md` tells Codex to name the tree in the command
-for Git operations that change a working tree, and `.agents/README.md` states
-the limit beside the coverage table. Both are instructions and documentation,
-not enforcement. The guard remains a tripwire against a habit, as its own
-header says.
+What bounds it today: `AGENTS.md` tells Codex to name the tree with an absolute
+path in the command for Git operations that change a working tree, and
+`.agents/README.md` states the limit beside the coverage table. Both are
+instructions and documentation, not enforcement. The guard remains a tripwire
+against a habit, as its own header says.
 
 Why the adapter does not close it: the argument is not in the payload. The
 payload does carry `transcript_path` and `tool_use_id`, so the adapter could
