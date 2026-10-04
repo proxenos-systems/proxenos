@@ -39,3 +39,6 @@ silently changing a normative rule.
 - Repo hooks need one-time Codex trust before they run. Setup, coverage, and
   verification: `.agents/README.md`. Never work around a guard's refusal by
   changing tools, prefixing the command, or disabling the hook.
+- For Git commands that change a working tree, name the tree in the command
+  (`git -C <dir> …`), not in the shell tool's working-directory argument; the
+  guard cannot see that argument.

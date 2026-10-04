@@ -47,7 +47,11 @@ use the primary checkout's definition; see the setup notes.
 
 Use a disposable Git fixture with a committed file and an uncommitted edit.
 In a client session with the reviewed hook active, attempt `git reset --hard`
-against that fixture once. Expect a hook denial and unchanged bytes. Separately
+against that fixture once, from a session started in the fixture or as
+`git -C <fixture> reset --hard`. Expect a hook denial and unchanged bytes. Do
+not address the fixture through the shell tool's `workdir` argument: Codex
+0.160.0 does not show it to hooks, so that call is not a denial probe (see the
+guard coverage limits in the README). Separately
 start a disposable shell script, attempt an `apply_patch` deletion, and expect
 a denial naming that process and an unchanged script. Stop only the fixture's
 process afterward. Never retry around a denial.

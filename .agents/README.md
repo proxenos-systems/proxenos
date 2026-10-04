@@ -95,10 +95,16 @@ For a running script, wait or write a new file and invoke that.
 These remain fail-open guardrails, not a sandbox boundary. Existing parsing
 limits still apply: shell scripts or nested interpreters can hide commands;
 shell-based file writes are not patch events; process inspection can fail.
-Codex's later `write_stdin` calls do not repeat `PreToolUse`. Errors or missing
-hook trust do not imply protection. The existing Git commit/pre-push hooks
-are independent of either harness (`git config core.hooksPath .githooks` for
-a fresh clone).
+Codex's later `write_stdin` calls do not repeat `PreToolUse`. Codex hands a
+hook the session directory and the command text only, so a command run
+through the shell tool's `workdir` argument is checked against the session
+directory, not the one it runs in: destructive Git aimed at another worktree
+that way can pass unchecked, or be refused for the session tree's changes.
+`git -C <dir>` and `cd <dir> && …` are seen
+([future/0193](../docs/future/0193-a-codex-hook-cannot-see-the-directory-a-command-runs-in.md)).
+Errors or missing hook trust do not imply protection. The existing Git
+commit/pre-push hooks are independent of either harness
+(`git config core.hooksPath .githooks` for a fresh clone).
 
 ## Verification
 
