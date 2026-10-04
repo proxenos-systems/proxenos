@@ -4,10 +4,12 @@ Notable changes to Proxenos, newest first. The workspace follows SemVer and is
 pre-`1.0`: a phase close bumps the minor, and patches carry fixes between
 closes ([`docs/versioning.md`](docs/versioning.md)).
 
-**Maintenance.** A user-visible change adds its entry under **Unreleased** in
-the commit that makes it: what changed, and what an operator has to do about
-it. The commit that bumps the workspace version moves those entries under a new
-`## <version> — <date>` heading.
+**Maintenance.** A user-visible change adds one fragment,
+`changelog.d/<slug>.md`, in the commit that makes it: what changed, and what an
+operator has to do about it ([`changelog.d/README.md`](changelog.d/README.md)).
+There is no Unreleased section. The commit that bumps the workspace version
+runs `node tools/release/changelog.mjs assemble <version> <date>`, which moves
+the fragments under a new `## <version> — <date>` heading with their PR links.
 
 ## 0.28.2 — 2026-10-02
 
