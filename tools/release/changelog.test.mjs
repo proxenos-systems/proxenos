@@ -4,7 +4,7 @@
 // deletions, preview, and every refusal leaving the tree untouched.
 // CHANGELOG_TOOL can point at a spliced copy for discrimination.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -144,6 +144,15 @@ test('assemble: a PR branch that took main still links its own PR', (t) => {
 test('preview: an empty section on a tree with no fragments', (t) => {
   const dir = fixture(t);
   const r = run(dir, 'preview');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '## <next version> — <date>\n\n(no fragments in changelog.d/)\n');
+});
+
+test('preview: a symlinked tool path still executes the CLI', (t) => {
+  const dir = fixture(t);
+  const alias = path.join(dir, 'tool.mjs');
+  symlinkSync(TOOL, alias);
+  const r = spawnSync(process.execPath, [alias, 'preview'], { cwd: dir, encoding: 'utf8', env: ENV });
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, '## <next version> — <date>\n\n(no fragments in changelog.d/)\n');
 });
