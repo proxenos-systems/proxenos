@@ -133,16 +133,29 @@ class CodexHooks(unittest.TestCase):
         self.assertEqual(self.invoke("unknown", "git reset --hard", self.dirty), {})
         self.assertEqual(adapter.patch_paths("*** Delete File: running script.sh"), [])
 
-    def test_configured_command_runs_from_nested_directory(self):
+    def run_configured_command(self, cwd):
         config = json.loads((ROOT / ".codex/hooks.json").read_text())
         command = config["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
         payload = {"tool_name": "Bash", "cwd": str(self.dirty),
                    "tool_input": {"command": "git reset --hard"}}
-        result = subprocess.run(["sh", "-c", command], cwd=ROOT / "crates",
-                                input=json.dumps(payload), capture_output=True, text=True,
-                                check=True, timeout=10)
+        return subprocess.run(["sh", "-c", command], cwd=cwd, input=json.dumps(payload),
+                              capture_output=True, text=True, timeout=10)
+
+    def test_configured_command_runs_from_nested_directory(self):
+        result = self.run_configured_command(ROOT / "crates")
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"],
                          "deny")
+
+    def test_configured_command_is_silent_where_the_adapter_is_absent(self):
+        # Codex loads this definition from the primary checkout for every linked
+        # worktree, and blocks the tool call on exit status 2 -- python3's status
+        # for a script it cannot open. A checkout without the adapter gets no
+        # guard; it must not lose Bash and apply_patch.
+        for cwd in (self.clean, self.base):  # a repo without the adapter; no repo
+            with self.subTest(cwd=cwd):
+                result = self.run_configured_command(cwd)
+                self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
 
 
 class SkillDiscovery(unittest.TestCase):

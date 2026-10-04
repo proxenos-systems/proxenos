@@ -32,8 +32,10 @@ checkout**, even when the worktree has its own `.codex/hooks.json`. Land this
 registration in that checkout before expecting `/hooks` to list it in linked
 worktrees. The registered command resolves the active worktree's root, so
 that worktree must also contain the adapter and shared guard scripts. Older
-branches without the adapter do not gain protection. This behavior is pinned
-by Codex's [linked-worktree hook test](https://github.com/openai/codex/blob/main/codex-rs/app-server/tests/suite/v2/hooks_list.rs).
+branches without the adapter do not gain protection: the command exits
+quietly there, because Codex blocks the tool call when a hook exits with
+status 2, which is what `python3` returns for a missing script. This
+behavior is pinned by Codex's [linked-worktree hook test](https://github.com/openai/codex/blob/main/codex-rs/app-server/tests/suite/v2/hooks_list.rs).
 
 The memory link is optional and contains no memory itself. The store's parent
 README defines index, fact, and archive conventions. Codex reads and updates
