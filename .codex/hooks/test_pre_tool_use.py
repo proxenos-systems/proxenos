@@ -146,7 +146,17 @@ class CodexHooks(unittest.TestCase):
                 self.assertEqual(self.invoke("apply_patch", patch), {})
                 name = "run{}script.sh".format(separator)
                 patch = "*** Begin Patch\n*** Delete File: {}\n*** End Patch".format(name)
-                self.assertEqual(adapter.patch_paths(patch), [name])
+                expected = "runscript.sh" if separator == "\r" else name
+                self.assertEqual(adapter.patch_paths(patch), [expected])
+
+    def test_normalized_patch_paths_check_the_running_script(self):
+        for name in ("running-\tscript.sh", "running-\rscript.sh", "\trunning-script.sh"):
+            with self.subTest(path=repr(name)):
+                patch = "*** Begin Patch\n*** Delete File: {}\n*** End Patch".format(name)
+                result = self.invoke("apply_patch", patch)
+                self.assertEqual(result.get("permissionDecision"), "deny")
+                self.assertIn("RUNNING SCRIPT", result["permissionDecisionReason"])
+                self.assertEqual(self.script.read_text(), "#!/bin/sh\nsleep 60\n")
 
     def test_other_checkout_same_basename_and_inactive_script(self):
         other = self.base / "other"

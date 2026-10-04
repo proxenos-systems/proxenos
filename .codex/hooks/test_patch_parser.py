@@ -58,18 +58,22 @@ class PatchParserContract(unittest.TestCase):
              "@@\n *** Delete File: keep.sh\n-old\n+new\n*** End Patch",
              {"note.md": "*** Delete File: keep.sh\nold\n"}),
             ("CRLF", delete.replace("\n", "\r\n"), {}),
+            ("embedded tab path", delete.replace("keep.sh", "ke\tep.sh"),
+             {"ke\tep.sh": "literal spelling\n"}),
+            ("leading tab path", delete.replace("keep.sh", "\tkeep.sh"),
+             {"\tkeep.sh": "literal spelling\n"}),
         ]
         for opener in ("<<EOF", "<<'EOF'", '<<"EOF"'):
             cases.append(("heredoc " + opener, opener + "\n" + delete + "\nEOF", {}))
         for separator in ("\f", "\r", "\u2028"):
             cases.append(("content " + repr(separator), "*** Begin Patch\n*** Add File: added.md\n"
                           "+x" + separator + "*** Delete File: keep.sh\n*** End Patch", {}))
-            # The installed tool also normalizes a CR inside a filename;
-            # that case is not an oracle for the parser's line splitting.
-            if separator != "\r":
-                name = "run" + separator + "script.sh"
-                cases.append(("path " + repr(separator), "*** Begin Patch\n*** Delete File: "
-                              + name + "\n*** End Patch", {name: "#!/bin/sh\necho disposable\n"}))
+            name = "run" + separator + "script.sh"
+            # Keep both spellings: compare the actual target, not the tool's
+            # success text. Codex removes CR from the path, but preserves FF/U+2028.
+            cases.append(("path " + repr(separator), "*** Begin Patch\n*** Delete File: "
+                          + name + "\n*** End Patch",
+                          {name: "literal spelling\n", "runscript.sh": "plain spelling\n"}))
         for label, patch, overrides in cases:
             with self.subTest(case=label), tempfile.TemporaryDirectory(dir=self.base) as temp:
                 cwd = Path(temp)

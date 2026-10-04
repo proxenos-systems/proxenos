@@ -54,7 +54,8 @@ def patch_paths(command):
         text = line.rstrip() if in_update else line.strip()
         for prefix in prefixes:
             if text.startswith(prefix) and text[len(prefix):]:
-                paths.append(text[len(prefix):])
+                # Match the installed tool's path normalization, not hunk content.
+                paths.append(text[len(prefix):].replace("\t", "").replace("\r", ""))
                 in_update = prefix in update
     return list(dict.fromkeys(paths))
 
