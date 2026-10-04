@@ -65,6 +65,11 @@ why, when any of these hold:
 - a fragment has no PR to link: it isn't on `origin/main` yet, or it reached
   `main` other than through a "Merge pull request #N" merge.
 
+For a fragment that reached `main` without a merge commit (a rebase, squash or
+direct push), add its link by hand as the entry's last line,
+`  ([#N](https://github.com/proxenos-systems/proxenos/pull/N))`, commit it, and
+run `assemble` again.
+
 `--main <ref>` names a ref other than `origin/main`. Fetch first: a fragment
 merged after your last fetch has no PR yet.
 
