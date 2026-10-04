@@ -23,7 +23,7 @@
 // Plain ESM, `node:` builtins only, like tracker.mjs.
 
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -134,8 +134,8 @@ const GIT_ENV = (() => {
   return env;
 })();
 
-function git(root, args, { allowFail = false } = {}) {
-  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', env: GIT_ENV, maxBuffer: 1 << 28 });
+function git(root, args, { allowFail = false, env = {} } = {}) {
+  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', env: { ...GIT_ENV, ...env }, maxBuffer: 1 << 28 });
   if (r.status !== 0 && !allowFail) {
     throw new Refusal(`git ${args.join(' ')}: ${(r.stderr || r.stdout).trim()}`);
   }
@@ -271,9 +271,47 @@ function cmdAssemble(root, version, date, flag) {
     throw new Refusal(unresolved.map((e) => `${e.rel}: no PR to link: ${e.unresolved}`).join('\n'));
   }
   const section = [`## ${version} — ${date}`, '', ...render(entries)];
-  writeFileSync(file, [...lines.slice(0, at), ...section, ...lines.slice(at)].join('\n'));
-  git(root, ['rm', '--quiet', '--', ...entries.map((e) => e.rel)]);
-  git(root, ['add', '--', 'CHANGELOG.md']);
+  const backups = ['CHANGELOG.md', ...entries.map((e) => e.rel)].map((rel) => {
+    const target = path.join(root, rel);
+    const stat = lstatSync(target);
+    if (!stat.isFile()) throw new Refusal(`${rel}: must be a regular file`);
+    return { target, data: readFileSync(target), mode: stat.mode };
+  });
+  // Hold the real index lock while git operates on a private copy. A failed
+  // rm/add must neither publish partial staging nor erase unrelated staging.
+  const index = path.resolve(root, git(root, ['rev-parse', '--git-path', 'index']).stdout.trim());
+  const lock = `${index}.lock`;
+  try {
+    writeFileSync(lock, '', { flag: 'wx' });
+  } catch (e) {
+    throw new Refusal(`cannot lock ${lock}: ${e.message}`);
+  }
+  let scratch;
+  let touched = false;
+  let ownsLock = true;
+  try {
+    scratch = mkdtempSync(`${index}.changelog-`);
+    const privateIndex = path.join(scratch, 'index');
+    writeFileSync(privateIndex, readFileSync(index));
+    const env = { GIT_INDEX_FILE: privateIndex };
+    touched = true;
+    writeFileSync(file, [...lines.slice(0, at), ...section, ...lines.slice(at)].join('\n'));
+    git(root, ['rm', '--quiet', '--', ...entries.map((e) => e.rel)], { env });
+    git(root, ['add', '--', 'CHANGELOG.md'], { env });
+    writeFileSync(lock, readFileSync(privateIndex));
+    rmSync(scratch, { recursive: true, force: true });
+    scratch = null;
+    renameSync(lock, index);
+    ownsLock = false;
+  } catch (e) {
+    if (touched) {
+      for (const { target, data, mode } of backups) writeFileSync(target, data, { mode });
+    }
+    throw new Refusal(e.message);
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    if (ownsLock) rmSync(lock, { force: true });
+  }
   console.log(`changelog: ${version} — ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} assembled; `
     + `CHANGELOG.md and the ${FRAGMENT_DIR}/ deletions are staged for the bump commit`);
 }

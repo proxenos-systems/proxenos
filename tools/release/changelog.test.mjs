@@ -4,7 +4,7 @@
 // deletions, preview, and every refusal leaving the tree untouched.
 // CHANGELOG_TOOL can point at a spliced copy for discrimination.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -68,7 +68,13 @@ function run(dir, ...args) {
 }
 
 function snapshot(dir) {
-  return git(dir, 'status', '--porcelain') + readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8');
+  return JSON.stringify({
+    status: git(dir, '-c', 'filter.broken.clean=cat', 'status', '--porcelain'),
+    index: git(dir, 'ls-files', '--stage'),
+    changelog: readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8'),
+    fragments: readdirSync(path.join(dir, 'changelog.d')).sort().map((name) =>
+      [name, readFileSync(path.join(dir, 'changelog.d', name), 'utf8')]),
+  });
 }
 
 test('assemble: section order, newest PR first, slug order, PR links, fragments deleted', (t) => {
@@ -84,6 +90,9 @@ test('assemble: section order, newest PR first, slug order, PR links, fragments 
   });
   // Migrated from a released `## Unreleased`: its own link wins over #13.
   mergePr(dir, 13, { 'changelog.d/kept.md': frag('Changed', 'Kept.', `\n  ([#7](${URL_}7))`) });
+  write(dir, { 'unrelated.txt': 'keep this staged\n' });
+  git(dir, 'add', 'unrelated.txt');
+  const staged = git(dir, 'ls-files', '--stage', 'unrelated.txt');
   const r = run(dir, 'assemble', '0.2.0', '2026-10-05');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readFileSync(path.join(dir, 'CHANGELOG.md'), 'utf8'), HEAD
@@ -95,10 +104,13 @@ test('assemble: section order, newest PR first, slug order, PR links, fragments 
     + `### Security\n\n- **Sec.**\n  ([#12](${URL_}12))\n\n`
     + OLD);
   assert.deepEqual(git(dir, 'status', '--porcelain').split('\n').filter(Boolean).sort(), [
+    'A  unrelated.txt',
     'D  changelog.d/a-fix.md', 'D  changelog.d/add.md', 'D  changelog.d/b-fix.md',
     'D  changelog.d/fix-later.md', 'D  changelog.d/kept.md', 'D  changelog.d/zz-sec.md', 'M  CHANGELOG.md',
   ]);
   assert.ok(existsSync(path.join(dir, 'changelog.d', 'README.md')));
+  assert.equal(git(dir, 'ls-files', '--stage', 'unrelated.txt'), staged);
+  assert.ok(!readdirSync(path.join(dir, '.git')).some((name) => name.startsWith('index.')));
 });
 
 test('assemble: a fragment brought in by a phase-integration PR links the integration PR', (t) => {
@@ -159,6 +171,20 @@ test('preview: --main names the ref; origin/main wins over main by default', (t)
 });
 
 const REFUSALS = [
+  ['an index lock', (d) => {
+    mergePr(d, 60, { 'changelog.d/x.md': frag('Fixed', 'X.') });
+    write(d, { '.git/index.lock': 'another git process\n' });
+  }, ['0.2.0', '2026-10-05'], /index.lock/],
+  ['a failing CHANGELOG clean filter after fragment removal', (d) => {
+    mergePr(d, 60, { 'changelog.d/x.md': frag('Fixed', 'X.') });
+    // Install locally after the clean commit: only the staging step fails.
+    write(d, { '.git/info/attributes': 'CHANGELOG.md filter=broken\n' });
+    git(d, 'config', 'filter.broken.clean', `node -e 'const text = require("node:fs").readFileSync(0, "utf8"); process.stdout.write(text); process.exit(Number(text.includes("## 0.2.0")))'`);
+    git(d, 'config', 'filter.broken.required', 'true');
+    // An unrelated staged blob must survive the rollback too.
+    write(d, { 'unrelated.txt': 'keep staged\n' });
+    git(d, 'add', 'unrelated.txt');
+  }, ['0.2.0', '2026-10-05'], /clean filter .* failed/],
   ['no fragments', () => {}, ['0.2.0', '2026-10-05'], /no fragments in changelog\.d\/: nothing to assemble/],
   ['unknown section', (d) => mergePr(d, 60, { 'changelog.d/x.md': frag('Removed', 'X.') }), ['0.2.0', '2026-10-05'], /unknown section `Removed`/],
   ['missing section line', (d) => mergePr(d, 60, { 'changelog.d/x.md': '- **X.**\n' }), ['0.2.0', '2026-10-05'], /first line must be `section: <name>`/],
@@ -213,6 +239,11 @@ for (const [name, setup, args, want] of REFUSALS) {
     assert.match(r.stderr, /^changelog: refused: /);
     assert.match(r.stderr, want);
     assert.equal(snapshot(dir), before);
+    if (name === 'an index lock') {
+      assert.equal(readFileSync(path.join(dir, '.git/index.lock'), 'utf8'), 'another git process\n');
+    } else {
+      assert.ok(!readdirSync(path.join(dir, '.git')).some((n) => n.startsWith('index.')));
+    }
   });
 }
 
