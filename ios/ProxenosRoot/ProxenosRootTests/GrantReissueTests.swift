@@ -134,6 +134,113 @@ private func diff(
 }
 
 struct GrantReissuePairing {
+    /// A carried id must not disappear into unchanged merely because Swift
+    /// considers two different UTF-8 spellings canonically equivalent. These
+    /// records pass the real wire decoder; the Rust signing bytes differ.
+    @Test func aSameIDUnicodeByteChangeStaysVisibleBesideAReissue() throws {
+        var old = named(signing, "carried")
+        var oldDims = SigningDims()
+        oldDims.users = ["caf\u{E9}"]
+        old.binding = oldDims.binding
+        var new = old
+        var newDims = oldDims
+        newDims.users = ["cafe\u{301}"]
+        new.binding = newDims.binding
+        for record in [old, new] {
+            _ = try JSONDecoder().decode(
+                CeremonyRequest.GrantRecord.self,
+                from: JSONEncoder().encode(requestRecord(record)))
+        }
+        #expect(old == new, "the synthesized Swift equality is the trap")
+        #expect(try #require(GrantDiff.reissueKey(old)) != #require(GrantDiff.reissueKey(new)))
+
+        let renewal = named(admission, "adm-1")
+        let result = diff(
+            baseline: [old, renewal],
+            requested: [new, renewed(renewal, id: "adm-2", useCount: nil)])
+        let change = try #require(result.change)
+        #expect(change.unchanged.isEmpty)
+        #expect(change.changed.map(\.id) == ["carried"])
+        #expect(change.reissued.map(\.id) == ["adm-2"])
+        #expect(
+            GrantDiff.approveTitle(epoch: 12, diff: result)
+                == "Approve & sign epoch 12 · grant set seq 8 — 1 reissued, 1 changed")
+        let row = try #require(change.changed.first?.fieldChanges.first)
+        #expect(row.field == "users")
+        #expect(row.old == "\"caf\\u{E9}\"")
+        #expect(row.new == "\"cafe\\u{301}\"")
+
+        // The same difference across omitted/added ids must remain unpaired.
+        let unpaired = try #require(
+            diff(baseline: [old], requested: [named(new, "new-id")]).change)
+        #expect(unpaired.reissued.isEmpty)
+        #expect(unpaired.revoked.count == 1 && unpaired.added.count == 1)
+        #expect(diff(baseline: [old], requested: [old]).change?.unchanged.count == 1)
+    }
+
+    /// A list member containing the old display separator must not make a
+    /// changed binding look unchanged. The scope case also attacks the
+    /// separators between a provider, its host/models and the next scope.
+    @Test func sameIDBindingChangesCannotCollideThroughDisplaySeparators() throws {
+        var cases: [(GrantBaselineRecord, GrantBaselineRecord, String)] = []
+        for field in ["users", "sshsig_namespaces"] {
+            for (left, right) in [
+                (["a, b"], ["a", "b"]),
+                (["\\u{E9}"], ["\u{E9}"]),
+                (["\"a\""], ["a"]),
+                (["a b"], ["ab"]),
+            ] {
+                var before = SigningDims()
+                var after = SigningDims()
+                if field == "users" {
+                    before.users = left
+                    after.users = right
+                } else {
+                    before.namespaces = left
+                    after.namespaces = right
+                }
+                var old = named(signing, "carried")
+                old.binding = before.binding
+                var new = old
+                new.binding = after.binding
+                cases.append((old, new, field))
+            }
+        }
+        func scope(_ provider: String, _ models: [String]) -> GrantBaselineRecord.ProviderScope {
+            .init(provider: provider, anyEndpointHost: false, endpointHost: "h",
+                  anyModel: false, models: models)
+        }
+        for (before, after) in [
+            ([scope("p", ["a, b"])], [scope("p", ["a", "b"])]),
+            ([scope("p host=h models=[m]; q", ["m"])],
+             [scope("p", ["m"]), scope("q", ["m"])]),
+        ] {
+            var old = named(egress, "carried")
+            old.binding = .inferenceEgress(
+                providerScopes: before, anyRequestClass: false, requestClasses: ["small"])
+            var new = old
+            new.binding = .inferenceEgress(
+                providerScopes: after, anyRequestClass: false, requestClasses: ["small"])
+            cases.append((old, new, "provider_scopes"))
+        }
+        for (old, new, field) in cases {
+            for record in [old, new] {
+                _ = try JSONDecoder().decode(
+                    CeremonyRequest.GrantRecord.self,
+                    from: JSONEncoder().encode(requestRecord(record)))
+            }
+            #expect(try #require(GrantDiff.reissueKey(old)) != #require(GrantDiff.reissueKey(new)))
+            let change = try #require(diff(baseline: [old], requested: [new]).change)
+            #expect(change.unchanged.isEmpty)
+            #expect(change.changed.first?.fieldChanges.count == 1, "\(field)")
+            if let row = change.changed.first?.fieldChanges.first {
+                #expect(row.field == field)
+                #expect(!row.old.utf8.elementsEqual(row.new.utf8))
+                #expect(row.old.contains("\""), "a delimiter-bearing member must be quoted")
+            }
+        }
+    }
+
     /// A clean pair — the same record under a new id with a moved window
     /// and a new budget — is ONE REISSUED card, for every class; nothing is
     /// left in REVOKED or ADDED, and the button counts "1 reissued". This
@@ -274,6 +381,13 @@ struct GrantReissuePairing {
             #expect(change.reissued.isEmpty, "\(field)")
             #expect(change.revoked == [old], "\(field)")
             #expect(change.added.map(\.id) == ["new-1"], "\(field)")
+
+            // Carrying the id must expose the same non-masked difference.
+            let carried = try #require(
+                diff(baseline: [old], requested: [named(changed, old.grantID)]).change)
+            #expect(carried.unchanged.isEmpty, "\(field)")
+            #expect(carried.changed.count == 1, "\(field)")
+            #expect(carried.changed.first?.fieldChanges.isEmpty == false, "\(field)")
         }
     }
 

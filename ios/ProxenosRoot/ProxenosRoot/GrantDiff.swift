@@ -18,10 +18,10 @@ import Foundation
 /// "removals cannot be shown" banner up for exactly that reason.
 struct GrantDiff: Equatable {
     /// One field-level `old → new` sub-row of a CHANGED card. Values are
-    /// rendered verbatim from the semantic fields (lists joined with
-    /// ", "; booleans as "true"/"false"; an absent budget as
-    /// "unbounded") — comparison strings, byte-faithful to what the
-    /// crate signs.
+    /// rendered from the semantic fields (booleans as "true"/"false";
+    /// an absent budget as "unbounded"). Free-form members carrying
+    /// separators are quoted, and non-ASCII scalars are escaped, so two
+    /// different signed values cannot collapse to the same comparison text.
     struct FieldChange: Equatable {
         let field: String
         let old: String
@@ -133,13 +133,17 @@ struct GrantDiff: Equatable {
                         previouslyRevokedAtSeq: revokedAt[record.grantID]))
                 continue
             }
-            if prior == record {
+            // Synthesized String equality folds Unicode canonical
+            // equivalents; the signer and enforcer distinguish their bytes.
+            // The field rows preserve those bytes and every list boundary.
+            let changes = fieldChanges(old: prior, new: record)
+            if changes.isEmpty {
                 unchanged.append(record)
             } else {
                 changed.append(
                     ChangedRow(
                         old: prior, new: record,
-                        fieldChanges: fieldChanges(old: prior, new: record)))
+                        fieldChanges: changes))
             }
         }
         let pairing = pairReissues(
@@ -280,7 +284,7 @@ struct GrantDiff: Equatable {
     ) -> [FieldChange] {
         var changes: [FieldChange] = []
         func compare(_ field: String, _ oldValue: String, _ newValue: String) {
-            if oldValue != newValue {
+            if !oldValue.utf8.elementsEqual(newValue.utf8) {
                 changes.append(FieldChange(field: field, old: oldValue, new: newValue))
             }
         }
@@ -345,7 +349,32 @@ struct GrantDiff: Equatable {
     }
 
     private static func describe(_ list: [String]) -> String {
-        list.joined(separator: ", ")
+        list.map(describeMember).joined(separator: ", ")
+    }
+
+    /// A reversible spelling inside a list or scope. Keep ordinary ASCII
+    /// identifiers readable; quote syntax-bearing values and escape every
+    /// non-ASCII scalar (including canonically equivalent spellings). The
+    /// full new card still shows the verbatim value and its scalar warning.
+    private static func describeMember(_ value: String) -> String {
+        let syntax = "\\\",;=[]"
+        guard !value.isEmpty,
+            value.unicodeScalars.allSatisfy({
+                (0x21...0x7E).contains($0.value) && !syntax.unicodeScalars.contains($0)
+            })
+        else {
+            var escaped = "\""
+            for scalar in value.unicodeScalars {
+                switch scalar.value {
+                case 0x22: escaped += "\\\""
+                case 0x5C: escaped += "\\\\"
+                case 0x20...0x7E: escaped.unicodeScalars.append(scalar)
+                default: escaped += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+                }
+            }
+            return escaped + "\""
+        }
+        return value
     }
 
     private static func describe(_ useCount: UInt32?) -> String {
@@ -354,10 +383,9 @@ struct GrantDiff: Equatable {
 
     private static func describe(scopes: [GrantBaselineRecord.ProviderScope]) -> String {
         scopes.map { scope in
-            "\(scope.provider) host="
-                + (scope.anyEndpointHost ? "ANY" : scope.endpointHost)
-                + " models="
-                + (scope.anyModel ? "ANY" : "[\(describe(scope.models))]")
+            "\(describeMember(scope.provider)) any_endpoint_host=\(scope.anyEndpointHost)"
+                + " endpoint_host=\(describeMember(scope.endpointHost))"
+                + " any_model=\(scope.anyModel) models=[\(describe(scope.models))]"
         }.joined(separator: "; ")
     }
 

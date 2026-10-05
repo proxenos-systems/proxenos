@@ -2106,6 +2106,25 @@ a look at the Grants pane's reserved height are owed to 6.5.*
   `aPairedAddedIDKeepsItsHistory`; reissues left uncounted (s10) the
   clean-pair and title tests. Screenshot, rendered on the simulator:
   [`M6.3-reissued.png`](results/transcripts/M6.3-reissued.png).
+  *Amended 2026-10-05 (the gortyn/6.3 Codex review, GPT-6 Astra):* The
+  carried-id partition had two pre-existing display-comparison collisions:
+  Swift's synthesized equality hid different UTF-8 spellings of a Unicode
+  value as unchanged, and comma-joined members could hide a binding change
+  from the field rows. Carried ids now classify from byte-faithful field
+  changes. Diff members containing separators are quoted, quotes and
+  backslashes escaped, and non-ASCII scalars spelled explicitly; provider
+  scopes retain every flag and value. The new card still renders verbatim.
+  Pairing remains exclusively the FFI-derived key, with no field fallback.
+  Pins: `aSameIDUnicodeByteChangeStaysVisibleBesideAReissue` (the changed
+  count, exact old/new scalars and an independent reissue) and
+  `sameIDBindingChangesCannotCollideThroughDisplaySeparators` (users,
+  namespaces, models and scope boundaries). Both use records accepted by
+  the real request decoder and establish different FFI signing keys.
+  *Proved to discriminate:* restoring `b4722909`'s `GrantDiff.swift` with
+  these pins present produced assertion failures in both tests on the
+  iPhone 17 simulator; the original nine pairing tests passed. The fixed
+  file was restored and its SHA-256 matched before the passing control run.
+  The four signing files named by the review brief are byte-unchanged.
 - **P6-13 — the composer's `allowance` subcommands.** Shipped (`1a998829`).
   `mesh-root allowance new` and `allowance reissue <old-id> --id <new-id>`
   edit the grants manifest, write it to `--out` (create-new) and re-read it
