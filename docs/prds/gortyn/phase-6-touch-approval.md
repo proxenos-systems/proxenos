@@ -4338,6 +4338,17 @@ For the operator's Codex rounds after the Fable review, in priority order:
 - **A recipe that sets up one touch per push** (`future/0171`, Q14).
 - **`future/0131`'s membership items** (`not_after`, the relay line, petname
   truncation, raw seconds).
+- **The REISSUED pairing rule in the Rust core** (`future/0203`, the 6.3
+  Codex round's CX-D1, ruled 2026-10-05): shared pairing vectors first after
+  this phase, with the iOS lane; the pairing and partition decision in
+  `proxenos-grants` before any second-language client writes pairing code;
+  each grant's format version and original payload stored before a format
+  other than v1 enters pairing, a trigger the
+  `every_grant_profile_is_v1_until_pairing_stores_provenance` tripwire
+  enforces.
+- **An iOS and spike test lane** (`future/0204`): CI runs neither the phone's
+  XCTest suites nor `spikes/iroh-mesh`'s tests, so 6.3's iOS pins ran by
+  hand on the simulator.
 
 The honest close line to carry: Touch ID live-proven on AVF (mac-dev); the
 container and Firecracker notice gate-proven; Linux and Windows seats have no
@@ -4903,7 +4914,7 @@ refuted. The fix diff's light pass and the Codex round follow in the record.
   [gortyn/phase-5](phase-5-sandbox-mesh-ssh.md).
 - ADRs 0029, 0034, 0037.
 - `future/0063`, `0096`, `0119`, `0131`, `0153`, `0166`, `0167`, `0168`, `0169`,
-  `0170`, `0171`.
+  `0170`, `0171`, `0203`, `0204`.
 - Apple: the DTS forum thread 786171 (Secure Enclave access and the keychain);
   `age-plugin-se` (prior art: a CryptoKit blob in a file).
 - The planning session of 2026-09-28/29: `.claude/recon-gortyn-6.md`; the
