@@ -112,6 +112,8 @@ every class the set covers.
 enforce = "audit"
 ```
 
+Never soak an allowance at `audit` first: it spends a use per would-be ask.
+
 In this posture the seat computes the whole verdict, writes it to the audit
 chain with `advisory = true`, and **serves the request anyway**. A denial that
 would have happened appears as a row instead of an outage. An `advisory` row
@@ -366,6 +368,8 @@ signed record and are untouched. It is auditable but not preventable — the
 local root can always do this, which ADR 0029 decision 9 records as the honest
 floor of every host-resident control. Do it deliberately and narrowly; a
 `DELETE` without the `WHERE` re-arms every budget on the seat.
+
+Remove `[approval]` before rolling back below 0.29.0.
 
 ## 6. What is NOT a rollback
 
