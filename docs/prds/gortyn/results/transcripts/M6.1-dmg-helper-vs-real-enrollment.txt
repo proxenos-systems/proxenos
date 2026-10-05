@@ -1,0 +1,21 @@
+run 2026-10-05T20:44:46Z
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+────────────
+ Nextest run ID 3c6a4115-025d-4d02-8c22-48526bec8cbf with nextest profile: default
+    Starting 1 test across 2 binaries (527 tests skipped)
+       START [         ] (1/1) proxenos-daemon::bin/proxd approval::live_touch_tests::a_real_touch_signs_one_request_the_enrolled_key_verifies
+
+running 1 test
+helper: /private/tmp/claude-501/-Users-dustin-workspace-proxenos/3c684ade-edfb-4707-81a9-4dbd5e8e716c/scratchpad/s2/from-dmg/Proxenos.app/Contents/MacOS/proxenos-approval sha256:1874e2f2d0d4617de7f2e5da8574958ca6181afff2a6eae1f5ad9d34bd5f9d4f
+factor: /Users/dustin/.proxenos/selfhost/state/approval/factors/macos_secure_enclave.json kind=macos_secure_enclave policy=biometry_current_set fingerprint=sha256:8e9aaa0c1a2b7bca96785dd3010f2004cdfbe4bd403ada869a8866ece8e21149
+request: 70726f78656e6f732d617070726f76616c2d76310000000000000000087373682d7369676eabd72b8a285b10625a0b164c9078994f638bed38a1663a564ffb7eca06746b86ff4689b76a287859d534067fb159b00b4e7999e1c6c5a3fe6b9d470fe7e6cf49
+sheet: sign a git commit or tag (namespace "git") for sandbox "m6-1-live-touch" (no recipe, id 61616161…) with key SHA256:1ei7…Ac — one signature; this ask uses one use of allowance "m6-1-live-touch"
+readiness: Failed(KeyInvalidated) after 23.669666ms
+test approval::live_touch_tests::a_real_touch_signs_one_request_the_enrolled_key_verifies ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 470 filtered out; finished in 0.03s
+
+        PASS [   0.036s] (1/1) proxenos-daemon::bin/proxd approval::live_touch_tests::a_real_touch_signs_one_request_the_enrolled_key_verifies
+────────────
+     Summary [   0.037s] 1 test run: 1 passed, 527 skipped
+exit=0

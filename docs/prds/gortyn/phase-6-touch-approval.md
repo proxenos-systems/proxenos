@@ -1760,6 +1760,11 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     mid-answer. Each maps to exactly one outcome and decision 3's `counted`,
     `approved` and factor-field presence; exercise both finite and unlimited
     allowances, including faults on both sides of the `ready` read.
+  - *Amended 2026-10-05 (6.1, as built):* the Pin's `counted`, `approved`
+    and factor-field table over finite and unlimited allowances moved to
+    6.4b, since 6.1's runner spends nothing. It is
+    `the_row_table_over_finite_and_unlimited_allowances` (P6-20's close
+    text).
 - **P6-2 — the request and its verify.**
   - The request = a domain label (`proxenos-approval-v1\0`, a hypothesis) ‖ an
     operation kind (`ssh-sign`; *added 2026-09-29, the step-back ruling*: a
@@ -1799,6 +1804,30 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     identifier cannot be held. The measured blob is 569 bytes.
   - *Pin:* a table over absent, symlinked, wrong mode, wrong owner,
     malformed, valid.
+  - *Amended 2026-10-05 (6.1, as built):* not `lstat` then open, which
+    leaves a window between the check and the use. The file is opened
+    `O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC` (a link is ELOOP,
+    refused as `symlink`; a FIFO cannot hang the read), and its type, owner
+    and mode are checked with `fstat` on that descriptor. The directory
+    keeps `lstat`: a real directory, owned by this uid, and not group- or
+    other-writable.
+  - *Amended 2026-10-05 (6.1, measured):* an enrollment made through the
+    selfhost helper did not carry to the DMG's. The DMG's helper (in
+    `Proxenos.app/Contents/MacOS/`, ad-hoc, `--identifier
+    proxenos-approval`) answered `failed key_invalidated` at readiness, in
+    23.7 ms and before any sheet, against the enrollment the selfhost helper
+    (`bin/builds/9f1e98f/`, Developer ID, the same identifier) had made
+    ([`M6.1-dmg-helper-vs-real-enrollment.txt`](results/transcripts/M6.1-dmg-helper-vs-real-enrollment.txt)).
+    Each helper signed against an enrollment of its own. Only that one
+    direction was measured, and the pair differs in signing, build and
+    location; 6.0's G2 found the ad-hoc and Developer ID signings of a bare
+    `proxenos-approval` reading one domain-state hash, so this records no
+    cause. The driver handed the DMG's helper the selfhost factor file
+    directly. The two installs also keep separate state dirs (selfhost's
+    `~/.proxenos/selfhost/state`, the app's `~/Library/Application
+    Support/proxenos`), so each enrolls on its own anyway; what this adds is
+    that a factor file copied from one to the other is not usable.
+    `macos/proxenos-approval/README.md` says so.
 - **P6-4 — the factor-kind set.** An append-only Rust set with one member,
   `macos_secure_enclave`, and its policy strings; the one mapping into audit
   fields (the `path_kind_str` rule: never `{:?}` into a row).
@@ -1842,6 +1871,433 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     unsigned, or is not named `proxenos-approval` with that identifier
     (*amended 2026-09-29, 6.0*); the real enroll + touch recorded in
     `M6.1.jsonl` (clause 1).
+  - *Amended 2026-10-05 (6.1, as built):* the runner and the reader are
+    `cfg(unix)`, not a stub on every non-Mac build. Both compile and are
+    table-tested on every Unix lane, and `resolve_helper_path()` is the
+    non-macOS stub (`None`, so no factor). Windows compiles neither: it has
+    no agent transport, so nothing there asks. The hex codec and the
+    `[approval]` validation build on every lane.
+  - *Amended 2026-10-05 (6.1, as built):* selfhost's stamp goes on a
+    per-build directory, `bin/builds/<sha>/{proxd,proxenos-approval}`, with
+    `bin/proxd-<sha>` a relative link, never into the file name. proxd finds
+    the helper beside its RESOLVED executable, resolved once at startup, so
+    a later swap of `current` cannot pair this proxd with another build's
+    helper. Since `9f1e98f0` (the take-main of the 2026-10-01 VMM change)
+    the same directory also carries a Linux bundle's `firecracker` beside
+    its daemon. The pin is `tools/selfhost/test-selfhost-layout.sh`
+    (panoptest `selfhost-layout-table`).
+  - *Amended 2026-10-05 (6.1, as built; #441, `0a38c394`, merged
+    `4d281b77`):* every hosted job that builds the helper runs macos-15.
+    Hosted macos-14 cannot build it: its toolchain refuses `-swift-version
+    6`, and `LAContext.domainState` needs the macOS 15 SDK. No PR lane could
+    see this, since the bundle producer runs on main only and the PR macOS
+    lane runs on fulla.
+  - *Amended 2026-10-05 (6.1, measured):* the DMG's name. A helper run from
+    `Proxenos.app/Contents/MacOS/` is named on the sheet exactly as the bare
+    binary is, "proxenos-approval", with a generic executable badge, not the
+    app's name or icon
+    ([`M6.1-dmg-sheet.png`](results/transcripts/M6.1-dmg-sheet.png)). The
+    `.app` wrapper whose bundle name 6.0's G1 saw was the helper's own
+    bundle (`Proxenos Approval.app`, identifier `systems.proxenos.approval`);
+    this helper is a plain executable inside another app's bundle. The
+    ruling stands (2026-09-30): the BARE binary in every channel. An `.app`
+    wrapper for the logo stays an additive option.
+  - *Amended 2026-10-05 (6.1, measured):* selfhost's health window. The new
+    proxd answers `/healthz` only after re-hashing its whole audit chain,
+    16 s for 1,248,095 entries on mac-dev, and selfhost's fixed 15 s window
+    rolled back a healthy update
+    ([`M6.1-install-1-rolled-back.txt`](results/transcripts/M6.1-install-1-rolled-back.txt),
+    [`M6.1-install-1-proxd-log-window.txt`](results/transcripts/M6.1-install-1-proxd-log-window.txt)).
+    PR #516 (`e2247039`, `00a63b94`) waits up to 120 s with progress, reads
+    `proxd.out.log` (launchd leaves `proxd.err.log` empty), and adds a
+    daemon INFO line before the full-chain check; the install that took ran
+    it. The walk grows with the chain
+    ([`future/0205`](../../future/0205-proxd-re-hashes-the-whole-audit-chain-at-every-start.md)),
+    and nothing on a seat shows that growth
+    ([`future/0206`](../../future/0206-a-seat-shows-no-audit-growth-or-who-writes-it.md)).
+
+*Close texts (2026-10-05, gortyn/6.1 — the factor, INERT. Built by
+session 1 on sub-PR #440 (`gortyn/6.1-factor`; `1e1dee0d` grants, `8781ba44`
+daemon, `dd1ed109` the Swift helper, `95d3a138` shipping, `3ec4a46a` a Linux
+clippy fix), merged into `gortyn/phase-6` as `bd0d91c1`. The hosted-build fix
+is #441 (`0a38c394`, merged `4d281b77`). Measured on mac-dev with the
+operator present for the enroll and the touch. Evidence
+[`results/M6.1.jsonl`](results/M6.1.jsonl) pins `9f1e98f0`, the post-take-main
+head (operator ruling D3, 2026-10-05), which CI run 37277540878 accepted.
+The splice run ids are panoptest `discriminate-package` runs on `9f1e98f0`,
+each dirty by exactly the one splice, each `kind: met` with every selected
+test failed. Each splice's full red set comes from a `--no-fail-fast` run of
+the same command on the same spliced build. Clause 1 ran from
+branch-bundles run 37279425280 on `9f1e98f0` (all six jobs green; the bundle
+`proxd-macos-arm64-9f1e98f`, version 0.28.2), installed with `selfhost update
+--from run:37279425280 --accept-unattested`. The install that took was the
+second. The first (20:31:45Z, `9f1e98f0`'s own selfhost) swapped, then rolled
+back to `a0fa773` when selfhost's 15 s health window expired while the new
+proxd was still verifying its 1,248,095-entry audit chain. The second
+(20:41:04Z) ran PR #516's selfhost, which waits up to 120 s, and was healthy
+at about 17 s (P6-6's amendment). The live leg ran two code versions. The
+helper, the enroll and the daemon's startup line are `9f1e98f0`'s bundle. The
+touch driver, the parent that builds the request and the sheet text and
+checks the signature, was compiled in the `gortyn-6.1-s2` worktree at
+`70d845b3` (#514's merge, after #512 and #513) plus the then-uncommitted
+driver. Between the two, `git diff 9f1e98f0 70d845b3` over
+`crates/proxenos-daemon/src/approval*`, `crates/proxenos-grants/src/approval.rs`
+and `macos/proxenos-approval` touches only `sheet.rs` and its tests (#513's
+`7d48e332`). So the request layout, the runner, the enrollment read and
+`verify` are the same code at both, and the sheet text quoted below is
+`70d845b3`'s. At `9f1e98f0` the same sheet would have read "sign a git commit
+(namespace "git")", without "or tag". Nothing in proxd asked at 6.1. The
+ask's lifecycle is 6.4b's, and the door went live at 6.4c.*
+
+- **P6-1 — `proxenos-approval`, the protocol.** Shipped (`dd1ed109`, the helper
+  `macos/proxenos-approval/main.swift`, promoted from the 6.0 spike;
+  `8781ba44`, the runner `crates/proxenos-daemon/src/approval/runner.rs`; the
+  security review's `ab4d75e3` added a test-only drop observer).
+  - *Two subcommands, one operation per process, no network, no retry.*
+    `enroll <factors-dir> [--replace]` and `sign <factor-file>`. Anything
+    else prints the version line and `failed usage` and exits 64. The helper
+    imports CoreGraphics, CryptoKit, Foundation, LocalAuthentication and
+    Security: no networking API. Pinned by the macOS PR lane's smoke: the
+    version line, exactly one typed failure, nothing on stderr, and 64 for
+    usage. The smoke was re-run on an ad-hoc build at `9f1e98f0` with a
+    locked session (`failed session_locked`, 0 stderr bytes). These
+    properties are absences, so no splice. The real enroll
+    (2026-10-05T20:43:24Z, the installed
+    `bin/builds/9f1e98f/proxenos-approval`): `proxenos-approval/1`, then `ok
+    …/state/approval/factors/macos_secure_enclave.json
+    sha256:8e9aaa0c1a2b7bca96785dd3010f2004cdfbe4bd403ada869a8866ece8e21149`,
+    exit 0. The file is `-rw-------`, owned by the operator, 1,515 bytes, in
+    a `0700` directory that enroll created. After one restart (21:06:16Z)
+    the startup line reads S13's wording with the factor listed: `runtime
+    approval: posture on, … helper_present=true
+    factors=["macos_secure_enclave sha256:8e9aaa0c…e21149"]`
+    ([`M6.1-enroll.txt`](results/transcripts/M6.1-enroll.txt),
+    [`M6.1-restart-factor-line.txt`](results/transcripts/M6.1-restart-factor-line.txt)).
+  - *The two-phase line protocol and its closed kinds.* The helper writes
+    `proxenos-approval/1`, then `ready` or `failed <kind>` after decision 5's
+    four readiness checks. Only after `ready` does proxd write the request
+    (lowercase hex) and the sheet line (≤ 2 KiB, no control character). The
+    helper then answers exactly one of `ok <128 hex>` (`r ‖ s`), `declined`
+    or `failed <kind>`. The kinds are `FactorFailure` minus
+    `signature_invalid`, which only proxd may author. Pinned by:
+    - `ready_is_ready`;
+    - `each_failed_kind_before_ready_is_that_failure`;
+    - `a_malformed_readiness_is_helper_unavailable`;
+    - `declined_is_declined`;
+    - `each_failed_kind_after_ready_is_that_failure`;
+    - `a_malformed_answer_is_helper_unavailable`;
+    - `ok_returns_the_signature_and_only_the_built_request_verifies_it`;
+    - `the_helper_receives_argv_the_request_hex_and_the_sheet_line`.
+
+    These drive a `/bin/sh` fake helper. DISCRIMINATED:
+    - any first line accepted as the version (run
+      `20261005-080947Z-37550-000000`);
+    - an unknown answer token read as `not_matched` (run
+      `20261005-081432Z-66574-000000`);
+    - an `ok` read as declined (run `20261005-081145Z-50066-000000`, seven
+      red: the runner pin and six 6.4b/6.4c tests that drive an approval).
+
+    The real touch (20:43:39Z): the `#[ignore]`d
+    `approval::live_touch_tests::a_real_touch_signs_one_request_the_enrolled_key_verifies`
+    (committed with these close texts; compiled at `70d845b3`, the header)
+    drove the installed helper (sha256
+    `c6952b063ab39dc084167aa6f71bc0bb40b223b94149c4c59de1733966afe1c6`)
+    through `start_sign` and `ask`. Its request came from
+    `ApprovalRequest::ssh_sign` and its sheet from `SheetDraft::from_facts`,
+    under a finite allowance `m6-1-live-touch`. Readiness was `ready` after
+    31.5 ms. The answer was `ok` after 37.0 s (the operator read the sheet,
+    then touched). `FactorPublicKey::verify` returned true for the built
+    request with the enrolled key, and false with one nonce bit flipped
+    (nextest run `a26ee509-c599-4b88-83fb-e2ea540b0a6d`;
+    [`M6.1-touch-real.txt`](results/transcripts/M6.1-touch-real.txt)). The sheet
+    ([`M6.1-touch-sheet.png`](results/transcripts/M6.1-touch-sheet.png)) read: "proxenos-approval is
+    trying to sign a git commit or tag (namespace "git") for sandbox
+    "m6-1-live-touch" (no recipe, id 61616161…) with key SHA256:1ei7…Ac —
+    one signature; this ask uses one use of allowance "m6-1-live-touch"."
+    then "Touch ID to continue with proxenos-approval." and one button,
+    Cancel. Its icon is the fingerprint glyph with a generic executable
+    badge. A dry run with the lid closed answered `failed
+    biometry_unavailable` at readiness in 348 ms
+    ([`M6.1-driver-dryrun-lid-closed.txt`](results/transcripts/M6.1-driver-dryrun-lid-closed.txt)), so a touch needs the
+    lid open or a Touch ID keyboard.
+  - *The mapping.* Deviation: the spec's one mapping is split. 6.1's runner
+    maps each helper behaviour to one runner outcome
+    (`Readiness::{Ready, Failed, DeadlinePassed}`, `Answer::{Signed,
+    Declined, Failed, DeadlinePassed}`). It checks the deadline before the
+    line (Q03's order). Each of these is `helper_unavailable`:
+    - a malformed, oversize, partial or wrong-version line;
+    - a kind the helper may not report;
+    - an exit or a kill with no answer;
+    - a failed spawn.
+
+    A helper the runner ends itself is `DeadlinePassed`, or no outcome at
+    all on a drop, never a failure. The reasons themselves
+    (`approval_failed`, `approval_timeout`, `approval_withdrawn`) are 6.4b's
+    lifecycle (P6-20 and P6-21's close texts). Pinned by
+    `silence_past_the_deadline_is_deadline_passed_and_prompt`,
+    `the_deadline_is_checked_before_the_line` and
+    `a_helper_that_cannot_run_is_helper_unavailable`. DISCRIMINATED: `ask`
+    without its due-deadline pre-check (run
+    `20261005-081127Z-49301-000000`).
+  - *Nothing on stderr; proxd discards it.* The runner spawns with
+    `Stdio::null()`, never a pipe nobody drains. Pinned by
+    `stderr_is_discarded_even_in_bulk`, in which a helper flooding stderr
+    still reaches `ready`. DISCRIMINATED: stderr piped and undrained (run
+    `20261005-081042Z-41511-000000`).
+  - *Absolute path, deadline, `kill_on_drop`, strict parse.*
+    - A relative path is `helper_unavailable` before any spawn.
+    - `kill_on_drop(true)`.
+    - Lines are capped at `MAX_HELPER_LINE_BYTES = 256`, refused as soon as
+      they pass the cap, with no partial line ever returned.
+    - The sheet text is at most `MAX_SHEET_TEXT_BYTES = 2048`.
+    - The helper is resolved ONCE at startup, beside proxd's RESOLVED
+      executable (`helper_beside`, `resolve_helper_path`), never from a
+      flag, an env var or `PATH`.
+
+    Pinned by:
+    - `an_endless_line_is_refused_at_the_cap_not_at_the_deadline`;
+    - `the_deadline_and_a_drop_each_kill_the_helper`;
+    - `sheet_text_is_one_bounded_line`;
+    - `the_helper_is_beside_the_resolved_executable`;
+    - `resolve_helper_path_is_the_stub_off_macos`.
+
+    DISCRIMINATED:
+    - no line cap (run `20261005-081022Z-40003-000000`);
+    - `kill_on_drop(false)` (run `20261005-081106Z-45369-000000`, four red:
+      the runner pin, plus 6.4c's dismissal on a sandbox stop, EOF and
+      timeout).
+
+    Not spliced: the absolute-path guard, since a relative path is
+    `helper_unavailable` either way, by outcome.
+  - *The pin's `counted` / `approved` / factor-field table over finite and
+    unlimited allowances.* Moved to 6.4b (amendment below): 6.1's runner
+    spends nothing. It is `the_row_table_over_finite_and_unlimited_allowances`
+    (P6-20's close text), discriminated there: an unlimited allowance counted,
+    run `20260930-162738Z-5164-000000`.
+- **P6-2 — the request and its verify.** Shipped (`1e1dee0d`,
+  `crates/proxenos-grants/src/approval.rs`, pure).
+  `ApprovalRequest::ssh_sign(&nonce, &SshSignApproval)` builds 101 bytes:
+  - `proxenos-approval-v1\0`;
+  - `u64be(8) ‖ "ssh-sign"`;
+  - `nonce[32]`;
+  - a SHA-256 over the u64be-length-prefixed key blob and data, the u32be
+    flags, and the u64be-length-prefixed grant id and sandbox id.
+
+  `FactorPublicKey::verify` is `p256` ECDSA over those bytes. It takes a
+  fixed 64-byte `r ‖ s` (CryptoKit's `rawRepresentation`, never DER) and an
+  uncompressed SEC1 key only. The nonce is a parameter: the daemon draws it
+  per ask (6.4b). Deviations: the label is confirmed as hypothesised. The
+  digest keeps the helper's request line fixed-size however large the data
+  is. The display identity is the key fingerprint as `sha256:<hex>` of the
+  SEC1 point, deliberately not the OpenSSH shape.
+  - *A signature verifies only for its own request.* Pinned by:
+    - `the_request_is_the_documented_layout` (a by-hand build);
+    - `a_signature_verifies_only_for_its_own_request` (nonce, key blob,
+      data, flags, grant, sandbox, domain label, operation kind);
+    - `approval_proptest::a_signature_verifies_only_for_its_own_request`
+      (256 cases);
+    - `moving_bytes_between_fields_changes_the_request`;
+    - `a_malformed_signature_never_verifies`;
+    - `only_an_uncompressed_on_curve_point_is_a_factor_key`;
+    - the cross-language vector
+      `a_cryptokit_signature_over_the_swift_built_request_verifies`: a
+      Swift-built request, CryptoKit-signed
+      (`tests/vectors/approval-cryptokit-v1.{json,swift}`).
+
+    DISCRIMINATED:
+    - the flags out of the digest (run `20261005-080844Z-34924-000000`,
+      five red);
+    - the operation kind out of the request (run
+      `20261005-080921Z-35754-000000`, two red: the layout pin and the
+      vector; the by-hand kind row alone does not discriminate it);
+    - the sandbox id out (run `20261005-080923Z-35845-000000`, four red);
+    - the nonce out (run `20261005-080926Z-35937-000000`, four red);
+    - the length prefixes out (run `20261005-080928Z-36052-000000`, three
+      red: the vector, moving-bytes and the layout).
+  - *An RSA SSHSIG pair differing only in flags 2 vs 4.* Pinned by
+    `an_rsa_sshsig_pair_differing_only_in_the_flags_are_different_requests`.
+    DISCRIMINATED by the flags splice (run `20261005-080844Z-34924-000000`).
+  - *The forwarded frame is the approved frame.* The fields are borrowed
+    from the frame the door forwards. The pin is 6.4c's: the broker's
+    `an_allowed_sign_forwards_the_clients_frame_byte_identically` (the P6-21
+    door-level addendum).
+- **P6-3 — the enrollment file.** Shipped (`8781ba44`,
+  `crates/proxenos-daemon/src/approval/enrollment.rs`; the writer is the
+  helper's `enroll`).
+  - *The directory and the file.*
+    - The layout is `<state_dir>/approval/factors/`, one file per factor
+      (`macos_secure_enclave.json`).
+    - The JSON is strict (`deny_unknown_fields`): `format` 1,
+      `factor_kind`, `policy`, `public_key_sec1_hex`, `blob_hex` (non-empty,
+      ≤ 4096 bytes decoded), `domain_state_hash_hex` (32 bytes, the 6.0
+      amendment) and `created_at` (RFC 3339), all lowercase hex.
+    - The helper writes it `O_CREAT | O_EXCL | O_NOFOLLOW` at 0600.
+    - The read caps it at 16 KiB and at 16 `*.json` entries (dot-files
+      skipped), read in name order.
+
+    Pinned by:
+    - `a_valid_file_is_one_factor`;
+    - `malformed_contents_are_no_factor` (14 rows, each through `parse` and
+      the directory read);
+    - `an_oversize_file_is_refused`;
+    - `only_non_dot_json_names_are_read_in_name_order`;
+    - `every_rejection_reason_has_its_own_log_string`.
+
+    DISCRIMINATED: the policy check removed (run
+    `20261005-081257Z-56692-000000`). The real file, as read at mac-dev:
+    `format` 1, `factor_kind` `macos_secure_enclave`, `policy`
+    `biometry_current_set`, a 65-byte SEC1 public key, a 569-byte blob, a
+    32-byte domain-state hash, `created_at` `2026-10-05T20:43:25Z`; mode
+    `0600`, owner the operator, in a `0700` directory. The daemon's own
+    reader accepted it: the startup line lists it, and the touch driver read
+    it through `read_enrolled`.
+  - *No symlink; mode and owner checked on the file actually opened.*
+    Deviation (amendment below): the file is opened `O_NOFOLLOW |
+    O_NONBLOCK | O_CLOEXEC` and checked with `fstat` on that descriptor,
+    which must be a regular file, this uid, and no group or other bits.
+    The directory is `lstat`ed: a real directory, this uid, and not
+    group- or other-writable. Pinned by:
+    - `a_symlinked_file_is_refused_even_to_a_valid_target`;
+    - `any_group_or_other_bit_is_refused`;
+    - `a_file_another_uid_owns_is_refused`;
+    - `the_directory_is_checked_before_any_file`;
+    - `a_fifo_or_a_directory_entry_is_not_a_regular_file`.
+
+    DISCRIMINATED:
+    - no `O_NOFOLLOW` (run `20261005-081208Z-51461-000000`);
+    - the file mask `0o007` (run `20261005-081219Z-52480-000000`);
+    - no file owner check (run `20261005-081231Z-53486-000000`);
+    - the directory mask `0o002` (run `20261005-081246Z-54494-000000`);
+    - the directory-type check removed, so a symlinked `factors` dir is
+      followed (run `20261005-081346Z-62133-000000`).
+
+    Not spliced: `O_NONBLOCK`, since that splice hangs the FIFO row.
+  - *Absent or malformed is NO factor, never a daemon error.* Pinned by
+    `an_absent_directory_is_no_factor_and_no_complaint` (an absence: no
+    splice) and the malformed table above. What `on` does with no factor
+    (`prompt_unavailable`) is 6.4a/6.4c's (P6-15, P6-22).
+  - *A present file whose key is invalidated is `approval_failed` at the
+    ask.* The daemon cannot see the Enclave. The helper reports `failed
+    key_invalidated` before `ready` (a domain-state hash mismatch) or after
+    it (CryptoTokenKit −3). The runner pins are
+    `each_failed_kind_before_ready_is_that_failure` and
+    `each_failed_kind_after_ready_is_that_failure`. The measurement is
+    6.0's G3. M6.1 saw the before-`ready` arm live: the DMG's helper read the
+    selfhost enrollment as `failed key_invalidated` (P6-3's amendment).
+- **P6-4 — the factor-kind set.** Shipped (`1e1dee0d`). `FactorKind` /
+  `FACTOR_KINDS` = `[macos_secure_enclave]`, and its one policy
+  `biometry_current_set` (`FactorPolicy` / `FACTOR_POLICIES`). Each has one
+  `as_str` and an exact inverse (`from_str_exact`). Deviation: the set grew
+  three sibling append-only vocabularies the audit appends (6.4a) carry:
+  - `FactorRegistration::SeatEnrolled` (`seat_enrolled`);
+  - `FactorFailure`'s eight values (`FACTOR_FAILURES`);
+  - `helper_may_report`, which withholds `signature_invalid` from the
+    helper.
+
+  Pinned by:
+  - `the_factor_vocabularies_are_append_only`;
+  - `every_vocabulary_string_round_trips_and_nothing_else_parses`;
+  - `the_helper_may_report_every_failure_but_signature_invalid`;
+  - `an_enrolled_factor_carries_its_vocabulary`.
+
+  DISCRIMINATED:
+  - the kind's string renamed (run `20261005-080930Z-36205-000000`);
+  - `signature_invalid` made reportable by the helper (run
+    `20261005-080932Z-36394-000000`).
+- **P6-5 — the `[approval]` config keys.** Shipped (`8781ba44`;
+  `crates/proxenos-daemon/src/approval.rs` `Settings::resolve`,
+  `config.rs` `ApprovalFileConfig`).
+  - *`timeout_secs` ∈ {15, 30, 60, 90}, default 30; an out-of-set value
+    refuses startup, naming the key and the set.* The value is read as a raw
+    TOML value, so a string, float, bool or array refuses with the same
+    message, and the echo is bounded. Pinned by
+    `the_approval_table_accepts_exactly_the_set` (absent, each legal value,
+    0, 45, 120, −30, 30.0, `"30"`, true, `[30]`, i64::MAX) and
+    `a_refused_string_is_echoed_bounded`. DISCRIMINATED: 120 joining the set
+    (run `20261005-081359Z-63277-000000`); a default of 60 (run
+    `20261005-081412Z-64602-000000`).
+  - *`steal_focus` refuses as an unknown key* (O7): `deny_unknown_fields`.
+    Pinned by the same table's last row, which was not separately spliced.
+  - *File-only.* Pinned by `no_flag_or_env_var_sets_the_approval_keys`.
+    DISCRIMINATED at the 6.1 S2 prep, a splice not in session 1's list: an
+    `Args` env named `PROXENOS_APPROVAL_TIMEOUT_SECS` (run
+    `20261005-081638Z-76640-000000`).
+  - *Validated on every platform, never refused for platform, inert without
+    a factor.* `Settings::resolve` is not cfg-gated. Off macOS the startup
+    line says "no factor on this platform". The table runs on every CI lane
+    (run 37277540878: linux, macos, windows). A cfg absence, so no splice.
+    The app's key-scoped write surface is unchanged: #440 touched no app
+    file.
+- **P6-6 — shipping the helper.** Shipped (`dd1ed109`, `95d3a138`; #441
+  `0a38c394`).
+  - *swiftc in the macOS PR lane; the licence job; README.* The lane runs
+    `scripts/build-approval-helper-macos.sh` (ad-hoc, `--identifier
+    proxenos-approval --options runtime`, then the check) and the protocol
+    smoke. The SPDX job covers `macos/`'s Swift. README's "Building from
+    source" names swiftc and the CLT. Accepted by run 37277540878.
+  - *Signing in every channel.* `codesign-proxd-macos.sh` signs proxd and,
+    beside it, the helper (`--identifier proxenos-approval`, hardened
+    runtime, no entitlements), then runs the check.
+    `build-app-dmg-macos.sh` places it at
+    `Proxenos.app/Contents/MacOS/proxenos-approval`, then signs and checks
+    it. The proxd bundle is built by `ci.yml` on main and
+    `branch-bundles.yml`'s macOS job. Both build the helper, and
+    `package-proxd-bundle.sh` refuses a macOS bundle without `--binary
+    proxenos-approval`. The bundle carries the check, the codesign script
+    and `proxd.entitlements`, so a checkout-free seat signs and checks at
+    install.
+  - *Selfhost.* Deviation (amendment below): each build gets its own
+    directory, `bin/builds/<sha>/{proxd,proxenos-approval}`, with
+    `bin/proxd-<sha>` a relative link. An install signs through the codesign
+    script, or verifies a pre-signed bundle with the check. `prune` retires
+    a build file by file and then `rmdir`s it. A pre-6.1 bundle installs
+    with a warning. Pinned by the S2 prep's run of the stamp/prune harness
+    on `9f1e98f0` (with `FIRECRACKER_BUILT` initialized: the harness
+    predates the VMM change;
+    [`M6.1-selfhost-harness.txt`](results/transcripts/M6.1-selfhost-harness.txt)),
+    by the Linux layout table, panoptest run
+    `20261005-081032Z-40243-000000`, and in real use by the install that
+    took (the header).
+  - *The non-Mac stub.* Deviation (amendment below): the runner and reader
+    are `cfg(unix)`. Off macOS, `resolve_helper_path()` is `None`, so there
+    is no factor. Pinned by `resolve_helper_path_is_the_stub_off_macos`.
+  - *The manifest check.* `check-approval-helper-macos.sh` fails unless the
+    file is named exactly `proxenos-approval`, is a regular executable file,
+    is validly signed with identifier `proxenos-approval` under the hardened
+    runtime, and has no entitlements. DISCRIMINATED at `9f1e98f0`: each of
+    seven negatives is refused for its own reason (a stamped name, identifier
+    `systems.proxenos.approval`, no hardened runtime, proxd's entitlement,
+    the signature removed, a symlink, mode 0644), and the ad-hoc build
+    passes
+    ([`M6.1-p66-negatives.txt`](results/transcripts/M6.1-p66-negatives.txt)).
+  - *One real `enroll` and one verified touch from a `branch-bundles.yml`
+    run (clause 1).* Run 37279425280 on `9f1e98f0` (CI run 37277540878
+    accepted the head); the install that took is the header's
+    ([`M6.1-install-2-fixed-selfhost.txt`](results/transcripts/M6.1-install-2-fixed-selfhost.txt)).
+    `bin/builds/9f1e98f/proxenos-approval` is present, re-signed by selfhost
+    (`Identifier=proxenos-approval`, flags `runtime`, TeamIdentifier
+    `9ZFZ9363G2`). `selfhost status` reads `approval : helper present
+    (builds/9f1e98f/proxenos-approval)`, and after the enroll it reads
+    "factor enrolled". The enroll and the touch are P6-1's. The sheet names
+    the bare `proxenos-approval` ([`M6.1-touch-sheet.png`](results/transcripts/M6.1-touch-sheet.png)).
+  - *The DMG's name (the 6.0 amendment: "6.1 records which, with a
+    screenshot").* The DMG was built ad-hoc from `9f1e98f0`
+    (`scripts/build-app-dmg-macos.sh`; `Proxenos.dmg` sha256
+    `684217e1076d58bd930569a9320dfdb2a83ca3cf357cdffc726c2ac8866616ce`). Its
+    `Proxenos.app` (CFBundleName `Proxenos`, icon `Proxenos.icns`, seal
+    valid) carries the helper at `Contents/MacOS/` (sha256
+    `1874e2f2d0d4617de7f2e5da8574958ca6181afff2a6eae1f5ad9d34bd5f9d4f`,
+    ad-hoc, `Identifier=proxenos-approval`). That helper, run from the app,
+    signed against a scratch factor it had enrolled itself
+    (`sha256:35c9f26d…`) at 20:45:01Z: ready after 22.3 ms, `ok` after
+    40.1 s, verify true, the flipped-nonce control false
+    ([`M6.1-dmg-sheet-touch.txt`](results/transcripts/M6.1-dmg-sheet-touch.txt)). Its sheet
+    ([`M6.1-dmg-sheet.png`](results/transcripts/M6.1-dmg-sheet.png)) names it exactly as the bare
+    binary's does: "proxenos-approval is trying to …", "Touch ID to
+    continue with proxenos-approval.", the same generic executable badge.
+    The hypothesis ("Proxenos" with the app's icon) is REFUTED; the W7
+    ruling (2026-10-05) accepts the name as the screenshot shows it, and
+    P6-6's amendment records it.
 
 **6.2 — legibility**
 

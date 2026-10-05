@@ -1,0 +1,37 @@
+2026-10-05T20:32:40.040391Z  INFO proxd: shutdown signal received
+2026-10-05T20:32:40.040479Z  INFO proxd: shutdown requested
+2026-10-05T20:32:40.040616Z  INFO mesh: conn_closed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 direction=we_dialed reason=local_shutdown
+2026-10-05T20:32:40.040677Z  INFO mesh: conn_closed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 direction=they_dialed reason=local_shutdown
+2026-10-05T20:32:40.040709Z  INFO mesh: conn_closed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 direction=we_dialed reason=local_shutdown
+2026-10-05T20:32:40.040727Z  INFO mesh: presence_changed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 from=up to=gone reason=local_shutdown rtt_ms="-"
+2026-10-05T20:32:40.040857Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-10-05T20:32:40.060206Z  INFO proxd: shutdown complete
+2026-10-05T20:32:40.084447Z  INFO proxd: raised RLIMIT_NOFILE soft_before=Some(256) soft_after=Some(10240) hard=None
+2026-10-05T20:32:40.084585Z  INFO approval: runtime approval: posture on, the local agent door asks for a sandbox whose approval axis is prompt when a factor is enrolled and the helper is present posture="on" timeout_secs=30 helper=/Users/dustin/.proxenos/selfhost/bin/builds/9f1e98f/proxenos-approval helper_present=true factors=[]
+2026-10-05T20:32:40.086688Z  INFO proxd: resolved node identity node=thor
+2026-10-05T20:32:42.901844Z  INFO proxd: macOS guest image unpacked hash=e7ccb1e6ff257f7f25301066b960a8185651d1c0ac0c94f38eea07267c4936c2
+2026-10-05T20:32:55.204192Z  WARN sqlx::query: slow statement: execution time exceeded alert threshold summary="SELECT id, sequence, timestamp, …" db.statement="\n\nSELECT id, sequence, timestamp, event_kind, actor_user, actor_session, actor_task, actor_sandbox, payload, prev_hash, entry_hash FROM audit_entries WHERE sequence >= ? ORDER BY sequence ASC\n" rows_affected=0 rows_returned=1248095 elapsed=12.29796175s elapsed_secs=12.29796175 slow_threshold=1s
+2026-10-05T20:32:56.623919Z  INFO proxd: raised RLIMIT_NOFILE soft_before=Some(256) soft_after=Some(10240) hard=None
+2026-10-05T20:32:56.626801Z  INFO proxd: resolved node identity node=thor
+2026-10-05T20:32:59.874178Z  INFO proxd: macOS guest image unpacked hash=3491017ed5fb680ffddbf8e3870e78cbdfe4cab7212af61e08678e64bf2f8789
+2026-10-05T20:33:09.578843Z  WARN sqlx::query: slow statement: execution time exceeded alert threshold summary="SELECT id, sequence, timestamp, …" db.statement="\n\nSELECT id, sequence, timestamp, event_kind, actor_user, actor_session, actor_task, actor_sandbox, payload, prev_hash, entry_hash FROM audit_entries WHERE sequence >= ? ORDER BY sequence ASC\n" rows_affected=0 rows_returned=1248095 elapsed=9.702871042s elapsed_secs=9.702871042 slow_threshold=1s
+2026-10-05T20:33:11.940743Z  INFO proxd: audit chain verified entries_checked=1248095 fast_start=false
+2026-10-05T20:33:11.943049Z  INFO proxd: capability templates seeded templates_inserted=0
+2026-10-05T20:33:11.995593Z  INFO proxd: backend doctor probe ok backend_kind="keyring"
+2026-10-05T20:33:11.997799Z  INFO proxd: credential reconcile complete probed=1 orphaned_revoked=0
+2026-10-05T20:33:12.200475Z  INFO grants: grant plane resolved posture="on" seat="" subject="656beaca-4a21-4808-9da1-ead65b06bdec" staleness_ceiling_secs=7776000 set_path=/Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+2026-10-05T20:33:12.201693Z  INFO agent: upstream agent socket source="configured (config.toml)" path=/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock probe="ok"
+2026-10-05T20:33:12.202440Z  INFO proxd: macOS sandbox backend reconcile complete probed=0 orphaned_terminated=0
+2026-10-05T20:33:12.211574Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+2026-10-05T20:33:12.211712Z  INFO proxd: inference endpoint host listener enabled addr=127.0.0.1:8645
+2026-10-05T20:33:12.211779Z  INFO proxenos_endpoint: inference endpoint host listener bound (loopback-only) local=127.0.0.1:8645
+2026-10-05T20:33:12.212674Z  INFO mesh: capability key loaded capability_pub=d73949d2fee023c706dc4be4767e53419912d51a9c535a007a488f70bd27a9ac key_binding_words=mockingbird-arkansas-xray-december-carpet-friend-arizona-whiskey
+2026-10-05T20:33:12.218074Z  INFO mesh: snapshot_installed epoch=28 members=5 source=file
+2026-10-05T20:33:12.228442Z  INFO mesh: mesh_started policy=Production epoch=28 members=5 endpoint_id=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32
+2026-10-05T20:33:12.228581Z  INFO proxd: ready state_dir=/Users/dustin/.proxenos/selfhost/state socket=/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501.sock version="0.28.2"
+2026-10-05T20:33:12.232016Z  INFO grants: grant_set_installed seq=10 issued_at=1790793988 records=4 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="47a22b92-ecae-4dfc-8e0b-028ea98c47c9" source=file
+2026-10-05T20:33:12.232594Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=10 age_secs=438404 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1793385988
+2026-10-05T20:33:12.780848Z  INFO mesh: relay voucher refreshed
+2026-10-05T20:33:12.780867Z  INFO mesh: relay credential updated; cycling managed relays relays=1 credential=true
+2026-10-05T20:33:12.916807Z  INFO mesh: coordinator_connected coordinator=9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119
+2026-10-05T20:33:15.231041Z  INFO endpoint{id=7f48a6fe06}:relay-actor: iroh::socket::transports::relay::actor: home is now relay https://fsn1.relay.proxenos.systems/, was None

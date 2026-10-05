@@ -24,8 +24,17 @@ rules hold in every channel (selfhost, the proxd bundle, the DMG):
 
 - **The file is named exactly `proxenos-approval`.** macOS shows the helper's
   file name on the sheet ("proxenos-approval is trying to …").
-- **It is signed `--identifier proxenos-approval`.** The biometric
-  domain-state hash that readiness compares is salted by the code identifier.
+- **It is signed `--identifier proxenos-approval`.** Readiness compares the
+  biometric domain-state hash recorded at enroll with the one it reads now.
+  gortyn/6.0 measured one hash across the ad-hoc and Developer ID signings
+  of a bare `proxenos-approval`, and another for an `.app` signed with a
+  different identifier.
+
+Selfhost and the app keep separate state dirs, so each enrolls on its own. A
+factor file copied between them is not usable either: the DMG's helper
+(inside `Proxenos.app`), handed an enrollment made by the selfhost helper,
+answered `failed key_invalidated` before any sheet (gortyn/6.1, `M6.1`; only
+that direction was measured).
 
 ## Enroll
 
