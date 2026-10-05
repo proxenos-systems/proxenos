@@ -239,19 +239,57 @@ struct GrantCardVocabulary {
             signing.rows.contains(
                 GrantCard.Row(
                     label: "destination", value: "ANY destination", emphasis: .anyBadge)))
-        // The fingerprint renders full-length monospace.
+        // The fingerprint row carries the full value; the view chunks it.
         #expect(
             signing.rows.contains(
                 GrantCard.Row(
                     label: "key",
                     value: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                    emphasis: .monospace)))
+                    emphasis: .fingerprint)))
         let anyHost = card(egress(anyEndpointHost: true, models: ["m1"]))
         #expect(
             anyHost.rows.contains(
                 GrantCard.Row(
                     label: "endpoint host", value: "ANY endpoint host",
                     emphasis: .anyBadge)))
+    }
+
+    /// gortyn/6.3 P6-12 (future/0131's first remedy): a fingerprint is shown
+    /// as its `SHA256:` prefix and fixed chunks of four, and the chunks hold
+    /// exactly the value, so nothing the view draws is outside it. The
+    /// worked value is 0131's, which iOS once hyphenated mid-value.
+    @Test func fingerprintsChunkInFoursWithNothingOutsideTheValue() {
+        let value = "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk"
+        let chunks = GrantCard.fingerprintChunks(value)
+        #expect(
+            chunks == [
+                "SHA256:", "YfTP", "jsN2", "5zqg", "pdL6", "23yx", "Fqe0", "kkpg", "nw7A",
+                "FmAu", "Y9M/", "KFk",
+            ])
+        #expect(chunks.joined() == value)
+        // Edge shapes: no prefix, a bare prefix, nothing, a short tail, and
+        // grapheme clusters kept whole; every one rejoins byte-exactly.
+        #expect(GrantCard.fingerprintChunks("abcdefghij") == ["abcd", "efgh", "ij"])
+        #expect(GrantCard.fingerprintChunks("SHA256:") == ["SHA256:"])
+        #expect(GrantCard.fingerprintChunks("").isEmpty)
+        for odd in ["MD5:ab:cd:ef", "a:", ":abcde", "SHA256:e\u{301}e\u{301}xyz🔑ab"] {
+            let pieces = GrantCard.fingerprintChunks(odd)
+            #expect(pieces.joined() == odd, "\(odd)")
+            #expect(Array(pieces.joined().utf8) == Array(odd.utf8), "\(odd)")
+        }
+        // The rows that carry fingerprints are the chunked emphasis.
+        let signing = card(
+            record(
+                id: "sign-mac", grantClass: "ssh-signing",
+                binding: .sshSigning(
+                    allowSelfRequester: true, requesterDeviceUUIDs: [],
+                    keyFingerprints: [value], kinds: ["userauth"], anyUser: false,
+                    users: ["git"], anyDestination: false,
+                    destHostkeyFingerprints: ["SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"],
+                    allowUnboundDestination: false, sshsigNamespaces: [])))
+        #expect(
+            signing.rows.filter { $0.emphasis == .fingerprint }.map(\.label)
+                == ["key", "destination"])
     }
 
     /// The seat line is approver-side naming: petname + uuid fragment +

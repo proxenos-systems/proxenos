@@ -1,5 +1,5 @@
 {
-  "_comment": "The grant-approval render fixture (gortyn/1.1 Chunk E, M6): structured inputs beside the EXACT canonical row strings the phone's approval surface shows for them. The renderer under test is Swift (GrantCard/GrantDiff in ios/ProxenosRoot; consumer RenderFixtureConformance/theRenderFixtureRowsMatchTheViewModel) — no Rust approval-renderer exists, so the Rust side (render_fixture.rs) validates only the INPUTS against the binding codecs. Emphasis vocabulary: plain | monospace | monospaceNonASCII | badge | anyBadge | dynamicPointer | warning. Seat lines embed the 4-word confirmation words (SHA-256 over the domain-labeled uuid); windows render in fixed UTC.",
+  "_comment": "The grant-approval render fixture (gortyn/1.1 Chunk E, M6): structured inputs beside the EXACT canonical row strings the phone's approval surface shows for them. The renderer under test is Swift (GrantCard/GrantDiff in ios/ProxenosRoot; consumer RenderFixtureConformance/theRenderFixtureRowsMatchTheViewModel) — no Rust approval-renderer exists, so the Rust side (render_fixture.rs) validates only the INPUTS against the binding codecs. Emphasis vocabulary: plain | monospace | monospaceNonASCII | badge | anyBadge | dynamicPointer | warning | fingerprint (a key or host-key fingerprint; the view chunks it, gortyn/6.3). Seat lines embed the 4-word confirmation words (SHA-256 over the domain-labeled uuid); windows render in fixed UTC.",
   "set_rows": {
     "cadence_declared": {
       "refresh_interval_secs": 604800,
@@ -257,7 +257,7 @@
         {
           "label": "key",
           "value": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-          "emphasis": "monospace"
+          "emphasis": "fingerprint"
         },
         { "label": "kind", "value": "sshsig", "emphasis": "monospace" },
         { "label": "kind", "value": "userauth", "emphasis": "monospace" },
@@ -412,14 +412,14 @@
         {
           "label": "key",
           "value": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-          "emphasis": "monospace"
+          "emphasis": "fingerprint"
         },
         { "label": "kind", "value": "userauth", "emphasis": "monospace" },
         { "label": "user", "value": "git", "emphasis": "monospace" },
         {
           "label": "destination",
           "value": "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
-          "emphasis": "monospace"
+          "emphasis": "fingerprint"
         },
         {
           "label": "destination",
@@ -495,14 +495,14 @@
         {
           "label": "key",
           "value": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-          "emphasis": "monospace"
+          "emphasis": "fingerprint"
         },
         { "label": "kind", "value": "userauth", "emphasis": "monospace" },
         { "label": "user", "value": "git", "emphasis": "monospace" },
         {
           "label": "destination",
           "value": "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
-          "emphasis": "monospace"
+          "emphasis": "fingerprint"
         }
       ]
     }

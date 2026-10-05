@@ -555,6 +555,23 @@ struct ContentView: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
             }
+        case .fingerprint:
+            // Each chunk is one unbreakable Text: the line wraps between
+            // chunks, and the gaps are layout, never a drawn character.
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("\(row.label):").font(.footnote.monospaced())
+                ChunkFlow(spacing: 5) {
+                    ForEach(
+                        Array(GrantCard.fingerprintChunks(row.value).enumerated()),
+                        id: \.offset
+                    ) { _, chunk in
+                        Text(chunk)
+                            .font(.footnote.monospaced())
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+            }
         }
     }
 
@@ -743,6 +760,55 @@ struct ContentView: View {
                     || !model.reconciliationSatisfied
                     || !model.revokeAllSatisfied
                     || !model.preflightRefusals.isEmpty)
+        }
+    }
+}
+
+/// Left-to-right flow that wraps only BETWEEN its children, each placed at
+/// its own ideal size: a fingerprint chunk is never split, so no line break
+/// (and no hyphen iOS would draw at one) can fall inside it.
+struct ChunkFlow: Layout {
+    var spacing: CGFloat = 5
+    var lineSpacing: CGFloat = 2
+
+    /// Each child's origin and the whole extent, for a given width.
+    private func arrange(_ sizes: [CGSize], width: CGFloat) -> (origins: [CGPoint], size: CGSize) {
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var widest: CGFloat = 0
+        for size in sizes {
+            if x > 0, x + spacing + size.width > width {
+                y += lineHeight + lineSpacing
+                x = 0
+                lineHeight = 0
+            }
+            if x > 0 { x += spacing }
+            origins.append(CGPoint(x: x, y: y))
+            x += size.width
+            lineHeight = max(lineHeight, size.height)
+            widest = max(widest, x)
+        }
+        return (origins, CGSize(width: widest, height: y + lineHeight))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(
+            subviews.map { $0.sizeThatFits(.unspecified) },
+            width: proposal.width ?? .infinity
+        ).size
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let origins = arrange(sizes, width: bounds.width).origins
+        for (index, subview) in subviews.enumerated() {
+            subview.place(
+                at: CGPoint(x: bounds.minX + origins[index].x, y: bounds.minY + origins[index].y),
+                proposal: ProposedViewSize(sizes[index]))
         }
     }
 }

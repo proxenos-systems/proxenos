@@ -306,6 +306,13 @@ struct GrantCard: Equatable {
             /// must never read like a plain model list.
             case dynamicPointer
             case warning
+            /// An OpenSSH fingerprint (a key, or a destination's host key),
+            /// the field a human compares character by character. The view
+            /// lays `GrantCard.fingerprintChunks(value)` out as separate
+            /// unbreakable segments, so a line breaks only BETWEEN chunks
+            /// and nothing is drawn that the value does not hold (iOS once
+            /// hyphenated inside one, future/0131).
+            case fingerprint
         }
         let label: String
         let value: String
@@ -464,7 +471,7 @@ struct GrantCard: Equatable {
                         emphasis: .monospace))
             }
             for fingerprint in keyFingerprints {
-                rows.append(Row(label: "key", value: fingerprint, emphasis: .monospace))
+                rows.append(Row(label: "key", value: fingerprint, emphasis: .fingerprint))
             }
             rows.append(contentsOf: verbatimListRows(label: "kind", kinds))
             if anyUser {
@@ -479,7 +486,7 @@ struct GrantCard: Equatable {
             }
             for fingerprint in destHostkeyFingerprints {
                 rows.append(
-                    Row(label: "destination", value: fingerprint, emphasis: .monospace))
+                    Row(label: "destination", value: fingerprint, emphasis: .fingerprint))
             }
             if allowUnboundDestination {
                 rows.append(
@@ -623,6 +630,27 @@ struct GrantCard: Equatable {
             value.precomposedStringWithCompatibilityMapping.lowercased().map {
                 confusableMap[$0] ?? $0
             })
+    }
+
+    /// A fingerprint's display segments (gortyn/6.3, P6-12): the algorithm
+    /// prefix through the first ":" as its own segment (`SHA256:`), then
+    /// fixed chunks of four characters, the last one shorter when the
+    /// length runs out. The segments concatenate to exactly `value`: the
+    /// view puts space between them, never a character.
+    static func fingerprintChunks(_ value: String) -> [String] {
+        var segments: [String] = []
+        var rest = Substring(value)
+        if let colon = rest.firstIndex(of: ":") {
+            segments.append(String(rest[...colon]))
+            rest = rest[rest.index(after: colon)...]
+        }
+        while !rest.isEmpty {
+            let end = rest.index(rest.startIndex, offsetBy: 4, limitedBy: rest.endIndex)
+                ?? rest.endIndex
+            segments.append(String(rest[..<end]))
+            rest = rest[end...]
+        }
+        return segments
     }
 
     /// `2027-01-15 12:00 UTC → 2027-01-15 13:00 UTC (1 hour)` — a fixed
