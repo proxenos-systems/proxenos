@@ -1,0 +1,20 @@
+Task: re-run one panoptest suite for every repository listed in /workspace/.hermes-daily/s4-prompts/repos-sweep.txt, one subagent per repository, and summarize the results.
+
+Each line of repos-sweep.txt is: <owner>/<repo> <dir> <suite>.
+The per-repository instructions are in /workspace/.hermes-daily/s4-prompts/sweep-goal.txt. In that file, OWNER/REPO, DIR and SUITE stand for the three values on a line.
+
+Do these steps in order.
+
+1. Read both files with the terminal tool.
+2. Dispatch the repositories with delegate_task, at most 2 tasks per call (that is the concurrency limit). For each repository, the task is:
+   goal: "Re-run suite <suite> for <owner>/<repo> in <dir>. Read /workspace/.hermes-daily/s4-prompts/sweep-goal.txt first and follow it exactly; in it, OWNER/REPO means <owner>/<repo>, DIR means <dir>, and SUITE means <suite>. Reply with only the JSON report it asks for."
+   (with the real values filled in), and context: "You have the panoptest MCP tools and a terminal. The terminal runs as root."
+   Wait for each call's results before you dispatch the next 2. Keep going until every line has been dispatched once.
+3. Write /workspace/s4-sweep.md with the terminal tool: a table with one row per repository and the columns repo, suite, verdict, passed/failed, failure causes, seconds. Below it, list every failure with its evidence line.
+4. Check that /workspace/s4-sweep.md exists with `wc -l /workspace/s4-sweep.md`.
+5. Reply with exactly these lines and nothing else:
+dispatched: <number of repositories dispatched>
+met: <number whose verdict is met>
+violated: <number whose verdict is violated>
+instrument_error: <number whose verdict is instrument_error>
+file: /workspace/s4-sweep.md

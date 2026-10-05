@@ -1,0 +1,12 @@
+{"kind": "d1", "prompt": "one", "thinking": true, "status": 200, "finish": "tool_calls", "calls": ["get_weather"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "one", "thinking": true, "status": 200, "finish": "tool_calls", "calls": ["get_weather"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "one", "thinking": true, "status": 200, "finish": "tool_calls", "calls": ["get_weather"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "two", "thinking": true, "status": 200, "finish": "tool_calls", "calls": ["get_weather", "read_file"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "two", "thinking": true, "status": 200, "finish": "tool_calls", "calls": ["get_weather", "read_file"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "two", "thinking": true, "status": 200, "finish": "tool_calls", "calls": ["get_weather", "read_file"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "one", "thinking": false, "status": 200, "finish": "tool_calls", "calls": ["get_weather"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "one", "thinking": false, "status": 200, "finish": "tool_calls", "calls": ["get_weather"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "one", "thinking": false, "status": 200, "finish": "tool_calls", "calls": ["get_weather"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "two", "thinking": false, "status": 200, "finish": "tool_calls", "calls": ["get_weather", "read_file"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "two", "thinking": false, "status": 200, "finish": "tool_calls", "calls": ["get_weather", "read_file"], "content_len": 0, "verdict": "PASS"}
+{"kind": "d1", "prompt": "two", "thinking": false, "status": 200, "finish": "tool_calls", "calls": ["get_weather", "read_file"], "content_len": 0, "verdict": "PASS"}

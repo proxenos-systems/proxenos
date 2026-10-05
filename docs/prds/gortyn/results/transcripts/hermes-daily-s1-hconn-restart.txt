@@ -1,0 +1,13 @@
+== H-conn restart test 2026-10-01T20:40:58Z
+before:
+1454  0.0  119M
+1454  5.9  119M
+1454  8.1  119M+
+496064
+up 20:41:16
+after restart (+45 s, pid 64463):
+64463  0.0  231M
+64463  0.1  231M
+64463  0.8  18M-
+388336
+flash-next listed: True

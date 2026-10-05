@@ -1,0 +1,63 @@
+# S4 launches (host clock, runs.txt) and guest stages (stages.txt; B3 stage times are on the guest clock, about 285 s behind the host after the 09:13Z lid close)
+
+## launches
+start 2026-10-04T08:21:38Z recipe=b814556b-04c6-4cf8-9a83-389cafe414ff tag=a1-sweep-cal stages=setup children-2 sweep mut-cal du
+end 2026-10-04T08:31:34Z tag=a1-sweep-cal exit=1
+start 2026-10-04T08:33:11Z recipe=6623dc6a-7bfc-4270-870a-94e0bc3ea146 tag=b1-long stages=iters-500 mut-all openvmm leftovers du
+end 2026-10-04T08:43:31Z tag=b1-long exit=1
+start 2026-10-04T08:47:36Z recipe=6623dc6a-7bfc-4270-870a-94e0bc3ea146 tag=b2-long stages=iters-500 mut-b2 openvmm leftovers du
+note 2026-10-04T09:01:08Z event5 odin vLLM restart (vllm-qwen38fn) begins
+end 2026-10-04T09:05:32Z tag=b2-long exit=1
+start 2026-10-04T09:06:52Z recipe=6623dc6a-7bfc-4270-870a-94e0bc3ea146 tag=b3-long stages=iters-500 mut-b2 openvmm leftovers du
+note 2026-10-04T09:13:53Z event4 lid close (operator)
+end 2026-10-04T14:27:16Z tag=b3-long exit=0
+start 2026-10-04T18:23:06Z recipe=6623dc6a-7bfc-4270-870a-94e0bc3ea146 tag=c1-argc stages=argc-repro leftovers
+end 2026-10-04T18:23:51Z tag=c1-argc exit=1
+start 2026-10-04T18:24:43Z recipe=19a14cfb-3c0b-4c83-a9bf-d5a8a09ccb6b tag=e2-walltime stages=mut-tr leftovers
+end 2026-10-04T18:39:44Z tag=e2-walltime exit=1
+start 2026-10-04T18:55:51Z recipe=19a14cfb-3c0b-4c83-a9bf-d5a8a09ccb6b tag=e6-proxd stages=mut-tr leftovers
+end 2026-10-04T18:56:56Z tag=e6-proxd exit=1
+start 2026-10-04T18:57:18Z recipe=19a14cfb-3c0b-4c83-a9bf-d5a8a09ccb6b tag=e6-relaunch stages=check leftovers du
+end 2026-10-04T18:57:38Z tag=e6-relaunch exit=0
+
+## stages
+STAGE 00-setup PASS 5 2026-10-04T08:21:44Z
+STAGE 03-children-2 PASS 1 2026-10-04T08:21:45Z
+STAGE 10-sweep PASS 230 2026-10-04T08:25:35Z
+STAGE 20-mut-cal PASS 354 2026-10-04T08:31:29Z
+STAGE 90-du PASS 5 2026-10-04T08:31:34Z
+STAGE 03-iters-500 PASS 5 2026-10-04T08:33:16Z
+STAGE 03-iters-500 PASS 3 2026-10-04T08:47:40Z
+STAGE 20-mut-b2 FAIL 1058 2026-10-04T09:05:18Z
+STAGE 30-openvmm FAIL 9 2026-10-04T09:05:27Z
+STAGE 80-leftovers PASS 1 2026-10-04T09:05:28Z
+STAGE 90-du PASS 4 2026-10-04T09:05:32Z
+STAGE 03-iters-500 PASS 3 2026-10-04T09:06:56Z
+STAGE 20-mut-b2 PASS 12733 2026-10-04T12:39:09Z
+STAGE 30-openvmm PASS 6191 2026-10-04T14:22:20Z
+STAGE 80-leftovers PASS 1 2026-10-04T14:22:21Z
+STAGE 90-du PASS 10 2026-10-04T14:22:31Z
+STAGE 85-check PASS 7 2026-10-04T18:57:25Z
+STAGE 80-leftovers PASS 1 2026-10-04T18:57:26Z
+STAGE 90-du PASS 12 2026-10-04T18:57:38Z
+
+## watchdog.log (epoch seconds)
+1791103659 watchdog start pid=330 max_procs=5000 max_load=120 strikes=3
+1791103660 watchdog start pid=363 max_procs=5000 max_load=120 strikes=3
+1791104718 watchdog start pid=13296 max_procs=5000 max_load=120 strikes=3
+1791104727 watchdog start pid=13379 max_procs=5000 max_load=120 strikes=3
+1791104728 watchdog start pid=13764 max_procs=5000 max_load=120 strikes=3
+1791104815 watchdog start pid=330 max_procs=5000 max_load=120 strikes=3
+1791104816 watchdog start pid=363 max_procs=5000 max_load=120 strikes=3
+1791117549 watchdog start pid=22451 max_procs=5000 max_load=120 strikes=3
+1791123740 watchdog start pid=18624 max_procs=5000 max_load=120 strikes=3
+1791123741 watchdog start pid=19050 max_procs=5000 max_load=120 strikes=3
+1791138189 watchdog start pid=333 max_procs=5000 max_load=120 strikes=3
+1791138229 RUNAWAY procs=5804 load=108.7: kill(-1, SIGKILL)
+1791138231 watchdog start pid=13745 max_procs=5000 max_load=120 strikes=3
+1791138231 RUNAWAY procs=5838 load=108.7: kill(-1, SIGKILL)
+1791138286 watchdog start pid=331 max_procs=5000 max_load=120 strikes=3
+1791140154 watchdog start pid=336 max_procs=5000 max_load=120 strikes=3
+1791140241 watchdog start pid=330 max_procs=5000 max_load=120 strikes=3
+1791140245 watchdog start pid=414 max_procs=5000 max_load=120 strikes=3
+1791140247 watchdog start pid=837 max_procs=5000 max_load=120 strikes=3

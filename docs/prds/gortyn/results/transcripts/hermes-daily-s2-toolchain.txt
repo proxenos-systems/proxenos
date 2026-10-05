@@ -1,0 +1,183 @@
+# S2 stages (guest driver tools/hermes-daily/s2.sh; host runner s2-launch.sh)
+# STAGE <name> <PASS|FAIL> <secs> <end UTC>. Recipes: 9e129255 (8 vCPU) through b7; afc2365e (16 vCPU) for b8.
+## launches
+start 2026-10-02T20:04:56Z recipe=9e129255-d1da-430f-8f30-d0578f6d80fe tag=b1-toolchain stages=probe rustup zig pm-nolinker pm-zig cdep
+end 2026-10-02T20:05:44Z tag=b1-toolchain exit=1
+start 2026-10-02T20:07:58Z recipe=9e129255-d1da-430f-8f30-d0578f6d80fe tag=b2-build stages=wire wire-check run-noexec pt-fetch pt-rel-j8 pt-rel-j4 pt-test-build pt-install nextest mutants du
+end 2026-10-02T20:08:26Z tag=b2-build exit=1
+start 2026-10-02T20:09:32Z recipe=9e129255-d1da-430f-8f30-d0578f6d80fe tag=b2-build-r2 stages=wire wire-check run-noexec pt-rel-j8-r2 pt-rel-j4 pt-test-build pt-install nextest mutants du
+end 2026-10-02T20:13:23Z tag=b2-build-r2 exit=1
+start 2026-10-02T20:13:52Z recipe=9e129255-d1da-430f-8f30-d0578f6d80fe tag=b3-suites stages=pt-self-tests pt-self-e2e
+end 2026-10-02T20:14:29Z tag=b3-suites exit=1
+start 2026-10-02T20:16:17Z recipe=9e129255-d1da-430f-8f30-d0578f6d80fe tag=b4-scale stages=nff pt-warm par4 par8 par8j2
+end 2026-10-02T20:21:24Z tag=b4-scale exit=1
+start 2026-10-02T20:22:55Z recipe=9e129255-d1da-430f-8f30-d0578f6d80fe tag=b5-mcp stages=wrap-o1 mcp-test mcp-run
+end 2026-10-02T20:23:37Z tag=b5-mcp exit=0
+start 2026-10-02T20:24:31Z recipe=9e129255-d1da-430f-8f30-d0578f6d80fe tag=b6-target stages=target-glob
+end 2026-10-02T20:25:00Z tag=b6-target exit=0
+start 2026-10-02T20:25:38Z recipe=9e129255-d1da-430f-8f30-d0578f6d80fe tag=b7-target2 stages=target-glob-2
+end 2026-10-02T20:27:35Z tag=b7-target2 exit=0
+start 2026-10-02T20:36:48Z recipe=afc2365e-ec4b-466a-bf57-10d842115948 tag=b8-16vcpu stages=probe16 rel-j16 rel-j8-16 par2j8 par4j4 test-on16
+end 2026-10-02T20:39:03Z tag=b8-16vcpu exit=0
+## stages
+STAGE 00-probe PASS 0 2026-10-02T20:04:57Z
+STAGE 01-rustup PASS 15 2026-10-02T20:05:12Z
+STAGE 02-zig PASS 15 2026-10-02T20:05:27Z
+STAGE 03-pm-no-linker FAIL 1 2026-10-02T20:05:28Z
+STAGE 04-pm-zig PASS 9 2026-10-02T20:05:37Z
+STAGE 05-cdep-zstd PASS 7 2026-10-02T20:05:44Z
+STAGE 06-wire PASS 0 2026-10-02T20:07:58Z
+STAGE 07-wire-check FAIL 5 2026-10-02T20:08:03Z
+STAGE 08-run-tmpfs-target FAIL 1 2026-10-02T20:08:04Z
+STAGE 09-pt-fetch PASS 3 2026-10-02T20:08:07Z
+STAGE 10-pt-release-j8 FAIL 1 2026-10-02T20:08:08Z
+STAGE 11-pt-release-j4 FAIL 0 2026-10-02T20:08:08Z
+STAGE 12-pt-test-build FAIL 1 2026-10-02T20:08:09Z
+STAGE 13-pt-install FAIL 0 2026-10-02T20:08:09Z
+STAGE 14-install-nextest FAIL 9 2026-10-02T20:08:18Z
+STAGE 15-install-mutants FAIL 4 2026-10-02T20:08:22Z
+STAGE 16-du PASS 4 2026-10-02T20:08:26Z
+STAGE 06-wire PASS 0 2026-10-02T20:09:33Z
+STAGE 07-wire-check PASS 12 2026-10-02T20:09:45Z
+STAGE 08-run-tmpfs-target FAIL 1 2026-10-02T20:09:46Z
+STAGE 10-pt-release-j8 PASS 19 2026-10-02T20:10:05Z
+STAGE 11-pt-release-j4 PASS 32 2026-10-02T20:10:37Z
+STAGE 12-pt-test-build PASS 19 2026-10-02T20:10:56Z
+STAGE 13-pt-install PASS 0 2026-10-02T20:10:56Z
+STAGE 14-install-nextest PASS 119 2026-10-02T20:12:55Z
+STAGE 15-install-mutants PASS 24 2026-10-02T20:13:20Z
+STAGE 16-du PASS 3 2026-10-02T20:13:23Z
+STAGE 17-pt-self-tests FAIL 24 2026-10-02T20:14:16Z
+STAGE 18-pt-self-e2e FAIL 13 2026-10-02T20:14:29Z
+STAGE 20-nextest-no-fail-fast PASS 19 2026-10-02T20:16:36Z
+STAGE 21-pt-self-tests-warm PASS 2 2026-10-02T20:16:38Z
+STAGE 22-par-4xj2 PASS 60 2026-10-02T20:17:38Z
+STAGE 23-par-8xj1 PASS 117 2026-10-02T20:19:35Z
+STAGE 24-par-8xj2 FAIL 109 2026-10-02T20:21:24Z
+STAGE 25-wrapper-drop-O1 PASS 22 2026-10-02T20:23:17Z
+STAGE 26-mcp-test PASS 2 2026-10-02T20:23:19Z
+STAGE 27-mcp-run PASS 18 2026-10-02T20:23:37Z
+STAGE 28-target-glob PASS 28 2026-10-02T20:25:00Z
+STAGE 29-target-glob-2 PASS 117 2026-10-02T20:27:35Z
+STAGE 30-probe-16 PASS 0 2026-10-02T20:36:49Z
+STAGE 31-pt-release-j16 PASS 21 2026-10-02T20:37:10Z
+STAGE 32-pt-release-j8-on16 PASS 17 2026-10-02T20:37:27Z
+STAGE 33-par-2xj8 PASS 28 2026-10-02T20:37:55Z
+STAGE 34-par-4xj4 PASS 53 2026-10-02T20:38:48Z
+STAGE 35-pt-test-build-on16 PASS 15 2026-10-02T20:39:03Z
+
+## 00-probe (guest facts)
+# PATH/RUSTUP_HOME/CARGO_HOME below include s2.sh's own pre-wire exports; the recipe's PATH is
+# /harness/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin (setup_report).
+# `kill: kill` is dash's builtin; there is no kill binary (no procps).
+Linux (none) 6.12.111+deb13-cloud-arm64 #1 SMP Debian 6.12.111-1 (2026-09-28) aarch64 GNU/Linux
+13.4
+8
+MemTotal:       32818832 kB
+MemFree:        32734940 kB
+MemAvailable:   32510420 kB
+Filesystem        Size  Used Avail Use% Mounted on
+/dev/vda          535M  493M  3.0M 100% /
+tmpfs             3.2G   68K  3.2G   1% /run
+proxenos_mount_1  1.9T  1.1T  779G  59% /harness
+proxenos_mount_0  1.9T  1.1T  779G  59% /workspace
+tmpfs on /run type tmpfs (rw,nosuid,nodev,noexec,relatime,size=3281884k,mode=755,inode64)
+proxenos_mount_0 on /workspace type virtiofs (rw,relatime)
+proxenos_mount_1 on /harness type virtiofs (rw,relatime)
+cc: + command -v cc
+none
+gcc: + command -v gcc
+none
+ld: + command -v ld
+none
+clang: + command -v clang
+none
+python3: + command -v python3
+none
+kill: + command -v kill
+kill
+tmux: + command -v tmux
+/usr/bin/tmux
+curl: + command -v curl
+/usr/bin/curl
+git: + command -v git
+/usr/bin/git
+
+CARGO_HOME=/harness/.cargo
+HERMES_HOME=/harness/.hermes
+HOME=/harness
+PATH=/harness/.cargo/bin:/harness/bin:/harness/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+RUSTUP_HOME=/harness/.rustup
+TMPDIR=/harness
+uv
+uvx
+
+## 01-rustup (tail)
+cargo 1.99.0 (5f94df478 2026-08-27)
+502M	/harness/.rustup
+19M	/harness/.cargo
+
+## 02-zig (tail)
+ + ziglang==0.16.0
+0.16.0
+388M	/harness/zig-venv
+
+## 03-pm-no-linker (expected FAIL)
+error: linker `cc` not found
+
+## 07-wire-check
+/harness/.local/bin/cargo
+cargo 1.99.0 (5f94df478 2026-08-27)
+rustc 1.99.0 (b940084d7 2026-09-28)
+{"a":1}
+21
+
+## 08-run-tmpfs-target (expected FAIL: /run is noexec)
+error: failed to run custom build command for `serde_json v1.0.151`
+  Permission denied (os error 13)
+
+## first wire attempt (b2-build): sed -i left zigcc 0600 on virtio-fs
+# Its stage logs were overwritten by b2-build-r2 (same names). Seen at the time from the host:
+#   .rwxr-xr-x 82 zigar   (printf > into the existing file: mode kept)
+#   .rw------- 414 zigcc  (sed -i replacement file: mode lost)
+# and every link failed: error: could not exec the linker `/harness/bin/zigcc` / Permission denied (os error 13)
+
+## 16-du
+502M	/harness/.rustup
+607M	/harness/.cargo
+388M	/harness/zig-venv
+253M	/harness/s2-probes/cdep
+159M	/harness/s2-probes/pm
+3.1M	/harness/s2-probes/pt-rel-j4
+315M	/harness/s2-probes/pt-rel-j4-r2
+3.7M	/harness/s2-probes/pt-rel-j8
+313M	/harness/s2-probes/pt-rel-j8-r2
+1.2G	/harness/s2-probes/pt-test-r2
+5.6M	/workspace/panoptest/target
+299M	/harness/.cache/uv
+125M	/harness/.cache/zig
+Filesystem        Size  Used Avail Use% Mounted on
+proxenos_mount_1  1.9T  1.1T  760G  60% /harness
+tmpfs             3.2G   32M  3.1G   1% /run
+
+## 25-wrapper-drop-O1 (count of 'linker optimization' warnings after the change)
+7:    -Wl,--fix-cortex-a53-843419|-Wl,-O1|--target=*) ;;
+0
+panoptest 0.4.2
+
+## 30-probe-16
+16
+MemTotal:       32817736 kB
+MemFree:        32698980 kB
+## 33 min MemAvailable kB during 2xj8
+28480564
+
+## b9 stages (tmpfs discriminator)
+STAGE 36-tmpfs-mount PASS 0 2026-10-02T20:47:28Z
+STAGE 37-tmpfs-1xj8 PASS 22 2026-10-02T20:47:50Z
+STAGE 38-tmpfs-2xj8 PASS 24 2026-10-02T20:48:14Z
+STAGE 39-tmpfs-4xj4 PASS 46 2026-10-02T20:49:00Z
+STAGE 40-virtiofs-2xj8-again PASS 26 2026-10-02T20:49:26Z
+s2t on /run/s2t type tmpfs (rw,relatime,size=12582912k,mode=755,inode64)
+Filesystem      Size  Used Avail Use% Mounted on
+s2t              12G     0   12G   0% /run/s2t

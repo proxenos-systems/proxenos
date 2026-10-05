@@ -1,0 +1,5 @@
+{"label":"baseline-60s","t":"2026-09-29T09:30:28Z","mac":"","odin":"","mac_cpu_rss":"6.2 391408","odin_cpu_rss":"0.5 172472"}
+{"label":"after-50","t":"2026-09-29T09:30:34Z","mac":"  50 conn_registered we_dialed;","odin":"","mac_cpu_rss":"7.7 395888","odin_cpu_rss":"0.5 172592"}
+{"label":"after-50+2m","t":"2026-09-29T09:32:35Z","mac":"  50 conn_registered we_dialed;","odin":"","mac_cpu_rss":"10.0 396848","odin_cpu_rss":"0.5 176568"}
+{"label":"after-50+12m","t":"2026-09-29T09:42:36Z","mac":"  50 conn_registered we_dialed;","odin":"","mac_cpu_rss":"10.2 396976","odin_cpu_rss":"0.5 182476"}
+{"label":"after-d1+3m","t":"2026-09-29T09:45:59Z","mac":" 102 conn_registered we_dialed;","odin":"","mac_cpu_rss":"13.5 402208","odin_cpu_rss":"0.5 185836"}

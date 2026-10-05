@@ -120,3 +120,9 @@ question about two concurrent launches of one recipe sharing a `HOME`: they
 must not, silently. A managed harness folder should be per-sandbox-exclusive
 (a lock at launch, refusing or queueing the second), or per-launch copies of a
 shared install.
+
+**Every app launch, measured (hermes-daily S4, 2026-10-04).** Each of S4's
+app launches asked for both folders again, both under a hidden
+`~/.proxenos/hermes-fn/`. The operator: "it doesn't remember them and it's
+super annoying" (`docs/prds/gortyn/results/hermes-daily.md` §S4, gaps).
+Option A alone would have removed it.

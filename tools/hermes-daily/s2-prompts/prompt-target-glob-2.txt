@@ -1,0 +1,13 @@
+Task: a panoptest run of /workspace/targets/rust-lang__glob (suite "tests", run_id 20261002-202441Z-394-000000) came back "violated". Find out why and record a suite that measures the crate honestly in this sandbox. Do these steps in order.
+
+1. Call the panoptest get_violations tool and then get_output (stream "stdout") for run_id 20261002-202441Z-394-000000.
+2. Read the failing test's source in /workspace/targets/rust-lang__glob/src/lib.rs, including the comment above it. Run `id -u` with the terminal tool.
+3. Add a SECOND suite to /workspace/targets/rust-lang__glob/panoptest.toml named "tests-nonroot-safe". Keep the "tests" suite unchanged. The new suite runs the same cargo nextest command plus a nextest filter `-E` that excludes only that one test by name, with expect "pass". Put a comment above it saying which test it excludes and why.
+4. Call start_run with suite "tests-nonroot-safe" and root "/workspace/targets/rust-lang__glob". While run_status says "running", run `sleep 15` and poll again.
+5. Reply with exactly these lines and nothing else:
+cause: <one sentence>
+uid: <output of id -u>
+run_id: <the new run_id>
+root_source: <context.root_source of that start_run>
+verdict: <record.verdict.kind>
+counts: <record.verdict.counts as JSON>

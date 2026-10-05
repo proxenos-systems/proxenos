@@ -1,0 +1,98 @@
+# excerpt of /Users/dustin/.proxenos/hermes-fn/workspace/targets/vxfemboy__purrcrypt/.panoptest/runs/20261004-120129Z-23351-000000/artifacts/mutants.out/log/src__cipher__mod.rs_line_193_col_19_001.log (5447024624 bytes): first 64 KiB, then last 4 KiB
+
+*** src/cipher/mod.rs:193:19: replace += with *= in AnimalCipher::process_data
+
+*** mutation diff:
+--- src/cipher/mod.rs
++++ replace += with *= in AnimalCipher::process_data
+@@ -185,17 +185,17 @@
+                 let word1 = self.encode_word(high_bits, 0)?;
+                 writer.write_all(word1.as_bytes())?;
+                 writer.write_all(b" ")?;
+                 
+                 let word2 = self.encode_word(low_bits, 1)?;
+                 writer.write_all(word2.as_bytes())?;
+                 writer.write_all(b" ")?;
+                 
+-                i += 1;
++                i *= /* ~ changed by cargo-mutants ~ */ 1;
+             }
+         }
+ 
+         Ok(())
+     }
+ 
+     fn decode_word_cat(&self, word: &str) -> Option<(usize, u8)> {
+         for (index, pattern) in self.cat_patterns.iter().enumerate() {
+
+
+*** /harness/.rustup/toolchains/stable-aarch64-unknown-linux-gnu/bin/cargo nextest run --no-run --verbose --package=purrcrypt@0.1.0
+   Compiling purrcrypt v0.1.0 (/harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.10s
+
+*** result: Success
+
+*** /harness/.rustup/toolchains/stable-aarch64-unknown-linux-gnu/bin/cargo nextest run --verbose --package=purrcrypt@0.1.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+────────────
+ Nextest run ID 84668883-f5b2-4349-a513-99bca84dc859 with nextest profile: default
+    Starting 22 tests across 2 binaries
+       START [         ] ( 1/22) purrcrypt cipher::tests::test_multi_byte_encryption
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purrcrypt-f14ff5b66eb429e2 --exact cipher::tests::test_multi_byte_encryption --nocapture
+       START [         ] ( 1/22) purrcrypt cipher::tests::test_dialect_switching
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purrcrypt-f14ff5b66eb429e2 --exact cipher::tests::test_dialect_switching --nocapture
+       START [         ] ( 1/22) purrcrypt cipher::tests::test_basic_encryption_decryption
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purrcrypt-f14ff5b66eb429e2 --exact cipher::tests::test_basic_encryption_decryption --nocapture
+       START [         ] ( 1/22) purrcrypt cipher::tests::test_edge_cases
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purrcrypt-f14ff5b66eb429e2 --exact cipher::tests::test_edge_cases --nocapture
+       START [         ] ( 1/22) purrcrypt keys::tests::test_decrypt_invalid_data
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purrcrypt-f14ff5b66eb429e2 --exact keys::tests::test_decrypt_invalid_data --nocapture
+       START [         ] ( 1/22) purrcrypt cipher::tests::test_pattern_consistency
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purrcrypt-f14ff5b66eb429e2 --exact cipher::tests::test_pattern_consistency --nocapture
+       START [         ] ( 1/22) purrcrypt keys::tests::test_encrypt_decrypt_empty_data
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purrcrypt-f14ff5b66eb429e2 --exact keys::tests::test_encrypt_decrypt_empty_data --nocapture
+       START [         ] ( 1/22) purrcrypt keys::tests::test_different_keypairs
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purrcrypt-f14ff5b66eb429e2 --exact keys::tests::test_different_keypairs --nocapture
+       START [         ] ( 1/22) purrcrypt keys::tests::test_encrypt_decrypt_roundtrip
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purrcrypt-f14ff5b66eb429e2 --exact keys::tests::test_encrypt_decrypt_roundtrip --nocapture
+       START [         ] ( 1/22) purrcrypt::bin/purr tests::test_decrypt_command_with_all_options
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purr-b99e68ed21cd7093 --exact tests::test_decrypt_command_with_all_options --nocapture
+       START [         ] ( 1/22) purrcrypt::bin/purr tests::test_decrypt_command_positional_args
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purr-b99e68ed21cd7093 --exact tests::test_decrypt_command_positional_args --nocapture
+       START [         ] ( 1/22) purrcrypt::bin/purr tests::test_encrypt_command_positional_args
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purr-b99e68ed21cd7093 --exact tests::test_encrypt_command_positional_args --nocapture
+       START [         ] ( 1/22) purrcrypt::bin/purr tests::test_decrypt_command_with_input_flag
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purr-b99e68ed21cd7093 --exact tests::test_decrypt_command_with_input_flag --nocapture
+       START [         ] ( 1/22) purrcrypt::bin/purr tests::test_encrypt_command_with_input_flag
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purr-b99e68ed21cd7093 --exact tests::test_encrypt_command_with_input_flag --nocapture
+       START [         ] ( 1/22) purrcrypt::bin/purr tests::test_encrypt_command_with_all_options
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy__purrcrypt-a9emDd.tmp/target/debug/deps/purr-b99e68ed21cd7093 --exact tests::test_encrypt_command_with_all_options --nocapture
+       START [         ] ( 1/22) purrcrypt keys::tests::test_encrypt_decrypt_large_data
+             command: /harness/mutants-tmp/cargo-mutants-vxfemboy_
+
+[... elided; the full log was 5,447,024,624 bytes ...]
+
+ value=0x21
+    DEBUG ENCODE: Group 0, shift=4, six_bits=2
+    DEBUG ENCODE: Group 1, shift=0, six_bits=1
+    DEBUG ENCODE: Chunk [33], packed value=0x21
+    DEBUG ENCODE: Group 0, shift=4, six_bits=2
+    DEBUG ENCODE: Group 1, shift=0, six_bits=1
+    DEBUG ENCODE: Chunk [33], packed value=0x21
+    DEBUG ENCODE: Group 0, shift=4, six_bits=2
+    DEBUG ENCODE: Group 1, shift=0, six_bits=1
+    DEBUG ENCODE: Chunk [33], packed value=0x21
+    DEBUG ENCODE: Group 0, shift=4, six_bits=2
+    DEBUG ENCODE: Group 1, shift=0, six_bits=1
+    DEBUG ENCODE: Chunk [33], packed value=0x21
+
+    (test aborted with signal 15: SIGTERM)
+
+────────────
+     Summary [ 113.786s] 22 tests run: 19 passed, 3 failed, 0 skipped
+     SIGTERM [  19.754s] (20/22) purrcrypt cipher::tests::test_pattern_consistency
+     SIGTERM [  23.620s] (21/22) purrcrypt cipher::tests::test_edge_cases
+     SIGTERM [  23.620s] (22/22) purrcrypt cipher::tests::test_basic_encryption_decryption
+error: test run failed
+
+*** result: Timeout

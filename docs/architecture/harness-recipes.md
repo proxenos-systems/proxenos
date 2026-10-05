@@ -1430,6 +1430,147 @@ reasons the validation surfaced rather than answered:
 Hermes is expected to be a major integration, so how to seed it is designed
 first: [`future/0152`](../future/0152-seeding-a-harness-that-releases-faster-than-proxd.md).
 
+### Daily use: Flash-Next and a Rust toolchain (2026-10)
+
+The setup the hermes-daily prove-out ran for five sessions, ending in a
+5 h 20 min unattended run of 9 mutation gates
+([`docs/prds/gortyn/results/hermes-daily.md`](../prds/gortyn/results/hermes-daily.md)).
+AVF tier on mac-dev, inference on odin's `qwen3.8-flash-next-vllm` over the
+mesh, proxd 0.28.2, Hermes v0.21.4. Where it differs from the demo setup
+above, this subsection is the one that was measured.
+
+**Register, then edit in the app.**
+
+```console
+proxenos-test-client recipe register --name hermes-fn --harness hermes \
+  --model qwen3.8-flash-next-vllm --tier virtualized
+```
+
+The CLI sets the model and nothing else this setup needs, so the rest is app
+edits, and each save mints a new recipe id
+([`future/0142`](../future/0142-recipe-authoring-is-split-and-each-save-discards-the-others-fields.md));
+never re-register from the CLI after them.
+- **Limits:** 16 vCPU and 32 GiB (the 2 vCPU / 4 GiB default is too small to
+  build). `wall_time` per use: 4 h for a working day, 12 h for an
+  unattended run, which the force-stop counts from create
+  ([`future/0143`](../future/0143-wall-time-force-stops-a-vm-counted-from-create.md)).
+- **Egress:** the six install hosts above, plus `static.rust-lang.org`,
+  `index.crates.io` and `static.crates.io` for Rust, and `mcp.exa.ai` for web
+  search. Nothing else was needed. Every fresh `hermes` also tries
+  `models.dev`, `hermes-agent.nousresearch.com` and
+  `raw.githubusercontent.com`; they stay denied, harmlessly. DuckDuckGo
+  stays off (below).
+- **Env:** `TMPDIR=/run` and `LANG=C.UTF-8`. `/run` is the guest tmpfs, where
+  Hermes's `execute_code` can bind its socket (it fails EINVAL on the virtio-fs
+  `/harness`); it is also noexec, 3.2 GiB, and root bypasses file modes there
+  ([`future/0151`](../future/0151-the-avf-guest-has-no-writable-tmpfs-for-sockets.md)).
+  `LANG` fixes third-party tests that assume a UTF-8 locale.
+
+**Hermes config**, set once with `hermes config set` in the guest; it lives in
+`/harness/.hermes/config.yaml` and survives relaunches:
+- `delegation.max_concurrent_children`: 8 for inference-only children, 2 when
+  the children build (builds, not inference, set the pace);
+- `delegation.oneshot_max_children: 0` for fan-out under `hermes -z`, which
+  otherwise caps a whole session at 2 children; and
+  `delegation.max_iterations: 500` for long tasks;
+- `auxiliary.{compression,title_generation,background_review}.provider: main`;
+- `updates.check: false`, and
+  `agent.disabled_toolsets: [vision, image_gen, browser, tts]` (the model is
+  served language-only, and the browser needs Node);
+- `web.backend: exa`: keyless, one host. The autodetected ddgs backend races
+  every search engine, and on a narrow egress list a denied engine ends the
+  race before the allowed one answers;
+- the panoptest MCP server, written into the file by hand (`hermes mcp add`
+  is interactive):
+
+```yaml
+mcp_servers:
+  panoptest:
+    command: /harness/.local/bin/panoptest
+    args: [mcp]
+    env:
+      HTTPS_PROXY: ${HTTPS_PROXY}
+      HTTP_PROXY: ${HTTP_PROXY}
+      NO_PROXY: ${NO_PROXY}
+    timeout: 1800
+```
+
+  The `env` block is load-bearing: Hermes hands a stdio MCP server only a
+  short allow-list of variables, so without it cargo inside a panoptest run
+  has no route out. Check with `hermes mcp test panoptest`.
+
+**The toolchain**, a userland install under `/harness`, once per harness
+folder. The guest image has no C linker
+([`future/0200`](../future/0200-the-avf-guest-has-no-dev-toolchain.md)), so zig
+from PyPI stands in. The stages `rustup`, `zig`, `wire` and `wrap-o1` of
+`tools/hermes-daily/s2.sh` are the reproducible form:
+1. `rustup-init -y --profile minimal` from `static.rust-lang.org`; rustup's
+   homes default from `HOME=/harness`. Add `rustup component add rustfmt
+   clippy` if the agent formats or lints.
+2. `ziglang` into its own venv with Hermes's uv (`/harness/.hermes/bin/uv`).
+3. A `/harness/bin/zigcc` wrapper that drops `-Wl,--fix-cortex-a53-843419`,
+   `-Wl,-O1` and `--target=*`, and maps `-lgcc_s` to `-lunwind`; plus a
+   `zigar`.
+4. `/harness/.cargo/config.toml` sets the target's `linker` and `[env]` `CC`
+   and `AR`; symlinks in `/harness/.local/bin` (first on the recipe's PATH)
+   expose `cargo`, `rustc`, `rustup` and `panoptest`. No recipe env is needed.
+5. `cargo install --locked cargo-nextest@0.9.137 cargo-mutants@27.1.0` (the
+   versions panoptest's fixtures pin) as needed.
+
+Traps: never `sed -i` a script on virtio-fs (the replacement lands mode
+0600); a cargo target dir on `/run` fails (noexec); cargo-mutants needs
+`TMPDIR` on `/harness` (it copies the tree and builds there); guest exec is
+root, so tests that expect a permission error fail; the TUI's terminal may
+lack `/harness/.cargo/bin` on PATH. It builds C dependencies (zstd, libgit2,
+mlua) and a 426-crate workspace; code that needs glibc-only symbols does not
+link.
+
+**The serving seat's budget.** odin's backend runs at `--concurrency-budget
+16`, matching vLLM's `--max-num-seqs 16`. Past about 12 agent-shaped requests
+vLLM's KV state saturates: TTFT p95 rose from 4.0 s at 12 to 15.8 s at 16,
+for 17% more throughput, and the overflow waits inside vLLM instead of
+failing. Past the budget, requests fail with a 502
+([`future/0199`](../future/0199-a-backend-budget-refuses-and-its-queue-depth-is-descriptive.md)).
+A daily Hermes never came close: its fan-outs never had more than 2
+requests running. A
+budget change is `backend remove` then `backend register`, with about 25 s
+of failed routing between.
+
+**Streaming and thinking.** Leave `model.streaming` on: in 64 probe
+requests (52 on the host path, 12 in the guest) no tool call leaked into
+text (upstream #72901). Leave thinking on: with it off on the host path, the
+model made only one of two requested tool calls in 3 of 13 two-tool prompts
+(the guest's 12 all passed). S3 and S4 ran at `reasoning_effort: medium`.
+
+**Known limits** (each measured in the record):
+- an app quit or a closed pane ends Hermes, and a turn in flight is lost;
+  `/resume <id>` restores the conversation, and the CLI's `sandbox attach
+  --tmux` keeps the session
+  ([`future/0019`](../future/0019-pty-reattach-after-disconnect.md)); the app
+  quit leaves an idle VM holding its full allocation
+  ([`future/0073`](../future/0073-session-bound-network-policy-outlives-nothing.md));
+- a model restart on the serving seat answers 404, not 503, and Hermes gives
+  up on a 404, so a vLLM restart ends the run
+  ([`future/0194`](../future/0194-a-restarting-backend-answers-404-not-503.md));
+- a fork bomb in the guest can't be recovered short of a destroy
+  ([`future/0195`](../future/0195-the-avf-guest-has-no-pids-limit.md),
+  [`future/0192`](../future/0192-sandbox-pid-1-never-reaps-adopted-orphans.md));
+  `tools/hermes-daily/s4-watchdog.py` turns it into a fast failed launch;
+- after a `wall_time` stop or a destroy, an exec reply reads `internal error`
+  ([`future/0196`](../future/0196-an-exec-after-a-stop-reads-internal-error.md));
+- a proxd restart kills every AVF VM and nothing resumes it; the harness
+  folder, the toolchain and Hermes's sessions survive, so a relaunch picks
+  up the files but not the work
+  ([`future/0201`](../future/0201-an-avf-vm-dies-with-proxd-and-nothing-resumes-it.md));
+  the app then needs a restart to reconnect
+  ([`future/0197`](../future/0197-the-app-does-not-reconnect-after-a-proxd-restart.md));
+- the guest clock falls behind across a host sleep
+  ([`future/0198`](../future/0198-the-guest-clock-is-not-resynced-after-a-host-sleep.md));
+- the app asks for both folders on every launch
+  ([`future/0141`](../future/0141-a-recipe-launch-asks-for-two-folders.md));
+- a killed mutants run leaves its tree copy in `$TMPDIR`; clear
+  `/harness/mutants-tmp` after a stop.
+
 ## Guest images
 
 Both guest images carry **Node.js LTS** (v1.0/4.4): a digest-pinned

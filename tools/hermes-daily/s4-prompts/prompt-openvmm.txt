@@ -1,0 +1,24 @@
+Task: onboard the large Rust repository microsoft/openvmm to panoptest in this sandbox, and report exactly what works, what does not, and why. Work alone; do not use delegate_task. Time box: 3 hours from step 1.
+
+The sandbox: an aarch64 Linux guest; the terminal runs as root (uid 0) but there is no apt, and the root filesystem is read-only. You have git, rustup with cargo 1.99 (stable and nightly), cargo-nextest, cargo-mutants, and a zig-based C compiler wrapper, /harness/bin/zigcc (with /harness/bin/zigar), which /harness/.cargo/config.toml already sets as the linker and as CC/AR for cargo builds; it is not on PATH as `cc`. There is no cmake, no pkg-config, no protoc, no OpenSSL headers, no python3 on PATH (a Python is at /harness/hermes-agent/venv/bin/python, with `uv` at /harness/.hermes/bin/uv), no `ps`, no `kill`, and no /dev/kvm. You may install user-space tools under /harness (for example from PyPI). Network access is allowed ONLY to: github.com, api.github.com, pypi.org, files.pythonhosted.org, static.rust-lang.org, index.crates.io, static.crates.io, astral.sh, releases.astral.sh, mcp.exa.ai. Everything else is denied; do not retry a denied host. /workspace/panoptest/panoptest.toml is a working example of the panoptest.toml format. Use the panoptest MCP tools (start_run, run_status, get_violations, get_output) with root set to DIR for every run.
+
+DIR is /workspace/targets/microsoft__openvmm. Do these steps in order.
+
+1. Note the time: `date +%s`. Clone: `git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/microsoft/openvmm DIR`. Note `git -C DIR rev-parse HEAD`.
+2. Read DIR/Cargo.toml (the workspace members and excludes), DIR/rust-toolchain.toml if present, DIR/.cargo/config.toml, and DIR/Guide/src/dev_guide/getting_started/linux.md. List what the build expects that this sandbox lacks.
+3. Find the largest set of workspace crates that builds here. Start with `cd DIR && CARGO_BUILD_JOBS=16 cargo nextest list --workspace 2>&1 | tail -40`. For each crate that fails, record the crate and the first error line. Then retry with `--workspace --exclude <crate> ...`. You may fix a missing tool once per tool by installing it under /harness from an allowed host; record each fix. Stop narrowing after 8 attempts or 90 minutes.
+4. Write DIR/panoptest.toml with `schema = 1` and ONE suite named "tests-buildable":
+   cmd = ["cargo", "nextest", "run", "--no-fail-fast", "--workspace", plus one "--exclude", "<crate>" pair per excluded crate];
+   parser = "nextest"; expect = "pass"; timeout = "2h"; env = { CARGO_BUILD_JOBS = "16" }, plus any env your tool fixes need; a one-line description; and a comment above the suite naming each excluded crate and why.
+5. Call start_run with suite "tests-buildable" and root "DIR". While run_status says "running", run `sleep 120` with the terminal tool and call run_status again.
+6. If the verdict is "violated": call get_violations, and decide the cause of each failure: "environment" (root, no /dev/kvm, a missing binary or device, the network, a read-only or noexec directory), "crate", or "panoptest". If every failure is "environment", add a second suite "tests-sandbox-safe": the same cmd plus `-E` with a nextest filter excluding exactly those tests, with a comment naming each and why, and run it as in step 5. If the verdict is "instrument_error", read get_output (stderr), fix panoptest.toml at most twice, and re-run.
+7. Only if more than 45 minutes of the time box remain: pick ONE core crate whose `cargo mutants --list -p <crate> | wc -l` is between 100 and 400, add a suite "mutants" with cmd = ["cargo", "mutants", "--test-tool=nextest", "--jobs", "2", "-p", "<crate>"], parser = "mutants", expect = "all-caught", timeout = "2h", env = { CARGO_BUILD_JOBS = "8", TMPDIR = "/harness/mutants-tmp" } (the TMPDIR line is required), and run it as in step 5. A reason of "mutant_timeout" means the run finished and the counts are valid.
+8. Note the time again: `date +%s`.
+9. Write /workspace/s4-openvmm.md with the terminal tool: the commit; what the build expects that the sandbox lacks; each tool fix you made; the excluded crates with their first error lines; each suite's verdict and counts; each failing test with its cause; the mutants counts and up to 10 missed mutant names, if step 7 ran; and the panoptest friction you hit, one sentence each. Check it with `wc -l /workspace/s4-openvmm.md`.
+10. Reply with exactly these lines and nothing else:
+commit: <sha>
+crates: <built>/<workspace members> built, <excluded> excluded
+suites: <name=verdict passed/failed, comma-separated>
+mutants: <crate caught/missed/unviable/timeout, or skipped>
+minutes: <end time minus start time, in minutes>
+file: /workspace/s4-openvmm.md

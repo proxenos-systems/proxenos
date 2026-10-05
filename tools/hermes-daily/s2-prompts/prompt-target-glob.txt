@@ -1,0 +1,16 @@
+Task: test one public Rust repository with panoptest, through the panoptest MCP tools. Do these steps in order.
+
+1. With the terminal tool, run: mkdir -p /workspace/targets && git clone --depth 1 https://github.com/rust-lang/glob /workspace/targets/rust-lang__glob
+2. Read /workspace/panoptest/panoptest.toml. It shows the registry format (the `schema = 1` line, then `[suite.<name>]` tables).
+3. Write /workspace/targets/rust-lang__glob/panoptest.toml with `schema = 1` and ONE suite named "tests" that runs the crate's tests with cargo nextest: parser "nextest", expect "pass", timeout "20m", and a one-line description.
+4. Call the panoptest start_run tool with suite "tests" and root "/workspace/targets/rust-lang__glob". Note the run_id and context.root_source.
+5. Call run_status with that run_id only. While state is "running", run `sleep 15` with the terminal tool and call run_status again.
+6. If the verdict kind is "instrument_error", call get_output for that run_id, fix panoptest.toml, and go back to step 4. Do this at most twice.
+7. Run `git -C /workspace/targets/rust-lang__glob rev-parse HEAD` with the terminal tool.
+8. Reply with exactly these lines and nothing else:
+run_id: <the last run_id>
+root_source: <context.root_source of the last start_run>
+verdict: <record.verdict.kind>
+counts: <record.verdict.counts as JSON>
+head: <the commit from step 7>
+attempts: <how many times you called start_run>

@@ -1,0 +1,12 @@
+Re-run the panoptest suite SUITE for the Rust repository OWNER/REPO, which is already cloned and built in DIR, through the panoptest MCP tools (start_run, run_status, get_violations, get_output). DIR/panoptest.toml already defines SUITE. Do not edit any file in DIR. The terminal runs as root (uid 0). Do these steps in order.
+
+1. Note the time: `date +%s`.
+2. Call start_run with suite "SUITE" and root "DIR". Note run_id.
+3. Call run_status with that run_id. While state is "running", run `sleep 20` with the terminal tool and call run_status again.
+4. If the verdict kind is not "met": call get_violations (if "violated") and get_output (stream "stderr") for that run_id, and decide the cause of each failure: "environment" (only this sandbox: root, a missing binary, no network, a read-only or noexec directory, the temp directory), "crate", or "panoptest". Name the test and quote the one error line that shows the cause.
+5. Note the time again: `date +%s`.
+6. Write DIR/.s4-sweep.json and reply with the same JSON and nothing else:
+{"repo": "OWNER/REPO", "suite": "SUITE", "run_id": "...", "verdict": "...", "counts": {...},
+ "failures": [{"test": "...", "cause": "environment|crate|panoptest", "evidence": "<one error line>"}],
+ "panoptest_friction": ["<one sentence each>"],
+ "seconds": <end time minus start time>}

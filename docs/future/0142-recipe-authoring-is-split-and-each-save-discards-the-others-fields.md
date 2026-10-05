@@ -68,3 +68,23 @@ after an app edit (`harness-recipes.md` §`claude-code-subscription`).
 
 `recipe get` printing the full descriptor is a small fix that stands on its
 own.
+
+## Daily use: nine ids in five sessions (hermes-daily, 2026-09-29 to 10-04)
+
+The `hermes-fn` recipe was registered once from the CLI and then changed
+only in the app, because the CLI has no flag for any of what changed: CPU
+and memory, the egress list (Rust hosts, then `mcp.exa.ai`), `extra_env`
+(`TMPDIR=/run`, `LANG=C.UTF-8`) and `wall_time` (4 h, 12 h, 15 min). Each
+save minted a new id, eight after the CLI's `e90e6954`: `d827b3bd` →
+`9e129255` → `afc2365e` → `3db0edc0` → `c3417947` → `b814556b`, `6623dc6a`
+and `19a14cfb`
+(`docs/prds/gortyn/results/hermes-daily.md`, the Recipe line of each
+session).
+- **The recorded state was wrong once.** S2's handoff recorded `d827b3bd`
+  at 32 GiB; a sandbox launched from it got `memory_bytes` 4294967296, and
+  only the CPU had changed (§S1b). `recipe get` would have caught it if it
+  printed `limits`.
+- **The model is fixed at registration too.** The CLI's `--model` is the
+  only way to set it, so moving the recipe to another model means a CLI
+  re-register, which drops every app edit above. Not exercised; read from
+  the surfaces.

@@ -1,0 +1,8 @@
+toon-format/toon-rust /workspace/targets/toon-format__toon-rust ["cargo", "mutants", "--test-tool=nextest", "--jobs", "1"]
+sigoden/argc /workspace/targets/sigoden__argc ["cargo", "mutants", "--test-tool=nextest", "--jobs", "1", "--", "-E", "!test(misc::escape)"]
+staktrace/mailparse /workspace/targets/staktrace__mailparse ["cargo", "mutants", "--test-tool=nextest", "--jobs", "1"]
+BurntSushi/xsv /workspace/targets/BurntSushi__xsv ["cargo", "mutants", "--test-tool=cargo", "--jobs", "1"]
+aldanor/fast-float-rust /workspace/targets/aldanor__fast-float-rust ["cargo", "mutants", "--test-tool=nextest", "--jobs", "1"]
+vxfemboy/purrcrypt /workspace/targets/vxfemboy__purrcrypt ["cargo", "mutants", "--test-tool=nextest", "--jobs", "1"]
+nikolassv/bartib /workspace/targets/nikolassv__bartib ["cargo", "mutants", "--test-tool=nextest", "--jobs", "1"]
+chmln/sd /workspace/targets/chmln__sd ["cargo", "mutants", "--test-tool=nextest", "--jobs", "1", "--", "-E", "!test(correctly_fails_on_unreadable_file)"]

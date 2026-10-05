@@ -1,0 +1,8 @@
+# S2 egress: every network event from the S2 sandboxes (2026-10-02T20:04Z on), summarized by host
+allowed  files.pythonhosted.org:443  n=1  down=95.2MB
+allowed  github.com:443  n=1  down=0.0MB
+allowed  index.crates.io:443  n=12  down=35.6MB
+allowed  pypi.org:443  n=1  down=0.0MB
+allowed  static.crates.io:443  n=9  down=77.2MB
+allowed  static.rust-lang.org:443  n=6  down=132.5MB
+30 events, 4 sandboxes, denied=0
