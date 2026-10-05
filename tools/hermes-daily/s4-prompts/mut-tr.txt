@@ -1,0 +1,1 @@
+toon-format/toon-rust /workspace/targets/toon-format__toon-rust ["cargo", "mutants", "--test-tool=nextest", "--jobs", "1"]

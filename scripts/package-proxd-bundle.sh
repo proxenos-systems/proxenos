@@ -22,7 +22,8 @@
 # Usage:
 #   scripts/package-proxd-bundle.sh --os linux --arch x86_64 \
 #       --binary proxd --binary proxenos-test-client \
-#       [--from <dir>] [--out <dir>] [--extra <path>] [--signed <json>]
+#       [--from <dir>] [--out <dir>] [--extra <path>] [--signed <json>] \
+#       [--firecracker <dir>]
 #
 #   --os/--arch  REQUIRED. Bundle identity; `selfhost` refuses a bundle whose
 #                manifest does not match the running host. That check happens
@@ -38,6 +39,13 @@
 #                Dev bundles are ALWAYS unsigned — no CI test runner holds a
 #                signing identity (the hardening spec's "no release authority
 #                on test runners"). Only a release lane passes this.
+#   --firecracker  The output directory of assets/firecracker-vmm/fetch.sh
+#                (Linux; ADR 0023 decision 7, as built 2026-10-01). Stages the
+#                pinned `firecracker` VMM beside `proxd` (the daemon looks
+#                there after env and config.toml), its upstream LICENSE /
+#                NOTICE / THIRD-PARTY under licenses/firecracker/, a
+#                `third_party` manifest entry, and sbom.third-party.spdx.json.
+#                Without it the manifest still carries `"third_party": []`.
 #
 # Output: <out>/proxd-<os>-<arch>-<sha>.tar.zst
 #         plus SHA256SUMS + manifest.json INSIDE the tarball, and a sidecar
@@ -47,7 +55,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-OS="" ARCH="" FROM="" OUT="" SIGNED="null"
+OS="" ARCH="" FROM="" OUT="" SIGNED="null" FC_DIR=""
 BINARIES=() EXTRAS=()
 
 die() { echo "package-proxd-bundle.sh: $*" >&2; exit 1; }
@@ -75,6 +83,7 @@ while [[ $# -gt 0 ]]; do
         --signed) SIGNED="${2:?--signed needs a value}"; shift 2 ;;
         --binary) BINARIES+=("${2:?--binary needs a value}"); shift 2 ;;
         --extra)  EXTRAS+=("${2:?--extra needs a value}"); shift 2 ;;
+        --firecracker) FC_DIR="${2:?--firecracker needs a value}"; shift 2 ;;
         *) die "unknown argument: $1" ;;
     esac
 done
@@ -153,6 +162,80 @@ for bin in "${BINARIES[@]}"; do
       {\"name\": \"${bin}\", \"path\": \"${bin}\"}"
 done
 
+# The bundled VMM (Linux). Its identity comes from fetch.sh's component.env,
+# read as plain KEY=VALUE lines (never sourced), and the staged bytes are
+# re-checked against the pin it records.
+manifest_third_party=""
+SBOM_THIRD_PARTY=""
+if [[ -n "$FC_DIR" ]]; then
+    for f in firecracker LICENSE NOTICE THIRD-PARTY component.env; do
+        [[ -f "${FC_DIR}/${f}" ]] \
+            || die "--firecracker ${FC_DIR}: missing ${f} (run assets/firecracker-vmm/fetch.sh)"
+    done
+    fc_field() { sed -n "s/^$1=//p" "${FC_DIR}/component.env" | head -1; }
+    FC_VERSION="$(fc_field FC_VERSION)"
+    FC_URL="$(fc_field FC_URL)"
+    FC_TGZ_SHA256="$(fc_field FC_TGZ_SHA256)"
+    FC_BIN_SHA256="$(fc_field FC_BIN_SHA256)"
+    [[ -n "$FC_VERSION" && -n "$FC_URL" && -n "$FC_TGZ_SHA256" && -n "$FC_BIN_SHA256" ]] \
+        || die "--firecracker ${FC_DIR}: component.env is incomplete"
+    got="$("${SHA256[@]}" "${FC_DIR}/firecracker" | awk '{print $1}')"
+    [[ "$got" == "$FC_BIN_SHA256" ]] \
+        || die "--firecracker: firecracker sha256 ${got} != the pinned ${FC_BIN_SHA256}"
+    cp "${FC_DIR}/firecracker" "${PAYLOAD}/firecracker"
+    chmod 0755 "${PAYLOAD}/firecracker"
+    mkdir -p "${PAYLOAD}/licenses/firecracker"
+    for f in LICENSE NOTICE THIRD-PARTY; do
+        cp "${FC_DIR}/${f}" "${PAYLOAD}/licenses/firecracker/${f}"
+    done
+    echo "    vmm     firecracker ${FC_VERSION} ($(du -h "${FC_DIR}/firecracker" | cut -f1))"
+    # Nested keys deliberately avoid the top-level scalar names (version, os,
+    # arch, ...): selfhost's jq-less manifest_field reads the FIRST matching
+    # "key": line in the file.
+    manifest_third_party="
+    {\"name\": \"firecracker\", \"path\": \"firecracker\", \"release\": \"${FC_VERSION}\",
+     \"sha256\": \"${FC_BIN_SHA256}\", \"license\": \"Apache-2.0 AND BSD-3-Clause\",
+     \"license_files\": [\"licenses/firecracker/LICENSE\", \"licenses/firecracker/NOTICE\",
+                       \"licenses/firecracker/THIRD-PARTY\"],
+     \"source_url\": \"${FC_URL}\", \"source_sha256\": \"${FC_TGZ_SHA256}\"}"
+    SBOM_THIRD_PARTY="sbom.third-party.spdx.json"
+    cat >"${PAYLOAD}/${SBOM_THIRD_PARTY}" <<SPDX
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "${BUNDLE_NAME}-third-party",
+  "documentNamespace": "https://github.com/proxenos-systems/proxenos/bundles/${GIT_SHA_FULL}/${BUNDLE_NAME}/third-party",
+  "creationInfo": {
+    "created": "${BUILT_AT}",
+    "creators": ["Tool: package-proxd-bundle.sh"]
+  },
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-Package-firecracker",
+      "name": "firecracker",
+      "versionInfo": "${FC_VERSION#v}",
+      "packageFileName": "firecracker",
+      "downloadLocation": "${FC_URL}",
+      "filesAnalyzed": false,
+      "checksums": [{"algorithm": "SHA256", "checksumValue": "${FC_BIN_SHA256}"}],
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0 AND BSD-3-Clause",
+      "copyrightText": "Copyright 2017-2020 Amazon.com, Inc. or its affiliates. Portions Copyright 2017 The Chromium OS Authors.",
+      "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
+                        "referenceLocator": "pkg:github/firecracker-microvm/firecracker@${FC_VERSION}"}],
+      "comment": "The release binary from the upstream tarball (sha256 ${FC_TGZ_SHA256}); the jailer is not shipped."
+    }
+  ],
+  "relationships": [
+    {"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES",
+     "relatedSpdxElement": "SPDXRef-Package-firecracker"}
+  ]
+}
+SPDX
+    echo "    sbom    ${SBOM_THIRD_PARTY} (firecracker)"
+fi
+
 # `selfhost` travels WITH the bundle so an artifact-only seat needs no checkout
 # to install the next one. codesign-proxd-macos.sh rides along for the same
 # reason on the macOS lane — the seat, never CI, holds the signing identity.
@@ -203,7 +286,10 @@ cat >"${PAYLOAD}/manifest.json" <<EOF
   "version": "${VERSION}",
   "built_at": "${BUILT_AT}",
   "sbom": "${SBOM_KIND}",
+  "sbom_third_party": "${SBOM_THIRD_PARTY}",
   "binaries": [${manifest_binaries}
+  ],
+  "third_party": [${manifest_third_party}
   ],
   "signed": ${SIGNED}
 }

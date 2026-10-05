@@ -3490,24 +3490,33 @@ pub async fn attach_until_ready(
     rows: u32,
     cols: u32,
 ) -> Result<()> {
+    let request = proto::SandboxAttachRequest {
+        sandbox_id: sandbox_id.into(),
+        exec_capability_id: exec_capability_id.into(),
+        argv: argv.iter().map(|s| s.to_string()).collect(),
+        env: vec![],
+        working_dir: String::new(),
+        rows,
+        cols,
+        term: "xterm".into(),
+    };
+    attach_until_ready_with(conn, rid, &request).await
+}
+
+/// [`attach_until_ready`] for a caller that sets the whole request (an env,
+/// a term): the shape `proxenos-test-client sandbox attach` sends.
+pub async fn attach_until_ready_with(
+    conn: &mut Connection,
+    rid: &mut u64,
+    request: &proto::SandboxAttachRequest,
+) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let id = *rid;
         *rid += 1;
         conn.send(&proto::ClientFrame {
             request_id: id,
-            body: Some(proto::client_frame::Body::SandboxAttach(
-                proto::SandboxAttachRequest {
-                    sandbox_id: sandbox_id.into(),
-                    exec_capability_id: exec_capability_id.into(),
-                    argv: argv.iter().map(|s| s.to_string()).collect(),
-                    env: vec![],
-                    working_dir: String::new(),
-                    rows,
-                    cols,
-                    term: "xterm".into(),
-                },
-            )),
+            body: Some(proto::client_frame::Body::SandboxAttach(request.clone())),
         })
         .await?;
         let resp: proto::ServerFrame = conn
@@ -3611,6 +3620,395 @@ pub async fn attach_read_exit(
             return Ok(e);
         }
     }
+}
+
+/// What `proxenos-test-client sandbox attach --tmux=t` sends on a tier
+/// whose server is named by `socket`, the two tmux arguments the client's
+/// `tmux_socket_args` gives that tier (`-S <path>` or `-L <label>`; its
+/// `attach_argv` and `attach_env`): `-u` and `LANG=C.UTF-8`, so tmux draws
+/// UTF-8.
+pub fn tmux_attach_request(
+    sandbox_id: &str,
+    exec_capability_id: &str,
+    socket: [&str; 2],
+) -> proto::SandboxAttachRequest {
+    proto::SandboxAttachRequest {
+        sandbox_id: sandbox_id.into(),
+        exec_capability_id: exec_capability_id.into(),
+        argv: vec![
+            "tmux".into(),
+            "-u".into(),
+            socket[0].into(),
+            socket[1].into(),
+            "new-session".into(),
+            "-A".into(),
+            "-s".into(),
+            "t".into(),
+        ],
+        env: vec!["LANG=C.UTF-8".into()],
+        working_dir: String::new(),
+        rows: 24,
+        cols: 80,
+        term: "xterm-256color".into(),
+    }
+}
+
+/// The `sandbox attach --tmux` reattach drive, backend-neutral like
+/// [`drive_live_pty_attach`]; each tier's file contributes its gate, the
+/// kind it requests and expects, and the tier's two socket arguments.
+///
+/// Attach into a tmux session, set a variable in the pane's shell and print
+/// a UTF-8 needle, DROP the connection (the entrypoint hangs the tmux client
+/// up, exactly as closing a terminal does), attach again with the same
+/// request, and read the variable back. Only the SAME shell in the SAME tmux
+/// server has it: a hangup that took the server down would make
+/// `new-session -A` start a fresh one, where the variable is unset. (A
+/// background process is no marker: it can outlive a dead server.) The
+/// rejoined session must have exactly one client: the first was hung up,
+/// not left attached. Under `-L` the server's directory is tmux's own
+/// `/tmp/tmux-<uid>/`, mode 0700 and owned by the caller (root). A guest
+/// image without tmux, or a tier this host cannot create, skips with the
+/// reason.
+pub async fn drive_live_tmux_reattach(
+    kind_requested: sbx::SandboxKindRequestProto,
+    expected_kind: &str,
+    socket: [&str; 2],
+    test_name: &str,
+) -> Result<()> {
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
+    let mut limits = minimal_limits();
+    limits.wall_time_ms = 180_000;
+    let spec = sbx::SandboxSpecProto {
+        kind_requested: kind_requested as i32,
+        limits: Some(limits),
+        mounts: vec![daemon_socket_mount()],
+        env: vec![],
+        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: format!("live-e2e {test_name}"),
+        recipe_content_hash: String::new(),
+        name_hint: "tmux-reattach".into(),
+        policy: None,
+    }
+    .encode_to_vec();
+    let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
+        Ok(c) => c.sandbox_id,
+        Err(e) => {
+            eprintln!("skipping {test_name}: sandbox create unavailable on this host: {e}");
+            return Ok(());
+        }
+    };
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    anyhow::ensure!(
+        summary.kind == expected_kind,
+        "expected {expected_kind}, got {}",
+        summary.kind
+    );
+    let socket_path = wait_for_discovery_file(
+        &d.state_dir.path().join("socket-path"),
+        Duration::from_secs(5),
+    )
+    .await?;
+    let exec_grant = encode_grant(&CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![summary.name.clone()],
+    });
+    // Destroy on EVERY exit, a failed assertion included: a Firecracker VM
+    // outlives a killed daemon, so an early `?` would orphan it.
+    let outcome = tmux_reattach_steps(&socket_path, &sandbox_id, &exec_grant, socket).await;
+    let destroyed = sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await;
+    let tmux_present = outcome?;
+    destroyed?;
+    if tmux_present {
+        eprintln!(
+            "{test_name}: PASS on {expected_kind} — the pane's shell outlived a dropped attach and \
+             was rejoined; the dropped client was hung up; UTF-8 drawn"
+        );
+    } else {
+        eprintln!(
+            "skipping {test_name}: the guest image has no tmux (an image from before it \
+             shipped? rebuild it, or unset the prebuilt-image env to rebuild)"
+        );
+    }
+    Ok(())
+}
+
+/// The steps of [`drive_live_tmux_reattach`] once the sandbox exists.
+/// `Ok(false)`: the guest has no tmux (a skip, not a failure).
+async fn tmux_reattach_steps(
+    socket_path: &Path,
+    sandbox_id: &str,
+    exec_grant: &[u8],
+    socket: [&str; 2],
+) -> Result<bool> {
+    // 0. Is tmux in this guest image at all? An image from before it
+    //    shipped skips here rather than failing below.
+    let (mut p, mut prid) = open_attach_session(socket_path).await?;
+    let pcap = issue_capability_on(&mut p, &mut prid, exec_grant, "tmux-probe").await?;
+    attach_until_ready(
+        &mut p,
+        &mut prid,
+        sandbox_id,
+        &pcap,
+        &[
+            "sh",
+            "-c",
+            "command -v tmux >/dev/null && r=yes || r=no; echo \"probe:$r:end\"",
+        ],
+        24,
+        80,
+    )
+    .await?;
+    let probe = attach_read_until(&mut p, ":end", Duration::from_secs(30)).await?;
+    drop(p);
+    if !probe.contains("probe:yes:end") {
+        return Ok(false);
+    }
+
+    // 1. First attach: start the session, set the marker in the pane's
+    //    shell. The quotes split every needle, so the line discipline's
+    //    echo of OUR input can never satisfy a read.
+    let (mut a, mut arid) = open_attach_session(socket_path).await?;
+    let acap = issue_capability_on(&mut a, &mut arid, exec_grant, "tmux-1").await?;
+    let request = tmux_attach_request(sandbox_id, &acap, socket);
+    attach_until_ready_with(&mut a, &mut arid, &request).await?;
+    attach_stdin(&mut a, b"PM=alive$((40+2)); echo \"RE\"\"ADY1\"\n").await?;
+    attach_read_until(&mut a, "READY1", Duration::from_secs(60)).await?;
+    // tmux draws UTF-8 only for a client it knows is UTF-8 (`-u`,
+    // `LANG=C.UTF-8`); otherwise each character becomes `_`. Printed from
+    // octal escapes, so the echo of the command cannot match.
+    attach_stdin(&mut a, b"printf 'U8:\\303\\251\\346\\274\\242:8U\\n'\n").await?;
+    attach_read_until(&mut a, "U8:\u{e9}\u{6f22}:8U", Duration::from_secs(30)).await?;
+    // Closing a terminal: the connection goes, the daemon hangs the guest
+    // PTY up, and the tmux CLIENT dies of it.
+    drop(a);
+
+    // 2. Second attach, same request: `-A` joins the surviving session.
+    let (mut b, mut brid) = open_attach_session(socket_path).await?;
+    let bcap = issue_capability_on(&mut b, &mut brid, exec_grant, "tmux-2").await?;
+    let request = tmux_attach_request(sandbox_id, &bcap, socket);
+    attach_until_ready_with(&mut b, &mut brid, &request).await?;
+    attach_stdin(&mut b, b"echo \"$PM\"\n").await?;
+    attach_read_until(&mut b, "alive42", Duration::from_secs(60)).await?;
+    // The first client is gone: hung up, not merely detached from view.
+    // Polled, since the hangup races this attach.
+    let [flag, name] = socket;
+    let clients = format!(
+        "for i in 1 2 3 4 5 6 7 8 9 10; do n=$(tmux {flag} {name} \
+         list-clients | wc -l); [ \"$n\" -eq 1 ] && break; sleep 1; done; \
+         echo \"CL\"\"IENTS=$n;\"\n"
+    );
+    attach_stdin(&mut b, clients.as_bytes()).await?;
+    let count = attach_read_field(&mut b, "CLIENTS").await?;
+    anyhow::ensure!(
+        count == "1",
+        "the first tmux client was not hung up (want exactly one client): {count:?}"
+    );
+    if flag == "-L" {
+        // tmux's own socket directory: created by tmux, 0700, root's, and
+        // the server's socket inside it.
+        let dir = format!(
+            "d=${{TMUX_TMPDIR:-/tmp}}/tmux-$(id -u); \
+             echo \"SOCK\"\"DIR=$(stat -c %a:%u \"$d\"):$(test -S \"$d/{name}\" && echo sock);\"\n"
+        );
+        attach_stdin(&mut b, dir.as_bytes()).await?;
+        let seen = attach_read_field(&mut b, "SOCKDIR").await?;
+        anyhow::ensure!(
+            seen == "700:0:sock",
+            "want tmux's own 0700 root-owned socket directory holding {name}: {seen:?}"
+        );
+    }
+    drop(b);
+    Ok(true)
+}
+
+/// Read PTY output until `KEY=<value>;` has fully arrived and return
+/// `<value>` (the last occurrence). Callers print `KEY` split by quotes
+/// (`"KE""Y=..."`), so the line discipline's echo of the command can never
+/// satisfy the read.
+async fn attach_read_field(conn: &mut Connection, key: &str) -> Result<String> {
+    let needle = format!("{key}=");
+    let mut transcript = attach_read_until(conn, &needle, Duration::from_secs(60)).await?;
+    while !transcript
+        .rsplit(needle.as_str())
+        .next()
+        .is_some_and(|rest| rest.contains(';'))
+    {
+        transcript += &attach_read_until(conn, ";", Duration::from_secs(10)).await?;
+    }
+    let rest = transcript
+        .rsplit(needle.as_str())
+        .next()
+        .unwrap_or_default();
+    Ok(rest.split(';').next().unwrap_or_default().to_string())
+}
+
+/// What [`drive_live_pty_tty_hardening`] read in the guest.
+struct TtyHardening {
+    dev_tty: String,
+    tmp_options: String,
+    pts_options: String,
+    /// `TIOCSTI`, `TIOCCONS`, `TIOCLINUX`: 0 or the errno.
+    tty_ioctls: String,
+}
+
+/// The PTY hardening drive (#459's review fixes), backend-neutral like
+/// [`drive_live_pty_attach`]. In an attached `/bin/sh`:
+/// - `/dev/tty` opens read-write and answers a terminal ioctl, which is
+///   what ssh, git and less do for a prompt;
+/// - the guest's `/tmp` is `nosuid,nodev` and sized at half the sandbox's
+///   memory (`minimal_limits`: 256 MiB, so 128 MiB);
+/// - the devpts instance is `nosuid,noexec`, and on the container tier
+///   capped (`max=`);
+/// - where `tty_ioctls_denied` (the Firecracker in-guest seccomp filter),
+///   `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` return EPERM. Elsewhere their
+///   outcome is printed, not asserted.
+///
+/// A tier this host cannot create skips with the reason.
+pub async fn drive_live_pty_tty_hardening(
+    kind_requested: sbx::SandboxKindRequestProto,
+    expected_kind: &str,
+    tty_ioctls_denied: bool,
+    test_name: &str,
+) -> Result<()> {
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
+    let mut limits = minimal_limits();
+    limits.wall_time_ms = 180_000;
+    let spec = sbx::SandboxSpecProto {
+        kind_requested: kind_requested as i32,
+        limits: Some(limits),
+        mounts: vec![daemon_socket_mount()],
+        env: vec![],
+        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: format!("live-e2e {test_name}"),
+        recipe_content_hash: String::new(),
+        name_hint: "tty-hardening".into(),
+        policy: None,
+    }
+    .encode_to_vec();
+    let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
+        Ok(c) => c.sandbox_id,
+        Err(e) => {
+            eprintln!("skipping {test_name}: sandbox create unavailable on this host: {e}");
+            return Ok(());
+        }
+    };
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    anyhow::ensure!(
+        summary.kind == expected_kind,
+        "expected {expected_kind}, got {}",
+        summary.kind
+    );
+    let socket_path = wait_for_discovery_file(
+        &d.state_dir.path().join("socket-path"),
+        Duration::from_secs(5),
+    )
+    .await?;
+    let exec_grant = encode_grant(&CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![summary.name.clone()],
+    });
+    // Destroy on EVERY exit, as the tmux drive does: a Firecracker VM
+    // outlives a killed daemon.
+    let outcome = tty_hardening_steps(&socket_path, &sandbox_id, &exec_grant).await;
+    let destroyed = sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await;
+    let seen = outcome?;
+    destroyed?;
+    eprintln!(
+        "{test_name}: /dev/tty {:?}; /tmp {:?}; /dev/pts {:?}; TIOCSTI,TIOCCONS,TIOCLINUX errno {:?}",
+        seen.dev_tty, seen.tmp_options, seen.pts_options, seen.tty_ioctls
+    );
+    anyhow::ensure!(
+        seen.dev_tty == "ok",
+        "/dev/tty did not open read-write with a working terminal ioctl: {:?}",
+        seen.dev_tty
+    );
+    let tmp: Vec<&str> = seen.tmp_options.split(',').collect();
+    for want in ["nosuid", "nodev", "size=131072k"] {
+        anyhow::ensure!(
+            tmp.contains(&want),
+            "/tmp lacks {want}: {:?}",
+            seen.tmp_options
+        );
+    }
+    let pts: Vec<&str> = seen.pts_options.split(',').collect();
+    for want in ["nosuid", "noexec"] {
+        anyhow::ensure!(
+            pts.contains(&want),
+            "/dev/pts lacks {want}: {:?}",
+            seen.pts_options
+        );
+    }
+    if expected_kind == "native_linux" {
+        anyhow::ensure!(
+            pts.iter().any(|o| o.starts_with("max=")),
+            "the container devpts has no max=: {:?}",
+            seen.pts_options
+        );
+    }
+    if tty_ioctls_denied {
+        anyhow::ensure!(
+            seen.tty_ioctls == "1,1,1",
+            "TIOCSTI, TIOCCONS and TIOCLINUX must each return EPERM (1): {:?}",
+            seen.tty_ioctls
+        );
+    }
+    eprintln!("{test_name}: PASS on {expected_kind}");
+    Ok(())
+}
+
+/// The steps of [`drive_live_pty_tty_hardening`] once the sandbox exists.
+async fn tty_hardening_steps(
+    socket_path: &Path,
+    sandbox_id: &str,
+    exec_grant: &[u8],
+) -> Result<TtyHardening> {
+    let (mut a, mut arid) = open_attach_session(socket_path).await?;
+    let cap = issue_capability_on(&mut a, &mut arid, exec_grant, "tty-hardening").await?;
+    attach_until_ready(&mut a, &mut arid, sandbox_id, &cap, &["/bin/sh"], 24, 80).await?;
+    // `stty -g` reads the terminal's settings through the /dev/tty
+    // descriptor: an ioctl (TCGETS), which landlock ABI 5 gates. In a
+    // subshell: a failed redirection on `exec` abandons the whole line.
+    attach_stdin(
+        &mut a,
+        b"if (exec 3<>/dev/tty && stty -g <&3 >/dev/null); then r=ok; else r=fail; fi; \
+          echo \"DEV\"\"TTY=$r;\"\n",
+    )
+    .await?;
+    let dev_tty = attach_read_field(&mut a, "DEVTTY").await?;
+    attach_stdin(
+        &mut a,
+        b"echo \"TMP\"\"OPTS=$(awk '$2==\"/tmp\"{print $4}' /proc/mounts);\"\n",
+    )
+    .await?;
+    let tmp_options = attach_read_field(&mut a, "TMPOPTS").await?;
+    attach_stdin(
+        &mut a,
+        b"echo \"PTS\"\"OPTS=$(awk '$2==\"/dev/pts\"{print $4}' /proc/mounts);\"\n",
+    )
+    .await?;
+    let pts_options = attach_read_field(&mut a, "PTSOPTS").await?;
+    // On the attach's own terminal (stdin): TIOCSTI injects a newline (an
+    // empty command line if it lands), TIOCCONS, TIOCLINUX. Errno 0 means
+    // the ioctl succeeded. perl is in every Debian image (perl-base).
+    attach_stdin(
+        &mut a,
+        b"perl -e '@e = map { $c = \"\\n\"; ioctl(STDIN, $_, $c) ? 0 : $!+0 } \
+          (0x5412, 0x541D, 0x541C); print \"IOC\", \"TLS=\", join(\",\", @e), \";\\n\"'\n",
+    )
+    .await?;
+    let tty_ioctls = attach_read_field(&mut a, "IOCTLS").await?;
+    attach_stdin(&mut a, b"exit 0\n").await?;
+    let _ = attach_read_exit(&mut a, Duration::from_secs(30)).await;
+    Ok(TtyHardening {
+        dev_tty,
+        tmp_options,
+        pts_options,
+        tty_ioctls,
+    })
 }
 
 /// The 8.1 live drive (acceptance #1): a real interactive PTY session

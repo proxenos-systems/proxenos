@@ -609,7 +609,7 @@ proxenos/
 │   ├── src-tauri/                  # workspace member: proxenos-app (Tauri core)
 │   └── src/                        # Svelte 5 + TS frontend (Bun + Vite)
 ├── ios/                            # Proxenos Root: the Secure-Enclave root-key app (+ FFI shim)
-├── ee/                             # commercial-tier scaffolding (own license; no crates yet)
+├── ee/                             # commercial tier (own license): proxenos-entitlementd
 ├── third_party/                    # vendored arcbox-vz (macOS AVF), patched
 └── tools/                          # fleet remote-gate, local-model offload, selfhost helpers
 ```
@@ -681,7 +681,7 @@ users the corresponding source of your version.
 plane lives here too, split at the zero-knowledge boundary: its base coordinator
 (cert distribution, discovery, relay) is AGPL like the rest of the core, while its
 multi-user / enterprise layer is a source-available, commercially-licensed
-[`ee/`](./ee/) tier — scaffolding in-tree today, its first crates still to come — see
+[`ee/`](./ee/) tier — in-tree, with the entitlement service as its first crate — see
 [ADR 0010](./docs/decisions/0010-coordinator-open-closed.md).
 
 **Commercial license.** Organizations that cannot meet AGPL's terms (e.g. embedding the

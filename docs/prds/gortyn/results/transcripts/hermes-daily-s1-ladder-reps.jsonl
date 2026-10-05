@@ -1,0 +1,42 @@
+{"kind": "rep", "c": 1, "shape": "short", "rep": 0, "max_tokens": 512, "ok": 1, "status_counts": {"200": 1}, "errors": 0, "wall_s": 2.569, "agg_tok_s": 199.3, "ttft_p50": 0.261, "ttft_p95": 0.261}
+{"kind": "rep", "c": 1, "shape": "short", "rep": 1, "max_tokens": 512, "ok": 1, "status_counts": {"200": 1}, "errors": 0, "wall_s": 2.718, "agg_tok_s": 188.4, "ttft_p50": 0.229, "ttft_p95": 0.229}
+{"kind": "rep", "c": 1, "shape": "short", "rep": 2, "max_tokens": 512, "ok": 1, "status_counts": {"200": 1}, "errors": 0, "wall_s": 2.389, "agg_tok_s": 214.4, "ttft_p50": 0.233, "ttft_p95": 0.233}
+{"kind": "rep", "c": 4, "shape": "short", "rep": 0, "max_tokens": 512, "ok": 4, "status_counts": {"200": 4}, "errors": 0, "wall_s": 5.243, "agg_tok_s": 390.7, "ttft_p50": 0.436, "ttft_p95": 0.436}
+{"kind": "rep", "c": 4, "shape": "short", "rep": 1, "max_tokens": 512, "ok": 4, "status_counts": {"200": 4}, "errors": 0, "wall_s": 5.064, "agg_tok_s": 404.5, "ttft_p50": 0.525, "ttft_p95": 0.526}
+{"kind": "rep", "c": 4, "shape": "short", "rep": 2, "max_tokens": 512, "ok": 4, "status_counts": {"200": 4}, "errors": 0, "wall_s": 5.517, "agg_tok_s": 371.2, "ttft_p50": 0.429, "ttft_p95": 0.43}
+{"kind": "rep", "c": 8, "shape": "short", "rep": 0, "max_tokens": 512, "ok": 8, "status_counts": {"200": 8}, "errors": 0, "wall_s": 7.477, "agg_tok_s": 547.8, "ttft_p50": 0.753, "ttft_p95": 0.773}
+{"kind": "rep", "c": 8, "shape": "short", "rep": 1, "max_tokens": 512, "ok": 8, "status_counts": {"200": 8}, "errors": 0, "wall_s": 7.537, "agg_tok_s": 543.4, "ttft_p50": 0.746, "ttft_p95": 0.761}
+{"kind": "rep", "c": 8, "shape": "short", "rep": 2, "max_tokens": 512, "ok": 8, "status_counts": {"200": 8}, "errors": 0, "wall_s": 6.83, "agg_tok_s": 599.7, "ttft_p50": 0.736, "ttft_p95": 0.755}
+{"kind": "rep", "c": 10, "shape": "short", "rep": 0, "max_tokens": 512, "ok": 10, "status_counts": {"200": 10}, "errors": 0, "wall_s": 8.328, "agg_tok_s": 614.8, "ttft_p50": 0.836, "ttft_p95": 0.865}
+{"kind": "rep", "c": 10, "shape": "short", "rep": 1, "max_tokens": 512, "ok": 10, "status_counts": {"200": 10}, "errors": 0, "wall_s": 7.514, "agg_tok_s": 681.4, "ttft_p50": 0.835, "ttft_p95": 0.862}
+{"kind": "rep", "c": 10, "shape": "short", "rep": 2, "max_tokens": 512, "ok": 10, "status_counts": {"200": 10}, "errors": 0, "wall_s": 8.191, "agg_tok_s": 625.1, "ttft_p50": 0.843, "ttft_p95": 0.859}
+{"kind": "rep", "c": 12, "shape": "short", "rep": 0, "max_tokens": 512, "ok": 12, "status_counts": {"200": 12}, "errors": 0, "wall_s": 8.953, "agg_tok_s": 686.3, "ttft_p50": 1.113, "ttft_p95": 1.147}
+{"kind": "rep", "c": 12, "shape": "short", "rep": 1, "max_tokens": 512, "ok": 12, "status_counts": {"200": 12}, "errors": 0, "wall_s": 9.144, "agg_tok_s": 671.9, "ttft_p50": 1.074, "ttft_p95": 1.102}
+{"kind": "rep", "c": 12, "shape": "short", "rep": 2, "max_tokens": 512, "ok": 12, "status_counts": {"200": 12}, "errors": 0, "wall_s": 8.908, "agg_tok_s": 689.7, "ttft_p50": 1.088, "ttft_p95": 1.111}
+{"kind": "rep", "c": 16, "shape": "short", "rep": 0, "max_tokens": 512, "ok": 16, "status_counts": {"200": 16}, "errors": 0, "wall_s": 10.855, "agg_tok_s": 754.7, "ttft_p50": 1.188, "ttft_p95": 6.805}
+{"kind": "rep", "c": 16, "shape": "short", "rep": 1, "max_tokens": 512, "ok": 16, "status_counts": {"200": 16}, "errors": 0, "wall_s": 11.379, "agg_tok_s": 719.9, "ttft_p50": 1.16, "ttft_p95": 6.455}
+{"kind": "rep", "c": 16, "shape": "short", "rep": 2, "max_tokens": 512, "ok": 16, "status_counts": {"200": 16}, "errors": 0, "wall_s": 10.416, "agg_tok_s": 786.5, "ttft_p50": 1.17, "ttft_p95": 6.462}
+{"kind": "rep", "c": 20, "shape": "short", "rep": 0, "max_tokens": 512, "ok": 16, "status_counts": {"200": 16, "502": 4}, "errors": 0, "wall_s": 10.55, "agg_tok_s": 776.5, "ttft_p50": 1.236, "ttft_p95": 6.52}
+{"kind": "rep", "c": 20, "shape": "short", "rep": 1, "max_tokens": 512, "ok": 16, "status_counts": {"200": 16, "502": 4}, "errors": 0, "wall_s": 10.439, "agg_tok_s": 784.7, "ttft_p50": 1.181, "ttft_p95": 6.143}
+{"kind": "rep", "c": 20, "shape": "short", "rep": 2, "max_tokens": 512, "ok": 16, "status_counts": {"200": 16, "502": 4}, "errors": 0, "wall_s": 12.138, "agg_tok_s": 674.9, "ttft_p50": 1.186, "ttft_p95": 7.147}
+{"kind": "rep", "c": 1, "shape": "agent", "rep": 0, "max_tokens": 1024, "ok": 1, "status_counts": {"200": 1}, "errors": 0, "wall_s": 5.514, "agg_tok_s": 185.7, "ttft_p50": 1.246, "ttft_p95": 1.246}
+{"kind": "rep", "c": 1, "shape": "agent", "rep": 1, "max_tokens": 1024, "ok": 1, "status_counts": {"200": 1}, "errors": 0, "wall_s": 4.623, "agg_tok_s": 221.5, "ttft_p50": 0.391, "ttft_p95": 0.391}
+{"kind": "rep", "c": 1, "shape": "agent", "rep": 2, "max_tokens": 1024, "ok": 1, "status_counts": {"200": 1}, "errors": 0, "wall_s": 8.776, "agg_tok_s": 116.7, "ttft_p50": 0.391, "ttft_p95": 0.391}
+{"kind": "rep", "c": 4, "shape": "agent", "rep": 0, "max_tokens": 1024, "ok": 4, "status_counts": {"200": 4}, "errors": 0, "wall_s": 13.85, "agg_tok_s": 295.7, "ttft_p50": 1.416, "ttft_p95": 1.44}
+{"kind": "rep", "c": 4, "shape": "agent", "rep": 1, "max_tokens": 1024, "ok": 4, "status_counts": {"200": 4}, "errors": 0, "wall_s": 9.135, "agg_tok_s": 448.4, "ttft_p50": 1.425, "ttft_p95": 1.44}
+{"kind": "rep", "c": 4, "shape": "agent", "rep": 2, "max_tokens": 1024, "ok": 4, "status_counts": {"200": 4}, "errors": 0, "wall_s": 11.625, "agg_tok_s": 352.4, "ttft_p50": 1.402, "ttft_p95": 1.418}
+{"kind": "rep", "c": 8, "shape": "agent", "rep": 0, "max_tokens": 1024, "ok": 8, "status_counts": {"200": 8}, "errors": 0, "wall_s": 16.188, "agg_tok_s": 506.0, "ttft_p50": 2.673, "ttft_p95": 3.069}
+{"kind": "rep", "c": 8, "shape": "agent", "rep": 1, "max_tokens": 1024, "ok": 8, "status_counts": {"200": 8}, "errors": 0, "wall_s": 12.481, "agg_tok_s": 656.3, "ttft_p50": 2.547, "ttft_p95": 2.737}
+{"kind": "rep", "c": 8, "shape": "agent", "rep": 2, "max_tokens": 1024, "ok": 8, "status_counts": {"200": 8}, "errors": 0, "wall_s": 16.633, "agg_tok_s": 492.5, "ttft_p50": 2.537, "ttft_p95": 2.724}
+{"kind": "rep", "c": 10, "shape": "agent", "rep": 0, "max_tokens": 1024, "ok": 10, "status_counts": {"200": 10}, "errors": 0, "wall_s": 18.906, "agg_tok_s": 541.6, "ttft_p50": 2.777, "ttft_p95": 3.363}
+{"kind": "rep", "c": 10, "shape": "agent", "rep": 1, "max_tokens": 1024, "ok": 10, "status_counts": {"200": 10}, "errors": 0, "wall_s": 17.246, "agg_tok_s": 593.8, "ttft_p50": 2.591, "ttft_p95": 3.329}
+{"kind": "rep", "c": 10, "shape": "agent", "rep": 2, "max_tokens": 1024, "ok": 10, "status_counts": {"200": 10}, "errors": 0, "wall_s": 18.636, "agg_tok_s": 549.5, "ttft_p50": 2.596, "ttft_p95": 3.356}
+{"kind": "rep", "c": 12, "shape": "agent", "rep": 0, "max_tokens": 1024, "ok": 12, "status_counts": {"200": 12}, "errors": 0, "wall_s": 23.629, "agg_tok_s": 520.0, "ttft_p50": 3.064, "ttft_p95": 4.072}
+{"kind": "rep", "c": 12, "shape": "agent", "rep": 1, "max_tokens": 1024, "ok": 12, "status_counts": {"200": 12}, "errors": 0, "wall_s": 21.198, "agg_tok_s": 579.7, "ttft_p50": 3.043, "ttft_p95": 4.021}
+{"kind": "rep", "c": 12, "shape": "agent", "rep": 2, "max_tokens": 1024, "ok": 12, "status_counts": {"200": 12}, "errors": 0, "wall_s": 20.477, "agg_tok_s": 600.1, "ttft_p50": 3.029, "ttft_p95": 4.031}
+{"kind": "rep", "c": 16, "shape": "agent", "rep": 0, "max_tokens": 1024, "ok": 16, "status_counts": {"200": 16}, "errors": 0, "wall_s": 22.887, "agg_tok_s": 715.9, "ttft_p50": 3.755, "ttft_p95": 15.761}
+{"kind": "rep", "c": 16, "shape": "agent", "rep": 1, "max_tokens": 1024, "ok": 16, "status_counts": {"200": 16}, "errors": 0, "wall_s": 24.201, "agg_tok_s": 677.0, "ttft_p50": 3.657, "ttft_p95": 15.537}
+{"kind": "rep", "c": 16, "shape": "agent", "rep": 2, "max_tokens": 1024, "ok": 16, "status_counts": {"200": 16}, "errors": 0, "wall_s": 28.82, "agg_tok_s": 568.5, "ttft_p50": 3.614, "ttft_p95": 15.864}
+{"kind": "rep", "c": 20, "shape": "agent", "rep": 0, "max_tokens": 1024, "ok": 16, "status_counts": {"200": 16, "502": 4}, "errors": 0, "wall_s": 24.735, "agg_tok_s": 662.4, "ttft_p50": 3.678, "ttft_p95": 16.408}
+{"kind": "rep", "c": 20, "shape": "agent", "rep": 1, "max_tokens": 1024, "ok": 16, "status_counts": {"200": 16, "502": 4}, "errors": 0, "wall_s": 24.788, "agg_tok_s": 661.0, "ttft_p50": 3.657, "ttft_p95": 16.287}
+{"kind": "rep", "c": 20, "shape": "agent", "rep": 2, "max_tokens": 1024, "ok": 17, "status_counts": {"200": 17, "502": 3}, "errors": 0, "wall_s": 24.764, "agg_tok_s": 703.0, "ttft_p50": 3.603, "ttft_p95": 16.761}

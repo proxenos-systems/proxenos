@@ -38,3 +38,17 @@ capability died with its session (future/0073): the Hermes demo's orphan
 
 The absolute bound is a containment property (an autonomous agent cannot run
 forever), so an option that removes it needs its own argument.
+
+## Seen in daily use (hermes-daily S4, 2026-10-04)
+
+A recipe saved with a 15-minute `wall_time` stopped its sandbox exactly 15:00
+after create, with Hermes 287 mutants into a 1,938-mutant cargo-mutants run
+(`docs/prds/gortyn/results/hermes-daily.md` §S4, event 2). The audit log was
+honest: `sandbox.exec_failed reason=entrypoint_disconnected`, then
+`sandbox.unexpected_termination termination_reason=wall_clock_exceeded`
+(`hermes-daily-s4-events.txt`). The client was not: the launch CLI got
+`code=internal message=internal error` and ran its next step on the dead
+sandbox (future/0196). The same session's app-quit event left an idle VM that
+only this limit bounded (future/0073). The unattended run used a 12 h
+`wall_time` and finished in 5 h 20 min, so the absolute bound cost nothing
+there; the operator chose each value per run in the app.

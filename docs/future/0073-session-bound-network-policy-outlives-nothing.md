@@ -125,3 +125,34 @@ The fork between options 1 and 2 remains, as does the lifecycle half above,
 so this entry stays open. gortyn/5.4's live legs kept the grants alive
 the way the runbook says: every leg ran `recipe launch --exec`, with ONE IPC
 session open across every step (`results/M5.4-real-fleet.md`).
+
+## Measured in daily use (hermes-daily S1b–S4, 2026-10-02/04)
+
+Four shapes, all on the AVF tier, recorded in
+`docs/prds/gortyn/results/hermes-daily.md`:
+
+- **An app quit leaves an empty VM holding its full allocation** (§S4, event
+  1). In an app launch the harness *is* the attached exec, so quitting the app
+  ended Hermes and its tools the way a pane close does: nothing ran on, so
+  nothing was refused. What was left was a VM with no process doing work,
+  holding 16 vCPU and 32 GiB until the operator reopened the app and Destroyed
+  it, about 2.5 minutes later. The recipe's 15-minute `wall_time`
+  (future/0143) was the only bound. Audit rows: `hermes-daily-s4-events.txt`.
+- **A killed client's session outlives it while an exec is in flight**
+  (§S1b). The CLI was SIGKILLed during `recipe launch --exec 'sleep 900'`. Its
+  session was not closed at the kill: the `sandbox.exec_failed`, the 10
+  `capability.revoked` rows and the `session.closed` all landed 2 min 15 s
+  later, when an app-side Destroy ended the `sleep`. Until then the
+  session's egress and SSH grants stayed live with no client. So the grants
+  do die with the session, but the session waits on the exec.
+- **Killing the CLI between create and the first exec orphans the sandbox**
+  (§S3). The session closed, egress was revoked, and the sandbox sat idle
+  until the operator Destroyed it from the app.
+- **The CLI cannot destroy a sandbox it did not launch in the same session**
+  (§S1b). `sandbox destroy` needs that session's lifecycle capability, and
+  the CLI cannot mint its own the way `sandbox attach` now mints an exec one.
+  Every orphan above was ended from the app.
+
+The owner-scoped destroy above would cover the last two. The first is a
+lifetime question: an attached harness that dies with its client leaves a
+sandbox no one is using, and nothing notices.

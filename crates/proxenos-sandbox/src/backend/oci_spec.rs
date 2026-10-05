@@ -340,6 +340,17 @@ fn build_root(rootfs: &Path, readonly: bool) -> Result<Root, SandboxError> {
         .map_err(|e| SandboxError::Backend(format!("root spec: {e}")))
 }
 
+/// The devpts instance's `max=`: the most ptys one container can hold.
+/// Every `newinstance` devpts on the host draws on ONE pool,
+/// `kernel.pty.max` minus `kernel.pty.reserve` (the reserve is kept for the
+/// host's own instance): 4096 − 1024 = 3072 on odin (the kernel defaults,
+/// read 2026-10-01). Unbounded, one sandbox opening `/dev/ptmx` in a loop
+/// could take all of it, and every other container's `openpty` on the host
+/// would fail. 256 is a twelfth of that pool, so it takes twelve sandboxes
+/// at the cap to exhaust it, and it sits far above interactive use: one
+/// pty per attach and one per tmux pane (the live tmux test holds 2).
+pub(crate) const DEVPTS_MAX_PTYS: u32 = 256;
+
 /// Mounts: the standard Linux container set (/proc, /sys, /dev,
 /// /tmp tmpfs) plus user-supplied mounts from `spec.mounts`. The
 /// daemon-socket bind-mount (4.4c-1) is emitted by
@@ -379,7 +390,8 @@ fn build_mounts(
         // runc drops `gid=5` for rootless. The in-container init is the sole
         // (root) user, so the slave's group ownership is moot. `newinstance`
         // isolates the pty instance to this container; `nosuid`/`noexec`
-        // match the hardened default set.
+        // match the hardened default set; `max=` bounds its share of the
+        // host's pty pool ([`DEVPTS_MAX_PTYS`]).
         simple_mount(
             "/dev/pts",
             "devpts",
@@ -390,9 +402,27 @@ fn build_mounts(
                 "newinstance",
                 "ptmxmode=0666",
                 "mode=0620",
+                &format!("max={DEVPTS_MAX_PTYS}"),
             ],
         )?,
-        simple_mount("/tmp", "tmpfs", "tmpfs", &["nosuid", "nodev", "mode=1777"])?,
+        // Sized like the Firecracker guest's `/tmp`: half the memory
+        // limit. Its pages are charged to the sandbox's memory cgroup and
+        // outlive an OOM kill until destroy, so the cap is what `/tmp` can
+        // pin of that limit.
+        simple_mount(
+            "/tmp",
+            "tmpfs",
+            "tmpfs",
+            &[
+                "nosuid",
+                "nodev",
+                "mode=1777",
+                &format!(
+                    "size={}",
+                    super::cmdline::guest_tmp_tmpfs_bytes(spec.limits.memory_bytes)
+                ),
+            ],
+        )?,
         // NB: `/run/proxenos` is NOT a tmpfs here. The `DaemonSocket`
         // mount (translate_mount below) bind-mounts the per-sandbox
         // control DIRECTORY onto `/run/proxenos`, which both creates the
@@ -913,6 +943,41 @@ mod tests {
             !opts.iter().any(|o| o.starts_with("gid=")),
             "gid must be omitted (unmapped in the single-id userns): {opts:?}"
         );
+        // Its share of the host's pty pool is bounded.
+        assert!(
+            opts.iter().any(|o| o == "max=256"),
+            "devpts max= bounds the instance: {opts:?}"
+        );
+    }
+
+    /// The OCI `/tmp` tmpfs is sized at half the memory limit, as the
+    /// Firecracker guest's is, and keeps nosuid/nodev.
+    #[test]
+    fn build_spec_sizes_tmp_at_half_the_memory_limit() {
+        let spec = fixture_spec();
+        let oci = build_spec(
+            &spec,
+            fixture_ctx(Path::new("/x"), Path::new("/y"), &"0".repeat(64)),
+            &[],
+        )
+        .unwrap();
+        let tmp = oci
+            .mounts()
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|m| m.destination() == Path::new("/tmp"))
+            .expect("/tmp tmpfs present");
+        let opts = tmp.options().as_ref().expect("/tmp options set");
+        let half = (spec.limits.memory_bytes / 2).to_string();
+        assert!(
+            opts.iter()
+                .any(|o| o.strip_prefix("size=") == Some(half.as_str())),
+            "size= half the memory limit: {opts:?}"
+        );
+        for want in ["nosuid", "nodev"] {
+            assert!(opts.iter().any(|o| o == want), "{want}: {opts:?}");
+        }
     }
 
     #[test]
@@ -984,7 +1049,8 @@ mod tests {
             .iter()
             .find(|e| e.starts_with("PROXENOS_LANDLOCK_RW_PATHS="))
             .expect("RW_PATHS env present");
-        assert_eq!(rw, "PROXENOS_LANDLOCK_RW_PATHS=");
+        // The OCI spec's own `/tmp` tmpfs (landlock::compute_paths).
+        assert_eq!(rw, "PROXENOS_LANDLOCK_RW_PATHS=/tmp");
     }
 
     // -- v1.0/3.4: egress proxy-env injection --

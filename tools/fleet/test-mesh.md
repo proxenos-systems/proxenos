@@ -1,0 +1,201 @@
+# The iPad-rooted test mesh (frigg · fulla · saga)
+
+A mesh for test infrastructure, kept apart from the personal (production) mesh.
+Its root is the Proxenos Root app on a spare iPad, and it has one seat per
+platform:
+
+- **frigg** (`frigg.idealsolenoid.com`): Linux, ucore;
+- **fulla** (`fulla.idealsolenoid.com`): macOS;
+- **saga** (`saga.idealsolenoid.com`): Windows.
+
+A throwaway root makes destructive work cheap. A restore drill, an erase or a
+full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
+`docs/future/0069` restore drill.
+
+## Topology
+
+- **LAN-only.** Every ceremony is composed with `--lan-only`, so the signed
+  relay set is empty. There is no coordinator. Each seat sets
+  `lan_discovery = true` and finds peer addresses over mDNS.
+- **Static peers are required.** Dial targets come only from `[[mesh.peers]]`
+  and a coordinator's directory, and mDNS resolves addresses for a dial that
+  something else starts. So with no coordinator, every seat names each of its
+  peers by `endpoint_id` (no `relay_url`, no `direct_hints`). Without these
+  entries the seats start cleanly and never connect.
+- **Admin access is LAN ssh on :22, by FQDN,** not the mesh. The seats set
+  `serve_ssh = false` and `[grants] enforce = "off"`; the test mesh carries no
+  ssh and its grants are inert. A test mesh with no dialer can't be an admin
+  path, and a re-pair takes the whole mesh down.
+- **Firewalls admit the peers explicitly.** iroh picks a random UDP port, and
+  on the personal mesh the relay hole-punched around the host firewalls.
+  - frigg's firewalld admits `mdns` plus UDP from the other seats' addresses.
+  - saga's inbound rule is scoped to `proxd.exe`: UDP, Private profile, from
+    the other seats' addresses only.
+  - A new LAN seat needs its address added to both.
+
+## Tools
+
+- **The composer and verifiers** live in the spike workspace:
+  `cd spikes/iroh-mesh && cargo build`, then `target/debug/mesh-root` and
+  `target/debug/examples/{verify_snapshot,dump_members,verify_grant_set}`.
+- **The app** is built and installed from the Mac with Xcode, targeting the
+  iPad by UDID:
+  1. `ios/mesh-cert-ffi/build-ios.sh`. Set
+     `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` if
+     `xcode-select` points at the command-line tools.
+  2. `xcodebuild -project ios/ProxenosRoot/ProxenosRoot.xcodeproj -scheme
+     ProxenosRoot -destination id=<udid> -allowProvisioningUpdates build`.
+  3. `xcrun devicectl device install app --device <udid> <.app>`.
+
+  Build from a sha you record. After a restore or a re-pair, the root under
+  test must be the only variable.
+
+## Setup, as run
+
+1. **The root.**
+   - Set the iPad's passcode **before** Create root. The restore witness is a
+     passcode-class keychain item, so records saved without a passcode have no
+     witness.
+   - Install the app and Create root.
+   - Record the fingerprint that "Show root key QR + fingerprint" displays.
+     Compare it with the first 16 hex characters of `shasum -a 256
+     root-pub.sec1` once the file reaches the Mac.
+2. **Seat keys.** `mesh-root compose-request --installed <any snapshot> --new
+   <petname>… --artifacts <dir>` writes each seat's `endpoint-id`,
+   `secret`, `capability.key` and `capability.pub` into `<dir>`. Only the key
+   files are used; the request is thrown away.
+3. **Genesis is hand-built.** The composer can't start from epoch 0: it needs
+   `--installed`. The genesis request is therefore a hand-written v5 JSON:
+   - `version: 5`, a fresh `ceremony_id`, `installed_epoch: 0`, and
+     `existing: []`;
+   - `new: [{endpoint_id, capability_pubkey, proposed_petname}]`, one per seat;
+   - `relays: []` and `grants: {"op": "none"}`.
+
+   Genesis can't carry grants, because a grant must name an `existing` seat.
+   The first grant set comes at epoch 2 or later.
+4. **Sign on the iPad.**
+   - AirDrop the request over, then **Import**.
+   - Check the review: the baseline epoch, one "New machine" row per seat,
+     LAN-only, and the grant plane untouched.
+   - Sign with Touch ID, then **Share** the epoch's files back.
+   - Verify on the Mac with `verify_snapshot <snapshot> <root-pub.sec1>`
+     before anything is installed.
+5. **Cut a seat over:**
+   1. stop proxd;
+   2. copy `state/mesh` (and `config.toml`) aside, and **never delete them**;
+   3. install `transport.key`, `capability.key`, `capability.pub`,
+      `root-pub.sec1` and `snapshot.bin` into `state/mesh`;
+   4. apply the config deltas: `relay_urls = []`, `lan_discovery = true`,
+      `serve_ssh = false`, no `[[mesh.coordinators]]`, `[grants] enforce =
+      "off"`, and the `[[mesh.peers]]` entries;
+   5. start proxd.
+
+   Copying a seat's **private** keys to it is operator-run.
+6. **saga is a hand-built Windows seat** (there's no selfhost path on Windows):
+   - Seat directory `C:\Users\proxenos\proxenos-seat\`, holding a `proxd`
+     Windows bundle in `bin\` plus `state\`, `proxd.log` and the
+     `run-seat.ps1` / `stop-seat.ps1` scripts.
+   - Scheduled task `proxenos-seat`: S4U, at startup, unelevated, no execution
+     time limit, and running on battery.
+   - The runner loop restarts proxd 10 s after any exit. It sets
+     `PROXENOS_SKIP_BACKEND_DOCTOR=1`, because S4U has no DPAPI.
+   - Drive it with [`win-pwsh`](README.md#win-pwsh--run-powershell-on-a-windows-fleet-box-mjolnir)
+     (`--host saga`).
+   - saga is also the `windows` CI runner. The seat passed the lane's kill
+     criterion when it was stood up; if it ever hurts the lane, stopping the
+     task is the whole rollback.
+
+## Maintenance
+
+- **Re-sign within 30 days of the last ceremony, or the test mesh goes dark.**
+  Every ceremony re-mints every cert at +30 days, and a lapsed test mesh
+  harms nothing else. A certs-only ceremony looks like this:
+  ```sh
+  mesh-root compose-request --installed <installed snapshot> \
+    --existing <uuid> … --lan-only --grants-none --out request.json
+  ```
+  Read the installed snapshot's uuids with `dump_members`.
+- **Install without a restart.** Copy the new file beside the old one, then
+  `mv` it into place; the seat's poll picks it up. `fleet status`
+  (`test-client --state-dir <state> fleet status`) is the trusted source for a
+  seat's installed epoch. A seat's installed grant seq is in its
+  `grant_set_installed` log line.
+- **Test grant ids carry a `test-` prefix.** `grant_use_ledger` is keyed by
+  id, and a test id must never collide with a production one.
+- **The grant-set aging WARN fires on every fresh install.** It's by design:
+  the 30-day certs sit below half of the grant staleness ceiling.
+- **Don't open the Subscription pane on the iPad.** It binds to the device's
+  root.
+
+## Re-pair after the iPad is lost or erased (ADR 0014)
+
+A backup does not bring the root back. On iPadOS 27, Finder's **Restore
+Backup** erases the device before it restores, and the restored Secure Enclave
+key is then unusable (observed 2026-09-30; `docs/future/0069`):
+- the app still reads "Secure Enclave root ready", because that label checks
+  only that the key's keychain entry exists;
+- **Sign** fails with a CryptoTokenKit "unable to sign digest" error.
+
+The app has no root reset, so the recovery is a new root plus the same seat
+keys:
+
+1. **The iPad.**
+   - Settings → General → Transfer or Reset → Erase All Content and Settings.
+   - Set it up as NEW: choose **Don't Transfer Apps & Data**, and decline any
+     iCloud or Mac restore.
+   - Set the passcode, then Touch ID.
+   - Tap Trust on the Mac prompt, and turn on **Developer Mode**. An erase
+     turns it off, and its switch appears only after Xcode has tried to use
+     the device.
+2. **The app.** Reinstall from the recorded sha and Create root. Record the
+   new fingerprint.
+3. **Genesis for the new root,** hand-built as in setup step 3, from each
+   seat's existing `endpoint-id` and `capability.pub` (the public halves are
+   all it needs). The phone allocates **new device uuids** for the same keys
+   (ADR 0030).
+4. **Sign, share, and verify** with `verify_snapshot`.
+5. **On each seat:**
+   1. stop proxd;
+   2. copy `state/mesh` aside as `mesh.<old-root>-<ts>`;
+   3. move `grant-set.bin` aside, because it's signed by the old root;
+   4. install the new `root-pub.sec1` and `snapshot.bin`;
+   5. start proxd.
+
+   The seat keys and configs are reused, so the `[[mesh.peers]]` entries
+   stay valid unchanged. proxd persists no root, epoch floor or grant floor,
+   so a root switch works in place across a restart.
+   - On saga, after copying files in, run `icacls
+     C:\Users\proxenos\proxenos-seat /setowner SAGA\proxenos /T /C /Q`.
+     Files copied over ssh land owned by Administrators, and proxd refuses keys
+     it doesn't own.
+   - Then `Start-ScheduledTask proxenos-seat`.
+6. **Done** when every seat's `fleet status` shows the new root's epoch 1 and
+   every peer `direct`. Grants restart at seq 1 in a later ceremony. Measured
+   on 2026-09-30: under half an hour, from the Sign failure to all seats
+   direct.
+
+## Moving a seat back to the personal mesh
+
+Enroll it **as new**, from a ceremony on the production phone: `--new
+<petname> --artifacts <dir>` against the installed production snapshot. Then
+install the production `root-pub.sec1` and snapshot, and restore the
+production `[mesh]` config (relays, coordinator, `serve_ssh`).
+
+Don't restore the retained `mesh.prod-*` directory. The seat's old production
+uuid was tombstoned when it left, and a `device_uuid` is never re-enrolled
+(ADR 0030).
+
+## Traps
+
+- **zsh reads `"$host:path"` as a history modifier** when the text after the
+  colon starts with a modifier letter (`t`, `h`, `r`, `e`, …).
+  `scp x "$h:tm-stage/"` sends to the wrong place; write `"${h}:tm-stage/"`.
+- **`build-ios.sh` can restamp `ios/mesh-cert-ffi/Cargo.lock`.** Check
+  `git status` after a build, and never commit a restamped lock from a drill.
+- **The first launch of a fresh install can refuse** with "Developer App
+  Certificate is not trusted". Trust the developer under Settings → General →
+  VPN & Device Management, or delete and reinstall.
+- **iPad screenshots vanish with an erase or restore.** AirDrop each one to
+  the Mac as soon as it's taken.
+- **fulla is on Wi-Fi.** mDNS crosses between Wi-Fi and wired, and its paths
+  run slower than the wired pairs.

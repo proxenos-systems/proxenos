@@ -24,6 +24,23 @@
 //! per request). The stream semantics are a two-way door behind the ALPN
 //! version.
 //!
+//! Connection lifetime. The requester's connection is request-scoped: it is
+//! closed (`inference-done`) on every exit of its one request — the
+//! response read through `InfEnd`, a truncation, the caller dropping the
+//! reply, any failure before the header, or the caller abandoning the call
+//! mid-dial. The serving seat closes an accepted connection that has no
+//! stream in progress for [`IDLE_CONNECTION_LINGER`] (`inference-idle`),
+//! starting that clock only once the requester has ended ITS half of the
+//! last stream — so the close cannot discard response bytes the requester
+//! has yet to read. Until 2026-10-01 neither side closed, and nothing else
+//! did either (iroh's transport keepalive, below, keeps a reachable peer's
+//! idle connection open): every request left one registered connection on
+//! both seats. Measured on the fleet (the hermes-daily prove-out): 102
+//! requests left 102 `conn_registered` and 0 `conn_closed` on the dialing
+//! seat, unchanged 12 min later; ~450 such leftovers held an otherwise idle
+//! dialing proxd at 12.5–110.7% CPU, against 0.1–0.8% after a restart of
+//! the same build.
+//!
 //! Timeouts + heartbeats. The serving side emits `InfProgress` on a ~10 s
 //! cadence from stream accept until the first response frame; the requester
 //! bounds dial+first-frame at ~30 s (the a2a parity) then applies a ~60 s
@@ -64,6 +81,7 @@ use std::time::Duration;
 use prost::Message;
 use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
 use proxenos_mesh_cert::{AuthorizedSet, CapabilityEnvelope, INFERENCE_ENVELOPE_TTL_SECS};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::a2a::A2aCallError;
@@ -81,13 +99,36 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 /// gone, and the reject is still before-first-byte.
 const PRE_HEADER_GAP_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// The serving side's `InfProgress` cadence — comfortably inside the ~30 s
-/// QUIC idle timeout it exists to outlive.
+/// The serving side's `InfProgress` cadence — comfortably inside the
+/// requester's ~30 s first-frame window and ~60 s gap timeout, which every
+/// heartbeat resets. Not the QUIC idle timeout: on a reachable peer the
+/// transport keepalive already outlives that (the module docs).
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Outbound chunk size — well under [`crate::coord::MAX_FRAME_LEN`] with
 /// prost framing overhead to spare.
 const CHUNK_BYTES: usize = 1024 * 1024;
+
+/// How long the serving seat keeps an accepted connection with no stream in
+/// progress — before its first stream, and after the requester ended its
+/// side of the previous one — before closing it (`inference-idle`).
+///
+/// An upgraded requester closes its own connection the moment its request
+/// ends, so this reaps only what a requester leaves behind (a pre-2026-10-01
+/// requester never closes). The value is the ~30 s QUIC idle timeout the
+/// original design relied on for exactly this reaping — the timeout that
+/// never fires on a reachable peer (see the module docs). Nothing a
+/// conforming requester does waits on it: its first stream follows the dial
+/// immediately, and no requester reuses a connection.
+pub const IDLE_CONNECTION_LINGER: Duration = Duration::from_secs(30);
+
+/// The requester's close reason for its request-scoped connection (the a2a
+/// `a2a-done` mirror) — what the serving seat's `conn_closed` line names.
+const INFERENCE_DONE: &[u8] = b"inference-done";
+
+/// The serving seat's close reason for a connection left idle past
+/// [`IDLE_CONNECTION_LINGER`].
+const INFERENCE_IDLE: &[u8] = b"inference-idle";
 
 // Cap on one collected request body (the sum of `InfChunk` payloads). Exceeding
 // it refuses `malformed` (the shape-error reuse). The constant lives in
@@ -96,8 +137,26 @@ const CHUNK_BYTES: usize = 1024 * 1024;
 use proxenos_types::MAX_REQUEST_BODY_BYTES;
 
 /// What the supervisor's dial leg hands the client's pump through the
-/// oneshot: the loop-minted envelope + the opened bidi stream.
-pub(crate) type DialReply = Result<(CapabilityEnvelope, Box<dyn MeshStream>), A2aCallError>;
+/// oneshot: the loop-minted envelope, the opened bidi stream, and the
+/// request's connection (closed when that handle drops).
+pub(crate) type DialReply =
+    Result<(CapabilityEnvelope, Box<dyn MeshStream>, RequestConn), A2aCallError>;
+
+/// One request's dialed connection, closed (`inference-done`) when this
+/// handle drops. A drop guard because the request can end on paths no
+/// explicit close call would see: the caller abandoning `serve_remote`
+/// mid-dial or before the header (its future is dropped), or the reader
+/// task ending by any of its arms. The close itself must be explicit:
+/// dropping a handle closes nothing while the registry entry and its
+/// watcher hold theirs, which is how every request used to leave its
+/// connection open.
+pub(crate) struct RequestConn(Arc<dyn MeshConn>);
+
+impl Drop for RequestConn {
+    fn drop(&mut self) {
+        self.0.close(CLOSE_SHUTDOWN, INFERENCE_DONE);
+    }
+}
 
 // =============================================================================
 // Frames (tags append-only from birth)
@@ -270,19 +329,32 @@ pub trait InferenceHandler: Send + Sync {
 }
 
 /// Serve sequential inference streams on one accepted connection until it
-/// closes (peer close, idle timeout, or the epoch sweep's teardown — the
-/// registry watcher reports closure; this loop just exits).
+/// closes (peer close, the epoch sweep's teardown, transport loss — the
+/// registry watcher reports closure; this loop just exits) or sits with no
+/// stream in progress for `idle_linger` (production:
+/// [`IDLE_CONNECTION_LINGER`]), which this loop closes itself.
 pub(crate) async fn serve_inference_conn(
     conn: Arc<dyn MeshConn>,
     handler: Arc<dyn InferenceHandler>,
     authorized: Arc<RwLock<AuthorizedSet>>,
+    idle_linger: Duration,
 ) {
     let peer = conn.peer_id();
     loop {
-        let stream = match conn.accept_stream().await {
-            Ok(s) => s,
+        // The linger runs only BETWEEN streams: once a request reached the
+        // handler, `serve_one_stream` returns only after the requester has
+        // ended its half of the stream (or the stream broke), so a
+        // requester still reading the response holds the clock off.
+        let stream = match tokio::time::timeout(idle_linger, conn.accept_stream()).await {
+            Ok(Ok(s)) => s,
             // Connection closing/closed — the watcher attributes the cause.
-            Err(_) => return,
+            Ok(Err(_)) => return,
+            // Left idle — by a requester that never closes, or one that
+            // dialed and never opened a stream. The watcher deregisters it.
+            Err(_) => {
+                conn.close(CLOSE_SHUTDOWN, INFERENCE_IDLE);
+                return;
+            }
         };
         // Per-stream errors drop THAT stream and keep accepting: a broken
         // stream is not a broken connection (conn death surfaces at the
@@ -299,6 +371,14 @@ pub(crate) async fn serve_inference_conn(
 /// or a protocol-violating frame — aborts the relay. That is the middle
 /// hop of the three-hop cancel: a vanished requester is noticed while the
 /// backend is silent, not just at the next write.
+///
+/// After its last frame (`InfRefused`, `InfEnd`, or a truncated body) the
+/// stream finishes its half and then waits on that same probe: the return
+/// starts the connection's idle linger, and a close before the requester
+/// has read everything could discard the tail. A requester ends its half
+/// only once it is done — an upgraded one closes the connection, a
+/// pre-2026-10-01 one drops the stream (a FIN) — so the wait is unbounded
+/// by design, as the stream's life was before it.
 async fn serve_one_stream(
     stream: Box<dyn MeshStream>,
     peer: MeshId,
@@ -354,9 +434,11 @@ async fn serve_one_stream(
     tokio::pin!(reset_probe);
 
     // The gate + serve run under the heartbeat: `InfProgress` every ~10 s
-    // from here until the first response frame keeps the silent windows
-    // (envelope gate, ensure_loaded, backend first-byte) alive past the
-    // untouched QUIC idle timeout.
+    // from here until the first response frame resets the requester's
+    // first-frame/gap timeout through the silent windows (envelope gate,
+    // ensure_loaded, backend first-byte) and is its evidence that this seat
+    // is still working. The QUIC idle timeout is not the reason: the
+    // transport keepalive outlives it on a reachable peer (the module docs).
     let set = authorized
         .read()
         .unwrap_or_else(PoisonError::into_inner)
@@ -381,7 +463,9 @@ async fn serve_one_stream(
 
     match outcome {
         InferenceOutcome::Refused { reason } => {
-            let _ = write_frame(&mut wr, &refused_frame(&reason)).await;
+            if write_frame(&mut wr, &refused_frame(&reason)).await.is_err() {
+                return;
+            }
         }
         InferenceOutcome::Response {
             status,
@@ -421,25 +505,32 @@ async fn serve_one_stream(
                             }
                         }
                     }
-                    // Upstream truncation: end the stream WITHOUT InfEnd —
-                    // the requester surfaces it as truncation, never a
-                    // retry.
+                    // Upstream truncation: end the stream WITHOUT InfEnd
+                    // (the FIN below) — the requester surfaces it as
+                    // truncation, never a retry.
                     Some(Err(e)) => {
                         tracing::debug!(target: "mesh", peer = %hex(&peer), error = %e, "inference upstream truncated");
-                        return;
+                        break;
                     }
-                    None => break,
+                    None => {
+                        let end = InfFrame {
+                            body: Some(inf_frame::Body::End(InfEnd {})),
+                        };
+                        if write_frame(&mut wr, &end).await.is_err() {
+                            return;
+                        }
+                        break;
+                    }
                 }
             }
-            let _ = write_frame(
-                &mut wr,
-                &InfFrame {
-                    body: Some(inf_frame::Body::End(InfEnd {})),
-                },
-            )
-            .await;
         }
     }
+
+    // FIN our half (load-bearing on the truncation arm: it is how the
+    // requester's read ends), then hold the stream until the requester ends
+    // its half — see the doc comment for why the return must wait.
+    let _ = wr.shutdown().await;
+    let _ = (&mut reset_probe).await;
 }
 
 fn refused_frame(reason: &str) -> InfFrame {
@@ -516,9 +607,11 @@ impl InferenceClient {
     /// before that — `InfRefused`, dial/mint failure, a pre-header gap
     /// timeout — is `Err` (before-first-byte: the caller's chain walks on).
     /// The dialed connection REGISTERS in the supervisor
-    /// (`ConnKind::Inference`) so the epoch sweep governs its life; it is
-    /// never explicitly closed here (an idle survivor dies to the untouched
-    /// QUIC idle timeout and deregisters via its watcher).
+    /// (`ConnKind::Inference`) so the epoch sweep governs its whole life,
+    /// and is closed (`inference-done`) when the request ends: the body read
+    /// through `InfEnd`, a truncation, the caller dropping
+    /// [`RemoteInferenceReply::body`], any `Err` above, or the caller
+    /// dropping this future. Its registry watcher then deregisters it.
     pub async fn serve_remote(
         &self,
         request: RemoteInferenceRequest,
@@ -534,7 +627,10 @@ impl InferenceClient {
             })
             .await
             .map_err(|_| A2aCallError::SupervisorStopped)?;
-        let (envelope, mut stream) = rx.await.map_err(|_| A2aCallError::SupervisorStopped)??;
+        // From here every early return — and the caller dropping this
+        // future — drops `conn`, closing the connection.
+        let (envelope, mut stream, conn) =
+            rx.await.map_err(|_| A2aCallError::SupervisorStopped)??;
 
         // The pump — on THIS task, never the loop's. Request out:
         let head = InfFrame {
@@ -598,18 +694,22 @@ impl InferenceClient {
 
         // After the header everything is verbatim: a reader task feeds the
         // channel until InfEnd (clean) or an error (truncation — no retry,
-        // no application timeout; a stalled stream is the QUIC idle
-        // timeout's to kill). Receiver drop stops the reader, dropping the
-        // stream — the QUIC reset propagates the cancel to the serving
-        // seat.
+        // no application timeout). The QUIC idle timeout ends a stalled
+        // stream only when the peer is UNREACHABLE: a reachable seat whose
+        // backend stalls mid-body holds it until the caller drops the body
+        // (`docs/future/0174`). Receiver drop stops the reader.
+        // However the reader ends, `conn` drops with it and closes the
+        // connection — only AFTER the last frame it needed was read, since
+        // a close discards anything still unread.
         let (tx_body, rx_body) = mpsc::channel::<Result<Vec<u8>, String>>(16);
         tokio::spawn(async move {
+            let _conn = conn;
             loop {
                 // Notice the consumer walking away even while blocked on a
                 // silent read (the first hop of the three-hop cancel):
-                // returning drops the stream, and the QUIC reset carries the
-                // abort to the serving seat. (The abandoned partial read is
-                // never resumed — the stream drops with it.)
+                // returning closes the connection, which the serving seat's
+                // read probe observes as the abort. (The abandoned partial
+                // read is never resumed — the stream drops with it.)
                 let frame: InfFrame = tokio::select! {
                     _ = tx_body.closed() => return,
                     frame = read_frame(&mut stream) => match frame {
@@ -625,8 +725,8 @@ impl InferenceClient {
                 match frame.body {
                     Some(inf_frame::Body::Chunk(c)) => {
                         if tx_body.send(Ok(c.data)).await.is_err() {
-                            // The consumer walked away: drop the stream (the
-                            // reset propagates) and stop.
+                            // The consumer walked away: stop (the return
+                            // closes the connection).
                             return;
                         }
                     }
@@ -654,12 +754,29 @@ impl InferenceClient {
     }
 }
 
+#[cfg(any(test, feature = "test-registry-count"))]
+impl InferenceClient {
+    /// The supervisor's count of registered inference connections, both
+    /// directions (test builds only: the `test-registry-count` feature).
+    /// Every connection is request-scoped, so a seat with no request in
+    /// flight answers 0 once its watchers have reported; anything else is a
+    /// connection some exit path left open.
+    pub async fn registered_connections(&self) -> Result<usize, A2aCallError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Event::InferenceConnCount { reply })
+            .await
+            .map_err(|_| A2aCallError::SupervisorStopped)?;
+        rx.await.map_err(|_| A2aCallError::SupervisorStopped)
+    }
+}
+
 /// The outbound dial leg — spawned by the supervisor loop (which minted
 /// `envelope`). Dials `proxenos/inference/1`, funnels the connection back
 /// into the loop for registration (`ConnKind::Inference` — sweep coverage;
 /// the loop's insert-then-check covers a mid-dial revocation), opens the
-/// bidi stream, and hands `(envelope, stream)` to the caller's pump through
-/// the oneshot.
+/// bidi stream, and hands `(envelope, stream, conn)` to the caller's pump
+/// through the oneshot.
 pub(crate) async fn dial(
     transport: Arc<IrohTransport>,
     peer: MeshId,
@@ -703,16 +820,20 @@ pub(crate) async fn dial(
         let _ = reply.send(Err(A2aCallError::SupervisorStopped));
         return;
     }
+    // Registered: the registry's handle governs the sweep and the watcher's
+    // deregistration, and THIS handle is the request's — it closes the
+    // connection when dropped. A failed open drops it below; an
+    // undeliverable reply (the caller abandoned the call mid-dial) hands it
+    // back inside the `Err`, dropping it.
+    let request_conn = RequestConn(conn.clone());
     match conn.open_stream().await {
         Ok(stream) => {
-            let _ = reply.send(Ok((envelope, stream)));
+            let _ = reply.send(Ok((envelope, stream, request_conn)));
         }
         Err(e) => {
             let _ = reply.send(Err(A2aCallError::Unreachable(e.to_string())));
         }
     }
-    // The registry owns the connection from here (watcher + sweep); this
-    // leg deliberately drops its handle without closing.
 }
 
 #[cfg(test)]

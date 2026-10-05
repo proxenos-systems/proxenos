@@ -18,8 +18,11 @@
     credentialsList,
     describeError,
     hostOs,
+    recipeCpuLadder,
+    recipeLaunchMemoryCheck,
     recipeLaunchesRecent,
     recipeLaunchSubmit,
+    recipeMemoryLadder,
     recipeRemove,
     recipeSave,
     recipesList,
@@ -29,6 +32,7 @@
     type AllowedDestinationView,
     type CredentialView,
     type LaunchMountArg,
+    type MemoryOvercommit,
     type RecipeLaunchEvent,
     type RecipeView,
     type SandboxView,
@@ -54,12 +58,27 @@
   let setupText = $state("");
   let dialogError: string | null = $state(null);
   let busy = $state(false);
+  /** The CPU dropdown's millicore choices: 1 core, then every even
+   * count up to this host's CPU count (built Rust-side, where its unit
+   * tests live); fetched once on mount, like `hostPlatform`. */
+  let cpuLadder: number[] = $state([]);
+  void recipeCpuLadder().then((l) => (cpuLadder = l));
+  /** The memory dropdown's byte choices: 1, 2, 4, 8, 12, 16, 24, 32,
+   * 48, 64, … GB up to this host's memory less a reserve for the host
+   * (64 GB when unreadable), built Rust-side like `cpuLadder`. */
+  let memoryLadder: number[] = $state([]);
+  void recipeMemoryLadder().then((l) => (memoryLadder = l));
 
   // ---- The launch dialog ----
   let launchEl: HTMLDialogElement | undefined;
   let launching: RecipeView | null = $state(null);
   /** role -> picked host path. */
   let launchPaths: Record<string, string> = $state({});
+  /** The over-budget warning, a second modal over the launch dialog: the
+   * pre-launch check's numbers and which launch button asked. */
+  let overEl: HTMLDialogElement | undefined;
+  let overcommit: { over: MemoryOvercommit; thenAttach: boolean } | null =
+    $state(null);
   /** The app host's OS (`"linux"` / `"macos"` / `"windows"`) — the
    * platform half of the tier-aware launch skip; fetched once (it
    * cannot change under a running app). */
@@ -341,7 +360,38 @@
     vmTier || (launchRoles.length > 0 && launchRoles.every((r) => launchPaths[r])),
   );
 
+  /** Check the host's memory budget first (Rust-side,
+   * `memory_budget_check`); over it, warn and let the operator decide.
+   * The check is advisory, so a failed check launches as before: the
+   * launch reports its own errors. */
   async function submitLaunch(thenAttach: boolean) {
+    if (!launching) return;
+    busy = true;
+    dialogError = null;
+    const over = await recipeLaunchMemoryCheck(
+      launching.limits.memory_bytes,
+    ).catch(() => null);
+    if (over) {
+      busy = false;
+      overcommit = { over, thenAttach };
+      overEl?.showModal();
+      return;
+    }
+    await launchNow(thenAttach);
+  }
+
+  function launchAnyway() {
+    const thenAttach = overcommit?.thenAttach ?? false;
+    overEl?.close();
+    void launchNow(thenAttach);
+  }
+
+  /** Whole GB to one decimal: the budget and Linux totals are not round. */
+  function gbText(bytes: number): string {
+    return `${Math.round((bytes / 1024 ** 3) * 10) / 10} GB`;
+  }
+
+  async function launchNow(thenAttach: boolean) {
     if (!launching) return;
     busy = true;
     dialogError = null;
@@ -450,8 +500,6 @@
       : [...ladder, current].sort((a, b) => a - b);
   }
 
-  const MEMORY_LADDER = [1, 2, 4, 8, 16, 32, 64].map((g) => g * 1024 ** 3);
-  const CPU_LADDER = [1000, 2000, 4000, 8000, 16000];
   const WALL_LADDER = [
     15 * 60_000,
     3600_000,
@@ -723,6 +771,41 @@
   {/if}
 </dialog>
 
+<!-- Out of flow (a modal over the launch dialog), so nothing on screen
+     shifts when the warning appears (no-CLS). -->
+<dialog
+  bind:this={overEl}
+  class="editor"
+  onclose={() => (overcommit = null)}
+>
+  {#if overcommit && launching}
+    {@const o = overcommit.over}
+    {@const host = hostPlatform === "macos" ? "Mac" : "computer"}
+    <h3>Over this {host}'s memory budget</h3>
+    <p>
+      Launching <span class="mono">{launching.name}</span>
+      ({gbText(o.new_bytes)}) would bring running sandboxes to
+      {gbText(o.total_bytes)} — over this {host}'s {gbText(o.budget_bytes)}
+      budget ({gbText(o.host_bytes)} − {gbText(o.reserve_bytes)} reserve).
+      {#if o.running_count === 0}
+        No other sandboxes are running.
+      {:else}
+        {o.running_count}
+        {o.running_count === 1 ? "sandbox is" : "sandboxes are"} using
+        {gbText(o.running_bytes)}.
+      {/if}
+    </p>
+    <p class="hint">
+      A sandbox takes memory only as it uses it, so this can work. If the
+      sandboxes fill what they were given, this {host} runs short of memory.
+    </p>
+    <div class="actions">
+      <button class="btn" onclick={() => overEl?.close()}>Cancel</button>
+      <button class="btn primary" onclick={launchAnyway}>Launch anyway</button>
+    </div>
+  {/if}
+</dialog>
+
 <dialog bind:this={editorEl} class="editor wide">
   {#if editing}
     <h3>{editingIsNew ? "New recipe" : `Edit ${editing.name}`}</h3>
@@ -951,7 +1034,7 @@
       <label>
         Memory
         <select bind:value={editing.limits.memory_bytes}>
-          {#each withCurrent(MEMORY_LADDER, editing.limits.memory_bytes) as b (b)}
+          {#each withCurrent(memoryLadder, editing.limits.memory_bytes) as b (b)}
             <option value={b}>{gb(b)} GB</option>
           {/each}
         </select>
@@ -959,7 +1042,7 @@
       <label>
         CPU
         <select bind:value={editing.limits.cpu_millicores}>
-          {#each withCurrent(CPU_LADDER, editing.limits.cpu_millicores) as c (c)}
+          {#each withCurrent(cpuLadder, editing.limits.cpu_millicores) as c (c)}
             <option value={c}>{c / 1000} core{c === 1000 ? "" : "s"}</option>
           {/each}
         </select>

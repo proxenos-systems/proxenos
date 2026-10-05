@@ -1,0 +1,2 @@
+ParthJadhav/Rust_Search /workspace/targets/ParthJadhav__Rust_Search ["cargo", "mutants", "--test-tool=nextest", "--jobs", "1"]
+numToStr/lemmy-help /workspace/targets/numToStr__lemmy-help ["cargo", "mutants", "--test-tool=nextest", "--jobs", "1", "--all-features"]

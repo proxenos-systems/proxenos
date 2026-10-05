@@ -51,6 +51,12 @@ alias served, e.g. `[local/draft → Qwen3.8-27B-bf16 …]`) — and where it ra
 
     Draft-Provenance: commit message by qwen3.8-27b-vllm (odin's vLLM over the mesh, via Proxenos), selected over the Opus reference
 
+**PR descriptions carry the same line.** When a PR body a local or fleet model drafted
+is used, put the line as the last line before the `🤖 Generated with` footer, with the
+same rules (the model that served, where it ran, what you kept and edited):
+
+    Draft-Provenance: description by qwen3.8-flash-next-vllm (odin's vLLM over the mesh, via Proxenos) — kept: summary and Changes; edited: added the Testing evidence
+
 `Co-Authored-By:` still reflects who co-authored the *code*; absence of `Draft-Provenance`
-⇒ the frontier model drafted the message. (When local *coding* models later do real code
-work, this convention gets revisited.)
+⇒ the frontier model drafted the message or description. (When local *coding* models
+later do real code work, this convention gets revisited.)

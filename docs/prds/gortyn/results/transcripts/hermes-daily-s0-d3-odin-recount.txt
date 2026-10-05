@@ -1,0 +1,12 @@
+# odin-dev, 2026-09-29 ~09:47Z (S0). The live D3 script's odin-side count read empty (journal
+# lines carry ANSI color codes that split its `peer=` match), so it was recomputed with the codes
+# stripped over the same window. Command (run over mesh SSH):
+#   journalctl --user -u proxenos-dogfood --since '2026-09-29 09:30:28 UTC' --no-pager -o cat \
+#     | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E 'conn_(registered|closed)' | grep 'peer=7f48a6fe' \
+#     | sed -E 's/.*(conn_[a-z]+).*direction=([a-z_]+).*/\1 \2/' | sort | uniq -c
+# plus the closes' reasons. Verbatim output:
+     32 conn_closed they_dialed
+    134 conn_registered they_dialed
+     32 reason=peer_closed(code=0, reason="a2a-done")
+# Net 134 - 32 = 102, all 32 closes being a2a fleet polls; mac-dev's side at the same time:
+# 102 conn_registered we_dialed, 0 closed (hermes-daily-s0-d3-counts.jsonl, label after-d1+3m).

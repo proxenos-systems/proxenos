@@ -35,3 +35,15 @@
 
 Caveat for (1): harnesses that self-update at run time (Claude Code checks
 npm) would lose that, which may be the point.
+
+## 2026-10-02/04: for a dev toolchain, the install hosts are run-time hosts (hermes-daily)
+
+In a sandbox that builds code, the registries are needed while the agent
+runs, not only during setup: the first crate fetch inside a panoptest run
+reached `index.crates.io` 34 ms after the run began, and every target repo
+fetched its crates at run time
+(`docs/prds/gortyn/results/hermes-daily.md` §S2 MCP, §S3). Option 1 would
+not have narrowed that recipe's list at all. The demo's case recurred
+differently: with its search backends refused, Hermes ran 11 GitHub search
+API queries through `curl` against `api.github.com`, an install host
+(§S3 step 1).

@@ -1024,19 +1024,118 @@ See also `docs/architecture/sandboxing.md`,
   `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`, and the
   `/dev/pts` directory — `DEFAULT_WRITABLE_DEVICES` in `linux.rs`): they sit under
   the RO `/` rule so reads pass but writes would `EACCES`, yet opening `/dev/null`
-  `O_RDWR` (git at startup) or `O_TRUNC` (`cmd > /dev/null`) is routine, and PTY
+  `O_RDWR` (git at startup) or `O_TRUNC` (`cmd > /dev/null`) is routine, PTY
   attach (v1.0/8.1) opens `/dev/ptmx` (→ `pts/ptmx`) + the slaves `/dev/pts/<n>`
-  `O_RDWR` and drives them with `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSWINSZ`/`TIOCSCTTY` —
-  device ioctls landlock ABI 5 (kernel ≥ 6.10) newly gates behind
-  `AccessFs::IoctlDev`. The set is a fixed runtime constant, not spec-derived; the
-  `/dev/pts` rule cascades over the subtree (covering slaves the kernel creates
-  after `restrict_self`), and every other `/dev/*` path stays write-denied by the
-  RO `/` rule. Without it a rootless sandbox cannot run `git` (or most ordinary
-  tools), and PTY attach fails `EACCES`/`EPERM`. The `/dev/pts` **devpts mount**
-  itself (the OCI spec's `build_mounts`, `oci_spec.rs`) and this grant are the two
-  halves of the youki PTY substrate — both live-found absent at the v1.0/8.1 youki
-  PTY twin (the AVF guest had devpts from its VM boot and applies no landlock, so
-  only the native-Linux path hit it).
+  `O_RDWR` and drives them with `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSWINSZ`/`TIOCSCTTY`,
+  and ssh, git and less open `/dev/tty` `O_RDWR` to prompt in an attach — device
+  ioctls landlock ABI 5 (kernel ≥ 6.10) newly gates behind `AccessFs::IoctlDev`.
+  Each rule's descriptor is an `O_PATH` open (`landlock_path_fd`), never an open
+  of the device: PID 1 has no controlling terminal, so a real open of `/dev/tty`
+  fails `ENXIO`. (Until #459's review the musl build's `landlock::PathFd` opened
+  `O_RDONLY` — std's `O_ACCMODE` mask strips `O_PATH` on musl — and the `/dev/tty`
+  grant was silently skipped on both landlocked tiers; covered by
+  `landlock_path_fd_is_o_path`, `live_linux_pty_tty_hardening` and
+  `live_fc_pty_tty_hardening`.) An absent node is skipped; any other failure is
+  skipped with a `WARN:` line on the entrypoint's stderr. The set is a fixed
+  runtime constant, not spec-derived; the `/dev/pts` rule cascades over the
+  subtree (covering slaves the kernel creates after `restrict_self`), and every
+  other `/dev/*` path stays write-denied by the RO `/` rule. Without it a rootless
+  sandbox cannot run `git` (or most ordinary tools), and PTY attach fails
+  `EACCES`/`EPERM`. The `/dev/pts` **devpts mount** and this grant are the two
+  halves of the PTY substrate on both landlocked tiers, each live-found absent
+  twice: at the v1.0/8.1 youki PTY twin and at the first Firecracker attach
+  (#459). On the container tier the devpts half is the OCI spec's `build_mounts`
+  (`oci_spec.rs`; `newinstance`, `nosuid`, `noexec`, capped at
+  `DEVPTS_MAX_PTYS` of the host's shared pty pool) over the OCI default `/dev`.
+  On Firecracker it is the `/sbin/proxenos-init` trampoline
+  (`assets/firecracker-guest/Containerfile`): it makes `/dev/pts`, mounts a
+  `nosuid,noexec,newinstance` devpts there and points `/dev/ptmx` at
+  `pts/ptmx`; each step's failure goes to the guest console and fails closed at
+  `openpty`. That `/dev` is the guest kernel's FULL devtmpfs, every node the
+  kernel registers (`/dev/vda`, `/dev/mem` and `/dev/kmsg` among them), all
+  readable under the RO `/` rule, not the OCI default set. The Firecracker guest
+  kernel (6.6.87) is below landlock ABI 5, so `IoctlDev` is dropped there
+  (best-effort) and landlock gates no device ioctl; the in-guest seccomp filter
+  refuses `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` with `EPERM` instead
+  (`DENIED_TTY_IOCTLS`), since a Firecracker exec keeps every capability
+  (`docs/future/0182`). The AVF guest has devpts from its VM boot and applies no
+  landlock.
+- **Every guest mount path is validated at create: absolute, in normal form, not
+  `/`, not at or under `/dev`, `/proc` or `/sys`, at most 4,095 bytes, and
+  printable ASCII without `:`, `"` or whitespace.** `check_guest_mount_path`
+  (`backend/mod.rs`) is the ONE rule set, over every `Bind` and `Tmpfs`
+  destination. It runs at:
+  - the registry's create door, before dispatch and before any tier lookup;
+  - each backend's own door, before its sandbox id exists: native_linux
+    `create`, Firecracker `create_with_placement`, AVF `create` (`plan_create`
+    keeps its own check for direct planning callers) and HCS `create`;
+  - `guest_kernel_cmdline`, so the measured line refuses as create would.
+  The refusal is `bad_request`, through the existing `FeatureUnsupported`. It
+  names the `{:?}`-escaped path and the rule, and an offending character by code
+  point. A path over the byte bound is named by its first 64 characters and its
+  length, so untrusted input is never echoed unbounded. It writes no audit row, because no sandbox exists yet (the run-dir guard
+  precedent). The path reaches two separator-delimited strings verbatim, and
+  neither has an escape:
+  - The guest's `:`-joined Landlock lists, on the container tier and in the
+    Firecracker guest. A tmpfs at `/x:/` granted Landlock RW on `/`. That is the
+    rootless tier's only RO barrier over the shared base image, and a holder with
+    `allow_writable_binds: false` could reach it.
+  - The VM tiers' kernel command line. The entrypoint splits it on Unicode
+    whitespace, and the guest KERNEL splits it byte by byte, where its ctype
+    counts 0xA0 (inside many characters' UTF-8) as a space and `"` as a quote. A
+    space or a `à` forged tokens (`proxenos.seccomp=off`, `lsm=…`).
+  Paths are refused, never rewritten: the spec's spelling is the path every
+  later lexical check sees, so a `/tmp` comparison needs no `..` folding. The
+  lexical fold is shared with the run-dir guard (`fold_guest_components`).
+  `/dev`, `/proc` and `/sys` (`RESERVED_GUEST_MOUNT_DIRS`) are reserved at and
+  under, compared by component (`/devices` is not `/dev`). The container runtime
+  or the guest prelude mounts the kernel's own filesystems there, and the
+  sandbox's plumbing reads them (the entrypoint reads `/proc/cmdline`; PTY
+  attach opens `/dev/ptmx`), so a spec mount would silently swap a kernel
+  interface for recipe storage. This is the `/run/proxenos` reservation's
+  reasoning, on every tier, with the same refusal: "overlaps the reserved guest
+  directory …; choose a non-overlapping destination".
+  The comparison is lexical: a symlink inside the guest image is not resolved,
+  so an admitted path can still reach a reserved directory through the image
+  (Debian's `/etc/mtab` → `/proc/mounts`; `future/0186`).
+  Recipes apply the same function through `HarnessRecipe::check_guest_mount_paths`
+  at the writer doors (`insert_recipe`, `reseed_if_unmodified`) and at
+  `resolve_launch`. They do NOT apply it in `validate()`, because decode runs
+  `validate()` and a pre-rule row must still list (the P5-1a pattern); the
+  refusal there is `RecipeError::InvalidGuestPath`, mapped to `bad_request`.
+  `MAX_GUEST_MOUNT_PATH_BYTES = 4095` is Linux PATH_MAX less its NUL. Pinned by
+  `guest_mount_path_table`, `guest_mount_path_proptest`,
+  `a_colon_guest_path_is_refused_before_it_splits_the_landlock_rw_list`,
+  `a_whitespace_guest_path_is_refused_before_it_forges_a_cmdline_token`,
+  `a_non_ascii_guest_path_is_refused_before_the_kernel_splits_it`,
+  `create_refuses_a_guest_path_that_would_inject_before_any_backend_runs`,
+  `create_refuses_a_guest_path_that_would_inject`,
+  `avf_plan_refuses_a_guest_path_that_would_inject`,
+  `register_and_reseed_refuse_a_guest_path_that_would_inject` and
+  `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
+  half still trusts the separator (`future/0180`).
+- **A literal env entry rides a VM guest's kernel command line only as ONE token to
+  both of its readers (R24).** The Firecracker, AVF and HCS backends carry each
+  `EnvValue::Literal` as a `proxenos.env.<i>=NAME=value` token on the guest kernel
+  command line, which two tokenizers read: the entrypoint's `split_whitespace`
+  (Unicode) and the guest kernel's own `next_arg` (byte-wise Latin-1 `isspace` —
+  0x09–0x0D, 0x20 and 0xA0 — with `"` as a quote). `validate_cmdline_env_literal`,
+  run by `guest_env_literals` for every VM shape before the VM exists, refuses as
+  `bad_request` (`InvalidLimits`, naming the entry, never echoing the value): a
+  `NAME` outside `[A-Za-z_][A-Za-z0-9_]*`; a value holding whitespace
+  (`char::is_whitespace`) or a control character; a `"`, which joins every token
+  after it so the VM does not boot; or a character whose UTF-8 holds a byte the
+  kernel's `isspace` accepts — 0xA0 inside `à` (C3 A0) made `X=aàlsm=capability`
+  a clean `lsm=capability` to the kernel. The byte rule, not ASCII-only: a literal
+  is user text, and other non-ASCII (`José`) reads whole to both readers. On
+  Firecracker alone, whose command-line loader (linux-loader's `Cmdline`) takes
+  only printable ASCII, `guest_env_literals` also refuses a non-ASCII literal,
+  typed, before the VMM is asked (`future/0187`). The container tier carries
+  literals in the OCI env vector and is unaffected. Pinned by
+  `a_value_that_could_forge_a_cmdline_token_is_refused`,
+  `a_literal_the_guest_kernel_would_split_or_quote_is_refused`,
+  `firecracker_refuses_a_literal_its_loader_cannot_carry` and
+  `an_admitted_literal_is_one_token_to_both_readers`.
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
@@ -1713,7 +1812,16 @@ See also `docs/architecture/sandboxing.md`,
   is the image's: on AVF the `/sbin/proxenos-init` trampoline's `mkdir` (Debian's
   initramfs moves its own tmpfs onto `/run`, so a baked directory is shadowed), on
   Firecracker the rootdisk's baked directory, in the guest's landlock RW set
-  UNCONDITIONALLY (`landlock_env_tokens_table`). AVF and Firecracker refuse
+  UNCONDITIONALLY (`landlock_env_tokens_table`). Every Firecracker sandbox also
+  gets `/tmp` as a backend tmpfs (half the guest's RAM) unless a spec mount is at
+  or under `/tmp`, in the guest's landlock RW set (`firecracker_tmp_tmpfs_table`);
+  the container tier's OCI `/tmp` tmpfs (half the memory limit) is in its landlock
+  RW set likewise (`the_oci_tmp_tmpfs_is_writable_unless_the_spec_mounts_tmp`).
+  With a spec mount at or under `/tmp`, `/tmp` stays out of the RW set on both
+  tiers, so no `/tmp` rule covers a mount beneath it (the check is lexical, by
+  component, and relies on the create doors refusing guest paths not in normal
+  form). The VM prelude mounts every tmpfs token `nosuid,nodev`, as the container
+  tier's tmpfs mounts are. AVF and Firecracker refuse
   `Bind` (read-only or writable) and `Tmpfs` destinations that equal, contain,
   or lie below `/run/proxenos`, before starting the VM, as `bad_request` through
   the existing `FeatureUnsupported` error. The check compares POSIX path
@@ -2538,8 +2646,8 @@ Capabilities above; this section covers the app + the distribution build.)
   package-manager/script-runner only (Vite bundles; nothing ships under Bun);
   `svelte-check` is in the gate; `bun audit` runs in the scheduled
   non-blocking advisories lane (`docs/release-engineering-followups.md`).
-  Never upgrade Bun across its Zig→Rust rewrite boundary until the Rust core
-  is the soaked stable channel (a v1.0/phase-8 design decision).
+  Bun is pinned: `.bun-version` is the one version CI installs, and the guest
+  images' Bun donor is digest-pinned to the same release, in lockstep.
 - **No layout-shifting UI — reserve space, don't reflow.** A UI element that
   appears, disappears, or resizes MUST NOT move already-placed elements. Give
   transient/conditional content a *reserved* slot that fills in place — an
@@ -2729,6 +2837,25 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   `proxd_refresh` re-copies before restart. An **external** `proxd` is run in
   place and never copied/overwritten (`future/0028` defer-to-external). macOS
   needs no copy (`Contents/MacOS/proxd` is already stable).
+- **Linux distribution artifacts carry the REAL Firecracker guest and the pinned
+  VMM (2026-10-01).** Every Linux `proxd` bundle (`proxd-artifact-linux` in
+  `ci.yml` and `branch-bundles.yml`) and the release AppImage (`appimage-linux`)
+  embed the guest that `guest-image-firecracker` built from the SAME commit,
+  through `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`. Each producer refuses a
+  missing or empty guest artifact (`-s`) rather than embed the placeholder, and
+  test lanes never set that hatch (the byzantion/8.5 ENOSPC). The same artifacts
+  carry the pinned upstream `firecracker` beside `proxd`
+  (`assets/firecracker-vmm/fetch.sh`: the tarball AND the binary sha256-pinned,
+  the jailer never extracted) with its upstream LICENSE / NOTICE / THIRD-PARTY,
+  and the bundle manifest + `sbom.third-party.spdx.json` record it. The
+  AppImage's VMM rides `deploy_unit`'s stable copy as `<state_dir>/bin/firecracker`
+  (a bundle without one removes a stale copy); selfhost stages it as
+  `bin/builds/<sha>/firecracker`, beside that build's `proxd` — where the
+  daemon's beside-the-resolved-executable lookup lands since gortyn/6.1's build
+  directories (a flat older install keeps `bin/firecracker-<sha>` behind an
+  alias that moves with `current`). The pin
+  stays inside `FIRECRACKER_PINNED_VERSION_LINE` (checked by tests in the
+  daemon and the doctor). `/dev/kvm` stays the seat's.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
   tauri/linuxdeploy bundle the build host's `libwayland-*`/`libepoxy` as transitive
   GTK/WebKit deps; against a newer host Mesa the webkit web process aborts with
@@ -2987,10 +3114,16 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (the allowed set is unchanged); the two flagged deps are `seccompiler`
   (guest-entrypoint-only, x86_64) and `nix =0.29.0` (default-features off —
   libcgroups' `add_task` takes `nix::unistd::Pid`; zero new compiled code).
-  The VMM binary is external and version-pinned
-  (`v1.16.x`, checksum-verified install; `PROXENOS_FIRECRACKER_BINARY` ▸
-  config `firecracker_binary` ▸ PATH); no jailer in v1 (it cannot run
-  unprivileged — spike S6); `/dev/kvm` access rides the host's own posture.
+  The VMM binary is an external process and version-pinned (`v1.16.x`);
+  since 2026-10-01 Linux bundles and the release AppImage carry the pinned
+  upstream release beside `proxd` (ADR 0023 decision 7, as built;
+  sha256-pinned by the fetch script in `assets/firecracker-vmm/`). Resolution is
+  `PROXENOS_FIRECRACKER_BINARY` ▸ config `firecracker_binary` ▸ the
+  `firecracker` beside the running executable ▸ PATH, identically in the
+  daemon and `proxenos-doctor` (lockstep copies, one precedence table each),
+  and the version-line probe applies to every arm. No jailer in v1 (it cannot
+  run unprivileged — spike S6) and none shipped; `/dev/kvm` access rides the
+  host's own posture.
 
 - **Floor semantics; no silent tier movement, either direction.**
   `SandboxKindRequest::NativeVm` names a *minimum isolation strength*
@@ -3132,10 +3265,15 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   orphaning the row (reason `daemon_restart` — the alive-survivor branch).
 
 - **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
-  entrypoint (the seccomp allow-list via two stacked seccompiler filters —
-  `clone3`→`ENOSYS`, install order load-bearing; landlock with tier-local RW
-  paths = the tmpfs mounts plus (byzantion/9.3) the writable-`Bind`
-  9p-share mountpoints; NNP); the applier is `all(linux, x86_64)`.
+  entrypoint (the seccomp allow-list via three stacked seccompiler filters —
+  `clone3`→`ENOSYS`, install order load-bearing, and an `ioctl` override that
+  refuses `DENIED_TTY_IOCTLS` (`TIOCSTI`, `TIOCCONS`, `TIOCLINUX`) with `EPERM`,
+  the request compared as a 32-bit word, because a Firecracker exec keeps every
+  capability (`docs/future/0182`); the override narrows `ioctl` and adds no
+  syscall, pinned by `denied_tty_ioctls_return_eperm_and_other_ioctls_pass`;
+  landlock with tier-local RW paths = the tmpfs mounts plus (byzantion/9.3) the
+  writable-`Bind` 9p-share mountpoints, each granted every right but
+  `MakeChar`/`MakeBlock` on both tiers; NNP); the applier is `all(linux, x86_64)`.
   RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
   mounts realize PER ROLE (byzantion/9.5): the workspace role is a 9p share
   when a host path is supplied and guest tmpfs when not, while the harness
@@ -4733,9 +4871,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   restore moves both items together by design; that case belongs to
   the restore witness + reconciliation above (the baseline/anchor/root
   items ride encrypted and iCloud backups UID-wrapped and DO restore
-  same-device — the verified matrix and the one hardware-unresolved
-  flow are `mesh-cert-crypto-review.md` → "Platform custody" +
-  `future/0069`). Recovery of a corrupt-or-absent blob beside a
+  same-device; the 2026-09-30 hardware drill, `future/0069` (resolved),
+  saw the same from an unencrypted Finder backup, and saw Finder's
+  "Restore Backup" erase first so the restored SE root could not sign —
+  the matrix is `mesh-cert-crypto-review.md` → "Platform custody").
+  Recovery of a corrupt-or-absent blob beside a
   surviving anchor SEEDS the rebuild from the anchor
   (`recoveryBaseline`: epoch = max(anchor, confirmation) — the manual
   confirmation honored only upward; ledger keys under sentinel epoch

@@ -119,6 +119,17 @@ and already stable, so it is `ExecStart`'d in place and **never copied or
 overwritten** (`future/0028` defer-to-external). `launch_agent_status.proxd_path`
 reports the path the unit actually runs (the stable copy for a bundled proxd).
 
+**The Firecracker VMM rides with the bundled copy (2026-10-01).** A release
+AppImage carries the pinned `firecracker` beside its `proxd`
+(`$APPDIR/usr/bin/firecracker`, plus its upstream license texts under
+`usr/share/licenses/firecracker/`). `build-app-appimage-linux.sh` adds it
+while repacking, not as a Tauri `externalBin`, so the `deb` convenience target
+installs no `/usr/bin/firecracker`. The daemon looks for a `firecracker`
+beside its own executable after env and config.toml (ADR 0023 decision 7, as
+built). So `deploy_unit` copies the VMM to `<state_dir>/bin/firecracker` the
+same way it copies `proxd`, and removes a stale one when the bundle carries
+none. An external `proxd` gets nothing copied beside it.
+
 ## The updater + the Linux daemon-refresh (decision 4)
 
 AppImage being the only vehicle collapses the updater story: `tauri-plugin-updater`

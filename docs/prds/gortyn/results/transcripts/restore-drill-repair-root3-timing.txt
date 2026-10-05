@@ -1,0 +1,24 @@
+# Root-3 re-pair (leg C), timed
+clock start 2026-09-30T21:55:07Z — SE failure screenshot landed on thor (iPad 14:55 PDT)
+2026-09-30T21:57:30Z operator: Erase All Content and Settings started (root-3 re-pair step 1).
+2026-09-30T22:00:01Z operator: iPad erased and up; starting set-up-as-NEW.
+2026-09-30T22:05:21Z operator: setup done; Developer Mode on, rebooting.
+2026-09-30T22:06:09Z app installed from 12e10882 (clean) on the set-up-as-NEW iPad (install-ipad-app-root3.log).
+ae933224cf4304b359fbf645009631fed9ba289c5311db82a20745c541608ff9  /Users/dustin/Documents/proxenos-restore-drill/legC/07-root3-fingerprint.png
+2026-09-30T22:07Z root-3 CREATED (iPad 15:07 PDT, 07-root3-fingerprint.png): fingerprint c38b 9134 7bdd bdb7
+240ad7d236419a102d0832f09a15ac20b91f4abcf81b9588bcd20322bd027215  /Users/dustin/Documents/proxenos-restore-drill/legC/08-wrong-request-refused.png
+2026-09-30T22:08Z 08-wrong-request-refused.png (iPad 15:08 PDT): the operator imported request-throwaway.json (root-2's e1→e2, existing = the root-2 uuids) by mistake instead of request-t1-root3.json. Fresh root-3 (pubkey 04ebecab8b098ebd…, baseline epoch 0) REFUSED before signing: "This phone would sign epoch 1 but the fleet already runs installed epoch 1 — … BEHIND the fleet …" + three "Existing member <uuid> is not in this phone's baseline — an existing entry must name a CURRENT member …". Nothing signed. Correct behaviour (a request composed against another root's snapshot cannot sign on a fresh root). Clock kept running.
+2026-09-30T22:10:55Z seat installs start (TS 20260930T221055Z)
+2026-09-30T22:10Z root-3 genesis e1 SIGNED + AirDropped (15:10 PDT); fingerprint c38b91347bddbdb7 == iPad; verify_snapshot production verified, 3 members (e1-root3-verify.txt); aliases-root-3.sh (TM3_*)
+2026-09-30T22:10:59Z frigg installed + started (install-frigg.txt; old state retained as mesh.root-2-20260930T221055Z)
+2026-09-30T22:11:04Z fulla installed + started (install-fulla.txt)
+2026-09-30T22:11:19Z saga installed + task Running (install-saga.txt; setowner → SAGA\proxenos)
+2026-09-30T22:11:27Z CLOCK STOP — all three at root-3 epoch 1, 3 members, every peer up/direct (status-e1-root3.txt):
+  frigg …97a4c0e10f4d → saga 3 ms, fulla 8; fulla …0a1ab919c2f1 → frigg 7, saga 8; saga …3b7f95f5f502 → frigg 4, fulla 6
+## Root-3 re-pair total: 21:55:07Z → 22:11:27Z = 16m20s (root-2's was 23m36s; this one had no leg-B ruling pause and a pre-staged genesis + seat scripts)
+## Splits:
+  SE failure → erase start ..................................... 2m23s (21:55:07 → 21:57:30)
+  erase → set up as NEW → Trust → Developer Mode → app install ..... 8m39s (21:57:30 → 22:06:09)
+  Create root → (wrong-request detour, refused) → genesis sign → verify  ~4m35s (22:06:09 → 22:10:44)
+  seat installs (all three) .................................... 24s   (22:10:55 → 22:11:19)
+  first status read, all direct ................................ 8s    (→ 22:11:27)

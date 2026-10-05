@@ -910,8 +910,12 @@ impl SshClient {
     /// registry holds one. The returned stream is RAW from byte 0 — the
     /// caller pumps. The dialed connection registers in the supervisor
     /// (`ConnKind::Ssh`) so the membership/ceiling sweeps govern its life;
-    /// it is never explicitly closed here (an idle survivor dies to the
-    /// untouched QUIC idle timeout and deregisters via its watcher).
+    /// it is never explicitly closed here. It is the peer's ONE cached
+    /// canonical connection, which the next open reuses, so an idle one
+    /// stays open — iroh's transport keepalive holds a reachable peer's
+    /// connection past the QUIC idle timeout (the `inference` module docs) —
+    /// bounded at one per peer, and deregisters via its watcher once it
+    /// does close.
     pub async fn open(
         &self,
         peer_device_uuid: String,

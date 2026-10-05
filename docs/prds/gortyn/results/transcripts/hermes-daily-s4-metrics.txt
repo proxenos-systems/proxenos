@@ -1,0 +1,32 @@
+# S4 host sampler (10 s): odin vLLM /metrics, the VM process, proxd on both seats, mesh conn counts
+# windows on the host clock; registered,closed = the seat's conn_registered / conn_closed log counts
+
+## A sweep+cal  08:21:38-08:31:34Z  (49 samples)
+vLLM running mean 0.47 max 2; waiting max 0; KV max 21.6%; generation tokens +37783; preemptions +0
+VM process CPU% median 22 max 1357
+mac proxd cpu%,rss_kB 0.8 57584 -> 2.3 43968; odin proxd 0.2 107488 -> 0.2 111044
+mesh conns mac 2,2 -> 223,222; odin 5,4 -> 245,244
+
+## B (fork exhaustion)  08:33:11-08:43:31Z  (50 samples)
+vLLM running mean 0.02 max 1; waiting max 0; KV max 9.9%; generation tokens +3670; preemptions +0
+VM process CPU% median 1099 max 1544
+mac proxd cpu%,rss_kB 0.9 51664 -> 0.0 52480; odin proxd 0.2 111212 -> 0.2 111252
+mesh conns mac 224,224 -> 250,250; odin 249,249 -> 296,296
+
+## B2 (event 5)  08:47:36-09:05:32Z  (89 samples)
+vLLM running mean 0.01 max 1; waiting max 0; KV max 10.2%; generation tokens +4061; preemptions +0
+VM process CPU% median 313 max 1614
+mac proxd cpu%,rss_kB 0.0 58368 -> 0.0 58496; odin proxd 0.2 111252 -> 0.2 101672
+mesh conns mac 250,250 -> 280,280; odin 304,304 -> 370,370
+
+## B3 long  09:06:52-14:27:16Z  (1546 samples)
+vLLM running mean 0.07 max 2; waiting max 0; KV max 20.3%; generation tokens +251372; preemptions +0
+VM process CPU% median 214 max 1614
+mac proxd cpu%,rss_kB 1.6 64032 -> 0.0 54224; odin proxd 0.2 101672 -> 0.3 110900
+mesh conns mac 285,285 -> 766,766; odin 380,378 -> 1491,1491
+
+## events 2-6  18:23:00-18:58:00Z  (169 samples)
+vLLM running mean 0.01 max 1; waiting max 0; KV max 10.2%; generation tokens +4575; preemptions +0
+VM process CPU% median 18 max 1147
+mac proxd cpu%,rss_kB 0.0 54880 -> 0.0 511936; odin proxd 0.3 110728 -> 0.3 110732
+mesh conns mac 766,766 -> 804,803; odin 1962,1962 -> 2069,2068

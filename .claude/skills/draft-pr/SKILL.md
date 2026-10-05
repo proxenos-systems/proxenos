@@ -4,8 +4,9 @@ description: Draft a PR description from HEAD vs a base branch, on a local/fleet
 argument-hint: [base-branch (default main)]
 disable-model-invocation: true
 ---
-Draft a pull-request description for HEAD vs the base branch `$ARGUMENTS` (if blank, use
-`main`) using the offload models, then show it to me for review. Do NOT open a PR.
+Draft a pull-request description for HEAD vs the base branch supplied with this
+invocation (default `main`) using the offload models, then show it to me for
+review. Do NOT open a PR.
 
 Run this pipeline (substitute `<base>` with the base branch; the diff goes straight to
 the model — keep it out of your context):

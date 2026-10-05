@@ -32,6 +32,10 @@ The reason: identity bolted on later always leaks. If any subsystem can produce 
 
 ## 2. No local TCP API, ever
 
+> **Scope (recorded 2026-10-01):** this principle governs the control
+> surface. The inference endpoint's loopback HTTP listener (v1.0/phase-7) is a
+> recorded, bounded exception: [ADR 0002 §Amendment](../decisions/0002-no-local-tcp-boundary.md#amendment-recorded-2026-10-01-the-host-inference-listener).
+
 The frontend exposes its IPC over Unix domain sockets (macOS/Linux) and named pipes (Windows). The daemon verifies the connecting peer's OS user via `SO_PEERCRED` or its platform equivalent. There is no `127.0.0.1` listener — not for development, not for convenience, not behind a "just for now" feature flag.
 
 This is a hard rule enforced by structure: the frontend server type does not accept a TCP bind address. It eliminates an entire class of attack (the ClawJacked pattern, where any browser tab can reach a localhost service) by making the attack physically impossible rather than gating it behind authentication.

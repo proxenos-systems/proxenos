@@ -174,9 +174,10 @@ grant signed. This is the last cheap moment.
    (it is not part of the ceremony bytes; no format change). A phone with
    no records at all skips the gate — fresh provision and total loss are
    unchanged. The verified platform-custody matrix behind the witness
-   class, and the one flow still unresolved on hardware (Finder no-erase
-   restore vs SE-key survival, drill tracked as `future/0069`), live in
-   `mesh-cert-crypto-review.md` → "Platform custody".*
+   class, and the one flow then unresolved on hardware (Finder no-erase
+   restore vs SE-key survival, drill tracked as `future/0069` — resolved
+   2026-09-30: Finder erased first and the restored SE root could not
+   sign), live in `mesh-cert-crypto-review.md` → "Platform custody".*
 
 6. **Petnames are advisory presentation state.** Human-friendly names live
    in the phone's `Baseline` as a petname map, phone-side only, rendered

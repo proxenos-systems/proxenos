@@ -324,6 +324,120 @@ ids, the entrypoint, and the prost-encoded setup `ExecutionReportProto`.
 operator surface (the `pool`/`backend` subcommand precedent; each invocation
 auto-discovers the session's `recipe_manage` capability).
 
+### A terminal on a running sandbox: `sandbox attach`
+
+`proxenos-test-client sandbox attach <sandbox>` opens the same interactive PTY
+the app's terminal pane does (tag 91), in the terminal you run it from:
+
+```
+proxenos-test-client sandbox attach hermes-fn          # a shell (/bin/sh)
+proxenos-test-client sandbox attach 3e40 --arg hermes  # a program, by id prefix
+proxenos-test-client sandbox attach hermes-fn --tmux   # start or rejoin tmux session "main"
+proxenos-test-client sandbox attach --tmux=work hermes-fn  # session "work"
+```
+
+- **The target** is a UUID, a unique UUID prefix (4+ hex characters), the
+  exact name, or the name the sandbox was launched under: the backends name a
+  sandbox `<name>-<first 8 of its id>` (`hermes-fn-8f314de0` for a
+  `hermes-fn` launch), so `hermes-fn` finds it when no sandbox is named
+  `hermes-fn` exactly and no id starts with it. More than one match lists the
+  candidates and asks for an id. Before anything else the client prints
+  `attaching to <id> (<name>)` to stderr: a short prefix or a launch name can
+  match a sandbox other than the one you meant.
+- **No capability to pass.** The client mints its own `SandboxExec`, scoped to
+  exactly that sandbox's name and bound to its own session, so it is revoked
+  when the client exits (a crashed daemon leaves it unrevoked, though no later
+  session can use it: `future/0175`); the app's pane does the same. It adds
+  no authority:
+  the session already holds the owner's `CapabilityIssue` (ADR 0007 D2), and
+  the daemon still checks that the caller owns the sandbox, then the exec
+  capability, before the mode switch. It replaces the old workaround of
+  minting a user-bound exec capability (`cap issue --binding user`), which
+  outlived the client; `--exec-cap` still takes one, and only a user-bound
+  capability can work there, since each invocation is a fresh session. Two
+  edges: the capability is scoped by NAME, so it would also cover another of
+  the same user's sandboxes with the identical name (the app's and `recipe
+  launch`'s are scoped the same way; the id suffix makes that one sandbox in
+  practice), and the client refuses to mint for a name the lattice treats as
+  a wildcard (`*`, `**`, `…/**`). That refusal is defense in depth: every
+  backend appends `-<8 hex>` to a sandbox's name, so no running sandbox can
+  carry such a name today. That the lattice reads `*` inside a name, `?` and
+  `[…]` literally, which both minting sites (this client and the app's
+  `attach.rs`) rely on, is pinned by
+  `sandbox_exec_names_are_literal_except_the_wildcards`.
+- **Each attach is a fresh process.** Closing the terminal hangs it up
+  (SIGHUP); there is no reattach (`docs/future/0019`). `--tmux` (session
+  `main`) or `--tmux=NAME` is the way around it on the macOS, Linux container
+  and Linux micro-VM tiers, whose guest images ship tmux (and `ncurses-term`):
+  closing the terminal then only detaches, and the next attach with the same
+  session rejoins the same shell. Every guest root is read-only, so the server
+  socket goes in the tier's writable tmpfs, and the client picks it from the
+  sandbox's kind. On Linux it names the server `-L proxenos-<NAME>`, so tmux
+  keeps the socket in its own `/tmp/tmux-<uid>/`, which it creates 0700 and
+  checks for owner and mode before use; that `/tmp` is the container tier's
+  OCI tmpfs (writable since #459: landlock had kept it read-only) or the
+  Firecracker guest's backend tmpfs, each at half the sandbox's memory and
+  absent from landlock's write set when the recipe mounts anything at or
+  under `/tmp`. In the AVF guest, where `/` and `/tmp` are read-only
+  (`future/0151`), it is `-S /run/proxenos-tmux-<NAME>.sock` (of the two
+  tmpfs mounts there `/run` is the writable one, `/run/proxenos` the
+  platform's). Every guest runs its execs as one uid (root), so the workload
+  shares that directory with you and can pre-create the socket a later
+  attach rejoins. The Windows
+  (HCS) guest has no tmux; `--tmux` is refused there before anything is
+  minted. The client runs `tmux -u` and sends `LANG=C.UTF-8` unless you set
+  LANG, so tmux draws UTF-8 rather than `_`. Two things change with tmux:
+  closing the terminal no longer stops what runs inside — Destroy or the wall
+  clock does — and any process in the sandbox can drive the session
+  (`send-keys`), so a pane is not isolated from the agent. Copy-mode copies
+  reach your clipboard only under `--raw-output`: tmux sends them to your
+  terminal as OSC 52, which the output filter drops.
+- **Leaving.** Type `~.` at the start of a line (as in ssh) to detach: the
+  connection closes, which hangs the program up exactly as closing the
+  terminal does (`~~` sends one `~`; only when stdin is a terminal). On every
+  exit the client resets the terminal modes a full-screen program leaves on —
+  alternate screen (only if it was left on), mouse reporting, focus events,
+  bracketed paste, kitty keyboard flags, modifyOtherKeys, cursor and keypad
+  modes, colors, an open hyperlink, the character set — before it restores
+  the line discipline, also under `--raw-output`. A SIGTERM, SIGINT, SIGHUP or
+  SIGQUIT sent to the client ends the session the same way rather than
+  leaving the terminal raw. The exit status is the program's own, 128+N if
+  signal N killed it, and 255 if the session ended without one (detached, a
+  signal, a failed connection); the printed JSON carries the reason. Piped
+  (non-terminal) input ends with a ^D, so a shell reading it exits.
+- **The output is filtered.** The sandbox's bytes reach your terminal
+  emulator, and the program writing them is untrusted. The client drops:
+  clipboard access (OSC 52, kitty's 5522); file transfer (iTerm2's OSC 1337,
+  kitty's 5113); desktop notifications (OSC 9 — ConEmu's `9;4` progress with
+  it — 99, 777); every APC, PM and SOS string, which takes kitty's graphics
+  protocol with it (it can make kitty, Ghostty, WezTerm and Konsole read a
+  HOST file by a path the sandbox names); tmux's passthrough wrapper (a DCS
+  whose final byte is `t` and body starts `mux;`, whatever parameters precede
+  it); iTerm2's tmux integration (every DCS whose final byte is `p`, which
+  takes ReGIS and DECRSTS with it); kitty's own DCS family, remote control
+  included (`@kitty-…`); C1 controls in any encoding (raw 8-bit or
+  UTF-8-encoded, e.g. `C2 9D`); and malformed UTF-8 (overlongs, stray bytes,
+  cut-off sequences), so the terminal only ever decodes well-formed text. It
+  reads escapes the way a DEC/VT500 parser does (vte, tmux, xterm): a control
+  character or DEL inside an escape cannot split one, and what is ambiguous
+  between parsers is dropped. A dropped sequence becomes ST (`ESC \`).
+  What still reaches the terminal, the same trust as `ssh` to an untrusted
+  host: titles (and a host tmux's window name), hyperlinks (OSC 8, whose text
+  can lie about its target), the working-directory report (OSC 7, which
+  steers where the terminal opens its next tab), colors, shell-integration
+  marks, CSI sequences, other DCS strings, and whatever parser bugs your
+  emulator has. Inline images need `--raw-output`, which turns the filter off.
+  The app's xterm.js pane loads no clipboard, file or image addon, so it needs
+  none.
+- Unix only (termios raw mode). It forwards `$TERM`, except Ghostty's and
+  kitty's own names, `xterm-ghostty` and `xterm-kitty`: trixie's
+  `ncurses-term` (in every Unix guest image) ships `ghostty`, `kitty` and
+  `kitty-direct` but neither `xterm-*` alias, so they are sent as
+  `xterm-256color`. `--term` sets the guest's TERM outright (`--term
+  ghostty`); `--env TERM=` cannot, because the daemon sets TERM after the
+  env. The window size is read from stdin (or the controlling terminal), so
+  `attach … | tee log` sizes the guest right.
+
 ## The seeded defaults (`claude-code`, `pi`, `opencode`)
 
 v1.0 seeds **three** brokered defaults (`proxenos-recipes/src/defaults.rs`) — the
@@ -700,15 +814,15 @@ in. The guest login is a separate grant; the host's stays as it is.
 - Toolchains install into the `harness` folder as userland — rustup (hosts
   `static.rust-lang.org`, `sh.rustup.rs`, `index.crates.io`,
   `static.crates.io`, `*.githubusercontent.com`) and pixi/conda-forge for the
-  C toolchain, `protoc`, z3, libseccomp, dbus, Python, rsync and tmux. The
-  pixi route is unverified.
-- The guest image has no tmux. Closing the terminal pane ends the running
-  `claude` (no PTY reattach, `docs/future/0019`), but the conversation
-  survives: attach again and `/resume` reopens it. What tmux would add is an
-  in-flight turn and split windows. A socket under `TMUX_TMPDIR=/harness` may
-  well work — guest root owns its virtio-fs files (`0:0 700` as created) and
-  a socket binds there — but ssh ControlMaster needs a real tmpfs
-  (`future/0151`).
+  C toolchain, `protoc`, z3, libseccomp, dbus, Python and rsync (tmux is in
+  the macOS guest image). The pixi route is unverified.
+- Closing the terminal pane ends the running `claude` (no PTY reattach,
+  `docs/future/0019`), but the conversation survives: attach again and
+  `/resume` reopens it. To keep an in-flight turn running across a closed
+  terminal, attach from the CLI with `--tmux` and run `claude` inside it
+  (§"A terminal on a running sandbox"); every Unix guest image ships tmux,
+  and on the macOS guest the client puts its socket directly in `/run`, the
+  guest's writable tmpfs (`future/0151`).
 - `remote-gate` runs from a sandbox since gortyn/phase-5
   (§"Declaring a fleet seat"). It needs a hand-written `fleet.env` and a
   staged `rsync` (`future/0163`), and it PASSED `fast` from AVF to odin-dev
@@ -1323,6 +1437,147 @@ reasons the validation surfaced rather than answered:
 
 Hermes is expected to be a major integration, so how to seed it is designed
 first: [`future/0152`](../future/0152-seeding-a-harness-that-releases-faster-than-proxd.md).
+
+### Daily use: Flash-Next and a Rust toolchain (2026-10)
+
+The setup the hermes-daily prove-out ran for five sessions, ending in a
+5 h 20 min unattended run of 9 mutation gates
+([`docs/prds/gortyn/results/hermes-daily.md`](../prds/gortyn/results/hermes-daily.md)).
+AVF tier on mac-dev, inference on odin's `qwen3.8-flash-next-vllm` over the
+mesh, proxd 0.28.2, Hermes v0.21.4. Where it differs from the demo setup
+above, this subsection is the one that was measured.
+
+**Register, then edit in the app.**
+
+```console
+proxenos-test-client recipe register --name hermes-fn --harness hermes \
+  --model qwen3.8-flash-next-vllm --tier virtualized
+```
+
+The CLI sets the model and nothing else this setup needs, so the rest is app
+edits, and each save mints a new recipe id
+([`future/0142`](../future/0142-recipe-authoring-is-split-and-each-save-discards-the-others-fields.md));
+never re-register from the CLI after them.
+- **Limits:** 16 vCPU and 32 GiB (the 2 vCPU / 4 GiB default is too small to
+  build). `wall_time` per use: 4 h for a working day, 12 h for an
+  unattended run, which the force-stop counts from create
+  ([`future/0143`](../future/0143-wall-time-force-stops-a-vm-counted-from-create.md)).
+- **Egress:** the six install hosts above, plus `static.rust-lang.org`,
+  `index.crates.io` and `static.crates.io` for Rust, and `mcp.exa.ai` for web
+  search. Nothing else was needed. Every fresh `hermes` also tries
+  `models.dev`, `hermes-agent.nousresearch.com` and
+  `raw.githubusercontent.com`; they stay denied, harmlessly. DuckDuckGo
+  stays off (below).
+- **Env:** `TMPDIR=/run` and `LANG=C.UTF-8`. `/run` is the guest tmpfs, where
+  Hermes's `execute_code` can bind its socket (it fails EINVAL on the virtio-fs
+  `/harness`); it is also noexec, 3.2 GiB, and root bypasses file modes there
+  ([`future/0151`](../future/0151-the-avf-guest-has-no-writable-tmpfs-for-sockets.md)).
+  `LANG` fixes third-party tests that assume a UTF-8 locale.
+
+**Hermes config**, set once with `hermes config set` in the guest; it lives in
+`/harness/.hermes/config.yaml` and survives relaunches:
+- `delegation.max_concurrent_children`: 8 for inference-only children, 2 when
+  the children build (builds, not inference, set the pace);
+- `delegation.oneshot_max_children: 0` for fan-out under `hermes -z`, which
+  otherwise caps a whole session at 2 children; and
+  `delegation.max_iterations: 500` for long tasks;
+- `auxiliary.{compression,title_generation,background_review}.provider: main`;
+- `updates.check: false`, and
+  `agent.disabled_toolsets: [vision, image_gen, browser, tts]` (the model is
+  served language-only, and the browser needs Node);
+- `web.backend: exa`: keyless, one host. The autodetected ddgs backend races
+  every search engine, and on a narrow egress list a denied engine ends the
+  race before the allowed one answers;
+- the panoptest MCP server, written into the file by hand (`hermes mcp add`
+  is interactive):
+
+```yaml
+mcp_servers:
+  panoptest:
+    command: /harness/.local/bin/panoptest
+    args: [mcp]
+    env:
+      HTTPS_PROXY: ${HTTPS_PROXY}
+      HTTP_PROXY: ${HTTP_PROXY}
+      NO_PROXY: ${NO_PROXY}
+    timeout: 1800
+```
+
+  The `env` block is load-bearing: Hermes hands a stdio MCP server only a
+  short allow-list of variables, so without it cargo inside a panoptest run
+  has no route out. Check with `hermes mcp test panoptest`.
+
+**The toolchain**, a userland install under `/harness`, once per harness
+folder. The guest image has no C linker
+([`future/0200`](../future/0200-the-avf-guest-has-no-dev-toolchain.md)), so zig
+from PyPI stands in. The stages `rustup`, `zig`, `wire` and `wrap-o1` of
+`tools/hermes-daily/s2.sh` are the reproducible form:
+1. `rustup-init -y --profile minimal` from `static.rust-lang.org`; rustup's
+   homes default from `HOME=/harness`. Add `rustup component add rustfmt
+   clippy` if the agent formats or lints.
+2. `ziglang` into its own venv with Hermes's uv (`/harness/.hermes/bin/uv`).
+3. A `/harness/bin/zigcc` wrapper that drops `-Wl,--fix-cortex-a53-843419`,
+   `-Wl,-O1` and `--target=*`, and maps `-lgcc_s` to `-lunwind`; plus a
+   `zigar`.
+4. `/harness/.cargo/config.toml` sets the target's `linker` and `[env]` `CC`
+   and `AR`; symlinks in `/harness/.local/bin` (first on the recipe's PATH)
+   expose `cargo`, `rustc`, `rustup` and `panoptest`. No recipe env is needed.
+5. `cargo install --locked cargo-nextest@0.9.137 cargo-mutants@27.1.0` (the
+   versions panoptest's fixtures pin) as needed.
+
+Traps: never `sed -i` a script on virtio-fs (the replacement lands mode
+0600); a cargo target dir on `/run` fails (noexec); cargo-mutants needs
+`TMPDIR` on `/harness` (it copies the tree and builds there); guest exec is
+root, so tests that expect a permission error fail; the TUI's terminal may
+lack `/harness/.cargo/bin` on PATH. It builds C dependencies (zstd, libgit2,
+mlua) and a 426-crate workspace; code that needs glibc-only symbols does not
+link.
+
+**The serving seat's budget.** odin's backend runs at `--concurrency-budget
+16`, matching vLLM's `--max-num-seqs 16`. Past about 12 agent-shaped requests
+vLLM's KV state saturates: TTFT p95 rose from 4.0 s at 12 to 15.8 s at 16,
+for 17% more throughput, and the overflow waits inside vLLM instead of
+failing. Past the budget, requests fail with a 502
+([`future/0199`](../future/0199-a-backend-budget-refuses-and-its-queue-depth-is-descriptive.md)).
+A daily Hermes never came close: its fan-outs never had more than 2
+requests running. A
+budget change is `backend remove` then `backend register`, with about 25 s
+of failed routing between.
+
+**Streaming and thinking.** Leave `model.streaming` on: in 64 probe
+requests (52 on the host path, 12 in the guest) no tool call leaked into
+text (upstream #72901). Leave thinking on: with it off on the host path, the
+model made only one of two requested tool calls in 3 of 13 two-tool prompts
+(the guest's 12 all passed). S3 and S4 ran at `reasoning_effort: medium`.
+
+**Known limits** (each measured in the record):
+- an app quit or a closed pane ends Hermes, and a turn in flight is lost;
+  `/resume <id>` restores the conversation, and the CLI's `sandbox attach
+  --tmux` keeps the session
+  ([`future/0019`](../future/0019-pty-reattach-after-disconnect.md)); the app
+  quit leaves an idle VM holding its full allocation
+  ([`future/0073`](../future/0073-session-bound-network-policy-outlives-nothing.md));
+- a model restart on the serving seat answers 404, not 503, and Hermes gives
+  up on a 404, so a vLLM restart ends the run
+  ([`future/0194`](../future/0194-a-restarting-backend-answers-404-not-503.md));
+- a fork bomb in the guest can't be recovered short of a destroy
+  ([`future/0195`](../future/0195-the-avf-guest-has-no-pids-limit.md),
+  [`future/0192`](../future/0192-sandbox-pid-1-never-reaps-adopted-orphans.md));
+  `tools/hermes-daily/s4-watchdog.py` turns it into a fast failed launch;
+- after a `wall_time` stop or a destroy, an exec reply reads `internal error`
+  ([`future/0196`](../future/0196-an-exec-after-a-stop-reads-internal-error.md));
+- a proxd restart kills every AVF VM and nothing resumes it; the harness
+  folder, the toolchain and Hermes's sessions survive, so a relaunch picks
+  up the files but not the work
+  ([`future/0201`](../future/0201-an-avf-vm-dies-with-proxd-and-nothing-resumes-it.md));
+  the app then needs a restart to reconnect
+  ([`future/0197`](../future/0197-the-app-does-not-reconnect-after-a-proxd-restart.md));
+- the guest clock falls behind across a host sleep
+  ([`future/0198`](../future/0198-the-guest-clock-is-not-resynced-after-a-host-sleep.md));
+- the app asks for both folders on every launch
+  ([`future/0141`](../future/0141-a-recipe-launch-asks-for-two-folders.md));
+- a killed mutants run leaves its tree copy in `$TMPDIR`; clear
+  `/harness/mutants-tmp` after a stop.
 
 ## Guest images
 

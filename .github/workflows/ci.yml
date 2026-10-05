@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue's run of an entry. checks_requested is the only type.
+  merge_group:
+    types: [checks_requested]
 
 # CI only reads the tree. (tracker.yml, which writes issues, declares its own.)
 permissions:
@@ -51,47 +54,148 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # THROWAWAY — remove at the go-public merge-queue milestone (see
-  # docs/release-engineering-followups.md). Skips the redundant CI run on the
-  # post-merge push to `main` when the merge introduced nothing beyond the PR
-  # head CI just tested. A GitHub merge commit's 2nd parent (^2) IS that PR head,
-  # and git trees are content-addressed, so tree(merge) == tree(^2) means `main`
-  # did not diverge in the interim (no other PR merged in between) — the PR's
-  # green run already covers this exact tree. If another PR DID merge in between,
-  # the merged tree differs and we run. pull_request events always run. A merge
-  # queue's `merge_group` run supersedes this entirely — hence temporary.
+  # Decides whether the lanes behind it run. Pull requests and merge-queue
+  # entries always run them. A push to main re-tests a tree CI may already
+  # have passed, so preflight skips the lanes when it can prove that:
+  #   (a) the merge queue tested this exact commit: a `merge_group` run of
+  #       ci.yml for this head SHA whose LATEST `ci-gate` succeeded. Only that
+  #       job's verdict counts: an earlier green attempt can be overturned by a
+  #       re-run, and a run that merely exists proves nothing.
+  #   (b) the push is a 2-parent merge whose tree equals its 2nd parent's (the
+  #       PR head). Trees are content-addressed, so main did not diverge since
+  #       the PR's green run; an interim merge changes the tree and runs.
+  # Anything else runs. An API error warns and falls through to (b): it can
+  # never authorize a skip itself, and the queue's run may simply not be
+  # visible yet. Kept rather than deleted when the queue arrived
+  # (docs/release-engineering-followups.md): `push: main` still carries the
+  # bundle producers, and (b) still serves a direct merge with the queue off.
+  # ci-gate turns a failed or missing `run` output into a red, so a broken
+  # preflight cannot pass by skipping everything.
   preflight:
     runs-on: ubuntu-latest
+    # Job-level permissions replace the workflow's, so contents is restated.
+    permissions:
+      contents: read
+      actions: read # the merge_group run + jobs lookup in (a)
+    env:
+      GH_TOKEN: ${{ github.token }}
     outputs:
       run: ${{ steps.decide.outputs.run }}
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 2 # the merge commit + both parents (need ^2's tree)
-      - id: decide
+          # push: the merge commit + both parents (need ^2's tree). A PR or
+          # queue entry: all of history, which the scan below must prove it read.
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 0 }}
+      - name: No push-skip directive in what will land
+        # GitHub honours `[skip ci]` and its siblings, and a `skip-checks: true`
+        # trailer, on the push to main but not on merge_group. A commit that
+        # carries one could pass the queue and then suppress main's push run,
+        # and with it the bundle producers a release close is judged on
+        # (tools/release/verify-close.sh). So it never lands. In the queue the
+        # scan is every commit the entry brings, base_sha..HEAD, all parents,
+        # the queue's own merge commit included: a preceding entry used as the
+        # base passed this same gate. On a PR it is the PR's commits plus its
+        # title, which becomes the merge message; that is an early refusal,
+        # since a title edit fires no PR run. Over-matching costs a reword.
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" != "push" ]; then
-            echo "pull_request (or non-push) — run."
-            echo "run=true" >>"$GITHUB_OUTPUT"; exit 0
+          fail() { echo "::error::$1"; exit 1; }
+          carries() {
+            local status=0
+            grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks:[[:space:]]*true' <<<"$1" || status=$?
+            [ "$status" -le 1 ] || fail "grep failed with status $status"
+            return "$status"
+          }
+          case "$EVENT" in pull_request | merge_group) ;; *) fail "no directive scan defined for $EVENT" ;; esac
+          # A shallow history can omit a commit and still list the rest.
+          [ "$(git rev-parse --is-shallow-repository)" = false ] || fail "shallow checkout: the scan cannot prove it read every commit"
+          for end in "$BASE" "$HEAD_SHA"; do
+            [ -n "$end" ] || fail "the $EVENT payload has no base or head SHA"
+            git rev-parse -q --verify "$end^{commit}" >/dev/null || fail "$end is not a commit in this checkout"
+          done
+          if [ "$EVENT" = merge_group ]; then
+            git merge-base --is-ancestor "$BASE" "$HEAD_SHA" || fail "queue base $BASE is not an ancestor of $HEAD_SHA"
           fi
-          sha="${{ github.sha }}"
-          nparents=$(( $(git rev-list --parents -n1 "$sha" | wc -w) - 1 ))
-          if [ "$nparents" -ne 2 ]; then
-            echo "Not a 2-parent merge (nparents=$nparents) — direct/squash/octopus push, run."
-            echo "run=true" >>"$GITHUB_OUTPUT"; exit 0
+          commits="$(git rev-list "$BASE..$HEAD_SHA")"
+          found=0 scanned=0
+          while IFS= read -r commit; do
+            [ -n "$commit" ] || continue
+            scanned=$((scanned + 1))
+            message="$(git log -1 --format=%B "$commit")"
+            if carries "$message"; then echo "::error::commit $commit carries a push-skip directive"; found=1; fi
+          done <<<"$commits"
+          if [ "$EVENT" = pull_request ] && carries "$TITLE"; then
+            echo "::error::the PR title carries a push-skip directive"; found=1
           fi
-          if [ "$(git rev-parse "$sha^{tree}")" = "$(git rev-parse "$sha^2^{tree}")" ]; then
-            echo "Merge tree == tested PR-head tree — skipping the redundant post-merge run."
-            echo "run=false" >>"$GITHUB_OUTPUT"
+          [ "$found" -eq 0 ] || fail "remove it before this lands: retitle (then push, for a fresh run), or replay the change as new commits on a branch from current main"
+          echo "no push-skip directive in $scanned commit(s) of $BASE..$HEAD_SHA${TITLE:+ or the PR title}"
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          decide() { echo "$2"; echo "run=$1" >>"$GITHUB_OUTPUT"; exit 0; }
+          [ "$EVENT" = push ] || decide true "$EVENT — run."
+
+          # (a) The queue's verdict on this commit.
+          if ! runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$SHA&per_page=100")"; then
+            echo "::warning::cannot list merge_group runs for $SHA"
+          elif ! ids="$(jq -r --arg sha "$SHA" '.workflow_runs[]
+                | select(.path == ".github/workflows/ci.yml" and .event == "merge_group" and .head_sha == $sha)
+                # Missing attempts must not compare equal to missing job metadata.
+                | if ([.id, .run_attempt] | all(
+                    if type == "number" then . > 0 and . == floor else false end))
+                  then "\(.id) \(.run_attempt)"
+                  else error("invalid merge_group run id or attempt") end' <<<"$runs")"; then
+            echo "::warning::unparseable merge_group run list for $SHA"
           else
-            echo "Merge integrated interim changes — running."
-            echo "run=true" >>"$GITHUB_OUTPUT"
+            while read -r id attempt; do
+              [ -n "$id" ] || continue
+              if ! jobs="$(gh api "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100")"; then
+                echo "::warning::cannot list the jobs of merge_group run $id"
+                continue
+              fi
+              status=0
+              jq -e --argjson id "$id" --argjson attempt "$attempt" '
+                [.jobs[] | select(.name == "ci-gate")]
+                | length == 1 and .[0].conclusion == "success"
+                  and .[0].run_id == $id and .[0].run_attempt == $attempt' <<<"$jobs" >/dev/null || status=$?
+              case "$status" in
+                0) decide false "merge_group run $id passed ci-gate on $SHA — the queue tested this commit; skipping." ;;
+                1) echo "merge_group run $id: its latest ci-gate is not a success" ;;
+                *) echo "::warning::unparseable jobs for merge_group run $id" ;;
+              esac
+            done <<<"$ids"
           fi
+          echo "no green merge_group run for $SHA — falling through to the tree check."
+
+          # (b) The PR head's tree.
+          line="$(git rev-list --parents -n1 "$SHA")"
+          read -r -a commits <<<"$line"
+          [ "${#commits[@]}" -eq 3 ] || decide true "Not a 2-parent merge ($(( ${#commits[@]} - 1 )) parents) — direct/squash/octopus push, run."
+          if [ "$(git rev-parse "$SHA^{tree}")" = "$(git rev-parse "$SHA^2^{tree}")" ]; then
+            decide false "Merge tree == tested PR-head tree — skipping the redundant post-merge run."
+          fi
+          decide true "Merge integrated interim changes — running."
 
   linux:
-    needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    # guest-image-firecracker feeds the self-hosted Firecracker live step this
+    # commit's guest. `!cancelled()` keeps the lane running when that image
+    # build fails, and its last step then FAILS naming it: `linux` is a
+    # required check and the image job is not, and a job skipped by a failed
+    # `needs` reports success — so without both, a PR that breaks the guest
+    # build would merge green and then break main's proxd-artifact-linux.
+    needs: [preflight, guest-image-firecracker]
+    if: ${{ !cancelled() && needs.preflight.outputs.run == 'true' }}
     # One repo variable is the whole failover lever. Unset (the default) routes
     # here exactly as before; set to the self-hosted label it routes to frigg,
     # and unsetting it reverts instantly with no deploy. Every self-hosted
@@ -157,6 +261,11 @@ jobs:
       # is meant to avoid, and it would evict every other cache in the repo.
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
+        with:
+          # A queue entry's cache scope is restored by nothing but a retry of
+          # that entry, and the repo sits near its 10 GB cache budget: queue
+          # runs restore main's entries and write none.
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
@@ -252,16 +361,27 @@ jobs:
             echo "::error::the no-mesh proxd graph contains iroh — the opt-out silently regained the mesh stack"; exit 1
           fi
           echo "no-mesh opt-out holds: refusal arm clippy-clean + tested; graph iroh-free."
+      - name: Fetch this commit's Firecracker guest image (self-hosted only)
+        if: runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: firecracker-guest-image
+          path: ${{ runner.temp }}/fc-guest
       - name: test (firecracker live tier, self-hosted only)
         # A COVERAGE GAIN, not a speedup. Hosted runners expose no /dev/kvm, so
         # byzantion/8.x's micro-VM tier is structurally unrunnable there and has
         # only ever been exercised on a devbox. Bare metal with /dev/kvm makes it
         # a first-class CI lane: measured 5 tests in 11.3s on frigg.
         #
-        # The artifact paths come from the RUNNER's environment (the host's
-        # toolchain env file exports PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,
-        # GUEST_ROOTDISK}), so this workflow names no host-specific path and a
-        # runner without them simply reports and skips.
+        # The GUEST is this commit's: guest-image-firecracker built it and the
+        # step above fetched it. The tests boot two plain files, so the archive
+        # is unpacked ONCE into RUNNER_TEMP (the runner's disk, emptied per
+        # job) and deleted on exit. The VMM is the one the Linux bundle ships:
+        # assets/firecracker-vmm/fetch.sh fetches the same pinned, sha256-
+        # checked release into the same directory. The runner env file's
+        # PROXENOS_FIRECRACKER_{BINARY,GUEST_KERNEL,GUEST_ROOTDISK} are
+        # overridden here, never read; a runner without read-write /dev/kvm
+        # reports and skips.
         #
         # PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE is deliberately NOT set.
         # Setting it makes every proxd-spawning test unpack a ~540 MB guest into
@@ -273,14 +393,41 @@ jobs:
         if: runner.environment == 'self-hosted'
         env:
           PROXENOS_LIVE_FIRECRACKER_TESTS: "1"
+          FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
         run: |
-          if [ ! -x "${PROXENOS_FIRECRACKER_BINARY:-}" ] \
-            || [ ! -f "${PROXENOS_FIRECRACKER_GUEST_KERNEL:-}" ] \
-            || [ ! -f "${PROXENOS_FIRECRACKER_GUEST_ROOTDISK:-}" ]; then
-            echo "::notice::Firecracker artifacts absent on this runner; skipping the live micro-VM tier."
+          set -euo pipefail
+          if [ "$FC_GUEST_RESULT" != success ]; then
+            echo "::notice::no Firecracker guest from this commit (guest-image-firecracker: ${FC_GUEST_RESULT}); the live tier cannot run. The 'Require this commit's Firecracker guest image' step fails the lane."
             exit 0
           fi
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "::notice::/dev/kvm is not read-write on this runner; skipping the live micro-VM tier."
+            exit 0
+          fi
+          dir="${RUNNER_TEMP}/fc-guest"
+          trap 'rm -rf "$dir"' EXIT
+          assets/firecracker-vmm/fetch.sh "$dir/vmm"
+          export PROXENOS_FIRECRACKER_BINARY="$dir/vmm/firecracker"
+          archive="$dir/proxenos-firecracker-guest.tar.zst"
+          [ -s "$archive" ] || { echo "::error::guest archive missing or empty: $archive"; exit 1; }
+          zstd -dc "$archive" | tar -C "$dir" -xf - vmlinux rootdisk.ext4
+          rm -f "$archive"
+          export PROXENOS_FIRECRACKER_GUEST_KERNEL="$dir/vmlinux"
+          export PROXENOS_FIRECRACKER_GUEST_ROOTDISK="$dir/rootdisk.ext4"
+          sha256sum "$PROXENOS_FIRECRACKER_BINARY" "$PROXENOS_FIRECRACKER_GUEST_KERNEL" "$PROXENOS_FIRECRACKER_GUEST_ROOTDISK"
           cargo nextest run -p proxenos-sandbox --profile ci -E 'test(/^firecracker::live_/)'
+      - name: Require this commit's Firecracker guest image
+        # On every runner, hosted fallback included, and last, so the rest of
+        # the lane has already reported. See the job header for why the
+        # required `linux` check must carry the image build's result.
+        env:
+          FC_GUEST_RESULT: ${{ needs.guest-image-firecracker.result }}
+        run: |
+          if [ "$FC_GUEST_RESULT" != success ]; then
+            echo "::error::guest-image-firecracker did not succeed (${FC_GUEST_RESULT}): this commit cannot build the Firecracker guest that the Linux proxd bundle embeds."
+            exit 1
+          fi
+          echo "guest-image-firecracker: success"
       - name: Report build-cache disk usage
         # Report only, never delete: eviction is a host concern (a daily
         # cargo-sweep timer), because a cleanup step here would add latency to
@@ -342,6 +489,8 @@ jobs:
       # runner the warm in-tree target/ IS the cache.
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install cargo-nextest
         # Hosted only: a PR job must not mutate a persistent box's tool set.
         # The self-hosted runner preprovisions cargo-nextest (homelab-iac),
@@ -536,6 +685,8 @@ jobs:
       # the cache.
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install cargo-nextest
         # Hosted only: a PR job must not mutate a persistent box's tool set.
         # The self-hosted runner preprovisions cargo-nextest (homelab-iac),
@@ -688,7 +839,11 @@ jobs:
 
   app:
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    # Unlike the other lanes, also on every push to main, skip or not: these
+    # cheap hosted lanes are what keeps main's rust-cache entries warm for the
+    # PRs and queue entries that restore them. A failed preflight still skips
+    # them (the implicit success() guard), and ci-gate goes red on it.
+    if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     # Control-plane app frontend (v1.0/8.3): the ts-rs codegen drift
     # check, type-check, and a production build. (The dependency audit —
     # `bun audit` — runs in the scheduled advisories lane.) Runs on
@@ -713,6 +868,8 @@ jobs:
           rustup show active-toolchain
           rustc -vV
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
       - name: ts-rs codegen drift check
@@ -723,7 +880,7 @@ jobs:
           git diff --exit-code src/lib/bindings
           # `git diff` misses a binding the export wrote that was never committed.
           untracked="$(git ls-files --others --exclude-standard -- src/lib/bindings)"
-          [ -z "$untracked" ] || { printf 'untracked binding: %s\n' $untracked; exit 1; }
+          [ -z "$untracked" ] || { while IFS= read -r f; do echo "untracked binding: $f"; done <<<"$untracked"; exit 1; }
       - name: Type-check (svelte-check + tsc)
         run: bun run check
       - name: Production build
@@ -790,6 +947,8 @@ jobs:
         run: scripts/ci-app-exec.sh bash -c 'set -e; rustup --version; rustup show active-toolchain || rustup toolchain install; rustup show active-toolchain; rustc -vV'
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - uses: oven-sh/setup-bun@v2
         if: runner.environment == 'github-hosted'
         with:
@@ -861,10 +1020,153 @@ jobs:
           if-no-files-found: error
 
   # DRIFT CONTRACT: .github/workflows/branch-bundles.yml carries dispatch-
-  # triggered COPIES of the five producer jobs below (this one through
-  # proxd-artifact-windows). A change to any of them must be mirrored there;
-  # its header enumerates the deliberate deltas (no ref gates, NO attestation,
-  # cache-read-only, 7-day retention, branch-flavored summaries).
+  # triggered COPIES of the six producer jobs below (guest-image-firecracker
+  # through proxd-artifact-windows). A change to any of them must be mirrored
+  # there; its header enumerates the deliberate deltas (no ref gates, NO
+  # attestation, cache-read-only, 7-day retention, branch-flavored summaries).
+  guest-image-firecracker:
+    # Build the Firecracker micro-VM guest (ELF vmlinux + read-only ext4
+    # rootdisk) from THIS commit, for two consumers:
+    #   1. proxd-artifact-linux embeds it through the
+    #      PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE hatch, so a seat installed
+    #      from the bundle offers the micro-VM tier — the parity the macOS and
+    #      Windows producers already have with their guests. Before this job
+    #      every Linux bundle embedded the empty placeholder and the tier came
+    #      up ABSENT on bundle-installed seats.
+    #   2. the self-hosted `linux` lane's Firecracker live step boots its two
+    #      files, so the live tier tests the guest this commit builds, not the
+    #      runner-local copies that went stale whenever the guest changed.
+    #
+    # Unlike the main-only guest-image-{macos,windows}, this runs on EVERY
+    # pull_request and push: consumer 2 is a PR lane. Like them it has NO
+    # `needs: preflight` (preflight skips the normal-merge case, and a skipped
+    # image would skip the bundle). HOSTED: the image ends up inside an
+    # attested bundle, so it is never built on the self-hosted pool that runs
+    # unreviewed PR code (proxd-artifact-linux's security call). x86_64 only
+    # (aarch64-linux is docs/future/0051).
+    #
+    # The kernel cache is the guest-image-windows design with two deltas,
+    # both because this job also runs PR code: (a) only `main` SAVES (a PR run
+    # restores main's entry and never writes shared cache state — the
+    # branch-bundles delta 3 rule); (b) there is NO gh-cache-delete eviction,
+    # so the job's token never carries actions:write. Eviction is instead made
+    # unnecessary for the realistic case: the doc-baseline sha is IN the key,
+    # so re-capturing the baseline moves the key rather than leaving a
+    # mismatched entry behind. A restore that still mismatches (corruption, a
+    # poisoned entry) is dropped and rebuilt, never shipped, and the warning
+    # names the key for the operator to delete.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      # The doc-baseline vmlinux sha-256 (docs/build/base-image.md, "Firecracker
+      # guest kernel"). The kernel cache below is keyed on it, verifies every
+      # restore against it, and gates every save on it. A kernel repin updates
+      # this constant, branch-bundles.yml's and release.yml's copies, and the
+      # doc baseline in the same commit.
+      FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Restore the kernel cache (vmlinux)
+        # The kernel's true inputs all live in two files: build-kernel.sh
+        # holds the version default, the tarball sha256, the digest-pinned
+        # build container and the CONFIG delta (there is no patch set);
+        # build.sh passes KERNEL_VERSION through. build.sh phase [5/6] skips
+        # the kernel build whenever $OUT_DIR/vmlinux exists — the restore IS
+        # the integration; the rootdisk/entrypoint half rebuilds every run,
+        # so nothing workspace-derived can go stale. No restore-keys: another
+        # script version's kernel is never an acceptable fallback.
+        id: kernel-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/guest/vmlinux
+          key: fcguest-kernel-${{ runner.os }}-${{ env.FCGUEST_VMLINUX_SHA256 }}-${{ hashFiles('assets/firecracker-guest/build-kernel.sh', 'assets/firecracker-guest/build.sh') }}
+      - name: Verify the restored vmlinux against the doc baseline
+        if: steps.kernel-cache.outputs.cache-hit == 'true'
+        env:
+          KERNEL_CACHE_KEY: ${{ steps.kernel-cache.outputs.cache-primary-key }}
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
+            echo "restored vmlinux matches the doc-baseline sha"
+          else
+            echo "::warning::restored vmlinux does not match FCGUEST_VMLINUX_SHA256; rebuilding from source. The entry is bad: delete it with 'gh cache delete ${KERNEL_CACHE_KEY}'"
+            rm -f "${OUT_DIR}/vmlinux"
+          fi
+      - name: Rust toolchain (rust-toolchain.toml)
+        # x86_64-unknown-linux-musl comes from rust-toolchain.toml's target
+        # list; the kernel builds inside the digest-pinned trixie container.
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install zstd + protoc
+        # Same rationale as guest-image-macos: the entrypoint pulls
+        # proxenos-proto (build.rs needs protoc), the archive packs with
+        # zstd.
+        run: sudo apt-get update && sudo apt-get install -y zstd protobuf-compiler
+      - name: Build the guest image
+        id: build
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          if [ -f "$OUT_DIR/vmlinux" ]; then kernel_cached=true; else kernel_cached=false; fi
+          start=$(date +%s)
+          assets/firecracker-guest/build.sh
+          echo "seconds=$(( $(date +%s) - start ))" >>"$GITHUB_OUTPUT"
+          echo "kernel_cached=$kernel_cached" >>"$GITHUB_OUTPUT"
+      - name: Gate the kernel cache save on the doc baseline
+        # main only, and only a freshly built kernel (a miss, or the mismatch
+        # drop above): caching a drifted build (the unpinned apt toolchain
+        # moved) would enshrine the wrong expectation — a loud every-run
+        # rebuild is the honest state until the pin is reconciled. The
+        # artifact ships either way.
+        id: kernel-fresh
+        if: github.ref == 'refs/heads/main' && steps.build.outputs.kernel_cached != 'true'
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+        run: |
+          if echo "${FCGUEST_VMLINUX_SHA256}  ${OUT_DIR}/vmlinux" | sha256sum -c; then
+            echo "cacheable=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::warning::freshly built vmlinux does not match FCGUEST_VMLINUX_SHA256; not caching it (reconcile the pin with docs/build/base-image.md)"
+            echo "cacheable=false" >>"$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.kernel-fresh.outputs.cacheable == 'true'
+        with:
+          path: ${{ runner.temp }}/guest/vmlinux
+          key: ${{ steps.kernel-cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: firecracker-guest-image
+          path: ${{ runner.temp }}/guest/proxenos-firecracker-guest.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+      - name: Summary
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          SECONDS_TAKEN: ${{ steps.build.outputs.seconds }}
+          KERNEL_CACHED: ${{ steps.build.outputs.kernel_cached }}
+        run: |
+          img="$OUT_DIR/proxenos-firecracker-guest.tar.zst"
+          {
+            echo "### Firecracker guest image"
+            echo
+            echo '| | |'
+            echo '|---|---|'
+            echo "| archive sha256 | \`$(sha256sum "$img" | cut -d' ' -f1)\` |"
+            echo "| archive size | $(stat -c %s "$img") bytes |"
+            echo "| vmlinux sha256 | \`$(sha256sum "$OUT_DIR/vmlinux" | cut -d' ' -f1)\` |"
+            echo "| rootdisk sha256 | \`$(sha256sum "$OUT_DIR/rootdisk.ext4" | cut -d' ' -f1)\` |"
+            echo "| kernel from cache | ${KERNEL_CACHED} |"
+            echo "| build.sh wall | ${SECONDS_TAKEN}s |"
+          } >>"$GITHUB_STEP_SUMMARY"
+
   proxd-artifact-linux:
     # Publish a standalone `proxd` bundle a seat installs with no toolchain and
     # no checkout (docs/future/0028; tools/selfhost/selfhost `update --from`).
@@ -905,7 +1207,14 @@ jobs:
     # the merge tree equals the tested PR head — the normal merge case, and
     # correct for TESTS, which already ran. Publishing is not redundant: skip it
     # and the merge produces no bundle at all. Gate on the ref alone.
+    #
+    # The Firecracker guest comes from guest-image-firecracker (this commit's
+    # build) and the pinned `firecracker` VMM rides beside proxd
+    # (assets/firecracker-vmm/fetch.sh; ADR 0023 decision 7, as built
+    # 2026-10-01), so the bundle offers the micro-VM tier on any seat with
+    # read-write /dev/kvm.
     if: github.ref == 'refs/heads/main'
+    needs: guest-image-firecracker
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     permissions:
@@ -938,7 +1247,24 @@ jobs:
         uses: taiki-e/install-action@a2a5f6e99e1a31540baa0468acfa302cff0f359f # v2
         with:
           tool: protoc
-      - name: Build proxd + proxenos-test-client + proxenos-ssh (release, real base image)
+      - name: Fetch the real Firecracker guest image
+        # Without it build.rs embeds the empty placeholder and every seat
+        # installing this bundle comes up with the micro-VM tier ABSENT — the
+        # silent capability downgrade the macOS/Windows producers refuse.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: firecracker-guest-image
+          path: ${{ runner.temp }}/guest
+      - name: Point the prebuilt hatch at the image
+        # -s, not -f: an EMPTY file is exactly the degraded hatch this step
+        # exists to avoid, so refuse it as loudly as a missing one. This job
+        # runs no tests, so the job-wide export cannot reach the ENOSPC trap
+        # (every proxd-spawning test unpacking the guest into /tmp).
+        run: |
+          img="${RUNNER_TEMP}/guest/proxenos-firecracker-guest.tar.zst"
+          [ -s "$img" ] || { echo "guest image artifact missing or empty: $img"; exit 1; }
+          echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Build proxd + proxenos-test-client + proxenos-ssh (release, real base image + Firecracker guest)
         # No PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the REAL base image
         # via Docker (preinstalled here), so the published proxd can create
         # sandboxes. Zstd level stays at build.sh's default 12 (~7s) — level 22
@@ -950,6 +1276,12 @@ jobs:
         # without it installs a daemon with NO backend registered and reports
         # success. Green-by-skip is the failure mode this lane must not have.
         run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
+      - name: Fetch the pinned Firecracker VMM
+        # The bundle carries the VMM beside proxd (ADR 0023 decision 7, as
+        # built 2026-10-01): fetch.sh downloads the upstream release, refuses
+        # it unless the tarball and binary match the sha256 pins in the
+        # script, and never extracts the jailer.
+        run: assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
         # gitignored, and an ignored directory survives `git clean -ffd` — so on
@@ -964,6 +1296,7 @@ jobs:
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh \
+            --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
@@ -997,6 +1330,8 @@ jobs:
             echo "| bundle | \`$(basename "$bundle")\` |"
             echo "| sha256 | \`$(cat "${bundle}.sha256")\` |"
             echo "| size | $(du -h "$bundle" | cut -f1) |"
+            echo "| firecracker guest sha256 | \`$(sha256sum "$PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE" | cut -d' ' -f1)\` |"
+            echo "| firecracker VMM | $(sed -n 's/^FC_VERSION=//p' "${RUNNER_TEMP}/fc-vmm/component.env"), sha256 \`$(sed -n 's/^FC_BIN_SHA256=//p' "${RUNNER_TEMP}/fc-vmm/component.env")\` |"
             echo "| commit | \`${{ github.sha }}\` |"
             echo "| rustc | \`$(rustc -V)\` |"
             echo
@@ -1004,6 +1339,8 @@ jobs:
             echo '```'
             echo 'selfhost update --from latest'
             echo '```'
+            echo
+            echo 'The bundle carries the pinned firecracker VMM beside proxd; the micro-VM tier also needs read-write /dev/kvm on the seat (docs/build/base-image.md).'
           } >>"$GITHUB_STEP_SUMMARY"
 
   guest-image-macos:
@@ -1422,7 +1759,8 @@ jobs:
 
   license:
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    # On every push to main too: see app's guard.
+    if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1502,6 +1840,8 @@ jobs:
           rustup show active-toolchain
           rustc -vV
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: ZDR dependency guard (proxenos-mesh + proxenos-agora)
         # byzantion/5.4 (ADR 0020 layer 1): the crates hosting the
         # coordinator serving half take NO proxenos-store/proxenos-audit
@@ -1567,7 +1907,8 @@ jobs:
     # entitlementd deploys on Linux, and the dep graph is pure Rust (no
     # protoc/libz3 — proxenos-mesh-cert has no build.rs).
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    # On every push to main too: see app's guard.
+    if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1580,6 +1921,7 @@ jobs:
           rustc -vV
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
           workspaces: ee
       - name: fmt
         run: cargo fmt --manifest-path ee/Cargo.toml --all -- --check
@@ -1638,6 +1980,8 @@ jobs:
     # throwaway repos under a tempdir, running-script-guard starts real
     # `bash` processes, and the .githooks/commit-msg fixtures ride along
     # (same fail-silent argument: a broken commit-msg hook rejects nothing).
+    # scripts/ci-gate-table.py rides here for the same reason: a ci-gate that
+    # wrongly passes is silent until the run it should have stopped merges.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -1649,8 +1993,14 @@ jobs:
         run: python3 .claude/hooks/git-destructive-guard.py --test
       - name: running-script-guard self-test
         run: python3 .claude/hooks/running-script-guard.py --test
+      - name: Codex guard adapter and shared skill discovery
+        run: python3 .codex/hooks/test_pre_tool_use.py
+      - name: Codex installed-parser comparison (reports SKIP without a native binary)
+        run: python3 .codex/hooks/test_patch_parser.py
       - name: commit-msg hook self-test
         run: .githooks/commit-msg --test
+      - name: ci-gate table (scripts/ci-gate-table.py)
+        run: python3 scripts/ci-gate-table.py
 
   fuzz:
     # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):
@@ -1672,8 +2022,10 @@ jobs:
     # filter is git, not a third-party action: on pull_request the checkout
     # is refs/pull/N/merge (parents: the base tip, the PR head), so
     # HEAD^1..HEAD is exactly the PR's changes against its base; on push it is
-    # `github.event.before`..HEAD, the whole push. Anything the filter cannot
-    # resolve RUNS — it skips only when it can prove no relevant path changed.
+    # `github.event.before`..HEAD, the whole push; on merge_group it is the
+    # queue's base_sha..HEAD, the entry's cumulative changes. Anything the
+    # filter cannot resolve RUNS — it skips only when it can prove no relevant
+    # path changed.
     #
     # ASan is cargo-fuzz's default on x86_64 Linux and was verified on this
     # job's first run. Should ASan on the hosted image ever prove trouble, the
@@ -1691,6 +2043,8 @@ jobs:
       - id: filter
         name: Change filter (the fuzz lane's paths)
         shell: bash
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           # Include the broker's local dependency graph and inherited Cargo
@@ -1709,6 +2063,13 @@ jobs:
               base="${{ github.event.before }}"
               case "$base" in ''|0000000000000000000000000000000000000000) decide true "no before-sha (a new ref)" ;; esac
               git fetch -q --no-tags --depth=1 origin "$base" || decide true "before-sha $base is not fetchable" ;;
+            merge_group)
+              # The payload's base, which need not be HEAD^1 (a preceding entry,
+              # or an older main) nor already in this depth-2 checkout.
+              base="$BASE_SHA"
+              [ -n "$base" ] || decide true "no merge_group base_sha"
+              git rev-parse -q --verify "$base^{commit}" >/dev/null ||
+                git fetch -q --no-tags --depth=1 origin "$base" || decide true "merge_group base $base is not fetchable" ;;
             *) decide true "event ${{ github.event_name }}" ;;
           esac
           if git diff --quiet "$base" HEAD -- "${paths[@]}"; then
@@ -1746,6 +2107,7 @@ jobs:
         #
         if: steps.filter.outputs.run == 'true'
         with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
           workspaces: crates/proxenos-ssh-agent-broker/fuzz -> target
           key: fuzz-${{ steps.nightly.outputs.nightly }}-cargo-fuzz-${{ steps.nightly.outputs.cargo_fuzz }}
       - name: cargo-fuzz (the pinned version)
@@ -1782,3 +2144,51 @@ jobs:
           name: fuzz-artifacts-${{ github.run_id }}
           path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
           if-no-files-found: ignore
+
+  ci-gate:
+    # The one check a merge waits on. A required check that is SKIPPED counts
+    # as passing, so requiring the lanes themselves lets a failed or missing
+    # preflight output skip every lane and still merge green; this job runs
+    # under `always()` and turns that into a red. It also keeps the required
+    # set in one place: a new job joins `needs` here, and
+    # scripts/ci-gate-table.py fails when one is missing.
+    #
+    # The bundle producers stay out (main-only, 60-90 min timeouts): a PR or
+    # queue entry never runs them, and verify-close.sh judges them on the push
+    # run instead.
+    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verdict over every gate job
+        # Every lane must succeed with preflight's `run` exactly "true". The one
+        # exception is preflight's own skip of a post-merge push to main
+        # (`run` exactly "false"), where the queue or the PR already tested the
+        # tree: there the lanes behind preflight may be skipped, never failed or
+        # cancelled. preflight, the guest image, and the three cache lanes that
+        # run on every main push (app, license, ee) still have to succeed.
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
+            ["linux", "macos", "windows", "linux-app-build", "docs-tracker", "agent-hooks",
+             "fuzz"] as $may_skip
+            | .preflight.outputs.run as $run
+            | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
+            | [ if $run == "true" or $run == "false" then empty
+                else "preflight run output is \($run | tojson), not \"true\" or \"false\"" end,
+                if $run == "false" and ($push_skip | not)
+                then "run=false skips lanes only on a push to main, not \($event) on \($ref)" else empty end,
+                (to_entries[] | select(.value.result != "success")
+                  | select(($push_skip and .value.result == "skipped" and (.key | IN($may_skip[]))) | not)
+                  | "\(.key): \(.value.result)")
+              ] | .[]' <<<"$NEEDS")"
+          if [ -n "$reasons" ]; then
+            while IFS= read -r reason; do echo "::error::ci-gate: $reason"; done <<<"$reasons"
+            exit 1
+          fi
+          echo "ci-gate: green ($EVENT on $REF)"

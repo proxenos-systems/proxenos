@@ -905,15 +905,13 @@ async fn main() -> anyhow::Result<()> {
             // cannot reserve all of its shares refuses `unavailable`. Raise the
             // soft limit toward that budget before constructing the tier.
             proxenos_sandbox::backend::raise_nofile_soft_limit();
-            let fc_binary: std::path::PathBuf = std::env::var_os("PROXENOS_FIRECRACKER_BINARY")
-                .map(std::path::PathBuf::from)
-                .or_else(|| {
-                    launch
-                        .firecracker_binary
-                        .as_ref()
-                        .map(std::path::PathBuf::from)
-                })
-                .unwrap_or_else(|| std::path::PathBuf::from("firecracker"));
+            // env ▸ config.toml ▸ the VMM a Linux bundle ships beside this
+            // binary ▸ PATH (ADR 0023 decision 7, as built 2026-10-01).
+            let fc_binary = config::resolve_firecracker_binary(
+                std::env::var_os("PROXENOS_FIRECRACKER_BINARY"),
+                launch.firecracker_binary.as_deref(),
+                config::firecracker_beside_exe(),
+            );
             // Guest artifacts come from the embedded, digest-pinned image
             // (byzantion/8.2), unpacked above via
             // `firecracker_guest_image::unpack_if_needed`. There is no runtime

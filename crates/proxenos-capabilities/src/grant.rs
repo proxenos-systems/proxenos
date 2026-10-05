@@ -1033,4 +1033,47 @@ mod tests {
         // The legal case one character longer, for contrast.
         assert!(pattern_is_subset("/foo/x", "/foo/**"));
     }
+
+    /// A `SandboxExec` minted over one sandbox's exact name must cover that
+    /// name and no other. Two minting sites rely on this lattice reading
+    /// every glob form except the wildcards literally: the test client's
+    /// `sandbox attach` (`name_is_wildcard` in
+    /// `crates/proxenos-test-client/src/main.rs` refuses to mint for `*`,
+    /// `**`, `/**` and a `…/**` suffix) and the app's terminal pane
+    /// (`app/src-tauri/src/attach.rs`, which mints over the name with no
+    /// check at all). If `glob_pattern_is_subset` ever learns `*` inside a
+    /// name, `?` or `[…]`, both sites must learn it in the same change; this
+    /// test fails first.
+    #[test]
+    fn sandbox_exec_names_are_literal_except_the_wildcards() {
+        let covers = |held: &str, name: &str| {
+            CapabilityGrant::SandboxExec {
+                sandbox_patterns: vec![name.into()],
+            }
+            .is_at_most_as_permissive_as(&CapabilityGrant::SandboxExec {
+                sandbox_patterns: vec![held.into()],
+            })
+        };
+        for (held, other) in [
+            ("a*b", "axb"),
+            ("a*b", "ab"),
+            ("builder-*x", "builder-1x"),
+            ("hermes-*", "hermes-fn-8f314de0"),
+            ("?", "x"),
+            ("h?rmes", "hermes"),
+            ("[ab]", "a"),
+            ("[a-z]x", "bx"),
+            ("{a,b}", "a"),
+        ] {
+            assert!(covers(held, held), "{held:?} must cover itself");
+            assert!(
+                !covers(held, other),
+                "{held:?} covers {other:?}: the lattice now reads it as a glob"
+            );
+        }
+        // The forms the test client refuses to mint for DO cover others.
+        for (held, other) in [("*", "x"), ("**", "x"), ("/**", "x"), ("a/**", "a/b")] {
+            assert!(covers(held, other), "{held:?} no longer covers {other:?}");
+        }
+    }
 }

@@ -1,0 +1,10 @@
+You have the panoptest MCP tools. Do exactly these steps, in order:
+
+1. Call the panoptest start_run tool with suite "self-tests" and root "/workspace/panoptest".
+2. From its reply, note the run_id and the value of context.root_source.
+3. Call the panoptest run_status tool with that run_id only. If state is "running", run `sleep 10` with the terminal tool, then call run_status again. Repeat until state is no longer "running".
+4. Reply with exactly these four lines and nothing else:
+run_id: <the run_id>
+root_source: <the value from step 2>
+verdict: <record.verdict.kind from the last run_status>
+counts: <record.verdict.counts from the last run_status, as JSON>

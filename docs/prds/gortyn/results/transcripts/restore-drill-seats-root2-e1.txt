@@ -1,0 +1,228 @@
+## 2026-09-30T20:12:56Z frigg
+{
+  "coordinator": {
+    "connections": [],
+    "served_epoch": 1,
+    "serving": false
+  },
+  "device_uuid": "a6607db3-066a-4cfe-b718-b76e4c157739",
+  "enabled": true,
+  "endpoint_id": "8f346143235f2b955d2060413bfd39b8269e0f0c1e397a14fdec90e54703b79d",
+  "installed_epoch": 1,
+  "key_binding": {
+    "installed_words": "lake-queen-oxygen-pluto-uranus-virginia-mississippi-lion",
+    "live_words": "lake-queen-oxygen-pluto-uranus-virginia-mississippi-lion",
+    "rotation_pending": false
+  },
+  "last_host_resume": null,
+  "members": [
+    {
+      "capability_pubkey": "35ba3e3976034c74a41d1d8ef97f52bfacaf4fb011feac666b4d04455daa340f",
+      "device_uuid": "a6607db3-066a-4cfe-b718-b76e4c157739",
+      "endpoint_id": "8f346143235f2b955d2060413bfd39b8269e0f0c1e397a14fdec90e54703b79d",
+      "key_binding_words": "lake-queen-oxygen-pluto-uranus-virginia-mississippi-lion",
+      "not_after": "2026-10-30T20:10:50Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "14ea1fb3c5bc2bcaca18486be6c511180721cd0c2164821e7e7194d2f838d91d",
+      "device_uuid": "5e733f00-b4df-498b-b0e5-5a004d7c474a",
+      "endpoint_id": "a307e7f0e21853f1e80dea9c063b57755766b02acaf09d2cda686362dad36dd4",
+      "key_binding_words": "carbon-nebraska-arkansas-nebraska-carpet-november-music-sierra",
+      "not_after": "2026-10-30T20:10:50Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "16a3098367e4bb1c2f9d72c3ff86f4fab10b62e3be63194436318ceb6de90cd3",
+      "device_uuid": "7fde52b1-3eed-4f76-a484-a18f9741fed0",
+      "endpoint_id": "e35c6ae53e8af4c130cf3e6d64845170dd31a77d1660941d470db98ff9eeda8f",
+      "key_binding_words": "six-don-apart-echo-fillet-chicken-six-oven",
+      "not_after": "2026-10-30T20:10:50Z",
+      "user_id": "operator"
+    }
+  ],
+  "peers": [
+    {
+      "advertises_inference": false,
+      "device_uuid": "5e733f00-b4df-498b-b0e5-5a004d7c474a",
+      "endpoint_id": "a307e7f0e21853f1e80dea9c063b57755766b02acaf09d2cda686362dad36dd4",
+      "gone_reason": null,
+      "last_transition_at": "2026-09-30T20:12:30.816524799Z",
+      "path_kind": "direct",
+      "presence": "up",
+      "relay_url": null,
+      "rtt_ms": 10
+    },
+    {
+      "advertises_inference": false,
+      "device_uuid": "7fde52b1-3eed-4f76-a484-a18f9741fed0",
+      "endpoint_id": "e35c6ae53e8af4c130cf3e6d64845170dd31a77d1660941d470db98ff9eeda8f",
+      "gone_reason": null,
+      "last_transition_at": "2026-09-30T20:12:27.242850607Z",
+      "path_kind": "direct",
+      "presence": "up",
+      "relay_url": null,
+      "rtt_ms": 4
+    }
+  ],
+  "relays": {
+    "authorized": [],
+    "bootstrap": [],
+    "bootstrap_active": false,
+    "effective": [],
+    "selection": null,
+    "staged_rebind": false
+  }
+}
+## 2026-09-30T20:12:57Z fulla
+{
+  "coordinator": {
+    "connections": [],
+    "served_epoch": 1,
+    "serving": false
+  },
+  "device_uuid": "5e733f00-b4df-498b-b0e5-5a004d7c474a",
+  "enabled": true,
+  "endpoint_id": "a307e7f0e21853f1e80dea9c063b57755766b02acaf09d2cda686362dad36dd4",
+  "installed_epoch": 1,
+  "key_binding": {
+    "installed_words": "carbon-nebraska-arkansas-nebraska-carpet-november-music-sierra",
+    "live_words": "carbon-nebraska-arkansas-nebraska-carpet-november-music-sierra",
+    "rotation_pending": false
+  },
+  "last_host_resume": null,
+  "members": [
+    {
+      "capability_pubkey": "35ba3e3976034c74a41d1d8ef97f52bfacaf4fb011feac666b4d04455daa340f",
+      "device_uuid": "a6607db3-066a-4cfe-b718-b76e4c157739",
+      "endpoint_id": "8f346143235f2b955d2060413bfd39b8269e0f0c1e397a14fdec90e54703b79d",
+      "key_binding_words": "lake-queen-oxygen-pluto-uranus-virginia-mississippi-lion",
+      "not_after": "2026-10-30T20:10:50Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "14ea1fb3c5bc2bcaca18486be6c511180721cd0c2164821e7e7194d2f838d91d",
+      "device_uuid": "5e733f00-b4df-498b-b0e5-5a004d7c474a",
+      "endpoint_id": "a307e7f0e21853f1e80dea9c063b57755766b02acaf09d2cda686362dad36dd4",
+      "key_binding_words": "carbon-nebraska-arkansas-nebraska-carpet-november-music-sierra",
+      "not_after": "2026-10-30T20:10:50Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "16a3098367e4bb1c2f9d72c3ff86f4fab10b62e3be63194436318ceb6de90cd3",
+      "device_uuid": "7fde52b1-3eed-4f76-a484-a18f9741fed0",
+      "endpoint_id": "e35c6ae53e8af4c130cf3e6d64845170dd31a77d1660941d470db98ff9eeda8f",
+      "key_binding_words": "six-don-apart-echo-fillet-chicken-six-oven",
+      "not_after": "2026-10-30T20:10:50Z",
+      "user_id": "operator"
+    }
+  ],
+  "peers": [
+    {
+      "advertises_inference": false,
+      "device_uuid": "7fde52b1-3eed-4f76-a484-a18f9741fed0",
+      "endpoint_id": "e35c6ae53e8af4c130cf3e6d64845170dd31a77d1660941d470db98ff9eeda8f",
+      "gone_reason": null,
+      "last_transition_at": "2026-09-30T20:12:33.299645Z",
+      "path_kind": "direct",
+      "presence": "up",
+      "relay_url": null,
+      "rtt_ms": 11
+    },
+    {
+      "advertises_inference": false,
+      "device_uuid": "a6607db3-066a-4cfe-b718-b76e4c157739",
+      "endpoint_id": "8f346143235f2b955d2060413bfd39b8269e0f0c1e397a14fdec90e54703b79d",
+      "gone_reason": null,
+      "last_transition_at": "2026-09-30T20:12:30.78632Z",
+      "path_kind": "direct",
+      "presence": "up",
+      "relay_url": null,
+      "rtt_ms": 11
+    }
+  ],
+  "relays": {
+    "authorized": [],
+    "bootstrap": [],
+    "bootstrap_active": false,
+    "effective": [],
+    "selection": null,
+    "staged_rebind": false
+  }
+}
+## 2026-09-30T20:12:57Z saga
+{
+  "coordinator": {
+    "connections": [],
+    "served_epoch": 1,
+    "serving": false
+  },
+  "device_uuid": "7fde52b1-3eed-4f76-a484-a18f9741fed0",
+  "enabled": true,
+  "endpoint_id": "e35c6ae53e8af4c130cf3e6d64845170dd31a77d1660941d470db98ff9eeda8f",
+  "installed_epoch": 1,
+  "key_binding": {
+    "installed_words": "six-don-apart-echo-fillet-chicken-six-oven",
+    "live_words": "six-don-apart-echo-fillet-chicken-six-oven",
+    "rotation_pending": false
+  },
+  "last_host_resume": null,
+  "members": [
+    {
+      "capability_pubkey": "35ba3e3976034c74a41d1d8ef97f52bfacaf4fb011feac666b4d04455daa340f",
+      "device_uuid": "a6607db3-066a-4cfe-b718-b76e4c157739",
+      "endpoint_id": "8f346143235f2b955d2060413bfd39b8269e0f0c1e397a14fdec90e54703b79d",
+      "key_binding_words": "lake-queen-oxygen-pluto-uranus-virginia-mississippi-lion",
+      "not_after": "2026-10-30T20:10:50Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "14ea1fb3c5bc2bcaca18486be6c511180721cd0c2164821e7e7194d2f838d91d",
+      "device_uuid": "5e733f00-b4df-498b-b0e5-5a004d7c474a",
+      "endpoint_id": "a307e7f0e21853f1e80dea9c063b57755766b02acaf09d2cda686362dad36dd4",
+      "key_binding_words": "carbon-nebraska-arkansas-nebraska-carpet-november-music-sierra",
+      "not_after": "2026-10-30T20:10:50Z",
+      "user_id": "operator"
+    },
+    {
+      "capability_pubkey": "16a3098367e4bb1c2f9d72c3ff86f4fab10b62e3be63194436318ceb6de90cd3",
+      "device_uuid": "7fde52b1-3eed-4f76-a484-a18f9741fed0",
+      "endpoint_id": "e35c6ae53e8af4c130cf3e6d64845170dd31a77d1660941d470db98ff9eeda8f",
+      "key_binding_words": "six-don-apart-echo-fillet-chicken-six-oven",
+      "not_after": "2026-10-30T20:10:50Z",
+      "user_id": "operator"
+    }
+  ],
+  "peers": [
+    {
+      "advertises_inference": false,
+      "device_uuid": "5e733f00-b4df-498b-b0e5-5a004d7c474a",
+      "endpoint_id": "a307e7f0e21853f1e80dea9c063b57755766b02acaf09d2cda686362dad36dd4",
+      "gone_reason": null,
+      "last_transition_at": "2026-09-30T20:12:46.338519Z",
+      "path_kind": "direct",
+      "presence": "up",
+      "relay_url": null,
+      "rtt_ms": 9
+    },
+    {
+      "advertises_inference": false,
+      "device_uuid": "a6607db3-066a-4cfe-b718-b76e4c157739",
+      "endpoint_id": "8f346143235f2b955d2060413bfd39b8269e0f0c1e397a14fdec90e54703b79d",
+      "gone_reason": null,
+      "last_transition_at": "2026-09-30T20:12:46.9880929Z",
+      "path_kind": "direct",
+      "presence": "up",
+      "relay_url": null,
+      "rtt_ms": 5
+    }
+  ],
+  "relays": {
+    "authorized": [],
+    "bootstrap": [],
+    "bootstrap_active": false,
+    "effective": [],
+    "selection": null,
+    "staged_rebind": false
+  }
+}

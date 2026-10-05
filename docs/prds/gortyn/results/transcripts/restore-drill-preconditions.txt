@@ -1,0 +1,17 @@
+# S2 preconditions — 2026-09-30T19:06:20Z
+## Claude-read
+Mac: macOS 27.0 (26A428); Finder 27.0
+Xcode: Xcode 27.0 Build version 27A266a 
+iPad (devicectl): iPad Air 11-inch (M2) (iPad14,8), available (paired) [UDID removed]
+App sha: 12e10882 (worktree .claude/worktrees/ipad-root re-created at S2; ios/ == origin/main 0d5667f5)
+Composer: main checkout spikes/iroh-mesh/target/debug/mesh-root (built 2026-09-30 11:35 PDT from f66da8aa; spikes/ identical at 12e10882)
+Test mesh N (installed_epoch, fleet status): frigg 2, fulla 2, saga 2 (seats-t0-*.txt, 19:05Z)
+Test mesh G (grant seq): 1 — installed grant-set.bin sha 4f485360… on all three; frigg journal + saga proxd.log grant_set_installed seq=1
+snapshot.bin sha f46a769b… on all three; all peer paths direct/up
+## Operator-confirmed (pending)
+Find My: OFF (operator, 2026-09-30T19:09:35Z)
+Passcode set: yes (operator)
+Touch ID enrolled: yes (operator)
+iPadOS version: 27.0.1 (operator)
+App shows fingerprint 1452 40df 682a 7602 and last-signed epoch 2: yes (operator)
+iCloud backup: the operator took one BEFORE the drill (pre-S2, epoch 2); not used by any leg. Trap: decline it at the re-pair's set-up-as-new.

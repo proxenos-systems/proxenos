@@ -1,0 +1,513 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# Predict a merge-queue wave before enqueueing it: build, locally, the trees
+# the queue would build, then lint and gate the final one.
+#
+#   tools/fleet/wave-preview [--gate remote|local|both|none] [--stop-on-conflict]
+#                            [--keep] [--replay --base SHA] <pr>[=SHA]...
+#
+# PR order is the intended enqueue order. The model is the queue at group size
+# 1: entry k is merged onto main + the kept entries 1..k-1. Any textual
+# conflict means the queue will eject that PR (GitHub cannot build its
+# merge-group commit); the class only decides whether the preview keeps the PR
+# in the tree so the gate still sees its code:
+#   clean       merged with no conflict.
+#   MECHANICAL  every conflicted file is either a docs/{future,decisions}/README.md
+#               whose conflict hunks all sit inside the tracker:index block
+#               (resolved by `tracker.mjs index`), or CHANGELOG.md whose every
+#               diff3 hunk has an EMPTY base (both sides added: resolved by a
+#               preview-only union, ours then theirs). Kept.
+#   EJECTED     anything else: `merge --abort`, file list reported, NOT GATED —
+#               its semantic conflicts stay unknown until it takes main. The
+#               tool never tries a trial resolution of a real conflict.
+#
+# Live mode (the default) reads each PR with `gh pr view` (OPEN, base main,
+# not a draft), fetches origin/main + refs/pull/N/head, pins every head, and
+# checks again at the end that no head moved. `<pr>=SHA` in live mode is the
+# approved head: a different current head is refused. `--replay` is for
+# merged history: it needs `--base` and `=SHA` on every PR, makes no PR-state
+# checks or fetches, and requires each SHA to exist locally.
+#
+# The preview runs in a detached worktree under .claude/worktrees/
+# (wave-preview-<UTC>-<pid>; an existing path is refused). Merges run hooks
+# (never --no-verify) and are local only: nothing is pushed, and the only gh
+# calls are the two `gh pr view` reads. Then, on the final tree:
+# `tracker.mjs lint` + `evidence.mjs validate` (the docs-tracker pair) and the
+# gate, `FLEET_SYNC_ROOT=<worktree> tools/fleet/remote-gate fast` by default,
+# run from this checkout so its gitignored fleet.env is found.
+#
+# Exit: 0 green · 1 lint or gate red (beats 75 and 3) · 75 the fleet box was
+# busy (passed through; beats 3) · 3 a conflict predicted · 2 usage, a refused
+# PR (draft, not OPEN, not based on main, head moved), or a merge that failed
+# without a conflict. On 0 or 3 the worktree is removed with `git worktree remove`
+# unless --keep (exit 3 prints each MECHANICAL step commit as `git show <sha>`);
+# every other exit keeps it and prints its path.
+#
+# Before any merge, refuse configured merge drivers and attributes outside
+# default/-merge, text and binary in the base or any pinned head (also union).
+#
+# Test seams: WAVE_PREVIEW_REMOTE_GATE replaces the remote-gate command (the
+# hermetic table records FLEET_SYNC_ROOT + args without ssh);
+# WAVE_PREVIEW_WORKTREE fixes the worktree path. See tools/fleet/README.md.
+set -euo pipefail
+# An inherited GIT_DIR (a hook's) would outrank every -C below.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_root="$(cd "${here}/../.." && pwd -P)"
+
+INDEX_BEGIN='<!-- tracker:index:begin -->'
+INDEX_END='<!-- tracker:index:end -->'
+NOT_GATED='NOT GATED — semantic conflicts unknown until it takes main'
+
+usage_line='usage: wave-preview [--gate remote|local|both|none] [--stop-on-conflict] [--keep] [--replay --base SHA] <pr>[=SHA]...'
+usage() { echo "wave-preview: $*" >&2; echo "$usage_line" >&2; exit 2; }
+refuse() { echo "wave-preview: $*" >&2; exit 2; }
+say() { printf '>> %s\n' "$*"; }
+
+gate=remote stop=0 keep=0 replay=0 base_arg=""
+prs=() pins=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --gate)
+      [ $# -ge 2 ] || usage "--gate needs a value"
+      case "$2" in remote|local|both|none) gate="$2" ;; *) usage "unknown --gate '$2'" ;; esac
+      shift 2 ;;
+    --stop-on-conflict) stop=1; shift ;;
+    --keep) keep=1; shift ;;
+    --replay) replay=1; shift ;;
+    --base)
+      [ $# -ge 2 ] || usage "--base needs a SHA"
+      base_arg="$2"; shift 2 ;;
+    -h|--help) echo "$usage_line"; exit 0 ;;
+    -*) usage "unknown option '$1'" ;;
+    *)
+      n="${1%%=*}" pin=""
+      case "$1" in *=*) pin="$(printf '%s' "${1#*=}" | tr 'A-F' 'a-f')" ;; esac
+      [[ "$n" =~ ^[1-9][0-9]*$ ]] || usage "'$1' is not <pr>[=SHA]"
+      if [[ "$1" == *=* ]] && ! [[ "$pin" =~ ^[0-9a-f]{7,40}$ ]]; then
+        usage "'$1': the pin must be 7-40 hex digits"
+      fi
+      for seen in ${prs[@]+"${prs[@]}"}; do [ "$seen" != "$n" ] || usage "#$n is listed twice"; done
+      prs+=("$n"); pins+=("$pin"); shift ;;
+  esac
+done
+[ "${#prs[@]}" -gt 0 ] || usage "no PRs given"
+if [ "$replay" = 1 ]; then
+  [ -n "$base_arg" ] || usage "--replay needs --base SHA"
+  [[ "$base_arg" =~ ^[0-9a-fA-F]{7,40}$ ]] || usage "--base must be 7-40 hex digits"
+  base_arg="$(printf '%s' "$base_arg" | tr 'A-F' 'a-f')"
+  for i in "${!prs[@]}"; do
+    [ -n "${pins[$i]}" ] || usage "--replay needs <pr>=SHA on every PR (#${prs[$i]} is unpinned)"
+  done
+else
+  [ -z "$base_arg" ] || usage "--base needs --replay (live mode pins origin/main)"
+fi
+
+rg() { git -C "$repo_root" "$@"; }
+heads=() titles=()
+if [ "$replay" = 1 ]; then
+  mode=REPLAY
+  base="$(rg rev-parse --verify --quiet "${base_arg}^{commit}")" \
+    || refuse "--base ${base_arg} is not a commit in this clone (fetch it first)"
+  case "$base" in "$base_arg"*) ;; *) refuse "--base ${base_arg} is a ref, not a commit SHA" ;; esac
+  for i in "${!prs[@]}"; do
+    h="$(rg rev-parse --verify --quiet "${pins[$i]}^{commit}")" \
+      || refuse "#${prs[$i]}=${pins[$i]} is not a commit in this clone (fetch it first)"
+    case "$h" in "${pins[$i]}"*) ;; *) refuse "#${prs[$i]}=${pins[$i]} is a ref, not a commit SHA" ;; esac
+    heads+=("$h"); titles+=("")
+  done
+  base_from="--base"
+else
+  mode=LIVE
+  refspecs=("+refs/heads/main:refs/remotes/origin/main")
+  for i in "${!prs[@]}"; do
+    n="${prs[$i]}"
+    line="$(cd "$repo_root" && gh pr view "$n" --json state,isDraft,baseRefName,headRefOid,title \
+      --jq '[.state, (.isDraft|tostring), .baseRefName, .headRefOid, .title] | @tsv')" \
+      || refuse "cannot read PR #$n with gh"
+    IFS=$'\t' read -r state draft baseref head title <<<"$line"
+    [ "$state" = OPEN ] || refuse "#$n is ${state:-unreadable}, not OPEN"
+    [ "$draft" != true ] || refuse "#$n is a draft: a draft cannot be merged, so it cannot be enqueued"
+    [ "$baseref" = main ] || refuse "#$n is based on '${baseref}', not main"
+    case "$head" in "${pins[$i]}"*) ;; *)
+      refuse "#$n's head is ${head:0:12}, not the approved ${pins[$i]} — it moved since approval" ;;
+    esac
+    heads+=("$head"); titles+=("$title")
+    refspecs+=("refs/pull/$n/head")
+  done
+  rg fetch -q origin "${refspecs[@]}" || refuse "git fetch origin failed"
+  for i in "${!prs[@]}"; do
+    rg cat-file -e "${heads[$i]}^{commit}" 2>/dev/null \
+      || refuse "#${prs[$i]}'s head ${heads[$i]:0:12} is not in refs/pull/${prs[$i]}/head yet (gh is ahead of the ref); retry"
+    if [ -n "${pins[$i]}" ]; then
+      approved="$(rg rev-parse --verify --quiet "${pins[$i]}^{commit}" 2>/dev/null)" \
+        || refuse "#${prs[$i]}=${pins[$i]} is not an unambiguous commit SHA in this clone"
+      case "$approved" in "${pins[$i]}"*) ;; *) refuse "#${prs[$i]}=${pins[$i]} is a ref, not a commit SHA" ;; esac
+      [ "$approved" = "${heads[$i]}" ] \
+        || refuse "#${prs[$i]}'s head is ${heads[$i]:0:12}, not the approved ${approved:0:12} — it moved since approval"
+    fi
+  done
+  base="$(rg rev-parse --verify "origin/main^{commit}")"
+  base_from="origin/main"
+fi
+
+wt="${WAVE_PREVIEW_WORKTREE:-${repo_root}/.claude/worktrees/wave-preview-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+if [ -e "$wt" ] || [ -L "$wt" ]; then refuse "refusing: ${wt} already exists"; fi
+mkdir -p "$(dirname "$wt")"
+rg worktree add -q --detach "$wt" "$base"
+wt="$(cd "$wt" && pwd -P)"
+trap 'echo "wave-preview: interrupted; worktree kept at ${wt}" >&2; exit 130' INT TERM HUP
+g() { git -C "$wt" "$@"; }
+say "${mode} preview of ${#prs[@]} PR(s) onto ${base:0:12} (${base_from}) in ${wt}"
+
+# Refuse merge behavior the queue cannot reproduce, before merging even the
+# first PR. Query in the preview so worktree config and conditional includes
+# have exactly the context used by the merges below.
+merge_config_status=0
+merge_config="$(g config --includes --show-origin --show-scope --name-only \
+  --get-regexp '^merge\..*\.driver$' 2>&1)" || merge_config_status=$?
+case "$merge_config_status" in
+  0)
+    printf '%s\n' "$merge_config" | sed 's/^/  | /' >&2
+    refuse "configured merge driver(s) are unsupported; worktree kept at ${wt}" ;;
+  1) ;;
+  *)
+    printf '%s\n' "$merge_config" >&2
+    refuse "cannot inspect merge driver configuration; worktree kept at ${wt}" ;;
+esac
+
+# The default driver is selected when merge is unspecified; union here is
+# just as unsafe as merge=union in an attributes file.
+default_status=0
+default_driver="$(g config --get merge.default 2>&1)" || default_status=$?
+case "$default_status" in
+  0)
+    case "$default_driver" in
+      ""|text|binary) ;;
+      *) refuse "merge.default=${default_driver} selects an unsupported merge driver; worktree kept at ${wt}" ;;
+    esac ;;
+  1) ;;
+  *) refuse "cannot inspect merge.default: ${default_driver}; worktree kept at ${wt}" ;;
+esac
+
+# Resolve tree attributes separately from local overrides: info/attributes
+# must not hide a forbidden rule committed in a head. This bare view only
+# reads shared objects; it never changes the merge worktree's configuration.
+attr_gitdir="$(mktemp -d "${TMPDIR:-/tmp}/wave-preview-attrs.XXXXXX")"
+trap 'find "$attr_gitdir" -depth -delete' EXIT
+git init -q --bare --template= --object-format="$(g rev-parse --show-object-format)" "$attr_gitdir" \
+  || refuse "cannot create attribute reader; worktree kept at ${wt}"
+g rev-parse --path-format=absolute --git-path objects >"$attr_gitdir/objects/info/alternates"
+trees=("$base" "${heads[@]}")
+for tree in "${trees[@]}"; do
+  # Use paths from the whole wave: a head's attribute rule can select a file
+  # introduced by another PR, even though it is absent in that head's tree.
+  g ls-tree -r -t -z --name-only "$tree" >>"$attr_gitdir/paths" \
+    || refuse "cannot list ${tree:0:12}; worktree kept at ${wt}"
+done
+
+check_merge_attributes() { # tree, report label, git command + options
+  local tree="$1" label="$2" findings; shift 2
+  if ! findings="$("$@" check-attr --source="$tree" -z --stdin merge <"$attr_gitdir/paths" |
+    node -e '
+      const chunks = [];
+      process.stdin.on("data", b => chunks.push(b));
+      process.stdin.on("end", () => {
+        const fields = Buffer.concat(chunks).toString("utf8").split("\0");
+        if (fields.pop() !== "" || fields.length % 3 !== 0) throw Error("malformed attribute output");
+        const allowed = new Set(["unspecified", "unset", "text", "binary"]), bad = new Set();
+        for (let i = 0; i < fields.length; i += 3) {
+          if (fields[i + 1] !== "merge") throw Error("unexpected attribute output");
+          if (!allowed.has(fields[i + 2])) bad.add(JSON.stringify(fields[i]) + " merge=" + JSON.stringify(fields[i + 2]));
+        }
+        for (const finding of bad) console.log(finding);
+        process.exitCode = bad.size ? 1 : 0;
+      });')"; then
+    [ -z "$findings" ] || printf '%s\n' "$findings" | sed 's/^/  | /' >&2
+    refuse "${label}: unsupported merge attribute(s) or attribute read failed; worktree kept at ${wt}"
+  fi
+}
+for i in "${!trees[@]}"; do
+  tree="${trees[$i]}"
+  if [ "$i" = 0 ]; then label="base ${tree:0:12}"
+  else j=$((i - 1)); label="#${prs[$j]} ${tree:0:12}"; fi
+  check_merge_attributes "$tree" "$label (tree attributes)" \
+    env GIT_ATTR_NOSYSTEM=1 git --git-dir="$attr_gitdir" -c core.attributesFile=/dev/null
+  check_merge_attributes "$tree" "$label (preview attributes)" git -C "$wt"
+done
+find "$attr_gitdir" -depth -delete
+trap - EXIT
+say "merge policy: checked configuration and base + ${#heads[@]} pinned head tree(s)"
+
+# Parse complete diff3 hunks before trusting the block bounds. Literal or
+# non-default markers are ambiguous, so refuse them rather than resolve prose.
+index_only() {
+  awk -v B="$INDEX_BEGIN" -v E="$INDEX_END" '
+    { line = $0; sub(/\r$/, "", line) }
+    line == B { nb++; bl = NR }
+    line == E { ne++; el = NR }
+    line ~ /^<<<<<<<( |$)/ {
+      if (st != 0) bad = 1
+      st = 1; nh++; if (!first) first = NR; next
+    }
+    line ~ /^\|\|\|\|\|\|\|( |$)/ { if (st != 1) bad = 1; st = 2; next }
+    line == "=======" { if (st != 2) bad = 1; st = 3; next }
+    line ~ /^>>>>>>>( |$)/ { if (st != 3) bad = 1; st = 0; last = NR; next }
+    line ~ /^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)/ { bad = 1 }
+    END { exit !(nb == 1 && ne == 1 && nh > 0 && st == 0 && !bad && bl < first && last < el) }' "$1"
+}
+
+# Prints $1 with every diff3 hunk replaced by ours then theirs. Require at
+# least one complete hunk: Git also leaves binary conflicts unmerged, without
+# markers. Reject out-of-order/literal markers and any non-empty base.
+changelog_union() {
+  awk '
+    { line = $0; sub(/\r$/, "", line) }
+    line ~ /^<<<<<<<( |$)/ {
+      if (st != 0) bad = 1
+      st = 1; nh++; o = ""; t = ""; nbase = 0; next
+    }
+    line ~ /^\|\|\|\|\|\|\|( |$)/ { if (st != 1) bad = 1; st = 2; next }
+    line == "=======" { if (st != 2) bad = 1; st = 3; next }
+    line ~ /^>>>>>>>( |$)/ {
+      if (st != 3 || nbase) bad = 1
+      printf "%s%s", o, t; st = 0; next
+    }
+    line ~ /^(<<<<<<<|\|\|\|\|\|\|\||=======|>>>>>>>)/ { bad = 1 }
+    st == 1 { o = o $0 "\n"; next }
+    st == 2 { nbase++; next }
+    st == 3 { t = t $0 "\n"; next }
+    { print }
+    END { exit (bad || st != 0 || nh == 0) }' "$1"
+}
+
+has_markers() { grep -qE '^(<<<<<<<|>>>>>>>)( |$)' "$1"; }
+
+classes=() steps=() details=() fixes=""
+conflicts=0 stopped=0 index_red=0
+for i in "${!prs[@]}"; do
+  n="${prs[$i]}" sha="${heads[$i]}"
+  steps+=(""); details+=("")
+  if [ "$stopped" = 1 ]; then classes+=("not previewed (--stop-on-conflict)"); continue; fi
+  say "#$n ${sha:0:12}: merge"
+  before="$(g rev-parse HEAD)"
+  if out="$(g -c commit.gpgsign=false -c merge.conflictStyle=diff3 merge --no-ff --no-edit "$sha" 2>&1)"; then
+    after="$(g rev-parse HEAD)"
+    if [ "$after" = "$before" ]; then
+      classes+=("clean"); details[i]="already contained in the tree: no-op"
+    else
+      classes+=("clean"); steps[i]="$after"
+    fi
+    continue
+  fi
+  conflicted="$(g diff --name-only --diff-filter=U)"
+  if [ -z "$conflicted" ]; then
+    printf '%s\n' "$out" | sed 's/^/  | /' >&2
+    g merge --abort >/dev/null 2>&1 || true
+    refuse "#$n: the merge failed without a conflict (output above); worktree kept at ${wt}"
+  fi
+  conflicts=$((conflicts + 1))
+
+  # Who it conflicts with: the kept entries ahead that touched a conflicted
+  # file. None means it conflicts with the base (main) itself.
+  culprits=""
+  for j in "${!prs[@]}"; do
+    [ "$j" -lt "$i" ] || break
+    s="${steps[$j]}"
+    [ -n "$s" ] || continue
+    while IFS= read -r f; do
+      if [ -n "$(g diff --name-only "${s}^1" "$s" -- "$f")" ]; then
+        culprits="${culprits:+$culprits and }#${prs[$j]}"; break
+      fi
+    done <<<"$conflicted"
+  done
+
+  ejected=0 listing="" mech_index=0 mech_changelog=""
+  while IFS= read -r f; do
+    modes="$(g ls-files -u -- "$f" | awk '{print $1}' | sort -u)"
+    stages="$(g ls-files -u -- "$f" | awk '{print $3}' | sort -u | tr -d '\n')"
+    why=""
+    if [ "$stages" != 123 ]; then
+      why="not a both-modified conflict"
+    elif [ -L "$wt/$f" ] || printf '%s\n' "$modes" | grep -qEv '^(100644|100755)$'; then
+      why="not a regular-file content conflict"
+    # Binary merges leave ours in the working copy. Even valid-looking diff3
+    # content there is literal text, so inspect the attribute and all stages.
+    elif [ "$(g check-attr merge -- "$f" | awk '{print $NF}')" = unset ] ||
+      printf ':1:%s\n:2:%s\n:3:%s\n' "$f" "$f" "$f" | g cat-file --batch |
+        node -e 'let binary = false;
+          process.stdin.on("data", b => { binary = binary || b.includes(0); });
+          process.stdin.on("end", () => process.exit(binary ? 0 : 1));'; then
+      why="not a text content conflict"
+    else
+      case "$f" in
+        docs/future/README.md|docs/decisions/README.md)
+          if index_only "$wt/$f"; then why="index"; mech_index=1
+          else why="conflict outside the tracker:index block"; fi ;;
+        CHANGELOG.md)
+          if changelog_union "$wt/$f" >/dev/null; then why="union"; mech_changelog="$f"
+          else why="a hunk with a non-empty diff3 base, or unsupported conflict markers"; fi ;;
+        *) why="not a mechanical class" ;;
+      esac
+    fi
+    case "$why" in
+      index) listing="${listing:+$listing · }$f (index block only)" ;;
+      union) listing="${listing:+$listing · }$f (both-added: union)" ;;
+      *) ejected=1; listing="${listing:+$listing · }$f ($why)" ;;
+    esac
+  done <<<"$conflicted"
+
+  if [ "$ejected" = 0 ]; then
+    if [ -n "$mech_changelog" ]; then
+      tmpf="$(mktemp "${TMPDIR:-/tmp}/wave-preview-changelog.XXXXXX")"
+      changelog_union "$wt/$mech_changelog" >"$tmpf"
+      cat "$tmpf" >"$wt/$mech_changelog"
+      rm -f "$tmpf"
+    fi
+    if [ "$mech_index" = 1 ]; then
+      say "#$n: tracker.mjs index"
+      idx_status=0
+      idx_out="$(cd "$wt" && node tools/tracker/tracker.mjs index 2>&1)" || idx_status=$?
+      printf '%s\n' "$idx_out" | sed 's/^/  | /'
+      if [ "$idx_status" != 0 ]; then
+        index_red=1
+        listing="${listing} · tracker.mjs index exited ${idx_status} (preview validation failed)"
+      fi
+    fi
+    while IFS= read -r f; do
+      if has_markers "$wt/$f"; then
+        ejected=1; listing="${listing} · $f still has conflict markers after the resolution"
+      fi
+    done <<<"$conflicted"
+  fi
+
+  if [ "$ejected" = 1 ]; then
+    g merge --abort
+    classes+=("EJECTED"); details[i]="$listing"
+    fix="#$n: EJECTED, ${NOT_GATED}."
+    if [ -n "$culprits" ]; then fix="$fix Enqueue #$n after $culprits lands, then take main and re-preview."
+    else fix="$fix It conflicts with main itself: take main now, then re-preview."; fi
+  else
+    while IFS= read -r f; do g add -- "$f"; done <<<"$conflicted"
+    if [ "$mech_index" = 1 ]; then
+      for r in docs/future/README.md docs/decisions/README.md; do
+        if [ -e "$wt/$r" ]; then g add -- "$r"; fi
+      done
+    fi
+    g -c commit.gpgsign=false commit -q --no-edit \
+      || refuse "#$n: the resolution commit failed; worktree kept at ${wt}"
+    classes+=("MECHANICAL"); steps[i]="$(g rev-parse HEAD)"; details[i]="$listing"
+    fix="#$n: MECHANICAL, but the queue still ejects it."
+    if [ -n "$culprits" ]; then fix="$fix Enqueue #$n after $culprits lands, then take main and resolve as previewed."
+    else fix="$fix It conflicts with main itself: take main now and resolve as previewed."; fi
+  fi
+  fixes="${fixes}  ${fix}"$'\n'
+  if [ "$stop" = 1 ]; then stopped=1; fi
+done
+
+lint="not run" lint_out="" ev="not run" ev_out="" gate_v="not run" gate_detail=""
+red="$index_red" busy=0
+if [ "$stopped" = 1 ]; then
+  gate_detail=" (--stop-on-conflict stopped the wave)"
+else
+  say "tracker.mjs lint + evidence.mjs validate on the final tree"
+  st=0; lint_out="$(cd "$wt" && node tools/tracker/tracker.mjs lint 2>&1)" || st=$?
+  if [ "$st" = 0 ]; then lint=green; else lint="RED (exit $st)"; red=1; fi
+  st=0; ev_out="$(cd "$wt" && node tools/evidence/evidence.mjs validate 2>&1)" || st=$?
+  if [ "$st" = 0 ]; then ev=green; else ev="RED (exit $st)"; red=1; fi
+
+  gate_status() { # $1 = label, $2 = exit status
+    case "$2" in
+      0) gate_v="${gate_v:+$gate_v · }$1 green" ;;
+      75) gate_v="${gate_v:+$gate_v · }$1 BUSY (exit 75)"; busy=1 ;;
+      *) gate_v="${gate_v:+$gate_v · }$1 RED (exit $2)"; red=1 ;;
+    esac
+  }
+  if [ "$gate" != none ]; then gate_v=""; fi
+  if [ "$gate" = local ] || [ "$gate" = both ]; then
+    say "gate: scripts/gate.sh fast in ${wt}"
+    st=0; (cd "$wt" && scripts/gate.sh fast) || st=$?
+    gate_status "local fast" "$st"
+  fi
+  if [ "$gate" = remote ] || [ "$gate" = both ]; then
+    remote_gate="${WAVE_PREVIEW_REMOTE_GATE:-${here}/remote-gate}"
+    say "gate: FLEET_SYNC_ROOT=${wt} ${remote_gate} fast"
+    st=0; (cd "$repo_root" && FLEET_SYNC_ROOT="$wt" "$remote_gate" fast) || st=$?
+    gate_status "remote fast" "$st"
+  fi
+  [ "$gate" != none ] || gate_detail=" (--gate none)"
+fi
+
+moved=""
+if [ "$mode" = LIVE ]; then
+  for i in "${!prs[@]}"; do
+    now="$(cd "$repo_root" && gh pr view "${prs[$i]}" --json headRefOid --jq .headRefOid)" || now="(unreadable)"
+    [ "$now" = "${heads[$i]}" ] \
+      || moved="${moved}  #${prs[$i]}: pinned ${heads[$i]:0:12}, now ${now:0:12}"$'\n'
+  done
+fi
+
+rc=0
+[ "$conflicts" = 0 ] || rc=3
+[ "$busy" = 0 ] || rc=75
+[ "$red" = 0 ] || rc=1
+[ -z "$moved" ] || rc=2
+
+echo
+echo "== wave-preview ${mode} =="
+echo "base      ${base:0:12} (${base_from})"
+for i in "${!prs[@]}"; do
+  line="#${prs[$i]}  ${heads[$i]:0:12}  ${classes[$i]}"
+  [ "${classes[$i]}" != EJECTED ] || line="${line} — ${NOT_GATED}"
+  if [ -n "${steps[$i]}" ]; then
+    delta="$(g diff --shortstat "${steps[$i]}^1" "${steps[$i]}" | sed 's/^ *//')"
+    line="${line}  step ${steps[$i]:0:12}${delta:+ ($delta)}"
+  fi
+  [ -z "${titles[$i]}" ] || line="${line}  \"${titles[$i]}\""
+  echo "$line"
+  [ -z "${details[$i]}" ] || echo "            ${details[$i]}"
+done
+[ "$index_red" = 0 ] || echo "index     RED (regeneration failed; see merge output)"
+echo "lint      ${lint}"
+[ -z "$lint_out" ] || printf '%s\n' "$lint_out" | sed 's/^/  | /'
+echo "evidence  ${ev}"
+[ -z "$ev_out" ] || printf '%s\n' "$ev_out" | sed 's/^/  | /'
+echo "gate      ${gate_v}${gate_detail}"
+if [ -n "$fixes" ]; then
+  echo "order fixes (the queue ejects every conflicting entry):"
+  printf '%s' "$fixes"
+fi
+if [ -n "$moved" ]; then
+  echo "HEAD MOVED since the pin — this preview is void:"
+  printf '%s' "$moved"
+fi
+case "$rc" in
+  0) verdict="green" ;; 1) verdict="lint or gate red" ;; 2) verdict="void: a head moved" ;;
+  3) verdict="conflicts predicted" ;; 75) verdict="the fleet box was busy: gate not run to a verdict" ;;
+esac
+echo "verdict   exit ${rc} — ${verdict}"
+
+if { [ "$rc" = 0 ] || [ "$rc" = 3 ]; } && [ "$keep" = 0 ]; then
+  # Once removal starts, finish cleanup and its report with the verdict status.
+  # A late signal must not claim exit 130 and a kept worktree after deletion.
+  trap '' INT TERM HUP
+  if rg worktree remove "$wt"; then
+    echo "worktree  removed"
+    if [ "$rc" = 3 ]; then
+      resolved=0
+      for i in "${!prs[@]}"; do
+        [ "${classes[$i]}" = MECHANICAL ] || continue
+        echo "resolution: #${prs[$i]}  git show ${steps[$i]}"
+        resolved=1
+      done
+      [ "$resolved" = 0 ] \
+        || echo "            (unreachable now: git gc prunes them in about two weeks; --keep keeps the worktree)"
+    fi
+  else echo "worktree  kept at ${wt} (git worktree remove refused it)"; fi
+else
+  echo "worktree  kept at ${wt} (remove with: git worktree remove ${wt})"
+fi
+exit "$rc"

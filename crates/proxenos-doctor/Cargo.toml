@@ -28,6 +28,11 @@ uuid.workspace = true
 # it already duplicates FIRECRACKER_PINNED_VERSION_LINE.
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock.workspace = true
+# Reads `firecracker_binary` from the daemon's `<state_dir>/config.toml`, so
+# the VMM resolves exactly as the daemon resolves it. Already a workspace
+# dependency (the daemon parses the same file with it); Linux-only like the
+# probe that uses it.
+toml.workspace = true
 
 [lints]
 workspace = true

@@ -818,6 +818,9 @@ impl NativeMacOsVmBackend {
         sandbox_id: SandboxId,
         spec: &SandboxSpec,
     ) -> Result<CreatePlan, SandboxError> {
+        // Every guest path rides the kernel command line; validated before
+        // the run-dir guard folds it.
+        super::validate_guest_mount_paths(&spec.mounts)?;
         super::validate_guest_run_dir_mounts(&spec.mounts)?;
 
         // gortyn/3.3 (P3-30a): the SSH-agent gate, hoisted from the
@@ -909,6 +912,10 @@ impl NativeMacOsVmBackend {
                 actual: SandboxKind::WasmInstance,
             });
         }
+
+        // Reject caller paths before allocating an identity, nonce, or CID.
+        // plan_create also validates paths for callers of that planning seam.
+        super::validate_guest_mount_paths(&spec.mounts)?;
 
         let guest_kernel = self.guest_kernel.as_path();
         let guest_initrd = self.guest_initrd.as_path();
@@ -2097,6 +2104,10 @@ mod tests {
     }
 
     async fn test_env(tmp: &TempDir) -> Arc<NativeMacOsVmBackend> {
+        test_env_with_pool(tmp).await.0
+    }
+
+    async fn test_env_with_pool(tmp: &TempDir) -> (Arc<NativeMacOsVmBackend>, sqlx::SqlitePool) {
         let store = Store::open(tmp.path()).await.unwrap();
         let pool = store.pool().clone();
         let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
@@ -2108,9 +2119,9 @@ mod tests {
             capabilities,
             audit.clone(),
         ));
-        Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
+        let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
             state_dir: tmp.path().to_path_buf(),
-            store: Arc::new(SandboxStore::new(pool)),
+            store: Arc::new(SandboxStore::new(pool.clone())),
             audit,
             attribution: Arc::new(Attribution::new()),
             broker,
@@ -2124,7 +2135,8 @@ mod tests {
             agent: None,
             operator_known_hosts: Vec::new(),
             seat_pins: None,
-        }))
+        }));
+        (backend, pool)
     }
 
     /// A synthetic daemon-side + guest-side [`Connection`] pair over a Unix
@@ -2668,13 +2680,16 @@ mod tests {
     /// platform tmpfs exists on every VM and must not replace recipe storage.
     #[tokio::test]
     async fn avf_create_plan_refuses_mounts_overlapping_the_guest_run_dir() {
+        const RUN_DIR_REFUSAL: &str = "reserved guest run directory /run/proxenos";
         let tmp = TempDir::new().unwrap();
         let backend = test_env(&tmp).await;
-        for guest in [
-            "/run",
-            "/run/proxenos",
-            "/var/run/..",
-            "/var/run/proxenos/work",
+        // `/var/run/..` names `/` once the alias folds; since the guest-path
+        // door it is refused one rule earlier, as not in normal form.
+        for (guest, needle) in [
+            ("/run", RUN_DIR_REFUSAL),
+            ("/run/proxenos", RUN_DIR_REFUSAL),
+            ("/var/run/..", "not in normal form"),
+            ("/var/run/proxenos/work", RUN_DIR_REFUSAL),
         ] {
             for mount in [
                 Mount::Bind {
@@ -2698,7 +2713,7 @@ mod tests {
                 );
                 assert!(
                     matches!(result, Err(SandboxError::FeatureUnsupported(ref message))
-                        if message.contains("reserved guest run directory /run/proxenos")),
+                        if message.contains(needle)),
                     "{guest}: the create plan must refuse before any AVF call"
                 );
             }
@@ -3242,6 +3257,193 @@ mod tests {
             .unwrap();
         assert_eq!(run_dir_token(&plan), expected(0));
         assert!(plan.client_files.is_none());
+    }
+
+    /// Drive the actual create door, without an AVF entitlement or an image.
+    /// A plan-only test cannot observe identity allocation before validation.
+    #[tokio::test]
+    async fn avf_create_refuses_a_guest_path_before_allocating_identity() {
+        use proxenos_capabilities::{CapabilityBinding, CapabilityGrant, CheckContext};
+        use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
+        use std::collections::BTreeSet;
+
+        let tmp = TempDir::new().unwrap();
+        let (backend, pool) = test_env_with_pool(&tmp).await;
+        let identity = SqliteIdentityStore::new(pool.clone(), backend.audit.clone());
+        let user = identity
+            .get_or_create_local_user(OsUserInfo {
+                uid_or_sid: "1000".into(),
+                username: "guest-path-test".into(),
+                display_name: "Guest path test".into(),
+            })
+            .await
+            .unwrap();
+        let session = identity
+            .open_session(
+                &user,
+                ClientInfo {
+                    name: "guest-path-test".into(),
+                    version: "0".into(),
+                    host: "localhost".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let capabilities = CapabilityEngineImpl::new(pool.clone(), backend.audit.clone());
+        let grant = CapabilityGrant::sandbox_lifecycle_all();
+        let cap = capabilities
+            .issue(
+                grant.clone(),
+                CapabilityBinding::Session(session.id),
+                user.id,
+                session.id,
+                None,
+                "test.guest_path".into(),
+            )
+            .await
+            .unwrap();
+        let files = || {
+            std::fs::read_dir(tmp.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<BTreeSet<_>>()
+        };
+        let initial_files = files();
+        let initial_cid = backend.next_cid.load(Ordering::Relaxed);
+
+        for guest in ["/x:/usr", "/a proxenos.seccomp=off", "/proc/sys"] {
+            for mount in [
+                Mount::Tmpfs {
+                    guest: guest.into(),
+                    size_bytes: 1 << 20,
+                },
+                Mount::Bind {
+                    host: tmp.path().to_path_buf(),
+                    guest: guest.into(),
+                    readonly: true,
+                },
+                Mount::Bind {
+                    host: tmp.path().to_path_buf(),
+                    guest: guest.into(),
+                    readonly: false,
+                },
+            ] {
+                let pass = capabilities
+                    .check(
+                        cap.id,
+                        &grant,
+                        CheckContext {
+                            calling_task: None,
+                            calling_session: Some(session.id),
+                            calling_sandbox: None,
+                            operation_summary: "test.create".into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                // Capability checks may audit; create's refusal must not.
+                let audit_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_entries")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                let result = backend
+                    .create(
+                        pass,
+                        plan_spec(vec![mount], NetworkingMode::None, vec![]),
+                        user.id,
+                        None,
+                        session.id,
+                        crate::EgressCapabilities::default(),
+                    )
+                    .await;
+                let expected =
+                    super::super::check_guest_mount_path(std::path::Path::new(guest)).unwrap_err();
+                assert!(
+                    matches!(result, Err(SandboxError::FeatureUnsupported(ref message))
+                        if message == &expected),
+                    "{guest:?}: {result:?}"
+                );
+                let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sandboxes")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                let audit_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_entries")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+                assert_eq!(rows, 0);
+                assert_eq!(audit_after, audit_before);
+                assert_eq!(files(), initial_files);
+                assert!(backend.active_vms.read().await.is_empty());
+                assert!(backend.control.pending_nonces.read().await.is_empty());
+                assert!(backend.control.pending_credentials.read().await.is_empty());
+                assert!(backend.control.pending_client_files.read().await.is_empty());
+                assert!(
+                    backend
+                        .control
+                        .live_control_channels
+                        .read()
+                        .await
+                        .is_empty()
+                );
+                assert_eq!(backend.attribution.lookup_vsock(initial_cid).await, None);
+                assert_eq!(
+                    backend.next_cid.load(Ordering::Relaxed),
+                    initial_cid,
+                    "{guest:?}: a refused path must not consume an identity"
+                );
+            }
+        }
+    }
+
+    /// HIGH-1/HIGH-2 of the #459 `/tmp`-lens review at this backend's own
+    /// door: `plan_create` (the create-time gates, before any AVF call)
+    /// refuses a guest mount path that would split a Landlock list or forge
+    /// a kernel-command-line token, for a Bind (either mode) and a tmpfs.
+    /// Pre-fix the plan was built and its mount tokens carried the path raw.
+    #[tokio::test]
+    async fn avf_plan_refuses_a_guest_path_that_would_inject() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let id = SandboxId(Uuid::new_v4());
+        let rows = [
+            ("/x:/", "':'"),
+            ("/x:/usr", "':'"),
+            ("/dev", "reserved guest directory /dev"),
+            ("/sys/fs/cgroup", "reserved guest directory /sys"),
+            ("/a proxenos.seccomp=off /b", "whitespace"),
+            ("/a\u{2028}b", "whitespace"),
+            ("/a\0b", "control"),
+        ];
+        for (guest, rule) in rows {
+            let mounts = [
+                Mount::Tmpfs {
+                    guest: PathBuf::from(guest),
+                    size_bytes: 1 << 20,
+                },
+                Mount::Bind {
+                    host: tmp.path().to_path_buf(),
+                    guest: PathBuf::from(guest),
+                    readonly: true,
+                },
+                Mount::Bind {
+                    host: tmp.path().to_path_buf(),
+                    guest: PathBuf::from(guest),
+                    readonly: false,
+                },
+            ];
+            for mount in mounts {
+                let spec = plan_spec(vec![mount.clone()], NetworkingMode::None, vec![]);
+                match backend.plan_create(id, &spec) {
+                    Err(SandboxError::FeatureUnsupported(message)) if message.contains(rule) => {}
+                    Err(other) => panic!("{guest:?} {mount:?}: wrong refusal {other:?}"),
+                    Ok(plan) => panic!(
+                        "{guest:?} {mount:?}: must be refused naming {rule}; the plan carried {:?}",
+                        plan.mount_tokens
+                    ),
+                }
+            }
+        }
     }
 
     /// The per-VM listener's accept-side backpressure (gortyn/3.3, the

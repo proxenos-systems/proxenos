@@ -1,0 +1,21 @@
+{'all_steps_ok': True, 'destroyed': True, 'kept': False}
+launch: {'sandbox_id': '3e401f0a-2d6c-4ae9-856e-6bdddcf5c838', 'effective_cpu_millicores': 2000, 'effective_memory_bytes': None, 'tier': None}
+setup_report {'exit_code': 0, 'peak_memory_bytes': 0, 'termination_reason': None, 'wall_time_elapsed_ms': 27319}
+--- step 0: exit=0 wall_ms=None
+Hermes Agent v0.21.4 (2026.9.21)
+Install directory: /harness/hermes-agent
+Install method: git
+
+--- step 1: exit=0 wall_ms=None
+BASE=http://127.0.0.1:52002/v1 MODEL=qwen3.8-flash-next-vllm
+['fleet/code', 'fleet/deep', 'fleet/long', 'local/critic-vllm', 'local/digest', 'local/digest-long', 'local/draft', 'proxenos/default', 'proxenos/frontier', 'proxenos/large', 'proxenos/mid', 'proxenos/small', 'Llama-3.3-70B-Instruct-4bit', 'Qwen3-30B-A3B-Instruct-2507-8bit', 'Qwen3-Coder-Next-8bit', 'Qwen3.5-9B-MLX-4bit', 'Qwen3.5-9B-OptiQ-4bit', 'Qwen3.6-35B-A3B-OptiQ-4bit', 'Qwen3.6-40B-Claude-4.6-Opus-Deckard-Heretic-Uncensored-Thinking-8bit', 'gemma-4-E2B-it-assistant-bf16', 'gemma-4-e2b-it-4bit', 'gemma-4-e4b-it-4bit', 'gpt-oss-120b-MXFP4-Q8', 'gpt-oss-20b-MXFP4-Q8', 'phi-4-4bit', 'Laguna-S-2.1-NVFP4-mlx', 'Qwen3.8-27B-8bit', 'DeepSeek-V4-Flash-0731-2.4bit-mixed', 'Qwen3.8-27B-bf16', 'Qwen3.8-Flash-Next-oQ4e-mtp', 'qwen3.8-flash-next-vllm']
+
+--- step 2: exit=0 wall_ms=None
+43:model:
+44-  # Default model to use (can be overridden with --model flag)
+45-  # Both "default" and "model" work as the key name here.
+46-  default: "qwen3.8-flash-next-vllm"
+47-  
+48-  # Inference provider selection:
+49-  #   "auto"         - Auto-detect from credentials (default)
+

@@ -1,0 +1,46 @@
+# S2 build timing: guest (AVF, virtio-fs target dirs, zig linker) vs host (mac-dev, APFS, system cc)
+# Workload: panoptest 0654238, `cargo build --locked --release` into a FRESH target dir per build,
+# crates already fetched. Guest rustc 1.99.0; host rustc 1.98.0. Host: 18 cores (6 performance), 128 GiB.
+# Concurrent rows start N builds at once, each in its own target dir; time = wall until all finish.
+
+| Shape            | Guest 8 vCPU | Guest 16 vCPU | Host  |
+|------------------|--------------|---------------|-------|
+| 1 x -j8          | 19 s         | 17 s          | 14 s  |
+| 1 x -j4          | 32 s         |               |       |
+| 1 x -j16 / -j18  |              | 21 s (j16)    | 12 s (j18) |
+| 2 x -j8          |              | 28 s          | 17 s  |
+| 4 x -j2          | 60 s         |               |       |
+| 4 x -j4          |              | 53 s          | 31 s  |
+| 8 x -j1          | 117 s        |               |       |
+| 8 x -j2          | 109 s        |               |       |
+
+Throughput, seconds per build at saturation: guest 8 vCPU 13.6-15.0; guest 16 vCPU 13.3-14.0;
+host 7.8-8.5. The guest's ceiling did not move with the vCPU count.
+
+Other builds:
+- test profile (`cargo build --locked --tests`): guest 19 s (8 vCPU, j8), 15 s (16 vCPU, j16); host 9 s
+  (`cargo nextest run --no-run`, j8).
+- cargo install --locked cargo-nextest@0.9.137: guest 119 s; cargo-mutants@27.1.0: guest 24 s (8 vCPU).
+- panoptest suites, guest: self-tests 18.6 s cold (build + run, fail-fast partial), 2 s warm; self-e2e 13.0 s.
+  host (scratch clone): self-tests 9.9 s cold (that run failed on the host's global SSH commit signing,
+  see the record), 3.0 s warm 138/138 met; self-e2e 8.6 s 8/8 met.
+
+VM process CPU (host `ps`, 2 s samples), whole batch: b4 (8 vCPU) peak 803% avg 409%;
+b8 (16 vCPU) peak 1523% avg 717%. mac-dev proxd peak 49% (b4), 1% (b8); never near the 150% stop rule.
+Guest memory, 16 vCPU 2 x -j8: min MemAvailable 28,480,564 kB of 32,817,736 kB.
+
+## b9: is it virtio-fs? Same builds with target dirs on an exec tmpfs (recipe afc2365e, 16 vCPU)
+# The guest exec is root, so `mount -t tmpfs -o size=12g,exec s2t /run/s2t` works (36-tmpfs-mount).
+# Crate sources and CARGO_HOME stay on virtio-fs; only the target dirs move.
+
+| Shape (16 vCPU)  | virtio-fs target        | tmpfs target |
+|------------------|-------------------------|--------------|
+| 1 x -j8          | 17 s (b8, 3rd build)    | 22 s (b9, 1st build after boot) |
+| 2 x -j8          | 28 s (b8), 26 s (b9)    | 24 s         |
+| 4 x -j4          | 53 s (b8)               | 46 s         |
+
+VM process CPU (of 1600% possible): 2 x j8 virtio-fs avg 851%; 2 x j8 tmpfs avg 1048%;
+4 x j4 tmpfs avg 959%, peak 1543%.
+Reading: tmpfs buys ~10-15% throughput (about 12 s per build against 13-14 s); the target-dir I/O is a
+minor share of the gap to the host's ~8 s per build. The guest is not CPU-saturated on average either;
+the rest is per-vCPU compute plus the crate graph's serial phases (not separated).

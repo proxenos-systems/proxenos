@@ -116,3 +116,14 @@ Resolved when:
 
 Declined if the cause proves to be upstream and unfixable here, with the
 bounded dial as the mitigation.
+
+## 2026-10-04: three sleeps on 0.28.2 recovered (hermes-daily S4)
+
+mac-dev on `proxd-a0fa773` (0.28.2), lid closed during an unattended run:
+three sleeps of 36, 77 and 169 s (`pmset -g log`). proxd logged
+`host_resumed`, the relay reconnected on its own, and the run continued with
+no inference error (`docs/prds/gortyn/results/hermes-daily.md` §S4, event 4).
+This is a sleep, not the scripted Wi-Fi drop above, so it does not count
+toward "a run of drops recovers every time"; it is one more recovery of the
+shape that stalled. The `pmset` lines and proxd's `host_resumed` and relay
+lines are in `hermes-daily-s5-evidence.txt`.

@@ -1,0 +1,55 @@
+# S5: committed evidence for S4 events 5 (404 during odin's vLLM restart) and 4 (lid close, guest clock),
+# extracted 2026-10-04 from mac-dev. Scrubbed: home paths -> ~, the seat's iroh endpoint id and relay
+# host -> <endpoint>/<relay>; ANSI colour codes stripped; long lines cut where marked "…".
+
+## Event 5: odin vllm-qwen38fn restarted 09:01:08Z, healthy 09:05:43Z (record §S4)
+
+# Hermes, child task log (~/.proxenos/hermes-fn/harness/.hermes/cache/delegation/live/deleg_71a64d6b/task-0.log),
+# guest clock (in sync with the host before the 09:13Z lid close):
+09:03:29 result   | terminal ok 240.0s: {"output": "", "exit_code": 0, "error": null}
+09:03:36 final    | status=failed duration=952.45s summary: Custom endpoint didn't answer after 3 attempts — it looks temporarily unavailable. … Provider said: HTTP 404: model `qwen3.8-flash-next-vllm` is not a known alias or model
+09:05:08 final    | end status=failed exit_reason=error error: HTTP 404: model `qwen3.8-flash-next-vllm` is not a known alias or model
+
+# Hermes request dump (~/.proxenos/hermes-fn/harness/.hermes/sessions/request_dump_20261004_084741_551e8b_20261004_090515_952155.json),
+# fields "reason" and "error":
+reason: max_retries_exhausted
+error.status_code: 404
+error.response_text: {"error":{"code":null,"message":"model `qwen3.8-flash-next-vllm` is not a known alias or model","type":"not_found_error"}}
+
+# mac-dev audit log (state.db, read-only): route.decided rows in 09:00:30–09:06:30Z. The first three are
+# the child's 3 attempts (7 s apart in all); each payload decodes to model `qwen3.8-flash-next-vllm`,
+# outcome `unresolved`, `default_v1`, actor `sandbox:28ee726e-…`.
+2026-10-04T09:03:29.552581Z route.decided unresolved
+2026-10-04T09:03:31.986918Z route.decided unresolved
+2026-10-04T09:03:36.418074Z route.decided unresolved
+2026-10-04T09:05:00.973245Z … 09:05:27.05864Z route.decided ×10
+2026-10-04T09:06:10.846525Z route.decided (the next launch)
+
+# mac-dev proxd.out.log, 09:00:30–09:06:30Z: no WARN or ERROR line from the endpoint or routing; the
+# only lines in the window are mesh/grants INFO and guest console output.
+
+## Event 4: lid closed 09:13:53Z (record §S4)
+
+# pmset -g log (host local time, -0700 = 09:14:09Z …):
+2026-10-04 02:14:06 -0700 Sleep      Entering Sleep state due to 'Clamshell Sleep' …
+2026-10-04 02:14:09 -0700 DarkWake   DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt …
+2026-10-04 02:14:53 -0700 DarkWake   DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt …
+2026-10-04 02:16:23 -0700 DarkWake   DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake(0x70070000) wifibt …
+2026-10-04 02:19:20 -0700 Wake       Wake from Deep Idle [CDNVA] : due to smc.sysState.Wake(0x70070000) lid …
+
+# mac-dev proxd.out.log:
+2026-10-04T09:14:52.728768Z  INFO mesh: host_resumed slept_secs=36 resumed_at=2026-10-04T09:14:52.728757Z
+2026-10-04T09:14:53.155339Z  WARN <endpoint>:relay-actor:active-relay{url=<relay>}: … Lost connection to relay server: …
+2026-10-04T09:16:23.215016Z  INFO mesh: host_resumed slept_secs=77 resumed_at=2026-10-04T09:16:23.215001Z
+2026-10-04T09:16:23.482632Z  WARN <endpoint>:relay-actor:active-relay{url=<relay>}: … Lost connection to relay server: …
+2026-10-04T09:19:19.793124Z  INFO mesh: host_resumed slept_secs=169 resumed_at=2026-10-04T09:19:19.793109Z
+2026-10-04T09:19:20.374321Z  WARN <endpoint>:relay-actor:active-relay{url=<relay>}: … Lost connection to relay server: …
+2026-10-04T09:19:41.076300Z  WARN proxd: connection handler error error=ipc error: i/o error: Broken pipe (os error 32)
+2026-10-04T09:20:12.836786Z  WARN proxd: connection handler error error=ipc error: i/o error: Broken pipe (os error 32)
+
+# The guest clock after the sleeps: B3's last guest stage stamped itself on the guest clock, and the
+# host's launch log recorded the run's end (hermes-daily-s4-runs.txt):
+guest  STAGE 90-du PASS 10 2026-10-04T14:22:31Z     (stages.txt, guest clock)
+host   end 2026-10-04T14:27:16Z tag=b3-long exit=0  (runs.txt, host clock; the sandbox's destroy follows the last stage)
+# 14:27:16 - 14:22:31 = 285 s, an upper bound that includes the teardown; the three sleeps total
+# 36 + 77 + 169 = 282 s. The guest clock lost the time the host slept and never got it back.

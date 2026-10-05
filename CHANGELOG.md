@@ -4,10 +4,91 @@ Notable changes to Proxenos, newest first. The workspace follows SemVer and is
 pre-`1.0`: a phase close bumps the minor, and patches carry fixes between
 closes ([`docs/versioning.md`](docs/versioning.md)).
 
-**Maintenance.** A user-visible change adds its entry under **Unreleased** in
-the commit that makes it: what changed, and what an operator has to do about
-it. The commit that bumps the workspace version moves those entries under a new
-`## <version> — <date>` heading.
+**Maintenance.** A user-visible change adds one fragment,
+`changelog.d/<slug>.md`, in the commit that makes it: what changed, and what an
+operator has to do about it ([`changelog.d/README.md`](changelog.d/README.md)).
+There is no Unreleased section. The commit that bumps the workspace version
+runs `node tools/release/changelog.mjs assemble <version> <date>`, which moves
+the fragments under a new `## <version> — <date>` heading with their PR links.
+
+## 0.28.2 — 2026-10-02
+
+### Added
+
+- **Linux proxd bundles now carry the Firecracker guest image and the pinned
+  `firecracker` VMM, so bundle-installed seats offer the micro-VM tier.** The
+  seat must still provide read-write `/dev/kvm`. A VMM set by
+  `PROXENOS_FIRECRACKER_BINARY` or `firecracker_binary` in config.toml still
+  wins, and `proxenos-doctor virtualization` now reads config.toml too (pass
+  `--state-dir` for a non-default state directory).
+  ([#469](https://github.com/proxenos-systems/proxenos/pull/469))
+- **`proxenos-test-client sandbox attach <sandbox>` mints its own exec
+  capability, so `--exec-cap` is no longer needed.** The target can be a UUID,
+  a unique UUID prefix or a name. For a wildcard name it refuses to mint and
+  asks for `--exec-cap`.
+  ([#459](https://github.com/proxenos-systems/proxenos/pull/459))
+- **`sandbox attach --tmux[=SESSION]` starts or rejoins a tmux session in the
+  sandbox** (default `main`), so closing your terminal detaches instead of
+  ending the work. Write `--tmux=work`, not `--tmux work`. A Windows sandbox
+  refuses it. Any process in the sandbox can drive the session.
+  ([#459](https://github.com/proxenos-systems/proxenos/pull/459))
+- **`sandbox attach` restores your terminal on every exit.** Type `~.` at the
+  start of a line to detach. `--term` sets the guest's TERM.
+  ([#459](https://github.com/proxenos-systems/proxenos/pull/459))
+- **The app warns before a launch that would over-commit this computer's
+  memory,** with Launch anyway or Cancel. It counts only your own sandboxes
+  and only launches from the app; proxd does not check yet.
+  ([#463](https://github.com/proxenos-systems/proxenos/pull/463))
+
+### Changed
+
+- **Container-tier sandboxes can write `/tmp`,** unless the recipe mounts at
+  or under `/tmp`. ([#459](https://github.com/proxenos-systems/proxenos/pull/459))
+- **Firecracker sandboxes get a writable `/tmp`,** unless the recipe mounts
+  at or under `/tmp`. Every VM-guest tmpfs is now `nosuid,nodev`.
+  ([#459](https://github.com/proxenos-systems/proxenos/pull/459))
+- **`sandbox attach` works on Firecracker sandboxes.** Rebuild the guest image
+  (`assets/firecracker-guest/build.sh`) to pick it up.
+  ([#459](https://github.com/proxenos-systems/proxenos/pull/459))
+- **`/dev/tty` works in an attach on both Linux tiers,** so ssh, git and less
+  can prompt. Rebuild the base and Firecracker guest images to pick it up.
+  ([#459](https://github.com/proxenos-systems/proxenos/pull/459))
+- **A container sandbox's devpts is capped at 256 ptys,** so one sandbox can
+  no longer take the host's whole pty pool.
+  ([#459](https://github.com/proxenos-systems/proxenos/pull/459))
+- **`sandbox attach` filters the sandbox's output by default,** dropping the
+  escape sequences that make a terminal act on the host (clipboard, file
+  transfer, notifications, C1 controls). `--raw-output` turns the filter off;
+  inline images need it.
+  ([#459](https://github.com/proxenos-systems/proxenos/pull/459))
+- **The app's recipe editor offers more CPU and memory sizes, bounded by this
+  computer.** Nothing to do.
+  ([#463](https://github.com/proxenos-systems/proxenos/pull/463))
+
+### Security
+
+- **A sandbox's mount destinations can no longer widen its own confinement.**
+  Create, recipe registration and launch now refuse, with a `bad_request`, a
+  guest mount path that holds `:`, whitespace, `"`, a control or non-ASCII
+  character, is not absolute or not in normal form, is `/` or at or under
+  `/dev`, `/proc` or `/sys`, or exceeds 4,095 bytes. Spell paths plainly
+  (`/tmp`, not `/tmp/`) and move mounts out of `/dev`, `/proc` and `/sys`; a
+  recipe stored earlier with such a path will not launch until registered
+  again. ([#468](https://github.com/proxenos-systems/proxenos/pull/468))
+- **A literal env value can no longer forge a guest kernel parameter or stop
+  a VM from booting.** On the VM tiers, create refuses a literal holding `"`
+  or a character whose UTF-8 holds byte 0xA0 (`à`), and on Firecracker any
+  non-ASCII literal. Pass such a value through a file or a credential.
+  ([#468](https://github.com/proxenos-systems/proxenos/pull/468))
+
+## 0.28.1 — 2026-10-01
+
+### Fixed
+
+- **A seat no longer leaves a mesh connection open for every fleet inference
+  request,** which had piled up until proxd restarted. Nothing to do: the
+  update's restart frees the connections a seat already holds.
+  ([#461](https://github.com/proxenos-systems/proxenos/pull/461))
 
 ## Unreleased
 
@@ -81,213 +162,118 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ### Added
 
-- **A sandbox can SSH to a fleet seat its recipe declares.** A sandbox
-  launched from a recipe declaring `<uuid>.mesh` (on a seat armed `on`) can
-  now run `ssh user@<uuid>.mesh`. proxd's egress proxy hands the connection to
-  the same mesh dialer the host's `ssh <uuid>.mesh` uses, never to DNS, and
-  checks the seat's host key against the host's pin store. The sandbox never
-  pins a seat: dial it once from the host first. The target admits the
-  sandbox as the dialing seat, under that seat's `ssh-admission` grant, and
-  the brokered agent signs only under an `ssh-signing` grant for the
-  destination. A sandbox holds at most 4 such connections at once. A refusal
-  before proxd contacts the seat is a `403` whose `network.connection_denied`
-  reason says why: `destination_not_in_policy` (not declared),
-  `mesh_seat_unpinned`, `mesh_self_target`, `mesh_stream_limit`,
-  `mesh_unavailable` (no mesh on this seat), `internal` (the pin store could
-  not be read), or a capability reason. Once proxd has dialed, a failed dial, a pin removed in
-  the meantime, or a host key that no longer matches the pin (a rotated seat
-  key, say) answers `502` and closes with no data; proxd writes no pin. For a
-  rotated key: remove the pin on the host (`ssh-keygen -R <uuid>.mesh -f
-  <state_dir>/ssh/host-pins`), dial the seat once from the host, then
-  relaunch the sandbox. How to declare a seat, log in, run `remote-gate` from
-  the sandbox and use a host alias (`~/.ssh/config` in the sandbox is not
-  read; use `ssh -F`): `docs/architecture/harness-recipes.md` §"Declaring a
-  fleet seat".
-- **proxd says why a sandbox lost its egress, once per capability.** A
-  sandbox's network capabilities are bound to the session that launched it,
-  so when that session closes, every connection the sandbox then makes is
-  refused `capability_revoked` — silently, apart from the audit rows. proxd
-  now logs one WARN per revoked capability (the `NetworkPolicy`, and the
-  `SshDial` for its declared fleet seats), naming the capability, what its
-  loss refuses and the recorded revoke reason, with the remedy if the
-  launching session closed: relaunch it from a session that stays open
-  ([future/0073](docs/future/0073-session-bound-network-policy-outlives-nothing.md)).
+- **A sandbox can SSH to a fleet seat its recipe declares.** On a seat armed
+  `on`, a sandbox from a recipe declaring `<uuid>.mesh` can run `ssh
+  user@<uuid>.mesh` (at most 4 connections at once); signing needs an
+  `ssh-signing` grant. Dial the seat once from the host first, to pin its host
+  key. For a rotated key, run `ssh-keygen -R <uuid>.mesh -f
+  <state_dir>/ssh/host-pins`, dial again, then relaunch the sandbox. Refusals
+  are a `403` with a `network.connection_denied` reason, or a `502` once proxd
+  has dialed. See `docs/architecture/harness-recipes.md` §"Declaring a fleet
+  seat". ([#411](https://github.com/proxenos-systems/proxenos/pull/411))
+- **proxd logs one WARN per revoked sandbox network capability,** naming what
+  its loss refuses. If the launching session closed, relaunch the sandbox from
+  a session that stays open.
+  ([#414](https://github.com/proxenos-systems/proxenos/pull/414))
 
 ### Changed
 
-- **A `.mesh` destination must name exactly one fleet seat.** The `.mesh`
-  suffix is reserved for fleet seats (gortyn/phase-5). A recipe or a
-  `NetworkPolicy` capability may declare one only as `<uuid>.mesh` (the
-  seat's device uuid, hyphenated), over `ssh`, on port 22. `recipe register
-  --ssh`, the app, `IssueCapability` and attenuation refuse anything else:
-  `*.mesh`, a name such as `odin-dev.mesh`, the 32-hex uuid form, another port
-  or protocol. A recipe stored before this rule still lists but cannot launch,
-  and the app will not edit or toggle it in place: remove it and register a
-  corrected one.
-- **A recipe declaring a fleet seat launches only on a seat armed `on`.** A
-  recipe with a `<uuid>.mesh` destination registers at any grant posture, but
-  `recipe launch` refuses it (`bad_request`, naming the posture and the arming
-  runbook) unless this seat's `[grants] enforce` is `on`. At `on` the launch
-  pre-issues an `SshDial` capability for exactly the declared seats. Such a
-  destination is recipe-only: a raw `SandboxCreate` carrying one is refused.
+- **A `.mesh` destination must name exactly one fleet seat:** `<uuid>.mesh`,
+  over `ssh`, on port 22. `recipe register --ssh`, the app, `IssueCapability`
+  and attenuation refuse anything else. A recipe stored earlier still lists
+  but cannot launch: remove it and register a corrected one.
+  ([#410](https://github.com/proxenos-systems/proxenos/pull/410))
+- **A recipe declaring a fleet seat launches only on a seat whose `[grants]
+  enforce` is `on`;** `recipe launch` refuses it otherwise. A raw
+  `SandboxCreate` carrying such a destination is refused.
+  ([#410](https://github.com/proxenos-systems/proxenos/pull/410))
 - **A sandbox trusts a declared fleet seat's host key only from the host's pin
-  store.** For a `<uuid>.mesh` destination, the sandbox's derived
-  `known_hosts` carries exactly the keys the host pinned for that seat. Your
-  own `known_hosts` lines can still revoke a key for it, but no line of yours,
-  wildcard or `@cert-authority` included, vouches for it. Your lines for other
-  destinations keep working exactly as before. A seat the host has not pinned
-  gets a proxd WARN at launch: dial it once from the host (`ssh <uuid>.mesh`),
-  then relaunch. The launch-time WARN that nothing in your known_hosts vouches
-  for a destination now names only ordinary destinations declared `ssh` or
-  `tcp`, never a seat or an HTTPS-only host. It still checks the file as a
-  whole: a line for an HTTPS-only host suppresses it even when a declared ssh
-  host has none (an ssh client that keeps the injected
-  `StrictHostKeyChecking yes` still refuses that host).
-- **A recipe launch whose sandbox create fails revokes what it pre-issued.**
-  `recipe launch` mints a sandbox's capabilities before it asks the backend to
-  create the sandbox. When the create fails, those capabilities are now
-  revoked before the error returns (they used to wait for the session to
-  close). A backend can fail after the sandbox has started (after a transient
-  audit-store fault, say), and the sandbox would otherwise keep a working
-  network policy and fleet-seat dial capability
-  ([future/0155](docs/future/0155-a-create-that-fails-after-registration-leaves-a-running-sandbox.md)
-  records the rest).
-- **A sandbox's signing verdicts name the sandbox in the audit log.** When a
-  sandbox signs through its brokered SSH agent, the `grant.allowed` and
-  `grant.denied` rows now carry that sandbox in `actor_sandbox`; before, they
-  joined to it only by sitting next to its `agent.request` row. The same
-  column is set on the dialer's `ssh.stream_closed` row for a stream a sandbox
-  opens to a fleet seat. The inference endpoint's egress-grant rows still name
-  no sandbox ([future/0150](docs/future/0150-grant-denied-rows-carry-no-actor-sandbox.md)).
-  Nothing to do.
-- **An `ssh-admission` grant now also admits that seat's sandboxes.** A
-  target seat cannot tell a sandbox's connection from the dialing seat's own:
-  both arrive as the dialing seat. So on a dialing seat armed `on`, every
-  installed `ssh-admission` grant for it also admits the sandboxes there whose
-  recipes declare the target. The gortyn/5 ceremony re-presented the four
-  affected grants under new ids that say so (`…-incl-sandboxes-3`). What a
-  sandbox may sign is still decided by the dialing seat's `ssh-signing`
-  grants.
-- **Dialing your own seat over fleet SSH is refused as a mistake.**
-  `ssh <this seat's uuid>.mesh` on the host used to answer `unavailable`,
-  because the mesh cannot connect a seat to itself; it now answers
-  `bad_request` ("a seat never dials itself") before anything is dialed. A
-  sandbox's CONNECT to its own seat is refused `mesh_self_target`.
+  store.** Your `known_hosts` lines can revoke a key but never vouch for one.
+  For an unpinned seat, proxd warns at launch: dial it once with `ssh
+  <uuid>.mesh`, then relaunch.
+  ([#410](https://github.com/proxenos-systems/proxenos/pull/410))
+- **A failed `recipe launch` revokes the capabilities it pre-issued** at
+  once, not at session close.
+  ([#414](https://github.com/proxenos-systems/proxenos/pull/414))
+- **A sandbox's signing verdicts name the sandbox in the audit log:**
+  `grant.allowed` and `grant.denied` rows now carry `actor_sandbox`. Nothing
+  to do. ([#411](https://github.com/proxenos-systems/proxenos/pull/411))
+- **An `ssh-admission` grant now also admits that seat's sandboxes** whose
+  recipes declare the target; the gortyn/5 ceremony re-presented the four
+  affected grants. What a sandbox may sign is still decided by `ssh-signing`
+  grants. ([#422](https://github.com/proxenos-systems/proxenos/pull/422))
+- **Dialing your own seat over fleet SSH is refused as `bad_request`,** not
+  `unavailable`; a sandbox's CONNECT to its own seat is refused
+  `mesh_self_target`.
+  ([#411](https://github.com/proxenos-systems/proxenos/pull/411))
 
 ## 0.27.2 — 2026-09-28
 
 ### Added
 
-- **proxd logs `host_resumed` when its host was asleep.** A seat on a laptop
-  drops off the mesh while the machine sleeps, and each wake logs a burst of
-  relay and peer resets that read like a relay fault. proxd now logs
-  `INFO mesh: host_resumed slept_secs=… resumed_at=…` at the wake, just before
-  that burst, on macOS and Linux (Windows is likely blind:
-  [future/0154](docs/future/0154-host-resume-detector-is-likely-blind-on-windows.md)).
-  Nothing to do.
-- **The Fleet pane shows when this seat's host last woke.** A new "Host last
-  woke" row reads, for example, "3m ago (asleep 9h)", so peers all going
-  `gone` at once can be matched to the Mac having slept. It rides a new
-  mesh-status field (tag 98, field 11), which `proxenos-test-client fleet
+- **proxd logs `host_resumed` when its host woke from sleep,** so the relay
+  resets after a wake are not mistaken for a relay fault. Nothing to do.
+  ([#405](https://github.com/proxenos-systems/proxenos/pull/405))
+- **The Fleet pane shows when this seat's host last woke,** from a new
+  mesh-status field (tag 98, field 11) that `proxenos-test-client fleet
   status` also prints.
+  ([#405](https://github.com/proxenos-systems/proxenos/pull/405))
 
 ### Changed
 
-- **A model served only by an unreachable mesh peer is a `503`, not a `404`.**
-  When every pool for the requested model sits on a peer that is asleep or
-  offline, the inference endpoint answers `503` naming the peer (for example
-  "model `qwen` is served only by mesh peer odin (c41d6486), unreachable right
-  now"). The old `404 no eligible pool for this model` read as a pool-config
-  fault, and clients never retry a 404; they do retry a 503. The remaining
-  `404`'s count now covers only pools for the requested model. Nothing to do.
-- **Dependencies: iroh 1.0.1 → 1.2.0, vendored with one patch.** The mesh
-  transport now builds from `third_party/iroh`, which is iroh 1.2.0 from
-  crates.io plus the one-line fix below, pinned to exactly `=1.2.0`
-  ([invariants.md](docs/architecture/invariants.md), the iroh pin bullet).
-  The lock also moves `noq` to 1.3.0 and drops `hickory-resolver` for
-  `n0-dns-resolver`. Nothing to do.
+- **A model served only by an unreachable mesh peer is a `503`, not a
+  `404`,** so clients retry. Nothing to do.
+  ([#405](https://github.com/proxenos-systems/proxenos/pull/405))
+- **Dependencies: iroh 1.0.1 → 1.2.0,** vendored in `third_party/iroh` with
+  one patch and pinned `=1.2.0`. Nothing to do.
+  ([#413](https://github.com/proxenos-systems/proxenos/pull/413))
 
 ### Fixed
 
 - **A mesh seat no longer floods the network and runs out of memory after
-  losing its relay.** When a seat that dials peers lost its relay (a relay
-  outage, or the seat's own network dropping), iroh could start re-queueing
-  the same path-open on every retry. proxd then used several cores, sent tens
-  of thousands of tiny UDP packets a second at one peer, grew to tens of GB,
-  and every new connection to that peer timed out (`fleet-view pull failed …
-  dial timed out`). Until now the only cure was restarting proxd. The vendored
-  iroh queues each such path-open once
-  ([`future/0121`](docs/future/0121-iroh-upstream-path-open-spin-and-relay-token-refresh.md)
-  part A). Nothing to do.
+  losing its relay.** Before, only restarting proxd cured it. Nothing to do.
+  ([#413](https://github.com/proxenos-systems/proxenos/pull/413))
 
 ## 0.27.1 — 2026-09-24
 
 ### Added
 
 - **The `hermes` harness recipe.** `recipe register --harness hermes` builds a
-  brokered [Hermes Agent](https://github.com/NousResearch/hermes-agent) recipe:
-  keyless, OpenAI-compatible, on the VM floor. It can be registered but is not
-  seeded. The setup installs the pinned release (`v2026.9.21`) into the harness
-  folder once, then points Hermes at the broker on every launch. Register it
-  with `--model` naming a tool-calling model whose context window is at least
-  131,072 tokens. See
-  [`harness-recipes.md`](docs/architecture/harness-recipes.md) §Hermes.
+  keyless brokered Hermes Agent recipe on the VM floor; it is not seeded.
+  Pass `--model` naming a tool-calling model with a context window of at least
+  131,072 tokens.
+  ([#383](https://github.com/proxenos-systems/proxenos/pull/383))
 
 ### Changed
 
-- **Breaking (CLI):** `recipe register --tier separate-kernel` is now
-  `--tier virtualized`, with no alias; the old value is refused. Recipes
-  already registered are unaffected, because they store the tier, not the
-  word. The wire and code identifiers (`ISOLATION_TIER_SEPARATE_KERNEL`,
-  `IsolationTier::SeparateKernel`) are unchanged.
-- **`recipe register --interactive --tier virtualized` is accepted.** The
-  Claude Code subscription runbook now covers the VM tier (operator decision,
-  2026-09-24), so the interactive-broker variant can request the VM floor; it
-  still defaults to the container tier. The runbook itself is rewritten: log
-  in with `/login` inside the guest (on macOS the host's login is in the
-  Keychain and cannot be mounted), use the OpenAI flavor so Claude Code keeps
-  its own inference on the subscription, and allow `api.anthropic.com`,
-  `claude.ai` and `platform.claude.com`. See
-  [`harness-recipes.md`](docs/architecture/harness-recipes.md)
-  §`claude-code-subscription`.
+- **Breaking (CLI):** `recipe register --tier separate-kernel` is now `--tier
+  virtualized`, with no alias; the old value is refused. Registered recipes
+  are unaffected.
+  ([#383](https://github.com/proxenos-systems/proxenos/pull/383))
+- **`recipe register --interactive --tier virtualized` is accepted;** it still
+  defaults to the container tier. Log in with `/login` inside the guest, and
+  allow `api.anthropic.com`, `claude.ai` and `platform.claude.com`.
+  ([#383](https://github.com/proxenos-systems/proxenos/pull/383))
 
 ### Fixed
 
-- **Security: the seeded recipes no longer allow `*.github.com`.** The
-  `claude-code`, `pi` and `opencode` seeds' egress was `registry.npmjs.org`,
-  `github.com` and `*.github.com`. Egress checks host and port, not the
-  protocol inside the tunnel, so the glob also allowed `ssh.github.com:443`,
-  GitHub's SSH endpoint on port 443. A sandbox launched with
-  `--agent-brokering` from one of these recipes could therefore sign in to
-  GitHub with a key a seat grant authorizes for GitHub, without the recipe
-  declaring `github.com:22`. The seeds now allow `registry.npmjs.org` and
-  `github.com` only (their installs use nothing else), and existing installs
-  flip their unmodified seeded rows on the next daemon start.
-  **What to do:** a recipe you registered from the `claude-code` base
-  (`recipe register`, including `--interactive`) before this release keeps
-  `*.github.com`; if it matters to you (above all if it has
-  `--agent-brokering`), `recipe remove` it and register it again. A seeded
-  recipe you edited is left alone, and the daemon logs a warning naming it.
-  ([`future/0148`](docs/future/0148-the-brokered-bases-github-glob-admits-github-ssh-on-443.md))
-- **A sandbox that would boot without its mounts is now refused.** On the VM
-  tiers each recipe `extra_env` entry rides the guest kernel's command line,
-  and the kernel keeps only 2,047 bytes of it, dropping the rest from the end,
-  where the mount tokens are. A longer line used to boot without its
-  workspace or harness folder and report nothing (on Linux's micro-VM tier,
-  where Firecracker adds 95 bytes of its own, it failed to start with an
-  unclear error instead). Launching one now fails with `bad_request`, naming
-  the line's length and `extra_env` as the thing to shorten. Every recipe
-  Proxenos builds fits with at least 500 bytes to spare.
-  ([`future/0144`](docs/future/0144-a-guest-kernel-command-line-past-2048-bytes-loses-its-mount-tokens.md))
-- [`tools/offload/README.md`](tools/offload/README.md) no longer says a
-  brokered recipe injects `PROXENOS_ENDPOINT`; nothing does. To run `offload`
-  inside a sandbox, set `PROXENOS_ENDPOINT=http://127.0.0.1:52002` in the
-  recipe's `extra_env`.
-- **App:** the Recipes pane labels a VM-floor recipe `virtualized`, the CLI's
-  word, instead of `micro-VM`, which was wrong on macOS and Windows; off Linux
-  a container-tier recipe is labelled `virtualized` too, because it runs the
-  same VM there. The Grants pane now names ssh signing among the live
-  enforcement points; it listed only inference egress and ssh admission.
+- **Security: the seeded recipes no longer allow `*.github.com`,** which
+  admitted `ssh.github.com:443`; they allow `registry.npmjs.org` and
+  `github.com` only. Seeded rows flip on the next daemon start. A recipe you
+  registered from the `claude-code` base keeps the glob (above all with
+  `--agent-brokering`): `recipe remove` it and register it again. ([#395](https://github.com/proxenos-systems/proxenos/pull/395))
+- **A sandbox that would boot without its mounts is now refused** with
+  `bad_request`: a VM kernel command line past 2,047 bytes. Shorten
+  `extra_env`.
+  ([#395](https://github.com/proxenos-systems/proxenos/pull/395))
+- **`tools/offload/README.md` no longer claims a brokered recipe injects
+  `PROXENOS_ENDPOINT`.** To run `offload` in a sandbox, set
+  `PROXENOS_ENDPOINT=http://127.0.0.1:52002` in the recipe's `extra_env`.
+  ([#383](https://github.com/proxenos-systems/proxenos/pull/383))
+- **App:** the Recipes pane labels a VM-floor recipe `virtualized`, not
+  `micro-VM`, and the Grants pane names ssh signing among the live
+  enforcement points.
+  ([#383](https://github.com/proxenos-systems/proxenos/pull/383))
 
 ## Earlier versions (0.0.1 – 0.27.0)
 

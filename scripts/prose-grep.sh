@@ -18,9 +18,10 @@
 # while rust-toolchain.toml still said "three".
 #
 # WHAT IT DOES. Every run of whitespace in your phrase is allowed to cross a
-# line break plus an arbitrary continuation marker (`#`, `//`, `*`, `--`, `;`,
-# `>`), so wrapping cannot hide a match. Matching is case-insensitive and
-# multiline; output is ripgrep's, so line numbers stay real.
+# line break plus an arbitrary continuation marker (`#`, `//`, `///`, `//!`,
+# `*`, `--`, `;`, `>`), so wrapping cannot hide a match. Matching is
+# case-insensitive and multiline; output is ripgrep's, so line numbers stay
+# real.
 #
 #   scripts/prose-grep.sh 'three different compilers'
 #   scripts/prose-grep.sh 'single declared toolchain input' docs/ rust-toolchain.toml
@@ -47,7 +48,7 @@ pattern="$(python3 - "$phrase" <<'PY'
 import re, sys
 words = sys.argv[1].split()
 # One line break + at most one continuation marker between any two words.
-gap = r"\s*(?:[#*>;]|//|--)?\s*"
+gap = r"\s*(?:[#*>;]|//[/!]?|--)?\s*"
 print(gap.join(re.escape(w) for w in words))
 PY
 )"

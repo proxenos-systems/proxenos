@@ -156,11 +156,11 @@ a **CI-built bundle** instead, so a seat needs neither a Rust toolchain nor a
 checkout:
 
 ```
-selfhost update --from latest              # newest ci.yml bundle from main
+selfhost update --from latest              # newest green ci.yml bundle from main
 selfhost update --from v0.24.1             # the bundle attached to that release
 selfhost update --from ./proxd-linux-x86_64-abc1234.tar.zst
 selfhost update --from run:12345678 --accept-unattested     # a branch-bundles run
-selfhost update --from branch:feat/x --accept-unattested    # newest run on that branch
+selfhost update --from branch:feat/x --accept-unattested    # newest bundled commit on that branch
 ```
 
 This exists because building on the target host is not free. `selfhost update`
@@ -169,6 +169,26 @@ updated**; on frigg that is an ~11 GiB build sharing a 30 GiB box with two
 12 GiB CI guests, and on 2026-08-18 the kernel resolved the contention by
 OOM-killing a guest. Half the CI pool went down for eight hours while the
 deploy itself reported success. The build belongs in CI.
+
+**How `latest` picks a build.** From commits, not from `gh run list`: GitHub's
+run listing is intermittently stale (on 2026-10-02 the same query returned
+09-28 runs first, then today's half an hour later). `selfhost` reads main's
+HEAD, then walks the commit listing, checking at most 40 commits with
+**CI push runs on main** and each run's `proxd-artifact-<os>` job. Commits
+without a matching push run consume only the separate 100-commit probe budget,
+which includes the prepended HEAD. The first success wins. If HEAD itself has no green
+build for this platform (still building, failed, or its run not registered
+yet) it says so and installs the newest green one, naming how many builds it
+passed over. An API error stops the install; it is never read as "no run". The
+attested manifest must name the commit it resolved. (`branch:` walks the same
+way: see "How `branch:` picks a build" below.) The budgets are not a time
+window; a green main build outside either limit requires an explicit source
+or a later update after a newer main build succeeds.
+
+An older installed `bin/selfhost` keeps its old resolver until a successful
+bundle update replaces it. For the first update using this fix, run
+`tools/selfhost/selfhost update --from latest` from a checkout containing it.
+A bundle containing the fix then supplies the updater for later invocations.
 
 **What is verified, in order, before anything is installed:**
 
@@ -186,10 +206,14 @@ deploy itself reported success. The build belongs in CI.
    splitting them would prove only that *some* attestation matches the lane and
    *some* attestation matches the commit — possibly two different ones. This
    forces a single attestation to carry the whole claim.
-5. **No downgrade** — the attested commit must not be an ancestor of the
-   running build's (GitHub compare API); `latest` resolves through a run
-   listing that has returned weeks-old runs. Skipped, with a warning, when the
-   comparison is unavailable; overridden per run by `SELFHOST_ALLOW_DOWNGRADE=1`.
+5. **No downgrade** — a `behind` result from the GitHub compare API is
+   refused for an attested bundle. A `diverged` pair (typically a branch
+   build moving to main) cannot be ordered from here: it installs with a
+   warning, and `selfhost rollback` restores the last promoted-good build
+   (`lkg`), which can differ from the previously running build. Identical
+   commits may be reinstalled. Skipped when there is no running build or its
+   stamp is dirty; skipped with a warning when the comparison is unavailable;
+   overridden per run by `SELFHOST_ALLOW_DOWNGRADE=1`.
 6. **Smoke** — the existing isolated boot, exactly as for a local build.
 
 Any failure aborts and the running daemon keeps serving. Two details worth
@@ -237,10 +261,25 @@ The honest posture is "unattested test build, operator-acked":
 - Verification steps 1 and 4 above are replaced by the ack plus a cross-check
   of the manifest's commit against the run's head sha (API-trust, not
   cryptographic — exactly the trust the operator exercised by dispatching
-  the run). Steps 2, 3, and 5 run unchanged.
-- Nothing unattested can reach a seat through `latest` or a release tag:
-  those resolvers filter on `ci.yml`+main / `release.yml`+tag and verify
-  attestation fail-closed exactly as before. `run:` conversely refuses a
+  the run). Steps 2 and 3 run unchanged; the downgrade check in step 5 applies
+  only to attested bundles.
+- **How `branch:` picks a build.** Through the same commit walker as `latest`
+  (never `gh run list`, `docs/future/0191`): the branch's head from
+  `branches/<name>`, then its commits, HEAD first, asking each for its
+  `branch-bundles.yml` `workflow_dispatch` run on that branch. The first commit
+  whose run has a successful `proxd-artifact-<os>` job **and a live artifact**
+  wins (branch bundles expire after 7 days, so an expired one is skipped, not
+  downloaded). The workflow is dispatch-only, so HEAD is often newer than the
+  last bundled commit: that prints a warning naming both and installs the
+  bundled one, and the ack names the concrete run id. A rebase or force-push
+  after dispatching, or a deleted branch, leaves the dispatched commit off the
+  branch, so nothing resolves and the error points at `--from run:<id>`
+  (there is no fallback to the listing). Branch names are limited to
+  `[A-Za-z0-9._/-]`.
+- By default, `latest` and release tags require provenance from
+  `ci.yml`+main / `release.yml`+tag and verify attestation fail-closed. The
+  `SELFHOST_ALLOW_UNATTESTED=1` override skips those checks; it is intended
+  only for a local bundle you built yourself. `run:` conversely refuses a
   `ci.yml` run id — the trust mapping stays 1:1.
 - `status` shows the installed build's provenance (from the `.origin`
   sidecar below) and warns while a branch bundle is current;
@@ -252,6 +291,7 @@ matching client, plus the updater from the bundle:
 ```
 bin/builds/<sha>/proxd             the daemon
 bin/builds/<sha>/proxenos-approval the Touch ID approval helper (macOS; gortyn/phase-6)
+bin/builds/<sha>/firecracker       the pinned VMM (Linux bundles since 2026-10-01)
 bin/proxd-<sha> -> builds/<sha>/proxd
 bin/proxd-<sha>.origin             provenance sidecar (origin, attested, run/branch/sha)
 bin/proxenos-test-client-<sha>     the client for THAT daemon
@@ -285,6 +325,28 @@ path, never raw `argv[0]`: `enable` canonicalizes today precisely so the hook
 survives a moved cwd, and a relative invocation retained verbatim would write a
 hook that only works from the directory it was run in.)
 ```
+
+**The micro-VM tier on a Linux seat.** A Linux bundle's `proxd` embeds the
+Firecracker guest built from the same commit, and the bundle carries the
+pinned `firecracker` VMM beside it (both since 2026-10-01; older bundles have
+an empty guest and no VMM). `proxd` unpacks the guest into
+`$STATE_DIR/firecracker-guest/` at startup. selfhost stages the VMM in the
+build's own directory, as `bin/builds/<sha>/firecracker`, the way it stages
+the approval helper.
+
+`proxd` finds it as the `firecracker` beside its resolved executable
+(`bin/builds/<sha>/`), after `PROXENOS_FIRECRACKER_BINARY` and
+`$STATE_DIR/config.toml` `firecracker_binary`, which still win if set. So a
+rollback brings back the VMM its daemon was pinned against, and `prune`
+retires it with its daemon. A flat install from before the build directories
+kept it as `bin/firecracker-<sha>` with a `bin/firecracker` alias that moves
+with `current`; selfhost still maintains that alias for such a build, and a
+daemon in `builds/<sha>/` never reads it. The seat's one remaining
+prerequisite is read-write `/dev/kvm` for its user.
+
+`journalctl --user -u proxenos-dogfood | grep 'micro-VM'` shows `tier
+OFFERED` or the first unmet prerequisite (the binary is probed before the
+embedded guest).
 
 The `.origin` sidecar is written on **every** install (so absence means
 exactly "pre-sidecar install") and is what `status` and `promote` read to
@@ -473,7 +535,7 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 | `SELFHOST_ARTIFACT_TAG` | _(unset)_ | Env twin of `--tag` (names the release a local file came from) |
 | `SELFHOST_GH_REPO` | `proxenos-systems/proxenos` | Repo to fetch bundles + verify provenance against |
 | `SELFHOST_ALLOW_UNATTESTED` | `0` | `1` accepts a bundle **you built yourself** with no attestation. Does NOT cover branch bundles — their ack is `--accept-unattested`, flag-only by design (no env twin). |
-| `SELFHOST_ALLOW_DOWNGRADE` | `0` | `1` accepts an attested bundle whose commit is OLDER than the running build. Refused otherwise: the bundle's attested commit is compared with the running build's (GitHub compare API), because `--from latest` resolves through a run listing that can be stale. `selfhost rollback` is the usual way back. |
+| `SELFHOST_ALLOW_DOWNGRADE` | `0` | `1` accepts an attested bundle whose commit is OLDER than the running build. A `behind` compare result is refused otherwise, including for a path or tag. A `diverged` result warns and installs; a failed comparison also warns and installs. `selfhost rollback` is the usual way back. |
 | `SELFHOST_BASE_IMAGE` | _(unset)_ | Real Linux base image → a **sandbox-capable** proxd (unset = routing-only). Must live outside `target/`. |
 | `SELFHOST_MACOS_GUEST_IMAGE` | _(unset)_ | Real macOS/AVF guest image → sandbox-capable on macOS (unset = routing-only). |
 | `SELFHOST_BACKENDS` | _(unset)_ | Newline-separated `backend register` arg-strings, one backend/line, kind-agnostic (unset = none registered). |

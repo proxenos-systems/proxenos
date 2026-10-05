@@ -64,10 +64,11 @@ pub struct FileConfig {
     pub backend: Option<BackendChoice>,
     /// Path to the pinned `firecracker` VMM binary (byzantion/8.1, ADR
     /// 0023 decision 10). Linux-only; ignored elsewhere. Precedence is
-    /// env `PROXENOS_FIRECRACKER_BINARY` ▸ this key ▸ PATH-resolved
-    /// `firecracker`. The daemon's startup probe verifies presence +
-    /// the pinned version line and offers the micro-VM tier iff it
-    /// passes (never bundled in v1 — operator-installed).
+    /// env `PROXENOS_FIRECRACKER_BINARY` ▸ this key ▸ a `firecracker`
+    /// beside the running `proxd` (what a Linux bundle ships) ▸
+    /// PATH-resolved `firecracker` ([`resolve_firecracker_binary`]). The
+    /// daemon's startup probe verifies presence + the pinned version line
+    /// and offers the micro-VM tier iff it passes.
     pub firecracker_binary: Option<String>,
     /// The mesh supervisor's config table (byzantion/1.3). **Table presence
     /// = mesh on**; keys are FILE-only (no flags, no env). Compiled
@@ -795,11 +796,11 @@ pub struct ResolvedLaunchDefaults {
     pub log_level: String,
     pub backend: BackendChoice,
     /// The `firecracker` binary path from the config file (byzantion/8.1).
-    /// The env leg (`PROXENOS_FIRECRACKER_BINARY`) and the PATH default
-    /// are applied at the daemon's Linux wiring, not here — this carries
-    /// only the file value through (no flag participates). Read only in
-    /// the Linux sandbox wiring; inert (but still parsed + validated) on
-    /// other targets.
+    /// The env leg (`PROXENOS_FIRECRACKER_BINARY`), the beside-the-executable
+    /// leg and the PATH default are applied at the daemon's Linux wiring
+    /// ([`resolve_firecracker_binary`]), not here — this carries only the
+    /// file value through (no flag participates). Read only in the Linux
+    /// sandbox wiring; inert (but still parsed + validated) on other targets.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub firecracker_binary: Option<String>,
     /// File-only (no flag/env participates): the `[mesh]` table, passed
@@ -1011,6 +1012,41 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
         grants: file.grants,
         approval: file.approval,
     }
+}
+
+/// The Firecracker VMM the micro-VM tier spawns, in precedence order: env
+/// `PROXENOS_FIRECRACKER_BINARY` ▸ config.toml `firecracker_binary` ▸ a
+/// `firecracker` beside the running `proxd` ▸ the bare name, which the spawn
+/// resolves on `PATH`.
+///
+/// The beside-the-executable arm is how a bundle-installed seat finds the VMM
+/// its bundle ships (ADR 0023 decision 7, as built 2026-10-01): an operator
+/// override still wins, and a source build with no sibling falls through to
+/// `PATH` as before. The startup probe's version-line check applies to
+/// whichever arm wins. `proxenos-doctor`'s `resolve_firecracker_binary` is a
+/// lockstep copy (that binary is backend-crate-free, like its copy of
+/// `FIRECRACKER_PINNED_VERSION_LINE`); change the two together.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn resolve_firecracker_binary(
+    env: Option<std::ffi::OsString>,
+    config: Option<&str>,
+    beside_exe: Option<PathBuf>,
+) -> PathBuf {
+    env.map(PathBuf::from)
+        .or_else(|| config.map(PathBuf::from))
+        .or(beside_exe)
+        .unwrap_or_else(|| PathBuf::from("firecracker"))
+}
+
+/// A `firecracker` file in the running executable's directory, if one exists.
+/// `current_exe` is the resolved path, so for selfhost's `bin/current`
+/// (`current -> proxd-<sha> -> builds/<sha>/proxd`) this is `bin/builds/<sha>/`,
+/// where selfhost stages the bundle's VMM.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub fn firecracker_beside_exe() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let candidate = exe.parent()?.join("firecracker");
+    candidate.is_file().then_some(candidate)
 }
 
 #[cfg(test)]
@@ -2217,6 +2253,96 @@ mod tests {
         );
         assert!(elsewhere.exists(), "and its target is untouched");
         drop(live);
+    }
+
+    /// The VMM precedence, one row per arm: env ▸ config ▸ beside the
+    /// executable ▸ the bare `PATH` name. `proxenos-doctor` carries the same
+    /// table over its lockstep copy.
+    #[test]
+    fn firecracker_binary_precedence_table() {
+        struct Row {
+            why: &'static str,
+            env: Option<&'static str>,
+            config: Option<&'static str>,
+            beside: Option<&'static str>,
+            want: &'static str,
+        }
+        const BESIDE: Option<&str> = Some("/opt/bundle/firecracker");
+        let rows = [
+            Row {
+                why: "env wins over everything",
+                env: Some("/env/fc"),
+                config: Some("/cfg/fc"),
+                beside: BESIDE,
+                want: "/env/fc",
+            },
+            Row {
+                why: "config wins over the bundled sibling",
+                env: None,
+                config: Some("/cfg/fc"),
+                beside: BESIDE,
+                want: "/cfg/fc",
+            },
+            Row {
+                why: "the bundled sibling wins over PATH",
+                env: None,
+                config: None,
+                beside: BESIDE,
+                want: "/opt/bundle/firecracker",
+            },
+            Row {
+                why: "nothing set: the bare PATH name",
+                env: None,
+                config: None,
+                beside: None,
+                want: "firecracker",
+            },
+            Row {
+                why: "env alone",
+                env: Some("/env/fc"),
+                config: None,
+                beside: None,
+                want: "/env/fc",
+            },
+            Row {
+                why: "config alone",
+                env: None,
+                config: Some("/cfg/fc"),
+                beside: None,
+                want: "/cfg/fc",
+            },
+        ];
+        for r in rows {
+            assert_eq!(
+                resolve_firecracker_binary(
+                    r.env.map(std::ffi::OsString::from),
+                    r.config,
+                    r.beside.map(std::path::PathBuf::from),
+                ),
+                std::path::PathBuf::from(r.want),
+                "{}",
+                r.why
+            );
+        }
+    }
+
+    /// The bundled VMM's pinned release (assets/firecracker-vmm/fetch.sh)
+    /// must stay inside the line the startup probe accepts, or every bundle
+    /// would ship a VMM its own daemon refuses.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bundled_firecracker_pin_is_inside_the_probe_line() {
+        let script = include_str!("../../../assets/firecracker-vmm/fetch.sh");
+        let version = script
+            .lines()
+            .find_map(|l| l.strip_prefix("FC_VERSION=\""))
+            .and_then(|v| v.strip_suffix('"'))
+            .expect("fetch.sh pins FC_VERSION=\"vX.Y.Z\"");
+        let line = proxenos_sandbox::backend::firecracker::FIRECRACKER_PINNED_VERSION_LINE;
+        assert!(
+            version.starts_with(line),
+            "fetch.sh pins {version}, outside the probe's {line}x line"
+        );
     }
 }
 

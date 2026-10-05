@@ -1,0 +1,23 @@
+# Re-pair (ADR 0014), timed
+clock start 2026-09-30T19:49Z — SE failure recorded (legA/08-real-attempt-se-failure.png)
+2026-09-30T19:52:16Z operator go: Erase All Content and Settings (re-pair step 1)
+2026-09-30T19:54:28Z operator: Erase All Content and Settings in progress; the pre-erase iCloud backup offer was SKIPPED.
+2026-09-30T20:08:00Z app reinstalled from 12e10882 (clean) on the set-up-as-NEW iPad (repair/install-ipad-app.log); Developer Mode had to be re-enabled after the erase.
+01685800a8148aa296ab6b1682cbc9a9d0ff9f9e4e9815d6bb4bea1227a57f56  /Users/dustin/Documents/proxenos-restore-drill/repair/01-root2-fingerprint.png
+2026-09-30T20:08Z root-2 CREATED (iPad 13:08 PDT, 01-root2-fingerprint.png): fingerprint b36d 8840 a068 2c3a
+b80e1d92fa09b454092141482b3e8f3715480d7a2eef9ccc9f64c915a0ec3457  /Users/dustin/Documents/proxenos-restore-drill/repair/02-genesis-review.png
+2026-09-30T20:09Z 02-genesis-review.png (iPad 13:09 PDT): root-2 pubkey 04ef26e99056a113…; "Baseline: epoch 0, 0 members — will sign epoch 1"; 3 × "New machine — keys match no current member": frigg endpoint 8f346143 → uuid …b76e4c157739 (low-bravo-saturn-tennis); fulla a307e7f0 → …5a004d7c474a (winner-black-oscar-crazy); saga e35c6ae5 → …a18f9741fed0 (edward-oven-fillet-potato); LAN-only; grant plane untouched. MATCHED request-t1.json (2db5a71b…).
+2026-09-30T20:10Z genesis e1 SIGNED + AirDropped (03-genesis-signed.png: "Signed epoch 1: 3 certs + the snapshot in 1.3 s"); fingerprint check b36d8840a0682c3a == iPad; verify_snapshot production verified, 3 members (e1-verify.txt)
+2026-09-30T20:12:13Z seat installs start (TS 20260930T201207Z; first frigg/fulla scp hit the zsh "$t:t" modifier trap, no seat state touched; retried)
+2026-09-30T20:12:25Z frigg installed + started   (install-frigg.txt)
+2026-09-30T20:12:28Z fulla installed + started   (install-fulla.txt)
+2026-09-30T20:12:49Z saga installed + task Running (install-saga.txt; icacls setowner → all mesh files owner SAGA\proxenos)
+2026-09-30T20:12:57Z CLOCK STOP — all three at root-2 epoch 1, 3 members, every peer up/direct (status-e1-root2.txt):
+  frigg a6607db3…b76e4c157739 → fulla 10 ms, saga 4 ms; fulla 5e733f00…5a004d7c474a → saga 11, frigg 11; saga 7fde52b1…a18f9741fed0 → fulla 9, frigg 5
+## Re-pair total: 19:49:21Z (SE-failure screenshot landed on thor; iPad clock 12:49) → 20:12:57Z = 23m36s
+## Splits:
+  SE failure → erase go ............................... 2m55s  (19:49:21 → 19:52:16; ruling on leg B)
+  erase + set up as NEW + trust + Developer Mode + app install  15m44s  (19:52:16 → 20:08:00)
+  Create root + genesis import + sign + AirDrop + verify ..... ~4m   (20:08:00 → 20:11:59)
+  seat installs (all three, incl. the scp retry) ............ 36s   (20:12:13 → 20:12:49)
+  first status read, all direct ............................. 8s    (→ 20:12:57)

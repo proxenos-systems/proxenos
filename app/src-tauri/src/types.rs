@@ -591,6 +591,36 @@ pub struct LaunchMountArg {
     pub host_path: String,
 }
 
+/// A recipe launch that would take this user's running sandboxes over
+/// the host's memory budget: host total less the editor's reserve,
+/// counted once. The launch dialog warns with these numbers and offers
+/// "Launch anyway"; it never refuses. All byte counts are well under
+/// 2^53.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MemoryOvercommit {
+    /// The host's memory.
+    #[ts(type = "number")]
+    pub host_bytes: u64,
+    /// What the budget leaves for the host itself.
+    #[ts(type = "number")]
+    pub reserve_bytes: u64,
+    /// `host_bytes - reserve_bytes`.
+    #[ts(type = "number")]
+    pub budget_bytes: u64,
+    /// The running sandboxes' memory caps, summed.
+    #[ts(type = "number")]
+    pub running_bytes: u64,
+    /// How many running sandboxes `running_bytes` sums.
+    pub running_count: u32,
+    /// The launching recipe's memory cap.
+    #[ts(type = "number")]
+    pub new_bytes: u64,
+    /// `running_bytes + new_bytes`, which is over `budget_bytes`.
+    #[ts(type = "number")]
+    pub total_bytes: u64,
+}
+
 /// The `attach-exit` Tauri event payload: a terminal session ended
 /// (the guest process exited, or the attach connection died). Codes
 /// follow the wire `AttachExit` semantics: `signal != 0` means

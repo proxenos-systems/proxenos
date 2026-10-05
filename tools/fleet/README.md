@@ -173,6 +173,102 @@ podman image build, a mutation sweep, an FC live arm.
 The lock is keyed to the **box**, not to `FLEET_LINUX_DIR`: two different synced
 trees on one machine contend with each other, which is the point.
 
+## wave-preview — predict a merge wave
+
+On 2026-10-02 #459 and #468 were each green alone, but together they carried two
+semantic conflicts (a changed fn signature; a proptest oracle that does not model
+Firecracker's `/tmp` tmpfs), found only after #468 merged, and textual conflicts
+in the future index and `CHANGELOG.md` stopped the serial merge script twice. A
+merge queue tests the tree that lands; `wave-preview` predicts what the queue
+will do with a wave *before* anything is enqueued, so the operator approves a
+composition and an order whose conflicts are already known.
+
+```sh
+tools/fleet/wave-preview [--gate remote|local|both|none] [--stop-on-conflict] \
+                         [--keep] [--replay --base SHA] <pr>[=SHA]...
+tools/fleet/wave-preview 470 469 459 471            # live: the open PRs, in enqueue order
+tools/fleet/wave-preview --replay --base b4330a17 468=1bf49528 459=e844cce6
+```
+
+PR order is the enqueue order. It models the queue at group size 1: entry k is
+merged (`--no-ff`, diff3, hooks run) onto main + the kept entries ahead of it, in
+a detached worktree `.claude/worktrees/wave-preview-<UTC>-<pid>` (an existing
+path is refused). Then on the final tree it runs `tracker.mjs lint` +
+`evidence.mjs validate` (full output in the report) and the gate:
+`FLEET_SYNC_ROOT=<worktree> tools/fleet/remote-gate fast` by default, run from
+this checkout so its gitignored `fleet.env` is found. A failed index regeneration
+keeps validation red even if final lint passes; a missing evidence validator is
+also red.
+
+- **Live mode** (default) reads each PR with `gh pr view` from this checkout:
+  OPEN, based on `main`,
+  not a draft (a draft cannot be merged, so it cannot be enqueued). It fetches
+  `origin/main` + `refs/pull/N/head`, pins every head, and re-reads the heads at
+  the end — a moved head voids the preview. `<pr>=SHA` is the approved head; a
+  different current head is refused. Abbreviations must resolve unambiguously
+  to that exact commit in this clone.
+- **`--replay`** is for merged history: `--base` and `=SHA` on every PR, no
+  PR-state checks or fetches, each SHA must exist locally; the report says REPLAY.
+  Base and head pins are 7–40 hex digits; symbolic refs are refused.
+
+**Classes.** Any textual conflict means the queue will eject that PR (GitHub
+cannot build its merge-group commit). The class decides only whether the preview
+keeps the PR so the gate still sees its code:
+
+- **clean** — merged with no conflict.
+- **MECHANICAL** — every conflicted file is a `docs/{future,decisions}/README.md`
+  whose hunks all sit inside the `tracker:index` block (resolved by `tracker.mjs
+  index`), or `CHANGELOG.md` whose every diff3 hunk has an empty base (both sides
+  added: a preview-only union, ours then theirs — never `merge=union`). Kept.
+  Changes now add `changelog.d/` fragments, so only a version bump edits
+  `CHANGELOG.md` and this case is rare.
+  Classification requires complete diff3 hunks in regular files; binary conflicts,
+  symlinks and ambiguous or unsupported marker syntax are EJECTED. CRLF hunks
+  are supported.
+- **EJECTED** — anything else: `merge --abort`, the files listed, the rest of the
+  wave still merges (`--stop-on-conflict` stops instead). The line says **NOT
+  GATED — semantic conflicts unknown until it takes main**: an eject hides that
+  PR's semantic conflicts, exactly as the queue would, and the tool never tries a
+  trial resolution. The PR's re-preview after it takes main gates that half.
+
+The report names each fix ("enqueue #N after #M lands, then take main") and, per
+kept PR, its step commit and delta against the cumulative tree.
+
+**Exit:** 0 green · 1 lint or gate red (beats 75 and 3) · 75 the fleet box was
+busy (passed through from `remote-gate`) · 3 a conflict predicted · 2 usage, a
+refused PR, a moved head, or a merge that failed without a conflict. On 0 or 3
+the worktree is removed (`git worktree remove`) unless `--keep`, and exit 3
+prints `resolution: git show <sha>` per MECHANICAL entry; every other exit keeps
+it and prints its path. INT, TERM, or HUP before removal exits 130 and keeps the
+worktree. Once removal starts, those signals are ignored so cleanup and its
+report finish with the verdict status.
+
+**What it never does:** write to GitHub (the only `gh` calls are the two `pr
+view` reads), push, sign or bypass hooks (`--no-verify`), resolve a real
+conflict, or `rm -rf` anything. Its merges are local, unsigned
+(`commit.gpgsign=false`) preview commits.
+Before any merge it refuses configured `merge.<name>.driver` keys at every
+scope the preview sees, and merge attributes outside default/`-merge`, `text`
+and `binary` in the base or any pinned head; `union` is refused too, including
+`merge.default=union`. It checks both committed attributes and local overrides,
+and does not normalize merge configuration.
+
+`tools/fleet/test-wave-preview.sh` is the hermetic table (panoptest
+`wave-preview-table`): a fixture repo with a stub tracker, a mocked `gh` that
+fails loudly on any call outside the two reads, and the `WAVE_PREVIEW_REMOTE_GATE`
+seam in place of `remote-gate` (`WAVE_PREVIEW_WORKTREE` pins the worktree path).
+
+**Proven on** 2026-10-02's wave, `--replay`, `remote-gate fast` on odin, tool at
+`baf67ac1` (after the Codex review; first run at `082e7fe6`, same verdicts):
+- The hand-run preview came back the same: #469 and #459 MECHANICAL, gate green,
+  exit 3.
+- #468 then #459's pre-merge head: #459 EJECTED, NOT GATED, on `invariants.md`.
+- #459 after a docs-only take-main: the gate went RED on both semantic conflicts.
+  First E0061 in `cmdline.rs`; with only that call site fixed, the guest-mount
+  proptest oracle (shrinking to a one-character path such as `/A`).
+
+The pins and run details are in this paragraph's commit.
+
 ## scan-ssh-exposure.sh — the fleet's ssh-exposure picture (G2)
 
 gortyn/2.3 P2-14. For every seat: is its sshd reachable from OFF the box, and
@@ -269,6 +365,9 @@ Seats come from `FLEET_SEATS` in the gitignored `fleet.env` (one
   `via=`, an empty or shell-active via value, and an unknown marker
   refused). It prints its own check count and how many checks it skipped on
   this box.
+
+The iPad-rooted test mesh (frigg, fulla and saga, one seat per platform): its
+setup, maintenance and re-pair are in [`test-mesh.md`](test-mesh.md).
 
 ## win-pwsh — run PowerShell on a Windows fleet box (Mjolnir)
 

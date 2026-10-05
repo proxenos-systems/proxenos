@@ -1,0 +1,43 @@
+Task: find 10 to 20 small public Rust projects on GitHub that a test tool can build and test inside this sandbox, and write them to /workspace/targets.md.
+
+This sandbox has: web_search, web_extract, and a terminal with git and curl. HTTPS reaches github.com, api.github.com, crates.io (index.crates.io, static.crates.io), static.rust-lang.org, pypi.org and DuckDuckGo. cargo 1.99 (stable) is installed. The terminal runs as root (uid 0), and there is no C compiler, no pkg-config, no python3, no `ps` and no `kill` binary.
+
+A good candidate:
+- is a public GitHub repository written in Rust, a binary or a library, with an open-source license (MIT, Apache-2.0, BSD, ISC, MPL-2.0 or similar);
+- has between 1,000 and 15,000 lines of Rust;
+- has its own tests (unit tests or a tests/ directory) that run with `cargo test` on stable Rust;
+- needs no system C library: no openssl-sys, no pkg-config, no other `-sys` crate that links a system library (a `-sys` crate that compiles bundled C source is fine);
+- has tests that work as root and do not spawn `ps`, `kill`, `python3` or a C compiler.
+Prefer a mix: about half binaries (CLI tools) and half libraries, from different authors. Do not include rust-lang/glob.
+
+Steps:
+1. Use web_search to find candidates. Search several times with different queries, for example "small rust cli tool github", "rust parsing library github tests", "awesome rust command line". Note each query you ran and how many useful results it gave.
+2. For each promising candidate, check it with the terminal: `git clone --depth 1 https://github.com/<owner>/<repo> /workspace/research/<owner>__<repo>`. Then:
+   - count Rust lines: `find /workspace/research/<owner>__<repo> -name '*.rs' -not -path '*/target/*' | xargs cat | wc -l`
+   - read Cargo.toml (and Cargo.lock if present) and look for openssl-sys, pkg-config, and other `-sys` crates;
+   - check the license file and the tests (`#[test]` count: `grep -rc '#\[test\]' --include=*.rs`);
+   - look in the tests for `Command::new("ps")`, `"kill"`, `"python3"`, `"cc"`, and for comments about not running as root.
+   Do not run cargo builds or tests in this step.
+3. Keep checking candidates until you have at least 12 that pass, or you have checked 30.
+4. Write /workspace/targets.md. Start with a "## Searches" section listing each query, then one section per passing candidate, in this shape:
+
+## <owner>/<repo>
+- url: https://github.com/<owner>/<repo>
+- kind: binary | library
+- license: <license>
+- rust_lines: <number>
+- tests: <number of #[test]>
+- cargo_lock: yes | no
+- sys_crates: <none, or the names and why they are fine>
+- head: <output of git -C <clone> rev-parse HEAD>
+- reason: <one sentence: why it fits>
+- risk: <one sentence: what might still fail here>
+
+End with a "## Rejected" section: one line per candidate you checked and rejected, with the reason.
+5. Reply with exactly these lines and nothing else:
+passing: <number of passing candidates>
+rejected: <number rejected>
+searches: <number of web_search calls>
+web_search_errors: <number of web_search calls that returned an error>
+web_extract_errors: <number of web_extract calls that returned an error, or 0 if you did not use it>
+file: /workspace/targets.md

@@ -1,0 +1,90 @@
+== S1b (2026-10-02, operator at the Mac). Read-only re-queries of mac-dev's selfhost state.db; captured 2026-10-02T19:01:02Z.
+
+== Seats after the 0.28.2 roll
+-- mac-dev: selfhost status
+  current build : a0fa773
+  provenance    : attested (ci.yml @ main)
+-- odin-dev: selfhost status + proxd tier line after the second (staging) install
+  current build : a0fa773
+  provenance    : attested (ci.yml @ main)
+2026-10-02T18:37:20.571603Z  INFO proxd: firecracker (micro-VM) tier ABSENT: firecracker binary not runnable at `firecracker`: No such file or directory (os error 2) (install per docs/decisions/0023-e
+2026-10-02T18:38:06.984265Z  INFO proxd: firecracker (micro-VM) tier OFFERED; reconcile complete probed=0 orphaned_terminated=0
+-- why 'selfhost update --from latest' resolved to 55f09b6: the --branch main listing vs the --event push listing (newest first)
+   gh run list --workflow ci.yml --branch main --status completed --limit 2:
+     36496479640 55f09b65 2026-09-28T23:09:30Z
+     36474798997 59f8a7c5 2026-09-28T19:48:38Z
+   gh run list --workflow ci.yml --event push --status completed --limit 2:
+     36496479640 55f09b65 main 2026-09-28T23:09:30Z
+     36474798997 59f8a7c5 main 2026-09-28T19:48:38Z
+   compare 7d72e46...55f09b65 (mac-dev's pre-roll build vs the stale 'latest'): diverged
+
+== Recipe ids and limits
+-- recipes table (hermes*)
+942e8ce2-b649-452f-831e-4f8300b72e13|hermes|2026-09-24T22:25:13.401228Z
+9e129255-d1da-430f-8f30-d0578f6d80fe|hermes-fn|2026-10-02T18:50:32.492697Z
+-- sandbox 2a8f1fbd (launched from d827b3bd)
+  "cpu_millicores": 8000,
+  "created_at": "2026-10-02T18:46:11.996716Z",
+  "kind": "native_macos_vm",
+  "memory_bytes": 4294967296,
+  "terminated_at": "2026-10-02T18:49:21.867806Z",
+  "termination_reason": "killed:9"
+-- sandbox d7d0c146 (launched from 9e129255, the 32 GB save)
+  "cpu_millicores": 8000,
+  "memory_bytes": 34359738368,
+-- its exec 'nproc; grep MemTotal /proc/meminfo; df -h /run /tmp | tail -2; command -v tmux', stdout:
+   8
+   MemTotal:       32818832 kB
+   tmpfs           3.2G   68K  3.2G   1% /run
+   /dev/vda        535M  493M  3.0M 100% /
+   /usr/bin/tmux
+
+== Orphan + app-side Destroy (sandbox 2a8f1fbd)
+-- the launching CLI ('recipe launch d827b3bd … --exec "echo up; sleep 900"', pid 37831) was SIGKILLed at 18:47:06Z; sandbox get 3 s later read terminated_at=null and the VM process (pid 37835) was alive
+-- audit rows for the launching session 341e5a4e (kind counts)
+session.opened|1|2026-10-02T18:46:11.857387Z|2026-10-02T18:46:11.857387Z
+capability.issued|10|2026-10-02T18:46:11.858545Z|2026-10-02T18:46:11.997735Z
+capability.checked|5|2026-10-02T18:46:11.8629Z|2026-10-02T18:46:12.617899Z
+sandbox.created|1|2026-10-02T18:46:11.997211Z|2026-10-02T18:46:11.997211Z
+recipe.launched|1|2026-10-02T18:46:12.610865Z|2026-10-02T18:46:12.610865Z
+capability.revoked|10|2026-10-02T18:49:21.772132Z|2026-10-02T18:49:21.775862Z
+session.closed|1|2026-10-02T18:49:21.776355Z|2026-10-02T18:49:21.776355Z
+-- sandbox.* rows for 2a8f1fbd and the destroy
+583770|2026-10-02T18:46:11.997211Z|sandbox.created|341e5a4e-191d-4351-84e8-da00b10c64f2|656beaca
+583773|2026-10-02T18:46:12.603442Z|sandbox.exec_started|(no session)|
+583774|2026-10-02T18:46:12.610334Z|sandbox.exec_completed|(no session)|
+583775|2026-10-02T18:46:12.610865Z|recipe.launched|341e5a4e-191d-4351-84e8-da00b10c64f2|
+583777|2026-10-02T18:46:12.618527Z|sandbox.exec_started|(no session)|
+584636|2026-10-02T18:49:21.771349Z|sandbox.exec_failed|(no session)|
+584647|2026-10-02T18:49:21.776355Z|session.closed|341e5a4e-191d-4351-84e8-da00b10c64f2|656beaca
+584648|2026-10-02T18:49:21.868511Z|sandbox.destroyed|(no session)|656beaca
+-- app message before reconnecting (operator screenshot, Sandbox Recipes pane, sidebar 'connected'): send to daemon: i/o error: Broken pipe (os error 32) (io) / 'No recipes.' / 'Nothing running.'
+
+== attach --tmux in a real terminal (Ghostty; sandbox 5636754c, recipe 9e129255, launched --keep)
+-- per attach session: issued / revoked / closed
+e4eff537|2026-10-02T18:52:19.34895Z|2026-10-02T18:52:56.114892Z|8|8|1
+8b85b9ff|2026-10-02T18:53:03.73152Z|2026-10-02T18:56:37.882767Z|8|8|1
+-- exec rows
+585458|2026-10-02T18:52:19.356364Z|sandbox.exec_started
+585625|2026-10-02T18:52:56.099735Z|sandbox.exec_failed
+585645|2026-10-02T18:53:03.739085Z|sandbox.exec_started
+585647|2026-10-02T18:56:37.877895Z|sandbox.exec_failed
+585659|2026-10-02T19:00:07.527478Z|sandbox.destroyed
+-- sandbox 5636754c after the app's Destroy
+  "terminated_at": "2026-10-02T19:00:07.526948Z",
+  "termination_reason": "killed:9"
+-- the operator's terminal, between the first attach and the second (pasted verbatim; the '~' line is a lone '~' that reached bash, whose ~ is /harness):
+   root@(none):/# sleep 600 &
+   [1] 273
+   root@(none):/# echo $TERM
+   tmux-256color
+   root@(none):/# ~
+   -bash: /harness: Is a directory
+   root@(none):/# echo héllo 日本
+   héllo 日本
+   root@(none):/#
+
+== The same listings re-queried at 2026-10-02T19:01:34Z (newest first, --limit 1): the staleness is intermittent, not a frozen index
+   [--branch main --status completed]   37046185489 a0fa7731 main 2026-10-02T18:15:17Z
+   [--event push --status completed]    37046185489 a0fa7731 main 2026-10-02T18:15:17Z
+   [--branch main]                      37050591823 dd879c7a main 2026-10-02T18:54:31Z

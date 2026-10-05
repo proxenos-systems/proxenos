@@ -167,6 +167,14 @@ links here rather than carrying the detail inline.
   drafts remain the filing mirror), and publishing them ahead of the filing would
   be a self-disclosure against absolute-novelty jurisdictions. Owner: counsel +
   DD; verify filed-status as a hard checklist line at the public flip.
+  (9) **Provenance timestamps (added 2026-09-30)** — anchor an independent
+  timestamp on each release tag's commit, and periodically on `main` before the
+  public flip: OpenTimestamps (stamp the commit hash) or an RFC 3161 timestamp
+  authority. Store the proofs in `corporate-records/`, not this repo. At the
+  public flip, request a Software Heritage archive of the repository. Why:
+  commit signatures prove authorship, not time — the dates inside a commit are
+  signer-asserted — and one anchored commit vouches for every commit before it
+  through the hash chain.
   See `docs/architecture/licensing-and-contribution.md`.
 - **Claude Code PR-review Action — billing confirmation (0.8.2; posting fix applied +
   validated 2026-06-17)**: `.github/workflows/claude-code-review.yml` is
@@ -251,18 +259,23 @@ links here rather than carrying the detail inline.
   coin flip. The prompt change is the actual lever. **Fastest diagnostic
   for any silent review: the `result` field**, not the check colour —
   `gh run view <id> --log | grep -A3 '"result":'`.
-- **`ci.yml` `preflight` skip-job — THROWAWAY, remove at go-public (merge queue)**:
-  the `preflight` job skips the redundant CI run on the post-merge push to `main`
-  when the merge introduced nothing beyond the already-tested PR head
-  (`tree(merge) == tree(^2)`; any interim merge changes the tree → it runs). It is
-  a stopgap for the no-merge-queue world. When the **merge queue** is enabled at
-  the go-public milestone (alongside branch protection + CLA arming), the queue's
-  `merge_group` integration run supersedes it — at that point **delete the
-  `preflight` job and the `needs: preflight` / `if:` guards on the four CI jobs**,
-  drop the `push: main` trigger, and run CI on `pull_request` + `merge_group`.
-  (Merge-queue setup is non-trivial: it also needs the `concurrency` group keyed
-  so queue entries don't cancel each other — the current `${{ github.workflow }}`
-  + `cancel-in-progress` would.)
+- **`ci.yml` `preflight` — KEPT through the merge queue (was THROWAWAY)**: the
+  plan to delete it with the `push: main` trigger at go-public is withdrawn.
+  `ci.yml` is queue-ready (`merge_group` trigger; `ci-gate`, the one job a
+  merge waits on, over every gate lane); the queue itself is a repository
+  ruleset, an operator-owned setting, and turning it off restores direct
+  merges. `push: main` stays because it carries the bundle producers, whose
+  push run `tools/release/verify-close.sh` judges. `preflight` stays so that
+  push does not re-run the lanes: it skips them when a `merge_group` run's
+  latest `ci-gate` passed for that exact commit, or, failing that (no queue,
+  or the API cannot say), when the merge tree equals the PR head's; anything
+  else runs. It also refuses a `[skip ci]`-style directive in anything about
+  to land, since one would suppress that push run. Concurrency needed no
+  change: queue refs are per entry and `main` is keyed by SHA.
+  **Main's hosted caches**: `app`, `license` and `ee` run on every `main`
+  push, so their caches stay warm. `fuzz` has no regular `main` refresh while
+  `preflight` skips it, and keeps its PR-scoped writes; revisit the remaining
+  hosted gate caches at go-public.
 - **Self-hosted Apple-Silicon AVF CI (PARTIALLY DISCHARGED — capability
   proved; recurring lane still open)**: fulla carries `avf` only on the
   definitive replacement verdict, workflow run `32515611909` at `df5b9c2`
@@ -307,7 +320,8 @@ links here rather than carrying the detail inline.
      since 2026-09-21); also delete or clear `LINUX_POOL_MEMBERS` so
      the scheduled matrix cannot address pool members directly.
   2. Make every `pull_request` and `merge_group` gate structurally
-     GitHub-hosted; do not rely only on an unset variable. Verify `linux` →
+     GitHub-hosted; do not rely only on an unset variable. (`merge_group`
+     runs now reach the same `vars.*_RUNNER` selectors as PR runs do.) Verify `linux` →
      `ubuntu-latest`, `linux-app-build` → `ubuntu-22.04`, `macos` → `macos-15`,
      and `windows` → `windows-latest`. **Windows loses no coverage at the
      flip:** the hosted arm has run the full hermetic gate — clippy with the
@@ -769,3 +783,35 @@ links here rather than carrying the detail inline.
        unrestricted.
      - The v1 floor is a deliberate decision, and the behaviour stays. The
        comment should state the trade-off accurately.
+- **Linux bundles carry the Firecracker guest and VMM (recorded
+  2026-10-01).** CI's `guest-image-firecracker` job builds the guest from the
+  same commit, and every Linux proxd bundle embeds it; so does the release
+  AppImage's proxd. A bundle-installed seat can then offer the micro-VM tier
+  the way macOS and Windows seats offer theirs. Status of the gaps:
+  1. **The `firecracker` VMM — RESOLVED (2026-10-01).** It had been a host
+     prerequisite: ADR 0023 decision 7 left bundling to release engineering.
+     The operator ruled it in, and the decision now carries an as-built note.
+     - What ships: the bundles and the AppImage carry upstream's x86_64
+       v1.16.2 binary beside `proxd`, with its LICENSE, NOTICE and
+       THIRD-PARTY. `assets/firecracker-vmm/fetch.sh` fetches it against
+       sha256 pins. The jailer is not shipped.
+     - How it is found: env ▸ config.toml ▸ beside the executable ▸ `PATH`,
+       in the daemon and the doctor alike.
+     - What the seat still provides: read-write `/dev/kvm` only, which is the
+       host's own posture.
+  2. **The rootdisk is not byte-reproducible**
+     ([future/0183](future/0183-the-firecracker-rootdisk-differs-on-every-build.md)).
+     Two builds of one tree on Odin (2026-10-01) gave the same `vmlinux`
+     (`d3ecb779…`, the doc baseline) and different `rootdisk.ext4` bytes.
+     Exactly one file differed: the `proxenos-agent-entrypoint` binary, whose
+     compile varies from run to run. The inode timestamps are pinned already.
+     So each bundle carries a different archive sha, and a seat re-unpacks
+     ~540 MB into `<state_dir>/firecracker-guest/` on every update. This is
+     the Firecracker half of the open byte-honesty question in the
+     `release.yml` item above.
+  3. **Size.** The guest adds ~115 MB to the Linux bundle, because the
+     archive is already `zstd -19` and the bundle's own compression gains
+     nothing on it. The VMM adds ~1.2 MB. The AppImage download grows the same
+     way. Measured on Odin, the bundle grew 124.0 MB → 239.3 MB with the guest
+     → 240.6 MB with the VMM. Fetching the guest on first use instead would
+     be a design change.

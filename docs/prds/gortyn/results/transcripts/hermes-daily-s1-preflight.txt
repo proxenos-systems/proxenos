@@ -1,0 +1,27 @@
+== preflight 2026-10-01T20:21:22Z
+mac-dev proxd: /Users/dustin/.proxenos/selfhost/bin/proxd-7d72e46 (proxd 0.27.2)
+origin=branch-bundle
+attested=no
+run_id=36487631890
+branch=gortyn/phase-5
+head_sha=7d72e46533d1b2dea3c31a2eb9d1d6b3d82740c3
+installed_at=2026-09-28T22:02:51Z
+app.sha: cdd25b1
+test-client: /Users/dustin/.proxenos/selfhost/bin/proxenos-test-client-7d72e46
+repo main: 159cc02d
+[]
+dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).
+odin proxd: /home/dustin/.proxenos/selfhost/bin/proxd-7d72e46 proxd 0.27.2
+origin=branch-bundle
+attested=no
+run_id=36487631890
+branch=gortyn/phase-5
+head_sha=7d72e46533d1b2dea3c31a2eb9d1d6b3d82740c3
+installed_at=2026-09-28T21:59:54Z
+proxenos-test-client-595e12f
+proxenos-test-client-66bacd6
+proxenos-test-client-7d72e46
+proxenos-test-client-a2215e4
+proxenos-test-client-cdd25b1
+test-client
+vllm: ghcr.io/local-inference-lab/vllm@sha256:bf2c8f5da6f1de82b345367102b528692231a23eadc1b49c180c82c397c77522 health=200

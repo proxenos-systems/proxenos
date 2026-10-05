@@ -1,0 +1,272 @@
+{
+ "BurntSushi__xsv": {
+  "repo": "BurntSushi/xsv",
+  "run_id": "20261004-112341Z-21815-000000",
+  "verdict": "instrument_error",
+  "reason": "mutant_timeout",
+  "counts": {
+   "caught": 281,
+   "missed": 85,
+   "unviable": 328,
+   "timeout": 11
+  },
+  "missed_sample": [
+   "src/main.rs:124:28: replace match guard err.kind() == io::ErrorKind::BrokenPipe with false in main",
+   "src/main.rs:215:9: replace <impl fmt::Display for CliError>::fmt -> fmt::Result with Ok(Default::default())",
+   "src/main.rs:232:12: delete ! in <impl From<csv::Error> for CliError>::from",
+   "src/main.rs:236:13: delete match arm csv::ErrorKind::Io(v) in <impl From<csv::Error> for CliError>::from",
+   "src/config.rs:114:19: delete ! in Config::no_headers",
+   "src/config.rs:170:9: replace Config::is_std -> bool with false",
+   "src/config.rs:309:33: replace * with + in Config::from_writer",
+   "src/select.rs:68:9: replace <impl fmt::Debug for SelectColumns>::fmt -> fmt::Result with Ok(Default::default())",
+   "src/select.rs:222:21: replace < with <= in SelectorParser::bump",
+   "src/select.rs:287:26: replace || with && in OneSelector::index"
+  ],
+  "panoptest_friction": [
+   "run_status keeps reporting a binding warning ('no panoptest.toml found in /workspace') even though root was passed explicitly and the run correctly bound to the target tree.",
+   "get_output caps excerpts at 8192 bytes, so the 85 MISSED lines were truncated and only the first ~82 lines came back in one grep call.",
+   "The mutants parser maps nonzero cargo-mutants exit (tool_exit=3, from mutant timeouts) to verdict kind 'instrument_error', which reads like a tooling failure even though reason 'mutant_timeout' means the counts are valid."
+  ],
+  "seconds": 2253
+ },
+ "ParthJadhav__Rust_Search": {
+  "repo": "ParthJadhav/Rust_Search",
+  "run_id": "20261004-082550Z-13254-000000",
+  "verdict": "instrument_error",
+  "reason": "mutant_timeout",
+  "counts": {
+   "caught": 37,
+   "missed": 20,
+   "unviable": 11,
+   "timeout": 1
+  },
+  "missed_sample": [
+   "src/builder.rs:45:9: replace SearchOptions::strict -> bool with false",
+   "src/builder.rs:49:9: replace SearchOptions::ignore_case -> bool with true",
+   "src/builder.rs:363:9: replace SearchBuilder::exclude_dirs -> Self with Default::default()",
+   "src/filter.rs:129:9: replace <impl FilterExt for SearchBuilder>::created_before -> Self with Default::default()",
+   "src/filter.rs:133:9: replace <impl FilterExt for SearchBuilder>::created_at -> Self with Default::default()",
+   "src/filter.rs:137:9: replace <impl FilterExt for SearchBuilder>::created_after -> Self with Default::default()",
+   "src/filter.rs:141:9: replace <impl FilterExt for SearchBuilder>::modified_before -> Self with Default::default()",
+   "src/filter.rs:145:9: replace <impl FilterExt for SearchBuilder>::modified_at -> Self with Default::default()",
+   "src/filter.rs:149:9: replace <impl FilterExt for SearchBuilder>::modified_after -> Self with Default::default()",
+   "src/filter.rs:153:9: replace <impl FilterExt for SearchBuilder>::file_size_smaller -> Self with Default::default()"
+  ],
+  "panoptest_friction": [
+   "Cause of instrument_error: TIMEOUT src/utils.rs:116:24: replace != with == in apply_permutation in 3s build + 20s test (cargo-mutants auto-set the 20s test timeout and this mutant loops forever), so the gate aborts with exit 3 despite the run otherwise completing in 4m.",
+   "LIST.txt named in the goal did not exist; the CMD line was found in /workspace/.hermes-daily/s4-prompts/mut-cal.txt instead.",
+   "get_violations returned 0 items even though 20 mutants were MISSED, because violations are only recorded for verdict kind 'violated', not 'instrument_error'.",
+   "run_status reports a binding warning 'no panoptest.toml found in /workspace or any parent' even though passing root= works correctly."
+  ],
+  "seconds": 332
+ },
+ "aldanor__fast-float-rust": {
+  "repo": "aldanor/fast-float-rust",
+  "run_id": "20261004-112342Z-22199-000000",
+  "verdict": "instrument_error",
+  "reason": "mutant_timeout",
+  "counts": {
+   "caught": 533,
+   "missed": 136,
+   "unviable": 10,
+   "timeout": 19
+  },
+  "missed_sample": [
+   "src/lib.rs:64:9: replace <impl Display for Error>::fmt -> fmt::Result with Ok(Default::default())",
+   "src/lib.rs:71:9: replace <impl std::error::Error for Error>::description -> &str with \"\"",
+   "src/lib.rs:71:9: replace <impl std::error::Error for Error>::description -> &str with \"xyzzy\"",
+   "src/binary.rs:9:48: delete - in compute_float",
+   "src/binary.rs:11:20: replace < with == in compute_float",
+   "src/binary.rs:11:20: replace < with <= in compute_float",
+   "src/binary.rs:19:11: replace == with != in compute_float",
+   "src/binary.rs:20:47: replace && with || in compute_float",
+   "src/binary.rs:20:39: replace >= with < in compute_float",
+   "src/binary.rs:20:42: delete - in compute_float"
+  ],
+  "panoptest_friction": [
+   "run_status's structuredContent binding block always reports 'no panoptest.toml found in /workspace' even though the run correctly binds via the root argument, which is confusing noise.",
+   "The mutants verdict surfaces as instrument_error/mutant_timeout even when the run completed and counts are valid, so callers need special-case handling to treat it as a valid measurement."
+  ],
+  "seconds": 2199
+ },
+ "chmln__sd": {
+  "repo": "chmln/sd",
+  "run_id": "20261004-123340Z-18437-000000",
+  "verdict": "instrument_error",
+  "reason": "mutant_timeout",
+  "counts": {
+   "caught": 87,
+   "missed": 33,
+   "unviable": 9,
+   "timeout": 2
+  },
+  "missed_sample": [
+   "sd/src/lib.rs:49:41: replace > with < in process_sources",
+   "sd/src/lib.rs:92:41: replace > with < in process_sources_line_by_line",
+   "sd/src/lib.rs:171:18: replace < with <= in process_reader_line_by_line",
+   "sd/src/error.rs:24:9: replace <impl fmt::Debug for Error>::fmt -> fmt::Result with Ok(Default::default())",
+   "sd/src/error.rs:34:9: replace <impl fmt::Display for FailedJobs>::fmt -> fmt::Result with Ok(Default::default())",
+   "sd/src/error.rs:45:9: replace <impl fmt::Debug for FailedJobs>::fmt -> fmt::Result with Ok(Default::default())",
+   "sd/src/input.rs:17:9: replace Source::from_paths -> Result<Vec<Self>> with Ok(vec![])",
+   "sd/src/input.rs:30:9: replace Source::from_stdin -> Vec<Self> with vec![]",
+   "sd/src/input.rs:34:9: replace Source::display -> String with String::new()",
+   "sd/src/input.rs:34:9: replace Source::display -> String with \"xyzzy\".into()"
+  ],
+  "panoptest_friction": [
+   "A valid run that ends because a mutant timed out is reported as verdict kind 'instrument_error' with reason 'mutant_timeout', even though tool_exit=3 and the counts are complete and valid, forcing callers to special-case it.",
+   "Every run_status response carries a spurious binding warning ('no panoptest.toml found in /workspace or any parent directory; run panoptest init at the repo root') even though root was passed explicitly and the run bound to the correct config_root.",
+   "get_output truncates stdout at the 4096-byte default, so the last MISSED lines are cut off mid-word unless you pass a grep filter or raise max_bytes."
+  ],
+  "seconds": 313
+ },
+ "nikolassv__bartib": {
+  "repo": "nikolassv/bartib",
+  "run_id": "20261004-120129Z-23284-000000",
+  "verdict": "instrument_error",
+  "reason": "mutant_timeout",
+  "counts": {
+   "caught": 112,
+   "missed": 156,
+   "unviable": 35,
+   "timeout": 7
+  },
+  "missed_sample": [
+   "src/main.rs:15:5: replace main -> Result<()> with Ok(())",
+   "src/main.rs:295:5: replace run_subcommand -> Result<()> with Ok(())",
+   "src/main.rs:296:9: delete match arm (\"start\", Some(sub_m)) in run_subcommand",
+   "src/main.rs:309:9: delete match arm (\"change\", Some(sub_m)) in run_subcommand",
+   "src/main.rs:322:9: delete match arm (\"continue\", Some(sub_m)) in run_subcommand",
+   "src/main.rs:338:9: delete match arm (\"stop\", Some(sub_m)) in run_subcommand",
+   "src/main.rs:344:9: delete match arm (\"cancel\", Some(_)) in run_subcommand",
+   "src/main.rs:345:9: delete match arm (\"current\", Some(_)) in run_subcommand",
+   "src/main.rs:346:9: delete match arm (\"list\", Some(sub_m)) in run_subcommand",
+   "src/main.rs:352:9: delete match arm (\"report\", Some(sub_m)) in run_subcommand"
+  ],
+  "panoptest_friction": [
+   "run_status reports a binding warning ('no panoptest.toml found in /workspace') even though passing root= made the run bind correctly to the target tree, which is confusing noise.",
+   "get_output caps excerpts at 8192 bytes and the MISSED lines overflow that (stdout is ~18KB), so a grep-based stream read can only retrieve a prefix of the missed list.",
+   "The verdict reports instrument_error/mutant_timeout while still carrying complete mutant counts, so callers must special-case 'reason: mutant_timeout' as a valid finished run rather than an error."
+  ],
+  "seconds": 889
+ },
+ "numToStr__lemmy-help": {
+  "repo": "numToStr/lemmy-help",
+  "run_id": "20261004-082549Z-13238-000000",
+  "verdict": "violated",
+  "reason": "",
+  "counts": {
+   "caught": 73,
+   "missed": 13,
+   "unviable": 15,
+   "timeout": 0
+  },
+  "missed_sample": [
+   "src/lib.rs:64:9: replace <impl FromStr for Layout>::from_str -> Result<Self, Self::Err> with Ok(Default::default())",
+   "src/lib.rs:69:21: delete match arm (Some(\"compact\"), n) in <impl FromStr for Layout>::from_str",
+   "src/lib.rs:72:21: delete match arm (Some(\"mini\"), n) in <impl FromStr for Layout>::from_str",
+   "src/lib.rs:166:9: replace LemmyHelp::parse -> Result<&Self, Vec<Simple<TagType>>> with Ok(Box::leak(Box::new(Default::default())))",
+   "src/lib.rs:187:21: delete match arm Node::Export(..) in LemmyHelp::for_help",
+   "src/main.rs:8:5: replace main with ()",
+   "src/vimdoc.rs:383:17: replace || with && in header",
+   "src/vimdoc.rs:383:12: replace > with == in header",
+   "src/vimdoc.rs:383:12: replace > with >= in header",
+   "src/vimdoc.rs:383:30: replace > with == in header"
+  ],
+  "panoptest_friction": [
+   "LIST.txt named by the goal does not exist in /workspace/.hermes-daily/s4-prompts/, so CMD was taken from the numToStr/lemmy-help line of mut-cal.txt instead.",
+   "run_status reports a binding warning ('no panoptest.toml found in /workspace') because the MCP server launches outside the target tree, but passing root=DIR binds the run correctly anyway."
+  ],
+  "seconds": 318
+ },
+ "staktrace__mailparse": {
+  "repo": "staktrace/mailparse",
+  "run_id": "20261004-090707Z-579-000000",
+  "verdict": "instrument_error",
+  "reason": "mutant_timeout",
+  "counts": {
+   "caught": 508,
+   "missed": 139,
+   "unviable": 49,
+   "timeout": 21
+  },
+  "missed_sample": [
+   "src/lib.rs:47:9: replace <impl fmt::Display for MailParseError>::fmt -> fmt::Result with Ok(Default::default())",
+   "src/lib.rs:60:9: replace <impl error::Error for MailParseError>::cause -> Option<&dyn error::Error> with None",
+   "src/lib.rs:61:13: delete match arm MailParseError::QuotedPrintableDecodeError(ref err) in <impl error::Error for MailParseError>::cause",
+   "src/lib.rs:62:13: delete match arm MailParseError::Base64DecodeError(ref err) in <impl error::Error for MailParseError>::cause",
+   "src/lib.rs:68:9: replace <impl error::Error for MailParseError>::source -> Option<&(dyn error::Error +'static)> with None",
+   "src/lib.rs:69:13: delete match arm MailParseError::QuotedPrintableDecodeError(ref err) in <impl error::Error for MailParseError>::source",
+   "src/lib.rs:70:13: delete match arm MailParseError::Base64DecodeError(ref err) in <impl error::Error for MailParseError>::source",
+   "src/lib.rs:107:9: replace <impl fmt::Debug for MailHeader<'a>>::fmt -> fmt::Result with Ok(Default::default())",
+   "src/lib.rs:251:9: replace MailHeader<'a>::get_value_utf8 -> Result<String, MailParseError> with Ok(String::new())",
+   "src/lib.rs:251:9: replace MailHeader<'a>::get_value_utf8 -> Result<String, MailParseError> with Ok(\"xyzzy\".into())"
+  ],
+  "panoptest_friction": [
+   "The [suite.mutants] table already existed with the exact required keys, so no edit to panoptest.toml was needed.",
+   "The verdict kind is instrument_error with reason mutant_timeout because 21 mutants hit cargo-mutants' auto-set 20s test timeout, which the goal file says still yields valid counts.",
+   "get_output caps excerpts at 8192 bytes, so the full MISSED list had to be read from the stored stdout stream in bounded chunks.",
+   "The terminal tool's foreground timeout killed a sleep 540 poll, so polls were kept under ~420s."
+  ],
+  "seconds": 2484
+ },
+ "toon-format__toon-rust": {
+  "repo": "toon-format/toon-rust",
+  "run_id": "20261004-090709Z-990-000000",
+  "verdict": "instrument_error",
+  "reason": "mutant_timeout",
+  "counts": {
+   "caught": 615,
+   "missed": 952,
+   "unviable": 353,
+   "timeout": 18
+  },
+  "missed_sample": [
+   "src/cli/main.rs:129:5: replace parse_indent -> Result<usize, String> with Ok(0)",
+   "src/cli/main.rs:129:5: replace parse_indent -> Result<usize, String> with Ok(1)",
+   "src/cli/main.rs:134:5: replace parse_delimiter -> Result<Delimiter, String> with Ok(Default::default())",
+   "src/cli/main.rs:135:9: delete match arm \"comma\" | \",\" in parse_delimiter",
+   "src/cli/main.rs:136:9: delete match arm \"tab\" | \"\\t\" in parse_delimiter",
+   "src/cli/main.rs:137:9: delete match arm \"pipe\" | \"|\" in parse_delimiter",
+   "src/cli/main.rs:145:5: replace get_input -> Result<String> with Ok(String::new())",
+   "src/cli/main.rs:145:5: replace get_input -> Result<String> with Ok(\"xyzzy\".into())",
+   "src/cli/main.rs:147:27: replace match guard path_str != \"-\" with true in get_input",
+   "src/cli/main.rs:147:27: replace match guard path_str != \"-\" with false in get_input"
+  ],
+  "panoptest_friction": [
+   "run_status always reports a binding warning ('no panoptest.toml found in /workspace') even though the run correctly binds to the root passed at start_run.",
+   "The terminal tool capped a sleep 570 at ~420s despite a higher timeout, so long polls had to be chunked under 420s.",
+   "cargo-mutants completed all 1938 mutants but panoptest classified the run as instrument_error/mutant_timeout from cargo-mutants exit code 3 rather than a violated verdict, even though the missed-mutant counts were fully valid."
+  ],
+  "seconds": 8177
+ },
+ "vxfemboy__purrcrypt": {
+  "repo": "vxfemboy/purrcrypt",
+  "run_id": "20261004-120129Z-23351-000000",
+  "verdict": "instrument_error",
+  "reason": "mutant_timeout",
+  "counts": {
+   "caught": 311,
+   "missed": 65,
+   "unviable": 10,
+   "timeout": 17
+  },
+  "missed_sample": [
+   "src/main.rs:39:5: replace print_usage with ()",
+   "src/main.rs:90:53: replace || with && in parse_args_from_vec",
+   "src/main.rs:90:45: replace == with != in parse_args_from_vec",
+   "src/main.rs:90:60: replace == with != in parse_args_from_vec",
+   "src/main.rs:140:27: replace += with *= in parse_args_from_vec",
+   "src/main.rs:157:27: replace += with *= in parse_args_from_vec",
+   "src/main.rs:186:27: replace += with *= in parse_args_from_vec",
+   "src/main.rs:195:27: replace += with *= in parse_args_from_vec",
+   "src/main.rs:221:5: replace run -> Result<(), Box<dyn std::error::Error>> with Ok(())",
+   "src/main.rs:255:17: delete match arm \"cat\" in run"
+  ],
+  "panoptest_friction": [
+   "run_status keeps reporting a binding warning 'no panoptest.toml found in /workspace' even though the run correctly bound to the given root, which is confusing noise.",
+   "A run that simply missed 65 mutants ends as verdict kind 'instrument_error' with reason 'mutant_timeout' because 17 mutants hit cargo-mutants' auto-set 20s test timeout, so a measurement outcome is reported as an instrument failure.",
+   "get_violations returns zero items for this instrument_error run, so the missed mutant names had to be scraped from the stdout 'MISSED' lines instead of the violations store."
+  ],
+  "seconds": 1916
+ }
+}

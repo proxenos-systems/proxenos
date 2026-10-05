@@ -134,3 +134,16 @@ rather than vendored code and belongs in its own short entry rather than under
 - `future/0096` — the bodiless-403 denial surface, which is how an operator
   currently experiences this gap.
 - `~/workspace/nono/crates/nono-cli/data/network-policy.json` @ `11fc2446`.
+
+## Measured: what a Rust dev sandbox needs (hermes-daily S2–S4, 2026-10-02/04)
+
+A registered (not seeded) `hermes` recipe that builds Rust needed exactly
+three hosts beyond its six install hosts, with no denial in S2's 30 egress
+events: `static.rust-lang.org` (rustup and the toolchain), and
+`index.crates.io` and `static.crates.io` (crates). The C linker came from
+PyPI (ziglang, future/0200), which the install hosts already covered. A
+426-crate workspace (OpenVMM) then built from the same list, its agent
+fetching protoc, make and cmake as PyPI wheels
+(`docs/prds/gortyn/results/hermes-daily.md` §S2 Egress, §S4 OpenVMM). That is
+one data point for a `package_registries`-style group: the crates.io pair
+plus rustup's host, with PyPI doubling as a general tool source.

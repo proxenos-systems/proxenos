@@ -221,22 +221,25 @@ struct ContentView: View {
             .font(.footnote)
             .foregroundStyle(.secondary)
         } else if let recovered = model.recoveredBaseline {
+            // Typed as String outside `Text(...)`: inside the initializer's
+            // overload set, Swift 6.4 (Xcode 27) gives up type-checking this
+            // concatenation. The String init keeps it verbatim, as before.
+            let recoveredSummary: String =
+                (model.baselineCorrupt
+                    ? "The stored baseline exists but cannot be read. "
+                    : "The stored baseline is missing. ")
+                + "Its tamper-guard anchor survived, and this phone's "
+                + "records were recovered from it: last signed epoch "
+                + "\(recovered.lastSignedEpoch), "
+                + "\((recovered.tombstones ?? []).count) retired "
+                + "identities remembered, "
+                + "\(recovered.signedRequestDigests.count) prior requests "
+                + "still replay-refused. Membership is NOT recoverable — "
+                + "the diff below cannot show removals or changes, and "
+                + "only an all-new request (an identity reset) can sign "
+                + "on this path."
             Label {
-                Text(
-                    (model.baselineCorrupt
-                        ? "The stored baseline exists but cannot be read. "
-                        : "The stored baseline is missing. ")
-                        + "Its tamper-guard anchor survived, and this phone's "
-                        + "records were recovered from it: last signed epoch "
-                        + "\(recovered.lastSignedEpoch), "
-                        + "\((recovered.tombstones ?? []).count) retired "
-                        + "identities remembered, "
-                        + "\(recovered.signedRequestDigests.count) prior requests "
-                        + "still replay-refused. Membership is NOT recoverable — "
-                        + "the diff below cannot show removals or changes, and "
-                        + "only an all-new request (an identity reset) can sign "
-                        + "on this path."
-                )
+                Text(recoveredSummary)
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
