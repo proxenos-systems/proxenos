@@ -59,3 +59,39 @@ shows only on the master's terminal.
 4. **Retention or compaction.** The chain has none by design; adding one is its own ADR.
 5. **`--fast-start` by default.** The flag exists; making it the default is the weaker-detection
    trade, which is the operator's call, not a default.
+
+## The operator's lean (2026-10-05): seal and roll over, with a person present
+
+A supported operation, gated by the enrolled approval factor (one touch), that seals the chain at
+a verified head (its sequence and entry hash) and archives, or by the operator's choice deletes,
+the rows behind it. The next row already chains to the sealed head, so the hash format does not
+change and the sequence keeps counting (a peer's `since_sequence` cursor on the tag-96 read
+survives); the startup walk starts at the newest valid seal. This is options 1 and 4 together, and
+it is an ADR: it adds the retention path the chain has never had.
+
+**Approve with the factor; sign with a key that lasts.** The macOS factor is enrolled with the
+`biometry_current_set` policy: adding or removing a fingerprint invalidates it (gortyn/6.0's G3),
+a helper signed differently cannot use it (M6.1: the DMG's ad-hoc helper read the Developer-ID
+enrollment as `key_invalidated`), and re-enrolling replaces the factor file with a new key. A seal
+signed by that key could still be checked against a stored public key, but a seal that carries its
+own key vouches for nothing, so its trust must come from a key that outlives re-enrollment: the
+seat's device key, or the phone at a ceremony. The factor's touch is the approval the seal
+records. The gate is any enrolled approval factor, not Touch ID by name: a hardware token with
+a PIN (a YubiKey, once that factor kind exists) is portable across seats and helpers and does not
+follow the fingerprint set.
+
+What it does not cover: a raw delete with proxd stopped is still undetectable on the seat; only
+an off-box anchor catches that (ADR 0033).
+
+**Sequencing (the operator, 2026-10-05):** the local seal comes first. It bounds the boot, records
+the approval and needs no ceremony change. The ceremony anchor is a later, separate step that
+anchors the newest local seal. Open, for that design discussion:
+
+- **Ceremony-anchored seals (later).** Each fleet ceremony could carry every seat's newest sealed
+  head, making the phone the off-box anchor. That changes the ceremony request schema (Proxenos
+  Root accepts v5 only), needs a ZDR pass (a head's sequence reveals a seat's activity to every
+  member), and anchors nothing for a seat offline at the ceremony; ceremonies are irregular, so
+  they set no fixed segment length.
+- **The capabilities table grows the same way.** It keeps every revoked row: 463,908 on mac-dev,
+  463,759 of them revoked, about 210 MiB with indexes beside the audit table's 620 MiB.
+
