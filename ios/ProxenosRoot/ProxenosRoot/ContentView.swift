@@ -457,19 +457,11 @@ struct ContentView: View {
                 // then the old → new id, window and budget.
                 Text(GrantDiff.reissuedHeader(change.reissued.count)).font(.callout.bold())
                 ForEach(change.reissued) { row in
-                    VStack(alignment: .leading, spacing: 4) {
-                        grantCard(
-                            row.new, marker: "↻", color: .blue,
-                            newUsers: change.newUserIdentifiers,
-                            previouslyRevokedAtSeq: row.previouslyRevokedAtSeq)
-                        ForEach(row.fieldChanges, id: \.field) { fieldChange in
-                            Text(
-                                "\(fieldChange.field): \(fieldChange.old) → "
-                                    + "\(fieldChange.new)")
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(.blue)
-                        }
-                    }
+                    ReissuedCardView(
+                        card: card(
+                            row.new, newUsers: change.newUserIdentifiers,
+                            previouslyRevokedAtSeq: row.previouslyRevokedAtSeq),
+                        fieldChanges: row.fieldChanges)
                 }
             }
             if !change.added.isEmpty {
@@ -518,82 +510,22 @@ struct ContentView: View {
         _ record: GrantBaselineRecord, marker: String, color: Color,
         newUsers: Set<String>, previouslyRevokedAtSeq: UInt64?
     ) -> some View {
+        GrantCardView(
+            card: card(
+                record, newUsers: newUsers, previouslyRevokedAtSeq: previouslyRevokedAtSeq),
+            marker: marker, color: color)
+    }
+
+    /// A record's canonical rows, named from this phone's baseline.
+    private func card(
+        _ record: GrantBaselineRecord, newUsers: Set<String>, previouslyRevokedAtSeq: UInt64?
+    ) -> GrantCard {
         let effective = model.baseline ?? model.recoveredBaseline
-        let card = GrantCard(
+        return GrantCard(
             record: record,
             naming: GrantNaming(petnames: effective?.petnames ?? [:]),
             isNewUser: newUsers.contains(record.subjectUser),
             previouslyRevokedAtSeq: previouslyRevokedAtSeq)
-        return HStack(alignment: .firstTextBaseline) {
-            Text(marker)
-                .font(.body.monospaced().bold())
-                .foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(card.rows.enumerated()), id: \.offset) { _, row in
-                    grantCardRow(row)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func grantCardRow(_ row: GrantCard.Row) -> some View {
-        switch row.emphasis {
-        case .plain:
-            Text("\(row.label): \(row.value)").font(.footnote)
-        case .monospace:
-            Text("\(row.label): \(row.value)").font(.footnote.monospaced())
-        case .monospaceNonASCII:
-            // The verbatim value stays readable; every non-ASCII scalar
-            // is painted the alarm color so the unusual characters are
-            // visible IN PLACE (the exact-scalars warning row follows).
-            Text(highlightingNonASCII(row.value, prefix: "\(row.label): "))
-                .font(.footnote.monospaced())
-        case .badge:
-            Text(row.value)
-                .font(.caption.bold())
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.blue.opacity(0.15)))
-        case .anyBadge:
-            Text(row.value)
-                .font(.caption.bold())
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.orange.opacity(0.15)))
-        case .dynamicPointer:
-            Text(row.value)
-                .font(.footnote.bold())
-                .foregroundStyle(.purple)
-                .padding(6)
-                .background(
-                    RoundedRectangle(cornerRadius: 6).fill(Color.purple.opacity(0.12)))
-        case .warning:
-            Label {
-                Text(row.value).font(.footnote.bold())
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-            }
-        case .fingerprint:
-            // Each chunk is one unbreakable Text: the line wraps between
-            // chunks, and the gaps are layout, never a drawn character.
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("\(row.label):").font(.footnote.monospaced())
-                ChunkFlow(spacing: 5) {
-                    ForEach(
-                        Array(GrantCard.fingerprintChunks(row.value).enumerated()),
-                        id: \.offset
-                    ) { _, chunk in
-                        Text(chunk)
-                            .font(.footnote.monospaced())
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
-                }
-            }
-        }
     }
 
     /// The 8-word key-binding words on a key-change row (Chunk E): the
@@ -625,21 +557,6 @@ struct ContentView: View {
         else { return nil }
         return DeviceIdentity.keyBindingWords(
             endpointID: endpoint, capabilityPubkey: capability)
-    }
-
-    /// The verbatim value with every non-ASCII scalar in the alarm
-    /// color — the characters stay in place, the color says exactly
-    /// which ones are unusual.
-    private func highlightingNonASCII(_ value: String, prefix: String) -> AttributedString {
-        var result = AttributedString(prefix)
-        for scalar in value.unicodeScalars {
-            var piece = AttributedString(String(scalar))
-            if !(0x20...0x7E).contains(scalar.value) {
-                piece.foregroundColor = .red
-            }
-            result += piece
-        }
-        return result
     }
 
     /// One enrolling member (gortyn/1.1): the identity THIS phone
@@ -781,55 +698,6 @@ struct ContentView: View {
                     || !model.reconciliationSatisfied
                     || !model.revokeAllSatisfied
                     || !model.preflightRefusals.isEmpty)
-        }
-    }
-}
-
-/// Left-to-right flow that wraps only BETWEEN its children, each placed at
-/// its own ideal size: a fingerprint chunk is never split, so no line break
-/// (and no hyphen iOS would draw at one) can fall inside it.
-struct ChunkFlow: Layout {
-    var spacing: CGFloat = 5
-    var lineSpacing: CGFloat = 2
-
-    /// Each child's origin and the whole extent, for a given width.
-    private func arrange(_ sizes: [CGSize], width: CGFloat) -> (origins: [CGPoint], size: CGSize) {
-        var origins: [CGPoint] = []
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var lineHeight: CGFloat = 0
-        var widest: CGFloat = 0
-        for size in sizes {
-            if x > 0, x + spacing + size.width > width {
-                y += lineHeight + lineSpacing
-                x = 0
-                lineHeight = 0
-            }
-            if x > 0 { x += spacing }
-            origins.append(CGPoint(x: x, y: y))
-            x += size.width
-            lineHeight = max(lineHeight, size.height)
-            widest = max(widest, x)
-        }
-        return (origins, CGSize(width: widest, height: y + lineHeight))
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(
-            subviews.map { $0.sizeThatFits(.unspecified) },
-            width: proposal.width ?? .infinity
-        ).size
-    }
-
-    func placeSubviews(
-        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-    ) {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let origins = arrange(sizes, width: bounds.width).origins
-        for (index, subview) in subviews.enumerated() {
-            subview.place(
-                at: CGPoint(x: bounds.minX + origins[index].x, y: bounds.minY + origins[index].y),
-                proposal: ProposedViewSize(sizes[index]))
         }
     }
 }
