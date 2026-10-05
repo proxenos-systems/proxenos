@@ -1764,11 +1764,13 @@ async fn an_exit_while_the_sheet_is_read_spends_nothing_and_starts_no_helper() {
 /// P6-24 through the ask, with the door's own source: the sheet is resolved
 /// from the daemon's records under the permit and names the allowance the
 /// SPEND chose (Q04) — here the unlimited one, which the spend-last call takes
-/// before the counted one although the counted one sorts first by id. With no
-/// sandbox row (none seeded) the sheet names the sandbox by its id prefix and
-/// says the recipe is unknown; with no store naming the host key, the host
-/// key itself. Splice: finishing the sheet with any id but the spent one turns
-/// this red.
+/// before the counted one although the counted one sorts first by id, and
+/// which the ask therefore draws on rather than using one use of (X1: the
+/// spend's own `counted` bit). With no sandbox row (none seeded) the sheet
+/// names the sandbox by its id prefix and says the recipe is unknown; with no
+/// store naming the host key, the host key itself. Splice: finishing the
+/// sheet with any id but the spent one, or with a spend bit but the spent
+/// one, turns this red.
 #[tokio::test]
 async fn the_sheet_names_the_allowance_the_spend_chose() {
     let rig = Rig::new(EnforcePosture::On);
@@ -1806,8 +1808,8 @@ async fn the_sheet_names_the_allowance_the_spend_chose() {
         rig.sheets(),
         [format!(
             "sign in to a host with host key {} as \"git\" (any user permitted) for sandbox \
-             01010101… (recipe unknown) with key {} — one signature; this ask uses one use \
-             of allowance \"b-unlimited\"",
+             01010101… (recipe unknown) with key {} — one signature; this ask draws on \
+             unlimited allowance \"b-unlimited\"",
             short(HOST_FP),
             short(KEY_FP)
         )]
@@ -1873,7 +1875,12 @@ async fn the_sheets_any_user_mark_belongs_to_the_spent_binding() {
             sheets[0]
         );
         assert!(sheets[0].contains("as \"git\""));
-        assert!(sheets[0].ends_with("of allowance \"allow\""));
+        // A finite allowance: its spend took one use, and the sheet says so (X1).
+        assert!(
+            sheets[0].ends_with("— one signature; this ask uses one use of allowance \"allow\""),
+            "{}",
+            sheets[0]
+        );
         assert_eq!(rig.ledger.uses("allow"), 1);
         if replacement.is_some() {
             assert_eq!(decision.verdict, SigningVerdict::Sign);

@@ -338,10 +338,12 @@ enum Sheet {
 
 impl Sheet {
     /// The text for the spent allowance — synchronous, between the spend and
-    /// the sheet, where nothing awaits.
-    fn text(&self, grant_id: &str, any_user: bool) -> SheetText {
+    /// the sheet, where nothing awaits. `any_user` and `counted` come from
+    /// the same `ApprovalSpend::Pending` that names `grant_id`: never a
+    /// re-read.
+    fn text(&self, grant_id: &str, any_user: bool, counted: bool) -> SheetText {
         match self {
-            Self::Draft(draft) => draft.finish(grant_id, any_user),
+            Self::Draft(draft) => draft.finish(grant_id, any_user, counted),
             #[cfg(test)]
             Self::Fixed(text) => text.clone(),
         }
@@ -978,7 +980,7 @@ impl Run<'_> {
             },
         );
         // The sheet's text, for THIS allowance: synchronous, nothing awaits.
-        let sheet = sheet.text(&grant_id, any_user);
+        let sheet = sheet.text(&grant_id, any_user, counted);
         // Withdrawal, then the deadline, then the answer — one biased order
         // (Q03; the runner orders the last two). Dropping the pending ask
         // kills the helper, which dismisses its sheet.

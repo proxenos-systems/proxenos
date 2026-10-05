@@ -1016,8 +1016,8 @@ async fn a_revoked_tag_28_refuses_before_any_sheet() {
 /// sandbox that may ask, raises ONE sheet whose text is the daemon's (P6-24:
 /// the destination from the operator's `known_hosts`, the sandbox label and
 /// its recipe by content hash, the short key fingerprint, the SPENT
-/// allowance); a touch signs it — the sign forwarded upstream and its row the
-/// human's approval.
+/// allowance — an unlimited one here, which the ask draws on, X1); a touch
+/// signs it — the sign forwarded upstream and its row the human's approval.
 #[tokio::test]
 async fn an_approved_ask_signs_and_its_sheet_is_the_daemons_text() {
     let rig = Rig::new(EnforcePosture::On, AgentApproval::Prompt, Factor::Enrolled).await;
@@ -1037,8 +1037,8 @@ async fn an_approved_ask_signs_and_its_sheet_is_the_daemons_text() {
         rig.sheets(),
         [format!(
             "sign in to github.com as \"git\" (any user permitted) for sandbox \"demo-agent\" \
-             (recipe claude-code #{}…) with key SHA256:{}…{} — one signature; this ask uses \
-             one use of allowance \"github-push-mac-dev\"",
+             (recipe claude-code #{}…) with key SHA256:{}…{} — one signature; this ask draws \
+             on unlimited allowance \"github-push-mac-dev\"",
             &recipe_hash[..12],
             &digest[..4],
             &digest[digest.len() - 2..]
