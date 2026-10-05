@@ -420,10 +420,11 @@
      at every posture, gortyn/4.2). It replaced the pre-enforcement caveat
      that was actively wrong on the gortyn/2.4 fleet, and gained ssh signing
      after the Hermes demo (2026-09-24) refused a sign under a copy that
-     named only two. -->
+     named only two. gortyn/6.3 (P6-14) added what a Touch ID allowance does
+     at on and at audit; the sentence is the operator's (2026-10-05). -->
 <p class="note caveat">
   {daemon.status.connected && frame
-    ? "Three enforcement points are live. Inference egress: honoured only at on (audit records and serves). ssh admission on a serving seat: a stream without a covering grant is refused at off and on (audit records and admits). ssh signing: a sign without a covering grant is refused at on, and a peer seat's forwarded sign at every posture (audit records and serves). The set read back here is what those seats enforce."
+    ? "Three enforcement points are live. Inference egress: honoured only at on (audit records and serves). ssh admission on a serving seat: a stream without a covering grant is refused at off and on (audit records and admits). ssh signing: a sign without a covering grant is refused at on, and a peer seat's forwarded sign at every posture (audit records and serves). The set read back here is what those seats enforce. Touch ID allowances (macOS): at on, a sign only an allowance covers asks for Touch ID on this Mac; at audit it proceeds without asking, is logged, and still spends a use of a finite allowance."
     : ""}
 </p>
 
@@ -892,12 +893,14 @@
     overflow-wrap: anywhere;
   }
 
-  /* Always mounted; reserved at five lines because the three-point copy
-     wraps to four or five at this pane's width and it sits ABOVE the whole
-     set, so any growth would shift everything. */
+  /* Always mounted, and it sits ABOVE the whole set, so any growth would
+     shift everything. Reserved at eight lines: the three-point copy alone
+     wrapped to four or five at this pane's width, and the Touch ID sentence
+     (gortyn/6.3) takes it from 413 to 606 characters, six to eight lines by
+     that measure's own characters-per-line (scaled, not re-measured). */
   .caveat {
     max-width: 760px;
-    min-height: 7.5em;
+    min-height: 12em;
     margin: 0 0 10px;
   }
 
