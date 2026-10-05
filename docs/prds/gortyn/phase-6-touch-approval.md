@@ -1947,6 +1947,9 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     fulla; Firecracker CI reads a prebuilt rootdisk on frigg (`:258-272`), so
     it is rebuilt and the runner updated (an operator step) before any
     Firecracker notice test lands; baselines in `docs/build/base-image.md`.
+    *Amended 2026-10-05 (approved by the operator): the Firecracker step is
+    moot since `1f8d9f52` — CI builds the Firecracker guest per commit and
+    the live tier boots it; no runner step.*
   - HCS: no agent door, nothing sent.
   - *Pin:* frame → file on each VM tier; the unknown-tag compatibility test;
     a symlink planted at the temp and final names is never followed; a
@@ -2045,9 +2048,11 @@ by hand on odin; each of those is named by its nextest run.*
   floored to the second. `AGENT_REFUSAL_GLOSSES` is a compile-time bijection
   with `AGENT_REQUEST_REASONS` (45 today), each gloss printable ASCII with
   no double quote or backslash. Coalescing is byte-identical, `at=`
-  included. Three recorded differences from the spec: the gloss TEXT beyond
-  the PRD's own drafts awaits the operator's re-voice (a text edit with no
-  version bump, since the token versions the grammar; ruling Q-C); the
+  included. Three recorded differences from the spec: at S-b the gloss TEXT
+  beyond the PRD's own drafts awaited the operator's re-voice (a text edit
+  with no version bump, since the token versions the grammar; ruling Q-C),
+  since applied by gortyn/6.3's text sub-PR #513 (`317ead7a`: nine
+  re-voiced, 36 kept; this item's 2026-10-05 amendment above); the
   forwarding door and the `proxenos/agent/1` tenant write no notice (ruling
   Q-A), so their six reasons are glossed for the bijection only; and at S-a
   `timeout_secs` was always `-` (F3), which 6.4c's door now fills with an
@@ -2222,9 +2227,9 @@ by hand on odin; each of those is named by its nextest run.*
   The operator step this item named (rebuild frigg's rootdisk and point the
   runner at it before a Firecracker notice test lands) is moot since
   `1f8d9f52`: CI builds the Firecracker guest per commit, and the live tier
-  boots it. This item's body and the §Evidence plan's tier statement still
-  describe that step; their dated amendment is proposed to the operator,
-  not made here.
+  boots it. At S-b this item's body and the §Evidence plan's tier statement
+  still described that step; the operator approved their dated amendment
+  on 2026-10-05, and both now carry it.
 
 **6.3 — surfaces**
 
@@ -3723,6 +3728,9 @@ tier's notice (the real Linux gate), the tenant pins.
 - **The notice on the container tier and Firecracker:** gate-proven (the real
   Linux gate on odin; the Firecracker CI lane once its rootdisk carries the
   new entrypoint), with the Firecracker notice also recorded in `M6.2`.
+  *Amended 2026-10-05 (approved by the operator): "once its rootdisk carries
+  the new entrypoint" is moot since `1f8d9f52` — CI builds the Firecracker
+  guest per commit and the live tier boots it; no runner step.*
 - **Linux and Windows seats:** no factor; the verifier's
   `prompt_unavailable` is pinned by tests, with no live leg. Linux has a
   local door; Windows has none, and HCS continues to refuse the directive.
@@ -4277,8 +4285,9 @@ For the operator's Codex rounds after the Fable review, in priority order:
   shutdown dismiss it and still write the spent ask's row (P6-21; Codex focus
   1).
 - **Guest-image friction.** The AVF prebuilt gate; hosted macOS CI's EMPTY AVF
-  image; Firecracker's rootdisk on frigg (an operator step). 6.2 runs in wave
-  2, with the most slack before the verdict lands.
+  image; Firecracker's rootdisk on frigg (an operator step; *moot since
+  `1f8d9f52`, 2026-10-05: CI builds the Firecracker guest per commit*). 6.2
+  runs in wave 2, with the most slack before the verdict lands.
 - **Scope, measured.** About twice phase-5 and ~11 sessions, against the
   kickoff's 4–6: the operator added the notice file with VM delivery, the
   axis, the composer sugar, the phone pairing, the config and the cue. The
