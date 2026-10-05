@@ -10,7 +10,7 @@
 //! the seat's [`GrantPlane`], the ledger spend that rides inside it, the audit
 //! row, and what the enforcement posture does with the answer.
 //!
-//! Structurally the [`crate::inference::SupervisorInferenceDialer`] mould — a
+//! Structurally the `crate::inference::SupervisorInferenceDialer` mould — a
 //! daemon type implementing an endpoint trait over handles the daemon already
 //! owns — with one addition the inference seam does not need: **the verdict
 //! runs as a `tokio::spawn(...).await`**. See [`GrantEgressAuthorizer::verdict`].
