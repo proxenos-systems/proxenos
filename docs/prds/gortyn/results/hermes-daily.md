@@ -979,3 +979,136 @@ logs), and the harness folder 17 GB. The operator removed the giant logs and the
     script is now replaced by `mv`.
   - The OpenVMM prompt named the table `[suites.X]`.
   - argc's tests can't be mutation-tested in this guest without a `pids` limit.
+
+## S5: ranked gaps and what comes next
+
+> **Draft for the operator's re-voice.** Drafted on `qwen3.8-flash-next-vllm` (odin, through mac-dev's
+> proxd, 2026-10-04) from a fact sheet Claude Opus 5.5 wrote from this record; Claude then corrected
+> five claims against the record (option A's pros and warrant, option B's warrant and pros, option D's
+> regret, gap 8) and added each option's evidence. After a review note, option D and the lean were
+revised: 0194's 503 is a design item, not a patch. The ranking and the lean are proposals; the
+> operator rules on both. Prompt and raw draft: `.claude/hermes-daily/s5/` (gitignored).
+
+The daily setup works: research, onboarding 23 repos, a real fix in panoptest (#9), mutation gates on
+10 repos, and a 5 h 20 min unattended run that ended `exit 0`. The gaps below are what broke or cost
+time, ranked by frequency × severity × workaround cost.
+
+### The ranked gaps
+
+1. **future/0194:** while the serving seat's model restarts, proxd answers 404 "not a known alias or
+   model" instead of a 503 with `Retry-After`, and logs nothing. Hermes gives up on a 404, so a 269 s
+   vLLM restart ended a 2-hour run. Every model restart or update during a run loses the run, and the
+   harness has no workaround.
+2. **future/0019 and future/0073:** an app-launched Hermes dies with the app's pane or the app. A close
+   or a quit loses the turn in flight, and a quit leaves an idle VM holding 16 vCPU and 32 GiB until
+   someone Destroys it. Every close or quit; the CLI path (`attach --tmux` plus Hermes's `/resume`)
+   avoids most of it.
+3. **future/0195 with future/0192:** the guest has no `pids` limit and its PID 1 never reaps orphans.
+   One mutant in 5,396 fork-bombed the guest past recovery. Rare, but the sandbox is dead; the
+   watchdog cut the cost from a 6-minute wedge that needed the operator to a 45 s failed launch.
+4. **future/0196:** after a `wall_time` stop or a destroy, an exec reply reads `internal error` although
+   the audit log has the cause, and the launch CLI runs its next step on the dead sandbox. Every stop;
+   confusing, cheap to work around.
+5. **future/0197:** the app doesn't reconnect after a proxd restart, and its log file is empty. Every
+   restart; the workaround is restarting the app.
+6. **future/0141:** the app forgets both launch folders. Every app launch; "super annoying".
+7. **future/0201:** a proxd restart kills every AVF VM and nothing resumes it; the files survive, the
+   work doesn't. Rare, and the audit log records it honestly.
+8. **Small:** the guest clock falls behind across a host sleep (future/0198); a hangup is audited with
+   the wrong reason (future/0019); 12 s of an 18.7 s proxd restart is re-verifying the whole audit
+   chain (no item); a backend's budget refuses with a 502 and can admit one past itself
+   (future/0199); the guest has no C linker, worked around by a userland zig toolchain that built 424
+   of a 426-crate workspace (future/0200); build CPU lands on the laptop (§S2, §S4; not filed).
+
+### What was not filed
+
+The leftover mesh connection per inference request (S0) was fixed in 0.28.1 and didn't recur in S4.
+Hermes's own defects (it gives up on a 404, picks sleeps past its terminal's 420 s ceiling, keeps
+sessions open after their sandbox dies) belong upstream. odin's local traffic counting toward the mesh
+budget was never measured, so it has no item. §S1b's open question is closed: the `sandbox.destroyed` row
+(seq 584648) leaves `actor_session` empty by design, and carries `actor_user` plus the authorizing
+capability in its payload (`authorizing_capability`, `proto/audit_events.proto:249`); that
+capability's `capability.checked` row (seq 584635, `sandbox_destroy`) names the app session
+`70533a83`. The attribution is one join away, not missing. §S2's `sed -i` mode loss is filed as
+future/0202. The panoptest findings went to panoptest's own
+`docs/future/`.
+
+### Options
+
+#### A. A durable-sandbox track
+
+**Warrant.** future/0073, 0143, 0019 and 0202 together: whose session owns a sandbox's authority, a
+`wall_time` counted from create, reattach after a disconnect, and VMs that die with proxd. Measured, it
+costs minutes per event (a lost turn, an idle VM until Destroyed), except a proxd restart, which loses
+the run.
+
+**Pros.** It answers the question future/0073 leaves open, whether a sandbox's authority is scoped to
+its creator or to itself, alongside ADR 0031's durable agent principal. It would cover gaps 2 and 7 in
+one design.
+
+**Cons.** It is design work at the level of an ADR, not a fix. Gaps 1 and 3, which cost this
+prove-out its runs, are outside it. The measured cost is mostly minutes.
+
+**Reversibility.** Low. An authority model for sandboxes is foundational; walking it back means
+reworking whatever builds on it.
+
+**Regret.** Doing it now risks a large design spend on a minutes-scale cost. Not doing it leaves the
+proxd-restart case losing runs, which bites only when the daemon restarts mid-run.
+
+#### B. A dev toolchain in the guest
+
+**Warrant.** future/0200. The userland zig toolchain is in the runbook, installs once per harness
+folder, and built every crate tried except one that links glibc-only symbols.
+
+**Pros.** No per-folder install, and no wrapper that filters compiler flags.
+
+**Cons.** The macOS guest image is digest-pinned in lockstep with `assets/base-image/`, so a toolchain
+there is an image change with a size and review cost. The workaround already covers the measured need.
+
+**Reversibility.** Moderate: reverting is an image rebuild and re-pin, not a toggle.
+
+**Regret.** Not doing it costs one install per harness folder and the rare glibc-only crate. Doing it
+now spends an image change on a need the runbook already meets.
+
+#### C. Continue gortyn/phase-6
+
+**Warrant.** It is planned, reviewed, and its first milestones are built on the integration branch.
+Continuing is the default.
+
+**Pros.** It keeps momentum on a committed phase and avoids a context switch.
+
+**Cons.** It addresses none of the gaps above.
+
+**Reversibility.** High. Pausing it or resuming it later loses nothing.
+
+**Regret.** Stopping it stalls a phase that has already paid for its plan and reviews.
+
+#### D. Patch PRs for the small fixes
+
+**Warrant.** Gap 1 is the highest value per line: it alone lost a 2-hour run. Gaps 4 and 5 recur on
+every stop and every restart. Gap 3 is what made unattended runs need a watchdog.
+
+**Pros.** Most are bounded patches: 0196 (the cause in the reply, and the launch CLI stops after a
+failed step), 0197 (the app drops a dead session on a broken pipe, as its status check already does),
+0195 with 0192 (both touch the guest's init), and 0194's WARN. 0194's 503 is not a patch: the model
+leaves the requester's routing view because the serving seat stops advertising it, so answering
+"retry" needs either memory of what a peer used to serve or a change to what seats advertise. That
+wants a short design first.
+
+**Cons.** None of them touches the durability questions in A.
+
+**Reversibility.** High: small, isolated patches.
+
+**Regret.** Not doing them leaves the one gap that cost hours (gap 1) in place for the next long run.
+
+### A lean, for the operator's ruling
+
+**Ruled 2026-10-04: accepted as written,** with 0194's 503 sized by a short design note before any PR.
+The operator also folded the hangup-reason item into future/0019, dropped the build-CPU item, set
+future/0195 to minor, and had the 0194/0198 evidence committed (`hermes-daily-s5-evidence.txt`).
+
+Continue gortyn/phase-6 as the phase. Take 0196 and 0194's WARN as patch PRs now, with 0197 if it
+stays small; size 0194's 503 with a short design note before committing it to a PR, since it touches
+what seats advertise. Take 0195 with 0192 as one patch, because unattended runs are the use this prove-out found.
+Hold the durable-sandbox track until a measurement shows it costing hours, not minutes; the
+proxd-restart case is the one to watch. Keep the toolchain in the runbook.
