@@ -10,7 +10,8 @@
 > **Trigger:** the next change to `proxenos-agent-entrypoint`'s init path, or a sandbox that runs for
 > days.
 > **Related:** `docs/prds/gortyn/results/hermes-daily.md` §S3 (where it surfaced);
-> proxenos-systems/panoptest#9 (whose tests had to count a zombie as dead).
+> proxenos-systems/panoptest#9 (whose tests had to count a zombie as dead);
+> [future/0195](0195-the-avf-guest-has-no-pids-limit.md) (the missing `pids` limit; fix together).
 
 ## What was observed
 

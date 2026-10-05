@@ -86,3 +86,21 @@ socket in its own 0700 `/tmp/tmux-<uid>/`. That is option 2 above, on
 Firecracker; the AVF guest is now the one Unix tier without a writable `/tmp`.
 Options 1 and 2 would give it a promised home, at which point the client's AVF
 socket path (`tmux_socket_args`) moves with it.
+
+## 2026-10-04: a third consumer, and the trade-off measured (hermes-daily)
+
+Hermes's `execute_code` binds an AF_UNIX socket under `TMPDIR`, and on
+`TMPDIR=/harness` (virtio-fs) the `bind()` fails EINVAL: 9 hits in S3. S4's
+recipe set `TMPDIR=/run` in its env, which fixed it and showed why `/run`
+is not a general answer either (`docs/prds/gortyn/results/hermes-daily.md`
+§S2 "Guest facts", §S4 gaps):
+- `/run` is mounted `noexec`, so a cargo target dir or build script there
+  fails `Permission denied`;
+- it is 3.2 GiB, too small for cargo-mutants' tree copies, which then needed
+  `TMPDIR=/harness/mutants-tmp` per suite;
+- guest exec is root, and root bypasses file modes there, which broke one
+  third-party test that expects a permission error.
+
+So the AVF guest offers a socket-capable tmpfs that cannot execute and a
+filesystem that can execute but cannot hold a socket. Option 1's `/scratch`
+would need to be sized for builds and mounted `exec` to cover both.

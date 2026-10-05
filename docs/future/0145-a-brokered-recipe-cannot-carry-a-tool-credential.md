@@ -47,3 +47,12 @@ Open questions:
   default one token per recipe?
 
 This needs its own decision on the credentials invariants before any build.
+
+## 2026-10-04: four sessions of daily use needed none (hermes-daily)
+
+The trigger did not fire. Hermes searched GitHub's API unauthenticated (11
+queries, no rate-limit hit), cloned public repos, and committed in the guest
+under an operator identity in `/harness/.gitconfig`; the push and the PR
+(panoptest#9) were done from the host after review
+(`docs/prds/gortyn/results/hermes-daily.md` §S3). A sandbox that opens its
+own PRs would need this item.

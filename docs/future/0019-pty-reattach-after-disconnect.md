@@ -82,3 +82,36 @@ terminfo opens) are denied with EPERM and tmux carries on.
   tells "vanished" from "closed". tmux is a guest-side workaround: it needs
   tmux in the guest, any process in the sandbox can drive its session, and
   the app's terminal pane gets nothing from it.
+
+## Daily use through the app's pane (hermes-daily S4, 2026-10-04)
+
+The trigger above names the app's pane; this is that case, measured
+(`docs/prds/gortyn/results/hermes-daily.md` §S4, event 3):
+- Closing the pane hung Hermes up; reattaching started a fresh `hermes` on an
+  empty screen.
+- Hermes's own `/resume <id>` brought the conversation back in place, with
+  the same session id. So the harness's state survives; the terminal's does
+  not.
+- **A pane closed mid-turn loses that turn.** The prompt and the tool call
+  were saved and the tool result never was; after `/resume` the unanswered
+  prompt was not shown. Recovery is to ask again.
+- The hangup was audited as `sandbox.exec_failed reason=child_spawn
+  detail=exit_code=120`, the wrong reason for a hangup (below).
+- S3's interactive runs went through the CLI's `sandbox attach
+  --tmux=hermes` instead, which keeps the session across a dropped attach;
+  the app's pane gets nothing from it.
+
+**The hangup's audit reason.** Both exec paths audit `child_spawn` for any
+exit other than "no signal and exit code 0" (pipe:
+`crates/proxenos-sandbox/src/backend/control_host.rs:647-654`; PTY:
+`crates/proxenos-sandbox/src/backend/control_channel.rs:221-256`), so a
+closed pane or a quit app reads as a spawn failure. The 120 is the child's
+own exit status after SIGHUP (the entrypoint reports `status.code()`,
+`crates/proxenos-agent-entrypoint/src/linux.rs:2028-2035`); a genuine spawn
+failure arrives as `(-1, 0)` (`linux.rs:1996-2003`). S1b's two `attach
+--tmux` detaches were likewise `exec_failed`, not `exec_completed`. The
+`sandbox.*` reason set is append-only, so a fix adds reasons rather than
+renaming one: a `child_exit` for a nonzero exit, keeping `child_spawn` for a
+spawn that failed, and, on the PTY path, a hangup reason when the exit
+followed a `PtyClose`, which the daemon knows it sent. Trivial; it belongs
+with whichever change next touches exec auditing.

@@ -131,3 +131,9 @@ one engine kind) and `context_window_min` (absent when any window is unknown).
 - **The phone adapter settles its list source** (`future/0041`): if it
   re-serves proxd's listing to third-party clients, decide the listing's
   metadata contract before that ships.
+
+**2026-10-04, the other direction (hermes-daily).** Served on odin with
+`--max-model-len 262144`, Flash-Next has twice the window the recipe claims,
+so Hermes budgets against half of it. One 113-turn coding session compacted
+once, about 11 minutes in (`docs/prds/gortyn/results/hermes-daily.md` §S3
+step 3); whether the true window would have avoided that was not measured.
