@@ -2129,10 +2129,11 @@ a look at the Grants pane's reserved height are owed to 6.5.*
   record always re-encodes to its own bytes (one format, canonical
   bindings), so it is defense in depth.
 - **P6-14 — the app cue and the operator docs.** Shipped (`b394d49d` the
-  cue, `07661945` the docs). The Grants pane's caveat paragraph carries
-  W6c's sentence verbatim, and its reserved height grew from five lines to
-  eight (`7.5em` to `12em`), scaled from the earlier five-line measure, not
-  re-measured (a look at the narrowest pane is owed).
+  cue, `07661945` the docs, `e119d99e` the guide's re-read fixes). The
+  Grants pane's caveat paragraph carries W6c's sentence verbatim, and its
+  reserved height grew from five lines to eight (`7.5em` to `12em`), scaled
+  from the earlier five-line measure, not re-measured (a look at the
+  narrowest pane is owed). The pane test
   `frontend_tests::the_grants_pane_caveat_names_touch_id_allowances_at_each_posture`
   pins the sentence and the reservation. `docs/user/touch-id-approval.md`
   carries W6d's seven headings over a build-drafted body: enrollment and
@@ -2142,14 +2143,16 @@ a look at the Grants pane's reserved height are owed to 6.5.*
   can tell apart (Q14), the two one-touch-per-push setups, the key-order
   trap, `ControlPath none` with one identity (R2-Q09), the notice for
   harness authors, the postures and rolling back; the strings #513 lands are
-  quoted as ruled and marked. The two runbook lines sit in
-  `phase-1-grant-arming-runbook.md` §3 and §5, verbatim. Deviation: no
-  changelog fragment for the cue (W5 ruled the release's lines and none
-  covers it), listed for the operator. *Proved to discriminate:* the pane
-  test, with the sentence dropped from the caveat (panoptest `discriminate`
-  `20261005-110233Z-7443-000000`) and with the reservation put back to
-  `7.5em` (`20261005-110252Z-7953-000000`), both at `24971187`,
-  `kind: met`, the one selected test failing each time.
+  quoted as ruled and marked. Its window examples read the clock once:
+  measured with the built `mesh-root`, a 90-day window composes and one
+  second more is refused, which two separate clock reads could produce. The
+  two runbook lines sit in `phase-1-grant-arming-runbook.md` §3 and §5,
+  verbatim. Deviation: no changelog fragment for the cue (W5 ruled the
+  release's lines and none covers it), listed for the operator. *Proved to
+  discriminate:* the pane test, with the sentence dropped from the caveat
+  (panoptest `discriminate` `20261005-110233Z-7443-000000`) and with the
+  reservation put back to `7.5em` (`20261005-110252Z-7953-000000`), both at
+  `24971187`, `kind: met`, the one selected test failing each time.
 
 **6.4a — the verdict vocabulary, inert**
 
