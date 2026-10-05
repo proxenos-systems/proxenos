@@ -239,10 +239,14 @@
           "value": "2027-01-15 08:00 UTC → 2027-01-15 09:00 UTC (1 hour)",
           "emphasis": "plain"
         },
-        { "label": "budget", "value": "Unbounded", "emphasis": "plain" },
+        {
+          "label": "budget",
+          "value": "Unbounded — asks are not capped; unanswered asks slow down",
+          "emphasis": "plain"
+        },
         {
           "label": "human in loop",
-          "value": "Requires a live human decision per use — no channel exists yet, so this grant DENIES until one does",
+          "value": "An allowance: each use needs a user-verified human approval (today: Touch ID at this seat), asked only for sandboxes the owner allowed to ask. Unanswered or declined → refused. Other seats' requests → refused. At audit posture: proceeds without asking, logged.",
           "emphasis": "warning"
         },
         {
@@ -421,6 +425,84 @@
           "label": "destination",
           "value": "UNBOUND destination allowed — no host-key binding",
           "emphasis": "anyBadge"
+        }
+      ]
+    },
+    {
+      "name": "signing-allowance-finite",
+      "record": {
+        "grant_id": "sign-allow",
+        "subject_user": "abcdef01-2345-4678-9abc-def012345678",
+        "seat_device_uuid": "00000000-0000-4000-8000-0000000000da",
+        "class": "ssh-signing",
+        "binding": {
+          "allow_self_requester": true,
+          "requester_device_uuids": [],
+          "key_fingerprints": [
+            "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          ],
+          "kinds": ["userauth"],
+          "any_user": false,
+          "users": ["git"],
+          "any_destination": false,
+          "dest_hostkey_fingerprints": [
+            "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"
+          ],
+          "allow_unbound_destination": false,
+          "sshsig_namespaces": []
+        },
+        "not_before_unix": 1800000000,
+        "expires_at_unix": 1800003600,
+        "use_count": 4,
+        "human_in_loop": true
+      },
+      "petnames": {},
+      "is_new_user": false,
+      "previously_revoked_at_seq": null,
+      "rows": [
+        { "label": "grant", "value": "sign-allow", "emphasis": "monospace" },
+        { "label": "class", "value": "ssh-signing", "emphasis": "badge" },
+        {
+          "label": "seat",
+          "value": "…0000000000da · fanta-blossom-quiet-skylark",
+          "emphasis": "monospace"
+        },
+        {
+          "label": "subject",
+          "value": "user abcdef01-2345-4678-9abc-def012345678 — any principal, including agents",
+          "emphasis": "plain"
+        },
+        {
+          "label": "window",
+          "value": "2027-01-15 08:00 UTC → 2027-01-15 09:00 UTC (1 hour)",
+          "emphasis": "plain"
+        },
+        {
+          "label": "budget",
+          "value": "4 uses — spent per ATTEMPT, not per request",
+          "emphasis": "plain"
+        },
+        {
+          "label": "human in loop",
+          "value": "An allowance: each use needs a user-verified human approval (today: Touch ID at this seat), asked only for sandboxes the owner allowed to ask; each ask spends a use, answered or not. Unanswered or declined → refused. Other seats' requests → refused. At audit posture: proceeds without asking, logged.",
+          "emphasis": "warning"
+        },
+        {
+          "label": "requester",
+          "value": "the seat itself (self-requester)",
+          "emphasis": "plain"
+        },
+        {
+          "label": "key",
+          "value": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "emphasis": "monospace"
+        },
+        { "label": "kind", "value": "userauth", "emphasis": "monospace" },
+        { "label": "user", "value": "git", "emphasis": "monospace" },
+        {
+          "label": "destination",
+          "value": "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
+          "emphasis": "monospace"
         }
       ]
     }

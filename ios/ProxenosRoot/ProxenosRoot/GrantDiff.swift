@@ -369,14 +369,44 @@ struct GrantCard: Equatable {
                         + "(\(Self.durationText(threshold * 2)))",
                     emphasis: .warning))
         }
+        // An ALLOWANCE is an ssh-signing record marked human-in-loop: the one
+        // class a human approval can satisfy (gortyn/phase-6 decision 7).
+        // Admission and egress keep `prompt_unavailable`, so a marked record
+        // of either class keeps the deny copy below, which stays true for it.
+        let isAllowance: Bool = {
+            guard record.humanInLoop, case .sshSigning = record.binding else { return false }
+            return true
+        }()
         rows.append(
             Row(
                 label: "budget",
                 value: record.useCount.map {
                     "\($0) uses — spent per ATTEMPT, not per request"
-                } ?? "Unbounded",
+                }
+                    ?? (isAllowance
+                        ? "Unbounded — asks are not capped; unanswered asks slow down"
+                        : "Unbounded"),
                 emphasis: .plain))
-        if record.humanInLoop {
+        if isAllowance {
+            // The operator's words (2026-10-05: W1, X1, X4); every claim is
+            // one the verifier enforces (decision 8). A finite allowance's
+            // asks each spend a use; an unlimited one's spend nothing, so its
+            // copy drops that clause (X1). "Touch ID" names the one factor
+            // kind the verifier accepts today: a kind appended to
+            // `proxenos_grants::approval::FACTOR_KINDS` fails the Rust
+            // tripwire until this copy is reviewed for it and marked here.
+            // FACTOR-COPY-REVIEWED: macos_secure_enclave
+            let spend = record.useCount == nil ? "" : "; each ask spends a use, answered or not"
+            rows.append(
+                Row(
+                    label: "human in loop",
+                    value: "An allowance: each use needs a user-verified human approval "
+                        + "(today: Touch ID at this seat), asked only for sandboxes the "
+                        + "owner allowed to ask\(spend). Unanswered or declined → refused. "
+                        + "Other seats' requests → refused. At audit posture: proceeds "
+                        + "without asking, logged.",
+                    emphasis: .warning))
+        } else if record.humanInLoop {
             rows.append(
                 Row(
                     label: "human in loop",

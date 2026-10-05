@@ -152,6 +152,74 @@ struct GrantCardVocabulary {
         #expect(off?.value == "No per-use human decision required")
     }
 
+    /// gortyn/phase-6 P6-11: an ALLOWANCE (an ssh-signing record marked
+    /// human-in-loop) carries the operator's words (2026-10-05: W1, X1,
+    /// X4). The finite copy names the per-ask spend; the unlimited one drops
+    /// that clause and its budget row says asks are not capped. A marked
+    /// record of another class keeps the deny truth and the plain
+    /// "Unbounded" (decision 7: nothing ever asks for it).
+    @Test func anAllowanceCarriesTheOperatorsCopyAndOtherClassesKeepTheDenyTruth() {
+        let signing = GrantBaselineRecord.Binding.sshSigning(
+            allowSelfRequester: true, requesterDeviceUUIDs: [],
+            keyFingerprints: ["SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
+            kinds: ["userauth"], anyUser: false, users: ["git"],
+            anyDestination: true, destHostkeyFingerprints: [],
+            allowUnboundDestination: false, sshsigNamespaces: [])
+        func rows(_ record: GrantBaselineRecord) -> (budget: String?, loop: GrantCard.Row?) {
+            let rows = card(record).rows
+            return (
+                rows.first { $0.label == "budget" }?.value,
+                rows.first { $0.label == "human in loop" })
+        }
+        let finite = rows(
+            record(
+                id: "sign-allow", grantClass: "ssh-signing", binding: signing,
+                useCount: 4, humanInLoop: true))
+        #expect(finite.budget == "4 uses — spent per ATTEMPT, not per request")
+        #expect(
+            finite.loop?.value
+                == "An allowance: each use needs a user-verified human approval (today: "
+                + "Touch ID at this seat), asked only for sandboxes the owner allowed to "
+                + "ask; each ask spends a use, answered or not. Unanswered or declined → "
+                + "refused. Other seats' requests → refused. At audit posture: proceeds "
+                + "without asking, logged.")
+        #expect(finite.loop?.emphasis == .warning)
+
+        let unlimited = rows(
+            record(
+                id: "sign-allow", grantClass: "ssh-signing", binding: signing,
+                humanInLoop: true))
+        #expect(unlimited.budget == "Unbounded — asks are not capped; unanswered asks slow down")
+        #expect(
+            unlimited.loop?.value
+                == "An allowance: each use needs a user-verified human approval (today: "
+                + "Touch ID at this seat), asked only for sandboxes the owner allowed to "
+                + "ask. Unanswered or declined → refused. Other seats' requests → refused. "
+                + "At audit posture: proceeds without asking, logged.")
+
+        // A standing signing record is no allowance: plain "Unbounded".
+        let standing = rows(
+            record(id: "sign-standing", grantClass: "ssh-signing", binding: signing))
+        #expect(standing.budget == "Unbounded")
+        #expect(standing.loop?.value == "No per-use human decision required")
+
+        // Admission and egress keep the deny truth, finite or not.
+        let deny =
+            "Requires a live human decision per use — no channel exists yet, so this "
+            + "grant DENIES until one does"
+        var markedEgress = egress()
+        markedEgress.humanInLoop = true
+        for (marked, expectedBudget) in [
+            (record(humanInLoop: true), "Unbounded"),
+            (record(useCount: 4, humanInLoop: true), "4 uses — spent per ATTEMPT, not per request"),
+            (markedEgress, "Unbounded"),
+        ] {
+            let (budget, loop) = rows(marked)
+            #expect(loop?.value == deny, "\(marked.grantClass)")
+            #expect(budget == expectedBudget, "\(marked.grantClass)")
+        }
+    }
+
     /// Every `any_*` bit is an amber badge — never an empty list a
     /// reader could mistake for "nothing authorized".
     @Test func wildcardBitsAreBadgesNeverEmptyLists() {
