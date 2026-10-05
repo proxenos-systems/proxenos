@@ -2016,6 +2016,141 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     keeps a connection open rides its one approval.
   - *Pin:* the app's pane test for the cue.
 
+*Close texts (2026-10-05, gortyn/6.3 — surfaces; built unattended overnight
+as wave 2b on sub-PR #514 (`gortyn/6.3-surfaces`), beside the Rust text's
+sibling #513 (wave 2a) and 6.2 S-b's #512; the plan greenlit PROCEED by the
+gortyn-arbiter, whose rulings on the plan and on Q-A to Q-F are in the PR.
+Every word applied is the operator's ruling of 2026-10-05 (W1, X1, X4, W6b,
+W6c, and W6d's headings and runbook lines); W6a's help text and W6d's guide
+body are build-drafted, for the operator's review in the PR. iOS has no CI
+lane, so its suites ran by hand on the iPhone 17 simulator (Xcode 27.0) with
+the vector directory injected, and its splices are hand-spliced there; the
+composer's tests and splices ran by hand too (CI only `cargo check`s the
+spike). The runs are in
+[`results/transcripts/M6.3-hand-runs.txt`](results/transcripts/M6.3-hand-runs.txt).
+Nothing is installed on the phone: the INSTALL, the on-device screenshots and
+a look at the Grants pane's reserved height are owed to 6.5.*
+
+- **P6-11 — the phone's copy and the tripwire.** Shipped (`7db37072` the
+  copy, `1bb9d163` the tripwire). An ALLOWANCE, an ssh-signing record marked
+  human-in-loop, carries the operator's words: "An allowance: each use needs
+  a user-verified human approval (today: Touch ID at this seat), asked only
+  for sandboxes the owner allowed to ask; each ask spends a use, answered or
+  not. Unanswered or declined → refused. Other seats' requests → refused. At
+  audit posture: proceeds without asking, logged." An unlimited one drops
+  "; each ask spends a use, answered or not" (X1), and its budget row reads
+  "Unbounded — asks are not capped; unanswered asks slow down". The branch
+  carries `// FACTOR-COPY-REVIEWED: macos_secure_enclave`, and
+  `factor_copy_tripwire::every_factor_kind_has_a_reviewed_phone_copy_marker`
+  (proxenos-grants' integration binary) fails for any `FACTOR_KINDS` member
+  without its whole-line marker in `GrantDiff.swift`; the scrape itself is
+  pinned by `the_marker_scrape_reads_only_whole_line_markers`. Deviation
+  (arbiter Q-B): the copy is scoped to ssh-signing, the one class a touch can
+  satisfy (decision 7), because decision 8 allows no unenforced claim; a
+  marked admission or egress record keeps the deny text, still true for it,
+  and the plain "Unbounded". The render fixture's egress row (:72, in the
+  wording sheet's pin note) is unchanged, and a sixth card, a finite
+  ssh-signing allowance, pins the finite text. Each phone commit's body
+  carries `assert-bounded-egress.sh`'s check-3 FAIL naming `GrantDiff.swift`
+  alone. *Proved to discriminate:* the tripwire, with a second kind
+  (`yubikey_piv`) spliced into `FACTOR_KINDS`, panoptest `discriminate`
+  `20261005-103553Z-62680-000000` at `1bb9d163`, `kind: met`, the one
+  selected test failing with `["yubikey_piv"]` missing (before `7db37072`
+  the same test failed with `["macos_secure_enclave"]`). On the simulator,
+  the copy never applying (s1) turned
+  `anAllowanceCarriesTheOperatorsCopyAndOtherClassesKeepTheDenyTruth` and
+  `RenderFixtureConformance` red, and the copy on every class (s2) turned
+  those two and `humanInLoopRendersTheDenyTruth` red. Screenshots, rendered
+  on the simulator from the app's own card views:
+  [`M6.3-allowance-finite.png`](results/transcripts/M6.3-allowance-finite.png),
+  [`M6.3-allowance-unlimited.png`](results/transcripts/M6.3-allowance-unlimited.png),
+  [`M6.3-egress-marked-keeps-deny.png`](results/transcripts/M6.3-egress-marked-keeps-deny.png).
+- **P6-12 — REISSUED and fingerprint chunks.** Shipped (`9e6c0dd5` the
+  chunks, `1822377f` REISSUED, `24971187` the card views and the screenshot
+  harness). Key and destination host-key rows take a `fingerprint` emphasis:
+  `GrantCard.fingerprintChunks` returns the `SHA256:` prefix, then chunks of
+  four (arbiter Q-D, within the PRD's "four or eight"), and `ChunkFlow` lays
+  each out as one unbreakable text, so a line breaks only between chunks and
+  nothing is drawn that the value does not hold. REISSUED pairs only the
+  REVOKED and ADDED partitions, by `GrantDiff.reissueKey`: the record's
+  canonical signing bytes from the signer's own FFI builders, with exactly
+  `grant_id`, `not_before_unix`, `expires_at_unix` and `use_count` replaced
+  by fixed placeholders (`use_count` absent), so format, class, seat,
+  subject, binding and `human_in_loop` are all compared, rendered or not.
+  The phone stores no record bytes; the arbiter ruled (Q-A) that deriving
+  them at render time through the signer's builders meets the wording
+  ruling's Q1 condition, and a record whose key cannot be derived never
+  pairs, with no fallback. Only a key unique on both sides pairs (Q09). The
+  section is "Reissued by this ceremony (N)", between REVOKED and the
+  additions; its card is the new record's card plus `grant_id`,
+  `not_before`, `expires_at` and `use_count` `old → new` rows in CHANGED's
+  pattern (arbiter Q-E: raw values, so 0131's raw-seconds item stays open;
+  the marker ↻ in blue); the approve button counts "N reissued"; a paired
+  added id keeps its history row. `MeshCertFFI.swift` and
+  `CeremonyEngine.swift` are byte-unchanged and the engine never reads the
+  partitions, so what is signed does not change. Pins: `GrantReissuePairing`
+  (a clean pair per class; a standing renewal; every other field, each
+  binding dimension included, unpairing with both keys derivable;
+  `human_in_loop` true → false as REVOKED + ADDED; 2×2, 1×2 and 2×1 groups
+  unpaired beside a clean pair; a same-id edit staying CHANGED; the history
+  kept; an underivable key never pairing; the title) and
+  `fingerprintsChunkInFoursWithNothingOutsideTheValue`. *Proved to
+  discriminate* on the simulator, by hand-splices of `GrantDiff.swift`:
+  chunks of five (s3) and a chunk carrying a space (s4) turned the chunk test
+  red; the budget left unmasked (s5) the clean-pair, ambiguity and title
+  tests; `human_in_loop` left out of the key (s6) `everyOtherFieldUnpairs`
+  and the true → false test; an ambiguous group pairing its first match (s7)
+  `ambiguousGroupsStayUnpaired` and the existing
+  `theApproveTitleCarriesTheCounts`; a placeholder window the builders refuse
+  (s8) the clean-pair test and five others; the history dropped (s9)
+  `aPairedAddedIDKeepsItsHistory`; reissues left uncounted (s10) the
+  clean-pair and title tests. Screenshot, rendered on the simulator:
+  [`M6.3-reissued.png`](results/transcripts/M6.3-reissued.png).
+- **P6-13 — the composer's `allowance` subcommands.** Shipped (`1a998829`).
+  `mesh-root allowance new` and `allowance reissue <old-id> --id <new-id>`
+  edit the grants manifest, write it to `--out` (create-new) and re-read it
+  through `parse_grants_manifest`; the ceremony is then composed with
+  `compose-request --grants <out>`, unchanged. `new` takes W6a's binding
+  flags, `--uses N` XOR `--unlimited` with no default, and the build-drafted
+  `--seat`, `--subject-user`, `--not-before` and `--expires-at` (arbiter
+  Q-C). `reissue` requires `--installed-grants` and copies the installed
+  record, letting only the window and the budget change (each kept when
+  unstated); it refuses an absent old id, an installed or listed new id, and
+  a manifest that edits the old record, self-checks the masked payloads, and
+  then runs `enforce_narrow_only` over the result. Twelve tests, run by hand
+  (12 passed), and an end-to-end run of the built binary: two allowances
+  composed into one v5 request, a reissue against the committed signed
+  `grant-set-v1.bin`, and five refusals. *Proved to discriminate* by
+  hand-splices of `allowance.rs`, each recompiled and restored: the
+  installed-new-id refusal removed (c1), `enforce_narrow_only` skipped (c2),
+  the manifest-edit refusal removed (c3), a silent `--unlimited` default
+  (c4) and `--installed-grants` made optional (c5) each turned exactly its
+  pin red. The masked self-check has no test that reaches it: a v1 installed
+  record always re-encodes to its own bytes (one format, canonical
+  bindings), so it is defense in depth.
+- **P6-14 — the app cue and the operator docs.** Shipped (`b394d49d` the
+  cue, `07661945` the docs). The Grants pane's caveat paragraph carries
+  W6c's sentence verbatim, and its reserved height grew from five lines to
+  eight (`7.5em` to `12em`), scaled from the earlier five-line measure, not
+  re-measured (a look at the narrowest pane is owed).
+  `frontend_tests::the_grants_pane_caveat_names_touch_id_allowances_at_each_posture`
+  pins the sentence and the reservation. `docs/user/touch-id-approval.md`
+  carries W6d's seven headings over a build-drafted body: enrollment and
+  re-enrollment, the timeout set, the recipe axis with H2's warning that
+  every `prompt` recipe spends the same allowances, the four actions leading
+  with `--unlimited`, never reusing a grant id (R2-Q08), what an allowance
+  can tell apart (Q14), the two one-touch-per-push setups, the key-order
+  trap, `ControlPath none` with one identity (R2-Q09), the notice for
+  harness authors, the postures and rolling back; the strings #513 lands are
+  quoted as ruled and marked. The two runbook lines sit in
+  `phase-1-grant-arming-runbook.md` §3 and §5, verbatim. Deviation: no
+  changelog fragment for the cue (W5 ruled the release's lines and none
+  covers it), listed for the operator. *Proved to discriminate:* the pane
+  test, with the sentence dropped from the caveat (panoptest `discriminate`
+  `20261005-110233Z-7443-000000`) and with the reservation put back to
+  `7.5em` (`20261005-110252Z-7953-000000`), both at `24971187`,
+  `kind: met`, the one selected test failing each time.
+
 **6.4a — the verdict vocabulary, inert**
 
 - **P6-15 — the SelfSeat approval entry.**
