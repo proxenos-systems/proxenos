@@ -1,0 +1,18 @@
+{
+  "description": "Proxenos: reuse the shared Git, prose-search, and running-script guards.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'R=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; A=\"$R/.codex/hooks/pre_tool_use.py\"; [ -f \"$A\" ] && [ -r \"$A\" ] || A=\"$(dirname \"$(git rev-parse --git-common-dir)\")/.codex/hooks/pre_tool_use.py\"; [ -f \"$A\" ] && [ -r \"$A\" ] || exit 0; exec python3 \"$A\"'",
+            "timeout": 10,
+            "statusMessage": "Checking Proxenos shared guards"
+          }
+        ]
+      }
+    ]
+  }
+}

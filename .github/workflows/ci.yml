@@ -1959,6 +1959,10 @@ jobs:
         run: python3 .claude/hooks/git-destructive-guard.py --test
       - name: running-script-guard self-test
         run: python3 .claude/hooks/running-script-guard.py --test
+      - name: Codex guard adapter and shared skill discovery
+        run: python3 .codex/hooks/test_pre_tool_use.py
+      - name: Codex installed-parser comparison (reports SKIP without a native binary)
+        run: python3 .codex/hooks/test_patch_parser.py
       - name: commit-msg hook self-test
         run: .githooks/commit-msg --test
       - name: ci-gate table (scripts/ci-gate-table.py)
