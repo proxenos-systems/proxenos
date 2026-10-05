@@ -1943,6 +1943,241 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     token), the pin alone went red, `exit 84 … agent-refusal: No space left on
     device (os error 28)`: the second notice's staging sibling, exactly S8.
 
+*Close texts (2026-10-05, gortyn/6.2 — legibility. S-a (P6-7, P6-8, P6-9,
+and P6-10's host side and entrypoint) was built unattended 2026-09-30 on
+sub-PR #442 (`gortyn/6.2-legibility`, merged as `2cd15f5d`); S-b (P6-10's
+live evidence, the guest-image baselines and these close texts) was built
+unattended 2026-10-05 on sub-PR #512 (`gortyn/6.2-vm-notice`). The
+gortyn-arbiter greenlit each plan PROCEED. Evidence
+[`results/M6.2.jsonl`](results/M6.2.jsonl). Every splice below ran on S-b's
+code head `37d533cb`: S-a's code, merged with main by `ffa479c5`, plus S-b's
+two test commits (S-b changed no production code). Each splice was restored
+byte for byte with a fresh mtime, and its run was checked to have recompiled
+the spliced crate. S-a's own splice runs (on its trees `74a5ef3a` and
+`cf1d7971`) are superseded by these. A backticked run id is a panoptest `discriminate` run on
+mac-dev (`kind: met`: the pin went red). The Linux splices ran on odin's real
+Linux gate (`tools/fleet/remote-gate fast`) and the Firecracker live splices
+by hand on odin; each of those is named by its nextest run.*
+
+- **P6-7 — the comment pointer.** Shipped (`6351b06c`; wired live by 6.4c's
+  P6-22). `Coverage` carries `approval: Option<ApprovalKeys>`, the
+  human-in-loop keys plus an `ApprovalPointer` (`Askable` or `Unavailable`,
+  whose texts are G7's verbatim). At an enforcing posture, the identities
+  answer gives every key a human-in-loop record covers (standing coverage
+  notwithstanding, F13) the comment `<fingerprint> <pointer>`, with the
+  askable text exactly where the sandbox can ask. A standing-only key keeps
+  its plain fingerprint, and at `off` and `audit` every comment is plain.
+  `covers()` admits the hook's keys, so a request naming an approval-covered
+  key reaches the verdict and is never refused `key_not_covered` (P6-22's
+  second read). In 6.2 every door passed `None`, so the answers stayed byte
+  for byte as before; 6.4c fills the hook. No mechanism differs from the
+  spec. The fully shadowed allowance (R2-Q11) is the table's mixed key: it
+  carries the hint, and its signs go through on the standing record with no
+  sheet by P6-15's standing-first pass (6.4a), not by a pin of 6.2's. Pinned
+  by `the_approval_pointer_decorates_human_in_loop_keys_only_where_the_posture_enforces`
+  (posture × pointer × coverage; no upstream comment byte reaches the
+  answer), `the_pointer_rides_exactly_the_human_in_loop_keys_at_enforcement`
+  (proptest) and `a_key_only_an_allowance_covers_reaches_the_verdict_not_key_not_covered`;
+  6.4c's `the_listing_runs_in_three_tiers_only_at_enforcement` pins the
+  order. DISCRIMINATED: decorating at `off` and `audit` too turns both pins
+  red (run `20261005-081933Z-86367-000000`); dropping the decoration (run
+  `20261005-081943Z-86803-000000`); `covers()` standing-only (run
+  `20261005-081955Z-87263-000000`).
+
+- **P6-8 — the notice's content.** Shipped (`8fd9924d` the gloss table,
+  `74a5ef3a` the line and the door's publish; the four approval glosses,
+  verbatim from §The normative surface, came in 6.4a's merge `35b87835`).
+  `notice_for_row` builds `proxenos-agent-refusal/1 at=… reason=… key=…
+  timeout_secs=… meaning="…"` from the request's audit ROW. Only a row whose
+  `outcome` is `refused` writes, so an `audit`-posture advisory collapse is
+  served and writes nothing. The reason is the row's, consumed and never
+  authored, so `capability_denied` keeps its one producer
+  (`the_capability_denial_has_exactly_one_producer`). The key is re-parsed
+  against the fingerprint grammar, else `-`, and `at=` is the host clock
+  floored to the second. `AGENT_REFUSAL_GLOSSES` is a compile-time bijection
+  with `AGENT_REQUEST_REASONS` (45 today), each gloss printable ASCII with
+  no double quote or backslash. Coalescing is byte-identical, `at=`
+  included. Three recorded differences from the spec: the gloss TEXT beyond
+  the PRD's own drafts awaits the operator's re-voice (a text edit with no
+  version bump, since the token versions the grammar; ruling Q-C); the
+  forwarding door and the `proxenos/agent/1` tenant write no notice (ruling
+  Q-A), so their six reasons are glossed for the bijection only; and at S-a
+  `timeout_secs` was always `-` (F3), which 6.4c's door now fills with an
+  ask's effective timeout. Pinned by the const bijection itself (`cargo
+  build -p proxenos-audit`) and `agent_refusal_glosses_cover_every_registered_reason`;
+  by `only_a_refused_row_writes_and_its_key_must_parse`,
+  `no_request_byte_but_the_named_keys_fingerprint_reaches_the_notice`
+  (proptest), `a_control_dir_notice_coalesces_only_the_byte_identical_line`
+  and `the_same_refusal_within_a_second_is_coalesced_and_a_second_later_rewritten`;
+  and live by the daemon-level notice rig (P6-10), which rebuilds every line
+  a guest read from its fields and the gloss table and compares it whole.
+  DISCRIMINATED: a registered reason with no gloss fails the build
+  (hand-run, exit 101, E0080 "AGENT_REFUSAL_GLOSSES must hold exactly one
+  gloss per AGENT_REQUEST_REASONS entry"); the key fingerprinted from the
+  row's raw bytes instead of parsed (run `20261005-082041Z-89164-000000`,
+  both pins red); the trigger on the reason instead of the outcome (run
+  `20261005-082049Z-89456-000000`); no coalescing (run
+  `20261005-082002Z-87550-000000`, both pins red); coalescing against the
+  first line ever written (run `20261005-082010Z-87904-000000`); and the
+  live rig's key check, with the door's key dropped to `-` (N3: the AVF
+  test red at `sample 0: the notice names the refused request's key`, run
+  `20261005-082440Z-95165-000000`).
+
+- **P6-9 — delivery, the container tier.** Shipped (`8d91d661`
+  `RefusalNotice::control_dir`; `74a5ef3a` the door publishes before it
+  answers, at both refusal sites). The daemon writes `agent-refusal` into
+  the sandbox's control directory through a fresh random staging sibling,
+  opened `O_CREAT | O_EXCL | O_NOFOLLOW` at 0644 (and `fchmod`ed, so the
+  umask is irrelevant) and renamed over the name, never following it. A
+  byte-identical line is coalesced. The write completes before the drive
+  loop's reply and before the capability site's FAILURE byte. The file is
+  absent until the first refusal. One difference from the spec: the pin's
+  writer-hold seam compiles under `cfg(any(test, feature = "test-seams"))`,
+  not bare `cfg(test)`, because a dependent crate's tests cannot see
+  `cfg(test)`; only proxenos-daemon's dev-dependencies enable the feature,
+  so no release build and no runtime knob carries it (ruling Q-F). The S9
+  residual above stands. Pinned by
+  `the_container_notice_is_per_sandbox_readable_and_guest_unwritable` (real
+  containers on odin's gate: two sandboxes, two notices, no crossing;
+  `/run/proxenos` mounted read-only; the guest cannot create, overwrite,
+  append to, replace or remove the notice) and by
+  `a_held_notice_writer_holds_the_refusal_until_the_notice_lands` (both
+  sites) with `a_refusals_notice_is_on_disk_when_it_is_answered_and_only_a_refusal_writes`.
+  Observed, not pinned (S-a's F8): the daemon-level notice rig on the
+  container tier, run by hand on odin during S-b (the tree S-b committed,
+  before a rustfmt pass), found the line already in place at the first read
+  after the refused client returned in 25 of 25 samples (that first read
+  took 53 µs to 165 µs), as the rename before the answer predicts.
+  DISCRIMINATED: the control-directory bind without `ro` (L1, odin
+  `remote-gate fast`, nextest run `2231e2c5-4b28-4112-a3c0-0b5c65b073bc`:
+  3136 passed and only this pin failed, "/run/proxenos must be mounted
+  read-only, got rw,nosuid,nodev"); the drive loop answering before it
+  publishes (run `20261005-082019Z-88290-000000`); the capability site
+  writing FAILURE first (run `20261005-082030Z-88755-000000`).
+
+- **P6-10 — delivery, the VM tiers.** Shipped: `c947caeb` (tag 18,
+  `AgentRefusalNotice { bytes line = 1 }`: the file's exact content, and an
+  empty line a fault); `f79007d2` (the entrypoint's ONE hardened writer for
+  tags 18 and 17, `publish_run_file`: a random 64-bit staging name from
+  `getrandom`, `O_CREAT | O_EXCL | O_NOFOLLOW`, 0644, a rename, with tag
+  17's order and empty-file rule kept); `8d91d661` (the per-sandbox
+  latest-value slot beside the FIFO and the owner task's arm; on the two VM
+  tiers the slot is cleared at create rollback, destroy and both
+  supervisors, and every backend's teardown snapshot reports it);
+  `cf1d7971` (the pin against the FIFO design Q07 rejected); `3d120b81`
+  (the run-dir tmpfs sized for a notice rewrite, S8 as amended above); and
+  S-b's `6380baac` (the daemon-level notice rig) and `37d533cb` (the
+  Firecracker live pin). HCS sends nothing, because its tier refuses the
+  agent directive, and the shared control-channel code stays Windows-clean
+  (`scripts/gate.sh win` green in the code head's pre-push). The guests are
+  the AVF image built from this tree, `05a57a64…`, and the Firecracker
+  archive CI built from the code head, `93f9c7ce…`; both baselines are in
+  `docs/build/base-image.md`, dated 2026-10-05.
+  Pinned on the host side by
+  `refusal_notices_take_no_fifo_slot_and_collapse_to_the_newest`,
+  `a_notice_flood_interleaved_with_exec_traffic_ends_on_the_newest`,
+  `a_notice_set_before_the_handshake_is_delivered_after_it`,
+  `create_rollback_drops_every_pre_start_registration` and
+  `agent_refusal_notice_frame_round_trips_and_pins_tag_18`. Pinned in the
+  entrypoint (Linux, odin) by
+  `publish_run_file_never_opens_an_entry_planted_at_its_staging_name`,
+  `publish_run_file_replaces_a_symlink_at_the_final_name_never_following_it`,
+  `ssh_client_files_frame_never_follows_a_planted_link`,
+  `publish_run_file_works_under_the_armed_in_guest_allowlist`,
+  `refusal_notice_frames_install_the_latest_line_and_ignore_an_empty_one`
+  and `a_frame_with_an_unknown_tag_is_logged_and_the_loop_keeps_serving`
+  (the older-entrypoint compatibility rule). Pinned live, frame → file on
+  each VM tier:
+  - Firecracker, CI's pin:
+    `firecracker::live_refusal_notice_reaches_the_guest_and_the_newest_wins`
+    runs in the self-hosted `linux` lane on every push, against the guest
+    the same commit builds (CI run 37282886953 on the code head: PASS in
+    3.1 s, 6 of 6 live tests passed). A line published through the
+    backend's handle arrives byte-identical at 0644 in a guest that held
+    none. 64 distinct lines, published one every 5 ms beside an exec
+    streaming about 2 MB over the same channel, leave the guest on the
+    newest, and no staging file stays.
+  - AVF and Firecracker, the daemon-level rig:
+    `ssh_e2e::g1_macos::notice_avf_refusal_is_read_in_the_guest_and_its_lag_measured`
+    (the `avf` lane, mac-dev) and
+    `ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured`
+    (by hand on odin, since test lanes never embed the micro-VM guest). A
+    real proxd armed at `on`, with one grant covering the rig key for
+    `sshsig` namespace `git`, refuses an in-guest `ssh-keygen -Y sign -n
+    proxenos-notice` 25 times per tier. Every line the guest reads is the
+    P6-8 grammar naming that refusal: the row's reason (`no_matching_grant`
+    in all 50 samples), the rig key, `timeout_secs=-`, the registered gloss
+    read through the table, and an `at=` no earlier than T0 (the host clock
+    floored to the second before the request). The upstream agent saw none
+    of the refused signs.
+  DISCRIMINATED on the host side: the slot never marked seen (`borrow` for
+  `borrow_and_update`) stays green, the recorded EQUIVALENT mutant (S-a's
+  F1: tokio's `changed()` marks the newest value itself; run
+  `20261005-082054Z-89717-000000`, VIOLATED, both slot pins green);
+  notices forwarded into the shared FIFO, the design Q07 rejected (run
+  `20261005-082102Z-90054-000000`); the handshake dropping the pending slot
+  (run `20261005-082117Z-90498-000000`); AVF's create rollback keeping the
+  slot (run `20261005-082133Z-91101-000000`). In the entrypoint, one odin
+  `remote-gate fast` run (nextest `9ad019d9-85a4-4e7d-9a6e-5f08341f458d`)
+  turned each pin red: the staging open following and truncating (L2);
+  writing through the final name (L3, which also reddens the tag-18 file
+  test that plants the same link); a syscall off the armed allow-list (L4,
+  `getcpu`); an unknown frame ending the loop (L6). Live: the entrypoint's
+  tag-18 arm dropped (N1) turns the AVF rig red on a guest rebuilt from the
+  spliced tree, where the daemon reported `unpacked hash=23ed652b…` and the
+  guest console `unexpected inbound frame: …AgentRefusalNotice…` (run
+  `20261005-082616Z-97618-000000`), and turns the Firecracker CI pin red,
+  run by hand on odin against a guest built there from the spliced tree
+  (archive `4d5a00c8…`; nextest `55c857f7-849b-447e-a614-ddbd6df703fc`:
+  "the guest reads the published line byte for byte"). N1's Firecracker
+  daemon-level leg was dropped, as the arbiter's ruling allows once those
+  two are red. The slot not handed to the channel at the handshake (N2)
+  turns the AVF rig red after 10 s and 2.08 million polls with no notice
+  (run `20261005-082541Z-96723-000000`), and turns the Firecracker CI pin
+  red too, run by hand on odin against the CI guest (nextest
+  `94e11ab4-4b02-444a-b942-93fe6f74e710`: "the guest reads the published
+  line byte for byte").
+  *Ruled 2026-10-05 (the operator, D4, the delivery limit): "Test rig,
+  flagship re-checks". The notice's delivery lag is MEASURED in the live
+  tests (a test daemon, a deliberately triggered refusal, both VM tiers);
+  that number is the limit gortyn/6.5's flagship polls for, and the
+  flagship re-observes it on the real seat.* The instrument (the
+  gortyn-arbiter's ruling QA) is the daemon-level rig, timed on the GUEST's
+  clock (`$EPOCHREALTIME`) from the refused `ssh-keygen`'s return to the
+  first fork-free read of `/run/proxenos/agent-refusal` that shows the new
+  line. Samples run one per host second, so no two lines coalesce. Measured
+  on the code head:
+  - AVF: mac-dev (Apple M5 Max, macOS 27.0.1), this tree's guest, nextest
+    `53938719-9724-46ff-b609-3cdc74b90384`. N = 25: min 55 µs, p50 131 µs,
+    p95 147 µs, max 151 µs. The line was already in place at the first read
+    in 25 of 25 samples (one poll each). The refused client's own round
+    trip took 3.97 ms to 11.5 ms.
+  - Firecracker: odin (Linux 7.2.5, x86_64, the VMM v1.16.2), the CI archive
+    `93f9c7ce…` embedded, nextest `8110aee4-caee-4d05-b857-0b6bb8cd63a3`.
+    N = 25: min 82 µs, p50 94 µs, p95 142 µs, max 146 µs. Already in place
+    at the first read in 25 of 25. The client's round trip took 5.71 ms to
+    26.5 ms.
+  So the notice beat the answer in every sample: each sample measured the
+  cost of the first read, never a wait (a read costs about 5 µs; the
+  spliced runs above made 2.08 million in 10 s). The limit, by the
+  derivation stated before the data (the arbiter's ruling QB), is L =
+  max(1 s, the max over both VM tiers × 10, rounded up to a whole second).
+  Here 151 µs × 10 = 1.51 ms rounds up to 1 s, so **L = 1 s**. The
+  neighbours agree: ×1 (151 µs) and ×3 (453 µs) also round up to 1 s. L
+  is the floor, not the data: the floor is the notice's own `at=`
+  resolution, and the data sit about four orders of magnitude under it. No
+  sample was dropped. The first sample was not the maximum on AVF; on
+  Firecracker it was, and the maximum without it is 142 µs. The flagship
+  polls until L plus one of its own poll intervals after the refusal
+  returns; a notice not visible by then is a finding, and the flagship
+  re-observes the lag on the real seat (D4).
+  The operator step this item named (rebuild frigg's rootdisk and point the
+  runner at it before a Firecracker notice test lands) is moot since
+  `1f8d9f52`: CI builds the Firecracker guest per commit, and the live tier
+  boots it. This item's body and the §Evidence plan's tier statement still
+  describe that step; their dated amendment is proposed to the operator,
+  not made here.
+
 **6.3 — surfaces**
 
 - **P6-11 — the phone's copy and the tripwire.**
