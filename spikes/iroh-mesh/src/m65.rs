@@ -256,6 +256,14 @@ pub fn fold_offline(obs: &[PeerObs]) -> OfflineFold {
 /// local read describing the answering seat; nothing about the fetcher. The
 /// drift test had been red since that commit: the spike is outside the main
 /// gate, and nothing built it until this close.
+///
+/// Re-pinned at gortyn/phase-6 (2026-10-05): `QueryMeshStatusResponse`
+/// gained `last_host_resume` and its flat `HostResumeProto` at 491cb3bc
+/// (#405 — when this seat's HOST last woke from sleep, and for how long, so
+/// a burst of peers going `gone` right after it reads as the seat's own
+/// sleep). A local, RAM-only read describing the answering seat; nothing
+/// about the fetcher. Red since that commit for the same reason: CI only
+/// `cargo check`s the spike (`docs/future/0204`).
 pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>> {
     BTreeMap::from([
         (
@@ -271,8 +279,10 @@ pub fn expected_mesh_status_fields() -> BTreeMap<&'static str, Vec<&'static str>
                 "coordinator",
                 "local_capability_pubkey",
                 "bound_addrs",
+                "last_host_resume",
             ],
         ),
+        ("HostResumeProto", vec!["resumed_at", "slept_secs"]),
         (
             "MeshMemberProto",
             vec![

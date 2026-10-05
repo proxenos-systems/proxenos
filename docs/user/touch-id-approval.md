@@ -7,8 +7,7 @@ allows this (an **allowance**), what the agent inside the sandbox sees, and how
 to back out.
 
 The words on the phone, on the Touch ID sheet and in the notices are quoted
-from the code. Where a string lands with a later change of this release, it is
-marked so.
+from the code.
 
 ## What it does
 
@@ -33,12 +32,10 @@ allowed to ask, proxd shows a Touch ID sheet:
   default), the request is refused with `approval_timeout`.
 - **Each ask spends one use of a finite allowance, answered or not.** An
   unlimited allowance has no count, but every use still asks. Its sheet reads
-  `this ask draws on unlimited allowance "<id>"` instead (this wording lands
-  with the release's sheet-text change, sibling PR #513).
+  `this ask draws on unlimited allowance "<id>"` instead.
 - **The sheet's text is proxd's.** The destination is named from your own
   `known_hosts` or pin store by its host key, never by anything the guest
-  sends. A git signature reads `sign a git commit or tag (namespace "git")`
-  (also #513).
+  sends. A git signature reads `sign a git commit or tag (namespace "git")`.
 - **One sheet at a time.** Asks wait their turn: first come, first served within
   a sandbox, taking turns across sandboxes.
 - **Unanswered asks slow down,** for finite and unlimited allowances alike.
@@ -294,9 +291,6 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
   | `approval_withdrawn` | withdrawn before an answer: the client disconnected or this seat is stopping; a retry asks again (and spends another use of a finite allowance) |
   | `budget_exhausted` | the grant covering this request has no uses left; do not retry until it is reissued; ask your user |
 
-  The four ruled rewordings (`approval_timeout`, `approval_declined`,
-  `approval_withdrawn`, `budget_exhausted`) land with sibling PR #513. Until
-  then the notice carries the earlier drafts.
 - **Do not retry blindly.** Each ask spends a use of a finite allowance, so a
   retry loop drains it. The meanings say when to ask your user instead.
 - **VM sandboxes need this release's guest image.** On AVF and Firecracker the
