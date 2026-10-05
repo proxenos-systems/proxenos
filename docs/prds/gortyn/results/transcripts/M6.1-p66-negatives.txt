@@ -1,0 +1,9 @@
+# P6-6 negatives, 2026-10-05T08:09:40Z, check script at 9f1e98f0
+[the ad-hoc build (positive control)] exit=0 :: check-approval-helper-macos.sh: ok good/proxenos-approval
+[1 a stamped name] exit=1 :: check-approval-helper-macos.sh: the helper must be named proxenos-approval, not proxenos-approval-9f1e98f0
+[2 identifier systems.proxenos.approval] exit=1 :: check-approval-helper-macos.sh: signed with identifier 'systems.proxenos.approval', not proxenos-approval: n2/proxenos-approval
+[3 no hardened runtime] exit=1 :: check-approval-helper-macos.sh: not signed with the hardened runtime (--options runtime): n3/proxenos-approval
+[4 proxd's virtualization entitlement] exit=1 :: check-approval-helper-macos.sh: carries entitlements; the helper needs none: n4/proxenos-approval
+[5 the signature removed] exit=1 :: check-approval-helper-macos.sh: not validly signed: n5/proxenos-approval
+[6 a symlink to the good build] exit=1 :: check-approval-helper-macos.sh: not a regular file: n6/proxenos-approval
+[7 mode 0644] exit=1 :: check-approval-helper-macos.sh: not executable: n7/proxenos-approval

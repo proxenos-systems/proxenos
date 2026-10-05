@@ -34,6 +34,9 @@ pub(crate) mod runner;
 // Unix-only like the runner that shows it.
 #[cfg(unix)]
 pub(crate) mod sheet;
+// gortyn/6.1 (clause 1): the live touch, run by hand at the Mac.
+#[cfg(all(test, target_os = "macos"))]
+mod live_touch_tests;
 
 /// The only values `[approval] timeout_secs` may take (decision 6, O8). An
 /// enumerated set, not a range: an operator picks a posture, and a typo cannot

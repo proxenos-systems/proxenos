@@ -991,9 +991,13 @@ mod tests {
         // entry's classification and the verdict task's two; `egress.rs`'s
         // and `ssh.rs`'s one each), `ask.rs`'s factor check
         // (`public_key.verify(`, a needle match that is no grant-plane call),
-        // and four in tests. A new call site changes this table on purpose.
+        // and four in tests. A new call site changes this table on purpose:
+        // gortyn/6.1's live-touch driver added two (`FactorPublicKey::verify`
+        // on the touch's signature and on its control), needle matches that
+        // are no grant-plane call.
         let expected: std::collections::BTreeMap<String, usize> = [
             ("agent/tests.rs", 1),
+            ("approval/live_touch_tests.rs", 2),
             ("approval/runner_tests.rs", 2),
             ("grants/egress.rs", 1),
             ("grants/signing.rs", 3),

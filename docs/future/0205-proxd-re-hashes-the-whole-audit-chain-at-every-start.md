@@ -71,8 +71,9 @@ it is an ADR: it adds the retention path the chain has never had.
 
 **Approve with the factor; sign with a key that lasts.** The macOS factor is enrolled with the
 `biometry_current_set` policy: adding or removing a fingerprint invalidates it (gortyn/6.0's G3),
-a helper signed differently cannot use it (M6.1: the DMG's ad-hoc helper read the Developer-ID
-enrollment as `key_invalidated`), and re-enrolling replaces the factor file with a new key. A seal
+it does not carry from the selfhost helper to the DMG's (M6.1: the DMG's helper read the selfhost
+enrollment as `key_invalidated`; no cause established), and re-enrolling replaces the factor file
+with a new key. A seal
 signed by that key could still be checked against a stored public key, but a seal that carries its
 own key vouches for nothing, so its trust must come from a key that outlives re-enrollment: the
 seat's device key, or the phone at a ceremony. The factor's touch is the approval the seal

@@ -1,0 +1,33 @@
+/private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/src/.proxenos-approval.build.39312: replacing existing signature
+/private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds/0001111/proxd: replacing existing signature
+/private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds/0001111/proxenos-approval: replacing existing signature
+/private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds/aaa1111/proxd: replacing existing signature
+/private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds/aaa1111/proxenos-approval: replacing existing signature
+/private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds/bbb2222/proxd: replacing existing signature
+/private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds/bbb2222/proxenos-approval: replacing existing signature
+/private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds/ccc3333/proxd: replacing existing signature
+/private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds/ccc3333/proxenos-approval: replacing existing signature
+current -> /private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/proxd-ccc3333  sha=ccc3333
+resolved current: /private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds/ccc3333/proxd
+Identifier=proxenos-approval
+TeamIdentifier=not set
+[0;36m[selfhost][0m pruned proxd-0001111
+after prune (KEEP=2, lkg=aaa1111):
+  /private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin:
+  builds
+  current
+  lkg
+  proxd-aaa1111
+  proxd-aaa1111.origin
+  proxd-bbb2222
+  proxd-bbb2222.origin
+  proxd-ccc3333
+  proxd-ccc3333.origin
+  
+  /private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds:
+  aaa1111
+  bbb2222
+  ccc3333
+no-helper build: proxd  warn: [0;33m[selfhost] WARNING:[0m this build carries no proxenos-approval — runtime approval is unavailable with it
+/private/tmp/claude-501/-Users-dustin-workspace-proxenos/7b71adaf-1cf4-46d5-8bb7-4f6619e6016d/scratchpad/s2prep/harness-fc/home/bin/builds/ddd4444/proxd: replacing existing signature
+exit=0
