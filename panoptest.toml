@@ -71,6 +71,13 @@ expect = "pass"
 timeout = "2m"
 description = "selfhost stages a Linux bundle's Firecracker VMM in the build's own directory, beside the daemon the service resolves (current -> proxd-<stamp> -> builds/<stamp>/proxd), leaves no copy or alias in bin/, keeps a flat build's bin/firecracker alias for a rollback to it, and prune retires each VMM with its daemon, sourced as a Linux seat against a scratch home"
 
+[suite.selfhost-health-wait-table]
+cmd = ["tools/selfhost/test-selfhost-health-wait.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "selfhost waits up to HEALTH_WAIT_SECS for a restarted proxd to answer /healthz (outlasting a 40 s boot, past the old 15 s and 30 s windows), reports every 5 s with the daemon's colour-stripped last log line, and on a timeout returns 1 with the last 20 lines of the log proxd writes (proxd.out.log on macOS, never launchd's empty proxd.err.log; the user unit's journal on Linux), sourced against a virtual clock"
+
 [suite.wave-preview-table]
 cmd = ["tools/fleet/test-wave-preview.sh"]
 parser = "generic"
