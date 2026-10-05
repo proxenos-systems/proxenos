@@ -42,10 +42,10 @@ allowed to ask, proxd shows a Touch ID sheet:
 - **One sheet at a time.** Asks wait their turn: first come, first served within
   a sandbox, taking turns across sandboxes.
 - **Unanswered asks slow down,** for finite and unlimited allowances alike.
-  Each sheet a sandbox raises that ends without an approval (it timed out or
-  was declined) holds that sandbox's next sheet back: one timeout after the
-  first, doubling with each one in a row, up to 16 timeouts (8 minutes at the
-  default). These are today's values. One approval resets the wait. Other
+  Each ask that reaches its sheet and ends without an approval (declined,
+  timed out, failed or withdrawn) holds that sandbox's next sheet back: one
+  timeout after the first, doubling with each one in a row, up to 16 timeouts
+  (8 minutes at the default). These are today's values. One approval resets the wait. Other
   sandboxes are not held back.
 - **Keys a standing grant covers are unaffected.** They sign with no sheet,
   and they are tried first.
@@ -125,11 +125,12 @@ asks.
 
 ```sh
 cd spikes/iroh-mesh
+now=$(date +%s)   # read the clock once: a window one second over 90 days refuses
 cargo run --bin mesh-root -- allowance new \
   --grants ~/grant-evidence/grants.json --out ~/grant-evidence/grants-2.json \
   --id github-push-mac-dev \
   --seat <this seat's device uuid> --subject-user <the actor_user uuid> \
-  --not-before "$(date +%s)" --expires-at "$(( $(date +%s) + 90*24*3600 ))" \
+  --not-before "$now" --expires-at "$((now + 90*24*3600))" \
   --key SHA256:<the key, from ssh-keygen -lf> \
   --kind userauth --user git \
   --dest-hostkey SHA256:<github.com's host key, from ssh-keygen -lF github.com> \
@@ -169,11 +170,12 @@ unanswered asks slow down".
 **Reissue** an allowance to renew it, or to give a capped one new uses:
 
 ```sh
+now=$(date +%s)
 cargo run --bin mesh-root -- allowance reissue github-push-mac-dev \
   --id github-push-mac-dev-2 \
   --grants ~/grant-evidence/grants-2.json --out ~/grant-evidence/grants-3.json \
   --installed-grants <state_dir>/mesh/grant-set.bin \
-  --not-before "$(date +%s)" --expires-at "$(( $(date +%s) + 90*24*3600 ))"
+  --not-before "$now" --expires-at "$((now + 90*24*3600))"
 ```
 
 The reissue copies the INSTALLED record under the new id you name. It omits
@@ -205,18 +207,32 @@ connections reach the allowance's key. They are not enforcement. A sandbox that
 keeps a connection open rides the one approval that opened it.
 
 Since an allowance cannot tell a fetch from a push, route them differently, so
-that only the push uses the allowance's key:
+that only the push uses the allowance's key. Both setups push through one host
+alias in the ssh config the sandbox's git uses, naming the key the allowance
+covers:
 
-- **Fetch over HTTPS, push over SSH.** Keep `origin`'s URL on HTTPS and set an
-  SSH push URL:
+```
+Host github-push
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/push.pub
+    IdentitiesOnly yes
+    ControlPath none
+```
+
+With an agent, `IdentityFile` may name the public key: ssh uses it to pick that
+key from the agent.
+
+- **Fetch over HTTPS, push over SSH.** Keep `origin`'s URL on HTTPS and push
+  through the alias:
 
   ```sh
   git remote set-url origin https://github.com/<org>/<repo>.git
   git remote set-url --push origin git@github-push:<org>/<repo>.git
   ```
 
-- **Or fetch with a read-only deploy key under a standing grant, and push with
-  the write key under the allowance**, through two host aliases:
+- **Or fetch with a read-only deploy key under a standing grant**, through a
+  second alias, and push with the write key under the allowance:
 
   ```
   Host github-fetch
@@ -224,22 +240,12 @@ that only the push uses the allowance's key:
       User git
       IdentityFile ~/.ssh/deploy-readonly.pub
       IdentitiesOnly yes
-
-  Host github-push
-      HostName github.com
-      User git
-      IdentityFile ~/.ssh/push.pub
-      IdentitiesOnly yes
-      ControlPath none
   ```
 
   ```sh
   git remote set-url origin git@github-fetch:<org>/<repo>.git
   git remote set-url --push origin git@github-push:<org>/<repo>.git
   ```
-
-With an agent, `IdentityFile` may name the public key: ssh uses it to pick that
-key from the agent.
 
 - **One login per approval.** An approval covers one SSH login. Turn
   connection sharing off for the push host (`ControlPath none`), or a later
@@ -317,10 +323,12 @@ proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA
 - **A selfhost rollback keeps each build's helper with its daemon.** Each build
   lives in its own `bin/builds/<sha>/`, with `proxenos-approval` beside its
   `proxd`.
-- **Stop the sheets without a ceremony.** Set the recipes back to `deny`, or
-  remove `<state_dir>/approval/factors/macos_secure_enclave.json`. Either way,
-  asks are refused `prompt_unavailable` and nothing else changes. Re-enrolling
-  later makes a new key.
+- **Stop the sheets without a ceremony.** Remove
+  `<state_dir>/approval/factors/macos_secure_enclave.json`: proxd reads it per
+  ask, so every ask from then on is refused `prompt_unavailable`, and nothing
+  else changes. Re-enrolling later makes a new key. Re-registering a recipe
+  with `deny` reaches only sandboxes launched afterwards, because a running
+  sandbox keeps the permission it was launched with.
 - **Withdraw an allowance** by omitting it at the next ceremony. Revocation is
   by omission. For the posture tiers (`audit`, then `off`), see §5 of the
   arming runbook.
