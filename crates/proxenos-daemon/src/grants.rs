@@ -6,7 +6,7 @@
 //! Config resolution for the `[grants]` table lives here; the plane itself is
 //! `proxenos_kernel::GrantPlane`, constructed in `main` from these settings
 //! plus the store pool and the shared membership handle. Grant-set install and
-//! its file poller are [`install`], gated on the `mesh` feature for the reason
+//! its file poller are `install`, gated on the `mesh` feature for the reason
 //! its module docs give. The ledger's prune sweep lives here too, and is not
 //! gated: the use ledger is seat-local state that a seat can still be holding
 //! from a mesh-enabled run, so its cleanup must not depend on the mesh.

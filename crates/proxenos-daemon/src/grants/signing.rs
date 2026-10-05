@@ -404,7 +404,7 @@ pub(crate) async fn signing_verdict_holding(
     verdict_task(plane, audit, work, request, permit, None).await
 }
 
-/// [`signing_verdict`] for the local door's seat request WITH what an ask
+/// `signing_verdict` for the local door's seat request WITH what an ask
 /// needs (gortyn/6.4b; the entry gortyn/6.4c's door calls): the held axis,
 /// the sheet text, the withdrawal watch, the sandbox's line and the sign as
 /// forwarded ([`AskInputs`]). A request only an allowance covers is then

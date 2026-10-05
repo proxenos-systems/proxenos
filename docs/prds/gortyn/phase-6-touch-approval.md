@@ -3155,6 +3155,19 @@ teardown kept (the stop case writes no `agent.request` row), revisited after
 the security review; call D — the four non-draft sheet phrasings are re-voiced
 before 6.5's flagship.*
 
+*Ruled FINAL 2026-10-04 (the operator, after the security review, its light
+pass and the Codex round raised nothing on it): call G — "Keep it as landed,
+then." A withdrawn ask with no `agent.request` row is by construction a
+seat-side teardown (a sandbox stop or daemon shutdown), since a caller's EOF
+always writes the row. What the chain loses is the target of an UNAPPROVED ask
+(the SSH key, the destination, user or namespace, and the connection), which
+`GrantDeniedPayload` does not carry. It is the gap phase-3 already accepts for
+a cancelled, allowed sign (invariants.md: the close row's `connection_id` join
+fails when cancellation removed the request rows), and closing it later is
+additive: a row of an existing kind, with no new kind, field, reason or
+migration. Shape (b), finishing the row before dropping the socket, is
+rejected: it delays revocation at teardown.*
+
 **6.5 — ceremony, evaluate, close**
 
 - **P6-25 — the fleet-ops window.**
