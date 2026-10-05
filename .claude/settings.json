@@ -42,6 +42,17 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"$CLAUDE_PROJECT_DIR/.claude/hooks/orphan-process-report.py\" ] || exit 0; for P in python3 python; do Q=$(command -v \"$P\" 2>/dev/null) || continue; case \"$Q\" in *WindowsApps*) continue ;; esac; exec \"$Q\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/orphan-process-report.py\"; done; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   },
   "enabledPlugins": {
