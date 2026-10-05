@@ -260,6 +260,48 @@ wait_http_200() {
     return 1
 }
 
+# How long the service's daemon may take to answer /healthz after a start.
+# Its boot verifies the whole audit chain, which grows with the seat's
+# history: 16 s for 1,248,095 entries on an M5 Max (2026-10-05), where a
+# fixed 15 s rolled back a healthy update. 120 s leaves room for slower
+# machines and longer chains; the wait reports progress while it runs.
+HEALTH_WAIT_SECS=120
+HEALTH_REPORT_EVERY=5
+HEALTH_POLL=0.2
+
+# The daemon's last `n` log lines, colour codes stripped. launchd writes
+# proxd's log to proxd.out.log (its stderr file stays empty); systemd keeps
+# it in the journal.
+daemon_log_tail() {
+    local n="$1" esc
+    esc="$(printf '\033')"
+    if [ "$OS" = Darwin ]; then
+        tail -n "$n" "$LOG_DIR/proxd.out.log" 2>/dev/null
+    else
+        journalctl --user -u "$UNIT" -n "$n" --no-pager -o cat 2>/dev/null
+    fi | sed "s/${esc}\[[0-9;]*m//g"
+}
+
+# Wait for the service's daemon (`what` names it) to answer /healthz, saying
+# what it is doing every HEALTH_REPORT_EVERY seconds. On timeout, show its
+# last log lines and return 1; the caller decides what follows.
+wait_daemon_healthy() {
+    local what="$1" start=$SECONDS next=$HEALTH_REPORT_EVERY elapsed
+    while :; do
+        [ "$(http_code "http://$HTTP_LISTEN/healthz")" = "200" ] && return 0
+        elapsed=$((SECONDS - start))
+        [ "$elapsed" -ge "$HEALTH_WAIT_SECS" ] && break
+        if [ "$elapsed" -ge "$next" ]; then
+            info "still waiting for $what (${elapsed} s): $(daemon_log_tail 1 | cut -c1-200)"
+            next=$((next + HEALTH_REPORT_EVERY))
+        fi
+        sleep "$HEALTH_POLL"
+    done
+    warn "$what did not answer /healthz within ${HEALTH_WAIT_SECS} s; its last log lines:"
+    daemon_log_tail 20 | sed 's/^/    /' >&2
+    return 1
+}
+
 # --- service helpers (launchd on macOS, systemd --user on Linux) ------------
 # Each dispatches on $OS; the macOS arms are byte-for-byte the original launchctl
 # calls. The Linux arms drive `systemctl --user` against $UNIT.
@@ -1453,8 +1495,8 @@ cmd_install() {
     info "current = lkg = $(link_sha "$CURRENT")"
     svc_up
     info "waiting for daemon on $HTTP_LISTEN (macOS may prompt for keychain access — click 'Always Allow') ..."
-    wait_http_200 "http://$HTTP_LISTEN/healthz" 30 \
-        || die "daemon did not become healthy; check: $LOG_DIR/proxd.err.log ($([ "$OS" = Darwin ] && echo 'a pending keychain prompt can block boot — approve it' || echo "inspect 'journalctl --user -u $UNIT'"), then re-run 'selfhost install')"
+    wait_daemon_healthy "proxd $(link_sha "$CURRENT")" \
+        || die "daemon did not become healthy ($([ "$OS" = Darwin ] && echo "a pending keychain prompt can block boot — approve it; full log: $LOG_DIR/proxd.out.log" || echo "full log: journalctl --user -u $UNIT"), then re-run 'selfhost install')"
     install_updater
     register_backend
     assert_seeded_recipe
@@ -1480,13 +1522,8 @@ cmd_update() {
     point_current "$stamped"
     info "swapped current -> $new; restarting daemon..."
     svc_restart
-    if ! wait_http_200 "http://$HTTP_LISTEN/healthz" 15; then
+    if ! wait_daemon_healthy "proxd $new"; then
         warn "new build failed health check; auto-rolling back to $(basename "${prev:-?}" | sed 's/^proxd-//')"
-        if [ "$OS" = Darwin ]; then
-            tail -n 20 "$LOG_DIR/proxd.err.log" 2>/dev/null | sed 's/^/    /' >&2 || true
-        else
-            journalctl --user -u "$UNIT" -n 20 --no-pager 2>/dev/null | sed 's/^/    /' >&2 || true
-        fi
         if [ -n "$prev" ]; then point_current "$prev"; svc_restart; fi
         die "update failed and was rolled back."
     fi
@@ -1523,7 +1560,7 @@ cmd_rollback() {
     point_current "$target"
     info "rolling current back to lkg ($(link_sha "$LKG")); restarting..."
     svc_restart
-    wait_http_200 "http://$HTTP_LISTEN/healthz" 15 || warn "daemon not healthy after rollback; check logs"
+    wait_daemon_healthy "proxd $(link_sha "$CURRENT")" || warn "daemon not healthy after rollback"
     ok "rolled back to $(link_sha "$CURRENT")"
     echo
     cmd_status

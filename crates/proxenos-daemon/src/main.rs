@@ -334,6 +334,15 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("open audit log")?,
     );
+    // The full walk re-hashes every entry, so on a long-lived seat it is most
+    // of the boot (16 s for 1,248,095 entries, 2026-10-05) and nothing else
+    // logs meanwhile; say what the daemon is doing before that silence.
+    if !args.fast_start {
+        tracing::info!(
+            "verifying the full audit chain at startup; every entry is re-hashed, \
+             so this takes longer as the log grows"
+        );
+    }
     let chain = audit
         .verify_chain(args.fast_start)
         .await

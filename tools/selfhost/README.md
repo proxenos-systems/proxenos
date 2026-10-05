@@ -64,8 +64,8 @@ enumeration.
   state/                     # persistent: config.toml, store.db, audit, discovery
     config.toml              # http_listen = "127.0.0.1:8645"
   logs/                      # macOS only (launchd StandardOut/ErrorPath)
-    proxd.out.log            # Linux logs to the journal: journalctl --user -u proxenos-dogfood
-    proxd.err.log
+    proxd.out.log            # proxd's log; Linux logs to the journal: journalctl --user -u proxenos-dogfood
+    proxd.err.log            # launchd's stderr file; proxd leaves it empty
 ```
 
 > Namespaced under `~/.proxenos/selfhost/` so it never disturbs sibling files
@@ -371,9 +371,13 @@ a stamped `proxd-<sha>`,
 **smoke-tests it in isolation** (a throwaway port + temp state + memory backend:
 boot, `GET /v1/models`, expect 200 — no inference cost, no collision with the
 running daemon), then repoints `current` and restarts. It **verifies** the live
-daemon on `:8645/healthz`; if the new build is unhealthy it **auto-rolls back** to
-the prior binary. After a successful update, `current != lkg` (you're running an
-unproven build) until you `promote`.
+daemon on `:8645/healthz`, waiting up to 120 s because proxd answers only after
+it has verified the whole audit chain (16 s for 1.25 M entries on an M5 Max,
+2026-10-05), and says every 5 s what the daemon last logged; if the new build is
+not healthy by then it shows the daemon's last 20 log lines and **auto-rolls
+back** to the prior binary. `install` and `rollback` wait the same way. After a
+successful update, `current != lkg` (you're running an unproven build) until you
+`promote`.
 
 **LKG / rollback semantics:** a fresh `update` leaves `current` ahead of `lkg`.
 `promote` moves `lkg` up to the running build once you trust it. `rollback` always
