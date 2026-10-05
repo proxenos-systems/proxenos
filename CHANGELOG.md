@@ -11,13 +11,6 @@ it. The commit that bumps the workspace version moves those entries under a new
 
 ## Unreleased
 
-### Added
-
-- **Codex shares the existing Claude Code workflow, skills, and guard checks.**
-  Follow [the local setup guide](.agents/README.md) to connect the optional
-  private memory store and review the Codex hook definition before use.
-  ([#497](https://github.com/proxenos-systems/proxenos/pull/497))
-
 ### Fixed
 
 - **`selfhost update --from branch:<name>` now resolves from the branch's
