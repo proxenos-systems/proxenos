@@ -48,6 +48,22 @@ struct GrantDiff: Equatable {
         var id: String { new.grantID }
     }
 
+    /// A REISSUE (gortyn/phase-6 decision 11): a record this ceremony
+    /// revokes and one it adds whose signed payloads differ in nothing but
+    /// id, window and budget, shown as ONE card — the new record's card plus
+    /// `grant_id` and whichever of `not_before`, `expires_at` and `use_count`
+    /// moved, as `old → new` sub-rows. Paired on this phone from the
+    /// records' own canonical bytes (`reissueKey`), never from the
+    /// composer's mapping, and only where the match is one-to-one.
+    struct ReissuedRow: Equatable, Identifiable {
+        let old: GrantBaselineRecord
+        let new: GrantBaselineRecord
+        /// The added id's own revocation history, kept on the paired card.
+        let previouslyRevokedAtSeq: UInt64?
+        let fieldChanges: [FieldChange]
+        var id: String { new.grantID }
+    }
+
     /// The `replace` op's computed change. `nil` on the whole diff = op
     /// `none` (the plane untouched by this ceremony — one line, no
     /// sections).
@@ -60,8 +76,13 @@ struct GrantDiff: Equatable {
         /// The requested declared cadence (the cadence row's value; `nil`
         /// renders as "No declared refresh cadence").
         let refreshIntervalSecs: UInt64?
-        /// REVOKED — first, always expanded, full former card per row.
+        /// REVOKED — first, always expanded, full former card per row. A
+        /// revoked record that pairs into `reissued` is not listed here.
         let revoked: [GrantBaselineRecord]
+        /// REISSUED — between REVOKED and the additions; each row is one
+        /// revoked and one added record.
+        let reissued: [ReissuedRow]
+        /// ADDED, less the records that pair into `reissued`.
         let added: [AddedRow]
         let changed: [ChangedRow]
         /// Collapsed to a count by the view.
@@ -121,15 +142,18 @@ struct GrantDiff: Equatable {
                         fieldChanges: fieldChanges(old: prior, new: record)))
             }
         }
-        let revoked = priorRecords.filter { !requestedIDs.contains($0.grantID) }
+        let pairing = pairReissues(
+            revoked: priorRecords.filter { !requestedIDs.contains($0.grantID) },
+            added: added)
 
         return GrantDiff(
             change: SetChange(
                 oldSeq: baseline?.lastSignedSeq ?? 0,
                 newSeq: (baseline?.lastSignedSeq ?? 0) + 1,
                 refreshIntervalSecs: replace.refreshIntervalSecs,
-                revoked: sortedByID(revoked),
-                added: added.sorted {
+                revoked: sortedByID(pairing.revoked),
+                reissued: pairing.reissued.sorted { byteOrdered($0.id, $1.id) },
+                added: pairing.added.sorted {
                     byteOrdered($0.record.grantID, $1.record.grantID)
                 },
                 changed: changed.sorted { byteOrdered($0.id, $1.id) },
@@ -139,6 +163,98 @@ struct GrantDiff: Equatable {
                 newUserIdentifiers: Set(
                     requested.map(\.subjectUser).filter { known[$0] == nil })),
             inventoryRebuilt: inventoryRebuilt)
+    }
+
+    /// Decision 11 with Q09: pair the existing REVOKED and ADDED partitions
+    /// (a carried id stays CHANGED or unchanged) where a revoked record and
+    /// an added one have the same `reissueKey` and NO other record in either
+    /// partition shares it. Every record of an ambiguous group stays
+    /// unpaired, so a pairing never makes a change read as no change; a
+    /// record whose key cannot be derived never pairs.
+    private static func pairReissues(
+        revoked: [GrantBaselineRecord], added: [AddedRow]
+    ) -> (revoked: [GrantBaselineRecord], reissued: [ReissuedRow], added: [AddedRow]) {
+        var revokedByKey: [Data: [Int]] = [:]
+        for (index, record) in revoked.enumerated() {
+            if let key = reissueKey(record) { revokedByKey[key, default: []].append(index) }
+        }
+        var addedByKey: [Data: [Int]] = [:]
+        for (index, row) in added.enumerated() {
+            if let key = reissueKey(row.record) { addedByKey[key, default: []].append(index) }
+        }
+        var pairedRevoked = Set<Int>()
+        var pairedAdded = Set<Int>()
+        var reissued: [ReissuedRow] = []
+        for (key, revokedIndices) in revokedByKey {
+            guard revokedIndices.count == 1, let addedIndices = addedByKey[key],
+                addedIndices.count == 1
+            else { continue }
+            let old = revoked[revokedIndices[0]]
+            let new = added[addedIndices[0]]
+            reissued.append(
+                ReissuedRow(
+                    old: old, new: new.record,
+                    previouslyRevokedAtSeq: new.previouslyRevokedAtSeq,
+                    fieldChanges: [
+                        FieldChange(field: "grant_id", old: old.grantID, new: new.record.grantID)
+                    ] + fieldChanges(old: old, new: new.record)))
+            pairedRevoked.insert(revokedIndices[0])
+            pairedAdded.insert(addedIndices[0])
+        }
+        return (
+            revoked.enumerated().filter { !pairedRevoked.contains($0.offset) }.map(\.element),
+            reissued,
+            added.enumerated().filter { !pairedAdded.contains($0.offset) }.map(\.element)
+        )
+    }
+
+    /// The pairing key: the record's canonical signing bytes from the very
+    /// builders the signer calls (`MeshCertFFI.grantRecordSigningBytes*`;
+    /// the class's domain label, then every `GrantRecordPayload` field)
+    /// with EXACTLY the fields a reissue may change — `grant_id`,
+    /// `not_before_unix`, `expires_at_unix`, `use_count` — replaced by fixed
+    /// placeholders the builders accept (`use_count` absent on both sides).
+    /// Format, class, seat, subject, binding and `human_in_loop` are all in
+    /// the bytes, rendered or not. `nil` — never pairs — for a class string
+    /// this build does not know or that disagrees with the binding, and for
+    /// any builder refusal; there is no fallback to comparing fields.
+    static func reissueKey(_ record: GrantBaselineRecord) -> Data? {
+        let header = MeshCertFFI.FFIGrantRecordHeader(
+            grantID: "reissue-key", subjectUser: record.subjectUser,
+            seatDeviceUUID: record.seatDeviceUUID, notBeforeUnix: 1, expiresAtUnix: 2,
+            useCount: nil, humanInLoop: record.humanInLoop)
+        switch (CeremonyRequest.GrantClass(rawValue: record.grantClass), record.binding) {
+        case (.sshAdmission, .sshAdmission(let dialers, let services)):
+            return try? MeshCertFFI.grantRecordSigningBytesSSHAdmission(
+                header: header, dialerDeviceUUIDs: dialers, targetServices: services)
+        case (
+            .sshSigning,
+            .sshSigning(
+                let allowSelfRequester, let requesterDeviceUUIDs, let keyFingerprints,
+                let kinds, let anyUser, let users, let anyDestination,
+                let destHostkeyFingerprints, let allowUnboundDestination,
+                let sshsigNamespaces)
+        ):
+            return try? MeshCertFFI.grantRecordSigningBytesSSHSigning(
+                header: header, allowSelfRequester: allowSelfRequester,
+                requesterDeviceUUIDs: requesterDeviceUUIDs, keyFingerprints: keyFingerprints,
+                kinds: kinds, anyUser: anyUser, users: users, anyDestination: anyDestination,
+                destHostkeyFingerprints: destHostkeyFingerprints,
+                allowUnboundDestination: allowUnboundDestination,
+                sshsigNamespaces: sshsigNamespaces)
+        case (.inferenceEgress, .inferenceEgress(let scopes, let anyRequestClass, let classes)):
+            return try? MeshCertFFI.grantRecordSigningBytesInferenceEgress(
+                header: header,
+                providerScopes: scopes.map {
+                    MeshCertFFI.FFIProviderScope(
+                        provider: $0.provider, anyEndpointHost: $0.anyEndpointHost,
+                        endpointHost: $0.endpointHost, anyModel: $0.anyModel,
+                        models: $0.models)
+                },
+                anyRequestClass: anyRequestClass, requestClasses: classes)
+        default:
+            return nil
+        }
     }
 
     /// Grant ids sort by UTF-8 BYTES, matching the crate's canonical
@@ -718,6 +834,12 @@ extension GrantDiff {
         "No longer authorized — revoked by this ceremony (\(count))"
     }
 
+    /// The REISSUED section header (the operator's words, 2026-10-05: W6b),
+    /// between REVOKED and the additions.
+    static func reissuedHeader(_ count: Int) -> String {
+        "Reissued by this ceremony (\(count))"
+    }
+
     static func addedHeader(_ count: Int) -> String {
         "Newly authorized (\(count))"
     }
@@ -728,7 +850,8 @@ extension GrantDiff {
 
     /// The approve button's title carries the counts — the second leg of
     /// the revocation triple-loudness (REVOKED-first sections, THIS, and
-    /// the revoke-everything acknowledgment).
+    /// the revoke-everything acknowledgment). A reissue counts once, as
+    /// "N reissued", never as an addition and a revocation (W6b).
     static func approveTitle(epoch: UInt64, diff: GrantDiff?) -> String {
         let base = "Approve & sign epoch \(epoch)"
         guard let change = diff?.change else { return base }
@@ -738,6 +861,7 @@ extension GrantDiff {
         if change.revokesEverything && change.revoked.isEmpty {
             counts.append("ALL grants REVOKED (prior count unknown)")
         }
+        if !change.reissued.isEmpty { counts.append("\(change.reissued.count) reissued") }
         if !change.changed.isEmpty { counts.append("\(change.changed.count) changed") }
         let summary = counts.isEmpty ? "inventory unchanged" : counts.joined(separator: ", ")
         return "\(base) · grant set seq \(change.newSeq) — \(summary)"

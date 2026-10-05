@@ -401,9 +401,10 @@ struct ContentView: View {
 
     /// The grant-plane approval sections: set-level rows (seq from the
     /// phone's baseline, cadence, the affirmative fleet-scope row), then
-    /// REVOKED first and always expanded, ADDED, CHANGED with field-level
-    /// old → new sub-rows, and the collapsed unchanged count. Op `none`
-    /// renders the one untouched line.
+    /// REVOKED first and always expanded, REISSUED (a revoked and an added
+    /// record paired, gortyn/6.3), ADDED, CHANGED with field-level old → new
+    /// sub-rows, and the collapsed unchanged count. Op `none` renders the
+    /// one untouched line.
     @ViewBuilder
     private func grantPlaneRows(_ grantDiff: GrantDiff) -> some View {
         if let change = grantDiff.change {
@@ -449,6 +450,26 @@ struct ContentView: View {
                     grantCard(
                         record, marker: "−", color: .red,
                         newUsers: [], previouslyRevokedAtSeq: nil)
+                }
+            }
+            if !change.reissued.isEmpty {
+                // One card per pair (decision 11): the new record in full,
+                // then the old → new id, window and budget.
+                Text(GrantDiff.reissuedHeader(change.reissued.count)).font(.callout.bold())
+                ForEach(change.reissued) { row in
+                    VStack(alignment: .leading, spacing: 4) {
+                        grantCard(
+                            row.new, marker: "↻", color: .blue,
+                            newUsers: change.newUserIdentifiers,
+                            previouslyRevokedAtSeq: row.previouslyRevokedAtSeq)
+                        ForEach(row.fieldChanges, id: \.field) { fieldChange in
+                            Text(
+                                "\(fieldChange.field): \(fieldChange.old) → "
+                                    + "\(fieldChange.new)")
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.blue)
+                        }
+                    }
                 }
             }
             if !change.added.isEmpty {
