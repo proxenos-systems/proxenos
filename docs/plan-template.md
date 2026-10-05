@@ -157,6 +157,14 @@ whole class of defects:
   push → every lane green → collect → commit the record → push. The local
   cross-target check (`scripts/gate.sh win`) narrows the window but the
   accepted tree is the lanes' verdict, not a local one.
+- **Every background loop a session starts has an end.** A sampler, poller,
+  watcher or tunnel takes a deadline (`--until`, a maximum duration, a count)
+  or has a named stop command, and the session's close step confirms it is
+  gone. The loop's shell exits with the session; the loop does not. The
+  hermes-daily S4 sampler ran 37 hours past its session (2026-10-04) and wrote
+  589,613 permanent audit rows, 47% of mac-dev's chain, which every later
+  proxd start re-hashes. `.claude/hooks/orphan-process-report.py` names a
+  survivor to the next session at SessionStart; it reports, it never stops one.
 
 ## Before submitting — hard-requirement check
 
@@ -179,3 +187,5 @@ whole class of defects:
 - [ ] If the work spans more than one session: the session plan names the
       session that opens the draft PR (the first one that pushes) and places
       every evidence collection after a CI-green push.
+- [ ] Every background loop the plan starts has a stated end (a deadline or a
+      stop command) and a close step that confirms it stopped.
