@@ -447,7 +447,7 @@ impl SheetDraft {
             }
             ActionFacts::Sign { namespace } => (
                 match shown(namespace, NAMESPACE_CAP) {
-                    Some("git") => "sign a git commit (namespace \"git\")".to_owned(),
+                    Some("git") => "sign a git commit or tag (namespace \"git\")".to_owned(),
                     Some(namespace) => format!("sign with namespace \"{namespace}\""),
                     None => "sign with an SSHSIG namespace that cannot be shown".to_owned(),
                 },
@@ -494,21 +494,33 @@ impl SheetDraft {
 
     /// The sheet's text for the allowance the spend chose. `any_user`: the
     /// spent allowance's binding permits any remote user, so a login's user
-    /// is the guest's choice and says so. Synchronous — it runs between the
-    /// spend and the sheet, where nothing awaits.
-    pub(crate) fn finish(&self, allowance: &str, any_user: bool) -> SheetText {
+    /// is the guest's choice and says so. `counted`: the spend took one use
+    /// of a FINITE allowance — `ApprovalSpend::Pending`'s own bit, from the
+    /// same spend that chose the allowance, `false` only for an unlimited
+    /// one. An unlimited allowance consumes no counted budget (decision 5),
+    /// so its sheet says the ask draws on it rather than that it uses one
+    /// use (the operator's X1 ruling, 2026-10-05). Synchronous — it runs
+    /// between the spend and the sheet, where nothing awaits.
+    pub(crate) fn finish(&self, allowance: &str, any_user: bool, counted: bool) -> SheetText {
         let mark = if self.login && any_user {
             " (any user permitted)"
         } else {
             ""
         };
+        let spend = if counted {
+            "uses one use of"
+        } else {
+            "draws on"
+        };
         let allowance = match shown(allowance, ALLOWANCE_CAP) {
-            Some(id) => format!("allowance \"{id}\""),
+            Some(id) if counted => format!("allowance \"{id}\""),
+            Some(id) => format!("unlimited allowance \"{id}\""),
+            // Unreachable for a verified record, whose id grammar is a subset
+            // of the rule: the fixed fallback, whichever the spend.
             None => "an allowance whose id cannot be shown".to_owned(),
         };
         let text = format!(
-            "{}{mark} for sandbox {} with {} — one signature; this ask uses one use of \
-             {allowance}",
+            "{}{mark} for sandbox {} with {} — one signature; this ask {spend} {allowance}",
             self.action, self.asker, self.key
         );
         // The caps make this true for every input (pinned by the maximal and

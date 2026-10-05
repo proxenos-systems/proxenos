@@ -963,7 +963,11 @@ ruled one at a time. The kickoff's question number is in brackets.
      - the sandbox label and recipe;
      - the destination and user (userauth), or the namespace (sshsig);
      - a short key fingerprint and the allowance id;
-     - "this ask uses one use".
+     - "this ask uses one use" (*amended 2026-10-05, the operator's wording
+       ruling X1:* for a FINITE allowance; an unlimited one consumes no
+       counted budget (decision 5), so its sheet reads `this ask draws on
+       unlimited allowance "<id>"` instead, the allowance still last and
+       never cut — P6-24).
      
      Only operator-side names appear (guest-chosen strings: O3). The text is
      drafted in §The normative surface, and the operator re-voices the words.
@@ -1277,7 +1281,8 @@ re-voice before 6.3 and 6.4c land.
   > use of allowance "github-push-mac-dev"
 
   Button line: "Touch ID to allow this." with [Cancel]. Variants:
-  - `sign a git commit (namespace "git") for sandbox … with key … — …`;
+  - `sign a git commit or tag (namespace "git") for sandbox … with key … — …`
+    (amended 2026-10-05, below);
   - `sign in to a host with key SHA256:… …` (no known name for the host key);
   - `sign in to seat 8c1f…e2 as "dustin" …` (a `.mesh` seat).
 
@@ -1293,8 +1298,9 @@ re-voice before 6.3 and 6.4c land.
     `<file>`.", above [Cancel]. The button line above is not ours to set.
   - The reason shows at most 512 characters, cut mid-word with no marker,
     so the length cap (P6-24) keeps the whole text under 512. Each string
-    is capped so that the allowance and "this ask uses one use" can never
-    be the part cut; the draft is about 175.
+    is capped so that the allowance and "this ask uses one use" (since
+    2026-10-05 a finite allowance's; an unlimited one's sheet "draws on"
+    it, X1, below) can never be the part cut; the draft is about 175.
 
   *Amended 2026-09-30 (the code-complete security review's S3 and S14; the
   operator's approval):* a SHOWN recipe name carries its stored content-hash
@@ -1305,6 +1311,15 @@ re-voice before 6.3 and 6.4c land.
   choose, and a recipe named `unknown` no longer reads as the `recipe unknown`
   fallback. The words stay the operator's to re-voice with call D's four (the
   6.5 kickoff).
+
+  *Amended 2026-10-05 (the operator's wording rulings X1 and W2; call D
+  settled, P6-24):* the draft above stands for a FINITE allowance. An
+  UNLIMITED allowance consumes no counted budget (decision 5), so its sheet
+  ends `… — one signature; this ask draws on unlimited allowance
+  "github-push-mac-dev"`, the allowance still last and never cut. The `git`
+  variant reads `sign a git commit or tag (namespace "git") …` (amended in
+  place above): the namespace signs tags too. Every other phrasing stands as
+  built.
 - **The agent's failure line** (OpenSSH echoes the key comment; G7 confirms
   per guest):
 
@@ -1322,26 +1337,44 @@ re-voice before 6.3 and 6.4c land.
 - **The notice** (one line, every field registered or fixed):
 
   ```
-  proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA256:9fT2…Qk timeout_secs=30 meaning="no operator approved within the timeout; retry later or ask your user"
+  proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA256:9fT2…Qk timeout_secs=30 meaning="the operator did not approve within the timeout; ask your user before retrying"
   ```
 
   Glosses (every registered agent reason gets one; a completeness test holds
   it to the set):
-  - `approval_timeout` → "no operator approved within the timeout; retry
-    later or ask your user";
+  - `approval_timeout` → "the operator did not approve within the timeout;
+    ask your user before retrying" (*amended 2026-10-05, the operator's
+    wording ruling:* was "no operator approved within the timeout; retry
+    later or ask your user");
   - `approval_declined` → "the operator declined this request; do not retry
-    without asking";
+    without asking your user" (*amended 2026-10-05:* was "… do not retry
+    without asking");
   - `approval_failed` → "the approval factor did not approve this request;
     tell your user" (*amended 2026-09-29, the 6.0 session's ruling:* was
     "the approval factor is unavailable on this seat", false for a finger
     that did not match; the row's `factor_failure` says which, decision 3);
   - `approval_withdrawn` → "withdrawn before an answer: the client
-    disconnected or this seat is stopping; a retry asks again and spends
-    another use" (O1; a gloss must not invite a blind retry loop, since each
-    ask spends);
+    disconnected or this seat is stopping; a retry asks again (and spends
+    another use of a finite allowance)" (O1; a gloss must not invite a blind
+    retry loop, since each ask spends; *amended 2026-10-05, X1:* was "… a
+    retry asks again and spends another use", untrue of an unlimited
+    allowance);
   - `prompt_unavailable` → "this sandbox may not ask for approval; the
     request is outside what was pre-approved";
-  - `budget_exhausted` → the allowance is used up (the operator words it).
+  - `budget_exhausted` → "the grant covering this request has no uses left;
+    do not retry until it is reissued; ask your user" (*amended 2026-10-05:*
+    the operator's words, where the draft left them to the operator; true of
+    a counted standing grant as well as an allowance).
+
+  *Amended 2026-10-05 (the operator's wording rulings X2, X3, W3 and W4):*
+  the operator ruled on the whole gloss set: nine of the 45 re-voiced (the
+  four above, and `grant_expired`, `class_window_exceeded`, `unknown_type`,
+  `unsupported_extension` and `peer_stream_limit`, whose gortyn/6.2 drafts
+  this list never quoted), the other 36 kept verbatim. Two roles, each
+  always spelled the same: "the operator" approves and holds the SSH agent;
+  "your user" is whom the agent asks (X2). A grant is "reissued", never
+  renewed (X3; decision 11). The example line above carries the re-voiced
+  `approval_timeout` gloss (P6-8).
 
   The content rule, for an LLM reader: no guest byte (except the
   fixed-grammar fingerprint of the key the request named — review F19), no
@@ -1857,6 +1890,21 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     build); a proptest that no request byte reaches the file; a coalescing
     test (a byte-identical line is not rewritten; the same refusal a second
     later is).
+  - *Amended 2026-10-05 (the operator's wording rulings X2, X3, W3 and W4,
+    applied by gortyn/6.3's text sub-PR):* the gloss TEXT is the operator's:
+    nine re-voiced (§The normative surface), the other 36 kept byte for byte
+    (a parse of the table before and after differs in exactly the nine).
+    Pinned by `the_glosses_are_the_operators_ruled_words`: the nine
+    verbatim, and no gloss says "renew" or "re-issue" (X3). No earlier test
+    pinned any of the nine (the golden notice lines carry `key_not_covered`
+    and `forbidden_type`, and `notice_tests` pins `prompt_unavailable`), so
+    the pin is new. DISCRIMINATED, each run with every earlier gloss and
+    notice pin selected and green beside it: `approval_timeout` reverted
+    (run `20261005-095451Z-99412-000000`, 16 of 17 green, the new pin red);
+    `budget_exhausted` reverted (run `20261005-095524Z-697-000000`,
+    likewise); "renew" planted in an unchanged gloss, which only the X3
+    guard sees (run `20261005-095551Z-1984-000000`). Each ran on the working
+    tree before its commit and was restored byte for byte.
 - **P6-9 — delivery, the container tier.**
   - The daemon writes `agent-refusal` into the sandbox's control dir
     (`<state_dir>/sandbox-sockets/<id>`, bound read-only at `/run/proxenos`):
@@ -3330,6 +3378,45 @@ kickoff's Q1 is answered in P6-22, Q2 in P6-24; 6.4b's owed door-level pins
   `20260930-222808Z-81116-000000`). Each ran on the fix's working tree before
   its commit, selected the one test, and failed on its named assertion after a
   rebuild of the spliced crate.
+  *Amended 2026-10-05 (gortyn/6.3's text sub-PR; the operator's wording
+  rulings X1 and W2):* call D is settled. The operator kept three of its four
+  phrasings as built and re-voiced the fourth (X1): a FINITE allowance keeps
+  `… — one signature; this ask uses one use of allowance "<id>"`, and an
+  UNLIMITED one now reads `… — one signature; this ask draws on unlimited
+  allowance "<id>"`. As built at 6.4c, an unlimited allowance's sheet claimed
+  a use its spend never takes (decision 5). The input is the spend's own
+  `counted` bit, from the same `ApprovalSpend::Pending` that names the
+  allowance and carries its `any_user` (`false` only for an unlimited
+  allowance; the enum is unchanged): `SheetDraft::finish` gains it, and
+  nothing is re-read. Also re-voiced (W2): `sign a git commit or tag
+  (namespace "git")`, since the namespace signs tags too. Everything else
+  stands: the nine fixed fallbacks, `(any user permitted)`, `(no recipe)` and
+  `(recipe unknown)`. One composition the rulings left open was ruled by the
+  gortyn-arbiter (Q1, option (a)): an allowance id the rule refuses keeps its
+  one fixed fallback whichever the spend, so an unlimited one reads `… this
+  ask draws on an allowance whose id cannot be shown`; option (b), `… draws on
+  an unlimited allowance whose id cannot be shown`, would have minted a new
+  fallback. The branch is unreachable for a verified record (the grant-id
+  grammar, `[a-z0-9-]` up to 128, is a strict subset of the rule at the same
+  cap), and the operator may overrule it with a one-line edit. Measured with
+  `chars()`: the unlimited clause is 3 characters longer than the finite one,
+  and the test's maximal set now peaks at 480 of 511 (finite 477, unchanged).
+  Pinned by `the_drafted_sheet_is_the_prds_text` (finite) and its twin
+  `the_drafted_sheet_on_an_unlimited_allowance_draws_on_it`; `the_sheet_table`,
+  every row on both spends; `the_longest_sheet_fits_and_ends_with_the_allowance`
+  and `any_records_render_a_bounded_printable_sheet`, each spend's own clause;
+  and through the ask and the door, `the_sheet_names_the_allowance_the_spend_chose`
+  (unlimited), `the_sheets_any_user_mark_belongs_to_the_spent_binding` (finite,
+  now its whole clause) and `an_approved_ask_signs_and_its_sheet_is_the_daemons_text`
+  (unlimited). DISCRIMINATED: the unlimited branch showing the finite text
+  (run `20261005-094610Z-85192-000000`, six selected, six failed); the finite
+  branch showing the unlimited text (run `20261005-094653Z-86109-000000`, five
+  of five); the ask passing a constant for the spend's bit (run
+  `20261005-094710Z-86576-000000`: both lifecycle pins red, the unit table,
+  which cannot see the thread, green); the git phrase reverted (run
+  `20261005-094724Z-87025-000000`). Each ran on the working tree before its
+  commit, failed at its named assertion with none a compile error, and was
+  restored byte for byte.
 - **P6-21 — cancellation, EOF, shutdown: the door-level addendum** (6.4b's call
   G). Shipped (`bd0c01ea`). Every local sign's verdict runs inside
   `watch_client` with a per-sign withdrawal token (a child of shutdown, cancelled
@@ -3529,6 +3616,10 @@ Two surfaces, and the plan-template's four questions for each.
 | Can a compromised composer change what is signed without changing what the approver sees? | No: the rendered fields ARE the binding's fields (gortyn/1.1's fix), and the REISSUED pairing is computed on the phone from records equal in everything but id, window and budget, so the composer cannot make an altered binding, or a dropped human-in-loop mark, render as a reissue | Yes — the sheet's text is proxd's, and a compromised proxd can lie. That is ADR 0034's assumed residual, and it is bounded by decision 3: a touch can only spend an allowance the phone already approved on its own screen. A compromised proxd needs no touch at all (it holds the agent socket) |
 | Diff or inventory? | A diff: added, revoked, reissued, the rest counted | Neither: context, deliberately not diff-shaped (a sheet that looked reviewed would be the error) |
 | Where does naming come from? | Approver-side: the phone's petnames and its own rendering | proxd's own records: the sandbox label, the recipe store, the operator's trust store for the destination; never a raw guest byte, and every string through one rendering rule (O3) |
+
+*Amended 2026-10-05 (the operator's wording ruling X1):* the Mac's "this ask
+uses one use" is a FINITE allowance's; an unlimited allowance's sheet reads
+"this ask draws on unlimited allowance" and its id (decision 8, P6-24).
 
 **The ruled `GrantDiff.swift` edit** is what keeps the phone honest: its copy
 states the claims the verifier enforces (a user-verified human approval,

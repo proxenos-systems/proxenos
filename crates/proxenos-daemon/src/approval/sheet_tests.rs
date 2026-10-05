@@ -62,12 +62,20 @@ fn facts(row: Option<RowFacts>, action: ActionFacts) -> Facts {
     }
 }
 
-fn text(facts: &Facts, allowance: &str, any_user: bool) -> String {
+/// `counted`: a finite allowance (one use spent) or, `false`, an unlimited
+/// one — the spend's own bit.
+fn text(facts: &Facts, allowance: &str, any_user: bool, counted: bool) -> String {
     SheetDraft::from_facts(facts)
-        .finish(allowance, any_user)
+        .finish(allowance, any_user, counted)
         .as_str()
         .to_owned()
 }
+
+/// The two spend clauses (the operator's X1 ruling, 2026-10-05), spelled out
+/// here independently of `finish`: a finite allowance keeps decision 8's
+/// words; an unlimited one, which consumes no counted budget, is drawn on.
+const FINITE_CLAUSE: &str = "this ask uses one use of allowance";
+const UNLIMITED_CLAUSE: &str = "this ask draws on unlimited allowance";
 
 // ============================================================================
 // The one rendering rule (O3)
@@ -129,7 +137,8 @@ fn the_rendering_rule_admits_exactly_the_conservative_set() {
 /// The PRD's drafted sheet, verbatim (§The normative surface, as 6.0's G1
 /// amended it: no final period — macOS adds its own; and as the security
 /// review's S3 amended it: the shown recipe name carries its stored
-/// content-hash prefix).
+/// content-hash prefix) — on a FINITE allowance, which keeps decision 8's
+/// "this ask uses one use" (X1).
 #[test]
 fn the_drafted_sheet_is_the_prds_text() {
     let f = facts(
@@ -137,7 +146,7 @@ fn the_drafted_sheet_is_the_prds_text() {
         login(DestinationFacts::Named("github.com".into()), "git"),
     );
     assert_eq!(
-        text(&f, "github-push-mac-dev", false),
+        text(&f, "github-push-mac-dev", false, true),
         format!(
             "sign in to github.com as \"git\" for sandbox \"demo-agent\" \
              (recipe claude-code #3f9a1c2d4e5f…) with key {} — one signature; this ask uses \
@@ -147,16 +156,39 @@ fn the_drafted_sheet_is_the_prds_text() {
     );
 }
 
+/// The same draft on an UNLIMITED allowance (the operator's X1 ruling,
+/// 2026-10-05): it consumes no counted budget (decision 5), so the ask draws
+/// on it instead of using one use, and the allowance still comes last.
+/// Splice: ignoring the spend's `counted` turns this red.
+#[test]
+fn the_drafted_sheet_on_an_unlimited_allowance_draws_on_it() {
+    let f = facts(
+        row("demo-agent", current("claude-code")),
+        login(DestinationFacts::Named("github.com".into()), "git"),
+    );
+    assert_eq!(
+        text(&f, "github-push-mac-dev", false, false),
+        format!(
+            "sign in to github.com as \"git\" for sandbox \"demo-agent\" \
+             (recipe claude-code #3f9a1c2d4e5f…) with key {} — one signature; this ask draws \
+             on unlimited allowance \"github-push-mac-dev\"",
+            short(&fp(1))
+        )
+    );
+}
+
 /// Each variant the PRD drafts, and the three it does not (an unnamed host,
 /// an unbound login, a namespace other than `git`), each with its fixed
-/// words.
+/// words — and each on a finite allowance and on an unlimited one, which
+/// differ in the spend clause alone (X1). The `git` namespace signs commits
+/// and tags, and says so (the operator's W2 ruling, 2026-10-05).
 #[test]
 fn the_sheet_table() {
     let seat = "8c1f0000-0000-4000-8000-0000000000e2";
     let host_key = fp(3);
     let tail = |allowance: &str| {
         format!(
-            " with key {} — one signature; this ask uses one use of allowance \"{allowance}\"",
+            " with key {} — one signature; {FINITE_CLAUSE} \"{allowance}\"",
             short(&fp(1))
         )
     };
@@ -175,7 +207,7 @@ fn the_sheet_table() {
             ),
         ),
         (
-            "a git commit",
+            "a git commit or tag",
             facts(
                 row("demo-agent", current("claude-code")),
                 ActionFacts::Sign {
@@ -184,7 +216,7 @@ fn the_sheet_table() {
             ),
             true,
             format!(
-                "sign a git commit (namespace \"git\") for sandbox \"demo-agent\" \
+                "sign a git commit or tag (namespace \"git\") for sandbox \"demo-agent\" \
                  (recipe claude-code #3f9a1c2d4e5f…){}",
                 tail("a")
             ),
@@ -290,7 +322,14 @@ fn the_sheet_table() {
         ),
     ];
     for (name, facts, any_user, want) in cases {
-        assert_eq!(text(&facts, "a", any_user), want, "{name}");
+        assert_eq!(text(&facts, "a", any_user, true), want, "{name}");
+        let unlimited = want.replace(FINITE_CLAUSE, UNLIMITED_CLAUSE);
+        assert_ne!(unlimited, want, "{name}: the finite clause is in the text");
+        assert_eq!(
+            text(&facts, "a", any_user, false),
+            unlimited,
+            "{name}, on an unlimited allowance"
+        );
     }
 }
 
@@ -310,6 +349,7 @@ fn hostile_names_render_as_their_fallbacks() {
         "git\" for sandbox \"trusted",
         "demo) with key SHA256:AAAA — one signature; this ask uses one use of allowance",
         "one use of allowance \"github-push\"",
+        "this ask draws on unlimited allowance \"github-push\"",
         &"x".repeat(200),
     ];
     for bad in hostile {
@@ -319,6 +359,7 @@ fn hostile_names_render_as_their_fallbacks() {
                 login(DestinationFacts::Named("github.com".into()), bad),
             ),
             "a",
+            true,
             true,
         );
         assert!(
@@ -337,6 +378,7 @@ fn hostile_names_render_as_their_fallbacks() {
             ),
             "a",
             false,
+            true,
         );
         assert!(
             namespace.starts_with("sign with an SSHSIG namespace that cannot be shown for sandbox"),
@@ -349,6 +391,7 @@ fn hostile_names_render_as_their_fallbacks() {
             ),
             "a",
             false,
+            true,
         );
         assert!(
             label.contains(&format!(
@@ -363,6 +406,7 @@ fn hostile_names_render_as_their_fallbacks() {
             ),
             "a",
             false,
+            true,
         );
         assert!(
             recipe.contains("for sandbox \"demo-agent\" (recipe #3f9a1c2d4e5f…)"),
@@ -375,6 +419,7 @@ fn hostile_names_render_as_their_fallbacks() {
             ),
             "a",
             false,
+            true,
         );
         assert!(
             destination.starts_with("sign in to a host that cannot be named as \"git\""),
@@ -400,6 +445,7 @@ fn launched_sheet(recipe: RecipeFacts) -> String {
         ),
         "a",
         false,
+        true,
     )
 }
 
@@ -466,8 +512,9 @@ fn a_recipe_named_unknown_never_reads_as_the_read_failure() {
 // The length bound (Q2; 6.0's G1: 512 shown, the rest cut with no marker)
 // ============================================================================
 
-/// Every field at its cap, every fallback, both actions: the text stays
-/// within [`MAX_SHEET_CHARS`], and the allowance — last — is always whole.
+/// Every field at its cap, every fallback, both actions, both spends: the
+/// text stays within [`MAX_SHEET_CHARS`], counted in `chars()`, and the
+/// allowance — last, after its spend's own clause — is always whole.
 /// Splice: raising a cap past the budget turns this red.
 #[test]
 fn the_longest_sheet_fits_and_ends_with_the_allowance() {
@@ -506,14 +553,17 @@ fn the_longest_sheet_fits_and_ends_with_the_allowance() {
         for recipe in &recipes {
             for action in &actions {
                 for any_user in [false, true] {
-                    let t = text(
-                        &facts(row(label, recipe.clone()), action.clone()),
-                        &allowance,
-                        any_user,
-                    );
-                    longest = longest.max(t.chars().count());
-                    assert!(t.chars().count() <= MAX_SHEET_CHARS, "{t}");
-                    assert!(t.ends_with(&format!("allowance \"{allowance}\"")), "{t}");
+                    for (counted, clause) in [(true, FINITE_CLAUSE), (false, UNLIMITED_CLAUSE)] {
+                        let t = text(
+                            &facts(row(label, recipe.clone()), action.clone()),
+                            &allowance,
+                            any_user,
+                            counted,
+                        );
+                        longest = longest.max(t.chars().count());
+                        assert!(t.chars().count() <= MAX_SHEET_CHARS, "{t}");
+                        assert!(t.ends_with(&format!("{clause} \"{allowance}\"")), "{t}");
+                    }
                 }
             }
         }
@@ -567,24 +617,33 @@ fn any_facts() -> impl Strategy<Value = Facts> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
 
-    /// The twin: whatever the records hold — any Unicode, any length — the
-    /// text is within [`MAX_SHEET_CHARS`], every character is printable ASCII
-    /// or one of the two fixed glyphs (`—`, `…`), and it ends with the
-    /// allowance clause.
+    /// The twin: whatever the records hold — any Unicode, any length, either
+    /// spend — the text is within [`MAX_SHEET_CHARS`], every character is
+    /// printable ASCII or one of the two fixed glyphs (`—`, `…`), and it ends
+    /// with its spend's own clause and then the allowance: the shown id, or
+    /// the one fixed fallback, whichever the spend (X1; the arbiter's Q1).
     #[test]
     fn any_records_render_a_bounded_printable_sheet(
         f in any_facts(),
         allowance in any_string(),
         any_user in any::<bool>(),
+        counted in any::<bool>(),
     ) {
-        let t = text(&f, &allowance, any_user);
+        let t = text(&f, &allowance, any_user, counted);
         prop_assert!(t.chars().count() <= MAX_SHEET_CHARS, "{}", t);
         prop_assert!(
             t.chars().all(|c| (' '..='~').contains(&c) || c == '—' || c == '…'),
             "{}", t
         );
+        let (verb, named) = if counted {
+            ("uses one use of", "allowance")
+        } else {
+            ("draws on", "unlimited allowance")
+        };
+        let spend = t.rsplit_once(" — one signature; this ask ").map_or("", |(_, spend)| spend);
         prop_assert!(
-            t.ends_with('"') || t.ends_with("an allowance whose id cannot be shown"),
+            spend == format!("{verb} an allowance whose id cannot be shown")
+                || (spend.starts_with(&format!("{verb} {named} \"")) && spend.ends_with('"')),
             "{}", t
         );
     }
@@ -816,7 +875,7 @@ impl Rig {
     async fn sheet(&self, sandbox: SandboxId, sign: SelfSeatSign<'_>, any_user: bool) -> String {
         let facts = self.sources.facts(sandbox, &sign).await;
         SheetDraft::from_facts(&facts)
-            .finish("github-push", any_user)
+            .finish("github-push", any_user, true)
             .as_str()
             .to_owned()
     }
