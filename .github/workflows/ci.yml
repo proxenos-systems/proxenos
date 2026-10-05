@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue's run of an entry. checks_requested is the only type.
+  merge_group:
+    types: [checks_requested]
 
 # CI only reads the tree. (tracker.yml, which writes issues, declares its own.)
 permissions:
@@ -51,43 +54,138 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # THROWAWAY — remove at the go-public merge-queue milestone (see
-  # docs/release-engineering-followups.md). Skips the redundant CI run on the
-  # post-merge push to `main` when the merge introduced nothing beyond the PR
-  # head CI just tested. A GitHub merge commit's 2nd parent (^2) IS that PR head,
-  # and git trees are content-addressed, so tree(merge) == tree(^2) means `main`
-  # did not diverge in the interim (no other PR merged in between) — the PR's
-  # green run already covers this exact tree. If another PR DID merge in between,
-  # the merged tree differs and we run. pull_request events always run. A merge
-  # queue's `merge_group` run supersedes this entirely — hence temporary.
+  # Decides whether the lanes behind it run. Pull requests and merge-queue
+  # entries always run them. A push to main re-tests a tree CI may already
+  # have passed, so preflight skips the lanes when it can prove that:
+  #   (a) the merge queue tested this exact commit: a `merge_group` run of
+  #       ci.yml for this head SHA whose LATEST `ci-gate` succeeded. Only that
+  #       job's verdict counts: an earlier green attempt can be overturned by a
+  #       re-run, and a run that merely exists proves nothing.
+  #   (b) the push is a 2-parent merge whose tree equals its 2nd parent's (the
+  #       PR head). Trees are content-addressed, so main did not diverge since
+  #       the PR's green run; an interim merge changes the tree and runs.
+  # Anything else runs. An API error warns and falls through to (b): it can
+  # never authorize a skip itself, and the queue's run may simply not be
+  # visible yet. Kept rather than deleted when the queue arrived
+  # (docs/release-engineering-followups.md): `push: main` still carries the
+  # bundle producers, and (b) still serves a direct merge with the queue off.
+  # ci-gate turns a failed or missing `run` output into a red, so a broken
+  # preflight cannot pass by skipping everything.
   preflight:
     runs-on: ubuntu-latest
+    # Job-level permissions replace the workflow's, so contents is restated.
+    permissions:
+      contents: read
+      actions: read # the merge_group run + jobs lookup in (a)
+    env:
+      GH_TOKEN: ${{ github.token }}
     outputs:
       run: ${{ steps.decide.outputs.run }}
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 2 # the merge commit + both parents (need ^2's tree)
-      - id: decide
+          # push: the merge commit + both parents (need ^2's tree). A PR or
+          # queue entry: all of history, which the scan below must prove it read.
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 0 }}
+      - name: No push-skip directive in what will land
+        # GitHub honours `[skip ci]` and its siblings, and a `skip-checks: true`
+        # trailer, on the push to main but not on merge_group. A commit that
+        # carries one could pass the queue and then suppress main's push run,
+        # and with it the bundle producers a release close is judged on
+        # (tools/release/verify-close.sh). So it never lands. In the queue the
+        # scan is every commit the entry brings, base_sha..HEAD, all parents,
+        # the queue's own merge commit included: a preceding entry used as the
+        # base passed this same gate. On a PR it is the PR's commits plus its
+        # title, which becomes the merge message; that is an early refusal,
+        # since a title edit fires no PR run. Over-matching costs a reword.
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" != "push" ]; then
-            echo "pull_request (or non-push) — run."
-            echo "run=true" >>"$GITHUB_OUTPUT"; exit 0
+          fail() { echo "::error::$1"; exit 1; }
+          carries() {
+            local status=0
+            grep -qiE '\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|skip-checks:[[:space:]]*true' <<<"$1" || status=$?
+            [ "$status" -le 1 ] || fail "grep failed with status $status"
+            return "$status"
+          }
+          case "$EVENT" in pull_request | merge_group) ;; *) fail "no directive scan defined for $EVENT" ;; esac
+          # A shallow history can omit a commit and still list the rest.
+          [ "$(git rev-parse --is-shallow-repository)" = false ] || fail "shallow checkout: the scan cannot prove it read every commit"
+          for end in "$BASE" "$HEAD_SHA"; do
+            [ -n "$end" ] || fail "the $EVENT payload has no base or head SHA"
+            git rev-parse -q --verify "$end^{commit}" >/dev/null || fail "$end is not a commit in this checkout"
+          done
+          if [ "$EVENT" = merge_group ]; then
+            git merge-base --is-ancestor "$BASE" "$HEAD_SHA" || fail "queue base $BASE is not an ancestor of $HEAD_SHA"
           fi
-          sha="${{ github.sha }}"
-          nparents=$(( $(git rev-list --parents -n1 "$sha" | wc -w) - 1 ))
-          if [ "$nparents" -ne 2 ]; then
-            echo "Not a 2-parent merge (nparents=$nparents) — direct/squash/octopus push, run."
-            echo "run=true" >>"$GITHUB_OUTPUT"; exit 0
+          commits="$(git rev-list "$BASE..$HEAD_SHA")"
+          found=0 scanned=0
+          while IFS= read -r commit; do
+            [ -n "$commit" ] || continue
+            scanned=$((scanned + 1))
+            message="$(git log -1 --format=%B "$commit")"
+            if carries "$message"; then echo "::error::commit $commit carries a push-skip directive"; found=1; fi
+          done <<<"$commits"
+          if [ "$EVENT" = pull_request ] && carries "$TITLE"; then
+            echo "::error::the PR title carries a push-skip directive"; found=1
           fi
-          if [ "$(git rev-parse "$sha^{tree}")" = "$(git rev-parse "$sha^2^{tree}")" ]; then
-            echo "Merge tree == tested PR-head tree — skipping the redundant post-merge run."
-            echo "run=false" >>"$GITHUB_OUTPUT"
+          [ "$found" -eq 0 ] || fail "remove it before this lands: retitle (then push, for a fresh run), or replay the change as new commits on a branch from current main"
+          echo "no push-skip directive in $scanned commit(s) of $BASE..$HEAD_SHA${TITLE:+ or the PR title}"
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          decide() { echo "$2"; echo "run=$1" >>"$GITHUB_OUTPUT"; exit 0; }
+          [ "$EVENT" = push ] || decide true "$EVENT — run."
+
+          # (a) The queue's verdict on this commit.
+          if ! runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?event=merge_group&head_sha=$SHA&per_page=100")"; then
+            echo "::warning::cannot list merge_group runs for $SHA"
+          elif ! ids="$(jq -r --arg sha "$SHA" '.workflow_runs[]
+                | select(.path == ".github/workflows/ci.yml" and .event == "merge_group" and .head_sha == $sha)
+                # Missing attempts must not compare equal to missing job metadata.
+                | if ([.id, .run_attempt] | all(
+                    if type == "number" then . > 0 and . == floor else false end))
+                  then "\(.id) \(.run_attempt)"
+                  else error("invalid merge_group run id or attempt") end' <<<"$runs")"; then
+            echo "::warning::unparseable merge_group run list for $SHA"
           else
-            echo "Merge integrated interim changes — running."
-            echo "run=true" >>"$GITHUB_OUTPUT"
+            while read -r id attempt; do
+              [ -n "$id" ] || continue
+              if ! jobs="$(gh api "repos/$REPO/actions/runs/$id/jobs?filter=latest&per_page=100")"; then
+                echo "::warning::cannot list the jobs of merge_group run $id"
+                continue
+              fi
+              status=0
+              jq -e --argjson id "$id" --argjson attempt "$attempt" '
+                [.jobs[] | select(.name == "ci-gate")]
+                | length == 1 and .[0].conclusion == "success"
+                  and .[0].run_id == $id and .[0].run_attempt == $attempt' <<<"$jobs" >/dev/null || status=$?
+              case "$status" in
+                0) decide false "merge_group run $id passed ci-gate on $SHA — the queue tested this commit; skipping." ;;
+                1) echo "merge_group run $id: its latest ci-gate is not a success" ;;
+                *) echo "::warning::unparseable jobs for merge_group run $id" ;;
+              esac
+            done <<<"$ids"
           fi
+          echo "no green merge_group run for $SHA — falling through to the tree check."
+
+          # (b) The PR head's tree.
+          line="$(git rev-list --parents -n1 "$SHA")"
+          read -r -a commits <<<"$line"
+          [ "${#commits[@]}" -eq 3 ] || decide true "Not a 2-parent merge ($(( ${#commits[@]} - 1 )) parents) — direct/squash/octopus push, run."
+          if [ "$(git rev-parse "$SHA^{tree}")" = "$(git rev-parse "$SHA^2^{tree}")" ]; then
+            decide false "Merge tree == tested PR-head tree — skipping the redundant post-merge run."
+          fi
+          decide true "Merge integrated interim changes — running."
 
   linux:
     # guest-image-firecracker feeds the self-hosted Firecracker live step this
@@ -163,6 +261,11 @@ jobs:
       # is meant to avoid, and it would evict every other cache in the repo.
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
+        with:
+          # A queue entry's cache scope is restored by nothing but a retry of
+          # that entry, and the repo sits near its 10 GB cache budget: queue
+          # runs restore main's entries and write none.
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
@@ -384,6 +487,8 @@ jobs:
       # runner the warm in-tree target/ IS the cache.
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install cargo-nextest
         # Hosted only: a PR job must not mutate a persistent box's tool set.
         # The self-hosted runner preprovisions cargo-nextest (homelab-iac),
@@ -555,6 +660,8 @@ jobs:
       # the cache.
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install cargo-nextest
         # Hosted only: a PR job must not mutate a persistent box's tool set.
         # The self-hosted runner preprovisions cargo-nextest (homelab-iac),
@@ -707,7 +814,11 @@ jobs:
 
   app:
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    # Unlike the other lanes, also on every push to main, skip or not: these
+    # cheap hosted lanes are what keeps main's rust-cache entries warm for the
+    # PRs and queue entries that restore them. A failed preflight still skips
+    # them (the implicit success() guard), and ci-gate goes red on it.
+    if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     # Control-plane app frontend (v1.0/8.3): the ts-rs codegen drift
     # check, type-check, and a production build. (The dependency audit —
     # `bun audit` — runs in the scheduled advisories lane.) Runs on
@@ -732,6 +843,8 @@ jobs:
           rustup show active-toolchain
           rustc -vV
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
       - name: ts-rs codegen drift check
@@ -742,7 +855,7 @@ jobs:
           git diff --exit-code src/lib/bindings
           # `git diff` misses a binding the export wrote that was never committed.
           untracked="$(git ls-files --others --exclude-standard -- src/lib/bindings)"
-          [ -z "$untracked" ] || { printf 'untracked binding: %s\n' $untracked; exit 1; }
+          [ -z "$untracked" ] || { while IFS= read -r f; do echo "untracked binding: $f"; done <<<"$untracked"; exit 1; }
       - name: Type-check (svelte-check + tsc)
         run: bun run check
       - name: Production build
@@ -809,6 +922,8 @@ jobs:
         run: scripts/ci-app-exec.sh bash -c 'set -e; rustup --version; rustup show active-toolchain || rustup toolchain install; rustup show active-toolchain; rustc -vV'
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - uses: oven-sh/setup-bun@v2
         if: runner.environment == 'github-hosted'
         with:
@@ -1611,7 +1726,8 @@ jobs:
 
   license:
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    # On every push to main too: see app's guard.
+    if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1690,6 +1806,8 @@ jobs:
           rustup show active-toolchain
           rustc -vV
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: ZDR dependency guard (proxenos-mesh + proxenos-agora)
         # byzantion/5.4 (ADR 0020 layer 1): the crates hosting the
         # coordinator serving half take NO proxenos-store/proxenos-audit
@@ -1755,7 +1873,8 @@ jobs:
     # entitlementd deploys on Linux, and the dep graph is pure Rust (no
     # protoc/libz3 — proxenos-mesh-cert has no build.rs).
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    # On every push to main too: see app's guard.
+    if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -1768,6 +1887,7 @@ jobs:
           rustc -vV
       - uses: Swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
           workspaces: ee
       - name: fmt
         run: cargo fmt --manifest-path ee/Cargo.toml --all -- --check
@@ -1826,6 +1946,8 @@ jobs:
     # throwaway repos under a tempdir, running-script-guard starts real
     # `bash` processes, and the .githooks/commit-msg fixtures ride along
     # (same fail-silent argument: a broken commit-msg hook rejects nothing).
+    # scripts/ci-gate-table.py rides here for the same reason: a ci-gate that
+    # wrongly passes is silent until the run it should have stopped merges.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -1837,8 +1959,14 @@ jobs:
         run: python3 .claude/hooks/git-destructive-guard.py --test
       - name: running-script-guard self-test
         run: python3 .claude/hooks/running-script-guard.py --test
+      - name: Codex guard adapter and shared skill discovery
+        run: python3 .codex/hooks/test_pre_tool_use.py
+      - name: Codex installed-parser comparison (reports SKIP without a native binary)
+        run: python3 .codex/hooks/test_patch_parser.py
       - name: commit-msg hook self-test
         run: .githooks/commit-msg --test
+      - name: ci-gate table (scripts/ci-gate-table.py)
+        run: python3 scripts/ci-gate-table.py
 
   fuzz:
     # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):
@@ -1860,8 +1988,10 @@ jobs:
     # filter is git, not a third-party action: on pull_request the checkout
     # is refs/pull/N/merge (parents: the base tip, the PR head), so
     # HEAD^1..HEAD is exactly the PR's changes against its base; on push it is
-    # `github.event.before`..HEAD, the whole push. Anything the filter cannot
-    # resolve RUNS — it skips only when it can prove no relevant path changed.
+    # `github.event.before`..HEAD, the whole push; on merge_group it is the
+    # queue's base_sha..HEAD, the entry's cumulative changes. Anything the
+    # filter cannot resolve RUNS — it skips only when it can prove no relevant
+    # path changed.
     #
     # ASan is cargo-fuzz's default on x86_64 Linux and was verified on this
     # job's first run. Should ASan on the hosted image ever prove trouble, the
@@ -1879,6 +2009,8 @@ jobs:
       - id: filter
         name: Change filter (the fuzz lane's paths)
         shell: bash
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           # Include the broker's local dependency graph and inherited Cargo
@@ -1897,6 +2029,13 @@ jobs:
               base="${{ github.event.before }}"
               case "$base" in ''|0000000000000000000000000000000000000000) decide true "no before-sha (a new ref)" ;; esac
               git fetch -q --no-tags --depth=1 origin "$base" || decide true "before-sha $base is not fetchable" ;;
+            merge_group)
+              # The payload's base, which need not be HEAD^1 (a preceding entry,
+              # or an older main) nor already in this depth-2 checkout.
+              base="$BASE_SHA"
+              [ -n "$base" ] || decide true "no merge_group base_sha"
+              git rev-parse -q --verify "$base^{commit}" >/dev/null ||
+                git fetch -q --no-tags --depth=1 origin "$base" || decide true "merge_group base $base is not fetchable" ;;
             *) decide true "event ${{ github.event_name }}" ;;
           esac
           if git diff --quiet "$base" HEAD -- "${paths[@]}"; then
@@ -1934,6 +2073,7 @@ jobs:
         #
         if: steps.filter.outputs.run == 'true'
         with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
           workspaces: crates/proxenos-ssh-agent-broker/fuzz -> target
           key: fuzz-${{ steps.nightly.outputs.nightly }}-cargo-fuzz-${{ steps.nightly.outputs.cargo_fuzz }}
       - name: cargo-fuzz (the pinned version)
@@ -1970,3 +2110,51 @@ jobs:
           name: fuzz-artifacts-${{ github.run_id }}
           path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
           if-no-files-found: ignore
+
+  ci-gate:
+    # The one check a merge waits on. A required check that is SKIPPED counts
+    # as passing, so requiring the lanes themselves lets a failed or missing
+    # preflight output skip every lane and still merge green; this job runs
+    # under `always()` and turns that into a red. It also keeps the required
+    # set in one place: a new job joins `needs` here, and
+    # scripts/ci-gate-table.py fails when one is missing.
+    #
+    # The bundle producers stay out (main-only, 60-90 min timeouts): a PR or
+    # queue entry never runs them, and verify-close.sh judges them on the push
+    # run instead.
+    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verdict over every gate job
+        # Every lane must succeed with preflight's `run` exactly "true". The one
+        # exception is preflight's own skip of a post-merge push to main
+        # (`run` exactly "false"), where the queue or the PR already tested the
+        # tree: there the lanes behind preflight may be skipped, never failed or
+        # cancelled. preflight, the guest image, and the three cache lanes that
+        # run on every main push (app, license, ee) still have to succeed.
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
+            ["linux", "macos", "windows", "linux-app-build", "docs-tracker", "agent-hooks",
+             "fuzz"] as $may_skip
+            | .preflight.outputs.run as $run
+            | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
+            | [ if $run == "true" or $run == "false" then empty
+                else "preflight run output is \($run | tojson), not \"true\" or \"false\"" end,
+                if $run == "false" and ($push_skip | not)
+                then "run=false skips lanes only on a push to main, not \($event) on \($ref)" else empty end,
+                (to_entries[] | select(.value.result != "success")
+                  | select(($push_skip and .value.result == "skipped" and (.key | IN($may_skip[]))) | not)
+                  | "\(.key): \(.value.result)")
+              ] | .[]' <<<"$NEEDS")"
+          if [ -n "$reasons" ]; then
+            while IFS= read -r reason; do echo "::error::ci-gate: $reason"; done <<<"$reasons"
+            exit 1
+          fi
+          echo "ci-gate: green ($EVENT on $REF)"

@@ -16,8 +16,8 @@ inference endpoint on `:8645` that the offload tools POST to, routing to the
 backends registered on that seat. The lifecycle verbs are identical on both OSes;
 only the service manager and the macOS binary-signing step differ.
 
-For a slash-command invocation, run `tools/selfhost/selfhost $ARGUMENTS`;
-if `$ARGUMENTS` is empty, run `tools/selfhost/selfhost status`.
+Run `tools/selfhost/selfhost` with the verb and arguments supplied with this
+invocation; if none were supplied, run `tools/selfhost/selfhost status`.
 Run the lifecycle tool and show its output verbatim:
 
 ```

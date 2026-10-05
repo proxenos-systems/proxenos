@@ -5,7 +5,8 @@ argument-hint: [task: draft-commit (default) | summarize]
 disable-model-invocation: true
 ---
 Run a side-by-side comparison for the currently staged diff so I can calibrate the local
-models against Claude. Task: `$ARGUMENTS` (default `draft-commit`).
+models against Claude. Use the task supplied with this invocation (default
+`draft-commit`).
 
 Run this pipeline (it sends the diff to each local model AND a Claude reference via my
 subscription, via `claude -p`):

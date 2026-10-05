@@ -220,6 +220,8 @@ keeps the PR so the gate still sees its code:
   whose hunks all sit inside the `tracker:index` block (resolved by `tracker.mjs
   index`), or `CHANGELOG.md` whose every diff3 hunk has an empty base (both sides
   added: a preview-only union, ours then theirs — never `merge=union`). Kept.
+  Changes now add `changelog.d/` fragments, so only a version bump edits
+  `CHANGELOG.md` and this case is rare.
   Classification requires complete diff3 hunks in regular files; binary conflicts,
   symlinks and ambiguous or unsupported marker syntax are EJECTED. CRLF hunks
   are supported.
@@ -234,9 +236,12 @@ kept PR, its step commit and delta against the cumulative tree.
 
 **Exit:** 0 green · 1 lint or gate red (beats 75 and 3) · 75 the fleet box was
 busy (passed through from `remote-gate`) · 3 a conflict predicted · 2 usage, a
-refused PR, a moved head, or a merge that failed without a conflict. On 0 the
-worktree is removed (`git worktree remove`) unless `--keep`; otherwise its path
-is printed.
+refused PR, a moved head, or a merge that failed without a conflict. On 0 or 3
+the worktree is removed (`git worktree remove`) unless `--keep`, and exit 3
+prints `resolution: git show <sha>` per MECHANICAL entry; every other exit keeps
+it and prints its path. INT, TERM, or HUP before removal exits 130 and keeps the
+worktree. Once removal starts, those signals are ignored so cleanup and its
+report finish with the verdict status.
 
 **What it never does:** write to GitHub (the only `gh` calls are the two `pr
 view` reads), push, sign or bypass hooks (`--no-verify`), resolve a real
