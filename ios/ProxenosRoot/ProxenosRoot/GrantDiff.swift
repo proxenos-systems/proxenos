@@ -18,10 +18,10 @@ import Foundation
 /// "removals cannot be shown" banner up for exactly that reason.
 struct GrantDiff: Equatable {
     /// One field-level `old → new` sub-row of a CHANGED card. Values are
-    /// rendered verbatim from the semantic fields (lists joined with
-    /// ", "; booleans as "true"/"false"; an absent budget as
-    /// "unbounded") — comparison strings, byte-faithful to what the
-    /// crate signs.
+    /// rendered from the semantic fields (booleans as "true"/"false";
+    /// an absent budget as "unbounded"). Free-form members carrying
+    /// separators are quoted, and non-ASCII scalars are escaped, so two
+    /// different signed values cannot collapse to the same comparison text.
     struct FieldChange: Equatable {
         let field: String
         let old: String
@@ -48,6 +48,22 @@ struct GrantDiff: Equatable {
         var id: String { new.grantID }
     }
 
+    /// A REISSUE (gortyn/phase-6 decision 11): a record this ceremony
+    /// revokes and one it adds whose signed payloads differ in nothing but
+    /// id, window and budget, shown as ONE card — the new record's card plus
+    /// `grant_id` and whichever of `not_before`, `expires_at` and `use_count`
+    /// moved, as `old → new` sub-rows. Paired on this phone from the
+    /// records' own canonical bytes (`reissueKey`), never from the
+    /// composer's mapping, and only where the match is one-to-one.
+    struct ReissuedRow: Equatable, Identifiable {
+        let old: GrantBaselineRecord
+        let new: GrantBaselineRecord
+        /// The added id's own revocation history, kept on the paired card.
+        let previouslyRevokedAtSeq: UInt64?
+        let fieldChanges: [FieldChange]
+        var id: String { new.grantID }
+    }
+
     /// The `replace` op's computed change. `nil` on the whole diff = op
     /// `none` (the plane untouched by this ceremony — one line, no
     /// sections).
@@ -60,8 +76,13 @@ struct GrantDiff: Equatable {
         /// The requested declared cadence (the cadence row's value; `nil`
         /// renders as "No declared refresh cadence").
         let refreshIntervalSecs: UInt64?
-        /// REVOKED — first, always expanded, full former card per row.
+        /// REVOKED — first, always expanded, full former card per row. A
+        /// revoked record that pairs into `reissued` is not listed here.
         let revoked: [GrantBaselineRecord]
+        /// REISSUED — between REVOKED and the additions; each row is one
+        /// revoked and one added record.
+        let reissued: [ReissuedRow]
+        /// ADDED, less the records that pair into `reissued`.
         let added: [AddedRow]
         let changed: [ChangedRow]
         /// Collapsed to a count by the view.
@@ -112,24 +133,31 @@ struct GrantDiff: Equatable {
                         previouslyRevokedAtSeq: revokedAt[record.grantID]))
                 continue
             }
-            if prior == record {
+            // Synthesized String equality folds Unicode canonical
+            // equivalents; the signer and enforcer distinguish their bytes.
+            // The field rows preserve those bytes and every list boundary.
+            let changes = fieldChanges(old: prior, new: record)
+            if changes.isEmpty {
                 unchanged.append(record)
             } else {
                 changed.append(
                     ChangedRow(
                         old: prior, new: record,
-                        fieldChanges: fieldChanges(old: prior, new: record)))
+                        fieldChanges: changes))
             }
         }
-        let revoked = priorRecords.filter { !requestedIDs.contains($0.grantID) }
+        let pairing = pairReissues(
+            revoked: priorRecords.filter { !requestedIDs.contains($0.grantID) },
+            added: added)
 
         return GrantDiff(
             change: SetChange(
                 oldSeq: baseline?.lastSignedSeq ?? 0,
                 newSeq: (baseline?.lastSignedSeq ?? 0) + 1,
                 refreshIntervalSecs: replace.refreshIntervalSecs,
-                revoked: sortedByID(revoked),
-                added: added.sorted {
+                revoked: sortedByID(pairing.revoked),
+                reissued: pairing.reissued.sorted { byteOrdered($0.id, $1.id) },
+                added: pairing.added.sorted {
                     byteOrdered($0.record.grantID, $1.record.grantID)
                 },
                 changed: changed.sorted { byteOrdered($0.id, $1.id) },
@@ -139,6 +167,98 @@ struct GrantDiff: Equatable {
                 newUserIdentifiers: Set(
                     requested.map(\.subjectUser).filter { known[$0] == nil })),
             inventoryRebuilt: inventoryRebuilt)
+    }
+
+    /// Decision 11 with Q09: pair the existing REVOKED and ADDED partitions
+    /// (a carried id stays CHANGED or unchanged) where a revoked record and
+    /// an added one have the same `reissueKey` and NO other record in either
+    /// partition shares it. Every record of an ambiguous group stays
+    /// unpaired, so a pairing never makes a change read as no change; a
+    /// record whose key cannot be derived never pairs.
+    private static func pairReissues(
+        revoked: [GrantBaselineRecord], added: [AddedRow]
+    ) -> (revoked: [GrantBaselineRecord], reissued: [ReissuedRow], added: [AddedRow]) {
+        var revokedByKey: [Data: [Int]] = [:]
+        for (index, record) in revoked.enumerated() {
+            if let key = reissueKey(record) { revokedByKey[key, default: []].append(index) }
+        }
+        var addedByKey: [Data: [Int]] = [:]
+        for (index, row) in added.enumerated() {
+            if let key = reissueKey(row.record) { addedByKey[key, default: []].append(index) }
+        }
+        var pairedRevoked = Set<Int>()
+        var pairedAdded = Set<Int>()
+        var reissued: [ReissuedRow] = []
+        for (key, revokedIndices) in revokedByKey {
+            guard revokedIndices.count == 1, let addedIndices = addedByKey[key],
+                addedIndices.count == 1
+            else { continue }
+            let old = revoked[revokedIndices[0]]
+            let new = added[addedIndices[0]]
+            reissued.append(
+                ReissuedRow(
+                    old: old, new: new.record,
+                    previouslyRevokedAtSeq: new.previouslyRevokedAtSeq,
+                    fieldChanges: [
+                        FieldChange(field: "grant_id", old: old.grantID, new: new.record.grantID)
+                    ] + fieldChanges(old: old, new: new.record)))
+            pairedRevoked.insert(revokedIndices[0])
+            pairedAdded.insert(addedIndices[0])
+        }
+        return (
+            revoked.enumerated().filter { !pairedRevoked.contains($0.offset) }.map(\.element),
+            reissued,
+            added.enumerated().filter { !pairedAdded.contains($0.offset) }.map(\.element)
+        )
+    }
+
+    /// The pairing key: the record's canonical signing bytes from the very
+    /// builders the signer calls (`MeshCertFFI.grantRecordSigningBytes*`;
+    /// the class's domain label, then every `GrantRecordPayload` field)
+    /// with EXACTLY the fields a reissue may change — `grant_id`,
+    /// `not_before_unix`, `expires_at_unix`, `use_count` — replaced by fixed
+    /// placeholders the builders accept (`use_count` absent on both sides).
+    /// Format, class, seat, subject, binding and `human_in_loop` are all in
+    /// the bytes, rendered or not. `nil` — never pairs — for a class string
+    /// this build does not know or that disagrees with the binding, and for
+    /// any builder refusal; there is no fallback to comparing fields.
+    static func reissueKey(_ record: GrantBaselineRecord) -> Data? {
+        let header = MeshCertFFI.FFIGrantRecordHeader(
+            grantID: "reissue-key", subjectUser: record.subjectUser,
+            seatDeviceUUID: record.seatDeviceUUID, notBeforeUnix: 1, expiresAtUnix: 2,
+            useCount: nil, humanInLoop: record.humanInLoop)
+        switch (CeremonyRequest.GrantClass(rawValue: record.grantClass), record.binding) {
+        case (.sshAdmission, .sshAdmission(let dialers, let services)):
+            return try? MeshCertFFI.grantRecordSigningBytesSSHAdmission(
+                header: header, dialerDeviceUUIDs: dialers, targetServices: services)
+        case (
+            .sshSigning,
+            .sshSigning(
+                let allowSelfRequester, let requesterDeviceUUIDs, let keyFingerprints,
+                let kinds, let anyUser, let users, let anyDestination,
+                let destHostkeyFingerprints, let allowUnboundDestination,
+                let sshsigNamespaces)
+        ):
+            return try? MeshCertFFI.grantRecordSigningBytesSSHSigning(
+                header: header, allowSelfRequester: allowSelfRequester,
+                requesterDeviceUUIDs: requesterDeviceUUIDs, keyFingerprints: keyFingerprints,
+                kinds: kinds, anyUser: anyUser, users: users, anyDestination: anyDestination,
+                destHostkeyFingerprints: destHostkeyFingerprints,
+                allowUnboundDestination: allowUnboundDestination,
+                sshsigNamespaces: sshsigNamespaces)
+        case (.inferenceEgress, .inferenceEgress(let scopes, let anyRequestClass, let classes)):
+            return try? MeshCertFFI.grantRecordSigningBytesInferenceEgress(
+                header: header,
+                providerScopes: scopes.map {
+                    MeshCertFFI.FFIProviderScope(
+                        provider: $0.provider, anyEndpointHost: $0.anyEndpointHost,
+                        endpointHost: $0.endpointHost, anyModel: $0.anyModel,
+                        models: $0.models)
+                },
+                anyRequestClass: anyRequestClass, requestClasses: classes)
+        default:
+            return nil
+        }
     }
 
     /// Grant ids sort by UTF-8 BYTES, matching the crate's canonical
@@ -164,7 +284,7 @@ struct GrantDiff: Equatable {
     ) -> [FieldChange] {
         var changes: [FieldChange] = []
         func compare(_ field: String, _ oldValue: String, _ newValue: String) {
-            if oldValue != newValue {
+            if !oldValue.utf8.elementsEqual(newValue.utf8) {
                 changes.append(FieldChange(field: field, old: oldValue, new: newValue))
             }
         }
@@ -229,7 +349,32 @@ struct GrantDiff: Equatable {
     }
 
     private static func describe(_ list: [String]) -> String {
-        list.joined(separator: ", ")
+        list.map(describeMember).joined(separator: ", ")
+    }
+
+    /// A reversible spelling inside a list or scope. Keep ordinary ASCII
+    /// identifiers readable; quote syntax-bearing values and escape every
+    /// non-ASCII scalar (including canonically equivalent spellings). The
+    /// full new card still shows the verbatim value and its scalar warning.
+    private static func describeMember(_ value: String) -> String {
+        let syntax = "\\\",;=[]"
+        guard !value.isEmpty,
+            value.unicodeScalars.allSatisfy({
+                (0x21...0x7E).contains($0.value) && !syntax.unicodeScalars.contains($0)
+            })
+        else {
+            var escaped = "\""
+            for scalar in value.unicodeScalars {
+                switch scalar.value {
+                case 0x22: escaped += "\\\""
+                case 0x5C: escaped += "\\\\"
+                case 0x20...0x7E: escaped.unicodeScalars.append(scalar)
+                default: escaped += "\\u{\(String(scalar.value, radix: 16, uppercase: true))}"
+                }
+            }
+            return escaped + "\""
+        }
+        return value
     }
 
     private static func describe(_ useCount: UInt32?) -> String {
@@ -238,10 +383,9 @@ struct GrantDiff: Equatable {
 
     private static func describe(scopes: [GrantBaselineRecord.ProviderScope]) -> String {
         scopes.map { scope in
-            "\(scope.provider) host="
-                + (scope.anyEndpointHost ? "ANY" : scope.endpointHost)
-                + " models="
-                + (scope.anyModel ? "ANY" : "[\(describe(scope.models))]")
+            "\(describeMember(scope.provider)) any_endpoint_host=\(scope.anyEndpointHost)"
+                + " endpoint_host=\(describeMember(scope.endpointHost))"
+                + " any_model=\(scope.anyModel) models=[\(describe(scope.models))]"
         }.joined(separator: "; ")
     }
 
@@ -306,6 +450,13 @@ struct GrantCard: Equatable {
             /// must never read like a plain model list.
             case dynamicPointer
             case warning
+            /// An OpenSSH fingerprint (a key, or a destination's host key),
+            /// the field a human compares character by character. The view
+            /// lays `GrantCard.fingerprintChunks(value)` out as separate
+            /// unbreakable segments, so a line breaks only BETWEEN chunks
+            /// and nothing is drawn that the value does not hold (iOS once
+            /// hyphenated inside one, future/0131).
+            case fingerprint
         }
         let label: String
         let value: String
@@ -369,14 +520,44 @@ struct GrantCard: Equatable {
                         + "(\(Self.durationText(threshold * 2)))",
                     emphasis: .warning))
         }
+        // An ALLOWANCE is an ssh-signing record marked human-in-loop: the one
+        // class a human approval can satisfy (gortyn/phase-6 decision 7).
+        // Admission and egress keep `prompt_unavailable`, so a marked record
+        // of either class keeps the deny copy below, which stays true for it.
+        let isAllowance: Bool = {
+            guard record.humanInLoop, case .sshSigning = record.binding else { return false }
+            return true
+        }()
         rows.append(
             Row(
                 label: "budget",
                 value: record.useCount.map {
                     "\($0) uses — spent per ATTEMPT, not per request"
-                } ?? "Unbounded",
+                }
+                    ?? (isAllowance
+                        ? "Unbounded — asks are not capped; unanswered asks slow down"
+                        : "Unbounded"),
                 emphasis: .plain))
-        if record.humanInLoop {
+        if isAllowance {
+            // The operator's words (2026-10-05: W1, X1, X4); every claim is
+            // one the verifier enforces (decision 8). A finite allowance's
+            // asks each spend a use; an unlimited one's spend nothing, so its
+            // copy drops that clause (X1). "Touch ID" names the one factor
+            // kind the verifier accepts today: a kind appended to
+            // `proxenos_grants::approval::FACTOR_KINDS` fails the Rust
+            // tripwire until this copy is reviewed for it and marked here.
+            // FACTOR-COPY-REVIEWED: macos_secure_enclave
+            let spend = record.useCount == nil ? "" : "; each ask spends a use, answered or not"
+            rows.append(
+                Row(
+                    label: "human in loop",
+                    value: "An allowance: each use needs a user-verified human approval "
+                        + "(today: Touch ID at this seat), asked only for sandboxes the "
+                        + "owner allowed to ask\(spend). Unanswered or declined → refused. "
+                        + "Other seats' requests → refused. At audit posture: proceeds "
+                        + "without asking, logged.",
+                    emphasis: .warning))
+        } else if record.humanInLoop {
             rows.append(
                 Row(
                     label: "human in loop",
@@ -434,7 +615,7 @@ struct GrantCard: Equatable {
                         emphasis: .monospace))
             }
             for fingerprint in keyFingerprints {
-                rows.append(Row(label: "key", value: fingerprint, emphasis: .monospace))
+                rows.append(Row(label: "key", value: fingerprint, emphasis: .fingerprint))
             }
             rows.append(contentsOf: verbatimListRows(label: "kind", kinds))
             if anyUser {
@@ -449,7 +630,7 @@ struct GrantCard: Equatable {
             }
             for fingerprint in destHostkeyFingerprints {
                 rows.append(
-                    Row(label: "destination", value: fingerprint, emphasis: .monospace))
+                    Row(label: "destination", value: fingerprint, emphasis: .fingerprint))
             }
             if allowUnboundDestination {
                 rows.append(
@@ -595,6 +776,27 @@ struct GrantCard: Equatable {
             })
     }
 
+    /// A fingerprint's display segments (gortyn/6.3, P6-12): the algorithm
+    /// prefix through the first ":" as its own segment (`SHA256:`), then
+    /// fixed chunks of four characters, the last one shorter when the
+    /// length runs out. The segments concatenate to exactly `value`: the
+    /// view puts space between them, never a character.
+    static func fingerprintChunks(_ value: String) -> [String] {
+        var segments: [String] = []
+        var rest = Substring(value)
+        if let colon = rest.firstIndex(of: ":") {
+            segments.append(String(rest[...colon]))
+            rest = rest[rest.index(after: colon)...]
+        }
+        while !rest.isEmpty {
+            let end = rest.index(rest.startIndex, offsetBy: 4, limitedBy: rest.endIndex)
+                ?? rest.endIndex
+            segments.append(String(rest[..<end]))
+            rest = rest[end...]
+        }
+        return segments
+    }
+
     /// `2027-01-15 12:00 UTC → 2027-01-15 13:00 UTC (1 hour)` — a fixed
     /// UTC rendering, deliberately formatter-deterministic (the render
     /// fixture pins these strings).
@@ -660,6 +862,12 @@ extension GrantDiff {
         "No longer authorized — revoked by this ceremony (\(count))"
     }
 
+    /// The REISSUED section header (the operator's words, 2026-10-05: W6b),
+    /// between REVOKED and the additions.
+    static func reissuedHeader(_ count: Int) -> String {
+        "Reissued by this ceremony (\(count))"
+    }
+
     static func addedHeader(_ count: Int) -> String {
         "Newly authorized (\(count))"
     }
@@ -670,7 +878,8 @@ extension GrantDiff {
 
     /// The approve button's title carries the counts — the second leg of
     /// the revocation triple-loudness (REVOKED-first sections, THIS, and
-    /// the revoke-everything acknowledgment).
+    /// the revoke-everything acknowledgment). A reissue counts once, as
+    /// "N reissued", never as an addition and a revocation (W6b).
     static func approveTitle(epoch: UInt64, diff: GrantDiff?) -> String {
         let base = "Approve & sign epoch \(epoch)"
         guard let change = diff?.change else { return base }
@@ -680,6 +889,7 @@ extension GrantDiff {
         if change.revokesEverything && change.revoked.isEmpty {
             counts.append("ALL grants REVOKED (prior count unknown)")
         }
+        if !change.reissued.isEmpty { counts.append("\(change.reissued.count) reissued") }
         if !change.changed.isEmpty { counts.append("\(change.changed.count) changed") }
         let summary = counts.isEmpty ? "inventory unchanged" : counts.joined(separator: ", ")
         return "\(base) · grant set seq \(change.newSeq) — \(summary)"

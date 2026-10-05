@@ -17,6 +17,7 @@
     "M6.2": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "P6-\\d+[a-z]?", "anchor": "*Close texts (2026-10-05, gortyn/6.2 — ", "end": "**6.3 — surfaces**" },
     "M6.4a": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "P6-\\d+[a-z]?", "anchor": "*Close texts (2026-09-30, gortyn/6.4a — ", "end": "**6.4b — the ask's lifecycle, dark**" },
     "M6.4b": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "P6-\\d+[a-z]?", "anchor": "*Close texts (2026-09-30, gortyn/6.4b — ", "end": "**6.4c — the door goes live**" },
-    "M6.4c": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "P6-\\d+[a-z]?", "anchor": "*Close texts (2026-09-30, gortyn/6.4c — ", "end": "**6.5 — ceremony, evaluate, close**" }
+    "M6.4c": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "P6-\\d+[a-z]?", "anchor": "*Close texts (2026-09-30, gortyn/6.4c — ", "end": "**6.5 — ceremony, evaluate, close**" },
+    "M6.3": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "P6-\\d+[a-z]?", "anchor": "*Close texts (2026-10-05, gortyn/6.3 — ", "end": "**6.4a — the verdict vocabulary, inert**" }
   }
 }

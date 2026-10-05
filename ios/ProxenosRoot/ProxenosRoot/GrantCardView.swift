@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+import SwiftUI
+
+/// One grant card: the canonical rows from the view-model, styled by
+/// emphasis — the dynamic-pointer row deliberately unlike any list row,
+/// the `ANY …` badges amber. A view of its own (gortyn/6.3) so the rows the
+/// approver reads can be rendered outside the approval form, for the
+/// record's screenshots; ContentView builds the `GrantCard`.
+struct GrantCardView: View {
+    let card: GrantCard
+    let marker: String
+    let color: Color
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(marker)
+                .font(.body.monospaced().bold())
+                .foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(card.rows.enumerated()), id: \.offset) { _, row in
+                    GrantCardRowView(row: row)
+                }
+            }
+        }
+    }
+}
+
+/// A REISSUED pair (gortyn/phase-6 decision 11): the new record's card,
+/// then its `old → new` id, window and budget rows.
+struct ReissuedCardView: View {
+    let card: GrantCard
+    let fieldChanges: [GrantDiff.FieldChange]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            GrantCardView(card: card, marker: "↻", color: .blue)
+            ForEach(fieldChanges, id: \.field) { fieldChange in
+                Text("\(fieldChange.field): \(fieldChange.old) → \(fieldChange.new)")
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(.blue)
+            }
+        }
+    }
+}
+
+struct GrantCardRowView: View {
+    let row: GrantCard.Row
+
+    var body: some View {
+        switch row.emphasis {
+        case .plain:
+            Text("\(row.label): \(row.value)").font(.footnote)
+        case .monospace:
+            Text("\(row.label): \(row.value)").font(.footnote.monospaced())
+        case .monospaceNonASCII:
+            // The verbatim value stays readable; every non-ASCII scalar
+            // is painted the alarm color so the unusual characters are
+            // visible IN PLACE (the exact-scalars warning row follows).
+            Text(Self.highlightingNonASCII(row.value, prefix: "\(row.label): "))
+                .font(.footnote.monospaced())
+        case .badge:
+            Text(row.value)
+                .font(.caption.bold())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.blue.opacity(0.15)))
+        case .anyBadge:
+            Text(row.value)
+                .font(.caption.bold())
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.orange.opacity(0.15)))
+        case .dynamicPointer:
+            Text(row.value)
+                .font(.footnote.bold())
+                .foregroundStyle(.purple)
+                .padding(6)
+                .background(
+                    RoundedRectangle(cornerRadius: 6).fill(Color.purple.opacity(0.12)))
+        case .warning:
+            Label {
+                Text(row.value).font(.footnote.bold())
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            }
+        case .fingerprint:
+            // Each chunk is one unbreakable Text: the line wraps between
+            // chunks, and the gaps are layout, never a drawn character.
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("\(row.label):").font(.footnote.monospaced())
+                ChunkFlow(spacing: 5) {
+                    ForEach(
+                        Array(GrantCard.fingerprintChunks(row.value).enumerated()),
+                        id: \.offset
+                    ) { _, chunk in
+                        Text(chunk)
+                            .font(.footnote.monospaced())
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+            }
+        }
+    }
+
+    /// The verbatim value with every non-ASCII scalar in the alarm
+    /// color — the characters stay in place, the color says exactly
+    /// which ones are unusual.
+    private static func highlightingNonASCII(_ value: String, prefix: String) -> AttributedString {
+        var result = AttributedString(prefix)
+        for scalar in value.unicodeScalars {
+            var piece = AttributedString(String(scalar))
+            if !(0x20...0x7E).contains(scalar.value) {
+                piece.foregroundColor = .red
+            }
+            result += piece
+        }
+        return result
+    }
+}
+
+/// Left-to-right flow that wraps only BETWEEN its children, each placed at
+/// its own ideal size: a fingerprint chunk is never split, so no line break
+/// (and no hyphen iOS would draw at one) can fall inside it.
+struct ChunkFlow: Layout {
+    var spacing: CGFloat = 5
+    var lineSpacing: CGFloat = 2
+
+    /// Each child's origin and the whole extent, for a given width.
+    private func arrange(_ sizes: [CGSize], width: CGFloat) -> (origins: [CGPoint], size: CGSize) {
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var widest: CGFloat = 0
+        for size in sizes {
+            if x > 0, x + spacing + size.width > width {
+                y += lineHeight + lineSpacing
+                x = 0
+                lineHeight = 0
+            }
+            if x > 0 { x += spacing }
+            origins.append(CGPoint(x: x, y: y))
+            x += size.width
+            lineHeight = max(lineHeight, size.height)
+            widest = max(widest, x)
+        }
+        return (origins, CGSize(width: widest, height: y + lineHeight))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(
+            subviews.map { $0.sizeThatFits(.unspecified) },
+            width: proposal.width ?? .infinity
+        ).size
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let origins = arrange(sizes, width: bounds.width).origins
+        for (index, subview) in subviews.enumerated() {
+            subview.place(
+                at: CGPoint(x: bounds.minX + origins[index].x, y: bounds.minY + origins[index].y),
+                proposal: ProposedViewSize(sizes[index]))
+        }
+    }
+}

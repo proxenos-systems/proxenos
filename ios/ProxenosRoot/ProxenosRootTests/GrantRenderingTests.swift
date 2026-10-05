@@ -152,6 +152,74 @@ struct GrantCardVocabulary {
         #expect(off?.value == "No per-use human decision required")
     }
 
+    /// gortyn/phase-6 P6-11: an ALLOWANCE (an ssh-signing record marked
+    /// human-in-loop) carries the operator's words (2026-10-05: W1, X1,
+    /// X4). The finite copy names the per-ask spend; the unlimited one drops
+    /// that clause and its budget row says asks are not capped. A marked
+    /// record of another class keeps the deny truth and the plain
+    /// "Unbounded" (decision 7: nothing ever asks for it).
+    @Test func anAllowanceCarriesTheOperatorsCopyAndOtherClassesKeepTheDenyTruth() {
+        let signing = GrantBaselineRecord.Binding.sshSigning(
+            allowSelfRequester: true, requesterDeviceUUIDs: [],
+            keyFingerprints: ["SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
+            kinds: ["userauth"], anyUser: false, users: ["git"],
+            anyDestination: true, destHostkeyFingerprints: [],
+            allowUnboundDestination: false, sshsigNamespaces: [])
+        func rows(_ record: GrantBaselineRecord) -> (budget: String?, loop: GrantCard.Row?) {
+            let rows = card(record).rows
+            return (
+                rows.first { $0.label == "budget" }?.value,
+                rows.first { $0.label == "human in loop" })
+        }
+        let finite = rows(
+            record(
+                id: "sign-allow", grantClass: "ssh-signing", binding: signing,
+                useCount: 4, humanInLoop: true))
+        #expect(finite.budget == "4 uses — spent per ATTEMPT, not per request")
+        #expect(
+            finite.loop?.value
+                == "An allowance: each use needs a user-verified human approval (today: "
+                + "Touch ID at this seat), asked only for sandboxes the owner allowed to "
+                + "ask; each ask spends a use, answered or not. Unanswered or declined → "
+                + "refused. Other seats' requests → refused. At audit posture: proceeds "
+                + "without asking, logged.")
+        #expect(finite.loop?.emphasis == .warning)
+
+        let unlimited = rows(
+            record(
+                id: "sign-allow", grantClass: "ssh-signing", binding: signing,
+                humanInLoop: true))
+        #expect(unlimited.budget == "Unbounded — asks are not capped; unanswered asks slow down")
+        #expect(
+            unlimited.loop?.value
+                == "An allowance: each use needs a user-verified human approval (today: "
+                + "Touch ID at this seat), asked only for sandboxes the owner allowed to "
+                + "ask. Unanswered or declined → refused. Other seats' requests → refused. "
+                + "At audit posture: proceeds without asking, logged.")
+
+        // A standing signing record is no allowance: plain "Unbounded".
+        let standing = rows(
+            record(id: "sign-standing", grantClass: "ssh-signing", binding: signing))
+        #expect(standing.budget == "Unbounded")
+        #expect(standing.loop?.value == "No per-use human decision required")
+
+        // Admission and egress keep the deny truth, finite or not.
+        let deny =
+            "Requires a live human decision per use — no channel exists yet, so this "
+            + "grant DENIES until one does"
+        var markedEgress = egress()
+        markedEgress.humanInLoop = true
+        for (marked, expectedBudget) in [
+            (record(humanInLoop: true), "Unbounded"),
+            (record(useCount: 4, humanInLoop: true), "4 uses — spent per ATTEMPT, not per request"),
+            (markedEgress, "Unbounded"),
+        ] {
+            let (budget, loop) = rows(marked)
+            #expect(loop?.value == deny, "\(marked.grantClass)")
+            #expect(budget == expectedBudget, "\(marked.grantClass)")
+        }
+    }
+
     /// Every `any_*` bit is an amber badge — never an empty list a
     /// reader could mistake for "nothing authorized".
     @Test func wildcardBitsAreBadgesNeverEmptyLists() {
@@ -171,19 +239,57 @@ struct GrantCardVocabulary {
             signing.rows.contains(
                 GrantCard.Row(
                     label: "destination", value: "ANY destination", emphasis: .anyBadge)))
-        // The fingerprint renders full-length monospace.
+        // The fingerprint row carries the full value; the view chunks it.
         #expect(
             signing.rows.contains(
                 GrantCard.Row(
                     label: "key",
                     value: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                    emphasis: .monospace)))
+                    emphasis: .fingerprint)))
         let anyHost = card(egress(anyEndpointHost: true, models: ["m1"]))
         #expect(
             anyHost.rows.contains(
                 GrantCard.Row(
                     label: "endpoint host", value: "ANY endpoint host",
                     emphasis: .anyBadge)))
+    }
+
+    /// gortyn/6.3 P6-12 (future/0131's first remedy): a fingerprint is shown
+    /// as its `SHA256:` prefix and fixed chunks of four, and the chunks hold
+    /// exactly the value, so nothing the view draws is outside it. The
+    /// worked value is 0131's, which iOS once hyphenated mid-value.
+    @Test func fingerprintsChunkInFoursWithNothingOutsideTheValue() {
+        let value = "SHA256:YfTPjsN25zqgpdL623yxFqe0kkpgnw7AFmAuY9M/KFk"
+        let chunks = GrantCard.fingerprintChunks(value)
+        #expect(
+            chunks == [
+                "SHA256:", "YfTP", "jsN2", "5zqg", "pdL6", "23yx", "Fqe0", "kkpg", "nw7A",
+                "FmAu", "Y9M/", "KFk",
+            ])
+        #expect(chunks.joined() == value)
+        // Edge shapes: no prefix, a bare prefix, nothing, a short tail, and
+        // grapheme clusters kept whole; every one rejoins byte-exactly.
+        #expect(GrantCard.fingerprintChunks("abcdefghij") == ["abcd", "efgh", "ij"])
+        #expect(GrantCard.fingerprintChunks("SHA256:") == ["SHA256:"])
+        #expect(GrantCard.fingerprintChunks("").isEmpty)
+        for odd in ["MD5:ab:cd:ef", "a:", ":abcde", "SHA256:e\u{301}e\u{301}xyz🔑ab"] {
+            let pieces = GrantCard.fingerprintChunks(odd)
+            #expect(pieces.joined() == odd, "\(odd)")
+            #expect(Array(pieces.joined().utf8) == Array(odd.utf8), "\(odd)")
+        }
+        // The rows that carry fingerprints are the chunked emphasis.
+        let signing = card(
+            record(
+                id: "sign-mac", grantClass: "ssh-signing",
+                binding: .sshSigning(
+                    allowSelfRequester: true, requesterDeviceUUIDs: [],
+                    keyFingerprints: [value], kinds: ["userauth"], anyUser: false,
+                    users: ["git"], anyDestination: false,
+                    destHostkeyFingerprints: ["SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA"],
+                    allowUnboundDestination: false, sshsigNamespaces: [])))
+        #expect(
+            signing.rows.filter { $0.emphasis == .fingerprint }.map(\.label)
+                == ["key", "destination"])
     }
 
     /// The seat line is approver-side naming: petname + uuid fragment +
