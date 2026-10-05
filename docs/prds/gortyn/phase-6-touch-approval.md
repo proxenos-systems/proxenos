@@ -1337,26 +1337,44 @@ re-voice before 6.3 and 6.4c land.
 - **The notice** (one line, every field registered or fixed):
 
   ```
-  proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA256:9fT2…Qk timeout_secs=30 meaning="no operator approved within the timeout; retry later or ask your user"
+  proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=approval_timeout key=SHA256:9fT2…Qk timeout_secs=30 meaning="the operator did not approve within the timeout; ask your user before retrying"
   ```
 
   Glosses (every registered agent reason gets one; a completeness test holds
   it to the set):
-  - `approval_timeout` → "no operator approved within the timeout; retry
-    later or ask your user";
+  - `approval_timeout` → "the operator did not approve within the timeout;
+    ask your user before retrying" (*amended 2026-10-05, the operator's
+    wording ruling:* was "no operator approved within the timeout; retry
+    later or ask your user");
   - `approval_declined` → "the operator declined this request; do not retry
-    without asking";
+    without asking your user" (*amended 2026-10-05:* was "… do not retry
+    without asking");
   - `approval_failed` → "the approval factor did not approve this request;
     tell your user" (*amended 2026-09-29, the 6.0 session's ruling:* was
     "the approval factor is unavailable on this seat", false for a finger
     that did not match; the row's `factor_failure` says which, decision 3);
   - `approval_withdrawn` → "withdrawn before an answer: the client
-    disconnected or this seat is stopping; a retry asks again and spends
-    another use" (O1; a gloss must not invite a blind retry loop, since each
-    ask spends);
+    disconnected or this seat is stopping; a retry asks again (and spends
+    another use of a finite allowance)" (O1; a gloss must not invite a blind
+    retry loop, since each ask spends; *amended 2026-10-05, X1:* was "… a
+    retry asks again and spends another use", untrue of an unlimited
+    allowance);
   - `prompt_unavailable` → "this sandbox may not ask for approval; the
     request is outside what was pre-approved";
-  - `budget_exhausted` → the allowance is used up (the operator words it).
+  - `budget_exhausted` → "the grant covering this request has no uses left;
+    do not retry until it is reissued; ask your user" (*amended 2026-10-05:*
+    the operator's words, where the draft left them to the operator; true of
+    a counted standing grant as well as an allowance).
+
+  *Amended 2026-10-05 (the operator's wording rulings X2, X3, W3 and W4):*
+  the operator ruled on the whole gloss set: nine of the 45 re-voiced (the
+  four above, and `grant_expired`, `class_window_exceeded`, `unknown_type`,
+  `unsupported_extension` and `peer_stream_limit`, whose gortyn/6.2 drafts
+  this list never quoted), the other 36 kept verbatim. Two roles, each
+  always spelled the same: "the operator" approves and holds the SSH agent;
+  "your user" is whom the agent asks (X2). A grant is "reissued", never
+  renewed (X3; decision 11). The example line above carries the re-voiced
+  `approval_timeout` gloss (P6-8).
 
   The content rule, for an LLM reader: no guest byte (except the
   fixed-grammar fingerprint of the key the request named — review F19), no
@@ -1872,6 +1890,21 @@ Every "Pin" below is an intent; its exact shape is the build session's.
     build); a proptest that no request byte reaches the file; a coalescing
     test (a byte-identical line is not rewritten; the same refusal a second
     later is).
+  - *Amended 2026-10-05 (the operator's wording rulings X2, X3, W3 and W4,
+    applied by gortyn/6.3's text sub-PR):* the gloss TEXT is the operator's:
+    nine re-voiced (§The normative surface), the other 36 kept byte for byte
+    (a parse of the table before and after differs in exactly the nine).
+    Pinned by `the_glosses_are_the_operators_ruled_words`: the nine
+    verbatim, and no gloss says "renew" or "re-issue" (X3). No earlier test
+    pinned any of the nine (the golden notice lines carry `key_not_covered`
+    and `forbidden_type`, and `notice_tests` pins `prompt_unavailable`), so
+    the pin is new. DISCRIMINATED, each run with every earlier gloss and
+    notice pin selected and green beside it: `approval_timeout` reverted
+    (run `20261005-095451Z-99412-000000`, 16 of 17 green, the new pin red);
+    `budget_exhausted` reverted (run `20261005-095524Z-697-000000`,
+    likewise); "renew" planted in an unchanged gloss, which only the X3
+    guard sees (run `20261005-095551Z-1984-000000`). Each ran on the working
+    tree before its commit and was restored byte for byte.
 - **P6-9 — delivery, the container tier.**
   - The daemon writes `agent-refusal` into the sandbox's control dir
     (`<state_dir>/sandbox-sockets/<id>`, bound read-only at `/run/proxenos`):

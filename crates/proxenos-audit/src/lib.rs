@@ -779,9 +779,14 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
 /// (gortyn/6.4a's four approval reasons, say) cannot land without its gloss.
 /// Order is free; the entries follow the registry's for review.
 ///
-/// The words are UI copy, reviewable and changeable (the notice is versioned
-/// by its first token, not by these); the PRD drafted `prompt_unavailable`'s,
-/// and the rest were drafted at gortyn/6.2 for the operator to re-voice.
+/// The words are UI copy, changeable without a version bump (the notice is
+/// versioned by its first token, not by these), and every one is the
+/// operator's: the PRD drafted `prompt_unavailable`'s and the four approval
+/// glosses, gortyn/6.2 drafted the rest, and the operator ruled on the whole
+/// set on 2026-10-05, re-voicing nine and keeping the other 36 verbatim. Two
+/// roles, each always spelled the same: "the operator" approves and holds the
+/// SSH agent; "your user" is whom the agent asks. A grant is "reissued",
+/// never renewed (decision 11's vocabulary).
 pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     (
         "forbidden_type",
@@ -789,11 +794,11 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     ),
     (
         "unknown_type",
-        "the agent does not know this request type; only listing keys and signing are available",
+        "this agent does not know this request type; only listing keys and signing are available",
     ),
     (
         "unsupported_extension",
-        "the agent does not support this protocol extension; only session-bind and query are available",
+        "this agent does not support this protocol extension; only session-bind and query are available",
     ),
     (
         "malformed",
@@ -881,7 +886,7 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     ),
     (
         "grant_expired",
-        "the grant covering this request has expired; ask your user to renew it",
+        "the grant covering this request has expired; ask your user to have it reissued",
     ),
     (
         "peer_not_member",
@@ -893,14 +898,14 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     ),
     (
         "class_window_exceeded",
-        "the grant covering this request is valid for longer than its class allows and must be re-issued; ask your user",
+        "the grant covering this request is valid for longer than its class allows and must be reissued; ask your user",
     ),
-    // The OPERATOR words this one (the PRD's gloss list: "the allowance is
-    // used up (the operator words it)"). A placeholder in the PRD's register
-    // until then, true for a counted standing grant as well as an allowance.
+    // The operator's words (2026-10-05; the PRD's gloss list left this one to
+    // the operator). True for a counted standing grant as well as an
+    // allowance, so it names the grant.
     (
         "budget_exhausted",
-        "the use budget of the grant covering this request is spent; do not retry until your user renews it",
+        "the grant covering this request has no uses left; do not retry until it is reissued; ask your user",
     ),
     (
         "ledger_unavailable",
@@ -932,7 +937,7 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     ),
     (
         "peer_stream_limit",
-        "the key-holding seat holds its limit of streams from this seat; retry later on a new connection",
+        "the key-holding seat is at its limit of streams from this seat; retry later on a new connection",
     ),
     (
         "sign_capacity",
@@ -950,17 +955,18 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
         "stream_lost",
         "the connection to the key-holding seat was lost; retry on a new connection",
     ),
-    // gortyn/6.4a: the four approval outcomes — verbatim from the PRD's drafted
-    // glosses (§The normative surface; `approval_failed` as the 6.0 session
-    // reworded it, true of every `factor_failure` value). Each ask spends a
-    // use, so none invites a blind retry loop. The operator re-voices them.
+    // gortyn/6.4a: the four approval outcomes — the PRD's drafted glosses
+    // (§The normative surface; `approval_failed` as the 6.0 session reworded
+    // it, true of every `factor_failure` value), three of them re-voiced by
+    // the operator on 2026-10-05. Each ask raises a sheet, and against a finite
+    // allowance spends a use, so none invites a blind retry loop.
     (
         "approval_timeout",
-        "no operator approved within the timeout; retry later or ask your user",
+        "the operator did not approve within the timeout; ask your user before retrying",
     ),
     (
         "approval_declined",
-        "the operator declined this request; do not retry without asking",
+        "the operator declined this request; do not retry without asking your user",
     ),
     (
         "approval_failed",
@@ -968,7 +974,7 @@ pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
     ),
     (
         "approval_withdrawn",
-        "withdrawn before an answer: the client disconnected or this seat is stopping; a retry asks again and spends another use",
+        "withdrawn before an answer: the client disconnected or this seat is stopping; a retry asks again (and spends another use of a finite allowance)",
     ),
 ];
 
@@ -1562,6 +1568,68 @@ mod tests {
             ),
             "the PRD's drafted gloss (§The normative surface), verbatim"
         );
+    }
+
+    /// The operator's ruling on the glosses (2026-10-05, applied by the
+    /// gortyn/6.3 text sub-PR): nine re-voiced texts, verbatim, so a silent
+    /// edit of the operator's words fails here; and X3's vocabulary over the
+    /// WHOLE table: a grant is "reissued", never renewed (decision 11: the
+    /// record is new, not extended). The other 36 kept their drafted words;
+    /// `prompt_unavailable`'s is pinned above.
+    #[test]
+    fn the_glosses_are_the_operators_ruled_words() {
+        for (reason, ruled) in [
+            (
+                "budget_exhausted",
+                "the grant covering this request has no uses left; do not retry until it is reissued; ask your user",
+            ),
+            (
+                "grant_expired",
+                "the grant covering this request has expired; ask your user to have it reissued",
+            ),
+            (
+                "class_window_exceeded",
+                "the grant covering this request is valid for longer than its class allows and must be reissued; ask your user",
+            ),
+            (
+                "approval_timeout",
+                "the operator did not approve within the timeout; ask your user before retrying",
+            ),
+            (
+                "approval_declined",
+                "the operator declined this request; do not retry without asking your user",
+            ),
+            (
+                "approval_withdrawn",
+                "withdrawn before an answer: the client disconnected or this seat is stopping; a retry asks again (and spends another use of a finite allowance)",
+            ),
+            (
+                "unknown_type",
+                "this agent does not know this request type; only listing keys and signing are available",
+            ),
+            (
+                "unsupported_extension",
+                "this agent does not support this protocol extension; only session-bind and query are available",
+            ),
+            (
+                "peer_stream_limit",
+                "the key-holding seat is at its limit of streams from this seat; retry later on a new connection",
+            ),
+        ] {
+            assert_eq!(
+                agent_refusal_gloss(reason),
+                Some(ruled),
+                "{reason}: the operator's ruled words, verbatim"
+            );
+        }
+        for (reason, gloss) in AGENT_REFUSAL_GLOSSES {
+            for word in ["renew", "re-issue"] {
+                assert!(
+                    !gloss.to_ascii_lowercase().contains(word),
+                    "{reason}: {gloss:?} says {word:?}; a grant is reissued (X3)"
+                );
+            }
+        }
     }
 
     #[test]
