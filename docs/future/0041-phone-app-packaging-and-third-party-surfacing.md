@@ -3,27 +3,31 @@
 > **Status:** Open
 > **Kind:** design-input
 > **Severity:** low
-> **Blocking:** Recorded at the byzantion/1.5 close: (1) one phone app or two
-> — the "Proxenos Mesh" rename question; the root tool's smallness/zero-dep
-> auditability is its strongest security property and staying separate is the
-> reversible direction; (2) root-pub QR-DISPLAY as ceremony channel
-> authentication (the M1.5 AirDrop channel was not independently
-> authenticated) — build before any QR-scan input; (3) third-party model
-> surfacing — RECONCILED PLAN recorded 2026-07-05 (two research rounds):
+> **Blocking:** **Track testflight (T2)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06), for its §1
+> bundle-id question. The operator ruled 2026-10-05 to keep
+> `systems.proxenos.ProxenosRoot` with a separate `.beta` app record, so the
+> separate-app lean stands and §1 stays open. Recorded at the byzantion/1.5
+> close: (1) one phone app or two — the "Proxenos Mesh" rename question; the
+> root tool's smallness/zero-dep auditability is its strongest security property
+> and staying separate is the reversible direction; (2) root-pub QR-DISPLAY as
+> ceremony channel authentication (the M1.5 AirDrop channel was not
+> independently authenticated) — build before any QR-scan input; (3) third-party
+> model surfacing — RECONCILED PLAN recorded 2026-07-05 (two research rounds):
 > phone-core crate behind a C ABI in an NE packet tunnel, loopback-only
 > OpenAI-compatible adapter, the device-token admission gate (rotation-cost
 > self-test; loopback-bind coupling = the named reopening condition on
 > synthetic-IP), tracks A/B/C — Track A done at byzantion/4.3 (ADR 0017 + the
 > ADR 0018 namespace); the iOS 27 September vehicle passed with Track B not
 > started, so its iOS facts need re-verifying; surfacing is free (operator
-> decision 2026-10-01; the one-token contract stands). Triggers: ~~phase-6
-> fleet UI~~ (EXAMINED at the phase-6 kickoff
-> 2026-07-10 and re-deferred — the reconciled plan is phone-app product work,
-> not the desktop fleet surface; the phase-6 PRD's non-goals record it) / the
-> Android app / the first mesh-client phone app. The §1 PURCHASE-surface half
-> resolved at the byzantion/phase-10 kickoff (2026-07-22, ADR 0028 decision 5
-> — the bounded StoreKit exception in Root; see the §1 note); §1's
-> one-app-or-two question otherwise stays open, §2/§3 unaffected.
+> decision 2026-10-01; the one-token contract stands). Triggers: ~~phase-6 fleet
+> UI~~ (EXAMINED at the phase-6 kickoff 2026-07-10 and re-deferred — the
+> reconciled plan is phone-app product work, not the desktop fleet surface; the
+> phase-6 PRD's non-goals record it) / the Android app / the first mesh-client
+> phone app. The §1 PURCHASE-surface half resolved at the byzantion/phase-10
+> kickoff (2026-07-22, ADR 0028 decision 5 — the bounded StoreKit exception in
+> Root; see the §1 note); §1's one-app-or-two question otherwise stays open,
+> §2/§3 unaffected.
 > **Note:** (Original header text:) Deferred — trigger-bound (three named
 > triggers below). Low — product/architecture decisions with a security
 > argument; nothing broken today.

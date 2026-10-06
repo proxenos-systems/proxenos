@@ -3,7 +3,13 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** Not blocking, and not reachable while a seat's runtime directory is stable. When it does happen the operator loses every key for `*.mesh` hosts with no message naming the cause, and the remedy (`proxenos-ssh enable --force --identity-agent`) is one they have to already know — which is why this is filed rather than left to the guide alone.
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> not blocking, and not reachable while a seat's runtime directory is stable.
+> When it does happen the operator loses every key for `*.mesh` hosts with no
+> message naming the cause, and the remedy (`proxenos-ssh enable --force
+> --identity-agent`) is one they have to already know — which is why this is
+> filed rather than left to the guide alone.
 > **First flagged:** gortyn/4.4 independent correctness review, 2026-09-20 — follow-up round 1, Q3.
 > **Owner:** founder
 

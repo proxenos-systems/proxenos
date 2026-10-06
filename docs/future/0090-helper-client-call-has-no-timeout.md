@@ -3,7 +3,9 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** low
-> **Blocking:** Nothing observed. Windows only, and it requires the helper
+> **Blocking:** **Track windows-parity (T6, gortyn/phase-8)** of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06). No blocking observed. Windows only, and it requires the helper
 > service to accept a connection and then never answer.
 > **First flagged:** repo-correctness hardening, the pre-merge review round
 > (2026-08-20), while bounding the Windows startup reconcile.

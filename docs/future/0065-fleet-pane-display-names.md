@@ -2,17 +2,18 @@
 
 > **Status:** Open
 > **Kind:** deferred-feature
-> **Blocking:** Not blocking. Post-transition (epoch 18, ADR 0030) the
-> Fleet pane renders members as UUID fragments — correct, self-healing,
-> and unfriendly. Petnames deliberately live ONLY on the signing device
-> (d6: no wire label, no display-trust obligation), so the app's
-> ergonomic fix is an APP-LOCAL display-name map: operator-editable,
-> stored beside the app's own config (never distributed, never signed,
-> never leaving the box), rendered beside the UUID fragment exactly the
-> way the phone renders its petnames. The confirmation words (d4) are
-> the cross-surface check that a local label is pointing at the member
-> the operator thinks it is. Same doctrine as the phone: naming is an
-> approver/operator-side affordance, never wire truth.
+> **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Post-transition
+> (epoch 18, ADR 0030) the Fleet pane renders members as UUID fragments —
+> correct, self-healing, and unfriendly. Petnames deliberately live ONLY on the
+> signing device (d6: no wire label, no display-trust obligation), so the app's
+> ergonomic fix is an APP-LOCAL display-name map: operator-editable, stored
+> beside the app's own config (never distributed, never signed, never leaving
+> the box), rendered beside the UUID fragment exactly the way the phone renders
+> its petnames. The confirmation words (d4) are the cross-surface check that a
+> local label is pointing at the member the operator thinks it is. Same doctrine
+> as the phone: naming is an approver/operator-side affordance, never wire
+> truth.
 > **Note:** gortyn/phase-2 (2026-08-23) added a second consumer of the
 > same doctrine: SSH friendly-name resolution is operator-side OpenSSH
 > alias stanzas (`Host mac-dev` / `HostName <uuid>.mesh`) beside

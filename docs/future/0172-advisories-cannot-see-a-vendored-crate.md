@@ -2,13 +2,15 @@
 
 > **Status:** Open
 > **Kind:** limitation
-> **Blocking:** Not blocking; it only affects advisories filed against the
-> vendored crates themselves. Every `third_party/<crate>` resolves through
-> `[patch.crates-io]` as a PATH source, and cargo-deny does not match a
-> path-sourced crate against the advisory database, so an advisory for
-> `arcbox-vz`, `p9` or `iroh` (vendored since 0.27.2, PR #413) shows up in
-> no lane. The only cover is a manual check: #413's iroh invariant asks
-> for one at each iroh release; `arcbox-vz` and `p9` have none.
+> **Blocking:** **Track release-eng (T9)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> not blocking; it only affects advisories filed against the vendored crates
+> themselves. Every `third_party/<crate>` resolves through `[patch.crates-io]`
+> as a PATH source, and cargo-deny does not match a path-sourced crate against
+> the advisory database, so an advisory for `arcbox-vz`, `p9` or `iroh`
+> (vendored since 0.27.2, PR #413) shows up in no lane. The only cover is a
+> manual check: #413's iroh invariant asks for one at each iroh release;
+> `arcbox-vz` and `p9` have none.
 > **Trigger:** the next vendored crate, a re-vendor of any of the three, or an
 > advisory filed against one of them.
 > **Related:** `.github/workflows/advisories.yml` (the daily lane),

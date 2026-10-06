@@ -2,13 +2,15 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** Not blocking. `assets/windows-guest/build-kernel.sh` runs its
-> kernel build in `debian:trixie-slim` by TAG and extracts the
-> `linux-6.6.87.tar.xz` it downloads from cdn.kernel.org with no checksum. CI's
-> `guest-image-windows` checks only the OUTPUT: a bzImage that misses
-> `WINGUEST_BZIMAGE_SHA256` is not cached, but it still ships in the Windows
-> proxd bundle, with a warning. The Firecracker kernel build had the same two
-> gaps and pinned both on 2026-10-01; this is its twin. Read from the code.
+> **Blocking:** **Track release-eng (T9)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06).
+> `assets/windows-guest/build-kernel.sh` runs its kernel build in
+> `debian:trixie-slim` by TAG and extracts the `linux-6.6.87.tar.xz` it
+> downloads from cdn.kernel.org with no checksum. CI's `guest-image-windows`
+> checks only the OUTPUT: a bzImage that misses `WINGUEST_BZIMAGE_SHA256` is not
+> cached, but it still ships in the Windows proxd bundle, with a warning. The
+> Firecracker kernel build had the same two gaps and pinned both on 2026-10-01;
+> this is its twin. Read from the code.
 > **First flagged:** the Firecracker guest-in-bundles work
 > (`ci/firecracker-guest-in-bundles`, 2026-10-01), when the Firecracker twin
 > was pinned.

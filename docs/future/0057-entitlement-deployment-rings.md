@@ -2,13 +2,15 @@
 
 > **Status:** Open
 > **Kind:** design-input
-> **Blocking:** Not blocking today — one entitlement deployment, one house comp
-> row, no pipeline. It becomes blocking at the FIRST of: a pre-release
-> entitlementd, an automated relay/entitlementd deploy, or a TestFlight build.
-> Decision = a RING is `{issuer keypair, entitlementd, relay set, app build}`,
-> and separation between rings is structural at every layer rather than
-> policy-enforced: a ring's voucher cannot verify on another ring's relays
-> (they never pinned that issuer), and its rows cannot redeem on another ring's
+> **Blocking:** **Gate BETA** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> not blocking (one entitlement deployment, one house comp row, no pipeline),
+> becoming blocking at the FIRST of: a pre-release entitlementd, an automated
+> relay/entitlementd deploy, or a TestFlight build; the beta is a TestFlight
+> build. Decision = a RING is `{issuer keypair, entitlementd, relay set, app
+> build}`, and separation between rings is structural at every layer rather than
+> policy-enforced: a ring's voucher cannot verify on another ring's relays (they
+> never pinned that issuer), and its rows cannot redeem on another ring's
 > service (byzantion/10 P6's environment scoping). CI fixtures ride a ring's
 > issuer with NO store rows; TestFlight testers ride it with real ones. The
 > reason to record it now is that the obvious shortcut — `comp add` from CI —

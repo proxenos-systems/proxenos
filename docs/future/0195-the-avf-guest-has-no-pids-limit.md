@@ -3,10 +3,13 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking. The VM is still the containment boundary: a fork bomb in the guest stays
-> in the guest. But every seeded and registered recipe declares `pids_max: 512`, and on the AVF and
-> Firecracker tiers nothing applies it, so a declared limit is silently absent. With PID 1 not reaping
-> (future/0192), one runaway process tree leaves the guest unable to fork until it is destroyed.
+> **Blocking:** **Track linux-parity (T7)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The VM is still
+> the containment boundary: a fork bomb in the guest stays in the guest. But
+> every seeded and registered recipe declares `pids_max: 512`, and on the AVF
+> and Firecracker tiers nothing applies it, so a declared limit is silently
+> absent. With PID 1 not reaping (future/0192), one runaway process tree leaves
+> the guest unable to fork until it is destroyed.
 > **Trigger:** the next change to the guest init path (future/0192's trigger), or the next unattended
 > run that executes untrusted test code.
 > **Related:** [future/0192](0192-sandbox-pid-1-never-reaps-adopted-orphans.md) (fix together);

@@ -3,18 +3,19 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** Not blocking. R39 (`0abb56ee`, 2026-08-19) gave Windows
-> named-pipe peers their real SID. Before it, every Windows peer was the
-> placeholder `uid_or_sid` `"0"` (R39's commit message; the store's rows were
-> not read), so a store created earlier holds ONE owner whose `local_os` auth
-> method is keyed by `"0"`. After an upgrade the owner's
-> real SID matches no auth method, and the users table is not empty, so
-> `get_or_create_local_user` returns `AutoCreateRefused`. The dispatch door
-> logs `auto-create refused; should be unreachable under peer-cred
-> verification` and answers every IPC call `internal`, and the daemon
-> otherwise starts normally: mesh presence, the grant plane and the audit
-> chain all come up. Observed on mjolnir at gortyn/4.5 (2026-09-21) against the
-> seat's August store, with `main` (`b21ce132`) and the phase-4 head alike
+> **Blocking:** **Track windows-parity (T6, gortyn/phase-8)** of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06). R39 (`0abb56ee`, 2026-08-19) gave Windows named-pipe peers their
+> real SID. Before it, every Windows peer was the placeholder `uid_or_sid` `"0"`
+> (R39's commit message; the store's rows were not read), so a store created
+> earlier holds ONE owner whose `local_os` auth method is keyed by `"0"`. After
+> an upgrade the owner's real SID matches no auth method, and the users table is
+> not empty, so `get_or_create_local_user` returns `AutoCreateRefused`. The
+> dispatch door logs `auto-create refused; should be unreachable under peer-cred
+> verification` and answers every IPC call `internal`, and the daemon otherwise
+> starts normally: mesh presence, the grant plane and the audit chain all come
+> up. Observed on mjolnir at gortyn/4.5 (2026-09-21) against the seat's August
+> store, with `main` (`b21ce132`) and the phase-4 head alike
 > (`docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt`, the control leg).
 > **Trigger:** the next Windows seat upgraded from a pre-`0abb56ee` build, or
 > any Windows packaging/installer work.

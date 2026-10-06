@@ -2,16 +2,17 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** Not blocking. The egress proxy connects to an allow-listed
-> `host:port` by name, through the daemon's system resolver, and never checks
-> the address the name resolved to. If an allow-listed name resolves to
-> loopback, link-local (including the `169.254.169.254` cloud-metadata
-> address), unspecified, or an IPv4-mapped form of any of these, the proxy
-> connects anyway. The allow-list bounds the exposure: an attacker needs a
-> listed name to resolve there, whether through DNS rebinding, a compromised
-> zone, or an operator-written `*.` glob. Even so, this is the standard
-> server-side request forgery (SSRF) floor, and the proxy should enforce it
-> unconditionally.
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The egress proxy
+> connects to an allow-listed `host:port` by name, through the daemon's system
+> resolver, and never checks the address the name resolved to. If an
+> allow-listed name resolves to loopback, link-local (including the
+> `169.254.169.254` cloud-metadata address), unspecified, or an IPv4-mapped form
+> of any of these, the proxy connects anyway. The allow-list bounds the
+> exposure: an attacker needs a listed name to resolve there, whether through
+> DNS rebinding, a compromised zone, or an operator-written `*.` glob. Even so,
+> this is the standard server-side request forgery (SSRF) floor, and the proxy
+> should enforce it unconditionally.
 > **Note:** Recorded 2026-09-28 from a security review of the sandbox and
 > egress surfaces, run alongside that month's landscape review
 > (`docs/architecture/landscape.md`).

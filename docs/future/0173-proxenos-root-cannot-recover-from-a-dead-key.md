@@ -2,10 +2,12 @@
 
 > **Status:** Open
 > **Kind:** deferred-refinement
-> **Blocking:** Not blocking. A dead root key fails loudly at Sign, and the
-> recovery works: erase the device, set it up as new, and run the ADR 0014
-> re-pair (`tools/fleet/test-mesh.md`). That recovery was measured at 16–24
-> minutes, and most of it is the erase and the device setup, not the re-pair.
+> **Blocking:** **Track ux-phone (T3)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). A dead root key
+> fails loudly at Sign, and the recovery works: erase the device, set it up as
+> new, and run the ADR 0014 re-pair (`tools/fleet/test-mesh.md`). That recovery
+> was measured at 16–24 minutes, and most of it is the erase and the device
+> setup, not the re-pair.
 > **Trigger:** the next change to the ceremony SIGNING_FILES (bundle this into
 > that review), or a dead key on a production phone.
 > **Related:** `docs/future/0069` (the restore drill that surfaced it),

@@ -3,11 +3,13 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking any release; no data or entitlement is at risk and
-> the storm is finite — but it is alarming to sit through and reads as a
-> payment failure. Reachable whenever a subscription
-> renews (or lapses) while Proxenos Root is not running, which is the normal
-> case: renewals arrive monthly and the app is opened rarely.
+> **Blocking:** **Gate BETA** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> not blocking any release (no data or entitlement is at risk, the storm is
+> finite), but it is alarming to sit through and reads as a payment failure.
+> Reachable whenever a subscription renews (or lapses) while Proxenos Root is
+> not running, which is the normal case: renewals arrive monthly and the app is
+> opened rarely.
 
 Observed live at byzantion/10.6b (2026-08-06) on the sandbox rehearsal app,
 where the accelerated clock (a "month" every 5 minutes) compressed a year of
