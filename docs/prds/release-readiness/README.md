@@ -75,10 +75,17 @@ carries the certs re-mint at the current 30-day member-cert validity
 (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The next cert
 deadline is therefore **D ≈ 2026-11-05**, read from `QueryMeshStatus`
 (IPC tag 98) after 6.5. The re-root is a **separate ceremony at
-W3 ≤ D − 3 ≈ 2026-11-02**. It carries the phase-7 and phase-8 evidence
-allowances (an odin-dev YubiKey allowance, mjolnir as a key-holding seat), so
-no further ceremony is needed for their live legs. It must come before the
-first TestFlight build, before any new Touch ID enrollment, and before the
+W3 ≤ D − 3 ≈ 2026-11-02**, in two signings: a genesis epoch under the new
+root (a fresh phone signs epoch 1 and refuses any request whose installed
+epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
+needs a new-root path — R4), then a first grant set under the new root with
+new grant ids (a genesis epoch carries no grants). The grant signing
+re-issues the standing grants and carries the phase-8 key-holding
+allowance; the phase-7 YubiKey allowance rides it only if the phone build
+by then carries phase-7's copy edit — until it does, the phone's
+human-in-the-loop row reads "today: Touch ID at this seat", which would
+misdescribe a YubiKey seat to the approver. W3 must come before the first
+TestFlight build, before any new Touch ID enrollment, and before the
 personal Developer ID is revoked.
 
 ### The two gates
@@ -131,8 +138,9 @@ source-only, and the tester notice says so.
   with the byte-honesty control run and recorded.
 - **REL-6** The free relay tier is built (T8 — operator ruling 2026-10-05:
   a public-release gate).
-- **REL-7** gortyn/phase-7 is closed, and gortyn/phase-8 is closed through
-  8.4, the key-holding Windows seat (operator ruling 2026-10-05).
+- **REL-7** gortyn/phase-7 is closed, and gortyn/phase-8 is closed at 8.4,
+  the key-holding Windows seat (operator ruling 2026-10-05; the later
+  Windows work is a successor phase, §T6).
 - **REL-8** Proxenos Root is on the production App Store, or the operator
   descopes the store from the first public release in writing (T12).
 - **REL-9** Every Gate-RELEASE future in Appendix B is Resolved or carries an
@@ -149,10 +157,10 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | Id | Track | Owner document | Gate | Size | Closes or carries |
 |---|---|---|---|---|---|
 | T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run |
-| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
+| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
 | T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142; one tier vocabulary |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
-| T6 | windows-parity → gortyn/phase-8 | its PRD (S0) | RELEASE through 8.4 | 8.0–8.4 ~6 sessions; 8.5–8.7 after | 0132, 0154, 0090, 0082 |
+| T6 | windows-parity → gortyn/phase-8 (8.0–8.4), then a successor phase | its PRD (S0) | RELEASE (phase-8) | ~6 sessions; the successor after the release | 0132, 0154, 0082; 0090 in the successor |
 | T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
@@ -186,8 +194,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 
 - **0130:** member-cert validity → 90 days, in its own reviewed commit (R4),
   before W3.
-- **The beta ring is co-hosted:** a second compose project on the existing
-  entitlement host and a second agora unit on fsn1. No new box.
+- **The beta ring's hosts:** the beta entitlementd is a second compose
+  project on the existing entitlement host (`proxenos-entitlement-1`, not
+  fsn1). The beta relay needs its OWN public IP: agora serves TLS only
+  through its built-in ACME TLS-ALPN-01 (`crates/proxenos-agora/src/
+  config.rs:84`), so two units cannot share fsn1's `:443`. Default: a small
+  separate relay box; the alternative is a second IP on fsn1 (R3 asks).
 - **The production entitlement hostname is comp-only** through the beta. Its
   production App Store rail switches on at RELEASE (T12).
 - **Desktop builds to testers:** one `release.yml` dispatch; updates are
@@ -220,7 +232,7 @@ Other tracks carry their own inventories in their PRDs.
 | Beta comp rows | a tester's root hash, `--until` | the operator's on-box `comp` CLI | same volume | Until `--until` (≤ 90 days) or `comp remove` |
 | Tester ↔ root-hash mapping | a name or email beside a hash | tester → operator | the operator's notes, never the repository | Ends with the beta |
 | Beta box access and notification logs | client IP (via the proxy), routes, JWS lifecycle events | Caddy and the container log | the entitlement host | Docker log rotation set in `compose.beta.yaml` (`max-size` / `max-file`; R3 sets and states the values) |
-| Beta relay (agora-beta) | slots in RAM; `events.jsonl` with endpoint ids and root hashes | seats → fsn1 | RAM; the events file | RAM: process lifetime. Events file: the same rotation as production — H14 until R3 reads fsn1's setting |
+| Beta relay (agora-beta) | slots in RAM; `events.jsonl` with endpoint ids and root hashes | seats → the beta relay | RAM; the events file | RAM: process lifetime. Events file: the same rotation as production — H14 until R3 reads fsn1's setting |
 | TestFlight | tester identities, crash logs, feedback screenshots | device → Apple | Apple | Apple's policy; the app adds no analytics |
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
 | Production DB archive | the throwaway rehearsal rows and the house comp row | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
@@ -231,7 +243,7 @@ Other tracks carry their own inventories in their PRDs.
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
 | Beta issuer key: generation and use | `/srv/proxenos-beta/issuer.key` on the entitlement host; generated there, never leaves, no backup | plaintext file, 0600, uid 10001 | root on that host (the same reach as the production issuer while co-hosted) |
-| Beta issuer public key | the host, then `/etc/proxenos-agora-beta/` on fsn1 | public | anyone |
+| Beta issuer public key | the host, then `/etc/proxenos-agora-beta/` on the beta relay | public | anyone |
 | PBC App Store Connect API key (beta) | downloaded once → the operator's Mac `~/.proxenos/secrets/` (0600) and `/srv/proxenos-beta/asc.p8` (0600) | plaintext file | the operator; root on the host. **The key id never appears in a committed filename** (the 10.6a transcript leaked one) |
 | PBC Developer ID | CSR in the operator's login keychain → `.p12` (password) → each Mac seat's login keychain (the transport file is deleted after import) → a GitHub secret | keychain / encrypted `.p12` | the operator's sessions; CI's ephemeral keychain |
 | iOS signing certificates | Xcode-managed on the operator's Mac | keychain | the operator |
@@ -247,7 +259,7 @@ first epoch of the re-root is an unusual shape.
 
 | Question | Answer |
 |---|---|
-| What exactly does the approver see? | The re-root's first epoch and its grant re-issue render as **all-new** rows on a fresh baseline: no removals, no tombstones. 0130 changes `not_after` in the member certs the phone signs; today the approval screen likely does not show it (0131 — T3 adds it). |
+| What exactly does the approver see? | The re-root's first epoch and its grant re-issue render as **all-new** rows on a fresh baseline: no removals, no tombstones. 0130 changes `not_after` in the member certs the phone signs; the membership line does not show it today (`ContentView.swift:330-333`, 0131's open item — T3 adds it). Grant cards already show their window (`GrantDiff.swift:507-512`). |
 | Can a compromised composer change what is signed without changing what the approver sees? | No more than today: the rendered rows are computed from the signed bytes (`GrantDiff`, `MembershipDiff`, unchanged). |
 | Diff or inventory? | **Inventory**, for the re-root's first epoch only. Acceptable because N is small (≤ 6 members, ~10 grants) and every member's confirmation words are checked at that member's seat before signing; the runbook says so. Every later epoch is a diff again. |
 | Where does naming come from? | Petnames held on the phone, re-entered on the new root. The beta app shows "Root Beta" and a ring banner (not a SIGNING_FILE), so testers do not confuse the apps. A ceremony signed by a beta root does not verify on production seats. |
@@ -298,20 +310,25 @@ separate structurally: a ring's voucher cannot verify on relays that never
 pinned its issuer.
 
 - **PROD** = {the current issuer key, `entitlement.proxenos.systems`, the
-  fsn1/hel1 agora units, the production app}.
+  production relay set (fsn1; R3 confirms whether any other relay is live),
+  the production app}.
 - **BETA** = {a new issuer key at `/srv/proxenos-beta/issuer.key`;
   `entitlement.beta.proxenos.systems` (`compose.beta.yaml`, compose project
   `entitlementd-beta`, port `127.0.0.1:8651`, its own volume,
   `APPSTORE_ENV=sandbox`, the beta bundle id and product id, the beta ASC
-  key trio); a second agora unit `proxenos-agora-beta` on fsn1 at
-  `fsn1.relay.beta.proxenos.systems` whose `issuer_pubs` lists ONLY the beta
-  public key and whose `root_pub` and boot snapshot come from the beta test
-  mesh; the beta app}.
-- **Seats join a ring by runtime config,** not a build:
-  `[mesh] relay_urls`, `[mesh.entitlement] url`, and
-  `managed_suffixes = ["relay.beta.proxenos.systems"]` (disjoint from the
-  production `relay.proxenos.systems`). The phone is the one place the
-  origin is a build constant.
+  key trio); a beta agora on its own public IP (§Defaults) at a
+  `relay.beta.proxenos.systems` hostname, whose `issuer_pubs` lists ONLY the
+  beta public key and whose `root_pub` and boot snapshot come from the beta
+  test mesh; the beta app}.
+- **Seats reach a ring's entitlement service by runtime config:**
+  `[mesh.entitlement] url` and `managed_suffixes =
+  ["relay.beta.proxenos.systems"]` (disjoint from the production
+  `relay.proxenos.systems`). **Relays are not runtime config:** `[mesh]
+  relay_urls` is bootstrap-only (`crates/proxenos-daemon/src/config.rs:
+  167-173`) — once a snapshot installs, the signed relay ceiling governs. So
+  the beta test mesh reaches the beta relay through a ceremony that names it
+  in its relay set. The phone is the one place the entitlement origin is a
+  build constant.
 - **Testers** get `comp add <hash> --until <≤ 90 days>` on the beta box.
   Sandbox purchases are evidence, and optional for testers.
 - **The production hostname today runs SANDBOX with the throwaway ids** —
@@ -414,7 +431,8 @@ bundle id. The DSA trader declaration is optional now and required at T12.
 
 **W2 — the beta ring, the Mac seats, the rehearsal (~2.5 h, late October,
 after R1–R4 merge).**
-1. OP: DNS for `entitlement.beta` and `fsn1.relay.beta`; the Caddy vhost.
+1. OP: the beta relay's host (its own public IP); DNS for `entitlement.beta`
+   and the beta relay; the Caddy vhost.
    OP + AGENT: `keygen` on the host, `chown 10001`, install `asc.p8`,
    `docker compose -p entitlementd-beta -f compose.beta.yaml up -d`,
    `/healthz`, no `asc_key_rejected` in the log.
@@ -425,12 +443,14 @@ after R1–R4 merge).**
    AGENT records whether the root survives (H2).
 4. **The re-root dress rehearsal runs on the iPad test mesh**
    ([`tools/fleet/test-mesh.md`](../../../tools/fleet/test-mesh.md):
-   frigg, fulla and saga under a throwaway root), which gets the beta relay.
-   Not a second proxd on odin-dev: `selfhost` hard-codes the
-   `systems.proxenos.dogfood` label and the `proxenos-dogfood.service` unit
-   (`tools/selfhost/selfhost:86,95`) and the IPC socket rebinds on
-   `AddrInUse` (`:1182-1185`), so a second instance would hijack the live
-   seat. This answers `future/0067`.
+   frigg, fulla and saga under a throwaway root), whose ceremony names the
+   beta relay in its relay set. Not a second proxd on odin-dev: `selfhost`
+   hard-codes the `systems.proxenos.dogfood` label and the
+   `proxenos-dogfood.service` unit (`tools/selfhost/selfhost:86,95`), and
+   the IPC listener removes and rebinds a socket on `AddrInUse`
+   (`crates/proxenos-ipc/src/listener.rs:423-433`), so a second instance
+   would hijack the live seat. The rehearsal exercises R4's new-root composer
+   path and the two-signing re-root. This answers `future/0067`.
 5. OP + AGENT: purchase → active beta row → voucher 200 under the beta
    `issuer_key_id` → agora-beta admits; the same voucher against production
    fsn1 is refused. If Paid Apps is not Active yet, `comp add` the test root
@@ -461,15 +481,17 @@ Rollback kits staged per seat (the old `root_pub`, snapshot, cert and
 config). OP installs the PBC production app, built from a pushed head the
 record pins, beside the old app if the ids differ. New root; its words and
 hash recorded. AGENT on the production box: `comp add <new_hash> --until
-never` BEFORE any seat moves. OP composes an all-new epoch for every running
-member, **mjolnir included**, carrying the re-issued standing grants (K_U)
-and the phase-7/8 evidence allowances; the phone approves after the words
-are checked at each seat. Seat-by-seat changeover, mac-dev first: stop →
-install the new `root_pub`, snapshot and cert → start → the voucher answers →
-fsn1 creates a slot from the voucher while its configured slot is still the
-old root. Re-enroll Touch ID only if W2 read `key_invalidated`. fsn1 and hel1
-swap `root_pub` and the boot snapshot LAST. The B4 runbook's validation
-section. R5 merges. **Fallback:** if W1 slips past D − 3, a same-root
+never` BEFORE any seat moves. **Signing 1:** OP composes the genesis epoch
+(R4's new-root path) for every running member, **mjolnir included**; the
+phone approves after the words are checked at each seat. Seat-by-seat
+changeover, mac-dev first: stop → install the new `root_pub`, snapshot and
+cert → start → the voucher answers → fsn1 creates a slot from the voucher
+while its configured slot is still the old root. **Signing 2:** the first
+grant set under the new root, new grant ids: the re-issued standing grants
+(K_U), the phase-8 key-holding allowance, and the phase-7 YubiKey allowance
+only under the copy condition in §The re-root. Re-enroll Touch ID only if W2
+read `key_invalidated`. The production relay swaps `root_pub` and its boot
+snapshot LAST. The B4 runbook's validation section. R5 merges. **Fallback:** if W1 slips past D − 3, a same-root
 certs-only re-mint with the old app, and W3 moves to the next cycle.
 
 **W4 — cleanup (~30 min, W3 + 8 days).** `comp remove <old_hash>` (the old
@@ -485,7 +507,7 @@ Each session ≤ 4 commits; kickoffs in `.claude/kickoff-rr-<id>.md`.
 | **R1 ios-ring** | the Beta configuration, schemes and PBC team · the `#if` origin and product ids (monthly removed) · checks 4 and 5 · the mutation harness and its CI lane | One reviewable egress change |
 | **R2 ios-store** | `PrivacyInfo.xcprivacy` (the `UserDefaults` reason `CA92.1`) and `ITSAppUsesNonExemptEncryption = NO` (H6; counsel confirms) · AppIcon and AppIconBeta placeholders in the brand colour (real art is T3's, when the operator supplies it — the asset catalogue holds no PNGs today, H7) · an archive/export and build-number script · 0061 (bind only the newest unfinished transaction per `originalTransactionId`, finish the rest) | Everything a TestFlight upload needs |
 | **R3 ring-kit** | `compose.beta.yaml` and the README runbook · the agora-beta unit template and runbook · the tester notice `docs/beta/README.md` and a seat snippet | Operator-runnable W2 |
-| **R4 reroot** | the re-root runbook (B4-shaped) · the all-new-root composer path and a loopback rehearsal · **0130 → 90 days, its own commit** (a SIGNING_FILE: the body carries check 3's FAIL line) · per-seat kit scripts | Ready before W2's rehearsal |
+| **R4 reroot** | the re-root runbook (B4-shaped, two signings) · the new-root composer path (a genesis epoch the fresh phone can sign, then a first grant set with new grant ids) and a loopback rehearsal · **0130 → 90 days, its own commit** (a SIGNING_FILE: the body carries check 3's FAIL line) · per-seat kit scripts | Ready before W2's rehearsal |
 | **F1 0157** | a time bound on the coordinator dial + a scripted Wi-Fi-drop repro on mac-dev | 0157's cause is unknown: it closes only if the repro passes with the bound |
 | **F2 app session** | 0197 (dead daemon session after a proxd restart) and 0071 (auto-refresh "Off" on a fresh install) | Independent; F2 owns the behaviour, T4 restyles later |
 | **F3 0093** | named egress host groups + a curated default set | Needs the operator's ruling on the default set first |
@@ -504,16 +526,20 @@ wording is re-voiced by the operator from mockups first (the gortyn/6.3
 wording-session pattern). Scope:
 - collapse the restore-reconciliation and recovered-baseline paragraphs
   (`ContentView.swift:176-186, 227-241`; the duplicate in
-  `CeremonyEngine.swift:741-749`) into a three-state baseline-health glyph
+  `CeremonyEngine.swift:740-748`) into a three-state baseline-health glyph
   and one line;
 - the intro (`ContentView.swift:32-37`); the triple "only an all-new
   request…";
 - section headers → icon + count (`GrantDiff.swift:860-877`);
-- `SubscriptionView`'s two paragraphs → a three-way path graphic (Proxenos
-  relay / own relay / LAN-only);
+- `SubscriptionView`'s four text blocks → a three-way path graphic
+  (Proxenos relay / own relay / LAN-only) and one line;
 - one alert style with an icon and code header for the ~2,000 words of
-  `LocalizedError` copy;
-- `not_after` on grant cards (0131's open item);
+  `LocalizedError` copy, spread over eight files of which four are
+  SIGNING_FILES (`Baseline`, `CeremonyEngine`, `CeremonyRequest`,
+  `SecureEnclaveSigner`): pass 1 restyles the alert and leaves those
+  message bodies alone;
+- `not_after` on the membership line (`ContentView.swift:330-333`, not a
+  SIGNING_FILE; 0131's open item — grant cards already show their window);
 - no layout shift: every banner keeps one reserved height.
 
 T3 lands before phase-7's phone-copy commit and does not touch the
@@ -563,21 +589,37 @@ verified at `106b22ac`:
   `pin_wrong`, `pin_blocked`) under the existing `approval_failed` reason. No
   new reason, audit kind (the total stays 60) or wire tag. Two existing pins
   treat `yubikey_piv` and format 2 as unknown and FLIP
-  (`approval_table.rs:381-386`, `enrollment_tests.rs:218-227`). Nothing is
-  appended before the 7.0 spike's GO.
+  (`crates/proxenos-grants/tests/integration/approval_table.rs:382-389`;
+  `crates/proxenos-daemon/src/approval/enrollment_tests.rs:219-225`).
+  Nothing is appended before the 7.0 spike's GO.
 - **PIN entry is the OS prompt** (operator, 2026-10-05). macOS: the Swift
   `proxenos-approval` helper reaches the PIV key through CryptoTokenKit's
   built-in PIV token, and macOS shows its own smart-card PIN dialog; one Mac
-  helper. Windows (8.7): the inbox minidriver and the Microsoft Smart Card
+  helper. Windows (the phase-8 successor): the inbox minidriver and the Microsoft Smart Card
   Key Storage Provider show the Windows PIN prompt. Linux desktops: a
   `notify-send` banner and the OpenSSH askpass convention
   (`ssh-askpass` / `ksshaskpass` / the GNOME prompter, then GnuPG pinentry).
   Headless Linux seats only: a foreground `unlock` terminal session that
-  holds the PIN in RAM. The PIN never reaches proxd and never touches disk;
-  every platform verifies it on the card before `ready`, so a wrong or
-  missing PIN spends nothing.
+  holds the PIN in RAM. The PIN never reaches proxd and never touches disk.
+- **When the PIN is asked, and what a wrong one costs — for the phase-7 PRD
+  to settle.** The helper protocol answers `ready` BEFORE proxd sends the
+  request and the sheet text (`crates/proxenos-daemon/src/approval/
+  runner.rs:7-17`), and the macOS smart-card PIN dialog appears inside the
+  signing call, i.e. after `ready`. So a PIN entered at the OS prompt is
+  entered with the request in view, and a wrong one is an answered ask:
+  `pin_wrong` → `approval_failed`, and the use is spent, as phase-6 spends
+  every admitted ask that reaches the human (a failed Touch ID match
+  included). Before `ready`, nothing is spent: the readiness checks (token
+  present, the slot key unchanged, PIN retries above zero, and on headless
+  seats a running `unlock` session) refuse with their own failure values.
+  The planning design's "verify the PIN before `ready` so a wrong PIN spends
+  nothing" holds only for the headless `unlock` path; it does not survive
+  the OS-prompt ruling, and the PRD states the trade explicitly.
 - **Helpers by kind,** beside the resolved proxd, never from `PATH`, an
-  environment variable or a flag. A new crate and binary `proxenos-factor`
+  environment variable or a flag. On macOS the YubiKey rides the existing
+  Swift `proxenos-approval` helper (no second Mac binary, per the ruling);
+  the planning design's macOS packaging of `proxenos-factor` is withdrawn.
+  A new crate and binary `proxenos-factor`
   serves Linux (and Windows later). New dependencies to flag: `pcsc` and
   `pcsc-sys` (MIT), plus `libpcsclite-dev` on Linux build images. No new
   `unsafe`.
@@ -601,8 +643,10 @@ verified at `106b22ac`:
 
 ## T6 — windows-parity → gortyn/phase-8
 
-Its PRD is written at S0 (kickoff `.claude/kickoff-rr-phase8-prd.md`). The
-first public release carries 8.0–8.4:
+Its PRD is written at S0 (kickoff `.claude/kickoff-rr-phase8-prd.md`).
+**gortyn/phase-8 is 8.0–8.4 and closes there** — a phase moves `main` once,
+so the work after the first public release is a named successor phase,
+numbered when it is planned. The first public release carries:
 - **8.0** mjolnir: `cargo-nextest`, an interactive-session launch, the
   OpenSSH agent service; fold 0132 (rebind the pre-R39 owner `"0"` to the
   real SID on the first owner-only connection, gated on exactly one user),
@@ -615,12 +659,13 @@ first public release carries 8.0–8.4:
   --identity-agent` on Windows.
 - **8.4** the :22 carve-out: Windows host-key and known_hosts defaults, a
   loopback-sshd runbook, the exposure scanner.
-- After the first release: **8.5** the HCS agent door (HvSocket on the
-  guest's port 52007; fold 0090), **8.6** lifting the `.mesh` refusal,
-  **8.7** Windows factors (YubiKey through the Smart Card KSP; Windows Hello
-  only after an H0 spike), each with its own security review.
+- **The successor phase, after the first release** (the planning
+  design's 8.5–8.7): the HCS agent door (HvSocket on the guest's port 52007;
+  fold 0090), lifting the `.mesh` refusal, and Windows factors (YubiKey
+  through the Smart Card KSP; Windows Hello only after an H0 spike), each
+  with its own security review.
 - saga is the Windows CI lane; mjolnir is the live seat, remotely drivable
-  for 8.1–8.6.
+  for everything but the factor touches.
 
 ## T7 — linux-parity
 
@@ -653,9 +698,12 @@ product exists. Not a beta gate; a RELEASE gate (ruled).
 ## T9 — release-engineering
 
 Batches; each one builder session unless marked:
-- **CI hygiene** (S, wave 1, first into `.github/workflows/`): SHA-pin the
-  60 tag-pinned `uses:` (128 total on main; re-count at the session) plus a
-  check that refuses an unpinned one; `cargo-sbom` in the bundle jobs; an
+- **CI hygiene** (S, wave 1, first into `.github/workflows/`): SHA-pin 58
+  of the 60 tag-pinned `uses:` (128 total; re-count at the session) plus a
+  check that refuses an unpinned one. The other 2 are in
+  `claude-code-review.yml`, which a reviewed PR must never edit: they get
+  their own small PR, and the refusing check names that file as an
+  exemption until it lands; `cargo-sbom` in the bundle jobs; an
   MSRV 1.91 job; clippy on the iroh-mesh spike step or a recorded decision
   that `check` suffices; a `cargo-semver-checks` lane on
   `proxenos-credentials`. Never edit `claude-code-review.yml` inside a PR
@@ -688,7 +736,7 @@ Batches; each one builder session unless marked:
   finalization and arming; `<SECURITY_CONTACT>` and private vulnerability
   reporting; trademark and domains; the patent filed-status line;
   OpenTimestamps on release tags; the Software Heritage request; the home
-  re-number; the fsn1/hel1 relay configs (untracked today — consider
+  re-number; the production relay configs (untracked today — consider
   tracking templates).
 
 ## T10 — Android (not gating)
@@ -790,7 +838,7 @@ None of these can be settled from the tree. Each names where it is measured.
 
 | Id | Hypothesis | Measured at |
 |---|---|---|
-| H1 | The personal team registered `systems.proxenos.ProxenosRoot`. | **False** — ruled 2026-10-05 |
+| H1 | The personal team holds an App ID for `systems.proxenos.ProxenosRoot`. | Ruled false by the operator (never registered by hand); but Xcode's automatic signing registers an App ID implicitly on a device build, so W1 checks the personal team's Identifiers page. If the id is there, STOP: the production id is lost to the PBC team and the bundle-id ruling is re-taken (the planning design's `systems.proxenos.root[.beta]` is the fallback) |
 | H2 | Development-signed and TestFlight-signed builds of one team and bundle id share keychain items. | W2 step 3 |
 | H3 | Keychain items survive deleting the app. | W1 (only if the installed app's id equals the new production id) |
 | H4 | TestFlight's renewal cadence differs from the ~5-minute sandbox-tester cadence. | W2 step 5 (0061) |
@@ -850,15 +898,15 @@ straight to main. Nothing merges without the operator's words in session.
 | **1** (2026-10-08 →, six builders) | R1 ios-ring · R3 ring-kit · R4 reroot · T3 ux-phone pass 1 · F2 app session · T9 CI hygiene | W1; the ruling on 0093's default set; the YubiKeys ready |
 | **2** | R2 ios-store · 7.0 spike → 7.1 vocabulary (its phone-copy commit after T3 merges) · 8.0 → 8.1 · T4 ux-desktop × 2 · T7 (a) + (b) · F1 · F3 · T9 advisories | the hardware day; W2 |
 | **3** | 7.2a → 7.2b · 8.2 + 8.4 · T7 (c) + (d) · T9 reproducibility · T9 RFC1918 lint · the T8 PRD session · T9 SMAppService | W3; R5 merges after it |
-| **4** | 7.3 → the phase-7 security review → 7.4 → 7.5 · 8.3 → the phase-8 review (8.1–8.4) · R6 · T3 pass 2 + T4's symbolon vectors · T9 daemon hygiene · T10 · T12 preparation | the 7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
-| **5** (after the first release) | 8.5 · 8.6 · 8.7a · the H0 spike → 8.7b · their security review · the T8 build (RT2-03 first) | mjolnir, attended, for 8.7 |
+| **4** | 7.3 → the phase-7 security review → 7.4 → 7.5 · 8.3 → the phase-8 review (8.1–8.4) · R6 · T3 pass 2 + T4's symbolon vectors · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the 7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
+| **5** (after the first release) | the phase-8 successor: the HCS door · the `.mesh` lift · Windows YubiKey · the H0 spike → Windows Hello · their security review | mjolnir, attended, for the factor touches |
 
 **File-overlap watch.**
 - `crates/proxenos-daemon/src/main.rs`: 7.1 (the helper resolution), 8.1 and
   8.2 (the module gates), T9's daemon hygiene (the memory backend). Small
   textual merges; the daemon hygiene lands last.
-- `ask.rs` and `approval/*`: phase-7 only, until phase-7 merges to main; 8.7
-  after.
+- `ask.rs` and `approval/*`: phase-7 only, until phase-7 merges to main;
+  the phase-8 successor's Windows factors after.
 - `GrantDiff.swift` and `CeremonyEngine.swift` (SIGNING_FILES): T3 lands
   first; phase-7's copy-and-marker commit is written after phase-7 takes main
   by merge.
@@ -889,6 +937,10 @@ with a per-item line here: what shipped, the deviation, and the pinning test
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
    `T_PBC` in the R1, R3 and R4 kickoffs.
 2. Xcode ▸ Devices: read the installed house app's bundle id; record it.
+   Then the PERSONAL team's Certificates, Identifiers & Profiles ▸
+   Identifiers: if `systems.proxenos.ProxenosRoot` (or the `.beta` id) is
+   listed, STOP before step 4 — an App ID never moves between teams, so the
+   bundle-id ruling must be re-taken (H1).
 3. ⚠ Paid Applications agreement, tax and banking (Account Holder).
 4. ⚠ Identifiers: register `systems.proxenos.ProxenosRoot` and
    `systems.proxenos.ProxenosRoot.beta` as explicit App IDs on the PBC team,
