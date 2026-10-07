@@ -1258,6 +1258,14 @@ enrolled):
    MEASURES the drain under a saturated workload on mac-dev (P6-21). An
    explicit `ExitTimeOut` goes into the
    app and selfhost plists only if that measurement comes near the default.
+   *As built (2026-10-07, the gortyn/6.5 close): the default was MEASURED at
+   5 s (`launchctl print` reports `exit timeout = 5`; a TERM-ignoring agent
+   unloaded 5.044 s after a bootout, 12.051 s under `ExitTimeOut` 12), and the
+   live drain took 30.055 s when an exec frame was in flight (M6.5's trial 2,
+   the drain's own 30 s cap). Both plists now set `ExitTimeOut` 50, 1.5 ×
+   30.055 s rounded up to 5 s (`results/M6.5-real-fleet.md`). A bootout that
+   names the plist waits out the grace before it returns, so the app's and
+   selfhost's re-bootstrap needs no wait; a live test pins that.*
    A SIGKILL before the drain ends loses the row, never the ledger's
    fail-closed spend; Q01's recorded-spends lower bound covers it.
    Cancellation bounds the cancellable waits, never `try_spend`, which is
@@ -4158,6 +4166,154 @@ rejected: it delays revocation at teardown.*
     `0153`; the close texts;
     `0.29.0`; `tools/release/verify-close.sh 0.29.0` exits 0.
 
+*Close texts (2026-10-07, gortyn/6.5 — the ceremony, the flagship and the
+close. Collected 2026-10-06 on mac-dev at `106b22ac`, posture `on`, the
+operator present; recorded on sub-PR #520 (`gortyn/6.5-close`) in three
+sessions: S1 the transcripts and `tools/gortyn-m65`, S2 these texts, the
+records, the futures and the launchd item, S3 the bump. Evidence
+[`results/M6.5.jsonl`](results/M6.5.jsonl) and
+[`results/M6.5-real-fleet.md`](results/M6.5-real-fleet.md) (clause 1, with
+clause 2's launchd measurement), [`results/M6-fleet-ops.md`](results/M6-fleet-ops.md)
+(clause 4). The record's rev differs from `106b22ac` only on m65's
+allowlist, comment lines only for the one proto file (`tools/gortyn-m65`'s
+README, "The pin").*
+
+- **P6-25 — the fleet-ops window.** Shipped 2026-10-06 18:09–18:17Z: the
+  phone app first (from `106b22ac`), then the ceremony, epoch 28 → 29 and
+  grant seq 10 → 11, the certs-only re-mint riding along (every `not_after`
+  now 2026-11-05T18:15:22Z). The first allowances were composed by
+  `allowance new`: the finite K_F (4 uses) and the unlimited K_U (`userauth`
+  and SSHSIG `git`) as planned (E1), plus a third, the 1-use K_X expiring at
+  `T_6`, for arm 6 (the 6.5 design's ruling R-A). The demo recipes
+  `touch-flagship` (`prompt`) and `touch-flagship-deny` (`deny`) were
+  registered the night before. Differs from the item in two recorded ways.
+  The factor was carried from 6.1 S2's enrollment, not enrolled in the
+  window, and the selfhost update reported it enrolled. mjolnir received
+  files only, since it runs no proxd; its read-back waits for its next
+  start. What would have refused a wrong set, each observed passing: the
+  expected diff written before the import (whose stop condition was an
+  old-build card), the phone review (MATCH), the offline verify (the
+  manifest against the signed set, field by field: IDENTICAL, 7 records),
+  both running seats' read-back (seq 11, `records_verified 7`, no
+  revocation), and the positive control `pc-1`, which listed K_F with the
+  pointer and served a standing fetch sign. Findings: two card nits
+  (`future/0209`) and the raw-seconds window again (`future/0131`'s note).
+- **P6-26 — the flagship.** Shipped: the nine arms at `on` on mac-dev (AVF),
+  each refused arm's notice read in the guest with `at ≥ T0`. `tools/gortyn-m65`
+  re-derives all 35 attempts of the day to the day's own verdict at fence
+  F: 30 PASS, and the five FAILs the day classified before F
+  (`pf-flagship-1`, `dry-arm9-shared-1`/`-2`, `drain2-A-1`/`-B-1`), none
+  of them a planned arm's final attempt. The finite allowance recorded four
+  `counted true` rows (allowed, `approval_timeout`, `approval_declined`,
+  allowed) and then `budget_exhausted` with no sheet; arms 5a/5b refused
+  `no_matching_grant` with no sheet; arm 8 listed K_F as "may not be
+  available to this sandbox" and refused `prompt_unavailable`. Sheets per
+  scripted session of 8 logins: 8 without the split-key setup, 2 with it; a
+  real `claude -p` session under the setup raised 2 for its 2 pushes; with
+  sharing on, two pushes raised 1 (R2-Q09's documented limit). The demo
+  takes are non-evidence; their sha256 are in the record. Differs from the
+  item in four recorded ways.
+  1. **Arm 6 is "an approval creates no authority"** (R-A): K_X's sheet was
+     up before its window closed, the answer came after it (the row at
+     `T_6` + 4.45 s), and the post-answer check refused `grant_expired` with `approved true` and
+     `counted true`. That is the LIVE half of ADR 0034's criterion 6; the
+     tampered-request half is P6-2's splices (`M6.1.jsonl`).
+  2. **`arm9-claude-1` is graded for real.** The day judged it dump-only, by
+     its terminal row; m65 grades its rows against its own logins (the
+     operator, close S1).
+  3. **The run's departures**, each in the day log and the record: no
+     Bitwarden restore between drain trials 1 and 2; trial 2's first
+     attempt UNSUCCESSFUL (B1 served) and run again as `trial2-2`; the extra
+     checkpoint X1; the rehearsal's stale `drain/CURRENT` defect, fixed in
+     the rig; a bogus `pi-smoke` index line removed at F.
+  4. **The live drain is a limited record** (R-H, the operator, 2026-10-06):
+     every ask's withdrawal row and teardown landed before the store closed
+     (trial 1 complete in 0.305 s; trial 2 in 30.055 s, at the drain's own
+     30 s deadline, with the WARN). B has eight unfinished requests by rows:
+     H + unknown = 8, with H ≥ 1 witnessed for B1 (the operator's
+     close-review ruling, 2026-10-07, CL-Q01). A durable detached verdict
+     does not prove its connection resumed to forward the SIGN, so m65
+     records H 1 and unknown 7 and checks the accepted H ≥ 1 separately.
+     `live_saturated_occupancy = unproved`: the rows cannot show the
+     31 queued asks still queued at the signal. The in-process saturated pin
+     stays the occupancy evidence (P6-21); `future/0210` tracks a live read.
+  The instrument: m65's `--self-test` runs 116 assertions covering the
+  baseline, rejected mutations and outcomes that must remain accepted:
+  the escape table in its README (the 6.5 session design's §6), the close S1
+  Fable lens's additions, the pin's rows, and the close-review checks of
+  index/route completeness, git outcomes, approval fields and the bounded
+  H claim. m65 does not check the harvest's
+  authenticity (no hash-chain fields); the raw archive's sha256 in the
+  record anchors it.
+- **P6-27 — the normative text and the close.** Shipped:
+  - **The invariants delta, as built** (`invariants.md`): §Factor-signed
+    grant plane gains "Runtime approval consumes; it never creates" and its
+    amended bullets (the enforcement entries and the S4 scan, the local
+    door's O6 listing beside the tenant's two reads, the verdict kinds'
+    appended fields and the four factor value sets, the stale window's
+    exception); §Capabilities' tag-28 bullet gains the revocation-lag
+    residual as SC-Q03 corrected it; §Sandboxing gains tag 18 and the
+    refusal-notice bullet; §Control-plane app's launch defaults gain
+    `[approval]`; §Audit & identity says the total stays 60. The relay
+    gate's exclusion set was already LANDED at 6.4a. The `mesh.md` headline
+    and the two `proto/audit_events.proto` comments (`grant_id`'s meaning;
+    call D's exception) landed with it. Differs from the drafted delta in
+    one placement: the appended-field text sits in the verdict-kinds bullet,
+    with a pointer from §Audit & identity. Every test the delta cites
+    resolves (`tracker.mjs cite`).
+  - **ADR 0034 → Accepted**, with a Ratified line naming this record.
+  - **The futures:** notes in `0096`, `0119` (its trigger fired), `0131` (the
+    RENEWED → REPLENISHED → REISSUED history) and `0153`, which is RESOLVED
+    (the operator, S2: a design-input whose design shipped); a note in
+    `0171`, whose own trigger fired; new `0207`–`0210`.
+  - **launchd's grace** (step 8's as-built note). `ExitTimeOut` 50 in the
+    app's and selfhost's plists; the app's stopping commands off the main
+    thread (the Linux twins too). Differs from the close plan's three-part
+    item in one way, by measurement: its part (a), a wait after `bootout`,
+    was not built. A bootout that names the plist already waits out the
+    grace, and the app and selfhost use that form; the race the plan
+    recorded is the service-target form, which neither runs before a
+    bootstrap (the operator, S2). Pinned by
+    `live_bootout_by_plist_path_returns_once_the_old_process_is_gone`
+    (opt-in; the pre-push hook runs it once per macOS build), proved to
+    discriminate by pointing its path arm at the target form, an async
+    launchd (panoptest `discriminate-package` run
+    `20261007-065354Z-27368-000000`: red at "returned with the job still
+    loaded"); the plists by `plist_sets_exit_timeout_50_as_an_integer` (red
+    with a `<string>`, run `20261007-065651Z-36388-000000`) and
+    `tools/selfhost/test-selfhost-plist.sh` (red against the pre-fix
+    selfhost and a `<string>`). The changelog fragment says an existing
+    install keeps 5 s until re-registered. **The prose sweep** (the
+    measured correction of a stated fact; `scripts/prose-grep.sh` for
+    `ExitTimeOut`, `exit timeout`, `SIGKILL`, `launchd` and `20 s` across
+    `crates/ docs/ tools/ app/`, every hit classified): this close's new
+    text (the two launchd modules, selfhost and its table, m65, the
+    records, `invariants.md`, the probe) states the measured 5 s; step 8's
+    "the plist sets no `ExitTimeOut`" is corrected here by its as-built
+    note; the PRD's other hits (P6-21's pin, the 6.4b close text's "No
+    `ExitTimeOut` is proposed", the review's Q11 and R2-Q07 rulings) are
+    dated history, true when written; the day log's 16:03 "launchd's 20 s
+    SIGKILL budget" is corrected in place by its own CORRECTION entry,
+    committed with it. The other `SIGKILL` hits describe sandbox/VMM
+    termination, daemon or CLI crashes, helper/test-harness kills, the
+    fleet-lock's orphan handling, or M4.4's `dirhelper` reset and launchd
+    memory-pressure kill; none states proxd's exit grace. The loopback
+    sshd runbook and script also describe asynchronous **service-target**
+    bootout and its unload poll (`launchctl_job_absent`, D2), consistent with
+    the measured distinction here. Remaining `launchd` hits name service
+    management, socket ownership, inherited resource limits, app lifecycle,
+    those historical probes or identifiers such as `ResolvedLaunchDefaults`;
+    `future/0201` and `hermes-daily.md`'s "launchd restarted it 5 s
+    later" is the respawn after `kickstart -k`, a different interval.
+    The `proxd_restart` comment now distinguishes exit grace from total
+    call duration: the probe's 10.049 s at grace 4 establishes no upper
+    bound. Remaining `20 s` hits are other test/startup/handshake bounds,
+    measured durations or historical hold probes, and lexical matches
+    such as `120 s`, `420 s`, `e20Seats`, hex bytes and "20 served". None
+    adds a current proxd-grace claim. These two prose corrections landed
+    at Codex review; no future was filed.
+  - **`0.29.0`** and `tools/release/verify-close.sh 0.29.0` at S3.
+
 ## Evidence plan
 
 **The order.** Every record is collected on a tree the integration branch's
@@ -4278,6 +4434,10 @@ amendments, and the invariants delta.
 - The flagship → clause 1 (`M6.5`).
 
 ## The invariants delta (drafted 2026-09-29; lands at 6.5, final at close)
+
+*Landed 2026-10-07 at the gortyn/6.5 close: every item below is in
+`docs/architecture/invariants.md` as built, with the `mesh.md` headline and
+the two proto comments; P6-27's close text says where each went.*
 
 *Amended 2026-09-30 by the code-complete security review
 ([`phase-6-code-security-review.md`](phase-6-code-security-review.md): S11,

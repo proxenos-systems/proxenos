@@ -92,3 +92,15 @@ An operator wanting a dollar or energy limit on a live seat; ADR 0034 moving
 to Accepted (its runtime allowances decrement a budget); or a second counted
 class being armed on the fleet, at which point "uses left" stops being
 readable from audit rows by hand.
+
+## ADR 0034 Accepted (the gortyn/phase-6 close, 2026-10-07)
+
+This entry's trigger "ADR 0034 moving to Accepted" fires at this close. gortyn/phase-6 shipped
+finite allowances on the existing `use_count` and an unchanged `try_spend`. It reads RECORDED
+spends from the chain (the `counted = true` rows per grant id): a lower bound, never a balance
+(the PRD's decision 3, Q01, R2-Q08). The flagship's 4-use allowance recorded four counted rows
+(`allowed`, `approval_timeout`, `approval_declined`, `allowed`), then `budget_exhausted` with
+`counted = false`, and `tools/gortyn-m65` counted them from the audit span with its own code:
+this entry's last trigger, "uses left" read by hand. The spent-count read stays here, as the
+phase-6 PRD's §Deferred names it: nothing in the phase needed "uses left" at runtime, and the
+sheet says "uses one use of" an allowance, not how many remain.

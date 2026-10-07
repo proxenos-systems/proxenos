@@ -816,9 +816,12 @@ message GrantAllowedPayload {
   // row, which then says so itself rather than by absence (review F7).
   optional bool human_in_loop = 7;
   // The approval factor, present once proxd has read the helper's `ready`:
-  // the factor was ENGAGED — on this kind the human also approved. One
-  // mapping each (`proxenos_grants::approval`: `FactorKind`, `FactorPolicy`,
-  // `FactorRegistration`), append-only; "" = the factor was not engaged.
+  // the factor was ENGAGED — on this kind the human also approved. The one
+  // exception: a fresh standing allow the spend-last call finds after
+  // readiness carries none, since here they would read as a human's approval
+  // (gortyn/6.4b's call D). One mapping each (`proxenos_grants::approval`:
+  // `FactorKind`, `FactorPolicy`, `FactorRegistration`), append-only; "" = the
+  // factor was not engaged.
   string factor_kind = 8;           // macos_secure_enclave
   string factor_policy = 9;         // biometry_current_set
   string factor_key_fp = 10;        // "sha256:" + 64 lowercase hex of the enrolled SEC1 public key
@@ -872,9 +875,10 @@ message GrantDeniedPayload {
   string factor_registration = 12;
   optional uint64 approval_wait_ms = 13;
   optional uint32 approval_timeout_secs = 14;
-  // The allowance an approval-path refusal spent, or tried to spend (on a
-  // `ledger_unavailable`, possibly spent). `Deny` names no grant elsewhere;
-  // "" = absent.
+  // The record an approval-path refusal spent or tried to spend: the
+  // allowance, or a counted STANDING record whose spend faulted under the
+  // permit (on a `ledger_unavailable`, possibly spent). `Deny` names no grant
+  // elsewhere; "" = absent.
   string grant_id = 15;
   // Whether a FINITE budget was spent — `GrantAllowedPayload.counted`'s
   // meaning, kept: false for an unlimited allowance throughout and for a

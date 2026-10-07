@@ -1,0 +1,57 @@
+# install start 2026-10-05T23:30:43Z
+[0;36m[selfhost][0m downloading proxd-macos-arm64 from branch-bundles.yml run 37386991909 ('gortyn/phase-6' @ 106b22ac67fcc58429fb23370bde91772bfc0eee)...
+[0;33m[selfhost] WARNING:[0m installing an UNATTESTED branch bundle: run 37386991909, branch 'gortyn/phase-6', commit 106b22ac67fcc58429fb23370bde91772bfc0eee — 'selfhost update --from latest' restores an attested main build
+[0;36m[selfhost][0m unpacking proxd-macos-arm64-106b22a.tar.zst...
+[0;36m[selfhost][0m verifying checksums...
+[0;36m[selfhost][0m bundle 106b22a (macos/arm64, version 0.28.2, built 2026-10-05T23:28:55Z)
+/Users/dustin/.proxenos/selfhost/bin/builds/106b22a/proxd: replacing existing signature
+/Users/dustin/.proxenos/selfhost/bin/builds/106b22a/proxenos-approval: replacing existing signature
+[0;36m[selfhost][0m smoke-testing proxd-106b22a on 127.0.0.1:8646 (isolated)...
+[0;36m[selfhost][0m swapped current -> 106b22a; restarting daemon...
+[0;36m[selfhost][0m still waiting for proxd 106b22a (5 s): 2026-10-05T23:31:37.230630Z  INFO proxd: verifying the full audit chain at startup; every entry is re-hashed, so this takes longer as the log grows
+[0;36m[selfhost][0m still waiting for proxd 106b22a (10 s): 2026-10-05T23:31:37.230630Z  INFO proxd: verifying the full audit chain at startup; every entry is re-hashed, so this takes longer as the log grows
+[0;36m[selfhost][0m still waiting for proxd 106b22a (15 s): 2026-10-05T23:31:47.974835Z  WARN sqlx::query: slow statement: execution time exceeded alert threshold summary="SELECT id, sequence, timestamp, …" db.statement="\n\nSELECT id, sequence, timestamp, eve
+[0;36m[selfhost][0m updater installed at /Users/dustin/.proxenos/selfhost/bin/selfhost
+[0;36m[selfhost][0m pruned proxd-cdd25b1a
+[0;32m[selfhost][0m updated 9f1e98f -> 106b22a
+[0;33m[selfhost] WARNING:[0m running an UNPROMOTED build (106b22a); 'selfhost promote' once you trust it, or 'selfhost rollback'.
+[0;36m[selfhost][0m seeded claude-code recipe present
+
+Proxenos self-hosted daemon (/Users/dustin/.proxenos/selfhost)
+  current build : 106b22a
+  provenance    : UNATTESTED branch bundle — branch 'gortyn/phase-6', run 37386991909, commit 106b22ac67fcc58429fb23370bde91772bfc0eee
+  lkg build     : 5de83ef7
+  lkg provenance: built on this seat
+  LaunchAgent   : loaded (systems.proxenos.dogfood)
+  endpoint      : http://127.0.0.1:8645  ->  up (200)
+  backend       : mlx http://127.0.0.1:8000/v1  ->  reachable
+  backend       : lm_studio http://127.0.0.1:1234/v1  ->  unreachable
+  control app   : stopped
+  approval      : helper present (builds/106b22a/proxenos-approval), factor enrolled
+  routable models / aliases:
+    - fleet/code
+    - fleet/deep
+    - fleet/long
+    - local/critic-vllm
+    - local/digest
+    - local/digest-long
+    - local/draft
+    - proxenos/default
+    - proxenos/frontier
+    - proxenos/large
+    - proxenos/mid
+    - proxenos/small
+    - Qwen3-30B-A3B-Instruct-2507-8bit
+    - Qwen3.6-35B-A3B-OptiQ-4bit
+    - gemma-4-E2B-it-assistant-bf16
+    - gemma-4-e2b-it-4bit
+    - gemma-4-e4b-it-4bit
+    - gpt-oss-20b-MXFP4-Q8
+    - Qwen3.8-27B-8bit
+    - Qwen3.8-27B-bf16
+    - Qwen3.8-Flash-Next-oQ4e-mtp
+[0;33m[selfhost] WARNING:[0m current build is an UNATTESTED branch bundle — 'selfhost update --from latest' restores an attested main build.
+[0;33m[selfhost] WARNING:[0m current (106b22a) != lkg (5de83ef7) — running an unpromoted build.
+[0;33m[selfhost] WARNING:[0m lm_studio backend at http://127.0.0.1:1234/v1 reports 'unreachable' — start it for inference to route there.
+exit=0
+# install end 2026-10-05T23:31:51Z

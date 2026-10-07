@@ -56,3 +56,16 @@ A recipe field naming the setup (split transport, or split key with the
 two keys) that `recipe_launch` turns into the workspace's git config and
 tag 17's files, with the flagship's arm-9 session as its test: fetches and
 background clones raise no sheet, and each push raises exactly one.
+
+## The trigger fired: gortyn/6.5 measured both setups (2026-10-06)
+
+The flagship's arm 9 set up the split key BY HAND, as this entry says each operator must: an ssh
+config in the guest's mounted home with one alias per key (`IdentityFile
+/workspace/keys/<key>.pub`, `IdentitiesOnly yes`, `ControlPath none`), the public keys in the
+workspace (tag 17 carries no key file), a push URL naming the write key's alias, and github-2's key
+re-added to GitHub READ-ONLY under its standing grant. Sheets per scripted session of 8 logins:
+**8** without the setup, **2** with it (the pushes; the 6 fetch-class logins went to the read-only
+key). A real `claude -p` session under the setup raised 2 for its 2 pushes and none for its 2
+fetch-class logins.
+With sharing on, two pushes over one connection raised **1** (`results/M6.5-real-fleet.md`). The
+setup works; writing it by hand is still the gap this entry is for.

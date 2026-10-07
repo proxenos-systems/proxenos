@@ -1,0 +1,9 @@
+# quiet-seat pause 2026-10-06T18:04:58Z — operator OK: "1. Yes, go ahead." (vllm-mgr only; 83220 closed by the operator; oMLX/Open WebUI/Codex/app left)
+bootout rc=0
+Exit request sent.
+mux exit rc=0
+## after
+Bad request.
+Could not find service "com.dustin.vllm-mgr" in domain for user gui: 501
+62118  8334 claude
+RESUME after F: launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.dustin.vllm-mgr.plist

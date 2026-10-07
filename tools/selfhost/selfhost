@@ -315,6 +315,10 @@ svc_loaded() {
 }
 
 # Load + start the service (idempotent), writing the definition first.
+# The bootout names the PLIST: that form returns only once the old process
+# is gone (up to ExitTimeOut; measured 2026-10-06, pinned by the app's live
+# launchd test). The service-target form returns at once, and a bootstrap
+# then fails while the old process drains: never switch forms here.
 svc_up() {
     if [ "$OS" = Darwin ]; then
         write_plist
@@ -344,6 +348,8 @@ svc_restart() {
 }
 
 # Stop + unload the service (best-effort: a not-loaded service is not a failure).
+# The service-target fallback returns before the old process exits; nothing
+# bootstraps after it, and svc_up's path-form bootout waits out a draining job.
 svc_down() {
     if [ "$OS" = Darwin ]; then
         launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 \
@@ -368,6 +374,10 @@ TOML
     info "wrote $cfg"
 }
 
+# ExitTimeOut is launchd's grace between SIGTERM and SIGKILL. Its default is
+# 5 s (measured 2026-10-06), and proxd's shutdown drain writes every in-flight
+# approval's row; 50 s is 1.5 x the live drain measured on mac-dev (30.055 s)
+# rounded up to 5 s (M6.5-real-fleet.md; the app's launchd.rs has the same).
 write_plist() {
     mkdir -p "$(dirname "$PLIST")"
     cat >"$PLIST" <<PLIST
@@ -389,6 +399,8 @@ write_plist() {
     <true/>
     <key>ProcessType</key>
     <string>Background</string>
+    <key>ExitTimeOut</key>
+    <integer>50</integer>
     <key>StandardOutPath</key>
     <string>$LOG_DIR/proxd.out.log</string>
     <key>StandardErrorPath</key>

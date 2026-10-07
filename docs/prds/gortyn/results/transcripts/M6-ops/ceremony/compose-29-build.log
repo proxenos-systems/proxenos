@@ -1,0 +1,30 @@
+# compose e29 / seq 11 — 2026-10-06T18:10:20Z; N=1791310172 T_6=1791327600 (2026-10-06T23:00:00Z, 16:00 PDT)
+## tools: worktree 106b22ac67fcc58429fb23370bde91772bfc0eee, dirty 0
+allowance "touch-mac-dev-github-finite-1": ssh-signing, human in loop, 4 uses, window 1791310172 → 1797790465; wrote /Users/dustin/grant-evidence/6-ops/ceremony/grants-1.json (5 record(s)) — compose the ceremony with compose-request --grants /Users/dustin/grant-evidence/6-ops/ceremony/grants-1.json
+allowance "touch-mac-dev-github-unlimited-1": ssh-signing, human in loop, unlimited, window 1791310172 → 1797790465; wrote /Users/dustin/grant-evidence/6-ops/ceremony/grants-2.json (6 record(s)) — compose the ceremony with compose-request --grants /Users/dustin/grant-evidence/6-ops/ceremony/grants-2.json
+allowance "touch-mac-dev-sshsig-expiring-1": ssh-signing, human in loop, 1 uses, window 1791310172 → 1791327600; wrote /Users/dustin/grant-evidence/6-ops/ceremony/grants-seq11.json (7 record(s)) — compose the ceremony with compose-request --grants /Users/dustin/grant-evidence/6-ops/ceremony/grants-seq11.json
+/Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin: epoch 28, 5 installed member(s) (structural decode — the phone's baseline diff is the gate)
+existing: 47a22b92-ecae-4dfc-8e0b-028ea98c47c9 (keys verbatim from the installed cert)
+existing: c41d6486-5f89-4b3e-9e51-357baef8e1da (keys verbatim from the installed cert)
+existing: 605462cd-ae0f-474f-8e31-a2f4e9b9c8c2 (keys verbatim from the installed cert)
+existing: 23ce9d5d-e370-4b66-94c0-76ee83475710 (keys verbatim from the installed cert)
+existing: e1f22cd0-d1a9-400d-96c3-15a3c756f2bf (keys verbatim from the installed cert)
+/Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin: installed grant seq 10, 4 record(s) (structural decode — the phone's floor and the narrow-only parents)
+grants: replace — 7 record(s), installed_seq floor 10, 4 carried id(s) checked narrow-only through mint_compare (an unchanged record passes); revocation is by omission (0 installed id(s) not carried forward)
+wrote /Users/dustin/grant-evidence/6-ops/ceremony/request-29.json (version 5, installed_epoch 28, 5 existing, 0 new, 1 relays, grants replace(7 records), fresh ceremony_id)
+## hashes
+fc97d232785ae6fe301a60ad50dde3900fccfaa9a74244da89099139a9296be1  /Users/dustin/grant-evidence/6-ops/ceremony/grants-1.json
+8083f71ac35e12e2437414510d3c616bc1898edccc4d8305b0401301f41b55e2  /Users/dustin/grant-evidence/6-ops/ceremony/grants-2.json
+48a2f76976dc8f327f77d29c75337d0265822fdad7b367bbd8464fcaabddb155  /Users/dustin/grant-evidence/6-ops/ceremony/grants-seq11.json
+36cd96c9959c350e3ad9ea1f308da7e027258e39f9d1e78654a9bff12c8776ab  /Users/dustin/grant-evidence/6-ops/ceremony/request-29.json
+5ddd079325af79aee1344015f4d2cf36c3526a3220a90df2405c8f3d5d3eb396  /Users/dustin/.proxenos/selfhost/state/mesh/snapshot.bin
+db62cb2586f1bd52b4c44f057f3b71ce56ae4f2a4ab3f485b66d02a1bc9b9c12  /Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+## carried unchanged? (the 4 seq-10 records; list fields as SETS — allowance new re-sorts lists)
+carried: identical (4)
+## the 3 added
+{"binding":{"allow_self_requester":true,"allow_unbound_destination":false,"any_destination":false,"any_user":false,"dest_hostkey_fingerprints":["SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU","SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM","SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"],"key_fingerprints":["SHA256:LVaTK/Hz2AZ/sa6w5Cxz97MGpYyPNIoTPRdUuIOB12U"],"kinds":["userauth"],"requester_device_uuids":[],"sshsig_namespaces":[],"users":["git"]},"class":"ssh-signing","expires_at_unix":1797790465,"grant_id":"touch-mac-dev-github-finite-1","human_in_loop":true,"not_before_unix":1791310172,"seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","subject_user":"656beaca-4a21-4808-9da1-ead65b06bdec","use_count":4}
+{"binding":{"allow_self_requester":true,"allow_unbound_destination":false,"any_destination":false,"any_user":false,"dest_hostkey_fingerprints":["SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU","SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM","SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"],"key_fingerprints":["SHA256:8bDH0KK2lUROXYXr6GKRcNN3hvJFbqqrGCtuiTKJsVY"],"kinds":["sshsig","userauth"],"requester_device_uuids":[],"sshsig_namespaces":["git"],"users":["git"]},"class":"ssh-signing","expires_at_unix":1797790465,"grant_id":"touch-mac-dev-github-unlimited-1","human_in_loop":true,"not_before_unix":1791310172,"seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","subject_user":"656beaca-4a21-4808-9da1-ead65b06bdec"}
+{"binding":{"allow_self_requester":true,"allow_unbound_destination":false,"any_destination":false,"any_user":false,"dest_hostkey_fingerprints":[],"key_fingerprints":["SHA256:bPpsAfqOOqj4lkP/wzsAr287eziEiesrLyoZ6SeDvCc"],"kinds":["sshsig"],"requester_device_uuids":[],"sshsig_namespaces":["git"],"users":[]},"class":"ssh-signing","expires_at_unix":1791327600,"grant_id":"touch-mac-dev-sshsig-expiring-1","human_in_loop":true,"not_before_unix":1791310172,"seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","subject_user":"656beaca-4a21-4808-9da1-ead65b06bdec","use_count":1}
+## request summary
+{"version":5,"installed_epoch":28,"existing":5,"new":0,"relays":[{"name":"fsn1","region":"eu-fsn1","url":"https://fsn1.relay.proxenos.systems"}]}
+{"keys":["installed_seq","op","records"],"installed_seq":10,"records":7}
