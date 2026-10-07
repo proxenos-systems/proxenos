@@ -1,0 +1,302 @@
+# tools/gortyn-m65 — the M6.5 instrument (gortyn/6.5)
+
+The validator for the gortyn/phase-6 close on the real fleet: the 2026-10-06
+fleet-ops day (the epoch-29 ceremony, P6-25, and the flagship, P6-26). The
+day's raw evidence is committed under
+`docs/prds/gortyn/results/transcripts/M6.5/` and `…/M6-ops/`. This tool
+COLLECTS nothing. It re-derives every flagship attempt, plus the session claims
+the close cites, from those transcripts. `tools/evidence` indexes the PRD close
+texts into the record's `criteria[]` (the referenced-record split, as
+`tools/gortyn-m54`).
+
+```
+node tools/gortyn-m65/validate-m65-evidence.mjs --pack <staged tree> <transcripts dir>   # option C, once (close S1)
+node tools/gortyn-m65/validate-m65-evidence.mjs --unpack <transcripts dir> <out dir>    # restore the staged tree, verified
+node tools/gortyn-m65/validate-m65-evidence.mjs --assemble --rev <sha>                  # checks + the derivation keys, for the stub
+node tools/gortyn-m65/validate-m65-evidence.mjs                                         # re-derive and compare with results/M6.5.jsonl
+node tools/gortyn-m65/validate-m65-evidence.mjs --self-test                             # the baseline passes; each escape goes red
+```
+
+Zero-dependency ESM, node ≥ 18 and `git`. Every mode except `--pack` and
+`--self-test` also takes `--transcripts <dir>`. Only the pin reads git history,
+so a shallow clone is an instrument gap (exit 2) for `--assemble` and the
+compare mode. The self-test needs no history: its pin case runs in a throwaway
+repository with every `GIT_*` variable cleared.
+
+## The transcripts (option C)
+
+S0 staged the day's evidence as a 1,852-file tree
+(`~/grant-evidence/6-ops-commit-v5`, built by `M6.5/curation/stage.py`).
+Committing it loose would have added 1,851 files, +55 % on the repo. A tarball
+would have been opaque to grep and diff. So the high-count directories are
+**packed**, one text file each:
+
+| Staged | Committed |
+|---|---|
+| `M6.5/flagship/<attempt>/**` | `M6.5/attempts/<attempt>.json` (35) |
+| `M6.5/checkpoints/<label>/**` | `M6.5/checkpoints/<label>.json` (7) |
+| `M6.5/drain/<trial>/**` | `M6.5/drain/<trial>.json` (4) |
+
+A pack is `{path → {sha256, bytes, text | base64}}`, with one entry per line and
+keys in byte order. Every packed file is UTF-8 text, so each pack greps and
+diffs like the files it holds. Everything else stays loose at its staged path:
+
+- the audit span `audit-span-mac-dev.jsonl`;
+- the ceremony record (`M6-ops/ceremony/`);
+- the rig scripts, the 14 images and `curation/`;
+- the day's notes;
+- `preflight/`, `inference/`, `keys/`, `recipes/`, `quiet-seat/`.
+
+That is 163 files, about 24 MB.
+
+**Where they live.** The transcripts sit in subdirectories, unlike every
+earlier milestone's flat `M5.4-*` names. Nothing that checks the tree assumes
+flat names:
+
+- `tracker.mjs` cites only `CLAUDE.md`, `.claude/rules`, `docs/architecture`
+  and `docs/decisions`;
+- `evidence.mjs validate` lists only the top level of `results/`;
+- the `license` job covers `crates app ios macos spikes`.
+
+**`--unpack`** checks each of the following, and writes nothing if any fails:
+
+- every entry's sha256 and byte count, and that its path is safe;
+- the restored tree against the curation manifest (`M6.5/curation/report.json`
+  `kept`): every file byte-identical, nothing missing, nothing extra;
+- each attempt's own `host/inputs.sha256`.
+
+Three facts shape the `inputs.sha256` check:
+
+- **It is an append log.** `rig/lib.sh:22` writes it at launch, and
+  `rig/run-arm.sh:48` appends a re-hash after rewriting a dry run's ssh config.
+  So the LAST line for a path binds. That explains the five dry arm-9 launches'
+  two `hs/ssh/config` lines.
+- **Its paths are the operator's absolute paths.** Each must name its own
+  attempt.
+- **The `ws/keys/` copies were not committed.** `stage.py` proved them
+  identical to `M6.5/keys/`, which is what they are checked against.
+
+`--pack` refuses a staged tree that is not the manifest's, and proves the round
+trip before writing.
+
+## What it reads, and how it joins
+
+- **The span** is ONE contiguous mac-dev audit read (seq 1262592–1297021). It
+  must cover from the first bookmark + 1 through the final fence with no gap.
+  Rows after the fence are reader overshoot: they are counted and ignored.
+- **Checkpoints** are listed in `checkpoint-index.txt`: P, P2, dry-D2-1, D1,
+  X1, D2, F. A checkpoint is COMPLETE only if all of these hold:
+  - a successful TERM send;
+  - the old instance's `shutdown complete`, after its signal line, in the log
+    slice (a forced exit is not the barrier);
+  - a healthy replacement;
+  - a complete fence discovery read after both the barrier and the
+    replacement's health, at or above the reopened audit's newest row;
+  - all three fence records agreeing.
+
+  The FINAL reconciliation is the last checkpoint (§4.1: F reconciles all).
+  If it is not complete, or if an attempt launched after it, the attempt is
+  INCOMPLETE, never PASS.
+- **An attempt's rows** are the span sliced `(bookmark, final fence]`, filtered
+  to its sandbox (`actor_sandbox` or `payload.sandbox_id`). The slice is never
+  capped at the destroy row or the provisional capture. The archived
+  `host/fenced-<final>/interval.json` must agree: same since and fence,
+  continuity, and `fence − bookmark` rows. The bookmark and sandbox in
+  `meta.txt` must equal `launch-index.txt`'s.
+- **The expected rows per spec** are the day's checker (`rig/check.mjs`),
+  re-implemented rather than imported:
+  - the exact SIGN multiset and grant-verdict multiset (FB-Q31);
+  - the notice predicate (CX-Q14);
+  - the guest file checks;
+  - ruling C's terminal row.
+
+  m65 is stricter in six places, each green on the day's data:
+  1. An ask's `approval_timeout_secs` must be a number.
+  2. No counted inference-egress row is allowed in ANY attempt's slice.
+  3. For arms 5a, 5b and 6, the refused SIGN immediately follows the denial in
+     the sandbox's own rows (§7).
+  4. For arm 6 and arm6-dry, the guest's sign exits ≠ 0 with "agent refused
+     operation", as well as writing no `.sig` (FB-Q22).
+  5. Every arm-9 row with `human_in_loop` carries the factor fields.
+  6. A drain-A's close connections equal its served-identities connections.
+
+  `arm2b` is graded with arm 2's spec (§4.2's "2b — the margin"). The day ran
+  it as `arm2`.
+- **`arm9-claude-1` is graded for real** (operator ruling, close S1). The day
+  ran it in `dump` mode, which checks only the terminal row. m65 derives its
+  expected rows from the run's own `ssh-logins.log`:
+  - one K_U ask under the unlimited allowance per push login;
+  - one standing github-2 sign per fetch-class login;
+  - sheets equal to push logins, and no other logins.
+
+  The inference checks below also apply to it. The table reports it as `(day:
+  dump-only)`.
+- **Guest clocks** map to host wall time only through that launch's own
+  handshake offset interval `[a, b]` (offset = guest − host). A guest stamp `g`
+  is the host interval `[g − b, g − a]`. Host wall/monotonic pairs are compared
+  only with each other.
+
+## The derivation keys
+
+- `transcripts`: file counts and the span's sha256.
+- `harvest`: the span's coverage.
+- `checkpoints`: each checkpoint's completeness and WARN.
+- `attempts`: the verdict table — m65's verdict against the day's, and whether
+  the day's reading was on the final fence.
+- `finite_ledger`.
+- `arm6`.
+- `drain`.
+- `inference`.
+- `code_diff_since_flagship`.
+
+The session claims, as derived:
+
+- **The finite ledger:** every finite-id grant row in the span through F, in
+  order. Exactly 4 `counted true` rows from 4 distinct arm-2/2b/4/7 sandboxes,
+  then arm 3's `budget_exhausted`, `counted false`, and nothing after it. It
+  must agree with D1's archived reading.
+- **Arm 6:**
+  - `T_6`, the go release relative to it, the handshake (10 rounds, RTTs
+    recomputed from the raw monotonic columns, finished by `T_6 − 12 s`);
+  - the exact row and its offset from `T_6`;
+  - `off_plan` for a touch outside `[T_6 + 2, T_6 + 10]`, archived but not
+    gating (FB-Q40).
+- **The drain**, per trial. Every number is re-derived from raw samples:
+  - **the send bracket:** `m_lo`, `m_hi`, `s_lo`, `s_hi`;
+  - **`U_complete`** = `c_seen − m_lo`;
+  - **the exit-poll interval** `[last_live − m_hi, first_gone − m_lo]`, from
+    `polls.tsv`;
+  - **the WARN**, from the log slice between the signal and completion lines;
+  - **UTC intervals** `[C − s_hi, C − s_lo]`, for the completion line, the last
+    A ask row and the last teardown row;
+  - **the A denial-stamp spread**, from the raw row extrema;
+  - **enqueue bounds**, each `supporting` or `inconclusive`.
+
+  UTC ordering is `unavailable` when any wall/monotonic pair moves more than
+  80 ppm × elapsed (the design's ordinary slew) plus the trial's own measured
+  bracket width. The monotonic bound survives a jump. These numbers must agree
+  with the rig's `sigterm.json` to 2 µs.
+- **The drain's other outputs:**
+  - **R-J:** every client's exit-observation interval, with the offset interval
+    and its assumption.
+  - **B:** `H`, `R`, `I` and `unknown`.
+    - `H` is per connection: identities served, no completed SIGN, closed
+      `sandbox_closed` with exactly one request more than completed (the SIGN
+      in flight at teardown).
+    - `H` is also bounded by the verdicts the pre-send read saw and by the
+      loops that ended on agent failure after the signal.
+    - Coverage is `full`, `partial`, `none` or `inconclusive` (CX-Q27).
+  - **Constants:** `live_saturated_occupancy`, `door_occupancy` and
+    `exit_lower_bound` are ALWAYS `unproved`/`unavailable` (R-H, CX-Q26/28).
+  - **E3** uses trial 1's `U_complete` (> 15 s ⇒ `ceil5(1.5 × U)`). Trial 2's
+    interval is set against launchd's measured default, read from
+    `day/rulings.md`'s correction. `exit_timeout_from_trial2_s` is the close's
+    `ExitTimeOut`.
+- **Inference**, per `inference/<dir>`:
+  - the attempt is attributed by the decoded `sandbox:` field;
+  - **the before-call gate:** the snapshot is unchanged since the preflight;
+    exactly one alias is the `model_override`; every RESOLVABLE alias (the
+    override, or one named like a model id) has `allow_hosted false`;
+  - **the registry** is unchanged across the launch;
+  - **the route rows:** decoded with m65's own pinned protobuf decoder (ruling
+    D), they are exactly the sandbox's `route.decided` rows in the span by seq
+    and payload length, and each target is in the pre-call target set
+    (CX-Q29);
+  - **the decoder** agrees with the day's `pbstr.py` decode.
+
+## Verdicts
+
+Each check has a kind:
+
+- **evidence:** red makes an attempt INCOMPLETE, or the whole run UNDETERMINED
+  when it is a session check.
+- **verdict:** red makes its attempts FAIL.
+- **claim:** what the record may claim. Red makes the run FAIL.
+
+The claims include that every attempt re-derives the day's F verdict, and that
+the non-PASS set is exactly the day's five classified failures (`day/rulings.md`
+16:01):
+
+- `pf-flagship-1`;
+- `dry-arm9-shared-1` and `-2`;
+- `drain2-A-1` and `-B-1`.
+
+## The pin
+
+The flagship ran on `106b22ac`. `git diff --name-only 106b22ac <rev>` must name
+only these paths:
+
+| Allowed | Why |
+|---|---|
+| `docs/**` | records, close texts, futures, the transcripts |
+| `tools/gortyn-m65/**` | this tool |
+| `.gitattributes` | S1's `linguist-generated` line for the transcripts |
+| `app/src-tauri/src/launchd.rs` | S2's item 3: the bootout wait, `ExitTimeOut` 50 |
+| `tools/selfhost/selfhost` | S2's item 3, the selfhost side |
+| `changelog.d/<fragment>` | S2's item 3 disclosure |
+
+`.gitattributes` is not in the kickoff's list: it is S1's own commit, and it
+is not code. If S2's item 3(b) or its discriminating test has to touch another
+file, that file joins this list in the same change, with its reason.
+
+## The escape table
+
+Each design §6 escape is a `--self-test` mutation on a copy. "Red" means the
+named check fails. For a claim limit, it means the derivation refuses the
+inflated claim. Deletions replace a row with a neutral one, so contiguity
+holds and the intended check is the one that fires.
+
+| §6 escape | Check | Self-test |
+|---|---|---|
+| truncated harvest: fence not reached / a gap | `harvest.span_reaches_the_final_fence` / `harvest.span_has_no_gap` | H1, H2 |
+| a hidden extra SIGN, or a 5th finite `counted true`, in the dropped suffix | the attempt's `sign_rows_exact` / `finite_ledger.four_counted_then_exhausted`, and the fence check when the suffix is dropped | H3 ×2, F1 ×2 |
+| a missing SIGN row for arms 5/6 | `attempt.arm5a-1/arm6-1.sign_rows_exact` | S1 ×2 |
+| a stale notice for a second refusal | `attempt.arm5a-1.notice` | S2 |
+| a row from another sandbox, `advisory true`, a peer | `sign_rows_exact` (and a foreign row stays foreign), `rows_scoped` | S3 ×2, S4, S5 |
+| A close `eof`; 31/33 closes; duplicate id; `requests != 2` | `attempt.drain1-A-1.connection_accounting` | D1, D5 ×4 |
+| 31 queued rows with wait ≈ 0 (CX-Q16) | `drain.trial1-1.A_queued_waits_at_least_1s` | D2 |
+| an `approval_timeout` row; a broken 1/31 split | `no_approval_timeout`; `withdrawals_1_and_31` | D3, D4 |
+| a definitely pre-signal guest exit | `drain.trial1-1.A_no_definitely_pre_signal_exit` | D6 |
+| a held B SIGN without a pre-send durable observation | `drain.trial1-1.B_full_coverage` (H 7, unknown 1, inconclusive) | D7 |
+| enqueue 1 / withdrawal 15 / signal 20 / rows 20.01 never proves saturation | `live_saturated_occupancy` stays `unproved` | C1 |
+| enqueue 18 / withdrawal 20 / stamp 23 is inconclusive, not a failure | `enqueue_bounds.inconclusive`, attempt still PASS | C2 |
+| 80 ppm over 75 s (6 ms) is a diagnostic | UTC stays `usable` | C3 |
+| a clock jump invalidates UTC ordering | `drain.trial1-1.utc_ordering_usable` (U_complete kept) | C4 |
+| the A spread equals the raw extrema | the spread with stamps out of seq order | C5 |
+| fence overshoot PASSes; a missing in-fence row FAILs | overshoot ignored / `harvest.span_has_no_gap` | H4, H2 |
+| a late extra signing verdict before the checkpoint | `attempt.arm2-1.grant_verdicts_exact` | P1 |
+| missing evidence, forced exit, pre-barrier fence, arm 6 on D2's fence | arm 6 INCOMPLETE | P2–P5 |
+| a hosted resolvable alias; a changed snapshot; an unresolvable hosted alias PASSes | `inference.*.gate_before_call`, `…registry_unchanged_across_the_launch` | I1–I4 |
+| counted hosted failover is never unspent | `attempt.arm9-claude-1.no_counted_inference_egress` | I5 |
+| a changed route target, same resolution and pool (CX-Q29) | `inference.inf-check-1.route_targets_are_pre_call_targets` | I6 |
+| a 10 s sampling delay + completion at 16 s keeps `[6,16]` and E3 ≥ 16 | `complete_log_utc_s`, `e3` | T1 |
+| a post-signal row inside the bracket is not early; one before it is | `drain.trial1-1.A_no_definitely_early_withdrawal` | T2 ×2 |
+| missing send/completion evidence makes E3 incomplete | `drain.e3_complete` | T3 |
+| nine fast rounds and one 8 s round must prevent `go` | `arm6.arm6-1.timing_precondition` | A1 |
+| any `go` before `T_6 − 10 s` | `arm6.arm6-1.go_not_before_the_lead` | A2 |
+| an off-plan touch with the exact row PASSes; early (served) or late (timeout) FAILs | `off_plan`; `grant_verdicts_exact` | A3, A4, A5 |
+| arm 6 served: `.sig`, `grant.allowed`, approved absent, counted false, another reason | `guest_no_signature`; `grant_verdicts_exact` | A6 ×5 |
+| 31 A identities, or a lone sheet, before B | `drain.trial1-1.A_identities_before_B` | B1, B2 |
+| 1 held + 7 refused is PARTIAL; H = 0; 7 identities-blocked | the B classification | B3, B4, B5 |
+| B at 180000 ms, in either trial | `drain.trial{1-1,2-2}.B_schedule` | B6 ×2 |
+| a 45 s park deadline against a 60 s preamble is a rig miss | `drain.trial1-1.B_schedule` ("rig miss, not a daemon failure") | B7 |
+| an ask row without factor fields; the sharing master absent | `asks_carry_factor_fields`; `guest.check.stderr` | N1, N2 |
+| (arm9-claude, ruling S1) a sheet beyond its push logins | `attempt.arm9-claude-1.sheets_equal_push_logins` | N3 |
+| R-J: offset `[-1,+1]`, sample 19.1 vs signal 20 certifies no exit lower bound | `exit_lower_bound` stays `unavailable`, not disqualified | R1 |
+| a delayed exit sample is not lifetime; liveness is not occupancy | `door_occupancy` stays `unproved` | R2 |
+| the pack round trip: a flipped byte, a dropped/added file, a wrong `inputs.sha256` | `transcripts.*` | K1–K3, K4 |
+| a code change after the flagship | `pin.only_allowlisted_paths_since_the_flagship` | Z0, Z1 ×4 |
+
+The sampler has no gating mutation: it is advisory (§4.1).
+
+## Not checked here
+
+- **The operator's sightings and screenshots**, `operator-notes.txt` and the
+  phone screens. They are witnesses, not machine-checkable rows.
+- **The demo takes.** They are non-evidence and were not committed. F's
+  reconciliation covered them on the day.
+- **Per-loop attribution of B's held SIGNs to grant verdicts.** Verdicts carry
+  no connection id. `H` is a per-connection count bounded by the aggregate
+  evidence, never a per-loop join.
+- **Loops 2–8's Bitwarden prompts.** They are not individually witnessed. B1's
+  isolated observation anchors at least one hold.
