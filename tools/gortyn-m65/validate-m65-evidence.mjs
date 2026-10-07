@@ -922,17 +922,17 @@ export function derive(I, opts = {}) {
     const durable = bStanding.filter((r) => presentIds.has(`${r.id}/${r.sequence}`));
     const bConns = [...new Set(x.B.ids.filter((r) => r.payload.outcome === "served").map((r) => r.payload.connection_id))];
     const completedOn = (k) => x.B.mine.filter((r) => r.event_kind === "agent.request" && r.payload.connection_id === k);
-    // A held forward, per connection: identities served, no completed SIGN,
+    // An unfinished request, per connection: identities served, no completed SIGN,
     // closed sandbox_closed with exactly one request more than completed —
-    // the SIGN still in flight at teardown. That reading is the code's, at
+    // a request still in flight at teardown. At
     // 106b22ac: the close's `requests` counts a request when its frame is
     // parsed (agent.rs:422); the request row is written only after the
     // upstream reply, and a stop mid-forward drops it with the close
-    // `sandbox_closed` (agent.rs:13-27, :289-304); after a standing `Sign`
-    // verdict the next await is the upstream round trip (agent.rs:546-552).
-    // No verdict is joined to a connection: H is bounded by the COUNT of
-    // pre-send-durable verdicts.
-    const heldConns = bConns.filter((k) => {
+    // `sandbox_closed` (agent.rs:13-27, :289-304). The detached verdict can
+    // be durable before its JoinHandle wakes the connection (signing.rs:506-570);
+    // cancellation then wins before any upstream forward. Rows alone therefore
+    // cannot turn these into held upstream SIGNs (operator ruling CL-Q01).
+    const unfinishedConns = bConns.filter((k) => {
       const close = x.B.closes.find((r) => r.payload.connection_id === k), done = completedOn(k);
       return close && close.payload.reason === "sandbox_closed" && !done.some((r) => r.payload.message_type === SIGN) && close.payload.requests === done.length + 1;
     });
@@ -945,20 +945,26 @@ export function derive(I, opts = {}) {
     const offB = /offset_interval=\[([-0-9.]+),([-0-9.]+)\]/.exec(T(`M6.5/flagship/${aB}/host/handshake.tsv`) ?? "");
     const teardownLoops = loops.filter((k) => !k.missing && k.rc !== 0 && k.agentFailure && offB && !jump && k.end - Number(offB[1]) >= sig.s_lo);
     const cand = bStanding.length - R.length;
-    const H = Math.max(0, Math.min(cand, durable.length, heldConns.length, teardownLoops.length));
+    const unfinished = Math.max(0, Math.min(cand, durable.length, unfinishedConns.length, teardownLoops.length));
+    const heldWitness = ev.find((e) => /B1 held >= 2 s \(connection ([^)]+)\)/.test(e.msg));
+    const witnessedConnection = /\(connection ([^)]+)\)/.exec(heldWitness?.msg ?? "")?.[1];
+    // The rig asks for y only while both prompts are up. The script's earlier
+    // "held >= 2 s" line alone is not an operator sighting.
+    const promptWitnessed = !!heldWitness && unfinishedConns.includes(witnessedConnection)
+      && ev.some((e) => /^operator confirmed: y /.test(e.msg) && e.mono >= heldWitness.mono && e.mono <= sig.m_lo);
+    const H = Math.min(unfinished, promptWitnessed ? 1 : 0);
     const I0 = DRAIN.b_loops - bStanding.length, unknown = cand - H;
     rec.standing = {
-      standing_verdicts: bStanding.length, presend_durable: durable.length, held_connections: heldConns.length, teardown_loops: teardownLoops.length,
+      standing_verdicts: bStanding.length, presend_durable: durable.length, unfinished_connections: unfinishedConns.length,
+      teardown_loops: teardownLoops.length, unfinished_requests: unfinished,
       H, R: R.length, I: I0, unknown, H_plus_unknown: H + unknown,
       coverage: H === DRAIN.b_loops ? "full" : unknown > 0 ? "inconclusive" : H === 0 ? "none" : "partial",
-      // §4.3 also lists "held prompt at the signal" per hold; the rig
-      // witnessed only B1's (Bitwarden shows one prompt), so H rests on the
-      // rows above, and this says how many holds a prompt witness covers.
-      prompt_witnessed: ev.some((e) => /B1 held >= 2 s/.test(e.msg)) ? 1 : 0,
+      prompt_witnessed: promptWitnessed ? 1 : 0,
     };
     add(id("B_reconciles"), loops.every((k) => !k.missing) && H + unknown + R.length + I0 === DRAIN.b_loops && !x.B.signs.some((r) => r.payload.outcome === "served")
       && !x.B.verdicts.some((r) => r.payload.human_in_loop === true), JSON.stringify(rec.standing), "verdict", [aB]);
-    add(id("B_full_coverage"), rec.standing.coverage === "full", JSON.stringify(rec.standing), "claim");
+    add(id("B_full_row_coverage"), unfinished === DRAIN.b_loops, JSON.stringify(rec.standing), "claim");
+    add(id("B_witnessed_hold"), H >= 1, "R-I accepts at least one witnessed hold; CL-Q01 leaves the others unknown", "claim");
     // the walls and park deadlines (FB-Q38/41)
     const sched = {};
     for (const [side, at, goRe] of [["A", aA, /park "\$W\/hs\/go-A" \$\(\(_s0 \+ (\d+)\)\)/], ["B", aB, /park "\$W\/hs\/go-B1" \$\(\(_s0 \+ (\d+)\)\)/]]) {
@@ -1172,8 +1178,8 @@ function selfTest(dir) {
   red("D5 a close with requests != 2", `attempt.${A1}.connection_accounting`, (m) => setRow(m, aCloses[2].sequence, (r) => { r.payload.requests = 3; }));
   const off1 = base.files.get(`M6.5/flagship/${A1}/host/handshake.tsv`).match(/offset_interval=\[([-0-9.]+),([-0-9.]+)\]/).slice(1).map(Number);
   red("D6 a definitely pre-signal guest exit", `drain.${t1}.A_no_definitely_pre_signal_exit`, (m) => text(m, `M6.5/flagship/${A1}/ws/out/client-5.log`, (s) => s.replace(/exit_seen=[0-9.]+/, `exit_seen=${(s1.s_lo - 2 + off1[0]).toFixed(9)}`)));
-  red("D7 a purported held B SIGN without a pre-send durable observation", `drain.${t1}.B_full_coverage`, (m) => json(m, `M6.5/drain/${t1}/pre-send-B-grants.json`, (o) => o.slice(1)),
-    (r) => { const B = r.derivation.drain.trials.find((x) => x.trial === t1).standing; return B.H === 7 && B.unknown === 1 && B.coverage === "inconclusive"; });
+  red("D7 an unfinished B request without a pre-send durable observation", `drain.${t1}.B_full_row_coverage`, (m) => json(m, `M6.5/drain/${t1}/pre-send-B-grants.json`, (o) => o.slice(1)),
+    (r) => { const B = r.derivation.drain.trials.find((x) => x.trial === t1).standing; return B.H === 1 && B.unknown === 7 && B.unfinished_requests === 7 && B.coverage === "inconclusive"; });
 
   // --- the drain's claim limits (§6 bullet 4) ---
   holds("C1 (declared, not derived) enqueue 1 / withdrawal 15 / signal 20 / rows 20.01 / sandbox_closed everywhere: occupancy stays `unproved`", (m) => {
@@ -1301,6 +1307,10 @@ function selfTest(dir) {
       payload: { message_type: SIGN, outcome: "refused", reason: "upstream_failed", detail: "upstream_refused", key_fingerprint: "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY", connection_id: k, sandbox_id: sbx(B1), sign_kind: "userauth", advisory_denial: "", peer_device_uuid: "" } }));
   });
   const Bof = (r) => r.derivation.drain.trials.find((x) => x.trial === t1).standing;
+  holds("B8 eight unfinished requests certify only the one witnessed upstream hold (CL-Q01)", () => {},
+    (r) => { const B = Bof(r); return r.verdict === "PASS" && B.H === 1 && B.unknown === 7 && B.unfinished_requests === 8 && B.coverage === "inconclusive"; });
+  red("B9 no operator confirmation cannot certify a prompt from rows", `drain.${t1}.B_witnessed_hold`, (m) => text(m, `M6.5/drain/${t1}/events.txt`, (s) => s.split("\n").filter((l) => !l.includes("operator confirmed:")).join("\n")),
+    (r) => Bof(r).H === 0 && Bof(r).unknown === 8);
   holds("B3 one held B1 plus seven upstream_refused SIGNs: a PARTIAL workload, not a daemon failure or eight holds", (m) => refuse(m, bConns.slice(1)),
     (r) => { const B = Bof(r); return B.H === 1 && B.R === 7 && B.coverage === "partial" && verdictOf(r, B1) === "PASS"; });
   holds("B4 H = 0 shows no R-F hold", (m) => refuse(m, bConns), (r) => Bof(r).H === 0 && Bof(r).coverage === "none");

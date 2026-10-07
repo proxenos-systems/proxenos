@@ -218,23 +218,24 @@ The session claims, as derived:
   - **R-J:** every client's exit-observation interval, with the offset interval
     and its assumption.
   - **B** (`standing`): `H`, `R`, `I` and `unknown`.
-    - `H` is per connection: identities served, no completed SIGN, closed
+    - Unfinished requests are counted per connection: identities served, no completed SIGN, closed
       `sandbox_closed` with exactly one request more than completed (the SIGN
       in flight at teardown).
-    - `H` is also bounded by the verdicts the pre-send read saw and by the
+    - That count is also bounded by the verdicts the pre-send read saw and by the
       loops that ended on agent failure after the signal.
-    - That per-connection reading is the code's, at `106b22ac`, not an
-      inference from the data. The close's `requests` counts a request when
-      its frame is parsed (`agent.rs:422`). The request row is written only
-      after the upstream reply, and a stop mid-forward drops it with the close
-      `sandbox_closed` (`agent.rs:13-27`, `:289-304`). After a standing `Sign`
-      verdict, the next await is the upstream round trip
-      (`agent.rs:546-552`).
-    - No verdict is joined to a connection; the verdicts bound `H` only by
-      count.
-    - §4.3's "held prompt at the signal" is witnessed for B1 only
-      (`prompt_witnessed: 1`). So `H` rests on the rows, and the day's own
-      reading was "H + unknown".
+    - At `106b22ac`, `requests` increments at parse (`agent.rs:422`). A
+      detached task writes the verdict before the connection receives its
+      result (`grants/signing.rs:506–570`); cancellation can win before that
+      connection resumes (`agent.rs:289–292`), without forwarding a SIGN.
+      Thus these rows prove unfinished work, not eight upstream holds.
+    - No verdict is joined to a connection; the verdicts bound unfinished
+      requests only by count. The separately identified B1 connection and
+      the operator's pre-signal confirmation witness one prompt. The rig's
+      earlier scripted "held >= 2 s" line alone is not a prompt witness.
+    - By the operator's close-review ruling (2026-10-07, CL-Q01), `H = 1`,
+      `unknown = 7`, and `H + unknown = 8` in each trial. R-I's accepted
+      `H >= 1` and the eight unfinished requests are checked separately;
+      full upstream-hold coverage is not claimed.
     - Coverage is `full`, `partial`, `none` or `inconclusive` (CX-Q27).
   - **Constants:** `live_saturated_occupancy`, `door_occupancy` and
     `exit_lower_bound` are ALWAYS `unproved`/`unavailable` (R-H, CX-Q26/28).
@@ -317,7 +318,7 @@ holds and the intended check is the one that fires.
 | 31 queued rows with wait ≈ 0 (CX-Q16) | `drain.trial1-1.A_queued_waits_at_least_1s` | D2 |
 | an `approval_timeout` row; a broken 1/31 split | `no_approval_timeout`; `withdrawals_1_and_31` | D3, D4 |
 | a definitely pre-signal guest exit | `drain.trial1-1.A_no_definitely_pre_signal_exit` | D6 |
-| a held B SIGN without a pre-send durable observation | `drain.trial1-1.B_full_coverage` (H 7, unknown 1, inconclusive) | D7 |
+| an unfinished B request without a pre-send durable observation | `drain.trial1-1.B_full_row_coverage` (7 supported unfinished requests; H 1, unknown 7) | D7 |
 | enqueue 1 / withdrawal 15 / signal 20 / rows 20.01 never proves saturation | `live_saturated_occupancy` stays `unproved`: **declared, not derived**; m65 never computes occupancy, so nothing can make it pass | C1 |
 | enqueue 18 / withdrawal 20 / stamp 23 is inconclusive, not a failure | `enqueue_bounds.inconclusive`, attempt still PASS | C2 |
 | 80 ppm over 75 s (6 ms) is a diagnostic | UTC stays `usable` | C3 |
@@ -340,6 +341,7 @@ holds and the intended check is the one that fires.
 | missing/negative/fractional wait; a partially populated queued factor; a decline marked approved; a counted unlimited ask; invalid factor values | `grant_verdicts_exact`; `withdrawals_1_and_31` | E1–E5 |
 | 31 A identities, or a lone sheet, before B | `drain.trial1-1.A_identities_before_B` | B1, B2 |
 | 1 held + 7 refused is PARTIAL; H = 0; 7 identities-blocked | the B classification | B3, B4, B5 |
+| eight unfinished requests never certify eight upstream holds; missing operator confirmation proves no prompt | `H = 1`, `unknown = 7`; `drain.trial1-1.B_witnessed_hold` | B8, B9 |
 | B at 180000 ms, in either trial | `drain.trial{1-1,2-2}.B_schedule` | B6 ×2 |
 | a 45 s park deadline against a 60 s preamble is a rig miss | `drain.trial1-1.B_schedule` ("rig miss, not a daemon failure") | B7 |
 | an ask row without factor fields; the sharing master absent | `asks_carry_factor_fields`; `guest.check.stderr` | N1, N2 |
@@ -369,8 +371,8 @@ The sampler has no gating mutation: it is advisory (§4.1).
   phone screens. They are witnesses, not machine-checkable rows.
 - **The demo takes.** They are non-evidence and were not committed. F's
   reconciliation covered them on the day.
-- **Per-loop attribution of B's held SIGNs to grant verdicts.** Verdicts carry
-  no connection id. `H` is a per-connection count bounded by the aggregate
-  evidence, never a per-loop join.
+- **Per-loop attribution of B's unfinished SIGNs to grant verdicts.** Verdicts
+  carry no connection id. The unfinished-request count is bounded by aggregate
+  evidence, never a per-loop join or proof of an upstream hold.
 - **Loops 2–8's Bitwarden prompts.** They are not individually witnessed. B1's
   isolated observation anchors at least one hold.

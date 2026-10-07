@@ -4229,15 +4229,20 @@ README, "The pin").*
   4. **The live drain is a limited record** (R-H, the operator, 2026-10-06):
      every ask's withdrawal row and teardown landed before the store closed
      (trial 1 complete in 0.305 s; trial 2 in 30.055 s, at the drain's own
-     30 s deadline, with the WARN), and B's eight standing signs were all
-     held at the signal by rows (H = 8; a held PROMPT witnessed for B1
-     only). `live_saturated_occupancy = unproved`: the rows cannot show the
+     30 s deadline, with the WARN). B has eight unfinished requests by rows:
+     H + unknown = 8, with H ≥ 1 witnessed for B1 (the operator's
+     close-review ruling, 2026-10-07, CL-Q01). A durable detached verdict
+     does not prove its connection resumed to forward the SIGN, so m65
+     records H 1 and unknown 7 and checks the accepted H ≥ 1 separately.
+     `live_saturated_occupancy = unproved`: the rows cannot show the
      31 queued asks still queued at the signal. The in-process saturated pin
      stays the occupancy evidence (P6-21); `future/0210` tracks a live read.
-  The instrument: m65's `--self-test` runs 93 checks, every one of which
-  passes on the committed transcripts while each mutation turns its named
-  check red: the escape table in its README (the 6.5 session design's §6),
-  the close S1 Fable lens's four additions, and the pin's rows. m65 does not check the harvest's
+  The instrument: m65's `--self-test` runs 116 assertions covering the
+  baseline, rejected mutations and outcomes that must remain accepted:
+  the escape table in its README (the 6.5 session design's §6), the close S1
+  Fable lens's additions, the pin's rows, and the close-review checks of
+  index/route completeness, git outcomes, approval fields and the bounded
+  H claim. m65 does not check the harvest's
   authenticity (no hash-chain fields); the raw archive's sha256 in the
   record anchors it.
 - **P6-27 — the normative text and the close.** Shipped:
