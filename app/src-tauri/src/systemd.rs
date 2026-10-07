@@ -408,15 +408,22 @@ pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
     })
 }
 
-/// Turn launch-at-login on or off; resolves to the new status.
+/// Turn launch-at-login on or off; resolves to the new status. Async, with
+/// the work on a blocking thread: a sync command runs on the main thread,
+/// and `systemctl` waits out the old daemon's shutdown drain (launchd.rs
+/// twin).
 #[tauri::command]
-pub fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppError> {
-    if enabled {
-        enable()?;
-    } else {
-        disable()?;
-    }
-    launch_agent_status()
+pub async fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if enabled {
+            enable()?;
+        } else {
+            disable()?;
+        }
+        launch_agent_status()
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("launch-at-login task: {e}")))?
 }
 
 /// Parse a `MAJOR.MINOR.PATCH` version (the workspace's `proxd --version` form)
@@ -472,19 +479,24 @@ pub fn proxd_refresh_status(
 /// unit at the resolved path + restart). Refuses for an externally-managed
 /// `proxd` — the app never overrides an operator-provided binary (decision 3).
 /// A restart drops live sessions, so this is operator-initiated (an offer), not
-/// automatic.
+/// automatic. The restart waits out the old daemon's drain, so the work runs on
+/// a blocking thread, never the main one.
 #[tauri::command]
-pub fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
-    let (proxd, is_bundled) = resolve_proxd()
-        .ok_or_else(|| AppError::local("unavailable", "no proxd resolved to refresh"))?;
-    if !is_bundled {
-        return Err(AppError::local(
-            "unavailable",
-            "proxd is externally managed; refresh skipped (the app defers to it)",
-        ));
-    }
-    deploy_unit(&proxd, is_bundled, true)?;
-    launch_agent_status()
+pub async fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let (proxd, is_bundled) = resolve_proxd()
+            .ok_or_else(|| AppError::local("unavailable", "no proxd resolved to refresh"))?;
+        if !is_bundled {
+            return Err(AppError::local(
+                "unavailable",
+                "proxd is externally managed; refresh skipped (the app defers to it)",
+            ));
+        }
+        deploy_unit(&proxd, is_bundled, true)?;
+        launch_agent_status()
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("refresh task: {e}")))?
 }
 
 /// byzantion/6.3: bounce the user-service daemon so a staged
@@ -492,18 +504,23 @@ pub fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
 /// launchd.rs `kickstart -k` twin. No redeploy/version logic (that's
 /// `proxd_refresh`); a plain `systemctl --user restart`. Refuses when
 /// systemd doesn't manage the daemon here (no unit installed); the UI
-/// degrades to a "restart manually" hint.
+/// degrades to a "restart manually" hint. `systemctl restart` waits out the
+/// old daemon's drain, so the work runs on a blocking thread.
 #[tauri::command]
-pub fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
-    if !unit_path()?.exists() {
-        return Err(AppError::local(
-            "unavailable",
-            "the daemon isn't running as the user service — restart it manually",
-        ));
-    }
-    systemctl(&["restart", UNIT_NAME])
-        .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))?;
-    launch_agent_status()
+pub async fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(|| {
+        if !unit_path()?.exists() {
+            return Err(AppError::local(
+                "unavailable",
+                "the daemon isn't running as the user service — restart it manually",
+            ));
+        }
+        systemctl(&["restart", UNIT_NAME])
+            .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))?;
+        launch_agent_status()
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("restart task: {e}")))?
 }
 
 #[cfg(test)]

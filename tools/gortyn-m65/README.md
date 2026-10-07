@@ -267,13 +267,22 @@ only these paths:
 | `docs/**` | records, close texts, futures, the transcripts |
 | `tools/gortyn-m65/**` | this tool |
 | `.gitattributes` | S1's `linguist-generated` line for the transcripts |
-| `app/src-tauri/src/launchd.rs` | S2's item 3: the bootout wait, `ExitTimeOut` 50 |
-| `tools/selfhost/selfhost` | S2's item 3, the selfhost side |
-| `changelog.d/<fragment>` | S2's item 3 disclosure |
+| `app/src-tauri/src/launchd.rs` | S2's item 1: `ExitTimeOut` 50, the commands off the main thread, the live bootout tripwire |
+| `app/src-tauri/src/systemd.rs` | S2's item 1(b), the Linux twins: the same commands off the main thread |
+| `tools/selfhost/selfhost` | S2's item 1, the selfhost side |
+| `tools/selfhost/test-selfhost-plist.sh` | S2's item 1(c): the plist parsed for the integer `ExitTimeOut` |
+| `panoptest.toml` | that table's registration |
+| `.githooks/pre-push`, `.githooks/pre-push-table.sh` | S2's item 1: the live launchd tripwire at the first push after each macOS build change, and its table rows |
+| `changelog.d/<fragment>` | S2's item 1 disclosure |
+| `.claude/rules/mesh.md` | P6-27's one-line invariant headline |
 
 `.gitattributes` is not in the kickoff's list: it is S1's own commit, and it
-is not code. If S2's item 3(b) or its discriminating test has to touch another
-file, that file joins this list in the same change, with its reason.
+is not code. S2 added the rows below `launchd.rs`, each with its reason, in
+the change that needed it. None of them changes what the flagship measured:
+mac-dev's proxd ran under selfhost's plist WITHOUT `ExitTimeOut` (launchd's
+5 s default, which `M6.5-real-fleet.md` records), the app does not manage that
+daemon, `systemd.rs` is Linux-only, and the rest are tests, registrations and
+prose.
 
 ## The escape table
 

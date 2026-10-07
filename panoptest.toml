@@ -78,6 +78,13 @@ expect = "pass"
 timeout = "2m"
 description = "selfhost waits up to HEALTH_WAIT_SECS for a restarted proxd to answer /healthz (outlasting a 40 s boot, past the old 15 s and 30 s windows), reports every 5 s with the daemon's colour-stripped last log line, and on a timeout returns 1 with the last 20 lines of the log proxd writes (proxd.out.log on macOS, never launchd's empty proxd.err.log; the user unit's journal on Linux), sourced against a virtual clock"
 
+[suite.selfhost-plist-table]
+cmd = ["tools/selfhost/test-selfhost-plist.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "1m"
+description = "selfhost's macOS LaunchAgent plist sets ExitTimeOut to the INTEGER 50 (launchd's default grace is 5 s, measured; launchd.plist(5) types the key as an integer) and keeps its Label, RunAtLoad, KeepAlive, ProcessType and --state-dir arguments, read with a strict plist parser after write_plist runs for real against a scratch path"
+
 [suite.wave-preview-table]
 cmd = ["tools/fleet/test-wave-preview.sh"]
 parser = "generic"

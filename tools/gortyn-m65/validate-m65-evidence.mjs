@@ -57,8 +57,13 @@ const PIN_ALLOW = [
   /^tools\/gortyn-m65\//,
   /^\.gitattributes$/,
   /^app\/src-tauri\/src\/launchd\.rs$/,
+  /^app\/src-tauri\/src\/systemd\.rs$/,
   /^tools\/selfhost\/selfhost$/,
+  /^tools\/selfhost\/test-selfhost-plist\.sh$/,
+  /^panoptest\.toml$/,
+  /^\.githooks\/pre-push(-table\.sh)?$/,
   /^changelog\.d\/[^/]+$/,
+  /^\.claude\/rules\/mesh\.md$/,
 ];
 
 // The day's classified unsuccessful attempts (day/rulings.md, 16:01 "Expected
@@ -1323,11 +1328,17 @@ function selfTest(dir) {
     const put = (p, s) => { mkdirSync(dirname(join(repo, p)), { recursive: true }); writeFileSync(join(repo, p), s); };
     g("init", "-q"); put("crates/lib.rs", "pub fn f() {}\n"); put("app/src-tauri/src/launchd.rs", "// a\n"); g("add", "-A"); g("commit", "-q", "-m", "flagship");
     const flag = g("rev-parse", "HEAD").trim();
-    for (const p of ["docs/prds/gortyn/results/transcripts/M6.5/x.json", "tools/gortyn-m65/README.md", ".gitattributes", "app/src-tauri/src/launchd.rs", "tools/selfhost/selfhost", "changelog.d/exit-timeout.md"]) put(p, "allowed\n");
+    const allowed = [
+      "docs/prds/gortyn/results/transcripts/M6.5/x.json", "tools/gortyn-m65/README.md", ".gitattributes",
+      "app/src-tauri/src/launchd.rs", "app/src-tauri/src/systemd.rs", "tools/selfhost/selfhost",
+      "tools/selfhost/test-selfhost-plist.sh", "panoptest.toml", ".githooks/pre-push", ".githooks/pre-push-table.sh",
+      "changelog.d/exit-timeout.md", ".claude/rules/mesh.md",
+    ];
+    for (const p of allowed) put(p, "allowed\n");
     g("add", "-A"); g("commit", "-q", "-m", "close");
     const ok = codeDiffSinceFlagship(repo, flag, "HEAD", env);
-    say(ok.outside_allowlist.length === 0 && ok.changed === 6, "Z0 baseline: docs, transcripts, m65, .gitattributes and S2's launchd files pass the pin");
-    for (const [p, why] of [["crates/lib.rs", "a crate"], ["app/src-tauri/src/lib.rs", "another app file"], ["docs-evil/x.md", "a path that only starts like docs/"], ["tools/selfhost/other", "another selfhost file"]]) {
+    say(ok.outside_allowlist.length === 0 && ok.changed === allowed.length, "Z0 baseline: docs, transcripts, m65, .gitattributes, S2's item-1 files and the mesh.md headline pass the pin");
+    for (const [p, why] of [["crates/lib.rs", "a crate"], ["app/src-tauri/src/lib.rs", "another app file"], ["docs-evil/x.md", "a path that only starts like docs/"], ["tools/selfhost/other", "another selfhost file"], [".claude/rules/vm-backends.md", "another rules file"], [".githooks/commit-msg", "another hook"]]) {
       put(p, "changed\n"); g("add", "-A"); g("commit", "-q", "-m", why);
       const bad = codeDiffSinceFlagship(repo, flag, "HEAD", env);
       say(bad.outside_allowlist.includes(p), `Z1 ${why} after the flagship -> pin.only_allowlisted_paths_since_the_flagship red`);

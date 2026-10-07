@@ -28,6 +28,13 @@ use std::process::Command;
 /// The LaunchAgent label and plist basename.
 const LABEL: &str = "systems.proxenos.daemon";
 
+/// launchd's grace between SIGTERM and SIGKILL, set explicitly: its default
+/// is 5 s (measured on mac-dev, 2026-10-06), and proxd's shutdown drain
+/// writes every in-flight approval's row before the store closes. 50 s is
+/// 1.5 × the live drain measured on mac-dev (30.055 s, which hit the drain's
+/// own 30 s cap), rounded up to 5 s (`M6.5-real-fleet.md`).
+const EXIT_TIMEOUT_SECS: u64 = 50;
+
 /// The default loopback inference-endpoint address written into a
 /// freshly-created `config.toml` (matches the daemon README's example).
 const DEFAULT_HTTP_LISTEN: &str = "127.0.0.1:8645";
@@ -85,6 +92,8 @@ fn plist_contents(proxd: &Path) -> String {
     <true/>
     <key>ProcessType</key>
     <string>Background</string>
+    <key>ExitTimeOut</key>
+    <integer>{EXIT_TIMEOUT_SECS}</integer>
 </dict>
 </plist>
 "#,
@@ -154,7 +163,11 @@ fn enable() -> Result<(), AppError> {
 
     // Idempotent (re-)bootstrap: bootout any stale instance first (ignore
     // a not-loaded error), then bootstrap the current plist so an updated
-    // proxd path / config takes effect.
+    // proxd path / config takes effect. The bootout names the PLIST, which
+    // returns only once the old process is gone (up to ExitTimeOut,
+    // measured; pinned by the live test below). A service-target bootout
+    // returns at once, and a bootstrap then fails while the old process
+    // drains: never switch forms here.
     let domain = gui_domain();
     let plist_str = plist.display().to_string();
     let _ = launchctl(&["bootout", &domain, &plist_str]);
@@ -167,7 +180,9 @@ fn disable() -> Result<(), AppError> {
     let domain = gui_domain();
     // Bootout by path if the plist is present, else by service target in
     // case the file is gone but the agent is still loaded. Either way a
-    // not-loaded result is fine.
+    // not-loaded result is fine. The target form returns before the old
+    // process exits; nothing bootstraps after it here, and `enable`'s
+    // path-form bootout still waits out a job that is mid-exit.
     if plist.exists() {
         let _ = launchctl(&["bootout", &domain, &plist.display().to_string()]);
         std::fs::remove_file(&plist)
@@ -190,15 +205,22 @@ pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
     })
 }
 
-/// Turn launch-at-login on or off; resolves to the new status.
+/// Turn launch-at-login on or off; resolves to the new status. Async,
+/// with the work on a blocking thread: a sync command runs on the main
+/// thread, and a path-form bootout waits out the old daemon's drain (up
+/// to `EXIT_TIMEOUT_SECS`), which would freeze the whole window.
 #[tauri::command]
-pub fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppError> {
-    if enabled {
-        enable()?;
-    } else {
-        disable()?;
-    }
-    launch_agent_status()
+pub async fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if enabled {
+            enable()?;
+        } else {
+            disable()?;
+        }
+        launch_agent_status()
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("launch-at-login task: {e}")))?
 }
 
 /// Decision-4 (macOS): the daemon updates atomically with the app bundle —
@@ -231,18 +253,24 @@ pub fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
 /// distinct from `proxd_refresh`, which on macOS is the no-op
 /// version-refresh (the atomic bundle swap). Refuses when launchd
 /// doesn't manage the daemon here (a dev run / not registered); the UI
-/// degrades to a "restart manually" hint.
+/// degrades to a "restart manually" hint. `kickstart -k` blocks until the
+/// old process exits (up to `EXIT_TIMEOUT_SECS`, measured), so the work
+/// runs on a blocking thread, never the main one.
 #[tauri::command]
-pub fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
-    if !is_loaded() {
-        return Err(AppError::local(
-            "unavailable",
-            "the daemon isn't running as the login item — restart it manually",
-        ));
-    }
-    launchctl(&["kickstart", "-k", &format!("{}/{LABEL}", gui_domain())])
-        .map_err(|e| AppError::local("io", format!("launchctl kickstart: {e}")))?;
-    launch_agent_status()
+pub async fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
+    tauri::async_runtime::spawn_blocking(|| {
+        if !is_loaded() {
+            return Err(AppError::local(
+                "unavailable",
+                "the daemon isn't running as the login item — restart it manually",
+            ));
+        }
+        launchctl(&["kickstart", "-k", &format!("{}/{LABEL}", gui_domain())])
+            .map_err(|e| AppError::local("io", format!("launchctl kickstart: {e}")))?;
+        launch_agent_status()
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("restart task: {e}")))?
 }
 
 #[cfg(test)]
@@ -269,6 +297,229 @@ mod tests {
         // Well-formed enough to start with the XML prolog + DOCTYPE.
         assert!(s.starts_with("<?xml"));
         assert!(s.contains("<!DOCTYPE plist"));
+    }
+
+    use std::time::{Duration, Instant};
+
+    /// The probe agent's grace: short, so the live test runs in seconds.
+    const PROBE_EXIT_TIMEOUT_SECS: u64 = 3;
+
+    /// A throwaway agent that ignores SIGTERM (the disposition survives
+    /// exec, so `sleep` ignores it too), standing in for a proxd whose
+    /// drain outlasts the bootout: only launchd's SIGKILL ends it. It
+    /// writes its pid to `ready` once the trap is set; a TERM before that
+    /// kills it at once and the drain never opens.
+    fn probe_plist(label: &str, ready: &Path) -> String {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>{label}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>trap "" TERM; echo $$ > '{ready}'; while :; do sleep 1; done</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ExitTimeOut</key>
+    <integer>{PROBE_EXIT_TIMEOUT_SECS}</integer>
+</dict>
+</plist>
+"#,
+            ready = xml_escape(&ready.display().to_string()),
+        )
+    }
+
+    fn probe_pid(service: &str) -> Option<u32> {
+        let out = Command::new("/bin/launchctl")
+            .args(["print", service])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("pid = ")?.parse().ok())
+    }
+
+    /// The probe's pid once launchd runs it AND it has set its trap.
+    fn ready_pid(service: &str, ready: &Path) -> u32 {
+        let start = Instant::now();
+        loop {
+            let pid = probe_pid(service).filter(|p| {
+                std::fs::read_to_string(ready).is_ok_and(|s| s.trim() == p.to_string())
+            });
+            if let Some(pid) = pid {
+                return pid;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "the probe running, trap set"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn alive(pid: u32) -> bool {
+        Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    /// What one `bootout` left behind at the moment it returned, and
+    /// whether a bootstrap straight after it succeeded.
+    struct Bootout {
+        took: Duration,
+        loaded_at_return: bool,
+        old_alive_at_return: bool,
+        bootstrap: Result<(), String>,
+    }
+
+    fn bootout_then_bootstrap(
+        bootout: &[&str],
+        service: &str,
+        domain: &str,
+        plist: &str,
+        old: u32,
+    ) -> Bootout {
+        let start = Instant::now();
+        let _ = launchctl(bootout);
+        let took = start.elapsed();
+        let loaded_at_return = launchctl(&["print", service]).is_ok();
+        let old_alive_at_return = alive(old);
+        let bootstrap = launchctl(&["bootstrap", domain, plist]);
+        Bootout {
+            took,
+            loaded_at_return,
+            old_alive_at_return,
+            bootstrap,
+        }
+    }
+
+    /// Boots the probe out on every exit path, a panic included.
+    struct ProbeGuard {
+        service: String,
+    }
+
+    impl Drop for ProbeGuard {
+        fn drop(&mut self) {
+            let _ = launchctl(&["bootout", &self.service]);
+            let start = Instant::now();
+            while launchctl(&["print", &self.service]).is_ok()
+                && start.elapsed() < Duration::from_secs(PROBE_EXIT_TIMEOUT_SECS + 5)
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
+    /// Live, opt-in (`PROXENOS_LIVE_LAUNCHD_TESTS=1`; ~10 s): the tripwire
+    /// for `enable`'s bootout→bootstrap, and selfhost's `svc_up` twin. They
+    /// need no wait because a bootout that names the PLIST returns only
+    /// once the old process is gone (measured on mac-dev 2026-10-06: 4.05 s
+    /// at ExitTimeOut 4, 50.05 s at 50). The control arm is the
+    /// service-target form, which returns at once with the job still
+    /// loaded, and the bootstrap after it fails `5: Input/output error`:
+    /// it shows this probe detects the race, so the path arm passing means
+    /// launchd still waits. If a macOS release makes the path form
+    /// asynchronous, the path arm fails here, and both callers need a wait
+    /// on `launchctl print` before they bootstrap.
+    #[test]
+    fn live_bootout_by_plist_path_returns_once_the_old_process_is_gone() {
+        if std::env::var_os("PROXENOS_LIVE_LAUNCHD_TESTS").is_none() {
+            eprintln!("SKIP: opt-in: set PROXENOS_LIVE_LAUNCHD_TESTS=1 to drive the real launchd");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let label = format!("systems.proxenos.test.bootout.{}", std::process::id());
+        let plist = dir.path().join(format!("{label}.plist"));
+        let ready = dir.path().join("ready");
+        std::fs::write(&plist, probe_plist(&label, &ready)).unwrap();
+        let domain = gui_domain();
+        let service = format!("{domain}/{label}");
+        let plist_s = plist.display().to_string();
+        let grace = Duration::from_secs(PROBE_EXIT_TIMEOUT_SECS);
+        let _guard = ProbeGuard {
+            service: service.clone(),
+        };
+        launchctl(&["bootstrap", &domain, &plist_s]).unwrap();
+
+        // The path form: what enable() and svc_up run.
+        let first = ready_pid(&service, &ready);
+        let path = bootout_then_bootstrap(
+            &["bootout", &domain, &plist_s],
+            &service,
+            &domain,
+            &plist_s,
+            first,
+        );
+        assert!(
+            !path.loaded_at_return,
+            "the path-form bootout returned with the job still loaded ({:?})",
+            path.took
+        );
+        assert!(
+            !path.old_alive_at_return,
+            "the path-form bootout returned with the old process alive"
+        );
+        assert!(
+            path.took >= grace - Duration::from_millis(500),
+            "the path-form bootout waited out the grace ({:?})",
+            path.took
+        );
+        path.bootstrap
+            .expect("a bootstrap straight after a path-form bootout");
+
+        // The control: the service-target form.
+        let second = ready_pid(&service, &ready);
+        assert_ne!(second, first, "the bootstrap started a fresh process");
+        let target =
+            bootout_then_bootstrap(&["bootout", &service], &service, &domain, &plist_s, second);
+        assert!(
+            target.took < grace,
+            "the target-form bootout returned at once ({:?})",
+            target.took
+        );
+        assert!(
+            target.loaded_at_return && target.old_alive_at_return,
+            "the target-form bootout left the job draining"
+        );
+        let raced = target
+            .bootstrap
+            .expect_err("a bootstrap during the drain fails: the race this probe must see");
+        assert!(
+            raced.contains("5: Input/output error"),
+            "the race's error: {raced}"
+        );
+    }
+
+    /// The grace parses as the integer `launchd.plist(5)` documents, not
+    /// merely as text in the file: `plutil` ships in every macOS base system.
+    #[test]
+    fn plist_sets_exit_timeout_50_as_an_integer() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("p.plist");
+        let proxd = Path::new("/Applications/Proxenos.app/Contents/MacOS/proxd");
+        std::fs::write(&f, plist_contents(proxd)).unwrap();
+        let out = Command::new("/usr/bin/plutil")
+            .args(["-extract", "ExitTimeOut", "raw", "-expect", "integer"])
+            .arg(&f)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "50");
     }
 
     #[test]

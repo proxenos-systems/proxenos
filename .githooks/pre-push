@@ -22,6 +22,14 @@
 #          docs-tracker job is the hard check; no `node` here is a loud SKIP.
 #          (win and avf still check the working tree — a known, older gap.)
 #
+#   launchd — on macOS, the live launchd bootout tripwire, at the first push
+#          after the OS build changes (and when a push touches the code it
+#          guards). The app's `enable()` and selfhost's `svc_up` bootstrap
+#          straight after a bootout that names the plist, which is safe only
+#          while launchd makes that bootout wait for the old process to exit
+#          (measured 2026-10-06). A macOS update can change that with no change
+#          here, so the stamp is the OS build, kept in the git common dir. ~10 s.
+#
 # The lane table: `.githooks/pre-push-table.sh`.
 #   avf  — when a push touches the macOS AVF / sandbox substrate, run the opt-in
 #          AVF VM suite (which the default gate skips) so a regression can't
@@ -43,6 +51,7 @@ WIN_PATHS='^(crates/|app/src-tauri/|proto/|Cargo\.toml$|Cargo\.lock$)'
 # deliberately (its sandbox/recipe dispatch is exercised by the hermetic e2e that
 # DO run in the default gate; add it here if a daemon-side AVF regression ever slips).
 EVIDENCE_PATHS='^(docs/prds/.*/results/|tools/evidence/)'
+LAUNCHD_PATHS='^(app/src-tauri/src/launchd\.rs|tools/selfhost/selfhost)$'
 AVF_PATHS='^(crates/proxenos-sandbox/|crates/proxenos-recipes/|crates/proxenos-agent-entrypoint/|assets/base-image/)'
 
 changed=''
@@ -113,6 +122,26 @@ if touches "$EVIDENCE_PATHS"; then
            exit 1 ;;
       esac
     done
+  fi
+fi
+
+# --- launchd: the bootout tripwire, once per macOS build ---------------------
+if [ "$(uname -s)" = Darwin ]; then
+  stamp="$(git rev-parse --git-common-dir)/proxenos-launchd-tripwire"
+  build="$(sw_vers -buildVersion 2>/dev/null || true)"
+  if [ -z "$build" ] || [ "$build" != "$(cat "$stamp" 2>/dev/null)" ] || touches "$LAUNCHD_PATHS"; then
+    echo "pre-push: running the launchd bootout tripwire on macOS build ${build:-unknown}   (bypass with: git push --no-verify)"
+    PROXENOS_LIVE_LAUNCHD_TESTS=1 cargo nextest run -p proxenos-app --features desktop \
+      -E 'test(=launchd::tests::live_bootout_by_plist_path_returns_once_the_old_process_is_gone)'
+    case $? in
+      0) [ -n "$build" ] && printf '%s\n' "$build" >"$stamp" ;;
+      100) echo "pre-push: the launchd tripwire FAILED — push blocked. A bootout that names the plist no longer"
+           echo "          waits for the old process on this macOS, so enable() and selfhost's svc_up need a wait on"
+           echo "          'launchctl print' before they bootstrap (the test's doc comment). --no-verify bypasses."
+           exit 1 ;;
+      *) echo "pre-push: SKIPPED the launchd tripwire — it could not build or run here (above)."
+         echo "          No stamp was written, so it runs again at the next push." ;;
+    esac
   fi
 fi
 
