@@ -253,9 +253,10 @@ pub fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
 /// distinct from `proxd_refresh`, which on macOS is the no-op
 /// version-refresh (the atomic bundle swap). Refuses when launchd
 /// doesn't manage the daemon here (a dev run / not registered); the UI
-/// degrades to a "restart manually" hint. `kickstart -k` blocks until the
-/// old process exits (up to `EXIT_TIMEOUT_SECS`, measured), so the work
-/// runs on a blocking thread, never the main one.
+/// degrades to a "restart manually" hint. `kickstart -k` can block beyond
+/// the exit grace (10.049 s at ExitTimeOut 4 in the M6.5 probe), so the
+/// work runs on a blocking thread, never the main one. The probe does not
+/// establish a bound on the command's total duration.
 #[tauri::command]
 pub async fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
     tauri::async_runtime::spawn_blocking(|| {

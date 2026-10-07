@@ -4294,12 +4294,24 @@ README, "The pin").*
     `ExitTimeOut` is proposed", the review's Q11 and R2-Q07 rulings) are
     dated history, true when written; the day log's 16:03 "launchd's 20 s
     SIGKILL budget" is corrected in place by its own CORRECTION entry,
-    committed with it; every other `SIGKILL` hit is a sandbox, VMM or test
-    harness kill, and every other `launchd` hit names launchd as a service
-    manager (the loopback sshd's runbook and script, the app's lifecycle),
-    true and not about the grace; `future/0201` and `hermes-daily.md`'s
-    "launchd restarted it 5 s later" is the respawn after `kickstart -k`, a
-    different interval. No hit was filed.
+    committed with it. The other `SIGKILL` hits describe sandbox/VMM
+    termination, daemon or CLI crashes, helper/test-harness kills, the
+    fleet-lock's orphan handling, or M4.4's `dirhelper` reset and launchd
+    memory-pressure kill; none states proxd's exit grace. The loopback
+    sshd runbook and script also describe asynchronous **service-target**
+    bootout and its unload poll (`launchctl_job_absent`, D2), consistent with
+    the measured distinction here. Remaining `launchd` hits name service
+    management, socket ownership, inherited resource limits, app lifecycle,
+    those historical probes or identifiers such as `ResolvedLaunchDefaults`;
+    `future/0201` and `hermes-daily.md`'s "launchd restarted it 5 s
+    later" is the respawn after `kickstart -k`, a different interval.
+    The `proxd_restart` comment now distinguishes exit grace from total
+    call duration: the probe's 10.049 s at grace 4 establishes no upper
+    bound. Remaining `20 s` hits are other test/startup/handshake bounds,
+    measured durations or historical hold probes, and lexical matches
+    such as `120 s`, `420 s`, `e20Seats`, hex bytes and "20 served". None
+    adds a current proxd-grace claim. These two prose corrections landed
+    at Codex review; no future was filed.
   - **`0.29.0`** and `tools/release/verify-close.sh 0.29.0` at S3.
 
 ## Evidence plan
