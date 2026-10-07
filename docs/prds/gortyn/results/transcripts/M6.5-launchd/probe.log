@@ -1,0 +1,27 @@
+# probe start 2026-10-07T07:25:13Z 27.0.1 (26A434)
+## A. the live dogfood service's grace (read-only)
+	exit timeout = 5
+## B. the grace, ExitTimeOut none: a service-target bootout, then the unload
+bootout rc=0 returned at 0.022 s; then: loaded, old pid alive
+unloaded at 5.044 s after the bootout
+## B. the grace, ExitTimeOut 12: a service-target bootout, then the unload
+bootout rc=0 returned at 0.022 s; then: loaded, old pid alive
+unloaded at 12.051 s after the bootout
+## C. the two bootout forms (ExitTimeOut 4)
+path form: rc=0 returned at 4.046 s; then: unloaded, old pid dead
+bootstrap straight after: rc=0
+target form: rc=0 returned at 0.019 s; then: loaded, old pid alive
+Bootstrap failed: 5: Input/output error
+Try re-running the command as root for richer errors.
+bootstrap straight after: rc=5
+unloaded at 4.050 s; then a bootstrap: rc=0
+target form first: returned at 0.025 s
+then the path form: rc=0 returned at 4.052 s; then: unloaded, old pid dead
+bootstrap straight after: rc=0
+## D. kickstart -k (ExitTimeOut 4)
+kickstart -k rc=0 returned at 10.049 s; old pid dead
+now: 	pid = 43992
+## E. the path form at ExitTimeOut 50 (the shipped value)
+path form: rc=0 returned at 50.029 s; then: unloaded, old pid dead
+bootstrap straight after: rc=0
+# probe end 2026-10-07T07:26:48Z
