@@ -20,7 +20,7 @@ hardening spec.
   label **array** (`["self-hosted","proxenos-ci","macos","arm64"]`), not a
   scalar — the runner is addressed by its capability-label set, and a scalar
   would silently misroute the day any single label lands on another box.
-  Unset ⇒ hosted `macos-14`.
+  Unset ⇒ hosted `macos-15`.
 - **Labels are capabilities, never hostnames** (§3.4/§4.1):
   `self-hosted, proxenos-ci, macos, arm64` — **plus `avf`, held on the
   definitive 2026-08-21 replacement verdict, run `32515611909`** at
@@ -112,7 +112,7 @@ unchanged — no bun exists in either lane.
 
 - **Private-state runner only** — before go-public, unset `MACOS_RUNNER`,
   disable the LaunchAgent, and remove fulla's repo-scoped registration. Public
-  PR/merge-queue macOS gates use `macos-14`. A retained fulla tier is
+  PR/merge-queue macOS gates use `macos-15`. A retained fulla tier is
   organization-group-restricted and main-ref-only; JIT registration on the
   same warm auto-login Mac is not a disposable machine.
 - **No disk eviction timer yet** — the bootstrap disk floor plus the cache
@@ -121,7 +121,7 @@ unchanged — no bun exists in either lane.
 - **One runner** serializes PR macos jobs the hosted pool ran in parallel —
   a measured decision at flip time; the variable is the rollback.
 - **OS drift is loud, not absorbed**: the box runs a newer macOS than
-  hosted `macos-14`; the assert script pins the major and a deliberate
+  hosted `macos-15`; the assert script pins the major and a deliberate
   upgrade bumps the pin in the same change.
 
 ## M5 rollout ledger

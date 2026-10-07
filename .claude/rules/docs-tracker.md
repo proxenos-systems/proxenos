@@ -6,6 +6,9 @@ paths:
   - "CLAUDE.md"
   - "README.md"
   - "crates/*/README.md"
+  - "**/Cargo.toml"
+  - "**/Cargo.lock"
+  - "scripts/check-lockfiles.sh"
 ---
 
 # Docs + tracker — invariant headlines (path-scoped)
@@ -24,6 +27,9 @@ goes HERE, never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   resolve, a cited `.sh` enforcer must contain its bullet's tokens, a
   doc-cited `` `CONST = N` `` must equal the code's. It never REQUIRES a
   citation.
+- Every checked-in `Cargo.lock` resolves `--locked` at its own workspace root
+  (`scripts/check-lockfiles.sh`, FIRST in the gate and CI `license`, before
+  any cargo step that would rewrite a stale lock); skips named with reasons.
 - Tracked-doc headers (`docs/decisions/` + `docs/future/`) are machine-read and
   lint-enforced (`tools/tracker`); README index tables are generated regions;
   GitHub issues are a one-way generated mirror (ADR 0025).

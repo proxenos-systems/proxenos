@@ -97,7 +97,7 @@ fn main() -> anyhow::Result<()> {
         println!("{name}: endpoint_id={}", hex32(&endpoint_id));
     }
 
-    let snapshot = root.sign_snapshot(1, &certs, &[]);
+    let snapshot = root.sign_snapshot(1, &certs, &[])?;
     std::fs::write(out.join("snapshot-1.bin"), snapshot.encode_to_vec())?;
     println!(
         "snapshot-1.bin: epoch 1 — {} member cert(s); root-pub.sec1 written; \

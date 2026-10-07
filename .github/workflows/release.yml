@@ -185,7 +185,9 @@ jobs:
   release:
     name: Build + sign + notarize DMG (macOS)
     needs: guest-image
-    runs-on: macos-14
+    # macos-15, not 14: build-app-dmg-macos.sh builds the approval helper,
+    # which needs Swift 6 and the macOS 15 SDK.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
       - name: Rust toolchain (rust-toolchain.toml)

@@ -251,6 +251,61 @@ impl IsolationTier {
 }
 
 // =============================================================================
+// AgentApproval
+// =============================================================================
+
+/// The approval axis of [`CapabilityGrant::AgentBrokering`] (gortyn/phase-6,
+/// PRD decision 7): whether a sandbox holding the agent door may ASK its seat's
+/// human to approve a signature that only an allowance (a `human_in_loop`
+/// grant record) covers.
+///
+/// The order is `Deny < Prompt`, and `Deny` is the lattice BOTTOM — what every
+/// pre-phase-6 tag-28 blob decodes to, and the default everywhere (a recipe
+/// that says nothing, a raw grant that says nothing). An appended rung (a later
+/// `auto`) extends the order. Deliberately NOT `#[non_exhaustive]`: a consumer
+/// that decides on the rung should be made to decide on a new one, not to fall
+/// through a wildcard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AgentApproval {
+    /// Presence only: the door serves what standing records cover, and a
+    /// request only an allowance covers is refused `prompt_unavailable`
+    /// ("blocked, and it says so").
+    #[default]
+    Deny,
+    /// The door may ask the seat's human — one sheet per signature, each ask
+    /// spending one use of the allowance ("prompt me; I may not be around").
+    Prompt,
+}
+
+impl AgentApproval {
+    /// The append-only discriminant string — the ONE mapping, for a CLI flag,
+    /// a recipe's rendering and the app (never `{:?}`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Deny => "deny",
+            Self::Prompt => "prompt",
+        }
+    }
+
+    /// The rung a discriminant string names, or `None` for one this build
+    /// does not know. The inverse of [`Self::as_str`].
+    pub fn from_str_exact(s: &str) -> Option<Self> {
+        [Self::Deny, Self::Prompt]
+            .into_iter()
+            .find(|rung| rung.as_str() == s)
+    }
+
+    /// The position on the axis. Explicit, not a derived `Ord`: a security
+    /// lattice's order must not follow the declaration order by accident.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Deny => 0,
+            Self::Prompt => 1,
+        }
+    }
+}
+
+// =============================================================================
 // CapabilityGrant
 // =============================================================================
 
@@ -445,9 +500,16 @@ pub enum CapabilityGrant {
         model_patterns: Vec<String>,
     },
 
-    /// Attach the brokered SSH-agent socket to a sandbox. Presence only;
-    /// the seat's factor-signed ssh-signing grants authorize signatures.
-    AgentBrokering,
+    /// Attach the brokered SSH-agent socket to a sandbox. Presence; the
+    /// seat's factor-signed ssh-signing grants authorize signatures. The
+    /// `approval` axis (gortyn/phase-6) says whether the sandbox may ASK a
+    /// human for a signature only an allowance covers — `Deny` (the bottom,
+    /// every pre-phase-6 grant) or `Prompt`. Every presence check requires
+    /// [`Self::agent_brokering_presence`], which either rung satisfies.
+    AgentBrokering {
+        /// Whether a request only an allowance covers may be asked about.
+        approval: AgentApproval,
+    },
 
     // ---- gortyn/2.2 (the fleet-SSH dial door) ----
     /// Authority to dial the fleet-SSH bridge (IPC tag 102) to the named
@@ -522,6 +584,19 @@ impl CapabilityGrant {
         CapabilityGrant::SandboxLifecycle {
             allowed_tiers: Vec::new(),
             allow_writable_binds: false,
+        }
+    }
+
+    /// The tag-28 grant's lattice BOTTOM — agent-door presence with no
+    /// prompting (`approval: Deny`, what every pre-phase-6 blob decodes to).
+    /// One value, two roles, like [`Self::sandbox_lifecycle_any`]: the grant
+    /// an owner issues when a sandbox may use the brokered agent but never ask
+    /// a human, and the REQUIRED value of every presence check (the door's
+    /// per-request check, raw create, the host door's arming), which either
+    /// held rung satisfies since `Deny ≤ Prompt`.
+    pub fn agent_brokering_presence() -> Self {
+        CapabilityGrant::AgentBrokering {
+            approval: AgentApproval::Deny,
         }
     }
 }
@@ -691,7 +766,12 @@ impl Attenuable for CapabilityGrant {
 
             // ---- v1.0/phase-4 (harness recipes) ----
             (RecipeManage, RecipeManage) => true,
-            (AgentBrokering, AgentBrokering) => true,
+            // gortyn/phase-6: the approval axis, `Deny < Prompt`. A `Deny`
+            // grant can neither satisfy a `Prompt` requirement nor attenuate
+            // to one; presence (`Deny` required) is satisfied by either.
+            (AgentBrokering { approval: c }, AgentBrokering { approval: p }) => {
+                c.rank() <= p.rank()
+            }
 
             // ---- byzantion/phase-4 (fleet inference) ----
             (MeshInference { model_patterns: c }, MeshInference { model_patterns: p }) => c

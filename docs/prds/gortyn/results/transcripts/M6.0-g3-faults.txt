@@ -1,0 +1,500 @@
+# G3 — the failure taxonomy: what each fault returns, and whether readiness sees it
+#
+# gortyn/6.0, collected 2026-09-29 (Pacific; 2026-09-30 UTC) on mac-dev (thor: Mac17,7, macOS 27.0 26A428),
+# the operator present. The harness is spikes/touch-approval at 52c52ded (PR #439, every lane green:
+# runs 36661312443/36661312455); binaries built by build.sh into $R/b1 (stamp 52c52ded), $R/b2 (the
+# same tree, stamp 52c52ded-rebuild — G2's rebuild) and $R/b3 (c9ffab47, runs 36663788982/36663788995 —
+# G2's control key). Every ask runs under the spike's OWN LaunchAgent (systems.proxenos.approval-spike,
+# ProcessType=Background; M6.0-launchagent.txt): drive.mjs submits a job, the parent spawns the helper.
+# Times: the leading column is ms since the helper's spawn (the parent's clock); "helper:" lines are
+# the helper's stderr diagnostics; the window probe's epoch_ms is wall time. $R is the session's
+# scratch dir. Other applications' names in the focus lines are replaced by "(another app)".
+# 
+# Readiness (the helper's, before "ready"): the session's lock + lid state (CoreGraphics, IOKit; enforced
+# only with --lock-check), canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics), the stored
+# domain-state hash, the blob's load. "load" = the blob alone plus one sign with interactionNotAllowed.
+# The operator's rulings from this leg are in the PRD (the factor_failure field; the no-finger case by
+# removing the only fingerprint).
+
+### g3-cancel-click — the operator touched instead (an approval; counted in latency only)
+# g3-cancel-click  submitted 2026-09-30T03:07:42.043Z  spawn_epoch_ms 1790737662046
+      1.0  {"event":"spawned","pid":98727}
+      9.9  stdout proxenos-approval/1
+     34.3  helper:start {"cmd":"sign","flags":[],"pid":98727,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     40.1  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     83.5  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     86.4  helper:key_loaded 
+     86.4  stdout ready
+     86.5  {"event":"request_written"}
+     86.6  helper:request_read {"reason_chars":174,"request_bytes":94}
+     86.9  helper:sign_start 
+  20048.9  helper:sign_end 
+  20049.3  helper:self_verify {"valid":true}
+  20049.5  stdout ok <64 bytes>
+  20050.4  {"event":"verified","valid":true}
+  20051.4  {"eof":true,"stream":"stderr"}
+  20051.4  {"eof":true,"stream":"stdout"}
+  20051.4  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790737661599,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790737661600,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[2491.8984375,592.13671875],"display":4,"epoch_ms":1790737661600,"event":"mouse"}
+{"epoch_ms":1790737661611,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790737661641,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790737662216,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737662250,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17283}
+{"app":"Ghostty","epoch_ms":1790737678703,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790737680049,"event":"frontmost","pid":29423}
+{"bounds":[4730,939,260,317],"display":5,"epoch_ms":1790737681960,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17283}
+{"app":"Ghostty","epoch_ms":1790737681960,"event":"frontmost","pid":1158}
+
+### g3-cancel-click-2 — Cancel clicked
+# g3-cancel-click-2  submitted 2026-09-30T03:08:26.255Z  spawn_epoch_ms 1790737706370
+      1.0  {"event":"spawned","pid":98887}
+     10.6  stdout proxenos-approval/1
+     35.8  helper:start {"cmd":"sign","flags":[],"pid":98887,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     47.7  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     92.5  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     95.6  helper:key_loaded 
+     95.6  stdout ready
+     95.7  {"event":"request_written"}
+     95.8  helper:request_read {"reason_chars":174,"request_bytes":94}
+     96.2  helper:sign_start 
+   1822.4  helper:sign_failed {"chain":[{"swift":"Error Domain=com.apple.LocalAuthentication Code=-2 \"Canceled by user.\" UserInfo={NSDebugDescription=Canceled by user., NSLocalizedDescription=Authentication canceled., BiometryType=1}"},{"code":-2,"desc":"Authentication canceled.","domain":"com.apple.LocalAuthentication"}],"kind":"user_cancel"}
+   1822.4  stdout declined
+   1824.3  {"eof":true,"stream":"stdout"}
+   1824.4  {"eof":true,"stream":"stderr"}
+   1824.4  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790737705813,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790737705814,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[4870.3125,1137.58203125],"display":5,"epoch_ms":1790737705814,"event":"mouse"}
+{"epoch_ms":1790737705825,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790737705860,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790737706533,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737706564,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17311}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737708230,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17311}
+{"app":"Ghostty","epoch_ms":1790737708230,"event":"frontmost","pid":1158}
+
+### g3-return-then-escape — Return first (the operator: the alert sound, nothing else), Escape ~7 s later
+# g3-return-then-escape  submitted 2026-09-30T03:10:36.293Z  spawn_epoch_ms 1790737836368
+      0.6  {"event":"spawned","pid":99230}
+      7.7  stdout proxenos-approval/1
+     26.7  helper:start {"cmd":"sign","flags":[],"pid":99230,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     34.5  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     66.2  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     68.2  helper:key_loaded 
+     68.2  stdout ready
+     68.2  {"event":"request_written"}
+     68.3  helper:request_read {"reason_chars":174,"request_bytes":94}
+     68.5  helper:sign_start 
+   7202.0  helper:sign_failed {"chain":[{"swift":"Error Domain=com.apple.LocalAuthentication Code=-2 \"Canceled by user.\" UserInfo={NSDebugDescription=Canceled by user., NSLocalizedDescription=Authentication canceled., BiometryType=1}"},{"code":-2,"desc":"Authentication canceled.","domain":"com.apple.LocalAuthentication"}],"kind":"user_cancel"}
+   7202.1  stdout declined
+   7203.6  {"eof":true,"stream":"stderr"}
+   7203.6  {"eof":true,"stream":"stdout"}
+   7203.7  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790737835850,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790737835850,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[4682.09765625,1305.48828125],"display":5,"epoch_ms":1790737835850,"event":"mouse"}
+{"epoch_ms":1790737835858,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790737835888,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790737836473,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737836534,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17319}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790737843599,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17319}
+{"app":"Ghostty","epoch_ms":1790737843600,"event":"frontmost","pid":1158}
+
+### g3-locked-1-probe — screen locked (session log below): --lock-check probe
+# g3-locked-1-probe  submitted 2026-09-30T03:18:58.787Z  spawn_epoch_ms 1790738353922
+      1.3  {"event":"spawned","pid":2640}
+     11.2  stdout proxenos-approval/1
+     37.1  helper:start {"cmd":"probe","flags":["--lock-check"],"pid":2640,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     45.8  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":true}
+     45.8  stdout failed session_locked
+     47.9  {"eof":true,"stream":"stderr"}
+     47.9  {"eof":true,"stream":"stdout"}
+     48.0  {"event":"exit","reason":"exit","status":0}
+
+### g3-locked-2-sign — screen locked: sign WITHOUT the lock check
+# g3-locked-2-sign  submitted 2026-09-30T03:18:59.301Z  spawn_epoch_ms 1790738357150
+      1.4  {"event":"spawned","pid":2708}
+     11.4  stdout proxenos-approval/1
+     37.1  helper:start {"cmd":"sign","flags":[],"pid":2708,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     46.3  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":true}
+     91.3  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     94.8  helper:key_loaded 
+     94.9  stdout ready
+     94.9  {"event":"request_written"}
+     95.0  helper:request_read {"reason_chars":174,"request_bytes":94}
+     95.4  helper:sign_start 
+    100.0  helper:sign_failed {"chain":[{"swift":"Error Domain=NSOSStatusErrorDomain Code=-25308 \"<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest, AKSError=-536870174}"},{"code":-25308,"desc":"The operation couldn’t be completed. (OSStatus error -25308.)","domain":"NSOSStatusErrorDomain"}],"kind":"other_NSOSStatusErrorDomain_-
+    100.0  stdout failed other_NSOSStatusErrorDomain_-25308
+    102.6  {"eof":true,"stream":"stderr"}
+    102.6  {"eof":true,"stream":"stdout"}
+    102.7  {"event":"exit","reason":"exit","status":0}
+
+### g3-lockout-1 — wrong finger: the sheet closed on the 2nd wrong press
+# g3-lockout-1  submitted 2026-09-30T03:22:53.890Z  spawn_epoch_ms 1790738573927
+      1.0  {"event":"spawned","pid":6550}
+      8.6  stdout proxenos-approval/1
+     28.2  helper:start {"cmd":"sign","flags":[],"pid":6550,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     37.6  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     71.8  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     74.2  helper:key_loaded 
+     74.2  stdout ready
+     74.2  {"event":"request_written"}
+     74.3  helper:request_read {"reason_chars":174,"request_bytes":94}
+     74.6  helper:sign_start 
+   6163.8  stdout failed authentication_failed
+   6163.8  helper:sign_failed {"chain":[{"swift":"Error Domain=com.apple.LocalAuthentication Code=-1 \"Application retry limit exceeded.\" UserInfo={NSDebugDescription=Application retry limit exceeded., NSLocalizedDescription=Authentication failure., BiometryType=1}"},{"code":-1,"desc":"Authentication failure.","domain":"com.apple.LocalAuthentication"}],"kind":"authentication_failed"}
+   6166.6  {"eof":true,"stream":"stdout"}
+   6166.6  {"eof":true,"stream":"stderr"}
+   6166.7  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790738573433,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790738573433,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[5355.9921875,390.0859375],"display":5,"epoch_ms":1790738573433,"event":"mouse"}
+{"epoch_ms":1790738573444,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790738573475,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790738574052,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790738574083,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17420}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790738580113,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17420}
+{"app":"Ghostty","epoch_ms":1790738580113,"event":"frontmost","pid":1158}
+
+### g3-lockout-2-probe — after round 1
+# g3-lockout-2-probe  spawn_epoch_ms 1790738581414
+      1.0  {"event":"spawned","pid":6571}
+      9.7  {"line":"proxenos-approval/1","stream":"stdout"}
+     30.5  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790738581443,\"event\":\"start\",\"flags\":[],\"pid\":6571,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":19.826250000000002}","stream":"stderr"}
+     37.8  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790738581452,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":28.164916000000002}","stream":"stderr"}
+     77.4  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790738581491,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":67.797708}","stream":"stderr"}
+     80.5  {"line":"{\"epoch_ms\":1790738581494,\"event\":\"key_loaded\",\"t_ms\":70.875249999999994}","stream":"stderr"}
+     80.5  {"line":"ready","stream":"stdout"}
+     82.7  {"eof":true,"stream":"stderr"}
+     82.7  {"eof":true,"stream":"stdout"}
+     82.8  {"event":"exit","reason":"exit","status":0}
+
+### g3-lockout-3 — wrong finger again: closed on the 2nd press (4th in total)
+# g3-lockout-3  submitted 2026-09-30T03:27:11.426Z  spawn_epoch_ms 1790738831435
+      1.0  {"event":"spawned","pid":7787}
+      9.6  stdout proxenos-approval/1
+     29.2  helper:start {"cmd":"sign","flags":[],"pid":7787,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     37.4  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     75.8  helper:can_evaluate {"can":true,"domain_state_enrolled":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     78.0  helper:key_loaded 
+     78.0  stdout ready
+     78.0  {"event":"request_written"}
+     78.1  helper:request_read {"reason_chars":174,"request_bytes":94}
+     78.3  helper:sign_start 
+   6347.9  helper:sign_failed {"chain":[{"swift":"Error Domain=com.apple.LocalAuthentication Code=-8 \"Biometry is locked out.\" UserInfo={BiometryType=1, Subcode=3, NSDebugDescription=Biometry is locked out., NSLocalizedDescription=Biometry is locked out.}"},{"code":-8,"desc":"Biometry is locked out.","domain":"com.apple.LocalAuthentication"}],"kind":"biometry_lockout"}
+   6347.9  {"eof":true,"stream":"stderr"}
+   6347.9  stdout failed biometry_lockout
+   6347.9  {"eof":true,"stream":"stdout"}
+   6347.9  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790738830978,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790738830978,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[4617.2109375,1342.546875],"display":5,"epoch_ms":1790738830978,"event":"mouse"}
+{"epoch_ms":1790738830993,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790738831028,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790738831560,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790738831591,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17427}
+{"app":"Ghostty","epoch_ms":1790738837778,"event":"frontmost","pid":1158}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790738837808,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17427}
+
+### g3-lockout-4-probe — after round 2
+# g3-lockout-4-probe  spawn_epoch_ms 1790738839049
+      0.8  {"event":"spawned","pid":7809}
+      9.8  {"line":"proxenos-approval/1","stream":"stdout"}
+     33.3  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790738839081,\"event\":\"start\",\"flags\":[],\"pid\":7809,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":22.418500000000002}","stream":"stderr"}
+     41.3  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790738839090,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":31.546417000000002}","stream":"stderr"}
+     75.1  {"line":"{\"can\":false,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790738839124,\"event\":\"can_evaluate\",\"la_code\":-8,\"la_desc\":\"Biometry is locked out.\",\"t_ms\":65.355249999999998}","stream":"stderr"}
+     75.2  {"line":"failed biometry_lockout","stream":"stdout"}
+     77.4  {"eof":true,"stream":"stderr"}
+     77.4  {"eof":true,"stream":"stdout"}
+     77.5  {"event":"exit","reason":"exit","status":0}
+
+### g3-lockout-5-probe-after-password — after the operator's password unlock
+# g3-lockout-5-probe-after-password  spawn_epoch_ms 1790738984561
+      1.0  {"event":"spawned","pid":8091}
+     11.0  {"line":"proxenos-approval/1","stream":"stdout"}
+     37.3  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790738984596,\"event\":\"start\",\"flags\":[],\"pid\":8091,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":25.103083000000002}","stream":"stderr"}
+     46.4  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790738984607,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":35.452458}","stream":"stderr"}
+     90.8  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790738984651,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":79.840333000000001}","stream":"stderr"}
+     93.6  {"line":"{\"epoch_ms\":1790738984654,\"event\":\"key_loaded\",\"t_ms\":82.669832999999997}","stream":"stderr"}
+     93.6  {"line":"ready","stream":"stdout"}
+     95.4  {"eof":true,"stream":"stderr"}
+     95.4  {"eof":true,"stream":"stdout"}
+     95.4  {"event":"exit","reason":"exit","status":0}
+
+### g3-fp-added-1-probe — a 2nd fingerprint added (User 501:	2 biometric template(s))
+# g3-fp-added-1-probe  spawn_epoch_ms 1790739060537
+      1.1  {"event":"spawned","pid":8254}
+     11.4  {"line":"proxenos-approval/1","stream":"stdout"}
+     36.2  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739060571,\"event\":\"start\",\"flags\":[],\"pid\":8254,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":23.61825}","stream":"stderr"}
+     45.2  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739060581,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":33.861584000000001}","stream":"stderr"}
+     88.1  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"943d03286351e720b73c49508cfbb099230264f2aed7c404adf3e9fafe63867d\",\"epoch_ms\":1790739060624,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":76.770250000000004}","stream":"stderr"}
+     88.1  {"line":"failed key_invalidated","stream":"stdout"}
+     90.4  {"eof":true,"stream":"stderr"}
+     90.4  {"eof":true,"stream":"stdout"}
+     90.4  {"event":"exit","reason":"exit","status":0}
+
+### g3-fp-added-2-load — the blob alone
+# g3-fp-added-2-load  spawn_epoch_ms 1790739060923
+      1.1  {"event":"spawned","pid":8280}
+     11.0  {"line":"proxenos-approval/1","stream":"stdout"}
+     35.0  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739060956,\"event\":\"start\",\"flags\":[],\"pid\":8280,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":22.534084}","stream":"stderr"}
+     47.4  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739060970,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":36.389749999999999}","stream":"stderr"}
+     50.8  {"line":"{\"epoch_ms\":1790739060973,\"event\":\"key_loaded\",\"pub_matches\":true,\"t_ms\":39.867125000000001}","stream":"stderr"}
+     59.5  {"line":"{\"chain\":[{\"swift\":\"Error Domain=CryptoTokenKit Code=-3 \\\"<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest\\\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest, AKSError=-536362999}\"},{\"code\":-3,\"desc\":\"The operation couldn’t be completed. (CryptoTokenKit error -3.)\",\"domain\":\"CryptoTokenKit\"}],\"epoch_ms\":1790739060982,\"event\":\"noninteractive_sign_failed\",\"kind\":\"other_CryptoTokenKit_-3\",\"t_ms\":48.441875000000003}","stream":"stderr"}
+     59.5  {"line":"ok loaded sign=other_CryptoTokenKit_-3","stream":"stdout"}
+     61.9  {"eof":true,"stream":"stderr"}
+     61.9  {"eof":true,"stream":"stdout"}
+     62.0  {"event":"exit","reason":"exit","status":0}
+
+### g3-fp-added-3-sign-nohash — sign with the hash check skipped (the stored hash removed)
+# g3-fp-added-3-sign-nohash  submitted 2026-09-30T03:31:11.555Z  spawn_epoch_ms 1790739071625
+      1.0  {"event":"spawned","pid":8370}
+     11.2  stdout proxenos-approval/1
+     35.8  helper:start {"cmd":"sign","flags":[],"pid":8370,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     45.4  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     82.3  helper:can_evaluate {"can":true,"domain_state_enrolled":"-","domain_state_now":"943d03286351e720b73c49508cfbb099230264f2aed7c404adf3e9fafe63867d","la_code":0,"la_desc":""}
+     85.2  helper:key_loaded 
+     85.2  stdout ready
+     85.2  {"event":"request_written"}
+     85.4  helper:request_read {"reason_chars":174,"request_bytes":94}
+     85.8  helper:sign_start 
+     93.7  helper:sign_failed {"chain":[{"swift":"Error Domain=CryptoTokenKit Code=-3 \"<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest, AKSError=-536362999}"},{"code":-3,"desc":"The operation couldn’t be completed. (CryptoTokenKit error -3.)","domain":"CryptoTokenKit"}],"kind":"other_CryptoTokenKit_-3"}
+     93.8  stdout failed other_CryptoTokenKit_-3
+     96.4  {"eof":true,"stream":"stderr"}
+     96.4  {"eof":true,"stream":"stdout"}
+     96.5  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790739071108,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790739071109,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[4849.0625,1411.72265625],"display":5,"epoch_ms":1790739071109,"event":"mouse"}
+{"epoch_ms":1790739071117,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790739071146,"event":"frontmost","pid":1158}
+
+### g3-fp-removed-1-probe — the added finger removed (1 template): the ORIGINAL set again
+# g3-fp-removed-1-probe  spawn_epoch_ms 1790739132971
+      1.1  {"event":"spawned","pid":8491}
+     11.0  {"line":"proxenos-approval/1","stream":"stdout"}
+     36.0  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739133005,\"event\":\"start\",\"flags\":[],\"pid\":8491,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":23.733084000000002}","stream":"stderr"}
+     47.9  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739133018,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":36.892291999999998}","stream":"stderr"}
+     89.4  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"epoch_ms\":1790739133060,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":78.346625000000003}","stream":"stderr"}
+     92.2  {"line":"{\"epoch_ms\":1790739133063,\"event\":\"key_loaded\",\"t_ms\":81.260458999999997}","stream":"stderr"}
+     92.2  {"line":"ready","stream":"stdout"}
+     94.1  {"eof":true,"stream":"stderr"}
+     94.1  {"eof":true,"stream":"stdout"}
+     94.2  {"event":"exit","reason":"exit","status":0}
+
+### g3-fp-removed-2-load
+# g3-fp-removed-2-load  spawn_epoch_ms 1790739133288
+      1.1  {"event":"spawned","pid":8517}
+     10.3  {"line":"proxenos-approval/1","stream":"stdout"}
+     32.2  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739133318,\"event\":\"start\",\"flags\":[],\"pid\":8517,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":20.661708999999998}","stream":"stderr"}
+     38.7  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739133326,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":28.372084000000001}","stream":"stderr"}
+     41.0  {"line":"{\"epoch_ms\":1790739133328,\"event\":\"key_loaded\",\"pub_matches\":true,\"t_ms\":30.677292000000001}","stream":"stderr"}
+     49.4  {"line":"{\"chain\":[{\"swift\":\"Error Domain=com.apple.LocalAuthentication Code=-1004 \\\"User interaction is required.\\\" UserInfo={MechanismTree=(1), BiometryType=1, BiometryDatabaseHash={length = 32, bytes = 0x596945b1 8641c490 4f3f6ffb fed9ae4e ... 1d505274 95e47f8e }, NSDebugDescription=User interaction is required., AvailableMechanisms=(\\n    1\\n), NSLocalizedDescription=User interaction required.}\"},{\"code\":-1004,\"desc\":\"User interaction required.\",\"domain\":\"com.apple.LocalAuthentication\"}],\"epoch_ms\":1790739133337,\"event\":\"noninteractive_sign_failed\",\"kind\":\"not_interactive\",\"t_ms\":39.097499999999997}","stream":"stderr"}
+     49.4  {"line":"ok loaded sign=not_interactive","stream":"stdout"}
+     51.3  {"eof":true,"stream":"stdout"}
+     51.3  {"eof":true,"stream":"stderr"}
+     51.3  {"event":"exit","reason":"exit","status":0}
+
+### g3-fp-removed-3-sign-nohash — touched with the original finger
+# g3-fp-removed-3-sign-nohash  submitted 2026-09-30T03:32:13.913Z  spawn_epoch_ms 1790739134001
+      1.1  {"event":"spawned","pid":8525}
+     11.0  stdout proxenos-approval/1
+     36.5  helper:start {"cmd":"sign","flags":[],"pid":8525,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     46.0  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     85.6  helper:can_evaluate {"can":true,"domain_state_enrolled":"-","domain_state_now":"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e","la_code":0,"la_desc":""}
+     88.9  helper:key_loaded 
+     88.9  stdout ready
+     89.0  {"event":"request_written"}
+     89.1  helper:request_read {"reason_chars":174,"request_bytes":94}
+     89.4  helper:sign_start 
+   4584.4  helper:sign_end 
+   4584.8  helper:self_verify {"valid":true}
+   4585.0  stdout ok <64 bytes>
+   4585.7  {"event":"verified","valid":true}
+   4587.8  {"eof":true,"stream":"stderr"}
+   4587.8  {"eof":true,"stream":"stdout"}
+   4587.9  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790739133458,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790739133458,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[4967.84765625,1347.05859375],"display":5,"epoch_ms":1790739133458,"event":"mouse"}
+{"epoch_ms":1790739133470,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790739133501,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790739134151,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790739134185,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17482}
+{"app":"Ghostty","epoch_ms":1790739138438,"event":"frontmost","pid":1158}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790739138471,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17482}
+
+### g3-fp-zero-1-probe — the only fingerprint removed (User 501:	0 biometric template(s))
+# g3-fp-zero-1-probe  spawn_epoch_ms 1790739193362
+      0.8  {"event":"spawned","pid":8645}
+      9.2  {"line":"proxenos-approval/1","stream":"stdout"}
+     32.3  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739193393,\"event\":\"start\",\"flags\":[],\"pid\":8645,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":22.279959000000002}","stream":"stderr"}
+     38.9  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739193401,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":29.732334000000002}","stream":"stderr"}
+     77.4  {"line":"{\"can\":false,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"-\",\"epoch_ms\":1790739193439,\"event\":\"can_evaluate\",\"la_code\":-7,\"la_desc\":\"Biometry is not enrolled.\",\"t_ms\":68.211708999999999}","stream":"stderr"}
+     77.5  {"line":"failed biometry_not_enrolled","stream":"stdout"}
+     80.0  {"eof":true,"stream":"stderr"}
+     80.0  {"eof":true,"stream":"stdout"}
+     80.0  {"event":"exit","reason":"exit","status":0}
+
+### g3-fp-zero-2-load
+# g3-fp-zero-2-load  spawn_epoch_ms 1790739193717
+      1.0  {"event":"spawned","pid":8671}
+     11.2  {"line":"proxenos-approval/1","stream":"stdout"}
+     37.4  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739193752,\"event\":\"start\",\"flags\":[],\"pid\":8671,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":24.920750000000002}","stream":"stderr"}
+     47.1  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739193763,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":35.865166000000002}","stream":"stderr"}
+     50.5  {"line":"{\"epoch_ms\":1790739193767,\"event\":\"key_loaded\",\"pub_matches\":true,\"t_ms\":39.322915999999999}","stream":"stderr"}
+     59.0  {"line":"ok loaded sign=other_CryptoTokenKit_-3","stream":"stdout"}
+     59.0  {"line":"{\"chain\":[{\"swift\":\"Error Domain=CryptoTokenKit Code=-3 \\\"<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest\\\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest, AKSError=-536362999}\"},{\"code\":-3,\"desc\":\"The operation couldn’t be completed. (CryptoTokenKit error -3.)\",\"domain\":\"CryptoTokenKit\"}],\"epoch_ms\":1790739193775,\"event\":\"noninteractive_sign_failed\",\"kind\":\"other_CryptoTokenKit_-3\",\"t_ms\":47.797375000000002}","stream":"stderr"}
+     61.3  {"eof":true,"stream":"stderr"}
+     61.3  {"eof":true,"stream":"stdout"}
+     61.4  {"event":"exit","reason":"exit","status":0}
+
+### g3-fp-zero-3-enroll — enroll with no enrolled finger
+# g3-fp-zero-3-enroll  spawn_epoch_ms 1790739194029
+      0.8  {"event":"spawned","pid":8676}
+     11.3  {"line":"proxenos-approval/1","stream":"stdout"}
+     36.0  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790739194064,\"event\":\"start\",\"flags\":[],\"pid\":8676,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":23.492374999999999}","stream":"stderr"}
+     44.3  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739194073,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":33.051875000000003}","stream":"stderr"}
+     46.5  {"line":"{\"can\":false,\"epoch_ms\":1790739194075,\"event\":\"can_evaluate\",\"la_code\":-7,\"la_desc\":\"Biometry is not enrolled.\",\"t_ms\":35.298917000000003}","stream":"stderr"}
+     52.7  {"line":"{\"chain\":[{\"swift\":\"Error Domain=com.apple.LocalAuthentication Code=-1000 \\\"Failed to get bio database hash.\\\" UserInfo={NSDebugDescription=Failed to get bio database hash., NSLocalizedDescription=Authentication failure.}\"},{\"code\":-1000,\"desc\":\"Authentication failure.\",\"domain\":\"com.apple.LocalAuthentication\"}],\"epoch_ms\":1790739194082,\"event\":\"key_create_failed\",\"kind\":\"la_-1000\",\"t_ms\":41.479708000000002}","stream":"stderr"}
+     52.8  {"line":"failed key_create_la_-1000","stream":"stdout"}
+     54.6  {"eof":true,"stream":"stderr"}
+     54.6  {"eof":true,"stream":"stdout"}
+     54.6  {"event":"exit","reason":"exit","status":0}
+
+### g3-fp-readded-1-probe — the same finger re-added (User 501:	1 biometric template(s))
+# g3-fp-readded-1-probe  spawn_epoch_ms 1790739243879
+      1.0  {"event":"spawned","pid":8794}
+      9.8  {"line":"proxenos-approval/1","stream":"stdout"}
+     27.6  {"line":"{\"cmd\":\"probe\",\"epoch_ms\":1790739243905,\"event\":\"start\",\"flags\":[],\"pid\":8794,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":17.123249999999999}","stream":"stderr"}
+     38.1  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739243916,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":28.354208}","stream":"stderr"}
+     73.8  {"line":"{\"can\":true,\"domain_state_enrolled\":\"596945b18641c4904f3f6ffbfed9ae4ee300e13a690dd6761d50527495e47f8e\",\"domain_state_now\":\"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01\",\"epoch_ms\":1790739243952,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":64.123125000000002}","stream":"stderr"}
+     73.9  {"line":"failed key_invalidated","stream":"stdout"}
+     75.5  {"eof":true,"stream":"stdout"}
+     75.5  {"eof":true,"stream":"stderr"}
+     75.6  {"event":"exit","reason":"exit","status":0}
+
+### g3-fp-readded-2-load
+# g3-fp-readded-2-load  spawn_epoch_ms 1790739244165
+      1.0  {"event":"spawned","pid":8820}
+      8.5  {"line":"proxenos-approval/1","stream":"stdout"}
+     28.8  {"line":"{\"cmd\":\"load\",\"epoch_ms\":1790739244193,\"event\":\"start\",\"flags\":[],\"pid\":8820,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":19.168624999999999}","stream":"stderr"}
+     37.5  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739244202,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":28.921749999999999}","stream":"stderr"}
+     40.6  {"line":"{\"epoch_ms\":1790739244205,\"event\":\"key_loaded\",\"pub_matches\":true,\"t_ms\":32.129874999999998}","stream":"stderr"}
+     48.0  {"line":"{\"chain\":[{\"swift\":\"Error Domain=CryptoTokenKit Code=-3 \\\"<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest\\\" UserInfo={NSDebugDescription=<sepk:p256(u) kid=ab0fc1369453388b>: unable to sign digest, AKSError=-536362999}\"},{\"code\":-3,\"desc\":\"The operation couldn’t be completed. (CryptoTokenKit error -3.)\",\"domain\":\"CryptoTokenKit\"}],\"epoch_ms\":1790739244213,\"event\":\"noninteractive_sign_failed\",\"kind\":\"other_CryptoTokenKit_-3\",\"t_ms\":39.457332999999998}","stream":"stderr"}
+     48.1  {"line":"ok loaded sign=other_CryptoTokenKit_-3","stream":"stdout"}
+     50.0  {"eof":true,"stream":"stderr"}
+     50.0  {"eof":true,"stream":"stdout"}
+     50.1  {"event":"exit","reason":"exit","status":0}
+
+### g3-enroll-B — key B
+# g3-enroll-B  spawn_epoch_ms 1790739244432
+      1.0  {"event":"spawned","pid":8825}
+      8.2  {"line":"proxenos-approval/1","stream":"stdout"}
+     28.0  {"line":"{\"cmd\":\"enroll\",\"epoch_ms\":1790739244458,\"event\":\"start\",\"flags\":[],\"pid\":8825,\"signing\":{\"build_stamp\":\"52c52ded\",\"bundle\":\"-\",\"bundle_path\":\"$R/b1/devid-rt\",\"flags\":65536,\"identifier\":\"proxenos-approval\",\"team\":\"9ZFZ9363G2\"},\"t_ms\":18.959416000000001}","stream":"stderr"}
+     35.6  {"line":"{\"clamshell_closed\":false,\"epoch_ms\":1790739244467,\"event\":\"session\",\"on_console\":true,\"screen_locked\":false,\"t_ms\":27.316915999999999}","stream":"stderr"}
+     38.8  {"line":"{\"can\":true,\"epoch_ms\":1790739244470,\"event\":\"can_evaluate\",\"la_code\":0,\"la_desc\":\"\",\"t_ms\":30.603666}","stream":"stderr"}
+    103.1  {"line":"ok 041f9b924fa6225cc425e20603822a9d0633b47db1cea27b288187d306a6ed9abf378b64ff169b1272ae44ceb3a1bcdf9fa79db2b13c712faf55471dc89471b65a","stream":"stdout"}
+    103.1  {"line":"{\"blob_bytes\":569,\"epoch_ms\":1790739244534,\"event\":\"enrolled\",\"t_ms\":94.868875000000003}","stream":"stderr"}
+    104.1  {"eof":true,"stream":"stderr"}
+    104.1  {"eof":true,"stream":"stdout"}
+    104.1  {"event":"exit","reason":"exit","status":0}
+
+### g3-key-B-sign
+# g3-key-B-sign  submitted 2026-09-30T03:34:13.008Z  spawn_epoch_ms 1790739253029
+      0.6  {"event":"spawned","pid":8911}
+      6.2  stdout proxenos-approval/1
+     20.4  helper:start {"cmd":"sign","flags":[],"pid":8911,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     25.7  helper:session {"clamshell_closed":false,"on_console":true,"screen_locked":false}
+     60.8  helper:can_evaluate {"can":true,"domain_state_enrolled":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","domain_state_now":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","la_code":0,"la_desc":""}
+     63.7  helper:key_loaded 
+     63.7  stdout ready
+     63.7  {"event":"request_written"}
+     63.9  helper:request_read {"reason_chars":174,"request_bytes":94}
+     64.2  helper:sign_start 
+   7219.9  helper:sign_end 
+   7220.3  helper:self_verify {"valid":true}
+   7220.5  stdout ok <64 bytes>
+   7221.1  {"event":"verified","valid":true}
+   7222.0  {"eof":true,"stream":"stderr"}
+   7222.0  {"eof":true,"stream":"stdout"}
+   7222.1  {"event":"exit","reason":"exit","status":0}
+#### window probe (sheet windows, displays, focus)
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790739252562,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-385,2560,2880],"builtin":false,"epoch_ms":1790739252562,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[5091.4921875,1249.96875],"display":5,"epoch_ms":1790739252562,"event":"mouse"}
+{"epoch_ms":1790739252573,"event":"baseline","windows":11}
+{"app":"Ghostty","epoch_ms":1790739252604,"event":"frontmost","pid":1158}
+{"app":"coreautha","epoch_ms":1790739253142,"event":"frontmost","pid":29423}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790739253172,"event":"appeared","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17496}
+{"bounds":[4990,279,260,317],"display":5,"epoch_ms":1790739260107,"event":"vanished","layer":1000,"owner":"coreautha","pid":29423,"title":"Untitled","window":17496}
+{"app":"Ghostty","epoch_ms":1790739260107,"event":"frontmost","pid":1158}
+
+### g3-lid-1-probe — the lid CLOSED, two externals attached
+# g3-lid-1-probe  submitted 2026-09-30T03:46:21.751Z  spawn_epoch_ms 1790739991834
+      3.8  {"event":"spawned","pid":10896}
+     11.9  stdout proxenos-approval/1
+     36.5  helper:start {"cmd":"probe","flags":[],"pid":10896,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     49.6  helper:session {"clamshell_closed":true,"on_console":true,"screen_locked":false}
+     93.0  helper:can_evaluate {"can":false,"domain_state_enrolled":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","domain_state_now":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","la_code":-4,"la_desc":"Authentication canceled."}
+     93.0  stdout failed system_cancel
+     94.7  {"eof":true,"stream":"stdout"}
+     94.7  {"eof":true,"stream":"stderr"}
+     94.7  {"event":"exit","reason":"exit","status":0}
+
+### g3-lid-2-probe-lockcheck
+# g3-lid-2-probe-lockcheck  submitted 2026-09-30T03:46:22.050Z  spawn_epoch_ms 1790739992030
+      0.7  {"event":"spawned","pid":10897}
+      6.9  stdout proxenos-approval/1
+     27.6  helper:start {"cmd":"probe","flags":["--lock-check"],"pid":10897,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     38.2  helper:session {"clamshell_closed":true,"on_console":true,"screen_locked":false}
+     74.8  helper:can_evaluate {"can":false,"domain_state_enrolled":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","domain_state_now":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","la_code":-4,"la_desc":"Authentication canceled."}
+     74.8  stdout failed system_cancel
+     76.5  {"eof":true,"stream":"stderr"}
+     76.5  {"eof":true,"stream":"stdout"}
+     76.5  {"event":"exit","reason":"exit","status":0}
+
+### g3-lid-3-sign
+# g3-lid-3-sign  submitted 2026-09-30T03:46:22.388Z  spawn_epoch_ms 1790739992108
+      0.8  {"event":"spawned","pid":10898}
+      9.0  stdout proxenos-approval/1
+     30.0  helper:start {"cmd":"sign","flags":[],"pid":10898,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     41.7  helper:session {"clamshell_closed":true,"on_console":true,"screen_locked":false}
+     76.6  stdout failed system_cancel
+     76.6  helper:can_evaluate {"can":false,"domain_state_enrolled":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","domain_state_now":"d286d247af154da2cc7186ed55f55d3981e4c618ed4ab61380ade59078da9c01","la_code":-4,"la_desc":"Authentication canceled."}
+     78.5  {"eof":true,"stream":"stderr"}
+     78.5  {"eof":true,"stream":"stdout"}
+     78.5  {"event":"exit","reason":"exit","status":0}
+
+### g3-lid-4-load
+# g3-lid-4-load  submitted 2026-09-30T03:46:22.688Z  spawn_epoch_ms 1790739992189
+      0.9  {"event":"spawned","pid":10899}
+     10.2  stdout proxenos-approval/1
+     34.7  helper:start {"cmd":"load","flags":[],"pid":10899,"signing":{"build_stamp":"52c52ded","bundle":"-","bundle_path":"$R/b1/devid-rt","flags":65536,"identifier":"proxenos-approval","team":"9ZFZ9363G2"}}
+     42.9  helper:session {"clamshell_closed":true,"on_console":true,"screen_locked":false}
+     45.3  helper:key_loaded {"pub_matches":true}
+     51.9  helper:noninteractive_sign_failed {"chain":[{"swift":"Error Domain=com.apple.LocalAuthentication Code=-4 \"Touch ID is not available in closed clamshell mode.\" UserInfo={BiometryType=1, Subcode=10, NSDebugDescription=Touch ID is not available in closed clamshell mode., NSLocalizedDescription=Authentication canceled.}"},{"code":-4,"desc":"Authentication canceled.","domain":"com.apple.LocalAuthentication"}],"kind":"system_cancel"}
+     51.9  stdout ok <12.5 bytes>
+     53.6  {"eof":true,"stream":"stderr"}
+     53.6  {"eof":true,"stream":"stdout"}
+     53.6  {"event":"exit","reason":"exit","status":0}
+
+### g3-locked — the session's lock state (a scratch CoreGraphics poller, one line per change)
+{"epoch_ms":1790738338796,"screen_locked":1}
+{"epoch_ms":1790738399838,"screen_locked":0}
+
+### g3-lid — the window probe while the lid was closed
+{"asleep":false,"bounds":[0,0,3840,1600],"builtin":false,"epoch_ms":1790739981723,"event":"display","id":4,"main":true,"name":"LG HDR WQHD+"}
+{"asleep":false,"bounds":[3840,-585,2560,2880],"builtin":false,"epoch_ms":1790739981723,"event":"display","id":5,"main":false,"name":"LG SDQHD"}
+{"at":[725.94140625,1063.4375],"display":4,"epoch_ms":1790739981723,"event":"mouse"}
+{"epoch_ms":1790739981737,"event":"baseline","windows":11}
+{"app":"(another app)","epoch_ms":1790739981777,"event":"frontmost","pid":0}
+{"epoch_ms":1790740101742,"event":"end"}

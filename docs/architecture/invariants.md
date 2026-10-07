@@ -103,8 +103,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   on a listener with no caller auth by design); `enforcement_point`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) is ONE append-only
   field rather than three kinds — the verdict is the event, the point is where
-  it happened; `grant.denied`'s `reason` is exactly the twelve
-  `DenyReason::as_str()` strings, mirrored as
+  it happened; `grant.denied`'s `reason` is exactly the
+  `DenyReason::as_str()` strings (twelve at gortyn/1.1; sixteen since
+  gortyn/phase-6 appended its four local-only approval outcomes), mirrored as
   `proxenos_audit::GRANT_DENIAL_REASONS` and pinned set-equal to
   `proxenos-grants`'s own match arms by a source-reading tripwire, so a new
   variant cannot ship unregistered; `advisory` is on BOTH verdict payloads so
@@ -133,7 +134,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `grant.denied` doctrine), the dialing seat carries its real local session
   in the actor columns with the target in-payload) → **60** (+2
   `agent.request` and `agent.connection_closed`, gortyn/3.2 — parsed request
-  metadata and connection termination, never protocol bodies). New
+  metadata and connection termination, never protocol bodies). gortyn/phase-6
+  added NO kind (the total stays 60): it appended fields to `grant.allowed`
+  and `grant.denied` (§Factor-signed grant plane, the verdict-kinds bullet). New
   kinds extend the registry; they never rename or renumber.
 - **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
   decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
@@ -326,7 +329,12 @@ See also `docs/architecture/capabilities.md`,
   (`ProxyCommand`, `KnownHostsCommand`) under `~/.ssh`, invoked as the
   operator on every later `ssh`, in a product that ships writable host binds;
   a sandbox holding a writable `Bind` over that directory — or over the
-  directory the client binary lives in — could rewrite them. The third hook
+  directory the client binary lives in — could rewrite them. That directory
+  also holds the approval helper on macOS (`proxenos-approval`,
+  gortyn/phase-6): the one host executable a sandbox can have proxd run on
+  demand, as the operator and outside every sandbox, by one signing request
+  on a human-in-loop key — so the warning names it beside the client binary
+  (the phase-6 security review's S1). The third hook
   is the daemon's state directory: `sandbox-sockets/<id>/` under it holds
   every sandbox's control, inference and agent sockets, beside the audit
   database and the pin store. A bind in EITHER mode exposes the sockets,
@@ -490,23 +498,50 @@ See also `docs/architecture/capabilities.md`,
   lattice, `ssh_dial_is_never_template_seeded` for the seed,
   `a_seat_declaring_recipe_preissues_exactly_one_ssh_dial_for_its_seats` for
   the issuance), and
-  `gortyn/3.2` the `agent_brokering = 28` variant — a `UnitGrant`, the sandbox
-  SSH-agent door's PRESENCE grant (the signature scope belongs to the
-  factor-signed `ssh-signing` grant, never to this variant): pre-issued by
-  `recipe_launch` iff the recipe declares `agent_brokering`, re-checked at
-  every REQUEST (inside the drain loop, before any upstream contact,
-  independent of posture — a once-per-accept check is the regression the
-  G1 rig's held-connection assertion and
-  `revoked_presence_capability_refuses_existing_sockets_before_upstream`
-  catch), `Attenuable` matches itself only, never
-  template-seeded (the owner set stays 8); pinned by
+  `gortyn/3.2` the `agent_brokering = 28` variant — the sandbox SSH-agent
+  door's PRESENCE grant (the signature scope belongs to the factor-signed
+  `ssh-signing` grant, never to this variant): pre-issued by `recipe_launch`
+  iff the recipe declares `agent_brokering` — with EXACTLY the recipe's
+  approval rung (field 27; `deny` when it says nothing) since gortyn/phase-6,
+  pinned by `a_launch_preissues_exactly_the_recipes_approval_rung` —
+  re-checked at every REQUEST
+  (inside the drain loop, before any upstream contact, independent of posture
+  — a once-per-accept check is the regression the G1 rig's held-connection
+  assertion and `revoked_presence_capability_refuses_existing_sockets_before_upstream`
+  catch) — so a revocation reaches the sandbox's NEXT request, not an ask
+  already past its check: that ask can still spend one use and raise one sheet
+  within one approval timeout counted from ENQUEUE (at most 90 s). The awaits
+  before enqueue (enrollment, classification) have no established bound, and
+  the backoff delays later asks without bounding them to one; destroying the
+  sandbox signals withdrawal, and an uncancellable spend still finishes and
+  records its result (gortyn/phase-6's S7 as corrected by SC-Q03, a recorded
+  residual; O2 forbids a second engine check) — never template-seeded (the
+  owner set stays 8). Since gortyn/phase-6
+  it is `AgentBrokering { approval }`, in ITS OWN wire message
+  `AgentBrokeringGrant` (was the shared `UnitGrant`) at the SAME tag, carrying
+  the approval axis `AgentApproval` (`deny | prompt`, `deny < prompt`, whether
+  the sandbox may ask its seat's human for a signature only an allowance
+  covers). In place, unlike tag 6's move to 26: the legacy unit meant the
+  lattice BOTTOM, exactly `deny`, the new message's proto zero — so an old
+  blob decodes to `deny`, a `deny` encodes byte-identical to the old blob,
+  an old decoder reads `prompt` as presence-only, and a rung this build does
+  not know fails decode closed. Every presence check (the door, raw create,
+  the host door's arming) requires `agent_brokering_presence()`, the bottom,
+  which either held rung satisfies; the one check's pass reports the HELD
+  rung it judged (`CapabilityCheckPass::agent_approval`, O2), so no probe
+  and no second read. `grant_kind_str` stays `agent_brokering`. Pinned by
   `agent_presence_uses_tag_28_and_cannot_replace_other_grants` for the tag,
+  `the_tag_28_axis_is_in_place_and_every_old_reading_narrows` for the in-place
+  decode, the twins `the_agent_approval_axis_orders_deny_below_prompt` +
+  `agent_approval_axis_is_a_total_order_with_deny_at_the_bottom` for the order,
+  `one_presence_check_reports_the_held_approval_rung_without_a_probe` and
+  `a_deny_grant_neither_satisfies_nor_attenuates_to_prompt` at the engine,
   `opted_in_launch_preissues_the_presence_capability_and_records_recipe_provenance`
   for the issuance,
   `agent_create_requires_its_capability_and_cannot_assert_recipe_provenance`
-  for the raw create, and
-  `revoked_presence_capability_refuses_existing_sockets_before_upstream` for
-  the per-request check, and
+  and `a_raw_create_preserves_the_supplied_approval_rung` for the raw create,
+  and `revoked_presence_capability_refuses_existing_sockets_before_upstream`
+  for the per-request check, and
   `gortyn/4.3` the `agent_forward = 29` variant (`AgentForward
   { target_device_uuids }` — the mesh agent-forwarding DIALING seat's
   engine-plane grant; `SshDial`'s EXACT uuid-set subset attenuation under its
@@ -552,7 +587,14 @@ See also `docs/architecture/capabilities.md`,
   and a rewrite would move the hash of a recipe nobody edited; `""` = absent,
   so every pre-4.3 descriptor BLOB decodes to the local upstream with its hash
   byte-equal, pinned by
-  `a_descriptor_without_field_26_decodes_absent_and_hashes_unchanged` — and
+  `a_descriptor_without_field_26_decodes_absent_and_hashes_unchanged` —
+  gortyn/phase-6's `RecipeProto.agent_approval = 27` (the capability wire
+  enum `AgentApprovalProto`, reused so the declared rung is the issued one;
+  `deny` the zero, encoded ABSENT, so every pre-phase-6 descriptor decodes to
+  `deny` with its hash byte-equal, pinned by
+  `a_descriptor_without_field_27_decodes_deny_and_hashes_unchanged`; `prompt`
+  requires `agent_brokering` and is refused beside `agent_forward_target`; an
+  unknown rung is refused on decode) — and
   `AgentSocketMountProto.forward_target_device_uuid = 2` /
   `forward_capability_id = 3`, present together or the create refuses
   (`bad_request` at the kernel door, `unavailable` at the backend floor),
@@ -912,7 +954,39 @@ See also `docs/architecture/sandboxing.md`,
   `ssh_client_files_frame_round_trips_and_pins_tag_17`,
   the order by `ssh_client_files_known_hosts_lands_before_the_stanza_and_a_failure_stops_there`,
   the handshake position by `ready_frame_precedes_client_files_and_client_files_precede_exec`).
-  New variants extend the oneof with new tag numbers from 18+; never renumber.
+  gortyn/6.2 added `agent_refusal_notice = 18` (daemon → entrypoint; the VM
+  tiers' refusal notice, the next bullet; pinned by
+  `agent_refusal_notice_frame_round_trips_and_pins_tag_18`). New variants
+  extend the oneof with new tag numbers from 19+; never renumber.
+- **The refusal notice says why, and nothing else (gortyn/6.2).** The ssh-agent
+  protocol's FAILURE carries no text, so a sandbox learns why the local agent
+  door refused it from ONE file, `/run/proxenos/agent-refusal`, on every tier
+  (`the_refusal_notice_has_one_file_name_on_every_tier`). It holds the door's
+  LATEST refusal of ANY reason, per sandbox, as one line:
+  `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered> key=<SHA256
+  fingerprint or -> timeout_secs=<n or -> meaning="<fixed gloss>"`. Every field
+  is a registered string or a fixed per-reason gloss
+  (`agent_refusal_glosses_cover_every_registered_reason`); no guest byte but
+  the fingerprint of the key the request named, no free text, no secret; the
+  file is absent until the first refusal. Delivery: the container tier writes
+  it into the read-only control-dir bind at `/run/proxenos`, never following a
+  link or creating the directory
+  (`a_control_dir_notice_never_follows_a_link_or_creates_its_directory`); the
+  VM tiers send tag 18 from a per-sandbox LATEST-VALUE slot, never the
+  exec/PTY queue, so the newest notice wins and repeats collapse — a notice may
+  be skipped, never delivered out of order
+  (`refusal_notices_take_no_fifo_slot_and_collapse_to_the_newest`); the
+  entrypoint writes a sibling temp name opened `O_CREAT | O_EXCL | O_NOFOLLOW`
+  at 0644 and renames it into place, and logs and skips an empty line
+  (`refusal_notice_frames_install_the_latest_line_and_ignore_an_empty_one`).
+  The guest `/run/proxenos` tmpfs is `GUEST_RUN_DIR_TMPFS_BYTES`
+  (`MAX_FRAME_BYTES + 4 * 4096`), so tag 17's largest files AND a notice
+  rewrite fit and the frame cap stays the ONE limit an operator meets (P6-10 as
+  amended, S8; `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`).
+  A key a human-in-loop record covers names the file in its comment at `on`
+  (the §Factor-signed grant plane tenant bullet). In a VM every guest process
+  is root, so a forged notice misleads only its forger; the container tier's
+  file is guest-unwritable.
 - **PTY attach adds no new authority (v1.0/8.1).** `SandboxAttach` (tag 91) is
   gated exactly like `SandboxExec` (tag 45): a `SandboxExec` capability whose
   name patterns cover the target, plus owner opacity, checked BEFORE the
@@ -2636,8 +2710,11 @@ Capabilities above; this section covers the app + the distribution build.)
   defaults ONLY. Top level: `http_listen`, `ssh_agent_socket` (gortyn/3.4),
   `ssh_agent_forward_seat` (gortyn/4.4), `pool_probe_interval_secs`,
   `route_policy`, `log_level`, `backend`, `firecracker_binary` (byzantion/8.1,
-  file ▸ env, no flag); and two file-only tables, `[mesh]` (presence IS
-  enablement) and `[grants]` (presence is not). (This list read `http_listen …
+  file ▸ env, no flag); and three file-only tables, `[mesh]` (presence IS
+  enablement), `[grants]` (presence is not) and `[approval]` (gortyn/phase-6:
+  `timeout_secs`, one of {15, 30, 60, 90}, default 30, any other value
+  refusing with the set named; parsed on every platform; O7 dropped
+  `steal_focus`). (This list read `http_listen …
   backend` until gortyn/4.4 and had been stale since byzantion/8.1; it is
   the as-built `FileConfig`.) An absent file is ordinary, a malformed /
   unknown-key file fails startup — so a top-level key written AFTER a table
@@ -2817,8 +2894,11 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   the jailer never extracted) with its upstream LICENSE / NOTICE / THIRD-PARTY,
   and the bundle manifest + `sbom.third-party.spdx.json` record it. The
   AppImage's VMM rides `deploy_unit`'s stable copy as `<state_dir>/bin/firecracker`
-  (a bundle without one removes a stale copy); selfhost stamps
-  `bin/firecracker-<sha>` behind an alias that moves with `current`. The pin
+  (a bundle without one removes a stale copy); selfhost stages it as
+  `bin/builds/<sha>/firecracker`, beside that build's `proxd` — where the
+  daemon's beside-the-resolved-executable lookup lands since gortyn/6.1's build
+  directories (a flat older install keeps `bin/firecracker-<sha>` behind an
+  alias that moves with `current`). The pin
   stays inside `FIRECRACKER_PINNED_VERSION_LINE` (checked by tests in the
   daemon and the doctor). `/dev/kvm` stays the seat's.
 - **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
@@ -3369,6 +3449,21 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   image). Pinning by index digest is load-bearing for reproducibility — bumps to a
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
   lockstep.
+
+- **Every checked-in `Cargo.lock` is already what cargo would write.**
+  Enforced by `scripts/check-lockfiles.sh` (`gate.sh` fast and full, and CI's
+  `license` job): each tracked lock must sit at its manifest's workspace root
+  and resolve under `cargo metadata --locked`. It runs FIRST in both, before
+  any cargo step that resolves without `--locked` (clippy, check, tree), since
+  those rewrite a stale lock before it could be read. Locks are discovered
+  (`git ls-files`, or `find` in a tree with no `.git`, `remote-gate`'s copy),
+  so a new one is covered by construction; the only skips are named in the
+  script with their reason (the vendored `third_party/` trees, whose locks are
+  upstream's). Why: a build without `--locked` rewrites a stale lock and
+  passes, and the out-of-workspace locks (the fuzz package, the iOS FFI shim,
+  `ee/`, the spikes) are built rarely or only in CI. Added at the 0.29.0 bump,
+  which found two of them missing gortyn/6.1's `proxenos-grants` edges and
+  `spikes/context-delta` unresolvable since the 0.27.2 iroh pin.
 
 - **Docs don't drift from code (the "docs currency" rule).**
   - The hard, code-derived numbers cited in the docs are CI-checked: the
@@ -4239,8 +4334,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   wire codes are append-only and this is a trust refusal, not a transient;
   the dialed stream is dropped pre-splice, landing the zero-byte
   `clean = false` flow row by design). A `Refused` reason reaches the
-  operator BYTE-EXACT iff it is one of the twelve registered `DenyReason`
-  strings (`GRANT_DENIAL_REASONS`); any other peer-authored string is
+  operator BYTE-EXACT iff it is a registered `DenyReason` string
+  (`GRANT_DENIAL_REASONS`) that a target can honestly author — gortyn/1.1's
+  twelve. The four local-only approval outcomes (`LOCAL_ONLY_REASONS`,
+  gortyn/phase-6) are refused like any peer-authored string: an
+  `ssh-admission` verdict never asks a human, so a target answering
+  `approval_declined` is lying or skewed. Any such string is
   replaced by the project-authored `unregistered_refusal_reason` — the
   tag-98 `gate_reason` rule, so future/0096's legibility is discharged for
   the whole vocabulary without ever printing untrusted bytes. Post-switch:
@@ -5100,16 +5199,21 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   path** (ADR 0029, spike gate G1): hosted-inference egress
   (`GrantEgressAuthorizer`, behind `proxenos_endpoint::EgressAuthorizer`),
   `proxenos/ssh/1` admission (`KernelSshHandler::admit`), and ssh signing
-  (`signing_verdict`; its production caller is the sandbox SSH-agent door,
-  `proxenos-daemon/src/agent.rs`, since gortyn/3.2). All three go
+  (since gortyn/6.4c `signing_verdict_asking` at the local agent door, which
+  may ask, and `signing_verdict_holding` on the `proxenos/agent/1` tenant;
+  `signing_verdict` keeps only test callers). All three go
   through `GrantPlane`, never through `proxenos_grants::verify`/`sign_verdict`
-  directly — the plane is the CONTEXT anti-fork, and a call site that assembles
+  directly; the local approval path's entries are its `self_seat_verify`,
+  `self_seat_spend` and `self_seat_recheck`, the others keep `verify` — the plane is the CONTEXT anti-fork, and a call site that assembles
   its own `VerifyCtx` can pass the CONFIGURED staleness ceiling where the
   EFFECTIVE one belongs, a mistake that type-checks. Each runs its verdict as a
   `tokio::spawn(...).await` over owned values: `verify` commits its ledger spend
   inside `try_spend`, and a dropped `JoinHandle` does not cancel a task, so a
   disconnected client cannot leave a use consumed that nobody observed. A source
-  test forbids wrapping a verdict in a cancelling combinator.
+  test (`no_daemon_call_site_wraps_a_verdict_in_a_cancelling_combinator`)
+  forbids wrapping a verdict in a cancelling combinator: every async
+  `GrantPlane` entry, phase 6's two included, and a call anywhere inside a
+  `select!` or `timeout(` (the gortyn/6 security review's S4).
 - **The egress gate sits ABOVE the credential resolve and its denial is
   failover-eligible.** `ServeError::EgressDenied` maps to the `grant_denied`
   client code and is treated as failover-eligible, so a denied candidate falls
@@ -5133,6 +5237,47 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   exception is a PEER requester** — see the key-holding seat below: there the
   collapse is skipped as a property of the requester TYPE, never of a posture
   read.
+- **Runtime approval consumes; it never creates (gortyn/phase-6, ADR 0034).** A
+  `human_in_loop` record is spendable at runtime only at the local agent door
+  of the seat holding an enrolled, user-verified factor (Touch ID at that
+  seat), and only after every standing candidate. One sheet daemon-wide; asks
+  FIFO within a sandbox and round-robin across sandboxes (one place per
+  sandbox in the daemon-wide line, `SandboxLine`, and a per-sandbox backoff
+  after asks that held the permit and ended without an approval, failures
+  before readiness included — Q10; a fresh standing allow neither advances
+  nor resets it — R2-Q04); the timeout from enqueue, one of {15, 30, 60, 90}
+  s; the use spent after the factor reports it can ask and BEFORE the sheet.
+  Every ask that reaches the sheet spends from a finite allowance, answered or
+  not; an unlimited allowance consumes no counted budget. A queued timeout, a
+  withdrawal before the spend, a deadline expired before the spend and a
+  fault before readiness spend nothing (review G5, O1). A successful finite
+  spend stays counted if the deadline or a withdrawal then prevents the sheet.
+  A spend that errs or finds exhaustion keeps its own reason ahead of a
+  retained withdrawal or deadline (R2-Q03). Classification runs afresh under
+  the permit before the helper starts — the entry's standing-first pass,
+  spending counted standing records as today and never the allowance
+  (R3-Q01) — and the spend-last call re-reads the live set after readiness
+  (R2-Q01). A valid helper answer is followed synchronously by the full
+  non-spending check against the spent record in the live context; a failing
+  check denies with the verifier's reason and `approved = true`, without
+  selecting another record (R2-Q02, R2-Q05). A later withdrawal affects
+  delivery only (Q03). An unanswered, declined, failed or withdrawn ask denies
+  with its own reason (`approval_timeout`, `approval_declined`,
+  `approval_failed`, `approval_withdrawn`); those four are LOCAL-ONLY: both
+  registry-gated relays of a peer's refusal reason refuse them (the dialing
+  seat's agent relay gate and the fleet-SSH dial door, tag 102), and the two
+  peer-refusal paths that consult no registry, the a2a peer-audit refusal and
+  the fleet inference dial, print a peer's words attributed to the peer and
+  never write them to this seat's chain (S12). The `proxenos/agent/1` tenant
+  never prompts. The sheet is context, never a diff, and its text is the
+  daemon's: one line naming the action (a login's destination and user, or
+  the SSHSIG namespace), the asking sandbox and its recipe, the key, and the
+  allowance the ask spends or draws on — never the git repository, which ssh
+  names only after authentication (`future/0208`). On SIGTERM the sheet is
+  dismissed and every ask's row is written by the drain before the store
+  closes; launchd's grace for that drain is `ExitTimeOut` 50 in both plists
+  (its default is 5 s, measured; `results/M6.5-real-fleet.md`). The tag-28
+  revocation lag is the §Capabilities residual (S7, as corrected by SC-Q03).
 - **The `proxenos/agent/1` key-holding seat enforces by requester TYPE, not by
   posture, and resolves the requester per REQUEST from ONE snapshot**
   (gortyn/4.2, `proxenos-daemon/src/mesh_agent.rs`). The local agent door
@@ -5163,7 +5308,13 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `prompt_unavailable` rather than `key_not_covered`; the identities answer
   reads the STANDING union only, so a prompt-only key is WITHHELD from the
   list. One naming read feeds both the P4-15 gate and the P4-18 pre-check, so
-  they cannot disagree by construction.
+  they cannot disagree by construction. The LOCAL door lists a third shape
+  (gortyn/phase-6, P6-22, O6): at `on`, three tiers — standing only, mixed,
+  allowance only, the upstream order within a tier — and a key a human-in-loop
+  record covers carries the fixed pointer in its comment (`proxenos: some uses
+  may need human approval` when the sandbox may ask, `… may not be available to
+  this sandbox` when its axis is `deny` or no factor is enrolled, each ending
+  `why: /run/proxenos/agent-refusal`). The tenant's two-read rule is unchanged.
   **Bounds before any verdict.** A per-peer TURN (the mesh layer's permit,
   taken before the snapshot) lets at most ONE request per requester seat
   reach `served()` or the upstream at a time. It does not bound verdicts: a
@@ -5298,10 +5449,14 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `AGENT_REQUEST_REASONS` and then excludes `DOOR_AUTHORED_REASONS`, the ONE
   list of the five this door authors: `capability_denied` (its own verdict),
   `peer_unreachable`, `self_dial` and `stream_lost` (its own account of the
-  path) and `unregistered_refusal_reason` (the gate's own fallback). Anything
+  path) and `unregistered_refusal_reason` (the gate's own fallback). Since
+  gortyn/phase-6 it also excludes `proxenos_audit::LOCAL_ONLY_REASONS`, the
+  four approval outcomes only a local ask can author (`approval_timeout`,
+  `approval_declined`, `approval_failed`, `approval_withdrawn`; the tenant
+  never prompts, so a remote one is a forgery of a human's decision). Anything
   else becomes that fixed fallback string. The accepted set is therefore 36
-  of the 41 registered: the broker crate's 34 plus the two only the
-  key-holding seat's serve loop authors (`peer_stream_limit`,
+  of the 45 registered: the broker crate's 38 less those four, plus the two
+  only the key-holding seat's serve loop authors (`peer_stream_limit`,
   `sign_capacity`). The gate returns the LOCAL `&'static str` and runs
   before the door's WARN, so a remote refusal reason never reaches this
   seat's chain or a log line. A remote could otherwise write this seat's own
@@ -5311,6 +5466,9 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   `the_relay_gate_excludes_exactly_the_reasons_this_door_authors` (the five
   scraped against the door's sources, so a sixth producer cannot land
   unclassified), `the_two_key_holding_reasons_are_authored_by_the_serving_seat`,
+  `local_only_reasons_are_exactly_the_approval_outcomes` (the four scraped
+  against `DenyReason::as_str`, and the shared verify path shown to construct
+  none), `a_remote_approval_outcome_is_recorded_as_unregistered_never_as_a_decision`,
   and the twins `the_relay_gate_table` + `the_relay_gate_never_records_remote_text`.
   **A PATH failure is recorded as the path's, never as the upstream's.** An
   unset forwarder, a failed dial and a failed handshake are
@@ -5365,7 +5523,8 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
 - **The three verdict kinds are append-only and carry ALL-None actors**
   (`grant.allowed`, `grant.denied`, `grant.set_aging`) — attribution is
   in-payload, the `mesh.inference_denied` discipline. `GRANT_DENIAL_REASONS`
-  (12 strings, closed at twelve) and `GRANT_ENFORCEMENT_POINTS`
+  (16 strings: gortyn/1.1's twelve, then gortyn/phase-6's four local-only
+  approval outcomes, `LOCAL_ONLY_REASONS`) and `GRANT_ENFORCEMENT_POINTS`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) are append-only from
   birth, as is `ceiling_source` (`signer` | `local`). A source-reading tripwire
   scrapes `DenyReason::as_str`'s arms and asserts set-equality with the
@@ -5378,14 +5537,37 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   the local path still carries none, because that seam receives none, and on
   an unresolvable peer the endpoint is the ONLY identity the row can carry; egress carries neither, because the host listener has
   no caller auth BY DESIGN and `route.decided` records `actor_sandbox` one row
-  away on the same chain.
+  away on the same chain. gortyn/phase-6 appended fields and no kind:
+  `grant.allowed` 7–13 and `grant.denied` 8–19 (`human_in_loop`, the factor's
+  `factor_kind` / `factor_policy` / `factor_key_fp` / `factor_registration`,
+  `approval_wait_ms`, `approval_timeout_secs`, and on the denial `grant_id`,
+  `counted`, `approval_backoff_secs`, `approved` and `factor_failure`).
+  `counted` still reports a finite-budget spend; on the denial it is ABSENT
+  on an approval-path `ledger_unavailable`, which makes no claim about a spend
+  (Q01). `approved` is true only on an approved-then-lapsed denial and absent
+  otherwise (R2-Q05). The factor fields record ENGAGEMENT from readiness
+  (proxd has read the helper's `ready`), not approval — except a fresh
+  standing allow the spend-last call finds after readiness, whose
+  `grant.allowed` carries none, since there they would read as a human's
+  approval (6.4b's call D). The chain records spends with Q01's lower-bound
+  qualification, never a remaining balance (R2-Q08). The four closed factor
+  value sets, `factor_kind`, `factor_policy`, `factor_registration` and
+  `factor_failure`, sit beside the reason and point sets: append-only, one
+  mapping each (`proxenos_grants::approval`'s `FactorKind`, `FactorPolicy`,
+  `FactorRegistration`, `FactorFailure`), pinned by
+  `the_factor_vocabularies_are_append_only`.
 - **A `grant_set_stale` denial is audited once per class per window; every
   other reason is unsuppressed.** `GrantPlane::should_audit_stale_denial` keys
   on `now / max(effective_ceiling, 1)` — on the CLOCK, so a restart cannot reset
   the rate — and all three audit-writing points call it. A stale set denies
   every operation in its class, so one identical row per request would bury the
   chain under a fact its first occurrence already states. **Suppression governs
-  the CHAIN only**: the refusal still happens every time.
+  the CHAIN only**: the refusal still happens every time. Since gortyn/phase-6
+  the window never withholds a row that records a spend (`counted` true, or
+  absent after a ledger error) or a human's approval (`approved`); every other
+  stale row, an ask's included, keeps the one window (6.4b's call E, the
+  security review's S5), pinned by
+  `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
 - **On the `proxenos/agent/1` tenant a REMOTE party sets the refusal rate, so
   no-spend refusals are budgeted per (peer, reason) per window** (gortyn/4.2,
   decision 8, `grants/refusal_budget.rs`). The stale-set rule above assumed a
@@ -5432,9 +5614,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   The numbers are MEASURED, and the measurement is recorded beside them and in
   `docs/prds/gortyn/phase-4-mesh-agent-forwarding.md`: the security-review
   rerun measured 14,754 verdict-denial events/s with every WARN enabled and
-  5,544 populated pair rows/s. The conservative bound uses all 41 registered
-  reasons, not the incomplete original seven-reason sample: 49.2 budgeted
-  refusal rows/s across nine members. These are local measurements and a
+  5,544 populated pair rows/s. The conservative bound uses all 45 registered
+  reasons (41 until gortyn/phase-6's four approval outcomes, which this seat
+  never writes), not the incomplete original seven-reason sample: 54.0
+  budgeted refusal rows/s across nine members. These are local measurements and a
   bound on that component, not a total audit/log disk-growth cap.
 - **The advisory aging band reports once per installed set, in EVERY posture
   including `off`.** `grant.set_aging` fires when the set's age passes half the

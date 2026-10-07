@@ -1,0 +1,23 @@
+run 2026-10-05T20:43:39Z
+   Compiling proxenos-daemon v0.28.2 (/Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-6.1-s2/crates/proxenos-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.29s
+────────────
+ Nextest run ID a26ee509-c599-4b88-83fb-e2ea540b0a6d with nextest profile: default
+    Starting 1 test across 2 binaries (527 tests skipped)
+       START [         ] (1/1) proxenos-daemon::bin/proxd approval::live_touch_tests::a_real_touch_signs_one_request_the_enrolled_key_verifies
+
+running 1 test
+helper: /Users/dustin/.proxenos/selfhost/bin/builds/9f1e98f/proxenos-approval sha256:c6952b063ab39dc084167aa6f71bc0bb40b223b94149c4c59de1733966afe1c6
+factor: /Users/dustin/.proxenos/selfhost/state/approval/factors/macos_secure_enclave.json kind=macos_secure_enclave policy=biometry_current_set fingerprint=sha256:8e9aaa0c1a2b7bca96785dd3010f2004cdfbe4bd403ada869a8866ece8e21149
+request: 70726f78656e6f732d617070726f76616c2d76310000000000000000087373682d7369676e8c30acc8ae448b59765ba6c02d8d97863d9208d03d357d46565518264031d5e9ff4689b76a287859d534067fb159b00b4e7999e1c6c5a3fe6b9d470fe7e6cf49
+sheet: sign a git commit or tag (namespace "git") for sandbox "m6-1-live-touch" (no recipe, id 61616161…) with key SHA256:1ei7…Ac — one signature; this ask uses one use of allowance "m6-1-live-touch"
+readiness: ready after 31.525834ms
+answer: ok after 37.009491209s; signature 2d77921265a6610b303d232c2bd147d7f86623901fa55a814b59de11eccee8cdad7f0a3a594ef39b2c540fc040753f9574475c4733770e812a19dedafd60774c; verify=true; verify(nonce bit flipped)=false
+test approval::live_touch_tests::a_real_touch_signs_one_request_the_enrolled_key_verifies ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 470 filtered out; finished in 37.05s
+
+        PASS [  37.066s] (1/1) proxenos-daemon::bin/proxd approval::live_touch_tests::a_real_touch_signs_one_request_the_enrolled_key_verifies
+────────────
+     Summary [  37.069s] 1 test run: 1 passed, 527 skipped
+exit=0

@@ -15,7 +15,7 @@ it, and what to check when something queues.
 |---|---|---|---|
 | `linux` | guest pool on frigg (hlin/syn) | `vars.LINUX_RUNNER` | `ubuntu-latest` |
 | `linux-app-build` | guest pool (ubuntu-22.04 container) | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
-| `macos` | fulla | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-14` |
+| `macos` | fulla | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-15` |
 | `windows` | saga (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
 | `preflight`, `app`, `license`, `ee`, `docs-tracker`, `agent-hooks` | hosted always | — | — |
 | `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware) | — | — |

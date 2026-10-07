@@ -260,6 +260,10 @@ LM Studio is the proven local engine there.
 - **`libdbus-1` + `pkg-config`** — for the `proxenos-credentials` keyring backend
   (Linux only; macOS uses the `Security` framework and Windows the Credential Manager
   directly).
+- **`swiftc`** — macOS only, for `proxenos-approval`, the Touch ID approval
+  helper that ships beside `proxd` (`scripts/build-approval-helper-macos.sh`; the
+  Command Line Tools suffice: `xcode-select --install`). A plain `cargo build`
+  does not need it; the bundle, DMG and selfhost builds do.
 - **`mingw-w64` + the `x86_64-pc-windows-gnu` target** — only for `scripts/gate.sh win`,
   the local cross-check of the Windows CI lane's clippy (`rustup target add
   x86_64-pc-windows-gnu`; `brew install mingw-w64` / `apt install mingw-w64` /
@@ -272,7 +276,7 @@ LM Studio is the proven local engine there.
 | Arch / Manjaro | `sudo pacman -S protobuf z3 libseccomp dbus pkgconf` |
 | openSUSE | `sudo zypper install protobuf-devel z3-devel libseccomp-devel dbus-1-devel pkg-config` |
 | Alpine | `sudo apk add protoc z3-dev libseccomp-dev dbus-dev pkgconf` |
-| macOS | `brew install protobuf z3` |
+| macOS | `brew install protobuf z3` (and `xcode-select --install` for `swiftc`) |
 | Windows | `protoc` on `PATH`; system Z3 only if building `proxenos-prover` |
 
 One Linux *runtime* prerequisite is separate from the build: the virtualized

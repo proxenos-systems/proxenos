@@ -4,12 +4,19 @@
 //! One test binary instead of five, so macOS performs its first-exec security
 //! assessment on a single freshly-linked artifact (`docs/future/0024`).
 
+mod approval_proptest;
+mod approval_table;
 mod binding_table;
 mod endpoint_host_proptest;
 mod endpoint_host_table;
 mod external_seam_proptest;
+mod factor_copy_tripwire;
 mod fixtures;
+mod key_coverage_proptest;
 mod order_proptest;
+mod pairing_provenance_tripwire;
 mod render_fixture;
+mod self_seat_proptest;
+mod self_seat_table;
 mod vectors;
 mod verify_table;

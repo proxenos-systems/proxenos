@@ -20,7 +20,7 @@
 //! create a second source of truth.
 
 use crate::error::RecipeError;
-use proxenos_capabilities::{CredentialOperation, NetworkPolicy};
+use proxenos_capabilities::{AgentApproval, CredentialOperation, NetworkPolicy};
 use proxenos_sandbox::{ResourceLimits, SandboxKindRequest};
 use proxenos_types::{CredentialId, RecipeId};
 use std::collections::HashSet;
@@ -193,6 +193,14 @@ pub struct HarnessRecipe {
     /// is taken over the encoded descriptor and a rewrite would move the hash
     /// of a recipe the operator did not change.
     pub agent_forward_target: Option<String>,
+    /// The approval rung `recipe_launch` pre-issues on the sandbox's tag-28
+    /// capability (gortyn/phase-6, recipe field 27): whether the sandbox may
+    /// ASK the seat's human for a signature only an allowance covers.
+    /// `Deny` — the default, and what every pre-phase-6 descriptor decodes
+    /// to — encodes absent, so no existing recipe's content hash moves.
+    /// `Prompt` requires `agent_brokering` and is refused beside
+    /// `agent_forward_target`: a forwarding door never asks.
+    pub agent_approval: AgentApproval,
     /// Endpoint env-injection config.
     pub endpoint_config: EndpointConfig,
     /// How the launched sandbox's `owning_task` is scoped.
@@ -304,6 +312,22 @@ impl HarnessRecipe {
             if Uuid::parse_str(target).map(|u| u.to_string()).as_deref() != Ok(target.as_str()) {
                 return Err(RecipeError::InvalidDescriptor(
                     "agent_forward_target is not a canonical device uuid",
+                ));
+            }
+        }
+        // gortyn/phase-6 (P6-18): asking a human needs the local door it
+        // asks through. Without brokering there is no door; with a forwarding
+        // target the door's verdict is the key-holding seat's, whose tenant
+        // never prompts — a `prompt` there would be a rung nothing honours.
+        if self.agent_approval == AgentApproval::Prompt {
+            if !self.agent_brokering {
+                return Err(RecipeError::InvalidDescriptor(
+                    "agent_approval prompt requires agent_brokering",
+                ));
+            }
+            if self.agent_forward_target.is_some() {
+                return Err(RecipeError::InvalidDescriptor(
+                    "agent_approval prompt is refused beside agent_forward_target",
                 ));
             }
         }

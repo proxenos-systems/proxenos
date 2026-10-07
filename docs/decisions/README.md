@@ -72,7 +72,7 @@ The table between the markers is generated from the ADR files by
 | [0031](./0031-agent-durable-principal.md) | The agent as a durable principal | Draft |
 | [0032](./0032-continuous-capabilities.md) | Continuous capabilities as a second grant class | Draft |
 | [0033](./0033-off-box-audit-attestation.md) | Off-box audit attestation | Draft |
-| [0034](./0034-runtime-human-approval.md) | Runtime human approval as an authority source | Draft |
+| [0034](./0034-runtime-human-approval.md) | Runtime human approval as an authority source | Accepted |
 | [0035](./0035-organization-root-of-trust.md) | Organization root of trust as a ceiling authority | Draft |
 | [0036](./0036-org-entitlement-and-seat-licensing.md) | Org entitlement and seat licensing: billing an organization without learning who its seats are | Draft |
 | [0037](./0037-ssh-egress-rides-connect.md) | SSH egress rides the CONNECT path; the protocol label is a declaration | Accepted |

@@ -1,0 +1,31 @@
+# proxd restart for the factor startup line — 2026-10-05, mac-dev, proxd 9f1e98f (0.28.2)
+# command: launchctl kickstart -k gui/$(id -u)/systems.proxenos.dogfood  (21:06:16Z; /healthz 200 at 21:06:31Z, ~16 s)
+# lines: the proxd.out.log window from the restart to ready, ANSI stripped
+2026-10-05T21:06:16.639610Z  INFO proxd: shutdown signal received
+2026-10-05T21:06:16.639665Z  INFO proxd: shutdown requested
+2026-10-05T21:06:16.639743Z  INFO grants: ssh_stream_closed_dialed peer_device_uuid=c41d6486-5f89-4b3e-9e51-357baef8e1da target_service=ssh bytes_up=187426 bytes_down=292586 duration_ms=1442622 path_kind=direct dial_kind="cold" dial_us=637868 clean=false
+2026-10-05T21:06:16.639914Z  INFO mesh: conn_closed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 direction=we_dialed reason=local_shutdown
+2026-10-05T21:06:16.639955Z  INFO mesh: conn_closed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 direction=we_dialed reason=local_shutdown
+2026-10-05T21:06:16.639972Z  INFO mesh: presence_changed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 from=up to=gone reason=local_shutdown rtt_ms="-"
+2026-10-05T21:06:16.640047Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+2026-10-05T21:06:16.640148Z ERROR endpoint{id=7f48a6fe06}:actor:QADv4{relay_url=https://fsn1.relay.proxenos.systems/}: noq::connection: I/O error: connection closed
+2026-10-05T21:06:16.653712Z  INFO proxd: shutdown complete
+2026-10-05T21:06:16.688890Z  INFO proxd: raised RLIMIT_NOFILE soft_before=Some(256) soft_after=Some(10240) hard=None
+2026-10-05T21:06:16.689512Z  INFO approval: runtime approval: posture on, the local agent door asks for a sandbox whose approval axis is prompt when a factor is enrolled and the helper is present posture="on" timeout_secs=30 helper=/Users/dustin/.proxenos/selfhost/bin/builds/9f1e98f/proxenos-approval helper_present=true factors=["macos_secure_enclave sha256:8e9aaa0c1a2b7bca96785dd3010f2004cdfbe4bd403ada869a8866ece8e21149"]
+2026-10-05T21:06:16.691593Z  INFO proxd: resolved node identity node=thor
+2026-10-05T21:06:17.535862Z  INFO proxd: macOS guest image up-to-date
+2026-10-05T21:06:29.108151Z  WARN sqlx::query: slow statement: execution time exceeded alert threshold summary="SELECT id, sequence, timestamp, …" db.statement="\n\nSELECT id, sequence, timestamp, event_kind, actor_user, actor_session, actor_task, actor_sandbox, payload, prev_hash, entry_hash FROM audit_entries WHERE sequence >= ? ORDER BY sequence ASC\n" rows_affected=0 rows_returned=1257178 elapsed=11.568880083s elapsed_secs=11.568880083 slow_threshold=1s
+2026-10-05T21:06:31.073846Z  INFO proxd: audit chain verified entries_checked=1257178 fast_start=false
+2026-10-05T21:06:31.075953Z  INFO proxd: capability templates seeded templates_inserted=0
+2026-10-05T21:06:31.123250Z  INFO proxd: backend doctor probe ok backend_kind="keyring"
+2026-10-05T21:06:31.125343Z  INFO proxd: credential reconcile complete probed=1 orphaned_revoked=0
+2026-10-05T21:06:31.297225Z  INFO grants: grant plane resolved posture="on" seat="" subject="656beaca-4a21-4808-9da1-ead65b06bdec" staleness_ceiling_secs=7776000 set_path=/Users/dustin/.proxenos/selfhost/state/mesh/grant-set.bin
+2026-10-05T21:06:31.298619Z  INFO agent: upstream agent socket source="configured (config.toml)" path=/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock probe="ok"
+2026-10-05T21:06:31.299396Z  INFO proxd: macOS sandbox backend reconcile complete probed=0 orphaned_terminated=0
+2026-10-05T21:06:31.306186Z  WARN proxd: macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. error=failed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+2026-10-05T21:06:31.306241Z  INFO proxd: inference endpoint host listener enabled addr=127.0.0.1:8645
+2026-10-05T21:06:31.306308Z  INFO proxenos_endpoint: inference endpoint host listener bound (loopback-only) local=127.0.0.1:8645
+2026-10-05T21:06:31.306719Z  INFO mesh: capability key loaded capability_pub=d73949d2fee023c706dc4be4767e53419912d51a9c535a007a488f70bd27a9ac key_binding_words=mockingbird-arkansas-xray-december-carpet-friend-arizona-whiskey
+2026-10-05T21:06:31.309948Z  INFO mesh: snapshot_installed epoch=28 members=5 source=file
+2026-10-05T21:06:31.320362Z  INFO mesh: mesh_started policy=Production epoch=28 members=5 endpoint_id=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32
+2026-10-05T21:06:31.320477Z  INFO proxd: ready state_dir=/Users/dustin/.proxenos/selfhost/state socket=/var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/proxenos-501.sock version="0.28.2"

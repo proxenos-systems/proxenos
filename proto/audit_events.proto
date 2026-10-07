@@ -806,16 +806,46 @@ message GrantAllowedPayload {
   // enforcement that happened.
   bool advisory = 5;
   string peer_device_uuid = 6;      // the dialing/requesting peer; "" for a local-only operation (see the header)
+  // gortyn/phase-6 (PRD decision 3) — the runtime-approval appends. Written
+  // only on the local agent door's approval path (a seat asking its human,
+  // ADR 0034's screenless tier); ABSENT on every other row and on every row
+  // written before the fields existed, and an absent field claims nothing.
+  //
+  // The deciding candidate was a `human_in_loop` record (an allowance): TRUE
+  // on a sign a human approved, and on an `audit`-posture would-have-asked
+  // row, which then says so itself rather than by absence (review F7).
+  optional bool human_in_loop = 7;
+  // The approval factor, present once proxd has read the helper's `ready`:
+  // the factor was ENGAGED — on this kind the human also approved. The one
+  // exception: a fresh standing allow the spend-last call finds after
+  // readiness carries none, since here they would read as a human's approval
+  // (gortyn/6.4b's call D). One mapping each (`proxenos_grants::approval`:
+  // `FactorKind`, `FactorPolicy`, `FactorRegistration`), append-only; "" = the
+  // factor was not engaged.
+  string factor_kind = 8;           // macos_secure_enclave
+  string factor_policy = 9;         // biometry_current_set
+  string factor_key_fp = 10;        // "sha256:" + 64 lowercase hex of the enrolled SEC1 public key
+  string factor_registration = 11;  // seat_enrolled
+  // Milliseconds from the ask's enqueue to its end. Explicit presence: a
+  // measured 0 is a real value. Absent where no wait occurred (the `audit`
+  // would-have-asked row, O5).
+  optional uint64 approval_wait_ms = 12;
+  // The EFFECTIVE `[approval] timeout_secs` the ask ran under (15 | 30 | 60 |
+  // 90). Absent on a row no ask produced.
+  optional uint32 approval_timeout_secs = 13;
 }
 
 // AUDITED: kind = "grant.denied"
 // gortyn/1.1: an enforcement point asked the grant plane and the plane
-// REFUSED. `reason` is APPEND-ONLY FROM BIRTH and is exactly the twelve
+// REFUSED. `reason` is APPEND-ONLY FROM BIRTH and is exactly the sixteen
 // `proxenos_grants::DenyReason::as_str()` strings: subject_user_unknown,
 // no_grant_set, grant_set_stale, no_matching_grant, grant_expired,
 // peer_not_member, subject_seat_not_member, class_window_exceeded,
 // budget_exhausted, ledger_unavailable, prompt_unavailable,
-// grant_set_scope_mismatch. The set is mirrored as
+// grant_set_scope_mismatch, and gortyn/phase-6's four approval outcomes
+// approval_timeout, approval_declined, approval_failed, approval_withdrawn —
+// LOCAL-ONLY: written only by this seat's local agent door, never relayed from
+// a peer (`proxenos_audit::LOCAL_ONLY_REASONS`). The set is mirrored as
 // `proxenos_audit::GRANT_DENIAL_REASONS`, and a tripwire test reads
 // verify.rs's own match arms so a new DenyReason cannot land unregistered.
 //
@@ -832,6 +862,44 @@ message GrantDeniedPayload {
   // the last written one. Present zero reports no withheld rows; absent means
   // suppression accounting is not reported (every non-mesh producer).
   optional uint32 suppressed = 7;
+  // gortyn/phase-6 (PRD decision 3) — the runtime-approval appends: the seven
+  // `GrantAllowedPayload` carries at 7–13 first, same names and meanings,
+  // then the denial's own five. ABSENT except on the local agent door's
+  // approval path; an absent field claims nothing. Factor fields mean only
+  // that the factor was ENGAGED (readiness reached), never that a human
+  // approved — `approved` says that.
+  optional bool human_in_loop = 8;
+  string factor_kind = 9;
+  string factor_policy = 10;
+  string factor_key_fp = 11;
+  string factor_registration = 12;
+  optional uint64 approval_wait_ms = 13;
+  optional uint32 approval_timeout_secs = 14;
+  // The record an approval-path refusal spent or tried to spend: the
+  // allowance, or a counted STANDING record whose spend faulted under the
+  // permit (on a `ledger_unavailable`, possibly spent). `Deny` names no grant
+  // elsewhere; "" = absent.
+  string grant_id = 15;
+  // Whether a FINITE budget was spent — `GrantAllowedPayload.counted`'s
+  // meaning, kept: false for an unlimited allowance throughout and for a
+  // known unspent exit (a queued timeout); true after a successful finite
+  // spend, answered or not. ABSENT on `ledger_unavailable` — this row makes
+  // no claim about a spend (Q01) — and on every row written before the field
+  // existed. Never read an absent `counted` as false.
+  optional bool counted = 16;
+  // The per-sandbox backoff (seconds) in force when a queued ask timed out
+  // without reaching the sheet (H2); absent otherwise.
+  optional uint32 approval_backoff_secs = 17;
+  // TRUE only on an approved-then-lapsed denial: a human approved, and the
+  // post-answer check refused with the verifier's reason (R2-Q05). Absent on
+  // every other row.
+  optional bool approved = 18;
+  // WHICH way the factor failed: on every `approval_failed` row and absent on
+  // every other. One mapping, append-only, never `{:?}`
+  // (`proxenos_grants::approval::FactorFailure::as_str`): session_locked,
+  // biometry_unavailable, biometry_not_enrolled, biometry_locked_out,
+  // key_invalidated, not_matched, helper_unavailable, signature_invalid.
+  optional string factor_failure = 19;
 }
 
 // AUDITED: kind = "grant.set_aging"

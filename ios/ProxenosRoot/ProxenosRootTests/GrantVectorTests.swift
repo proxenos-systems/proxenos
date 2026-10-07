@@ -420,6 +420,7 @@ private func emphasisName(_ emphasis: GrantCard.Row.Emphasis) -> String {
     case .anyBadge: return "anyBadge"
     case .dynamicPointer: return "dynamicPointer"
     case .warning: return "warning"
+    case .fingerprint: return "fingerprint"
     }
 }
 

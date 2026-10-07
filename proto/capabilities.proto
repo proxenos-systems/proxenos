@@ -81,8 +81,16 @@ message CapabilityGrantProto {
     // `<uuid>.mesh` seats (gortyn/5.1), so each instance names its targets
     // and leaves a capability.issued row saying so.
     SshDialGrant ssh_dial = 27;
-    // gortyn/3.2: presence only; signature scope belongs to the factor grant.
-    UnitGrant agent_brokering = 28;
+    // gortyn/3.2: presence; signature scope belongs to the factor grant.
+    // gortyn/phase-6 gave it its OWN message, IN PLACE at 28 (was UnitGrant):
+    // the legacy unit meant the lattice BOTTOM — presence, no prompting —
+    // which is exactly `approval: deny`, the new message's zero. So an old
+    // blob decodes to `deny`, a `deny` encodes byte-identical to the old
+    // blob, and an old decoder reads a `prompt` grant as presence-only (an
+    // unknown field skipped) and never prompts: every old reading NARROWS.
+    // The tag-6 → 26 move was the opposite case (that legacy unit meant
+    // MAXIMAL), and why it took a new tag. UnitGrant's other users keep it.
+    AgentBrokeringGrant agent_brokering = 28;
 
     // ---- gortyn/4.3 (the mesh agent-forwarding dialing seat) ----
     // Exact uuid-set subset attenuation; never template-seeded —
@@ -201,6 +209,34 @@ message MeshInferenceGrant {
 // lattice bottom (dials nothing).
 message SshDialGrant {
   repeated string target_device_uuids = 1;
+}
+
+// =============================================================================
+// gortyn/phase-6 — the agent door's approval axis
+// =============================================================================
+
+// Whether a sandbox holding the agent door may ASK its seat's human to
+// approve a signature an allowance covers (ADR 0034's screenless tier). The
+// order is `deny < prompt`; an appended rung (a later `auto`) extends it.
+//
+// The ZERO is a real value, deliberately, and not an UNSPECIFIED: absent and
+// `deny` are ONE meaning — the lattice bottom, and what every pre-phase-6
+// blob and recipe descriptor carries — so there is no distinct answer for
+// explicit presence to keep apart (invariants.md's explicit-presence rule;
+// the `bool agent_brokering = 25` precedent in recipes.proto). `deny`
+// therefore encodes ABSENT, which keeps a deny grant byte-identical to the
+// legacy unit grant and every existing recipe's content hash unchanged. A
+// value this build does not know fails decode CLOSED (the isolation-tier
+// precedent), never narrows silently to `deny`.
+enum AgentApprovalProto {
+  AGENT_APPROVAL_DENY = 0;     // presence only: an approval-only request is refused prompt_unavailable
+  AGENT_APPROVAL_PROMPT = 1;   // may ask the seat's human, one sheet per signature
+}
+
+// Tag 28's own message: the brokered agent door's presence grant, plus the
+// approval axis.
+message AgentBrokeringGrant {
+  AgentApprovalProto approval = 1;
 }
 
 // =============================================================================

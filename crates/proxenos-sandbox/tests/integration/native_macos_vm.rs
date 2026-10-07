@@ -365,7 +365,7 @@ impl AgentConnectionSink for RecordingAgentSink {
         true
     }
 
-    fn open(&self, _: AgentScope) -> AgentChannelHandle {
+    fn open(&self, _: AgentScope, _: proxenos_sandbox::agent::RefusalNotice) -> AgentChannelHandle {
         self.opened
             .store(true, std::sync::atomic::Ordering::Release);
         let (sender, _receiver) = tokio::sync::mpsc::channel(1);
@@ -379,7 +379,7 @@ impl AgentConnectionSink for RecordingAgentSink {
         scope: AgentScope,
         _forward: proxenos_sandbox::agent::AgentForwardScope,
     ) -> AgentChannelHandle {
-        self.open(scope)
+        self.open(scope, proxenos_sandbox::agent::RefusalNotice::slot().0)
     }
 }
 

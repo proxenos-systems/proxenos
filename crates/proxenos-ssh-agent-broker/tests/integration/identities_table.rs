@@ -14,8 +14,8 @@ use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
 use proxenos_ssh_agent_broker::framing::{FrameDecoder, encode_frame};
 use proxenos_ssh_agent_broker::generators::{KeyAlgorithm, TestKey};
 use proxenos_ssh_agent_broker::identities::{
-    Coverage, IdentitiesCounts, IdentitiesError, Identity, MAX_AGENT_IDENTITIES,
-    encode_identities_answer, filter, parse_identities_answer,
+    ApprovalKeys, ApprovalPointer, Coverage, IdentitiesCounts, IdentitiesError, Identity,
+    MAX_AGENT_IDENTITIES, encode_identities_answer, filter, parse_identities_answer,
 };
 use proxenos_ssh_agent_broker::message::reply;
 use proxenos_ssh_agent_broker::wire::{WireError, Writer};
@@ -94,6 +94,7 @@ fn enforcing(keys: &[Fingerprint]) -> Coverage<'_> {
     Coverage {
         keys,
         advisory: false,
+        approval: None,
     }
 }
 
@@ -101,6 +102,7 @@ fn advisory(keys: &[Fingerprint]) -> Coverage<'_> {
     Coverage {
         keys,
         advisory: true,
+        approval: None,
     }
 }
 
@@ -413,4 +415,276 @@ fn an_answer_the_ceiling_cannot_carry_is_refused_typed_never_a_panic() {
     }];
     let frame = encode_identities_answer(&one).expect("fits exactly");
     assert_eq!(frame.len(), 4 + MAX_FRAME_LEN);
+}
+
+// ============================================================
+// gortyn/6.2 P6-7: the approval pointer on a human-in-loop key's comment.
+// Inert in production until 6.4c fills `Coverage::approval`; these rows
+// drive the hook directly.
+// ============================================================
+
+/// G7's two final texts, spelled out here rather than read from the crate,
+/// so a drifted constant cannot pass by agreeing with itself.
+const ASKABLE: &str =
+    "proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal";
+const UNAVAILABLE: &str =
+    "proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal";
+
+fn with_approval<'a>(
+    standing: &'a [Fingerprint],
+    human_in_loop: &'a [Fingerprint],
+    pointer: ApprovalPointer,
+    advisory: bool,
+) -> Coverage<'a> {
+    Coverage {
+        keys: standing,
+        advisory,
+        approval: Some(ApprovalKeys {
+            keys: human_in_loop,
+            pointer,
+        }),
+    }
+}
+
+/// The frame the sandbox must receive for `entries` of `(blob, comment)`,
+/// built without the module under test.
+fn expected_with_comments(entries: &[(&[u8], String)]) -> Vec<u8> {
+    let mut body = Writer::new();
+    body.put_u32(u32::try_from(entries.len()).unwrap());
+    for (blob, comment) in entries {
+        body.put_string(blob);
+        body.put_string(comment.as_bytes());
+    }
+    encode_frame(reply::IDENTITIES_ANSWER, &body.into_bytes()).unwrap()
+}
+
+/// P6-7's identities table over posture × pointer × coverage. Key 0 is
+/// standing-only, key 1 allowance-only, key 2 BOTH — mixed coverage, and
+/// equally the FULLY shadowed allowance (R2-Q11: a standing record covering
+/// every operation the allowance does; the hint still shows, since the
+/// comment claims a possibility about the KEY). At an enforcing posture the
+/// human-in-loop keys (1 and 2) carry `<fingerprint> <pointer>` — the
+/// askable text exactly where the sandbox can ask — and the standing-only
+/// key its plain fingerprint; at `off`/`audit` (advisory) every comment is
+/// plain. No upstream comment byte ever reaches the answer. Splices:
+/// decorating at advisory, or dropping the decoration, each turn this red.
+///
+/// gortyn/6.4c: 6.2 pinned the enforcing answer in UPSTREAM order while the
+/// order was still P6-22's to decide; it is now the three tiers — standing
+/// only (0), mixed (2), allowance only (1) — and upstream order at advisory
+/// (`the_listing_runs_in_three_tiers_only_at_enforcement` pins the order
+/// itself).
+#[test]
+fn the_approval_pointer_decorates_human_in_loop_keys_only_where_the_posture_enforces() {
+    let up = Upstream::new();
+    let standing = vec![up.fp(0), up.fp(2)];
+    let human_in_loop = vec![up.fp(1), up.fp(2)];
+    for pointer in [ApprovalPointer::Askable, ApprovalPointer::Unavailable] {
+        let text = match pointer {
+            ApprovalPointer::Askable => ASKABLE,
+            ApprovalPointer::Unavailable => UNAVAILABLE,
+        };
+        for advisory in [false, true] {
+            let coverage = with_approval(&standing, &human_in_loop, pointer, advisory);
+            let got = filter(&up.identities(), &coverage).unwrap();
+            let comment = |i: usize, decorated: bool| {
+                if decorated {
+                    format!("{} {text}", up.fp(i))
+                } else {
+                    up.fp(i).as_str().to_owned()
+                }
+            };
+            let enforcing = !advisory;
+            let want = if enforcing {
+                expected_with_comments(&[
+                    (&up.blobs[0], comment(0, false)),
+                    (&up.blobs[2], comment(2, true)),
+                    (&up.blobs[1], comment(1, true)),
+                ])
+            } else {
+                expected_with_comments(&[
+                    (&up.blobs[0], comment(0, false)),
+                    (&up.blobs[1], comment(1, false)),
+                    (&up.blobs[2], comment(2, false)),
+                ])
+            };
+            assert_eq!(got.frame, want, "{pointer:?}, advisory {advisory}");
+            assert_eq!(
+                got.counts,
+                counts(3, 0, 0, 0),
+                "{pointer:?}, advisory {advisory}"
+            );
+            for leaked in Upstream::COMMENTS {
+                assert!(
+                    !got.frame.windows(leaked.len()).any(|w| w == leaked),
+                    "an upstream comment leaked: {pointer:?}, advisory {advisory}"
+                );
+            }
+        }
+    }
+}
+
+/// gortyn/6.4c (P6-22, Q13): with the hook at an enforcing posture the
+/// listing runs in three tiers — keys only standing records cover, then keys
+/// both cover, then keys only allowances cover — upstream order WITHIN a
+/// tier (a stable order). Q13's case: key A (standing for `sshsig`, an
+/// allowance for `userauth`: mixed) listed upstream FIRST, key B (standing
+/// only) second — B is listed first. At advisory, and with no hook, the
+/// upstream order stands; the reorder moves no count. Splices: the sort
+/// unstable within a tier, applied at advisory, or dropped — each red.
+#[test]
+fn the_listing_runs_in_three_tiers_only_at_enforcement() {
+    let keys: Vec<Vec<u8>> = (0..6u8)
+        .map(|seed| TestKey::from_seed(KeyAlgorithm::Ed25519, [seed + 1; 32]).public_blob())
+        .collect();
+    let fp = |i: usize| Fingerprint::of_blob(&keys[i]);
+    let identities: Vec<Identity<'_>> = keys
+        .iter()
+        .map(|blob| Identity {
+            blob,
+            comment: b"operator label",
+        })
+        .collect();
+    // Upstream order 0..6: 0 mixed, 1 standing, 2 allowance, 3 standing,
+    // 4 mixed, 5 allowance.
+    let standing = vec![fp(0), fp(1), fp(3), fp(4)];
+    let human_in_loop = vec![fp(0), fp(2), fp(4), fp(5)];
+    let order = |coverage: &Coverage<'_>| -> Vec<Fingerprint> {
+        let out = filter(&identities, coverage).unwrap();
+        parse_identities_answer(&out.frame[5..])
+            .unwrap()
+            .iter()
+            .map(|id| Fingerprint::of_blob(id.blob))
+            .collect()
+    };
+    let on = with_approval(&standing, &human_in_loop, ApprovalPointer::Askable, false);
+    assert_eq!(
+        order(&on),
+        [fp(1), fp(3), fp(0), fp(4), fp(2), fp(5)],
+        "standing only, then mixed, then allowance only — upstream order within each"
+    );
+    assert_eq!(
+        filter(&identities, &on).unwrap().counts,
+        counts(6, 0, 0, 0),
+        "the order moves no count"
+    );
+    let audit = with_approval(&standing, &human_in_loop, ApprovalPointer::Askable, true);
+    assert_eq!(
+        order(&audit),
+        (0..6).map(fp).collect::<Vec<_>>(),
+        "advisory: the upstream order"
+    );
+    let no_hook = enforcing(&standing);
+    assert_eq!(
+        order(&no_hook),
+        [fp(0), fp(1), fp(3), fp(4)],
+        "no hook (the tenant, the forwarding door): upstream order"
+    );
+    // Q13's case, exactly: A mixed and listed first upstream, B standing.
+    let (a, b) = (fp(0), fp(1));
+    let q13 = [identities[0], identities[1]];
+    let out = filter(
+        &q13,
+        &with_approval(
+            &[a.clone(), b.clone()],
+            std::slice::from_ref(&a),
+            ApprovalPointer::Unavailable,
+            false,
+        ),
+    )
+    .unwrap();
+    let listed: Vec<Fingerprint> = parse_identities_answer(&out.frame[5..])
+        .unwrap()
+        .iter()
+        .map(|id| Fingerprint::of_blob(id.blob))
+        .collect();
+    assert_eq!(listed, [b, a], "Q13: B (standing only) before A (mixed)");
+}
+
+/// A key no record covers is still withheld at enforcement with the hook
+/// present, and the hook with an EMPTY set is byte-identical to no hook —
+/// the inert default the 6.2 door runs with.
+#[test]
+fn the_approval_hook_changes_nothing_for_keys_it_does_not_name() {
+    let up = Upstream::new();
+    let standing = vec![up.fp(0)];
+    let hooked = with_approval(&standing, &[], ApprovalPointer::Askable, false);
+    let plain = enforcing(&standing);
+    let a = filter(&up.identities(), &hooked).unwrap();
+    let b = filter(&up.identities(), &plain).unwrap();
+    assert_eq!(a, b);
+    assert_eq!(a.frame, expected_answer(&[&up.blobs[0]]));
+    assert_eq!(a.counts, counts(1, 2, 0, 0));
+}
+
+/// The one mapping from a sandbox's two facts to its pointer: askable iff
+/// the axis is `prompt` AND a factor is enrolled (O6); and the texts are
+/// G7's, byte for byte.
+#[test]
+fn the_pointer_is_askable_only_with_the_prompt_axis_and_an_enrolled_factor() {
+    for (axis_prompt, factor_enrolled, want) in [
+        (true, true, ApprovalPointer::Askable),
+        (true, false, ApprovalPointer::Unavailable),
+        (false, true, ApprovalPointer::Unavailable),
+        (false, false, ApprovalPointer::Unavailable),
+    ] {
+        assert_eq!(
+            ApprovalPointer::for_sandbox(axis_prompt, factor_enrolled),
+            want,
+            "axis prompt {axis_prompt}, factor {factor_enrolled}"
+        );
+    }
+    assert_eq!(ApprovalPointer::Askable.text(), ASKABLE);
+    assert_eq!(ApprovalPointer::Unavailable.text(), UNAVAILABLE);
+}
+
+/// P6-22's second read, through the same hook: a sign request naming a
+/// key only a human-in-loop record covers passes the pure core's
+/// pre-check to the verdict (`Step::Sign`) — where "this sandbox may not
+/// ask" is decided and refused `prompt_unavailable` — instead of being
+/// refused `key_not_covered` here. A key no record covers still is.
+#[test]
+fn a_key_only_an_allowance_covers_reaches_the_verdict_not_key_not_covered() {
+    use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Step};
+    use proxenos_ssh_agent_broker::generators::{UserauthSpec, encode_sign_request};
+    use proxenos_ssh_agent_broker::message::kind;
+
+    let key = TestKey::from_seed(KeyAlgorithm::Ed25519, [0x62; 32]);
+    let blob = key.public_blob();
+    let fp = Fingerprint::of_blob(&blob);
+    let data = UserauthSpec {
+        session_id: vec![0x11; 32],
+        user: "git".to_owned(),
+        hostbound: false,
+    }
+    .encode(&blob, "ssh-ed25519", &[])
+    .bytes;
+    let frame = encode_frame(
+        kind::SIGN_REQUEST,
+        &encode_sign_request(&blob, &data, 0).bytes,
+    )
+    .unwrap();
+    for (human_in_loop, reaches_verdict) in [(vec![fp.clone()], true), (vec![], false)] {
+        let coverage = with_approval(&[], &human_in_loop, ApprovalPointer::Unavailable, false);
+        let mut conn = Connection::new();
+        conn.push(&frame).unwrap();
+        match conn.next(&coverage).unwrap().expect("one frame, one step") {
+            Step::Sign(pending) => {
+                assert!(reaches_verdict, "an uncovered key reached the verdict");
+                assert!(pending.context().key_covered);
+                drop(pending.deny(proxenos_grants::DenyReason::PromptUnavailable));
+            }
+            Step::Reply { record, .. } => {
+                assert!(!reaches_verdict, "refused before the verdict: {record:?}");
+                assert_eq!(
+                    record.outcome,
+                    Outcome::Refused {
+                        reason: "key_not_covered",
+                        detail: None
+                    }
+                );
+            }
+            Step::Identities(_) => panic!("a sign request is not an identities request"),
+        }
+    }
 }

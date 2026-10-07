@@ -1,0 +1,11 @@
+# phone import review, request-29 (Claude, 2026-10-06 ~11:14 PDT) — screenshots request-29-{1..4}.png (sha256 in the session log)
+MATCH: baseline epoch 28 / 5 members -> 29; membership + relay ceiling unchanged (re-mint); 5 members unchanged; seq 10 -> 11;
+  Newly authorized (3); no REVOKED / CHANGED / REISSUED section; "4 grants unchanged"; button "Approve & sign epoch 29 · grant set seq 11 — 3 added".
+  finite: seat mac-dev …028ea98c47c9, subject 656beaca…bdec, window 18:09 -> 2026-12-20 18:14 UTC (6480293 s), 4 uses, key LVaTK/Hz…OB12U,
+    userauth, user git, 3 GitHub host keys (+DiY…/p2QA…/uNiV…), self-requester; NEW allowance copy.
+  unlimited: same seat/subject/window, "Unbounded — asks are not capped; unanswered asks slow down", key 8bDH0KK2…JsVY, kinds sshsig + userauth,
+    user git, 3 host keys, sshsig namespace git, self-requester; NEW allowance copy (no per-ask spend clause).
+  expiring: window 18:09 -> 2026-10-06 23:00 UTC (17428 s), "1 uses", key bPpsAfqO…DvCc, sshsig, namespace git, self-requester; NEW copy.
+NOT IN SCREENSHOTS: the root fingerprint (operator to confirm 9ed016be c53df028); cert not_after (offline verify checks it).
+OBSERVATIONS (not mismatches; for the close): (1) a mixed-kind record (K_U) lists the destinations beside kind sshsig with no note that
+  SSHSIG binds no destination (R-C) — the card can read as if signing were destination-limited; (2) "1 uses" pluralisation.

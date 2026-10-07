@@ -116,6 +116,14 @@ pub(crate) struct ControlHost {
     /// The container tier never populates it. Daemon restarts forfeit
     /// pending entries the same way `pending_nonces` does.
     pub(crate) pending_client_files: Arc<RwLock<HashMap<SandboxId, PendingClientFiles>>>,
+    /// The VM tiers' refusal-notice slots (gortyn/6.2, P6-10), registered at
+    /// `create()` for a sandbox with an agent door and handed to its
+    /// `LiveControlChannel` at the handshake (step 4), so a notice set before
+    /// the guest dialled in is still delivered. Cleared wherever
+    /// `pending_client_files` is; the container tier (a file) and HCS (no
+    /// agent door) never register one. Daemon restarts forfeit pending
+    /// entries the same way `pending_nonces` does.
+    pub(crate) pending_notices: Arc<RwLock<HashMap<SandboxId, crate::agent::NoticeSlot>>>,
     /// Active control-channel state per sandbox. Populated by
     /// `accept_control_handshake` after handshake; consulted by
     /// `exec_in`/`signal`. Cleared by `destroy()` and by the
@@ -139,6 +147,7 @@ impl ControlHost {
             pending_nonces: Arc::new(RwLock::new(HashMap::new())),
             pending_credentials: Arc::new(RwLock::new(HashMap::new())),
             pending_client_files: Arc::new(RwLock::new(HashMap::new())),
+            pending_notices: Arc::new(RwLock::new(HashMap::new())),
             live_control_channels: Arc::new(RwLock::new(HashMap::new())),
             next_exec_id: Arc::new(AtomicI64::new(1)),
         }
@@ -239,8 +248,12 @@ impl ControlHost {
         // files (5b), so the `CredentialEnv` and `SshClientFiles` frames are
         // ordered ahead of any exec. `exec_in` returns `not_found` until the
         // insert in step 6, so the first exec a caller lands necessarily
-        // arrives after both.
-        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
+        // arrives after both. gortyn/6.2: the channel takes the sandbox's
+        // refusal-notice slot here (a VM tier's agent door only); a notice
+        // is independent of those frames and of exec, so its order among
+        // them is immaterial.
+        let notices = self.pending_notices.write().await.remove(&hello.sandbox_id);
+        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn, notices);
         let outgoing = channel.outgoing.clone();
 
         // 5. H.3: deliver pending credentials. The control_channel
@@ -1337,6 +1350,228 @@ mod tests {
         );
     }
 
+    // ============================================================
+    // gortyn/6.2 (P6-10, Q07): the refusal notice's latest-value slot,
+    // beside the 64-frame exec/PTY FIFO.
+    // ============================================================
+
+    fn signal_frame(exec_id: i64) -> SandboxControlFrame {
+        SandboxControlFrame {
+            body: Some(ScfBody::SignalRequest(ScSignalRequest {
+                exec_id,
+                signal: 0,
+            })),
+        }
+    }
+
+    /// Read guest-side frames until `done` says so: the signals' exec ids
+    /// in arrival order, and every notice line in arrival order.
+    async fn read_until(
+        guest: &mut Connection,
+        done: impl Fn(&[i64], &[String]) -> bool,
+    ) -> (Vec<i64>, Vec<String>) {
+        let (mut signals, mut notices) = (Vec::new(), Vec::new());
+        while !done(&signals, &notices) {
+            let frame = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                guest.recv::<SandboxControlFrame>(),
+            )
+            .await
+            .expect("the owner task keeps sending")
+            .unwrap()
+            .expect("the channel stays open");
+            match frame.body {
+                Some(ScfBody::SignalRequest(s)) => signals.push(s.exec_id),
+                Some(ScfBody::AgentRefusalNotice(n)) => {
+                    notices.push(String::from_utf8(n.line).unwrap());
+                }
+                // The blocker below: counted by neither list.
+                Some(ScfBody::ExecRequest(e)) if e.exec_id == BLOCKER_EXEC_ID => {}
+                other => panic!("unexpected frame {other:?}"),
+            }
+        }
+        (signals, notices)
+    }
+
+    /// The exec id of [`blocker_frame`].
+    const BLOCKER_EXEC_ID: i64 = -7;
+
+    /// A frame larger than any socket buffer (4 MiB of argv, under the 16 MiB
+    /// frame cap): with the guest not reading, the owner task parks inside
+    /// `conn.send` on it, so the FIFO behind it cannot drain.
+    fn blocker_frame() -> SandboxControlFrame {
+        SandboxControlFrame {
+            body: Some(ScfBody::ExecRequest(ScExecRequest {
+                exec_id: BLOCKER_EXEC_ID,
+                argv: vec!["x".repeat(4 << 20)],
+                env: vec![],
+                working_dir: String::new(),
+                wall_time_ms: 0,
+                tty: false,
+                init_rows: 0,
+                init_cols: 0,
+            })),
+        }
+    }
+
+    /// Notices take NO FIFO capacity and collapse to the newest value, proved
+    /// against the design Q07 rejected (a notice pushed into the shared
+    /// FIFO): the owner task is parked mid-send on a frame no socket buffer
+    /// holds, the FIFO is filled to its WHOLE depth behind it, and 512
+    /// notices are set — yielding between them — while it is full. A design
+    /// that needs a FIFO slot per notice drops them there (`try_send` on a
+    /// full queue: F10's residual) or wedges; the slot keeps the newest. Once
+    /// the guest reads, it gets every FIFO frame in order and exactly ONE
+    /// notice, the newest. Splice (the notice forwarded into the FIFO): the
+    /// newest never arrives and the read times out.
+    #[tokio::test]
+    async fn refusal_notices_take_no_fifo_slot_and_collapse_to_the_newest() {
+        use crate::backend::control_channel::OUTGOING_CAPACITY;
+        let (daemon, mut guest) = conn_pair();
+        let (notice, slot) = crate::agent::RefusalNotice::slot();
+        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, Some(slot));
+        channel.outgoing.send(blocker_frame()).await.unwrap();
+        for _ in 0..16 {
+            // Let the owner task take the blocker and park in `conn.send`.
+            tokio::task::yield_now().await;
+        }
+        for i in 0..OUTGOING_CAPACITY {
+            channel
+                .outgoing
+                .try_send(signal_frame(i as i64))
+                .expect("the FIFO's whole depth is free behind the parked blocker");
+        }
+        assert!(
+            channel.outgoing.try_send(signal_frame(-1)).is_err(),
+            "the FIFO is full and the owner task is parked"
+        );
+        let mut last = String::new();
+        for n in 0..512 {
+            last = format!("notice {n:05}\n");
+            notice.publish(last.clone()).await.unwrap();
+            tokio::task::yield_now().await;
+        }
+        let (signals, notices) = read_until(&mut guest, |s, n| {
+            s.len() == OUTGOING_CAPACITY && !n.is_empty()
+        })
+        .await;
+        assert_eq!(signals, (0..OUTGOING_CAPACITY as i64).collect::<Vec<_>>());
+        assert_eq!(
+            notices,
+            vec![last],
+            "pending notices collapse to the newest"
+        );
+    }
+
+    /// A flood interleaved with exec traffic while the owner task RUNS:
+    /// every FIFO frame arrives in order, the notices that arrive are a
+    /// strictly increasing subsequence of those set (latest-wins can skip,
+    /// never reorder or repeat), and the guest ends on the newest.
+    #[tokio::test]
+    async fn a_notice_flood_interleaved_with_exec_traffic_ends_on_the_newest() {
+        let (daemon, mut guest) = conn_pair();
+        let (notice, slot) = crate::agent::RefusalNotice::slot();
+        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, Some(slot));
+        let (sent_signals, sent_notices) = (200i64, 2000usize);
+        let reader = tokio::spawn(async move {
+            read_until(&mut guest, |s, n| {
+                s.len() == sent_signals as usize
+                    && n.last().map(String::as_str) == Some("notice 01999\n")
+            })
+            .await
+        });
+        let mut next_signal = 0i64;
+        for n in 0..sent_notices {
+            notice.publish(format!("notice {n:05}\n")).await.unwrap();
+            if n % 10 == 0 && next_signal < sent_signals {
+                channel
+                    .outgoing
+                    .send(signal_frame(next_signal))
+                    .await
+                    .unwrap();
+                next_signal += 1;
+            }
+            if n % 7 == 0 {
+                tokio::task::yield_now().await;
+            }
+        }
+        let (signals, notices) = tokio::time::timeout(std::time::Duration::from_secs(10), reader)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(signals, (0..sent_signals).collect::<Vec<_>>());
+        assert!(notices.windows(2).all(|w| w[0] < w[1]), "{notices:?}");
+        assert_eq!(notices.last().unwrap(), "notice 01999\n");
+    }
+
+    /// A notice set BEFORE the guest dials in is held by the pending slot
+    /// and delivered once the handshake hands it to the channel; the slot
+    /// leaves the pending table then. A closed slot (the door gone) retires
+    /// the arm: the channel keeps serving its FIFO.
+    #[tokio::test]
+    async fn a_notice_set_before_the_handshake_is_delivered_after_it() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let nonce = [5u8; 32];
+        th.host
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        let (notice, slot) = crate::agent::RefusalNotice::slot();
+        th.host
+            .pending_notices
+            .write()
+            .await
+            .insert(sandbox_id, slot);
+        notice.publish("early\n".into()).await.unwrap();
+
+        let (daemon, mut guest) = conn_pair();
+        th.host
+            .accept_control_handshake(
+                &StubAttribution {
+                    attributed: Some(sandbox_id),
+                },
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 9,
+                },
+            )
+            .await
+            .expect("handshake should succeed");
+        assert!(
+            !th.host
+                .pending_notices
+                .read()
+                .await
+                .contains_key(&sandbox_id)
+        );
+        let ready = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert!(matches!(
+            ready.body,
+            Some(server_frame::Body::SandboxControlReady(_))
+        ));
+        let (_, notices) = read_until(&mut guest, |_, n| !n.is_empty()).await;
+        assert_eq!(notices, vec!["early\n".to_string()]);
+
+        // The door goes away: the arm retires, the FIFO still flows.
+        drop(notice);
+        let channel = th
+            .host
+            .live_control_channels
+            .read()
+            .await
+            .get(&sandbox_id)
+            .cloned()
+            .unwrap();
+        channel.outgoing.send(signal_frame(7)).await.unwrap();
+        let (signals, notices) = read_until(&mut guest, |s, _| !s.is_empty()).await;
+        assert_eq!((signals, notices), (vec![7], vec![]));
+    }
+
     /// The nonce pop happens BEFORE the attribution lookup (the
     /// normative order): a peer the attributor rejects still burns
     /// the pending nonce, gets the attribution wire string, and
@@ -2266,6 +2501,167 @@ mod tests {
             }
             Err(other) => panic!("expected unavailable, got {other:?}"),
             Ok(_) => panic!("one byte over the cap must refuse"),
+        }
+    }
+
+    /// The guest run dir's tmpfs, at EXACTLY the size the VM backends mount
+    /// it (the size parsed out of `guest_run_dir_tmpfs_token` as the
+    /// entrypoint parses it), holds the largest client files the frame cap
+    /// admits — a `known_hosts` filling the frame beside the measured
+    /// 450-byte stanza, 4,097 pages — AND a notice REWRITE: the first
+    /// notice's page, then the second's staging sibling beside it until the
+    /// rename frees the first. Every file goes through the entrypoint's own
+    /// writer, in tag 17's order. Sized for tag 17 alone (two pages over the
+    /// cap), the second notice failed `ENOSPC` and the first stayed for the
+    /// sandbox's life (the gortyn/phase-6 security review's S8).
+    ///
+    /// Hermetic: a forked child — single-threaded, as `unshare(CLONE_NEWUSER)`
+    /// requires — enters a fresh user + mount namespace and mounts the tmpfs
+    /// there; the mount dies with it. A host that refuses the namespace or the
+    /// mount, or whose pages are not the guests' 4 KiB, cannot model the
+    /// guest and says `DEFERRED` loudly. Linux only: CI's linux lane allows
+    /// unprivileged user namespaces, and odin's real gate runs it. Splice:
+    /// the pre-fix `+ 2 * 4096` turns this red (the second notice).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite() {
+        use proxenos_agent_entrypoint::{AGENT_REFUSAL_FILENAME, publish_run_file};
+        use rustix::mount::{MountFlags, MountPropagationFlags};
+        use rustix::thread::UnshareFlags;
+
+        // The child could not build its namespace or mount: not a verdict.
+        const SETUP: i32 = 75;
+
+        // The frame's worst case in pages: the largest `known_hosts` the
+        // daemon's own bound admits beside the stanza, found as the boundary
+        // test above finds it.
+        let stanza = "s".repeat(450);
+        let overhead = {
+            let probe_size = proxenos_ipc::MAX_FRAME_BYTES - 1024;
+            let probe = proxenos_proto::sandbox_control::SshClientFiles {
+                ssh_config: stanza.as_bytes().to_vec(),
+                known_hosts: vec![b'k'; probe_size],
+            };
+            PendingClientFiles::encoded_frame_len(&probe) - probe_size
+        };
+        let fits = proxenos_ipc::MAX_FRAME_BYTES - overhead;
+        let files = PendingClientFiles::bounded(plumbing(&stanza, &"k".repeat(fits)))
+            .expect("a frame of exactly MAX_FRAME_BYTES is admitted")
+            .files;
+        assert_eq!(files.known_hosts.len().div_ceil(4096), 4096);
+
+        let token = super::super::guest_run_dir_tmpfs_token(0);
+        let (_, size) = token.rsplit_once(':').expect("the token carries a size");
+        assert_eq!(
+            size,
+            super::super::GUEST_RUN_DIR_TMPFS_BYTES.to_string(),
+            "{token}"
+        );
+        let data = std::ffi::CString::new(format!("size={size}")).unwrap();
+
+        // SAFETY: `sysconf` reads a constant of the running kernel; no
+        // memory is passed.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page != 4096 {
+            eprintln!(
+                "DEFERRED[page-size]: this host's pages are {page} bytes and the guests' are \
+                 4096, so a tmpfs here cannot model the guest run dir"
+            );
+            return;
+        }
+
+        let notices: [&[u8]; 2] = [
+            b"proxenos-agent-refusal/1 at=2026-09-30T00:00:01Z reason=approval_declined \
+              key=- timeout_secs=30 meaning=\"the first\"\n",
+            b"proxenos-agent-refusal/1 at=2026-09-30T00:00:02Z reason=approval_timeout \
+              key=- timeout_secs=30 meaning=\"the second\"\n",
+        ];
+        let scratch = TempDir::new().unwrap();
+        let dir = scratch.path();
+        let (uid, gid) = (
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw(),
+        );
+        let child = || -> i32 {
+            // SAFETY: the forked child is single-threaded, as
+            // `CLONE_NEWUSER` requires; neither flag touches descriptors.
+            if let Err(e) = unsafe {
+                rustix::thread::unshare_unsafe(UnshareFlags::NEWUSER | UnshareFlags::NEWNS)
+            } {
+                eprintln!("the run-dir sizing child: unshare(NEWUSER|NEWNS): {e}");
+                return SETUP;
+            }
+            for (path, content) in [
+                ("/proc/self/setgroups", "deny".to_owned()),
+                ("/proc/self/uid_map", format!("0 {uid} 1\n")),
+                ("/proc/self/gid_map", format!("0 {gid} 1\n")),
+            ] {
+                if let Err(e) = std::fs::write(path, content) {
+                    eprintln!("the run-dir sizing child: write {path}: {e}");
+                    return SETUP;
+                }
+            }
+            let private = MountPropagationFlags::PRIVATE | MountPropagationFlags::REC;
+            if let Err(e) = rustix::mount::mount_change("/", private) {
+                eprintln!("the run-dir sizing child: make / private: {e}");
+                return SETUP;
+            }
+            // The entrypoint's own mount: `tmpfs`, no flags, `size=` only.
+            if let Err(e) =
+                rustix::mount::mount("tmpfs", dir, "tmpfs", MountFlags::empty(), data.as_c_str())
+            {
+                eprintln!("the run-dir sizing child: mount the tmpfs: {e}");
+                return SETUP;
+            }
+            let writes: [(&str, &[u8], i32); 4] = [
+                ("known_hosts", &files.known_hosts, 81),
+                ("ssh_config", &files.ssh_config, 82),
+                (AGENT_REFUSAL_FILENAME, notices[0], 83),
+                (AGENT_REFUSAL_FILENAME, notices[1], 84),
+            ];
+            for (name, bytes, code) in writes {
+                if let Err(e) = publish_run_file(dir, name, bytes) {
+                    eprintln!("the run-dir sizing child: {e}");
+                    return code;
+                }
+            }
+            match std::fs::read(dir.join(AGENT_REFUSAL_FILENAME)) {
+                Ok(line) if line == notices[1] => 0,
+                _ => 85,
+            }
+        };
+        // SAFETY: fork() from the test thread; the child builds its
+        // namespaces, mounts, writes and `_exit`s — it never returns into the
+        // test harness (a panic is caught and becomes an exit code). glibc's
+        // malloc is fork-safe for the child's allocations.
+        match unsafe { libc::fork() } {
+            0 => {
+                let code =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(child)).unwrap_or(70);
+                // SAFETY: async-signal-safe process exit.
+                unsafe { libc::_exit(code) };
+            }
+            -1 => panic!("fork failed: {}", std::io::Error::last_os_error()),
+            pid => {
+                let mut status = 0;
+                // SAFETY: waitpid on our own child with a valid status pointer.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                assert!(libc::WIFEXITED(status), "the sizing child was killed");
+                match libc::WEXITSTATUS(status) {
+                    0 => {}
+                    SETUP => eprintln!(
+                        "DEFERRED[userns-tmpfs]: this host refused the user namespace or the \
+                         tmpfs mount (the child's line above says which), so the guest run \
+                         dir's size was not exercised here"
+                    ),
+                    code => panic!(
+                        "the guest run dir's tmpfs ({size} bytes) did not hold the files: exit \
+                         {code} (81 known_hosts, 82 ssh_config, 83 the first notice, 84 the \
+                         second notice's staging sibling — the S8 failure, 85 the notice read \
+                         back wrong, 70 a panic in the child)"
+                    ),
+                }
+            }
         }
     }
 

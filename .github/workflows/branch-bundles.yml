@@ -289,10 +289,10 @@ jobs:
 
   proxd-artifact-macos:
     # Copy of ci.yml's proxd-artifact-macos (see its header for the full WHY:
-    # hosted macos-14 never the self-hosted mac, the seat-signs contract).
+    # hosted macos-15 never the self-hosted mac, the seat-signs contract).
     # Branch-lane deltas are in the DRIFT CONTRACT at the top of this file.
     needs: guest-image-macos
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -336,18 +336,24 @@ jobs:
         # register_backend is guarded on it being executable (see the linux
         # twin's comment for the green-by-skip failure mode).
         run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh
+      - name: Build the approval helper (swiftc)
+        # gortyn/phase-6 P6-6: `proxenos-approval` beside proxd in
+        # target/release, signed AD-HOC with the pinned identifier and checked;
+        # the seat re-signs it with its own identity at install, as it does
+        # proxd. package-proxd-bundle.sh refuses a macOS bundle without it.
+        run: scripts/build-approval-helper-macos.sh
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout (see the linux
         # twin). --os macos also stages codesign-proxd-macos.sh +
-        # proxd.entitlements into the bundle: the SEAT signs at install, no
-        # CI runner holds an identity.
+        # check-approval-helper-macos.sh + proxd.entitlements into the bundle:
+        # the SEAT signs at install, no CI runner holds an identity.
         run: |
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
           scripts/package-proxd-bundle.sh \
             --os macos --arch arm64 \
             --binary proxd --binary proxenos-test-client \
-            --binary proxenos-ssh \
+            --binary proxenos-ssh --binary proxenos-approval \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }

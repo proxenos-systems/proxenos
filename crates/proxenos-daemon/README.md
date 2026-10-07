@@ -83,7 +83,16 @@ Existing recipes do not opt in automatically.
 The existing grant posture applies: `off` bypasses grant evaluation, `audit`
 records and permits grant denials, and `on` enforces them. Protocol
 restrictions apply in every posture. Identities are filtered by signing-key
-coverage under `on`; comments are always replaced by fingerprints.
+coverage under `on`, and every comment is replaced by the key's fingerprint.
+Since gortyn/phase-6, at `on` the sandbox door also lists the keys a
+human-in-loop allowance covers, in three tiers (standing only, mixed,
+allowance only), and such a key's comment carries a fixed pointer after the
+fingerprint (`proxenos: some uses may need human approval; why:
+/run/proxenos/agent-refusal`, or "… may not be available to this sandbox"
+where the sandbox cannot ask); a request only an allowance covers can raise
+a Touch ID sheet on a Mac (the `prompt` approval axis, a factor enrolled),
+each ask spending one use. `off` and `audit` keep plain fingerprints in
+upstream order.
 Every signature passes the shared signing verifier, with any destination
 established from the hostbound request or a verified session bind.
 Forwarding is refused: `ssh -A` cannot re-export this socket.

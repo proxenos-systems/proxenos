@@ -1,0 +1,12 @@
+2026-10-05T20:43:24Z
+$ /Users/dustin/.proxenos/selfhost/bin/builds/9f1e98f/proxenos-approval enroll /Users/dustin/.proxenos/selfhost/state/approval/factors
+proxenos-approval/1
+ok /Users/dustin/.proxenos/selfhost/state/approval/factors/macos_secure_enclave.json sha256:8e9aaa0c1a2b7bca96785dd3010f2004cdfbe4bd403ada869a8866ece8e21149
+exit=0
+/Users/dustin/.proxenos/selfhost/state/approval/:
+drwx------ - dustin  5 Oct 13:43 factors
+
+/Users/dustin/.proxenos/selfhost/state/approval/factors:
+.rw------- 1.5k dustin  5 Oct 13:43 macos_secure_enclave.json
+-rw------- dustin 1515 bytes
+{'blob_hex': '<569 bytes>', 'created_at': '2026-10-05T20:43:25Z', 'domain_state_hash_hex': '<32 bytes>', 'factor_kind': 'macos_secure_enclave', 'format': 1, 'policy': 'biometry_current_set', 'public_key_sec1_hex': '<65 bytes>'}

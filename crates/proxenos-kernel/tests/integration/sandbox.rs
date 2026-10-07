@@ -861,7 +861,13 @@ async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenanc
     let mut conn = h.connect().await;
     open_session(&mut conn).await;
     let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
-    let agent = wire_issue(&mut conn, 3, &CapabilityGrant::AgentBrokering, "agent").await;
+    let agent = wire_issue(
+        &mut conn,
+        3,
+        &CapabilityGrant::agent_brokering_presence(),
+        "agent",
+    )
+    .await;
     let agent_id = proxenos_types::CapabilityId(agent.parse().unwrap());
     for (index, expected) in [
         Some(error_codes::BAD_REQUEST),
@@ -946,6 +952,94 @@ async fn agent_create_requires_its_capability_and_cannot_assert_recipe_provenanc
     h.shutdown().await;
 }
 
+/// gortyn/phase-6 (P6-18): raw create PRESERVES the supplied tag-28
+/// capability's rung. The mount carries a capability ID, never a second
+/// approval value (`sandbox.proto`'s `AgentSocketMountProto`): create requires
+/// presence — the bottom, which either rung satisfies — and the sandbox then
+/// references the very capability its caller supplied. Create never substitutes
+/// a default rung and never upgrades a `deny`; the door reads the held rung per
+/// request from its one check (O2).
+#[tokio::test]
+async fn a_raw_create_preserves_the_supplied_approval_rung() {
+    use proxenos_capabilities::AgentApproval;
+    use proxenos_sandbox::Mount;
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(sandbox_seams(fake.clone())).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
+    for (n, rung) in [AgentApproval::Deny, AgentApproval::Prompt]
+        .into_iter()
+        .enumerate()
+    {
+        let n = n as u64;
+        let agent = wire_issue(
+            &mut conn,
+            10 + n,
+            &CapabilityGrant::AgentBrokering { approval: rung },
+            "agent",
+        )
+        .await;
+        let agent_id = CapabilityId(agent.parse().unwrap());
+        let mut spec = spec("agent");
+        spec.mounts = vec![
+            Mount::DaemonSocket,
+            Mount::AgentSocket {
+                capability_id: Some(agent_id),
+                forward_target_device_uuid: None,
+                forward_capability_id: None,
+            },
+        ];
+        conn.send(&proto::ClientFrame {
+            request_id: 20 + n,
+            body: Some(proto::client_frame::Body::SandboxCreate(
+                proto::SandboxCreateRequest {
+                    spec_payload: sandbox_codec::encode_spec(&spec),
+                    owning_task: String::new(),
+                    lifecycle_capability_id: lifecycle.clone(),
+                    network_policy_capability_id: String::new(),
+                },
+            )),
+        })
+        .await
+        .unwrap();
+        match recv_frame(&mut conn).await.body {
+            Some(proto::server_frame::Body::SandboxCreate(_)) => {}
+            other => panic!("a {rung:?} capability is presence enough to create: {other:?}"),
+        }
+        let mounted = fake
+            .creates
+            .lock()
+            .unwrap()
+            .last()
+            .expect("the create reached the registry")
+            .spec_mounts
+            .iter()
+            .find_map(|mount| match mount {
+                Mount::AgentSocket { capability_id, .. } => *capability_id,
+                _ => None,
+            })
+            .expect("the agent directive");
+        assert_eq!(
+            mounted, agent_id,
+            "the sandbox references the SUPPLIED capability, not a re-mint"
+        );
+        assert_eq!(
+            h.kernel
+                .capabilities
+                .get(agent_id)
+                .await
+                .unwrap()
+                .expect("the capability")
+                .grant,
+            CapabilityGrant::AgentBrokering { approval: rung },
+            "its rung is preserved"
+        );
+    }
+    drop(conn);
+    h.shutdown().await;
+}
+
 /// gortyn/4.3 (P4-34): the raw door's FORWARDING half. Written as a sibling
 /// table rather than more index branches in the test above: these rows differ
 /// in three inputs (the two spec fields and which capability is offered), and
@@ -966,7 +1060,13 @@ async fn agent_forward_create_checks_the_tag_29_capability_against_its_own_targe
     let mut conn = h.connect().await;
     open_session(&mut conn).await;
     let lifecycle = wire_issue(&mut conn, 2, &lifecycle_grant(), "lc").await;
-    let agent = wire_issue(&mut conn, 3, &CapabilityGrant::AgentBrokering, "agent").await;
+    let agent = wire_issue(
+        &mut conn,
+        3,
+        &CapabilityGrant::agent_brokering_presence(),
+        "agent",
+    )
+    .await;
     let agent_id = proxenos_types::CapabilityId(agent.parse().unwrap());
     // A tag-29 capability for K1 — and, deliberately, a tag-27 `SshDial` for
     // the SAME seat: dialing K1 and using K1's agent are different operations,

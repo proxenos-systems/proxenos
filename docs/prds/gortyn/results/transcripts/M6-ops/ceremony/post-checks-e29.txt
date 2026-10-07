@@ -1,0 +1,41 @@
+# post-checks e29 2026-10-06T18:17:10Z
+## mac-dev fleet status
+{"device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","installed_epoch":29,"members":5,"not_after":["2026-11-05T18:15:22Z"],"peers":["23ce9d5d=gone/null","605462cd=gone/null","c41d6486=up/direct","e1f22cd0=gone/null"]}
+-- mesh.snapshot_installed (newest two)
+{"sequence":1265187,"timestamp":"2026-10-06T03:30:56.691252Z","payload":{"epoch":28,"members":5,"source":"file"}}
+{"sequence":1266276,"timestamp":"2026-10-06T18:16:40.190585Z","payload":{"epoch":29,"members":5,"source":"coordinator"}}
+-- grant.set_installed (newest two)
+{"sequence":1265188,"timestamp":"2026-10-06T03:30:56.706463Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1790793988,"records_verified":4,"refresh_interval_secs":0,"revoked_grant_ids":[],"scope_device_uuid":"","seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","seq":10,"source":"file"}}
+{"sequence":1266277,"timestamp":"2026-10-06T18:16:42.511801Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1791310522,"records_verified":7,"refresh_interval_secs":0,"revoked_grant_ids":[],"scope_device_uuid":"","seat_device_uuid":"47a22b92-ecae-4dfc-8e0b-028ea98c47c9","seq":11,"source":"file"}}
+-- grant.set_aging (newest two)
+{"sequence":1265189,"timestamp":"2026-10-06T03:30:56.706794Z","payload":{"age_secs":463468,"ceiling_source":"local","cert_not_after_unix":1793385988,"effective_ceiling_secs":7776000,"issued_at_unix":1790793988,"seq":10}}
+{"sequence":1266278,"timestamp":"2026-10-06T18:16:42.512433Z","payload":{"age_secs":80,"ceiling_source":"local","cert_not_after_unix":1793902522,"effective_ceiling_secs":7776000,"issued_at_unix":1791310522,"seq":11}}
+-- grant.set_rejected (total; expect 0)
+0
+-- mesh.peer_removed (newest 5)
+{"sequence":231152,"timestamp":"2026-09-23T20:42:35.555499Z","payload":{"raw_payload_bytes":68}}
+{"sequence":541856,"timestamp":"2026-09-30T18:47:34.691479Z","payload":{"raw_payload_bytes":68}}
+{"sequence":541857,"timestamp":"2026-09-30T18:47:34.695433Z","payload":{"raw_payload_bytes":68}}
+{"sequence":541858,"timestamp":"2026-09-30T18:47:34.696167Z","payload":{"raw_payload_bytes":68}}
+## odin-dev fleet status
+{"device_uuid":"c41d6486-5f89-4b3e-9e51-357baef8e1da","installed_epoch":29,"members":5,"not_after":["2026-11-05T18:15:22Z"],"peers":["23ce9d5d=gone/null","47a22b92=up/direct","605462cd=gone/null","e1f22cd0=gone/null"]}
+-- mesh.snapshot_installed (newest two)
+{"sequence":38265,"timestamp":"2026-10-04T05:31:24.06334147Z","payload":{"epoch":28,"members":5,"source":"file"}}
+{"sequence":60571,"timestamp":"2026-10-06T18:16:39.082876481Z","payload":{"epoch":29,"members":5,"source":"file"}}
+-- grant.set_installed (newest two)
+{"sequence":38266,"timestamp":"2026-10-04T05:31:24.083290173Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1790793988,"records_verified":4,"refresh_interval_secs":0,"revoked_grant_ids":[],"scope_device_uuid":"","seat_device_uuid":"c41d6486-5f89-4b3e-9e51-357baef8e1da","seq":10,"source":"file"}}
+{"sequence":60576,"timestamp":"2026-10-06T18:16:44.083995791Z","payload":{"dropped_duplicate_ids":[],"dropped_unverifiable":0,"issued_at_unix":1791310522,"records_verified":7,"refresh_interval_secs":0,"revoked_grant_ids":[],"scope_device_uuid":"","seat_device_uuid":"c41d6486-5f89-4b3e-9e51-357baef8e1da","seq":11,"source":"file"}}
+-- grant.set_aging (newest two)
+{"sequence":38267,"timestamp":"2026-10-04T05:31:24.083471833Z","payload":{"age_secs":297896,"ceiling_source":"local","cert_not_after_unix":1793385988,"effective_ceiling_secs":7776000,"issued_at_unix":1790793988,"seq":10}}
+{"sequence":60577,"timestamp":"2026-10-06T18:16:44.084425954Z","payload":{"age_secs":82,"ceiling_source":"local","cert_not_after_unix":1793902522,"effective_ceiling_secs":7776000,"issued_at_unix":1791310522,"seq":11}}
+-- grant.set_rejected (total; expect 0)
+0
+-- mesh.peer_removed (newest 5)
+{"sequence":26718,"timestamp":"2026-09-23T20:42:34.274535184Z","payload":{"raw_payload_bytes":68}}
+{"sequence":32868,"timestamp":"2026-09-30T18:47:36.851424179Z","payload":{"raw_payload_bytes":68}}
+{"sequence":32869,"timestamp":"2026-09-30T18:47:36.851577065Z","payload":{"raw_payload_bytes":68}}
+{"sequence":32870,"timestamp":"2026-09-30T18:47:36.851663817Z","payload":{"raw_payload_bytes":68}}
+## mac-dev → odin-dev ssh
+odin
+2026-10-06T18:17:13Z
+exit=0

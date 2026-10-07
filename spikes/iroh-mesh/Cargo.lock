@@ -2966,7 +2966,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-audit"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "prost",
@@ -2983,7 +2983,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-capabilities"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "prost",
@@ -3000,18 +3000,20 @@ dependencies = [
 
 [[package]]
 name = "proxenos-grants"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
+ "p256",
  "prost",
  "proxenos-mesh-cert",
+ "sha2 0.10.9",
  "thiserror 2.0.18",
  "url",
 ]
 
 [[package]]
 name = "proxenos-ipc"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3034,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-mesh"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "iroh",
@@ -3054,7 +3056,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-mesh-cert"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek 2.2.0",
@@ -3070,7 +3072,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-proto"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "prost",
  "prost-build",
@@ -3078,7 +3080,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-store"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "rustix",
  "sqlx",
@@ -3089,7 +3091,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-types"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "serde",
  "uuid",

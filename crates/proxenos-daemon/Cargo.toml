@@ -125,7 +125,18 @@ proxenos-backends.workspace = true
 proxenos-sandbox.workspace = true
 proxenos-ipc.workspace = true
 proxenos-types.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "sync"] }
+# `process`: the runtime-approval runner spawns `proxenos-approval` (gortyn/phase-6).
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "sync", "process"] }
+# gortyn/6.4b: `OsRng`, the per-ask 32-byte nonce the approval factor signs
+# over. Promoted from dev-dependencies; graph-neutral — rand_core 0.6 is
+# already in the shipped graph through p256 (proxenos-grants, proxenos-kernel,
+# the broker) and proxenos-mesh-cert.
+rand_core.workspace = true
+# gortyn/6.4c: the sheet names a destination by the host key the operator's
+# own known_hosts holds for it (P6-24), decoding each line's key. Promoted
+# from dev-dependencies; graph-neutral — base64 0.22 is already a normal
+# dependency of proxenos-kernel and proxenos-sandbox.
+base64.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -141,8 +152,10 @@ gethostname.workspace = true
 proxenos-hcs-helper.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
 proxenos-ssh-agent-broker = { workspace = true, features = ["generators"] }
+# gortyn/6.2: the door-order pin holds a container refusal notice's writer
+# (P6-9); the seam exists only behind this dev-only feature.
+proxenos-sandbox = { workspace = true, features = ["test-seams"] }
 # byzantion/3.2: the in-process two-seat a2a e2e (src/a2a.rs unit tests,
 # mesh feature) uses proxenos-mesh-cert's cert/snapshot/capability-key
 # fixtures; it is a normal dependency as of gortyn/1.1 (the shared membership
@@ -163,10 +176,10 @@ tokio = { workspace = true, features = ["process"] }
 # gortyn/1.1 Chunk D: the G3 live leg (src/grants/spike.rs, mesh feature)
 # binds a raw dialer endpoint beside the supervised seat. iroh only to mint
 # the dialer's SecretKey — TransportKey deliberately exposes no secret — and
-# rand_core for its seed. Both already transitive via the default `mesh`
-# feature; dev-only, so the shipped graph is unchanged.
+# rand_core (now a normal dependency, above) for its seed. iroh is already
+# transitive via the default `mesh` feature; dev-only, so the shipped graph is
+# unchanged.
 iroh.workspace = true
-rand_core.workspace = true
 # The two-seat inference rig (src/inference.rs, mesh feature) asserts every
 # request's mesh connection is closed through the supervisor's registry count,
 # which proxenos-mesh exposes only under this test feature. The feature implies
@@ -176,6 +189,10 @@ proxenos-mesh = { workspace = true, features = ["test-registry-count"] }
 # `tests/*_proptest.rs` because proxd is a BINARY crate and an integration
 # target cannot construct `KernelAgentHandler`; the table twin sits beside it.
 proptest.workspace = true
+# gortyn/phase-6 P6-1: the runner table signs as the factor does (P-256 over
+# the approval request) to prove the runner's `ok` composes with the verify.
+# Already in the shipped graph via proxenos-grants; dev-only as a direct edge.
+p256.workspace = true
 
 # Phase 12 (M12.5b slice F): the Windows daemon e2e launches a console helper
 # child alongside proxd (the split's separate privileged process) and resolves

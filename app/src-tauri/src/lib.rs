@@ -286,6 +286,36 @@ mod frontend_tests {
         assert!(rule.contains("user-select: all"), "{rule}");
     }
 
+    /// gortyn/6.3 (P6-14): at `audit` a Touch ID allowance is auto-approved
+    /// and logged, and the Grants pane's caveat says so, in the operator's
+    /// words (2026-10-05), including that an audit would-be ask still spends a
+    /// use of a finite allowance (P6-23). The sentence made the copy longer,
+    /// so its reserved height grew with it (no-CLS: the paragraph sits above
+    /// the whole set).
+    #[test]
+    fn the_grants_pane_caveat_names_touch_id_allowances_at_each_posture() {
+        let pane =
+            std::fs::read_to_string(frontend_src().join("lib/panes/GrantsPane.svelte")).unwrap();
+        let caveat = &pane[pane
+            .find("<p class=\"note caveat\">")
+            .expect("the caveat paragraph moved")..];
+        let caveat = &caveat[..caveat
+            .find("</p>")
+            .expect("the caveat paragraph is unclosed")];
+        assert!(
+            caveat.contains(
+                "Touch ID allowances (macOS): at on, a sign only an allowance covers asks for \
+                 Touch ID on this Mac; at audit it proceeds without asking, is logged, and still \
+                 spends a use of a finite allowance."
+            ),
+            "the caveat lost the operator's Touch ID sentence: {caveat}"
+        );
+        let style = &pane[pane.find("<style").expect("no style block")..];
+        let rule = &style[style.find(".caveat {").expect("no .caveat rule")..];
+        let rule = &rule[..rule.find('}').unwrap()];
+        assert!(rule.contains("min-height: 12em"), "{rule}");
+    }
+
     /// gortyn/4.6 review F-44: a hint that sends the operator to a pane names
     /// one that exists ("the Mesh pane" did not — the device ids are on the
     /// Fleet pane).

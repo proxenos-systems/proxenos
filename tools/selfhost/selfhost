@@ -18,6 +18,12 @@
 # Lifecycle: a stamped `proxd-<gitsha>` per build; two symlinks — `current` (what
 # the service runs) and `lkg` (last promoted-good). update swaps `current` to a
 # new build; rollback swaps it back to `lkg`; promote marks the running build good.
+# Since gortyn/6.1 each build lives in its own directory, `builds/<gitsha>/`,
+# holding `proxd` and (macOS) the runtime-approval helper `proxenos-approval`,
+# and `proxd-<gitsha>` is a link into it: proxd finds the helper beside its own
+# RESOLVED executable, so a rollback can never pair one build's daemon with
+# another's helper, and the helper's file name stays exactly
+# `proxenos-approval` — the name the Touch ID sheet shows the operator.
 #
 # macOS (launchd LaunchAgent) and Linux (systemd --user service). On Linux the
 # unit is `proxenos-dogfood.service` — DISTINCT from the installed app's
@@ -69,6 +75,10 @@ STATE_DIR="$SELFHOST_HOME/state"
 LOG_DIR="$SELFHOST_HOME/logs"
 CURRENT="$BIN_DIR/current"
 LKG="$BIN_DIR/lkg"
+# One directory per stamped build (gortyn/6.1): `builds/<stamp>/proxd` and its
+# helper. `proxd-<stamp>` links here, so everything that reads `current` still
+# sees `proxd-<stamp>`.
+BUILDS_DIR="$BIN_DIR/builds"
 
 OS="$(uname -s)"
 
@@ -103,6 +113,9 @@ export PROXD_SIGN_ID="${PROXD_SIGN_ID:-Developer ID Application: Dustin Douglas 
 
 BUILT="$REPO_ROOT/target/$PROFILE/proxd"
 TEST_CLIENT="$REPO_ROOT/target/$PROFILE/proxenos-test-client"
+# The runtime-approval helper (gortyn/phase-6), macOS only: built beside proxd
+# by scripts/build-approval-helper-macos.sh, or carried in a macOS bundle.
+HELPER_BUILT="$REPO_ROOT/target/$PROFILE/proxenos-approval"
 # The Firecracker VMM a Linux bundle ships beside proxd (ADR 0023 decision 7,
 # as built 2026-10-01). Set by prepare_artifact only; a source build has none
 # and the daemon falls back to config.toml / PATH.
@@ -247,6 +260,48 @@ wait_http_200() {
     return 1
 }
 
+# How long the service's daemon may take to answer /healthz after a start.
+# Its boot verifies the whole audit chain, which grows with the seat's
+# history: 16 s for 1,248,095 entries on an M5 Max (2026-10-05), where a
+# fixed 15 s rolled back a healthy update. 120 s leaves room for slower
+# machines and longer chains; the wait reports progress while it runs.
+HEALTH_WAIT_SECS=120
+HEALTH_REPORT_EVERY=5
+HEALTH_POLL=0.2
+
+# The daemon's last `n` log lines, colour codes stripped. launchd writes
+# proxd's log to proxd.out.log (its stderr file stays empty); systemd keeps
+# it in the journal.
+daemon_log_tail() {
+    local n="$1" esc
+    esc="$(printf '\033')"
+    if [ "$OS" = Darwin ]; then
+        tail -n "$n" "$LOG_DIR/proxd.out.log" 2>/dev/null
+    else
+        journalctl --user -u "$UNIT" -n "$n" --no-pager -o cat 2>/dev/null
+    fi | sed "s/${esc}\[[0-9;]*m//g"
+}
+
+# Wait for the service's daemon (`what` names it) to answer /healthz, saying
+# what it is doing every HEALTH_REPORT_EVERY seconds. On timeout, show its
+# last log lines and return 1; the caller decides what follows.
+wait_daemon_healthy() {
+    local what="$1" start=$SECONDS next=$HEALTH_REPORT_EVERY elapsed
+    while :; do
+        [ "$(http_code "http://$HTTP_LISTEN/healthz")" = "200" ] && return 0
+        elapsed=$((SECONDS - start))
+        [ "$elapsed" -ge "$HEALTH_WAIT_SECS" ] && break
+        if [ "$elapsed" -ge "$next" ]; then
+            info "still waiting for $what (${elapsed} s): $(daemon_log_tail 1 | cut -c1-200)"
+            next=$((next + HEALTH_REPORT_EVERY))
+        fi
+        sleep "$HEALTH_POLL"
+    done
+    warn "$what did not answer /healthz within ${HEALTH_WAIT_SECS} s; its last log lines:"
+    daemon_log_tail 20 | sed 's/^/    /' >&2
+    return 1
+}
+
 # --- service helpers (launchd on macOS, systemd --user on Linux) ------------
 # Each dispatches on $OS; the macOS arms are byte-for-byte the original launchctl
 # calls. The Linux arms drive `systemctl --user` against $UNIT.
@@ -260,6 +315,10 @@ svc_loaded() {
 }
 
 # Load + start the service (idempotent), writing the definition first.
+# The bootout names the PLIST: that form returns only once the old process
+# is gone (up to ExitTimeOut; measured 2026-10-06, pinned by the app's live
+# launchd test). The service-target form returns at once, and a bootstrap
+# then fails while the old process drains: never switch forms here.
 svc_up() {
     if [ "$OS" = Darwin ]; then
         write_plist
@@ -289,6 +348,8 @@ svc_restart() {
 }
 
 # Stop + unload the service (best-effort: a not-loaded service is not a failure).
+# The service-target fallback returns before the old process exits; nothing
+# bootstraps after it, and svc_up's path-form bootout waits out a draining job.
 svc_down() {
     if [ "$OS" = Darwin ]; then
         launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 \
@@ -313,6 +374,10 @@ TOML
     info "wrote $cfg"
 }
 
+# ExitTimeOut is launchd's grace between SIGTERM and SIGKILL. Its default is
+# 5 s (measured 2026-10-06), and proxd's shutdown drain writes every in-flight
+# approval's row; 50 s is 1.5 x the live drain measured on mac-dev (30.055 s)
+# rounded up to 5 s (M6.5-real-fleet.md; the app's launchd.rs has the same).
 write_plist() {
     mkdir -p "$(dirname "$PLIST")"
     cat >"$PLIST" <<PLIST
@@ -334,6 +399,8 @@ write_plist() {
     <true/>
     <key>ProcessType</key>
     <string>Background</string>
+    <key>ExitTimeOut</key>
+    <integer>50</integer>
     <key>StandardOutPath</key>
     <string>$LOG_DIR/proxd.out.log</string>
     <key>StandardErrorPath</key>
@@ -902,9 +969,11 @@ prepare_artifact() {
     fi
     BUILT="$payload/proxd"
     TEST_CLIENT="$payload/proxenos-test-client"
+    HELPER_BUILT="$payload/proxenos-approval"
     [ -f "$BUILT" ] || die "bundle has no proxd"
     chmod +x "$BUILT" 2>/dev/null || true
     [ -f "$TEST_CLIENT" ] && chmod +x "$TEST_CLIENT" 2>/dev/null
+    [ -f "$HELPER_BUILT" ] && chmod +x "$HELPER_BUILT" 2>/dev/null
     if [ -f "$payload/firecracker" ]; then
         FIRECRACKER_BUILT="$payload/firecracker"
         chmod +x "$FIRECRACKER_BUILT" 2>/dev/null || true
@@ -965,6 +1034,32 @@ build() {
     ) || { rm -f "$empty"; die "cargo build failed"; }
     rm -f "$empty"
     [ -x "$BUILT" ] || die "expected binary not found at $BUILT"
+    # The runtime-approval helper, beside the daemon it ships with.
+    if [ "$OS" = Darwin ]; then
+        info "building proxenos-approval (swiftc)..."
+        "$REPO_ROOT/scripts/build-approval-helper-macos.sh" "$HELPER_BUILT" >/dev/null \
+            || die "building proxenos-approval failed (it needs swiftc: xcode-select --install)"
+    fi
+}
+
+# A script that ships both in the checkout and inside a macOS bundle: the
+# checkout's copy, else the bundle's, else empty.
+shipped_script() {
+    local name="$1"
+    if [ -f "$REPO_ROOT/scripts/$name" ]; then
+        printf '%s' "$REPO_ROOT/scripts/$name"
+    elif [ -n "$ARTIFACT_DIR" ] && [ -f "$ARTIFACT_DIR/$name" ]; then
+        printf '%s' "$ARTIFACT_DIR/$name"
+    fi
+}
+
+# Copy to a temp name and rename into place: a running daemon (or a helper
+# mid-ask) may be executing the destination, and rename leaves its inode alone
+# where an in-place copy would rewrite a mapped executable.
+install_file() {
+    local src="$1" dst="$2"
+    cp "$src" "$dst.tmp.$$" && chmod +x "$dst.tmp.$$" && mv -f "$dst.tmp.$$" "$dst" \
+        || { rm -f "$dst.tmp.$$"; die "could not install $(basename "$dst") at $dst"; }
 }
 
 # One immutable artifact per build, named by sha and kept outside target/ so
@@ -973,11 +1068,31 @@ build() {
 # such per-binary signing step (the Secret Service keys by service name, not
 # binary identity). Echoes the stamped path.
 stamp() {
-    local stamp stamped codesign_sh origin attested_flag
+    local stamp stamped build_dir codesign_sh check_sh origin attested_flag
     stamp="$(git_stamp)"
     stamped="$BIN_DIR/proxd-$stamp"
-    cp "$BUILT" "$stamped"
-    chmod +x "$stamped"
+    build_dir="$BUILDS_DIR/$stamp"
+    mkdir -p "$build_dir"
+    install_file "$BUILT" "$build_dir/proxd"
+    if [ "$OS" = Darwin ]; then
+        if [ -f "$HELPER_BUILT" ]; then
+            install_file "$HELPER_BUILT" "$build_dir/proxenos-approval"
+        else
+            # A bundle from before gortyn/6.1 has none. Its proxd never asks, so
+            # installing it is still correct; say what is missing.
+            warn "this build carries no proxenos-approval — runtime approval is unavailable with it" >&2
+        fi
+    fi
+    # The bundled VMM (Linux), beside its daemon in the build's own directory:
+    # proxd finds it as the `firecracker` beside its resolved executable
+    # (current -> proxd-<stamp> -> builds/<stamp>/proxd), after env and
+    # config.toml. A rollback therefore pairs a daemon with the VMM it was
+    # built and pinned against, with no alias to move.
+    if [ -n "$FIRECRACKER_BUILT" ]; then
+        install_file "$FIRECRACKER_BUILT" "$build_dir/firecracker"
+    fi
+    # Relative, so the tree survives a move of SELFHOST_HOME.
+    ln -sfn "builds/$stamp/proxd" "$stamped"
 
     # Provenance sidecar — the durable record of where this binary came from
     # (the unpacked manifest dies with its tempdir, so the filename sha was
@@ -1022,16 +1137,6 @@ stamp() {
         chmod +x "$BIN_DIR/proxenos-test-client-$stamp"
     fi
 
-    # The bundled VMM, stamped beside its daemon for the same reason as the
-    # client: point_current moves the `firecracker` alias, so a rollback
-    # restores the VMM its daemon was built and pinned against. proxd finds it
-    # as the `firecracker` beside its resolved executable (bin/), after env
-    # and config.toml.
-    if [ -n "$FIRECRACKER_BUILT" ]; then
-        cp "$FIRECRACKER_BUILT" "$BIN_DIR/firecracker-$stamp"
-        chmod 0755 "$BIN_DIR/firecracker-$stamp"
-    fi
-
     if [ "$OS" = Darwin ] && [ "$ARTIFACT_SIGNED" != "" ] && [ "$ARTIFACT_SIGNED" != "null" ]; then
         # Already signed by whoever produced the bundle. Re-signing with
         # --force would REPLACE that signature, which is the opposite of what a
@@ -1039,11 +1144,17 @@ stamp() {
         # not evidence, so check the binary actually carries a valid signature
         # AND the entitlement proxd cannot run without. A manifest that lies
         # must not buy a free pass past codesign.
-        codesign --verify --strict "$stamped" 2>/dev/null \
-            || die "manifest claims this bundle is signed, but codesign --verify fails on $stamped"
-        codesign -d --entitlements - "$stamped" 2>&1 \
+        codesign --verify --strict "$build_dir/proxd" 2>/dev/null \
+            || die "manifest claims this bundle is signed, but codesign --verify fails on $build_dir/proxd"
+        codesign -d --entitlements - "$build_dir/proxd" 2>&1 \
             | grep -Fq com.apple.security.virtualization \
             || die "signed bundle is missing com.apple.security.virtualization — proxd cannot start VMs"
+        if [ -f "$build_dir/proxenos-approval" ]; then
+            check_sh="$(shipped_script check-approval-helper-macos.sh)"
+            [ -n "$check_sh" ] || die "check-approval-helper-macos.sh not found (no checkout, and not in the bundle)"
+            "$check_sh" "$build_dir/proxenos-approval" >/dev/null \
+                || die "the bundle's proxenos-approval fails its check (name, identifier, signature, entitlements)"
+        fi
         # >&2 IS LOAD-BEARING: this function's stdout is captured by
         # `stamped="$(stamp)"`, so anything printed here would be concatenated
         # onto the path and smoke would be handed a filename that does not
@@ -1064,8 +1175,11 @@ stamp() {
         fi
         [ -f "$codesign_sh" ] \
             || die "codesign-proxd-macos.sh not found (no checkout, and not in the bundle)"
-        "$codesign_sh" "$stamped" >/dev/null \
-            || die "codesign failed for $stamped"
+        # The REAL path, never the proxd-<stamp> link. The script signs the
+        # helper beside it too (identifier proxenos-approval, no entitlements)
+        # and runs the helper check, so a mis-signed helper fails here.
+        "$codesign_sh" "$build_dir/proxd" >/dev/null \
+            || die "codesign failed for $build_dir"
     fi
     printf '%s' "$stamped"
 }
@@ -1274,9 +1388,13 @@ point_current() {
         # checkout's copy and otherwise warns.
         rm -f "$BIN_DIR/test-client"
     fi
-    # Same rule for the bundled VMM: no VMM stamped for this daemon (a source
-    # build, or a bundle from before 2026-10-01) means NO alias, so proxd falls
-    # back to config.toml / PATH instead of running another build's VMM.
+    # The `firecracker` alias serves only a FLAT build, stamped by a selfhost
+    # without gortyn/6.1's build directories (its proxd-<stamp> is a file in
+    # bin/, so its daemon looks in bin/). A daemon in builds/<stamp>/ never
+    # reads it: its VMM sits beside it there. No flat VMM for this daemon (a
+    # builds/ install, a source build, or a bundle from before 2026-10-01)
+    # means NO alias, so a flat daemon falls back to config.toml / PATH
+    # instead of running another build's VMM.
     if [ -f "$BIN_DIR/firecracker-$stamp" ]; then
         ln -sfn "$BIN_DIR/firecracker-$stamp" "$BIN_DIR/firecracker"
     else
@@ -1342,7 +1460,7 @@ origin_summary() {
 }
 
 prune() {
-    local keep_current keep_lkg f
+    local keep_current keep_lkg f s
     keep_current="$(readlink "$CURRENT" 2>/dev/null || true)"
     keep_lkg="$(readlink "$LKG" 2>/dev/null || true)"
     # ls -t for mtime ordering (BSD find has no portable -printf); stamped names
@@ -1359,7 +1477,17 @@ prune() {
         # otherwise every update leaves one behind forever and the retention
         # bound only ever applied to half the installation.
         rm -f "${f/\/proxd-//proxenos-test-client-}"
+        # A flat build (no gortyn/6.1 build directory) kept its VMM in bin/.
         rm -f "${f/\/proxd-//firecracker-}"
+        # And the build's own directory (gortyn/6.1): its daemon, helper and
+        # VMM, named file by file rather than removed recursively.
+        s="${f##*/proxd-}"
+        if [ -d "$BUILDS_DIR/$s" ]; then
+            rm -f "$BUILDS_DIR/$s/proxd" "$BUILDS_DIR/$s/proxenos-approval" \
+                "$BUILDS_DIR/$s/firecracker"
+            rmdir "$BUILDS_DIR/$s" 2>/dev/null \
+                || warn "left $BUILDS_DIR/$s in place: it holds files selfhost did not put there"
+        fi
         info "pruned $(basename "$f")"
     done
 }
@@ -1379,8 +1507,8 @@ cmd_install() {
     info "current = lkg = $(link_sha "$CURRENT")"
     svc_up
     info "waiting for daemon on $HTTP_LISTEN (macOS may prompt for keychain access — click 'Always Allow') ..."
-    wait_http_200 "http://$HTTP_LISTEN/healthz" 30 \
-        || die "daemon did not become healthy; check: $LOG_DIR/proxd.err.log ($([ "$OS" = Darwin ] && echo 'a pending keychain prompt can block boot — approve it' || echo "inspect 'journalctl --user -u $UNIT'"), then re-run 'selfhost install')"
+    wait_daemon_healthy "proxd $(link_sha "$CURRENT")" \
+        || die "daemon did not become healthy ($([ "$OS" = Darwin ] && echo "a pending keychain prompt can block boot — approve it; full log: $LOG_DIR/proxd.out.log" || echo "full log: journalctl --user -u $UNIT"), then re-run 'selfhost install')"
     install_updater
     register_backend
     assert_seeded_recipe
@@ -1406,13 +1534,8 @@ cmd_update() {
     point_current "$stamped"
     info "swapped current -> $new; restarting daemon..."
     svc_restart
-    if ! wait_http_200 "http://$HTTP_LISTEN/healthz" 15; then
+    if ! wait_daemon_healthy "proxd $new"; then
         warn "new build failed health check; auto-rolling back to $(basename "${prev:-?}" | sed 's/^proxd-//')"
-        if [ "$OS" = Darwin ]; then
-            tail -n 20 "$LOG_DIR/proxd.err.log" 2>/dev/null | sed 's/^/    /' >&2 || true
-        else
-            journalctl --user -u "$UNIT" -n 20 --no-pager 2>/dev/null | sed 's/^/    /' >&2 || true
-        fi
         if [ -n "$prev" ]; then point_current "$prev"; svc_restart; fi
         die "update failed and was rolled back."
     fi
@@ -1449,7 +1572,7 @@ cmd_rollback() {
     point_current "$target"
     info "rolling current back to lkg ($(link_sha "$LKG")); restarting..."
     svc_restart
-    wait_http_200 "http://$HTTP_LISTEN/healthz" 15 || warn "daemon not healthy after rollback; check logs"
+    wait_daemon_healthy "proxd $(link_sha "$CURRENT")" || warn "daemon not healthy after rollback"
     ok "rolled back to $(link_sha "$CURRENT")"
     echo
     cmd_status
@@ -1535,6 +1658,20 @@ cmd_status() {
         done <<<"$rows"
     fi
     printf '  control app   : %s\n' "$astate"
+    # The runtime-approval factor (gortyn/phase-6): the running build's helper
+    # and whether this seat has enrolled. Nothing asks until the door is live.
+    if [ "$OS" = Darwin ]; then
+        if [ -f "$BUILDS_DIR/$cur/proxenos-approval" ]; then
+            printf '  approval      : helper present (builds/%s/proxenos-approval)' "$cur"
+        else
+            printf '  approval      : no helper in this build'
+        fi
+        if ls "$STATE_DIR"/approval/factors/*.json >/dev/null 2>&1; then
+            printf ', factor enrolled\n'
+        else
+            printf ', no factor enrolled\n'
+        fi
+    fi
 
     if [ "$dcode" = 200 ]; then
         echo   "  routable models / aliases:"

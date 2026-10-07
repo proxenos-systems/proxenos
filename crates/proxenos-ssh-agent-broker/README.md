@@ -35,7 +35,7 @@ and nothing else.
 | `verdict` | P3-6 | the verdict adapter: an owned `SignContext` built from the to-be-signed blob (its strings already bounded where `tbs` parsed them), `sign_kind()` filling `proxenos_grants::SignKind` for the daemon's door (never a `ClassOperation`), the resolved destination filled by the connection |
 | `connection` | P3-7 | the sans-I/O driver: `push`/`finish`/`next(&Coverage)` yielding a `Step` (a reply, or an identities/sign effect holding `&mut Connection` so one effect is outstanding at a time — request/reply, as an OpenSSH client is), every step carrying an audit `Record`; the two append-only reason/detail vocabularies |
 | `message` | P3-2 | the allow-list as a total function over the type byte: 11/13/27 handled, ten defined types (the SSH1-era 9 that `ssh-add -D` still sends included) and every undefined byte refused by name; the `session-bind@openssh.com` / `query` name sub-list; the reply frames incl. the local `query` answer |
-| `identities` | P3-5 | the identities filter: the upstream `IDENTITIES_ANSWER` parsed to its last byte (count judged first, OpenSSH's 2048 cap), covered keys kept in upstream order with EVERY comment rewritten to the fingerprint, certificates withheld and counted, the advisory posture listing what enforcement would withhold; `Coverage` is the daemon-derived covered-key set + posture |
+| `identities` | P3-5 | the identities filter: the upstream `IDENTITIES_ANSWER` parsed to its last byte (count judged first, OpenSSH's 2048 cap), covered keys kept with EVERY comment rewritten to the fingerprint, certificates withheld and counted, the advisory posture listing what enforcement would withhold; `Coverage` is the daemon-derived covered-key set + posture + (gortyn/phase-6) an optional human-in-loop half the LOCAL door fills: at an enforcing posture the listing then runs in three tiers (standing only, mixed, allowance only; upstream order within a tier) and an allowance-covered key's comment carries the fixed approval pointer after its fingerprint; the tenant and the forwarding door pass none, so their answers keep upstream order and plain fingerprints |
 
 `fingerprint` also carries the string door, `Fingerprint::parse`, for the
 grant strings the daemon holds: the grammar is `proxenos-grants`' own
@@ -129,9 +129,12 @@ only production, consumer; the crate performs no I/O and holds no key.
   `ssh_fetch_identitylist` reads `nkeys` pairs and ignores the rest
   (`docs/future/0105`); the 2048 cap is OpenSSH's own `MAX_AGENT_IDENTITIES`,
   judged from the count word before any pair is read. What the sandbox is
-  shown is filtered by grant coverage in upstream order, never by bind
-  state, with every comment replaced by the key's fingerprint; certificate
-  blobs are withheld and counted rather than refusing the answer
+  shown is filtered by grant coverage, never by bind state, in upstream
+  order with every comment replaced by the key's fingerprint — except at
+  the LOCAL door at an enforcing posture (gortyn/phase-6), where the listing
+  runs in three tiers and an allowance-covered key's comment carries the
+  approval pointer after its fingerprint; certificate blobs are withheld
+  and counted rather than refusing the answer
   (`docs/future/0110`). An empty answer is also what a locked upstream
   returns — the daemon's health line, not the filter, tells them apart.
 

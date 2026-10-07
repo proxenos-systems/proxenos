@@ -438,10 +438,16 @@ pub async fn recipe_launch(
     preissued.extend(ssh_dial);
 
     if recipe.agent_brokering {
+        // gortyn/phase-6 (P6-18): EXACTLY the recipe's approval rung (field 27;
+        // `deny` when it says nothing) — the v1 bound again, never a factory,
+        // and never a rung the recipe did not declare. The door reads the held
+        // rung per request from its one presence check (O2).
         let agent = kernel
             .capabilities
             .issue(
-                CapabilityGrant::AgentBrokering,
+                CapabilityGrant::AgentBrokering {
+                    approval: recipe.agent_approval,
+                },
                 CapabilityBinding::Session(session_id),
                 user_id,
                 session_id,

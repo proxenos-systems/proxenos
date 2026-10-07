@@ -14,6 +14,11 @@
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
 #[cfg(feature = "mesh")]
 mod a2a;
+// gortyn/phase-6: the runtime-approval factor's daemon half — the `[approval]`
+// settings, the enrollment read and the `proxenos-approval` runner.
+// Unconditional: the settings validate on every platform (review F12), and the
+// non-Mac stub answers "no factor" rather than being structurally absent.
+mod approval;
 // gortyn/3.2: the sandbox SSH-agent door. Compiled and constructed on every
 // Unix host (gortyn/3.3): the container backend has consumed it since 3.2,
 // the AVF and Firecracker backends take it from their deps at 3.3. Windows
@@ -211,6 +216,26 @@ async fn main() -> anyhow::Result<()> {
     let grant_settings =
         grants::Settings::resolve(launch.grants.as_ref(), &state_dir, mesh_file.is_some())?;
 
+    // gortyn/phase-6 (P6-5): the `[approval]` table, validated on EVERY platform
+    // before any state is touched, like `[grants]` above — an out-of-set
+    // timeout refuses startup naming the key and the set. The door asks since
+    // gortyn/6.4c; the startup line states what the resolved posture does with
+    // an ask, and records the helper and the factor for the operator.
+    let approval_settings = approval::Settings::resolve(launch.approval.as_ref())?;
+    // gortyn/6.4c: the helper the local agent door runs, resolved ONCE here —
+    // re-resolving later could follow a swapped selfhost `current` link to
+    // another build's helper (`approval::runner::resolve_helper_path`).
+    #[cfg(unix)]
+    let approval_helper = approval::runner::resolve_helper_path();
+    #[cfg(not(unix))]
+    let approval_helper: Option<std::path::PathBuf> = None;
+    approval::log_startup(
+        &approval_settings,
+        &state_dir,
+        approval_helper.as_deref(),
+        grant_settings.posture,
+    );
+
     let store = Store::open(&state_dir)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
@@ -309,6 +334,15 @@ async fn main() -> anyhow::Result<()> {
             .await
             .context("open audit log")?,
     );
+    // The full walk re-hashes every entry, so on a long-lived seat it is most
+    // of the boot (16 s for 1,248,095 entries, 2026-10-05) and nothing else
+    // logs meanwhile; say what the daemon is doing before that silence.
+    if !args.fast_start {
+        tracing::info!(
+            "verifying the full audit chain at startup; every entry is re-hashed, \
+             so this takes longer as the log grows"
+        );
+    }
     let chain = audit
         .verify_chain(args.fast_start)
         .await
@@ -761,6 +795,26 @@ async fn main() -> anyhow::Result<()> {
             shutdown: shutdown.clone(),
             work: agent_work.clone(),
             pins: ssh_pins.clone(),
+            // gortyn/6.4c: runtime approval at the local door — ONE approval
+            // state per daemon (THE sheet permit, the helper, the enrolled
+            // factors, the effective timeout) and the sheet's sources: the
+            // daemon's own records, and the operator's trust stores for a
+            // destination's name (P6-24).
+            approvals: Arc::new(grants::signing::ask::Approvals::new(
+                &approval_settings,
+                approval_helper.clone(),
+                &state_dir,
+                rustix::process::geteuid().as_raw(),
+            )),
+            sheets: Arc::new(approval::sheet::SheetSources::new(
+                proxenos_sandbox::SandboxStore::new(store.pool().clone()),
+                Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+                    store.pool().clone(),
+                    audit.clone(),
+                )),
+                ssh_pins.clone(),
+                operator_known_hosts_sources(),
+            )),
         },
         forwarder: agent_forwarder.clone(),
     };

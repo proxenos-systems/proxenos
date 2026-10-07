@@ -695,6 +695,12 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
             }),
             Err(_) => unknown_payload(bytes),
         },
+        // gortyn/phase-6: the runtime-approval appends ride both verdict kinds,
+        // rendered like every `optional` above — `null` for absent, never a
+        // default. `counted: null` on a denial is Q01's "no claim about a
+        // spend" (a `ledger_unavailable`), which a flagship reader must not
+        // see as `false`; `approved` exists only on an approved-then-lapsed
+        // denial.
         "grant.allowed" => match audit_proto::GrantAllowedPayload::decode(bytes) {
             Ok(p) => json!({
                 "grant_id": p.grant_id,
@@ -703,6 +709,13 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "counted": p.counted,
                 "advisory": p.advisory,
                 "peer_device_uuid": p.peer_device_uuid,
+                "human_in_loop": p.human_in_loop,
+                "factor_kind": opt_string(&p.factor_kind),
+                "factor_policy": opt_string(&p.factor_policy),
+                "factor_key_fp": opt_string(&p.factor_key_fp),
+                "factor_registration": opt_string(&p.factor_registration),
+                "approval_wait_ms": p.approval_wait_ms,
+                "approval_timeout_secs": p.approval_timeout_secs,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -715,6 +728,18 @@ fn decode_payload(kind: &str, bytes: &[u8]) -> Value {
                 "peer_device_uuid": p.peer_device_uuid,
                 "presenting_endpoint_id": p.presenting_endpoint_id,
                 "suppressed": p.suppressed,
+                "human_in_loop": p.human_in_loop,
+                "factor_kind": opt_string(&p.factor_kind),
+                "factor_policy": opt_string(&p.factor_policy),
+                "factor_key_fp": opt_string(&p.factor_key_fp),
+                "factor_registration": opt_string(&p.factor_registration),
+                "approval_wait_ms": p.approval_wait_ms,
+                "approval_timeout_secs": p.approval_timeout_secs,
+                "grant_id": opt_string(&p.grant_id),
+                "counted": p.counted,
+                "approval_backoff_secs": p.approval_backoff_secs,
+                "approved": p.approved,
+                "factor_failure": p.factor_failure,
             }),
             Err(_) => unknown_payload(bytes),
         },
@@ -1134,11 +1159,14 @@ fn agent_forward_grant(seat: &str) -> Vec<u8> {
     .encode_to_vec()
 }
 
-/// The tag-28 half: `AgentBrokering`, a unit grant carrying no seat.
+/// The tag-28 half: `AgentBrokering`, carrying no seat — presence, with the
+/// approval axis at its default `deny` (gortyn/phase-6: the host door is a
+/// forwarding door and never asks a human). The encoding is the legacy unit
+/// grant's, byte for byte.
 fn agent_brokering_grant() -> Vec<u8> {
     cap_proto::CapabilityGrantProto {
         variant: Some(cap_proto::capability_grant_proto::Variant::AgentBrokering(
-            cap_proto::UnitGrant {},
+            cap_proto::AgentBrokeringGrant::default(),
         )),
     }
     .encode_to_vec()
@@ -3460,6 +3488,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             tier,
             agent_brokering,
             agent_forward,
+            agent_approval,
             ssh,
         } => {
             recipe_register(
@@ -3473,6 +3502,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 *tier,
                 *agent_brokering,
                 agent_forward.as_deref(),
+                *agent_approval,
                 ssh,
             )
             .await
@@ -3519,6 +3549,7 @@ async fn recipe_register(
     tier: cli::TierArg,
     agent_brokering: bool,
     agent_forward: Option<&str>,
+    agent_approval: cli::AgentApprovalArg,
     ssh: &[String],
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
@@ -3532,6 +3563,7 @@ async fn recipe_register(
         tier,
         agent_brokering,
         agent_forward,
+        agent_approval,
         ssh,
     )?;
     register_built_recipe(conn, &capability_id, &recipe).await
@@ -3550,6 +3582,7 @@ fn build_registered_recipe(
     tier: cli::TierArg,
     agent_brokering: bool,
     agent_forward: Option<&str>,
+    agent_approval: cli::AgentApprovalArg,
     ssh: &[String],
 ) -> anyhow::Result<proxenos_recipes::HarnessRecipe> {
     // `--interactive --tier virtualized` is accepted since 2026-09-24: the
@@ -3660,6 +3693,13 @@ fn build_registered_recipe(
     // gortyn/4.3: absent is this seat's own upstream, so the field carries
     // `None` rather than an empty string — the codec's own distinction.
     recipe.agent_forward_target = agent_forward.map(str::to_owned);
+    // gortyn/phase-6: the rung rides the descriptor as declared. The
+    // `validate()` below refuses `prompt` without brokering or beside a
+    // forward target — the same rule the daemon runs again at registration.
+    recipe.agent_approval = match agent_approval {
+        cli::AgentApprovalArg::Deny => proxenos_recipes::AgentApproval::Deny,
+        cli::AgentApprovalArg::Prompt => proxenos_recipes::AgentApproval::Prompt,
+    };
     // The builders' policies are validated already; a validated destination
     // pushed onto a validated policy stays valid, and `validate()` re-checks
     // the whole descriptor below regardless.
@@ -4194,6 +4234,14 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
         // descriptor here is the PROTO, where absent is the empty string —
         // `opt_string` restores the domain's own distinction.
         "agent_forward_target": opt_string(&r.agent_forward_target),
+        // gortyn/phase-6: the door's approval rung. Absent on the wire is
+        // `deny` (the zero); a rung this client does not know renders a
+        // placeholder, never a wrong rung — the daemon refuses one at decode.
+        "agent_approval": match cap_proto::AgentApprovalProto::try_from(r.agent_approval) {
+            Ok(cap_proto::AgentApprovalProto::AgentApprovalDeny) => "deny",
+            Ok(cap_proto::AgentApprovalProto::AgentApprovalPrompt) => "prompt",
+            Err(_) => "<unknown rung>",
+        },
         // Handle REFS only — a credential id + target env var; a recipe row
         // (and so this dump) never holds key material.
         "credential_handles": r
@@ -4834,6 +4882,7 @@ mod register_tier_tests {
             tier,
             false,
             None,
+            cli::AgentApprovalArg::Deny,
             &[],
         )
         .unwrap_or_else(|e| panic!("{harness:?} interactive={interactive} {tier:?}: {e}"))
@@ -4860,6 +4909,103 @@ mod register_tier_tests {
                 "{harness:?} interactive={interactive}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod register_approval_tests {
+    //! `recipe register --agent-approval` (gortyn/phase-6): the rung lands
+    //! on the built descriptor as declared, the recipe rule refuses `prompt`
+    //! where no local door could ask (no brokering; a forward target), and
+    //! `recipe get` renders the rung from the proto.
+
+    use super::*;
+    use cli::{AgentApprovalArg, HarnessArg, TierArg};
+    use proxenos_recipes::AgentApproval;
+
+    const FORWARD_TARGET: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
+
+    fn build(
+        harness: HarnessArg,
+        brokering: bool,
+        forward: Option<&str>,
+        rung: AgentApprovalArg,
+    ) -> anyhow::Result<proxenos_recipes::HarnessRecipe> {
+        build_registered_recipe(
+            "t",
+            harness,
+            None,
+            None,
+            None,
+            false,
+            TierArg::Container,
+            brokering,
+            forward,
+            rung,
+            &[],
+        )
+    }
+
+    #[test]
+    fn register_approval_lands_as_declared_and_refuses_where_nothing_can_ask() {
+        for harness in [
+            HarnessArg::ClaudeCode,
+            HarnessArg::Pi,
+            HarnessArg::Opencode,
+            HarnessArg::Hermes,
+        ] {
+            // `deny` is legal on every recipe, brokered or not.
+            for brokering in [false, true] {
+                let r = build(harness, brokering, None, AgentApprovalArg::Deny).unwrap();
+                assert_eq!(r.agent_approval, AgentApproval::Deny, "{harness:?}");
+            }
+            let r = build(harness, true, None, AgentApprovalArg::Prompt).unwrap();
+            assert_eq!(r.agent_approval, AgentApproval::Prompt, "{harness:?}");
+
+            let err = build(harness, false, None, AgentApprovalArg::Prompt)
+                .expect_err("prompt without brokering")
+                .to_string();
+            assert!(
+                err.contains("agent_approval prompt requires agent_brokering"),
+                "{harness:?}: {err}"
+            );
+            let err = build(
+                harness,
+                true,
+                Some(FORWARD_TARGET),
+                AgentApprovalArg::Prompt,
+            )
+            .expect_err("prompt beside a forward target")
+            .to_string();
+            assert!(
+                err.contains("agent_approval prompt is refused beside agent_forward_target"),
+                "{harness:?}: {err}"
+            );
+            // A forwarding recipe keeps `deny`: the refusal is the rung's,
+            // not the forward's.
+            let r = build(harness, true, Some(FORWARD_TARGET), AgentApprovalArg::Deny).unwrap();
+            assert_eq!(r.agent_approval, AgentApproval::Deny, "{harness:?}");
+        }
+    }
+
+    #[test]
+    fn recipe_json_renders_the_rung_and_never_a_wrong_one() {
+        let proto_with = |rung: i32| recipesproto::HarnessRecipeProto {
+            agent_approval: rung,
+            ..Default::default()
+        };
+        assert_eq!(
+            recipe_summary_json(&proto_with(0))["agent_approval"],
+            "deny"
+        );
+        assert_eq!(
+            recipe_summary_json(&proto_with(1))["agent_approval"],
+            "prompt"
+        );
+        assert_eq!(
+            recipe_summary_json(&proto_with(7))["agent_approval"],
+            "<unknown rung>"
+        );
     }
 }
 
@@ -5624,6 +5770,7 @@ mod audit_payload_tests {
             counted: false,
             advisory: false,
             peer_device_uuid: String::new(),
+            ..Default::default()
         };
         let v = decode_payload("grant.allowed", &allowed.encode_to_vec());
         no_stub(&v);
@@ -5632,6 +5779,16 @@ mod audit_payload_tests {
         assert_eq!(v["enforcement_point"], "ssh_signing");
         assert_eq!(v["counted"], false);
         assert_eq!(v["advisory"], false);
+        // No ask made this row: every approval field renders `null`.
+        for key in [
+            "human_in_loop",
+            "factor_kind",
+            "factor_key_fp",
+            "approval_wait_ms",
+            "approval_timeout_secs",
+        ] {
+            assert!(v[key].is_null(), "{key} must render null when absent");
+        }
 
         let denied = audit_proto::GrantDeniedPayload {
             reason: "no_matching_grant".into(),
@@ -5641,6 +5798,7 @@ mod audit_payload_tests {
             peer_device_uuid: "peer".into(),
             presenting_endpoint_id: "ep".into(),
             suppressed: None,
+            ..Default::default()
         };
         let v = decode_payload("grant.denied", &denied.encode_to_vec());
         no_stub(&v);
@@ -5648,6 +5806,45 @@ mod audit_payload_tests {
         assert_eq!(v["advisory"], true);
         assert_eq!(v["peer_device_uuid"], "peer");
         assert_eq!(v["presenting_endpoint_id"], "ep");
+        for key in ["grant_id", "counted", "approved", "factor_failure"] {
+            assert!(v[key].is_null(), "{key} must render null when absent");
+        }
+
+        // gortyn/phase-6 (P6-17): the approval appends keep their presence.
+        // A ledger fault at the spend names the allowance and makes NO claim
+        // about a spend — `counted` renders `null`, never `false`.
+        let ledger = audit_proto::GrantDeniedPayload {
+            reason: "ledger_unavailable".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            human_in_loop: Some(true),
+            grant_id: "github-push-mac-dev".into(),
+            counted: None,
+            approval_timeout_secs: Some(30),
+            ..Default::default()
+        };
+        let v = decode_payload("grant.denied", &ledger.encode_to_vec());
+        assert_eq!(v["grant_id"], "github-push-mac-dev");
+        assert!(v["counted"].is_null(), "absent `counted` is not `false`");
+        assert_eq!(v["human_in_loop"], true);
+        assert_eq!(v["approval_timeout_secs"], 30);
+        let lapsed = audit_proto::GrantDeniedPayload {
+            reason: "approval_failed".into(),
+            counted: Some(false),
+            approved: Some(true),
+            factor_kind: "macos_secure_enclave".into(),
+            factor_failure: Some("not_matched".into()),
+            approval_wait_ms: Some(0),
+            approval_backoff_secs: Some(60),
+            ..ledger.clone()
+        };
+        let v = decode_payload("grant.denied", &lapsed.encode_to_vec());
+        assert_eq!(v["counted"], false, "a present false is rendered false");
+        assert_eq!(v["approved"], true);
+        assert_eq!(v["factor_kind"], "macos_secure_enclave");
+        assert_eq!(v["factor_failure"], "not_matched");
+        assert_eq!(v["approval_wait_ms"], 0, "a measured 0 ms is not null");
+        assert_eq!(v["approval_backoff_secs"], 60);
 
         let posture = audit_proto::GrantPostureResolvedPayload {
             posture: "on".into(),

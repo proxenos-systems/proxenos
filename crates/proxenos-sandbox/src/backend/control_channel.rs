@@ -10,11 +10,14 @@
 //! aren't both in scope on either platform.
 //!
 //! Single owner-task drives the connection's I/O via `tokio::select!`
-//! between two arms:
+//! between three arms:
 //!
 //! - **outbound mpsc** — the backend's `exec_in` and `signal` paths
 //!   push [`SandboxControlFrame`]s onto an `mpsc::Sender` they each
 //!   hold; the owner task pops and sends.
+//! - **refusal notice** (gortyn/6.2) — on a VM tier with an agent door,
+//!   the sandbox's latest-value notice slot; the owner task sends each
+//!   newest line as a tag-18 frame, outside the FIFO.
 //! - **inbound `recv`** — the owner task awaits the next inbound
 //!   frame, decodes, and routes `ExecOutput`/`ExitFrame` to the
 //!   matching exec_id slot (and, since v1.0/8.1, `PtyOutput` to the
@@ -32,12 +35,17 @@ use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_proto::audit::{SandboxExecCompletedPayload, SandboxExecFailedPayload};
 use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
 use proxenos_proto::sandbox_control::{
-    ExecOutput, ExecRequest, ExitFrame, PtyOutput, SandboxControlFrame,
+    AgentRefusalNotice, ExecOutput, ExecRequest, ExitFrame, PtyOutput, SandboxControlFrame,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use zeroize::Zeroize;
+
+/// The outgoing FIFO's depth: the frames exec, attach, signal and the
+/// handshake's one-shot deliveries share. A refusal notice never takes a
+/// slot here (gortyn/6.2, Q07) — it rides its own latest-value slot.
+pub(crate) const OUTGOING_CAPACITY: usize = 64;
 
 /// Send-side handle plus registration table held by the backend.
 ///
@@ -101,11 +109,18 @@ pub struct ActiveAttach {
 impl LiveControlChannel {
     /// Construct a new channel by handing the connection to a
     /// dedicated owner task. Returns the backend-side handle.
+    ///
+    /// `notices` is the sandbox's refusal-notice slot on a VM tier with an
+    /// agent door (gortyn/6.2, P6-10): the owner task sends its newest value
+    /// as a tag-18 frame, beside — never inside — the outgoing FIFO. `None`
+    /// on the container tier (its notice is a file) and on HCS (no agent
+    /// door): nothing is ever sent.
     pub fn spawn(
         sandbox_id: proxenos_types::SandboxId,
         conn: proxenos_ipc::Connection,
+        notices: Option<crate::agent::NoticeSlot>,
     ) -> LiveControlChannel {
-        let (outgoing_tx, outgoing_rx) = mpsc::channel::<SandboxControlFrame>(64);
+        let (outgoing_tx, outgoing_rx) = mpsc::channel::<SandboxControlFrame>(OUTGOING_CAPACITY);
         let active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>> =
@@ -115,6 +130,7 @@ impl LiveControlChannel {
             sandbox_id,
             conn,
             outgoing_rx,
+            notices,
             active_execs.clone(),
             active_attaches.clone(),
         ));
@@ -310,15 +326,63 @@ pub(crate) fn sha256_argv_hash(argv: &[String]) -> String {
     proxenos_types::hex(digest.as_slice())
 }
 
+/// The next refusal notice to deliver: resolves with the slot's newest line
+/// once it changes, `None` once the door's end is gone and nothing more can
+/// arrive (a line set just before that is still delivered first), and never
+/// when there is no slot. Every change between two polls collapses into the
+/// newest value — the latest-value slot's whole point (Q07).
+async fn next_notice(slot: &mut Option<crate::agent::NoticeSlot>) -> Option<Arc<str>> {
+    let Some(receiver) = slot else {
+        return std::future::pending().await;
+    };
+    loop {
+        if receiver.changed().await.is_err() {
+            return None;
+        }
+        // The slot starts empty and is only ever set to a line, so an empty
+        // read is the initial value marked changed: nothing to send yet.
+        if let Some(line) = receiver.borrow_and_update().clone() {
+            return Some(line);
+        }
+    }
+}
+
 async fn owner_task(
     sandbox_id: proxenos_types::SandboxId,
     mut conn: proxenos_ipc::Connection,
     mut outgoing_rx: mpsc::Receiver<SandboxControlFrame>,
+    mut notices: Option<crate::agent::NoticeSlot>,
     active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>>,
     active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>>,
 ) {
     loop {
         tokio::select! {
+            // gortyn/6.2 (P6-10, Q07): the refusal notice, from its own
+            // latest-value slot — never a FIFO slot, so a flood of notices
+            // takes no exec or PTY capacity and collapses to the newest line.
+            // The connection is still ONE writer: a notice waits behind a
+            // frame already being sent, and a frame behind a notice.
+            notice = next_notice(&mut notices) => {
+                let Some(line) = notice else {
+                    // The door's end is gone (the sandbox's agent channel
+                    // closed): retire the arm; the channel lives on.
+                    notices = None;
+                    continue;
+                };
+                let frame = SandboxControlFrame {
+                    body: Some(ScfBody::AgentRefusalNotice(AgentRefusalNotice {
+                        line: line.as_bytes().to_vec(),
+                    })),
+                };
+                if let Err(e) = conn.send(&frame).await {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        error = %e,
+                        "control-channel owner: send failed; closing"
+                    );
+                    break;
+                }
+            }
             // Outbound: drain the mpsc and send. For `CredentialEnv`
             // frames (H.3 of v1-prelim-housekeeping), the daemon
             // immediately zeroes the per-entry `value` strings after

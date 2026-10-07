@@ -9,11 +9,15 @@
 //! crate is compiled BOTH as a
 //! binary (the sandbox-internal PID 1, cross-built to
 //! `{x86_64,aarch64}-unknown-linux-musl`) AND as a library — the library
-//! target exists solely to export two all-targets items,
-//! [`SECCOMP_ALLOWLIST`] and [`EGRESS_RELAY_ADDR`], so `proxenos-sandbox`
+//! target exists solely to export three all-targets items,
+//! [`SECCOMP_ALLOWLIST`], [`EGRESS_RELAY_ADDR`] and
+//! [`AGENT_REFUSAL_FILENAME`], so `proxenos-sandbox`
 //! can dev-depend on it for lockstep tests without pulling this crate's
 //! Linux-only dependencies (landlock / seccompiler / prost) into its own
-//! build.
+//! build. On Linux it also exports the `/run/proxenos` writer
+//! (`publish_run_file`, hidden from the docs), for ONE test there: the
+//! guest run dir's tmpfs size is pinned against this writer's own page use,
+//! not a model of it.
 //!
 //! Everything that touches those dependencies stays behind
 //! `#[cfg(target_os = "linux")]`, so the library still compiles on macOS
@@ -338,6 +342,13 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
 /// lockstep test there keeps the two from drifting.
 pub const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
 
+/// The refusal notice's file name under the guest's `/run/proxenos`
+/// (gortyn/6.2): the entrypoint writes it there from a tag-18 frame on the
+/// VM tiers. The container tier's daemon writes the same name into the
+/// sandbox's control directory as `proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME`;
+/// the lockstep test there keeps the two from drifting.
+pub const AGENT_REFUSAL_FILENAME: &str = "agent-refusal";
+
 // The production handshake is portable; compile its parser tests on every
 // host without pulling in the Linux-only sandbox dependencies.
 #[cfg(any(target_os = "linux", test))]
@@ -359,3 +370,14 @@ mod seccomp_filter;
 /// other targets. Defined in the crate's `linux` module.
 #[cfg(target_os = "linux")]
 pub use linux::run;
+
+/// The ONE writer for every file the daemon publishes into a VM guest's
+/// `/run/proxenos` (tags 17 and 18), exported for `proxenos-sandbox`'s
+/// sizing test only (the gortyn/phase-6 security review's S8): the guest run
+/// dir's tmpfs is sized for the largest client files plus a notice REWRITE,
+/// whose staging sibling holds a page beside the old notice until the
+/// rename, and the test runs this writer at exactly that size. Nothing else
+/// outside the crate calls it.
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use linux::publish_run_file;

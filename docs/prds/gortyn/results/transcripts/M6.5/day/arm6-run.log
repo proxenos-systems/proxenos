@@ -1,0 +1,10 @@
+T_6=1791327600 (2026-10-06T23:00:00Z); launch at 1791327510; go no earlier than 1791327590; TOUCH window plan [T_6+2, T_6+10]
+[2026-10-06T22:58:30Z 1791327510.093741] arm 6 launched
+handshake exit=0: # summary rounds=10 u=0.004514 narrowest=1 offset_interval=[0.057443,0.066471] max_rtt=0.012705 all_rtt_le_2s=yes done_wall=1791327520.474095 done_mono=485347.965887
+go_release wall=[1791327590.010869,1791327590.011110] mono=[485417.502678,485417.502901] late_by=0.010869
+[2026-10-06T22:59:50Z 1791327590.023032] go released; the sheet should be up before expiry
+[2026-10-06T23:00:00Z 1791327600.018972] expired
+[2026-10-06T23:00:02Z 1791327602.016821] touch now
+[2026-10-06T23:00:10Z 1791327610.018365] touch window plan closed
+== arm6 done: exit=0 sandbox=e0ee5e51-96c0-4ce0-8752-183ca2f24d3e bookmark=1296837 T0=1791327510
+{"verdict":"PASS (provisional)","notice":{"ok":true,"read":0,"lag_s":0.007422,"at":"2026-10-06T23:00:04Z","T0":1791327510,"line":"proxenos-agent-refusal/1 at=2026-10-06T23:00:04Z reason=grant_expired key=SHA256:bPpsAfqOOqj4lkP/wzsAr287eziEiesrLyoZ6SeDvCc timeout_secs=30 meaning=\"the grant covering this request has expired; ask your user to have it reissued\""},"sign_rows":["seq 1296881 2026-10-06T23:00:04.446308Z SIGN K_X sshsig ns=git refused reason=grant_expired grant=- conn=c32a93cb-ecee-4d50-81a5-8f1d78dbccc8"],"verdict_rows":["seq 1296880 2026-10-06T23:00:04.445816Z grant.denied reason=grant_expired grant=touch-mac-dev-sshsig-expiring-1 counted=true hil=true approved=true wait_ms=14408 timeout=30 factor=sha256:8e9aaa0c…"],"fails":[]}

@@ -1,0 +1,475 @@
+# offline verify (design §3) — BEFORE any install — 2026-10-06T18:15:57Z
+6887ef687981e03bd85c9f0bcf7e2a1dbd1c5d8458fd281a34d77ecfb6f0ca73  /Users/dustin/grant-evidence/6-ops/ceremony/artifacts/snapshot-29.bin
+74c53a8ba7b268dc51c14a4231458f64a88d93010867b59f336738c3d60a3ceb  /Users/dustin/grant-evidence/6-ops/ceremony/artifacts/grant-set-11.bin
+9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c  /Users/dustin/grant-evidence/6-ops/ceremony/artifacts/root-pub.sec1.shared
+9ed016bec53df02861bbcefa34c167b173fe38c0e5b29a57a08a3363f0cf7b8c  /Users/dustin/.proxenos/selfhost/state/mesh/root-pub.sec1
+081d4319f63cf9059fe8455b23946dbaae652ef36bb33ef499f197559664deda  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-phase-6/spikes/iroh-mesh/target/debug/examples/verify_snapshot
+f76179662bf6c9eb24090bb5b81287bcc1b2474deac0de8cf1350ff7f77d2c32  /Users/dustin/workspace/proxenos/.claude/worktrees/gortyn-phase-6/spikes/iroh-mesh/target/debug/examples/verify_grant_set
+shared root-pub == installed trust anchor
+## verify_snapshot (production, installed trust anchor)
+{
+  "admitted": [
+    {
+      "confirmation_words": "bulldog-oranges-vermont-oregon",
+      "device_uuid": "23ce9d5d-e370-4b66-94c0-76ee83475710"
+    },
+    {
+      "confirmation_words": "jersey-stairway-georgia-oregon",
+      "device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+    },
+    {
+      "confirmation_words": "sweet-delaware-hot-earth",
+      "device_uuid": "605462cd-ae0f-474f-8e31-a2f4e9b9c8c2"
+    },
+    {
+      "confirmation_words": "georgia-high-cola-sweet",
+      "device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da"
+    },
+    {
+      "confirmation_words": "cola-twenty-tango-bulldog",
+      "device_uuid": "e1f22cd0-d1a9-400d-96c3-15a3c756f2bf"
+    }
+  ],
+  "epoch": 29,
+  "member_count": 5,
+  "policy": "production",
+  "verified": true
+}
+exit=0
+## verify_grant_set for 47a22b92-ecae-4dfc-8e0b-028ea98c47c9
+{
+  "dropped_duplicate_ids": [],
+  "dropped_unverifiable": 0,
+  "issued_at_unix": 1791310522,
+  "record_count": 7,
+  "records": [
+    {
+      "binding": {
+        "any_request_class": true,
+        "provider_scopes": [
+          {
+            "any_endpoint_host": false,
+            "any_model": false,
+            "endpoint_host": "api.anthropic.com",
+            "models": [
+              "claude-haiku-4-5"
+            ],
+            "provider": "anthropic"
+          }
+        ],
+        "request_classes": []
+      },
+      "class": "inference-egress",
+      "expires_at_unix": 1797790465,
+      "grant_id": "offload-hosted-fallback-mac-dev-3",
+      "human_in_loop": false,
+      "not_before_unix": 1790014465,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": 500
+    },
+    {
+      "binding": {
+        "dialer_device_uuids": [
+          "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+        ],
+        "target_services": [
+          "ssh"
+        ]
+      },
+      "class": "ssh-admission",
+      "expires_at_unix": 1797790465,
+      "grant_id": "ssh-odin-dev-from-mac-dev-incl-sandboxes-3",
+      "human_in_loop": false,
+      "not_before_unix": 1790014465,
+      "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "subject_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+      "use_count": null
+    },
+    {
+      "binding": {
+        "allow_self_requester": true,
+        "allow_unbound_destination": false,
+        "any_destination": false,
+        "any_user": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+          "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+          "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+        ],
+        "key_fingerprints": [
+          "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "requester_device_uuids": [],
+        "sshsig_namespaces": [],
+        "users": [
+          "git"
+        ]
+      },
+      "class": "ssh-signing",
+      "expires_at_unix": 1797790465,
+      "grant_id": "ssh-signing-mac-dev-github-2",
+      "human_in_loop": false,
+      "not_before_unix": 1790014465,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": null
+    },
+    {
+      "binding": {
+        "allow_self_requester": true,
+        "allow_unbound_destination": false,
+        "any_destination": false,
+        "any_user": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE",
+          "SHA256:M/348Q+2+RAPBVrfNXgR4DTv4Wlo9FRoFPLOvrRzG7Y",
+          "SHA256:aG5eeFOrVLg4X9Xu26g9QeWV/JDt75nf23QFrcOxCaA"
+        ],
+        "key_fingerprints": [
+          "SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "requester_device_uuids": [],
+        "sshsig_namespaces": [],
+        "users": [
+          "dustin"
+        ]
+      },
+      "class": "ssh-signing",
+      "expires_at_unix": 1797790465,
+      "grant_id": "ssh-signing-mac-dev-odin-dev-1",
+      "human_in_loop": false,
+      "not_before_unix": 1790630479,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": null
+    },
+    {
+      "binding": {
+        "allow_self_requester": true,
+        "allow_unbound_destination": false,
+        "any_destination": false,
+        "any_user": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+          "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+          "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+        ],
+        "key_fingerprints": [
+          "SHA256:LVaTK/Hz2AZ/sa6w5Cxz97MGpYyPNIoTPRdUuIOB12U"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "requester_device_uuids": [],
+        "sshsig_namespaces": [],
+        "users": [
+          "git"
+        ]
+      },
+      "class": "ssh-signing",
+      "expires_at_unix": 1797790465,
+      "grant_id": "touch-mac-dev-github-finite-1",
+      "human_in_loop": true,
+      "not_before_unix": 1791310172,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": 4
+    },
+    {
+      "binding": {
+        "allow_self_requester": true,
+        "allow_unbound_destination": false,
+        "any_destination": false,
+        "any_user": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+          "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+          "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+        ],
+        "key_fingerprints": [
+          "SHA256:8bDH0KK2lUROXYXr6GKRcNN3hvJFbqqrGCtuiTKJsVY"
+        ],
+        "kinds": [
+          "sshsig",
+          "userauth"
+        ],
+        "requester_device_uuids": [],
+        "sshsig_namespaces": [
+          "git"
+        ],
+        "users": [
+          "git"
+        ]
+      },
+      "class": "ssh-signing",
+      "expires_at_unix": 1797790465,
+      "grant_id": "touch-mac-dev-github-unlimited-1",
+      "human_in_loop": true,
+      "not_before_unix": 1791310172,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": null
+    },
+    {
+      "binding": {
+        "allow_self_requester": true,
+        "allow_unbound_destination": false,
+        "any_destination": false,
+        "any_user": false,
+        "dest_hostkey_fingerprints": [],
+        "key_fingerprints": [
+          "SHA256:bPpsAfqOOqj4lkP/wzsAr287eziEiesrLyoZ6SeDvCc"
+        ],
+        "kinds": [
+          "sshsig"
+        ],
+        "requester_device_uuids": [],
+        "sshsig_namespaces": [
+          "git"
+        ],
+        "users": []
+      },
+      "class": "ssh-signing",
+      "expires_at_unix": 1791327600,
+      "grant_id": "touch-mac-dev-sshsig-expiring-1",
+      "human_in_loop": true,
+      "not_before_unix": 1791310172,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": 1
+    }
+  ],
+  "refresh_interval_secs": null,
+  "scope_device_uuid": null,
+  "seq": 11,
+  "verified": true
+}
+exit=0
+## verify_grant_set for c41d6486-5f89-4b3e-9e51-357baef8e1da
+{
+  "dropped_duplicate_ids": [],
+  "dropped_unverifiable": 0,
+  "issued_at_unix": 1791310522,
+  "record_count": 7,
+  "records": [
+    {
+      "binding": {
+        "any_request_class": true,
+        "provider_scopes": [
+          {
+            "any_endpoint_host": false,
+            "any_model": false,
+            "endpoint_host": "api.anthropic.com",
+            "models": [
+              "claude-haiku-4-5"
+            ],
+            "provider": "anthropic"
+          }
+        ],
+        "request_classes": []
+      },
+      "class": "inference-egress",
+      "expires_at_unix": 1797790465,
+      "grant_id": "offload-hosted-fallback-mac-dev-3",
+      "human_in_loop": false,
+      "not_before_unix": 1790014465,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": 500
+    },
+    {
+      "binding": {
+        "dialer_device_uuids": [
+          "47a22b92-ecae-4dfc-8e0b-028ea98c47c9"
+        ],
+        "target_services": [
+          "ssh"
+        ]
+      },
+      "class": "ssh-admission",
+      "expires_at_unix": 1797790465,
+      "grant_id": "ssh-odin-dev-from-mac-dev-incl-sandboxes-3",
+      "human_in_loop": false,
+      "not_before_unix": 1790014465,
+      "seat_device_uuid": "c41d6486-5f89-4b3e-9e51-357baef8e1da",
+      "subject_user": "6cf85aeb-3efc-4d99-abde-856d3fdbe4de",
+      "use_count": null
+    },
+    {
+      "binding": {
+        "allow_self_requester": true,
+        "allow_unbound_destination": false,
+        "any_destination": false,
+        "any_user": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+          "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+          "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+        ],
+        "key_fingerprints": [
+          "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "requester_device_uuids": [],
+        "sshsig_namespaces": [],
+        "users": [
+          "git"
+        ]
+      },
+      "class": "ssh-signing",
+      "expires_at_unix": 1797790465,
+      "grant_id": "ssh-signing-mac-dev-github-2",
+      "human_in_loop": false,
+      "not_before_unix": 1790014465,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": null
+    },
+    {
+      "binding": {
+        "allow_self_requester": true,
+        "allow_unbound_destination": false,
+        "any_destination": false,
+        "any_user": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:H1ZFye5CqhhExO13YPkjKj5gj7GysOZ+q0INj97/UoE",
+          "SHA256:M/348Q+2+RAPBVrfNXgR4DTv4Wlo9FRoFPLOvrRzG7Y",
+          "SHA256:aG5eeFOrVLg4X9Xu26g9QeWV/JDt75nf23QFrcOxCaA"
+        ],
+        "key_fingerprints": [
+          "SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "requester_device_uuids": [],
+        "sshsig_namespaces": [],
+        "users": [
+          "dustin"
+        ]
+      },
+      "class": "ssh-signing",
+      "expires_at_unix": 1797790465,
+      "grant_id": "ssh-signing-mac-dev-odin-dev-1",
+      "human_in_loop": false,
+      "not_before_unix": 1790630479,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": null
+    },
+    {
+      "binding": {
+        "allow_self_requester": true,
+        "allow_unbound_destination": false,
+        "any_destination": false,
+        "any_user": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+          "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+          "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+        ],
+        "key_fingerprints": [
+          "SHA256:LVaTK/Hz2AZ/sa6w5Cxz97MGpYyPNIoTPRdUuIOB12U"
+        ],
+        "kinds": [
+          "userauth"
+        ],
+        "requester_device_uuids": [],
+        "sshsig_namespaces": [],
+        "users": [
+          "git"
+        ]
+      },
+      "class": "ssh-signing",
+      "expires_at_unix": 1797790465,
+      "grant_id": "touch-mac-dev-github-finite-1",
+      "human_in_loop": true,
+      "not_before_unix": 1791310172,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": 4
+    },
+    {
+      "binding": {
+        "allow_self_requester": true,
+        "allow_unbound_destination": false,
+        "any_destination": false,
+        "any_user": false,
+        "dest_hostkey_fingerprints": [
+          "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+          "SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM",
+          "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s"
+        ],
+        "key_fingerprints": [
+          "SHA256:8bDH0KK2lUROXYXr6GKRcNN3hvJFbqqrGCtuiTKJsVY"
+        ],
+        "kinds": [
+          "sshsig",
+          "userauth"
+        ],
+        "requester_device_uuids": [],
+        "sshsig_namespaces": [
+          "git"
+        ],
+        "users": [
+          "git"
+        ]
+      },
+      "class": "ssh-signing",
+      "expires_at_unix": 1797790465,
+      "grant_id": "touch-mac-dev-github-unlimited-1",
+      "human_in_loop": true,
+      "not_before_unix": 1791310172,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": null
+    },
+    {
+      "binding": {
+        "allow_self_requester": true,
+        "allow_unbound_destination": false,
+        "any_destination": false,
+        "any_user": false,
+        "dest_hostkey_fingerprints": [],
+        "key_fingerprints": [
+          "SHA256:bPpsAfqOOqj4lkP/wzsAr287eziEiesrLyoZ6SeDvCc"
+        ],
+        "kinds": [
+          "sshsig"
+        ],
+        "requester_device_uuids": [],
+        "sshsig_namespaces": [
+          "git"
+        ],
+        "users": []
+      },
+      "class": "ssh-signing",
+      "expires_at_unix": 1791327600,
+      "grant_id": "touch-mac-dev-sshsig-expiring-1",
+      "human_in_loop": true,
+      "not_before_unix": 1791310172,
+      "seat_device_uuid": "47a22b92-ecae-4dfc-8e0b-028ea98c47c9",
+      "subject_user": "656beaca-4a21-4808-9da1-ead65b06bdec",
+      "use_count": 1
+    }
+  ],
+  "refresh_interval_secs": null,
+  "scope_device_uuid": null,
+  "seq": 11,
+  "verified": true
+}
+exit=0
+## manifest vs signed set (every field; list fields as SETS)
+fields: IDENTICAL (7 records)
+{"verified":true,"seq":11,"record_count":7,"dropped_unverifiable":0,"dropped_duplicate_ids":[],"issued_at_unix":1791310522}
+dump_members-e670c248f5e4a76f.d
+libdump_members-e670c248f5e4a76f.rmeta

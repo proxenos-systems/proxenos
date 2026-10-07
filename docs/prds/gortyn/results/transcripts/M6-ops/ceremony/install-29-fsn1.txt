@@ -1,0 +1,11 @@
+# fsn1 (agora) boot-file refresh — snapshot ONLY — OPERATOR-RUN (auto mode denies fsn1 writes):
+! scp -q /Users/dustin/grant-evidence/6-ops/ceremony/artifacts/snapshot-29.bin root@178.105.149.60:/root/snapshot-29.bin && ssh root@178.105.149.60 "set -e; sha256sum /root/snapshot-29.bin; install -o proxenos -g proxenos -m 0600 /root/snapshot-29.bin /etc/proxenos-agora/snapshot.bin; ls -l /etc/proxenos-agora/snapshot.bin; systemctl reload proxenos-agora; sleep 2; systemctl is-active proxenos-agora; systemctl show -p NRestarts -p ActiveEnterTimestamp proxenos-agora; journalctl -u proxenos-agora --since '-15 min' --no-pager | grep -E 'snapshot_installed|SIGHUP|epoch|current' | tail -8"
+# fsn1 (agora) boot-file refresh — OPERATOR-RUN 2026-10-06 ~18:17:53Z (output pasted from the operator's ! line)
+6887ef687981e03bd85c9f0bcf7e2a1dbd1c5d8458fd281a34d77ecfb6f0ca73  /root/snapshot-29.bin
+-rw------- 1 proxenos proxenos 1581 Oct  6 18:17 /etc/proxenos-agora/snapshot.bin
+active
+NRestarts=0
+ActiveEnterTimestamp=Mon 2026-09-28 18:57:44 UTC
+Oct 06 18:16:39 proxenos-relay-1 proxenos-agora[1583511]: 2026-10-06T18:16:39.941534Z  INFO agora: snapshot_installed source=publish epoch=29 members=5
+Oct 06 18:17:53 proxenos-relay-1 proxenos-agora[1583511]: 2026-10-06T18:17:53.547166Z  INFO proxenos_agora::run_loop: SIGHUP: boot snapshot already current epoch=29
+Oct 06 18:17:53 proxenos-relay-1 proxenos-agora[1583511]: 2026-10-06T18:17:53.547868Z  INFO proxenos_agora::run_loop: SIGHUP: epoch floors cleared forgotten=1

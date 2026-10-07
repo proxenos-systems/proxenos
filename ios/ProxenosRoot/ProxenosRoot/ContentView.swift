@@ -401,9 +401,10 @@ struct ContentView: View {
 
     /// The grant-plane approval sections: set-level rows (seq from the
     /// phone's baseline, cadence, the affirmative fleet-scope row), then
-    /// REVOKED first and always expanded, ADDED, CHANGED with field-level
-    /// old → new sub-rows, and the collapsed unchanged count. Op `none`
-    /// renders the one untouched line.
+    /// REVOKED first and always expanded, REISSUED (a revoked and an added
+    /// record paired, gortyn/6.3), ADDED, CHANGED with field-level old → new
+    /// sub-rows, and the collapsed unchanged count. Op `none` renders the
+    /// one untouched line.
     @ViewBuilder
     private func grantPlaneRows(_ grantDiff: GrantDiff) -> some View {
         if let change = grantDiff.change {
@@ -449,6 +450,18 @@ struct ContentView: View {
                     grantCard(
                         record, marker: "−", color: .red,
                         newUsers: [], previouslyRevokedAtSeq: nil)
+                }
+            }
+            if !change.reissued.isEmpty {
+                // One card per pair (decision 11): the new record in full,
+                // then the old → new id, window and budget.
+                Text(GrantDiff.reissuedHeader(change.reissued.count)).font(.callout.bold())
+                ForEach(change.reissued) { row in
+                    ReissuedCardView(
+                        card: card(
+                            row.new, newUsers: change.newUserIdentifiers,
+                            previouslyRevokedAtSeq: row.previouslyRevokedAtSeq),
+                        fieldChanges: row.fieldChanges)
                 }
             }
             if !change.added.isEmpty {
@@ -497,65 +510,22 @@ struct ContentView: View {
         _ record: GrantBaselineRecord, marker: String, color: Color,
         newUsers: Set<String>, previouslyRevokedAtSeq: UInt64?
     ) -> some View {
+        GrantCardView(
+            card: card(
+                record, newUsers: newUsers, previouslyRevokedAtSeq: previouslyRevokedAtSeq),
+            marker: marker, color: color)
+    }
+
+    /// A record's canonical rows, named from this phone's baseline.
+    private func card(
+        _ record: GrantBaselineRecord, newUsers: Set<String>, previouslyRevokedAtSeq: UInt64?
+    ) -> GrantCard {
         let effective = model.baseline ?? model.recoveredBaseline
-        let card = GrantCard(
+        return GrantCard(
             record: record,
             naming: GrantNaming(petnames: effective?.petnames ?? [:]),
             isNewUser: newUsers.contains(record.subjectUser),
             previouslyRevokedAtSeq: previouslyRevokedAtSeq)
-        return HStack(alignment: .firstTextBaseline) {
-            Text(marker)
-                .font(.body.monospaced().bold())
-                .foregroundStyle(color)
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(card.rows.enumerated()), id: \.offset) { _, row in
-                    grantCardRow(row)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func grantCardRow(_ row: GrantCard.Row) -> some View {
-        switch row.emphasis {
-        case .plain:
-            Text("\(row.label): \(row.value)").font(.footnote)
-        case .monospace:
-            Text("\(row.label): \(row.value)").font(.footnote.monospaced())
-        case .monospaceNonASCII:
-            // The verbatim value stays readable; every non-ASCII scalar
-            // is painted the alarm color so the unusual characters are
-            // visible IN PLACE (the exact-scalars warning row follows).
-            Text(highlightingNonASCII(row.value, prefix: "\(row.label): "))
-                .font(.footnote.monospaced())
-        case .badge:
-            Text(row.value)
-                .font(.caption.bold())
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.blue.opacity(0.15)))
-        case .anyBadge:
-            Text(row.value)
-                .font(.caption.bold())
-                .foregroundStyle(.orange)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.orange.opacity(0.15)))
-        case .dynamicPointer:
-            Text(row.value)
-                .font(.footnote.bold())
-                .foregroundStyle(.purple)
-                .padding(6)
-                .background(
-                    RoundedRectangle(cornerRadius: 6).fill(Color.purple.opacity(0.12)))
-        case .warning:
-            Label {
-                Text(row.value).font(.footnote.bold())
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-            }
-        }
     }
 
     /// The 8-word key-binding words on a key-change row (Chunk E): the
@@ -587,21 +557,6 @@ struct ContentView: View {
         else { return nil }
         return DeviceIdentity.keyBindingWords(
             endpointID: endpoint, capabilityPubkey: capability)
-    }
-
-    /// The verbatim value with every non-ASCII scalar in the alarm
-    /// color — the characters stay in place, the color says exactly
-    /// which ones are unusual.
-    private func highlightingNonASCII(_ value: String, prefix: String) -> AttributedString {
-        var result = AttributedString(prefix)
-        for scalar in value.unicodeScalars {
-            var piece = AttributedString(String(scalar))
-            if !(0x20...0x7E).contains(scalar.value) {
-                piece.foregroundColor = .red
-            }
-            result += piece
-        }
-        return result
     }
 
     /// One enrolling member (gortyn/1.1): the identity THIS phone

@@ -630,6 +630,46 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
     "ledger_unavailable",
     "prompt_unavailable",
     "grant_set_scope_mismatch",
+    // gortyn/phase-6: the four approval outcomes — LOCAL-ONLY, see
+    // [`LOCAL_ONLY_REASONS`].
+    "approval_timeout",
+    "approval_declined",
+    "approval_failed",
+    "approval_withdrawn",
+];
+
+/// The registered reasons only THIS seat can author (gortyn/phase-6, PRD
+/// decision 3): the four outcomes of an approval ask on the local agent door.
+/// **Append-only**, and a subset of [`GRANT_DENIAL_REASONS`] (so of
+/// [`AGENT_REQUEST_REASONS`] too).
+///
+/// Why they are local-only: an approval is asked only at the local door of the
+/// seat holding the enrolled factor, for that seat's own sandboxes (decision
+/// 2). The `proxenos/agent/1` tenant never prompts, and neither does admission
+/// or inference egress (decision 7), so no peer can honestly author one — and
+/// a forged `approval_declined` would read on the relaying seat's chain as a
+/// human's decision. So both REGISTRY-GATED relays of a peer's refusal reason
+/// refuse them, reading this ONE list so they cannot drift: the dialing seat's
+/// agent relay gate (`relayed_reason`, beside its `DOOR_AUTHORED_REASONS`)
+/// turns each into `unregistered_refusal_reason`, which keeps its accepted set
+/// at 36 while the registered set grows; and the fleet-SSH dial door (tag 102,
+/// `relayable_deny_reason`) does the same for a target's admission refusal,
+/// so it still relays exactly gortyn/1.1's twelve. Two peer-refusal paths
+/// consult no registry and so not this list either: the a2a peer-audit
+/// refusal (an IPC error message) and the fleet inference dial (a WARN line
+/// and the error body) print the peer's own words, attributed to the peer,
+/// and neither writes the reason to this seat's chain (the gortyn/phase-6
+/// security review's S12).
+///
+/// Scrape-proved (`local_only_reasons_are_exactly_the_approval_outcomes`): the
+/// list equals exactly the `approval_*` arms of `DenyReason::as_str`, so a fifth
+/// approval outcome cannot land unclassified, and the shared verify path
+/// constructs none of them.
+pub const LOCAL_ONLY_REASONS: &[&str] = &[
+    "approval_timeout",
+    "approval_declined",
+    "approval_failed",
+    "approval_withdrawn",
 ];
 
 /// Append-only `enforcement_point` discriminant set for
@@ -644,17 +684,20 @@ pub const GRANT_ENFORCEMENT_POINTS: &[&str] = &["inference_egress", "ssh_admissi
 /// string an `agent.request` row's `reason` can carry, on either seat.
 ///
 /// Three producers, one registry. The ssh-agent broker crate's own refusal
-/// vocabulary (34 strings, the union of four `as_str` tables and its literal
-/// refusal sites); the daemon door's `capability_denied`, which the broker
-/// never emits; and this phase's six, produced by the mesh tenant and by the
+/// vocabulary (38 strings, the union of four `as_str` tables and its literal
+/// refusal sites — among them all sixteen `DenyReason` strings, which a sign
+/// refusal relays); the daemon door's `capability_denied`, which the broker
+/// never emits; and gortyn/4.2's six, produced by the mesh tenant and by the
 /// dialing door's own mapping. Registering them HERE is what the dialing
 /// seat's relay gate reads: a remote reason is recorded verbatim iff it is in
-/// this array AND is not one the dialing door itself authors, and otherwise
-/// becomes the one fixed string `unregistered_refusal_reason` — so version
-/// skew stays visible, no remote-authored text enters the local chain, and no
-/// remote can write that seat's own verdict or its own account of the path
-/// (gortyn/4.4's amendment to P4-41; the excluded five are declared beside the
-/// gate as `DOOR_AUTHORED_REASONS`, leaving 36 accepted).
+/// this array AND is neither one the dialing door itself authors nor one only
+/// a local ask can author, and otherwise becomes the one fixed string
+/// `unregistered_refusal_reason` — so version skew stays visible, no
+/// remote-authored text enters the local chain, and no remote can write that
+/// seat's own verdict, its own account of the path, or a human's approval
+/// decision (gortyn/4.4's amendment to P4-41; the door's five are declared
+/// beside the gate as `DOOR_AUTHORED_REASONS`, and gortyn/phase-6 excludes the
+/// four [`LOCAL_ONLY_REASONS`], leaving 36 accepted of the 45).
 /// [`GRANT_DENIAL_REASONS`] is a strict subset of this array, so the gate does
 /// not consult it separately.
 ///
@@ -711,7 +754,306 @@ pub const AGENT_REQUEST_REASONS: &[&str] = &[
     "unregistered_refusal_reason",
     "peer_unreachable",
     "stream_lost",
+    // gortyn/phase-6 — the four approval outcomes: grant-plane deny reasons
+    // like the twelve above, which the broker relays verbatim from a local
+    // verdict, and LOCAL-ONLY ([`LOCAL_ONLY_REASONS`]).
+    "approval_timeout",
+    "approval_declined",
+    "approval_failed",
+    "approval_withdrawn",
 ];
+
+/// The fixed gloss each [`AGENT_REQUEST_REASONS`] member carries into a
+/// sandbox's refusal notice (gortyn/6.2, P6-8): the `meaning="…"` field of
+/// `/run/proxenos/agent-refusal`, the one line an agent inside the sandbox
+/// reads to learn why the brokered agent refused it (the ssh-agent protocol's
+/// FAILURE carries no text). Each gloss says what happened and what to do,
+/// and never invites a blind retry where retrying cannot help.
+///
+/// A BIJECTION with [`AGENT_REQUEST_REASONS`], held at compile time: a
+/// registered reason with no gloss, a gloss for an unregistered reason, a
+/// duplicate, or a gloss outside the content rule (non-empty, at most
+/// [`AGENT_REFUSAL_GLOSS_MAX_BYTES`] bytes of printable ASCII, no `"` or `\`,
+/// so it quotes safely and carries no free text an LLM reader could take
+/// for data) fails the BUILD — never a blank at runtime. So a reason append
+/// (gortyn/6.4a's four approval reasons, say) cannot land without its gloss.
+/// Order is free; the entries follow the registry's for review.
+///
+/// The words are UI copy, changeable without a version bump (the notice is
+/// versioned by its first token, not by these), and every one is the
+/// operator's: the PRD drafted `prompt_unavailable`'s and the four approval
+/// glosses, gortyn/6.2 drafted the rest, and the operator ruled on the whole
+/// set on 2026-10-05, re-voicing nine and keeping the other 36 verbatim. Two
+/// roles, each always spelled the same: "the operator" approves and holds the
+/// SSH agent; "your user" is whom the agent asks. A grant is "reissued",
+/// never renewed (decision 11's vocabulary).
+pub const AGENT_REFUSAL_GLOSSES: &[(&str, &str)] = &[
+    (
+        "forbidden_type",
+        "this agent never adds, removes or locks keys; only listing keys and signing are available",
+    ),
+    (
+        "unknown_type",
+        "this agent does not know this request type; only listing keys and signing are available",
+    ),
+    (
+        "unsupported_extension",
+        "this agent does not support this protocol extension; only session-bind and query are available",
+    ),
+    (
+        "malformed",
+        "the request did not parse (a client bug, or an unsupported key or data format); resending it unchanged fails again",
+    ),
+    (
+        "tainted",
+        "this agent connection saw agent forwarding and now refuses every request; use a new connection without forwarding",
+    ),
+    (
+        "bind_malformed",
+        "the session-bind message did not parse, so this connection's destination is not proven",
+    ),
+    (
+        "bind_forwarding",
+        "agent forwarding (ssh -A or ForwardAgent) is not allowed through this sandbox; this connection now refuses everything",
+    ),
+    (
+        "bind_session_id_empty",
+        "the session-bind carried an empty session id, so this connection's destination is not proven",
+    ),
+    (
+        "bind_session_id_too_long",
+        "the session-bind carried a session id over 128 bytes, so this connection's destination is not proven",
+    ),
+    (
+        "already_bound",
+        "this agent connection is already bound to an SSH session; use one agent connection per SSH session",
+    ),
+    (
+        "bind_signature_invalid",
+        "the server's host key signature in the session-bind did not verify, so the destination is not proven",
+    ),
+    (
+        "bind_signature_unsupported",
+        "the session-bind signature cannot be checked (SHA-1 ssh-rsa, or a mismatched algorithm); the destination is not proven",
+    ),
+    (
+        "hostkey_certificate_unsupported",
+        "the server's host key is a certificate, which this agent does not accept as a destination",
+    ),
+    (
+        "unsupported_hostkey_algorithm",
+        "the server's host key type is not supported (ed25519, ecdsa-nistp256/384/521 and ssh-rsa are)",
+    ),
+    (
+        "hostkey_invalid",
+        "the server's host key is malformed, so the destination is not proven",
+    ),
+    (
+        "hostkey_weak",
+        "the server's host key is a weak key, a forgery signal; the destination is refused",
+    ),
+    (
+        "bind_session_mismatch",
+        "the sign request names a different SSH session than this connection is bound to; use one agent connection per SSH session",
+    ),
+    (
+        "destination_disagreement",
+        "the sign request names a different server than this connection is bound to",
+    ),
+    (
+        "bound_connection_non_userauth",
+        "this connection is bound to an SSH login and signs only that login; use a new agent connection for other signing",
+    ),
+    (
+        "key_not_covered",
+        "no grant lets this sandbox use this key; ask your user",
+    ),
+    (
+        "subject_user_unknown",
+        "this seat has no owner user to hold grants yet; ask your user",
+    ),
+    (
+        "no_grant_set",
+        "this seat has no grant set installed; ask your user",
+    ),
+    (
+        "grant_set_stale",
+        "this seat's grants are out of date and refuse until a fresh set installs; retry later or ask your user",
+    ),
+    (
+        "no_matching_grant",
+        "no grant covers this key for this destination, user or signing namespace; ask your user",
+    ),
+    (
+        "grant_expired",
+        "the grant covering this request has expired; ask your user to have it reissued",
+    ),
+    (
+        "peer_not_member",
+        "the requesting seat is not a current fleet member; ask your user",
+    ),
+    (
+        "subject_seat_not_member",
+        "this seat is not bound in its fleet membership, so its grants cannot apply; ask your user",
+    ),
+    (
+        "class_window_exceeded",
+        "the grant covering this request is valid for longer than its class allows and must be reissued; ask your user",
+    ),
+    // The operator's words (2026-10-05; the PRD's gloss list left this one to
+    // the operator). True for a counted standing grant as well as an
+    // allowance, so it names the grant.
+    (
+        "budget_exhausted",
+        "the grant covering this request has no uses left; do not retry until it is reissued; ask your user",
+    ),
+    (
+        "ledger_unavailable",
+        "the use ledger could not be read, so nothing was signed; retry shortly",
+    ),
+    (
+        "prompt_unavailable",
+        "this sandbox may not ask for approval; the request is outside what was pre-approved",
+    ),
+    (
+        "grant_set_scope_mismatch",
+        "the installed grant set is scoped to a different seat, so it cannot apply; ask your user",
+    ),
+    (
+        "upstream_unavailable",
+        "the operator's SSH agent could not be reached; retry later or ask your user",
+    ),
+    (
+        "upstream_failed",
+        "the operator's SSH agent refused or answered unusably (the key may not be loaded, or the agent is locked); ask your user",
+    ),
+    (
+        "capability_denied",
+        "this sandbox's permission to use the SSH agent was revoked or has lapsed, and the connection is closed; ask your user",
+    ),
+    (
+        "self_dial",
+        "this sandbox's agent forwards to this same seat, which is refused; ask your user",
+    ),
+    (
+        "peer_stream_limit",
+        "the key-holding seat is at its limit of streams from this seat; retry later on a new connection",
+    ),
+    (
+        "sign_capacity",
+        "the key-holding seat is at its concurrent signing limit; retry shortly",
+    ),
+    (
+        "unregistered_refusal_reason",
+        "the key-holding seat refused for a reason this seat does not recognize; ask your user",
+    ),
+    (
+        "peer_unreachable",
+        "the key-holding seat could not be reached; retry later on a new connection",
+    ),
+    (
+        "stream_lost",
+        "the connection to the key-holding seat was lost; retry on a new connection",
+    ),
+    // gortyn/6.4a: the four approval outcomes — the PRD's drafted glosses
+    // (§The normative surface; `approval_failed` as the 6.0 session reworded
+    // it, true of every `factor_failure` value), three of them re-voiced by
+    // the operator on 2026-10-05. Each ask raises a sheet, and against a finite
+    // allowance spends a use, so none invites a blind retry loop.
+    (
+        "approval_timeout",
+        "the operator did not approve within the timeout; ask your user before retrying",
+    ),
+    (
+        "approval_declined",
+        "the operator declined this request; do not retry without asking your user",
+    ),
+    (
+        "approval_failed",
+        "the approval factor did not approve this request; tell your user",
+    ),
+    (
+        "approval_withdrawn",
+        "withdrawn before an answer: the client disconnected or this seat is stopping; a retry asks again (and spends another use of a finite allowance)",
+    ),
+];
+
+/// The longest gloss [`AGENT_REFUSAL_GLOSSES`] admits, in bytes. A sanity
+/// bound on the drafts, not a normative number: the load-bearing property is
+/// that the notice stays ONE line an agent reads whole; raise it if a
+/// re-voiced gloss needs the room.
+pub const AGENT_REFUSAL_GLOSS_MAX_BYTES: usize = 160;
+
+/// The gloss for a registered agent refusal reason, or `None` for any other
+/// string. `None` is unreachable for a reason the door emits — every one is
+/// in [`AGENT_REQUEST_REASONS`] (scrape-proved), and the table is a
+/// compile-time bijection with it.
+pub fn agent_refusal_gloss(reason: &str) -> Option<&'static str> {
+    AGENT_REFUSAL_GLOSSES
+        .iter()
+        .find(|(registered, _)| *registered == reason)
+        .map(|(_, gloss)| *gloss)
+}
+
+/// `a == b`, usable in a `const` context.
+const fn const_str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// P6-8's completeness rule, as a build failure: [`AGENT_REFUSAL_GLOSSES`]
+/// is a bijection with [`AGENT_REQUEST_REASONS`] and every gloss obeys the
+/// content rule.
+const _: () = {
+    assert!(
+        AGENT_REFUSAL_GLOSSES.len() == AGENT_REQUEST_REASONS.len(),
+        "AGENT_REFUSAL_GLOSSES must hold exactly one gloss per AGENT_REQUEST_REASONS entry"
+    );
+    let mut r = 0;
+    while r < AGENT_REQUEST_REASONS.len() {
+        let mut found = 0;
+        let mut g = 0;
+        while g < AGENT_REFUSAL_GLOSSES.len() {
+            if const_str_eq(AGENT_REFUSAL_GLOSSES[g].0, AGENT_REQUEST_REASONS[r]) {
+                found += 1;
+            }
+            g += 1;
+        }
+        assert!(
+            found == 1,
+            "every AGENT_REQUEST_REASONS entry needs exactly one AGENT_REFUSAL_GLOSSES entry"
+        );
+        r += 1;
+    }
+    let mut g = 0;
+    while g < AGENT_REFUSAL_GLOSSES.len() {
+        let gloss = AGENT_REFUSAL_GLOSSES[g].1.as_bytes();
+        assert!(
+            !gloss.is_empty() && gloss.len() <= AGENT_REFUSAL_GLOSS_MAX_BYTES,
+            "an agent refusal gloss must be non-empty and at most AGENT_REFUSAL_GLOSS_MAX_BYTES"
+        );
+        let mut i = 0;
+        while i < gloss.len() {
+            let b = gloss[i];
+            assert!(
+                b >= 0x20 && b <= 0x7e && b != b'"' && b != b'\\',
+                "an agent refusal gloss must be printable ASCII with no quote or backslash"
+            );
+            i += 1;
+        }
+        g += 1;
+    }
+};
 
 /// Append-only reason-string set for
 /// [`proxenos_proto::audit::PoolRemovedPayload`]. Mirrors the comment block in
@@ -992,10 +1334,7 @@ mod tests {
                 reason: (*reason).to_string(),
                 class: "inference-egress".to_string(),
                 enforcement_point: "inference_egress".to_string(),
-                advisory: false,
-                peer_device_uuid: String::new(),
-                presenting_endpoint_id: String::new(),
-                suppressed: None,
+                ..Default::default()
             };
             let decoded = proxenos_proto::audit::GrantDeniedPayload::decode(
                 payload.encode_to_vec().as_slice(),
@@ -1003,6 +1342,174 @@ mod tests {
             .expect("decode GrantDeniedPayload");
             assert_eq!(&decoded.reason, reason);
         }
+    }
+
+    /// gortyn/phase-6 (P6-17): the runtime-approval appends keep their
+    /// PRESENCE through the wire. The load-bearing row is `counted` absent: a
+    /// `ledger_unavailable` on the approval path makes no claim about a spend
+    /// (Q01), so it must read back ABSENT — never as `false`, which would claim
+    /// "known unspent". `approved` likewise exists only where set (R2-Q05),
+    /// and `factor_failure` only on an `approval_failed` row.
+    #[test]
+    fn grant_approval_fields_round_trip_with_their_presence() {
+        use prost::Message;
+        use proxenos_proto::audit::{GrantAllowedPayload, GrantDeniedPayload};
+
+        let decode_denied =
+            |p: &GrantDeniedPayload| GrantDeniedPayload::decode(p.encode_to_vec().as_slice());
+
+        // A ledger fault at the spend: the grant named, `counted` ABSENT.
+        let ledger = GrantDeniedPayload {
+            reason: "ledger_unavailable".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            human_in_loop: Some(true),
+            grant_id: "github-push-mac-dev".into(),
+            counted: None,
+            approval_timeout_secs: Some(30),
+            approval_wait_ms: Some(0),
+            ..Default::default()
+        };
+        let back = decode_denied(&ledger).expect("decode");
+        assert_eq!(back.counted, None, "absent stays absent — never false");
+        assert_eq!(back.grant_id, "github-push-mac-dev");
+        assert_eq!(back.approval_wait_ms, Some(0), "a measured 0 ms survives");
+        assert_eq!(back.approved, None);
+        assert_eq!(back.factor_failure, None);
+        assert_eq!(back, ledger);
+
+        // A known unspent exit and a finite spend are the two PRESENT values.
+        for counted in [false, true] {
+            let row = GrantDeniedPayload {
+                reason: "approval_timeout".into(),
+                counted: Some(counted),
+                approval_backoff_secs: Some(60),
+                ..ledger.clone()
+            };
+            assert_eq!(decode_denied(&row).unwrap().counted, Some(counted));
+        }
+
+        // An approved-then-lapsed denial: the verifier's reason, the factor
+        // engaged, `approved` present and true.
+        let lapsed = GrantDeniedPayload {
+            reason: "no_matching_grant".into(),
+            counted: Some(true),
+            factor_kind: "macos_secure_enclave".into(),
+            factor_policy: "biometry_current_set".into(),
+            factor_key_fp: format!("sha256:{}", "ab".repeat(32)),
+            factor_registration: "seat_enrolled".into(),
+            approved: Some(true),
+            ..ledger.clone()
+        };
+        assert_eq!(decode_denied(&lapsed).unwrap(), lapsed);
+
+        // An exhausted (or erring) spend AFTER readiness (R2-Q05): the factor
+        // was engaged, so its fields are present, but nobody approved —
+        // `approved` stays ABSENT, never `false`, and the known-unspent exit
+        // keeps `counted` present and false.
+        let exhausted = GrantDeniedPayload {
+            reason: "budget_exhausted".into(),
+            counted: Some(false),
+            approved: None,
+            ..lapsed.clone()
+        };
+        let back = decode_denied(&exhausted).unwrap();
+        assert_eq!(back.approved, None, "engaged, never approved: absent");
+        assert_eq!(back.counted, Some(false));
+        assert_eq!(back.factor_kind, "macos_secure_enclave");
+        assert_eq!(back.factor_registration, "seat_enrolled");
+        assert_eq!(back, exhausted);
+
+        // A failed factor names which way it failed.
+        let failed = GrantDeniedPayload {
+            reason: "approval_failed".into(),
+            counted: Some(true),
+            factor_failure: Some("not_matched".into()),
+            ..lapsed.clone()
+        };
+        let back = decode_denied(&failed).unwrap();
+        assert_eq!(back.factor_failure.as_deref(), Some("not_matched"));
+        assert_eq!(back.approved, Some(true), "carried from the base row");
+
+        let allowed = GrantAllowedPayload {
+            grant_id: "github-push-mac-dev".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            counted: true,
+            human_in_loop: Some(true),
+            factor_kind: "macos_secure_enclave".into(),
+            factor_policy: "biometry_current_set".into(),
+            factor_key_fp: format!("sha256:{}", "cd".repeat(32)),
+            factor_registration: "seat_enrolled".into(),
+            approval_wait_ms: Some(877),
+            approval_timeout_secs: Some(30),
+            ..Default::default()
+        };
+        assert_eq!(
+            GrantAllowedPayload::decode(allowed.encode_to_vec().as_slice()).unwrap(),
+            allowed
+        );
+    }
+
+    /// gortyn/phase-6 (P6-17), the INERT half: a `grant.*` row that sets no
+    /// approval field — every row 6.4a writes — is BYTE-IDENTICAL to a
+    /// pre-phase-6 row, and a pre-phase-6 row reads back with every approval
+    /// field absent (a legacy denial's `counted` is `None`, not `false`). The
+    /// expected bytes are spelled out field by field, so an approval field that
+    /// started being emitted by default would change them.
+    #[test]
+    fn a_row_without_approval_fields_is_the_pre_phase_6_row() {
+        use prost::Message;
+        use proxenos_proto::audit::{GrantAllowedPayload, GrantDeniedPayload};
+
+        fn field(tag: u8, value: &str) -> Vec<u8> {
+            let mut out = vec![(tag << 3) | 2, u8::try_from(value.len()).unwrap()];
+            out.extend_from_slice(value.as_bytes());
+            out
+        }
+
+        let denied = GrantDeniedPayload {
+            reason: "prompt_unavailable".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            advisory: true,
+            ..Default::default()
+        };
+        let mut expected = field(1, "prompt_unavailable");
+        expected.extend(field(2, "ssh-signing"));
+        expected.extend(field(3, "ssh_signing"));
+        expected.extend([4 << 3, 1]); // advisory = true, a varint
+        assert_eq!(denied.encode_to_vec(), expected);
+        let back = GrantDeniedPayload::decode(expected.as_slice()).unwrap();
+        assert_eq!(
+            (
+                back.human_in_loop,
+                back.counted,
+                back.approved,
+                back.factor_failure,
+                back.approval_wait_ms,
+                back.approval_timeout_secs,
+                back.approval_backoff_secs,
+            ),
+            (None, None, None, None, None, None, None)
+        );
+        assert!(back.grant_id.is_empty() && back.factor_kind.is_empty());
+
+        let allowed = GrantAllowedPayload {
+            grant_id: "g-sign".into(),
+            class: "ssh-signing".into(),
+            enforcement_point: "ssh_signing".into(),
+            counted: true,
+            ..Default::default()
+        };
+        let mut expected = field(1, "g-sign");
+        expected.extend(field(2, "ssh-signing"));
+        expected.extend(field(3, "ssh_signing"));
+        expected.extend([4 << 3, 1]); // counted = true
+        assert_eq!(allowed.encode_to_vec(), expected);
+        let back = GrantAllowedPayload::decode(expected.as_slice()).unwrap();
+        assert_eq!(back.human_in_loop, None);
+        assert_eq!(back.approval_timeout_secs, None);
     }
 
     /// The seven `AGENT_REQUEST_REASONS` entries the broker crate does NOT
@@ -1019,6 +1526,111 @@ mod tests {
         "peer_unreachable",
         "stream_lost",
     ];
+
+    /// gortyn/6.2 P6-8: the runtime twin of the compile-time bijection
+    /// beside [`AGENT_REFUSAL_GLOSSES`] — every registered reason resolves
+    /// to its gloss and nothing else does; the content rule holds; and the
+    /// PRD's drafted text is used verbatim. The `const` block is the guard
+    /// (a reason appended without a gloss does not compile); this names it.
+    #[test]
+    fn agent_refusal_glosses_cover_every_registered_reason() {
+        let reasons: std::collections::BTreeSet<&str> =
+            AGENT_REQUEST_REASONS.iter().copied().collect();
+        let glossed: std::collections::BTreeSet<&str> =
+            AGENT_REFUSAL_GLOSSES.iter().map(|(r, _)| *r).collect();
+        assert_eq!(
+            glossed.len(),
+            AGENT_REFUSAL_GLOSSES.len(),
+            "a duplicate gloss"
+        );
+        assert_eq!(glossed, reasons);
+        for reason in AGENT_REQUEST_REASONS {
+            let gloss =
+                agent_refusal_gloss(reason).unwrap_or_else(|| panic!("{reason} has no gloss"));
+            assert!(
+                !gloss.is_empty() && gloss.len() <= AGENT_REFUSAL_GLOSS_MAX_BYTES,
+                "{reason}: {gloss}"
+            );
+            assert!(
+                gloss
+                    .bytes()
+                    .all(|b| (0x20..=0x7e).contains(&b) && b != b'"' && b != b'\\'),
+                "{reason}: {gloss}"
+            );
+        }
+        for unregistered in ["", "not_a_reason", "KEY_NOT_COVERED", "key_not_covered "] {
+            assert_eq!(agent_refusal_gloss(unregistered), None, "{unregistered:?}");
+        }
+        assert_eq!(
+            agent_refusal_gloss("prompt_unavailable"),
+            Some(
+                "this sandbox may not ask for approval; the request is outside what was pre-approved"
+            ),
+            "the PRD's drafted gloss (§The normative surface), verbatim"
+        );
+    }
+
+    /// The operator's ruling on the glosses (2026-10-05, applied by the
+    /// gortyn/6.3 text sub-PR): nine re-voiced texts, verbatim, so a silent
+    /// edit of the operator's words fails here; and X3's vocabulary over the
+    /// WHOLE table: a grant is "reissued", never renewed (decision 11: the
+    /// record is new, not extended). The other 36 kept their drafted words;
+    /// `prompt_unavailable`'s is pinned above.
+    #[test]
+    fn the_glosses_are_the_operators_ruled_words() {
+        for (reason, ruled) in [
+            (
+                "budget_exhausted",
+                "the grant covering this request has no uses left; do not retry until it is reissued; ask your user",
+            ),
+            (
+                "grant_expired",
+                "the grant covering this request has expired; ask your user to have it reissued",
+            ),
+            (
+                "class_window_exceeded",
+                "the grant covering this request is valid for longer than its class allows and must be reissued; ask your user",
+            ),
+            (
+                "approval_timeout",
+                "the operator did not approve within the timeout; ask your user before retrying",
+            ),
+            (
+                "approval_declined",
+                "the operator declined this request; do not retry without asking your user",
+            ),
+            (
+                "approval_withdrawn",
+                "withdrawn before an answer: the client disconnected or this seat is stopping; a retry asks again (and spends another use of a finite allowance)",
+            ),
+            (
+                "unknown_type",
+                "this agent does not know this request type; only listing keys and signing are available",
+            ),
+            (
+                "unsupported_extension",
+                "this agent does not support this protocol extension; only session-bind and query are available",
+            ),
+            (
+                "peer_stream_limit",
+                "the key-holding seat is at its limit of streams from this seat; retry later on a new connection",
+            ),
+        ] {
+            assert_eq!(
+                agent_refusal_gloss(reason),
+                Some(ruled),
+                "{reason}: the operator's ruled words, verbatim"
+            );
+        }
+        for (reason, gloss) in AGENT_REFUSAL_GLOSSES {
+            for word in ["renew", "re-issue"] {
+                assert!(
+                    !gloss.to_ascii_lowercase().contains(word),
+                    "{reason}: {gloss:?} says {word:?}; a grant is reissued (X3)"
+                );
+            }
+        }
+    }
 
     #[test]
     fn agent_request_reason_strings_round_trip() {
@@ -1048,7 +1660,7 @@ mod tests {
         // string rides the hash chain.
         //
         // The anchor is the broker's TEST file rather than its source, and that
-        // is a deliberate second-best. The 34 strings are the union of four
+        // is a deliberate second-best. The 38 strings are the union of four
         // `as_str` tables and a handful of literal `Record::refused` sites, so
         // the source has no single anchor; landing one there would be a change
         // to the protocol-core crate, whose diff over gortyn/phase-4 must stay
@@ -1167,6 +1779,91 @@ mod tests {
              and in the GrantDeniedPayload comment block in \
              proto/audit_events.proto; renaming or removing one is forbidden by \
              the audit-stability invariant."
+        );
+    }
+
+    /// gortyn/phase-6 (P6-16): the local-only set is SCRAPE-PROVED, in two
+    /// halves, against `proxenos-grants`'s own source — the
+    /// `grant_denial_reasons_match_the_deny_reason_source` mould.
+    ///
+    /// 1. It equals exactly the `approval_*` arms of `DenyReason::as_str`: an
+    ///    approval outcome is the one kind of reason only a local ask can
+    ///    author, so a fifth one cannot land without being classified here —
+    ///    and a reason that is NOT an approval outcome cannot be excluded from
+    ///    a relay by accident.
+    /// 2. The shared verify path constructs none of them: outside the
+    ///    cosmetic `specificity` ranking, `verify.rs`'s production code never
+    ///    names a `DenyReason::Approval*` variant. `verify` is what a PEER's
+    ///    verdict runs (the tenant), so a peer's honest refusal can never
+    ///    carry one — the reason a relay may refuse them.
+    #[test]
+    fn local_only_reasons_are_exactly_the_approval_outcomes() {
+        let src = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../proxenos-grants/src/verify.rs"
+        ))
+        .expect("read proxenos-grants/src/verify.rs for the local-only scrape")
+        .replace("\r\n", "\n");
+
+        let as_str = src
+            .split_once("    pub fn as_str(&self) -> &'static str {")
+            .expect("DenyReason::as_str not found — the scrape anchor moved")
+            .1
+            .split_once("\n    }")
+            .expect("as_str body is unclosed")
+            .0;
+        let approval_arms: std::collections::BTreeSet<&str> = as_str
+            .lines()
+            .filter_map(|line| line.trim().split_once("=> \""))
+            .filter_map(|(_, rest)| rest.split_once('"').map(|(s, _)| s))
+            .filter(|s| s.starts_with("approval_"))
+            .collect();
+        let local_only: std::collections::BTreeSet<&str> =
+            LOCAL_ONLY_REASONS.iter().copied().collect();
+        assert_eq!(
+            local_only.len(),
+            LOCAL_ONLY_REASONS.len(),
+            "LOCAL_ONLY_REASONS contains a duplicate"
+        );
+        assert_eq!(
+            approval_arms, local_only,
+            "LOCAL_ONLY_REASONS must be exactly DenyReason::as_str's approval_* \
+             arms: an approval outcome only a local ask can author must be \
+             excluded from every peer-reason relay, and nothing else may be"
+        );
+        assert_eq!(
+            local_only.len(),
+            4,
+            "the four approval outcomes (PRD decision 3, O1 RULED 2026-09-29)"
+        );
+        for reason in LOCAL_ONLY_REASONS {
+            assert!(
+                GRANT_DENIAL_REASONS.contains(reason),
+                "{reason} must be a registered grant.denied reason"
+            );
+            assert!(
+                AGENT_REQUEST_REASONS.contains(reason),
+                "{reason} must be a registered agent.request reason"
+            );
+        }
+
+        // Half 2: the production code, less the one function that only ranks.
+        let production = src
+            .split_once("\n#[cfg(test)]\nmod tests")
+            .map_or(src.as_str(), |(before, _)| before);
+        let (before, after) = production
+            .split_once("fn specificity(")
+            .expect("specificity not found — the scrape anchor moved");
+        let after = after
+            .split_once("\n}\n")
+            .expect("specificity has a closing brace")
+            .1;
+        let unranked = format!("{before}{after}");
+        assert!(
+            !unranked.contains("DenyReason::Approval"),
+            "the shared verify path must never construct an approval outcome: \
+             it is what a peer's verdict runs, and an approval reason on a \
+             peer's refusal is the forgery the relays refuse"
         );
     }
 

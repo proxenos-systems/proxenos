@@ -367,13 +367,17 @@ impl InferenceConnectionSink for RecordingSink {
 /// with — the pin that this backend hands the MOUNT's forward target
 /// through rather than inventing one (gortyn/4.3); `open` / `open_forward`
 /// record each scope and hand back a handle over a channel nobody drains
-/// (the fake VMM never dials the mux, so nothing is ever pushed).
+/// (the fake VMM never dials the mux, so nothing is ever pushed). `open`
+/// also KEEPS the refusal notice the backend hands it (gortyn/6.2), so the
+/// live notice pin can publish through it exactly as the daemon's door
+/// would; keeping it keeps the slot's sender alive for the sandbox's life.
 struct StubAgentSink {
     upstream: bool,
     mesh: bool,
     asked: std::sync::Mutex<Vec<Option<String>>>,
     opened: std::sync::Mutex<Vec<AgentScope>>,
     forwarded: std::sync::Mutex<Vec<(AgentScope, proxenos_sandbox::agent::AgentForwardScope)>>,
+    notices: std::sync::Mutex<Vec<(SandboxId, proxenos_sandbox::agent::RefusalNotice)>>,
 }
 
 impl StubAgentSink {
@@ -388,11 +392,23 @@ impl StubAgentSink {
             asked: std::sync::Mutex::new(Vec::new()),
             opened: std::sync::Mutex::new(Vec::new()),
             forwarded: std::sync::Mutex::new(Vec::new()),
+            notices: std::sync::Mutex::new(Vec::new()),
         }
     }
 
     fn asked(&self) -> Vec<Option<String>> {
         self.asked.lock().unwrap().clone()
+    }
+
+    /// The notice the backend handed this sandbox's door at create.
+    fn notice_of(&self, id: SandboxId) -> proxenos_sandbox::agent::RefusalNotice {
+        self.notices
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(sandbox, _)| *sandbox == id)
+            .map(|(_, notice)| notice.clone())
+            .expect("the backend handed this sandbox's door its notice")
     }
 }
 
@@ -407,8 +423,13 @@ impl AgentConnectionSink for StubAgentSink {
             Some(_) => self.mesh,
         }
     }
-    fn open(&self, scope: AgentScope) -> AgentChannelHandle {
+    fn open(
+        &self,
+        scope: AgentScope,
+        notice: proxenos_sandbox::agent::RefusalNotice,
+    ) -> AgentChannelHandle {
         self.opened.lock().unwrap().push(scope);
+        self.notices.lock().unwrap().push((scope.sandbox, notice));
         let (tx, _rx) = tokio::sync::mpsc::channel(1);
         AgentChannelHandle::new(tx, tokio_util::sync::CancellationToken::new())
     }
@@ -431,6 +452,12 @@ impl AgentConnectionSink for StubAgentSink {
 /// image (byzantion/8.2); the backend takes plain paths, so a live test sources
 /// them however it likes.
 async fn build_live_fixture() -> Option<Fixture> {
+    build_live_fixture_with(None).await
+}
+
+/// [`build_live_fixture`] with an agent sink wired into the backend, for the
+/// live refusal-notice pin (gortyn/6.2).
+async fn build_live_fixture_with(agent: Option<Arc<StubAgentSink>>) -> Option<Fixture> {
     if std::env::var_os("PROXENOS_LIVE_FIRECRACKER_TESTS").is_none() {
         eprintln!(
             "skipping firecracker live test: set PROXENOS_LIVE_FIRECRACKER_TESTS=1 \
@@ -534,7 +561,7 @@ async fn build_live_fixture() -> Option<Fixture> {
         binary,
         Some(egress),
         Some(sink),
-        None,
+        agent,
         probe_landlock_support(),
     ))
 }
@@ -1859,9 +1886,12 @@ async fn create_delivers_the_client_files_after_ready_iff_dns_allow_list() {
         .await
         .unwrap();
     let capture = capture_of(&fx, brokered.id);
+    // The frame cap plus four pages: tag 17's two files and the refusal
+    // notice with its staging sibling (the gortyn/phase-6 security review's
+    // S8; `GUEST_RUN_DIR_TMPFS_BYTES` is crate-private, so spelled here).
     let run_dir_token = format!(
         "proxenos.tmpfs.1=/run/proxenos:{}",
-        proxenos_ipc::MAX_FRAME_BYTES + 2 * 4096
+        proxenos_ipc::MAX_FRAME_BYTES + 4 * 4096
     );
     assert_eq!(
         capture.matches(&run_dir_token).count(),
@@ -3368,6 +3398,150 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
 
     fx.backend
         .destroy(fx.mint_pass().await, sandbox.id, "probe done".into())
+        .await
+        .expect("destroy");
+}
+
+/// One refusal-notice line in the P6-8 grammar for `reason`, its gloss READ
+/// through the registered table (the glosses are UI copy; no literal is
+/// pinned here). `at` is whatever the test needs: this pin is about
+/// delivery, not about the door's clock.
+fn notice_line(at: OffsetDateTime, reason: &str) -> String {
+    let gloss = proxenos_audit::agent_refusal_gloss(reason).expect("a registered agent reason");
+    let at = at
+        .replace_nanosecond(0)
+        .expect("zero nanoseconds is in range")
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("RFC 3339");
+    format!(
+        "proxenos-agent-refusal/1 at={at} reason={reason} key=- timeout_secs=- \
+         meaning=\"{gloss}\"\n"
+    )
+}
+
+/// Poll the guest's notice until it reads exactly `want` (a notice and its
+/// refusal are unordered, Q07), returning what it read last.
+async fn guest_notice_reads(fx: &Fixture, id: SandboxId, want: &str) -> String {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let read = out(&exec_sh(fx, id, "cat /run/proxenos/agent-refusal 2>/dev/null").await);
+        if read == want || std::time::Instant::now() >= deadline {
+            return read;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// gortyn/6.2 S-b (P6-10): the refusal notice in a REAL Firecracker micro-VM,
+/// the tier's CI pin. CI's self-hosted lane runs this module's `live_` tests
+/// against the guest the same commit builds. The daemon's door is not under
+/// test here (its daemon-level twin, `ssh_e2e::notice`, refuses a real
+/// request and measures the lag). The DELIVERY is under test: a line
+/// published through the handle the backend gives the door crosses the
+/// control channel as tag 18, and the guest entrypoint's hardened writer
+/// installs it at `/run/proxenos/agent-refusal`.
+/// - Absent until the first notice.
+/// - One line arrives byte-identical, mode 0644.
+/// - A burst of distinct lines, published while an exec streams output over
+///   the same channel (the slot takes no FIFO capacity and collapses to the
+///   newest), ends with the guest holding the NEWEST.
+/// - The writer leaves no staging file behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_refusal_notice_reaches_the_guest_and_the_newest_wins() {
+    let sink = Arc::new(StubAgentSink::new(true));
+    let Some(fx) = build_live_fixture_with(Some(sink.clone())).await else {
+        return;
+    };
+    let mut spec = live_vm_spec();
+    spec.mounts.push(Mount::AgentSocket {
+        capability_id: Some(proxenos_types::CapabilityId(Uuid::new_v4())),
+        forward_target_device_uuid: None,
+        forward_capability_id: None,
+    });
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox with a local agent mount");
+    wait_for_handshake(&fx, sandbox.id).await;
+    let notice = sink.notice_of(sandbox.id);
+
+    let absent = exec_sh(&fx, sandbox.id, "test ! -e /run/proxenos/agent-refusal").await;
+    assert_eq!(
+        absent.exit_code,
+        Some(0),
+        "no notice before the first refusal"
+    );
+
+    let base = OffsetDateTime::now_utc();
+    let first = notice_line(base, "key_not_covered");
+    notice.publish(first.clone()).await.expect("set the slot");
+    assert_eq!(
+        guest_notice_reads(&fx, sandbox.id, &first).await,
+        first,
+        "the guest reads the published line byte for byte"
+    );
+    let mode = exec_sh(&fx, sandbox.id, "stat -c %a /run/proxenos/agent-refusal").await;
+    assert_eq!(out(&mode).trim(), "644", "the notice is 0644");
+
+    // The burst: 64 distinct lines (a second apart, cycling through the
+    // registered reasons), one every 5 ms while an exec streams about 2 MB
+    // of output in 40 chunks over the same control channel, so notice frames
+    // and exec output frames really interleave.
+    let lines: Vec<String> = (0..64)
+        .map(|i| {
+            notice_line(
+                base + time::Duration::seconds(i64::from(i) + 1),
+                proxenos_audit::AGENT_REQUEST_REASONS
+                    [i as usize % proxenos_audit::AGENT_REQUEST_REASONS.len()],
+            )
+        })
+        .collect();
+    let newest = lines.last().expect("a burst").clone();
+    let streaming = exec_sh(
+        &fx,
+        sandbox.id,
+        "for i in $(seq 40); do head -c 16384 /dev/zero | od -v; sleep 0.01; done",
+    );
+    let publishing = async {
+        for line in &lines {
+            notice.publish(line.clone()).await.expect("set the slot");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let (streamed, ()) = tokio::join!(streaming, publishing);
+    assert_eq!(
+        streamed.exit_code,
+        Some(0),
+        "the exec beside the burst completes: {}",
+        err(&streamed)
+    );
+    assert!(
+        out(&streamed).len() > 1_000_000,
+        "the exec's output crossed the channel beside the burst: {} bytes",
+        out(&streamed).len()
+    );
+    assert_eq!(
+        guest_notice_reads(&fx, sandbox.id, &newest).await,
+        newest,
+        "the guest ends on the newest notice"
+    );
+    let entries = exec_sh(&fx, sandbox.id, "ls -A /run/proxenos").await;
+    assert!(
+        !out(&entries).contains(".agent-refusal"),
+        "no staging file is left behind: {}",
+        out(&entries)
+    );
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
 }

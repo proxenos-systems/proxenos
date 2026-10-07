@@ -28,20 +28,20 @@ Maintainer notes (stripped from agent context; visible on Read):
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Open: none** — gortyn phases 1–5 CLOSED (`0.24.0`–`0.28.0`;
-`docs/prds/gortyn/`); gortyn/phase-6 (Touch ID runtime approval on a local
-Mac, ADR 0034's screenless tier) PLANNED and REVIEWED 2026-09-29 (Fable,
-then four Codex rounds, to CLEAR); its 6.0 spike next.
-Fleet at epoch 28 / grant seq 10 / 5 members (the 2026-09-30 trim moved frigg
+**Open: none** — gortyn phases 1–6 CLOSED (`0.24.0`–`0.29.0`;
+`docs/prds/gortyn/`); phase-6 = Touch ID runtime approval on a local Mac
+(ADR 0034's screenless tier, Accepted 2026-10-07; verdict PASS, `M6.5.jsonl`).
+Release readiness (PR #519) is next.
+Fleet at epoch 29 / grant seq 11 / 5 members (the 2026-09-30 trim moved frigg
 and fulla to the iPad test mesh, `tools/fleet/test-mesh.md`, and retired the
 stale `mac` seat), proxd seats loopback-only behind the mesh (the Windows seats
 still answer on :22); enforcement `on` at mac-dev — STANDING — off elsewhere,
-so the certs-only re-mint before the certs lapse 2026-10-30 (owed by
-2026-10-23; the four standing grants 2026-12-20) is load-bearing: under `on` a
-lapse is a silent git outage in sandboxes.
+so the certs-only re-mint before the certs lapse 2026-11-05 (owed by
+2026-10-29; the standing grants and K_U 2026-12-20) is load-bearing: under
+`on` a lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **60**; workspace version **0.28.2** (a patch:
-guest-path refusals, Firecracker in Linux bundles, CLI attach). Closed phases:
+Registered audit kinds total **60**; workspace version **0.29.0** (the
+gortyn/phase-6 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
 
@@ -97,8 +97,8 @@ Rust pinned in `rust-toolchain.toml` (MSRV **1.91**); plus `protoc` and system
 Every commit must leave the gate green:
 
 ```
-scripts/gate.sh          # full gate: fmt, clippy, spike check, nextest, doctests, doc, app-desktop
-scripts/gate.sh fast     # inner-loop: fmt, clippy, spike check, nextest (skips doctests, doc, app)
+scripts/gate.sh          # full gate: lockfiles, fmt, clippy, spike check, nextest, doctests, doc, app-desktop
+scripts/gate.sh fast     # inner-loop: lockfiles, fmt, clippy, spike check, nextest (skips doctests, doc, app)
 ```
 
 The **test runner is cargo-nextest, not `cargo test`**, and **doctests run

@@ -1,0 +1,85 @@
+gortyn/6.3 (wave 2b) — hand-run evidence, 2026-10-05 (mac-dev, macOS 27.0, Xcode 27.0 via DEVELOPER_DIR, iPhone 17 simulator)
+iOS has no CI lane and CI only cargo-checks the spike; these are the runs the close texts cite.
+
+== iOS unit suite (ProxenosRootTests), build-for-testing + test-without-building,
+   PROXENOS_VECTORS_DIR injected into the ProxenosRootTests target found BY NAME
+  baseline: passed 154, failed 0, skipped: FixtureProduction/produceSwiftFixture() 
+  c1b: passed 155, failed 0, skipped: FixtureProduction/produceSwiftFixture() 
+  c3: passed 156, failed 0, skipped: FixtureProduction/produceSwiftFixture() 
+  c4b: passed 165, failed 0, skipped: FixtureProduction/produceSwiftFixture() 
+  control1: passed 165, failed 0, skipped: FixtureProduction/produceSwiftFixture() GrantCardSnapshots/renderTheRecordsCards() 
+  snap1: passed 166, failed 0, skipped: FixtureProduction/produceSwiftFixture() 
+  (baseline = c6f8e599 before any change; c1b = the copy; c3 = the chunks; c4b = REISSUED;
+   control1 = after the splice batch and the card-view extraction, 24971187's content;
+   snap1 = the same with PROXENOS_SNAPSHOT_DIR injected: the four M6.3-*.png written)
+
+== iOS hand-splices (GrantDiff.swift), each: apply, run the suite, record the failing tests, restore with a plain write, prove clean against HEAD
+  head 1822377fafa61baa6b618c74a0e0f322e605ef63
+  s1-allowance-copy-never rc=65 build_failed=0 restored=clean failed: GrantCardVocabulary/anAllowanceCarriesTheOperatorsCopyAndOtherClassesKeepTheDenyTruth() RenderFixtureConformance/theRenderFixtureRowsMatchTheViewModel() 
+  s2-allowance-copy-every-class rc=65 build_failed=0 restored=clean failed: GrantCardVocabulary/anAllowanceCarriesTheOperatorsCopyAndOtherClassesKeepTheDenyTruth() GrantCardVocabulary/humanInLoopRendersTheDenyTruth() RenderFixtureConformance/theRenderFixtureRowsMatchTheViewModel() 
+  s3-chunks-of-five rc=65 build_failed=0 restored=clean failed: GrantCardVocabulary/fingerprintsChunkInFoursWithNothingOutsideTheValue() 
+  s4-chunk-adds-a-character rc=65 build_failed=0 restored=clean failed: GrantCardVocabulary/fingerprintsChunkInFoursWithNothingOutsideTheValue() 
+  s5-budget-not-masked rc=65 build_failed=0 restored=clean failed: GrantReissuePairing/aCleanPairIsOneReissuedCardForEveryClass() GrantReissuePairing/ambiguousGroupsStayUnpaired() GrantReissuePairing/theApproveTitleCountsAReissueOnce() 
+  s6-human-mark-not-keyed rc=65 build_failed=0 restored=clean failed: GrantReissuePairing/everyOtherFieldUnpairs() GrantReissuePairing/humanInLoopTrueToFalseIsRevokedPlusAddedNeverReissued() 
+  s7-first-match-pairs rc=65 build_failed=0 restored=clean failed: GrantReissuePairing/ambiguousGroupsStayUnpaired() GrantSetLevelRows/theApproveTitleCarriesTheCounts() 
+  s8-refused-placeholder rc=65 build_failed=0 restored=clean failed: GrantReissuePairing/aCleanPairIsOneReissuedCardForEveryClass() GrantReissuePairing/ambiguousGroupsStayUnpaired() GrantReissuePairing/aPairedAddedIDKeepsItsHistory() GrantReissuePairing/aStandingRecordReissuedWithANewWindowPairs() GrantReissuePairing/everyOtherFieldUnpairs() GrantReissuePairing/theApproveTitleCountsAReissueOnce() 
+  s9-history-dropped rc=65 build_failed=0 restored=clean failed: GrantReissuePairing/aPairedAddedIDKeepsItsHistory() 
+  s10-reissue-not-counted rc=65 build_failed=0 restored=clean failed: GrantReissuePairing/aCleanPairIsOneReissuedCardForEveryClass() GrantReissuePairing/theApproveTitleCountsAReissueOnce() 
+  done
+
+== Composer (spikes/iroh-mesh): cargo test --lib allowance
+  test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 88 filtered out; finished in 0.01s
+
+== Composer hand-splices (spikes/iroh-mesh/src/allowance.rs), same procedure
+  head 24971187f83c4b40a5c7a76882ce32add5c9aaa4
+  c1-installed-new-id-allowed rc=101 compiled=True restored=clean failed: allowance::tests::reissue_refuses_an_absent_old_id_and_an_installed_or_listed_new_id
+  c2-narrow-only-skipped rc=101 compiled=True restored=clean failed: allowance::tests::a_reissue_does_not_relax_narrow_only_for_carried_ids
+  c3-manifest-edit-dropped rc=101 compiled=True restored=clean failed: allowance::tests::reissue_refuses_a_manifest_that_edits_the_old_record
+  c4-silent-budget-default rc=101 compiled=True restored=clean failed: allowance::tests::new_takes_exactly_one_explicit_budget
+  c5-installed-set-optional rc=101 compiled=True restored=clean failed: allowance::tests::reissue_requires_the_installed_set_the_new_id_and_a_whole_window
+  done
+
+== Tripwire splice (panoptest discriminate, run 20261005-103553Z-62680-000000, head 1bb9d163, kind: met)
+  splice: a second FactorKind, YubikeyPiv / "yubikey_piv", appended to FACTOR_KINDS (as_str + policy arms)
+  stderr: Compiling proxenos-grants …; FAIL factor_copy_tripwire::every_factor_kind_has_a_reviewed_phone_copy_marker
+  message: factor kind(s) ["yubikey_piv"] have no `// FACTOR-COPY-REVIEWED: <kind>` line … (reviewed: ["macos_secure_enclave"])
+
+== Composer end to end (the built mesh-root; scratch dir; nothing touched outside it)
+  $ mesh-root provision --out prov --device 00000000-0000-4000-8000-0000000000da
+  00000000-0000-4000-8000-0000000000da: endpoint_id=2fb4f5aab69ed3d45fadcc40d4dd06f90b15796a1055b736ba6a372d29d49a14 (member)
+  snapshot-1.bin: epoch 1 — 1 member cert(s), no revocation
+  root-pub.sec1 written; the root PRIVATE key was never persisted (it dies with this process)
+  $ cat grants.json
+  {"records": []}
+  $ mesh-root allowance new --grants grants.json --out grants-1.json --id mac-sign-git --seat 00000000-0000-4000-8000-0000000000da --subject-user abcdef01-2345-4678-9abc-def012345678 --not-before 1791196027 --expires-at 
+  allowance "mac-sign-git": ssh-signing, human in loop, unlimited, window 1791196027 → 1793788027; wrote grants-1.json (1 record(s)) — compose the ceremony with compose-request --grants grants-1.json
+  $ mesh-root allowance new --grants grants-1.json --out grants-2.json --id mac-sign-git-4 ... --uses 4
+  allowance "mac-sign-git-4": ssh-signing, human in loop, 4 uses, window 1791196027 → 1793788027; wrote grants-2.json (2 record(s)) — compose the ceremony with compose-request --grants grants-2.json
+  $ cat grants-2.json
+  $ mesh-root allowance new ... (no budget flag)
+  mesh-root allowance: a budget is required: --uses N or --unlimited
+  $ mesh-root allowance new --grants grants-1.json --out grants-1.json ... (existing --out)
+  Error: grants-1.json: exists — the edited manifest never overwrites a file; name a new --out
+  $ mesh-root compose-request --installed prov/snapshot-1.bin --existing 00000000-0000-4000-8000-0000000000da --lan-only --grants grants-2.json --no-installed-grants --out request.json
+  prov/snapshot-1.bin: epoch 1, 1 installed member(s) (structural decode — the phone's baseline diff is the gate)
+  existing: 00000000-0000-4000-8000-0000000000da (keys verbatim from the installed cert)
+  grants: bootstrap ceremony (--no-installed-grants) — installed_seq floor 0
+  grants: replace — 2 record(s), installed_seq floor 0, 0 carried id(s) checked narrow-only through mint_compare (an unchanged record passes); revocation is by omission (0 installed id(s) not carried forward)
+  wrote request.json (version 5, installed_epoch 1, 1 existing, 0 new, 0 relays — LAN-only, grants replace(2 records), fresh ceremony_id)
+  $ jq .grants request.json
+  {"op":"replace","installed_seq":0,"records":[{"grant_id":"mac-sign-git","class":"ssh-signing","use_count":null,"human_in_loop":true},{"grant_id":"mac-sign-git-4","class":"ssh-signing","use_count":4,"human_in_loop":true
+  $ mesh-root allowance reissue vector-grant-ssh-signing --id vector-grant-ssh-signing-2 --grants grants.json --installed-grants <vectors>/grant-set-v1.bin --out reissued.json --uses 8
+  reissue "vector-grant-ssh-signing" → "vector-grant-ssh-signing-2" (installed grant seq 23): window 1800000000 → 1800003600 becomes 1800000000 → 1800003600, budget unlimited becomes 8 uses; "vector-grant-ssh-signing" is
+  {"grant_id":"vector-grant-ssh-signing-2","class":"ssh-signing","not_before_unix":1800000000,"expires_at_unix":1800003600,"use_count":8,"human_in_loop":true}
+  $ ... reissue nope --id new (absent old id)
+  Error: reissue "nope": not in the installed set — a reissue copies an installed record
+  $ ... reissue vector-grant-ssh-signing --id vector-grant-ssh-admission (installed new id)
+  Error: --id "vector-grant-ssh-admission" is already installed: a grant id is never reused (the use ledger counts by id) — name a new one
+  $ ... reissue vector-grant-ssh-signing --id x --grants grants.json --out r4.json (no --installed-grants)
+  mesh-root allowance: --installed-grants is required
+
+== Pane-test splices (panoptest discriminate, head 24971187, both kind: met, 1 run / 1 failed)
+  20261005-110233Z-7443-000000: the Touch ID sentence dropped from GrantsPane.svelte's caveat -> "the caveat lost the operator's Touch ID sentence"
+  20261005-110252Z-7953-000000: the .caveat reservation put back to min-height: 7.5em -> the rule assertion fails
+
+== Gates on 24971187: scripts/gate.sh (full) PASSED; scripts/gate.sh app (frontend check + build included, after bun install) PASSED; pre-push scripts/gate.sh win PASSED

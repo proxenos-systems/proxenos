@@ -1,7 +1,21 @@
 # ADR 0034 — Runtime human approval as an authority source
 
-> **Status:** Draft
+> **Status:** Accepted
 > **Date:** 2026-08-18
+> **Ratified:** 2026-10-07 — the gortyn/phase-6 flagship, run 2026-10-06 on
+> mac-dev (AVF, posture `on`, Touch ID at the seat) at `106b22ac`:
+> `docs/prds/gortyn/results/M6.5.jsonl` + `M6.5-real-fleet.md` (transcripts
+> `results/transcripts/M6.5/`), the ceremony in `M6-fleet-ops.md`, and the
+> per-item close texts P6-25…P6-27 in
+> `docs/prds/gortyn/phase-6-touch-approval.md`. The criterion below, item by
+> item: (1) `touch-flagship` with the 4-use K_F; (2) arms 2 and 2b, a touch
+> and the push proceeding, the spend recorded `counted true`; (3) arm 3,
+> `budget_exhausted` with no sheet; (4) arm 4, `approval_timeout` inside its
+> bound; (5) arms 5a and 5b, no sheet and `no_matching_grant`; (6) arm 6, an
+> approval the post-answer check refused `grant_expired`, with P6-2's tamper
+> splices (`M6.1.jsonl`); (7) every lane green, the audit-kind total still
+> 60, and no new IPC oneof tag (the one new tag is the sandbox control
+> frame's 18).
 > **Note:** Drafted 2026-08-18 from the Proxenos × nono assessment. Extends
 > `future/0063` with a third legitimate role for a screenless hardware factor;
 > `future/0063` now records that role and points here for it. Paired with

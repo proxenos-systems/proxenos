@@ -160,6 +160,7 @@ fn sample_recipe(name: &str) -> HarnessRecipe {
         network_policy: policy(),
         agent_brokering: false,
         agent_forward_target: None,
+        agent_approval: proxenos_capabilities::AgentApproval::Deny,
         credential_handles: vec![CredentialHandleRef {
             credential_id: CredentialId(Uuid::from_u128(0x22)),
             operation: CredentialOperation::EnvInject("GIT_TOKEN".into()),

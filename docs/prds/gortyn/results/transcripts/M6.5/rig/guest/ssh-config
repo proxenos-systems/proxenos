@@ -1,0 +1,28 @@
+Host gh-F
+    HostName github.com
+    User git
+    IdentityFile /workspace/keys/K_F.pub
+    IdentitiesOnly yes
+    ControlPath none
+Host gh-U
+    HostName github.com
+    User git
+    IdentityFile /workspace/keys/K_U.pub
+    IdentitiesOnly yes
+    ControlPath none
+Host gh-fetch
+    HostName github.com
+    User git
+    IdentityFile /workspace/keys/fetch.pub
+    IdentitiesOnly yes
+    ControlPath none
+Host gh-U-shared
+    HostName github.com
+    User git
+    IdentityFile /workspace/keys/K_U.pub
+    IdentitiesOnly yes
+    ControlMaster auto
+    ControlPath /run/cm-%C
+    ControlPersist 60
+Host *
+    Include /etc/ssh/ssh_config

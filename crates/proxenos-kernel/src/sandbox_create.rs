@@ -255,7 +255,12 @@ fn covers_runtime_dir(host: &Path, runtime_dir: &Path, ipc_socket_name: Option<&
 /// `runtime_dir`.
 /// `exe_dir` is the daemon's own binary directory, an APPROXIMATION of
 /// "where the client lives": the bundle places `proxenos-ssh` beside
-/// `proxd`, so a client installed anywhere else is not detected.
+/// `proxd`, so a client installed anywhere else is not detected. The same
+/// directory holds the approval helper on macOS (`proxenos-approval`,
+/// gortyn/phase-6): the one host executable a sandbox can have proxd run on
+/// demand — one signing request on a human-in-loop key runs it as the
+/// operator, outside every sandbox — so the warning names it too (the
+/// security review's S1).
 /// `state_dir` is the daemon's state directory (gortyn/3.2 S9): any bind,
 /// read-only included, hands the sandbox every other sandbox's control directory
 /// under `sandbox-sockets/` — and so their `agent.sock`, which attributes
@@ -359,11 +364,12 @@ pub(crate) fn warn_on_ssh_hook_binds(
                 covers = ?covers,
                 "writable bind covers an ssh hook path or the daemon's state or runtime \
                  directory (threat-model N12): a sandbox holding it can rewrite the \
-                 ProxyCommand/KnownHostsCommand hooks or the client binary, or reach \
-                 every sandbox's control sockets and the daemon's own store, or — in \
-                 the runtime directory — the daemon's own socket and the host agent \
-                 door, and typically this user's own ssh-agent socket and session bus \
-                 as well; advisory only — the bind is an explicit operator grant"
+                 ProxyCommand/KnownHostsCommand hooks, the client binary or the approval \
+                 helper proxd runs for an ask, or reach every sandbox's control sockets \
+                 and the daemon's own store, or — in the runtime directory — the \
+                 daemon's own socket and the host agent door, and typically this user's \
+                 own ssh-agent socket and session bus as well; advisory only — the bind \
+                 is an explicit operator grant"
             );
             emitted += 1;
         } else if *readonly
@@ -649,7 +655,7 @@ pub(crate) async fn create_sandbox_in_process(
             user_id,
             session_id,
             &id.0.to_string(),
-            &CapabilityGrant::AgentBrokering,
+            &CapabilityGrant::agent_brokering_presence(),
             "sandbox_create_agent_brokering",
         )
         .await?
