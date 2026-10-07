@@ -65,6 +65,9 @@ const PIN_ALLOW = [
   /^changelog\.d\/[^/]+$/,
   /^\.claude\/rules\/mesh\.md$/,
 ];
+// Allowed only when every changed line is a comment or blank: P6-27's two
+// comment amendments in the audit proto. Judged line by line, never by path.
+const PIN_COMMENT_ONLY = [/^proto\/audit_events\.proto$/];
 
 // The day's classified unsuccessful attempts (day/rulings.md, 16:01 "Expected
 // F FAILs"). m65 must re-derive each as FAIL, and nothing else as FAIL.
@@ -351,7 +354,16 @@ function parseDecodedLine(l) {
 
 export function codeDiffSinceFlagship(cwd, from, to, env) {
   const changed = gitIn(cwd, ["diff", "--name-only", from, to], { env }).split("\n").filter(Boolean);
-  return { from, to, changed: changed.length, outside_allowlist: changed.filter((p) => !PIN_ALLOW.some((re) => re.test(p))) };
+  const commentOnly = (p) => {
+    let inHunk = false;
+    return gitIn(cwd, ["diff", "-U0", from, to, "--", p], { env }).split("\n").every((l) => {
+      if (l.startsWith("@@")) { inHunk = true; return true; }
+      if (!inHunk || !/^[+-]/.test(l)) return true;
+      return /^[+-]\s*(\/\/.*)?$/.test(l);
+    });
+  };
+  const allowed = (p) => PIN_ALLOW.some((re) => re.test(p)) || (PIN_COMMENT_ONLY.some((re) => re.test(p)) && commentOnly(p));
+  return { from, to, changed: changed.length, outside_allowlist: changed.filter((p) => !allowed(p)) };
 }
 
 // ------------------------------------------------------------------ the expected rows per spec (§4.1 FB-Q31, §4.2)
@@ -1326,7 +1338,9 @@ function selfTest(dir) {
     for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
     const g = (...a) => gitIn(repo, ["-c", "user.name=m65", "-c", "user.email=m65@example.invalid", "-c", "commit.gpgsign=false", ...a], { env });
     const put = (p, s) => { mkdirSync(dirname(join(repo, p)), { recursive: true }); writeFileSync(join(repo, p), s); };
-    g("init", "-q"); put("crates/lib.rs", "pub fn f() {}\n"); put("app/src-tauri/src/launchd.rs", "// a\n"); g("add", "-A"); g("commit", "-q", "-m", "flagship");
+    const proto = (c, f) => `message P {\n  // ${c}\n  string ${f} = 1;\n}\n`;
+    g("init", "-q"); put("crates/lib.rs", "pub fn f() {}\n"); put("app/src-tauri/src/launchd.rs", "// a\n"); put("proto/audit_events.proto", proto("old", "a"));
+    g("add", "-A"); g("commit", "-q", "-m", "flagship");
     const flag = g("rev-parse", "HEAD").trim();
     const allowed = [
       "docs/prds/gortyn/results/transcripts/M6.5/x.json", "tools/gortyn-m65/README.md", ".gitattributes",
@@ -1335,11 +1349,12 @@ function selfTest(dir) {
       "changelog.d/exit-timeout.md", ".claude/rules/mesh.md",
     ];
     for (const p of allowed) put(p, "allowed\n");
+    put("proto/audit_events.proto", proto("new, and longer", "a") + "// an appended comment\n\n");
     g("add", "-A"); g("commit", "-q", "-m", "close");
     const ok = codeDiffSinceFlagship(repo, flag, "HEAD", env);
-    say(ok.outside_allowlist.length === 0 && ok.changed === allowed.length, "Z0 baseline: docs, transcripts, m65, .gitattributes, S2's item-1 files and the mesh.md headline pass the pin");
-    for (const [p, why] of [["crates/lib.rs", "a crate"], ["app/src-tauri/src/lib.rs", "another app file"], ["docs-evil/x.md", "a path that only starts like docs/"], ["tools/selfhost/other", "another selfhost file"], [".claude/rules/vm-backends.md", "another rules file"], [".githooks/commit-msg", "another hook"]]) {
-      put(p, "changed\n"); g("add", "-A"); g("commit", "-q", "-m", why);
+    say(ok.outside_allowlist.length === 0 && ok.changed === allowed.length + 1, "Z0 baseline: docs, transcripts, m65, .gitattributes, S2's item-1 files, the mesh.md headline and a comment-only proto edit pass the pin");
+    for (const [p, why, body] of [["crates/lib.rs", "a crate"], ["app/src-tauri/src/lib.rs", "another app file"], ["docs-evil/x.md", "a path that only starts like docs/"], ["tools/selfhost/other", "another selfhost file"], [".claude/rules/vm-backends.md", "another rules file"], [".githooks/commit-msg", "another hook"], ["proto/audit_events.proto", "a proto field renamed beside a comment edit", proto("newer", "b")]]) {
+      put(p, body ?? "changed\n"); g("add", "-A"); g("commit", "-q", "-m", why);
       const bad = codeDiffSinceFlagship(repo, flag, "HEAD", env);
       say(bad.outside_allowlist.includes(p), `Z1 ${why} after the flagship -> pin.only_allowlisted_paths_since_the_flagship red`);
     }

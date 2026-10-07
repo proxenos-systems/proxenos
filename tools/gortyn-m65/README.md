@@ -275,6 +275,7 @@ only these paths:
 | `.githooks/pre-push`, `.githooks/pre-push-table.sh` | S2's item 1: the live launchd tripwire at the first push after each macOS build change, and its table rows |
 | `changelog.d/<fragment>` | S2's item 1 disclosure |
 | `.claude/rules/mesh.md` | P6-27's one-line invariant headline |
+| `proto/audit_events.proto`, COMMENT-ONLY | P6-27's two comment amendments (`grant_id`'s meaning, call D's exception); allowed only when every changed line is a comment or blank (`PIN_COMMENT_ONLY`, judged on the diff's lines) |
 
 `.gitattributes` is not in the kickoff's list: it is S1's own commit, and it
 is not code. S2 added the rows below `launchd.rs`, each with its reason, in
