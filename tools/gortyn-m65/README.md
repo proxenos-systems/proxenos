@@ -114,7 +114,11 @@ trip before writing.
 
   m65 is stricter than the day's checker in these places, each green on the
   day's data:
-  1. An ask's `approval_timeout_secs` must be a number.
+  1. An ask's `approval_timeout_secs` must be one of {15, 30, 60, 90} and
+     `approval_wait_ms` a nonnegative integer. Engaged factors must use the
+     flagship's vocabulary and fingerprint format; queued exits carry none
+     of the four factor fields. `approved` is absent except on arm 6's
+     approved-then-lapsed denial, and unlimited asks are `counted false`.
   2. No counted inference-egress row is allowed in ANY attempt's slice.
   3. For arms 5a, 5b and 6, the refused SIGN immediately follows the denial in
      the sandbox's own rows (§7).
@@ -333,6 +337,7 @@ holds and the intended check is the one that fires.
 | any `go` before `T_6 − 10 s` | `arm6.arm6-1.go_not_before_the_lead` | A2 |
 | an off-plan touch with the exact row PASSes; early (served) or late (timeout) FAILs | `off_plan`; `grant_verdicts_exact` | A3, A4, A5 |
 | arm 6 served: `.sig`, `grant.allowed`, approved absent, counted false, another reason | `guest_no_signature`; `grant_verdicts_exact` | A6 ×5 |
+| missing/negative/fractional wait; a partially populated queued factor; a decline marked approved; a counted unlimited ask; invalid factor values | `grant_verdicts_exact`; `withdrawals_1_and_31` | E1–E5 |
 | 31 A identities, or a lone sheet, before B | `drain.trial1-1.A_identities_before_B` | B1, B2 |
 | 1 held + 7 refused is PARTIAL; H = 0; 7 identities-blocked | the B classification | B3, B4, B5 |
 | B at 180000 ms, in either trial | `drain.trial{1-1,2-2}.B_schedule` | B6 ×2 |

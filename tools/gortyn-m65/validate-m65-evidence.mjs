@@ -107,6 +107,8 @@ const lines = (s) => (s ?? "").split("\n").filter(Boolean);
 const absent = (v) => v === undefined || v === null;
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const hasFactor = (p) => FACTOR.every((k) => !!p[k]);
+const validWait = (p) => Number.isSafeInteger(p.approval_wait_ms) && p.approval_wait_ms >= 0
+  && [15, 30, 60, 90].includes(p.approval_timeout_secs);
 const ceil5 = (x) => Math.ceil(x / 5) * 5;
 const r6 = (x) => (isNum(x) ? Number(x.toFixed(6)) : x);
 
@@ -379,14 +381,18 @@ function verdictMatches(e, r) {
   const p = r.payload;
   if (r.event_kind !== e.ev || (e.reason !== undefined && p.reason !== e.reason) || (e.grant !== undefined && (p.grant_id || "") !== e.grant)) return false;
   if (e.shape === "queued") { // §4.3: a QUEUED exit — no grant, no factor, counted false present, approved absent
-    return p.human_in_loop === true && isNum(p.approval_timeout_secs) && p.counted === false && !hasFactor(p) && absent(p.approved)
+    return p.human_in_loop === true && validWait(p) && p.counted === false
+      && FACTOR.every((k) => absent(p[k]) || p[k] === "") && absent(p.approved)
       && (e.timeout === undefined || p.approval_timeout_secs === e.timeout);
   }
   if (e.shape === "ask") { // an ask that read readiness carries the factor fields
-    return p.human_in_loop === true && isNum(p.approval_timeout_secs) && hasFactor(p)
+    // The flagship's factor vocabulary at 106b22ac, not merely truthy strings.
+    return p.human_in_loop === true && validWait(p)
+      && p.factor_kind === "macos_secure_enclave" && p.factor_policy === "biometry_current_set"
+      && p.factor_registration === "seat_enrolled" && /^sha256:[0-9a-f]{64}$/.test(p.factor_key_fp ?? "")
       && (e.counted === undefined || p.counted === e.counted) && (e.timeout === undefined || p.approval_timeout_secs === e.timeout)
       && (e.minWait === undefined || Number(p.approval_wait_ms) >= e.minWait)
-      && (!e.approvedAbsent || absent(p.approved)) && (!e.approvedTrue || p.approved === true);
+      && (e.approvedTrue ? p.approved === true : absent(p.approved));
   }
   return approvalFields(p).length === 0 && (e.counted === undefined || p.counted === e.counted);
 }
@@ -406,7 +412,7 @@ function multiset(expected, actual, match) {
 function specs(E) {
   const S = (key, outcome, o = {}) => ({ key, outcome, ...o });
   const standing = (n = 1) => ({ ev: "grant.allowed", grant: E.G_GH2, shape: "plain", counted: false, n });
-  const ask = (ev, grant, o = {}) => ({ ev, grant, shape: "ask", ...o });
+  const ask = (ev, grant, o = {}) => ({ ev, grant, shape: "ask", counted: false, ...o });
   const plain = (ev, reason, n = 1) => ({ ev, reason, shape: "plain", n });
   const s = {
     "pf-flagship": {
@@ -662,7 +668,7 @@ export function derive(I, opts = {}) {
         const lg = logins(T(`${base}/ws/out/ssh-logins.log`));
         att[a].logins = lg;
         eS = [{ key: E.FP_U, outcome: "served", kind: "userauth", grant: E.G_UNLIM, n: lg.push }, { key: E.FP_FETCH, outcome: "served", kind: "userauth", n: lg.fetch_class }];
-        eV = [{ ev: "grant.allowed", grant: E.G_UNLIM, shape: "ask", n: lg.push }, { ev: "grant.allowed", grant: E.G_GH2, shape: "plain", counted: false, n: lg.fetch_class }];
+        eV = [{ ev: "grant.allowed", grant: E.G_UNLIM, shape: "ask", counted: false, n: lg.push }, { ev: "grant.allowed", grant: E.G_GH2, shape: "plain", counted: false, n: lg.fetch_class }];
         const sheets = verdicts.filter((r) => r.payload.human_in_loop === true && hasFactor(r.payload)).length;
         add(`attempt.${a}.sheets_equal_push_logins`, lg.push > 0 && sheets === lg.push && lg.other === 0, `sheets ${sheets}, logins ${JSON.stringify(lg)}`, "verdict", A);
         // The login log is the guest wrapper's; bound it by the fixed task and
@@ -1270,6 +1276,13 @@ function selfTest(dir) {
   red("A6 arm 6: approved absent", "attempt.arm6-1.grant_verdicts_exact", (m) => setRow(m, arm6Row.sequence, (r) => { r.payload.approved = null; }));
   red("A6 arm 6: counted false", "attempt.arm6-1.grant_verdicts_exact", (m) => setRow(m, arm6Row.sequence, (r) => { r.payload.counted = false; }));
   red("A6 arm 6: reason ≠ grant_expired", "attempt.arm6-1.grant_verdicts_exact", (m) => setRow(m, arm6Row.sequence, (r) => { r.payload.reason = "approval_declined"; }));
+  for (const wait of [undefined, -1, 1.5]) red(`E1 arm 6 invalid approval_wait_ms (${wait})`, "attempt.arm6-1.grant_verdicts_exact", (m) => setRow(m, arm6Row.sequence, (r) => { r.payload.approval_wait_ms = wait; }));
+  red("E2 queued withdrawal with a partial factor", `attempt.${A1}.withdrawals_1_and_31`, (m) => setRow(m, aQueued[0].sequence, (r) => { r.payload.factor_kind = "macos_secure_enclave"; }));
+  const declined = rowsOf(base, "arm7-1", (r) => r.event_kind === "grant.denied")[0];
+  red("E3 a declined ask claims approved true", "attempt.arm7-1.grant_verdicts_exact", (m) => setRow(m, declined.sequence, (r) => { r.payload.approved = true; }));
+  const unlimited = rowsOf(base, "arm9-setup-1", (r) => r.event_kind === "grant.allowed" && r.payload.human_in_loop === true)[0];
+  red("E4 an unlimited ask claims a counted spend", "attempt.arm9-setup-1.grant_verdicts_exact", (m) => setRow(m, unlimited.sequence, (r) => { r.payload.counted = true; }));
+  for (const field of FACTOR) red(`E5 an ask has invalid ${field}`, "attempt.arm2-1.grant_verdicts_exact", (m) => setRow(m, arm2Allowed.sequence, (r) => { r.payload[field] = "invalid"; }));
 
   // --- B concurrency (§6 bullet 10) ---
   const aIds = rowsOf(base, A1, (r) => r.event_kind === "agent.request" && r.payload.message_type === IDS);
