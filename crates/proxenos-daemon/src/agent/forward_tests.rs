@@ -56,12 +56,28 @@ async fn broker(upstream: bool, mesh_configured: bool) -> (TempDir, AgentBroker)
         EnforcePosture::Off,
     ));
     let broker = AgentBroker {
-        capabilities: Arc::new(CapabilityEngineImpl::new(pool, audit.clone())),
+        capabilities: Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone())),
         shutdown: CancellationToken::new(),
         work: TaskTracker::new(),
         upstream: upstream.then(|| dir.path().join("upstream.sock")),
         mesh_configured,
         plane,
+        // gortyn/6.4c: no helper, so no factor — this door never asks.
+        approvals: Arc::new(crate::grants::signing::ask::Approvals::new(
+            &crate::approval::Settings { timeout_secs: 30 },
+            None,
+            dir.path(),
+            0,
+        )),
+        sheets: Arc::new(crate::approval::sheet::SheetSources::new(
+            proxenos_sandbox::SandboxStore::new(pool.clone()),
+            Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+                pool.clone(),
+                audit.clone(),
+            )),
+            Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
+            Vec::new(),
+        )),
         audit,
         pins: Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
     };
@@ -447,7 +463,7 @@ async fn insert_sandbox(pool: &sqlx::SqlitePool, session: &str) -> AgentScope {
         capability: insert_capability(
             pool,
             session,
-            &CapabilityGrant::AgentBrokering,
+            &CapabilityGrant::agent_brokering_presence(),
             "agent_brokering",
         )
         .await,
@@ -588,7 +604,7 @@ impl DoorRig {
             &self.pool,
             USER,
             &issuer,
-            &CapabilityGrant::AgentBrokering,
+            &CapabilityGrant::agent_brokering_presence(),
             "agent_brokering",
             OffsetDateTime::now_utc(),
         )
@@ -975,7 +991,7 @@ fn the_capability_denial_has_exactly_one_producer() {
 /// the relay gate's justification with nothing going red. `agent.rs` stays
 /// FIRST — `the_capability_denial_has_exactly_one_producer` asserts the site
 /// lives in `sources[0]`.
-fn door_sources() -> [String; 4] {
+fn door_sources() -> [String; 5] {
     let forward = include_str!("forward.rs");
     let anchor = concat!("const DOOR_AUTHORED", "_REASONS: &[&str] = &[");
     let (before, rest) = forward
@@ -990,6 +1006,10 @@ fn door_sources() -> [String; 4] {
         format!("{before}{after}"),
         include_str!("mesh_forward.rs").to_string(),
         include_str!("host_door.rs").to_string(),
+        // gortyn/6.2: the refusal notice's line. It CONSUMES a row's reason
+        // and authors none; scraped anyway, so a reason literal ever added
+        // there is classified like any other.
+        include_str!("notice.rs").to_string(),
     ]
 }
 
@@ -1012,7 +1032,7 @@ fn the_scrape_covers_every_source_the_door_is_made_of() {
         .collect();
     assert_eq!(
         modules,
-        ["forward", "host_door", "mesh_forward"]
+        ["forward", "host_door", "mesh_forward", "notice"]
             .into_iter()
             .collect(),
         "a module was added beside the door's; add its file to `door_sources` \
@@ -1094,12 +1114,24 @@ fn the_relay_gate_excludes_exactly_the_reasons_this_door_authors() {
             "{reason} is both authored and excused"
         );
     }
-    // The ruled width, stated once: the broker's 34 + the key-holding seat's 2.
+    // The second exclusion list (gortyn/phase-6) is disjoint from this one, so
+    // the subtraction below counts every refused reason exactly once.
+    for reason in proxenos_audit::LOCAL_ONLY_REASONS {
+        assert!(
+            !DOOR_AUTHORED_REASONS.contains(reason),
+            "{reason} is both door-authored and local-only"
+        );
+    }
+    // The ruled width, stated once: the broker's 38, less the 4 local-only
+    // approval outcomes, + the key-holding seat's 2.
     assert_eq!(
-        proxenos_audit::AGENT_REQUEST_REASONS.len() - DOOR_AUTHORED_REASONS.len(),
+        proxenos_audit::AGENT_REQUEST_REASONS.len()
+            - DOOR_AUTHORED_REASONS.len()
+            - proxenos_audit::LOCAL_ONLY_REASONS.len(),
         36,
-        "the relay gate accepts 36 reasons (RULED 2026-09-19); a registered \
-         append moves this and needs a ruling, not a number bump"
+        "the relay gate accepts 36 reasons (RULED 2026-09-19; unchanged by \
+         gortyn/phase-6's local-only four); a registered append moves this and \
+         needs a ruling, not a number bump"
     );
 }
 
@@ -1169,7 +1201,10 @@ async fn a_door_at_on_with_no_grants_forwards_a_sign_and_relays_identities_unfil
     let (mut local, socket) = UnixStream::pair().unwrap();
     let stop = CancellationToken::new();
     let (broker, scope, child) = (rig.doors.broker.clone(), rig.scope, stop.clone());
-    let local_task = tokio::spawn(async move { broker.serve(scope, socket, child).await });
+    let notice = proxenos_sandbox::agent::RefusalNotice::slot().0;
+    let line = Arc::new(crate::grants::signing::ask::SandboxLine::new());
+    let local_task =
+        tokio::spawn(async move { broker.serve(scope, notice, line, socket, child).await });
     assert_eq!(exchange(&mut local, &rig.sign()).await, FAILURE_BYTES);
     stop.cancel();
     ends(local_task).await;
@@ -1714,6 +1749,39 @@ async fn a_refusal_is_final_relayed_through_the_gate_and_never_falls_back() {
     );
 }
 
+/// gortyn/phase-6 (P6-16), end to end through the door: a key-holding seat
+/// that answers a forwarded sign with an APPROVAL outcome is lying or skewed —
+/// its tenant never prompts — so the dialing seat records the fixed string,
+/// never `approval_declined` (a human's decision nobody was asked for) nor
+/// `approval_withdrawn`. A registered ordinary reason beside them still relays
+/// verbatim, so the gate is what refuses them, not a dead stream.
+#[tokio::test]
+async fn a_remote_approval_outcome_is_recorded_as_unregistered_never_as_a_decision() {
+    let rig = DoorRig::forwarding(EnforcePosture::Off).await;
+    rig.fake.script([
+        Answer::Refused("approval_declined".into()),
+        Answer::Refused("approval_withdrawn".into()),
+        Answer::Refused("prompt_unavailable".into()),
+    ]);
+    let (mut client, stop, task) = rig.connect();
+    for _ in 0..3 {
+        assert_eq!(exchange(&mut client, &rig.sign()).await, FAILURE_BYTES);
+    }
+    stop.cancel();
+    ends(task).await;
+    let rows = rig.rows().await;
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.outcome.as_str(), r.reason.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("refused", "unregistered_refusal_reason"),
+            ("refused", "unregistered_refusal_reason"),
+            ("refused", "prompt_unavailable"),
+        ]
+    );
+}
+
 /// Ruled Q-B: a refused or failed OPEN answers FAILURE, writes the request
 /// row without an index — nothing was forwarded — and closes the local
 /// connection; it is never retried. The close is `mesh_closed`, except a
@@ -1846,9 +1914,26 @@ fn the_relay_gate_table() {
                 "unregistered_refusal_reason",
                 "{registered:?} is authored by this door and must not relay"
             );
+        } else if proxenos_audit::LOCAL_ONLY_REASONS.contains(registered) {
+            assert_eq!(
+                relayed_reason(registered),
+                "unregistered_refusal_reason",
+                "{registered:?} only a local ask can author, so it must not relay"
+            );
         } else {
             assert_eq!(relayed_reason(registered), *registered);
         }
+    }
+    // gortyn/phase-6 (P6-16), spelled out: the four approval outcomes are
+    // registered here and still never relay from a remote.
+    for local_only in [
+        "approval_timeout",
+        "approval_declined",
+        "approval_failed",
+        "approval_withdrawn",
+    ] {
+        assert!(proxenos_audit::AGENT_REQUEST_REASONS.contains(&local_only));
+        assert_eq!(relayed_reason(local_only), "unregistered_refusal_reason");
     }
     // The ruling, spelled out, so a reader meets it without re-deriving it from
     // the const. Four of the five change behaviour here; the fifth is the
@@ -2042,7 +2127,10 @@ async fn another_users_pair_never_arms_the_host_door() {
     let (stranger, stranger_session) = insert_stranger(&rig.pool).await;
     let older = OffsetDateTime::now_utc() - time::Duration::hours(1);
     for (grant, kind) in [
-        (CapabilityGrant::AgentBrokering, "agent_brokering"),
+        (
+            CapabilityGrant::agent_brokering_presence(),
+            "agent_brokering",
+        ),
         (
             CapabilityGrant::AgentForward {
                 target_device_uuids: vec![FORWARD_TARGET.to_owned()],
@@ -2101,7 +2189,7 @@ async fn a_session_bound_pair_never_arms_the_host_door_and_the_engine_judges_not
     insert_capability(
         &rig.pool,
         &rig.session,
-        &CapabilityGrant::AgentBrokering,
+        &CapabilityGrant::agent_brokering_presence(),
         "agent_brokering",
     )
     .await;
@@ -2367,6 +2455,7 @@ fn crosses(prelude: &[Vec<u8>], frame: &[u8]) -> Option<u8> {
     let coverage = Coverage {
         keys: &[],
         advisory: true,
+        approval: None,
     };
     let mut driver = Connection::new();
     for earlier in prelude {
@@ -2512,7 +2601,11 @@ proptest::proptest! {
             proxenos_audit::AGENT_REQUEST_REASONS.contains(&r)
                 || proxenos_audit::GRANT_DENIAL_REASONS.contains(&r)
         };
-        let relayable = |r: &str| registered(r) && !DOOR_AUTHORED_REASONS.contains(&r);
+        let relayable = |r: &str| {
+            registered(r)
+                && !DOOR_AUTHORED_REASONS.contains(&r)
+                && !proxenos_audit::LOCAL_ONLY_REASONS.contains(&r)
+        };
         let recorded = relayed_reason(&remote);
         proptest::prop_assert!(registered(recorded));
         if relayable(&remote) {

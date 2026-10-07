@@ -67,7 +67,8 @@ const REASONS: &[&str] = &[
     "bound_connection_non_userauth",
     // coverage.
     "key_not_covered",
-    // the twelve grant-plane deny reasons.
+    // the sixteen grant-plane deny reasons: gortyn/1.1's twelve, then
+    // gortyn/phase-6's four approval outcomes below.
     "subject_user_unknown",
     "no_grant_set",
     "grant_set_stale",
@@ -80,6 +81,12 @@ const REASONS: &[&str] = &[
     "ledger_unavailable",
     "prompt_unavailable",
     "grant_set_scope_mismatch",
+    // gortyn/phase-6: the four approval outcomes, also DenyReason strings the
+    // core relays verbatim (local-only: no relay accepts one from a peer).
+    "approval_timeout",
+    "approval_declined",
+    "approval_failed",
+    "approval_withdrawn",
     // upstream.
     "upstream_unavailable",
     "upstream_failed",
@@ -382,7 +389,7 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
         (BoundBy::Hostbound, "hostbound"),
         (BoundBy::None, "none"),
     ];
-    let deny: [(DenyReason, &str); 12] = [
+    let deny: [(DenyReason, &str); 16] = [
         (DenyReason::SubjectUserUnknown, "subject_user_unknown"),
         (DenyReason::NoGrantSet, "no_grant_set"),
         (DenyReason::GrantSetStale, "grant_set_stale"),
@@ -398,6 +405,10 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
             DenyReason::GrantSetScopeMismatch,
             "grant_set_scope_mismatch",
         ),
+        (DenyReason::ApprovalTimeout, "approval_timeout"),
+        (DenyReason::ApprovalDeclined, "approval_declined"),
+        (DenyReason::ApprovalFailed, "approval_failed"),
+        (DenyReason::ApprovalWithdrawn, "approval_withdrawn"),
     ];
     covers_variants!(
         forbidden,
@@ -534,6 +545,10 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
             DenyReason::LedgerUnavailable,
             DenyReason::PromptUnavailable,
             DenyReason::GrantSetScopeMismatch,
+            DenyReason::ApprovalTimeout,
+            DenyReason::ApprovalDeclined,
+            DenyReason::ApprovalFailed,
+            DenyReason::ApprovalWithdrawn,
         ]
     );
     for (e, want) in host_key {
@@ -611,7 +626,7 @@ fn every_as_str_string_is_read_from_its_enum_and_the_lists_are_their_union() {
     details.extend(identities.iter().map(|(_, s)| *s));
     assert_eq!(details, set(DETAILS));
     // The cardinalities the close text and the invariants cite.
-    assert_eq!(REASONS.len(), 34);
+    assert_eq!(REASONS.len(), 38);
     assert_eq!(DETAILS.len(), 42);
 }
 
@@ -635,7 +650,7 @@ fn ssh_add_delete_all_sends_19_then_9_and_both_are_named_remove_all() {
 
 #[test]
 fn every_grant_deny_reason_is_in_the_reason_vocabulary() {
-    // The twelve DenyReason strings are relayed verbatim — so each must be a
+    // The sixteen DenyReason strings are relayed verbatim — so each must be a
     // registered reason (drift between grants and this crate is caught here).
     for r in [
         DenyReason::SubjectUserUnknown,
@@ -650,6 +665,10 @@ fn every_grant_deny_reason_is_in_the_reason_vocabulary() {
         DenyReason::LedgerUnavailable,
         DenyReason::PromptUnavailable,
         DenyReason::GrantSetScopeMismatch,
+        DenyReason::ApprovalTimeout,
+        DenyReason::ApprovalDeclined,
+        DenyReason::ApprovalFailed,
+        DenyReason::ApprovalWithdrawn,
     ] {
         assert!(set(REASONS).contains(r.as_str()), "{}", r.as_str());
     }
@@ -1005,10 +1024,12 @@ fn answer_filters_with_the_coverage_passed_at_answer_not_at_next() {
     let at_next = Coverage {
         keys: std::slice::from_ref(&fp_a),
         advisory: true,
+        approval: None,
     };
     let at_answer = Coverage {
         keys: std::slice::from_ref(&fp_b),
         advisory: false,
+        approval: None,
     };
     let mut conn = Connection::new();
     conn.push(&request_identities()).unwrap();
@@ -1061,10 +1082,12 @@ fn every_identities_answer_failure_records_the_posture_passed_at_answer() {
         let at_next = Coverage {
             keys: std::slice::from_ref(&fp),
             advisory: !advisory_at_answer,
+            approval: None,
         };
         let at_answer = Coverage {
             keys: std::slice::from_ref(&fp),
             advisory: advisory_at_answer,
+            approval: None,
         };
         for (bytes, detail) in &cases {
             let mut dec = FrameDecoder::new();
@@ -1106,6 +1129,7 @@ fn the_session_id_cap_also_refuses_unbound_and_hostbound_only_requests() {
     let coverage = Coverage {
         keys: std::slice::from_ref(&fp),
         advisory: false,
+        approval: None,
     };
     for hostbound in [false, true] {
         for len in [128, 129] {
@@ -1168,6 +1192,10 @@ fn the_session_id_cap_also_refuses_unbound_and_hostbound_only_requests() {
     }
 }
 
+/// And gortyn/6.4c (P6-2): what the pending sign REPORTS as its request —
+/// the key blob, the data and the flags an approval signs over — is the
+/// frame it then forwards, RSA's flags 2 and 4 included. Splice: the
+/// accessor re-deriving the flags (or the data) turns this red.
 #[test]
 fn an_allowed_sign_forwards_the_clients_frame_byte_identically() {
     use proxenos_ssh_agent_broker::generators::UserKeyBlob;
@@ -1201,11 +1229,30 @@ fn an_allowed_sign_forwards_the_clients_frame_byte_identically() {
         let cov = Coverage {
             keys: &covered,
             advisory: false,
+            approval: None,
         };
         let mut conn = Connection::new();
         conn.push(&frame).unwrap();
         let forward = match conn.next(&cov).unwrap().expect("the effect") {
-            Step::Sign(p) => p.allow(),
+            Step::Sign(p) => {
+                let request = p.request();
+                assert_eq!(
+                    (request.key_blob, request.data, request.flags),
+                    (key.as_slice(), data.as_slice(), flags),
+                    "{pkalg} / {flags}: the request as the approval sees it"
+                );
+                let reframed = encode_frame(
+                    kind::SIGN_REQUEST,
+                    &encode_sign_request(request.key_blob, request.data, request.flags).bytes,
+                )
+                .unwrap();
+                let forward = p.allow();
+                assert_eq!(
+                    *forward.upstream_frame, reframed,
+                    "{pkalg} / {flags}: the approved request is the forwarded frame"
+                );
+                forward
+            }
             other => panic!("{other:?}"),
         };
         assert_eq!(*forward.upstream_frame, frame, "{pkalg} / {flags}");
@@ -1484,6 +1531,7 @@ fn an_abandoned_effect_poisons_the_connection_and_a_resolved_one_does_not() {
     let cov = Coverage {
         keys: &covered,
         advisory: false,
+        approval: None,
     };
     let mut q = Writer::new();
     q.put_string(b"query");
@@ -1584,6 +1632,7 @@ fn debug_of_a_connection_and_its_steps_never_prints_the_buffer() {
     let coverage = proxenos_ssh_agent_broker::identities::Coverage {
         keys: &[],
         advisory: false,
+        approval: None,
     };
     // (A block: the step's borrow — and its conditional drop, since a pending
     // has a destructor — ends here, before the connection is formatted.)
@@ -1698,6 +1747,7 @@ fn debug_of_an_allowed_forward_redacts_the_session_bytes() {
     let coverage = proxenos_ssh_agent_broker::identities::Coverage {
         keys: &keys,
         advisory: false,
+        approval: None,
     };
     let mut conn = Connection::new();
     conn.push(&wire).unwrap();

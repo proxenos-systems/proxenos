@@ -1,0 +1,6 @@
+# readiness probe 2026-10-05T23:32:23.3NZ
+proxenos-approval/1
+ready
+failed helper_unavailable
+exit=0
+# end 2026-10-05T23:32:23.3NZ

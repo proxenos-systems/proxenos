@@ -512,18 +512,20 @@ dependencies = [
 
 [[package]]
 name = "proxenos-grants"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
+ "p256",
  "prost",
  "proxenos-mesh-cert",
+ "sha2",
  "thiserror",
  "url",
 ]
 
 [[package]]
 name = "proxenos-mesh-cert"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "base64",
  "ed25519-dalek",

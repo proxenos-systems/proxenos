@@ -196,8 +196,9 @@ offered only when the startup probe also passes:
   ships it beside `proxd`** (since 2026-10-01; ADR 0023 decision 7, as built):
   `assets/firecracker-vmm/fetch.sh` fetches upstream's x86_64 release (v1.16.2
   today), checks the tarball and the binary against sha256 pins, and never
-  extracts the jailer. selfhost stamps it as `bin/firecracker-<sha>` with a
-  `bin/firecracker` alias that moves with `current`; the AppImage copies it
+  extracts the jailer. selfhost stages it as `bin/builds/<sha>/firecracker`,
+  beside that build's `proxd` (a flat install from before the build
+  directories kept `bin/firecracker-<sha>` behind an alias); the AppImage copies it
   beside the stable `proxd`. A source build has no sibling and falls through
   to `PATH`; under the systemd user unit `PATH` is short, so name a
   hand-installed VMM in `<state_dir>/config.toml` instead.
@@ -288,6 +289,46 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# gortyn/6.2 S-b (2026-10-05) — the agent-refusal notice's guests, built from
+# the code head `37d533cb` (gortyn/6.2-vm-notice, PR #512). The image inputs
+# are gortyn/phase-6's: the S-a entrypoint (`f79007d2`: the one hardened
+# /run/proxenos writer and the tag-18 arm), the security review's run-dir
+# size (`3d120b81`), and main's guest changes since the Bun entry below
+# (`0ce002aa` tmux + ncurses-term in the macOS guest, `f3339742`,
+# `b47050c8`, `52673727`), merged in by `ffa479c5`. S-b changed no image
+# input.
+#
+#   * macOS AVF guest (proxenos-macos-guest.tar.zst) — CAPTURED 2026-10-05 on
+#     Apple Silicon (mac-dev) by the cargo build.rs OUT_DIR artifact, built
+#     deliberately (`cargo build -p proxenos-sandbox` with the prebuilt
+#     override unset and Docker Desktop up; the build dir's `output` names
+#     this tree):
+#       05a57a649843726731be40b53a4a46c8878057928a19642e1801bcc7d68ee3c0
+#     153,074,173 bytes (+1,039,400 over the Bun 1.4.2 entry 3ec2c66d…).
+#     All four sandbox build dirs of the night held this exact hash, and a
+#     rebuild after a spliced entrypoint (23ed652b…) came back to it on
+#     restore. Validated in-guest by
+#     ssh_e2e::g1_macos::notice_avf_refusal_is_read_in_the_guest_and_its_lag_measured
+#     (the daemon logged `macOS guest image unpacked hash=05a57a64…`).
+#     Host-CPU-specific like every macOS baseline; the runtime net is the
+#     .hash sentinel.
+#
+#   * Firecracker guest (proxenos-firecracker-guest.tar.zst) — the CI artifact
+#     of the code head (`guest-image-firecracker` in run 37282886953; the
+#     guest that run's `linux` lane booted for its live tier):
+#       93f9c7ce492bf263d36aef81ff77ade2f6ddcfe86aebc7b0b11e398ddc7cc2f5
+#     119,747,907 bytes. vmlinux d3ecb779… = FCGUEST_VMLINUX_SHA256, the
+#     pin, unchanged. rootdisk.ext4, 486,539,264 bytes:
+#       cb5bffe9dbfc9a6b38a12f86e24ff7423355d1332a36fd8f881137333d54a10f
+#     a RECORD, not a pin: the rootdisk is not byte-reproducible run to run
+#     (future/0183; an odin build of the same tree that night gave archive
+#     275f55f9…, rootdisk 109c3bfd…). Validated in-guest by
+#     firecracker::live_refusal_notice_reaches_the_guest_and_the_newest_wins
+#     (CI) and
+#     ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured
+#     (odin, this archive embedded: `Firecracker guest image unpacked
+#     hash=93f9c7ce…`).
+#
 # Bun 1.4.2 rebuild (2026-10-01) — the Bun donor moved 1.3.14 -> 1.4.2
 # (`docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1…`); the other inputs
 # are main at `b4330a17`. The bun binary is now 79,500,640 bytes on amd64

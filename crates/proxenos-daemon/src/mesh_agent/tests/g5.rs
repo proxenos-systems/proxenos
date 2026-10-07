@@ -538,6 +538,22 @@ impl G5 {
                 upstream: None,
                 mesh_configured: true,
                 plane: r_plane,
+                // gortyn/6.4c: no helper, so no factor — this door never asks.
+                approvals: Arc::new(crate::grants::signing::ask::Approvals::new(
+                    &crate::approval::Settings { timeout_secs: 30 },
+                    None,
+                    r_dir.path(),
+                    0,
+                )),
+                sheets: Arc::new(crate::approval::sheet::SheetSources::new(
+                    proxenos_sandbox::SandboxStore::new(r_store.pool().clone()),
+                    Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
+                        r_store.pool().clone(),
+                        r_audit.clone(),
+                    )),
+                    Arc::new(proxenos_kernel::ssh::SshPinStore::new(r_dir.path())),
+                    Vec::new(),
+                )),
                 audit: r_audit.clone(),
                 pins: Arc::new(proxenos_kernel::ssh::SshPinStore::new(r_dir.path())),
             },
@@ -642,7 +658,10 @@ impl G5 {
             .await
             .unwrap();
         for (kind, grant) in [
-            ("agent_brokering", CapabilityGrant::AgentBrokering),
+            (
+                "agent_brokering",
+                CapabilityGrant::agent_brokering_presence(),
+            ),
             (
                 "agent_forward",
                 CapabilityGrant::AgentForward {
@@ -875,7 +894,7 @@ async fn seed_forwarding_sandbox(
 
     let brokering = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'agent_brokering', ?, ?, ?, ?, ?, 'g5')")
-        .bind(brokering.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::AgentBrokering))
+        .bind(brokering.to_string()).bind(proxenos_capabilities::encode_grant(&CapabilityGrant::agent_brokering_presence()))
         .bind(USER).bind(&session).bind(&session).bind(&now).execute(pool).await.unwrap();
     let forward = uuid::Uuid::new_v4();
     sqlx::query("INSERT INTO capabilities (id, grant_kind, grant_payload, owner_user, bound_to_session, issued_by_session, issued_at, label) VALUES (?, 'agent_forward', ?, ?, ?, ?, ?, 'g5')")

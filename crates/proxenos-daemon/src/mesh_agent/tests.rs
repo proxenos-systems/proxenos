@@ -1090,6 +1090,117 @@ async fn a_peers_identities_are_filtered_at_every_posture_and_a_prompt_only_key_
     );
 }
 
+// ---- gortyn/6.4a, P6-19: the tenant, unchanged ----
+
+/// The P-256 base point, uncompressed: a valid factor key for the one call
+/// below that needs an enrolled set (the entry reads only its presence).
+const P256_GENERATOR: [u8; 65] = [
+    0x04, 0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40,
+    0xf2, 0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98, 0xc2,
+    0x96, 0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e,
+    0x16, 0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51,
+    0xf5,
+];
+
+/// **P6-19: `retains_key` stays standing-only.** A key that only an
+/// ALLOWANCE covers retains nothing for a peer — an approved ask is this
+/// seat's own act, never a peer's — and a standing record for the same key
+/// then retains it (the control, so the lapse above is the allowance's).
+#[tokio::test]
+async fn retains_key_stays_standing_only_for_a_key_only_an_allowance_covers() {
+    let rig = Rig::new(EnforcePosture::On).await;
+    let key = Fingerprint::of_blob(&rig.key.public_blob()).to_string();
+    rig.install_marked(1, rig.binding(&[PEER]), true, None);
+    assert!(
+        !rig.handler.retains_key(endpoint(2), &rig.snapshot(), &key),
+        "an allowance-only key retains nothing on the tenant"
+    );
+    rig.install(2, rig.binding(&[PEER]));
+    assert!(
+        rig.handler.retains_key(endpoint(2), &rig.snapshot(), &key),
+        "the control: a standing record for the same key retains it"
+    );
+}
+
+/// **P6-19: a peer never reaches the approval entry.** ONE allowance covering
+/// both this seat's own requests and the peer's: the SEAT could ask for it
+/// (the approval entry, a factor enrolled, answers `NeedsApproval`), yet the
+/// peer still has the key withheld and a sign for it refused
+/// `prompt_unavailable`, with nothing reaching the upstream. The tenant
+/// consults no factor, whatever this seat has enrolled — decision 2.
+#[tokio::test]
+async fn an_allowance_the_seat_could_ask_for_still_refuses_the_peer() {
+    use proxenos_grants::approval::{
+        EnrolledFactor, FactorKind, FactorPolicy, FactorPublicKey, FactorRegistration,
+    };
+    use proxenos_grants::{SelfSeatSign, SelfSeatVerdict, SignKind};
+
+    let rig = Rig::new(EnforcePosture::On).await;
+    let key = Fingerprint::of_blob(&rig.key.public_blob()).to_string();
+    let both = SshSigningBindingV1 {
+        allow_self_requester: true,
+        ..rig.binding(&[PEER])
+    };
+    rig.install_marked(1, both, true, None);
+
+    let factor = EnrolledFactor {
+        kind: FactorKind::MacosSecureEnclave,
+        policy: FactorPolicy::BiometryCurrentSet,
+        registration: FactorRegistration::SeatEnrolled,
+        public_key: FactorPublicKey::from_sec1(&P256_GENERATOR).expect("the base point"),
+    };
+    assert_eq!(
+        rig.plane
+            .self_seat_verify(
+                &SelfSeatSign {
+                    key_fp: &key,
+                    kind: SignKind::Sshsig { namespace: "git" },
+                },
+                &[factor],
+                now_unix(),
+            )
+            .await,
+        SelfSeatVerdict::NeedsApproval,
+        "the contrast: the seat's own request for this key is askable"
+    );
+
+    let mut session = rig.accept(endpoint(2)).await;
+    let sink = Sink::ok();
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            identities_request().into(),
+            &sink,
+        )
+        .await;
+    let AgentOutcome::Reply(message) = outcome else {
+        panic!("identities are served; the key is what is withheld")
+    };
+    assert!(
+        parse_identities_answer(&message[1..]).unwrap().is_empty(),
+        "the allowance-only key stays withheld from the peer"
+    );
+    rig.seen.lock().unwrap().clear();
+    let outcome = session
+        .request(
+            endpoint(2),
+            rig.snapshot(),
+            sign_request(&rig.key, &sshsig("git")).into(),
+            &sink,
+        )
+        .await;
+    assert!(
+        matches!(&outcome, AgentOutcome::Refused { reason } if reason == "prompt_unavailable"),
+        "the peer's sign is refused by the verdict, never asked: {}",
+        describe(&outcome)
+    );
+    assert!(
+        rig.seen.lock().unwrap().is_empty(),
+        "a refused sign never reaches the upstream"
+    );
+}
+
 // ---- P4-20, P4-21, P4-22, P4-25: the sign path ----
 
 /// **P4-21.** On an ALLOW the key fingerprint is RECORDED with the supervisor

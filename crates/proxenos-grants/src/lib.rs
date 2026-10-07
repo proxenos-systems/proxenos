@@ -14,7 +14,11 @@
 //! accept, the ssh-agent sign verdict, and the endpoint's hosted-dispatch arm
 //! all call [`verify()`](verify()). Three separately-written verifiers would be three
 //! chances to disagree about what a grant authorizes, and a disagreement in
-//! this layer surfaces as authorization nobody granted.
+//! this layer surfaces as authorization nobody granted. The local agent door's
+//! approval-aware entry (gortyn/phase-6: [`self_seat_verify`],
+//! [`self_seat_spend`], [`self_seat_recheck`]) is not a fourth verifier: it runs
+//! `verify`'s own candidate walk and differs only in setting a covering
+//! `human_in_loop` record aside for a human instead of refusing it.
 //!
 //! **Pure and offline.** The dependency set is `proxenos-mesh-cert` and nothing
 //! else in the workspace — no store, no mesh, no routing, no prover — so the
@@ -29,6 +33,7 @@
 
 #![deny(missing_docs)]
 
+pub mod approval;
 pub mod binding;
 pub mod ledger;
 pub mod verify;
@@ -39,9 +44,10 @@ pub use binding::{
 };
 pub use ledger::{GrantLedger, LedgerError};
 pub use verify::{
-    ClassOperation, DenyReason, Requester, SetFreshness, SignKind, SigningRecordsNaming, Verdict,
-    VerifyCtx, covered, covered_signing_keys, set_freshness, sign_verdict, signing_records_naming,
-    verify,
+    ApprovalSpend, ClassOperation, DenyReason, Requester, SelfSeatDenial, SelfSeatSign,
+    SelfSeatVerdict, SetFreshness, SignKind, SigningKeyCoverage, SigningRecordsNaming, Verdict,
+    VerifyCtx, covered, covered_signing_keys, self_seat_recheck, self_seat_spend, self_seat_verify,
+    set_freshness, sign_verdict, signing_key_coverage, signing_records_naming, verify,
 };
 
 use proxenos_mesh_cert::{

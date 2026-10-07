@@ -178,7 +178,7 @@ impl Tier {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Tier::Container => "container",
             Tier::Firecracker => "firecracker",
@@ -849,7 +849,7 @@ fn ssh_policy(
 }
 
 /// The key blob (base64 field two) of an OpenSSH public-key line.
-fn pub_line_blob(line: &str) -> Result<Vec<u8>> {
+pub(super) fn pub_line_blob(line: &str) -> Result<Vec<u8>> {
     let b64 = line
         .split_whitespace()
         .nth(1)
@@ -890,7 +890,7 @@ fn undeclared_port(declared: u16) -> Result<u16> {
     bail!("could not find an undeclared free port")
 }
 
-fn rows_of<'a>(
+pub(super) fn rows_of<'a>(
     entries: &'a [AuditEntry],
     kind: &str,
     sandbox_id: &str,

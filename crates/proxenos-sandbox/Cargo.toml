@@ -124,6 +124,9 @@ proxenos-identity.workspace = true
 # the micro-VM-tier in-guest allow-list in sync. Dev-only — never enters
 # `cargo build`; on Linux the test build pulls the entrypoint's Linux deps
 # (landlock/seccompiler/prost), which is acceptable for a test binary.
+# gortyn/phase-6 (the security review's S8): on Linux the same edge reaches
+# the entrypoint's `/run/proxenos` writer, which the guest run dir's sizing
+# test runs at exactly `GUEST_RUN_DIR_TMPFS_BYTES`.
 proxenos-agent-entrypoint = { path = "../proxenos-agent-entrypoint" }
 # `test-memory-backend` is the same feature flag the daemon enables
 # in production for now (pre-release). It's a dev-only path here
@@ -148,6 +151,14 @@ tokio = { workspace = true, features = [
 # `cfg(windows)` integration test).
 tokio-util.workspace = true
 tracing-subscriber.workspace = true
+
+[features]
+# gortyn/6.2: test seams a DEPENDENT crate's tests need, never a production
+# build — the broker's `generators` idiom. Today one: holding a container
+# refusal notice's writer (`RefusalNotice::hold_writer`), for the daemon's
+# door-order pin (P6-9). Enabled only from proxenos-daemon's
+# [dev-dependencies]; resolver 3 keeps it out of every non-test build.
+test-seams = []
 
 [lints]
 workspace = true

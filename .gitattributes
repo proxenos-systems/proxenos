@@ -14,3 +14,9 @@
 # generated TypeScript bindings. Keep generated output byte-for-byte and exempt
 # that directory from `git diff --check` instead of hand-editing generated files.
 app/src/lib/bindings/*.ts -whitespace
+
+# Milestone transcripts are raw evidence (audit spans, packed attempt trees),
+# not authored prose: collapse them in GitHub diffs and keep them out of the
+# language stats. They stay ordinary text — grep, blame and `git diff` are
+# unaffected.
+docs/prds/**/transcripts/** linguist-generated=true

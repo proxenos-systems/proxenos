@@ -423,6 +423,7 @@ mod tests {
             network_policy: policy(),
             agent_brokering: false,
             agent_forward_target: None,
+            agent_approval: proxenos_capabilities::AgentApproval::Deny,
             credential_handles: vec![],
             endpoint_config: EndpointConfig {
                 base_url: "http://127.0.0.1:8080/v1".into(),

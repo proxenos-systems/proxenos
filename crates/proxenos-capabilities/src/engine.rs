@@ -435,10 +435,17 @@ impl CapabilityEngine for CapabilityEngineImpl {
                 context.calling_sandbox,
             ))
             .await?;
+        // O2 (gortyn/phase-6): the pass reports the rung the engine JUDGED —
+        // this row, read once above — never a later read of it.
+        let agent_approval = match cap.grant {
+            CapabilityGrant::AgentBrokering { approval } => Some(approval),
+            _ => None,
+        };
         Ok(CapabilityCheckPass::new(
             id,
             entry.timestamp,
             entry.sequence,
+            agent_approval,
         ))
     }
 

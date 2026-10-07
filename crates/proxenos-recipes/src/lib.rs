@@ -55,8 +55,10 @@ pub use proxenos_types::{CredentialId, RecipeId};
 pub use proxenos_sandbox::SandboxKindRequest;
 // Part of `HarnessRecipe`'s public `network_policy` surface, so a caller
 // that appends a destination (gortyn/3.4 — the CLI's `--ssh` rows) needs
-// the types without a direct proxenos-capabilities edge.
-pub use proxenos_capabilities::{AllowedDestination, DnsHostPattern, Protocol};
+// the types without a direct proxenos-capabilities edge. `AgentApproval` is
+// the `agent_approval` field's type, re-exported on the same terms
+// (gortyn/phase-6 — the CLI's `--agent-approval` mapper).
+pub use proxenos_capabilities::{AgentApproval, AllowedDestination, DnsHostPattern, Protocol};
 
 /// SHA-256 of the validated, canonical stored recipe descriptor. Computing
 /// this at launch records the exact recipe revision that created a sandbox.

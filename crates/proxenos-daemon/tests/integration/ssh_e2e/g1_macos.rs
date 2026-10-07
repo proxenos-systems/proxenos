@@ -14,6 +14,7 @@
 #![cfg(target_os = "macos")]
 
 use super::g1::{Tier, host_tools_skip_reason, run_g1};
+use super::notice::run_notice;
 use crate::common::serial_guard;
 use anyhow::Result;
 
@@ -42,4 +43,23 @@ async fn g1_avf_clone_push_refusal_and_revocation() -> Result<()> {
         return Ok(());
     }
     run_g1(Tier::Avf, "g1-door-avf", test_name).await
+}
+
+/// gortyn/6.2 S-b (P6-10; the operator's D4 ruling): the agent refusal
+/// notice read inside a REAL AVF guest after a REAL refusal at the armed
+/// local door, delivered by tag 18 and written by the guest entrypoint, and
+/// its delivery lag measured (`notice.rs`). It lives in this module so the
+/// `avf` lane's filter and the `avf-vms` group take it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn notice_avf_refusal_is_read_in_the_guest_and_its_lag_measured() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "notice_avf_refusal_is_read_in_the_guest_and_its_lag_measured";
+    if let Some(reason) = macos_skip_reason()
+        .map(str::to_owned)
+        .or_else(host_tools_skip_reason)
+    {
+        eprintln!("skip: {test_name}: {reason}");
+        return Ok(());
+    }
+    run_notice(Tier::Avf, "notice-door-avf", test_name).await
 }

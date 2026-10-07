@@ -135,8 +135,10 @@ of its own.
 
 A recipe launch gets one more channel iff the recipe declares
 `agent_brokering`: `recipe_launch` pre-issues the presence grant
-(`CapabilityGrant::AgentBrokering`, tag 28 — presence only; the signature
-scope is the factor-signed `ssh-signing` grant's), `resolve_launch` appends a
+(`CapabilityGrant::AgentBrokering`, tag 28 — presence plus, since
+gortyn/phase-6, the approval axis `deny | prompt` at exactly the recipe's
+`agent_approval` rung, `deny` when absent; the signature scope is the
+factor-signed `ssh-signing` grant's), `resolve_launch` appends a
 `Mount::AgentSocket { capability_id }` directive, and the Linux backend binds
 a private per-sandbox `agent.sock` (0600) in the control directory, exposed
 as `SSH_AUTH_SOCK=/run/proxenos/agent.sock`. The daemon IS the agent the
@@ -159,11 +161,20 @@ identities and signatures only. Per PRD decisions 2–6
 - **The identities filter.** The answer to `REQUEST_IDENTITIES` is (the keys
   the seat's `ssh-signing` grants cover) ∩ (what the upstream lists) under
   the `on` posture; under `off` and `audit` it is the upstream's full list.
-  Every key's comment is rewritten to its `SHA256:` fingerprint in every
-  posture — no operator metadata (file paths, token labels) crosses. An
-  empty answer is a state, not an error. The filter is a courtesy to the
-  client, never the authorization: a `SIGN_REQUEST` naming an unlisted key
-  is refused exactly as any uncovered request is.
+  Every key's comment is rewritten to its `SHA256:` fingerprint — no
+  operator metadata (file paths, token labels) crosses. Since gortyn/phase-6
+  the LOCAL door, at `on` only, also lists the keys a human-in-loop
+  allowance covers, in three tiers (standing only, then keys both kinds
+  cover, then allowance only; upstream order within a tier), and a key an
+  allowance covers carries a fixed pointer after its fingerprint: `proxenos:
+  some uses may need human approval; why: /run/proxenos/agent-refusal` for a
+  sandbox that may ask, `proxenos: some uses may not be available to this
+  sandbox; why: …` for one that may not. `off` and `audit` keep plain
+  fingerprints in upstream order; the `proxenos/agent/1` tenant and the
+  forwarding door are unchanged. An empty answer is a state, not an error.
+  The filter is a courtesy to the client, never the authorization: a
+  `SIGN_REQUEST` naming an unlisted key is refused exactly as any uncovered
+  request is.
 - **The forwarding taint.** A `session-bind` with `is_forwarding` set is
   refused (`SSH_AGENT_EXTENSION_FAILURE`) AND taints the connection: every
   later request on it fails. OpenSSH sends that bind first on every

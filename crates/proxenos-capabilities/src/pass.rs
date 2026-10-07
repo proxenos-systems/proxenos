@@ -15,6 +15,7 @@
 //! crate; the test is expected to fail with a "fields are private"
 //! error.
 
+use crate::grant::AgentApproval;
 use proxenos_types::CapabilityId;
 use time::OffsetDateTime;
 
@@ -32,7 +33,7 @@ use time::OffsetDateTime;
 /// // External struct-literal construction must fail because the
 /// // fields are `pub(crate)`. If this doctest ever starts compiling,
 /// // a regression has landed in `CapabilityCheckPass`.
-/// use proxenos_capabilities::CapabilityCheckPass;
+/// use proxenos_capabilities::{AgentApproval, CapabilityCheckPass};
 /// use proxenos_types::CapabilityId;
 /// use time::OffsetDateTime;
 /// use uuid::Uuid;
@@ -41,6 +42,7 @@ use time::OffsetDateTime;
 ///     capability_id: CapabilityId(Uuid::nil()),
 ///     checked_at: OffsetDateTime::UNIX_EPOCH,
 ///     audit_sequence: 0,
+///     agent_approval: Some(AgentApproval::Prompt),
 /// };
 /// ```
 #[derive(Debug, Clone)]
@@ -48,6 +50,9 @@ pub struct CapabilityCheckPass {
     pub(crate) capability_id: CapabilityId,
     pub(crate) checked_at: OffsetDateTime,
     pub(crate) audit_sequence: u64,
+    /// The approval rung of the HELD grant this check judged, when it is a
+    /// tag-28 `AgentBrokering` grant (gortyn/phase-6, O2).
+    pub(crate) agent_approval: Option<AgentApproval>,
 }
 
 impl CapabilityCheckPass {
@@ -67,6 +72,21 @@ impl CapabilityCheckPass {
         self.audit_sequence
     }
 
+    /// The approval rung of the grant the capability HOLDS, read in the same
+    /// judgment that produced this pass: `Some` iff the checked capability is
+    /// a tag-28 `AgentBrokering` grant (gortyn/phase-6, O2 RULED 2026-09-29).
+    ///
+    /// It authorizes nothing beyond what was checked. The pass still proves
+    /// only `required ≤ held`; this reports the held value that judgment read,
+    /// so the agent door can learn whether its sandbox may ASK without a
+    /// second check — a probe with `Prompt` would write a `capability.denied`
+    /// row per request from every `Deny` sandbox and add a second
+    /// `capability_denied` site the invariant forbids — and without a later
+    /// `get()`, which could read a different row than the one judged.
+    pub fn agent_approval(&self) -> Option<AgentApproval> {
+        self.agent_approval
+    }
+
     /// Crate-internal constructor used by the engine after a successful
     /// check. Not exposed to consumers. (Allowed-dead-code in 2.1
     /// because the engine that calls it ships in milestone 2.4.)
@@ -75,11 +95,13 @@ impl CapabilityCheckPass {
         capability_id: CapabilityId,
         checked_at: OffsetDateTime,
         audit_sequence: u64,
+        agent_approval: Option<AgentApproval>,
     ) -> Self {
         Self {
             capability_id,
             checked_at,
             audit_sequence,
+            agent_approval,
         }
     }
 }

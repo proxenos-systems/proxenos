@@ -1,0 +1,93 @@
+# G7 — the OpenSSH failure line an agent reads, inside a real guest (avf)
+#
+# gortyn/6.0, 2026-09-29. spikes/touch-approval/g7-launch.sh (at c9ffab47; g7.sh and hold-agent.mjs are
+# byte-identical to 52c52ded's) registered a throwaway recipe whose only ssh destination is
+# github.com:22 (no agent brokering, so the guest's ssh_config names no IdentityAgent), launched it
+# with the spike's files in /workspace, ran g7.sh once, and removed the recipe. hold-agent serves ONLY
+# the public key of a GitHub-registered key (SHA256:d0AF…) under the rewritten comment and refuses every
+# sign; GitHub answers PK_OK for the public key, so the client asks the agent and prints the refusal.
+# No private key was in the guest. Seat: mac-dev's dogfood daemon (proxd-7d72e46), the AVF tier.
+#
+# G7 on thor — 2026-09-30T03:43:15Z
+recipe g7-spike-avf = 6ea9b4a4-17af-4c88-aae6-28c6ba2810ed
+## sandbox 32034595-3cc0-4fb0-a957-29c7e6dd3a1a kind native_macos_vm destroyed true
+## step exit=0: sh /workspace/g7.sh /workspace /workspace/key.pub
+# G7 in Linux 6.12.107+deb13-cloud-arm64 aarch64; OpenSSH_10.0p2 Debian-7+deb13u4, OpenSSL 3.5.7 9 Jun 2026; node v24.16.0
+# ssh_config the guest resolves for git@github.com:
+user git
+hostname github.com
+port 22
+identitiesonly no
+loglevel INFO
+proxycommand /usr/local/bin/proxenos-agent-entrypoint --egress-connect %h %p
+## variant=need: userauth (git@github.com)
+sign_and_send_pubkey: signing failed for ED25519 "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
+## exit 255
+## variant=need: userauth, git ls-remote
+sign_and_send_pubkey: signing failed for ED25519 "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
+## exit 128
+## variant=need: ssh-keygen -Y sign
+Signing file payload
+Couldn't sign message (signer): agent refused operation
+Signing payload failed: agent refused operation
+## exit 255
+## hold-agent log (need)
+{"t":"2026-09-30T03:43:27.123Z","epoch_ms":1790739807123,"event":"listening","listen":"a.sock","upstream":null,"hold_ms":0,"refuse":true,"comment":"proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal"}
+{"t":"2026-09-30T03:43:27.610Z","epoch_ms":1790739807610,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T03:43:27.611Z","epoch_ms":1790739807611,"conn":1,"event":"other_refused","type":27}
+{"t":"2026-09-30T03:43:27.613Z","epoch_ms":1790739807613,"conn":1,"event":"identities","listed":[{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal"}]}
+{"t":"2026-09-30T03:43:27.688Z","epoch_ms":1790739807688,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":0}
+{"t":"2026-09-30T03:43:27.689Z","epoch_ms":1790739807689,"conn":1,"event":"sign_refused","held_ms":1}
+{"t":"2026-09-30T03:43:27.692Z","epoch_ms":1790739807692,"conn":1,"event":"client_closed","after_ms":82}
+{"t":"2026-09-30T03:43:28.136Z","epoch_ms":1790739808136,"conn":2,"event":"client_open"}
+{"t":"2026-09-30T03:43:28.137Z","epoch_ms":1790739808137,"conn":2,"event":"other_refused","type":27}
+{"t":"2026-09-30T03:43:28.138Z","epoch_ms":1790739808138,"conn":2,"event":"identities","listed":[{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal"}]}
+{"t":"2026-09-30T03:43:28.221Z","epoch_ms":1790739808221,"conn":2,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":0}
+{"t":"2026-09-30T03:43:28.222Z","epoch_ms":1790739808222,"conn":2,"event":"sign_refused","held_ms":1}
+{"t":"2026-09-30T03:43:28.223Z","epoch_ms":1790739808223,"conn":2,"event":"client_closed","after_ms":87}
+{"t":"2026-09-30T03:43:28.230Z","epoch_ms":1790739808230,"conn":3,"event":"client_open"}
+{"t":"2026-09-30T03:43:28.231Z","epoch_ms":1790739808231,"conn":3,"event":"identities","listed":[{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal"}]}
+{"t":"2026-09-30T03:43:28.232Z","epoch_ms":1790739808232,"conn":3,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"sshsig","hold_ms":0}
+{"t":"2026-09-30T03:43:28.232Z","epoch_ms":1790739808232,"conn":3,"event":"sign_refused","held_ms":0}
+## variant=unavailable: userauth (git@github.com)
+sign_and_send_pubkey: signing failed for ED25519 "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
+## exit 255
+## variant=unavailable: userauth, git ls-remote
+sign_and_send_pubkey: signing failed for ED25519 "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
+## exit 128
+## variant=unavailable: ssh-keygen -Y sign
+Signing file payload
+Couldn't sign message (signer): agent refused operation
+Signing payload failed: agent refused operation
+## exit 255
+## hold-agent log (unavailable)
+{"t":"2026-09-30T03:43:28.260Z","epoch_ms":1790739808260,"event":"listening","listen":"a.sock","upstream":null,"hold_ms":0,"refuse":true,"comment":"proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal"}
+{"t":"2026-09-30T03:43:28.748Z","epoch_ms":1790739808748,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T03:43:28.750Z","epoch_ms":1790739808750,"conn":1,"event":"other_refused","type":27}
+{"t":"2026-09-30T03:43:28.752Z","epoch_ms":1790739808752,"conn":1,"event":"identities","listed":[{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal"}]}
+{"t":"2026-09-30T03:43:28.854Z","epoch_ms":1790739808854,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":0}
+{"t":"2026-09-30T03:43:28.854Z","epoch_ms":1790739808854,"conn":1,"event":"sign_refused","held_ms":0}
+{"t":"2026-09-30T03:43:28.856Z","epoch_ms":1790739808856,"conn":1,"event":"client_closed","after_ms":108}
+{"t":"2026-09-30T03:43:29.314Z","epoch_ms":1790739809314,"conn":2,"event":"client_open"}
+{"t":"2026-09-30T03:43:29.315Z","epoch_ms":1790739809315,"conn":2,"event":"other_refused","type":27}
+{"t":"2026-09-30T03:43:29.315Z","epoch_ms":1790739809315,"conn":2,"event":"identities","listed":[{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal"}]}
+{"t":"2026-09-30T03:43:29.407Z","epoch_ms":1790739809407,"conn":2,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":0}
+{"t":"2026-09-30T03:43:29.407Z","epoch_ms":1790739809407,"conn":2,"event":"sign_refused","held_ms":0}
+{"t":"2026-09-30T03:43:29.409Z","epoch_ms":1790739809409,"conn":2,"event":"client_closed","after_ms":95}
+{"t":"2026-09-30T03:43:29.415Z","epoch_ms":1790739809415,"conn":3,"event":"client_open"}
+{"t":"2026-09-30T03:43:29.416Z","epoch_ms":1790739809416,"conn":3,"event":"identities","listed":[{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY proxenos: some uses may not be available to this sandbox; why: /run/proxenos/agent-refusal"}]}
+{"t":"2026-09-30T03:43:29.417Z","epoch_ms":1790739809417,"conn":3,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"sshsig","hold_ms":0}
+{"t":"2026-09-30T03:43:29.418Z","epoch_ms":1790739809418,"conn":3,"event":"sign_refused","held_ms":1}
+recipe 6ea9b4a4-17af-4c88-aae6-28c6ba2810ed removed

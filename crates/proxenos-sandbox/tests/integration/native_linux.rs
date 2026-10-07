@@ -157,6 +157,15 @@ async fn build_egress_harness() -> Option<Harness> {
 }
 
 async fn build_harness_inner(with_egress: bool) -> Option<Harness> {
+    build_harness_with(with_egress, None).await
+}
+
+/// [`build_harness_inner`] with an agent sink wired (gortyn/6.2's
+/// container-notice pin needs the `RefusalNotice` the backend hands it).
+async fn build_harness_with(
+    with_egress: bool,
+    agent: Option<Arc<dyn proxenos_sandbox::agent::AgentConnectionSink>>,
+) -> Option<Harness> {
     let tarball = locate_rootfs_tarball()?;
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();
@@ -220,7 +229,7 @@ async fn build_harness_inner(with_egress: bool) -> Option<Harness> {
         egress: egress.clone(),
         egress_socket_path,
         inference: None,
-        agent: None,
+        agent,
         operator_known_hosts: Vec::new(),
         seat_pins: None,
     }));
@@ -1607,4 +1616,211 @@ async fn wall_clock_terminates() {
         "expected WallClockExceeded, got {:?}",
         record.sandbox.termination_reason
     );
+}
+
+// ============================================================
+// gortyn/6.2 P6-9: the container tier's refusal notice, in a REAL container
+// (the privileged tier false-passes on macOS; this runs on the Linux gate).
+// ============================================================
+
+/// An agent sink that records the `RefusalNotice` the backend hands each
+/// sandbox's door — the daemon's door is not under test here, the DELIVERY
+/// is: what the door would publish, the guest must read and never write.
+#[derive(Default)]
+struct NoticeRecordingSink {
+    notices: std::sync::Mutex<Vec<(SandboxId, proxenos_sandbox::agent::RefusalNotice)>>,
+    /// The doors' queues, held open for the sandboxes' lives (nothing dials
+    /// them in this pin).
+    queues: std::sync::Mutex<
+        Vec<tokio::sync::mpsc::Receiver<proxenos_sandbox::agent::BoxedAgentStream>>,
+    >,
+}
+
+impl proxenos_sandbox::agent::AgentConnectionSink for NoticeRecordingSink {
+    fn available(&self, forward_target: Option<&str>) -> bool {
+        forward_target.is_none()
+    }
+
+    fn open(
+        &self,
+        scope: proxenos_sandbox::agent::AgentScope,
+        notice: proxenos_sandbox::agent::RefusalNotice,
+    ) -> proxenos_sandbox::agent::AgentChannelHandle {
+        self.notices.lock().unwrap().push((scope.sandbox, notice));
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        self.queues.lock().unwrap().push(receiver);
+        proxenos_sandbox::agent::AgentChannelHandle::new(
+            sender,
+            tokio_util::sync::CancellationToken::new(),
+        )
+    }
+
+    fn open_forward(
+        &self,
+        _scope: proxenos_sandbox::agent::AgentScope,
+        _forward: proxenos_sandbox::agent::AgentForwardScope,
+    ) -> proxenos_sandbox::agent::AgentChannelHandle {
+        unreachable!("this pin mounts a local agent socket only")
+    }
+}
+
+/// `sh -c <script>` in `sandbox`, returning `(exit code, stdout)`; stderr
+/// is logged (the refused writes' errno is the record's detail).
+async fn sh_in(harness: &Harness, sandbox: SandboxId, script: &str) -> (Option<i32>, String) {
+    let (_user, _session, pass) = issue_sandbox_lifecycle(harness).await;
+    let report = harness
+        .backend
+        .exec_in(
+            pass,
+            sandbox,
+            proxenos_sandbox::ExecCommand {
+                argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                env: vec![],
+                cwd: None,
+                stdin: None,
+                capture_stdout: true,
+                capture_stderr: true,
+                wall_time: Duration::from_secs(10),
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("exec `{script}` in {sandbox}: {e}"));
+    eprintln!(
+        "notice pin: `{script}` in {sandbox} → exit {:?}, stderr {:?}",
+        report.exit_code,
+        String::from_utf8_lossy(report.stderr.as_deref().unwrap_or_default())
+    );
+    (
+        report.exit_code,
+        String::from_utf8(report.stdout.unwrap_or_default()).unwrap(),
+    )
+}
+
+/// P6-9 on the real Linux gate: two container sandboxes with agent mounts
+/// each get their OWN notice (no crossing); the guest reads the line the
+/// door published through the read-only control-directory bind and can
+/// NEVER write it — neither create the file while it is absent (absent =
+/// no refusal yet, Q-G) nor overwrite it once present — and a refused
+/// write leaves the host's file unchanged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_container_notice_is_per_sandbox_readable_and_guest_unwritable() {
+    let _serial = serial_guard().await;
+    if let Some(reason) = should_skip() {
+        eprintln!(
+            "skipping the_container_notice_is_per_sandbox_readable_and_guest_unwritable: {reason}"
+        );
+        return;
+    }
+    let sink = Arc::new(NoticeRecordingSink::default());
+    let Some(harness) = build_harness_with(
+        false,
+        Some(sink.clone() as Arc<dyn proxenos_sandbox::agent::AgentConnectionSink>),
+    )
+    .await
+    else {
+        eprintln!(
+            "skipping the_container_notice_is_per_sandbox_readable_and_guest_unwritable: \
+             no prebuilt rootfs available"
+        );
+        return;
+    };
+    let mut sandboxes = Vec::new();
+    for _ in 0..2 {
+        let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+        let mut spec = fixture_spec();
+        spec.mounts
+            .push(proxenos_sandbox::spec::Mount::AgentSocket {
+                capability_id: Some(CapabilityId(uuid::Uuid::new_v4())),
+                forward_target_device_uuid: None,
+                forward_capability_id: None,
+            });
+        let sandbox = harness
+            .backend
+            .create(
+                pass,
+                spec,
+                user_id,
+                None,
+                session_id,
+                proxenos_sandbox::EgressCapabilities::default(),
+            )
+            .await
+            .expect("an agent-mounted container sandbox creates");
+        sandboxes.push(sandbox.id);
+    }
+    let notice_of = |id: SandboxId| {
+        sink.notices
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(sandbox, _)| *sandbox == id)
+            .map(|(_, notice)| notice.clone())
+            .expect("the backend handed this sandbox's door its notice")
+    };
+    let (a, b) = (sandboxes[0], sandboxes[1]);
+    let path = proxenos_sandbox::agent::AGENT_GUEST_SOCKET.replace(
+        proxenos_sandbox::agent::AGENT_SOCKET_FILENAME,
+        proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME,
+    );
+    assert_eq!(path, "/run/proxenos/agent-refusal");
+    // Let both entrypoints finish their control handshakes.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    // The guest sees its control directory as a READ-ONLY mount — the
+    // boundary the pin is about (landlock's write denial is a second one).
+    let (code, mountinfo) = sh_in(&harness, a, "cat /proc/self/mountinfo").await;
+    assert_eq!(code, Some(0));
+    let options = mountinfo
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .find(|fields| fields.get(4) == Some(&"/run/proxenos"))
+        .and_then(|fields| fields.get(5).map(|options| options.to_string()))
+        .unwrap_or_else(|| panic!("no /run/proxenos mount in {mountinfo}"));
+    assert!(
+        options.split(',').any(|option| option == "ro"),
+        "/run/proxenos must be mounted read-only, got {options}"
+    );
+
+    // Absent until the first refusal, and the guest cannot create it.
+    let (code, _) = sh_in(&harness, b, &format!("test ! -e {path}")).await;
+    assert_eq!(code, Some(0), "no notice before the first refusal");
+    let (code, _) = sh_in(&harness, b, &format!("echo forged > {path}")).await;
+    assert_ne!(code, Some(0), "the guest created its own notice");
+
+    let line_a = "proxenos-agent-refusal/1 at=2026-09-30T01:00:00Z reason=key_not_covered key=- \
+                  timeout_secs=- meaning=\"no grant lets this sandbox use this key; ask your user\"\n";
+    let line_b = "proxenos-agent-refusal/1 at=2026-09-30T01:00:01Z reason=forbidden_type key=- \
+                  timeout_secs=- meaning=\"this agent never adds, removes or locks keys; only \
+                  listing keys and signing are available\"\n";
+    notice_of(a).publish(line_a.into()).await.unwrap();
+    notice_of(b).publish(line_b.into()).await.unwrap();
+    assert_eq!(
+        sh_in(&harness, a, &format!("cat {path}")).await,
+        (Some(0), line_a.into())
+    );
+    assert_eq!(
+        sh_in(&harness, b, &format!("cat {path}")).await,
+        (Some(0), line_b.into())
+    );
+
+    // Present, and still guest-unwritable: overwrite, append, replace.
+    for forge in [
+        format!("echo forged > {path}"),
+        format!("echo forged >> {path}"),
+        format!("echo forged > {path}.new && mv {path}.new {path}"),
+        format!("rm -f {path}"),
+    ] {
+        let (code, _) = sh_in(&harness, a, &forge).await;
+        assert_ne!(code, Some(0), "the guest wrote its notice: {forge}");
+    }
+    assert_eq!(
+        sh_in(&harness, a, &format!("cat {path}")).await,
+        (Some(0), line_a.into())
+    );
+    let host = harness
+        .state_dir
+        .join("sandbox-sockets")
+        .join(a.to_string())
+        .join(proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME);
+    assert_eq!(std::fs::read_to_string(host).unwrap(), line_a);
 }

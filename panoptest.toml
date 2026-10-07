@@ -64,6 +64,27 @@ expect = "pass"
 timeout = "2m"
 description = "selfhost --from latest resolves main's newest green build from commits and push runs, never the (intermittently stale) run listing: it walks past a building, failed, wrong-platform or unregistered HEAD, ignores pull_request runs, dies rather than skipping an API error, binds the attested commit to the resolved one, warns on a diverged running build and refuses a behind one, and verifies provenance before extracting, with a mocked gh"
 
+[suite.selfhost-layout-table]
+cmd = ["tools/selfhost/test-selfhost-layout.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "selfhost stages a Linux bundle's Firecracker VMM in the build's own directory, beside the daemon the service resolves (current -> proxd-<stamp> -> builds/<stamp>/proxd), leaves no copy or alias in bin/, keeps a flat build's bin/firecracker alias for a rollback to it, and prune retires each VMM with its daemon, sourced as a Linux seat against a scratch home"
+
+[suite.selfhost-health-wait-table]
+cmd = ["tools/selfhost/test-selfhost-health-wait.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "selfhost waits up to HEALTH_WAIT_SECS for a restarted proxd to answer /healthz (outlasting a 40 s boot, past the old 15 s and 30 s windows), reports every 5 s with the daemon's colour-stripped last log line, and on a timeout returns 1 with the last 20 lines of the log proxd writes (proxd.out.log on macOS, never launchd's empty proxd.err.log; the user unit's journal on Linux), sourced against a virtual clock"
+
+[suite.selfhost-plist-table]
+cmd = ["tools/selfhost/test-selfhost-plist.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "1m"
+description = "selfhost's macOS LaunchAgent plist sets ExitTimeOut to the INTEGER 50 (launchd's default grace is 5 s, measured; launchd.plist(5) types the key as an integer) and keeps its Label, RunAtLoad, KeepAlive, ProcessType and --state-dir arguments, read with a strict plist parser after write_plist runs for real against a scratch path"
+
 [suite.wave-preview-table]
 cmd = ["tools/fleet/test-wave-preview.sh"]
 parser = "generic"

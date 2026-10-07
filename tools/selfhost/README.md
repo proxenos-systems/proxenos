@@ -64,8 +64,8 @@ enumeration.
   state/                     # persistent: config.toml, store.db, audit, discovery
     config.toml              # http_listen = "127.0.0.1:8645"
   logs/                      # macOS only (launchd StandardOut/ErrorPath)
-    proxd.out.log            # Linux logs to the journal: journalctl --user -u proxenos-dogfood
-    proxd.err.log
+    proxd.out.log            # proxd's log; Linux logs to the journal: journalctl --user -u proxenos-dogfood
+    proxd.err.log            # launchd's stderr file; proxd leaves it empty
 ```
 
 > Namespaced under `~/.proxenos/selfhost/` so it never disturbs sibling files
@@ -289,12 +289,29 @@ The honest posture is "unattested test build, operator-acked":
 matching client, plus the updater from the bundle:
 
 ```
-bin/proxd-<sha>                    the daemon
+bin/builds/<sha>/proxd             the daemon
+bin/builds/<sha>/proxenos-approval the Touch ID approval helper (macOS; gortyn/phase-6)
+bin/builds/<sha>/firecracker       the pinned VMM (Linux bundles since 2026-10-01)
+bin/proxd-<sha> -> builds/<sha>/proxd
 bin/proxd-<sha>.origin             provenance sidecar (origin, attested, run/branch/sha)
 bin/proxenos-test-client-<sha>     the client for THAT daemon
 bin/current -> proxd-<sha>         what the service runs
 bin/test-client -> …-<sha>         moves with `current`, never ahead of it
 bin/selfhost                       the updater, refreshed from the bundle
+```
+
+Each build has its own directory because proxd finds `proxenos-approval`
+beside its own RESOLVED executable (resolved once at startup), so a rollback
+can never pair one build's daemon with another's helper — and the helper's
+file name stays exactly `proxenos-approval`, the name the Touch ID sheet shows
+("proxenos-approval is trying to …"). Installs from before gortyn/6.1 are flat
+`bin/proxd-<sha>` files; both shapes coexist, roll back and prune alike. On
+macOS the seat signs the helper with the same `PROXD_SIGN_ID` as proxd,
+`--identifier proxenos-approval`, no entitlements, and
+`check-approval-helper-macos.sh` refuses anything else. `status` shows whether
+the running build has a helper and whether a factor is enrolled.
+
+```
 
 (gortyn/2.2 follow-up: the bundle now carries a THIRD binary, `proxenos-ssh` —
 the OpenSSH ProxyCommand/KnownHostsCommand client. selfhost stages only `proxd` +
@@ -313,20 +330,19 @@ hook that only works from the directory it was run in.)
 Firecracker guest built from the same commit, and the bundle carries the
 pinned `firecracker` VMM beside it (both since 2026-10-01; older bundles have
 an empty guest and no VMM). `proxd` unpacks the guest into
-`$STATE_DIR/firecracker-guest/` at startup. selfhost stages the VMM the way it
-stages the client:
+`$STATE_DIR/firecracker-guest/` at startup. selfhost stages the VMM in the
+build's own directory, as `bin/builds/<sha>/firecracker`, the way it stages
+the approval helper.
 
-```
-bin/firecracker-<sha>              the VMM that bundle shipped (0755)
-bin/firecracker -> …-<sha>         moves with `current`; absent when the
-                                   current daemon's bundle had no VMM
-```
-
-`proxd` finds it as the `firecracker` beside its resolved executable (`bin/`),
-after `PROXENOS_FIRECRACKER_BINARY` and `$STATE_DIR/config.toml`
-`firecracker_binary`, which still win if set. So a rollback brings back the VMM
-its daemon was pinned against, and `prune` retires it with its daemon. The
-seat's one remaining prerequisite is read-write `/dev/kvm` for its user.
+`proxd` finds it as the `firecracker` beside its resolved executable
+(`bin/builds/<sha>/`), after `PROXENOS_FIRECRACKER_BINARY` and
+`$STATE_DIR/config.toml` `firecracker_binary`, which still win if set. So a
+rollback brings back the VMM its daemon was pinned against, and `prune`
+retires it with its daemon. A flat install from before the build directories
+kept it as `bin/firecracker-<sha>` with a `bin/firecracker` alias that moves
+with `current`; selfhost still maintains that alias for such a build, and a
+daemon in `builds/<sha>/` never reads it. The seat's one remaining
+prerequisite is read-write `/dev/kvm` for its user.
 
 `journalctl --user -u proxenos-dogfood | grep 'micro-VM'` shows `tier
 OFFERED` or the first unmet prerequisite (the binary is probed before the
@@ -355,9 +371,13 @@ a stamped `proxd-<sha>`,
 **smoke-tests it in isolation** (a throwaway port + temp state + memory backend:
 boot, `GET /v1/models`, expect 200 — no inference cost, no collision with the
 running daemon), then repoints `current` and restarts. It **verifies** the live
-daemon on `:8645/healthz`; if the new build is unhealthy it **auto-rolls back** to
-the prior binary. After a successful update, `current != lkg` (you're running an
-unproven build) until you `promote`.
+daemon on `:8645/healthz`, waiting up to 120 s because proxd answers only after
+it has verified the whole audit chain (16 s for 1.25 M entries on an M5 Max,
+2026-10-05), and says every 5 s what the daemon last logged; if the new build is
+not healthy by then it shows the daemon's last 20 log lines and **auto-rolls
+back** to the prior binary. `install` and `rollback` wait the same way. After a
+successful update, `current != lkg` (you're running an unproven build) until you
+`promote`.
 
 **LKG / rollback semantics:** a fresh `update` leaves `current` ahead of `lkg`.
 `promote` moves `lkg` up to the running build once you trust it. `rollback` always

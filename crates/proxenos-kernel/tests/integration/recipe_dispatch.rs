@@ -333,6 +333,106 @@ async fn launch_recipe_over_the_wire() {
     h.shutdown().await;
 }
 
+/// gortyn/phase-6 (P6-18): the DAEMON refuses a `prompt` rung where no
+/// local door could ask — without brokering, or beside a forward target —
+/// and an unknown rung at decode, each `bad_request` with the rule's own
+/// message and nothing registered; a brokered `prompt` recipe registers and
+/// reads back with its rung. The CLI pre-validates with the same rule, so
+/// this is the only place the daemon's half is observed over the wire.
+#[tokio::test]
+async fn register_refuses_an_approval_rung_no_door_could_ask_over_the_wire() {
+    use proxenos_capabilities::AgentApproval;
+    use proxenos_proto::capabilities::AgentApprovalProto;
+
+    let h = Harness::start_with_seams(recipe_seams(None)).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    let register =
+        |req_id: u64, recipe: proxenos_proto::recipes::HarnessRecipeProto| proto::ClientFrame {
+            request_id: req_id,
+            body: Some(proto::client_frame::Body::RegisterRecipe(
+                proto::RegisterRecipeRequest {
+                    capability_id: cap.clone(),
+                    recipe: Some(recipe),
+                },
+            )),
+        };
+
+    let mut unbrokered = recipe("prompt-unbrokered");
+    unbrokered.agent_approval = AgentApproval::Prompt;
+    conn.send(&register(3, recipe_to_proto(&unbrokered)))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 3, error_codes::BAD_REQUEST).await;
+    assert!(
+        msg.contains("agent_approval prompt requires agent_brokering"),
+        "{msg}"
+    );
+
+    let mut forwarding = recipe("prompt-forwarding");
+    forwarding.agent_brokering = true;
+    forwarding.agent_forward_target = Some("6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b".into());
+    forwarding.agent_approval = AgentApproval::Prompt;
+    conn.send(&register(4, recipe_to_proto(&forwarding)))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 4, error_codes::BAD_REQUEST).await;
+    assert!(
+        msg.contains("agent_approval prompt is refused beside agent_forward_target"),
+        "{msg}"
+    );
+
+    let mut unknown = recipe_to_proto(&recipe("rung-unknown"));
+    unknown.agent_approval = 7;
+    conn.send(&register(5, unknown)).await.unwrap();
+    let msg = expect_error(&mut conn, 5, error_codes::BAD_REQUEST).await;
+    assert!(msg.contains("agent_approval is not a known rung"), "{msg}");
+
+    conn.send(&proto::ClientFrame {
+        request_id: 6,
+        body: Some(proto::client_frame::Body::ListRecipes(
+            proto::ListRecipesRequest {
+                capability_id: cap.clone(),
+                include_disabled: true,
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::ListRecipes(l)) => {
+            assert!(l.recipes.is_empty(), "nothing registered")
+        }
+        other => panic!("expected ListRecipes, got {other:?}"),
+    }
+
+    let mut asking = recipe("prompt-brokered");
+    asking.agent_brokering = true;
+    asking.agent_approval = AgentApproval::Prompt;
+    conn.send(&register(7, recipe_to_proto(&asking)))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    conn.send(&get_frame(8, &cap, &recipe_id)).await.unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::GetRecipe(r)) => {
+            let rec = r.recipe.expect("recipe present");
+            assert_eq!(
+                rec.agent_approval,
+                AgentApprovalProto::AgentApprovalPrompt as i32
+            );
+        }
+        other => panic!("expected GetRecipe, got {other:?}"),
+    }
+
+    drop(conn);
+    h.shutdown().await;
+}
+
 /// gortyn/5.1 P5-1a: `RegisterRecipe` — the CLI's `recipe register --ssh`
 /// and the app's save both land here — refuses a malformed fleet-seat row
 /// `bad_request` with the rule's own message, and nothing is registered.

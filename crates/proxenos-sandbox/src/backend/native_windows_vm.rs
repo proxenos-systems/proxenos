@@ -1280,6 +1280,12 @@ impl super::NativeSandboxBackend for NativeWindowsVmBackend {
                 .read()
                 .await
                 .contains_key(&sandbox_id),
+            pending_notices: self
+                .control
+                .pending_notices
+                .read()
+                .await
+                .contains_key(&sandbox_id),
             egress_policy: match &self.egress {
                 Some(egress) => Some(egress.is_registered(sandbox_id).await),
                 None => None,

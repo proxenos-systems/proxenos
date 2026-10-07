@@ -1,0 +1,22 @@
+run 2026-10-05T20:45:01Z
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+────────────
+ Nextest run ID 8453b94d-0de3-422d-9fdc-e20157c7c017 with nextest profile: default
+    Starting 1 test across 2 binaries (527 tests skipped)
+       START [         ] (1/1) proxenos-daemon::bin/proxd approval::live_touch_tests::a_real_touch_signs_one_request_the_enrolled_key_verifies
+
+running 1 test
+helper: /private/tmp/claude-501/-Users-dustin-workspace-proxenos/3c684ade-edfb-4707-81a9-4dbd5e8e716c/scratchpad/s2/from-dmg/Proxenos.app/Contents/MacOS/proxenos-approval sha256:1874e2f2d0d4617de7f2e5da8574958ca6181afff2a6eae1f5ad9d34bd5f9d4f
+factor: /private/tmp/claude-501/-Users-dustin-workspace-proxenos/3c684ade-edfb-4707-81a9-4dbd5e8e716c/scratchpad/s2/bio/factors/macos_secure_enclave.json kind=macos_secure_enclave policy=biometry_current_set fingerprint=sha256:35c9f26d3029d3b69495654236129c06f5dd771e8473aab35b8321b835d94f76
+request: 70726f78656e6f732d617070726f76616c2d76310000000000000000087373682d7369676eef2f7d942e799e79cf474b80059c1b39f4ed09bd16b1c9d0a9b16df53c5b8c83ff4689b76a287859d534067fb159b00b4e7999e1c6c5a3fe6b9d470fe7e6cf49
+sheet: sign a git commit or tag (namespace "git") for sandbox "m6-1-live-touch" (no recipe, id 61616161…) with key SHA256:1ei7…Ac — one signature; this ask uses one use of allowance "m6-1-live-touch"
+readiness: ready after 22.273709ms
+answer: ok after 40.078750292s; signature ecfeca778823287490f8a54a8026159156b44f4437b6ebcfee2f6d7ee7beaba4a671185f4a3a726aacd1cea6788a7ad6fccbd8bbd4b5b5b8bbdd74359a67c946; verify=true; verify(nonce bit flipped)=false
+test approval::live_touch_tests::a_real_touch_signs_one_request_the_enrolled_key_verifies ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 470 filtered out; finished in 40.10s
+
+        PASS [  40.110s] (1/1) proxenos-daemon::bin/proxd approval::live_touch_tests::a_real_touch_signs_one_request_the_enrolled_key_verifies
+────────────
+     Summary [  40.115s] 1 test run: 1 passed, 527 skipped
+exit=0

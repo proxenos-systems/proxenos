@@ -127,3 +127,14 @@ above, for one plane; an unregistered (peer-authored) string is replaced by
   `WhyOp`), `crates/nono/src/diagnostic/codes.rs` (`NonoDiagnosticCode`).
 - `future/0093` — the seeded three-host allow-list, which is the denial an
   operator is most likely to hit first.
+
+## gortyn/phase-6 (2026-10-07): piece 1, for the brokered SSH agent
+
+A sign the brokered agent refuses now reaches the sandbox with its reason. A key whose uses may
+need approval, or may not be available to the sandbox, carries a comment pointing at
+`/run/proxenos/agent-refusal`; that file holds the door's latest refusal as one line of
+registered strings (reason, key, `at=` time) and a fixed per-reason gloss (gortyn/6.2; the
+container's control dir, the VM tiers' latest-value slot). The gortyn/6.5 flagship read it in the
+guest after every refused arm (P6-26's predicate, `results/M6.5-real-fleet.md`). The egress 403
+and the rest of this entry are unchanged. The day also found `query-audit` printing two kinds as
+a length: [`0207`](0207-query-audit-shows-route-decided-and-capability-checked-as-a-length.md).

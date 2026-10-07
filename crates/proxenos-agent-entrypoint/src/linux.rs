@@ -999,7 +999,9 @@ fn daemon_main() -> Result<(), String> {
 /// sees its control-directory bind at, so the stanza's own paths
 /// (`GlobalKnownHostsFile /run/proxenos/known_hosts`, the agent socket)
 /// are byte-identical on every tier. On a VM this is a tmpfs the backend
-/// mounts through the `proxenos.tmpfs.<i>` prelude token.
+/// mounts through the `proxenos.tmpfs.<i>` prelude token. The refusal
+/// notice (tag 18, gortyn/6.2; [`crate::AGENT_REFUSAL_FILENAME`]) lands
+/// here too.
 const CLIENT_FILES_DIR: &str = "/run/proxenos";
 
 /// The main inbound loop. Sequential reads from `stream`; per-exec
@@ -1113,6 +1115,26 @@ fn control_loop(
                     );
                 }
             }
+            Some(ScfBody::AgentRefusalNotice(notice)) => {
+                // gortyn/6.2 (P6-10): the latest agent refusal, as the whole
+                // content of /run/proxenos/agent-refusal. The daemon sends the
+                // newest line whenever it changes; each replaces the file. An
+                // empty line is a fault, not a delivery: nothing is written.
+                // A failure leaves the previous notice in place — the file is
+                // legibility, never a control.
+                if notice.line.is_empty() {
+                    eprintln!("proxenos-agent-entrypoint: empty refusal notice ignored");
+                } else if let Err(e) = publish_run_file(
+                    client_files_dir,
+                    crate::AGENT_REFUSAL_FILENAME,
+                    &notice.line,
+                ) {
+                    eprintln!(
+                        "proxenos-agent-entrypoint: refusal notice NOT written under {}: {e}",
+                        client_files_dir.display()
+                    );
+                }
+            }
             other => {
                 eprintln!("proxenos-agent-entrypoint: unexpected inbound frame: {other:?}");
             }
@@ -1124,32 +1146,104 @@ fn control_loop(
 /// frame: `known_hosts` FIRST, then `ssh_config` — the normative order,
 /// so a partial delivery can never yield a stanza without its trust
 /// store (a stanza alone would point `GlobalKnownHostsFile` at a missing
-/// file). Each file is written to a sibling temp name and renamed into
-/// place at mode 0644 (set explicitly, so PID 1's umask is irrelevant);
-/// the first failure cleans up its temp name and stops the sequence.
-/// Neither file is a secret: fixed text and public host keys.
+/// file). Each file goes through [`publish_run_file`]; the first failure
+/// stops the sequence. Neither file is a secret: fixed text and public
+/// host keys.
 fn write_ssh_client_files(
     dir: &std::path::Path,
     files: &proxenos_proto::sandbox_control::SshClientFiles,
 ) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt as _;
-    for (name, bytes) in [
-        ("known_hosts", &files.known_hosts),
-        ("ssh_config", &files.ssh_config),
-    ] {
-        let target = dir.join(name);
-        let staged = dir.join(format!(".{name}.{}", std::process::id()));
-        let publish = std::fs::write(&staged, bytes)
-            .and_then(|()| {
-                std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o644))
-            })
-            .and_then(|()| std::fs::rename(&staged, &target));
-        if let Err(e) = publish {
+    publish_run_file(dir, "known_hosts", &files.known_hosts)?;
+    publish_run_file(dir, "ssh_config", &files.ssh_config)
+}
+
+/// The ONE writer for every file the daemon publishes into the guest's
+/// `/run/proxenos` over the control channel (gortyn/6.2 P6-10): tag 17's
+/// two SSH client files and tag 18's refusal notice. `name` changes to
+/// exactly `bytes`, at mode 0644, or not at all:
+///
+/// - the bytes go first to a sibling staging name drawn fresh from
+///   `getrandom(2)` — never the predictable `.{name}.{pid}` this replaced —
+///   opened `O_CREAT | O_EXCL | O_NOFOLLOW`, so an entry planted ahead of
+///   the writer (a file, a FIFO, a symlink to anywhere, dangling or not)
+///   is never opened, followed or truncated; an `EEXIST` draws a fresh
+///   name, a bounded number of times;
+/// - the mode is set on the open descriptor (`fchmod`), so PID 1's umask
+///   is irrelevant and no path is resolved twice;
+/// - `rename(2)` replaces whatever entry holds `name`: a symlink there is
+///   replaced, never followed, since rename acts on the entry itself;
+/// - a failure after the staging name exists unlinks it (`unlink(2)`
+///   never follows either); the previous file, if any, is left whole.
+///
+/// Inside a VM every guest process is root and the VM is the boundary
+/// (see `bind_agent_socket`), so this is defence in depth: a planted or
+/// raced name misleads only its planter, and never makes PID 1 write
+/// through a link it did not create.
+pub fn publish_run_file(dir: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    publish_run_file_via(dir, name, bytes, random_suffix)
+}
+
+/// How many fresh staging names [`publish_run_file`] draws before it gives
+/// up. A collision with a random 64-bit name is a planted entry, not luck,
+/// so a handful is generous.
+const STAGING_ATTEMPTS: usize = 4;
+
+/// [`publish_run_file`] with its staging-name source injected, so a test can
+/// plant an entry at the exact name the writer will try first.
+fn publish_run_file_via(
+    dir: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+    mut suffix: impl FnMut() -> Result<String, String>,
+) -> Result<(), String> {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    for _ in 0..STAGING_ATTEMPTS {
+        let staged = dir.join(format!(".{name}.{}", suffix()?));
+        let mut file = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o644)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&staged)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{name}: stage: {e}")),
+        };
+        let written = file
+            .write_all(bytes)
+            .and_then(|()| file.set_permissions(std::fs::Permissions::from_mode(0o644)));
+        drop(file);
+        let published = written.and_then(|()| std::fs::rename(&staged, dir.join(name)));
+        if let Err(e) = published {
             let _ = std::fs::remove_file(&staged);
             return Err(format!("{name}: {e}"));
         }
+        return Ok(());
     }
-    Ok(())
+    Err(format!(
+        "{name}: every one of {STAGING_ATTEMPTS} fresh staging names was already taken"
+    ))
+}
+
+/// 64 bits from `getrandom(2)` as 16 lowercase hex digits: a staging name
+/// nothing in the guest can predict. The syscall is on the in-guest seccomp
+/// allow-list (`SECCOMP_ALLOWLIST`); an `EINTR` is retried.
+fn random_suffix() -> Result<String, String> {
+    let mut buf = [0u8; 8];
+    loop {
+        // SAFETY: `buf` is a live, writable 8-byte buffer for the whole
+        // call, and getrandom(2) writes at most `buf.len()` bytes into it.
+        let n = unsafe { libc::getrandom(buf.as_mut_ptr().cast(), buf.len(), 0) };
+        if usize::try_from(n).is_ok_and(|n| n == buf.len()) {
+            return Ok(buf.iter().map(|b| format!("{b:02x}")).collect());
+        }
+        let e = io::Error::last_os_error();
+        if n < 0 && e.kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return Err(format!("getrandom: {e}"));
+    }
 }
 
 // ============================================================
@@ -3496,6 +3590,245 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["run".to_string()]);
         let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    // ============================================================
+    // gortyn/6.2 P6-10: the ONE hardened writer (`publish_run_file`), which
+    // tag 17's files and tag 18's notice share. Hermetic: a scratch dir
+    // stands in for /run/proxenos, a sibling file for "anything a link
+    // could point at".
+    // ============================================================
+
+    /// `(the scratch dir, a victim OUTSIDE it holding known bytes)`.
+    fn run_dir_with_victim(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let parent = scratch_dir(tag);
+        let dir = parent.join("run");
+        std::fs::create_dir(&dir).unwrap();
+        let victim = parent.join("victim");
+        std::fs::write(&victim, b"precious").unwrap();
+        (dir, victim)
+    }
+
+    fn assert_regular_0644(path: &std::path::Path, want: &[u8]) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let meta = std::fs::symlink_metadata(path).unwrap();
+        assert!(
+            meta.file_type().is_file(),
+            "{} must be a regular file, not {:?}",
+            path.display(),
+            meta.file_type()
+        );
+        assert_eq!(
+            meta.permissions().mode() & 0o777,
+            0o644,
+            "{}",
+            path.display()
+        );
+        assert_eq!(std::fs::read(path).unwrap(), want, "{}", path.display());
+    }
+
+    /// A symlink planted at the FINAL name is replaced by the published
+    /// file, never written through: `rename(2)` acts on the entry. Pinned
+    /// for every name the daemon publishes (tag 17's two, tag 18's one).
+    /// The splice that replaces the rename with a write to the final path
+    /// turns this red (the victim is overwritten).
+    #[test]
+    fn publish_run_file_replaces_a_symlink_at_the_final_name_never_following_it() {
+        for name in ["agent-refusal", "known_hosts", "ssh_config"] {
+            let (dir, victim) = run_dir_with_victim(&format!("final-{name}"));
+            std::os::unix::fs::symlink(&victim, dir.join(name)).unwrap();
+            publish_run_file(&dir, name, b"published\n").unwrap();
+            assert_regular_0644(&dir.join(name), b"published\n");
+            assert_eq!(std::fs::read(&victim).unwrap(), b"precious", "{name}");
+            assert!(dot_names(&dir).is_empty(), "{name}: {:?}", dot_names(&dir));
+            let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+        }
+    }
+
+    /// An entry planted at the STAGING name the writer draws is never
+    /// opened: `O_CREAT | O_EXCL | O_NOFOLLOW` refuses it, the writer draws
+    /// a fresh name, and the planted entry — a symlink to the victim, a
+    /// dangling one, a regular file — is left exactly as it was. When every
+    /// name drawn is taken the publish fails and the final name is never
+    /// created. Dropping `O_EXCL` for `create + truncate` (with or without
+    /// `O_NOFOLLOW`) turns this red.
+    #[test]
+    fn publish_run_file_never_opens_an_entry_planted_at_its_staging_name() {
+        let (dir, victim) = run_dir_with_victim("staged");
+        let planted = dir.join(".agent-refusal.planted");
+        let dangling = dir.join(".agent-refusal.dangling");
+        let squatter = dir.join(".agent-refusal.squatter");
+        std::os::unix::fs::symlink(&victim, &planted).unwrap();
+        std::os::unix::fs::symlink(dir.join("nowhere"), &dangling).unwrap();
+        std::fs::write(&squatter, b"squatted").unwrap();
+
+        let mut drawn = ["planted", "dangling", "squatter", "fresh"].into_iter();
+        publish_run_file_via(&dir, "agent-refusal", b"line\n", || {
+            Ok(drawn.next().unwrap().to_owned())
+        })
+        .unwrap();
+        assert_regular_0644(&dir.join("agent-refusal"), b"line\n");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+        assert_eq!(std::fs::read_link(&planted).unwrap(), victim);
+        assert!(
+            !dir.join("nowhere").exists(),
+            "the dangling link was followed"
+        );
+        assert_eq!(std::fs::read(&squatter).unwrap(), b"squatted");
+
+        // Every name taken: a bounded refusal, the final name untouched.
+        let mut again = std::iter::repeat("planted");
+        let refused = publish_run_file_via(&dir, "agent-refusal", b"other\n", || {
+            Ok(again.next().unwrap().to_owned())
+        })
+        .unwrap_err();
+        assert!(refused.contains("already taken"), "{refused}");
+        assert_regular_0644(&dir.join("agent-refusal"), b"line\n");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// The staging names come from `getrandom(2)`: sixteen lowercase hex
+    /// digits, fresh on every draw — never the old `.{name}.{pid}`, which
+    /// anything in the guest could predict and pre-plant.
+    #[test]
+    fn random_suffix_is_sixteen_hex_digits_and_fresh_each_draw() {
+        let draws: std::collections::HashSet<String> =
+            (0..64).map(|_| random_suffix().unwrap()).collect();
+        assert_eq!(draws.len(), 64, "64 draws of 64 bits never collide");
+        for draw in &draws {
+            assert_eq!(draw.len(), 16, "{draw}");
+            assert!(
+                draw.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                "{draw}"
+            );
+            assert_ne!(draw, &std::process::id().to_string());
+        }
+    }
+
+    fn refusal_notice_frame(line: &[u8]) -> proxenos_proto::sandbox_control::SandboxControlFrame {
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(Body::AgentRefusalNotice(
+                proxenos_proto::sandbox_control::AgentRefusalNotice {
+                    line: line.to_vec(),
+                },
+            )),
+        }
+    }
+
+    /// gortyn/6.2 P6-10, frame → file: a tag-18 frame's bytes land as
+    /// `agent-refusal` at 0644 through the shared writer, a later frame
+    /// replaces them (the newest wins), an EMPTY line is a fault that
+    /// writes nothing and leaves the previous notice, and a symlink planted
+    /// at the name is replaced, never followed. The loop keeps serving.
+    #[test]
+    fn refusal_notice_frames_install_the_latest_line_and_ignore_an_empty_one() {
+        let (dir, victim) = run_dir_with_victim("notice");
+        std::os::unix::fs::symlink(&victim, dir.join(crate::AGENT_REFUSAL_FILENAME)).unwrap();
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        let first = b"proxenos-agent-refusal/1 at=2026-09-29T17:04:31Z reason=a\n";
+        let second = b"proxenos-agent-refusal/1 at=2026-09-29T17:04:32Z reason=b\n";
+        send_framed(&mut daemon, &refusal_notice_frame(first)).unwrap();
+        send_framed(&mut daemon, &refusal_notice_frame(second)).unwrap();
+        send_framed(&mut daemon, &refusal_notice_frame(b"")).unwrap();
+        assert_loop_still_serves(&mut daemon, loop_thread);
+
+        assert_regular_0644(&dir.join(crate::AGENT_REFUSAL_FILENAME), second);
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+        assert!(dot_names(&dir).is_empty(), "{:?}", dot_names(&dir));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    /// The writer's syscalls stay inside the in-guest allow-list the
+    /// entrypoint arms on ITSELF on the Firecracker tier (`run`, the
+    /// `proxenos.seccomp=allowlist` token): tag 17's files moved onto this
+    /// writer at gortyn/6.2, so a stray syscall here (`fsync`, `statx`, …)
+    /// would silently break them in that guest once its rootdisk carries
+    /// this build. Arming jails the caller, so the proof runs in a forked
+    /// child (the `clone3_returns_enosys_after_arming` precedent): NO_NEW_PRIVS,
+    /// the full allow-list, then one publish; the child's exit code is the
+    /// verdict, and the parent reads the file it wrote. x86_64 only, like the
+    /// filter (the Firecracker tier's arch).
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn publish_run_file_works_under_the_armed_in_guest_allowlist() {
+        let dir = scratch_dir("seccomp");
+        // SAFETY: fork() from the test thread; the child only arms the
+        // filter, runs the writer and `_exit`s — it never returns into the
+        // test harness. glibc's malloc is fork-safe for the child's
+        // allocations (the writer formats a staging name).
+        match unsafe { libc::fork() } {
+            0 => {
+                let code = if crate::seccomp_filter::set_no_new_privs().is_err()
+                    || crate::seccomp_filter::apply_allowlist().is_err()
+                {
+                    70
+                } else {
+                    match publish_run_file(&dir, crate::AGENT_REFUSAL_FILENAME, b"jailed\n") {
+                        Ok(()) => 0,
+                        Err(_) => 71,
+                    }
+                };
+                // SAFETY: async-signal-safe process exit.
+                unsafe { libc::_exit(code) };
+            }
+            -1 => panic!("fork failed: {}", io::Error::last_os_error()),
+            pid => {
+                let mut status = 0;
+                // SAFETY: waitpid on our own child with a valid status pointer.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                assert!(libc::WIFEXITED(status), "the jailed child was killed");
+                assert_eq!(
+                    libc::WEXITSTATUS(status),
+                    0,
+                    "70 = the filter did not arm; 71 = the writer used a syscall off the allow-list"
+                );
+                assert_regular_0644(&dir.join(crate::AGENT_REFUSAL_FILENAME), b"jailed\n");
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+
+    /// The compatibility rule an entrypoint that PREDATES a tag relies on
+    /// (P6-10: "an entrypoint that predates tag 18 logs and ignores it"):
+    /// a frame whose `body` tag this build does not know decodes to no body,
+    /// is logged, and the loop keeps serving the frames after it. Tag 99
+    /// stands in for any future tag, exactly as 18 was for older builds.
+    #[test]
+    fn a_frame_with_an_unknown_tag_is_logged_and_the_loop_keeps_serving() {
+        let dir = scratch_dir("unknown-tag");
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        // `SandboxControlFrame { 99: bytes "x" }`, hand-encoded: key
+        // (99 << 3) | 2 = 794 = varint 0x9a 0x06, then length 1 and "x".
+        let unknown: &[u8] = &[0x9a, 0x06, 0x01, b'x'];
+        let len = u32::try_from(unknown.len()).unwrap().to_be_bytes();
+        daemon.write_all(&len).unwrap();
+        daemon.write_all(unknown).unwrap();
+        assert_loop_still_serves(&mut daemon, loop_thread);
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Tag 17 rides the shared writer end to end: a symlink planted at
+    /// `known_hosts` (and at the old predictable staging name) is replaced
+    /// or ignored, never followed, and the stanza still lands after it.
+    #[test]
+    fn ssh_client_files_frame_never_follows_a_planted_link() {
+        let (dir, victim) = run_dir_with_victim("files-link");
+        std::os::unix::fs::symlink(&victim, dir.join("known_hosts")).unwrap();
+        let old_staging = dir.join(format!(".ssh_config.{}", std::process::id()));
+        std::os::unix::fs::symlink(&victim, &old_staging).unwrap();
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        send_framed(&mut daemon, &client_files_frame(b"Host *\n", b"trust\n")).unwrap();
+        assert_loop_still_serves(&mut daemon, loop_thread);
+
+        assert_regular_0644(&dir.join("known_hosts"), b"trust\n");
+        assert_regular_0644(&dir.join("ssh_config"), b"Host *\n");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+        assert_eq!(std::fs::read_link(&old_staging).unwrap(), victim);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     /// A stale name at the socket path (a regular file here; a previous

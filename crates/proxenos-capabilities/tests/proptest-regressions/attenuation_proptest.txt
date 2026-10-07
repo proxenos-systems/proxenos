@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 5f8c0fc7fb5bc5219d247acca5cfa187915bc3cae7f597f88f41a66a32a3ff2d # shrinks to parent = [], child = ["6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b"]
 cc dd994203099dbd5e9be8191367b56cf465dab70cf1f8d51a801169af9aa3ec7c # shrinks to parent = [], child = []
+cc a6c4aa63d4f1a4d305d24bbe2a352cc6507fa4969d45ca8e979a17c4d3e97985 # shrinks to a = Deny, b = Deny, c = Deny

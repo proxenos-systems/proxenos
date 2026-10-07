@@ -85,14 +85,14 @@ fn binding_from(class: &str, input: &serde_json::Value) -> Binding {
 /// Every card's binding input encodes under the production codec — legal
 /// and canonical, exactly what `encode_binding` enforces at mint — and the
 /// fixture keeps the structural coverage the phone consumer relies on
-/// (five cards; both cadence forms), so an emptied or trimmed fixture
+/// (six cards; both cadence forms), so an emptied or trimmed fixture
 /// cannot pass silently.
 #[test]
 fn the_render_fixture_inputs_are_legal_canonical_bindings() {
     let fixture = fixture();
 
     let cards = fixture["cards"].as_array().expect("cards");
-    assert_eq!(cards.len(), 5, "the committed coverage: five cards");
+    assert_eq!(cards.len(), 6, "the committed coverage: six cards");
     for card in cards {
         let name = card["name"].as_str().expect("card name");
         let record = &card["record"];

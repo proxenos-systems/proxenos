@@ -314,11 +314,21 @@ pub(crate) fn ssh_dial_error_wire_code(err: &SshDialError, target: &str) -> (&'s
 }
 
 /// A target's refusal reason as the door relays it: byte-exact iff it is one
-/// of the registered `grant.denied` reasons (`GRANT_DENIAL_REASONS` — the
-/// twelve `DenyReason::as_str` strings, the vocabulary future/0096 asks to
-/// surface), else the project-authored [`UNREGISTERED_REFUSAL_REASON`].
+/// of the registered `grant.denied` reasons (`GRANT_DENIAL_REASONS`, the
+/// vocabulary future/0096 asks to surface) that a target can honestly author,
+/// else the project-authored [`UNREGISTERED_REFUSAL_REASON`].
+///
+/// The four approval outcomes are NOT relayed (`LOCAL_ONLY_REASONS`,
+/// gortyn/phase-6): only an ask on a seat's own local agent door writes one,
+/// and an `ssh-admission` verdict never asks (PRD decision 7), so a target that
+/// answers a dial with `approval_declined` is lying or skewed — and printed in
+/// the operator's terminal it would read as a human's decision. The same ONE
+/// list the agent relay gate refuses, so the two relays cannot drift; what
+/// remains relayable is gortyn/1.1's twelve.
 pub(crate) fn relayable_deny_reason(reason: &str) -> &str {
-    if proxenos_audit::GRANT_DENIAL_REASONS.contains(&reason) {
+    if proxenos_audit::GRANT_DENIAL_REASONS.contains(&reason)
+        && !proxenos_audit::LOCAL_ONLY_REASONS.contains(&reason)
+    {
         reason
     } else {
         UNREGISTERED_REFUSAL_REASON
@@ -464,6 +474,14 @@ mod tests {
                 error_codes::PERMISSION_DENIED,
                 format!("target {TARGET} refused the ssh dial: unregistered_refusal_reason"),
             ),
+            // gortyn/phase-6: a registered reason no target can honestly
+            // author (admission never asks a human) reads as the fixed token,
+            // never as "a human declined" in the operator's terminal.
+            (
+                E::Refused("approval_declined".into()),
+                error_codes::PERMISSION_DENIED,
+                format!("target {TARGET} refused the ssh dial: unregistered_refusal_reason"),
+            ),
             (
                 E::Protocol("empty ssh decision".into()),
                 error_codes::INTERNAL,
@@ -475,13 +493,44 @@ mod tests {
         }
     }
 
-    /// Every registered denial reason relays byte-exact; anything else is
+    /// Every registered denial reason a target can author relays byte-exact;
+    /// the four local-only approval outcomes and anything unregistered are
     /// replaced by the project-authored token.
     #[test]
     fn refused_reason_relay_is_registry_gated() {
         for reason in proxenos_audit::GRANT_DENIAL_REASONS {
-            assert_eq!(relayable_deny_reason(reason), *reason);
+            if proxenos_audit::LOCAL_ONLY_REASONS.contains(reason) {
+                assert_eq!(
+                    relayable_deny_reason(reason),
+                    UNREGISTERED_REFUSAL_REASON,
+                    "{reason} is local-only: no target can honestly author it"
+                );
+            } else {
+                assert_eq!(relayable_deny_reason(reason), *reason);
+            }
         }
+        // gortyn/phase-6, spelled out: registered, and never relayed from a
+        // target — so exactly gortyn/1.1's twelve still relay.
+        for local_only in [
+            "approval_timeout",
+            "approval_declined",
+            "approval_failed",
+            "approval_withdrawn",
+        ] {
+            assert!(proxenos_audit::GRANT_DENIAL_REASONS.contains(&local_only));
+            assert_eq!(
+                relayable_deny_reason(local_only),
+                UNREGISTERED_REFUSAL_REASON
+            );
+        }
+        assert_eq!(
+            proxenos_audit::GRANT_DENIAL_REASONS
+                .iter()
+                .filter(|r| relayable_deny_reason(r) == **r)
+                .count(),
+            12,
+            "the relay accepts gortyn/1.1's twelve and nothing a target cannot author"
+        );
         for foreign in [
             "",
             "NO_MATCHING_GRANT",

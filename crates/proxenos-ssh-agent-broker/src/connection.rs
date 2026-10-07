@@ -54,7 +54,7 @@ use crate::message::{
     parse_extension, query_response, reply, success,
 };
 use crate::session_bind::ConnectionState;
-use crate::tbs::{parse_sign_request, parse_tbs};
+use crate::tbs::{SignRequest, parse_sign_request, parse_tbs};
 use crate::verdict::SignContext;
 
 /// How one request was answered.
@@ -221,7 +221,7 @@ impl Connection {
     /// # use proxenos_ssh_agent_broker::connection::Connection;
     /// # use proxenos_ssh_agent_broker::identities::Coverage;
     /// let mut conn = Connection::new();
-    /// let coverage = Coverage { keys: &[], advisory: false };
+    /// let coverage = Coverage { keys: &[], advisory: false, approval: None };
     /// let first = conn.next(&coverage).unwrap();
     /// let second = conn.next(&coverage).unwrap(); // second &mut borrow
     /// drop(first);
@@ -233,7 +233,7 @@ impl Connection {
     /// # use proxenos_ssh_agent_broker::connection::Connection;
     /// # use proxenos_ssh_agent_broker::identities::Coverage;
     /// let mut conn = Connection::new();
-    /// let coverage = Coverage { keys: &[], advisory: false };
+    /// let coverage = Coverage { keys: &[], advisory: false, approval: None };
     /// assert!(conn.next(&coverage).unwrap().is_none());
     /// assert!(conn.next(&coverage).unwrap().is_none());
     /// ```
@@ -541,6 +541,15 @@ impl<'c> SignPending<'c> {
     /// `context().sign_kind()` to build the grant operation.
     pub fn context(&self) -> &SignContext {
         &self.record.as_ref().expect("whole until resolved").context
+    }
+
+    /// The request's three fields exactly as [`Self::allow`] will forward
+    /// them — re-split from the SAME frame, so what an approval signs over is
+    /// the forwarded frame (gortyn/phase-6, P6-2): the key blob, the data and
+    /// the flags, RSA's 2 and 4 included.
+    pub fn request(&self) -> SignRequest<'_> {
+        parse_sign_request(self.frame.payload())
+            .expect("the request split once at dispatch, so it splits again")
     }
 
     fn take(&mut self) -> (&'c mut Connection, SignRecord) {

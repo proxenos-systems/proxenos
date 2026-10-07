@@ -84,6 +84,33 @@ pub struct FileConfig {
     /// Compiled unconditionally for the same reason `[mesh]` is: pure serde, so
     /// `deny_unknown_fields` never bricks a cross-build config.
     pub grants: Option<GrantsFileConfig>,
+    /// The runtime-approval table (gortyn/phase-6, decision 6). FILE-only —
+    /// no flag, no env — like `[mesh]` and `[grants]`, and like `[grants]`
+    /// **table presence is not enablement**: nothing asks unless a factor is
+    /// enrolled and a sandbox holds a `prompt` capability. Parsed and validated
+    /// on EVERY platform and never refused for platform (a config shared across
+    /// seats must not brick a Linux seat, review F12 — the `[mesh]` refusal on a
+    /// mesh-less build is the contrast); inert where no factor exists.
+    pub approval: Option<ApprovalFileConfig>,
+}
+
+/// The `[approval]` table shape (gortyn/phase-6). Every key optional.
+///
+/// `timeout_secs` is read as a raw TOML value rather than a `u64` so that
+/// EVERY out-of-set value — a string, a float, a negative — refuses with the
+/// same message naming the key and the allowed set
+/// (`crate::approval::Settings::resolve`), instead of a serde type error that
+/// names neither the set nor the fix.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalFileConfig {
+    /// How long an ask waits for an answer, from enqueue, in seconds: one of
+    /// `crate::approval::TIMEOUT_SECS_SET` ({15, 30, 60, 90}); default 30. The
+    /// set is enumerated so a fat-fingered value cannot become a ten-minute
+    /// hold, and 90 is the longest wait a `userauth` login is measured to
+    /// survive (O8; every measured server drops a pending sign ~120 s after
+    /// connect).
+    pub timeout_secs: Option<toml::Value>,
 }
 
 /// The `[grants]` table shape (gortyn/1.1). Every key optional.
@@ -784,6 +811,9 @@ pub struct ResolvedLaunchDefaults {
     /// reads the posture out of it, and an absent table resolves exactly as
     /// `enforce = "off"`.
     pub grants: Option<GrantsFileConfig>,
+    /// File-only: the `[approval]` table, passed through verbatim and resolved
+    /// by `crate::approval::Settings::resolve`.
+    pub approval: Option<ApprovalFileConfig>,
 }
 
 /// Unset seat ⇒ remove any door socket an earlier run left behind
@@ -980,6 +1010,7 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
         firecracker_binary: file.firecracker_binary,
         mesh: file.mesh,
         grants: file.grants,
+        approval: file.approval,
     }
 }
 
@@ -1009,7 +1040,8 @@ pub fn resolve_firecracker_binary(
 
 /// A `firecracker` file in the running executable's directory, if one exists.
 /// `current_exe` is the resolved path, so for selfhost's `bin/current`
-/// symlink this is `bin/`, where selfhost links the stamped VMM.
+/// (`current -> proxd-<sha> -> builds/<sha>/proxd`) this is `bin/builds/<sha>/`,
+/// where selfhost stages the bundle's VMM.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn firecracker_beside_exe() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -1042,6 +1074,7 @@ mod tests {
             firecracker_binary: None,
             mesh: None,
             grants: None,
+            approval: None,
         }
     }
 

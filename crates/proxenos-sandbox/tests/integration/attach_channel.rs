@@ -82,7 +82,7 @@ async fn harness() -> Harness {
     let daemon_conn = proxenos_ipc::Connection::from_uds_server(daemon_side).unwrap();
     let guest = proxenos_ipc::Connection::from_uds_server(guest_side).unwrap();
 
-    let channel = LiveControlChannel::spawn(sandbox_id, daemon_conn);
+    let channel = LiveControlChannel::spawn(sandbox_id, daemon_conn, None);
     Harness {
         _tmp: tmp,
         audit,

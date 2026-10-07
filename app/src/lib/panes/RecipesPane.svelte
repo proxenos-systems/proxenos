@@ -218,6 +218,10 @@
       // is P4-47; the field is here so an app-side save round-trips a target
       // set elsewhere instead of clearing it.
       agent_forward_target: null,
+      // gortyn/phase-6: a new recipe never asks a human. There is no editor
+      // input for this; the field is here so an app-side save round-trips a
+      // `prompt` set elsewhere instead of narrowing it.
+      agent_approval: "deny",
       endpoint_config: {
         base_url: "proxenos://broker",
         api_flavor: "anthropic",
@@ -229,12 +233,15 @@
     };
   }
 
-  /// Turning brokering off leaves no socket to forward, and the daemon
-  /// refuses a recipe that names a target without it — so the target goes
-  /// with the checkbox rather than becoming a save-time error the operator
-  /// cannot see the cause of.
+  /// Turning brokering off leaves no socket to forward and no door to ask
+  /// through, and the daemon refuses a recipe that names a target, or the
+  /// `prompt` rung, without it — so both go with the checkbox rather than
+  /// becoming a save-time error the operator cannot see the cause of.
   function onBrokeringChange() {
-    if (editing && !editing.agent_brokering) editing.agent_forward_target = null;
+    if (editing && !editing.agent_brokering) {
+      editing.agent_forward_target = null;
+      editing.agent_approval = "deny";
+    }
   }
 
   /// An emptied box means "this computer's own agent", which is `null`, not

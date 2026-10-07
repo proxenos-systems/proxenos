@@ -81,6 +81,8 @@ mod g1;
 #[cfg(feature = "mesh")]
 mod g1_macos;
 #[cfg(feature = "mesh")]
+mod notice;
+#[cfg(feature = "mesh")]
 mod probes;
 #[cfg(feature = "mesh")]
 mod rig;

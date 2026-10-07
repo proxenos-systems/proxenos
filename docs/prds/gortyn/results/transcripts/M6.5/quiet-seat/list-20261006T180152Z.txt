@@ -1,0 +1,66 @@
+# quiet-seat listing 2026-10-06T18:01:52Z (list only; nothing paused)
+
+## running sandboxes (test-client sandbox list)
+[]
+
+## LaunchAgents (~/Library/LaunchAgents) and their launchctl state
+com.dustin.vllm-mgr                              state=running      prog=/Users/dustin/workspace/vllm-mgr/vllm-mgr
+com.valvesoftware.steamclean                     state=not          prog=/Users/dustin/Library/Application Support/Steam/SteamApps/steamclean
+systems.proxenos.dogfood                         state=running      prog=/Users/dustin/.proxenos/selfhost/bin/current
+
+## crontab
+crontab: no crontab for dustin
+
+## processes that talk to proxd or launch sandboxes
+ 1451     1 Thu Oct  1 01:11:18 2026     /Users/dustin/workspace/vllm-mgr/vllm-mgr
+11732 11725 Mon Oct  5 15:25:07 2026     omlx-server       
+24418     1 Fri Oct  2 11:17:26 2026     /Users/dustin/.local/share/uv/tools/open-webui/bin/python /Users/dustin/.local/bin/open-webui serve --host 127.0.0.1 --port 8080
+24502 24418 Fri Oct  2 11:17:31 2026     /Users/dustin/.local/share/uv/tools/open-webui/bin/python -c from multiprocessing.resource_tracker import main;main(25)
+40150     1 Mon Oct  5 16:34:20 2026     /Users/dustin/.codex/packages/app-server-daemon/releases/0.160.1-aarch64-apple-darwin/bin/codex app-server --listen unix:// --managed-daemon
+40628 40150 Mon Oct  5 16:34:41 2026     /Users/dustin/.codex/packages/app-server-daemon/releases/0.160.1-aarch64-apple-darwin/bin/codex-code-mode-host
+45529     1 Sun Oct  4 12:09:16 2026     /Users/dustin/.proxenos/selfhost/bin/Proxenos.app/Contents/MacOS/proxenos-app
+66080     1 Thu Oct  1 22:21:57 2026     /Users/dustin/.codex/packages/app-server-daemon/releases/0.160.1-aarch64-apple-darwin/bin/codex app-server daemon pid-update-loop
+98508     1 Mon Oct  5 20:30:45 2026     /Users/dustin/.proxenos/selfhost/bin/current --state-dir /Users/dustin/.proxenos/selfhost/state
+99971     1 Mon Oct  5 20:30:59 2026     /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh
+99982     1 Mon Oct  5 20:30:59 2026     ssh: /Users/dustin/.ssh/vllm-mgr-8429fe03eb410998d36f2053732a0b1b0e114dda [mux]                 
+62118  8334 Tue Oct  6 10:46:28 2026     claude
+83220 80247 Mon Oct  5 20:20:01 2026     claude
+
+## unix-socket peers of proxd (lsof)
+proxd unix fds:        6
+
+## audit producers since the 23:31Z startup (session.opened by client_name; hourly)
+  15 2026-10-05T23Z proxenos-ssh 0.26.0
+   3 2026-10-05T23Z proxenos-test-client 0.28.2
+   1 2026-10-06T00Z proxenos-test-client 0.28.2
+  45 2026-10-06T01Z proxenos-ssh 0.26.0
+   2 2026-10-06T01Z proxenos-test-client 0.28.2
+  30 2026-10-06T02Z proxenos-test-client 0.28.2
+  45 2026-10-06T03Z proxenos-ssh 0.26.0
+  79 2026-10-06T03Z proxenos-test-client 0.28.2
+   1 2026-10-06T17Z proxenos-test-client 0.28.2
+   3 2026-10-06T18Z proxenos-test-client 0.28.2
+
+## sandbox/agent/grant/recipe activity since the 23:31Z startup (by kind)
+  62 agent.connection_closed
+ 146 agent.request
+  25 grant.allowed
+  34 grant.denied
+   3 grant.posture_resolved
+   4 grant.set_aging
+   4 grant.set_installed
+   4 mesh.a2a_requested
+   4 mesh.snapshot_installed
+  49 network.connection_allowed
+  59 network.connection_attempted
+  49 network.connection_closed
+  10 network.connection_denied
+  12 recipe.launched
+   2 recipe.registered
+   7 route.decided
+  12 sandbox.created
+  11 sandbox.destroyed
+  28 sandbox.exec_completed
+  29 sandbox.exec_started
+   1 sandbox.orphan_reconciled
+  24 ssh.stream_closed

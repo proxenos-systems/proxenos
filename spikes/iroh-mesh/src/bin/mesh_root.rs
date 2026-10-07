@@ -48,12 +48,15 @@
 //! only with `--grants-none`: grants name seats, and a transition
 //! ceremony's seats are all `new`.
 
+use iroh_mesh_spike::allowance::{
+    AllowanceCommand, manifest_json, new_allowance, parse_allowance_args, reissue,
+};
 use iroh_mesh_spike::ceremony::{
     ceremony_request_v5, installed_members, petname_error, resolve_existing, transition_new_entries,
 };
 use iroh_mesh_spike::grants::{
-    GrantsBlock, check_seats_in_existing, enforce_narrow_only, installed_grant_records,
-    parse_grants_manifest,
+    GrantsBlock, GrantsManifest, check_seats_in_existing, enforce_narrow_only,
+    installed_grant_records, parse_grants_manifest,
 };
 use iroh_mesh_spike::m24::uuid_v4;
 use iroh_mesh_spike::snapshot::{ArtifactsDir, hex_encode, save_signed_snapshot};
@@ -74,6 +77,17 @@ fn usage() -> ! {
          (--transition | [--existing <uuid>]... [--new <petname>]... [--artifacts <dir>])\n\
          (--grants <grants.json> (--installed-grants <grant-set.bin> | --no-installed-grants)\n\
           | --grants-none)\n\
+       mesh-root allowance new --grants <grants.json> --out <file>\n\
+         --id <id> --seat <uuid> --subject-user <uuid>\n\
+         --not-before <unix> --expires-at <unix>\n\
+         --key <SHA256:...>... --kind <userauth|sshsig>...\n\
+         [--user <name>... | --any-user]\n\
+         [--dest-hostkey <SHA256:...>... | --any-destination] [--allow-unbound-destination]\n\
+         [--namespace <namespace>...] [--allow-self-requester] [--requester <uuid>...]\n\
+         (--unlimited | --uses <n>)\n\
+       mesh-root allowance reissue <old-id> --id <new-id> --grants <grants.json>\n\
+         --installed-grants <grant-set.bin> --out <file>\n\
+         [--not-before <unix> --expires-at <unix>] [--unlimited | --uses <n>]\n\
          \n\
          provision emits into <dir>: root-pub.sec1, <name>.secret + <name>.endpoint-id +\n\
          <name>.capability.key + <name>.capability.pub per device (strangers get\n\
@@ -102,7 +116,27 @@ fn usage() -> ! {
          <grant-set.bin> (seq + the narrow-only parents read structurally) or\n\
          --no-installed-grants (the bootstrap ceremony). An existing --out\n\
          file is preserved byte-identical (the on-device replay check\n\
-         re-imports that exact artifact)."
+         re-imports that exact artifact).\n\
+         \n\
+         allowance new adds one allowance to the manifest: an ssh-signing\n\
+         record marked human_in_loop, so every use waits for a human approval\n\
+         at the seat (today: Touch ID on a Mac). Its budget is stated, never\n\
+         defaulted: --unlimited (no cap; every ask still waits for a touch) or\n\
+         --uses <n> (each ask spends one use, answered or not). The other\n\
+         flags are the ssh-signing binding's fields: --key and --kind always;\n\
+         for userauth, --user or --any-user and a destination (--dest-hostkey,\n\
+         --any-destination or --allow-unbound-destination); for sshsig,\n\
+         --namespace; and who may request a signature, --allow-self-requester\n\
+         (this seat) and/or --requester <uuid> (a peer seat).\n\
+         allowance reissue copies an INSTALLED record (read from\n\
+         --installed-grants) under the new id you name, omitting the old id;\n\
+         only the window and the budget may change, and each is kept when not\n\
+         stated. It refuses an old id that is not installed, a new id that is\n\
+         installed or already in the manifest (a grant id is never reused),\n\
+         and a manifest that edits the old record. The phone shows the pair as\n\
+         one REISSUED card. Both write the edited manifest to --out, never\n\
+         overwriting a file, and change nothing else: compose the ceremony\n\
+         from it with compose-request --grants <out>, which checks it again."
     );
     std::process::exit(2);
 }
@@ -519,8 +553,83 @@ fn main() -> anyhow::Result<()> {
     match argv.next().as_deref() {
         Some("provision") => provision(parse_provision_args(argv)),
         Some("compose-request") => compose_request(parse_compose_args(argv)),
+        Some("allowance") => allowance(argv),
         _ => usage(),
     }
+}
+
+/// `allowance new` / `allowance reissue`: edit the grants manifest
+/// (`iroh_mesh_spike::allowance`), write it to `--out`, and say what changed.
+fn allowance(argv: std::env::Args) -> anyhow::Result<()> {
+    let command = parse_allowance_args(argv).unwrap_or_else(|reason| {
+        eprintln!("mesh-root allowance: {reason}");
+        usage()
+    });
+    let budget = |use_count: Option<u32>| match use_count {
+        Some(n) => format!("{n} uses"),
+        None => "unlimited".to_string(),
+    };
+    match command {
+        AllowanceCommand::New(a) => {
+            let edited = new_allowance(&read_manifest(&a.grants)?, &a)?;
+            write_manifest(&a.out, &edited)?;
+            println!(
+                "allowance {:?}: ssh-signing, human in loop, {}, window {} → {}; wrote {} \
+                 ({} record(s)) — compose the ceremony with compose-request --grants {}",
+                a.id,
+                budget(a.budget.use_count()),
+                a.not_before_unix,
+                a.expires_at_unix,
+                a.out.display(),
+                edited.records.len(),
+                a.out.display(),
+            );
+        }
+        AllowanceCommand::Reissue(r) => {
+            let bytes = std::fs::read(&r.installed_grants)
+                .map_err(|e| anyhow::anyhow!("read {}: {e}", r.installed_grants.display()))?;
+            let (seq, installed) = installed_grant_records(&bytes)?;
+            let done = reissue(&read_manifest(&r.grants)?, &installed, &r)?;
+            write_manifest(&r.out, &done.manifest)?;
+            println!(
+                "reissue {:?} → {:?} (installed grant seq {seq}): window {} → {} becomes {} → {}, \
+                 budget {} becomes {}; {:?} is omitted (revoked by omission) — wrote {} ({} \
+                 record(s)); the phone shows the pair as one REISSUED card",
+                done.old.grant_id,
+                done.new.grant_id,
+                done.old.not_before_unix,
+                done.old.expires_at_unix,
+                done.new.not_before_unix,
+                done.new.expires_at_unix,
+                budget(done.old.use_count),
+                budget(done.new.use_count),
+                done.old.grant_id,
+                r.out.display(),
+                done.manifest.records.len(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn read_manifest(path: &std::path::Path) -> anyhow::Result<GrantsManifest> {
+    let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
+    parse_grants_manifest(&bytes)
+}
+
+/// The edited manifest, written once: an existing `--out` is refused, never
+/// overwritten (unlike compose-request's request file, nothing re-imports it,
+/// so a silent keep would hide that the edit did not land).
+fn write_manifest(path: &std::path::Path, manifest: &GrantsManifest) -> anyhow::Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(&manifest_json(manifest))?;
+    bytes.push(b'\n');
+    if !write_new_file(path, &bytes)? {
+        anyhow::bail!(
+            "{}: exists — the edited manifest never overwrites a file; name a new --out",
+            path.display()
+        );
+    }
+    Ok(())
 }
 
 fn provision(args: Args) -> anyhow::Result<()> {

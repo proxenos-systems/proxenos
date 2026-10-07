@@ -1,0 +1,1161 @@
+# G6 — hold tolerance: servers holding an in-flight `userauth` sign
+#
+# gortyn/6.0, 2026-09-29 from mac-dev (macOS OpenSSH_10.3p1), the harness at 52c52ded (the refuse
+# matrix) and c9ffab47 (the forward legs; g6.sh, hold-agent.mjs and pipe-relay.mjs are byte-identical
+# between the two heads). One run per row: spikes/touch-approval/g6.sh <dir> <leg> <hold>, with FORWARD=1
+# for the forward rows. hold-agent holds each sign request for <hold> s, then REFUSES it (no upstream
+# contact) or FORWARDS it to the real agent (Bitwarden, set to approve for the session).
+# pipe-relay logs every chunk each way. Two liveness observables: "server_answered_after_first_hold" =
+# the server sent bytes after the first hold ended, answering the client's next request (a later key's
+# query) — proof it was alive at the hold's end; and a server_eof that is ABSENT while the client was
+# blocked on the agent (ssh reads nothing from the server then and never kills the relay, so a close
+# during a hold is always logged). ssh's own "Permission denied" after the last refused key is printed
+# CLIENT-side and proves nothing. fulla's sshd accepts only the last key ssh offers, so its legs can
+# show liveness only by the absent close.
+# "server_eof_after_connect_ms" = the server closed the transport, measured from the ProxyCommand's start.
+# Legs: github = ssh -T git@github.com; github-push = git push --dry-run (a throwaway bare repo);
+# odin = odin-dev's sshd (Linux, OpenSSH 10.2) over the mesh; fulla = fulla's sshd (macOS) over the
+# mesh; sshsig = ssh-keygen -Y sign (no server). odin accepts two of the agent's keys, so a refused
+# odin leg holds two signs (both shown).
+#
+leg	hold_s	mode	signs_held_ms	server_answered_after_first_hold	server_eof_after_connect_ms	client_result
+fulla	15	refuse	15001	no	-	exit 255 after 15s: proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,
+fulla	30	refuse	30001	no	-	exit 255 after 31s: proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,
+fulla	60	refuse	60002	no	-	exit 255 after 60s: proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,
+fulla	90	refuse	90002	no	-	exit 255 after 91s: proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,
+fulla	120	refuse	120003	no	-	exit 255 after 120s: proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,
+fulla	150	refuse	150004	no	122752	exit 255 after 150s: proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,
+github	30	forward	30001	yes (3 chunks)	-	exit 1 after 31s: Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does
+github	90	forward	90003	yes (4 chunks)	-	exit 1 after 91s: Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does
+github	15	refuse	15001	yes (2 chunks)	-	exit 255 after 16s: git@github.com: Permission denied (publickey).
+github	30	refuse	30002	yes (2 chunks)	-	exit 255 after 31s: git@github.com: Permission denied (publickey).
+github	60	refuse	60003	yes (2 chunks)	-	exit 255 after 61s: git@github.com: Permission denied (publickey).
+github	90	refuse	90003	yes (2 chunks)	-	exit 255 after 91s: git@github.com: Permission denied (publickey).
+github	120	refuse	120003	yes (1 chunks)	120755	exit 255 after 121s: Connection closed by UNKNOWN port 65535
+github	150	refuse	150002	no	120672	exit 255 after 151s: -
+github-push	15	refuse	15001	yes (2 chunks)	-	exit 128 after 16s: git@github.com: Permission denied (publickey).
+github-push	30	refuse	30001	yes (2 chunks)	-	exit 128 after 31s: git@github.com: Permission denied (publickey).
+github-push	60	refuse	60002	yes (2 chunks)	-	exit 128 after 61s: git@github.com: Permission denied (publickey).
+github-push	120	refuse	120002	yes (1 chunks)	120867	exit 128 after 121s: Connection closed by UNKNOWN port 65535
+github-push	150	refuse	150004	no	120775	exit 128 after 151s: -
+odin	90	forward	90002	yes (4 chunks)	-	exit 0 after 90s: -
+odin	15	refuse	15000+15001	yes (3 chunks)	-	exit 255 after 30s: dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keye
+odin	30	refuse	30000+30002	yes (3 chunks)	-	exit 255 after 61s: dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keye
+odin	60	refuse	60002+60002	yes (3 chunks)	-	exit 255 after 120s: dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keye
+odin	90	refuse	90003+90003	yes (3 chunks)	122945	exit 255 after 180s: dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keye
+odin	120	refuse	120003+120002	yes (3 chunks)	121273	exit 255 after 240s: dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keye
+odin	150	refuse	150004	no	120726	exit 255 after 150s: -
+sshsig	15	refuse	15001	n/a (no server)	-	exit 255 after 15s: Couldn't sign message (signer): agent refused operation
+sshsig	30	refuse	30000	n/a (no server)	-	exit 255 after 30s: Couldn't sign message (signer): agent refused operation
+sshsig	60	refuse	60003	n/a (no server)	-	exit 255 after 60s: Couldn't sign message (signer): agent refused operation
+sshsig	120	refuse	120003	n/a (no server)	-	exit 255 after 120s: Couldn't sign message (signer): agent refused operation
+
+### g6-fulla-120s-refuse
+# G6 hold tolerance: target=fulla hold=120s mode=refuse
+# started 2026-09-30T02:57:27Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' fulla-mesh true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,keyboard-interactive).
++ rc=255
++ set +x
+# exit 255 after 120s
+# hold-agent log
+{"t":"2026-09-30T02:57:27.438Z","epoch_ms":1790737047438,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":120000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:57:27.748Z","epoch_ms":1790737047748,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:57:27.752Z","epoch_ms":1790737047752,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:57:27.907Z","epoch_ms":1790737047907,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":120000}
+{"t":"2026-09-30T02:59:27.910Z","epoch_ms":1790737167910,"conn":1,"event":"sign_refused","held_ms":120003}
+{"t":"2026-09-30T02:59:27.917Z","epoch_ms":1790737167917,"conn":1,"event":"client_closed","after_ms":120169}
+# pipe-relay log
+{"epoch_ms":1790737047544,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh"}
+{"epoch_ms":1790737047545,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790737047689,"since_open_ms":146,"event":"server_data","bytes":1062}
+{"epoch_ms":1790737047702,"since_open_ms":159,"event":"client_data","bytes":1672}
+{"epoch_ms":1790737047703,"since_open_ms":160,"event":"client_data","bytes":80}
+{"epoch_ms":1790737047715,"since_open_ms":172,"event":"server_data","bytes":596}
+{"epoch_ms":1790737047730,"since_open_ms":187,"event":"client_data","bytes":84}
+{"epoch_ms":1790737047730,"since_open_ms":187,"event":"client_data","bytes":52}
+{"epoch_ms":1790737047738,"since_open_ms":195,"event":"server_data","bytes":52}
+{"epoch_ms":1790737047738,"since_open_ms":195,"event":"client_data","bytes":68}
+{"epoch_ms":1790737047746,"since_open_ms":203,"event":"server_data","bytes":344}
+{"epoch_ms":1790737047753,"since_open_ms":210,"event":"client_data","bytes":148}
+{"epoch_ms":1790737047779,"since_open_ms":236,"event":"server_data","bytes":84}
+{"epoch_ms":1790737047779,"since_open_ms":236,"event":"client_data","bytes":148}
+{"epoch_ms":1790737047828,"since_open_ms":285,"event":"server_data","bytes":84}
+{"epoch_ms":1790737047829,"since_open_ms":286,"event":"client_data","bytes":148}
+{"epoch_ms":1790737047901,"since_open_ms":358,"event":"server_data","bytes":84}
+{"epoch_ms":1790737047901,"since_open_ms":358,"event":"client_data","bytes":148}
+{"epoch_ms":1790737047907,"since_open_ms":364,"event":"server_data","bytes":100}
+
+### g6-fulla-150s-refuse
+# G6 hold tolerance: target=fulla hold=150s mode=refuse
+# started 2026-09-30T02:59:28Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' fulla-mesh true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,keyboard-interactive).
++ rc=255
++ set +x
+# exit 255 after 150s
+# hold-agent log
+{"t":"2026-09-30T02:59:28.034Z","epoch_ms":1790737168034,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":150000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:59:28.285Z","epoch_ms":1790737168285,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:59:28.290Z","epoch_ms":1790737168290,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:59:28.378Z","epoch_ms":1790737168378,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":150000}
+{"t":"2026-09-30T03:01:58.381Z","epoch_ms":1790737318381,"conn":1,"event":"sign_refused","held_ms":150004}
+{"t":"2026-09-30T03:01:58.383Z","epoch_ms":1790737318383,"conn":1,"event":"client_closed","after_ms":150098}
+# pipe-relay log
+{"epoch_ms":1790737168142,"since_open_ms":2,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh"}
+{"epoch_ms":1790737168142,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790737168217,"since_open_ms":77,"event":"server_data","bytes":1062}
+{"epoch_ms":1790737168236,"since_open_ms":96,"event":"client_data","bytes":1672}
+{"epoch_ms":1790737168236,"since_open_ms":96,"event":"client_data","bytes":80}
+{"epoch_ms":1790737168246,"since_open_ms":106,"event":"server_data","bytes":596}
+{"epoch_ms":1790737168266,"since_open_ms":126,"event":"client_data","bytes":84}
+{"epoch_ms":1790737168267,"since_open_ms":127,"event":"client_data","bytes":52}
+{"epoch_ms":1790737168275,"since_open_ms":135,"event":"server_data","bytes":52}
+{"epoch_ms":1790737168275,"since_open_ms":135,"event":"client_data","bytes":68}
+{"epoch_ms":1790737168284,"since_open_ms":144,"event":"server_data","bytes":344}
+{"epoch_ms":1790737168291,"since_open_ms":151,"event":"client_data","bytes":148}
+{"epoch_ms":1790737168314,"since_open_ms":174,"event":"server_data","bytes":84}
+{"epoch_ms":1790737168314,"since_open_ms":174,"event":"client_data","bytes":148}
+{"epoch_ms":1790737168334,"since_open_ms":194,"event":"server_data","bytes":84}
+{"epoch_ms":1790737168334,"since_open_ms":194,"event":"client_data","bytes":148}
+{"epoch_ms":1790737168370,"since_open_ms":230,"event":"server_data","bytes":84}
+{"epoch_ms":1790737168371,"since_open_ms":231,"event":"client_data","bytes":148}
+{"epoch_ms":1790737168377,"since_open_ms":237,"event":"server_data","bytes":100}
+{"epoch_ms":1790737290894,"since_open_ms":122754,"event":"server_eof","server_bytes":2406,"last_server_byte_ms":237}
+{"epoch_ms":1790737290896,"since_open_ms":122756,"event":"relay_exit","code":0,"signal":null}
+
+### g6-fulla-15s-refuse
+# G6 hold tolerance: target=fulla hold=15s mode=refuse
+# started 2026-09-30T02:54:10Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' fulla-mesh true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,keyboard-interactive).
++ rc=255
++ set +x
+# exit 255 after 15s
+# hold-agent log
+{"t":"2026-09-30T02:54:10.326Z","epoch_ms":1790736850326,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":15000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:10.607Z","epoch_ms":1790736850607,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:10.613Z","epoch_ms":1790736850613,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:10.738Z","epoch_ms":1790736850738,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":15000}
+{"t":"2026-09-30T02:54:25.739Z","epoch_ms":1790736865739,"conn":1,"event":"sign_refused","held_ms":15001}
+{"t":"2026-09-30T02:54:25.743Z","epoch_ms":1790736865743,"conn":1,"event":"client_closed","after_ms":15136}
+# pipe-relay log
+{"epoch_ms":1790736850439,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh"}
+{"epoch_ms":1790736850439,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790736850531,"since_open_ms":93,"event":"server_data","bytes":1062}
+{"epoch_ms":1790736850546,"since_open_ms":108,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736850547,"since_open_ms":109,"event":"client_data","bytes":80}
+{"epoch_ms":1790736850557,"since_open_ms":119,"event":"server_data","bytes":596}
+{"epoch_ms":1790736850588,"since_open_ms":150,"event":"client_data","bytes":84}
+{"epoch_ms":1790736850588,"since_open_ms":150,"event":"client_data","bytes":52}
+{"epoch_ms":1790736850597,"since_open_ms":159,"event":"server_data","bytes":52}
+{"epoch_ms":1790736850597,"since_open_ms":159,"event":"client_data","bytes":68}
+{"epoch_ms":1790736850607,"since_open_ms":169,"event":"server_data","bytes":344}
+{"epoch_ms":1790736850613,"since_open_ms":175,"event":"client_data","bytes":148}
+{"epoch_ms":1790736850631,"since_open_ms":193,"event":"server_data","bytes":84}
+{"epoch_ms":1790736850631,"since_open_ms":193,"event":"client_data","bytes":148}
+{"epoch_ms":1790736850659,"since_open_ms":221,"event":"server_data","bytes":84}
+{"epoch_ms":1790736850659,"since_open_ms":221,"event":"client_data","bytes":148}
+{"epoch_ms":1790736850730,"since_open_ms":292,"event":"server_data","bytes":84}
+{"epoch_ms":1790736850730,"since_open_ms":292,"event":"client_data","bytes":148}
+{"epoch_ms":1790736850738,"since_open_ms":300,"event":"server_data","bytes":100}
+
+### g6-fulla-30s-refuse
+# G6 hold tolerance: target=fulla hold=30s mode=refuse
+# started 2026-09-30T02:54:25Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' fulla-mesh true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,keyboard-interactive).
++ rc=255
++ set +x
+# exit 255 after 31s
+# hold-agent log
+{"t":"2026-09-30T02:54:25.856Z","epoch_ms":1790736865856,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":30000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:26.079Z","epoch_ms":1790736866079,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:26.085Z","epoch_ms":1790736866085,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:26.289Z","epoch_ms":1790736866289,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":30000}
+{"t":"2026-09-30T02:54:56.290Z","epoch_ms":1790736896290,"conn":1,"event":"sign_refused","held_ms":30001}
+{"t":"2026-09-30T02:54:56.292Z","epoch_ms":1790736896292,"conn":1,"event":"client_closed","after_ms":30213}
+# pipe-relay log
+{"epoch_ms":1790736865961,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh"}
+{"epoch_ms":1790736865961,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790736866009,"since_open_ms":49,"event":"server_data","bytes":22}
+{"epoch_ms":1790736866012,"since_open_ms":52,"event":"server_data","bytes":1040}
+{"epoch_ms":1790736866033,"since_open_ms":73,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736866034,"since_open_ms":74,"event":"client_data","bytes":80}
+{"epoch_ms":1790736866044,"since_open_ms":84,"event":"server_data","bytes":596}
+{"epoch_ms":1790736866059,"since_open_ms":99,"event":"client_data","bytes":84}
+{"epoch_ms":1790736866059,"since_open_ms":99,"event":"client_data","bytes":52}
+{"epoch_ms":1790736866068,"since_open_ms":108,"event":"server_data","bytes":52}
+{"epoch_ms":1790736866068,"since_open_ms":108,"event":"client_data","bytes":68}
+{"epoch_ms":1790736866078,"since_open_ms":118,"event":"server_data","bytes":344}
+{"epoch_ms":1790736866086,"since_open_ms":126,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866145,"since_open_ms":185,"event":"server_data","bytes":84}
+{"epoch_ms":1790736866145,"since_open_ms":185,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866220,"since_open_ms":260,"event":"server_data","bytes":84}
+{"epoch_ms":1790736866220,"since_open_ms":260,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866282,"since_open_ms":322,"event":"server_data","bytes":84}
+{"epoch_ms":1790736866282,"since_open_ms":322,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866289,"since_open_ms":329,"event":"server_data","bytes":100}
+
+### g6-fulla-60s-refuse
+# G6 hold tolerance: target=fulla hold=60s mode=refuse
+# started 2026-09-30T02:54:56Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' fulla-mesh true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,keyboard-interactive).
++ rc=255
++ set +x
+# exit 255 after 60s
+# hold-agent log
+{"t":"2026-09-30T02:54:56.396Z","epoch_ms":1790736896396,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":60000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:56.618Z","epoch_ms":1790736896618,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:56.624Z","epoch_ms":1790736896624,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:56.815Z","epoch_ms":1790736896815,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":60000}
+{"t":"2026-09-30T02:55:56.817Z","epoch_ms":1790736956817,"conn":1,"event":"sign_refused","held_ms":60002}
+{"t":"2026-09-30T02:55:56.821Z","epoch_ms":1790736956821,"conn":1,"event":"client_closed","after_ms":60203}
+# pipe-relay log
+{"epoch_ms":1790736896510,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh"}
+{"epoch_ms":1790736896511,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790736896561,"since_open_ms":52,"event":"server_data","bytes":22}
+{"epoch_ms":1790736896563,"since_open_ms":54,"event":"server_data","bytes":1040}
+{"epoch_ms":1790736896575,"since_open_ms":66,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736896575,"since_open_ms":66,"event":"client_data","bytes":80}
+{"epoch_ms":1790736896585,"since_open_ms":76,"event":"server_data","bytes":596}
+{"epoch_ms":1790736896599,"since_open_ms":90,"event":"client_data","bytes":84}
+{"epoch_ms":1790736896599,"since_open_ms":90,"event":"client_data","bytes":52}
+{"epoch_ms":1790736896607,"since_open_ms":98,"event":"server_data","bytes":52}
+{"epoch_ms":1790736896607,"since_open_ms":98,"event":"client_data","bytes":68}
+{"epoch_ms":1790736896617,"since_open_ms":108,"event":"server_data","bytes":344}
+{"epoch_ms":1790736896624,"since_open_ms":115,"event":"client_data","bytes":148}
+{"epoch_ms":1790736896661,"since_open_ms":152,"event":"server_data","bytes":84}
+{"epoch_ms":1790736896661,"since_open_ms":152,"event":"client_data","bytes":148}
+{"epoch_ms":1790736896734,"since_open_ms":225,"event":"server_data","bytes":84}
+{"epoch_ms":1790736896734,"since_open_ms":225,"event":"client_data","bytes":148}
+{"epoch_ms":1790736896805,"since_open_ms":296,"event":"server_data","bytes":84}
+{"epoch_ms":1790736896806,"since_open_ms":297,"event":"client_data","bytes":148}
+{"epoch_ms":1790736896815,"since_open_ms":306,"event":"server_data","bytes":100}
+
+### g6-fulla-90s-refuse
+# G6 hold tolerance: target=fulla hold=90s mode=refuse
+# started 2026-09-30T02:55:56Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' fulla-mesh true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+proxenos@9b412944-0cff-47cc-a1d8-9da529b81d41.mesh: Permission denied (publickey,password,keyboard-interactive).
++ rc=255
++ set +x
+# exit 255 after 91s
+# hold-agent log
+{"t":"2026-09-30T02:55:56.930Z","epoch_ms":1790736956930,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":90000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:55:57.159Z","epoch_ms":1790736957159,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:55:57.165Z","epoch_ms":1790736957165,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:55:57.321Z","epoch_ms":1790736957321,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":90000}
+{"t":"2026-09-30T02:57:27.323Z","epoch_ms":1790737047323,"conn":1,"event":"sign_refused","held_ms":90002}
+{"t":"2026-09-30T02:57:27.326Z","epoch_ms":1790737047326,"conn":1,"event":"client_closed","after_ms":90167}
+# pipe-relay log
+{"epoch_ms":1790736957043,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial 9b412944-0cff-47cc-a1d8-9da529b81d41.mesh"}
+{"epoch_ms":1790736957043,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790736957093,"since_open_ms":51,"event":"server_data","bytes":1062}
+{"epoch_ms":1790736957115,"since_open_ms":73,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736957116,"since_open_ms":74,"event":"client_data","bytes":80}
+{"epoch_ms":1790736957126,"since_open_ms":84,"event":"server_data","bytes":596}
+{"epoch_ms":1790736957141,"since_open_ms":99,"event":"client_data","bytes":84}
+{"epoch_ms":1790736957141,"since_open_ms":99,"event":"client_data","bytes":52}
+{"epoch_ms":1790736957149,"since_open_ms":107,"event":"server_data","bytes":52}
+{"epoch_ms":1790736957149,"since_open_ms":107,"event":"client_data","bytes":68}
+{"epoch_ms":1790736957158,"since_open_ms":116,"event":"server_data","bytes":344}
+{"epoch_ms":1790736957166,"since_open_ms":124,"event":"client_data","bytes":148}
+{"epoch_ms":1790736957196,"since_open_ms":154,"event":"server_data","bytes":84}
+{"epoch_ms":1790736957196,"since_open_ms":154,"event":"client_data","bytes":148}
+{"epoch_ms":1790736957240,"since_open_ms":198,"event":"server_data","bytes":84}
+{"epoch_ms":1790736957240,"since_open_ms":198,"event":"client_data","bytes":148}
+{"epoch_ms":1790736957313,"since_open_ms":271,"event":"server_data","bytes":84}
+{"epoch_ms":1790736957313,"since_open_ms":271,"event":"client_data","bytes":148}
+{"epoch_ms":1790736957321,"since_open_ms":279,"event":"server_data","bytes":100}
+
+### g6-github-120s-refuse
+# G6 hold tolerance: target=github hold=120s mode=refuse
+# started 2026-09-30T02:57:29Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p' -T git@github.com
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+Connection closed by UNKNOWN port 65535
++ rc=255
++ set +x
+# exit 255 after 121s
+# hold-agent log
+{"t":"2026-09-30T02:57:29.506Z","epoch_ms":1790737049506,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":120000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:57:30.090Z","epoch_ms":1790737050090,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:57:30.097Z","epoch_ms":1790737050097,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:57:30.276Z","epoch_ms":1790737050276,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":120000}
+{"t":"2026-09-30T02:59:30.279Z","epoch_ms":1790737170279,"conn":1,"event":"sign_refused","held_ms":120003}
+{"t":"2026-09-30T02:59:30.380Z","epoch_ms":1790737170380,"conn":1,"event":"client_closed","after_ms":120290}
+# pipe-relay log
+{"epoch_ms":1790737049618,"since_open_ms":2,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790737049618,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790737049837,"since_open_ms":221,"event":"server_data","bytes":817}
+{"epoch_ms":1790737049837,"since_open_ms":221,"event":"client_data","bytes":1672}
+{"epoch_ms":1790737049838,"since_open_ms":222,"event":"client_data","bytes":80}
+{"epoch_ms":1790737049922,"since_open_ms":306,"event":"server_data","bytes":240}
+{"epoch_ms":1790737049924,"since_open_ms":308,"event":"client_data","bytes":16}
+{"epoch_ms":1790737049925,"since_open_ms":309,"event":"client_data","bytes":52}
+{"epoch_ms":1790737050004,"since_open_ms":388,"event":"server_data","bytes":596}
+{"epoch_ms":1790737050007,"since_open_ms":391,"event":"server_data","bytes":52}
+{"epoch_ms":1790737050007,"since_open_ms":391,"event":"client_data","bytes":68}
+{"epoch_ms":1790737050087,"since_open_ms":471,"event":"server_data","bytes":52}
+{"epoch_ms":1790737050098,"since_open_ms":482,"event":"client_data","bytes":148}
+{"epoch_ms":1790737050185,"since_open_ms":569,"event":"server_data","bytes":52}
+{"epoch_ms":1790737050185,"since_open_ms":569,"event":"client_data","bytes":148}
+{"epoch_ms":1790737050276,"since_open_ms":660,"event":"server_data","bytes":100}
+{"epoch_ms":1790737170282,"since_open_ms":120666,"event":"client_data","bytes":148}
+{"epoch_ms":1790737170369,"since_open_ms":120753,"event":"server_data","bytes":52}
+{"epoch_ms":1790737170369,"since_open_ms":120753,"event":"client_data","bytes":148}
+{"epoch_ms":1790737170373,"since_open_ms":120757,"event":"server_eof","server_bytes":1961,"last_server_byte_ms":120753}
+{"epoch_ms":1790737170374,"since_open_ms":120758,"event":"relay_exit","code":0,"signal":null}
+
+### g6-github-150s-refuse
+# G6 hold tolerance: target=github hold=150s mode=refuse
+# started 2026-09-30T02:59:30Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p' -T git@github.com
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+ssh_dispatch_run_fatal: Connection to UNKNOWN port 65535: Broken pipe
++ rc=255
++ set +x
+# exit 255 after 151s
+# hold-agent log
+{"t":"2026-09-30T02:59:30.486Z","epoch_ms":1790737170486,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":150000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:59:30.995Z","epoch_ms":1790737170995,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:59:31.001Z","epoch_ms":1790737171001,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:59:31.166Z","epoch_ms":1790737171166,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":150000}
+{"t":"2026-09-30T03:02:01.168Z","epoch_ms":1790737321168,"conn":1,"event":"sign_refused","held_ms":150002}
+{"t":"2026-09-30T03:02:01.171Z","epoch_ms":1790737321171,"conn":1,"event":"client_closed","after_ms":150176}
+# pipe-relay log
+{"epoch_ms":1790737170598,"since_open_ms":2,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790737170598,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790737170760,"since_open_ms":164,"event":"server_data","bytes":817}
+{"epoch_ms":1790737170760,"since_open_ms":164,"event":"client_data","bytes":1672}
+{"epoch_ms":1790737170761,"since_open_ms":165,"event":"client_data","bytes":80}
+{"epoch_ms":1790737170841,"since_open_ms":245,"event":"server_data","bytes":240}
+{"epoch_ms":1790737170843,"since_open_ms":247,"event":"client_data","bytes":16}
+{"epoch_ms":1790737170843,"since_open_ms":247,"event":"client_data","bytes":52}
+{"epoch_ms":1790737170914,"since_open_ms":318,"event":"server_data","bytes":596}
+{"epoch_ms":1790737170922,"since_open_ms":326,"event":"server_data","bytes":52}
+{"epoch_ms":1790737170922,"since_open_ms":326,"event":"client_data","bytes":68}
+{"epoch_ms":1790737170993,"since_open_ms":397,"event":"server_data","bytes":52}
+{"epoch_ms":1790737171002,"since_open_ms":406,"event":"client_data","bytes":148}
+{"epoch_ms":1790737171083,"since_open_ms":487,"event":"server_data","bytes":52}
+{"epoch_ms":1790737171083,"since_open_ms":487,"event":"client_data","bytes":148}
+{"epoch_ms":1790737171165,"since_open_ms":569,"event":"server_data","bytes":100}
+{"epoch_ms":1790737291266,"since_open_ms":120670,"event":"server_data","bytes":52}
+{"epoch_ms":1790737291270,"since_open_ms":120674,"event":"server_eof","server_bytes":1961,"last_server_byte_ms":120670}
+{"epoch_ms":1790737291271,"since_open_ms":120675,"event":"relay_exit","code":0,"signal":null}
+
+### g6-github-15s-refuse
+# G6 hold tolerance: target=github hold=15s mode=refuse
+# started 2026-09-30T02:54:10Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p' -T git@github.com
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
++ rc=255
++ set +x
+# exit 255 after 16s
+# hold-agent log
+{"t":"2026-09-30T02:54:10.329Z","epoch_ms":1790736850329,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":15000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:10.832Z","epoch_ms":1790736850832,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:10.838Z","epoch_ms":1790736850838,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:11.009Z","epoch_ms":1790736851009,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":15000}
+{"t":"2026-09-30T02:54:26.010Z","epoch_ms":1790736866010,"conn":1,"event":"sign_refused","held_ms":15001}
+{"t":"2026-09-30T02:54:26.179Z","epoch_ms":1790736866179,"conn":1,"event":"client_closed","after_ms":15347}
+# pipe-relay log
+{"epoch_ms":1790736850439,"since_open_ms":1,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790736850440,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790736850604,"since_open_ms":166,"event":"server_data","bytes":817}
+{"epoch_ms":1790736850604,"since_open_ms":166,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736850605,"since_open_ms":167,"event":"client_data","bytes":80}
+{"epoch_ms":1790736850683,"since_open_ms":245,"event":"server_data","bytes":240}
+{"epoch_ms":1790736850685,"since_open_ms":247,"event":"client_data","bytes":16}
+{"epoch_ms":1790736850685,"since_open_ms":247,"event":"client_data","bytes":52}
+{"epoch_ms":1790736850752,"since_open_ms":314,"event":"server_data","bytes":596}
+{"epoch_ms":1790736850762,"since_open_ms":324,"event":"server_data","bytes":52}
+{"epoch_ms":1790736850762,"since_open_ms":324,"event":"client_data","bytes":68}
+{"epoch_ms":1790736850830,"since_open_ms":392,"event":"server_data","bytes":52}
+{"epoch_ms":1790736850838,"since_open_ms":400,"event":"client_data","bytes":148}
+{"epoch_ms":1790736850920,"since_open_ms":482,"event":"server_data","bytes":52}
+{"epoch_ms":1790736850920,"since_open_ms":482,"event":"client_data","bytes":148}
+{"epoch_ms":1790736851008,"since_open_ms":570,"event":"server_data","bytes":100}
+{"epoch_ms":1790736866010,"since_open_ms":15572,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866095,"since_open_ms":15657,"event":"server_data","bytes":52}
+{"epoch_ms":1790736866095,"since_open_ms":15657,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866177,"since_open_ms":15739,"event":"server_data","bytes":52}
+
+### g6-github-30s-forward
+# G6 hold tolerance: target=github hold=30s mode=forward
+# started 2026-09-30T03:39:29Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p' -T git@github.com
+Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
++ rc=1
++ set +x
+# exit 1 after 31s
+# hold-agent log
+{"t":"2026-09-30T03:39:29.187Z","epoch_ms":1790739569188,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":30000,"refuse":false,"comment":null}
+{"t":"2026-09-30T03:39:29.642Z","epoch_ms":1790739569642,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T03:39:29.648Z","epoch_ms":1790739569648,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T03:39:29.796Z","epoch_ms":1790739569796,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":30000}
+{"t":"2026-09-30T03:39:59.804Z","epoch_ms":1790739599804,"conn":1,"event":"sign_forwarded","held_ms":30001,"upstream_type":14,"upstream_ms":7}
+{"t":"2026-09-30T03:39:59.870Z","epoch_ms":1790739599870,"conn":1,"event":"client_closed","after_ms":30228}
+# pipe-relay log
+{"epoch_ms":1790739569308,"since_open_ms":7,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790739569308,"since_open_ms":7,"event":"client_data","bytes":22}
+{"epoch_ms":1790739569449,"since_open_ms":148,"event":"server_data","bytes":817}
+{"epoch_ms":1790739569449,"since_open_ms":148,"event":"client_data","bytes":1672}
+{"epoch_ms":1790739569450,"since_open_ms":149,"event":"client_data","bytes":80}
+{"epoch_ms":1790739569514,"since_open_ms":213,"event":"server_data","bytes":240}
+{"epoch_ms":1790739569515,"since_open_ms":214,"event":"client_data","bytes":16}
+{"epoch_ms":1790739569515,"since_open_ms":214,"event":"client_data","bytes":52}
+{"epoch_ms":1790739569577,"since_open_ms":276,"event":"server_data","bytes":596}
+{"epoch_ms":1790739569578,"since_open_ms":277,"event":"server_data","bytes":52}
+{"epoch_ms":1790739569579,"since_open_ms":278,"event":"client_data","bytes":68}
+{"epoch_ms":1790739569640,"since_open_ms":339,"event":"server_data","bytes":52}
+{"epoch_ms":1790739569649,"since_open_ms":348,"event":"client_data","bytes":148}
+{"epoch_ms":1790739569721,"since_open_ms":420,"event":"server_data","bytes":52}
+{"epoch_ms":1790739569721,"since_open_ms":420,"event":"client_data","bytes":148}
+{"epoch_ms":1790739569796,"since_open_ms":495,"event":"server_data","bytes":100}
+{"epoch_ms":1790739599804,"since_open_ms":30503,"event":"client_data","bytes":308}
+{"epoch_ms":1790739599869,"since_open_ms":30568,"event":"server_data","bytes":664}
+{"epoch_ms":1790739599870,"since_open_ms":30569,"event":"client_data","bytes":52}
+{"epoch_ms":1790739599931,"since_open_ms":30630,"event":"server_data","bytes":52}
+{"epoch_ms":1790739599932,"since_open_ms":30631,"event":"client_data","bytes":156}
+{"epoch_ms":1790739599999,"since_open_ms":30698,"event":"server_data","bytes":516}
+
+### g6-github-30s-refuse
+# G6 hold tolerance: target=github hold=30s mode=refuse
+# started 2026-09-30T02:54:26Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p' -T git@github.com
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
++ rc=255
++ set +x
+# exit 255 after 31s
+# hold-agent log
+{"t":"2026-09-30T02:54:26.280Z","epoch_ms":1790736866280,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":30000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:26.803Z","epoch_ms":1790736866803,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:26.809Z","epoch_ms":1790736866809,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:26.986Z","epoch_ms":1790736866986,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":30000}
+{"t":"2026-09-30T02:54:56.988Z","epoch_ms":1790736896988,"conn":1,"event":"sign_refused","held_ms":30002}
+{"t":"2026-09-30T02:54:57.158Z","epoch_ms":1790736897158,"conn":1,"event":"client_closed","after_ms":30355}
+# pipe-relay log
+{"epoch_ms":1790736866393,"since_open_ms":1,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790736866394,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790736866551,"since_open_ms":159,"event":"server_data","bytes":817}
+{"epoch_ms":1790736866551,"since_open_ms":159,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736866552,"since_open_ms":160,"event":"client_data","bytes":80}
+{"epoch_ms":1790736866642,"since_open_ms":250,"event":"server_data","bytes":240}
+{"epoch_ms":1790736866644,"since_open_ms":252,"event":"client_data","bytes":16}
+{"epoch_ms":1790736866644,"since_open_ms":252,"event":"client_data","bytes":52}
+{"epoch_ms":1790736866714,"since_open_ms":322,"event":"server_data","bytes":596}
+{"epoch_ms":1790736866728,"since_open_ms":336,"event":"server_data","bytes":52}
+{"epoch_ms":1790736866728,"since_open_ms":336,"event":"client_data","bytes":68}
+{"epoch_ms":1790736866801,"since_open_ms":409,"event":"server_data","bytes":52}
+{"epoch_ms":1790736866809,"since_open_ms":417,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866894,"since_open_ms":502,"event":"server_data","bytes":52}
+{"epoch_ms":1790736866894,"since_open_ms":502,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866986,"since_open_ms":594,"event":"server_data","bytes":100}
+{"epoch_ms":1790736896989,"since_open_ms":30597,"event":"client_data","bytes":148}
+{"epoch_ms":1790736897071,"since_open_ms":30679,"event":"server_data","bytes":52}
+{"epoch_ms":1790736897071,"since_open_ms":30679,"event":"client_data","bytes":148}
+{"epoch_ms":1790736897155,"since_open_ms":30763,"event":"server_data","bytes":52}
+
+### g6-github-60s-refuse
+# G6 hold tolerance: target=github hold=60s mode=refuse
+# started 2026-09-30T02:54:57Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p' -T git@github.com
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
++ rc=255
++ set +x
+# exit 255 after 61s
+# hold-agent log
+{"t":"2026-09-30T02:54:57.270Z","epoch_ms":1790736897270,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":60000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:57.792Z","epoch_ms":1790736897792,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:57.798Z","epoch_ms":1790736897798,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:57.968Z","epoch_ms":1790736897968,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":60000}
+{"t":"2026-09-30T02:55:57.971Z","epoch_ms":1790736957971,"conn":1,"event":"sign_refused","held_ms":60003}
+{"t":"2026-09-30T02:55:58.267Z","epoch_ms":1790736958267,"conn":1,"event":"client_closed","after_ms":60475}
+# pipe-relay log
+{"epoch_ms":1790736897379,"since_open_ms":1,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790736897379,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790736897545,"since_open_ms":167,"event":"server_data","bytes":817}
+{"epoch_ms":1790736897545,"since_open_ms":167,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736897546,"since_open_ms":168,"event":"client_data","bytes":80}
+{"epoch_ms":1790736897631,"since_open_ms":253,"event":"server_data","bytes":240}
+{"epoch_ms":1790736897634,"since_open_ms":256,"event":"client_data","bytes":16}
+{"epoch_ms":1790736897634,"since_open_ms":256,"event":"client_data","bytes":52}
+{"epoch_ms":1790736897705,"since_open_ms":327,"event":"server_data","bytes":596}
+{"epoch_ms":1790736897714,"since_open_ms":336,"event":"server_data","bytes":52}
+{"epoch_ms":1790736897715,"since_open_ms":337,"event":"client_data","bytes":68}
+{"epoch_ms":1790736897789,"since_open_ms":411,"event":"server_data","bytes":52}
+{"epoch_ms":1790736897798,"since_open_ms":420,"event":"client_data","bytes":148}
+{"epoch_ms":1790736897881,"since_open_ms":503,"event":"server_data","bytes":52}
+{"epoch_ms":1790736897881,"since_open_ms":503,"event":"client_data","bytes":148}
+{"epoch_ms":1790736897968,"since_open_ms":590,"event":"server_data","bytes":100}
+{"epoch_ms":1790736957972,"since_open_ms":60594,"event":"client_data","bytes":148}
+{"epoch_ms":1790736958173,"since_open_ms":60795,"event":"server_data","bytes":52}
+{"epoch_ms":1790736958173,"since_open_ms":60795,"event":"client_data","bytes":148}
+{"epoch_ms":1790736958264,"since_open_ms":60886,"event":"server_data","bytes":52}
+
+### g6-github-90s-forward
+# G6 hold tolerance: target=github hold=90s mode=forward
+# started 2026-09-30T03:40:00Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p' -T git@github.com
+Hi proxenos-systems/agent-door-scratch! You've successfully authenticated, but GitHub does not provide shell access.
++ rc=1
++ set +x
+# exit 1 after 91s
+# hold-agent log
+{"t":"2026-09-30T03:40:00.145Z","epoch_ms":1790739600146,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":90000,"refuse":false,"comment":null}
+{"t":"2026-09-30T03:40:00.631Z","epoch_ms":1790739600631,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T03:40:00.637Z","epoch_ms":1790739600637,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T03:40:00.801Z","epoch_ms":1790739600801,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":90000}
+{"t":"2026-09-30T03:41:30.810Z","epoch_ms":1790739690810,"conn":1,"event":"sign_forwarded","held_ms":90003,"upstream_type":14,"upstream_ms":6}
+{"t":"2026-09-30T03:41:30.884Z","epoch_ms":1790739690884,"conn":1,"event":"client_closed","after_ms":90253}
+# pipe-relay log
+{"epoch_ms":1790739600249,"since_open_ms":2,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790739600249,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790739600397,"since_open_ms":150,"event":"server_data","bytes":817}
+{"epoch_ms":1790739600398,"since_open_ms":151,"event":"client_data","bytes":1672}
+{"epoch_ms":1790739600398,"since_open_ms":151,"event":"client_data","bytes":80}
+{"epoch_ms":1790739600478,"since_open_ms":231,"event":"server_data","bytes":240}
+{"epoch_ms":1790739600483,"since_open_ms":236,"event":"client_data","bytes":16}
+{"epoch_ms":1790739600483,"since_open_ms":236,"event":"client_data","bytes":52}
+{"epoch_ms":1790739600556,"since_open_ms":309,"event":"server_data","bytes":596}
+{"epoch_ms":1790739600558,"since_open_ms":311,"event":"server_data","bytes":52}
+{"epoch_ms":1790739600558,"since_open_ms":311,"event":"client_data","bytes":68}
+{"epoch_ms":1790739600630,"since_open_ms":383,"event":"server_data","bytes":52}
+{"epoch_ms":1790739600638,"since_open_ms":391,"event":"client_data","bytes":148}
+{"epoch_ms":1790739600720,"since_open_ms":473,"event":"server_data","bytes":52}
+{"epoch_ms":1790739600720,"since_open_ms":473,"event":"client_data","bytes":148}
+{"epoch_ms":1790739600801,"since_open_ms":554,"event":"server_data","bytes":100}
+{"epoch_ms":1790739690810,"since_open_ms":90563,"event":"client_data","bytes":308}
+{"epoch_ms":1790739690882,"since_open_ms":90635,"event":"server_data","bytes":36}
+{"epoch_ms":1790739690883,"since_open_ms":90636,"event":"client_data","bytes":52}
+{"epoch_ms":1790739690884,"since_open_ms":90637,"event":"server_data","bytes":628}
+{"epoch_ms":1790739690955,"since_open_ms":90708,"event":"server_data","bytes":52}
+{"epoch_ms":1790739690955,"since_open_ms":90708,"event":"client_data","bytes":156}
+{"epoch_ms":1790739691029,"since_open_ms":90782,"event":"server_data","bytes":516}
+
+### g6-github-90s-refuse
+# G6 hold tolerance: target=github hold=90s mode=refuse
+# started 2026-09-30T02:55:58Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p' -T git@github.com
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
++ rc=255
++ set +x
+# exit 255 after 91s
+# hold-agent log
+{"t":"2026-09-30T02:55:58.381Z","epoch_ms":1790736958381,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":90000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:55:58.984Z","epoch_ms":1790736958984,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:55:58.990Z","epoch_ms":1790736958990,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:55:59.193Z","epoch_ms":1790736959193,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":90000}
+{"t":"2026-09-30T02:57:29.196Z","epoch_ms":1790737049196,"conn":1,"event":"sign_refused","held_ms":90003}
+{"t":"2026-09-30T02:57:29.402Z","epoch_ms":1790737049402,"conn":1,"event":"client_closed","after_ms":90418}
+# pipe-relay log
+{"epoch_ms":1790736958489,"since_open_ms":1,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790736958490,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790736958691,"since_open_ms":203,"event":"server_data","bytes":817}
+{"epoch_ms":1790736958691,"since_open_ms":203,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736958692,"since_open_ms":204,"event":"client_data","bytes":80}
+{"epoch_ms":1790736958788,"since_open_ms":300,"event":"server_data","bytes":240}
+{"epoch_ms":1790736958791,"since_open_ms":303,"event":"client_data","bytes":16}
+{"epoch_ms":1790736958791,"since_open_ms":303,"event":"client_data","bytes":52}
+{"epoch_ms":1790736958885,"since_open_ms":397,"event":"server_data","bytes":596}
+{"epoch_ms":1790736958888,"since_open_ms":400,"event":"server_data","bytes":52}
+{"epoch_ms":1790736958889,"since_open_ms":401,"event":"client_data","bytes":68}
+{"epoch_ms":1790736958982,"since_open_ms":494,"event":"server_data","bytes":52}
+{"epoch_ms":1790736958990,"since_open_ms":502,"event":"client_data","bytes":148}
+{"epoch_ms":1790736959089,"since_open_ms":601,"event":"server_data","bytes":52}
+{"epoch_ms":1790736959090,"since_open_ms":602,"event":"client_data","bytes":148}
+{"epoch_ms":1790736959192,"since_open_ms":704,"event":"server_data","bytes":100}
+{"epoch_ms":1790737049196,"since_open_ms":90708,"event":"client_data","bytes":148}
+{"epoch_ms":1790737049296,"since_open_ms":90808,"event":"server_data","bytes":52}
+{"epoch_ms":1790737049297,"since_open_ms":90809,"event":"client_data","bytes":148}
+{"epoch_ms":1790737049400,"since_open_ms":90912,"event":"server_data","bytes":52}
+
+### g6-github-push-120s-refuse
+# G6 hold tolerance: target=github-push hold=120s mode=refuse
+# started 2026-09-30T02:55:58Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ GIT_DIR=push.git
++ GIT_SSH_COMMAND='ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o ProxyCommand='\''node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p'\'''
++ git push --dry-run git@github.com:proxenos-systems/proxenos.git f779f01043f33c32923dd8bb161755a0c89a3038:refs/heads/g6-spike-never-pushed
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+Connection closed by UNKNOWN port 65535
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
++ rc=128
++ set +x
+# exit 128 after 121s
+# hold-agent log
+{"t":"2026-09-30T02:55:58.453Z","epoch_ms":1790736958453,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":120000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:55:59.220Z","epoch_ms":1790736959220,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:55:59.226Z","epoch_ms":1790736959226,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:55:59.392Z","epoch_ms":1790736959392,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":120000}
+{"t":"2026-09-30T02:57:59.394Z","epoch_ms":1790737079394,"conn":1,"event":"sign_refused","held_ms":120002}
+{"t":"2026-09-30T02:57:59.491Z","epoch_ms":1790737079491,"conn":1,"event":"client_closed","after_ms":120271}
+# pipe-relay log
+{"epoch_ms":1790736958616,"since_open_ms":1,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790736958616,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790736958765,"since_open_ms":150,"event":"server_data","bytes":817}
+{"epoch_ms":1790736958765,"since_open_ms":150,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736958766,"since_open_ms":151,"event":"client_data","bytes":80}
+{"epoch_ms":1790736958841,"since_open_ms":226,"event":"server_data","bytes":240}
+{"epoch_ms":1790736958845,"since_open_ms":230,"event":"client_data","bytes":16}
+{"epoch_ms":1790736958845,"since_open_ms":230,"event":"client_data","bytes":52}
+{"epoch_ms":1790736959144,"since_open_ms":529,"event":"server_data","bytes":648}
+{"epoch_ms":1790736959145,"since_open_ms":530,"event":"client_data","bytes":68}
+{"epoch_ms":1790736959217,"since_open_ms":602,"event":"server_data","bytes":52}
+{"epoch_ms":1790736959227,"since_open_ms":612,"event":"client_data","bytes":148}
+{"epoch_ms":1790736959307,"since_open_ms":692,"event":"server_data","bytes":52}
+{"epoch_ms":1790736959307,"since_open_ms":692,"event":"client_data","bytes":148}
+{"epoch_ms":1790736959391,"since_open_ms":776,"event":"server_data","bytes":100}
+{"epoch_ms":1790737079398,"since_open_ms":120783,"event":"client_data","bytes":148}
+{"epoch_ms":1790737079480,"since_open_ms":120865,"event":"server_data","bytes":52}
+{"epoch_ms":1790737079481,"since_open_ms":120866,"event":"client_data","bytes":148}
+{"epoch_ms":1790737079483,"since_open_ms":120868,"event":"server_eof","server_bytes":1961,"last_server_byte_ms":120865}
+{"epoch_ms":1790737079485,"since_open_ms":120870,"event":"relay_exit","code":0,"signal":null}
+
+### g6-github-push-150s-refuse
+# G6 hold tolerance: target=github-push hold=150s mode=refuse
+# started 2026-09-30T02:57:59Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ GIT_DIR=push.git
++ GIT_SSH_COMMAND='ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o ProxyCommand='\''node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p'\'''
++ git push --dry-run git@github.com:proxenos-systems/proxenos.git c158b72c5b974ae171f47fb5bab7c5d03bd20e3b:refs/heads/g6-spike-never-pushed
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+ssh_dispatch_run_fatal: Connection to UNKNOWN port 65535: Broken pipe
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
++ rc=128
++ set +x
+# exit 128 after 151s
+# hold-agent log
+{"t":"2026-09-30T02:57:59.609Z","epoch_ms":1790737079609,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":150000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:58:00.226Z","epoch_ms":1790737080226,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:58:00.233Z","epoch_ms":1790737080233,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:58:00.431Z","epoch_ms":1790737080431,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":150000}
+{"t":"2026-09-30T03:00:30.435Z","epoch_ms":1790737230435,"conn":1,"event":"sign_refused","held_ms":150004}
+{"t":"2026-09-30T03:00:30.439Z","epoch_ms":1790737230439,"conn":1,"event":"client_closed","after_ms":150213}
+# pipe-relay log
+{"epoch_ms":1790737079755,"since_open_ms":1,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790737079756,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790737079938,"since_open_ms":184,"event":"server_data","bytes":817}
+{"epoch_ms":1790737079939,"since_open_ms":185,"event":"client_data","bytes":1672}
+{"epoch_ms":1790737079939,"since_open_ms":185,"event":"client_data","bytes":80}
+{"epoch_ms":1790737080035,"since_open_ms":281,"event":"server_data","bytes":240}
+{"epoch_ms":1790737080038,"since_open_ms":284,"event":"client_data","bytes":16}
+{"epoch_ms":1790737080038,"since_open_ms":284,"event":"client_data","bytes":52}
+{"epoch_ms":1790737080129,"since_open_ms":375,"event":"server_data","bytes":596}
+{"epoch_ms":1790737080133,"since_open_ms":379,"event":"server_data","bytes":52}
+{"epoch_ms":1790737080133,"since_open_ms":379,"event":"client_data","bytes":68}
+{"epoch_ms":1790737080224,"since_open_ms":470,"event":"server_data","bytes":52}
+{"epoch_ms":1790737080233,"since_open_ms":479,"event":"client_data","bytes":148}
+{"epoch_ms":1790737080331,"since_open_ms":577,"event":"server_data","bytes":52}
+{"epoch_ms":1790737080332,"since_open_ms":578,"event":"client_data","bytes":148}
+{"epoch_ms":1790737080431,"since_open_ms":677,"event":"server_data","bytes":100}
+{"epoch_ms":1790737200527,"since_open_ms":120773,"event":"server_data","bytes":52}
+{"epoch_ms":1790737200530,"since_open_ms":120776,"event":"server_eof","server_bytes":1961,"last_server_byte_ms":120773}
+{"epoch_ms":1790737200531,"since_open_ms":120777,"event":"relay_exit","code":0,"signal":null}
+
+### g6-github-push-15s-refuse
+# G6 hold tolerance: target=github-push hold=15s mode=refuse
+# started 2026-09-30T02:54:10Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ GIT_DIR=push.git
++ GIT_SSH_COMMAND='ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o ProxyCommand='\''node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p'\'''
++ git push --dry-run git@github.com:proxenos-systems/proxenos.git 0e6ea06f2ea7754fbe7e26fa0f2c95b908bcd0e8:refs/heads/g6-spike-never-pushed
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
++ rc=128
++ set +x
+# exit 128 after 16s
+# hold-agent log
+{"t":"2026-09-30T02:54:10.326Z","epoch_ms":1790736850326,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":15000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:10.876Z","epoch_ms":1790736850876,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:10.882Z","epoch_ms":1790736850882,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:11.058Z","epoch_ms":1790736851058,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":15000}
+{"t":"2026-09-30T02:54:26.059Z","epoch_ms":1790736866059,"conn":1,"event":"sign_refused","held_ms":15001}
+{"t":"2026-09-30T02:54:26.224Z","epoch_ms":1790736866224,"conn":1,"event":"client_closed","after_ms":15348}
+# pipe-relay log
+{"epoch_ms":1790736850481,"since_open_ms":2,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790736850481,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790736850628,"since_open_ms":149,"event":"server_data","bytes":817}
+{"epoch_ms":1790736850629,"since_open_ms":150,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736850629,"since_open_ms":150,"event":"client_data","bytes":80}
+{"epoch_ms":1790736850715,"since_open_ms":236,"event":"server_data","bytes":240}
+{"epoch_ms":1790736850717,"since_open_ms":238,"event":"client_data","bytes":16}
+{"epoch_ms":1790736850717,"since_open_ms":238,"event":"client_data","bytes":52}
+{"epoch_ms":1790736850788,"since_open_ms":309,"event":"server_data","bytes":596}
+{"epoch_ms":1790736850801,"since_open_ms":322,"event":"server_data","bytes":52}
+{"epoch_ms":1790736850802,"since_open_ms":323,"event":"client_data","bytes":68}
+{"epoch_ms":1790736850875,"since_open_ms":396,"event":"server_data","bytes":52}
+{"epoch_ms":1790736850883,"since_open_ms":404,"event":"client_data","bytes":148}
+{"epoch_ms":1790736850973,"since_open_ms":494,"event":"server_data","bytes":52}
+{"epoch_ms":1790736850973,"since_open_ms":494,"event":"client_data","bytes":148}
+{"epoch_ms":1790736851057,"since_open_ms":578,"event":"server_data","bytes":100}
+{"epoch_ms":1790736866059,"since_open_ms":15580,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866140,"since_open_ms":15661,"event":"server_data","bytes":52}
+{"epoch_ms":1790736866141,"since_open_ms":15662,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866222,"since_open_ms":15743,"event":"server_data","bytes":52}
+
+### g6-github-push-30s-refuse
+# G6 hold tolerance: target=github-push hold=30s mode=refuse
+# started 2026-09-30T02:54:26Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ GIT_DIR=push.git
++ GIT_SSH_COMMAND='ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o ProxyCommand='\''node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p'\'''
++ git push --dry-run git@github.com:proxenos-systems/proxenos.git 8abe9dff7e0e00655be582f1276718b42447fa8e:refs/heads/g6-spike-never-pushed
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
++ rc=128
++ set +x
+# exit 128 after 31s
+# hold-agent log
+{"t":"2026-09-30T02:54:26.313Z","epoch_ms":1790736866313,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":30000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:26.866Z","epoch_ms":1790736866866,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:26.873Z","epoch_ms":1790736866873,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:27.042Z","epoch_ms":1790736867042,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":30000}
+{"t":"2026-09-30T02:54:57.043Z","epoch_ms":1790736897043,"conn":1,"event":"sign_refused","held_ms":30001}
+{"t":"2026-09-30T02:54:57.221Z","epoch_ms":1790736897221,"conn":1,"event":"client_closed","after_ms":30355}
+# pipe-relay log
+{"epoch_ms":1790736866472,"since_open_ms":1,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790736866473,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790736866628,"since_open_ms":157,"event":"server_data","bytes":817}
+{"epoch_ms":1790736866628,"since_open_ms":157,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736866629,"since_open_ms":158,"event":"client_data","bytes":80}
+{"epoch_ms":1790736866710,"since_open_ms":239,"event":"server_data","bytes":240}
+{"epoch_ms":1790736866712,"since_open_ms":241,"event":"client_data","bytes":16}
+{"epoch_ms":1790736866713,"since_open_ms":242,"event":"client_data","bytes":52}
+{"epoch_ms":1790736866782,"since_open_ms":311,"event":"server_data","bytes":596}
+{"epoch_ms":1790736866790,"since_open_ms":319,"event":"server_data","bytes":52}
+{"epoch_ms":1790736866790,"since_open_ms":319,"event":"client_data","bytes":68}
+{"epoch_ms":1790736866864,"since_open_ms":393,"event":"server_data","bytes":52}
+{"epoch_ms":1790736866874,"since_open_ms":403,"event":"client_data","bytes":148}
+{"epoch_ms":1790736866958,"since_open_ms":487,"event":"server_data","bytes":52}
+{"epoch_ms":1790736866958,"since_open_ms":487,"event":"client_data","bytes":148}
+{"epoch_ms":1790736867042,"since_open_ms":571,"event":"server_data","bytes":100}
+{"epoch_ms":1790736897044,"since_open_ms":30573,"event":"client_data","bytes":148}
+{"epoch_ms":1790736897135,"since_open_ms":30664,"event":"server_data","bytes":52}
+{"epoch_ms":1790736897135,"since_open_ms":30664,"event":"client_data","bytes":148}
+{"epoch_ms":1790736897219,"since_open_ms":30748,"event":"server_data","bytes":52}
+
+### g6-github-push-60s-refuse
+# G6 hold tolerance: target=github-push hold=60s mode=refuse
+# started 2026-09-30T02:54:57Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ GIT_DIR=push.git
++ GIT_SSH_COMMAND='ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o ProxyCommand='\''node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log nc %h %p'\'''
++ git push --dry-run git@github.com:proxenos-systems/proxenos.git 9352d111a99515b60c84cd2ef5c808d2a3b04a8b:refs/heads/g6-spike-never-pushed
+sign_and_send_pubkey: signing failed for ED25519 "agent-door-scratch-thor-2026-09" from agent: agent refused operation
+git@github.com: Permission denied (publickey).
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
++ rc=128
++ set +x
+# exit 128 after 61s
+# hold-agent log
+{"t":"2026-09-30T02:54:57.310Z","epoch_ms":1790736897311,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":60000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:58.002Z","epoch_ms":1790736898002,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:58.007Z","epoch_ms":1790736898007,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:58.177Z","epoch_ms":1790736898177,"conn":1,"event":"sign_received","fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","flags":0,"kind":"userauth?","hold_ms":60000}
+{"t":"2026-09-30T02:55:58.179Z","epoch_ms":1790736958179,"conn":1,"event":"sign_refused","held_ms":60002}
+{"t":"2026-09-30T02:55:58.364Z","epoch_ms":1790736958364,"conn":1,"event":"client_closed","after_ms":60362}
+# pipe-relay log
+{"epoch_ms":1790736897472,"since_open_ms":1,"event":"relay_open","cmd":"nc github.com 22"}
+{"epoch_ms":1790736897473,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790736897629,"since_open_ms":158,"event":"server_data","bytes":817}
+{"epoch_ms":1790736897629,"since_open_ms":158,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736897630,"since_open_ms":159,"event":"client_data","bytes":80}
+{"epoch_ms":1790736897716,"since_open_ms":245,"event":"server_data","bytes":240}
+{"epoch_ms":1790736897721,"since_open_ms":250,"event":"client_data","bytes":16}
+{"epoch_ms":1790736897721,"since_open_ms":250,"event":"client_data","bytes":52}
+{"epoch_ms":1790736897799,"since_open_ms":328,"event":"server_data","bytes":596}
+{"epoch_ms":1790736897805,"since_open_ms":334,"event":"server_data","bytes":52}
+{"epoch_ms":1790736897806,"since_open_ms":335,"event":"client_data","bytes":68}
+{"epoch_ms":1790736898000,"since_open_ms":529,"event":"server_data","bytes":52}
+{"epoch_ms":1790736898008,"since_open_ms":537,"event":"client_data","bytes":148}
+{"epoch_ms":1790736898090,"since_open_ms":619,"event":"server_data","bytes":52}
+{"epoch_ms":1790736898090,"since_open_ms":619,"event":"client_data","bytes":148}
+{"epoch_ms":1790736898177,"since_open_ms":706,"event":"server_data","bytes":100}
+{"epoch_ms":1790736958180,"since_open_ms":60709,"event":"client_data","bytes":148}
+{"epoch_ms":1790736958275,"since_open_ms":60804,"event":"server_data","bytes":52}
+{"epoch_ms":1790736958275,"since_open_ms":60804,"event":"client_data","bytes":148}
+{"epoch_ms":1790736958362,"since_open_ms":60891,"event":"server_data","bytes":52}
+
+### g6-odin-120s-refuse
+# G6 hold tolerance: target=odin hold=120s mode=refuse
+# started 2026-09-30T03:00:42Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' odin-dev true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-sandbox-mac-dev-2026-09" from agent: agent refused operation
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).
++ rc=255
++ set +x
+# exit 255 after 240s
+# hold-agent log
+{"t":"2026-09-30T03:00:42.015Z","epoch_ms":1790737242015,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":120000,"refuse":true,"comment":null}
+{"t":"2026-09-30T03:00:42.281Z","epoch_ms":1790737242281,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T03:00:42.286Z","epoch_ms":1790737242286,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T03:00:42.292Z","epoch_ms":1790737242292,"conn":1,"event":"sign_received","fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","flags":0,"kind":"userauth?","hold_ms":120000}
+{"t":"2026-09-30T03:02:42.295Z","epoch_ms":1790737362295,"conn":1,"event":"sign_refused","held_ms":120003}
+{"t":"2026-09-30T03:02:42.336Z","epoch_ms":1790737362336,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":120000}
+{"t":"2026-09-30T03:04:42.338Z","epoch_ms":1790737482338,"conn":1,"event":"sign_refused","held_ms":120002}
+{"t":"2026-09-30T03:04:42.342Z","epoch_ms":1790737482342,"conn":1,"event":"client_closed","after_ms":240061}
+# pipe-relay log
+{"epoch_ms":1790737242130,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh"}
+{"epoch_ms":1790737242131,"since_open_ms":2,"event":"client_data","bytes":22}
+{"epoch_ms":1790737242156,"since_open_ms":27,"event":"server_data","bytes":22}
+{"epoch_ms":1790737242157,"since_open_ms":28,"event":"server_data","bytes":1048}
+{"epoch_ms":1790737242169,"since_open_ms":40,"event":"client_data","bytes":1672}
+{"epoch_ms":1790737242170,"since_open_ms":41,"event":"client_data","bytes":80}
+{"epoch_ms":1790737242216,"since_open_ms":87,"event":"server_data","bytes":532}
+{"epoch_ms":1790737242231,"since_open_ms":102,"event":"client_data","bytes":84}
+{"epoch_ms":1790737242232,"since_open_ms":103,"event":"client_data","bytes":52}
+{"epoch_ms":1790737242275,"since_open_ms":146,"event":"server_data","bytes":52}
+{"epoch_ms":1790737242276,"since_open_ms":147,"event":"client_data","bytes":68}
+{"epoch_ms":1790737242280,"since_open_ms":151,"event":"server_data","bytes":296}
+{"epoch_ms":1790737242287,"since_open_ms":158,"event":"client_data","bytes":148}
+{"epoch_ms":1790737242292,"since_open_ms":163,"event":"server_data","bytes":100}
+{"epoch_ms":1790737362296,"since_open_ms":120167,"event":"client_data","bytes":148}
+{"epoch_ms":1790737362318,"since_open_ms":120189,"event":"server_data","bytes":84}
+{"epoch_ms":1790737362319,"since_open_ms":120190,"event":"client_data","bytes":148}
+{"epoch_ms":1790737362331,"since_open_ms":120202,"event":"server_data","bytes":84}
+{"epoch_ms":1790737362331,"since_open_ms":120202,"event":"client_data","bytes":148}
+{"epoch_ms":1790737362336,"since_open_ms":120207,"event":"server_data","bytes":100}
+{"epoch_ms":1790737363403,"since_open_ms":121274,"event":"server_eof","server_bytes":2318,"last_server_byte_ms":120207}
+{"epoch_ms":1790737363404,"since_open_ms":121275,"event":"relay_exit","code":0,"signal":null}
+
+### g6-odin-150s-refuse
+# G6 hold tolerance: target=odin hold=150s mode=refuse
+# started 2026-09-30T03:04:42Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' odin-dev true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-sandbox-mac-dev-2026-09" from agent: agent refused operation
+ssh_dispatch_run_fatal: Connection to UNKNOWN port 65535: Broken pipe
++ rc=255
++ set +x
+# exit 255 after 150s
+# hold-agent log
+{"t":"2026-09-30T03:04:42.452Z","epoch_ms":1790737482452,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":150000,"refuse":true,"comment":null}
+{"t":"2026-09-30T03:04:42.716Z","epoch_ms":1790737482716,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T03:04:42.722Z","epoch_ms":1790737482722,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T03:04:42.728Z","epoch_ms":1790737482728,"conn":1,"event":"sign_received","fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","flags":0,"kind":"userauth?","hold_ms":150000}
+{"t":"2026-09-30T03:07:12.732Z","epoch_ms":1790737632732,"conn":1,"event":"sign_refused","held_ms":150004}
+{"t":"2026-09-30T03:07:12.734Z","epoch_ms":1790737632734,"conn":1,"event":"client_closed","after_ms":150018}
+# pipe-relay log
+{"epoch_ms":1790737482561,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh"}
+{"epoch_ms":1790737482561,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790737482585,"since_open_ms":25,"event":"server_data","bytes":22}
+{"epoch_ms":1790737482588,"since_open_ms":28,"event":"server_data","bytes":1048}
+{"epoch_ms":1790737482604,"since_open_ms":44,"event":"client_data","bytes":1672}
+{"epoch_ms":1790737482605,"since_open_ms":45,"event":"client_data","bytes":80}
+{"epoch_ms":1790737482650,"since_open_ms":90,"event":"server_data","bytes":532}
+{"epoch_ms":1790737482666,"since_open_ms":106,"event":"client_data","bytes":84}
+{"epoch_ms":1790737482666,"since_open_ms":106,"event":"client_data","bytes":52}
+{"epoch_ms":1790737482710,"since_open_ms":150,"event":"server_data","bytes":52}
+{"epoch_ms":1790737482711,"since_open_ms":151,"event":"client_data","bytes":68}
+{"epoch_ms":1790737482715,"since_open_ms":155,"event":"server_data","bytes":296}
+{"epoch_ms":1790737482722,"since_open_ms":162,"event":"client_data","bytes":148}
+{"epoch_ms":1790737482728,"since_open_ms":168,"event":"server_data","bytes":100}
+{"epoch_ms":1790737603287,"since_open_ms":120727,"event":"server_eof","server_bytes":2050,"last_server_byte_ms":168}
+{"epoch_ms":1790737603288,"since_open_ms":120728,"event":"relay_exit","code":0,"signal":null}
+
+### g6-odin-15s-refuse
+# G6 hold tolerance: target=odin hold=15s mode=refuse
+# started 2026-09-30T02:54:10Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' odin-dev true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-sandbox-mac-dev-2026-09" from agent: agent refused operation
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).
++ rc=255
++ set +x
+# exit 255 after 30s
+# hold-agent log
+{"t":"2026-09-30T02:54:10.326Z","epoch_ms":1790736850326,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":15000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:10.624Z","epoch_ms":1790736850625,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:10.629Z","epoch_ms":1790736850629,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:10.636Z","epoch_ms":1790736850636,"conn":1,"event":"sign_received","fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","flags":0,"kind":"userauth?","hold_ms":15000}
+{"t":"2026-09-30T02:54:25.636Z","epoch_ms":1790736865636,"conn":1,"event":"sign_refused","held_ms":15000}
+{"t":"2026-09-30T02:54:25.666Z","epoch_ms":1790736865666,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":15000}
+{"t":"2026-09-30T02:54:40.667Z","epoch_ms":1790736880667,"conn":1,"event":"sign_refused","held_ms":15001}
+{"t":"2026-09-30T02:54:40.670Z","epoch_ms":1790736880670,"conn":1,"event":"client_closed","after_ms":30046}
+# pipe-relay log
+{"epoch_ms":1790736850439,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh"}
+{"epoch_ms":1790736850439,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790736850473,"since_open_ms":35,"event":"server_data","bytes":22}
+{"epoch_ms":1790736850479,"since_open_ms":41,"event":"server_data","bytes":1048}
+{"epoch_ms":1790736850515,"since_open_ms":77,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736850516,"since_open_ms":78,"event":"client_data","bytes":80}
+{"epoch_ms":1790736850561,"since_open_ms":123,"event":"server_data","bytes":532}
+{"epoch_ms":1790736850573,"since_open_ms":135,"event":"client_data","bytes":84}
+{"epoch_ms":1790736850574,"since_open_ms":136,"event":"client_data","bytes":52}
+{"epoch_ms":1790736850618,"since_open_ms":180,"event":"server_data","bytes":52}
+{"epoch_ms":1790736850618,"since_open_ms":180,"event":"client_data","bytes":68}
+{"epoch_ms":1790736850624,"since_open_ms":186,"event":"server_data","bytes":296}
+{"epoch_ms":1790736850629,"since_open_ms":191,"event":"client_data","bytes":148}
+{"epoch_ms":1790736850635,"since_open_ms":197,"event":"server_data","bytes":100}
+{"epoch_ms":1790736865637,"since_open_ms":15199,"event":"client_data","bytes":148}
+{"epoch_ms":1790736865650,"since_open_ms":15212,"event":"server_data","bytes":84}
+{"epoch_ms":1790736865650,"since_open_ms":15212,"event":"client_data","bytes":148}
+{"epoch_ms":1790736865662,"since_open_ms":15224,"event":"server_data","bytes":84}
+{"epoch_ms":1790736865662,"since_open_ms":15224,"event":"client_data","bytes":148}
+{"epoch_ms":1790736865666,"since_open_ms":15228,"event":"server_data","bytes":100}
+
+### g6-odin-30s-refuse
+# G6 hold tolerance: target=odin hold=30s mode=refuse
+# started 2026-09-30T02:54:40Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' odin-dev true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-sandbox-mac-dev-2026-09" from agent: agent refused operation
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).
++ rc=255
++ set +x
+# exit 255 after 61s
+# hold-agent log
+{"t":"2026-09-30T02:54:40.781Z","epoch_ms":1790736880781,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":30000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:41.004Z","epoch_ms":1790736881004,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:41.010Z","epoch_ms":1790736881010,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:41.017Z","epoch_ms":1790736881017,"conn":1,"event":"sign_received","fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","flags":0,"kind":"userauth?","hold_ms":30000}
+{"t":"2026-09-30T02:55:11.018Z","epoch_ms":1790736911018,"conn":1,"event":"sign_refused","held_ms":30000}
+{"t":"2026-09-30T02:55:11.047Z","epoch_ms":1790736911047,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":30000}
+{"t":"2026-09-30T02:55:41.049Z","epoch_ms":1790736941049,"conn":1,"event":"sign_refused","held_ms":30002}
+{"t":"2026-09-30T02:55:41.052Z","epoch_ms":1790736941052,"conn":1,"event":"client_closed","after_ms":60048}
+# pipe-relay log
+{"epoch_ms":1790736880891,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh"}
+{"epoch_ms":1790736880891,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790736880915,"since_open_ms":25,"event":"server_data","bytes":22}
+{"epoch_ms":1790736880918,"since_open_ms":28,"event":"server_data","bytes":1048}
+{"epoch_ms":1790736880928,"since_open_ms":38,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736880929,"since_open_ms":39,"event":"client_data","bytes":80}
+{"epoch_ms":1790736880934,"since_open_ms":44,"event":"server_data","bytes":532}
+{"epoch_ms":1790736880956,"since_open_ms":66,"event":"client_data","bytes":84}
+{"epoch_ms":1790736880956,"since_open_ms":66,"event":"client_data","bytes":52}
+{"epoch_ms":1790736881000,"since_open_ms":110,"event":"server_data","bytes":52}
+{"epoch_ms":1790736881000,"since_open_ms":110,"event":"client_data","bytes":68}
+{"epoch_ms":1790736881004,"since_open_ms":114,"event":"server_data","bytes":296}
+{"epoch_ms":1790736881010,"since_open_ms":120,"event":"client_data","bytes":148}
+{"epoch_ms":1790736881017,"since_open_ms":127,"event":"server_data","bytes":100}
+{"epoch_ms":1790736911018,"since_open_ms":30128,"event":"client_data","bytes":148}
+{"epoch_ms":1790736911030,"since_open_ms":30140,"event":"server_data","bytes":84}
+{"epoch_ms":1790736911031,"since_open_ms":30141,"event":"client_data","bytes":148}
+{"epoch_ms":1790736911043,"since_open_ms":30153,"event":"server_data","bytes":84}
+{"epoch_ms":1790736911043,"since_open_ms":30153,"event":"client_data","bytes":148}
+{"epoch_ms":1790736911046,"since_open_ms":30156,"event":"server_data","bytes":100}
+
+### g6-odin-60s-refuse
+# G6 hold tolerance: target=odin hold=60s mode=refuse
+# started 2026-09-30T02:55:41Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' odin-dev true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-sandbox-mac-dev-2026-09" from agent: agent refused operation
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).
++ rc=255
++ set +x
+# exit 255 after 120s
+# hold-agent log
+{"t":"2026-09-30T02:55:41.163Z","epoch_ms":1790736941163,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":60000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:55:41.415Z","epoch_ms":1790736941415,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:55:41.421Z","epoch_ms":1790736941421,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:55:41.427Z","epoch_ms":1790736941427,"conn":1,"event":"sign_received","fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","flags":0,"kind":"userauth?","hold_ms":60000}
+{"t":"2026-09-30T02:56:41.429Z","epoch_ms":1790737001429,"conn":1,"event":"sign_refused","held_ms":60002}
+{"t":"2026-09-30T02:56:41.459Z","epoch_ms":1790737001459,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":60000}
+{"t":"2026-09-30T02:57:41.461Z","epoch_ms":1790737061461,"conn":1,"event":"sign_refused","held_ms":60002}
+{"t":"2026-09-30T02:57:41.464Z","epoch_ms":1790737061464,"conn":1,"event":"client_closed","after_ms":120049}
+# pipe-relay log
+{"epoch_ms":1790736941271,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh"}
+{"epoch_ms":1790736941271,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790736941292,"since_open_ms":22,"event":"server_data","bytes":22}
+{"epoch_ms":1790736941295,"since_open_ms":25,"event":"server_data","bytes":1048}
+{"epoch_ms":1790736941306,"since_open_ms":36,"event":"client_data","bytes":1672}
+{"epoch_ms":1790736941306,"since_open_ms":36,"event":"client_data","bytes":80}
+{"epoch_ms":1790736941350,"since_open_ms":81,"event":"server_data","bytes":532}
+{"epoch_ms":1790736941366,"since_open_ms":96,"event":"client_data","bytes":84}
+{"epoch_ms":1790736941366,"since_open_ms":96,"event":"client_data","bytes":52}
+{"epoch_ms":1790736941410,"since_open_ms":140,"event":"server_data","bytes":52}
+{"epoch_ms":1790736941410,"since_open_ms":140,"event":"client_data","bytes":68}
+{"epoch_ms":1790736941414,"since_open_ms":144,"event":"server_data","bytes":296}
+{"epoch_ms":1790736941422,"since_open_ms":152,"event":"client_data","bytes":148}
+{"epoch_ms":1790736941427,"since_open_ms":157,"event":"server_data","bytes":100}
+{"epoch_ms":1790737001430,"since_open_ms":60160,"event":"client_data","bytes":148}
+{"epoch_ms":1790737001442,"since_open_ms":60172,"event":"server_data","bytes":84}
+{"epoch_ms":1790737001443,"since_open_ms":60173,"event":"client_data","bytes":148}
+{"epoch_ms":1790737001455,"since_open_ms":60185,"event":"server_data","bytes":84}
+{"epoch_ms":1790737001456,"since_open_ms":60186,"event":"client_data","bytes":148}
+{"epoch_ms":1790737001458,"since_open_ms":60188,"event":"server_data","bytes":100}
+
+### g6-odin-90s-forward
+# G6 hold tolerance: target=odin hold=90s mode=forward
+# started 2026-09-30T03:41:31Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' odin-dev true
++ rc=0
++ set +x
+# exit 0 after 90s
+# hold-agent log
+{"t":"2026-09-30T03:41:31.163Z","epoch_ms":1790739691163,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":90000,"refuse":false,"comment":null}
+{"t":"2026-09-30T03:41:31.429Z","epoch_ms":1790739691429,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T03:41:31.435Z","epoch_ms":1790739691435,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T03:41:31.440Z","epoch_ms":1790739691440,"conn":1,"event":"sign_received","fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","flags":0,"kind":"userauth?","hold_ms":90000}
+{"t":"2026-09-30T03:43:01.450Z","epoch_ms":1790739781450,"conn":1,"event":"sign_forwarded","held_ms":90002,"upstream_type":14,"upstream_ms":8}
+{"t":"2026-09-30T03:43:01.467Z","epoch_ms":1790739781467,"conn":1,"event":"client_closed","after_ms":90038}
+# pipe-relay log
+{"epoch_ms":1790739691273,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh"}
+{"epoch_ms":1790739691273,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790739691297,"since_open_ms":25,"event":"server_data","bytes":22}
+{"epoch_ms":1790739691301,"since_open_ms":29,"event":"server_data","bytes":1048}
+{"epoch_ms":1790739691310,"since_open_ms":38,"event":"client_data","bytes":1672}
+{"epoch_ms":1790739691310,"since_open_ms":38,"event":"client_data","bytes":80}
+{"epoch_ms":1790739691356,"since_open_ms":84,"event":"server_data","bytes":532}
+{"epoch_ms":1790739691376,"since_open_ms":104,"event":"client_data","bytes":84}
+{"epoch_ms":1790739691376,"since_open_ms":104,"event":"client_data","bytes":52}
+{"epoch_ms":1790739691423,"since_open_ms":151,"event":"server_data","bytes":52}
+{"epoch_ms":1790739691423,"since_open_ms":151,"event":"client_data","bytes":68}
+{"epoch_ms":1790739691428,"since_open_ms":156,"event":"server_data","bytes":296}
+{"epoch_ms":1790739691435,"since_open_ms":163,"event":"client_data","bytes":148}
+{"epoch_ms":1790739691439,"since_open_ms":167,"event":"server_data","bytes":100}
+{"epoch_ms":1790739781451,"since_open_ms":90179,"event":"client_data","bytes":308}
+{"epoch_ms":1790739781466,"since_open_ms":90194,"event":"server_data","bytes":36}
+{"epoch_ms":1790739781466,"since_open_ms":90194,"event":"client_data","bytes":120}
+{"epoch_ms":1790739781503,"since_open_ms":90231,"event":"server_data","bytes":880}
+{"epoch_ms":1790739781504,"since_open_ms":90232,"event":"client_data","bytes":120}
+{"epoch_ms":1790739781507,"since_open_ms":90235,"event":"server_data","bytes":72}
+{"epoch_ms":1790739781507,"since_open_ms":90235,"event":"client_data","bytes":36}
+{"epoch_ms":1790739781545,"since_open_ms":90273,"event":"server_data","bytes":124}
+
+### g6-odin-90s-refuse
+# G6 hold tolerance: target=odin hold=90s mode=refuse
+# started 2026-09-30T02:57:41Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ ssh -o IdentityAgent=agent.sock -o BatchMode=yes -o ConnectTimeout=20 -o PreferredAuthentications=publickey -o 'ProxyCommand=node <repo>/spikes/touch-approval/pipe-relay.mjs relay.log /Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial %h' odin-dev true
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-sandbox-mac-dev-2026-09" from agent: agent refused operation
+sign_and_send_pubkey: signing failed for ED25519 "proxenos-mesh ssh key" from agent: agent refused operation
+dustin@c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).
++ rc=255
++ set +x
+# exit 255 after 180s
+# hold-agent log
+{"t":"2026-09-30T02:57:41.573Z","epoch_ms":1790737061573,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":90000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:57:41.854Z","epoch_ms":1790737061854,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:57:41.860Z","epoch_ms":1790737061860,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:57:41.866Z","epoch_ms":1790737061866,"conn":1,"event":"sign_received","fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","flags":0,"kind":"userauth?","hold_ms":90000}
+{"t":"2026-09-30T02:59:11.869Z","epoch_ms":1790737151869,"conn":1,"event":"sign_refused","held_ms":90003}
+{"t":"2026-09-30T02:59:11.913Z","epoch_ms":1790737151913,"conn":1,"event":"sign_received","fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","flags":0,"kind":"userauth?","hold_ms":90000}
+{"t":"2026-09-30T03:00:41.915Z","epoch_ms":1790737241915,"conn":1,"event":"sign_refused","held_ms":90003}
+{"t":"2026-09-30T03:00:41.917Z","epoch_ms":1790737241917,"conn":1,"event":"client_closed","after_ms":180063}
+# pipe-relay log
+{"epoch_ms":1790737061686,"since_open_ms":1,"event":"relay_open","cmd":"/Users/dustin/.proxenos/selfhost/bin/proxenos-ssh --state-dir /Users/dustin/.proxenos/selfhost/state dial c41d6486-5f89-4b3e-9e51-357baef8e1da.mesh"}
+{"epoch_ms":1790737061686,"since_open_ms":1,"event":"client_data","bytes":22}
+{"epoch_ms":1790737061725,"since_open_ms":40,"event":"server_data","bytes":22}
+{"epoch_ms":1790737061729,"since_open_ms":44,"event":"server_data","bytes":1048}
+{"epoch_ms":1790737061739,"since_open_ms":54,"event":"client_data","bytes":1672}
+{"epoch_ms":1790737061739,"since_open_ms":54,"event":"client_data","bytes":80}
+{"epoch_ms":1790737061788,"since_open_ms":103,"event":"server_data","bytes":532}
+{"epoch_ms":1790737061804,"since_open_ms":119,"event":"client_data","bytes":84}
+{"epoch_ms":1790737061804,"since_open_ms":119,"event":"client_data","bytes":52}
+{"epoch_ms":1790737061849,"since_open_ms":164,"event":"server_data","bytes":52}
+{"epoch_ms":1790737061849,"since_open_ms":164,"event":"client_data","bytes":68}
+{"epoch_ms":1790737061853,"since_open_ms":168,"event":"server_data","bytes":296}
+{"epoch_ms":1790737061860,"since_open_ms":175,"event":"client_data","bytes":148}
+{"epoch_ms":1790737061866,"since_open_ms":181,"event":"server_data","bytes":100}
+{"epoch_ms":1790737151870,"since_open_ms":90185,"event":"client_data","bytes":148}
+{"epoch_ms":1790737151883,"since_open_ms":90198,"event":"server_data","bytes":84}
+{"epoch_ms":1790737151883,"since_open_ms":90198,"event":"client_data","bytes":148}
+{"epoch_ms":1790737151895,"since_open_ms":90210,"event":"server_data","bytes":84}
+{"epoch_ms":1790737151896,"since_open_ms":90211,"event":"client_data","bytes":148}
+{"epoch_ms":1790737151912,"since_open_ms":90227,"event":"server_data","bytes":100}
+{"epoch_ms":1790737184631,"since_open_ms":122946,"event":"server_eof","server_bytes":2318,"last_server_byte_ms":90227}
+{"epoch_ms":1790737184633,"since_open_ms":122948,"event":"relay_exit","code":0,"signal":null}
+
+### g6-sshsig-120s-refuse
+# G6 hold tolerance: target=sshsig hold=120s mode=refuse
+# started 2026-09-30T02:55:55Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ SSH_AUTH_SOCK=agent.sock
++ ssh-keygen -Y sign -f signing.pub -n git payload
+Signing file payload
+Couldn't sign message (signer): agent refused operation
+Signing payload failed: agent refused operation
++ rc=255
++ set +x
+# exit 255 after 120s
+# hold-agent log
+{"t":"2026-09-30T02:55:55.816Z","epoch_ms":1790736955816,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":120000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:55:55.863Z","epoch_ms":1790736955863,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:55:55.868Z","epoch_ms":1790736955868,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:55:55.868Z","epoch_ms":1790736955868,"conn":1,"event":"sign_received","fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","flags":0,"kind":"sshsig","hold_ms":120000}
+{"t":"2026-09-30T02:57:55.871Z","epoch_ms":1790737075871,"conn":1,"event":"sign_refused","held_ms":120003}
+{"t":"2026-09-30T02:57:55.875Z","epoch_ms":1790737075875,"conn":1,"event":"client_closed","after_ms":120012}
+
+### g6-sshsig-15s-refuse
+# G6 hold tolerance: target=sshsig hold=15s mode=refuse
+# started 2026-09-30T02:54:10Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ SSH_AUTH_SOCK=agent.sock
++ ssh-keygen -Y sign -f signing.pub -n git payload
+Signing file payload
+Couldn't sign message (signer): agent refused operation
+Signing payload failed: agent refused operation
++ rc=255
++ set +x
+# exit 255 after 15s
+# hold-agent log
+{"t":"2026-09-30T02:54:10.326Z","epoch_ms":1790736850326,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":15000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:10.369Z","epoch_ms":1790736850369,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:10.373Z","epoch_ms":1790736850373,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:10.373Z","epoch_ms":1790736850373,"conn":1,"event":"sign_received","fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","flags":0,"kind":"sshsig","hold_ms":15000}
+{"t":"2026-09-30T02:54:25.374Z","epoch_ms":1790736865374,"conn":1,"event":"sign_refused","held_ms":15001}
+{"t":"2026-09-30T02:54:25.377Z","epoch_ms":1790736865377,"conn":1,"event":"client_closed","after_ms":15008}
+
+### g6-sshsig-30s-refuse
+# G6 hold tolerance: target=sshsig hold=30s mode=refuse
+# started 2026-09-30T02:54:25Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ SSH_AUTH_SOCK=agent.sock
++ ssh-keygen -Y sign -f signing.pub -n git payload
+Signing file payload
+Couldn't sign message (signer): agent refused operation
+Signing payload failed: agent refused operation
++ rc=255
++ set +x
+# exit 255 after 30s
+# hold-agent log
+{"t":"2026-09-30T02:54:25.485Z","epoch_ms":1790736865485,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":30000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:25.533Z","epoch_ms":1790736865533,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:25.536Z","epoch_ms":1790736865536,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:25.537Z","epoch_ms":1790736865537,"conn":1,"event":"sign_received","fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","flags":0,"kind":"sshsig","hold_ms":30000}
+{"t":"2026-09-30T02:54:55.537Z","epoch_ms":1790736895537,"conn":1,"event":"sign_refused","held_ms":30000}
+{"t":"2026-09-30T02:54:55.540Z","epoch_ms":1790736895540,"conn":1,"event":"client_closed","after_ms":30007}
+
+### g6-sshsig-60s-refuse
+# G6 hold tolerance: target=sshsig hold=60s mode=refuse
+# started 2026-09-30T02:54:55Z on thor; OpenSSH_10.3p1, LibreSSL 3.3.6
++ SSH_AUTH_SOCK=agent.sock
++ ssh-keygen -Y sign -f signing.pub -n git payload
+Signing file payload
+Couldn't sign message (signer): agent refused operation
+Signing payload failed: agent refused operation
++ rc=255
++ set +x
+# exit 255 after 60s
+# hold-agent log
+{"t":"2026-09-30T02:54:55.650Z","epoch_ms":1790736895650,"event":"listening","listen":"agent.sock","upstream":"/Users/dustin/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock","hold_ms":60000,"refuse":true,"comment":null}
+{"t":"2026-09-30T02:54:55.697Z","epoch_ms":1790736895697,"conn":1,"event":"client_open"}
+{"t":"2026-09-30T02:54:55.701Z","epoch_ms":1790736895701,"conn":1,"event":"identities","listed":[{"fp":"SHA256:17bkgg4GkplbXTl5l6mNCaIp5awE7/xjB2DXNPk3vVw","comment":"proxenos-sandbox-mac-dev-2026-09"},{"fp":"SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY","comment":"agent-door-scratch-thor-2026-09"},{"fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","comment":"proxenos-signing (2026-09)"},{"fp":"SHA256:QemZmOvXiFWKDJrhMtFXtT/M7UY6Mc2JL6rD1ejlHLk","comment":"proxenos-mesh ssh key"}]}
+{"t":"2026-09-30T02:54:55.701Z","epoch_ms":1790736895701,"conn":1,"event":"sign_received","fp":"SHA256:4qknGD8oMrROewPMdujDuDnYKoOgJek+7LC7ReZz3vI","flags":0,"kind":"sshsig","hold_ms":60000}
+{"t":"2026-09-30T02:55:55.704Z","epoch_ms":1790736955704,"conn":1,"event":"sign_refused","held_ms":60003}
+{"t":"2026-09-30T02:55:55.707Z","epoch_ms":1790736955707,"conn":1,"event":"client_closed","after_ms":60010}
+

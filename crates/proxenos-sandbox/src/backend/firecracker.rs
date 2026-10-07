@@ -858,6 +858,22 @@ impl FirecrackerBackend {
                 .await
                 .insert(sandbox_id, files);
         }
+        // gortyn/6.2 (P6-10): an agent door gets a refusal-notice slot,
+        // registered before the start like the tables above, so a notice set
+        // before the guest dials in is still delivered at the handshake. The
+        // door holds the other end (`open_on` below); a forwarding mount's
+        // door writes no notice and drops it, which retires the slot.
+        let notice = if agent.is_some() {
+            let (notice, slot) = crate::agent::RefusalNotice::slot();
+            self.control
+                .pending_notices
+                .write()
+                .await
+                .insert(sandbox_id, slot);
+            Some(notice)
+        } else {
+            None
+        };
 
         // Roll back every pre-start registration + kill the VMM group
         // if it was spawned — the HCS "every failure path actively
@@ -886,6 +902,12 @@ impl FirecrackerBackend {
                 backend
                     .control
                     .pending_client_files
+                    .write()
+                    .await
+                    .remove(&sandbox_id);
+                backend
+                    .control
+                    .pending_notices
                     .write()
                     .await
                     .remove(&sandbox_id);
@@ -1097,6 +1119,7 @@ impl FirecrackerBackend {
             pending_nonces: self.control.pending_nonces.clone(),
             pending_credentials: self.control.pending_credentials.clone(),
             pending_client_files: self.control.pending_client_files.clone(),
+            pending_notices: self.control.pending_notices.clone(),
             egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
             sandbox_dir: dir.clone(),
@@ -1163,8 +1186,8 @@ impl FirecrackerBackend {
         // audit row can carry its FK; the `AgentScope` is fixed HERE, by
         // this listener — the one production constructor on this tier,
         // never reachable from a guest byte.
-        let agent_task = match (agent_listener, self.agent.as_ref(), agent) {
-            (Some(listener), Some(sink), Some(channel)) => {
+        let agent_task = match (agent_listener, self.agent.as_ref(), agent, notice) {
+            (Some(listener), Some(sink), Some(channel), Some(notice)) => {
                 let handle = channel.open_on(
                     sink.as_ref(),
                     crate::agent::AgentScope {
@@ -1172,6 +1195,7 @@ impl FirecrackerBackend {
                         session: by_session,
                         capability: channel.capability,
                     },
+                    notice,
                 );
                 Some(tokio::spawn(crate::agent::run_uds_agent_listener_loop(
                     listener, handle, sandbox_id,
@@ -1414,6 +1438,11 @@ impl FirecrackerBackend {
             .await
             .remove(&sandbox_id);
         self.control
+            .pending_notices
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
             .live_control_channels
             .write()
             .await
@@ -1520,6 +1549,12 @@ impl super::NativeSandboxBackend for FirecrackerBackend {
             pending_client_files: self
                 .control
                 .pending_client_files
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_notices: self
+                .control
+                .pending_notices
                 .read()
                 .await
                 .contains_key(&sandbox_id),
@@ -2032,6 +2067,7 @@ mod tests {
                 pending_nonces: backend.control.pending_nonces.clone(),
                 pending_credentials: backend.control.pending_credentials.clone(),
                 pending_client_files: backend.control.pending_client_files.clone(),
+                pending_notices: backend.control.pending_notices.clone(),
                 egress: None,
                 active_vms: backend.active_vms.clone(),
                 sandbox_dir: dir.clone(),

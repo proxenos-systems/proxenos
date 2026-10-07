@@ -12,7 +12,8 @@
 //! | | the local door | the `proxenos/agent/1` tenant |
 //! |---|---|---|
 //! | requester | `SelfSeat` | `Peer(uuid)`, resolved per request from the connection |
-//! | membership set | the LIVE handle (`verify`) | the request's own snapshot (`verify_against`) |
+//! | membership set | the LIVE handle | the request's own snapshot (`verify_against`) |
+//! | verdict | the approval entry, through `signing_verdict_asking` (gortyn/6.4c): a standing record signs with `verify`'s own walk, and an allowance-only request is ASKED (`ask`, gortyn/6.4b) | `verify_against`: never the entry, never a prompt |
 //! | posture | `off` signs unevaluated, `audit` signs advisory | ENFORCED at every posture |
 //!
 //! **Enforcement is a property of the requester TYPE, not a posture read**
@@ -35,7 +36,11 @@
 )]
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
-use proxenos_grants::{ClassOperation, DenyReason, GrantClass, Requester, SignKind, Verdict};
+use proxenos_grants::approval::{EnrolledFactor, FactorFailure};
+use proxenos_grants::{
+    ClassOperation, DenyReason, GrantClass, Requester, SelfSeatSign, SelfSeatVerdict, SignKind,
+    Verdict,
+};
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_mesh_cert::AuthorizedSet;
 use proxenos_proto::audit as audit_proto;
@@ -45,6 +50,75 @@ use std::sync::Arc;
 use super::refusal_budget::{PeerRefusalGate, RowVerdict};
 
 const SIGNING_POINT: &str = "ssh_signing";
+
+/// The local door's enrolled-factor set: EMPTY (gortyn/6.4a, P6-15).
+///
+/// "Off" is STRUCTURAL, not a flag (review F14). The door's verdict is the
+/// approval-aware entry, and with no enrolled factor that entry answers
+/// exactly what `verify` answers — an allowance-only request is
+/// `prompt_unavailable`, as it always was — because no enrollment reader is
+/// wired here and no ask path exists to serve one. The ask's lifecycle
+/// (gortyn/6.4b) and the live door (6.4c) replace this with the set read from
+/// `<state_dir>/approval/factors/`; nothing else changes then.
+const NO_ENROLLED_FACTORS: &[EnrolledFactor] = &[];
+
+// gortyn/6.4b: the ask's lifecycle — the sandbox's line, its backoff, THE
+// sheet permit, readiness, the spend, the sheet and the post-answer check
+// (P6-20, P6-21, P6-23). Unix-only like its one caller, the sandbox agent
+// door, which reaches it through `signing_verdict_asking` (gortyn/6.4c).
+#[cfg(unix)]
+pub(crate) mod ask;
+#[cfg(unix)]
+pub(crate) use ask::AskInputs;
+
+/// No ask exists off Unix: no platform there has an agent door (Windows has
+/// no agent transport), so the verdict task's ask arm is uninhabited — it
+/// compiles, and nothing can reach it.
+#[cfg(not(unix))]
+pub(crate) enum AskInputs {}
+
+/// gortyn/phase-6's approval fields for ONE row (PRD decision 3; the appends
+/// at `GrantAllowedPayload` 7–13 and `GrantDeniedPayload` 8–19). Built only by
+/// the ask's lifecycle (the Unix-only `ask` module); every other row passes
+/// `None` and stays byte-identical to its pre-phase-6 self.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct ApprovalFields {
+    /// The deciding candidate was an allowance (a `human_in_loop` record).
+    pub human_in_loop: Option<bool>,
+    /// The factor, once its readiness was read: ENGAGED (and, on
+    /// `grant.allowed`, the human approved).
+    pub factor: Option<EnrolledFactor>,
+    /// Enqueue to the decision, in milliseconds.
+    pub wait_ms: Option<u64>,
+    /// The effective `[approval] timeout_secs`.
+    pub timeout_secs: Option<u32>,
+    /// `grant.denied` only: the allowance spent, or the record whose spend
+    /// produced the reason.
+    pub grant_id: Option<String>,
+    /// `grant.denied` only: a finite use was spent; ABSENT on a ledger error
+    /// (Q01). The allowed row's `counted` is the verdict's spend bit.
+    pub counted: Option<bool>,
+    /// `grant.denied` only: the backoff in force at a queued timeout (H2).
+    pub backoff_secs: Option<u32>,
+    /// `grant.denied` only: a human approved, and the recheck refused.
+    pub approved: Option<bool>,
+    /// `grant.denied` only: which way the factor failed.
+    pub factor_failure: Option<FactorFailure>,
+}
+
+/// The four factor fields' strings, each through its ONE mapping — never
+/// `{:?}` (the `path_kind_str` rule). Empty: the factor was not engaged.
+fn factor_strings(factor: Option<&EnrolledFactor>) -> [String; 4] {
+    factor.map_or_else(Default::default, |factor| {
+        [
+            factor.kind.as_str().to_owned(),
+            factor.policy.as_str().to_owned(),
+            factor.public_key.fingerprint(),
+            factor.registration.as_str().to_owned(),
+        ]
+    })
+}
 
 /// What the seat decided about one signing request — the `ssh-signing` twin of
 /// the admission door and `proxenos_endpoint::EgressVerdict`.
@@ -77,6 +151,12 @@ pub(crate) struct SigningDecision {
     pub advisory_denial: Option<DenyReason>,
     /// True only when the authorizing verdict consumed a counted use.
     pub spent: bool,
+    /// The effective `[approval] timeout_secs` an ASK ran under — the value
+    /// its grant row records as `approval_timeout_secs`, from the same field
+    /// — and `None` for every verdict that was not an ask. The door's refusal
+    /// notice carries it (gortyn/6.4c; 6.2's `timeout_secs=<n or ->`), so the
+    /// notice never says what the row does not.
+    pub approval_timeout_secs: Option<u32>,
 }
 
 /// Metadata retained when a peer cancels after its verdict has been computed.
@@ -205,17 +285,51 @@ impl OwnedSignOp {
                 OwnedRequester::SelfSeat => Requester::SelfSeat,
                 OwnedRequester::Peer(uuid) => Requester::Peer(uuid),
             },
-            kind: match &self.kind {
-                OwnedSignKind::Userauth {
-                    user,
-                    dest_hostkey_fp,
-                } => SignKind::Userauth {
-                    user,
-                    dest_hostkey_fp: dest_hostkey_fp.as_deref(),
-                },
-                OwnedSignKind::Sshsig { namespace } => SignKind::Sshsig { namespace },
-            },
+            kind: self.kind(),
         }
+    }
+
+    /// The same request, as the SEAT's own — the approval entry's input,
+    /// which has no requester to get wrong. Only the `SelfSeat` arm of the
+    /// verdict task builds one.
+    fn as_self_seat(&self) -> SelfSeatSign<'_> {
+        SelfSeatSign {
+            key_fp: &self.key_fp,
+            kind: self.kind(),
+        }
+    }
+
+    fn kind(&self) -> SignKind<'_> {
+        match &self.kind {
+            OwnedSignKind::Userauth {
+                user,
+                dest_hostkey_fp,
+            } => SignKind::Userauth {
+                user,
+                dest_hostkey_fp: dest_hostkey_fp.as_deref(),
+            },
+            OwnedSignKind::Sshsig { namespace } => SignKind::Sshsig { namespace },
+        }
+    }
+}
+
+/// The local door's verdict through the approval entry (gortyn/6.4a, P6-15),
+/// reached through the plane — the daemon never assembles a `VerifyCtx` —
+/// with the EMPTY factor set, and mapped back to the `(Verdict, spent)` pair
+/// [`record_signing`] writes. With no factor, the entry's answer is `verify`'s
+/// exactly, so the rows are byte-identical to before.
+///
+/// `NeedsApproval` cannot arise from an empty set; were it ever returned, it
+/// is refused as what it would then be — this door cannot prompt yet — never
+/// served.
+async fn self_seat_verdict(plane: &GrantPlane, op: &OwnedSignOp, now: u64) -> (Verdict, bool) {
+    match plane
+        .self_seat_verify(&op.as_self_seat(), NO_ENROLLED_FACTORS, now)
+        .await
+    {
+        SelfSeatVerdict::Standing { grant_id, counted } => (Verdict::Allow { grant_id }, counted),
+        SelfSeatVerdict::Deny(denial) => (Verdict::Deny(denial.reason), false),
+        SelfSeatVerdict::NeedsApproval => (Verdict::Deny(DenyReason::PromptUnavailable), false),
     }
 }
 
@@ -246,6 +360,13 @@ impl OwnedSignOp {
 /// Spawn-isolated because `verify`
 /// commits its ledger spend inside `try_spend`, and a dropped `JoinHandle`
 /// does not cancel a task.
+///
+/// The local door calls `signing_verdict_asking` since gortyn/6.4c; this
+/// entry, which brings no ask, is kept for the admission door's tables
+/// (`ssh.rs`), where it is the one-point-three-callers demonstration. Those
+/// tables are its only callers, so it is mesh-gated as they are.
+#[cfg(feature = "mesh")]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn signing_verdict(
     plane: &Arc<GrantPlane>,
     audit: &Arc<dyn AuditLog>,
@@ -270,13 +391,50 @@ pub(crate) async fn signing_verdict(
 /// still there gets it back and holds it across its upstream exchange.
 ///
 /// A verdict task that did not complete returns no permit: its refusal
-/// contacts no upstream, so there is nothing left for it to bound.
+/// contacts no upstream, so there is nothing left for it to bound. Mesh-gated
+/// as its two callers are: the tenant and [`signing_verdict`].
+#[cfg(feature = "mesh")]
 pub(crate) async fn signing_verdict_holding(
     plane: &Arc<GrantPlane>,
     audit: &Arc<dyn AuditLog>,
     work: &tokio_util::task::TaskTracker,
     request: SigningRequest<'_>,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
+) -> (SigningDecision, Option<tokio::sync::OwnedSemaphorePermit>) {
+    verdict_task(plane, audit, work, request, permit, None).await
+}
+
+/// `signing_verdict` for the local door's seat request WITH what an ask
+/// needs (gortyn/6.4b; the entry gortyn/6.4c's door calls): the held axis,
+/// the sheet text, the withdrawal watch, the sandbox's line and the sign as
+/// forwarded ([`AskInputs`]). A request only an allowance covers is then
+/// ASKED ([`ask`]) at `on`, or recorded as the advisory would-be ask at
+/// `audit`; `off` still signs unevaluated.
+///
+/// Routed on the requester TYPE like every verdict here: a `Peer`, or a
+/// request carrying its own snapshot, never reaches the ask — its inputs are
+/// dropped unread and it is judged by `verify` exactly as before (P6-19).
+#[cfg(unix)]
+pub(crate) async fn signing_verdict_asking(
+    plane: &Arc<GrantPlane>,
+    audit: &Arc<dyn AuditLog>,
+    work: &tokio_util::task::TaskTracker,
+    request: SigningRequest<'_>,
+    ask: AskInputs,
+) -> SigningDecision {
+    verdict_task(plane, audit, work, request, None, Some(ask))
+        .await
+        .0
+}
+
+/// The one verdict body every entry shares.
+async fn verdict_task(
+    plane: &Arc<GrantPlane>,
+    audit: &Arc<dyn AuditLog>,
+    work: &tokio_util::task::TaskTracker,
+    request: SigningRequest<'_>,
+    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    ask: Option<AskInputs>,
 ) -> (SigningDecision, Option<tokio::sync::OwnedSemaphorePermit>) {
     // Decision 4, at its two sites. `enforced` is a property of the requester
     // TYPE: a peer's verdict is computed and honoured at every posture, and
@@ -290,6 +448,7 @@ pub(crate) async fn signing_verdict_holding(
                 grant_id: None,
                 advisory_denial: None,
                 spent: false,
+                approval_timeout_secs: None,
             },
             permit,
         );
@@ -345,13 +504,50 @@ pub(crate) async fn signing_verdict_holding(
     // its request has already ended and dropped the join handle.
     match work
         .spawn(async move {
-            let (verdict, spent) = match &set {
-                Some(set) => {
-                    spawned
-                        .verify_against_with_spend(&op.as_op(), set, now)
-                        .await
+            // Routed on the requester TYPE, never on whether a snapshot came
+            // with the request (gortyn/6.4a; the arbiter's condition on P6-15's
+            // wiring). A PEER is always judged by `verify` — against its
+            // request's snapshot when the caller has one (the tenant), else the
+            // live handle — and never reaches the approval entry, which has no
+            // requester field and would judge it as the seat (P6-19). Only the
+            // seat's OWN request, on the local door with no snapshot, takes the
+            // entry. A seat request that arrives WITH a snapshot has no
+            // producer; it keeps `verify_against`, the judgment it always had.
+            //
+            // gortyn/6.4b: only that same arm can reach an ask, and only when
+            // the caller brought one; every other arm drops the ask unread.
+            let (verdict, spent, approval) = match (&op.requester, &set) {
+                (OwnedRequester::SelfSeat, None) => match ask {
+                    None => {
+                        let (verdict, spent) = self_seat_verdict(&spawned, &op, now).await;
+                        (verdict, spent, None)
+                    }
+                    #[cfg(unix)]
+                    Some(ask) => {
+                        let asked = ask::decide(
+                            &spawned,
+                            op.as_self_seat(),
+                            now,
+                            spawned_attribution.advisory,
+                            spawned_attribution.sandbox,
+                            ask,
+                        )
+                        .await;
+                        (asked.verdict, asked.spent, asked.fields)
+                    }
+                    #[cfg(not(unix))]
+                    Some(never) => match never {},
+                },
+                (OwnedRequester::Peer(_), None) => {
+                    let (verdict, spent) = spawned.verify_with_spend(&op.as_op(), now).await;
+                    (verdict, spent, None)
                 }
-                None => spawned.verify_with_spend(&op.as_op(), now).await,
+                (OwnedRequester::SelfSeat | OwnedRequester::Peer(_), Some(set)) => {
+                    let (verdict, spent) = spawned
+                        .verify_against_with_spend(&op.as_op(), set, now)
+                        .await;
+                    (verdict, spent, None)
+                }
             };
             let decision = record_signing(
                 &spawned,
@@ -359,6 +555,7 @@ pub(crate) async fn signing_verdict_holding(
                 verdict,
                 spent,
                 spawned_attribution,
+                approval,
             )
             .await;
             // Returned rather than dropped here: a caller still waiting holds
@@ -378,6 +575,7 @@ pub(crate) async fn signing_verdict_holding(
                 Verdict::Deny(DenyReason::LedgerUnavailable),
                 false,
                 attribution,
+                None,
             )
             .await;
             (decision, None)
@@ -410,13 +608,38 @@ struct Attribution {
 /// verdict is computed and any counted use already spent, so refusing on an
 /// audit-write failure would refuse a signature the seat authorized AND still
 /// have burned the budget.
+///
+/// `approval` is an ask's fields (gortyn/6.4b), `None` for every other
+/// verdict — whose rows are then byte-identical to before. The stale-denial
+/// window never withholds a row that records a SPEND or a human's APPROVAL
+/// (`counted` true, `counted` absent on a ledger error — possibly spent — or
+/// `approved`): the chain's recorded spends are a lower bound (Q01) and an
+/// approval is the human's act (R2-Q05). That is 6.4b's call E, an EXCEPTION
+/// to the stale-window rule (one `grant_set_stale` row per class per window),
+/// drafted into the invariants delta 6.5 lands; the "never suppressed … any
+/// row for a request whose verdict SPENT a use" clause is the mesh tenant's
+/// refusal budget, a separate rule that replaces the window on that path (the
+/// security review's S5). Every other `grant_set_stale` keeps the one window,
+/// an ask's included. Pinned by
+/// `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
 async fn record_signing(
     plane: &Arc<GrantPlane>,
     audit: &Arc<dyn AuditLog>,
     verdict: Verdict,
     spent: bool,
     attribution: Attribution,
+    approval: Option<ApprovalFields>,
 ) -> SigningDecision {
+    let records_spend = approval
+        .as_ref()
+        .is_some_and(|fields| fields.counted != Some(false) || fields.approved == Some(true));
+    let fields = approval.unwrap_or_default();
+    let [
+        factor_kind,
+        factor_policy,
+        factor_key_fp,
+        factor_registration,
+    ] = factor_strings(fields.factor.as_ref());
     let Attribution {
         peer_device_uuid,
         presenting_endpoint_id,
@@ -436,6 +659,15 @@ async fn record_signing(
                         counted: spent,
                         advisory,
                         peer_device_uuid,
+                        // gortyn/phase-6's approval fields: an ask's (6.4b),
+                        // absent on every other verdict.
+                        human_in_loop: fields.human_in_loop,
+                        factor_kind,
+                        factor_policy,
+                        factor_key_fp,
+                        factor_registration,
+                        approval_wait_ms: fields.wait_ms,
+                        approval_timeout_secs: fields.timeout_secs,
                     },
                     None,
                     None,
@@ -448,6 +680,7 @@ async fn record_signing(
                 grant_id: Some(grant_id),
                 advisory_denial: None,
                 spent,
+                approval_timeout_secs: fields.timeout_secs,
             }
         }
         Verdict::Deny(reason) => {
@@ -479,6 +712,7 @@ async fn record_signing(
             let row = match &budget {
                 Some(gate) => gate.admit(reason.as_str()),
                 None if reason != DenyReason::GrantSetStale
+                    || records_spend
                     || plane.should_audit_stale_denial(GrantClass::SshSigning, now_unix()) =>
                 {
                     RowVerdict::Write { suppressed: 0 }
@@ -506,6 +740,22 @@ async fn record_signing(
                             // and a real count, zero included, when a budget
                             // ran (gortyn/4.2 P4-27).
                             suppressed: budget.as_ref().map(|_| suppressed),
+                            // gortyn/phase-6's approval fields: an ask's
+                            // (6.4b), absent on every other denial.
+                            human_in_loop: fields.human_in_loop,
+                            factor_kind,
+                            factor_policy,
+                            factor_key_fp,
+                            factor_registration,
+                            approval_wait_ms: fields.wait_ms,
+                            approval_timeout_secs: fields.timeout_secs,
+                            grant_id: fields.grant_id.unwrap_or_default(),
+                            counted: fields.counted,
+                            approval_backoff_secs: fields.backoff_secs,
+                            approved: fields.approved,
+                            factor_failure: fields
+                                .factor_failure
+                                .map(|failure| failure.as_str().to_owned()),
                         },
                         None,
                         None,
@@ -539,6 +789,7 @@ async fn record_signing(
                 grant_id: None,
                 advisory_denial: advisory.then_some(reason),
                 spent: false,
+                approval_timeout_secs: fields.timeout_secs,
             }
         }
     }

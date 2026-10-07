@@ -71,6 +71,9 @@ pub fn recipe_to_proto(r: &HarnessRecipe) -> proto::HarnessRecipeProto {
         )),
         agent_brokering: r.agent_brokering,
         agent_forward_target: r.agent_forward_target.clone().unwrap_or_default(),
+        // `Deny` is the proto zero, so a deny recipe carries no field 27 and
+        // hashes as it did before gortyn/phase-6.
+        agent_approval: proxenos_capabilities::agent_approval_to_proto(r.agent_approval) as i32,
         credential_handles: r
             .credential_handles
             .iter()
@@ -126,6 +129,10 @@ pub fn proto_to_recipe(p: proto::HarnessRecipeProto) -> Result<HarnessRecipe, Re
         agent_brokering: p.agent_brokering,
         agent_forward_target: (!p.agent_forward_target.is_empty())
             .then_some(p.agent_forward_target),
+        // Absent (every pre-phase-6 descriptor) is the zero, `Deny`. A rung
+        // this build does not know is refused, never narrowed.
+        agent_approval: proxenos_capabilities::proto_to_agent_approval(p.agent_approval)
+            .map_err(|_| RecipeError::InvalidEncoding("agent_approval is not a known rung"))?,
         credential_handles: p
             .credential_handles
             .into_iter()
@@ -280,7 +287,8 @@ fn parse_uuid(s: &str, not_a_uuid_msg: &'static str) -> Result<Uuid, RecipeError
 mod tests {
     use super::*;
     use proxenos_capabilities::{
-        AllowedDestination, CredentialOperation, DnsHostPattern, NetworkPolicy, Protocol,
+        AgentApproval, AllowedDestination, CredentialOperation, DnsHostPattern, NetworkPolicy,
+        Protocol,
     };
     use proxenos_sandbox::{ResourceLimits, SandboxKindRequest};
     use std::time::Duration;
@@ -348,6 +356,7 @@ mod tests {
             network_policy: policy(),
             agent_brokering: false,
             agent_forward_target: None,
+            agent_approval: AgentApproval::Deny,
             credential_handles: vec![CredentialHandleRef {
                 credential_id: CredentialId(Uuid::from_u128(0x22)),
                 operation: CredentialOperation::EnvInject("GIT_TOKEN".into()),
@@ -384,6 +393,7 @@ mod tests {
             mount_spec: vec![],
             agent_brokering: false,
             agent_forward_target: None,
+            agent_approval: AgentApproval::Deny,
             credential_handles: vec![],
             extra_env: vec![],
             endpoint_config: EndpointConfig {
@@ -458,6 +468,79 @@ mod tests {
         assert_ne!(
             crate::content_hash(&after).unwrap(),
             crate::content_hash(&before).unwrap()
+        );
+    }
+
+    /// gortyn/phase-6 (P6-18): **the old-descriptor pin for field 27.** A
+    /// recipe that says nothing about approval — every descriptor stored
+    /// before the field existed — decodes to `Deny` and hashes the same,
+    /// because `Deny` is the proto zero and prost omits it: the field never
+    /// appears on the wire. A `Prompt` recipe round-trips and DOES hash
+    /// differently, so the first half cannot hold vacuously.
+    #[test]
+    fn a_descriptor_without_field_27_decodes_deny_and_hashes_unchanged() {
+        // SC-F03: an independent pre-field-27 wire fixture, encoded by
+        // protoc with the schemas at 993236b4. Its textproto input lives
+        // beside it. Comparing two current-code hashes cannot pin history.
+        let legacy = include_bytes!("../tests/vectors/recipe-before-approval.bin");
+        let historical = decode_recipe(legacy).expect("pre-phase-6 descriptor");
+        assert_eq!(historical.agent_approval, AgentApproval::Deny);
+        assert!(historical.agent_brokering);
+        assert_eq!(encode_recipe(&historical).unwrap(), legacy);
+        assert_eq!(
+            crate::content_hash(&historical).unwrap(),
+            "30eee27f5010ee6965c713dc254dad71ed1d63aaacd69d43c4cfe381ccb006ff",
+            "the stored recipe's pre-phase-6 hash must not move"
+        );
+
+        let before = sample();
+        assert_eq!(before.agent_approval, AgentApproval::Deny);
+        let blob = encode_recipe(&before).expect("encode");
+        assert!(
+            !blob.windows(2).any(|w| w[0] == 0xD8 && w[1] == 0x01),
+            "a deny recipe must not carry field 27 on the wire at all"
+        );
+        let decoded = decode_recipe(&blob).expect("decode");
+        assert_eq!(decoded.agent_approval, AgentApproval::Deny);
+        assert_eq!(decoded, before);
+        assert_eq!(
+            crate::content_hash(&decoded).unwrap(),
+            crate::content_hash(&before).unwrap(),
+            "an untouched recipe's content hash does not move"
+        );
+
+        let mut prompt = sample();
+        prompt.agent_brokering = true;
+        prompt.agent_approval = AgentApproval::Prompt;
+        assert_eq!(roundtrip(&prompt), prompt);
+        assert_eq!(
+            recipe_to_proto(&prompt).agent_approval,
+            proxenos_proto::capabilities::AgentApprovalProto::AgentApprovalPrompt as i32
+        );
+        let mut brokered_deny = sample();
+        brokered_deny.agent_brokering = true;
+        assert_ne!(
+            crate::content_hash(&prompt).unwrap(),
+            crate::content_hash(&brokered_deny).unwrap(),
+            "the rung is part of what the hash commits to"
+        );
+    }
+
+    /// A rung this build does not know is refused on decode — never narrowed
+    /// to `Deny`, which would launch a sandbox under a different rung than
+    /// the stored recipe declares.
+    #[test]
+    fn decode_refuses_an_unknown_approval_rung() {
+        let mut p = recipe_to_proto(&HarnessRecipe {
+            agent_brokering: true,
+            ..sample()
+        });
+        p.agent_approval = 2;
+        let err = decode_recipe(&p.encode_to_vec()).expect_err("an unknown rung");
+        assert!(
+            err.to_string()
+                .contains("agent_approval is not a known rung"),
+            "{err}"
         );
     }
 
@@ -573,6 +656,21 @@ mod tests {
                     r.agent_forward_target = Some(String::new());
                 },
                 "not a canonical device uuid",
+            ),
+            // gortyn/phase-6 (P6-18): asking needs the local door it asks
+            // through — none without brokering, and a forwarding door's
+            // verdict is the key-holding seat's, whose tenant never prompts.
+            (
+                |r| r.agent_approval = AgentApproval::Prompt,
+                "agent_approval prompt requires agent_brokering",
+            ),
+            (
+                |r| {
+                    r.agent_brokering = true;
+                    r.agent_forward_target = Some(FORWARD_TARGET.into());
+                    r.agent_approval = AgentApproval::Prompt;
+                },
+                "agent_approval prompt is refused beside agent_forward_target",
             ),
         ];
         for (mutate, expect) in cases {

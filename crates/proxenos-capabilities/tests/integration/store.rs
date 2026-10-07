@@ -311,7 +311,7 @@ async fn list_live_user_bound_filters_kinds_before_decoding_anything() {
     let (user, session) = seed_user_session(store.pool()).await;
 
     for (id, grant) in [
-        (cap_id(), CapabilityGrant::AgentBrokering),
+        (cap_id(), CapabilityGrant::agent_brokering_presence()),
         (
             cap_id(),
             CapabilityGrant::AgentForward {
@@ -383,7 +383,7 @@ async fn list_live_user_bound_excludes_task_and_session_bound_rows() {
         let mut cap = make_cap(
             id,
             None,
-            CapabilityGrant::AgentBrokering,
+            CapabilityGrant::agent_brokering_presence(),
             user,
             session,
             "half",

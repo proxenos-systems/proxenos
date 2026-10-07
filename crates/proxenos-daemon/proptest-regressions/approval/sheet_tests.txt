@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0cf67bd7185ddbb580c0a98bd41d6922cf7a2ec3aa9ce1571a23b6d6b022739f # shrinks to f = Facts { sandbox: SandboxId(3c3c3c3c-3c3c-3c3c-3c3c-3c3c3c3c3c3c), row: Some(RowFacts { label: "0==0A_@_=a=a=aa=_@A", recipe: Current { hash: "", name: "-a-==a+=A++aaa" } }), action: Login { destination: Seat(""), user: "aA-0a=_A+_a0+a=+A0_A+=AA_A=A=aaA-=__0-A=@0+00a=-aAa0Aaa+AAa@A=0_a0=+=0+_aaa++Aa_a+=aA0a_0a0-0000+-a++A==00__aA_-a-a=AaAa+A=+A+Aa=a=" }, key_fp: "=jf+_K=_:.P_LtH5lWi=0=_/=Pr/A4=D-=_=Z2_=cc@GA+1__K=2_w.6+Grl_nv=SD0STh4@=tmQo_=J=iex_VSl_:=e7l:/" }, allowance = "5J==++=-Hqd7=L+/qRe++z..===+i_P=OYYNR:=8+Zb13=+.u7+=+g++Lh28___edN7gL4_I+:l=gp+R+0KO+9=9+5+s/_W._5+8d=xnqX=+=3XP=nJ_p1=y+.h=+-_y/Usb_BG:+LK+OC:_ht+gWlx5:_cDtM5_VL=/4", any_user = true
+cc 9014378cb2cf2c47118cf0bf72833664b37f91f82cb7b0a74ebbc90febf5dfeb # shrinks to f = Facts { sandbox: SandboxId(3c3c3c3c-3c3c-3c3c-3c3c-3c3c3c3c3c3c), row: None, action: Login { destination: Seat(""), user: "" }, key_fp: "" }, allowance = "", any_user = false, counted = false
