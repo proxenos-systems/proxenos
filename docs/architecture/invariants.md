@@ -3450,6 +3450,18 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
   lockstep.
 
+- **Every checked-in `Cargo.lock` is already what cargo would write.** Enforced
+  by `scripts/check-lockfiles.sh` (`gate.sh` fast and full, and CI's `license`
+  job): each lock `git ls-files` finds must sit at its manifest's workspace
+  root and resolve under `cargo metadata --locked`. Locks are discovered, so a
+  new one is covered by construction; the only skips are named in the script
+  with their reason (the vendored `third_party/` trees, whose locks are
+  upstream's). Why: a build without `--locked` rewrites a stale lock and
+  passes, and the out-of-workspace locks (the fuzz package, the iOS FFI shim,
+  `ee/`, the spikes) are built rarely or only in CI. Added at the 0.29.0 bump,
+  which found two of them missing gortyn/6.1's `proxenos-grants` edges and
+  `spikes/context-delta` unresolvable since the 0.27.2 iroh pin.
+
 - **Docs don't drift from code (the "docs currency" rule).**
   - The hard, code-derived numbers cited in the docs are CI-checked: the
     registered-audit-kind count (`REGISTERED_AUDIT_KINDS.len()`, cited in CLAUDE.md and

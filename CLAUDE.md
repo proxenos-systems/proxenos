@@ -97,8 +97,8 @@ Rust pinned in `rust-toolchain.toml` (MSRV **1.91**); plus `protoc` and system
 Every commit must leave the gate green:
 
 ```
-scripts/gate.sh          # full gate: fmt, clippy, spike check, nextest, doctests, doc, app-desktop
-scripts/gate.sh fast     # inner-loop: fmt, clippy, spike check, nextest (skips doctests, doc, app)
+scripts/gate.sh          # full gate: fmt, clippy, spike check, lockfiles, nextest, doctests, doc, app-desktop
+scripts/gate.sh fast     # inner-loop: fmt, clippy, spike check, lockfiles, nextest (skips doctests, doc, app)
 ```
 
 The **test runner is cargo-nextest, not `cargo test`**, and **doctests run

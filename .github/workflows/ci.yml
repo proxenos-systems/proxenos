@@ -1897,6 +1897,13 @@ jobs:
         # The same script fails a Cargo.lock that resolves a vendored crate
         # from a registry: the [patch.crates-io] path must be the one in use.
         run: scripts/check-third-party-drift.sh
+      - name: every checked-in Cargo.lock resolves --locked
+        # The out-of-workspace locks (the fuzz package, the iOS FFI shim, ee/,
+        # the spikes) are built here without --locked, which rewrites a stale
+        # lock on the runner and passes. This job already resolves the
+        # workspace graph (cargo tree, cargo deny), so the extra fetch is the
+        # other locks' own crates. gate.sh runs it too.
+        run: scripts/check-lockfiles.sh
 
   ee:
     # byzantion/10.3 (ADR 0010): the commercial tier's OWN workspace — not a

@@ -24,6 +24,9 @@ goes HERE, never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   resolve, a cited `.sh` enforcer must contain its bullet's tokens, a
   doc-cited `` `CONST = N` `` must equal the code's. It never REQUIRES a
   citation.
+- Every checked-in `Cargo.lock` resolves `--locked` at its own workspace root
+  (`scripts/check-lockfiles.sh`, gate + CI `license`); locks are discovered,
+  skips named with their reason.
 - Tracked-doc headers (`docs/decisions/` + `docs/future/`) are machine-read and
   lint-enforced (`tools/tracker`); README index tables are generated regions;
   GitHub issues are a one-way generated mirror (ADR 0025).
