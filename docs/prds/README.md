@@ -17,7 +17,7 @@ prds/
 │   ├── README.md        Byzantion phase plan (phases 1–10 closed)
 │   └── phase-N-*.md     per-phase PRDs (lands as each is written)
 └── gortyn/              generation Γ — the factor-grant plane + fleet SSH (open-ended)
-    ├── README.md        Gortyn phase plan (phases 1–5 closed; later phases append)
+    ├── README.md        Gortyn phase plan (phases 1–6 closed; later phases append)
     └── phase-N-*.md     per-phase PRDs
 ```
 

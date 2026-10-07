@@ -4,9 +4,10 @@
 > against the tree, and landed (phases 1–4 recast from the 2026-07-29 /
 > 2026-08-06 drafts; phase 4 re-partitioned out of phase 3 on 2026-09-04:
 > phase 3 is the sandbox door, phase 4 is mesh agent forwarding + the joint
-> demo; phase 5 drafted from the Hermes demo's roadmap on 2026-09-24); phases
-> 1–5 CLOSED (`0.24.0` on 2026-08-19, `0.25.0` on 2026-09-01, `0.26.0` on
-> 2026-09-15, `0.27.0` on 2026-09-23, `0.28.0` on 2026-09-28); no phase is
+> demo; phase 5 drafted from the Hermes demo's roadmap on 2026-09-24, phase
+> 6 scoped at phase 5's close on 2026-09-28); phases 1–6 CLOSED (`0.24.0` on
+> 2026-08-19, `0.25.0` on 2026-09-01, `0.26.0` on 2026-09-15, `0.27.0` on
+> 2026-09-23, `0.28.0` on 2026-09-28, `0.29.0` on 2026-10-07); no phase is
 > open. `gortyn/phase-1` is the producer every SSH phase consumes, and each
 > consumed it on the real fleet — phase 2's admission class, phase 3's
 > signing class under the seq-4 ceremony that first carried `ssh-signing`
@@ -14,16 +15,15 @@
 > the seq-5 ceremony, then G6's in-flight revocation under the epoch-24 and
 > epoch-25 ceremonies, then phase 5's sandbox-widened admission records and
 > the first signing records to serve a sandbox under the epoch-27 / seq-9
-> ceremony. **gortyn/phase-6 — Touch ID runtime approval on a local Mac, ADR
-> 0034's screenless tier — is PLANNED (2026-09-29; the PRD's decisions are
-> locked, its design review is next).** The full live factor channel (phone
-> approvals, YubiKey-held factor keys) stays the candidate after it, additive
-> to phase-6; its ADR takes gortyn/phase-4's as-built requester model and
-> counted-budget evidence as inputs, and gortyn/phase-5's sandbox requester
-> shape.
+> ceremony, then phase 6's first human-in-loop allowances — a Touch ID touch
+> at the seat spending a phone-signed budget — under the epoch-29 / seq-11
+> ceremony. The full live factor channel (phone approvals, YubiKey-held
+> factor keys) stays the candidate after it, additive to phase-6; its ADR
+> takes gortyn/phase-4's as-built requester model and counted-budget evidence
+> as inputs, and gortyn/phase-5's sandbox requester shape.
 > **The track is open-ended**: later phases append as they earn a number (the
 > byzantion precedent — its README opened with one phase and sketches and grew
-> to ten) — phase-5 is NOT the generation close. Stated intent: gortyn stays
+> to ten) — phase-6 is NOT the generation close. Stated intent: gortyn stays
 > materially smaller than byzantion.
 >
 > **Related:**
@@ -205,7 +205,7 @@ a requester shape — a sandbox on the seat itself signing for a fleet hop —
 that the live channel's prompt should be designed with in hand, the
 2026-09-17 argument again.
 
-### gortyn/phase-6 — Touch ID runtime approval on a local Mac — **PLANNED** ([PRD](phase-6-touch-approval.md); 6.4b + 6.4c's [code security review](phase-6-code-security-review.md))
+### gortyn/phase-6 — Touch ID runtime approval on a local Mac — **CLOSED (`0.29.0`)** ([PRD](phase-6-touch-approval.md); 6.4b + 6.4c's [code security review](phase-6-code-security-review.md))
 
 A sandbox's brokered signature can wait for the operator's finger:
 - the phone signs a budgeted `human_in_loop` `ssh-signing` record — an
@@ -223,7 +223,15 @@ A sandbox's brokered signature can wait for the operator's finger:
 Scoped 2026-09-28 at the phase-5 close (a design-partner demo, and
 `future/0153`'s recorded demand); planned 2026-09-29, and reviewed the
 same day: a Fable design review, the operator's rulings, and four Codex
-rounds, all to CLEAR.
+rounds, all to CLEAR. Built as gortyn/6.0–6.5 on the integration branch
+`gortyn/phase-6` (#436), with 6.4b + 6.4c's code-complete security review and
+its Codex round to CLEAR; closed at `0.29.0` on 2026-10-07 with verdict PASS:
+the nine flagship arms at `on` on mac-dev (AVF), the finite allowance's four
+counted asks then `budget_exhausted` with no sheet, and arm 6's approval
+refused `grant_expired` by the post-answer check — an approval creates no
+authority. The live drain is a limited record (`live_saturated_occupancy =
+unproved`); ADR 0034 Accepted (`results/M6.5.jsonl` + `M6.5-real-fleet.md`,
+the ceremony in `M6-fleet-ops.md`).
 
 *Decisions locked 2026-09-29* (the PRD's §Locked decisions):
 - **Scope.** The Mac's own sandboxes only; the `proxenos/agent/1` tenant and

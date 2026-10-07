@@ -1,7 +1,13 @@
 # PRD: gortyn/phase-6 — Touch ID runtime approval on a local Mac
 
-> **Status: PLANNED (2026-09-29).** Decisions LOCKED 2026-09-29; nothing
-> built. A Fable design review ran overnight the same day, three rounds to
+> **Status: CLOSED (2026-10-07 — gortyn/6.5, the ceremony, the flagship and
+> the close; workspace `0.29.0`).** Verdict PASS
+> ([`results/M6.5.jsonl`](results/M6.5.jsonl) +
+> [`M6.5-real-fleet.md`](results/M6.5-real-fleet.md)); every milestone's
+> per-item close texts are below (6.0–6.5), and ADR 0034 is Accepted. The
+> planning record follows unchanged.
+>
+> **Planned 2026-09-29.** Decisions LOCKED 2026-09-29. A Fable design review ran overnight the same day, three rounds to
 > CLEAR (§Review); wave 1 is the operator's rulings on what it left open
 > (ALL RULED 2026-09-29 — O1–O6, and H1–H3 from a hostile-agent lens the
 > operator raised; §Review, "The operator's rulings"), then the operator's
@@ -47,7 +53,7 @@
 > - One fleet-ops window inside 6.5: the first human-in-loop allowance
 >   ceremony, which also carries the certs-only re-mint if it lands before
 >   2026-10-21 (the phase-5 precedent).
-> - Closes at **`0.29.0`**.
+> - Closes at **`0.29.0`** (closed 2026-10-07).
 >
 > **Entry gate: MET.** The operator scoped the phase on 2026-09-28 for a
 > design-partner demo, and `future/0153` recorded the demand on 2026-09-25 (a
