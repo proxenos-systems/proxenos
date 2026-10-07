@@ -141,6 +141,14 @@ trip before writing.
       the same before and after arm 8, with a prompt sheet on 2b before it and
       on arm9-setup after it.
 
+  The close's Codex review added **git outcomes**, independently of the served
+  signatures: arms 2/2b must push successfully and read back the exact commit
+  at the named ref through the fetch alias (both the log and saved stdout);
+  arms 3/4/7/8 must fail. The read-only negative must show GitHub's read-only
+  refusal and an empty, successful ref readback. The setup/no-setup sessions
+  require every git act and all three background fetches to succeed; sharing
+  requires both pushes and both master checks to succeed.
+
   `arm2b` is graded with arm 2's spec (§4.2's "2b — the margin"). The day ran
   it as `arm2`.
 - **`arm9-claude-1` is graded for real** (operator ruling, close S1). The day
@@ -339,6 +347,7 @@ holds and the intended check is the one that fires.
 | (§7) a push to another repo; a different ssh path | `push_names_alias_and_repo`; `ssh_path_resolves` | L4, L5 |
 | (§7) arm 4's bound wrong, reason right | `attempt.arm4-1.guest_wait_at_least_30s` | L6 |
 | (§7) arm 8 refused for a lost factor | `attempt.arm8-1.factor_sandwich` | L7 |
+| a failed push after successful signing; a wrong readback commit; the read-only push succeeding or its ref existing; a refused push reporting success; a failed second session push | `attempt.*.guest_git_outcome` | G1–G6 |
 | the pack round trip: a flipped byte, a dropped/added file, a wrong `inputs.sha256` | `transcripts.*` | K1–K3, K4 |
 | a code change after the flagship | `pin.only_allowlisted_paths_since_the_flagship` | Z0, Z1 ×4 |
 

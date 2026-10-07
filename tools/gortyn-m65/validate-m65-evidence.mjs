@@ -680,6 +680,39 @@ export function derive(I, opts = {}) {
       add(`attempt.${a}.sign_rows_exact`, ms.ok, `${ms.misses.join("; ")}${ms.extra.length ? ` extra ${ms.extra.join(",")}` : ""}`, "verdict", A);
       add(`attempt.${a}.grant_verdicts_exact`, mv.ok, `${mv.misses.join("; ")}${mv.extra.length ? ` extra ${mv.extra.join(",")}` : ""}`, "verdict", A);
       const log = T(`${base}/ws/out/arm.log`) ?? "";
+      const gitPositive = ["arm2", "arm2b"].includes(L.spec);
+      const gitReadOnly = ["arm9-ro", "dry-arm9-ro"].includes(L.spec);
+      const gitSession = ["arm9-setup", "arm9-nosetup", "arm9-shared"].includes(L.spec);
+      if (K_F_PUSH_ARMS.includes(L.spec) || gitReadOnly || gitSession) {
+        const exits = [...log.matchAll(/^act (\S+) return wall=\S+ mono=\S+ exit=(\d+)$/gm)];
+        const exit = (name) => { const matches = exits.filter((m) => m[1] === name); return matches.length === 1 ? Number(matches[0][2]) : null; };
+        let ok;
+        if (gitSession) {
+          const acts = L.spec === "arm9-shared" ? ["push1", "push2", "check", "check2", "exit"] : ["clone", "pull", "push1", "fetch", "push2"];
+          ok = acts.every((name) => exit(name) === 0);
+          if (L.spec !== "arm9-shared") {
+            const bg = [...log.matchAll(/^bgfetch (\d+) exit=(\d+) wall=\S+$/gm)];
+            ok &&= bg.length === 3 && [1, 2, 3].every((i) => bg.filter((m) => Number(m[1]) === i && m[2] === "0").length === 1);
+          }
+        } else {
+          ok = gitPositive ? exit("push") === 0 : exit("push") !== null && exit("push") > 0;
+          if (gitPositive || gitReadOnly) {
+            const branch = /\bbranch=(\S+)/.exec(log)?.[1], commit = /^commit ([0-9a-f]{40})$/m.exec(log)?.[1];
+            const readback = T(`${base}/ws/out/readback.stdout`);
+            const command = /^act readback start wall=\S+ mono=\S+: (.*)$/m.exec(log)?.[1];
+            ok &&= !!branch && exit("readback") === 0
+              && command === `git ls-remote git@gh-fetch:${E.REPO}.git refs/heads/${branch}`;
+            if (gitPositive) {
+              const ref = `${commit}\trefs/heads/${branch}`;
+              ok &&= !!commit && readback?.trim() === ref && log.split("\n").includes(`  stdout| ${ref}`);
+            } else {
+              ok &&= readback !== undefined && readback.trim() === ""
+                && /The key you are authenticating with has been marked as read only\./.test(T(`${base}/ws/out/push.stderr`) ?? "");
+            }
+          }
+        }
+        add(`attempt.${a}.guest_git_outcome`, ok, exits.map((m) => `${m[1]}=${m[2]}`).join(", "), "verdict", A);
+      }
       if (sp.notice) {
         const n = noticePredicate(log, sp.notice[0], sp.notice[1], sp.notice[2], T0);
         att[a].notice = n;
@@ -1311,6 +1344,21 @@ function selfTest(dir) {
     const st = Number(/act push start wall=([0-9.]+)/.exec(s)[1]); return s.replace(/act push return wall=[0-9.]+/, `act push return wall=${(st + 29).toFixed(9)}`);
   }));
   red("L7 arm 8's factor file changed across the arm (CX-Q15 sandwich)", "attempt.arm8-1.factor_sandwich", (m) => text(m, "M6.5/flagship/arm8-1/host/factor-file.txt", (s) => s.replace(/(after \S+\n)[0-9a-f]{8}/, "$100000000")));
+
+  // A served SSH signature does not prove the git operation succeeded.
+  red("G1 arm 2's push fails after authentication", "attempt.arm2-1.guest_git_outcome", (m) => text(m, "M6.5/flagship/arm2-1/ws/out/arm.log", (s) => s.replace(/(act push return[^\n]*exit=)0/, "$1128")));
+  red("G2 arm 2b's readback names the wrong commit", "attempt.arm2b-1.guest_git_outcome", (m) => {
+    for (const file of ["arm.log", "readback.stdout"]) text(m, `M6.5/flagship/arm2b-1/ws/out/${file}`, (s) => s.replace(/[0-9a-f]{40}(\s+refs\/heads\/)/g, "f".repeat(40) + "$1"));
+  });
+  red("G3 the read-only negative's push succeeds", "attempt.arm9-ro-1.guest_git_outcome", (m) => text(m, "M6.5/flagship/arm9-ro-1/ws/out/arm.log", (s) => s.replace(/exit=128/g, "exit=0")));
+  red("G4 the read-only negative's ref exists", "attempt.arm9-ro-1.guest_git_outcome", (m) => {
+    const log = m.files.get("M6.5/flagship/arm9-ro-1/ws/out/arm.log"), branch = /branch=(\S+)/.exec(log)[1];
+    m.files.set("M6.5/flagship/arm9-ro-1/ws/out/readback.stdout", `${"f".repeat(40)}\trefs/heads/${branch}\n`);
+  });
+  red("G5 arm 4's refused push reports success", "attempt.arm4-1.guest_git_outcome", (m) => text(m, "M6.5/flagship/arm4-1/ws/out/arm.log", (s) => s.replace(/(act push return[^\n]*exit=)\d+/, "$10")));
+  for (const a of ["arm9-setup-1", "arm9-nosetup-1", "arm9-shared-1"]) {
+    red(`G6 ${a}'s second push fails`, `attempt.${a}.guest_git_outcome`, (m) => text(m, `M6.5/flagship/${a}/ws/out/arm.log`, (s) => s.replace(/(act push2 return[^\n]*exit=)0/, "$1128")));
+  }
 
   // --- option C's round trip (the kickoff's pack mutations) ---
   const tree = readTree(dir ?? TRANSCRIPTS);
