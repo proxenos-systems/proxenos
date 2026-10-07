@@ -1,0 +1,20 @@
+# preflight start 2026-10-06T02:57:48Z wall=1791255468.052170 mono=413295.550732
+## 1. the sampler's controls (non-gating)
+negative control lines=0 (expect 0); decoy control lines=54 (expect > 0): PASS
+## 2. the inference gate, BEFORE any claude -p (CX-Q23, FB-Q39)
+{"name":"touch-flagship","id":"9f5e3754-cf12-4b0f-a67d-65a6ccb9873d","agent_approval":"prompt","endpoint":{"api_flavor":"anthropic","base_url":"proxenos://broker","model_override":"proxenos/default"}}
+{"name":"touch-flagship-deny","id":"3af8087c-4106-440e-8060-8a21fad3bafb","agent_approval":"deny","endpoint":{"api_flavor":"anthropic","base_url":"proxenos://broker","model_override":"proxenos/default"}}
+gate: {  "reachable": [    {      "name": "proxenos/default",      "allow_hosted": false    }  ],  "ok": true}
+## 3. launch: touch-flagship (facts handshake lsremote refusal inference)
+flagship: exit=0 sandbox=c38c40a9-a7c5-4352-8322-73bdf0a9df3c bookmark=1262591 T0=1791255474 dir=/Users/dustin/grant-evidence/6-ops/flagship/pf-flagship-1
+# hello seen wall=1791255487.375037 mono=413314.866773 since_start=13.104 guest=[1791255487.247475756 12.88]
+# summary rounds=10 u=0.003827 narrowest=1 offset_interval=[-0.122677,-0.115023] max_rtt=0.012700 all_rtt_le_2s=yes done_wall=1791255487.489185 done_mono=413314.980976
+alias registry unchanged across the inference launch
+## 4. launch: touch-flagship-deny (facts)
+deny: exit=0 sandbox=e89d5e02-ccce-4d7b-9697-7a3d8fed9e3f bookmark=1262750 T0=1791255550 dir=/Users/dustin/grant-evidence/6-ops/flagship/pf-deny-1
+# preflight launches done 2026-10-06T02:59:20Z — finalize at checkpoint P: checkpoint.sh P 1262591
+## 5. re-run (operator watching Bitwarden) 2026-10-06T03:05:02Z
+alias registry unchanged since the first gate read
+launch started 2026-10-06T03:05:03Z dir=/Users/dustin/grant-evidence/6-ops/flagship/pf-rerun-1
+alias registry unchanged across the re-run
+rerun: exit=0 sandbox=ccc51fa0-2aee-4a90-88a1-52ff82d32b2f bookmark=1262867 T0=1791255903 dir=/Users/dustin/grant-evidence/6-ops/flagship/pf-rerun-1

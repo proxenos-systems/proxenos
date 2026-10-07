@@ -1,0 +1,69 @@
+{
+  "agent_approval": "prompt",
+  "agent_brokering": true,
+  "agent_forward_target": null,
+  "credential_handles": [],
+  "enabled": true,
+  "endpoint": {
+    "api_flavor": "anthropic",
+    "base_url": "proxenos://broker",
+    "model_override": "proxenos/default"
+  },
+  "entrypoint": [
+    "claude"
+  ],
+  "id": "9f5e3754-cf12-4b0f-a67d-65a6ccb9873d",
+  "kind_requested": "native_vm",
+  "lifetime": "session",
+  "mounts": [
+    {
+      "guest_path": "/workspace",
+      "read_write": true,
+      "role": "workspace"
+    },
+    {
+      "guest_path": "/harness",
+      "read_write": true,
+      "role": "harness"
+    }
+  ],
+  "name": "touch-flagship",
+  "network_policy": {
+    "allow_http": false,
+    "allowed_destinations": [
+      {
+        "host": "registry.npmjs.org",
+        "ports": [
+          443
+        ],
+        "protocols": [
+          "https"
+        ]
+      },
+      {
+        "host": "github.com",
+        "ports": [
+          443
+        ],
+        "protocols": [
+          "https"
+        ]
+      },
+      {
+        "host": "github.com",
+        "ports": [],
+        "protocols": [
+          "ssh"
+        ]
+      }
+    ],
+    "mitm_enabled": false
+  },
+  "recipe_version": "1",
+  "setup_command": [
+    "npm",
+    "install",
+    "-g",
+    "@anthropic-ai/claude-code"
+  ]
+}

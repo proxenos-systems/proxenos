@@ -1,0 +1,98 @@
+[
+  {
+    "backend_instance": "220ca919-6a61-4fac-a0a4-3825edb703c6",
+    "enabled": true,
+    "id": "3138363a-d2ca-4e44-be2d-966601f03958",
+    "model_variant_id": "Qwen3-30B-A3B-Instruct-2507-8bit",
+    "residency": "paged_out",
+    "serving_variant": null
+  },
+  {
+    "backend_instance": "220ca919-6a61-4fac-a0a4-3825edb703c6",
+    "enabled": true,
+    "id": "d397b6e7-c675-4034-ab35-7062f6d5c6a0",
+    "model_variant_id": "Qwen3.6-35B-A3B-OptiQ-4bit",
+    "residency": "paged_out",
+    "serving_variant": null
+  },
+  {
+    "backend_instance": "220ca919-6a61-4fac-a0a4-3825edb703c6",
+    "enabled": true,
+    "id": "f9589188-8bdd-4d2a-9a50-943c67e29242",
+    "model_variant_id": "gemma-4-E2B-it-assistant-bf16",
+    "residency": "paged_out",
+    "serving_variant": null
+  },
+  {
+    "backend_instance": "220ca919-6a61-4fac-a0a4-3825edb703c6",
+    "enabled": true,
+    "id": "d28fdd97-c10d-4537-b5b2-a0da109f5295",
+    "model_variant_id": "gemma-4-e2b-it-4bit",
+    "residency": "paged_out",
+    "serving_variant": null
+  },
+  {
+    "backend_instance": "220ca919-6a61-4fac-a0a4-3825edb703c6",
+    "enabled": true,
+    "id": "5f4fb9d5-c13c-4ec9-8ea0-134a54506206",
+    "model_variant_id": "gemma-4-e4b-it-4bit",
+    "residency": "paged_out",
+    "serving_variant": null
+  },
+  {
+    "backend_instance": "220ca919-6a61-4fac-a0a4-3825edb703c6",
+    "enabled": true,
+    "id": "7fdc9c18-da46-4924-966a-dfeba61a4d44",
+    "model_variant_id": "gpt-oss-20b-MXFP4-Q8",
+    "residency": "paged_out",
+    "serving_variant": null
+  },
+  {
+    "backend_instance": "c2c8dece-9f90-402c-be4c-9924465cb81f",
+    "enabled": true,
+    "id": "dbcaee8c-c235-47ed-9035-048a708f9593",
+    "model_variant_id": "qwen/qwen3.6-35b-a3b",
+    "residency": "evictable",
+    "serving_variant": "qwen/qwen3.6-35b-a3b@4bit"
+  },
+  {
+    "backend_instance": "c2c8dece-9f90-402c-be4c-9924465cb81f",
+    "enabled": true,
+    "id": "35b14eee-8449-469a-bbff-8bd635e1c958",
+    "model_variant_id": "google/gemma-4-e2b",
+    "residency": "paged_out",
+    "serving_variant": "google/gemma-4-e2b@q4_k_m"
+  },
+  {
+    "backend_instance": "c2c8dece-9f90-402c-be4c-9924465cb81f",
+    "enabled": true,
+    "id": "f9a9c0ee-ecb8-4ccf-9fd8-b5d7c3bf64cf",
+    "model_variant_id": "google/gemma-4-e4b",
+    "residency": "paged_out",
+    "serving_variant": "google/gemma-4-e4b@q4_k_m"
+  },
+  {
+    "backend_instance": "220ca919-6a61-4fac-a0a4-3825edb703c6",
+    "enabled": true,
+    "id": "917a07a0-e74d-424b-b90a-65e331ab4b5b",
+    "model_variant_id": "Qwen3.8-27B-8bit",
+    "residency": "paged_out",
+    "serving_variant": null
+  },
+  {
+    "backend_instance": "220ca919-6a61-4fac-a0a4-3825edb703c6",
+    "enabled": true,
+    "id": "452ce7ee-5df1-445d-ad28-9b233168ce67",
+    "model_variant_id": "Qwen3.8-27B-bf16",
+    "residency": "paged_out",
+    "serving_variant": null
+  },
+  {
+    "backend_instance": "220ca919-6a61-4fac-a0a4-3825edb703c6",
+    "enabled": true,
+    "id": "c5dc7667-9ccf-42db-bdfe-1f5d8480d7fc",
+    "model_variant_id": "Qwen3.8-Flash-Next-oQ4e-mtp",
+    "residency": "paged_out",
+    "serving_variant": null
+  }
+]

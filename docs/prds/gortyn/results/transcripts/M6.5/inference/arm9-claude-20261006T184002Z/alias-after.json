@@ -1,0 +1,110 @@
+[
+  {
+    "allow_hosted": false,
+    "name": "fleet/code",
+    "policy": null,
+    "target": {
+      "kind": "model",
+      "value": "qwen3.6-35b-a3b-vllm"
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "fleet/deep",
+    "policy": null,
+    "target": {
+      "kind": "model",
+      "value": "gpt-oss-120b-vllm"
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "fleet/long",
+    "policy": null,
+    "target": {
+      "kind": "model",
+      "value": "qwen3.8-27b-vllm"
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "local/critic-vllm",
+    "policy": null,
+    "target": {
+      "kind": "model",
+      "value": "gpt-oss-120b-vllm"
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "local/digest",
+    "policy": null,
+    "target": {
+      "kind": "model",
+      "value": "Qwen3.6-35B-A3B-OptiQ-4bit"
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "local/digest-long",
+    "policy": null,
+    "target": {
+      "kind": "model",
+      "value": "Qwen3-30B-A3B-Instruct-2507-8bit"
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "local/draft",
+    "policy": null,
+    "target": {
+      "kind": "model",
+      "value": "Qwen3.8-27B-bf16"
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "proxenos/default",
+    "policy": null,
+    "target": {
+      "kind": "any",
+      "value": ""
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "proxenos/frontier",
+    "policy": null,
+    "target": {
+      "kind": "class",
+      "value": "frontier"
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "proxenos/large",
+    "policy": null,
+    "target": {
+      "kind": "class",
+      "value": "large"
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "proxenos/mid",
+    "policy": null,
+    "target": {
+      "kind": "class",
+      "value": "mid"
+    }
+  },
+  {
+    "allow_hosted": false,
+    "name": "proxenos/small",
+    "policy": null,
+    "target": {
+      "kind": "class",
+      "value": "small"
+    }
+  }
+]
