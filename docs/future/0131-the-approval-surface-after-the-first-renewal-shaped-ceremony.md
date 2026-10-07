@@ -74,3 +74,19 @@ showed two of the three again (`results/M5-fleet-ops.md` finding 6):
 
 The compensation was the same: the printed old → new table and the live
 host-key fingerprints read from each target beside the diff.
+
+## gortyn/phase-6 (2026-10-07): two remedies shipped, the pair renamed REISSUED
+
+gortyn/6.3's `GrantDiff.swift` edit (this entry's trigger) shipped two of the remedies above:
+fingerprints in fixed-width groups of four with explicit breaks, and a revoked record paired with
+an added one. The pair is **REISSUED**, not RENEWED: this entry said RENEWED; the phase-6
+planning renamed it REPLENISHED (review F18: a new record, not a renewal); the step-back ruling
+(2026-09-29) settled on REISSUED, true whether the window, the budget or both changed. The rule
+pairs standing records too, and only on unique one-to-one matches (the Codex round's Q09).
+
+At the gortyn/6.5 fleet-ops window (2026-10-06, request 29: 3 added, none revoked, so no
+REISSUED card; `M6.3`'s hand-run iOS tests cover it) the fingerprints rendered in groups with no
+dash. Still open here: the `not_after` in the membership summary, the relay line, the petname
+truncation, and a non-whole-day window as raw seconds, which recurred: `(6480293 s)` and
+`(17428 s)` (`transcripts/M6-ops/ceremony/phone/request-29-{3,4}.png`). Two new card findings
+from that window are [`0209`](0209-a-mixed-kind-grant-card-reads-as-if-signing-had-destinations.md).
