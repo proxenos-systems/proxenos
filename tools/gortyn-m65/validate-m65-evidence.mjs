@@ -537,6 +537,13 @@ export function derive(I, opts = {}) {
   const E = parseEnv(T("M6.5/rig/rig.env"));
   const SPECS = specs(E);
   const launches = parseLaunches(T("M6.5/launch-index.txt"));
+  // The index is evidence too: omitting a passing launch must not shrink the
+  // population silently. Packed attempts provide an independent inventory.
+  const packedAttempts = [...new Set([...I.files.keys()].map((p) => /^M6\.5\/flagship\/([^/]+)\//.exec(p)?.[1]).filter(Boolean))].sort();
+  const indexedAttempts = launches.map((l) => l.attempt).sort();
+  add("attempts.index_covers_transcripts_once", JSON.stringify(indexedAttempts) === JSON.stringify(packedAttempts)
+    && new Set(launches.map((l) => l.sandbox)).size === launches.length,
+    `${launches.length} indexed, ${packedAttempts.length} packed; each attempt and sandbox must occur once`, "evidence");
   const sandboxOf = Object.fromEntries(launches.map((l) => [l.attempt, l.sandbox]));
   const attemptOfSandbox = Object.fromEntries(launches.map((l) => [l.sandbox, l.attempt]));
 
@@ -978,7 +985,8 @@ export function derive(I, opts = {}) {
     const spanRoute = a ? att[a].mine.filter((r) => r.event_kind === "route.decided") : [];
     const bySeq = new Map(spanRoute.map((r) => [r.sequence, r]));
     const unmatched = hexRows.filter((h) => { const r = bySeq.get(h.seq); return !r || r.payload.raw_payload_bytes !== h.hex.length / 2; });
-    add(id("route_rows_are_the_span_rows"), hexRows.length > 0 && unmatched.length === 0 && spanRoute.length === hexRows.length,
+    add(id("route_rows_are_the_span_rows"), hexRows.length > 0 && unmatched.length === 0 && spanRoute.length === hexRows.length
+      && new Set(hexRows.map((h) => h.seq)).size === hexRows.length,
       `${hexRows.length} decoded, ${spanRoute.length} in the span, ${unmatched.length} unmatched`, "verdict", A);
     const disagree = (decoded ?? []).filter((h, i) => { const p = decodedLines[i]; return !p || p.seq !== h.seq || JSON.stringify([...p.fields]) !== JSON.stringify([...h.f]); });
     add(id("decoder_agrees_with_the_day"), !!decoded && decodedLines.length === hexRows.length && disagree.length === 0, disagree.map((h) => h.seq).join(","), "claim");
@@ -1162,6 +1170,13 @@ function selfTest(dir) {
 
   // --- inference (§6 bullet 7) ---
   const infCheck = b.derivation.inference.find((x) => x.attempt === "inf-check-1").dir, infClaude = b.derivation.inference.find((x) => x.attempt === "arm9-claude-1").dir;
+  red("J1 a PASS attempt omitted from the index", "attempts.index_covers_transcripts_once", (m) => text(m, "M6.5/launch-index.txt", (s) => s.split("\n").filter((l) => !l.includes("/arm5b-1 ")).join("\n")));
+  red("J2 a duplicate attempt in the index", "attempts.index_covers_transcripts_once", (m) => text(m, "M6.5/launch-index.txt", (s) => s + s.split("\n").find((l) => l.includes("/arm5b-1 ")) + "\n"));
+  red("J3 a duplicate route replacing another (both decodes agree)", "inference.arm9-claude-1.route_rows_are_the_span_rows", (m) => {
+    for (const ext of ["hex", "decoded"]) text(m, `M6.5/inference/${infClaude}/route-decided.${ext}`, (s) => {
+      const ls = lines(s); ls[1] = ls[0]; return ls.join("\n") + "\n";
+    });
+  });
   const aliasFiles = (m) => ["M6.5/preflight/alias-before.json", ...[infCheck, infClaude].flatMap((d) => [`M6.5/inference/${d}/alias-before.json`, `M6.5/inference/${d}/alias-after.json`])];
   const everyAlias = (m, fn) => { for (const f of aliasFiles(m)) json(m, f, fn); };
   red("I1 the model_override alias opts into hosted", "inference.arm9-claude-1.gate_before_call", (m) => everyAlias(m, (o) => { o.find((x) => x.name === "proxenos/default").allow_hosted = true; }));

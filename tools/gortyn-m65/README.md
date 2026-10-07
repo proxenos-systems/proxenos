@@ -103,6 +103,8 @@ trip before writing.
   `host/fenced-<final>/interval.json` must agree: same since and fence,
   continuity, and `fence − bookmark` rows. The bookmark and sandbox in
   `meta.txt` must equal `launch-index.txt`'s.
+  The index must cover every packed attempt exactly once, with a distinct
+  sandbox per attempt; dropping a PASS attempt cannot shrink the population.
 - **The expected rows per spec** are the day's checker (`rig/check.mjs`),
   re-implemented rather than imported:
   - the exact SIGN multiset and grant-verdict multiset (FB-Q31);
@@ -236,7 +238,7 @@ The session claims, as derived:
   - **the registry** is unchanged across the launch;
   - **the route rows:** decoded with m65's own pinned protobuf decoder (ruling
     D), they are exactly the sandbox's `route.decided` rows in the span by seq
-    and payload length, and each target is in the pre-call target set
+    and payload length, with no repeated seq, and each target is in the pre-call target set
     (CX-Q29);
   - **the decoder** agrees with the day's `pbstr.py` decode.
 
@@ -315,6 +317,7 @@ holds and the intended check is the one that fires.
 | a hosted resolvable alias; a changed snapshot; an unresolvable hosted alias PASSes | `inference.*.gate_before_call`, `…registry_unchanged_across_the_launch` | I1–I4 |
 | counted hosted failover is never unspent | `attempt.arm9-claude-1.no_counted_inference_egress` | I5 |
 | a changed route target, same resolution and pool (CX-Q29) | `inference.inf-check-1.route_targets_are_pre_call_targets` | I6 |
+| a PASS attempt omitted or duplicated in the index; a route duplicated in place of another with both decodes agreeing | `attempts.index_covers_transcripts_once`; `inference.arm9-claude-1.route_rows_are_the_span_rows` | J1–J3 |
 | a 10 s sampling delay + completion at 16 s keeps `[6,16]` and E3 ≥ 16 | `complete_log_utc_s`, `e3` | T1 |
 | a post-signal row inside the bracket is not early; one before it is | `drain.trial1-1.A_no_definitely_early_withdrawal` | T2 ×2 |
 | missing send/completion evidence makes E3 incomplete | `drain.e3_complete` | T3 |
