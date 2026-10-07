@@ -6,3 +6,4 @@ section: Added
   raises a Touch ID sheet instead of a refusal. Enroll once with
   `proxenos-approval enroll`, and again after adding or removing a
   fingerprint.
+  ([#436](https://github.com/proxenos-systems/proxenos/pull/436))
