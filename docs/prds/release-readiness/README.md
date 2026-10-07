@@ -158,7 +158,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 |---|---|---|---|---|---|
 | T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run |
 | T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
-| T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142; one tier vocabulary |
+| T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142, 0213 (the key-centred view); one tier vocabulary |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (8.0–8.4), then a successor phase | its PRD (S0) | RELEASE (phase-8) | ~6 sessions; the successor after the release | 0132, 0154, 0082; 0090 in the successor |
 | T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
