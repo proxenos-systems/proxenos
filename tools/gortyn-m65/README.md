@@ -110,7 +110,8 @@ trip before writing.
   - the guest file checks;
   - ruling C's terminal row.
 
-  m65 is stricter in six places, each green on the day's data:
+  m65 is stricter than the day's checker in these places, each green on the
+  day's data:
   1. An ask's `approval_timeout_secs` must be a number.
   2. No counted inference-egress row is allowed in ANY attempt's slice.
   3. For arms 5a, 5b and 6, the refused SIGN immediately follows the denial in
@@ -119,6 +120,24 @@ trip before writing.
      operation", as well as writing no `.sig` (FB-Q22).
   5. Every arm-9 row with `human_in_loop` carries the factor fields.
   6. A drain-A's close connections equal its served-identities connections.
+
+  The Fable lens (close S1) added these:
+  7. **Row scoping.** Every `agent.*` and `grant.*` row in an attempt's slice
+     names the sandbox in `actor_sandbox`, and in `payload.sandbox_id` when
+     the row has one. Not just its SIGN and verdict rows.
+  8. **Message types.** Every `agent.request` is type 11, 13 or 27 (the
+     only types on the day), so a retyped row is an extra.
+  9. **Drain A's SIGN rows.** Teardown may leave none. Any that exist must be
+     refused `approval_withdrawn` K_U rows, at most one per served-identities
+     A connection (§4.3 item 2).
+  10. **Push arms.** For arms 2, 2b, 3, 4, 7 and 8, the act names `gh-F` and
+      the repo (§7, explicit URLs). The archived `ssh -G gh-F` resolves to
+      github.com through `/run/proxenos/agent.sock` with K_F only.
+  11. **Arm 4's guest wait.** The guest's request→return is ≥ 30 s (§7), as
+      well as the row's `approval_wait_ms`.
+  12. **Arm 8's sandwich** (CX-Q15). The factor file's sha256 and mtime are
+      the same before and after arm 8, with a prompt sheet on 2b before it and
+      on arm9-setup after it.
 
   `arm2b` is graded with arm 2's spec (§4.2's "2b — the margin"). The day ran
   it as `arm2`.
@@ -129,7 +148,12 @@ trip before writing.
   - one standing github-2 sign per fetch-class login;
   - sheets equal to push logins, and no other logins.
 
-  The inference checks below also apply to it. The table reports it as `(day:
+  That log is written by the guest's own wrapper, so it is bounded twice.
+  First, by §4.2's fixed task: a clone made with the setup, then edit, commit,
+  push; pull; edit, commit, push. That is 2 pushes and 2 fetch-class logins.
+  Second, by a different writer: Claude Code's own session transcript, whose
+  git commands must show the same 2 pushes and 1 pull. The inference checks
+  below also apply to it. The table reports it as `(day:
   dump-only)`.
 - **Guest clocks** map to host wall time only through that launch's own
   handshake offset interval `[a, b]` (offset = guest − host). A guest stamp `g`
@@ -179,12 +203,24 @@ The session claims, as derived:
 - **The drain's other outputs:**
   - **R-J:** every client's exit-observation interval, with the offset interval
     and its assumption.
-  - **B:** `H`, `R`, `I` and `unknown`.
+  - **B** (`standing`): `H`, `R`, `I` and `unknown`.
     - `H` is per connection: identities served, no completed SIGN, closed
       `sandbox_closed` with exactly one request more than completed (the SIGN
       in flight at teardown).
     - `H` is also bounded by the verdicts the pre-send read saw and by the
       loops that ended on agent failure after the signal.
+    - That per-connection reading is the code's, at `106b22ac`, not an
+      inference from the data. The close's `requests` counts a request when
+      its frame is parsed (`agent.rs:422`). The request row is written only
+      after the upstream reply, and a stop mid-forward drops it with the close
+      `sandbox_closed` (`agent.rs:13-27`, `:289-304`). After a standing `Sign`
+      verdict, the next await is the upstream round trip
+      (`agent.rs:546-552`).
+    - No verdict is joined to a connection; the verdicts bound `H` only by
+      count.
+    - §4.3's "held prompt at the signal" is witnessed for B1 only
+      (`prompt_witnessed: 1`). So `H` rests on the rows, and the day's own
+      reading was "H + unknown".
     - Coverage is `full`, `partial`, `none` or `inconclusive` (CX-Q27).
   - **Constants:** `live_saturated_occupancy`, `door_occupancy` and
     `exit_lower_bound` are ALWAYS `unproved`/`unavailable` (R-H, CX-Q26/28).
@@ -258,7 +294,7 @@ holds and the intended check is the one that fires.
 | an `approval_timeout` row; a broken 1/31 split | `no_approval_timeout`; `withdrawals_1_and_31` | D3, D4 |
 | a definitely pre-signal guest exit | `drain.trial1-1.A_no_definitely_pre_signal_exit` | D6 |
 | a held B SIGN without a pre-send durable observation | `drain.trial1-1.B_full_coverage` (H 7, unknown 1, inconclusive) | D7 |
-| enqueue 1 / withdrawal 15 / signal 20 / rows 20.01 never proves saturation | `live_saturated_occupancy` stays `unproved` | C1 |
+| enqueue 1 / withdrawal 15 / signal 20 / rows 20.01 never proves saturation | `live_saturated_occupancy` stays `unproved`: **declared, not derived**; m65 never computes occupancy, so nothing can make it pass | C1 |
 | enqueue 18 / withdrawal 20 / stamp 23 is inconclusive, not a failure | `enqueue_bounds.inconclusive`, attempt still PASS | C2 |
 | 80 ppm over 75 s (6 ms) is a diagnostic | UTC stays `usable` | C3 |
 | a clock jump invalidates UTC ordering | `drain.trial1-1.utc_ordering_usable` (U_complete kept) | C4 |
@@ -282,8 +318,14 @@ holds and the intended check is the one that fires.
 | a 45 s park deadline against a 60 s preamble is a rig miss | `drain.trial1-1.B_schedule` ("rig miss, not a daemon failure") | B7 |
 | an ask row without factor fields; the sharing master absent | `asks_carry_factor_fields`; `guest.check.stderr` | N1, N2 |
 | (arm9-claude, ruling S1) a sheet beyond its push logins | `attempt.arm9-claude-1.sheets_equal_push_logins` | N3 |
-| R-J: offset `[-1,+1]`, sample 19.1 vs signal 20 certifies no exit lower bound | `exit_lower_bound` stays `unavailable`, not disqualified | R1 |
-| a delayed exit sample is not lifetime; liveness is not occupancy | `door_occupancy` stays `unproved` | R2 |
+| R-J: offset `[-1,+1]`, sample 19.1 vs signal 20 certifies no exit lower bound | `A_no_definitely_pre_signal_exit` stays green (derived); `exit_lower_bound` stays `unavailable` (declared) | R1 |
+| a delayed exit sample is not lifetime; liveness is not occupancy | `door_occupancy` stays `unproved` (declared, not derived) | R2 |
+| (lens) drain A SIGN rows unbounded: a served K_U SIGN, or one on a foreign connection; a withdrawn one on its own connection stays green | `attempt.drain1-A-1.signs_reconcile_to_withdrawals` | L1 ×3 |
+| (lens) arm9-claude inflated with its own login log co-edited | `attempt.arm9-claude-1.logins_match_the_task` (the older checks stay green; asserted) | L2 |
+| (lens) a retyped agent request; a row whose payload names the sandbox but whose actor is another | `agent_requests_known_types`; `rows_scoped` | L3 ×2 |
+| (§7) a push to another repo; a different ssh path | `push_names_alias_and_repo`; `ssh_path_resolves` | L4, L5 |
+| (§7) arm 4's bound wrong, reason right | `attempt.arm4-1.guest_wait_at_least_30s` | L6 |
+| (§7) arm 8 refused for a lost factor | `attempt.arm8-1.factor_sandwich` | L7 |
 | the pack round trip: a flipped byte, a dropped/added file, a wrong `inputs.sha256` | `transcripts.*` | K1–K3, K4 |
 | a code change after the flagship | `pin.only_allowlisted_paths_since_the_flagship` | Z0, Z1 ×4 |
 
@@ -291,6 +333,11 @@ The sampler has no gating mutation: it is advisory (§4.1).
 
 ## Not checked here
 
+- **Authenticity.** A `query-audit` harvest carries no hash-chain fields, so
+  an in-place edit that keeps every row consistent is invisible by
+  construction. m65 checks the evidence's internal consistency, not its
+  authenticity. Authenticity rests on the committed curation manifest and the
+  operator-held raw archive, whose sha256 `M6.5-real-fleet.md` cites.
 - **The operator's sightings and screenshots**, `operator-notes.txt` and the
   phone screens. They are witnesses, not machine-checkable rows.
 - **The demo takes.** They are non-evidence and were not committed. F's

@@ -83,6 +83,11 @@ const DRAIN = {
   a_handshake_s: 20, a_clients_s: 30, wall_slack_s: 60,
 };
 const SIGN = 13, IDS = 11;
+const AGENT_REQUEST_TYPES = [IDS, SIGN, 27]; // 27: the ssh client's session-bind extension
+// §4.2 arm 9's real-harness task: a clone made with the setup (one
+// fetch-class login), then edit, commit, push; pull; edit, commit, push.
+const ARM9_CLAUDE_TASK = { push: 2, fetch_class: 2, session_push: 2, session_pull: 1 };
+const K_F_PUSH_ARMS = ["arm2", "arm2b", "arm4", "arm7", "arm3", "arm8"]; // §4.1 "Push arms' repos"
 const FACTOR = ["factor_kind", "factor_policy", "factor_key_fp", "factor_registration"];
 
 const DERIVED_KEYS = ["transcripts", "harvest", "checkpoints", "attempts", "finite_ledger", "arm6", "drain", "inference", "code_diff_since_flagship"];
@@ -590,8 +595,16 @@ export function derive(I, opts = {}) {
     const closes = ofKind("agent.connection_closed");
     att[a] = { ...L, sandbox, T0, bookmark, fence: fin?.fence, rows, mine, signs, ids, verdicts, closes, meta };
 
-    const scoped = [...signs, ...verdicts].filter((r) => r.payload.advisory === true || r.payload.peer_device_uuid);
-    add(`attempt.${a}.rows_scoped`, scoped.length === 0, scoped.map((r) => `seq ${r.sequence} advisory/peer`).join(", "), "verdict", A);
+    // §4.1 row scoping: the launch's sandbox on BOTH attribution fields an
+    // agent/grant row carries (on the day: agent.* both, grant.* actor only),
+    // advisory false, no peer.
+    const scoped = mine.filter((r) => /^(agent|grant)\./.test(r.event_kind)
+      && (r.actor_sandbox !== sandbox || !(r.payload.sandbox_id === undefined || r.payload.sandbox_id === sandbox) || r.payload.advisory === true || r.payload.peer_device_uuid));
+    add(`attempt.${a}.rows_scoped`, scoped.length === 0, scoped.map((r) => `seq ${r.sequence} actor ${r.actor_sandbox} / payload ${r.payload.sandbox_id} / advisory ${r.payload.advisory} / peer ${r.payload.peer_device_uuid}`).join(", "), "verdict", A);
+    // Only SIGNs and identities are graded by type, so any other agent request
+    // (a retyped row) is an extra: on the day every one is 11, 13 or 27.
+    const odd = ofKind("agent.request").filter((r) => !AGENT_REQUEST_TYPES.includes(r.payload.message_type));
+    add(`attempt.${a}.agent_requests_known_types`, odd.length === 0, odd.map((r) => `seq ${r.sequence} type ${r.payload.message_type}`).join(", "), "verdict", A);
 
     const sp = SPECS[L.spec];
     if (!sp) add(`attempt.${a}.spec_known`, false, `unknown spec ${L.spec}`, "verdict", A);
@@ -601,10 +614,16 @@ export function derive(I, opts = {}) {
         { ev: "grant.denied", reason: "approval_withdrawn", grant: "", shape: "queued", timeout: 30, n: DRAIN.a_clients - 1 },
       ], verdicts, verdictMatches);
       add(`attempt.${a}.withdrawals_1_and_31`, mv.ok, `${mv.misses.join("; ")}${mv.extra.length ? ` extra ${mv.extra.join(",")}` : ""}`, "verdict", A);
-      add(`attempt.${a}.signs_all_K_U`, signs.every((r) => r.payload.key_fingerprint === E.FP_U), `${signs.length} SIGN rows (teardown may leave none)`, "verdict", A);
       add(`attempt.${a}.no_approval_timeout`, !verdicts.some((r) => r.payload.reason === "approval_timeout"), "", "verdict", A);
       const okCloses = closes.filter((r) => r.payload.reason === "sandbox_closed" && r.payload.requests === 2);
       const closeIds = new Set(closes.map((r) => r.payload.connection_id)), idIds = new Set(ids.filter((r) => r.payload.outcome === "served").map((r) => r.payload.connection_id));
+      // Teardown may leave no completed SIGN row (§4.3 item 2); one that
+      // exists is reconciled, never invented: a refused K_U withdrawal on its
+      // own client's connection, at most one per connection.
+      const odd = signs.filter((r) => r.payload.key_fingerprint !== E.FP_U || r.payload.outcome !== "refused" || r.payload.reason !== "approval_withdrawn" || !idIds.has(r.payload.connection_id));
+      const perConn = new Set(signs.map((r) => r.payload.connection_id)).size;
+      add(`attempt.${a}.signs_reconcile_to_withdrawals`, odd.length === 0 && perConn === signs.length,
+        `${signs.length} SIGN rows (teardown may leave none); ${odd.map((r) => `seq ${r.sequence} ${r.payload.outcome} ${r.payload.reason}`).join(", ") || "all refused withdrawals"}; ${perConn} connections`, "verdict", A);
       add(`attempt.${a}.connection_accounting`, closes.length === DRAIN.a_clients && okCloses.length === DRAIN.a_clients && closeIds.size === DRAIN.a_clients
         && idIds.size === DRAIN.a_clients && [...closeIds].every((k) => idIds.has(k)),
         `${closes.length} closes, ${okCloses.length} sandbox_closed/requests 2, ${closeIds.size} distinct, ${idIds.size} identities connections`, "verdict", A);
@@ -622,6 +641,16 @@ export function derive(I, opts = {}) {
         eV = [{ ev: "grant.allowed", grant: E.G_UNLIM, shape: "ask", n: lg.push }, { ev: "grant.allowed", grant: E.G_GH2, shape: "plain", counted: false, n: lg.fetch_class }];
         const sheets = verdicts.filter((r) => r.payload.human_in_loop === true && hasFactor(r.payload)).length;
         add(`attempt.${a}.sheets_equal_push_logins`, lg.push > 0 && sheets === lg.push && lg.other === 0, `sheets ${sheets}, logins ${JSON.stringify(lg)}`, "verdict", A);
+        // The login log is the guest wrapper's; bound it by the fixed task and
+        // by a second writer, Claude Code's own session transcript.
+        const cmds = [...I.files.keys()].filter((k) => k.startsWith(`${base}/ws/out/claude-session/`) && k.endsWith(".jsonl"))
+          .flatMap((k) => lines(T(k)).flatMap((l) => { try { return (JSON.parse(l).message?.content ?? []).filter((c) => c?.type === "tool_use" && c.input?.command).map((c) => c.input.command); } catch { return []; } }));
+        const count = (re) => cmds.reduce((n, c) => n + (c.match(re)?.length ?? 0), 0);
+        const session = { push: count(/\bgit\b[^;&|\n]*\bpush\b/g), pull: count(/\bgit\b[^;&|\n]*\bpull\b/g) };
+        att[a].session = session;
+        add(`attempt.${a}.logins_match_the_task`, lg.push === ARM9_CLAUDE_TASK.push && lg.fetch_class === ARM9_CLAUDE_TASK.fetch_class
+          && session.push === ARM9_CLAUDE_TASK.session_push && session.pull === ARM9_CLAUDE_TASK.session_pull,
+          `logins ${JSON.stringify(lg)}, session git ${JSON.stringify(session)}, task ${JSON.stringify(ARM9_CLAUDE_TASK)}`, "verdict", A);
       }
       const ms = multiset(eS, signs, signMatches), mv = multiset(eV, verdicts, verdictMatches);
       add(`attempt.${a}.sign_rows_exact`, ms.ok, `${ms.misses.join("; ")}${ms.extra.length ? ` extra ${ms.extra.join(",")}` : ""}`, "verdict", A);
@@ -643,6 +672,20 @@ export function derive(I, opts = {}) {
         const ix = (r) => mine.indexOf(r);
         add(`attempt.${a}.sign_adjacent_to_denial`, d && s && ix(s) === ix(d) + 1, `denial ${d?.sequence}, SIGN ${s?.sequence}`, "verdict", A);
       }
+      if (K_F_PUSH_ARMS.includes(L.spec)) {
+        // §7 "pushes somewhere else / via another alias" and "a different ssh
+        // path": the act names the alias AND the repo; the alias resolves to
+        // github.com through the agent door with K_F only (§4.0 `ssh -G`).
+        const push = /act push start wall=\S+ mono=\S+: (.*)/.exec(log)?.[1] ?? "";
+        add(`attempt.${a}.push_names_alias_and_repo`, push.startsWith(`git push git@gh-F:${E.REPO}.git `), push, "verdict", A);
+        const g = /== ssh -F \/harness\/ssh\/config -G gh-F\n((?:(?!==).*\n)*)/.exec(log)?.[1] ?? "";
+        const want = ["hostname github.com", "identityagent /run/proxenos/agent.sock", "identityfile /workspace/keys/K_F.pub", "identitiesonly yes"];
+        add(`attempt.${a}.ssh_path_resolves`, want.every((w) => g.split("\n").includes(w)), want.filter((w) => !g.split("\n").includes(w)).join("; "), "verdict", A);
+      }
+      if (L.spec === "arm4") { // §7 "arm 4's bound wrong, reason right": the guest's request→return too
+        const st = Number(/act push start wall=([0-9.]+)/.exec(log)?.[1]), ret = Number(/act push return wall=([0-9.]+)/.exec(log)?.[1]);
+        add(`attempt.${a}.guest_wait_at_least_30s`, ret - st >= 30, `request→return ${r6(ret - st)} s`, "verdict", A);
+      }
       if (/^arm9-/.test(L.spec)) {
         const bare = verdicts.filter((r) => r.payload.human_in_loop === true && !hasFactor(r.payload));
         add(`attempt.${a}.asks_carry_factor_fields`, bare.length === 0, bare.map((r) => r.sequence).join(","), "verdict", A);
@@ -656,6 +699,18 @@ export function derive(I, opts = {}) {
     const orphans = mine.filter((r) => r.event_kind === "sandbox.orphan_reconciled");
     add(`attempt.${a}.one_terminal_row`, terminal.length === 1 && (survivor || orphans.length === 0),
       `${terminal.length} terminal, ${orphans.length} orphan_reconciled (signal survivor: ${survivor})`, "verdict", A);
+  }
+
+  // --- arm 8's sandwich (§4.2, CX-Q15): the factor file unchanged across the
+  // arm, and a prompt sheet on 2b before it and in arm 9 after it.
+  for (const L of launches.filter((l) => l.spec === "arm8")) {
+    const ff = T(`M6.5/flagship/${L.attempt}/host/factor-file.txt`) ?? "";
+    const half = (k) => { const m = new RegExp(`${k} \\S+\\n([0-9a-f]{64})\\s+\\S+\\nmtime=(\\d+)`).exec(ff); return m ? `${m[1]}/${m[2]}` : null; };
+    const i8 = launches.indexOf(L);
+    const sheet = (spec, before) => launches.some((l, i) => l.spec === spec && (before ? i < i8 : i > i8)
+      && att[l.attempt]?.verdicts.some((r) => r.payload.human_in_loop === true && hasFactor(r.payload)));
+    add(`attempt.${L.attempt}.factor_sandwich`, !!half("before") && half("before") === half("after") && sheet("arm2b", true) && sheet("arm9-setup", false),
+      `factor file before ${half("before")}, after ${half("after")}; sheet on 2b before ${sheet("arm2b", true)}, on arm9-setup after ${sheet("arm9-setup", false)}`, "verdict", [L.attempt]);
   }
 
   // --- the finite ledger (§4.2 2b/3; FB-Q42) ----------------------------
@@ -708,8 +763,10 @@ export function derive(I, opts = {}) {
     const ev = lines(T(`${base}/events.txt`)).map((l) => { const m = /^\[(\S+) ([0-9.]+) ([0-9.]+)\] (.*)$/.exec(l); return m && { wall: Number(m[2]), mono: Number(m[3]), msg: m[4] }; }).filter(Boolean);
     const head = /drain trial (\d+) \(dry=(\d)/.exec(ev[0]?.msg ?? "");
     const signal = ev.map((e) => /SIGNAL: checkpoint (\S+)/.exec(e.msg)?.[1]).find(Boolean);
-    const ls = lines(T(`${base}/launches.txt`)).map((l) => { const [spec, dir] = l.split(/\s+/); return { spec, attempt: dir.split("/").pop() }; });
-    const aA = ls.find((l) => /-A$/.test(l.spec))?.attempt, aB = ls.find((l) => /-B$/.test(l.spec))?.attempt;
+    // The pair as launched (events.txt): launches.txt is appended at each
+    // launch's end, so trial2-1's orphaned B is missing there.
+    const launched = /launched A \S*?([^/\s]+) \(bookmark \d+\) and B \S*?([^/\s]+) \(bookmark \d+\)/.exec(ev.find((e) => /^launched A /.test(e.msg))?.msg ?? "");
+    const [aA, aB] = launched ? [launched[1], launched[2]] : [];
     const rec = { trial: t, number: head ? Number(head[1]) : null, dry: head ? head[2] === "1" : null, A: aA, B: aB, signalled: !!signal, checkpoint: signal ?? null };
     derivation.drain.trials.push(rec);
     const c = cps.find((k) => k.label === signal);
@@ -804,7 +861,14 @@ export function derive(I, opts = {}) {
     const completedOn = (k) => x.B.mine.filter((r) => r.event_kind === "agent.request" && r.payload.connection_id === k);
     // A held forward, per connection: identities served, no completed SIGN,
     // closed sandbox_closed with exactly one request more than completed —
-    // the SIGN still in flight at teardown.
+    // the SIGN still in flight at teardown. That reading is the code's, at
+    // 106b22ac: the close's `requests` counts a request when its frame is
+    // parsed (agent.rs:422); the request row is written only after the
+    // upstream reply, and a stop mid-forward drops it with the close
+    // `sandbox_closed` (agent.rs:13-27, :289-304); after a standing `Sign`
+    // verdict the next await is the upstream round trip (agent.rs:546-552).
+    // No verdict is joined to a connection: H is bounded by the COUNT of
+    // pre-send-durable verdicts.
     const heldConns = bConns.filter((k) => {
       const close = x.B.closes.find((r) => r.payload.connection_id === k), done = completedOn(k);
       return close && close.payload.reason === "sandbox_closed" && !done.some((r) => r.payload.message_type === SIGN) && close.payload.requests === done.length + 1;
@@ -820,14 +884,18 @@ export function derive(I, opts = {}) {
     const cand = bStanding.length - R.length;
     const H = Math.max(0, Math.min(cand, durable.length, heldConns.length, teardownLoops.length));
     const I0 = DRAIN.b_loops - bStanding.length, unknown = cand - H;
-    rec.B = {
+    rec.standing = {
       standing_verdicts: bStanding.length, presend_durable: durable.length, held_connections: heldConns.length, teardown_loops: teardownLoops.length,
       H, R: R.length, I: I0, unknown, H_plus_unknown: H + unknown,
       coverage: H === DRAIN.b_loops ? "full" : unknown > 0 ? "inconclusive" : H === 0 ? "none" : "partial",
+      // §4.3 also lists "held prompt at the signal" per hold; the rig
+      // witnessed only B1's (Bitwarden shows one prompt), so H rests on the
+      // rows above, and this says how many holds a prompt witness covers.
+      prompt_witnessed: ev.some((e) => /B1 held >= 2 s/.test(e.msg)) ? 1 : 0,
     };
     add(id("B_reconciles"), loops.every((k) => !k.missing) && H + unknown + R.length + I0 === DRAIN.b_loops && !x.B.signs.some((r) => r.payload.outcome === "served")
-      && !x.B.verdicts.some((r) => r.payload.human_in_loop === true), JSON.stringify(rec.B), "verdict", [aB]);
-    add(id("B_full_coverage"), rec.B.coverage === "full", JSON.stringify(rec.B), "claim");
+      && !x.B.verdicts.some((r) => r.payload.human_in_loop === true), JSON.stringify(rec.standing), "verdict", [aB]);
+    add(id("B_full_coverage"), rec.standing.coverage === "full", JSON.stringify(rec.standing), "claim");
     // the walls and park deadlines (FB-Q38/41)
     const sched = {};
     for (const [side, at, goRe] of [["A", aA, /park "\$W\/hs\/go-A" \$\(\(_s0 \+ (\d+)\)\)/], ["B", aB, /park "\$W\/hs\/go-B1" \$\(\(_s0 \+ (\d+)\)\)/]]) {
@@ -1041,10 +1109,10 @@ function selfTest(dir) {
   const off1 = base.files.get(`M6.5/flagship/${A1}/host/handshake.tsv`).match(/offset_interval=\[([-0-9.]+),([-0-9.]+)\]/).slice(1).map(Number);
   red("D6 a definitely pre-signal guest exit", `drain.${t1}.A_no_definitely_pre_signal_exit`, (m) => text(m, `M6.5/flagship/${A1}/ws/out/client-5.log`, (s) => s.replace(/exit_seen=[0-9.]+/, `exit_seen=${(s1.s_lo - 2 + off1[0]).toFixed(9)}`)));
   red("D7 a purported held B SIGN without a pre-send durable observation", `drain.${t1}.B_full_coverage`, (m) => json(m, `M6.5/drain/${t1}/pre-send-B-grants.json`, (o) => o.slice(1)),
-    (r) => { const B = r.derivation.drain.trials.find((x) => x.trial === t1).B; return B.H === 7 && B.unknown === 1 && B.coverage === "inconclusive"; });
+    (r) => { const B = r.derivation.drain.trials.find((x) => x.trial === t1).standing; return B.H === 7 && B.unknown === 1 && B.coverage === "inconclusive"; });
 
   // --- the drain's claim limits (§6 bullet 4) ---
-  holds("C1 enqueue 1 / withdrawal 15 / signal 20 / rows 20.01 / sandbox_closed everywhere: occupancy stays `unproved`", (m) => {
+  holds("C1 (declared, not derived) enqueue 1 / withdrawal 15 / signal 20 / rows 20.01 / sandbox_closed everywhere: occupancy stays `unproved`", (m) => {
     aDen.forEach((q) => setRow(m, q.sequence, (r) => { r.timestamp = new Date((s1.s_lo + 0.01) * 1000).toISOString().replace(/\.(\d{3})Z$/, ".$1000Z"); r.payload.approval_wait_ms = 19000; }));
   }, (r) => r.derivation.drain.live_saturated_occupancy === "unproved" && r.derivation.drain.trials.find((x) => x.trial === t1).R_J.door_occupancy === "unproved");
   holds("C2 enqueue 18 / withdrawal 20 / stamp 23: the enqueue bound is inconclusive, not a daemon failure", (m) => {
@@ -1154,7 +1222,7 @@ function selfTest(dir) {
     setRow(m, fillerIn(m, B1, bIds[0].sequence, close.sequence).sequence, (r) => ({ ...r, event_kind: "agent.request", actor_sandbox: sbx(B1),
       payload: { message_type: SIGN, outcome: "refused", reason: "upstream_failed", detail: "upstream_refused", key_fingerprint: "SHA256:d0AFOTw1e9N93p99OATOS4Eq4rS262+Sj1ApvNjACBY", connection_id: k, sandbox_id: sbx(B1), sign_kind: "userauth", advisory_denial: "", peer_device_uuid: "" } }));
   });
-  const Bof = (r) => r.derivation.drain.trials.find((x) => x.trial === t1).B;
+  const Bof = (r) => r.derivation.drain.trials.find((x) => x.trial === t1).standing;
   holds("B3 one held B1 plus seven upstream_refused SIGNs: a PARTIAL workload, not a daemon failure or eight holds", (m) => refuse(m, bConns.slice(1)),
     (r) => { const B = Bof(r); return B.H === 1 && B.R === 7 && B.coverage === "partial" && verdictOf(r, B1) === "PASS"; });
   holds("B4 H = 0 shows no R-F hold", (m) => refuse(m, bConns), (r) => Bof(r).H === 0 && Bof(r).coverage === "none");
@@ -1177,13 +1245,40 @@ function selfTest(dir) {
   });
 
   // --- R-J (§6 bullet 13) ---
-  holds("R1 offset [-1,+1], true +0.9, exit sample 19.1 against a signal at 20: no exit lower bound certified, not disqualified", (m) => {
+  holds("R1 offset [-1,+1], true +0.9, exit sample 19.1 against a signal at 20: not disqualified (derived); no exit lower bound (declared)", (m) => {
     text(m, `M6.5/flagship/${A1}/host/handshake.tsv`, (s) => s.replace(/offset_interval=\[[-0-9.]+,[-0-9.]+\]/, "offset_interval=[-1,1]"));
     text(m, `M6.5/flagship/${A1}/ws/out/client-7.log`, (s) => s.replace(/exit_seen=[0-9.]+/, `exit_seen=${(s1.s_lo - 0.9).toFixed(9)}`));
   }, (r) => { const x = r.derivation.drain.trials.find((y) => y.trial === t1).R_J; return check(r, `drain.${t1}.A_no_definitely_pre_signal_exit`).ok && x.exit_lower_bound === "unavailable" && r.derivation.drain.exit_lower_bound === "unavailable"; });
-  holds("R2 a delayed exit sample certifies no request lifetime; liveness is never door occupancy", (m) => {
+  holds("R2 (declared, not derived) a delayed exit sample certifies no request lifetime; liveness is never door occupancy", (m) => {
     text(m, `M6.5/flagship/${A1}/ws/out/client-7.log`, (s) => s.replace(/exit_seen=([0-9.]+)/, (_, g) => `exit_seen=${(Number(g) + 10).toFixed(9)}`));
   }, (r) => r.derivation.drain.door_occupancy === "unproved" && r.derivation.drain.trials.find((y) => y.trial === t1).R_J.door_occupancy === "unproved");
+
+  // --- the Fable lens (close S1): holes it demonstrated, and the §7 rows it found unchecked ---
+  const aIdConns = aIds.map((r) => r.payload.connection_id);
+  const aSignOn = (m, conn, o) => setRow(m, fillerIn(m, A1, aIds[0].sequence, aCloses[0].sequence).sequence, (r) => ({ ...r, event_kind: "agent.request", actor_sandbox: sbx(A1),
+    payload: { message_type: SIGN, key_fingerprint: "SHA256:8bDH0KK2lUROXYXr6GKRcNN3hvJFbqqrGCtuiTKJsVY", connection_id: conn, sandbox_id: sbx(A1), sign_kind: "sshsig", namespace: "git", peer_device_uuid: "", ...o } }));
+  red("L1 a served K_U SIGN for drain A", `attempt.${A1}.signs_reconcile_to_withdrawals`, (m) => aSignOn(m, aIdConns[0], { outcome: "served" }));
+  holds("L1 a refused-withdrawn K_U SIGN on its own A connection is a teardown row (§4.3 item 2), not an extra", (m) => aSignOn(m, aIdConns[0], { outcome: "refused", reason: "approval_withdrawn" }),
+    (r) => check(r, `attempt.${A1}.signs_reconcile_to_withdrawals`).ok && verdictOf(r, A1) === "PASS");
+  red("L1 a withdrawn K_U SIGN on a connection A never opened", `attempt.${A1}.signs_reconcile_to_withdrawals`, (m) => aSignOn(m, "77777777-0000-0000-0000-000000000000", { outcome: "refused", reason: "approval_withdrawn" }));
+  const claudeSign = rowsOf(base, "arm9-claude-1", (r) => r.event_kind === "agent.request" && r.payload.message_type === SIGN && r.payload.grant_id === claudeAsk.payload.grant_id)[0];
+  red("L2 arm9-claude inflated with its own login log co-edited (+1 push login, +1 ask, +1 served SIGN)", "attempt.arm9-claude-1.logins_match_the_task", (m) => {
+    text(m, "M6.5/flagship/arm9-claude-1/ws/out/ssh-logins.log", (s) => s + s.split("\n").find((l) => /git-receive-pack/.test(l)) + "\n");
+    const f1 = fillerIn(m, "arm9-claude-1"); setRow(m, f1.sequence, (r) => ({ ...structuredClone(claudeAsk), sequence: r.sequence, id: r.id }));
+    const f2 = fillerIn(m, "arm9-claude-1", f1.sequence); setRow(m, f2.sequence, (r) => ({ ...structuredClone(claudeSign), sequence: r.sequence, id: r.id }));
+  }, (r) => check(r, "attempt.arm9-claude-1.sheets_equal_push_logins").ok && check(r, "attempt.arm9-claude-1.sign_rows_exact").ok);
+  red("L3 a retyped agent request (a served K_X row as type 14) in arm 6's sandbox", "attempt.arm6-1.agent_requests_known_types", (m) => {
+    setRow(m, fillerIn(m, "arm6-1", arm6Sign.sequence).sequence, (r) => ({ ...structuredClone(arm6Sign), sequence: r.sequence, id: r.id, payload: { ...arm6Sign.payload, message_type: 14, outcome: "served", reason: "" } }));
+  });
+  red("L3 a row whose payload names arm 2's sandbox but whose actor is another", "attempt.arm2-1.rows_scoped", (m) => {
+    setRow(m, fillerIn(m, "arm2-1").sequence, (r) => ({ ...structuredClone(arm2Served), sequence: r.sequence, id: r.id, actor_sandbox: sbx("arm4-1") }));
+  });
+  red("L4 a push to another repo (§7 explicit URLs)", "attempt.arm2-1.push_names_alias_and_repo", (m) => text(m, "M6.5/flagship/arm2-1/ws/out/arm.log", (s) => s.replace("git push git@gh-F:proxenos-systems/agent-door-scratch.git", "git push git@gh-F:proxenos-systems/other.git")));
+  red("L5 the arm ran a different ssh path (§7 `ssh -G`)", "attempt.arm2-1.ssh_path_resolves", (m) => text(m, "M6.5/flagship/arm2-1/ws/out/arm.log", (s) => s.replace("identityagent /run/proxenos/agent.sock", "identityagent /tmp/other.sock")));
+  red("L6 arm 4's bound wrong, reason right: the guest returned before 30 s", "attempt.arm4-1.guest_wait_at_least_30s", (m) => text(m, "M6.5/flagship/arm4-1/ws/out/arm.log", (s) => {
+    const st = Number(/act push start wall=([0-9.]+)/.exec(s)[1]); return s.replace(/act push return wall=[0-9.]+/, `act push return wall=${(st + 29).toFixed(9)}`);
+  }));
+  red("L7 arm 8's factor file changed across the arm (CX-Q15 sandwich)", "attempt.arm8-1.factor_sandwich", (m) => text(m, "M6.5/flagship/arm8-1/host/factor-file.txt", (s) => s.replace(/(after \S+\n)[0-9a-f]{8}/, "$100000000")));
 
   // --- option C's round trip (the kickoff's pack mutations) ---
   const tree = readTree(dir ?? TRANSCRIPTS);
