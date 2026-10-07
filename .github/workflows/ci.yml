@@ -1842,6 +1842,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
+      - name: every checked-in Cargo.lock resolves --locked
+        # BEFORE the cargo tree guards below: cargo tree runs without --locked
+        # and would rewrite a stale root lock on the runner before this read
+        # it. The out-of-workspace locks (the fuzz package, the iOS FFI shim,
+        # ee/, the spikes) are built elsewhere in CI without --locked, which
+        # rewrites a stale lock and passes. gate.sh runs it first too.
+        run: scripts/check-lockfiles.sh
       - name: ZDR dependency guard (proxenos-mesh + proxenos-agora)
         # byzantion/5.4 (ADR 0020 layer 1): the crates hosting the
         # coordinator serving half take NO proxenos-store/proxenos-audit
@@ -1897,13 +1904,6 @@ jobs:
         # The same script fails a Cargo.lock that resolves a vendored crate
         # from a registry: the [patch.crates-io] path must be the one in use.
         run: scripts/check-third-party-drift.sh
-      - name: every checked-in Cargo.lock resolves --locked
-        # The out-of-workspace locks (the fuzz package, the iOS FFI shim, ee/,
-        # the spikes) are built here without --locked, which rewrites a stale
-        # lock on the runner and passes. This job already resolves the
-        # workspace graph (cargo tree, cargo deny), so the extra fetch is the
-        # other locks' own crates. gate.sh runs it too.
-        run: scripts/check-lockfiles.sh
 
   ee:
     # byzantion/10.3 (ADR 0010): the commercial tier's OWN workspace — not a

@@ -3450,12 +3450,15 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
   lockstep.
 
-- **Every checked-in `Cargo.lock` is already what cargo would write.** Enforced
-  by `scripts/check-lockfiles.sh` (`gate.sh` fast and full, and CI's `license`
-  job): each lock `git ls-files` finds must sit at its manifest's workspace
-  root and resolve under `cargo metadata --locked`. Locks are discovered, so a
-  new one is covered by construction; the only skips are named in the script
-  with their reason (the vendored `third_party/` trees, whose locks are
+- **Every checked-in `Cargo.lock` is already what cargo would write.**
+  Enforced by `scripts/check-lockfiles.sh` (`gate.sh` fast and full, and CI's
+  `license` job): each tracked lock must sit at its manifest's workspace root
+  and resolve under `cargo metadata --locked`. It runs FIRST in both, before
+  any cargo step that resolves without `--locked` (clippy, check, tree), since
+  those rewrite a stale lock before it could be read. Locks are discovered
+  (`git ls-files`, or `find` in a tree with no `.git`, `remote-gate`'s copy),
+  so a new one is covered by construction; the only skips are named in the
+  script with their reason (the vendored `third_party/` trees, whose locks are
   upstream's). Why: a build without `--locked` rewrites a stale lock and
   passes, and the out-of-workspace locks (the fuzz package, the iOS FFI shim,
   `ee/`, the spikes) are built rarely or only in CI. Added at the 0.29.0 bump,

@@ -4,8 +4,8 @@
 # is shown ONLY for a failing gate, so a green run is a handful of lines.
 #
 # Tiers:
-#   scripts/gate.sh          full (default): fmt, clippy, spike check, lockfiles, nextest, doctests, doc
-#   scripts/gate.sh fast     inner-loop:     fmt, clippy, spike check, lockfiles, nextest
+#   scripts/gate.sh          full (default): lockfiles, fmt, clippy, spike check, nextest, doctests, doc
+#   scripts/gate.sh fast     inner-loop:     lockfiles, fmt, clippy, spike check, nextest
 #                            (skips doctests + doc)
 #   scripts/gate.sh win      the Windows lane's clippy, cross-checked locally for
 #                            x86_64-pc-windows-gnu (~30 s warm; see below)
@@ -212,6 +212,12 @@ if [ "$tier" = app ]; then
   echo "GATE: PASSED (app)"; exit 0
 fi
 
+# Every checked-in Cargo.lock resolves `--locked`. FIRST, before any cargo
+# step that resolves: clippy and the spike check run without `--locked` and
+# would rewrite a stale root or iroh-mesh lock before this read it. The
+# out-of-workspace locks drift unseen otherwise: nothing here builds them, and
+# CI's builds of them rewrite a stale lock silently. ~1.2 s warm.
+run "lockfiles" scripts/check-lockfiles.sh
 run "fmt"    cargo fmt --all -- --check
 run "clippy" cargo clippy --workspace --all-targets -- -D warnings
 # The ceremony tools live in `spikes/iroh-mesh`, its own workspace, so nothing
@@ -222,10 +228,6 @@ run "clippy" cargo clippy --workspace --all-targets -- -D warnings
 # cannot red the gate. Measured 13.5 s cold, ~1.4 s warm (its own target/).
 run "spike (ceremony tools)" cargo check --manifest-path spikes/iroh-mesh/Cargo.toml \
   --lib --bin mesh-root --example verify_snapshot --example verify_grant_set --example dump_members
-# Every checked-in Cargo.lock resolves `--locked`. The out-of-workspace locks
-# drift unseen, because nothing above builds them and CI's builds of them
-# rewrite a stale lock silently. ~1.2 s warm.
-run "lockfiles" scripts/check-lockfiles.sh
 if command -v cargo-nextest >/dev/null 2>&1; then
   # macOS only: pre-warm the freshly-built test binaries at bounded concurrency
   # so the kernel's first-exec security assessment doesn't thrash syspolicyd

@@ -15,17 +15,24 @@
 # found them; spikes/context-delta had not resolved since the 0.27.2 iroh pin.
 #
 # Rules:
-#   - Locks are discovered (`git ls-files`), so a new lock is covered by
-#     construction; a lock that is NOT its own workspace's is skipped only by
-#     name, below, with its reason.
+#   - Locks are discovered, so a new lock is covered by construction: `git
+#     ls-files`, or in a tree with no .git (tools/fleet/remote-gate's synced
+#     copy) every Cargo.lock outside target/. A lock that is NOT its own
+#     workspace's is skipped only by name, below, with its reason.
 #   - A lock must sit at its manifest's workspace root. A lock inside another
 #     workspace's tree is never read by cargo (the root's is), so checking it
 #     with `--locked` would pass on the wrong file: that is a FAIL.
-#   - Network is allowed (cargo fetches only what its cache lacks), like the
-#     gate's other cargo steps.
+#   - Network only for what the cache lacks: with a warm cache this runs
+#     offline (measured with every proxy pointed at a dead port); a graph the
+#     cache has never held (ee/, a spike) is fetched once, like a first build.
+#   - Run it BEFORE any cargo command that resolves without `--locked`
+#     (clippy, check, tree): those rewrite a stale lock, and this would then
+#     read the rewritten one. gate.sh and CI's license job run it first.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
+errf="$(mktemp)"
+trap 'rm -f "$errf"' EXIT
 
 # A lock that is not its own workspace's, and why.
 skip_reason() {
@@ -34,6 +41,14 @@ skip_reason() {
       echo "vendored upstream tree, built only through the root [patch.crates-io]; its lock is upstream's (check-third-party-drift.sh holds the tree)" ;;
     *) return 1 ;;
   esac
+}
+
+list_locks() {
+  if [ -e .git ]; then
+    git ls-files '*Cargo.lock'
+  else
+    find . -name Cargo.lock -not -path '*/target/*' | sed 's|^\./||' | LC_ALL=C sort
+  fi
 }
 
 failed=0
@@ -45,9 +60,10 @@ while IFS= read -r lock; do
   fi
   dir="$(dirname "$lock")"
   checked=$((checked + 1))
+  # stdout only: a cargo or rustup warning on stderr would corrupt the path.
   if ! root="$(cargo locate-project --workspace --message-format plain \
-        --manifest-path "$dir/Cargo.toml" 2>&1)"; then
-    printf 'FAIL  %s — no workspace for its manifest:\n%s\n' "$lock" "$root"
+        --manifest-path "$dir/Cargo.toml" 2>"$errf")"; then
+    printf 'FAIL  %s — no workspace for its manifest:\n%s\n' "$lock" "$(head -8 "$errf")"
     failed=1
     continue
   fi
@@ -57,18 +73,18 @@ while IFS= read -r lock; do
     failed=1
     continue
   fi
-  if out="$(cargo metadata --locked --format-version 1 \
-        --manifest-path "$dir/Cargo.toml" 2>&1 >/dev/null)"; then
+  if cargo metadata --locked --format-version 1 \
+        --manifest-path "$dir/Cargo.toml" >/dev/null 2>"$errf"; then
     printf 'OK    %s\n' "$lock"
   else
     printf 'FAIL  %s — cargo would rewrite it (re-resolve it in %s with "cargo metadata", or "cargo update -p <crate>" for a conflict, and commit the lock):\n%s\n' \
-      "$lock" "$dir" "$(printf '%s\n' "$out" | head -8)"
+      "$lock" "$dir" "$(head -8 "$errf")"
     failed=1
   fi
-done < <(git ls-files '*Cargo.lock')
+done < <(list_locks)
 
 if [ "$checked" -eq 0 ]; then
-  echo "FAIL  git ls-files found no Cargo.lock to check"
+  echo "FAIL  found no Cargo.lock to check"
   exit 1
 fi
 exit "$failed"
