@@ -5350,7 +5350,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-agent-entrypoint"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "landlock",
  "libc",
@@ -5361,7 +5361,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-agora"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5387,7 +5387,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-app"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "prost",
  "proxenos-capabilities",
@@ -5424,7 +5424,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-audit"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "proptest",
@@ -5444,7 +5444,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-backends"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "proxenos-audit",
@@ -5469,7 +5469,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-capabilities"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "proptest",
@@ -5489,7 +5489,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-credentials"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "keyring",
@@ -5515,7 +5515,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-daemon"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5571,7 +5571,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-doctor"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5586,7 +5586,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-endpoint"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -5615,7 +5615,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-grants"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "p256",
@@ -5632,7 +5632,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-hcs"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "proptest",
  "proxenos-ipc",
@@ -5648,7 +5648,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-hcs-helper"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5666,7 +5666,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-identity"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "prost",
@@ -5686,7 +5686,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-ipc"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -5713,7 +5713,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-kernel"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -5747,7 +5747,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-mesh"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "iroh",
@@ -5769,7 +5769,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-mesh-cert"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek 2.2.0",
@@ -5787,7 +5787,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-pools"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "idna_adapter",
@@ -5808,7 +5808,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-proto"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "prost",
  "prost-build",
@@ -5816,7 +5816,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-prover"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "proptest",
  "proxenos-capabilities",
@@ -5827,7 +5827,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-recipes"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "prost",
@@ -5849,7 +5849,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-routing"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "async-trait",
  "proptest",
@@ -5870,7 +5870,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-sandbox"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "arcbox-vz",
  "async-trait",
@@ -5918,7 +5918,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-ssh"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5935,7 +5935,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-ssh-agent-broker"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "arbitrary",
  "base64 0.22.1",
@@ -5957,7 +5957,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-store"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "rustix 1.1.4",
  "sqlx",
@@ -5969,7 +5969,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-test-client"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5993,7 +5993,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-types"
-version = "0.28.2"
+version = "0.29.0"
 dependencies = [
  "serde",
  "serde_json",

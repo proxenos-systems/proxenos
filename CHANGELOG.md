@@ -11,6 +11,72 @@ There is no Unreleased section. The commit that bumps the workspace version
 runs `node tools/release/changelog.mjs assemble <version> <date>`, which moves
 the fragments under a new `## <version> — <date>` heading with their PR links.
 
+## 0.29.0 — 2026-10-07
+
+### Added
+
+- **Codex shares the existing Claude Code workflow, skills, and guard checks.**
+  Follow [the local setup guide](.agents/README.md) to connect the optional
+  private memory store and review the Codex hook definition before use.
+  ([#497](https://github.com/proxenos-systems/proxenos/pull/497))
+- **`harness-recipes.md` §Hermes gains a daily-use runbook:** a Flash-Next
+  recipe with a userland Rust toolchain (rustup plus zig as the C linker),
+  the panoptest MCP entry, the serving seat's budget, and the known limits
+  with their future items.
+  ([#458](https://github.com/proxenos-systems/proxenos/pull/458))
+- **A sandboxed agent can read why the brokered SSH agent refused it,** in
+  `/run/proxenos/agent-refusal`. AVF and Firecracker sandboxes need a guest
+  image from this release.
+  ([#436](https://github.com/proxenos-systems/proxenos/pull/436))
+- **Recipes carry an SSH-agent approval setting, `deny` by default.**
+  `recipe register --agent-approval prompt` lets a recipe's sandboxes ask;
+  existing recipes keep their content hashes.
+  ([#436](https://github.com/proxenos-systems/proxenos/pull/436))
+- **A sandbox's SSH signature can wait for your Touch ID (macOS).** When
+  grant enforcement is `on` and a sandbox may ask
+  (`--agent-approval prompt`), a key only a phone-signed allowance covers
+  raises a Touch ID sheet instead of a refusal. Enroll once with
+  `proxenos-approval enroll`, and again after adding or removing a
+  fingerprint.
+  ([#436](https://github.com/proxenos-systems/proxenos/pull/436))
+
+### Changed
+
+- **An `[approval]` table in `config.toml` blocks a rollback below
+  0.29.0.** Remove it before rolling back.
+  ([#436](https://github.com/proxenos-systems/proxenos/pull/436))
+- **selfhost installs each build in its own directory, `bin/builds/<sha>/`,**
+  with the Touch ID helper (macOS) or the Firecracker VMM (Linux) beside its
+  `proxd`. Older flat installs still roll back and prune.
+  ([#436](https://github.com/proxenos-systems/proxenos/pull/436))
+
+### Fixed
+
+- **`selfhost update --from branch:<name>` now resolves from the branch's
+  commits, not GitHub's stale run listing.** It checks every artifact page,
+  skips expired bundles and warns when HEAD was never dispatched. For a deleted
+  or rebased branch, use `--from run:<id>`.
+  ([#493](https://github.com/proxenos-systems/proxenos/pull/493))
+- **`selfhost update --from latest` no longer trusts GitHub's stale run
+  listing.** It now takes the newest main commit with a green
+  `proxd-artifact-<os>` push build, and a `diverged` running build installs
+  with a warning. An older installed updater keeps its old resolver: for the
+  first update, run `tools/selfhost/selfhost update --from latest` from a
+  checkout containing this fix.
+  ([#490](https://github.com/proxenos-systems/proxenos/pull/490))
+- **A hosted-inference or fleet-SSH request cancelled mid-check no longer
+  loses its audit row.** The task that spends the grant use now writes it.
+  ([#436](https://github.com/proxenos-systems/proxenos/pull/436))
+- **On macOS, launchd now waits 50 s for proxd's shutdown drain, up from its
+  5 s default.** The app no longer freezes while a restart waits. Existing
+  installs keep 5 s until re-registered: toggle launch at login off and on, or
+  run `selfhost stop`, then `selfhost start`.
+  ([#436](https://github.com/proxenos-systems/proxenos/pull/436))
+- **selfhost no longer rolls back a healthy update whose daemon is still
+  verifying its audit chain.** `install`, `update` and `rollback` wait up to
+  120 s, report progress every 5 s, and on a timeout show proxd's own log.
+  ([#436](https://github.com/proxenos-systems/proxenos/pull/436))
+
 ## 0.28.2 — 2026-10-02
 
 ### Added
