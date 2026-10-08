@@ -16,64 +16,73 @@ until it is answered, the scope names no kind, tag, field or key.
 
 ### Warrant — **required** line for every plan
 
-Every item that adds **permanent mechanism** answers four questions before its
-design gets field names, verification agents, a list of options for the
-operator, or a review round. Permanent mechanism is anything the repo cannot
-later remove without a migration or a broken promise: an audit kind, a
+Each item that adds **permanent mechanism** answers the Warrant questions
+before its design gets field names, verification agents, a list of options
+for the operator, or a review round. Permanent mechanism is anything the repo
+cannot later remove without a migration or a broken promise: an audit kind, a
 migration, a wire tag or field, an IPC error code or other append-only
 discriminant, a key on a public listing, a daemon config key, an ADR or
 invariant — and any repair or compatibility path for an old stored shape,
 wherever it runs (daemon start, store open, first connection) and however
-rarely it fires, "one-shot" included.
+rarely it fires, "one-shot" included. Stopping what produces a bad state is an
+ordinary fix; repairing the shapes it already stored is the permanent part.
+
+A **released build** is the build a version close distributes on the platform
+in question: the `proxd-artifact-<os>` bundle of the merge that bumps to V
+([`docs/versioning.md`](versioning.md), "A version rev's close includes its
+artifacts", what `tools/release/verify-close.sh` checks — the one
+sha-identified bundle that counts), or, per that file's "Released bytes", a
+tagged `release.yml` artifact or a fleet-wide install treated as V's release.
+Any other sha-identified bundle, a source build, and a fleet roll to a sha pin
+are not.
 
 | Question | What a good answer looks like |
 |---|---|
-| Can a released build produce the state this fixes, and does anything still produce it? | Answered from the record, not from today's holders: the commit that creates or ends the state, against the released builds. A state no release produces is "no release" even on a live seat; one a release produces is "released" even when every known holder is a dev seat. "Not a fix" for a new capability |
-| Who needs what it adds? | The consumers, counted and named. A dogfood tool counts once, however much it is used, and does not stand in for released users |
-| What does it commit us to? | The permanent item by name, and what must stay true for as long as it exists |
-| What is the cheapest alternative? | A real option, not a strawman: an honest refusal plus a documented manual path, a line in a config that already exists, or shelving as `future/NNNN` with the triggers that reopen it |
+| Can a released build produce the state this fixes, and will anything still produce it once this fix lands? | From the record, not from today's holders. Yes: the release that produces it. No: the commit that creates the state and the one that ends it, with no release on that platform between them. Still produced by: another path on `main`, an older release still installed, or nothing (a dev seat on a stale checkout is updated, never repaired for). A state no release produces is "no" even on a live seat; one a release produces is "yes" even when every known holder is a dev seat. "Not a fix" for a new capability |
+| Who needs what it adds? | The consumers, counted and named: released users or a goal a phase thesis ships (either counts while every install is still the operator's), or "none outside the dev seats" (no consumer, a dogfood tool, a need only the operator's own seats have). A dogfood tool counts once, however much it is used |
+| What does it commit us to? | The class of permanent item (an audit kind, a migration, a startup repair path) and what must stay true for as long as it exists — not yet its name |
+| What is the cheapest alternative? | A real option, not a strawman: an honest refusal plus a documented manual path, a value under a config key that already exists, or shelving as `future/NNNN` with the triggers that reopen it |
 
-The cheapest alternative is the default when no released build can produce
-the state and nothing still produces it, or when the only consumer is a
-dogfood tool. A plan that builds anyway puts that choice to the operator as a
-question, with the cheapest alternative beside it, before any design detail.
-When the plan's own analysis turns up a Warrant answer ("fires about twice
-ever, pre-release only"), it goes into the Warrant line and the recommendation
-is rewritten to follow it, never left standing above it as a footnote.
+The cheapest alternative is the default when the first answer is "no" and
+nothing will still produce the state, or when it is "not a fix" and the second
+is "none outside the dev seats". A fix whose state a release produces is never
+defaulted because of who holds that state today: before 1.0 every holder is a
+dev seat. A plan that builds anyway puts that choice to the operator as
+a question, with the cheapest alternative beside it, before any design
+detail. When the plan's own analysis turns up a Warrant answer ("fires about
+twice ever; no released build produces it"), it goes into the Warrant line and the
+recommendation is rewritten to follow it, never left standing above it as a
+footnote.
 
 A prescription in a kickoff or a `future/NNNN` note is a hypothesis, not a
-warrant. A kickoff that prescribes a design carries its Warrant line and the
-evidence for the first answer (the commit, the release, the note's Trigger);
-the session re-checks that evidence before designing, and a session handed a
-design without one answers the questions first.
+warrant. Any kickoff that prescribes an item, inside a session plan or not,
+carries that item's Warrant line with the evidence behind its answers (the
+commits and releases, or the named consumers). The session handed one
+re-checks that evidence against git and the release record, or answers the
+questions itself, before designing.
 
-Items that serve one requirement share one answer. A phase whose thesis
-already names the released users it serves answers in one line per
-requirement, and in full only for mechanism the thesis does not cover (a
-repair path, a migration, a key added for one tool). A cheapest alternative
-that loses is also an entry under Alternatives considered, which makes the
-full case.
+A phase answers in one line per goal its thesis names, not per numbered item:
+every audit kind, tag, field, key or migration that implements one of those
+goals shares its line. Only mechanism that serves none of them is answered in
+full (a repair path for an old stored shape, a key added for one tool). A cheapest alternative that
+loses on an item answered in full is also an entry under Alternatives
+considered, which makes the full case; a one-line thesis answer needs none. A
+plan reviewed before this block reached `main` (#548) answers it at its next
+revision, and an item whose answer now lands on the default goes back to the
+operator.
 
 **Why:** twice a design was worked out in detail before anyone asked whether
-it should exist. On 2026-09-15 three verification agents and an adversarial
-pass narrowed a six-field `/v1/models` extension to two keys and four
-questions for the operator; the warrant question then shelved it
-(`future/0115`): about 100 lines of Rust, but a key on the OpenAI-shaped
-listing that freezes on its first external read, for one dogfood consumer. On
-2026-10-07 the lesson was on record and was not applied. The kickoff for #541
-prescribed an audited one-shot rewrite of the placeholder `"0"` owner identity
-that Windows stores created before `0abb56ee` (2026-08-19) hold. Planning went
-straight to which audit kind, and two review rounds, a kind rename and a
-built, mutation-tested commit followed before anyone asked who could be in
-that state. No released build could produce it: the first Windows bundle came
-three days after `0abb56ee`, and `future/0132`'s own Trigger line tied the
-state to a seat upgraded from an older build. The commit was dropped, and 0132
-closed on its first remedy, the honest refusal. The same question kept the
-PR's line-ending heal: every Windows bundle from the first through the
-released 0.29.0 stamped its stores' migration checksums over CRLF SQL, and
-without the heal those stores would refuse to open after the fix.
+it should exist. A six-field `/v1/models` extension went through three
+verification agents and an adversarial pass before the warrant question
+shelved it: one dogfood consumer, against a listing key that freezes on its
+first external read (`future/0115`). An audited one-shot repair of the
+placeholder Windows owner went through two review rounds and a built,
+mutation-tested commit before anyone asked whether a released build could
+produce that state. None could (`future/0132`), so it was dropped for the
+honest refusal. The same question kept the line-ending heal in that PR (#541):
+every Windows close bundle from 0.25.0 through 0.29.0 stamped CRLF checksums.
 
-**Warrant:** _item → can a released build produce the state (yes / no: the commit, the first release after it; still produced?) or who needs it (counted) · the permanent commitment · the cheapest alternative, chosen or with the one-clause reason it loses; or "no permanent mechanism"_
+**Warrant:** _item → released build produces it? (yes: which / no: the two commits, no release on that platform between / not a fix; still produced by?) · who needs it · the commitment · the cheapest alternative, chosen or why it loses; or "no permanent mechanism"_
 
 ### Data inventory — **required** whenever the change collects, stores, or transmits data
 
@@ -202,6 +211,7 @@ each one checkable, none of them "the rest of the work."
 
 A table of session → commits → why the cut is there, each cut ending with a
 kickoff written from the OLD session (`.claude/kickoff-<phase>-<session>.md`).
+Each kickoff carries the Warrant lines of the items it prescribes (§Warrant).
 Two rules that are not optional, because CI is the only instrument for a
 whole class of defects:
 
@@ -230,13 +240,14 @@ whole class of defects:
 
 ## Before submitting — hard-requirement check
 
-- [ ] The Warrant line is filled in for each item that adds permanent
-      mechanism (whether a released build can produce the state and whether
-      anything still does, or who needs the addition; the commitment; the
-      cheapest alternative, chosen or with why it loses), or it says "no
-      permanent mechanism." No verification pass or review round on an item's
-      design predates its Warrant answer, and an item built against the
-      default was put to the operator as a question.
+- [ ] The Warrant line answers the Warrant questions for each item that adds
+      permanent mechanism, or says "no permanent mechanism." An item on the
+      default that builds anyway was put to the operator as a question, beside
+      the cheapest alternative, before any design detail; no field name, option
+      list, verification pass or review round on an item's design predates its
+      Warrant answer (a plan reviewed before #548 merged: answered at its next
+      revision). Every kickoff carries its items' Warrant lines with their
+      evidence.
 - [ ] Every data stream the change touches is a row in the data inventory,
       and every row states a retention duration.
 - [ ] If key material or credential custody is in scope: the custody table

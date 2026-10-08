@@ -20,8 +20,8 @@
 > **Trigger:** the next Windows seat upgraded from a pre-`0abb56ee` build, or
 > any Windows packaging/installer work.
 > **Resolved:** 2026-10-07 — PR #541, remedy 1: the refusal answers
-> `unauthenticated` and logs both identities; remedies 2–3 declined, since the
-> shape is pre-release only. Proven on mjolnir:
+> `unauthenticated` and logs both identities; remedies 2–3 declined, since no
+> released Windows build produces the shape. Proven on mjolnir:
 > `docs/prds/gortyn/results/windows-store-upgrade.md`.
 
 The seat still works as a mesh peer, so the failure reads like a daemon bug
@@ -54,8 +54,11 @@ owner reads as `stored=["{\"uid_or_sid\":\"0\"}"]` beside the real SID,
 not as a daemon bug. The same commit serializes first-user creation.
 
 Remedies 2 and 3 were declined (the operator, 2026-10-07). Only a Windows
-store created before R39 holds the placeholder, and R39 predates every
-release, so no released user can have one. The known stores are m74 and its
+store created before R39 holds the placeholder: `e1f7ab4e` (M12.1, 2026-06-28)
+set every pipe peer's `uid` to 0, and R39 (`0abb56ee`, 2026-08-19, in 0.24.1)
+ended it. No Windows build was released between them: the Windows bundle
+producer landed 2026-08-22 (`1e03902d`), 0.25.0 was the first close to ship
+one, and mjolnir's pre-R39 seat ran source builds rolled to a sha pin. The known stores are m74 and its
 copy on mjolnir, and mjolnir's seat already runs a fresh store. A one-shot
 re-key would add a permanent startup step and an audit kind to repair one
 archived pre-release store. A general way to rebind a store's owner to
