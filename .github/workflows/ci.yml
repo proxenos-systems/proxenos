@@ -889,7 +889,10 @@ jobs:
 
   linux-app-check:
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    # On every push to main too, skip or not, like the app/license/ee cache
+    # lanes: this job's rust-cache entry is only ever saved by a main run, and
+    # a PR restores nothing else.
+    if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     # The `--features desktop` half of proxenos-app: clippy, tests and docs on
     # the GTK/webkit toolchain. linux-app-build (below) packages the AppImage
     # from the same commit. They were one job until 2026-10-08; split so these
@@ -1034,7 +1037,12 @@ jobs:
 
   linux-app-build:
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
+    # On every push to main too, skip or not, like the app/license/ee cache
+    # lanes: this job's rust-cache entry is only ever saved by a main run, and
+    # a PR restores nothing else. And a pull_request run builds the AppImage
+    # unoptimized (below), so the push run is the one that proves the
+    # optimized build at merge rather than at the next nightly or release.
+    if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     # The first-ever Linux Tauri build (v1.0/10.2): produce the AppImage from
     # the `--features desktop` half (whose clippy/test/doc run in
     # linux-app-check, above). Distinct from the cheap `app` job (frontend +
@@ -2504,8 +2512,9 @@ jobs:
         # exception is preflight's own skip of a post-merge push to main
         # (`run` exactly "false"), where the queue or the PR already tested the
         # tree: there the lanes behind preflight may be skipped, never failed or
-        # cancelled. preflight, the guest image, and the three cache lanes that
-        # run on every main push (app, license, ee) still have to succeed.
+        # cancelled. preflight, the guest image, and the five lanes that run on
+        # every main push (app, license, ee, linux-app-check, linux-app-build)
+        # still have to succeed.
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
@@ -2514,8 +2523,8 @@ jobs:
           set -euo pipefail
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
-            ["linux", "macos", "windows", "linux-app-check", "linux-app-build",
-             "docs-tracker", "agent-hooks", "fuzz", "review-probe", "ios"] as $may_skip
+            ["linux", "macos", "windows", "docs-tracker", "agent-hooks", "fuzz",
+             "review-probe", "ios"] as $may_skip
             | .preflight.outputs.run as $run
             | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
             | [ if $run == "true" or $run == "false" then empty

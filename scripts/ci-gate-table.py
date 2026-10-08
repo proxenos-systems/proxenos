@@ -28,13 +28,14 @@ WORKFLOW = Path(".github/workflows/ci.yml")
 # Main-only and slow (60-90 min); verify-close.sh judges them on the push run.
 PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-windows",
              "guest-image-macos", "guest-image-windows"}
-# Run on every push to main (Q8: they refresh main's caches), so they must
-# succeed even when preflight skips a post-merge push.
-PUSH_LANES = ("app", "license", "ee")
+# Run on every push to main (Q8: they refresh main's caches; linux-app-build's
+# push run is also the optimized AppImage build, PRs building it unoptimized),
+# so they must succeed even when preflight skips a post-merge push.
+PUSH_LANES = ("app", "license", "ee", "linux-app-check", "linux-app-build")
 MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
 # May be skipped on that push, never failed or cancelled.
-MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "linux-app-check", "linux-app-build",
-                    "docs-tracker", "agent-hooks", "fuzz", "review-probe", "ios")
+MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "docs-tracker", "agent-hooks", "fuzz",
+                    "review-probe", "ios")
 PREFLIGHT_RUN = "needs.preflight.outputs.run == 'true'"
 SAVE_IF = "save-if: ${{ github.event_name != 'merge_group' }}"
 REPO = "proxenos-systems/proxenos"
