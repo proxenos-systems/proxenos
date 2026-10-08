@@ -178,31 +178,59 @@ links here rather than carrying the detail inline.
   See `docs/architecture/licensing-and-contribution.md`.
 - **Claude Code PR review — on demand, maintainer-only (rewritten
   2026-10-07)**: `.github/workflows/claude-code-review.yml` runs ONLY when
-  someone with write access comments `/review [effort] [model]` on a PR
+  someone with write access comments `/review [delta] [effort] [model]` on a PR
   (`/review help` prints usage); nothing runs on a push. It runs Claude
   Code's built-in `/code-review` skill on the PR head the request resolved
   to, authenticated by the `CLAUDE_CODE_OAUTH_TOKEN` subscription token, and
   leaves inline findings plus ONE status comment per request naming the
   commit, model and effort — that comment, not a check colour, is the record
-  that a head was reviewed. The default model is `claude-opus-5-5`, pinned
+  that a head was reviewed. Every review reads a pinned diff, `git diff
+  <base>..<sha>` in its own checkout (a whole-PR review's base is the merge
+  base GitHub computes for the PR), never the PR's live diff. A review is
+  green only when its coverage is CERTIFIED from the session's own
+  transcript: the Report step lists the changed files itself and requires
+  each one's `diff --git` header in the output of a diff command the session
+  ran (or its Read of the exact file the CLI saved that output to) — a header
+  in any other file does not count, since a PR can carry fake ones. Anything
+  less is red and names the files never read. The default model is `claude-opus-5-5`, pinned
   rather than the `opus` alias: the alias resolves on the CLI the action pin
   bundles, so a pin bump would move it silently. The repo variable
   `CLAUDE_REVIEW_MODEL` moves the default without a PR; per request, any
   alias or `claude-…` ID runs the whole review, subagents included.
+  **`/review delta`** reviews only the commits since the PR's last completed
+  review — a fix round — so settled findings on unchanged lines are not
+  raised again; `/review <sha>..` takes an explicit base. The base must be an
+  ancestor of the head and a commit of the PR (a rebase or force-push is
+  refused with a pointer to a whole-PR review); `delta` reads it from the
+  `<!-- claude-review reviewed=<sha> -->` marker the Report step writes on a
+  successful whole-PR or `delta` review, never on an explicit-base one, whose
+  base may never have been reviewed.
   **Go-public posture, already in place**: the action is SHA-pinned
   (`v1.0.245`, past the GHSA-8q5r `.mcp.json` fix); `show_full_output`
   follows `github.event.repository.private`, so transcripts stop reaching the
-  world-readable logs at the flip with no edit; comments post through the job
+  world-readable logs at the flip with no edit — for NEW runs only. **A flip
+  step, not automatic:** every review run since July (the automatic era, and
+  `/review` while private) wrote its full transcript — files read, command
+  output — into its Actions log, and making the repository public is expected
+  to expose existing run history and logs (confirm against the warning in
+  GitHub's change-visibility dialog). Before the flip, delete those logs —
+  `gh run list --workflow=claude-code-review.yml` then `gh api -X DELETE
+  repos/<owner>/<repo>/actions/runs/<id>/logs` per run, or delete the runs —
+  in the same window as the scrub commit above, so nothing it scrubs survives
+  in a log. Comments post through the job
   token (contents read, PR + issue write — the prompt-injection ceiling);
   Claude gets file tools scoped to the workspace, `gh pr diff`/`gh pr view`
   as its only granted commands, hooks disabled, the OAuth token scrubbed from
   subprocess environments (bubblewrap, installed by the workflow), and
   `.git/` plus the git commands that print the token-bearing remote URL
-  denied. A maintainer's `/review` on a fork PR runs on the fork's head with
+  denied. The job token itself stays reachable — `gh` needs it in its
+  environment, so `gh pr view --jq '$ENV.GH_TOKEN'` prints it — which is why
+  its scope is the ceiling, not its secrecy. No `Skill` tool: a project
+  skill's `allowed-tools` would pre-approve tools for the whole session. A maintainer's `/review` on a fork PR runs on the fork's head with
   secrets present, which is sound only while nothing in the job can EXECUTE
   a file the PR supplies, WRITE a file, or READ outside the workspace. The
-  rules that keep it so, each proven by a probe on the pinned CLI before it
-  landed (the reasons are on the allow-list in the workflow): never add a
+  rules that keep it so (the reasons are on the allow-list in the
+  workflow): never add a
   build, test or package-manager command; never add a `Bash(git …:*)` rule —
   it admits `--output=<path>` (a file write with PR-controlled content, and a
   write to `$GITHUB_ENV` is code execution in later steps) and `blame
@@ -210,11 +238,12 @@ links here rather than carrying the detail inline.
   no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
   `/proc/self/environ`, the OAuth token included. Part of the guarantee is
   the CLI's own command vetting, which ships inside the CLI the action pin
-  bundles: `tools/review/probe-permissions.py` asserts all of it (19 probes
-  against that exact CLI version, about a cent on Haiku) and must pass
-  before any bump of the action pin or edit to the review's tool flags.
-  Against the allow-list #533 shipped it fails 9 of 19, a real file write
-  among them. **What it replaced, and
+  bundles: `tools/review/probe-permissions.py` asserts all of it against that
+  exact CLI version (about a cent on Haiku), and ci.yml's `review-probe` lane
+  runs it on every PR that touches the review workflow, `tools/review/`, or
+  the `.claude/` settings and skills and `.mcp.json` the action restores into
+  a review — so a pin bump cannot land unprobed. Against the allow-list #533
+  shipped, it went red on a real file write. **What it replaced, and
   why**: the automatic `pull_request` review on the upstream `code-review`
   plugin went green without reviewing in four documented ways — the action's
   anti-tamper skip on any PR editing the workflow (#197, once a trigger fix
@@ -231,9 +260,11 @@ links here rather than carrying the detail inline.
   the OAuth token, not API rates (confirmed 2026-06-17; Anthropic billing is
   in flux — revisit if it changes). The plugin cost ~$5.5 per run, flat, on
   every push; on demand, a review is spent only when asked for.
-  **Diagnosing a failed review**: the status comment says "did not complete",
-  links the run, and carries the session's final message when there is one;
-  the Claude step's log has any error. While the repository is private the
+  **Diagnosing a failed review**: the status comment says "incomplete" (the
+  session concluded but never read some files' diffs — it names them) or
+  "did not complete", links the run, and carries the session's final
+  message when there is one; the Claude step's log has any error. A `max` or
+  Fable review gets a 90-minute job timeout: one ran past 45 (#536). While the repository is private the
   log also holds the full transcript (`show_full_output`). The full history of the
   automatic era is in `git log -- .github/workflows/claude-code-review.yml`.
 - **`ci.yml` `preflight` — KEPT through the merge queue (was THROWAWAY)**: the

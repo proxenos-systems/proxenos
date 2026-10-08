@@ -2154,6 +2154,80 @@ jobs:
           path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
           if-no-files-found: ignore
 
+  review-probe:
+    # The on-demand Claude PR review's tool posture
+    # (.github/workflows/claude-code-review.yml, the fork-head rules on its
+    # allow-list) is half its own flags and half the Claude Code CLI's own
+    # command vetting, which moves with the action pin.
+    # tools/review/probe-permissions.py asserts both against the exact CLI the
+    # pin bundles; this lane runs it whenever either side changes, or the
+    # config the action restores from main into a review (`.claude/` settings
+    # and skills, `.mcp.json`). About a cent of the subscription per run, on
+    # Haiku.
+    #
+    # Behind its own change filter, the fuzz lane's shape (that lane's
+    # comment says why it is git and what each event diffs against). A fork
+    # PR gets no secrets, so a run there fails closed: a fork that edits the
+    # review's posture is taken onto a branch here before it merges. It gates
+    # merges on purpose (it sits in ci-gate): a posture change must not land
+    # unprobed. A model that skips a probe gets one retry inside the script;
+    # an outage or an expired token is a real red — reviews would fail too.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2 # pull_request: the merge commit + both parents
+          persist-credentials: false
+      - id: filter
+        name: Change filter (the review posture's paths)
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          # Not ci.yml: ordinary CI work must not wait on a Claude session
+          # (an API, npm or token outage would block it). An edit to this lane
+          # itself is reviewed like any ci.yml change.
+          paths=(.github/workflows/claude-code-review.yml tools/review
+                 .claude/settings.json .claude/skills .mcp.json)
+          decide() { echo "run=$1 — $2"; echo "run=$1" >>"$GITHUB_OUTPUT"; exit 0; }
+          case "${{ github.event_name }}" in
+            pull_request)
+              [ "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 3 ] || decide true "HEAD is not the 2-parent merge checkout"
+              base="$(git rev-parse HEAD^1)" || decide true "merge parent is not resolvable" ;;
+            push)
+              base="${{ github.event.before }}"
+              case "$base" in ''|0000000000000000000000000000000000000000) decide true "no before-sha (a new ref)" ;; esac
+              git fetch -q --no-tags --depth=1 origin "$base" || decide true "before-sha $base is not fetchable" ;;
+            merge_group)
+              base="$BASE_SHA"
+              [ -n "$base" ] || decide true "no merge_group base_sha"
+              git rev-parse -q --verify "$base^{commit}" >/dev/null ||
+                git fetch -q --no-tags --depth=1 origin "$base" || decide true "merge_group base $base is not fetchable" ;;
+            *) decide true "event ${{ github.event_name }}" ;;
+          esac
+          if git diff --quiet "$base" HEAD -- "${paths[@]}"; then
+            decide false "no review-posture path changed"
+          else
+            status=$?
+            [ "$status" -eq 1 ] && decide true "a review-posture path changed"
+            decide true "git diff failed with status $status"
+          fi
+      - name: Probe the review's permissions (tools/review/probe-permissions.py)
+        if: steps.filter.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::error::No CLAUDE_CODE_OAUTH_TOKEN in this run (a fork PR?). The review's posture changed and cannot be probed here — move the change onto a branch of this repository."
+            exit 1
+          fi
+          python3 tools/review/probe-permissions.py
+
   ci-gate:
     # The one check a merge waits on. A required check that is SKIPPED counts
     # as passing, so requiring the lanes themselves lets a failed or missing
@@ -2165,7 +2239,7 @@ jobs:
     # The bundle producers stay out (main-only, 60-90 min timeouts): a PR or
     # queue entry never runs them, and verify-close.sh judges them on the push
     # run instead.
-    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz]
+    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz, review-probe]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -2185,7 +2259,7 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
             ["linux", "macos", "windows", "linux-app-build", "docs-tracker", "agent-hooks",
-             "fuzz"] as $may_skip
+             "fuzz", "review-probe"] as $may_skip
             | .preflight.outputs.run as $run
             | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
             | [ if $run == "true" or $run == "false" then empty

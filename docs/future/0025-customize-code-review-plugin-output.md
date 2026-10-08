@@ -1,7 +1,12 @@
 # future/0025 — Customize the code-review plugin: substantive summary + tunable confidence bar
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** deferred-refinement
+> **Resolved:** on-demand review, #533 + #536 (2026-10-07) — superseded: the
+> review moved off the plugin to Claude Code's built-in `/code-review`; every
+> request's status comment carries the session's own summary (what changed,
+> what it was checked against, what it found), and `/review <effort>` is the
+> recall dial (`low` → `max`). Seen on #533 (runs 37716496638, 37722083275).
 > **Blocking:** Not blocking; the stock auto-review posts (0.8.2 fix, validated
 > on #35). Enhancement — a substantive review comment (surface the discarded
 > step-3 summary + a "checked against" line) and an optionally
@@ -107,3 +112,14 @@ explicit rules → more high-confidence findings without lowering the global bar
 - Plugin source: `anthropics/claude-code` → `plugins/code-review/`
   (`commands/code-review.md`, `README.md`, `.claude-plugin/plugin.json`).
 - Upstream: `anthropics/claude-code-action#1087` (empty result-capture).
+
+## Resolution (2026-10-07)
+
+Neither option was taken: the plugin is all-rights-reserved, so it could not
+be forked into this repository (option 2), and the built-in `/code-review`
+made a custom prompt (option 3) unnecessary. `.github/workflows/claude-code-review.yml`
+now runs the built-in skill on a maintainer's `/review [delta] [effort]
+[model]`; its Report step posts one status comment per request with the
+session's final summary, which is the substantive summary this item asked
+for, and the effort level replaces a tunable confidence bar.
+
