@@ -892,8 +892,9 @@ jobs:
     # On every push to main too, skip or not, like the app/license/ee cache
     # lanes: a PR restores only its own rust-cache entries and main's, so a
     # new PR starts warm only once a main run has saved this job's entry.
-    # When preflight skipped the push and the cache already hit, the checks
-    # below are skipped ("Nothing to check or refresh").
+    # When preflight skipped the push and there is nothing to seed (an exact
+    # cache hit, or a self-hosted runner), the checks below are skipped
+    # ("Nothing to check or refresh").
     if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     # The `--features desktop` half of proxenos-app: clippy, tests and docs on
     # the GTK/webkit toolchain. linux-app-build (below) packages the AppImage
@@ -1042,26 +1043,28 @@ jobs:
         # A push to main whose tree these checks already passed on (preflight
         # skipped the lanes) runs this job only to seed main's cache. With an
         # exact cache hit there is nothing to seed: rust-cache saves only on a
-        # miss. So the checks below are skipped, and this says so.
-        if: needs.preflight.outputs.run != 'true' && steps.cache.outputs.cache-hit == 'true'
+        # miss. On a self-hosted runner there is nothing to seed either: no
+        # rust-cache, only the runner's own target dir. So the checks below
+        # are skipped, and this says so.
+        if: needs.preflight.outputs.run != 'true' && (runner.environment != 'github-hosted' || steps.cache.outputs.cache-hit == 'true')
         run: |
-          echo "::notice::preflight skipped this push's lanes and main's cache already holds this key: nothing to check or refresh."
-          echo "linux-app-check: skipped (tree already checked; cache up to date)" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::preflight skipped this push's lanes, and there is no cache to seed (exact hit, or a self-hosted runner): nothing to check or refresh."
+          echo "linux-app-check: skipped (tree already checked; nothing to seed)" >> "$GITHUB_STEP_SUMMARY"
       - name: clippy (proxenos-app, desktop)
-        if: needs.preflight.outputs.run == 'true' || steps.cache.outputs.cache-hit != 'true'
+        if: needs.preflight.outputs.run == 'true' || (runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true')
         run: scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
       - name: Install cargo-nextest
-        if: runner.environment == 'github-hosted' && (needs.preflight.outputs.run == 'true' || steps.cache.outputs.cache-hit != 'true')
+        if: runner.environment == 'github-hosted' && (needs.preflight.outputs.run == 'true' || (runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true'))
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
       - name: test (proxenos-app, desktop)
-        if: needs.preflight.outputs.run == 'true' || steps.cache.outputs.cache-hit != 'true'
+        if: needs.preflight.outputs.run == 'true' || (runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true')
         # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
         # doctests, so nextest drops no coverage.
         run: scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
       - name: doc (proxenos-app, desktop)
-        if: needs.preflight.outputs.run == 'true' || steps.cache.outputs.cache-hit != 'true'
+        if: needs.preflight.outputs.run == 'true' || (runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true')
         env:
           RUSTDOCFLAGS: -D warnings
         run: scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop

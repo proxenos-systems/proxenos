@@ -197,10 +197,17 @@ def structure(text, all_jobs):
     # from `steps:` through "Wait for the disk cleanup" must match, bun aside
     # (only the bundle needs it), so a fix to the apt list, protoc or the
     # disk cleanup cannot land in one job alone.
+    def found_step(block, marker):
+        """step(), or None when the marker is gone (a renamed or removed step
+        is a FAIL row, never a traceback)."""
+        return step(block, marker) if marker in block else None
+
     def app_setup(name):
         block = all_jobs[name]
-        wait = "      - name: Wait for the disk cleanup\n"
-        setup = block[block.index("    steps:\n"):block.index(wait)] + step(block, wait)
+        wait = found_step(block, "      - name: Wait for the disk cleanup\n")
+        if wait is None or "    steps:\n" not in block:
+            return f"{name}: no steps: block or no 'Wait for the disk cleanup' step\n"
+        setup = block[block.index("    steps:\n"):block.index(wait)] + wait
         return re.sub(r"      - uses: oven-sh/setup-bun@[^\n]*\n(?:        [^\n]*\n)*", "", setup)
     check_setup, build_setup = app_setup("linux-app-check"), app_setup("linux-app-build")
     check("app-jobs-share-setup", check_setup == build_setup,
@@ -208,18 +215,29 @@ def structure(text, all_jobs):
                                        "linux-app-check", "linux-app-build")))
 
     # linux-app-check skips its checks only on a push whose lanes preflight
-    # skipped (the tree already passed them) AND whose cache hit exactly
-    # (nothing to seed). Every other event, a PR above all, runs them.
-    runs_checks = "needs.preflight.outputs.run == 'true' || steps.cache.outputs.cache-hit != 'true'"
+    # skipped (the tree already passed them) AND that has nothing to seed (an
+    # exact cache hit, or a self-hosted runner with no rust-cache). Every
+    # other event, a PR above all, runs them. The nextest install carries the
+    # same rule inside its hosted-only guard, or a cache-miss push would run
+    # the tests with no nextest.
+    runs_checks = ("needs.preflight.outputs.run == 'true' || "
+                   "(runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true')")
     app_check = all_jobs["linux-app-check"]
-    for label in ("clippy", "test", "doc"):
-        guard = re.search(r"^        if: (.*)$", step(app_check, f"      - name: {label} (proxenos-app, desktop)\n"), re.M)
-        check(f"app-check-{label}-skips-only-up-to-date-push", guard is not None and guard.group(1) == runs_checks,
-              guard.group(1) if guard else "no if:")
-    notice = step(app_check, "      - name: Nothing to check or refresh\n")
+    for label, marker, want in (
+            ("clippy", "      - name: clippy (proxenos-app, desktop)\n", runs_checks),
+            ("nextest-install", "      - name: Install cargo-nextest\n",
+             f"runner.environment == 'github-hosted' && ({runs_checks})"),
+            ("test", "      - name: test (proxenos-app, desktop)\n", runs_checks),
+            ("doc", "      - name: doc (proxenos-app, desktop)\n", runs_checks)):
+        found = found_step(app_check, marker)
+        guard = re.search(r"^        if: (.*)$", found, re.M) if found else None
+        check(f"app-check-{label}-skips-only-up-to-date-push", guard is not None and guard.group(1) == want,
+              guard.group(1) if guard else f"no step or no if: ({marker.strip()})")
+    notice = found_step(app_check, "      - name: Nothing to check or refresh\n") or ""
     check("app-check-notice-is-the-complement",
-          "        if: needs.preflight.outputs.run != 'true' && steps.cache.outputs.cache-hit == 'true'\n" in notice, notice)
-    check("app-cache-step-has-id", all("        id: cache\n" in next(cache_steps(all_jobs[n]))
+          "        if: needs.preflight.outputs.run != 'true' && (runner.environment != 'github-hosted' || "
+          "steps.cache.outputs.cache-hit == 'true')\n" in notice, notice or "no 'Nothing to check or refresh' step")
+    check("app-cache-step-has-id", all("        id: cache\n" in next(cache_steps(all_jobs[n]), "")
                                          for n in ("linux-app-check", "linux-app-build")))
 
     # Preflight's lookup needs actions: read, and job-level permissions
@@ -276,7 +294,8 @@ def verdict_rows(gate):
             print(f"    red on {mask}")
     check(f"verdict-push-skip-all-{2 ** len(MAY_SKIP_ON_PUSH)}-subsets-green", subsets_ok)
     every_skipped = {n: "skipped" for n in MAY_SKIP_ON_PUSH}
-    verdict_row("push-skip-nine-skipped-five-mandatory-green", True, needs_json(run="false", **every_skipped), "push")
+    verdict_row(f"push-skip-{len(MAY_SKIP_ON_PUSH)}-skipped-{len(MANDATORY_ON_PUSH)}-mandatory-green", True,
+                needs_json(run="false", **every_skipped), "push")
     for need in NEEDS:
         for bad in ("failure", "cancelled", "neutral"):
             verdict_row(f"push-skip-{need}-{bad}", False, needs_json(run="false", **{**every_skipped, need: bad}), "push")
