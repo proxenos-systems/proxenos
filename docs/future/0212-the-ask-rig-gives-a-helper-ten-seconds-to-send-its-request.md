@@ -1,18 +1,31 @@
-# future/0212 — The ask rig gives a helper ten seconds to send its request
+# future/0212 — The ask table's expired case races its own two-second expiry
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** low
 > **Blocking:** Not blocking. `a_lapse_during_the_sheet_refuses_the_approval_marked_approved`
 > (`crates/proxenos-daemon/src/grants/signing/ask_tests.rs`) failed its first try on the
 > self-hosted macOS runner (2026-10-07, run 37606287098, job 112742526647): `timed out waiting
-> for a request` at the rig's `until` after 21.887 s, then passed its retry in 7.498 s. The rig
-> polls 1000 times at 10 ms, so it gives the fake helper (a `/bin/sh` puppet) about 10 s to write
-> its request file; the test runs eight cases in sequence, each spawning a helper. It passed in
-> the local full gate at the same head. The ci profile's one retry hides a single miss; a second
-> fails the lane.
+> for a request` at the rig's `until` after 21.887 s, then passed its retry in 7.498 s. The
+> wait was never the limit. The `expired` case installs its allowance with `expires_in(2)` on a
+> whole-second clock, so the ask has 1 to 2 s from the install to its spend, and the spend runs
+> after the fake helper (a freshly written `/bin/sh` puppet) answers `ready`. On that runner a
+> fresh puppet's first exec takes up to about 2 s, so the spend can land after the expiry. It
+> then refuses `grant_expired` before any request, and the helper is killed before it writes
+> one. Every `Rig::new` ask also ends at its own 6 s deadline, before the rig's ~10 s wait runs
+> out, so no longer wait could have caught the request. The miss is routine there: 19 of 54
+> fulla first tries missed in CI (0 of 52 on Linux), and 7 of 10 runs missed with retries off.
+> (Corrected 2026-10-07 by the fix PR's measurement; this item first said the rig gave a slow
+> helper ten seconds.) `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`
+> has the same shape with a 2 to 3 s window.
+> **Resolved:** the 0211/0212 fix PR, branch `fix/0211-0212` (2026-10-07) — both lapse windows
+> are now `LAPSE_SECS` from a whole-second install and lapse on the clock after the request;
+> the rig's waits run to a 15 s deadline that names the wait, the elapsed time and the rows; see
+> Resolution.
 > **Trigger:** the next miss on any lane, or the next change to `ask_tests.rs`'s `Rig`.
-> **Related:** every `ask_tests.rs` test that waits through the rig's `until`.
+> **Related:** the tests whose window starts at an install and must outlast a fresh helper's
+> start: the `expired` case of the lapse table and the stale-set test (corrected; this field
+> first named every test that waits through the rig's `until`).
 
 ## The fix, roughly
 
@@ -20,3 +33,90 @@
   then replace the iteration count with a deadline sized from that measurement.
 - Name the wait that ran out and the elapsed time in the panic, so the next miss says which
   step was slow.
+
+*Corrected 2026-10-07 (the fix PR's investigation).* The first bullet cannot fix this miss.
+The wait that ran out was not short: the ask had already ended. Its spend refused
+`grant_expired` (`ask.rs`, the spend after `ready`), and the helper was killed on drop before
+it wrote a request. A longer deadline only waits longer for a file that never appears. The fix
+moves the lapse window instead. The measurement still sizes both numbers: the lapse window,
+and the deadline. The second bullet stands, and the panic now also lists the rows the ask
+wrote, so a miss says which step ended it.
+
+## Resolution
+
+**What shipped** (the PR's 0212 commit; everything is in `ask_tests.rs`):
+- **`Rig::until`:**
+  - It polls every 10 ms against a 15 s wall-clock deadline (`WAIT`).
+  - Its panic names the wait, the elapsed time, the deadline, the helpers started and the
+    grant rows written so far.
+  - `nth_started` and `request` name their helper.
+  - `Rig::with` asserts that every rig's ask (`timeout_secs` × `second`) ends `WAIT_SLACK`
+    (3 s) before its waits do. So a wait that runs out means the ask ended without the step,
+    never that the step was slow.
+- **The lapse table's `expired` case:**
+  - Its install lands on a whole second (`next_second`), with `expires_in(LAPSE_SECS)`, on a
+    12 s ask.
+  - It waits until `now_s() >= anchor + LAPSE_SECS`, instead of sleeping 2.6 s.
+  - `install` returns the `now` it minted against.
+- **The stale-set test:** the same shape. Its set is issued so that it goes stale exactly
+  `LAPSE_SECS` after a whole-second install, and the test waits for the set to go stale.
+- Each case prints its label to stderr, which nextest shows on a failing try.
+
+**The measurement** (fulla, the self-hosted macOS runner, 2026-10-08 02:01–02:28Z):
+- **Method:**
+  - The CI nextest step ran verbatim, with `--retries 0`: 10 runs on base `b85462d5`, then
+    10 on the fix.
+  - The source was staged by `git archive` into a scratch tree with its own target dir, and
+    built with the CI job's env.
+  - A watchdog aborted any run when a CI job arrived; none did.
+  - An env-gated instrumentation patch, never committed, logged every wait.
+  - Box: macOS 26.6.2, 10 cores, nextest 0.9.143; load average about 5 during runs.
+
+| | base | fix |
+|---|---|---|
+| lapse-table misses | 7 / 10 runs, all at "a request" in case `expired finite=false` | 0 / 10 |
+| spawn→started (a fresh puppet's first exec) | n=780, median 584 ms, p95 1611, max 2006 | n=780, median 569, p95 1396, max 2022 |
+| started→request | max 38 ms | max 48 ms |
+| expired case: install→request | max 1431 ms (completed cases only) | max 1408 ms; smallest margin to the lapse 3592 of 5000 ms |
+| stale case: install→request | max 1489 ms | max 1810 ms; smallest margin 3187 ms |
+
+**Fidelity:** `approval::runner::tests::ready_is_ready` over ssh ran at median 1.219 s, max
+1.642 s (n=10). In CI it runs at median 1.312 s, max 1.898 s (n=54), so the ssh context
+reproduces the CI first-exec cost. Two `mesh_agent` tests fail in every ssh run, base and fix
+alike (`Refused(upstream_unavailable)`), and pass in CI. That is specific to the ssh context,
+unrelated, and not established why.
+
+**Sizing:**
+- **WAIT = 15 s:** the longest rig ask (12 s) plus `WAIT_SLACK`, which is the floor the
+  assert sets. It is 7× the worst start-to-request (2.02 + 0.05 s).
+- **LAPSE_SECS = 5:** about twice the worst first exec, leaving about 2.9 s of worst-case
+  margin. 4 s would leave about 1.9 s; 6 s would cost about 4 s more per run.
+
+**The deviation from the filed fix:** a deadline alone cannot fix this miss (see the
+correction above). The measurement sized the lapse window as well as the deadline.
+
+**Proofs:** hand splices, observed through panoptest `discriminate`; each file was restored
+byte for byte.
+- **S1 — withhold the puppet's request.** Run `20261008-020537Z-66079-000000`: `timed out
+  waiting for a request from helper … after 15.01 s (deadline 15 s)`. The rows show the ask had
+  ended at its own bound: `denied approval_timeout (… waited Some(6002) ms)`.
+- **S2 — delay the puppet's `ready` by 2 s.**
+  - On base (run `20261008-020618Z-68571-000000`): the exact CI signature, `ask_tests.rs:623:9:
+    timed out waiting for a request`, deterministically.
+  - On the fix: the test passes (24.3 s).
+  - With `LAPSE_SECS = 2` on the fix (run `20261008-020740Z-72819-000000`): the panic follows
+    `case: expired finite=true` and lists `denied grant_expired (approved None, … waited Some(2102)
+    ms)`. So the next miss names its case and its ending.
+- **S3 — the post-answer recheck reads the spend's clock instead of the live one.** Run
+  `20261008-020820Z-74973-000000`: the expired case approves a lapsed allowance (`expected a
+  refusal, got … Sign`). The fix keeps the case's pin on the live clock.
+- **Local stability:** a_lapse and a_stale_set ran 20× each with `--retries 0`, 40/40 passed.
+
+**Not done, with reasons:**
+- `Rig::gone` stays a 100 × 50 ms poll. It returns a bool its callers assert, it waits on a
+  kill, and nothing missed.
+- The cause of the fresh puppet's first-exec cost on fulla (up to about 2 s, against about
+  0.1 s locally) is not established.
+- The same measurement found the same defect class in another rig: the agent door's
+  `an_unanswered_ask_times_out_and_its_notice_carries_the_timeout` (a 1.5 s ask window) missed
+  `a helper to start` in 2 of 20 runs. It is fixed in its own commit in the same PR.

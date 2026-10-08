@@ -257,6 +257,39 @@ fn endpoint(n: u8) -> [u8; 32] {
     id
 }
 
+/// How long any rig wait runs before it panics (future/0212). Every wait is on
+/// a step the ask must take before its own deadline (enqueue + the rig's
+/// `timeout_secs` × `second`), and past that deadline the ask has ended and
+/// killed its helper, so nothing waited on can still happen. `Rig::with`
+/// asserts that every rig's ask ends `WAIT_SLACK` before its waits do, so a
+/// wait that runs out means the ask ENDED without the step, never that the
+/// step was merely slow; the panic lists the rows the ask wrote. 15 s is the
+/// longest rig ask (12 s) plus the slack, and 7x the fake helper's worst
+/// start-to-request measured on the self-hosted macOS runner under the CI
+/// step's load (2.02 s to `started`, 48 ms more to the request; n = 1560,
+/// docs/future/0212).
+const WAIT: Duration = Duration::from_secs(15);
+const WAIT_SLACK: Duration = Duration::from_secs(3);
+
+/// The whole seconds a lapse case gives its ask between the install and the
+/// lapse (future/0212). The ask's spend runs AFTER its helper answers
+/// `ready`, and a fresh puppet's first exec takes up to 2.02 s on the
+/// self-hosted macOS runner under the CI step's load; a spend that lands
+/// after the lapse refuses before any request, so the window must cover that
+/// path: 5 s is about twice the worst measured, and the smallest margin left
+/// across 40 measured lapse cases was 3.2 s. The install lands on a whole
+/// second (`next_second`), so the window is exact.
+const LAPSE_SECS: u64 = 5;
+
+/// Wait for `now_s()` to tick over, so a window counted in whole seconds from
+/// the next install is exact rather than one to two seconds long.
+async fn next_second() {
+    let start = now_s();
+    while now_s() == start {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 impl Rig {
     fn new(posture: EnforcePosture) -> Arc<Self> {
         Self::with(posture, 30, Duration::from_millis(200), Helper::Puppet)
@@ -268,6 +301,10 @@ impl Rig {
         second: Duration,
         helper: Helper,
     ) -> Arc<Self> {
+        assert!(
+            second * timeout_secs + WAIT_SLACK <= WAIT,
+            "a rig's ask ({timeout_secs} x {second:?}) must end WAIT_SLACK before its waits do"
+        );
         let dir = tempfile::tempdir().unwrap();
         let root = MeshRoot::generate();
         let now = now_s();
@@ -358,13 +395,14 @@ impl Rig {
         })
     }
 
-    fn install(&self, records: &[Rec]) {
-        self.install_issued(records, now_s());
+    /// Install `records`; the `now` their windows were minted against.
+    fn install(&self, records: &[Rec]) -> u64 {
+        self.install_issued(records, now_s())
     }
 
     /// [`Self::install`], the set signed as issued at `issued_at`: it goes
     /// stale `DEFAULT_MAX_SET_STALENESS_SECS` after that.
-    fn install_issued(&self, records: &[Rec], issued_at: u64) {
+    fn install_issued(&self, records: &[Rec], issued_at: u64) -> u64 {
         let now = now_s();
         let records: Vec<GrantRecord> = records
             .iter()
@@ -412,6 +450,7 @@ impl Rig {
         self.plane.install_if_greater(
             verify_grant_set(&signed, &self.root.root_public_sec1(), SEAT).unwrap(),
         );
+        now
     }
 
     /// The enforcing seat leaves the membership snapshot.
@@ -613,27 +652,56 @@ impl Rig {
         std::fs::write(self.file("crash-before-ready"), "").unwrap();
     }
 
+    /// Poll `done` until it holds, or panic at [`WAIT`] naming the wait, the
+    /// time it ran and what the ask had done by then.
     async fn until(&self, what: &str, mut done: impl FnMut() -> bool) {
-        for _ in 0..1000 {
+        // Wall clock: `Instant` here is tokio's, and the panic reports real time.
+        let start = std::time::Instant::now();
+        loop {
+            // Checked before the deadline: a step landing at the deadline counts.
             if done() {
                 return;
             }
+            let waited = start.elapsed();
+            if waited >= WAIT {
+                let rows: Vec<String> = self
+                    .rows()
+                    .into_iter()
+                    .map(|(sandbox, row)| match row {
+                        Row::Allowed(r) => format!("{sandbox:?}: allowed {}", r.grant_id),
+                        Row::Denied(r) => format!(
+                            "{sandbox:?}: denied {} (approved {:?}, counted {:?}, factor {:?}, \
+                             waited {:?} ms)",
+                            r.reason, r.approved, r.counted, r.factor_kind, r.approval_wait_ms
+                        ),
+                    })
+                    .collect();
+                panic!(
+                    "timed out waiting for {what} after {:.2} s (deadline {} s); helpers \
+                     started: {:?}; grant rows so far: {rows:?}",
+                    waited.as_secs_f64(),
+                    WAIT.as_secs(),
+                    self.started()
+                );
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        panic!("timed out waiting for {what}");
     }
 
     /// Wait for the `n`-th helper to start; its pid.
     async fn nth_started(&self, n: usize) -> String {
-        self.until("a helper to start", || self.started().len() >= n)
-            .await;
+        self.until(&format!("helper {n} to start"), || {
+            self.started().len() >= n
+        })
+        .await;
         self.started()[n - 1].clone()
     }
 
     /// Wait for helper `pid`'s request (it is showing its sheet).
     async fn request(&self, pid: &str) -> Vec<u8> {
         let path = self.file(&format!("req.{pid}"));
-        self.until("a request", || path.exists()).await;
+        self.until(&format!("a request from helper {pid}"), || path.exists())
+            .await;
         crate::approval::decode_lower_hex(&std::fs::read_to_string(&path).unwrap()).unwrap()
     }
 
@@ -1861,7 +1929,7 @@ async fn the_sheets_any_user_mark_belongs_to_the_spent_binding() {
                 ..original
             }]),
             None => rig.install(&[]),
-        }
+        };
         release.send(()).unwrap();
         let pid = rig.nth_started(1).await;
         rig.approve(&pid).await;
@@ -2289,7 +2357,9 @@ async fn an_allowance_revoked_or_expired_while_queued_refuses_unspent() {
         let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
         rig.until("queued", || line.held()).await;
         match what {
-            "revoked" => rig.install(&[standing("unrelated").dest(OTHER_HOST_FP)]),
+            "revoked" => {
+                rig.install(&[standing("unrelated").dest(OTHER_HOST_FP)]);
+            }
             _ => tokio::time::sleep(Duration::from_millis(2_600)).await,
         }
         drop(permit);
@@ -2473,6 +2543,13 @@ async fn a_newly_covering_exhausted_standing_record_still_falls_through() {
 /// revocation or an expiry during the sheet each refuse the approval with the
 /// verifier's reason, marked `approved`, the use still counted (finite), and
 /// the streak RESET: a human did approve.
+///
+/// The expiry lapses on the clock, the set unchanged, so the recheck must read
+/// the LIVE clock. Its window is `LAPSE_SECS` from a whole-second install: the
+/// spend must land inside it, after the helper's start, or the ask refuses
+/// `grant_expired` before any request and the case never reaches its sheet
+/// (future/0212: a 1-2 s window missed 19 of 54 first tries on the
+/// self-hosted macOS runner).
 #[tokio::test]
 async fn a_lapse_during_the_sheet_refuses_the_approval_marked_approved() {
     for (what, reason) in [
@@ -2482,10 +2559,26 @@ async fn a_lapse_during_the_sheet_refuses_the_approval_marked_approved() {
         ("expired", DenyReason::GrantExpired),
     ] {
         for finite in [true, false] {
-            let rig = Rig::new(EnforcePosture::On);
+            let label = format!("{what} finite={finite}");
+            eprintln!("case: {label}");
+            let expires = what == "expired";
+            let rig = if expires {
+                // A 12 s ask: the lapse window, then the approval, inside it.
+                Rig::with(
+                    EnforcePosture::On,
+                    60,
+                    Duration::from_millis(200),
+                    Helper::Puppet,
+                )
+            } else {
+                Rig::new(EnforcePosture::On)
+            };
             let record = |r: Rec| if finite { r.uses(3) } else { r };
-            let expiring = if what == "expired" { 2 } else { 3600 };
-            rig.install(&[record(allowance("allow")).expires_in(expiring)]);
+            if expires {
+                next_second().await;
+            }
+            let expiring = if expires { LAPSE_SECS } else { 3600 };
+            let anchor = rig.install(&[record(allowance("allow")).expires_in(expiring)]);
             let (a, line) = (sandbox(1), Rig::line());
             // A streak to reset: earlier non-approvals, the line open again.
             line.preload(3);
@@ -2493,13 +2586,20 @@ async fn a_lapse_during_the_sheet_refuses_the_approval_marked_approved() {
             let pid = rig.nth_started(1).await;
             rig.request(&pid).await;
             match what {
-                "narrowed" => rig.install(&[record(allowance("allow")).dest(OTHER_HOST_FP)]),
+                "narrowed" => {
+                    rig.install(&[record(allowance("allow")).dest(OTHER_HOST_FP)]);
+                }
                 "membership lost" => rig.drop_seat(),
-                "revoked" => rig.install(&[standing("unrelated").dest(OTHER_HOST_FP)]),
-                _ => tokio::time::sleep(Duration::from_millis(2_600)).await,
+                "revoked" => {
+                    rig.install(&[standing("unrelated").dest(OTHER_HOST_FP)]);
+                }
+                // Lapsed iff `now >= expires_at`, the record's own window rule.
+                _ => {
+                    rig.until("the allowance to lapse", || now_s() >= anchor + LAPSE_SECS)
+                        .await;
+                }
             }
             rig.approve(&pid).await;
-            let label = format!("{what} finite={finite}");
             assert_eq!(denied(&ask.await.unwrap()), reason, "{label}");
             let Row::Denied(row) = rig.row(a) else {
                 panic!()
@@ -2533,13 +2633,18 @@ async fn a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval()
             Duration::from_millis(200),
             Helper::Puppet,
         );
-        // Fresh for two whole seconds more, then stale (`age > ceiling`).
+        eprintln!("case: finite={finite}");
+        // Fresh for exactly LAPSE_SECS from a whole-second install, then stale
+        // (`age > ceiling`): the spend, after the helper's start, must land
+        // inside that window (future/0212's shape, as in the lapse table).
         let record = if finite {
             allowance("allow").uses(3)
         } else {
             allowance("allow")
         };
-        rig.install_issued(&[record], now_s() + 2 - ceiling);
+        next_second().await;
+        let issued_at = now_s() + LAPSE_SECS - 1 - ceiling;
+        rig.install_issued(&[record], issued_at);
         // This window's `grant_set_stale` row is already written: the one
         // suppression rule answers yes once per class per window.
         let window = now_s() / ceiling;
@@ -2553,7 +2658,8 @@ async fn a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval()
         let ask = rig.spawn(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()));
         let pid = rig.nth_started(1).await;
         rig.request(&pid).await;
-        tokio::time::sleep(Duration::from_millis(3_200)).await;
+        rig.until("the set to go stale", || now_s() > issued_at + ceiling)
+            .await;
         rig.approve(&pid).await;
         assert_eq!(denied(&ask.await.unwrap()), DenyReason::GrantSetStale);
         let Row::Denied(row) = rig.row(a) else {
