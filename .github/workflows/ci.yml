@@ -925,8 +925,14 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: |
           df -h /
-          ( sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-            echo $? > "$RUNNER_TEMP/free-disk.rc" ) > "$RUNNER_TEMP/free-disk.log" 2>&1 &
+          # The subshell inherits the step's `bash -e`, so rm's status is
+          # caught rather than left to end the subshell unrecorded (the wait
+          # would then time out and blame a slow delete), and the status file
+          # is renamed into place so the wait never reads it half-written.
+          ( rc=0
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/free-disk.rc.tmp"
+            mv "$RUNNER_TEMP/free-disk.rc.tmp" "$RUNNER_TEMP/free-disk.rc" ) > "$RUNNER_TEMP/free-disk.log" 2>&1 &
       # Same trap as the linux job's checkout (ci.yml:90): both jobs share the
       # frigg-ci label and thus a per-instance _work checkout — default clean's
       # `git clean -ffdx` here would delete the linux job's warm in-tree
@@ -1003,7 +1009,9 @@ jobs:
           cat "$RUNNER_TEMP/free-disk.log"
           [ -f "$RUNNER_TEMP/free-disk.rc" ] || { echo "::error::the disk cleanup was still running after 15 min"; exit 1; }
           df -h /
-          exit "$(cat "$RUNNER_TEMP/free-disk.rc")"
+          rc="$(cat "$RUNNER_TEMP/free-disk.rc")"
+          [ "$rc" = 0 ] || echo "::error::the background disk cleanup failed (exit $rc); its output is above"
+          exit "$rc"
       - name: clippy (proxenos-app, desktop)
         run: scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
       - name: Install cargo-nextest
@@ -1058,8 +1066,14 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: |
           df -h /
-          ( sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-            echo $? > "$RUNNER_TEMP/free-disk.rc" ) > "$RUNNER_TEMP/free-disk.log" 2>&1 &
+          # The subshell inherits the step's `bash -e`, so rm's status is
+          # caught rather than left to end the subshell unrecorded (the wait
+          # would then time out and blame a slow delete), and the status file
+          # is renamed into place so the wait never reads it half-written.
+          ( rc=0
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/free-disk.rc.tmp"
+            mv "$RUNNER_TEMP/free-disk.rc.tmp" "$RUNNER_TEMP/free-disk.rc" ) > "$RUNNER_TEMP/free-disk.log" 2>&1 &
       # Same trap as the linux job's checkout (ci.yml:90): both jobs share the
       # frigg-ci label and thus a per-instance _work checkout — default clean's
       # `git clean -ffdx` here would delete the linux job's warm in-tree
@@ -1139,7 +1153,9 @@ jobs:
           cat "$RUNNER_TEMP/free-disk.log"
           [ -f "$RUNNER_TEMP/free-disk.rc" ] || { echo "::error::the disk cleanup was still running after 15 min"; exit 1; }
           df -h /
-          exit "$(cat "$RUNNER_TEMP/free-disk.rc")"
+          rc="$(cat "$RUNNER_TEMP/free-disk.rc")"
+          [ "$rc" = 0 ] || echo "::error::the background disk cleanup failed (exit $rc); its output is above"
+          exit "$rc"
       - name: Build the AppImage
         # appimagetool is run extract-and-run so it needs no FUSE on the runner.
         # APPIMAGE_OUT stages the artifact at a workspace-relative path valid on
