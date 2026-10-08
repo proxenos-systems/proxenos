@@ -33,6 +33,12 @@
 #     proxenos-grants, crate for crate, version for version, source for
 #     source: the seat and mesh-root must derive the same endpoint host
 #     (docs/architecture/invariants.md, the url/IDNA stack rule).
+#   - Every lock's directory is in exactly one cargo entry of
+#     .github/dependabot.yml: the one with security PRs off, or the one with
+#     them on. A directory in neither falls to the repo-wide security-updates
+#     toggle and gets PRs nobody decided on (#531/#532 arrived that way); one
+#     in both gets whichever entry Dependabot reads. An exact directory there
+#     with no lock is stale and FAILs too.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -80,6 +86,22 @@ idna_stack() {
         if (d > 0 && member(at[d - 1]) && !member(f[1]) && !index(inert, " " f[1] " "))
           print "UNCLASSIFIED " f[1] " under " at[d - 1]
       }' | LC_ALL=C sort -u
+}
+
+# "<entry> <directory>" for each directory a cargo entry of dependabot.yml
+# names, entries numbered in file order. A line reader for the file's own
+# shape (two-space entries, four-space keys, six-space list items), not a
+# YAML parser: a reshaped file reads as no entries and every lock FAILs, loudly.
+dependabot_cargo_dirs() {
+  awk '
+    function value(v) { sub(/^ *(- *)?(directory: *)?/, "", v); sub(/ +#.*$/, "", v); gsub(/"/, "", v); return v }
+    /^  - package-ecosystem:/ { n++; cargo = ($0 ~ /"?cargo"?$/); list = 0; next }
+    !cargo { next }
+    /^    directory:/ { print n, value($0); list = 0; next }
+    /^    directories:/ { list = 1; next }
+    list && /^      - / { print n, value($0); next }
+    /^    [^ #]/ { list = 0 }
+  ' .github/dependabot.yml
 }
 
 list_locks() {
@@ -165,6 +187,45 @@ else
       failed=1
     fi
   done < <(list_locks)
+fi
+
+if [ ! -f .github/dependabot.yml ]; then
+  echo "FAIL  .github/dependabot.yml — missing: every lock must be in one of its cargo entries"
+  failed=1
+else
+  dirs="$(dependabot_cargo_dirs)"
+  locks=0
+  dfailed=0
+  while IFS= read -r lock; do
+    locks=$((locks + 1))
+    d="/$(dirname "$lock")"; [ "$d" = /. ] && d=/
+    # Globbing on purpose: an entry's directory may be a pattern (third_party/*).
+    entries="$(while read -r n pat; do
+                 # shellcheck disable=SC2053
+                 [[ $d == $pat ]] && echo "$n"
+               done <<<"$dirs" | LC_ALL=C sort -u | wc -l | tr -d ' ')"
+    case "$entries" in
+      1) ;;
+      0) printf 'FAIL  %s — in neither cargo entry of .github/dependabot.yml: add %s to the one its comments say it belongs in\n' "$lock" "$d"
+         dfailed=1 ;;
+      *) printf 'FAIL  %s — %s is in %s cargo entries of .github/dependabot.yml; it belongs in exactly one\n' "$lock" "$d" "$entries"
+         dfailed=1 ;;
+    esac
+  done < <(list_locks)
+  while read -r n pat; do
+    [ -n "$pat" ] || continue
+    case "$pat" in *[*?[]*) continue ;; esac
+    [ "$pat" = / ] && f=Cargo.lock || f="${pat#/}/Cargo.lock"
+    if ! list_locks | grep -qxF "$f"; then
+      printf 'FAIL  .github/dependabot.yml — cargo entry %s names %s, which holds no checked-in Cargo.lock\n' "$n" "$pat"
+      dfailed=1
+    fi
+  done <<<"$dirs"
+  if [ "$dfailed" -eq 0 ]; then
+    printf 'OK    .github/dependabot.yml — each of the %s locks is in exactly one cargo entry\n' "$locks"
+  else
+    failed=1
+  fi
 fi
 
 if [ "$checked" -eq 0 ]; then
