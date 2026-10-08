@@ -60,12 +60,12 @@ TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 
 echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
 
-# A PR check needs to know the app compiles, bundles and repacks, not that its
-# code is fast. Unoptimized, our crates compile ~8x faster (proxd's 20 on
-# odin, 2026-10-08: 11 s against 93 s). Each WORKSPACE member is named in its
-# own profile override, because that is the one shape that leaves every
-# dependency's build identical to the optimized one, so the dependency cache
-# main saves still hits. Two shapes that do not:
+# A check build (PRs, the merge queue) needs to know the app compiles, bundles
+# and repacks, not that its code is fast. Unoptimized, our crates compile ~8x
+# faster (proxd's 20 on odin, 2026-10-08: 11 s against 93 s). Each WORKSPACE
+# member is named in its own profile override, because that is the one shape
+# that leaves every dependency's build identical to the optimized one, so the
+# dependency cache main saves still hits. Two shapes that do not:
 # CARGO_PROFILE_RELEASE_OPT_LEVEL=0 with the dependencies pinned back through
 # `package."*"` (same opt-level, different metadata hash: 331 dependencies
 # rebuilt), and opt-level 0 for everything, which rebuilds them all by

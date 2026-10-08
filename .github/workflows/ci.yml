@@ -1233,8 +1233,12 @@ jobs:
         # run proves the app compiles, bundles and repacks; it does not ship.
         # A push to main builds it fully optimized, once per merged tree (the
         # queue's own run is not a second optimized build of the same tree),
-        # and release.yml builds its own. The artifact name and the run
-        # summary say which one a run produced.
+        # and release.yml builds its own. The trade, accepted by the operator
+        # on 2026-10-08 over two optimized builds per merge: under the queue,
+        # a failure only the optimized build hits (a cold build past the
+        # timeout, disk, a link error) first shows on main's push run, after
+        # the merge, and turns main's ci-gate red. The artifact name and the
+        # run summary say which build a run produced.
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           APPIMAGE_OUT: ${{ github.workspace }}/appimage-out

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Container entrypoint for the linux-app-build CI image: make sure rustup
+# Container entrypoint for the app lanes' CI image: make sure rustup
 # exists in the persistent /root mount, then exec the CI command. The real
 # install happens once, during the documented off-CI pre-warm run
 # (docs/build/self-hosted-ci-runner.md); afterwards this is a no-op check.

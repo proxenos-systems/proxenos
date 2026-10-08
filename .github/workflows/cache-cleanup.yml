@@ -25,6 +25,14 @@ name: cache-cleanup
 # saving and this cleanup keeps removing their entries on close. (Merge-queue
 # runs save nothing: ci.yml's `save-if`.)
 #
+# What this cleanup does NOT bound: main's SUPERSEDED entries. A lockfile or
+# toolchain change writes each job's main entry under a new key, and the old
+# one stays until 7 days without use. Measured 2026-10-08: 10.54 GB in 18
+# entries against the 10 GB cap, main holding two linux-app-build keys
+# (2.2 + 2.1 GB), three proxd-artifact-linux (558 MB each) and two license;
+# #550 adds linux-app-check's (~1.3 GB debug desktop target). Pruning
+# superseded main keys per job is the fix this file does not yet make.
+#
 # Deleting on close is the fix that matches the actual lifetime: the budget
 # becomes (open PRs x their caches) + main's caches, instead of growing with
 # every PR the repository has ever had.

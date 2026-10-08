@@ -277,7 +277,12 @@ right vehicle for *this* app even on a Flatpak-first distro.
   carries the measurements). The artifact is then
   `proxenos-appimage-unoptimized` (kept 3 days) and the run summary says so.
   A push to main builds it fully optimized as `proxenos-appimage` (kept 14
-  days), once per merged tree, and `release.yml` ships its own. The cheap `linux` `--workspace` job and
+  days), once per merged tree, and `release.yml` ships its own. The trade:
+  under the merge queue, a failure only the optimized build hits (a cold
+  build past the timeout, disk, a link error) first shows on main's push
+  run, after the merge, and turns main's `ci-gate` red; the queue run no
+  longer catches it. Accepted (operator, 2026-10-08) over building the
+  optimized AppImage twice per merge. The cheap `linux` `--workspace` job and
   the `app` (frontend/ts-rs) job are untouched.
 - **`release.yml`** gains a Linux AppImage build + a `latest.json` merge step,
   authored alongside the pending-secrets macOS path.
