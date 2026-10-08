@@ -115,11 +115,12 @@ unchanged — no bun exists in either lane.
 
 ## Known limits (accepted at M5)
 
-- **Private-state runner only** — before go-public, unset `MACOS_RUNNER`,
-  disable the LaunchAgent, and remove fulla's repo-scoped registration. Public
-  PR/merge-queue macOS gates use `macos-15` (and `macos-26` for `ios`). A
-  retained fulla tier is organization-group-restricted and main-ref-only; JIT
-  registration on the same warm auto-login Mac is not a disposable machine.
+- **Private-state runner only** — before go-public, unset `MACOS_RUNNER` and
+  `IOS_RUNNER`, disable the LaunchAgent, and remove fulla's repo-scoped
+  registration. Public PR/merge-queue macOS gates use `macos-15` (and
+  `macos-26` for `ios`). A retained fulla tier is organization-group-restricted
+  and main-ref-only; JIT registration on the same warm auto-login Mac is not a
+  disposable machine.
 - **No disk eviction timer yet** — the bootstrap disk floor plus the cache
   report are the only backstops (follow-on: an iac sweep timer like
   frigg's).
