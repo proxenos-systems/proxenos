@@ -18,7 +18,9 @@ name: cache-cleanup
 # main-scoped cache; only the artifact producers did. Refusing to save on PRs
 # did not move caching to main, it turned gate caching off outright and made
 # every PR push cold. Since the merge-queue work, `app`, `license` and `ee` run
-# on every main push and do write main's caches; the other gate lanes still
+# on every main push and do write main's caches, and so (since #550) do
+# `linux-app-check` and `linux-app-build`, whose desktop-target entries are
+# among the largest (linux-app-build's ~2.2 GB); the other gate lanes still
 # mostly skip there, and fuzz depends on its PR-scoped writes, so PRs keep
 # saving and this cleanup keeps removing their entries on close. (Merge-queue
 # runs save nothing: ci.yml's `save-if`.)

@@ -169,7 +169,7 @@ def structure(text, all_jobs):
         check(f"trigger-{trigger.split(':')[0].strip()}", trigger in triggers + "\n", triggers)
 
     # Every lane behind preflight keeps `needs: preflight`, so a failed
-    # preflight skips it (red at ci-gate). Only Q8's three admit a push.
+    # preflight skips it (red at ci-gate). Only the PUSH_LANES admit a push.
     for name in NEEDS:
         if name in ("preflight", "guest-image-firecracker"):
             continue

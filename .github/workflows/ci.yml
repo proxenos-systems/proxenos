@@ -21,8 +21,8 @@ permissions:
 #
 # It stops at the app jobs' container boundary (linux-app-check,
 # linux-app-build): scripts/ci-app-exec.sh forwards an explicit allowlist and
-# podman passes no host env. That is not a regression -- the app job's action
-# step was hosted-only too, so the self-hosted
+# podman passes no host env. That is not a regression -- the old single
+# linux-app-build job's action step was hosted-only too, so the self-hosted
 # path never had these -- and its incremental artifacts land in the container's
 # own CARGO_TARGET_DIR cache, not the shared in-tree target/.
 env:
@@ -890,8 +890,10 @@ jobs:
   linux-app-check:
     needs: preflight
     # On every push to main too, skip or not, like the app/license/ee cache
-    # lanes: this job's rust-cache entry is only ever saved by a main run, and
-    # a PR restores nothing else.
+    # lanes: a PR restores only its own rust-cache entries and main's, so a
+    # new PR starts warm only once a main run has saved this job's entry.
+    # When preflight skipped the push and the cache already hit, the checks
+    # below are skipped ("Nothing to check or refresh").
     if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     # The `--features desktop` half of proxenos-app: clippy, tests and docs on
     # the GTK/webkit toolchain. linux-app-build (below) packages the AppImage
@@ -1067,10 +1069,13 @@ jobs:
   linux-app-build:
     needs: preflight
     # On every push to main too, skip or not, like the app/license/ee cache
-    # lanes: this job's rust-cache entry is only ever saved by a main run, and
-    # a PR restores nothing else. And a pull_request run builds the AppImage
-    # unoptimized (below), so the push run is the one that proves the
-    # optimized build at merge rather than at the next nightly or release.
+    # lanes, for two reasons. A PR restores only its own rust-cache entries
+    # and main's, so a new PR starts warm only once a main run has saved this
+    # job's entry. And a pull_request run builds the AppImage unoptimized
+    # (below), so without the merge queue the push run is the optimized build
+    # of the merged tree. Under the queue, the merge_group run builds that
+    # already and the push run repeats it: whether to keep both is the queue
+    # work's call.
     if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
     # The first-ever Linux Tauri build (v1.0/10.2): produce the AppImage from
     # the `--features desktop` half (whose clippy/test/doc run in
@@ -1240,16 +1245,17 @@ jobs:
           fi
       - name: Upload the AppImage artifact
         # ~100 MB each, and the 90-day default kept every run's: at ~4.7 main
-        # pushes a day plus every PR push, that is tens of GB of plan storage
-        # for artifacts nobody downloads after the review. A PR's is for that
-        # PR's review; main's covers a week or two of "which merge broke it".
-        # Releases ship from release.yml, never from these.
+        # pushes a day plus every PR push (and, under the queue, every queue
+        # run), that is tens of GB of plan storage for artifacts nobody
+        # downloads after the review. Only a push to main keeps one for 14
+        # days, a week or two of "which merge broke it"; PR, queue and other
+        # runs keep theirs 3. Releases ship from release.yml, never from these.
         uses: actions/upload-artifact@v4
         with:
           name: ${{ github.event_name == 'pull_request' && 'proxenos-appimage-unoptimized' || 'proxenos-appimage' }}
           path: appimage-out/*.AppImage
           if-no-files-found: error
-          retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}
+          retention-days: ${{ github.event_name == 'push' && 14 || 3 }}
 
   # DRIFT CONTRACT: .github/workflows/branch-bundles.yml carries dispatch-
   # triggered COPIES of the six producer jobs below (guest-image-firecracker
