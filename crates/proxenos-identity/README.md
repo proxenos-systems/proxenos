@@ -18,14 +18,18 @@ trait IdentityStore (Send + Sync, async)
   └── list_role_bindings(UserId)           -> Vec<RoleBinding>
 ```
 
-The auto-creation path runs once (initial daemon startup against an
-empty `users` table). Subsequent calls with a different
-`OsUserInfo.uid_or_sid` return [`IdentityError::AutoCreateRefused`].
-With peer-credential verification in `proxenos-ipc`, this branch is
-unreachable in v1's runtime — the daemon will only see its own UID.
-The error is preserved as an explicit, machine-readable refusal so
-v2's multi-user runtime can wire a richer authentication policy
-without a schema change.
+The auto-creation path runs once: the first connection against an
+empty `users` table, decided under the write lock so two first
+connections cannot both become owner. Subsequent calls with a
+different `OsUserInfo.uid_or_sid` return
+[`IdentityError::AutoCreateRefused`], logging the stored and presented
+identities; the dispatch door answers `unauthenticated`. Peer
+credentials keep most such peers out, but not all: a store whose owner
+was created under another uid (a restored state dir, `sudo proxd`),
+LocalSystem on the Windows pipe, and a pre-R39 Windows store whose
+owner is keyed by the placeholder `"0"` (future/0132). The refusal is explicit and
+machine-readable so v2's multi-user runtime can wire a richer
+authentication policy without a schema change.
 
 ## Auth methods
 

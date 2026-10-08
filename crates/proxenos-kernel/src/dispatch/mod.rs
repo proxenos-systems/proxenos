@@ -251,16 +251,18 @@ pub async fn handle_connection(
     // 3. Find or create the user record.
     let user = match kernel.identity.get_or_create_local_user(os_user).await {
         Ok(u) => u,
+        // The peer passed the transport's admission (the peer-uid check on
+        // Unix, the pipe DACL on Windows) but is not the store's owner: a
+        // store whose owner was created under another uid (a restored state
+        // dir, `sudo proxd`), LocalSystem on the Windows pipe, or a pre-R39
+        // Windows store keyed by the placeholder "0" (future/0132). The
+        // identity store logs both identities; the answer names neither.
         Err(IdentityError::AutoCreateRefused) => {
-            tracing::error!(
-                peer = %uid_or_sid,
-                "auto-create refused; should be unreachable under peer-cred verification"
-            );
             send_error(
                 &mut conn,
                 request_id,
-                error_codes::INTERNAL,
-                "internal error",
+                error_codes::UNAUTHENTICATED,
+                "this OS identity is not this store's owner",
             )
             .await?;
             return Ok(());

@@ -185,10 +185,21 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `internal` (Phase 1) plus `permission_denied`, `revoked` (Phase 2). No new wire
   codes were added in Phase 3 or Phase 4; every `CredentialError`/`SandboxError`
   variant maps onto these eight via the `map_*_error_to_wire` functions in
-  `proxenos-kernel/src/dispatch.rs`.
+  `proxenos-kernel/src/dispatch/`. `IdentityError::AutoCreateRefused` (a peer the
+  transport admitted whose OS identity is not the store's owner) answers
+  `unauthenticated`, before any session, naming neither identity.
 - **`auth_methods.parameters` is canonical JSON** serialized from a
   `BTreeMap<&str, &str>` for byte-stable `UNIQUE(kind, parameters)` matching.
   Don't change the producer.
+- **The owner is created by the first connection, never at startup, and the
+  create-or-refuse decision is serialized.** `get_or_create_local_user` looks
+  the peer's identity up without a lock (every later connection by the owner's
+  identity ends there); only a miss takes the write lock (`BEGIN IMMEDIATE`) and
+  repeats the lookup and the empty-table check under it, so two first
+  connections cannot both become owner, and the same identity twice gets one
+  user. A refusal logs the stored and presented identities (WARN). Pinned by
+  `proxenos-identity`'s `two_first_connections_*` tests, which hold the write
+  lock so both first connections reach the decision together.
 - **Every consequential audit event carries a requestor.** Per
   `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
   path produces a consequential audit event without recording who the immediate
