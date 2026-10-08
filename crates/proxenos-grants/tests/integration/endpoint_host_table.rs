@@ -5,9 +5,11 @@
 //! of `endpoint_host_proptest`, one section per rule of the arming-runbook §2
 //! triple plus the refusals.
 //!
-//! The opaque-host row is the one that keeps the explicit lowercase arm
-//! honest: `url::Url` lowercases a special scheme's host itself, so only a
-//! non-special scheme routes a case through the arm this crate owns.
+//! The opaque-host rows pin the re-derive arm (future/0211): a non-special
+//! scheme's host is opaque to `url::Url`, so only those rows route a host
+//! through the arm this crate owns. Removing the arm turns `a://¡` and its
+//! neighbours red; the explicit lowercase is redundant since that fix (see
+//! the fn doc).
 
 use proxenos_grants::canonical_endpoint_host;
 
@@ -24,8 +26,9 @@ const TABLE: &[(&str, Option<&str>)] = &[
     ("api.groq.com/openai/v1", Some("api.groq.com")),
     ("api.anthropic.com", Some("api.anthropic.com")),
     // Rule 2 — lowercased. The first row rides a special scheme (the parser
-    // lowercases it itself); the omlx row is an OPAQUE host the parser leaves
-    // cased, so it fails if the explicit lowercase arm is removed.
+    // lowercases it itself); the omlx row is an OPAQUE host, lowercased by its
+    // re-derive through the special parser (it no longer discriminates the
+    // explicit lowercase, which is redundant since future/0211).
     ("API.Anthropic.com", Some("api.anthropic.com")),
     ("omlx://API.Example.com", Some("api.example.com")),
     // Rule 3 — no port, and no brackets on an IPv6 literal.
@@ -40,6 +43,19 @@ const TABLE: &[(&str, Option<&str>)] = &[
     ("::ffff:192.0.2.1", Some("::ffff:c000:201")),
     ("0x7F.1", Some("127.0.0.1")),
     ("münchen.example", Some("xn--mnchen-3ya.example")),
+    // Opaque hosts (a non-special scheme) re-derive through the special host
+    // parser, so they get the bare form's normalization — IDNA, IPv4 forms,
+    // one percent-decode in host context — and every output is a fixpoint
+    // (future/0211). Each row below was a non-fixpoint before that.
+    ("a://¡", Some("xn--7a")),
+    ("a://0x7F.1", Some("127.0.0.1")),
+    ("a://%41pi.example.com", Some("api.example.com")),
+    ("a://x%2fy", None),
+    // No pre-decode: decoding before the re-derive would re-tokenize the
+    // authority (a decoded `@` becomes userinfo, so this would suggest
+    // "good") and decode twice (`%2565` -> `%65` -> `e`).
+    ("a://evil%40good", None),
+    ("a://%2565vil.example", None),
     // No derivable host at all.
     ("", None),
     ("http://", None),
@@ -66,14 +82,18 @@ fn canonical_endpoint_host_applies_the_runbook_triple() {
 }
 
 /// Every suggestion the composer can emit is its own canonical form, so a
-/// refuse-with-suggestion loop terminates after one correction.
+/// refuse-with-suggestion loop terminates after one correction. Checked on
+/// what the function actually derives, not on the expected column, so a row
+/// whose expectation is wrong cannot hide a non-fixpoint.
 #[test]
 fn every_derived_host_is_a_fixpoint() {
-    for (input, expect) in TABLE {
-        let Some(host) = expect else { continue };
+    for (input, _) in TABLE {
+        let Some(host) = canonical_endpoint_host(input) else {
+            continue;
+        };
         assert_eq!(
-            canonical_endpoint_host(host).as_deref(),
-            Some(*host),
+            canonical_endpoint_host(&host).as_deref(),
+            Some(host.as_str()),
             "suggestion for {input:?} is not a fixpoint"
         );
     }
