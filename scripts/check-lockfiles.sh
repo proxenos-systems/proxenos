@@ -92,31 +92,46 @@ idna_stack() {
 # dependabot.yml names (cargo entries only, counted from 1; <line> is where the
 # entry starts). A line reader for the file's own shape (two-space entries,
 # four-space keys, six-space list items), not a YAML parser: a reshaped file
-# reads as no entries and every lock FAILs, loudly. A CR (an autocrlf
-# checkout) and a trailing comment are dropped from every line.
+# reads as no entries and every lock FAILs, loudly. Every line loses a CR (an
+# autocrlf checkout), a trailing comment and trailing blanks; values lose
+# their quotes, single or double.
 dependabot_cargo_dirs() {
-  awk '
-    function value(v) { sub(/^ *(- *)?(directory: *)?/, "", v); gsub(/"/, "", v); return v }
-    { sub(/\r$/, ""); sub(/ +#.*$/, "") }
-    /^  - package-ecosystem:/ { cargo = ($0 ~ /: *"?cargo"?$/); if (cargo) { n++; at = NR }; list = 0; next }
+  # q is the single quote, passed in: the program text sits in single quotes.
+  awk -v q="'" '
+    function value(v) { sub(/^[ \t]*(-[ \t]*)?(directory:[ \t]*)?/, "", v); gsub(/"/, "", v); gsub(q, "", v); return v }
+    { sub(/\r$/, ""); sub(/[ \t]+#.*$/, ""); sub(/[ \t]+$/, "") }
+    /^  - package-ecosystem:/ {
+      v = $0; sub(/^  - package-ecosystem:[ \t]*/, "", v); gsub(/"/, "", v); gsub(q, "", v)
+      cargo = (v == "cargo"); if (cargo) { n++; at = NR }; list = 0; next
+    }
     !cargo { next }
     /^    directory:/ { print n, at, value($0); list = 0; next }
     /^    directories:/ { list = 1; next }
     list && /^      - / { print n, at, value($0); next }
-    /^    [^ #]/ { list = 0 }
+    /^    [^ ]/ { list = 0 }
   ' .github/dependabot.yml
 }
 
-# Does dependabot.yml's directory item $2 cover directory $1? Exact, or a glob
-# whose `*` stays inside one path segment and whose `**` crosses them. The
-# segment rule is the stricter reading of Dependabot's globbing; if Dependabot
-# is looser, the cost is a FAIL that asks for an explicit directory, never a
-# lock that passes here and is uncovered there.
+# The two item shapes this check reads: an exact directory, and "<dir>/*"
+# (each directory directly under <dir>, never <dir> itself). Dependabot takes
+# more (`**`, other globs), but this check could only guess what those cover,
+# so an item of any other shape FAILs as unreadable instead.
+readable_item() {
+  local base="$1"
+  case "$1" in */\*) base="${1%/\*}" ;; esac
+  case "$base" in *[*?[]*) return 1 ;; esac
+  case "$1" in /*) return 0 ;; *) return 1 ;; esac
+}
+
+# Does the readable item $2 cover directory $1?
 covers() {
-  # shellcheck disable=SC2053
-  [[ $1 == $2 ]] || return 1
-  case "$2" in *'**'*) return 0 ;; esac
-  [ "${1//[^\/]/}" = "${2//[^\/]/}" ]
+  case "$2" in
+    */\*)
+      local rest
+      case "$1" in "${2%/\*}"/?*) rest="${1#"${2%/\*}"/}" ;; *) return 1 ;; esac
+      [[ $rest != */* ]] ;;
+    *) [ "$1" = "$2" ] ;;
+  esac
 }
 
 list_locks() {
@@ -127,9 +142,13 @@ list_locks() {
   fi
 }
 
+# Listed once: in a tree without .git, list_locks is a walk of the whole tree.
+all_locks="$(list_locks)"
+
 failed=0
 checked=0
 while IFS= read -r lock; do
+  [ -n "$lock" ] || continue
   if why="$(skip_reason "$lock")"; then
     printf 'SKIP  %s — %s\n' "$lock" "$why"
     continue
@@ -157,7 +176,7 @@ while IFS= read -r lock; do
       "$lock" "$dir" "$(head -8 "$errf")"
     failed=1
   fi
-done < <(list_locks)
+done <<<"$all_locks"
 
 if ! root_stack="$(idna_stack .)"; then
   printf 'FAIL  Cargo.lock — cargo tree cannot resolve proxenos-grants'"'"' graph:\n%s\n' "$(head -8 "$errf")"
@@ -171,6 +190,7 @@ elif grep -q '^UNCLASSIFIED ' <<<"$root_stack"; then
   failed=1
 else
   while IFS= read -r lock; do
+    [ -n "$lock" ] || continue
     [ "$lock" = Cargo.lock ] && continue
     skip_reason "$lock" >/dev/null && continue
     grep -qx 'name = "proxenos-grants"' "$lock" || continue
@@ -201,20 +221,29 @@ else
         "$lock" "$delta" "${fix:-        cargo metadata --format-version 1 --manifest-path $dir/Cargo.toml >/dev/null   (re-resolve: a crate one side lacks comes from the idna_adapter edge; a different source, from a [patch] or a git or path dependency)}"
       failed=1
     fi
-  done < <(list_locks)
+  done <<<"$all_locks"
 fi
 
 if [ ! -f .github/dependabot.yml ]; then
   echo "FAIL  .github/dependabot.yml — missing: every lock must be in one of its cargo entries"
   failed=1
 else
-  dirs="$(dependabot_cargo_dirs)"
-  # Each lock's directory as dependabot.yml spells it ("/" for the root),
-  # listed once: list_locks is a filesystem walk in a tree without .git.
-  lock_dirs="$(list_locks | while IFS= read -r lock; do
-                 d="/$(dirname "$lock")"; [ "$d" = /. ] && d=/; echo "$d"
-               done)"
   dfailed=0
+  dirs=""
+  while read -r n at pat; do
+    [ -n "$pat" ] || continue
+    if readable_item "$pat"; then
+      dirs+="$n $at $pat"$'\n'
+    else
+      printf 'FAIL  .github/dependabot.yml — cargo entry %s (line %s) names %s, a shape this check cannot read (an exact directory, or <dir>/*); use one of those, or teach readable_item and covers the new shape\n' "$n" "$at" "$pat"
+      dfailed=1
+    fi
+  done < <(dependabot_cargo_dirs)
+  # Each lock's directory as dependabot.yml spells it ("/" for the root).
+  lock_dirs="$(while IFS= read -r lock; do
+                 [ -n "$lock" ] || continue
+                 d="/$(dirname "$lock")"; [ "$d" = /. ] && d=/; echo "$d"
+               done <<<"$all_locks")"
   while IFS= read -r d; do
     [ -n "$d" ] || continue
     entries="$(while read -r n _ pat; do
