@@ -516,22 +516,27 @@ links here rather than carrying the detail inline.
   bun security updates (the 2025-02 GA is version-updates only) and
   bun.lock is not a dependency-graph source, so the bun graph gets no
   alerts and no PRs from Dependabot today; the grouping config lights up
-  when upstream ships. Cargo's root and `ee/` workspaces are EXCLUDED from
-  security-update PRs (`dependabot.yml` ignore-all, 2026-08-08; until
-  2026-10-08 the entry covered only `/`, so the other standalone lockfiles
-  quietly got PRs — #531/#532). Since 2026-10-08 the split is explicit: the
-  standalone lockfiles CI compiles on such a PR (`spikes/iroh-mesh`, the
-  broker fuzz package, the seccomp-probe fixture) get security PRs, and
-  `ios/mesh-cert-ffi`, `spikes/context-delta` and `third_party/*` stay
-  excluded with the root — `dependabot.yml` says why for each. For the root
-  and `ee/`: the two coexisting windows-crate generations
-  (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges meta-stable —
-  Dependabot and plain `cargo update` alike re-roll wmi's `windows-core`
-  edge into a Windows-lane-only cold-cache compile break (PR #187 was the
-  exhibit) — so Rust remediation stays a reviewed `cargo update` with the
-  flipped edge hand-rebound when needed, guarded by proxenos-audit's
-  `cargo_lock_windows_family_edges_are_consistent` tripwire (auto-MERGE
-  stays off by posture — a lockfile diff gets human eyes). House rule: every `deny.toml`
+  when upstream ships. Cargo security-update PRs are split by whether CI
+  can check one before it merges (`dependabot.yml` gives each directory's reason, and
+  `scripts/check-lockfiles.sh` fails a tracked `Cargo.lock` that is in
+  neither cargo entry or in both). From 2026-08-08 the ignore-all entry
+  covered only `/`, so every other standalone lockfile quietly got PRs
+  (#531/#532). Since 2026-10-08 the root, `ios/mesh-cert-ffi`,
+  `spikes/context-delta`, `spikes/iroh-mesh`, the seccomp-probe fixture
+  and `third_party/*` are excluded, and `ee/` and the broker fuzz package
+  get grouped security PRs. For the root: the two coexisting windows-crate
+  generations (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges
+  meta-stable — Dependabot and plain `cargo update` alike re-roll wmi's
+  `windows-core` edge into a Windows-lane-only cold-cache compile break
+  (PR #187 was the exhibit), and a targeted `cargo update -p` re-rolls
+  wide-range edges too (one z3 bump re-pointed 23, 14 of them windows-sys,
+  2026-10-08) — so root
+  remediation stays a reviewed `cargo update` with each flipped edge
+  hand-rebound, guarded by proxenos-audit's
+  `cargo_lock_windows_family_edges_are_consistent` tripwire. That tripwire
+  reads the root `Cargo.lock` only; `ee/`'s lock carries none of those
+  crates. Auto-MERGE stays off everywhere by posture — a lockfile diff gets
+  human eyes. House rule: every `deny.toml`
   `[advisories]` ignore carries a written reason + revisit trigger — zero
   unexplained entries. The 2026-08-07 backlog disposition: three lockfile-only
   updates cleared RUSTSEC-2026-0194/0195 (quick-xml, via plist 1.10),
