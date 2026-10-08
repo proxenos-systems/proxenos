@@ -2250,6 +2250,14 @@ jobs:
           # machine that builds the repo would then download.
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim
           rustup show active-toolchain
+      # Hosted only, as in the macos lane: on a persistent runner the warm
+      # in-tree ios/mesh-cert-ffi/target/ IS the cache. The FFI is its own
+      # workspace, so the cache names it.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        if: steps.filter.outputs.run == 'true' && runner.environment == 'github-hosted'
+        with:
+          workspaces: ios/mesh-cert-ffi -> target
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Runner bootstrap assertions, iOS mode (self-hosted)
         # The posture checks every self-hosted job runs, plus what this lane
         # needs that a PR job cannot install: Xcode past its first launch and
@@ -2263,18 +2271,18 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
-      - name: FFI release builds, device and simulator (--locked)
+      - name: FFI release builds, device and simulator, and the XCFramework (build-ios.sh, --locked)
+        # The one recipe the app and simulator-tests.sh build with, so this
+        # step cannot drift from it; the test step's own call then finds the
+        # builds fresh.
         if: steps.filter.outputs.run == 'true'
-        working-directory: ios/mesh-cert-ffi
-        run: |
-          cargo build --locked --release --target aarch64-apple-ios
-          cargo build --locked --release --target aarch64-apple-ios-sim
+        run: ios/mesh-cert-ffi/build-ios.sh
       - name: Sweep simulators a killed run left (self-hosted)
         # simulator-tests.sh deletes its device on exit, but a cancelled or
         # killed job never runs that trap, and a booted simulator is a
         # launchd child the runner's cleanup does not reach. One runner
-        # serializes jobs, so any device carrying the script's prefix now is
-        # a leftover.
+        # serializes jobs, so any device named for a CI run now is a
+        # leftover; a by-hand run's device is never touched.
         if: steps.filter.outputs.run == 'true' && runner.environment == 'self-hosted'
         run: scripts/ci-sweep-simulators.sh
       - name: Proxenos Root unit tests on an iOS simulator (ios/tools/simulator-tests.sh)

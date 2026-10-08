@@ -105,7 +105,7 @@ command-specific `NOPASSWD` grant exists.
 
 Hosted-only (guarded on `runner.environment`): `Swatinem/rust-cache`,
 cargo-nextest install, `brew install protobuf z3`, `sudo spctl`. (The `ios`
-job's divergences are in its own section above.) Self-hosted
+job's divergences are in its own section below.) Self-hosted
 gains: the no-`-x` checkout + tree reset, and the bootstrap assertions
 (placed AFTER the rustup step so a `rust-toolchain.toml` pin bump installs
 itself before being asserted). Unconditional in both worlds: the rustup
@@ -140,9 +140,12 @@ Proxenos Root's unit tests on a simulator plus the Rust FFI it links
 
 What it needs from the box that a PR job cannot install, each asserted by
 `scripts/runner-bootstrap-assert-macos.sh --ios` at the start of every
-self-hosted `ios` run (each check proved to fail on a splice: an Xcode pin
-above the installed one, a deployment target with no installed runtime, one
-above the SDK; and on fulla itself before its Rust iOS targets existed):
+self-hosted `ios` run. The SDK, runtime and device-type checks are
+`ios/tools/simulator-tests.sh --check-prereqs`, which the assertion calls, so
+the assertion and the test step judge the box by one code path. Each check
+was proved to fail on a splice: an Xcode pin above the installed one, a
+deployment target with no installed runtime, one above the SDK, two runtimes
+at it; and on fulla itself before its Rust iOS targets existed.
 
 - **Xcode, pinned by major (27)**, past its first launch.
   `sudo xcodebuild -runFirstLaunch` is an OPERATOR step (the runner has no
@@ -150,8 +153,8 @@ above the SDK; and on fulla itself before its Rust iOS targets existed):
   2026-10-07 for Xcode 27.0; repeat it after every Xcode update, and bump the
   pin with a deliberate major upgrade. homelab-iac's provisioner does neither
   yet.
-- **An iOS simulator SDK at or above the project's deployment target, and a
-  runtime at it** (`IPHONEOS_DEPLOYMENT_TARGET`, read from the project — 26.5
+- **An iOS simulator SDK at or above the project's deployment target, and
+  exactly one available runtime at it** (`IPHONEOS_DEPLOYMENT_TARGET`, read from the project — 26.5
   today). Xcode 27.0 ships the 27.0 SDK; the 26.5 runtime is a separate
   component (Xcode → Settings → Components), and the tests run on it, the
   floor the app claims to support. Measured 2026-10-08: the 27.0 SDK's
@@ -165,10 +168,17 @@ above the SDK; and on fulla itself before its Rust iOS targets existed):
   would download. In the lane the assert's target check therefore cannot
   fire; it is the by-hand instrument.
 
+Its two arms differ only on `runner.environment`. Self-hosted adds the
+tree reset, the `--ios` assertions and the two sweeps; hosted-only is the
+`Swatinem/rust-cache` step (keyed to the FFI's own workspace), because here,
+as in `macos`, the warm in-tree target/ is the cache.
+
 What a run leaves behind: nothing it creates per run. The simulator device is
 created fresh, tests run on it with parallel testing OFF (no clones), and it
 is deleted at exit; `scripts/ci-sweep-simulators.sh` runs before and after the
-test step to delete any a killed run left, and fails the job if one survives.
+test step to delete any a killed CI run left (a device named for a run id),
+and fails the job if one survives. A by-hand run's device (named `local`)
+shares the runner user's simulator set and is never swept.
 Derived data and the result bundle live under `$RUNNER_TEMP`. The FFI's
 in-tree `ios/mesh-cert-ffi/target/` stays warm like the root `target/` (~340
 MB), and the cache report measures it. The §4.3 tension now covers that

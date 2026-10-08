@@ -611,10 +611,18 @@ means two unrelated binary diffs.
 No Secure Enclave and no phone are involved; it is an Xcode run on a Mac.
 
 ```sh
-ios/tools/simulator-tests.sh /tmp/pxfix          # any fresh work dir
+ios/tools/simulator-tests.sh /tmp/pxfix          # a fresh work dir (a non-empty one is refused)
 cp /tmp/pxfix/fixture/* crates/proxenos-mesh-cert/tests/vectors/
 ios/tools/simulator-tests.sh                     # again, over the new files
 ```
+
+**The first run is expected to fail** when the bytes moved — the reason you
+are regenerating: `swiftSetRebuildsThroughTheCurrentWrapperByteExact` rebuilds
+the committed `swift-grant-v1-*` trio through the current wrapper, so it goes
+red on exactly the staleness being fixed, while `produceSwiftFixture` writes
+the new fixture to the work dir all the same. Copy only when that test is the
+first run's ONLY failure; any other red is a real one. The second run, over
+the copied files, is the acceptance: every test passed, zero skipped.
 
 The script builds the shim first (the Swift suite links it), wires
 `PROXENOS_VECTORS_DIR` and `PROXENOS_FIXTURE_OUT_DIR` into the `.xctestrun`

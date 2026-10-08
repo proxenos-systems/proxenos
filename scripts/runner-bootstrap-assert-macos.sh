@@ -23,12 +23,14 @@
 #                 the runner carries the `avf` label; its verdict is the
 #                 recorded input to claiming that label.
 #     --ios     — additionally the iOS simulator lane's prerequisites: Xcode
-#                 past its first launch, an iOS simulator SDK and runtime at
-#                 the project's deployment target, and the two Rust iOS
-#                 targets. Per-job, at the start of the `ios` lane: a box
-#                 missing one must fail here, not green-by-skip later. The
-#                 Xcode first launch needs sudo, so only the operator can fix
-#                 that one (sudo xcodebuild -runFirstLaunch).
+#                 past its first launch, then what
+#                 `ios/tools/simulator-tests.sh --check-prereqs` resolves (an
+#                 iOS simulator SDK at or above the project's deployment
+#                 target, exactly one runtime at it, the device type), and
+#                 the two Rust iOS targets. Per-job, at the start of the `ios`
+#                 lane: a box missing one must fail here, not green-by-skip
+#                 later. The Xcode first launch needs sudo, so only the
+#                 operator can fix that one (sudo xcodebuild -runFirstLaunch).
 #
 # Pins are the block below. Bumping one is a provisioning decision, not a
 # drive-by edit: the pin exists so drift on the box is loud, not absorbed.
@@ -312,41 +314,31 @@ fi
 # --- ios mode ---------------------------------------------------------------
 if [ "$MODE" = "ios" ]; then
     echo "== iOS simulator prerequisites =="
-    # The floor is the project's own deployment target, read where
-    # ios/tools/simulator-tests.sh reads it, so there is no second pin to drift.
-    ios_target="$(sed -n 's/^[[:space:]]*IPHONEOS_DEPLOYMENT_TARGET = \([0-9.]*\);$/\1/p' \
-        "$REPO_ROOT/ios/ProxenosRoot/ProxenosRoot.xcodeproj/project.pbxproj" | sort -u)"
-    if [ "$(printf '%s\n' "$ios_target" | grep -c .)" -ne 1 ]; then
-        fail "ios: expected one IPHONEOS_DEPLOYMENT_TARGET in the project, found '$(printf '%s' "$ios_target" | tr '\n' ' ')'"
+    xv="$(with_timeout xcodebuild -version 2>/dev/null | head -1 || true)"
+    case "$xv" in
+        "Xcode $EXPECTED_XCODE_MAJOR".*|"Xcode $EXPECTED_XCODE_MAJOR") ok "ios: $xv" ;;
+        "") fail "ios: xcodebuild -version failed or hung" ;;
+        *) fail "ios: '$xv', pinned Xcode $EXPECTED_XCODE_MAJOR — if the box was upgraded on purpose, bump the pin in this script in the same change, and re-run sudo xcodebuild -runFirstLaunch" ;;
+    esac
+    # Exit 0 only once the first-launch packages are installed; without
+    # them simctl answers "Authorization is required".
+    if with_timeout xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
+        ok "ios: Xcode first launch done"
     else
-        xv="$(with_timeout xcodebuild -version 2>/dev/null | head -1 || true)"
-        case "$xv" in
-            "Xcode $EXPECTED_XCODE_MAJOR".*|"Xcode $EXPECTED_XCODE_MAJOR") ok "ios: $xv" ;;
-            "") fail "ios: xcodebuild -version failed or hung" ;;
-            *) fail "ios: '$xv', pinned Xcode $EXPECTED_XCODE_MAJOR — if the box was upgraded on purpose, bump the pin in this script in the same change, and re-run sudo xcodebuild -runFirstLaunch" ;;
-        esac
-        # Exit 0 only once the first-launch packages are installed; without
-        # them simctl answers "Authorization is required".
-        if with_timeout xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
-            ok "ios: Xcode first launch done"
-        else
-            fail "ios: Xcode has not finished its first launch — the operator runs: sudo xcodebuild -runFirstLaunch"
-        fi
-        ver_ge() { awk -v a="$1" -v b="$2" 'BEGIN { na = split(a, x, "."); nb = split(b, y, ".");
-            for (i = 1; i <= (na > nb ? na : nb); i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 0 }'; }
-        sdk="$(with_timeout xcrun --sdk iphonesimulator --show-sdk-version 2>/dev/null || true)"
-        if [ -n "$sdk" ] && ver_ge "$sdk" "$ios_target"; then
-            ok "ios: iphonesimulator SDK $sdk (deployment target $ios_target)"
-        else
-            fail "ios: iphonesimulator SDK '${sdk:-none}' is below the deployment target $ios_target"
-        fi
-        if rts="$(with_timeout xcrun simctl list runtimes -j 2>/dev/null)" \
-            && printf '%s' "$rts" | jq -e --arg v "$ios_target" \
-                'any(.runtimes[]; .platform == "iOS" and .version == $v and .isAvailable)' >/dev/null; then
-            ok "ios: iOS $ios_target simulator runtime available"
-        else
-            fail "ios: no available iOS $ios_target simulator runtime (xcrun simctl list runtimes) — install it through Xcode's Components settings"
-        fi
+        fail "ios: Xcode has not finished its first launch — the operator runs: sudo xcodebuild -runFirstLaunch"
+    fi
+    # The deployment target, the SDK, the runtime and the device type are
+    # resolved by the test script itself, so this assertion and the test step
+    # judge the box by one code path. Its last line is its verdict; the
+    # GitHub annotation is this script's, not a second one from the child.
+    prereqs_ok=true
+    prereqs="$(with_timeout env -u GITHUB_ACTIONS "$REPO_ROOT/ios/tools/simulator-tests.sh" --check-prereqs 2>&1)" \
+        || prereqs_ok=false
+    last="${prereqs##*$'\n'}"
+    if "$prereqs_ok"; then
+        ok "ios: $last"
+    else
+        fail "ios: simulator-tests.sh --check-prereqs failed or hung: ${last#FAIL: }"
     fi
     if installed="$(cd "$REPO_ROOT" && rustup target list --installed 2>/dev/null)"; then
         for t in aarch64-apple-ios aarch64-apple-ios-sim; do

@@ -32,12 +32,19 @@
 #   zero failed, zero skipped, and every @Test function in the sources passed
 #   (the bundle counts a parameterized test once, as the source does).
 #
-# Usage: ios/tools/simulator-tests.sh [WORK_DIR]
+# Usage: ios/tools/simulator-tests.sh [WORK_DIR | --check-prereqs]
 #   WORK_DIR defaults to a fresh temp directory and holds the derived data,
 #   the result bundle, the snapshot PNGs and the fixture produceSwiftFixture
 #   wrote (WORK_DIR/fixture — to regenerate the committed swift-* fixtures,
 #   copy them from there; crates/proxenos-mesh-cert/tests/vectors/README.md).
+#   A WORK_DIR given must be absent or empty: a previous run's result bundle,
+#   verdict or fixture would otherwise pass for this run's.
 #   CI passes one under $RUNNER_TEMP so a failure can upload it.
+#   --check-prereqs resolves only what a run needs from the box (the
+#   deployment target, an iphonesimulator SDK at or above it, exactly one
+#   available runtime at it, the device type), prints it, and exits.
+#   scripts/runner-bootstrap-assert-macos.sh --ios calls it, so the box
+#   assertion and this script cannot judge the box differently.
 # Env:
 #   DEVELOPER_DIR             defaulted to /Applications/Xcode.app when
 #                             xcode-select points at the Command Line Tools
@@ -50,8 +57,8 @@ PROJECT="$REPO_ROOT/ios/ProxenosRoot/ProxenosRoot.xcodeproj"
 VECTORS="$REPO_ROOT/crates/proxenos-mesh-cert/tests/vectors"
 DEVICE="${PROXENOS_IOS_DEVICE:-iPhone 17}"
 TEST_TARGET="ProxenosRootTests"
-# The CI job sweeps leftover devices by this prefix (a killed run's trap never
-# fires).
+# The CI job sweeps leftover devices by this prefix followed by a run id (a
+# killed run's trap never fires); a by-hand run's `local` device is not swept.
 DEVICE_PREFIX="proxenos-tests-"
 
 fail() {
@@ -59,6 +66,14 @@ fail() {
     echo "FAIL: $1" >&2
     exit 1
 }
+
+CHECK_ONLY=false
+WORK=""
+case "${1:-}" in
+    --check-prereqs) CHECK_ONLY=true ;;
+    -*) echo "usage: $0 [WORK_DIR | --check-prereqs]" >&2; exit 2 ;;
+    *) WORK="${1:-}" ;;
+esac
 
 if [ -z "${DEVELOPER_DIR:-}" ]; then
     case "$(xcode-select -p 2>/dev/null || true)" in
@@ -68,32 +83,54 @@ if [ -z "${DEVELOPER_DIR:-}" ]; then
     esac
 fi
 
-WORK="${1:-}"
-if [ -z "$WORK" ]; then
-    WORK="$(mktemp -d "${TMPDIR:-/tmp}/proxenos-ios.XXXXXX")"
-else
-    mkdir -p "$WORK"
-fi
-echo "work dir: $WORK"
+# Every step that can fail ends in `fail`, so a failure names itself (and
+# annotates in CI) instead of set -e ending the script without a word.
 
 # The runtime is the project's deployment target: the floor the app claims to
 # support, and one value read from the project rather than a second pin here.
-targets="$(sed -n 's/^[[:space:]]*IPHONEOS_DEPLOYMENT_TARGET = \([0-9.]*\);$/\1/p' "$PROJECT/project.pbxproj" | sort -u)"
+targets="$(sed -n 's/^[[:space:]]*IPHONEOS_DEPLOYMENT_TARGET = \([0-9.]*\);$/\1/p' "$PROJECT/project.pbxproj" | sort -u)" \
+    || fail "could not read $PROJECT/project.pbxproj"
 [ "$(printf '%s\n' "$targets" | grep -c .)" -eq 1 ] \
     || fail "expected one IPHONEOS_DEPLOYMENT_TARGET in the project, found: $(printf '%s' "$targets" | tr '\n' ' ')"
 OS="$targets"
 
+ver_ge() { awk -v a="$1" -v b="$2" 'BEGIN { na = split(a, x, "."); nb = split(b, y, ".");
+    for (i = 1; i <= (na > nb ? na : nb); i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 } exit 0 }'; }
+sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)" \
+    || fail "no iphonesimulator SDK (xcrun --sdk iphonesimulator --show-sdk-version)"
+ver_ge "$sdk" "$OS" || fail "iphonesimulator SDK $sdk is below the deployment target $OS"
 runtime="$(xcrun simctl list runtimes -j | jq -r --arg v "$OS" \
-    '[.runtimes[] | select(.platform == "iOS" and .version == $v and .isAvailable)] | if length == 1 then .[0].identifier else empty end')"
-[ -n "$runtime" ] || fail "no single available iOS $OS simulator runtime (xcrun simctl list runtimes)"
+    '[.runtimes[] | select(.platform == "iOS" and .version == $v and .isAvailable)] | if length == 1 then .[0].identifier else empty end')" \
+    || fail "xcrun simctl list runtimes failed (\"Authorization is required\" means Xcode's first launch is owed: sudo xcodebuild -runFirstLaunch)"
+[ -n "$runtime" ] || fail "no single available iOS $OS simulator runtime (xcrun simctl list runtimes) — install it through Xcode's Components settings"
 devtype="$(xcrun simctl list devicetypes -j | jq -r --arg n "$DEVICE" \
-    '[.devicetypes[] | select(.name == $n)] | if length == 1 then .[0].identifier else empty end')"
+    '[.devicetypes[] | select(.name == $n)] | if length == 1 then .[0].identifier else empty end')" \
+    || fail "xcrun simctl list devicetypes failed"
 [ -n "$devtype" ] || fail "no single simulator device type named '$DEVICE'"
-echo "simulator: $DEVICE on iOS $OS ($runtime)"
+echo "simulator: $DEVICE on iOS $OS ($runtime), iphonesimulator SDK $sdk"
+if "$CHECK_ONLY"; then exit 0; fi
 
-"$REPO_ROOT/ios/mesh-cert-ffi/build-ios.sh"
+if [ -z "$WORK" ]; then
+    WORK="$(mktemp -d "${TMPDIR:-/tmp}/proxenos-ios.XXXXXX")" || fail "could not create a temp work dir"
+else
+    mkdir -p "$WORK" || fail "could not create the work dir $WORK"
+    [ -z "$(ls -A "$WORK")" ] \
+        || fail "the work dir $WORK is not empty: pass a fresh one (a previous run's result bundle, verdict or fixture would pass for this run's)"
+fi
+echo "work dir: $WORK"
 
-udid="$(xcrun simctl create "$DEVICE_PREFIX${GITHUB_RUN_ID:-local}-$(date +%Y%m%dT%H%M%S)-$$" "$devtype" "$runtime")"
+# Every @Test function the target compiles (the synchronized group builds
+# every file under the folder), counted from source so the expectation cannot
+# drift from the code. `|| true`: grep -c exits 1 on zero matches, and a zero
+# is the diagnostic below, not a silent exit.
+expected="$(find "$REPO_ROOT/ios/ProxenosRoot/$TEST_TARGET" -type f -name '*.swift' -exec cat {} + \
+    | grep -cE '^[[:space:]]*@Test\b' || true)"
+[ "${expected:-0}" -gt 0 ] || fail "found no @Test functions under ios/ProxenosRoot/$TEST_TARGET"
+
+"$REPO_ROOT/ios/mesh-cert-ffi/build-ios.sh" || fail "ios/mesh-cert-ffi/build-ios.sh failed"
+
+udid="$(xcrun simctl create "$DEVICE_PREFIX${GITHUB_RUN_ID:-local}-$(date +%Y%m%dT%H%M%S)-$$" "$devtype" "$runtime")" \
+    || fail "could not create a simulator ($DEVICE, $runtime)"
 cleanup() {
     xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
     xcrun simctl delete "$udid" || echo "WARN: could not delete simulator $udid" >&2
@@ -103,7 +140,8 @@ echo "device: $udid"
 
 xcodebuild build-for-testing -quiet \
     -project "$PROJECT" -scheme ProxenosRoot \
-    -destination "id=$udid" -derivedDataPath "$WORK/dd"
+    -destination "id=$udid" -derivedDataPath "$WORK/dd" \
+    || fail "xcodebuild build-for-testing failed"
 
 shopt -s nullglob
 runs=("$WORK"/dd/Build/Products/*.xctestrun)
@@ -114,7 +152,7 @@ xctestrun="${runs[0]}"
 python3 -I - "$xctestrun" "$TEST_TARGET" \
     "PROXENOS_VECTORS_DIR=$VECTORS" \
     "PROXENOS_SNAPSHOT_DIR=$WORK/snapshots" \
-    "PROXENOS_FIXTURE_OUT_DIR=$WORK/fixture" <<'PY'
+    "PROXENOS_FIXTURE_OUT_DIR=$WORK/fixture" <<'PY' || fail "could not arm $TEST_TARGET in $xctestrun"
 import plistlib, sys
 path, target, *pairs = sys.argv[1:]
 env = dict(p.split("=", 1) for p in pairs)
@@ -132,13 +170,7 @@ with open(path, "wb") as f:
 print(f"armed {len(hits)} {target} entr{'y' if len(hits) == 1 else 'ies'}: {', '.join(sorted(env))}")
 PY
 
-# Every @Test function the target compiles (the synchronized group builds
-# every file in the folder), counted from source so the expectation cannot
-# drift from the code.
-expected="$(cat "$REPO_ROOT"/ios/ProxenosRoot/"$TEST_TARGET"/*.swift | grep -cE '^[[:space:]]*@Test\b')"
-[ "$expected" -gt 0 ] || fail "found no @Test functions under ios/ProxenosRoot/$TEST_TARGET"
-
-xcrun simctl bootstatus "$udid" -b >/dev/null
+xcrun simctl bootstatus "$udid" -b >/dev/null || fail "simulator $udid did not boot"
 result="$WORK/result.xcresult"
 rc=0
 xcodebuild test-without-building -parallel-testing-enabled NO \
@@ -146,7 +178,8 @@ xcodebuild test-without-building -parallel-testing-enabled NO \
     -only-testing:"$TEST_TARGET" -resultBundlePath "$result" || rc=$?
 
 [ -d "$result" ] || fail "no result bundle at $result (xcodebuild exit $rc)"
-summary="$(xcrun xcresulttool get test-results summary --path "$result")"
+summary="$(xcrun xcresulttool get test-results summary --path "$result")" \
+    || fail "xcresulttool could not read the summary of $result"
 # A missing key is an error, never a zero.
 counts="$(printf '%s\n' "$summary" | jq -r '[.result, .totalTestCount, .passedTests, .failedTests, .skippedTests, .expectedFailures]
     | if any(. == null) then error("summary lacks a count: \(.)") else map(tostring) | join(" ") end')" \
@@ -161,7 +194,8 @@ problems=()
 [ "$xfail" -eq 0 ] || problems+=("$xfail expected failures")
 if [ "$skipped" -ne 0 ]; then
     names="$(xcrun xcresulttool get test-results tests --path "$result" \
-        | jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Skipped") | .nodeIdentifier // .name' | tr '\n' ' ')"
+        | jq -r '.. | objects | select(.nodeType? == "Test Case" and .result? == "Skipped") | .nodeIdentifier // .name' | tr '\n' ' ')" \
+        || names="(xcresulttool could not list them)"
     problems+=("$skipped skipped — every environment-gated test must be armed here: $names")
 fi
 [ "$total" -eq "$expected" ] && [ "$passed" -eq "$expected" ] \

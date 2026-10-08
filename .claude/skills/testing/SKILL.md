@@ -249,7 +249,8 @@ Xcode, so `scripts/gate.sh` builds neither; ci.yml's `ios` job does, when
 
 ```
 cd ios/mesh-cert-ffi && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
-ios/tools/simulator-tests.sh [work-dir]          # the app's unit tests, every env-gated test armed
+ios/tools/simulator-tests.sh [work-dir]          # the app's unit tests, every env-gated test armed (work-dir fresh or empty)
+ios/tools/simulator-tests.sh --check-prereqs     # only judge the box: SDK, the one runtime, device type
 ```
 
 - **Judge by the counts, never the exit code.** The vector-conformance tests
