@@ -3465,6 +3465,26 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   which found two of them missing gortyn/6.1's `proxenos-grants` edges and
   `spikes/context-delta` unresolvable since the 0.27.2 iroh pin.
 
+- **Every lock that builds `proxenos-grants` resolves `Cargo.lock`'s url/IDNA
+  stack, crate for crate and version for version.** `canonical_endpoint_host`
+  runs in the seat (the workspace lock) and in the composer
+  (`spikes/iroh-mesh`'s mesh-root, its own lock), and an IDNA backend or
+  Unicode data version that differs between the two derives a host on one side
+  that the other refuses. Two halves, both in `scripts/check-lockfiles.sh`'s
+  run: the `idna_adapter` manifest edge lives in `proxenos-grants` itself, so
+  workspace inheritance carries the workspace's `=1.1.0` pin into every graph
+  that builds it; and the script compares the closed `IDNA_STACK` list (plus
+  any `icu_*` crate) between `Cargo.lock` and every other non-skipped lock that
+  names `proxenos-grants`, and FAILs a dependency of a stack crate that neither
+  `IDNA_STACK` nor `IDNA_INERT` classifies. Why: until this rule the edge lived
+  in `proxenos-pools`, which only the workspace graph contains, so mesh-root
+  and the iOS FFI shim resolved the ICU4X backend (Unicode 17 data) while the
+  seat ran the unicode-rs one (a UTS 46 16.0 table) — mesh-root accepted
+  `xn--031o.example` (U+323B0, new in Unicode 17) as canonical, a host the
+  seat can neither derive nor register. Pinned behaviourally by that host's
+  rows in `endpoint_host_table.rs` and the composer's lint test
+  (`endpoint_host_lint_refuses_with_the_canonical_suggestion`).
+
 - **Docs don't drift from code (the "docs currency" rule).**
   - The hard, code-derived numbers cited in the docs are CI-checked: the
     registered-audit-kind count (`REGISTERED_AUDIT_KINDS.len()`, cited in CLAUDE.md and

@@ -30,6 +30,10 @@ goes HERE, never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 - Every checked-in `Cargo.lock` resolves `--locked` at its own workspace root
   (`scripts/check-lockfiles.sh`, FIRST in the gate and CI `license`, before
   any cargo step that would rewrite a stale lock); skips named with reasons.
+- Every lock that builds `proxenos-grants` resolves `Cargo.lock`'s url/IDNA
+  stack (`IDNA_STACK`, enforced in `scripts/check-lockfiles.sh`): the
+  `idna_adapter` pin's manifest edge lives in `proxenos-grants`, so the seat
+  and mesh-root canonicalize endpoint hosts on one backend and one data set.
 - Tracked-doc headers (`docs/decisions/` + `docs/future/`) are machine-read and
   lint-enforced (`tools/tracker`); README index tables are generated regions;
   GitHub issues are a one-way generated mirror (ADR 0025).

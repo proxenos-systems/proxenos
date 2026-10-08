@@ -30,6 +30,14 @@ thiserror.workspace = true
 # the two sides of the endpoint_host equality drift — already in this crate's
 # graph via proxenos-mesh-cert.
 url.workspace = true
+# Not imported by any module: the manifest edge that pins `url`'s IDNA backend
+# (the workspace's `idna_adapter = "=1.1.0"`, see the workspace-manifest
+# comment). It lives HERE because the backend is part of
+# `canonical_endpoint_host`'s parity contract: the seat and the composer
+# (spikes/iroh-mesh) build this crate in different locks, and inheritance
+# carries the pin into every graph that builds it. scripts/check-lockfiles.sh
+# holds the rest of the url/IDNA stack in lockstep.
+idna_adapter.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

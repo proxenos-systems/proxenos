@@ -45,6 +45,13 @@ const TABLE: &[(&str, Option<&str>)] = &[
     ("http://", None),
     ("a b.example", None),
     ("fe80::1%eth0", None),
+    // U+323B0 (CJK Ext J) is new in Unicode 17; the pinned IDNA backend's
+    // UTS 46 table is 16.0 and refuses it. A pin of the backend, not a
+    // discrimination proof: the composer's lint test in spikes/iroh-mesh
+    // asserts the same refusal under its own lock, and both flip together if
+    // the workspace's idna_adapter pin ever moves.
+    ("xn--031o.example", None),
+    ("\u{323B0}.example", None),
 ];
 
 #[test]
