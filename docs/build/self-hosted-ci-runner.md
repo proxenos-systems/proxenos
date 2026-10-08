@@ -318,6 +318,13 @@ both runner types with no label plumbing:
     timeout-minutes: 45
 ```
 
+**As built since 2026-10-08:** the lever routes pull requests only
+(`github.event_name == 'pull_request' && vars.LINUX_RUNNER || 'ubuntu-latest'`).
+Merge-queue and main-push runs are hosted, with a 75-minute budget, and restore
+main's entry from `linux-hosted-cache.yml`. The guests serve only pull requests,
+and the tree that lands gets no Firecracker live tier; every PR still runs it.
+Why and how: [`ci-runners.md`](ci-runners.md).
+
 Four steps become hosted-only, each correct on its own merits:
 
 | step | why it must not run on frigg |

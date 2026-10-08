@@ -240,6 +240,35 @@ def structure(text, all_jobs):
     check("app-cache-step-has-id", all("        id: cache\n" in next(cache_steps(all_jobs[n]), "")
                                          for n in ("linux-app-check", "linux-app-build")))
 
+    # The guests serve pull requests only (2026-10-08): queue and push runs of
+    # `linux` are hosted, with the hosted budget, and restore the entry
+    # linux-hosted-cache.yml writes on main. That entry matches only on the
+    # same shared key, the same CARGO* environment (the workflow `env`, with
+    # no job-level env beside it) and the same toolchain file.
+    linux = all_jobs["linux"]
+    check("linux-guests-pr-only", job_key(linux, "runs-on")
+          == "${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER || 'ubuntu-latest' }}",
+          f"runs-on: {job_key(linux, 'runs-on')}")
+    check("linux-timeout-guests-45-hosted-75", job_key(linux, "timeout-minutes")
+          == "${{ github.event_name == 'pull_request' && vars.LINUX_RUNNER != '' && 45 || 75 }}",
+          f"timeout-minutes: {job_key(linux, 'timeout-minutes')}")
+    refresh_text = WORKFLOW.with_name("linux-hosted-cache.yml").read_text()
+    refresh = jobs(refresh_text).get("refresh-linux-cache", "")
+    linux_cache, refresh_cache = next(cache_steps(linux), ""), next(cache_steps(refresh), "")
+    check("linux-cache-shared-key", "          shared-key: linux\n" in linux_cache
+          and "          shared-key: linux\n" in refresh_cache, linux_cache + refresh_cache)
+
+    def workflow_env(workflow):
+        block = workflow.split("\nenv:\n", 1)[1] if "\nenv:\n" in workflow else ""
+        return block[:re.search(r"^(?!  )", block, re.M).start()]
+    check("linux-cache-same-env", workflow_env(text) == workflow_env(refresh_text) != ""
+          and not re.search(r"^    env:", linux + refresh, re.M),
+          f"ci.yml {workflow_env(text)!r} vs refresh {workflow_env(refresh_text)!r}")
+    check("linux-cache-refresh-hosted", job_key(refresh, "runs-on") == "ubuntu-latest",
+          f"runs-on: {job_key(refresh, 'runs-on')}")
+    check("linux-cache-refresh-saves-main-only",
+          "          save-if: ${{ github.ref == 'refs/heads/main' }}\n" in refresh_cache, refresh_cache)
+
     # Preflight's lookup needs actions: read, and job-level permissions
     # replace the workflow's, so contents must be restated.
     pre = all_jobs["preflight"]

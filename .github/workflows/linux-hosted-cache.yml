@@ -1,0 +1,90 @@
+name: linux-hosted-cache
+
+# Keep main's hosted rust-cache for ci.yml's `linux` lane warm.
+#
+# `linux` runs on the self-hosted guests for pull requests only; merge-queue
+# and main-push runs are hosted (ci.yml's job header says why). Queue runs
+# restore main's cache entries and save none, and a main push that
+# fast-forwards a green queue run skips the lane. So nothing in ci.yml writes
+# this entry any more, and without this workflow every hosted queue run would
+# build cold. This job builds what that lane builds, on main, and saves under
+# the same key (`shared-key: linux`, the same workflow `env`, the same
+# toolchain file). scripts/ci-gate-table.py pins all three.
+#
+# It runs separately from nightly-cache-refresh.yml so that a dispatch never
+# wipes and rebuilds the guests, which that workflow does to every pool
+# member. Triggers: daily; on a main push that changes the toolchain or the
+# lock, since a toolchain change leaves no partial match to restore; and by
+# hand. rust-cache prunes the workspace's own artifacts before saving, so a
+# build without the tests warms what matters.
+#
+# A red run is a SIGNAL (a queue run will build colder), never a merge blocker.
+
+on:
+  schedule:
+    - cron: "41 10 * * *"
+  push:
+    branches: [main]
+    paths: [rust-toolchain.toml, Cargo.lock]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The key's environment hash covers the CARGO* variables: this block stays
+# byte-equal to ci.yml's, or the key would differ.
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: linux-hosted-cache
+  cancel-in-progress: true
+
+jobs:
+  refresh-linux-cache:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Free up runner disk
+        # As in ci.yml's `linux`: target/ outgrows the runner's root volume.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v5
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup --version
+          rustup show active-toolchain || rustup toolchain install
+          rustup show active-toolchain
+          rustc -vV
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: linux
+          # Only main's scope is restorable by queue runs; a dispatch on a
+          # branch would spend the budget on an entry nothing reads.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
+      # The lane's cargo invocations, minus running anything: the same
+      # commands, flags and feature sets, so the dependency builds match.
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: build the tests (nextest --no-run)
+        run: cargo nextest run --workspace --profile ci --no-run
+      - name: no-mesh opt-out build
+        run: |
+          cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
+          cargo nextest run -p proxenos-daemon --no-default-features --no-run
+      - name: Report the cache outcome
+        if: always()
+        run: |
+          echo "restored key: ${{ steps.cache.outputs.cache-hit == 'true' && 'exact hit' || 'partial or none' }}"
+          df -h /
