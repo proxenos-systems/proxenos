@@ -28,8 +28,10 @@ Headlines only. Full text: the comments in
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
   merge base), never the live PR diff. Green means CERTIFIED coverage: the
   Report step lists the changed files itself and finds each one's `diff --git`
-  header in a successful tool result of the session's transcript — never the
-  model's prose. Only a certified whole-PR or `delta` review writes the
+  header in the session's transcript, counted by PROVENANCE only — a `git
+  diff` / `gh pr diff` command's own output, or a Read of the exact file the
+  CLI saved that output to — never a header in another file (a PR can carry
+  fake ones), never the model's prose. Only a certified whole-PR or `delta` review writes the
   `<!-- claude-review reviewed=<sha> -->` marker the next `delta` reads.
 - `started` and the 👀 reaction happen in the review job, after the
   concurrency wait; the concurrency group lives on the review job only, so

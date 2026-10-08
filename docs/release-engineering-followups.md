@@ -189,8 +189,10 @@ links here rather than carrying the detail inline.
   base GitHub computes for the PR), never the PR's live diff. A review is
   green only when its coverage is CERTIFIED from the session's own
   transcript: the Report step lists the changed files itself and requires
-  each one's `diff --git` header in a successful tool result. Anything less
-  is red and names the files never read. The default model is `claude-opus-5-5`, pinned
+  each one's `diff --git` header in the output of a diff command the session
+  ran (or its Read of the exact file the CLI saved that output to) — a header
+  in any other file does not count, since a PR can carry fake ones. Anything
+  less is red and names the files never read. The default model is `claude-opus-5-5`, pinned
   rather than the `opus` alias: the alias resolves on the CLI the action pin
   bundles, so a pin bump would move it silently. The repo variable
   `CLAUDE_REVIEW_MODEL` moves the default without a PR; per request, any

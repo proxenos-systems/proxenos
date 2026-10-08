@@ -411,8 +411,10 @@ jobs:
       # session's own record and never from its prose: the session concluded,
       # and every file `git diff --name-only <base>..<sha>` lists — computed
       # here, not by the session — had its `diff --git` header in a
-      # successful tool result (its `git diff` output, or its Read of the full
-      # output the CLI saved when that was too large to return inline).
+      # successful tool result OF A DIFF: a `git diff` / `gh pr diff` command's
+      # own output, or a Read of the exact file the CLI saved that output to
+      # when it was too large to return inline. A header in any other file
+      # the session read does not count — a PR can carry fake ones.
       # Anything else is red and names what was never read, and only a
       # certified whole-PR or `delta` review writes the marker the next
       # `delta` trusts. `review` is not a required check. The old "posted
@@ -456,18 +458,40 @@ jobs:
               messages = json.load(open(sys.argv[1])) if sys.argv[1] else []
           except (OSError, ValueError):
               messages = []
-          header = re.compile(r"^(?:\s*\d+\t)?diff --git a/.+? b/(.+)$", re.M)
-          seen = set()
+          # A header counts only by PROVENANCE, never because its text is
+          # present: a PR can ship a file full of `diff --git` lines and nudge
+          # the reviewer into opening it. So: the output of a real diff
+          # command (header at the very start of a line — a context line in
+          # that output starts with a space), or a Read of the EXACT path the
+          # CLI named when it saved that output for being too large (header
+          # straight after the Read's line-number tab).
+          diff_cmd = re.compile(r"^\s*(git diff|gh pr diff)\b")
+          in_output = re.compile(r"^diff --git a/.+? b/(.+)$", re.M)
+          in_read = re.compile(r"^\s*\d+\tdiff --git a/.+? b/(.+)$", re.M)
+          saved_at = re.compile(r"Full output saved to: (\S+)")
+          uses, results = {}, []
           for m in messages:
               msg = m.get("message") if isinstance(m, dict) else None
               blocks = msg.get("content") if isinstance(msg, dict) else None
               for b in blocks if isinstance(blocks, list) else []:
-                  if b.get("type") != "tool_result" or b.get("is_error"):
-                      continue
-                  body = b.get("content")
-                  if isinstance(body, list):
-                      body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
-                  seen.update(header.findall(str(body)))
+                  if b.get("type") == "tool_use":
+                      uses[b.get("id")] = b
+                  elif b.get("type") == "tool_result" and not b.get("is_error"):
+                      body = b.get("content")
+                      if isinstance(body, list):
+                          body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
+                      results.append((b.get("tool_use_id"), str(body)))
+          seen, saved = set(), set()
+          for tid, body in results:
+              use = uses.get(tid) or {}
+              command = (use.get("input") or {}).get("command", "")
+              if use.get("name") == "Bash" and diff_cmd.match(command) and "--no-index" not in command:
+                  seen.update(in_output.findall(body))
+                  saved.update(saved_at.findall(body))
+          for tid, body in results:
+              use = uses.get(tid) or {}
+              if use.get("name") == "Read" and (use.get("input") or {}).get("file_path") in saved:
+                  seen.update(in_read.findall(body))
           print("\n".join(f for f in expected if f not in seen))
           PY
           )
