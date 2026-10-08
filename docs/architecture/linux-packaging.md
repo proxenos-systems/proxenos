@@ -274,9 +274,10 @@ right vehicle for *this* app even on a Flatpak-first distro.
   `pull_request` run the AppImage is built **unoptimized**: the workspace
   crates at opt-level 0, every dependency as optimized as main builds it
   (`PROXENOS_APPIMAGE_UNOPTIMIZED=1`; the script carries the measurements).
-  The artifact is then `proxenos-appimage-unoptimized` and the run summary
-  says so; a push to main, the merge queue and `release.yml` build it fully
-  optimized as `proxenos-appimage`. The cheap `linux` `--workspace` job and
+  The artifact is then `proxenos-appimage-unoptimized` (kept 3 days) and the
+  run summary says so; a push to main and the merge queue build it fully
+  optimized as `proxenos-appimage` (kept 14 days), and `release.yml` ships
+  its own. The cheap `linux` `--workspace` job and
   the `app` (frontend/ts-rs) job are untouched.
 - **`release.yml`** gains a Linux AppImage build + a `latest.json` merge step,
   authored alongside the pending-secrets macOS path.
