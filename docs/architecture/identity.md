@@ -72,7 +72,7 @@ role_bindings    (id, user_id FK, role_id FK, scope, granted_by, granted_at,
 The `sessions.sandbox_id` column is forward-declared for Phase 4 with
 no FK constraint; Phase 4's migration will add the FK in lockstep
 with the `sandboxes` table. The `audit_entries.actor_sandbox` column
-in migration 0002 is forward-declared the same way. **No Phase 1
+is forward-declared the same way (migration 0002 later added its FK). **No Phase 1
 table will ever require an `ALTER` for v2 multi-user runtime.**
 
 ### Canonical-JSON `parameters`

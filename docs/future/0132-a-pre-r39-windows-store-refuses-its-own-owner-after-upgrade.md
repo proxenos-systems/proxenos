@@ -19,9 +19,10 @@
 > (`docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt`, the control leg).
 > **Trigger:** the next Windows seat upgraded from a pre-`0abb56ee` build, or
 > any Windows packaging/installer work.
-> **Resolved:** 2026-10-07 — remedy 1: the refusal answers `unauthenticated`
-> and logs both identities; remedies 2–3 declined, since the shape is
-> pre-release only (the windows-store-upgrade PR).
+> **Resolved:** 2026-10-07 — PR #541, remedy 1: the refusal answers
+> `unauthenticated` and logs both identities; remedies 2–3 declined, since the
+> shape is pre-release only. Proven on mjolnir:
+> `docs/prds/gortyn/results/windows-store-upgrade.md`.
 
 The seat still works as a mesh peer, so the failure reads like a daemon bug
 rather than an identity mismatch. The log line says the case is unreachable,
@@ -60,3 +61,8 @@ re-key would add a permanent startup step and an audit kind to repair one
 archived pre-release store. A general way to rebind a store's owner to
 another OS account (a new account, a uid change, a store moved between
 machines) is separate work that would apply on every OS.
+
+On mjolnir (2026-10-08), the pre-R39 m74 store opened under PR #541's bundle,
+and its `"0"` owner was refused `unauthenticated`, with the WARN naming
+`stored=["{\"uid_or_sid\":\"0\"}"]` beside the presented SID. That is legs
+L1, L1b and L2 of `docs/prds/gortyn/results/windows-store-upgrade.md`.

@@ -10,7 +10,7 @@
 //! The canonical byte serialization that turns an entry into a hash input
 //! is documented in the [`hash`] module. It is permanent — changing it
 //! would invalidate every existing chain, including the genesis row
-//! pre-hashed into migration 0002. [`GENESIS_HASH`] is the SHA-256 of that
+//! pre-hashed into `0001_initial.sql`. [`GENESIS_HASH`] is the SHA-256 of that
 //! genesis row under the current format; the daemon refuses to start if
 //! the stored genesis row does not match.
 //!
@@ -40,7 +40,7 @@ pub const GENESIS_TIMESTAMP: &str = "1970-01-01T00:00:00Z";
 pub const GENESIS_EVENT_KIND: &str = "genesis";
 
 /// SHA-256 of the genesis row under the canonical byte serialization in
-/// [`hash`]. Mirrored by the hex literal in migration 0002
+/// [`hash`]. Mirrored by the hex literal in `0001_initial.sql`
 /// (`X'1b6b...c98b'`). If this constant and the migration literal diverge,
 /// the daemon will panic on startup.
 ///
@@ -1105,8 +1105,8 @@ mod tests {
         assert_eq!(
             computed, GENESIS_HASH,
             "GENESIS_HASH is out of sync with the current compute_entry_hash output. \
-             Either the hash format changed (update GENESIS_HASH *and* migration 0002's \
-             entry_hash hex literal, in lockstep) or GENESIS_HASH is wrong. \
+             Either the hash format changed (update GENESIS_HASH *and* 0001_initial.sql's \
+             genesis entry_hash hex literal, in lockstep) or GENESIS_HASH is wrong. \
              Computed: {:02x?}",
             computed
         );

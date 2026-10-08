@@ -136,7 +136,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   and `Store::open` heals ONLY a CRLF checkout's raw stamp (all or nothing).
 - The audit hash format (`compute_entry_hash`) is permanent — a new format
   means `audit_entries_v2`, never an edit to the function.
-- `GENESIS_HASH` ↔ the migration-0002 hex literal stay in lockstep.
+- `GENESIS_HASH` ↔ the genesis hex literal in `0001_initial.sql` stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
   total **60** (test `proto_audited_markers_match_registered_kinds`; the
   docs-cited count is CI-checked).
