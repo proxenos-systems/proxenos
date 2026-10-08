@@ -33,7 +33,7 @@ PUSH_LANES = ("app", "license", "ee")
 MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
 # May be skipped on that push, never failed or cancelled.
 MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "linux-app-build", "docs-tracker", "agent-hooks",
-                    "fuzz")
+                    "fuzz", "review-probe")
 PREFLIGHT_RUN = "needs.preflight.outputs.run == 'true'"
 SAVE_IF = "save-if: ${{ github.event_name != 'merge_group' }}"
 REPO = "proxenos-systems/proxenos"
