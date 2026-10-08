@@ -186,7 +186,11 @@ links here rather than carrying the detail inline.
   commit, model and effort — that comment, not a check colour, is the record
   that a head was reviewed. Every review reads a pinned diff, `git diff
   <base>..<sha>` in its own checkout (a whole-PR review's base is the merge
-  base GitHub computes for the PR), never the PR's live diff. A review is
+  base GitHub computes for the PR), never the PR's live diff. The skill
+  posts inline only to a PR target, and a range is not one to it, so the
+  system prompt names the PR the range belongs to and pins each comment to
+  the reviewed sha; findings it prints instead are counted in the status
+  comment's header beside the inline ones. A review is
   green only when its coverage is CERTIFIED from the session's own
   transcript: the Report step lists the changed files itself and requires
   each one's `diff --git` header in the output of a diff command the session
