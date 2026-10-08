@@ -31,6 +31,33 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
 - **Migrations are append-only.** Migrations under
   `crates/proxenos-store/migrations/` are append-only. Never edit a committed
   migration. Add a new one.
+- **A migration's recorded checksum never depends on line endings.** sqlx 0.8
+  records each applied migration's checksum as the SHA-384 of the embedded SQL
+  bytes and compares it exactly on every open. Before this rule, the hosted
+  Windows runner (autocrlf) embedded CRLF SQL, and the 0.29.0 Windows bundle's
+  stores and every LF build refused each other ("migration N was previously
+  applied but has been modified"); every Windows bundle since the producer
+  existed (2026-08-22) stamped the same way. So `Store::open` builds its
+  migrator with each checksum computed by sqlx's own `Migration::new` over the
+  SQL with every `\r` dropped (the SQL that runs is unchanged): the semantics of
+  sqlx 0.9's `[migrate] ignored-chars = ["\r"]`, so adopting that on an upgrade
+  changes no recorded checksum, and LF-stamped stores keep theirs. Before the
+  migrations run, a recorded checksum that is a CRLF checkout's raw hash is
+  healed to that value in one transaction, with one WARN; equality with the CRLF
+  form of the exact embedded SQL is the whole proof, so no version bound
+  applies. The heal is all or nothing, and an open the recorded rows already
+  condemn (a checksum that differs in another way, an applied version this build
+  does not embed, a failed migration) writes nothing; a pending migration that
+  fails after a heal leaves the heal committed. The transaction is deferred, so
+  an open with nothing to heal takes no write lock. The heal is one-way: every
+  Windows bundle built before this rule (releases through 0.29.0, pre-merge and
+  branch bundles) refuses a healed store. A healed store keeps CRLF in its
+  stored schema text (`sqlite_master.sql`): never compare schema text across
+  seats byte for byte. Dropping `\r` is safe only while no migration breaks a
+  line inside a string literal (a test pins it; write `char(10)` instead).
+  `.gitattributes` also pins `*.sql text eol=lf`, so the embedded bytes are the
+  same everywhere. Pinned by the `proxenos-store` unit tests and
+  `tests/integration/line_ending_checksum_{table,proptest}.rs`.
 - **Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2
   boundary.** The append-only invariant resets there. Future schema changes
   (Phase 4+) ship as new migrations on top of `0001_initial.sql`. Existing dev
