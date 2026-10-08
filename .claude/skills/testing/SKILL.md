@@ -241,6 +241,28 @@ Rules that keep the evidence honest:
   workspace lock and let `cargo metadata` prune) and commit it; `preflight`
   refuses a stale one.
 
+## iOS lane (Proxenos Root + its FFI)
+
+`ios/mesh-cert-ffi` is its own cargo workspace and `ios/ProxenosRoot` needs
+Xcode, so `scripts/gate.sh` builds neither; ci.yml's `ios` job does, when
+`ios/`, the two path crates, the root manifest or the toolchain change.
+
+```
+cd ios/mesh-cert-ffi && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+ios/tools/simulator-tests.sh [work-dir]          # the app's unit tests, every env-gated test armed
+```
+
+- **Judge by the counts, never the exit code.** The vector-conformance tests
+  are `.enabled(if: env…)`: environment reaches an app-hosted simulator test
+  only through the `.xctestrun`, and without it they SKIP while `xcodebuild`
+  prints `TEST SUCCEEDED`. The script fails unless every `@Test` in the
+  sources passed with zero skipped; a new env-gated test must be armed there.
+- **`build-ios.sh` builds `--locked`**: after a version bump or a new dependency
+  of the path crates, re-resolve `ios/mesh-cert-ffi/Cargo.lock` first
+  (`ios/README.md`).
+- On a Mac whose `xcode-select` points at the Command Line Tools, the script
+  sets `DEVELOPER_DIR` to `/Applications/Xcode.app` itself.
+
 ## Live sandbox / VM tests (mostly self-skipping)
 - Linux libcontainer tests self-skip without unprivileged user namespaces +
   cgroup v2. On Ubuntu CI:

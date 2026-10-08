@@ -1154,8 +1154,9 @@ fn epoch4_rekey_shape_stays_functional_under_v3() {
 // CryptoKit software P-256 key (the `se` builder driven by a software key:
 // the RawRoot pattern; custody is a self-attested claim and the fixture is a
 // conformance artifact, never a trust artifact). Platform drift detection
-// with no Swift in CI: payloads are byte-compared against Rust rebuilds over
-// the same inputs (mirrored from `SwiftFixture` in
+// on the Rust side alone (CI's `ios` lane runs the Swift suite, but these
+// fixtures are produced by hand): payloads are byte-compared against Rust
+// rebuilds over the same inputs (mirrored from `SwiftFixture` in
 // ios/ProxenosRoot/ProxenosRootTests), signatures checked by VERIFY —
 // CryptoKit software signing is randomized, so signatures are never
 // byte-comparable. The committed files carry the SIGNING BYTES verbatim

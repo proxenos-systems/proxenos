@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 //
-// The operator-run Swift suite (simulator, software P-256 keys — the
-// simulator has no Secure Enclave). Consumes the committed Rust golden
+// The Swift suite (simulator, software P-256 keys — the simulator has no
+// Secure Enclave; CI's `ios` lane runs it via ios/tools/simulator-tests.sh). Consumes the committed Rust golden
 // vectors both directions and PRODUCES the Swift fixture the Rust gate
 // test byte-compares and Production-verifies. v3 vectors since gortyn/1.1
 // (the mesh-cert format v3 bump: the canonical device-UUID grammar +
@@ -11,9 +11,9 @@
 // here).
 //
 // Vector/fixture paths come from the environment — from Xcode a scheme
-// test-action variable; from the CLI they must ride the .xctestrun (see
-// SubscribeBindTests.swift for the three-step invocation; a plain env or
-// TEST_RUNNER_-prefixed form does NOT reach the simulator test process):
+// test-action variable; from the CLI they must ride the .xctestrun
+// (ios/tools/simulator-tests.sh does it; a plain env or TEST_RUNNER_-prefixed
+// form does NOT reach the simulator test process):
 //   PROXENOS_VECTORS_DIR      crates/proxenos-mesh-cert/tests/vectors
 //   PROXENOS_FIXTURE_OUT_DIR  where produceSwiftFixture writes its files
 

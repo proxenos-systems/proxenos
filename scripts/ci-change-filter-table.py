@@ -33,6 +33,14 @@ LANES = {
              ".github/workflows/ci.yml", ".github/workflows/fuzz-explore.yml"],
     "review-probe": [".github/workflows/claude-code-review.yml", "tools/review/probe-permissions.py",
                      ".claude/settings.json", ".claude/skills/testing/SKILL.md", ".mcp.json"],
+    "ios": ["ios/mesh-cert-ffi/src/lib.rs", "ios/ProxenosRoot/ProxenosRootTests/IdentityTests.swift",
+            "ios/tools/simulator-tests.sh", "crates/proxenos-grants/src/lib.rs",
+            "crates/proxenos-mesh-cert/tests/vectors/root-pub.sec1",
+            "crates/proxenos-grants/tests/vectors/grant-approval-render-v1.json",
+            "Cargo.toml", "rust-toolchain.toml", ".cargo/config.toml",
+            "scripts/runner-bootstrap-assert-macos.sh", "scripts/ci-sweep-simulators.sh",
+            "scripts/ci-change-filter.sh",
+            ".github/workflows/ci.yml"],
 }
 
 FAKE_GIT = '''#!/usr/bin/env python3

@@ -33,7 +33,7 @@ PUSH_LANES = ("app", "license", "ee")
 MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
 # May be skipped on that push, never failed or cancelled.
 MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "linux-app-build", "docs-tracker", "agent-hooks",
-                    "fuzz", "review-probe")
+                    "fuzz", "review-probe", "ios")
 PREFLIGHT_RUN = "needs.preflight.outputs.run == 'true'"
 SAVE_IF = "save-if: ${{ github.event_name != 'merge_group' }}"
 REPO = "proxenos-systems/proxenos"
@@ -244,7 +244,7 @@ def verdict_rows(gate):
             print(f"    red on {mask}")
     check(f"verdict-push-skip-all-{2 ** len(MAY_SKIP_ON_PUSH)}-subsets-green", subsets_ok)
     every_skipped = {n: "skipped" for n in MAY_SKIP_ON_PUSH}
-    verdict_row("push-skip-seven-skipped-five-mandatory-green", True, needs_json(run="false", **every_skipped), "push")
+    verdict_row("push-skip-nine-skipped-five-mandatory-green", True, needs_json(run="false", **every_skipped), "push")
     for need in NEEDS:
         for bad in ("failure", "cancelled", "neutral"):
             verdict_row(f"push-skip-{need}-{bad}", False, needs_json(run="false", **{**every_skipped, need: bad}), "push")
