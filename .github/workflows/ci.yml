@@ -914,15 +914,19 @@ jobs:
     # plus growth; the self-hosted bound stays 45.
     timeout-minutes: ${{ vars.LINUX_APP_RUNNER && 45 || 75 }}
     steps:
-      - name: Free up runner disk
+      - name: Free up runner disk (in the background)
         # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
         # top of the workspace; reclaim the big preinstalled SDKs like the linux
         # job does. Hosted only: Ubuntu-image paths (the linux job's reasoning).
+        # In the BACKGROUND: run in line, the delete took 2.4 min median (4.7
+        # max, 12 PR runs to 2026-10-08) on the critical path, and nothing
+        # needs the space before the first cargo build. "Wait for the disk
+        # cleanup" joins it there and fails if the delete failed.
         if: runner.environment == 'github-hosted'
         run: |
           df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
+          ( sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            echo $? > "$RUNNER_TEMP/free-disk.rc" ) > "$RUNNER_TEMP/free-disk.log" 2>&1 &
       # Same trap as the linux job's checkout (ci.yml:90): both jobs share the
       # frigg-ci label and thus a per-instance _work checkout — default clean's
       # `git clean -ffdx` here would delete the linux job's warm in-tree
@@ -991,6 +995,15 @@ jobs:
           img="$RUNNER_TEMP/empty-base-image.tar.zst"
           touch "$img"
           echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Wait for the disk cleanup
+        if: runner.environment == 'github-hosted'
+        run: |
+          for _ in $(seq 900); do [ -f "$RUNNER_TEMP/free-disk.rc" ] && break; sleep 1; done
+          echo "waited ${SECONDS}s for the background delete"
+          cat "$RUNNER_TEMP/free-disk.log"
+          [ -f "$RUNNER_TEMP/free-disk.rc" ] || { echo "::error::the disk cleanup was still running after 15 min"; exit 1; }
+          df -h /
+          exit "$(cat "$RUNNER_TEMP/free-disk.rc")"
       - name: clippy (proxenos-app, desktop)
         run: scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
       - name: Install cargo-nextest
@@ -1034,15 +1047,19 @@ jobs:
     # plus growth; the self-hosted bound stays 45.
     timeout-minutes: ${{ vars.LINUX_APP_RUNNER && 45 || 75 }}
     steps:
-      - name: Free up runner disk
+      - name: Free up runner disk (in the background)
         # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
         # top of the workspace; reclaim the big preinstalled SDKs like the linux
         # job does. Hosted only: Ubuntu-image paths (the linux job's reasoning).
+        # In the BACKGROUND: run in line, the delete took 2.4 min median (4.7
+        # max, 12 PR runs to 2026-10-08) on the critical path, and nothing
+        # needs the space before the first cargo build. "Wait for the disk
+        # cleanup" joins it there and fails if the delete failed.
         if: runner.environment == 'github-hosted'
         run: |
           df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
+          ( sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            echo $? > "$RUNNER_TEMP/free-disk.rc" ) > "$RUNNER_TEMP/free-disk.log" 2>&1 &
       # Same trap as the linux job's checkout (ci.yml:90): both jobs share the
       # frigg-ci label and thus a per-instance _work checkout — default clean's
       # `git clean -ffdx` here would delete the linux job's warm in-tree
@@ -1114,6 +1131,15 @@ jobs:
           img="$RUNNER_TEMP/empty-base-image.tar.zst"
           touch "$img"
           echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Wait for the disk cleanup
+        if: runner.environment == 'github-hosted'
+        run: |
+          for _ in $(seq 900); do [ -f "$RUNNER_TEMP/free-disk.rc" ] && break; sleep 1; done
+          echo "waited ${SECONDS}s for the background delete"
+          cat "$RUNNER_TEMP/free-disk.log"
+          [ -f "$RUNNER_TEMP/free-disk.rc" ] || { echo "::error::the disk cleanup was still running after 15 min"; exit 1; }
+          df -h /
+          exit "$(cat "$RUNNER_TEMP/free-disk.rc")"
       - name: Build the AppImage
         # appimagetool is run extract-and-run so it needs no FUSE on the runner.
         # APPIMAGE_OUT stages the artifact at a workspace-relative path valid on
