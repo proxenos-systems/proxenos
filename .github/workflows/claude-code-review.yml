@@ -405,14 +405,17 @@ jobs:
       # Every request that reached the review gets exactly one status comment,
       # pass or fail, naming the commit, model and effort. That comment is the
       # per-head record: a check colour or a PR-wide comment count cannot say
-      # which head was reviewed. Success means the session concluded AND left
-      # something behind — an inline finding or a final message — and the
-      # comment carries that message, so a session that concluded without
-      # reviewing says so where it is read. Anything else is reported red;
-      # `review` is not a required check. This gate is the old "posted
-      # nothing" guard, per run instead of PR-wide; the mode that guard was
-      # built for, a background agent outliving the session, is also ruled out
-      # by CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1.
+      # which head was reviewed. Success is CERTIFIED coverage, read from the
+      # session's own record and never from its prose: the session concluded,
+      # and every file `git diff --name-only <base>..<sha>` lists — computed
+      # here, not by the session — had its `diff --git` header in a
+      # successful tool result (its `git diff` output, or its Read of the full
+      # output the CLI saved when that was too large to return inline).
+      # Anything else is red and names what was never read, and only a
+      # certified whole-PR or `delta` review writes the marker the next
+      # `delta` trusts. `review` is not a required check. The old "posted
+      # nothing" guard's failure mode, a background agent outliving the
+      # session, is also ruled out by CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1.
       - name: Report
         if: always()
         env:
@@ -442,21 +445,56 @@ jobs:
             --jq ".[] | select(.user.login == \"${BOT_LOGIN}\" and .created_at >= \"${STARTED}\") | .id" | wc -l | tr -d ' ')
           [ -n "$inline" ] || inline=0
 
+          git -c core.quotePath=false diff --name-only "${BASE}..${SHA}" > "$RUNNER_TEMP/expected.txt" 2>/dev/null || : > "$RUNNER_TEMP/expected.txt"
+          total=$(grep -c . "$RUNNER_TEMP/expected.txt" || true)
+          unseen=$(python3 - "$EXEC_FILE" "$RUNNER_TEMP/expected.txt" <<'PY'
+          import json, re, sys
+          expected = [l for l in open(sys.argv[2]).read().splitlines() if l]
+          try:
+              messages = json.load(open(sys.argv[1])) if sys.argv[1] else []
+          except (OSError, ValueError):
+              messages = []
+          header = re.compile(r"^(?:\s*\d+\t)?diff --git a/.+? b/(.+)$", re.M)
+          seen = set()
+          for m in messages:
+              msg = m.get("message") if isinstance(m, dict) else None
+              blocks = msg.get("content") if isinstance(msg, dict) else None
+              for b in blocks if isinstance(blocks, list) else []:
+                  if b.get("type") != "tool_result" or b.get("is_error"):
+                      continue
+                  body = b.get("content")
+                  if isinstance(body, list):
+                      body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
+                  seen.update(header.findall(str(body)))
+          print("\n".join(f for f in expected if f not in seen))
+          PY
+          )
+          [ "$total" -gt 0 ] || unseen="(could not list the changed files of ${BASE:0:7}..${SHA:0:7})"
+
           case "$KIND" in
             full) reviewed="\`${SHA:0:7}\` (the whole PR, from \`${BASE:0:7}\`)" ;;
             *) reviewed="\`${BASE:0:7}..${SHA:0:7}\` (the commits since \`${BASE:0:7}\`)" ;;
           esac
           what="${reviewed} · \`${used:-$MODEL}\` · effort \`${EFFORT}\` · ${inline} inline finding(s) · [run](${RUN_URL})"
           ok=0
-          if [ "$CONCLUSION" = success ] && { [ "$inline" -gt 0 ] || [ -n "$result" ]; }; then ok=1; fi
+          if [ "$CONCLUSION" = success ] && [ -z "$unseen" ]; then ok=1; fi
           {
             if [ "$ok" = 1 ]; then
               echo "**Claude review** of ${what}"
+              echo
+              echo "Coverage certified: the session read the diff of all ${total} changed file(s)."
               # Read by the next `/review delta` on this PR: everything up to
               # SHA has been reviewed — by this review, or for a `delta`, by
               # this one plus the review that recorded its base. An explicit
               # `<sha>..` review writes no marker.
               [ "$KIND" = explicit ] || echo "<!-- claude-review reviewed=${SHA} -->"
+            elif [ "$CONCLUSION" = success ]; then
+              n=$(printf '%s\n' "$unseen" | grep -c .)
+              echo "**Claude review incomplete** for ${what}"
+              echo
+              echo "The session concluded but never read the diff of ${n} of ${total} changed file(s), so this review certifies nothing and a later \`/review delta\` will not skip these commits:"
+              printf '%s\n' "$unseen" | head -n 20 | while IFS= read -r f; do echo "- \`${f}\`"; done
+              [ "$n" -le 20 ] || echo "- … and $((n - 20)) more"
             else
               echo "**Claude review did not complete** for ${what}"
               echo
@@ -473,6 +511,6 @@ jobs:
           } > "$RUNNER_TEMP/status.md"
           gh pr comment "$PR" --repo "$REPO" --body-file "$RUNNER_TEMP/status.md"
           if [ "$ok" != 1 ]; then
-            echo "::error::The review did not complete (conclusion='${CONCLUSION}', inline=${inline}, result empty=$([ -z "$result" ] && echo yes || echo no))."
+            echo "::error::Review not certified (conclusion='${CONCLUSION}'; changed files ${total:-0}, unread: $(printf '%s\n' "$unseen" | grep -c .))."
             exit 1
           fi
