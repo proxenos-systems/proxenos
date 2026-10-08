@@ -94,7 +94,7 @@ Phase 4 will extend peer verification to record the originating sandbox: when a 
 
 After peer verification, the client sends an `OpenSession` request. The daemon:
 
-1. Looks up the user record matching the verified peer (in v1, the single local user, created on first daemon startup if not present).
+1. Looks up the user record matching the verified peer (in v1, the single local user, created by the first connection if not present; see Initial-user creation).
 2. Creates a session row with a fresh UUID v4, the user ID, the client metadata from the request, the current timestamp, and a default expiry of 24 hours.
 3. Writes an audit entry: `session.opened`, with `actor_user`, `actor_session`, the client metadata.
 4. Returns an `OpenSessionResponse` containing the session ID, user ID, user handle, and role bindings.
@@ -103,7 +103,9 @@ After this, all client requests on the connection carry the session ID implicitl
 
 ### Initial-user creation
 
-On first daemon startup, the `users` table is empty. The daemon detects this, looks up the running OS user (UID + username on Unix; SID + username on Windows), creates a user row with that handle, binds the `LocalOs` auth method, and assigns the `owner` role binding. This is the only auto-creation path; subsequent startups load the existing user and refuse to auto-create a second one.
+The first connection to a store whose `users` table is empty creates the owner. The daemon takes the verified peer's identity (UID + username on Unix; SID + username on Windows), creates a user row with that handle, binds the `LocalOs` auth method, and assigns the `owner` role binding. The create-or-refuse decision runs under the store's write lock, so two first connections cannot both become owner. This is the only auto-creation path. A later connection by a different identity is refused (`AutoCreateRefused`, answered `unauthenticated`); it never creates a second user.
+
+> **As-built recast (2026-10-07).** This section originally said the daemon creates the owner "on first daemon startup" from "the running OS user". The implementation has always created it from the first connection's verified peer. Resolving the daemon's own identity at startup would let a root-run daemon claim the single-user slot (see `IdentityStore::seat_user`). Recast to the as-built at the operator's direction (PR #541); `docs/architecture/identity.md` has the detail.
 
 ## Data model
 
@@ -522,7 +524,7 @@ pub enum AuditError {
 | `session.opened` | `IdentityStore::open_session` succeeds | client_name, client_version, client_host |
 | `session.closed` | `IdentityStore::close_session` | close_reason |
 | `session.expired` | Background sweep finds expired session | — |
-| `user.created` | Initial user creation on first startup | uid_or_sid, username |
+| `user.created` | Initial user creation by the first connection | uid_or_sid, username |
 
 ## Implementation plan
 
