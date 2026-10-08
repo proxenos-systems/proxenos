@@ -2351,7 +2351,12 @@ async fn an_allowance_revoked_or_expired_while_queued_refuses_unspent() {
         ("expired", DenyReason::GrantExpired),
     ] {
         let rig = Rig::new(EnforcePosture::On);
-        rig.install(&[allowance("allow").uses(3).expires_in(2)]);
+        // Exactly 2 s from a whole second (future/0212's shape): no helper
+        // starts before the queue, so the ask classifies within milliseconds
+        // of the install, and the lapse is waited for, not slept past.
+        let window = 2;
+        next_second().await;
+        let anchor = rig.install(&[allowance("allow").uses(3).expires_in(window)]);
         let permit = rig.approvals.hold_sheet().await;
         let (a, line) = (sandbox(1), Rig::line());
         let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
@@ -2360,7 +2365,10 @@ async fn an_allowance_revoked_or_expired_while_queued_refuses_unspent() {
             "revoked" => {
                 rig.install(&[standing("unrelated").dest(OTHER_HOST_FP)]);
             }
-            _ => tokio::time::sleep(Duration::from_millis(2_600)).await,
+            _ => {
+                rig.until("the allowance to lapse", || now_s() >= anchor + window)
+                    .await;
+            }
         }
         drop(permit);
         assert_eq!(denied(&ask.await.unwrap()), reason, "{what}");

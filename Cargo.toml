@@ -151,16 +151,11 @@ url = "2"
 # idna maintainer's backend seam: `=1.1.0` selects the unicode-rs backend
 # (~2 small crates) instead — the pre-ICU4X UTS-46 behavior, sufficient for
 # our use (operator endpoint URLs + egress CONNECT hostnames).
-# The backend is also a PARITY contract: `canonical_endpoint_host` runs in the
-# seat (this lock) and in the composer (spikes/iroh-mesh's mesh-root, its own
-# lock), and a backend or Unicode data version that differs between the two
-# derives a host on one side that the other refuses (U+323B0, new in Unicode
-# 17: ICU4X accepts it, this backend's UTS 46 16.0 table does not). So the
-# manifest edge lives in proxenos-grants, which owns that function: workspace
-# inheritance carries `=1.1.0` into every graph that builds it, and
-# scripts/check-lockfiles.sh holds the rest of the url/IDNA stack in lockstep
-# with this lock. A lock-only `--precise` pin would silently float back on the
-# next `cargo update`. REVISIT: while this pin holds, a future idna that needs
+# The backend is also a parity contract between the seat and mesh-root, so the
+# manifest edge lives in proxenos-grants (docs/architecture/invariants.md
+# §"Build, image & versioning", the url/IDNA stack rule). A lock-only
+# `--precise` pin would silently float back on the next `cargo update`.
+# REVISIT: while this pin holds, a future idna that needs
 # idna_adapter ^1.2 is never selected; a dependent that requires one fails
 # resolution in every proxenos-grants graph at once — decide then between
 # dropping this pin (re-accepting ICU4X, in every such lock together) or

@@ -120,3 +120,19 @@ byte for byte.
 - The same measurement found the same defect class in another rig: the agent door's
   `an_unanswered_ask_times_out_and_its_notice_carries_the_timeout` (a 1.5 s ask window) missed
   `a helper to start` in 2 of 20 runs. It is fixed in its own commit in the same PR.
+
+**Review round** (the PR's `/review`, `claude-opus-5-5`, effort `high`):
+- **`an_allowance_revoked_or_expired_while_queued_refuses_unspent`:** it gets the same shape.
+  The install lands on a whole second, the window is exactly 2 s, and the test waits for the
+  lapse instead of sleeping 2.6 s. No helper starts before that queue, so 2 s is ample.
+  - Before the fix, installing at 0.9 s into a second and stalling 1.2 s made it fail:
+    `timed out waiting for queued … denied grant_expired`, run `20261008-032211Z-33387-000000`.
+  - After the fix, the same splice passes.
+- **The agent door's rig gets the same wait discipline:** a named 35 s deadline (its asks run
+  30 real seconds), and an assert that every ask it builds ends 3 s before its waits do.
+  - A 36 s ask trips the assert: run `20261008-032357Z-44449-000000`.
+  - A withheld request gives `timed out waiting for its sheet after 35.00 s … denials so far:
+    ["approval_timeout (waited Some(6002) ms)"]`: run `20261008-032411Z-45511-000000`.
+- **Declined: an injectable clock in `ask.rs`.** That is the test clock seam in the production
+  signing path the operator ruled against. The measured cost of the wall-clock windows is
+  about +4 s per test in CI (`a_lapse` 16.2 s, the stale-set test 11.5 s).

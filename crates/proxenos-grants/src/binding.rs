@@ -529,9 +529,8 @@ impl InferenceEgressBindingV1 {
 /// The compose-side twin of the daemon's `egress_endpoint_host`, which derives
 /// the seat's side of the equality from the registered `endpoint_url`. Both go
 /// through `url::Url`'s special host parser (an opaque host is re-derived
-/// through it, below), on one IDNA backend and data set (the `idna_adapter`
-/// edge in this crate's manifest, held in lockstep across every lock that
-/// builds it by `scripts/check-lockfiles.sh`), so everything the parser
+/// through it, below), on one IDNA backend and data set (the url/IDNA stack
+/// rule, `docs/architecture/invariants.md`), so everything the parser
 /// normalizes — IDNA to punycode, IPv4 forms to the dotted quad, IPv6
 /// compression — is normalized identically on both sides by construction.
 /// That parity is the whole point: a

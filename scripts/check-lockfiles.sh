@@ -29,12 +29,10 @@
 #     (clippy, check, tree): those rewrite a stale lock, and this would then
 #     read the rewritten one. gate.sh and CI's license job run it first.
 #   - Every other lock that builds proxenos-grants resolves Cargo.lock's
-#     url/IDNA stack (IDNA_STACK, below) crate for crate, version for version.
-#     canonical_endpoint_host runs in the seat (this workspace) and in the
-#     composer (spikes/iroh-mesh's mesh-root), and an IDNA backend or Unicode
-#     data version that differs between the two locks derives a host on one
-#     side that the other refuses. The idna_adapter edge in proxenos-grants
-#     pins the backend in every such graph; this holds the rest of the stack.
+#     url/IDNA stack (IDNA_STACK, below) within proxenos-grants' graph, crate
+#     for crate, version for version: the seat and mesh-root must derive the
+#     same endpoint host (docs/architecture/invariants.md, the url/IDNA stack
+#     rule).
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -57,30 +55,59 @@ skip_reason() {
 IDNA_STACK=' url percent-encoding idna idna_adapter idna_mapping unicode-normalization unicode-bidi unicode-joining-type '
 IDNA_INERT=' form_urlencoded serde serde_derive smallvec tinyvec utf8_iter '
 
-# A lock's stack as sorted "name version" lines, plus "UNCLASSIFIED <dep> under
-# <crate>" for each unclassified dependency of a stack crate.
+# The url/IDNA stack of proxenos-grants' graph in a lock: sorted "name
+# version" lines for every stack crate reachable from proxenos-grants through
+# the lock's dependency lists, plus "UNCLASSIFIED <dep> under <crate>" for
+# each unclassified dependency of one. Scoped to that graph, not the whole
+# file: a second version of a stack crate that only some other dependency
+# pulls in (sqlx's stringprep, say) is not what canonical_endpoint_host runs.
 idna_stack() {
   awk -v stack="$IDNA_STACK" -v inert="$IDNA_INERT" '
     function member(n) { return index(stack, " " n " ") || n ~ /^icu_/ }
-    function flush(  i, d) {
-      if (name != "" && member(name)) {
-        print name " " version
-        for (i = 1; i <= ndeps; i++) {
-          d = deps[i]
-          sub(/ .*/, "", d)
-          if (!member(d) && !index(inert, " " d " ")) print "UNCLASSIFIED " d " under " name
-        }
-      }
-      name = ""; version = ""; ndeps = 0; indeps = 0
+    function flush() {
+      if (name != "") { n++; nm[n] = name; vr[n] = version; dp[n] = deps; byname[name] = byname[name] " " n }
+      name = ""; version = ""; deps = ""; indeps = 0
+    }
+    # A dependency entry is "name" when the lock holds one version of it, or
+    # "name version [(source)]" when it holds several.
+    function resolve(dn, dv,   cs, cn, x) {
+      cn = split(byname[dn], cs, " ")
+      for (x = 1; x <= cn; x++) if (cs[x] != "" && (dv == "" || vr[cs[x]] == dv)) return cs[x]
+      return ""
     }
     /^\[\[package\]\]/ { flush(); next }
     /^name = /             { name = $3; gsub(/"/, "", name); next }
     /^version = /          { version = $3; gsub(/"/, "", version); next }
     /^dependencies = \[/   { indeps = 1; next }
     indeps && /^\]/        { indeps = 0; next }
-    indeps                 { d = $0; gsub(/^[ \t]*"|",?[ \t]*$/, "", d); deps[++ndeps] = d; next }
-    END                    { flush() }
-  ' "$1" | LC_ALL=C sort
+    indeps                 { d = $0; gsub(/^[ \t]*"|",?[ \t]*$/, "", d); deps = deps "|" d; next }
+    END {
+      flush()
+      head = 0; tail = 0
+      k = split(byname["proxenos-grants"], roots, " ")
+      for (x = 1; x <= k; x++) if (roots[x] != "") { q[++tail] = roots[x]; seen[roots[x]] = 1 }
+      while (head < tail) {
+        i = q[++head]
+        k = split(dp[i], ds, "|")
+        for (j = 1; j <= k; j++) {
+          if (ds[j] == "") continue
+          split(ds[j], parts, " ")
+          c = resolve(parts[1], parts[2])
+          if (c != "" && !(c in seen)) { seen[c] = 1; q[++tail] = c }
+        }
+      }
+      for (i in seen) {
+        if (!member(nm[i])) continue
+        print nm[i] " " vr[i]
+        k = split(dp[i], ds, "|")
+        for (j = 1; j <= k; j++) {
+          if (ds[j] == "") continue
+          split(ds[j], parts, " ")
+          if (!member(parts[1]) && !index(inert, " " parts[1] " ")) print "UNCLASSIFIED " parts[1] " under " nm[i]
+        }
+      }
+    }
+  ' "$1" | LC_ALL=C sort -u
 }
 
 list_locks() {
@@ -141,12 +168,15 @@ else
     if delta="$(diff <(grep -v '^UNCLASSIFIED ' <<<"$root_stack") <(printf '%s\n' "$lock_stack"))"; then
       printf 'OK    %s — builds proxenos-grants on the url/IDNA stack Cargo.lock does\n' "$lock"
     else
-      # The command per crate both locks carry at different versions; a crate
-      # only one side carries comes from the backend edge (re-resolve).
-      fix="$(awk 'NR == FNR { if ($1 != "UNCLASSIFIED") want[$1] = $2; next }
-                  ($1 in want) && want[$1] != $2 {
-                    printf "        cargo update --manifest-path %s -p %s@%s --precise %s\n", m, $1, $2, want[$1]
-                  }' m="$(dirname "$lock")/Cargo.toml" <(printf '%s\n' "$root_stack") <(printf '%s\n' "$lock_stack"))"
+      # The command per crate each graph holds exactly one version of, at
+      # different versions; anything else (a crate one side lacks, or holds
+      # twice) comes down to the backend edge: re-resolve.
+      fix="$(awk 'NR == FNR { w[$1] = ($1 in w) ? w[$1] "," $2 : $2; next }
+                  { h[$1] = ($1 in h) ? h[$1] "," $2 : $2 }
+                  END { for (c in h) if ((c in w) && w[c] != h[c] && w[c] !~ /,/ && h[c] !~ /,/)
+                          printf "        cargo update --manifest-path %s -p %s@%s --precise %s\n", m, c, h[c], w[c] }' \
+               m="$(dirname "$lock")/Cargo.toml" <(grep -v '^UNCLASSIFIED ' <<<"$root_stack") \
+               <(printf '%s\n' "$lock_stack") | LC_ALL=C sort)"
       printf 'FAIL  %s — builds proxenos-grants on a different url/IDNA stack (< Cargo.lock, > this lock):\n%s\n      align it with:\n%s\n' \
         "$lock" "$delta" "${fix:-        cargo metadata --format-version 1 --manifest-path $(dirname "$lock")/Cargo.toml >/dev/null   (re-resolve; the backend edge decides)}"
       failed=1
