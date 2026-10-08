@@ -3474,10 +3474,11 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   in `proxenos-grants` itself, so workspace inheritance carries the
   workspace's `=1.1.0` pin into every graph that builds it; and
   `scripts/check-lockfiles.sh` compares the closed `IDNA_STACK` list (plus any
-  `icu_*` crate), scoped to the packages reachable from `proxenos-grants`
-  through each lock's dependency lists, between `Cargo.lock` and every other
-  non-skipped lock that names `proxenos-grants`, and FAILs a dependency of a
-  stack crate that neither `IDNA_STACK` nor `IDNA_INERT` classifies. Why: until this rule the edge lived
+  `icu_*` crate), by name, version and source, within the graph cargo
+  resolves for `proxenos-grants` (`cargo tree --locked`, normal and build
+  edges only), between `Cargo.lock` and every other non-skipped lock that
+  names `proxenos-grants`, and FAILs a dependency of a stack crate that
+  neither `IDNA_STACK` nor `IDNA_INERT` classifies. Why: until this rule the edge lived
   in `proxenos-pools`, which only the workspace graph contains, so mesh-root
   and the iOS FFI shim resolved the ICU4X backend (Unicode 17 data) while the
   seat ran the unicode-rs one (a UTS 46 16.0 table) — mesh-root accepted

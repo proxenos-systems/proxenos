@@ -128,11 +128,37 @@ byte for byte.
   - Before the fix, installing at 0.9 s into a second and stalling 1.2 s made it fail:
     `timed out waiting for queued … denied grant_expired`, run `20261008-032211Z-33387-000000`.
   - After the fix, the same splice passes.
-- **The agent door's rig gets the same wait discipline:** a named 35 s deadline (its asks run
-  30 real seconds), and an assert that every ask it builds ends 3 s before its waits do.
+- **The agent door's rig: its `until` gets the same wait discipline.** That is a named 35 s
+  deadline (its asks run 30 real seconds), and an assert that every ask it builds ends 3 s
+  before an `until` does. Its other bounded waits are unchanged: `reply`/`exchange` wait 10 s
+  on the client socket, and `gone` polls 5 s for a kill. None of them missed in the 20
+  measured runs. (Corrected in review round 2; this line first said "the same wait
+  discipline" for the whole rig.)
   - A 36 s ask trips the assert: run `20261008-032357Z-44449-000000`.
   - A withheld request gives `timed out waiting for its sheet after 35.00 s … denials so far:
     ["approval_timeout (waited Some(6002) ms)"]`: run `20261008-032411Z-45511-000000`.
 - **Declined: an injectable clock in `ask.rs`.** That is the test clock seam in the production
   signing path the operator ruled against. The measured cost of the wall-clock windows is
   about +4 s per test in CI (`a_lapse` 16.2 s, the stale-set test 11.5 s).
+
+**Review round 2** (a local `/code-review high` of the round-1 fix delta, `b7f1874e..89b744d1`):
+- **The url/IDNA lockstep check reads cargo's resolved graph.** It uses `cargo tree --locked -p
+  proxenos-grants -e normal,build --target all`, where it used to hand-parse the lock. That fixed:
+  - a hint awk that printed no `cargo update` command under mawk, Debian's default awk;
+  - the walk counting grants' dev-dependencies on the workspace side only;
+  - a same-version fork from a `[patch]` passing as OK.
+
+  Proofs:
+  - The old hint printed nothing under mawk; the new one prints the command under busybox
+    awk, mawk and gawk alike.
+  - The root graph holds 51 dev-only lines with all edges, and 0 with normal and build.
+  - A spike `[patch]` of `url` to a path copy at 2.5.8 gave a false OK on the old script; the
+    new one FAILs, naming the source.
+  - A real version split (`unicode-bidi` 0.3.17 in the spike) FAILs with the exact
+    `--precise` command.
+- **The queued case's 2 s window** now cites its measurement: the `queued` wait took at most
+  13 ms (n=60) on the runner under the CI step's load.
+- Both rigs' timeout panics print the wait as a number, or `-`, instead of `Some(…)`.
+- **Declined:**
+  - Shortening the door rig's 35 s `WAIT`: it must outlast its 30 s asks.
+  - Sharing one `until` between the two rigs: the repo restates each test rig per module.

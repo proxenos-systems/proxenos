@@ -671,8 +671,13 @@ impl Rig {
                         Row::Allowed(r) => format!("{sandbox:?}: allowed {}", r.grant_id),
                         Row::Denied(r) => format!(
                             "{sandbox:?}: denied {} (approved {:?}, counted {:?}, factor {:?}, \
-                             waited {:?} ms)",
-                            r.reason, r.approved, r.counted, r.factor_kind, r.approval_wait_ms
+                             waited {} ms)",
+                            r.reason,
+                            r.approved,
+                            r.counted,
+                            r.factor_kind,
+                            r.approval_wait_ms
+                                .map_or("-".to_owned(), |ms| ms.to_string())
                         ),
                     })
                     .collect();
@@ -2353,7 +2358,10 @@ async fn an_allowance_revoked_or_expired_while_queued_refuses_unspent() {
         let rig = Rig::new(EnforcePosture::On);
         // Exactly 2 s from a whole second (future/0212's shape): no helper
         // starts before the queue, so the ask classifies within milliseconds
-        // of the install, and the lapse is waited for, not slept past.
+        // of the install (the `queued` wait measured at most 13 ms, n=60, on
+        // the self-hosted macOS runner under the CI step's load), and the
+        // lapse is waited for, not slept past. Both kinds align: the revoked
+        // case's allowance must also still be live when it classifies.
         let window = 2;
         next_second().await;
         let anchor = rig.install(&[allowance("allow").uses(3).expires_in(window)]);

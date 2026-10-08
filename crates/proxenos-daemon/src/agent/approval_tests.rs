@@ -54,12 +54,15 @@ const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 /// The approval timeout the door rows carry (config seconds, real seconds).
 const TIMEOUT_SECS: u32 = 30;
 
-/// How long a rig wait runs before it panics. As in the ask table's rig
-/// (future/0212): every wait is on a step the ask must take before its own
-/// bound, so [`approvals`] asserts each ask ends `WAIT_SLACK` before its
-/// waits do, and a wait that runs out means the ask ENDED without the step.
+/// How long a rig `until` runs before it panics. As in the ask table's rig
+/// (future/0212): each `until` waits on a step the ask must take before its
+/// own bound, so [`approvals`] asserts each ask ends `WAIT_SLACK` before an
+/// `until` does, and one that runs out means the ask ENDED without the step.
 /// The default ask here is 30 real seconds, hence 35 s; a pass never waits
-/// near it (a fresh helper's worst measured start is about 2 s).
+/// near it (a fresh helper's worst measured start is about 2 s). The rig's
+/// other bounded waits are not under this rule: `reply`/`exchange` wait 10 s
+/// on the client socket and `gone` polls 5 s for a kill (none missed in 20
+/// measured runs).
 const WAIT: std::time::Duration = std::time::Duration::from_secs(35);
 const WAIT_SLACK: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -624,7 +627,12 @@ impl Rig {
                     .denied()
                     .await
                     .into_iter()
-                    .map(|r| format!("{} (waited {:?} ms)", r.reason, r.approval_wait_ms))
+                    .map(|r| {
+                        let ms = r
+                            .approval_wait_ms
+                            .map_or("-".to_owned(), |ms| ms.to_string());
+                        format!("{} (waited {ms} ms)", r.reason)
+                    })
                     .collect();
                 panic!(
                     "timed out waiting for {what} after {:.2} s (deadline {} s); helpers \
