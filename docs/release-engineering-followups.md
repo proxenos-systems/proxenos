@@ -522,9 +522,12 @@ links here rather than carrying the detail inline.
   neither cargo entry or in both). From 2026-08-08 the ignore-all entry
   covered only `/`, so every other standalone lockfile quietly got PRs
   (#531/#532). Since 2026-10-08 the root, `ios/mesh-cert-ffi`,
-  `spikes/context-delta`, `spikes/iroh-mesh`, the seccomp-probe fixture
-  and `third_party/*` are excluded, and `ee/` and the broker fuzz package
-  get grouped security PRs. For the root: the two coexisting windows-crate
+  `spikes/context-delta`, `spikes/iroh-mesh` and `third_party/*` are
+  excluded, and `ee/`, the broker fuzz package and the seccomp-probe
+  fixture get grouped security PRs. The fixture qualifies because CI's
+  linux job sets `PROXENOS_REQUIRE_SECCOMP_PROBE`: a probe test that gives
+  up without running the probe (a failed build included) fails there
+  instead of skipping green. For the root: the two coexisting windows-crate
   generations (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges
   meta-stable — Dependabot and plain `cargo update` alike re-roll wmi's
   `windows-core` edge into a Windows-lane-only cold-cache compile break
