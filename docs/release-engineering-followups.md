@@ -176,89 +176,49 @@ links here rather than carrying the detail inline.
   signer-asserted — and one anchored commit vouches for every commit before it
   through the hash chain.
   See `docs/architecture/licensing-and-contribution.md`.
-- **Claude Code PR-review Action — billing confirmation (0.8.2; posting fix applied +
-  validated 2026-06-17)**: `.github/workflows/claude-code-review.yml` is
-  armed (the `CLAUDE_CODE_OAUTH_TOKEN` secret is set) and the review runs, but the
-  earlier "runs a full review, posts nothing" failure (#31 / #33 / #34) traced to
-  **three independent gaps**, now addressed in the workflow and **validated on PR
-  #35** (which doesn't edit the workflow; the action skips/401s PRs that touch it):
-  (1) the `code-review` plugin's command **stops before posting unless `--comment`
-  is on the prompt** (bare = terminal/log output only); (2) the action is
-  deny-by-default in non-interactive mode and does **not** honor the plugin's
-  frontmatter `allowed-tools` there, so the posting tools (`Bash(gh:*)` for
-  `gh pr comment` + the `mcp__github_inline_comment__create_inline_comment` MCP
-  tool) must be granted via `claude_args: --allowedTools` — which **replaces** the
-  toolset, so the list is the full review set and names the MCP tool explicitly;
-  (3) `issues: write` is required (`gh pr comment` → issue-comments API). Posting
-  via the plugin's own `--comment` also sidesteps upstream
-  **anthropics/claude-code-action#1087** (the action's result-capture returns empty
-  because the session's final turn is a `TodoWrite`; **OPEN** as of 2026-03-19 — if
-  it lands, the result-capture path works too, belt-and-suspenders). **Validation
-  result (PR #35, run 27662766355)**: the summary comment posted via `gh pr comment`
-  — posting CONFIRMED. Two loose ends: the *inline* path stayed unexercised (clean
-  branch → no high-confidence issues), and 14 residual non-comment tool denials
-  remain (they did NOT block posting) — both provable in one seeded-issue run with
-  `show_full_output` if wanted. **Billing (clarified 2026-06-17)**: the feared
-  June-15 change — a separate Agent-SDK/Action budget billed at API rates — was
-  **cancelled**, so Action usage draws from the owner's Max-plan usage (far more
-  headroom than API rates); ~$5.5/run is fine for now. Anthropic billing is in flux
-  — revisit if it changes again (the `@v1` pin + `claude_code_oauth_token` input
-  remain current). **Cost data point**: ~**$5.5/run, roughly flat** — PR #34 (~5k
-  lines) was $5.23 / 27 turns; PR #35 (~600 lines) was $5.54 / 26 turns (the smaller
-  PR cost *more*). The 4-parallel-agent opus fan-out dominates, so cost is **not**
-  diff-size-driven — trimming PR size won't help; to cut it, change the plugin's
-  model/agent-count, narrow the trigger, `paths-ignore` docs, or label-gate. No
-  conflict with the unarmed CLA bot (separate concurrency group).
-  **2026-07-05 regression + response**: the review posted NOTHING from the
-  PR #49 run (2026-07-03 09:39Z) through #56 — an unpinned upstream change
-  (action `@v1` moving tag / plugin marketplace HEAD); two modes observed
-  (a new plugin step-1 "automated PR" haiku-gate early exit, and full runs
-  with 12–28 unenumerated denials that never post). Fix on main: main-loop
-  model pinned `claude-opus-4-8`, an `--append-system-prompt` countering
-  the automated-PR skip, and `show_full_output: true` for denial
-  enumeration — the repo is private today, but **turn `show_full_output`
-  OFF (or accept public transcripts) at go-public**. Validation = the
-  first substantive PR run after the fix lands.
-  **2026-08-13 — the workflow-validation trap, now fail-loud**: the
-  parenthetical above ("the action skips/401s PRs that touch it") is a
-  hard rule, not an aside. An edit to the trigger committed on a feature
-  branch (`e8ef198`) put that branch's copy of the workflow out of sync
-  with `main`, and the action's anti-tampering gate — *"the workflow file
-  must … have identical content to the version on the repository's
-  default branch"* — then skips the run **by exiting green**. **NEVER
-  carry an edit to `claude-code-review.yml` inside a PR you want
-  reviewed**; it can only take effect from `main`. Response: the trigger
-  fix (`ready_for_review`, so a draft marked ready is actually reviewed)
-  landed on `main` on its own, plus a guard step asserting
-  `steps.claude.outputs.conclusion == 'success'` — a review that never
-  executed now reports RED instead of passing for a clean one. `review`
-  is not a required check, so the guard never blocks a merge.
-  **2026-08-13 (second) — the async-subagent abandonment mode**: a THIRD
-  way to go green having reviewed nothing, and the first two guards miss
-  it because the session really did end cleanly. The orchestrator fans
-  out its bug agents asynchronously, then ends its turn to wait for them
-  (`result`: *"The final bug agent is still working. I'll wait for its
-  notification…"*, `terminal_reason: completed`, action exits 0). That is
-  correct interactive behaviour — the user's next turn resumes the
-  session — but in CI there is no next turn, so the review is discarded
-  before the plugin's validate/post steps. Seen on #62 (2026-07-09) and
-  #210 (2026-08-13), both ~4 min and ~$0.8 rather than the usual ~$5.5,
-  because it quits before the finalize phase. Intermittent, not a
-  regression: #197 and #198 posted normally the same evening. Response:
-  the `--append-system-prompt` now states that the run is
-  non-interactive and that subagents must be synchronous, plus a second
-  guard step asserting a `claude[bot]` comment exists on the PR — a
-  review that finishes ALWAYS posts (step 7 posts "No issues found" even
-  when clean), so zero comments means it did not finish. **A rerun is
-  worth exactly one try, not more**: it re-passes the plugin's
-  already-commented gate (nothing was posted), and that recovered #62 in
-  July — but on #210 two consecutive attempts hit the same wall (247s
-  then 137s, the second ending *"The review agents are running in the
-  background… Waiting for those results before proceeding to
-  validation"*), so on some PRs the mode is reproducible rather than a
-  coin flip. The prompt change is the actual lever. **Fastest diagnostic
-  for any silent review: the `result` field**, not the check colour —
-  `gh run view <id> --log | grep -A3 '"result":'`.
+- **Claude Code PR review — on demand, maintainer-only (rewritten
+  2026-10-07)**: `.github/workflows/claude-code-review.yml` runs ONLY when
+  someone with write access comments `/review [effort] [model]` on a PR
+  (`/review help` prints usage); nothing runs on a push. It runs Claude
+  Code's built-in `/code-review` skill on the PR head the request resolved
+  to, authenticated by the `CLAUDE_CODE_OAUTH_TOKEN` subscription token, and
+  leaves inline findings plus ONE status comment per request naming the
+  commit, model and effort — that comment, not a check colour, is the record
+  that a head was reviewed. The default model is `claude-opus-5-5`, pinned
+  rather than the `opus` alias: the alias resolves on the CLI the action pin
+  bundles, so a pin bump would move it silently. The repo variable
+  `CLAUDE_REVIEW_MODEL` moves the default without a PR; per request, any
+  alias or `claude-…` ID runs the whole review, subagents included.
+  **Go-public posture, already in place**: the action is SHA-pinned
+  (`v1.0.245`, past the GHSA-8q5r `.mcp.json` fix); `show_full_output`
+  follows `github.event.repository.private`, so transcripts stop reaching the
+  world-readable logs at the flip with no edit; comments post through the job
+  token (contents read, PR + issue write — the prompt-injection ceiling);
+  Claude gets read-only tools and read-only `gh`/`git` subcommands, hooks
+  disabled, the OAuth token scrubbed from subprocess environments, and `.git/`
+  unreadable. A maintainer's `/review` on a fork PR runs on the fork's head
+  with secrets present, which is sound only while nothing in the job
+  EXECUTES a file the PR supplies — never add a build, test or
+  package-manager command to its `--allowedTools`. **What it replaced, and
+  why**: the automatic `pull_request` review on the upstream `code-review`
+  plugin went green without reviewing in four documented ways — the action's
+  anti-tamper skip on any PR editing the workflow (#197), the plugin's draft
+  gate, async subagents outliving the session (#62, #210), and the plugin's
+  "Claude has already commented" gate, which skipped every push after a PR's
+  first review. Each is gone by construction: an `issue_comment` run always
+  uses main's copy of the workflow (so the old "never edit this file in a PR
+  you want reviewed" rule is retired — an edit simply takes effect once it is
+  on main), the built-in skill has no eligibility gate, and
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` keeps every subagent in the
+  foreground. The plugin is all-rights-reserved, so it could never have been
+  vendored and fixed in this repository. **Billing**: Max-plan usage through
+  the OAuth token, not API rates (confirmed 2026-06-17; Anthropic billing is
+  in flux — revisit if it changes). The plugin cost ~$5.5 per run, flat, on
+  every push; on demand, a review is spent only when asked for.
+  **Diagnosing a failed review**: the status comment says "did not complete"
+  and links the run, whose `result` field states why the session stopped —
+  `gh run view <id> --log | grep -A3 '"result":'`. The full history of the
+  automatic era is in `git log -- .github/workflows/claude-code-review.yml`.
 - **`ci.yml` `preflight` — KEPT through the merge queue (was THROWAWAY)**: the
   plan to delete it with the `push: main` trigger at go-public is withdrawn.
   `ci.yml` is queue-ready (`merge_group` trigger; `ci-gate`, the one job a

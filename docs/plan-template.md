@@ -147,8 +147,8 @@ whole class of defects:
   `pull_request` trigger is the only thing that runs the Windows lane, and a
   `cfg`-gated item referenced from a shared file (`control_host.rs`,
   `codec.rs`, a `mod.rs`) compiles on macOS AND Linux (both `unix`) and fails
-  only there. A draft costs nothing (the review lane skips drafts) and puts
-  every lane on every push. gortyn/3.3 held the draft back for three sessions
+  only there. A draft costs nothing (the Claude review runs only when a
+  maintainer asks for it) and puts every lane on every push. gortyn/3.3 held the draft back for three sessions
   and paid two fix + re-collection rounds (~15 min each) for a break the first
   push would have shown in five.
 - **An evidence record is collected only on a tree CI has already accepted.**

@@ -26,15 +26,15 @@
 # a sub-PR merge, while its evidence run was being waited for.
 #
 # NEW COMMENTS count as state changes too. Several things that report on a PR
-# here do it by commenting rather than by a check: the Claude review lane
-# posts its findings as a comment, and a review that says "no issues found"
-# and one that lists three defects are the same green check. Watching only
-# checks means reading the verdict and missing the content.
+# here do it by commenting rather than by a check: the Claude review (run by a
+# maintainer's `/review` comment) has no check on the PR at all — its findings
+# and its verdict are comments. Watching only checks means missing the
+# content.
 #
 # There are THREE comment sources, and a finding can live in any of them: a
 # top-level comment (issues/<n>/comments), an INLINE review comment on a line
 # of the diff (pulls/<n>/comments), and a review's own body
-# (pulls/<n>/reviews). The Claude review lane files a line-level finding as a
+# (pulls/<n>/reviews). The Claude review files a line-level finding as a
 # review whose body is EMPTY plus one inline comment, so a watcher reading
 # only top-level comments (`gh pr view --json comments`, this script's first
 # version) sees nothing at all — which is how PR #395's finding went unseen.
