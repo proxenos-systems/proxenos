@@ -53,6 +53,39 @@ const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
 const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 /// The approval timeout the door rows carry (config seconds, real seconds).
 const TIMEOUT_SECS: u32 = 30;
+
+/// How long a rig `until` runs before it panics. As in the ask table's rig
+/// (future/0212): each `until` waits on a step the ask must take before its
+/// own bound, so [`approvals`] asserts each ask ends `WAIT_SLACK` before an
+/// `until` does, and one that runs out means the ask ENDED without the step.
+/// The default ask here is 30 real seconds, hence 35 s; a pass never waits
+/// near it (a fresh helper's worst measured start is about 2 s). The rig's
+/// other bounded waits are not under this rule: `reply`/`exchange` wait 10 s
+/// on the client socket and `gone` polls 5 s for a kill (none missed in 20
+/// measured runs).
+const WAIT: std::time::Duration = std::time::Duration::from_secs(35);
+const WAIT_SLACK: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The door's approvals: `timeout_secs` "seconds" of `second` each, held
+/// inside the rig's [`WAIT`].
+fn approvals(
+    timeout_secs: u32,
+    second: std::time::Duration,
+    helper: Option<std::path::PathBuf>,
+    factors: std::path::PathBuf,
+) -> Arc<Approvals> {
+    assert!(
+        second * timeout_secs + WAIT_SLACK <= WAIT,
+        "a rig's ask ({timeout_secs} x {second:?}) must end WAIT_SLACK before its waits do"
+    );
+    Arc::new(Approvals::scaled(
+        timeout_secs,
+        helper,
+        factors,
+        rustix::process::geteuid().as_raw(),
+        second,
+    ))
+}
 const ASKABLE: &str =
     "proxenos: some uses may need human approval; why: /run/proxenos/agent-refusal";
 const UNAVAILABLE: &str =
@@ -312,13 +345,12 @@ impl Rig {
             upstream: Some(dir.path().join("upstream.sock")),
             mesh_configured: false,
             plane,
-            approvals: Arc::new(Approvals::scaled(
+            approvals: approvals(
                 TIMEOUT_SECS,
+                std::time::Duration::from_secs(1),
                 helper,
                 factors,
-                rustix::process::geteuid().as_raw(),
-                std::time::Duration::from_secs(1),
-            )),
+            ),
             sheets: Arc::new(SheetSources::new(
                 proxenos_sandbox::SandboxStore::new(store.pool().clone()),
                 Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
@@ -580,14 +612,38 @@ impl Rig {
         self.lines("sheets")
     }
 
+    /// Poll `done` until it holds, or panic at [`WAIT`] naming the wait, the
+    /// time it ran and what the ask had recorded by then.
     async fn until(&self, what: &str, mut done: impl FnMut() -> bool) {
-        for _ in 0..1000 {
+        let start = std::time::Instant::now();
+        loop {
+            // Checked before the deadline: a step landing at the deadline counts.
             if done() {
                 return;
             }
+            let waited = start.elapsed();
+            if waited >= WAIT {
+                let denied: Vec<String> = self
+                    .denied()
+                    .await
+                    .into_iter()
+                    .map(|r| {
+                        let ms = r
+                            .approval_wait_ms
+                            .map_or("-".to_owned(), |ms| ms.to_string());
+                        format!("{} (waited {ms} ms)", r.reason)
+                    })
+                    .collect();
+                panic!(
+                    "timed out waiting for {what} after {:.2} s (deadline {} s); helpers \
+                     started: {:?}; denials so far: {denied:?}",
+                    waited.as_secs_f64(),
+                    WAIT.as_secs(),
+                    self.started()
+                );
+            }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        panic!("timed out waiting for {what}");
     }
 
     /// The `n`-th helper's pid, once it is showing its sheet (its request
@@ -1224,17 +1280,21 @@ async fn eof_just_after_an_ok_is_an_approval_and_closes_eof() {
 /// An ask nobody answers ends `approval_timeout` inside its bound, and its
 /// notice — on disk when the refusal is read (Q07) — carries the effective
 /// timeout its row records (6.2's slot: `timeout_secs=<n>`, never `-`, for
-/// an ask). Scaled: 15 "seconds" of 100 ms; the rows keep the config value.
+/// an ask). Scaled: 15 "seconds" of 400 ms; the rows keep the config value.
+/// The 6 s bound covers the helper's start as well as the sheet: a freshly
+/// written puppet's first exec takes up to about 2 s on the self-hosted macOS
+/// runner, and at 100 ms "seconds" (a 1.5 s bound) the ask killed the helper
+/// before it wrote `started` in 2 of 20 measured runs (future/0212's
+/// measurement).
 #[tokio::test]
 async fn an_unanswered_ask_times_out_and_its_notice_carries_the_timeout() {
     let mut rig = Rig::new(EnforcePosture::On, AgentApproval::Prompt, Factor::Enrolled).await;
-    Arc::get_mut(&mut rig.broker).unwrap().approvals = Arc::new(Approvals::scaled(
+    Arc::get_mut(&mut rig.broker).unwrap().approvals = approvals(
         15,
+        std::time::Duration::from_millis(400),
         Some(rig.dir.path().join("proxenos-approval")),
         rig.dir.path().join("factors"),
-        rustix::process::geteuid().as_raw(),
-        std::time::Duration::from_millis(100),
-    ));
+    );
     rig.install(1, &[allowance("allowance-1", &[1], USERAUTH)]);
     let (mut client, stop, task) = rig.connect();
     rig.bind(&mut client).await;

@@ -23,11 +23,6 @@ time.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 url.workspace = true
-# Not imported by any module: the manifest edge that makes the workspace's
-# `idna_adapter = "=1.1.0"` unicode-rs-backend pin durable (see the
-# workspace-manifest comment). Lives here because this crate is the original
-# direct `url` user.
-idna_adapter.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

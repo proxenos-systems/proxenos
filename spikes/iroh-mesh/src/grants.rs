@@ -908,6 +908,19 @@ mod tests {
             underivable.contains("no host is derivable"),
             "{underivable}"
         );
+
+        // U+323B0 (CJK Ext J) is new in Unicode 17; the seat's UTS 46 table is
+        // 16.0 and refuses it, so its canonical form exists only where the
+        // IDNA backend carries newer data. A composer that accepts it signs a
+        // host the seat can never derive. This arm and the `xn--031o` rows in
+        // `endpoint_host_table` flip together if the backend pin ever moves.
+        let mut record = egress_record("g");
+        record["binding"]["provider_scopes"][0]["endpoint_host"] = json!("xn--031o.example");
+        let newer_than_the_seat = parse_err(&json!({ "records": [record] }));
+        assert!(
+            newer_than_the_seat.contains("no host is derivable"),
+            "{newer_than_the_seat}"
+        );
     }
 
     fn egress_row(id: &str, expires_at: u64, use_count: Option<u32>) -> GrantRecordRow {

@@ -528,9 +528,12 @@ impl InferenceEgressBindingV1 {
 ///
 /// The compose-side twin of the daemon's `egress_endpoint_host`, which derives
 /// the seat's side of the equality from the registered `endpoint_url`. Both go
-/// through `url::Url`, so everything the parser normalizes — IDNA to punycode,
-/// IPv4 forms to the dotted quad, IPv6 compression — is normalized identically
-/// on both sides by construction. That parity is the whole point: a
+/// through `url::Url`'s special host parser (an opaque host is re-derived
+/// through it, below), on one IDNA backend and data set (the url/IDNA stack
+/// rule, `docs/architecture/invariants.md`), so everything the parser
+/// normalizes — IDNA to punycode, IPv4 forms to the dotted quad, IPv6
+/// compression — is normalized identically on both sides by construction.
+/// That parity is the whole point: a
 /// one-character disagreement between the composed binding and the seat's
 /// derivation is a silent, total hosted-inference outage that renders as a
 /// perfectly correct grant on every screen that shows it.
@@ -540,10 +543,13 @@ impl InferenceEgressBindingV1 {
 /// suggestion is always a fixpoint of this function, so one correction ends
 /// the loop.
 ///
-/// Unlike the daemon twin's, the lowercase arm here is load-bearing, not
-/// documented-redundant: an input carrying a non-special scheme keeps its
-/// host's case through the parser (an opaque host), and only rule 2 restores
-/// the canonical form.
+/// Rule 2's explicit lowercase is REDUNDANT and kept deliberately, as in the
+/// daemon twin: every output is the special host parser's, which case-folds
+/// (IDNA mapping, IPv4/IPv6 serialization). Until future/0211 it was
+/// load-bearing, because an opaque host kept its case through the parser;
+/// that host is now re-derived instead. Dropping it would leave a rule this
+/// doc states resting on a third-party normalization alone, so a splice
+/// removing it survives — documented here, enforced upstream.
 pub fn canonical_endpoint_host(input: &str) -> Option<String> {
     // A bare or bracketed IPv6 literal without a port. `url::Url` refuses the
     // bracketless form outright, so it is detected directly — but the URL
@@ -569,6 +575,18 @@ pub fn canonical_endpoint_host(input: &str) -> Option<String> {
     };
     let url = url::Url::parse(url_input).ok()?;
     let host = url.host_str()?;
+    // A non-special scheme's host is OPAQUE to the parser: kept percent-encoded,
+    // with no IDNA, no IPv4 parse and no case folding, so its text is not what
+    // the bare form of the same host derives — `a://¡` would suggest `%c2%a1`,
+    // whose own canonical form is `xn--7a` (future/0211). Re-deriving it through
+    // the authority arm gives every output one normalization, so every output
+    // is a fixpoint. Verbatim, never percent-decoded first: the special parser
+    // decodes once inside the host context, while a pre-decode would re-split
+    // the authority (`a://evil%40good` would become host `good`). One level
+    // deep: an opaque or bracketed-IPv6 host never contains `://`.
+    if !url.is_special() {
+        return canonical_endpoint_host(host);
+    }
     Some(
         host.trim_start_matches('[')
             .trim_end_matches(']')

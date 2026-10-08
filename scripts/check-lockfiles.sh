@@ -28,6 +28,11 @@
 #   - Run it BEFORE any cargo command that resolves without `--locked`
 #     (clippy, check, tree): those rewrite a stale lock, and this would then
 #     read the rewritten one. gate.sh and CI's license job run it first.
+#   - Every other lock that builds proxenos-grants resolves Cargo.lock's
+#     url/IDNA stack (IDNA_STACK, below) within the graph cargo resolves for
+#     proxenos-grants, crate for crate, version for version, source for
+#     source: the seat and mesh-root must derive the same endpoint host
+#     (docs/architecture/invariants.md, the url/IDNA stack rule).
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -41,6 +46,40 @@ skip_reason() {
       echo "vendored upstream tree, built only through the root [patch.crates-io]; its lock is upstream's (check-third-party-drift.sh holds the tree)" ;;
     *) return 1 ;;
   esac
+}
+
+# The url/IDNA stack: the crates whose code or Unicode data decide which host
+# canonical_endpoint_host derives (ICU4X's icu_* crates join it by prefix, in
+# case a lock ever selects that backend). A dependency of a stack crate that is
+# in neither list FAILs until it is classified here.
+IDNA_STACK=' url percent-encoding idna idna_adapter idna_mapping unicode-normalization unicode-bidi unicode-joining-type '
+IDNA_INERT=' form_urlencoded serde serde_derive smallvec tinyvec utf8_iter '
+
+# The url/IDNA stack of proxenos-grants as cargo resolves it from the lock in
+# directory $1: sorted "name vX.Y.Z[ (source)]" lines for every stack crate
+# reachable from proxenos-grants through normal and build edges, plus
+# "UNCLASSIFIED <dep> under <crate>" for each dependency of one that neither
+# list names. Cargo's own graph (`cargo tree --locked`), not a reparse of the
+# lock: dev edges count nowhere (a workspace member's lock records its
+# dev-dependencies, a path dependency's does not), a second version that only
+# some other dependency pulls in is not in it, and a source other than the
+# registry (a [patch] fork at the same version) shows on the line.
+idna_stack() {
+  cargo tree --locked --manifest-path "$1/Cargo.toml" -p proxenos-grants \
+      -e normal,build --target all --prefix depth --format '{p}' 2>"$errf" |
+    awk -v stack="$IDNA_STACK" -v inert="$IDNA_INERT" '
+      function member(n) { return index(stack, " " n " ") || n ~ /^icu_/ }
+      {
+        match($0, /^[0-9]+/)
+        d = substr($0, 1, RLENGTH) + 0
+        pkg = substr($0, RLENGTH + 1)
+        sub(/ \(\*\)$/, "", pkg)
+        split(pkg, f, " ")
+        at[d] = f[1]
+        if (member(f[1])) print pkg
+        if (d > 0 && member(at[d - 1]) && !member(f[1]) && !index(inert, " " f[1] " "))
+          print "UNCLASSIFIED " f[1] " under " at[d - 1]
+      }' | LC_ALL=C sort -u
 }
 
 list_locks() {
@@ -82,6 +121,51 @@ while IFS= read -r lock; do
     failed=1
   fi
 done < <(list_locks)
+
+if ! root_stack="$(idna_stack .)"; then
+  printf 'FAIL  Cargo.lock — cargo tree cannot resolve proxenos-grants'"'"' graph:\n%s\n' "$(head -8 "$errf")"
+  failed=1
+elif ! grep -q '^idna_adapter ' <<<"$root_stack"; then
+  echo "FAIL  Cargo.lock — no idna_adapter in its url/IDNA stack: nothing to hold the other locks to"
+  failed=1
+elif grep -q '^UNCLASSIFIED ' <<<"$root_stack"; then
+  printf 'FAIL  Cargo.lock — a url/IDNA stack crate has a dependency neither IDNA_STACK nor IDNA_INERT names (classify it in %s):\n%s\n' \
+    "$0" "$(grep '^UNCLASSIFIED ' <<<"$root_stack")"
+  failed=1
+else
+  while IFS= read -r lock; do
+    [ "$lock" = Cargo.lock ] && continue
+    skip_reason "$lock" >/dev/null && continue
+    grep -qx 'name = "proxenos-grants"' "$lock" || continue
+    dir="$(dirname "$lock")"
+    # Versions and sources only: which dependencies are classified is the
+    # root's check.
+    if ! lock_stack="$(idna_stack "$dir")"; then
+      printf 'FAIL  %s — cargo tree cannot resolve proxenos-grants'"'"' graph:\n%s\n' "$lock" "$(head -8 "$errf")"
+      failed=1
+      continue
+    fi
+    lock_stack="$(grep -v '^UNCLASSIFIED ' <<<"$lock_stack")"
+    if delta="$(diff <(grep -v '^UNCLASSIFIED ' <<<"$root_stack") <(printf '%s\n' "$lock_stack"))"; then
+      printf 'OK    %s — builds proxenos-grants on the url/IDNA stack Cargo.lock does\n' "$lock"
+    else
+      # The command per crate each graph holds exactly one version of, at
+      # different versions; anything else (a crate one side lacks or holds
+      # twice, a different source) comes down to the edge: re-resolve. The
+      # maps are built with if/else, never `a[k] = (k in a) ? … : …`, whose
+      # evaluation order mawk and busybox awk reverse.
+      fix="$(awk 'NR == FNR { if ($1 in w) w[$1] = w[$1] "," $2; else w[$1] = $2; next }
+                  { if ($1 in h) h[$1] = h[$1] "," $2; else h[$1] = $2 }
+                  END { for (c in h) if ((c in w) && w[c] != h[c] && w[c] !~ /,/ && h[c] !~ /,/)
+                          printf "        cargo update --manifest-path %s -p %s@%s --precise %s\n", m, c, substr(h[c], 2), substr(w[c], 2) }' \
+               m="$dir/Cargo.toml" <(grep -v '^UNCLASSIFIED ' <<<"$root_stack") \
+               <(printf '%s\n' "$lock_stack") | LC_ALL=C sort)"
+      printf 'FAIL  %s — builds proxenos-grants on a different url/IDNA stack (< Cargo.lock, > this lock):\n%s\n      align it with:\n%s\n' \
+        "$lock" "$delta" "${fix:-        cargo metadata --format-version 1 --manifest-path $dir/Cargo.toml >/dev/null   (re-resolve: a crate one side lacks comes from the idna_adapter edge; a different source, from a [patch] or a git or path dependency)}"
+      failed=1
+    fi
+  done < <(list_locks)
+fi
 
 if [ "$checked" -eq 0 ]; then
   echo "FAIL  found no Cargo.lock to check"
