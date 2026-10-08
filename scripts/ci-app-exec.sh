@@ -78,7 +78,7 @@ envargs=(
     -e "CARGO_TARGET_DIR=${TARGET}"
     -e PROXENOS_PREBUILT_BASE_IMAGE=/opt/proxenos/empty-base-image.tar.zst
 )
-for v in RUSTDOCFLAGS APPIMAGE_EXTRACT_AND_RUN APPIMAGE_OUT VITE_PROXENOS_CRITIC; do
+for v in RUSTDOCFLAGS APPIMAGE_EXTRACT_AND_RUN APPIMAGE_OUT VITE_PROXENOS_CRITIC PROXENOS_APPIMAGE_UNOPTIMIZED; do
     if [[ -n "${!v:-}" ]]; then
         envargs+=(-e "${v}=${!v}")
     fi

@@ -270,9 +270,14 @@ right vehicle for *this* app even on a Flatpak-first distro.
   **empty base-image hatch** (`PROXENOS_PREBUILT_BASE_IMAGE` → an empty file)
   so `proxd` links without podman/musl — the jobs prove the desktop compile +
   the bundle structure, not the sandbox runtime (the real base image is a
-  devbox/release concern, mirroring the `macos` job's guest-image hatch). The
-  cheap `linux` `--workspace` job and the `app` (frontend/ts-rs) job are
-  untouched.
+  devbox/release concern, mirroring the `macos` job's guest-image hatch). On a
+  `pull_request` run the AppImage is built **unoptimized**: the workspace
+  crates at opt-level 0, every dependency as optimized as main builds it
+  (`PROXENOS_APPIMAGE_UNOPTIMIZED=1`; the script carries the measurements).
+  The artifact is then `proxenos-appimage-unoptimized` and the run summary
+  says so; a push to main, the merge queue and `release.yml` build it fully
+  optimized as `proxenos-appimage`. The cheap `linux` `--workspace` job and
+  the `app` (frontend/ts-rs) job are untouched.
 - **`release.yml`** gains a Linux AppImage build + a `latest.json` merge step,
   authored alongside the pending-secrets macOS path.
 

@@ -1145,14 +1145,29 @@ jobs:
         # APPIMAGE_OUT stages the artifact at a workspace-relative path valid on
         # both runner environments (the container's target dir is a cache mount
         # outside the workspace — target/... would be empty on the host there).
+        #
+        # A pull_request run builds it UNOPTIMIZED: the workspace crates at
+        # opt-level 0, every dependency exactly as optimized as main builds it,
+        # so main's dependency cache still hits (build-app-appimage-linux.sh
+        # has the measurements). A PR check proves
+        # the app compiles, bundles and repacks; it does not ship. A push to
+        # main, the merge queue and release.yml build fully optimized. The
+        # artifact name and the run summary say which one a run produced.
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           APPIMAGE_OUT: ${{ github.workspace }}/appimage-out
-        run: scripts/ci-app-exec.sh scripts/build-app-appimage-linux.sh
+          PROXENOS_APPIMAGE_UNOPTIMIZED: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+        run: |
+          scripts/ci-app-exec.sh scripts/build-app-appimage-linux.sh
+          if [ "$PROXENOS_APPIMAGE_UNOPTIMIZED" = 1 ]; then
+            echo "**AppImage: UNOPTIMIZED PR build.** Workspace crates at opt-level 0, dependencies optimized. Artifact \`proxenos-appimage-unoptimized\`: a PR check, not a release build." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**AppImage: optimized build** (release profile throughout). Artifact \`proxenos-appimage\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload the AppImage artifact
         uses: actions/upload-artifact@v4
         with:
-          name: proxenos-appimage
+          name: ${{ github.event_name == 'pull_request' && 'proxenos-appimage-unoptimized' || 'proxenos-appimage' }}
           path: appimage-out/*.AppImage
           if-no-files-found: error
 
