@@ -173,14 +173,16 @@ in-tree `ios/mesh-cert-ffi/target/` stays warm like the root `target/` (~340
 MB), and the cache report measures it. The §4.3 tension now covers that
 directory too.
 
-A cold run over ssh on fulla (2026-10-08, niced under a running `macos` job)
-took 71 s for the FFI release builds, the app build and the 164 tests. The
-first routed run is the runner-session verdict.
-
 **Routing kill criterion, written before `IOS_RUNNER` is set:** a routed
 `ios` run no slower than the hosted proof run; no systematic queueing of
 either fulla lane beyond ~15 min now that each PR puts two jobs on one runner
 (M5.3's bound); wedged or offline ⇒ unset `IOS_RUNNER`.
+
+| # | step (2026-10-08, PR #545) | evidence |
+|---|---|---|
+| I.1 | measured over ssh on fulla, niced under a running `macos` job | 164/164, 0 skipped; 71 s cold for the FFI release builds, the app build and the tests; no leftover device |
+| I.2 | hosted proof, `IOS_RUNNER` unset | run `37737234349` job `113179497558` at `f6aa3add` on `macos-26` (iOS 26.5 SDK): 164/164, 0 skipped, every self-hosted step skipped; job 6m31s (the kill criterion's ceiling) |
+| I.3 | flip: `IOS_RUNNER` set to `["self-hosted","proxenos-ci","macos","arm64"]`, the job re-run | job `113191073802` on `fulla`, the runner-session verdict: `--ios` ALL CHECKS PASSED, 164/164, 0 skipped, both sweeps 0; job 1m22s |
 
 ## M5 rollout ledger
 
