@@ -941,6 +941,7 @@ jobs:
             sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || rc=$?
             echo "$rc" > "$RUNNER_TEMP/free-disk.rc.tmp"
             mv "$RUNNER_TEMP/free-disk.rc.tmp" "$RUNNER_TEMP/free-disk.rc" ) > "$RUNNER_TEMP/free-disk.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/free-disk.pid"
       # Same trap as the linux job's checkout (ci.yml:90): both jobs share the
       # frigg-ci label and thus a per-instance _work checkout — default clean's
       # `git clean -ffdx` here would delete the linux job's warm in-tree
@@ -1011,10 +1012,25 @@ jobs:
       - name: Wait for the disk cleanup
         if: runner.environment == 'github-hosted'
         run: |
-          for _ in $(seq 900); do [ -f "$RUNNER_TEMP/free-disk.rc" ] && break; sleep 1; done
+          # Stop waiting when the status lands OR the cleanup has ended without
+          # writing one (a failed write or rename), so neither is reported as
+          # a slow delete.
+          pid="$(cat "$RUNNER_TEMP/free-disk.pid")"
+          for _ in $(seq 900); do
+            [ -f "$RUNNER_TEMP/free-disk.rc" ] && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
           echo "waited ${SECONDS}s for the background delete"
           cat "$RUNNER_TEMP/free-disk.log"
-          [ -f "$RUNNER_TEMP/free-disk.rc" ] || { echo "::error::the disk cleanup was still running after 15 min"; exit 1; }
+          if [ ! -f "$RUNNER_TEMP/free-disk.rc" ]; then
+            if kill -0 "$pid" 2>/dev/null; then
+              echo "::error::the disk cleanup was still running after 15 min"
+            else
+              echo "::error::the disk cleanup ended without recording a status; its output is above"
+            fi
+            exit 1
+          fi
           df -h /
           rc="$(cat "$RUNNER_TEMP/free-disk.rc")"
           [ "$rc" = 0 ] || echo "::error::the background disk cleanup failed (exit $rc); its output is above"
@@ -1086,6 +1102,7 @@ jobs:
             sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || rc=$?
             echo "$rc" > "$RUNNER_TEMP/free-disk.rc.tmp"
             mv "$RUNNER_TEMP/free-disk.rc.tmp" "$RUNNER_TEMP/free-disk.rc" ) > "$RUNNER_TEMP/free-disk.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/free-disk.pid"
       # Same trap as the linux job's checkout (ci.yml:90): both jobs share the
       # frigg-ci label and thus a per-instance _work checkout — default clean's
       # `git clean -ffdx` here would delete the linux job's warm in-tree
@@ -1160,10 +1177,25 @@ jobs:
       - name: Wait for the disk cleanup
         if: runner.environment == 'github-hosted'
         run: |
-          for _ in $(seq 900); do [ -f "$RUNNER_TEMP/free-disk.rc" ] && break; sleep 1; done
+          # Stop waiting when the status lands OR the cleanup has ended without
+          # writing one (a failed write or rename), so neither is reported as
+          # a slow delete.
+          pid="$(cat "$RUNNER_TEMP/free-disk.pid")"
+          for _ in $(seq 900); do
+            [ -f "$RUNNER_TEMP/free-disk.rc" ] && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
           echo "waited ${SECONDS}s for the background delete"
           cat "$RUNNER_TEMP/free-disk.log"
-          [ -f "$RUNNER_TEMP/free-disk.rc" ] || { echo "::error::the disk cleanup was still running after 15 min"; exit 1; }
+          if [ ! -f "$RUNNER_TEMP/free-disk.rc" ]; then
+            if kill -0 "$pid" 2>/dev/null; then
+              echo "::error::the disk cleanup was still running after 15 min"
+            else
+              echo "::error::the disk cleanup ended without recording a status; its output is above"
+            fi
+            exit 1
+          fi
           df -h /
           rc="$(cat "$RUNNER_TEMP/free-disk.rc")"
           [ "$rc" = 0 ] || echo "::error::the background disk cleanup failed (exit $rc); its output is above"
