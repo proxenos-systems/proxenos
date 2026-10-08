@@ -80,7 +80,7 @@ jobs:
       model: ${{ steps.parse.outputs.model }}
       base: ${{ steps.parse.outputs.base }}
       depth: ${{ steps.parse.outputs.depth }}
-      chain: ${{ steps.parse.outputs.chain }}
+      kind: ${{ steps.parse.outputs.kind }}
       comment_id: ${{ steps.parse.outputs.comment_id }}
     steps:
       - name: Parse the request and check the requester
@@ -191,19 +191,36 @@ jobs:
             exit 0
           fi
 
-          sha=$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid)
-          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Could not resolve the head of #${PR} ('${sha}')."
+          read -r sha target < <(gh pr view "$PR" --repo "$REPO" --json headRefOid,baseRefName --jq '"\(.headRefOid) \(.baseRefName)"')
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$target" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::Could not resolve the head and base branch of #${PR} ('${sha}' '${target}')."
             exit 1
           fi
 
-          # A range review reads `git diff <base>..<sha>`, so <base> must be an
-          # ancestor of the head and a commit of this PR; anything else (a
-          # rebase, a force-push, a stray sha) is refused before any spend.
-          # `delta` takes <base> from the newest status comment's marker, which
-          # only this workflow's Report step writes.
-          base="" depth=1
-          if [ -n "$range" ]; then
+          # Every review reads a pinned diff, `git diff <base>..<sha>` in its own
+          # checkout — never the PR's live diff, which a push during the review
+          # would change under it. A whole-PR review's <base> is the merge base
+          # with the PR's base branch, as GitHub computes it for the PR's diff.
+          # A range review's <base> must be an ancestor of the head and a
+          # commit of this PR; anything else (a rebase, a force-push, a stray
+          # sha) is refused before any spend. `delta` takes <base> from the
+          # newest status comment's marker, which only this workflow's Report
+          # step writes.
+          if [ -z "$range" ]; then
+            if ! cmp=$(gh api "repos/${REPO}/compare/${target}...${sha}" --jq '"\(.status) \(.ahead_by) \(.merge_base_commit.sha)"' 2>/dev/null); then
+              echo "::error::Could not compare ${target}...${sha}."
+              exit 1
+            fi
+            read -r status ahead base <<< "$cmp"
+            case "$status" in
+              ahead|diverged) ;;
+              *)
+                reply "#${PR} has no commits beyond \`${target}\` (${status}) — nothing to review."
+                echo "mode=none" >> "$GITHUB_OUTPUT"
+                exit 0 ;;
+            esac
+            kind="full"
+          else
             if [ "$range" = delta ]; then
               base=$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" \
                 --jq ".[] | select(.user.login == \"${BOT_LOGIN}\") | .body" \
@@ -234,10 +251,11 @@ jobs:
               reply "\`${base:0:7}\` is not a commit of this PR — nothing was run."
               exit 1
             fi
-            # Enough history for <base> to be in the checkout: <base>..<sha>
-            # holds `ahead` commits, so <base> is at most that many back.
-            depth=$((ahead + 1))
+            if [ "$range" = delta ]; then kind="delta"; else kind="explicit"; fi
           fi
+          # Enough history for <base> to be in the checkout: <base>..<sha>
+          # holds `ahead` commits, so <base> is at most that many back.
+          depth=$((ahead + 1))
 
           {
             echo "mode=review"
@@ -246,11 +264,8 @@ jobs:
             echo "sha=${sha}"
             echo "base=${base}"
             echo "depth=${depth}"
-            # Whether this review extends the reviewed chain (see Report): a
-            # whole-PR review starts one, a `delta` continues it, and an
-            # explicit `<sha>..` does neither — its base may never have been
-            # reviewed.
-            if [ "$range" = "" ] || [ "$range" = delta ]; then echo "chain=1"; else echo "chain=0"; fi
+            # full | delta | explicit — the Report step's marker and label.
+            echo "kind=${kind}"
             echo "effort=${effort:-$DEFAULT_EFFORT}"
             echo "model=${model:-$DEFAULT_MODEL}"
           } >> "$GITHUB_OUTPUT"
@@ -294,11 +309,10 @@ jobs:
       # after the request is not what was asked for, and the summary comment
       # names this sha so any difference is visible.
       #
-      # Shallow: a whole-PR review takes its diff from `gh pr diff`; a range
-      # review (`delta`, `<sha>..`) diffs <base>..<sha> locally, and the parse
-      # job sized the depth so <base> is in the checkout. The reviewer's git
-      # is only what the CLI vets as read-only, and the action fetches main
-      # itself to restore its config paths.
+      # Only as deep as the review needs: it diffs <base>..<sha> locally, and
+      # the parse job sized the depth so <base> is in the checkout. The
+      # reviewer's git is only what the CLI vets as read-only, and the action
+      # fetches main itself to restore its config paths.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.parse.outputs.sha }}
@@ -375,9 +389,9 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          # The target is the PR, or the commit range a `delta` / `<sha>..`
-          # request resolved to.
-          prompt: "/code-review ${{ needs.parse.outputs.effort }} ${{ needs.parse.outputs.base != '' && format('{0}..{1}', needs.parse.outputs.base, needs.parse.outputs.sha) || needs.parse.outputs.pr }} --comment"
+          # Always a commit range, pinned by the parse job: the whole PR is
+          # <merge-base>..<head>, a `delta` or `<sha>..` its own range.
+          prompt: "/code-review ${{ needs.parse.outputs.effort }} ${{ needs.parse.outputs.base }}..${{ needs.parse.outputs.sha }} --comment"
           # Full transcripts in the run log while the repository is private;
           # off by itself once it is public, where logs are world-readable.
           show_full_output: ${{ github.event.repository.private }}
@@ -407,7 +421,7 @@ jobs:
           PR: ${{ needs.parse.outputs.pr }}
           SHA: ${{ needs.parse.outputs.sha }}
           BASE: ${{ needs.parse.outputs.base }}
-          CHAIN: ${{ needs.parse.outputs.chain }}
+          KIND: ${{ needs.parse.outputs.kind }}
           MODEL: ${{ needs.parse.outputs.model }}
           EFFORT: ${{ needs.parse.outputs.effort }}
           STARTED: ${{ steps.start.outputs.at }}
@@ -427,14 +441,11 @@ jobs:
           inline=$(gh api --paginate "repos/${REPO}/pulls/${PR}/comments?since=${STARTED}" \
             --jq ".[] | select(.user.login == \"${BOT_LOGIN}\" and .created_at >= \"${STARTED}\") | .id" | wc -l | tr -d ' ')
           [ -n "$inline" ] || inline=0
-          # A whole-PR `/code-review <pr>` fetches the PR's diff live, while
-          # the files it reads are the checkout of SHA: a push during the
-          # review mixes the two. Say so rather than certify SHA. (A range
-          # review diffs <base>..SHA locally, so it is pinned.)
-          now=$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid 2>/dev/null || true)
 
-          reviewed="\`${SHA:0:7}\`"
-          [ -z "$BASE" ] || reviewed="\`${BASE:0:7}..${SHA:0:7}\` (the commits since \`${BASE:0:7}\`)"
+          case "$KIND" in
+            full) reviewed="\`${SHA:0:7}\` (the whole PR, from \`${BASE:0:7}\`)" ;;
+            *) reviewed="\`${BASE:0:7}..${SHA:0:7}\` (the commits since \`${BASE:0:7}\`)" ;;
+          esac
           what="${reviewed} · \`${used:-$MODEL}\` · effort \`${EFFORT}\` · ${inline} inline finding(s) · [run](${RUN_URL})"
           ok=0
           if [ "$CONCLUSION" = success ] && { [ "$inline" -gt 0 ] || [ -n "$result" ]; }; then ok=1; fi
@@ -445,7 +456,7 @@ jobs:
               # SHA has been reviewed — by this review, or for a `delta`, by
               # this one plus the review that recorded its base. An explicit
               # `<sha>..` review writes no marker.
-              [ "$CHAIN" != 1 ] || echo "<!-- claude-review reviewed=${SHA} -->"
+              [ "$KIND" = explicit ] || echo "<!-- claude-review reviewed=${SHA} -->"
             else
               echo "**Claude review did not complete** for ${what}"
               echo
@@ -454,10 +465,6 @@ jobs:
               else
                 echo "No session record was written: the review never started, or its step was killed before writing one. The failing step's log in the run has the error."
               fi
-            fi
-            if [ -z "$BASE" ] && [ -n "$now" ] && [ "$now" != "$SHA" ]; then
-              echo
-              echo "The PR head moved to \`${now:0:7}\` during this review. Files were read at \`${SHA:0:7}\`, but the diff is fetched live, so a finding may describe the newer head — run \`/review\` again for a clean read."
             fi
             if [ -n "$result" ]; then
               echo
