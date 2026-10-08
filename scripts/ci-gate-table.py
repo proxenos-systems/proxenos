@@ -207,6 +207,21 @@ def structure(text, all_jobs):
           "".join(difflib.unified_diff(check_setup.splitlines(keepends=True), build_setup.splitlines(keepends=True),
                                        "linux-app-check", "linux-app-build")))
 
+    # linux-app-check skips its checks only on a push whose lanes preflight
+    # skipped (the tree already passed them) AND whose cache hit exactly
+    # (nothing to seed). Every other event, a PR above all, runs them.
+    runs_checks = "needs.preflight.outputs.run == 'true' || steps.cache.outputs.cache-hit != 'true'"
+    app_check = all_jobs["linux-app-check"]
+    for label in ("clippy", "test", "doc"):
+        guard = re.search(r"^        if: (.*)$", step(app_check, f"      - name: {label} (proxenos-app, desktop)\n"), re.M)
+        check(f"app-check-{label}-skips-only-up-to-date-push", guard is not None and guard.group(1) == runs_checks,
+              guard.group(1) if guard else "no if:")
+    notice = step(app_check, "      - name: Nothing to check or refresh\n")
+    check("app-check-notice-is-the-complement",
+          "        if: needs.preflight.outputs.run != 'true' && steps.cache.outputs.cache-hit == 'true'\n" in notice, notice)
+    check("app-cache-step-has-id", all("        id: cache\n" in next(cache_steps(all_jobs[n]))
+                                         for n in ("linux-app-check", "linux-app-build")))
+
     # Preflight's lookup needs actions: read, and job-level permissions
     # replace the workflow's, so contents must be restated.
     pre = all_jobs["preflight"]

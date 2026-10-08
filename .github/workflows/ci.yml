@@ -971,6 +971,7 @@ jobs:
         shell: bash
         run: scripts/ci-app-exec.sh bash -c 'set -e; rustup --version; rustup show active-toolchain || rustup toolchain install; rustup show active-toolchain; rustc -vV'
       - uses: Swatinem/rust-cache@v2
+        id: cache
         if: runner.environment == 'github-hosted'
         with:
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
@@ -1035,18 +1036,30 @@ jobs:
           rc="$(cat "$RUNNER_TEMP/free-disk.rc")"
           [ "$rc" = 0 ] || echo "::error::the background disk cleanup failed (exit $rc); its output is above"
           exit "$rc"
+      - name: Nothing to check or refresh
+        # A push to main whose tree these checks already passed on (preflight
+        # skipped the lanes) runs this job only to seed main's cache. With an
+        # exact cache hit there is nothing to seed: rust-cache saves only on a
+        # miss. So the checks below are skipped, and this says so.
+        if: needs.preflight.outputs.run != 'true' && steps.cache.outputs.cache-hit == 'true'
+        run: |
+          echo "::notice::preflight skipped this push's lanes and main's cache already holds this key: nothing to check or refresh."
+          echo "linux-app-check: skipped (tree already checked; cache up to date)" >> "$GITHUB_STEP_SUMMARY"
       - name: clippy (proxenos-app, desktop)
+        if: needs.preflight.outputs.run == 'true' || steps.cache.outputs.cache-hit != 'true'
         run: scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
       - name: Install cargo-nextest
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && (needs.preflight.outputs.run == 'true' || steps.cache.outputs.cache-hit != 'true')
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
       - name: test (proxenos-app, desktop)
+        if: needs.preflight.outputs.run == 'true' || steps.cache.outputs.cache-hit != 'true'
         # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
         # doctests, so nextest drops no coverage.
         run: scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
       - name: doc (proxenos-app, desktop)
+        if: needs.preflight.outputs.run == 'true' || steps.cache.outputs.cache-hit != 'true'
         env:
           RUSTDOCFLAGS: -D warnings
         run: scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
@@ -1132,6 +1145,7 @@ jobs:
         shell: bash
         run: scripts/ci-app-exec.sh bash -c 'set -e; rustup --version; rustup show active-toolchain || rustup toolchain install; rustup show active-toolchain; rustc -vV'
       - uses: Swatinem/rust-cache@v2
+        id: cache
         if: runner.environment == 'github-hosted'
         with:
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
