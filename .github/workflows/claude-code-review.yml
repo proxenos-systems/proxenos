@@ -55,21 +55,24 @@ env:
   REVIEW_ACTION_VERSION: v1.0.245
 
 jobs:
-  review:
+  # Parsing is its own job so that only a request that will actually review
+  # ever enters the review job's concurrency group (below): `/review help`, a
+  # typo and a refused requester all end here.
+  parse:
     if: >-
       github.event.issue.pull_request &&
       startsWith(github.event.comment.body, '/review') &&
       github.event.comment.user.type != 'Bot' &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    # Job-level, not workflow-level: at workflow level every unrelated comment
-    # on the PR would join the group. A second request queues behind a running
-    # review rather than killing it — a cancelled review is spend with nothing
-    # posted.
-    concurrency:
-      group: claude-review-${{ github.event.issue.number }}
-      cancel-in-progress: false
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.parse.outputs.mode }}
+      pr: ${{ steps.parse.outputs.pr }}
+      sha: ${{ steps.parse.outputs.sha }}
+      effort: ${{ steps.parse.outputs.effort }}
+      model: ${{ steps.parse.outputs.model }}
+      started: ${{ steps.parse.outputs.started }}
     steps:
       - name: Parse the request and check the requester
         id: parse
@@ -174,6 +177,22 @@ jobs:
             echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } >> "$GITHUB_OUTPUT"
 
+  review:
+    needs: parse
+    if: needs.parse.outputs.mode == 'review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Job-level, and on this job only: every comment that passes the parse
+    # job's filter would otherwise join the group, and GitHub keeps ONE
+    # pending run per group — a newer pending run cancels the older one, so a
+    # `/review help` could silently cancel a queued review. A second real
+    # request still waits behind a running review rather than killing it (a
+    # cancelled review is spend with nothing posted); a third replaces the
+    # second while it waits.
+    concurrency:
+      group: claude-review-${{ needs.parse.outputs.pr }}
+      cancel-in-progress: false
+    steps:
       # The exact head the request resolved to, not the branch tip: a push
       # after the request is not what was asked for, and the summary comment
       # names this sha so any difference is visible.
@@ -181,10 +200,9 @@ jobs:
       # Shallow: the PR's diff comes from `gh pr diff`, the reviewer's git is
       # only what the CLI vets as read-only, and the action fetches main
       # itself to restore its config paths.
-      - if: steps.parse.outputs.mode == 'review'
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ steps.parse.outputs.sha }}
+          ref: ${{ needs.parse.outputs.sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -194,7 +212,6 @@ jobs:
       # difference: it is not continue-on-error. A review without the
       # isolation does not run.
       - name: Install bubblewrap for subprocess isolation
-        if: steps.parse.outputs.mode == 'review'
         run: |
           set -euo pipefail
           for i in 1 2 3; do
@@ -242,22 +259,21 @@ jobs:
       # foreground. A background agent outliving the session's last turn is
       # how the old workflow went green with nothing posted (#62, #210).
       - id: claude
-        if: steps.parse.outputs.mode == 'review'
         uses: anthropics/claude-code-action@6fed3ca145920b639991cb756090506e1bcaf515 # v1.0.245
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
-          CLAUDE_CODE_SUBAGENT_MODEL: ${{ steps.parse.outputs.model }}
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ needs.parse.outputs.model }}
           CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1"
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          prompt: "/code-review ${{ steps.parse.outputs.effort }} ${{ steps.parse.outputs.pr }} --comment"
+          prompt: "/code-review ${{ needs.parse.outputs.effort }} ${{ needs.parse.outputs.pr }} --comment"
           # Full transcripts in the run log while the repository is private;
           # off by itself once it is public, where logs are world-readable.
           show_full_output: ${{ github.event.repository.private }}
           claude_args: |
-            --model ${{ steps.parse.outputs.model }}
+            --model ${{ needs.parse.outputs.model }}
             --allowedTools "Read(./**),Grep(./**),Glob(./**),Agent,Task,TodoWrite,Skill,Bash(gh pr diff:*),Bash(gh pr view:*),mcp__github_inline_comment__create_inline_comment"
             --disallowedTools "Read(./.git/**),Bash(git config:*),Bash(git remote:*),Bash(git ls-remote:*),Bash(git var:*)"
             --settings '{"disableAllHooks": true}'
@@ -270,15 +286,15 @@ jobs:
       # something behind — an inline finding or a final summary. Anything else
       # is a failed review, reported red; `review` is not a required check.
       - name: Report
-        if: always() && steps.parse.outputs.mode == 'review'
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ steps.parse.outputs.pr }}
-          SHA: ${{ steps.parse.outputs.sha }}
-          MODEL: ${{ steps.parse.outputs.model }}
-          EFFORT: ${{ steps.parse.outputs.effort }}
-          STARTED: ${{ steps.parse.outputs.started }}
+          PR: ${{ needs.parse.outputs.pr }}
+          SHA: ${{ needs.parse.outputs.sha }}
+          MODEL: ${{ needs.parse.outputs.model }}
+          EFFORT: ${{ needs.parse.outputs.effort }}
+          STARTED: ${{ needs.parse.outputs.started }}
           CONCLUSION: ${{ steps.claude.outputs.conclusion }}
           EXEC_FILE: ${{ steps.claude.outputs.execution_file }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -292,6 +308,10 @@ jobs:
           inline=$(gh api --paginate "repos/${REPO}/pulls/${PR}/comments" \
             --jq ".[] | select(.user.type == \"Bot\" and .created_at >= \"${STARTED}\") | .id" | wc -l | tr -d ' ')
           [ -n "$inline" ] || inline=0
+          # `/code-review <pr>` fetches the PR's diff live, while the files it
+          # reads are the checkout of SHA: a push during the review mixes the
+          # two. Say so rather than certify SHA.
+          now=$(gh pr view "$PR" --repo "$REPO" --json headRefOid --jq .headRefOid 2>/dev/null || true)
 
           what="\`${SHA:0:7}\` · \`${used:-$MODEL}\` · effort \`${EFFORT}\` · ${inline} inline finding(s) · [run](${RUN_URL})"
           ok=0
@@ -307,6 +327,10 @@ jobs:
               else
                 echo "No session record was written: the review never started, or its step was killed before writing one. The failing step's log in the run has the error."
               fi
+            fi
+            if [ -n "$now" ] && [ "$now" != "$SHA" ]; then
+              echo
+              echo "The PR head moved to \`${now:0:7}\` during this review. Files were read at \`${SHA:0:7}\`, but the diff is fetched live, so a finding may describe the newer head — run \`/review\` again for a clean read."
             fi
             if [ -n "$result" ]; then
               echo
