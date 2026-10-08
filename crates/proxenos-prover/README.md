@@ -43,6 +43,10 @@ workspace — this is a deliberate, documented exception to the project's
 | Fedora                | `dnf install z3-devel`        |
 | Fedora Atomic / Aurora| `brew install z3`             |
 
+The floor is **Z3 4.13.3** (`z3-sys` 0.13's supported minimum, Ubuntu 26.04's
+Z3). Ubuntu 22.04/24.04 ship 4.8.12; `z3-sys` warns and builds anyway, with no
+guarantee — install a [Z3 release](https://github.com/Z3Prover/z3/releases) there.
+
 If Z3 is missing, the build fails at link time with an unresolved `libz3`.
 
 ## Safety-query discipline

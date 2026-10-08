@@ -253,8 +253,12 @@ LM Studio is the proven local engine there.
   from [protobuf releases](https://github.com/protocolbuffers/protobuf/releases)
   instead (CI's 22.04 app-build lane does the same).
 - **`libz3`** — the Z3 solver, linked by `proxenos-prover` (the bundled-solver feature
-  is deliberately off). On Windows the common idiom is to skip the prover instead
-  (`--exclude proxenos-prover`, which is what CI's Windows lane does).
+  is deliberately off). **≥ 4.13.3**, the floor `z3-sys` 0.13 supports (Ubuntu 26.04's
+  Z3): Ubuntu 22.04/24.04's `libz3-dev` (4.8.12) is older, and `z3-sys` only warns
+  before building against it — install a [Z3 release](https://github.com/Z3Prover/z3/releases)
+  there instead. On Windows, unpack the release zip and point `Z3_SYS_Z3_HEADER` at
+  its `z3.h` and `LIB` at its `bin` (what CI's Windows lane does), or skip the prover
+  (`--exclude proxenos-prover`).
 - **`libseccomp`** headers — linked by the Linux container backend via `libcontainer`
   (Linux only; `libseccomp.so.2` is also required at daemon runtime).
 - **`libdbus-1` + `pkg-config`** — for the `proxenos-credentials` keyring backend
