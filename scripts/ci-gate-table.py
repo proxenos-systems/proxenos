@@ -14,6 +14,7 @@ list is every job except the main-only producers, those producers stay
 main-gated and independent of preflight, and the job guards, permissions and
 cache settings the verdict relies on.
 """
+import difflib
 import itertools
 import json
 import os
@@ -189,6 +190,21 @@ def structure(text, all_jobs):
         block = all_jobs[name]
         for cache in cache_steps(block):
             check(f"cache-{name}-no-queue-save", SAVE_IF in cache, cache)
+
+    # The two app jobs run one setup block, written twice: a composite action
+    # would hide each job's rust-cache step from the rows above. Everything
+    # from `steps:` through "Wait for the disk cleanup" must match, bun aside
+    # (only the bundle needs it), so a fix to the apt list, protoc or the
+    # disk cleanup cannot land in one job alone.
+    def app_setup(name):
+        block = all_jobs[name]
+        wait = "      - name: Wait for the disk cleanup\n"
+        setup = block[block.index("    steps:\n"):block.index(wait)] + step(block, wait)
+        return re.sub(r"      - uses: oven-sh/setup-bun@[^\n]*\n(?:        [^\n]*\n)*", "", setup)
+    check_setup, build_setup = app_setup("linux-app-check"), app_setup("linux-app-build")
+    check("app-jobs-share-setup", check_setup == build_setup,
+          "".join(difflib.unified_diff(check_setup.splitlines(keepends=True), build_setup.splitlines(keepends=True),
+                                       "linux-app-check", "linux-app-build")))
 
     # Preflight's lookup needs actions: read, and job-level permissions
     # replace the workflow's, so contents must be restated.

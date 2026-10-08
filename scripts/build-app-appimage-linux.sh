@@ -65,10 +65,11 @@ echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
 # odin, 2026-10-08: 11 s against 93 s). Each WORKSPACE member is named in its
 # own profile override, because that is the one shape that leaves every
 # dependency's build identical to the optimized one, so the dependency cache
-# main saves still hits. Two shapes that do not: CARGO_PROFILE_RELEASE_OPT_LEVEL=0
-# with the dependencies pinned back through `package."*"` (same opt-level,
-# different metadata hash: 331 dependencies rebuilt), and opt-level 0 for
-# everything, which rebuilds them all by definition. Same bundle, sidecar and EGL repack. Releases, main pushes, the
+# main saves still hits. Two shapes that do not:
+# CARGO_PROFILE_RELEASE_OPT_LEVEL=0 with the dependencies pinned back through
+# `package."*"` (same opt-level, different metadata hash: 331 dependencies
+# rebuilt), and opt-level 0 for everything, which rebuilds them all by
+# definition. Same bundle, sidecar and EGL repack. Releases, main pushes, the
 # merge queue and anything else leaving this unset build fully optimized.
 UNOPT=()
 TAURI_RUNNER_ARGS=()

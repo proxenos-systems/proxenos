@@ -19,9 +19,10 @@ permissions:
 # lanes' warm in-tree target/ — the one resource ci-cache-report.sh exists to
 # watch. Workflow-level so it reaches every JOB, as the per-job action did.
 #
-# It stops at the linux-app-build container boundary: scripts/ci-app-exec.sh
-# forwards an explicit allowlist and podman passes no host env. That is not a
-# regression -- that job's action step was hosted-only too, so the self-hosted
+# It stops at the app jobs' container boundary (linux-app-check,
+# linux-app-build): scripts/ci-app-exec.sh forwards an explicit allowlist and
+# podman passes no host env. That is not a regression -- the app job's action
+# step was hosted-only too, so the self-hosted
 # path never had these -- and its incremental artifacts land in the container's
 # own CARGO_TARGET_DIR cache, not the shared in-tree target/.
 env:
@@ -206,7 +207,7 @@ jobs:
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
     # default. Only the jobs that can land on hardware we own carry a timeout
-    # (this one and linux-app-build).
+    # (this one, linux-app-check and linux-app-build).
     timeout-minutes: 45
     steps:
       - name: Free up runner disk
@@ -893,10 +894,14 @@ jobs:
     # the GTK/webkit toolchain. linux-app-build (below) packages the AppImage
     # from the same commit. They were one job until 2026-10-08; split so these
     # checks (~2 min warm, ~10 cold) run beside the AppImage build instead of
-    # in front of it, since that job is the workflow's critical path. Each job
-    # keeps its own rust-cache entry: this one holds debug artifacts, that one
-    # release, and sharing one key would let whichever saves first evict the
-    # other's.
+    # in front of it, since that job is the workflow's critical path. Beside
+    # it on HOSTED runners only: pointed at the self-hosted guest pool through
+    # vars.LINUX_APP_RUNNER, the two jobs and `linux` share two runners and
+    # queue. rust-cache keys each entry by job id, so this job's debug
+    # artifacts and that job's release ones never overwrite each other.
+    # The two jobs' setup steps are one block written twice, and
+    # scripts/ci-gate-table.py fails when they differ (bun aside, which only
+    # the bundle needs).
     #
     # Second failover lever, same shape as the linux job's LINUX_RUNNER
     # (independent — the two jobs flip separately). On the self-hosted runner
@@ -964,7 +969,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
         with:
-          key: app-check
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install webkit2gtk-4.1 + build deps
         # webkit2gtk-4.1 is the Tauri-2 Linux runtime (bundled into the
