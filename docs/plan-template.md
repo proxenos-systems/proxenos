@@ -2,8 +2,8 @@
 
 Skeleton for the plan that precedes any new milestone or non-trivial change
 (CLAUDE.md "Workflow conventions": propose a plan first, wait for explicit
-greenlight). Copy the four sections below and keep their order. The six
-sub-blocks marked **required** (five under Decision, the session plan under
+greenlight). Copy the four sections below and keep their order. The seven
+sub-blocks marked **required** (six under Decision, the session plan under
 First milestones) are hard requirements, not prompts — a plan that skips one
 that applies is incomplete and goes back for revision.
 
@@ -11,7 +11,69 @@ that applies is incomplete and goes back for revision.
 
 What we're doing and why, in committed terms: scope, the normative specs
 touched, dep additions, and the calls worth vetoing. Write what the plan
-*commits to*, not what it leans toward.
+*commits to*, not what it leans toward. Fill the Warrant line below first:
+until it is answered, the scope names no kind, tag, field or key.
+
+### Warrant — **required** line for every plan
+
+Every item that adds **permanent mechanism** answers four questions before its
+design gets field names, verification agents, a list of options for the
+operator, or a review round. Permanent mechanism is anything the repo cannot
+later remove without a migration or a broken promise: an audit kind, a
+migration, a wire tag or field, an IPC error code or other append-only
+discriminant, a key on a public listing, a daemon config key, an ADR or
+invariant — and any repair or compatibility path for an old stored shape,
+wherever it runs (daemon start, store open, first connection) and however
+rarely it fires, "one-shot" included.
+
+| Question | What a good answer looks like |
+|---|---|
+| Can a released build produce the state this fixes, and does anything still produce it? | Answered from the record, not from today's holders: the commit that creates or ends the state, against the released builds. A state no release produces is "no release" even on a live seat; one a release produces is "released" even when every known holder is a dev seat. "Not a fix" for a new capability |
+| Who needs what it adds? | The consumers, counted and named. A dogfood tool counts once, however much it is used, and does not stand in for released users |
+| What does it commit us to? | The permanent item by name, and what must stay true for as long as it exists |
+| What is the cheapest alternative? | A real option, not a strawman: an honest refusal plus a documented manual path, a line in a config that already exists, or shelving as `future/NNNN` with the triggers that reopen it |
+
+The cheapest alternative is the default when no released build can produce
+the state and nothing still produces it, or when the only consumer is a
+dogfood tool. A plan that builds anyway puts that choice to the operator as a
+question, with the cheapest alternative beside it, before any design detail.
+When the plan's own analysis turns up a Warrant answer ("fires about twice
+ever, pre-release only"), it goes into the Warrant line and the recommendation
+is rewritten to follow it, never left standing above it as a footnote.
+
+A prescription in a kickoff or a `future/NNNN` note is a hypothesis, not a
+warrant. A kickoff that prescribes a design carries its Warrant line and the
+evidence for the first answer (the commit, the release, the note's Trigger);
+the session re-checks that evidence before designing, and a session handed a
+design without one answers the questions first.
+
+Items that serve one requirement share one answer. A phase whose thesis
+already names the released users it serves answers in one line per
+requirement, and in full only for mechanism the thesis does not cover (a
+repair path, a migration, a key added for one tool). A cheapest alternative
+that loses is also an entry under Alternatives considered, which makes the
+full case.
+
+**Why:** twice a design was worked out in detail before anyone asked whether
+it should exist. On 2026-09-15 three verification agents and an adversarial
+pass narrowed a six-field `/v1/models` extension to two keys and four
+questions for the operator; the warrant question then shelved it
+(`future/0115`): about 100 lines of Rust, but a key on the OpenAI-shaped
+listing that freezes on its first external read, for one dogfood consumer. On
+2026-10-07 the lesson was on record and was not applied. The kickoff for #541
+prescribed an audited one-shot rewrite of the placeholder `"0"` owner identity
+that Windows stores created before `0abb56ee` (2026-08-19) hold. Planning went
+straight to which audit kind, and two review rounds, a kind rename and a
+built, mutation-tested commit followed before anyone asked who could be in
+that state. No released build could produce it: the first Windows bundle came
+three days after `0abb56ee`, and `future/0132`'s own Trigger line tied the
+state to a seat upgraded from an older build. The commit was dropped, and 0132
+closed on its first remedy, the honest refusal. The same question kept the
+PR's line-ending heal: every Windows bundle from the first through the
+released 0.29.0 stamped its stores' migration checksums over CRLF SQL, and
+without the heal those stores would refuse to open after the fix.
+
+**Warrant:** _item → can a released build produce the state (yes / no: the commit, the first release after it; still produced?) or who needs it (counted) · the permanent commitment · the cheapest alternative, chosen or with the one-clause reason it loses; or "no permanent mechanism"_
 
 ### Data inventory — **required** whenever the change collects, stores, or transmits data
 
@@ -168,6 +230,13 @@ whole class of defects:
 
 ## Before submitting — hard-requirement check
 
+- [ ] The Warrant line is filled in for each item that adds permanent
+      mechanism (whether a released build can produce the state and whether
+      anything still does, or who needs the addition; the commitment; the
+      cheapest alternative, chosen or with why it loses), or it says "no
+      permanent mechanism." No verification pass or review round on an item's
+      design predates its Warrant answer, and an item built against the
+      default was put to the operator as a question.
 - [ ] Every data stream the change touches is a row in the data inventory,
       and every row states a retention duration.
 - [ ] If key material or credential custody is in scope: the custody table
