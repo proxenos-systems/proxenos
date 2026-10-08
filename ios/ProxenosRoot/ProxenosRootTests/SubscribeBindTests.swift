@@ -22,17 +22,8 @@
 // test` does NOT reach the simulator's test process, and neither does the
 // TEST_RUNNER_-prefixed form (that one is for UI-test runners). The
 // vector-bearing tests then SELF-SKIP rather than fail, so a run that looks
-// green can silently have skipped them; check for "skipped" before believing
-// the parity is pinned:
-//
-//   xcodebuild build-for-testing -project ios/ProxenosRoot/ProxenosRoot.xcodeproj \
-//     -scheme ProxenosRoot -destination 'platform=iOS Simulator,name=iPhone 17' \
-//     -derivedDataPath /tmp/dd
-//   /usr/libexec/PlistBuddy -c "Add :TestConfigurations:0:TestTargets:0:\
-//   EnvironmentVariables:PROXENOS_VECTORS_DIR string $PWD/crates/proxenos-mesh-cert/tests/vectors" \
-//     /tmp/dd/Build/Products/*.xctestrun
-//   xcodebuild test-without-building -xctestrun /tmp/dd/Build/Products/*.xctestrun \
-//     -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:ProxenosRootTests
+// green can silently have skipped them. ios/tools/simulator-tests.sh wires
+// the variable in and fails on any skip; CI's `ios` lane runs it.
 
 import CryptoKit
 import Foundation

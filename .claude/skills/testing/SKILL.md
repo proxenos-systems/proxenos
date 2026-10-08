@@ -231,13 +231,38 @@ Rules that keep the evidence honest:
 - **CI replays the seeds, never explores on a PR.** ci.yml's `fuzz` job runs
   the three replays (and rustfmt + nightly clippy on the fuzz package) only
   when the crate, `scripts/fuzz.sh`, `scripts/fuzz-sh-table.sh`,
-  `panoptest.toml` or ci.yml itself changed; `fuzz-explore.yml` explores weekly and on `workflow_dispatch`
+  `panoptest.toml`, the shared `scripts/ci-change-filter.sh` or ci.yml itself
+  changed (`scripts/ci-change-filter-table.py` pins the list);
+  `fuzz-explore.yml` explores weekly and on `workflow_dispatch`
   (inputs: target, seconds), uploading `fuzz/artifacts/` on a finding.
 - **Regenerate the fuzz lock on a dep-graph change or the phase-close version
   bump** (`cargo +<nightly> generate-lockfile --manifest-path
   crates/proxenos-ssh-agent-broker/fuzz/Cargo.toml`, or seed it from the
   workspace lock and let `cargo metadata` prune) and commit it; `preflight`
   refuses a stale one.
+
+## iOS lane (Proxenos Root + its FFI)
+
+`ios/mesh-cert-ffi` is its own cargo workspace and `ios/ProxenosRoot` needs
+Xcode, so `scripts/gate.sh` builds neither; ci.yml's `ios` job does, when
+`ios/`, the two path crates, the root manifest or the toolchain change.
+
+```
+cd ios/mesh-cert-ffi && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+ios/tools/simulator-tests.sh [work-dir]          # the app's unit tests, every env-gated test armed (work-dir fresh or empty)
+ios/tools/simulator-tests.sh --check-prereqs     # only judge the box: SDK, the one runtime, device type
+```
+
+- **Judge by the counts, never the exit code.** The vector-conformance tests
+  are `.enabled(if: env…)`: environment reaches an app-hosted simulator test
+  only through the `.xctestrun`, and without it they SKIP while `xcodebuild`
+  prints `TEST SUCCEEDED`. The script fails unless every `@Test` in the
+  sources passed with zero skipped; a new env-gated test must be armed there.
+- **`build-ios.sh` builds `--locked`**: after a version bump or a new dependency
+  of the path crates, re-resolve `ios/mesh-cert-ffi/Cargo.lock` first
+  (`ios/README.md`).
+- On a Mac whose `xcode-select` points at the Command Line Tools, the script
+  sets `DEVELOPER_DIR` to `/Applications/Xcode.app` itself.
 
 ## Live sandbox / VM tests (mostly self-skipping)
 - Linux libcontainer tests self-skip without unprivileged user namespaces +

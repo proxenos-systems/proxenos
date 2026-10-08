@@ -1209,7 +1209,8 @@ mod tests {
 
     /// A canonical device UUID (ADR 0030's format-v3 grammar). These fixtures
     /// carried `"device-x"`-style names until the grammar landed; this suite
-    /// is its own gate, never the main one, so the drift went unseen.
+    /// was its own gate, run by no CI lane until `ios` (2026-10-08), so the
+    /// drift went unseen.
     const DEVICE_X: &str = "00000000-0000-4000-8000-00000000de78";
 
     /// A real capability key derived from a repeated-byte seed — the crate now

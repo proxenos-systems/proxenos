@@ -11,7 +11,7 @@
 # - Non-interactive by construction: anything that could prompt or hang under
 #   a headless runner session (`security`, `sudo`) runs under a watchdog and
 #   a hang counts as a FAILURE — a probe that cannot answer is not a pass.
-# - Two modes:
+# - Three modes:
 #     default   — toolchain, platform, virtualization availability, disk,
 #                 credential ABSENCE, sudo posture. Cheap; per-job.
 #     --avf     — additionally prove live AVF works IN THIS SESSION by
@@ -22,6 +22,15 @@
 #                 AVF tests self-skip on incapable hosts. Manual only until
 #                 the runner carries the `avf` label; its verdict is the
 #                 recorded input to claiming that label.
+#     --ios     — additionally the iOS simulator lane's prerequisites: Xcode
+#                 past its first launch, then what
+#                 `ios/tools/simulator-tests.sh --check-prereqs` resolves (an
+#                 iOS simulator SDK at or above the project's deployment
+#                 target, exactly one runtime at it, the device type), and
+#                 the two Rust iOS targets. Per-job, at the start of the `ios`
+#                 lane: a box missing one must fail here, not green-by-skip
+#                 later. The Xcode first launch needs sudo, so only the
+#                 operator can fix that one (sudo xcodebuild -runFirstLaunch).
 #
 # Pins are the block below. Bumping one is a provisioning decision, not a
 # drive-by edit: the pin exists so drift on the box is loud, not absorbed.
@@ -33,6 +42,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # --- Pins -------------------------------------------------------------------
 EXPECTED_ARCH="arm64"
 EXPECTED_MACOS_MAJOR="26"
+EXPECTED_XCODE_MAJOR="27"      # --ios only; a box's Xcode upgrade bumps it
 PROTOC_MIN_MINOR="15"          # proto3 `optional` needs >= 3.15
 WORK_MIN_GB="40"               # free space floor on the runner work volume
 TMP_MIN_GB="10"                # free space floor on $TMPDIR
@@ -56,7 +66,12 @@ with_timeout() {
 }
 
 MODE="default"
-[ "${1:-}" = "--avf" ] && MODE="avf"
+case "${1:-}" in
+    --avf) MODE="avf" ;;
+    --ios) MODE="ios" ;;
+    "") ;;
+    *) echo "usage: $0 [--avf|--ios]" >&2; exit 2 ;;
+esac
 
 echo "== runner-bootstrap-assert-macos ($MODE mode) =="
 
@@ -293,6 +308,46 @@ if [ "$MODE" = "avf" ]; then
             fi
         fi
         rm -f "$avf_log"
+    fi
+fi
+
+# --- ios mode ---------------------------------------------------------------
+if [ "$MODE" = "ios" ]; then
+    echo "== iOS simulator prerequisites =="
+    xv="$(with_timeout xcodebuild -version 2>/dev/null | head -1 || true)"
+    case "$xv" in
+        "Xcode $EXPECTED_XCODE_MAJOR".*|"Xcode $EXPECTED_XCODE_MAJOR") ok "ios: $xv" ;;
+        "") fail "ios: xcodebuild -version failed or hung" ;;
+        *) fail "ios: '$xv', pinned Xcode $EXPECTED_XCODE_MAJOR — if the box was upgraded on purpose, bump the pin in this script in the same change, and re-run sudo xcodebuild -runFirstLaunch" ;;
+    esac
+    # Exit 0 only once the first-launch packages are installed; without
+    # them simctl answers "Authorization is required".
+    if with_timeout xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
+        ok "ios: Xcode first launch done"
+    else
+        fail "ios: Xcode has not finished its first launch — the operator runs: sudo xcodebuild -runFirstLaunch"
+    fi
+    # The deployment target, the SDK, the runtime and the device type are
+    # resolved by the test script itself, so this assertion and the test step
+    # judge the box by one code path. Its last line is its verdict; the
+    # GitHub annotation is this script's, not a second one from the child.
+    prereqs_ok=true
+    prereqs="$(with_timeout env -u GITHUB_ACTIONS "$REPO_ROOT/ios/tools/simulator-tests.sh" --check-prereqs 2>&1)" \
+        || prereqs_ok=false
+    last="${prereqs##*$'\n'}"
+    if "$prereqs_ok"; then
+        ok "ios: $last"
+    else
+        fail "ios: simulator-tests.sh --check-prereqs failed or hung: ${last#FAIL: }"
+    fi
+    if installed="$(cd "$REPO_ROOT" && rustup target list --installed 2>/dev/null)"; then
+        for t in aarch64-apple-ios aarch64-apple-ios-sim; do
+            printf '%s\n' "$installed" | grep -qx "$t" \
+                && ok "ios: rust target $t" \
+                || fail "ios: rust target $t not installed for the pinned toolchain (rustup target add $t)"
+        done
+    else
+        fail "ios: rustup target list failed"
     fi
 fi
 

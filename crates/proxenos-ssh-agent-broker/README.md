@@ -201,6 +201,6 @@ never `instrument_error` (`docs/future/0108`).
 
 CI runs the same script: the `fuzz` job in `.github/workflows/ci.yml` replays
 the three seed corpora (plus stable rustfmt and nightly clippy on the fuzz
-package) behind the lane's own change filter, and
+package) behind a change filter on the lane's paths, and
 `.github/workflows/fuzz-explore.yml` explores each target for 600 s weekly
 and on dispatch, uploading `fuzz/artifacts/` when a run finds something.

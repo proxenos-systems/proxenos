@@ -1849,9 +1849,10 @@ jobs:
       - name: every checked-in Cargo.lock resolves --locked
         # BEFORE the cargo tree guards below: cargo tree runs without --locked
         # and would rewrite a stale root lock on the runner before this read
-        # it. The out-of-workspace locks (the fuzz package, the iOS FFI shim,
-        # ee/, the spikes) are built elsewhere in CI without --locked, which
-        # rewrites a stale lock and passes. gate.sh runs it first too.
+        # it. The out-of-workspace locks (the fuzz package, ee/, the spikes)
+        # are built elsewhere in CI without --locked, which rewrites a stale
+        # lock and passes; `ios` builds the iOS FFI shim --locked, but only
+        # when its paths change. gate.sh runs it first too.
         run: scripts/check-lockfiles.sh
       - name: ZDR dependency guard (proxenos-mesh + proxenos-agora)
         # byzantion/5.4 (ADR 0020 layer 1): the crates hosting the
@@ -1993,6 +1994,8 @@ jobs:
     # (same fail-silent argument: a broken commit-msg hook rejects nothing).
     # scripts/ci-gate-table.py rides here for the same reason: a ci-gate that
     # wrongly passes is silent until the run it should have stopped merges.
+    # So does scripts/ci-change-filter-table.py: a filter that wrongly skips
+    # turns its lane green without running it.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -2014,6 +2017,8 @@ jobs:
         run: .githooks/commit-msg --test
       - name: ci-gate table (scripts/ci-gate-table.py)
         run: python3 scripts/ci-gate-table.py
+      - name: change-filter table (scripts/ci-change-filter-table.py)
+        run: python3 scripts/ci-change-filter-table.py
 
   fuzz:
     # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):
@@ -2029,16 +2034,13 @@ jobs:
     # is the instrument verdict either way, and a libFuzzer artifact path in
     # the output is a real finding.
     #
-    # Behind its OWN change filter — the first in this file. preflight's skip
-    # is a merge-tree-equality check, not a path filter, and a cold ASan
-    # build on a hosted runner is minutes a docs PR should not pay. The
-    # filter is git, not a third-party action: on pull_request the checkout
-    # is refs/pull/N/merge (parents: the base tip, the PR head), so
-    # HEAD^1..HEAD is exactly the PR's changes against its base; on push it is
-    # `github.event.before`..HEAD, the whole push; on merge_group it is the
-    # queue's base_sha..HEAD, the entry's cumulative changes. Anything the
-    # filter cannot resolve RUNS — it skips only when it can prove no relevant
-    # path changed.
+    # Behind a change filter (scripts/ci-change-filter.sh, which
+    # `review-probe` and `ios` share; the per-event base it diffs against is
+    # in its header). preflight's skip is a merge-tree-equality check, not a
+    # path filter, and a cold ASan build on a hosted runner is minutes a docs
+    # PR should not pay. The filter is git, not a third-party action, and
+    # anything it cannot resolve RUNS — it skips only when it can prove no
+    # relevant path changed.
     #
     # ASan is cargo-fuzz's default on x86_64 Linux and was verified on this
     # job's first run. Should ASan on the hosted image ever prove trouble, the
@@ -2057,41 +2059,17 @@ jobs:
         name: Change filter (the fuzz lane's paths)
         shell: bash
         env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          set -euo pipefail
-          # Include the broker's local dependency graph and inherited Cargo
-          # settings. Ask git about pathspecs: parsing name-only output loses
-          # quoted filenames, and an early grep exit can SIGPIPE its producer.
+          # The broker's local dependency graph, the inherited Cargo settings,
+          # and this lane's own machinery.
           paths=(crates/proxenos-ssh-agent-broker crates/proxenos-grants crates/proxenos-mesh-cert
                  Cargo.toml Cargo.lock rust-toolchain.toml .cargo
-                 scripts/fuzz.sh scripts/fuzz-sh-table.sh scripts/fuzz-ci-table.py panoptest.toml
+                 scripts/fuzz.sh scripts/fuzz-sh-table.sh scripts/ci-change-filter.sh panoptest.toml
                  .github/workflows/ci.yml .github/workflows/fuzz-explore.yml)
-          decide() { echo "run=$1 — $2"; echo "run=$1" >>"$GITHUB_OUTPUT"; exit 0; }
-          case "${{ github.event_name }}" in
-            pull_request)
-              [ "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 3 ] || decide true "HEAD is not the 2-parent merge checkout"
-              base="$(git rev-parse HEAD^1)" || decide true "merge parent is not resolvable" ;;
-            push)
-              base="${{ github.event.before }}"
-              case "$base" in ''|0000000000000000000000000000000000000000) decide true "no before-sha (a new ref)" ;; esac
-              git fetch -q --no-tags --depth=1 origin "$base" || decide true "before-sha $base is not fetchable" ;;
-            merge_group)
-              # The payload's base, which need not be HEAD^1 (a preceding entry,
-              # or an older main) nor already in this depth-2 checkout.
-              base="$BASE_SHA"
-              [ -n "$base" ] || decide true "no merge_group base_sha"
-              git rev-parse -q --verify "$base^{commit}" >/dev/null ||
-                git fetch -q --no-tags --depth=1 origin "$base" || decide true "merge_group base $base is not fetchable" ;;
-            *) decide true "event ${{ github.event_name }}" ;;
-          esac
-          if git diff --quiet "$base" HEAD -- "${paths[@]}"; then
-            decide false "no fuzz-lane path changed"
-          else
-            status=$?
-            [ "$status" -eq 1 ] && decide true "a fuzz-lane path changed"
-            decide true "git diff failed with status $status"
-          fi
+          scripts/ci-change-filter.sh "${paths[@]}"
       - name: Rust toolchain (rust-toolchain.toml)
         # The pinned stable, for its rustfmt (the minimal nightly ships none)
         # and so rust-cache's toolchain fingerprint is deterministic.
@@ -2169,8 +2147,8 @@ jobs:
     # and skills, `.mcp.json`). About a cent of the subscription per run, on
     # Haiku.
     #
-    # Behind its own change filter, the fuzz lane's shape (that lane's
-    # comment says why it is git and what each event diffs against). A fork
+    # Behind the shared change filter (scripts/ci-change-filter.sh, whose
+    # header says what each event diffs against). A fork
     # PR gets no secrets, so a run there fails closed: a fork that edits the
     # review's posture is taken onto a branch here before it merges. It gates
     # merges on purpose (it sits in ci-gate): a posture change must not land
@@ -2189,37 +2167,17 @@ jobs:
         name: Change filter (the review posture's paths)
         shell: bash
         env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          set -euo pipefail
           # Not ci.yml: ordinary CI work must not wait on a Claude session
           # (an API, npm or token outage would block it). An edit to this lane
-          # itself is reviewed like any ci.yml change.
+          # itself is reviewed like any ci.yml change. Nor the filter script:
+          # scripts/ci-change-filter-table.py pins it on every PR.
           paths=(.github/workflows/claude-code-review.yml tools/review
                  .claude/settings.json .claude/skills .mcp.json)
-          decide() { echo "run=$1 — $2"; echo "run=$1" >>"$GITHUB_OUTPUT"; exit 0; }
-          case "${{ github.event_name }}" in
-            pull_request)
-              [ "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 3 ] || decide true "HEAD is not the 2-parent merge checkout"
-              base="$(git rev-parse HEAD^1)" || decide true "merge parent is not resolvable" ;;
-            push)
-              base="${{ github.event.before }}"
-              case "$base" in ''|0000000000000000000000000000000000000000) decide true "no before-sha (a new ref)" ;; esac
-              git fetch -q --no-tags --depth=1 origin "$base" || decide true "before-sha $base is not fetchable" ;;
-            merge_group)
-              base="$BASE_SHA"
-              [ -n "$base" ] || decide true "no merge_group base_sha"
-              git rev-parse -q --verify "$base^{commit}" >/dev/null ||
-                git fetch -q --no-tags --depth=1 origin "$base" || decide true "merge_group base $base is not fetchable" ;;
-            *) decide true "event ${{ github.event_name }}" ;;
-          esac
-          if git diff --quiet "$base" HEAD -- "${paths[@]}"; then
-            decide false "no review-posture path changed"
-          else
-            status=$?
-            [ "$status" -eq 1 ] && decide true "a review-posture path changed"
-            decide true "git diff failed with status $status"
-          fi
+          scripts/ci-change-filter.sh "${paths[@]}"
       - name: Probe the review's permissions (tools/review/probe-permissions.py)
         if: steps.filter.outputs.run == 'true'
         env:
@@ -2232,6 +2190,132 @@ jobs:
           fi
           python3 tools/review/probe-permissions.py
 
+  ios:
+    # Proxenos Root (ios/ProxenosRoot) and its Rust FFI (ios/mesh-cert-ffi),
+    # which no other lane builds: the FFI is its own cargo workspace, and the
+    # app's tests need Xcode and an iOS simulator. Tier 1 holds the FFI to the
+    # gate's standard (rustfmt, then clippy and tests, then the device and
+    # simulator release builds, all --locked). Tier 2 is
+    # ios/tools/simulator-tests.sh: the app's unit tests on a fresh simulator
+    # with every environment-gated test armed, refusing any skip, because the
+    # vector-conformance suite (the Swift<->Rust byte-parity contract) skips
+    # rather than fails when its directory is not wired in.
+    #
+    # vars.IOS_RUNNER is this lane's own lever, a JSON label ARRAY like
+    # MACOS_RUNNER's (docs/build/self-hosted-ci-runner-macos.md, "The iOS
+    # lane"): it routes to fulla, the box `macos` uses, but rolls back alone,
+    # so an Xcode or simulator problem never moves the `macos` lane. Unset ⇒
+    # hosted macos-26, not the `macos` job's macos-15: the project's
+    # deployment target is iOS 26.5, past macos-15's newest simulator SDK.
+    # A change filter skips the work, not the job, on a PR that touches
+    # nothing this lane builds.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ${{ fromJSON(vars.IOS_RUNNER || '"macos-26"') }}
+    # The 6-hour default would let a wedged simulator hold a self-hosted
+    # runner, and every PR's `macos` job queues behind it.
+    timeout-minutes: 45
+    steps:
+      # See the macos job: `clean` would delete a persistent runner's ignored
+      # target/; fetch-depth 2 gives the filter the PR merge's parents.
+      - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+          fetch-depth: 2
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
+      - id: filter
+        name: Change filter (the ios lane's paths)
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          # What the FFI build and the app's tests read: the two path crates
+          # and the vectors under them, the root manifest they inherit their
+          # versions and dependency specs from, the toolchain, and this lane's
+          # own machinery. Not Cargo.lock: the FFI is its own workspace and
+          # never reads it (check-lockfiles.sh, in `license`, keeps the two
+          # locks' url/IDNA stacks together).
+          paths=(ios crates/proxenos-grants crates/proxenos-mesh-cert Cargo.toml rust-toolchain.toml .cargo
+                 scripts/runner-bootstrap-assert-macos.sh scripts/ci-sweep-simulators.sh scripts/ci-change-filter.sh
+                 .github/workflows/ci.yml)
+          scripts/ci-change-filter.sh "${paths[@]}"
+      - name: Rust toolchain (rust-toolchain.toml) and the two iOS targets
+        if: steps.filter.outputs.run == 'true'
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          # The macos job's sanctioned self-mutation, extended to the targets:
+          # keyed to the pin, so a pin bump brings its iOS targets on its
+          # first run. Not rust-toolchain.toml's `targets`, which every
+          # machine that builds the repo would then download.
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          rustup show active-toolchain
+      # Hosted only, as in the macos lane: on a persistent runner the warm
+      # in-tree ios/mesh-cert-ffi/target/ IS the cache. The FFI is its own
+      # workspace, so the cache names it.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        if: steps.filter.outputs.run == 'true' && runner.environment == 'github-hosted'
+        with:
+          workspaces: ios/mesh-cert-ffi -> target
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
+      - name: Runner bootstrap assertions, iOS mode (self-hosted)
+        # The posture checks every self-hosted job runs, plus what this lane
+        # needs that a PR job cannot install: Xcode past its first launch and
+        # a simulator SDK and runtime at the deployment target.
+        if: steps.filter.outputs.run == 'true' && runner.environment == 'self-hosted'
+        run: scripts/runner-bootstrap-assert-macos.sh --ios
+      - name: FFI rustfmt, clippy, tests (--locked)
+        if: steps.filter.outputs.run == 'true'
+        working-directory: ios/mesh-cert-ffi
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: FFI release builds, device and simulator, and the XCFramework (build-ios.sh, --locked)
+        # The one recipe the app and simulator-tests.sh build with, so this
+        # step cannot drift from it; the test step's own call then finds the
+        # builds fresh.
+        if: steps.filter.outputs.run == 'true'
+        run: ios/mesh-cert-ffi/build-ios.sh
+      - name: Sweep simulators a killed run left (self-hosted)
+        # simulator-tests.sh deletes its device on exit, but a cancelled or
+        # killed job never runs that trap, and a booted simulator is a
+        # launchd child the runner's cleanup does not reach. One runner
+        # serializes jobs, so any device named for a CI run now is a
+        # leftover; a by-hand run's device is never touched.
+        if: steps.filter.outputs.run == 'true' && runner.environment == 'self-hosted'
+        run: scripts/ci-sweep-simulators.sh
+      - name: Proxenos Root unit tests on an iOS simulator (ios/tools/simulator-tests.sh)
+        if: steps.filter.outputs.run == 'true'
+        # Bounds a hung simulator or a dialog under the runner's session well
+        # inside the job's timeout.
+        timeout-minutes: 25
+        run: ios/tools/simulator-tests.sh "$RUNNER_TEMP/ios"
+      - name: The lane's verdict was written
+        # A mistyped step `if:` skips that step and the job still goes green;
+        # the filter said run, so the script's verdict file must exist.
+        if: always() && steps.filter.outputs.run == 'true'
+        run: grep -qx "passed [0-9]*" "$RUNNER_TEMP/ios/verdict"
+      - name: Upload the result bundle and snapshots
+        # Diagnostics only: test output and PNGs of fixture grant cards, no
+        # credentials. Seven days covers a debugging session.
+        if: failure() && steps.filter.outputs.run == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ios/result.xcresult
+            ${{ runner.temp }}/ios/snapshots
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Sweep simulators again (self-hosted)
+        if: always() && steps.filter.outputs.run == 'true' && runner.environment == 'self-hosted'
+        run: scripts/ci-sweep-simulators.sh
+
   ci-gate:
     # The one check a merge waits on. A required check that is SKIPPED counts
     # as passing, so requiring the lanes themselves lets a failed or missing
@@ -2243,7 +2327,7 @@ jobs:
     # The bundle producers stay out (main-only, 60-90 min timeouts): a PR or
     # queue entry never runs them, and verify-close.sh judges them on the push
     # run instead.
-    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz, review-probe]
+    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz, review-probe, ios]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -2263,7 +2347,7 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
             ["linux", "macos", "windows", "linux-app-build", "docs-tracker", "agent-hooks",
-             "fuzz", "review-probe"] as $may_skip
+             "fuzz", "review-probe", "ios"] as $may_skip
             | .preflight.outputs.run as $run
             | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
             | [ if $run == "true" or $run == "false" then empty

@@ -13,6 +13,9 @@
 > [`0204`](0204-ci-runs-no-ios-or-spike-tests.md)'s iOS lane; the Rust move before any client in a
 > second language writes pairing code; the stored provenance before a grant format other than v1
 > enters pairing, which `every_grant_profile_is_v1_until_pairing_stores_provenance` enforces.
+> **Note:** 2026-10-08: D1's lane exists — ci.yml's `ios` job runs the Swift suite with the vectors
+> directory wired in and fails on a skip ([`0204`](0204-ci-runs-no-ios-or-spike-tests.md)'s phone
+> half). The shared pairing vectors themselves are still owed.
 > **Related:** `docs/prds/gortyn/phase-6-touch-approval.md` P6-12 (REISSUED and its Codex
 > amendment); [`0204`](0204-ci-runs-no-ios-or-spike-tests.md) (the vectors need an iOS lane to run
 > unattended); [`0130`](0130-member-cert-validity-is-an-unexamined-constant-in-the-signer.md).

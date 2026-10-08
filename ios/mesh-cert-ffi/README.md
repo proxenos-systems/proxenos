@@ -11,9 +11,10 @@ Key facts:
 
 - **Own Cargo workspace** (the spike-quarantine pattern): the mechanical
   pointer/len `unsafe` here stays OUT of the main workspace's
-  allowed-`unsafe` set, and the main acceptance gate never builds this
-  crate. It path-deps on `crates/proxenos-mesh-cert`, so the trust logic is
-  always the production crate — never a reimplementation.
+  allowed-`unsafe` set, and the main acceptance gate (`scripts/gate.sh`) never
+  builds this crate; CI's `ios` lane does. It path-deps on
+  `crates/proxenos-mesh-cert`, so the trust logic is always the production
+  crate — never a reimplementation.
 - **Custody is closed structurally at the ABI**: one entry point per custody
   class (`pxm_external_cert_payload_bytes_se`), never a numeric custody
   parameter. StrongBox (Android) and any future TPM-/server-enclave-class
@@ -30,11 +31,11 @@ Key facts:
 - Recorded trigger to adopt UniFFI instead: the Android app starts, or this
   surface outgrows the provisioning primitives.
 
-## Build & test (its own gate — never main-gate)
+## Build & test (its own gate — never `gate.sh`; CI's `ios` lane runs these)
 
 ```
 cd ios/mesh-cert-ffi
-cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
 ./build-ios.sh    # → target/ProxenosMeshCertFFI.xcframework (device + sim)
 ```
 

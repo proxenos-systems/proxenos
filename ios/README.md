@@ -7,13 +7,16 @@ Three pieces, one build order:
 
 - `mesh-cert-ffi/` — the Rust crate the app links: mesh-cert marshaling and
   the grant-record FFI (`pxm_*`), its OWN cargo workspace (the spike-quarantine
-  pattern — never a member of the main gate). Its README covers the crate.
+  pattern — never a member of the root workspace, so `scripts/gate.sh` never
+  builds it; CI's `ios` lane does). Its README covers the crate.
 - `ProxenosRoot/` — the Xcode project (app, tests, UI tests). It holds the
   Secure Enclave root key and signs ceremonies; it makes one bounded network
   call (the entitlement client) and nothing else.
 - `tools/assert-bounded-egress.sh` — the tripwire for that bound, runbook-
-  invoked before any change under `ios/` (there is no iOS CI lane; its
-  output belongs in the commit body).
+  invoked before any change under `ios/` (CI does not run it; its output
+  belongs in the commit body).
+- `tools/simulator-tests.sh` — the app's unit tests on an iOS simulator with
+  every environment-gated test armed. CI's `ios` lane runs it; so can you.
 
 ## Build the xcframework BEFORE opening the Xcode project
 
@@ -34,11 +37,42 @@ xcframework, not a Swift problem — at the gortyn/2.4 seq-3 ceremony the
 Aug-10 build lacked 17 grant symbols and cost 35 minutes of the ceremony's
 wall clock before the cause was found (`docs/prds/gortyn/results/transcripts/M2.4-e21-ceremony.txt`).
 
-`build-ios.sh` runs `cargo build` for the device and simulator targets, so it
-restamps `ios/mesh-cert-ffi/Cargo.lock` with the workspace crates' current
-versions. That is a real change only at a release: restore it after a build
-(`git checkout -- ios/mesh-cert-ffi/Cargo.lock`) unless the release commit is
-what you are making.
+`build-ios.sh` builds `--locked`, so a stale `ios/mesh-cert-ffi/Cargo.lock`
+refuses rather than being quietly restamped. On main the lock is always
+current: `scripts/check-lockfiles.sh` (first in the gate and in CI's `license`
+job) refuses one cargo would rewrite. A change that moves it — a version bump,
+a new dependency of `proxenos-mesh-cert` or `proxenos-grants` — re-resolves it
+(`cargo metadata --format-version 1 --manifest-path
+ios/mesh-cert-ffi/Cargo.toml >/dev/null`) and commits it in the same change;
+until then `build-ios.sh` refuses.
+
+## Run the tests
+
+```
+ios/tools/simulator-tests.sh [work-dir]
+```
+
+It builds the xcframework, builds the test bundle for a fresh simulator at the
+project's deployment target, wires the vector directory (and two throwaway
+output directories) into the `.xctestrun`, runs `ProxenosRootTests`, and
+fails unless every `@Test` function in the sources passed — none failed, none
+SKIPPED. Read its header before running the suite another way: the vector
+tests skip, not fail, when their directory is not wired in, and `xcodebuild`
+still prints `TEST SUCCEEDED`. A new environment-gated test fails the run
+until the script arms it.
+
+What a green run does not prove:
+
+- **The UI tests** (`ProxenosRootUITests`) are not run, here or in CI.
+- **The C header against the Rust exports.** Nothing compares
+  `include/proxenos_mesh_cert_ffi.h` with `src/lib.rs` mechanically; the
+  suite catches a drift only where it byte-compares an output against the
+  committed vectors (the cert, grant-record and grant-set builders).
+- **Swift-to-Rust beyond the committed fixture.** The fixture this run
+  produces is thrown away; the Rust tests check the committed `swift-*` files.
+  To regenerate those, copy `<work-dir>/fixture/*` into
+  `crates/proxenos-mesh-cert/tests/vectors/` (that directory's README).
+- **The device**: build, deploy and ceremony checks stay manual.
 
 ## Egress bound
 

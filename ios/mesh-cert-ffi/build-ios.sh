@@ -12,9 +12,12 @@
 set -eu
 cd "$(dirname "$0")"
 
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim >/dev/null 2>&1 || true
-cargo build --release --target aarch64-apple-ios
-cargo build --release --target aarch64-apple-ios-sim
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+# --locked: scripts/check-lockfiles.sh keeps Cargo.lock current, so a build
+# that would rewrite it is building something no gate has checked. Without
+# it this script quietly restamped a stale lock (the 0.24.1 ceremony).
+cargo build --locked --release --target aarch64-apple-ios
+cargo build --locked --release --target aarch64-apple-ios-sim
 
 OUT=target/ProxenosMeshCertFFI.xcframework
 rm -rf "$OUT"

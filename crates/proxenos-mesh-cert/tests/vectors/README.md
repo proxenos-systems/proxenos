@@ -532,7 +532,7 @@ directory), never faked from Rust.
 `golden_vectors_pin_the_v3_encoding` (default gate) byte-compares a fresh
 rebuild against the v3 files and verifies/admits the committed artifacts under
 `VerifierPolicy::Production` — pinning the v3 encoding, including against
-future prost upgrades. The Swift suite (operator-run) consumes the v3 files:
+future prost upgrades. The Swift suite (CI's `ios` lane) consumes the v3 files:
 it verifies `cert-v3-sig.bin` over `CERT_DOMAIN_LABEL_V3 || cert-v3-payload.bin`
 via CryptoKit against `root-pub.sec1`.
 
@@ -611,38 +611,36 @@ means two unrelated binary diffs.
 No Secure Enclave and no phone are involved; it is an Xcode run on a Mac.
 
 ```sh
-# 1. The shim must carry the change first — the Swift suite links it.
-ios/mesh-cert-ffi/build-ios.sh
-
-# 2. Build the test bundle, keeping the derived data so the .xctestrun survives.
-xcodebuild build-for-testing -project ios/ProxenosRoot/ProxenosRoot.xcodeproj \
-  -scheme ProxenosRoot -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-  -derivedDataPath /tmp/pxdd
-
-# 3. Inject the env into the generated .xctestrun (see the trap below), under
-#    TestConfigurations[].TestTargets[] where ProductModuleName is
-#    "ProxenosRootTests": PROXENOS_FIXTURE_OUT_DIR and PROXENOS_VECTORS_DIR,
-#    both pointing at THIS directory. plistlib works; PlistBuddy did not
-#    persist the edit.
-
-# 4. Run it.
-xcodebuild test-without-building -xctestrun /tmp/pxdd/Build/Products/*.xctestrun \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-  -only-testing:ProxenosRootTests
+ios/tools/simulator-tests.sh /tmp/pxfix          # a fresh work dir (a non-empty one is refused)
+cp /tmp/pxfix/fixture/* crates/proxenos-mesh-cert/tests/vectors/
+ios/tools/simulator-tests.sh                     # again, over the new files
 ```
 
-**The trap — read this before trusting a green run.** Passing the variables as
-`TEST_RUNNER_PROXENOS_FIXTURE_OUT_DIR=…` on the `xcodebuild test` command line
-does **not** reach an app-hosted test process (that prefix is for the XCUITest
-runner). The fixture and vector tests are `@Test(.enabled(if: … != nil))`, so
-they SKIP, and the run reports success with exit 0. A green `xcodebuild` is
-therefore not evidence the fixtures were rewritten.
+**The first run is expected to fail** when the bytes moved — the reason you
+are regenerating: `swiftSetRebuildsThroughTheCurrentWrapperByteExact` rebuilds
+the committed `swift-grant-v1-*` trio through the current wrapper, so it goes
+red on exactly the staleness being fixed, while `produceSwiftFixture` writes
+the new fixture to the work dir all the same. Copy only when that test is the
+first run's ONLY failure; any other red is a real one. The second run, over
+the copied files, is the acceptance: every test passed, zero skipped.
 
-**Verify by the skip count, never the exit code.** A correct run reports
-`0 skipped`; the env-gated arms are `produceSwiftFixture`,
-`VectorConformance/*`, and `SubscribeBindTests/signingBytesMatchTheRustVector`.
-Then confirm with `git status` that all nine `swift-*` fixture files (six
-`swift-v3-*` + the `swift-grant-v1-*` trio) actually moved.
+The script builds the shim first (the Swift suite links it), wires
+`PROXENOS_VECTORS_DIR` and `PROXENOS_FIXTURE_OUT_DIR` into the `.xctestrun`
+(plistlib, the `ProxenosRootTests` target found by name: PlistBuddy did not
+persist the edit), runs the suite, and fails on any skipped test. The fixture
+lands in the work dir, never here: `produceSwiftFixture` writing into this
+directory would race `swiftSetRebuildsThroughTheCurrentWrapperByteExact`,
+which reads four of the same files in the same parallel run.
+
+**The trap — read this before trusting a green run by any other route.**
+Passing the variables as `TEST_RUNNER_PROXENOS_FIXTURE_OUT_DIR=…` on the
+`xcodebuild test` command line does **not** reach an app-hosted test process
+(that prefix is for the XCUITest runner). The fixture and vector tests are
+`@Test(.enabled(if: … != nil))`, so they SKIP, and the run reports success
+with exit 0. A green `xcodebuild` is therefore not evidence the fixtures were
+produced; the script's zero-skip verdict is. After the copy, confirm with
+`git status` that all nine `swift-*` fixture files (six `swift-v3-*` + the
+`swift-grant-v1-*` trio) actually moved.
 
 Finally, re-run the Rust gate: `golden_vectors_pin_the_v3_encoding`,
 `swift_v3_capability_fixture_is_byte_identical_and_production_valid`, and

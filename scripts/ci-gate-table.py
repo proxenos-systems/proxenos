@@ -33,7 +33,7 @@ PUSH_LANES = ("app", "license", "ee")
 MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
 # May be skipped on that push, never failed or cancelled.
 MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "linux-app-build", "docs-tracker", "agent-hooks",
-                    "fuzz", "review-probe")
+                    "fuzz", "review-probe", "ios")
 PREFLIGHT_RUN = "needs.preflight.outputs.run == 'true'"
 SAVE_IF = "save-if: ${{ github.event_name != 'merge_group' }}"
 REPO = "proxenos-systems/proxenos"
@@ -154,6 +154,8 @@ def structure(text, all_jobs):
     hooks = all_jobs["agent-hooks"]
     check("agent-hooks-gate-table-wired", "      - name: ci-gate table (scripts/ci-gate-table.py)\n"
           "        run: python3 scripts/ci-gate-table.py\n" in hooks)
+    check("agent-hooks-filter-table-wired", "      - name: change-filter table (scripts/ci-change-filter-table.py)\n"
+          "        run: python3 scripts/ci-change-filter-table.py\n" in hooks)
     # Q8 adds main gate caches beside the producers; the budget covers both.
     cleanup = WORKFLOW.with_name("cache-cleanup.yml").read_text()
     check("cache-budget-main-scope", "# becomes (open PRs x their caches) + main's caches," in cleanup)
@@ -242,7 +244,7 @@ def verdict_rows(gate):
             print(f"    red on {mask}")
     check(f"verdict-push-skip-all-{2 ** len(MAY_SKIP_ON_PUSH)}-subsets-green", subsets_ok)
     every_skipped = {n: "skipped" for n in MAY_SKIP_ON_PUSH}
-    verdict_row("push-skip-seven-skipped-five-mandatory-green", True, needs_json(run="false", **every_skipped), "push")
+    verdict_row("push-skip-nine-skipped-five-mandatory-green", True, needs_json(run="false", **every_skipped), "push")
     for need in NEEDS:
         for bad in ("failure", "cancelled", "neutral"):
             verdict_row(f"push-skip-{need}-{bad}", False, needs_json(run="false", **{**every_skipped, need: bad}), "push")

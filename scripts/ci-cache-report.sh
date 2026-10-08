@@ -37,7 +37,8 @@ df -h .
 echo
 echo "== build caches =="
 total_kib=0
-for d in target ee/target crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target "${CARGO_HOME:-$HOME/.cargo}" "$HOME/ci-app-cache"; do
+for d in target ee/target crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target ios/mesh-cert-ffi/target "${CARGO_HOME:-$HOME/.cargo}" "$HOME/ci-app-cache" \
+         "$HOME/Library/Developer/CoreSimulator" "$HOME/Library/Developer/XCTestDevices" "$HOME/Library/Logs/CoreSimulator"; do
     if [ -d "$d" ]; then
         # -x so a bind-mounted or symlinked CARGO_HOME cannot inflate the total
         # with another filesystem's contents.

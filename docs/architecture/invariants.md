@@ -4001,8 +4001,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     scoped to one server nonce and one Apple transaction and is worthless
     outside that pair.
   Enforced by `ios/tools/assert-bounded-egress.sh` — **runbook-invoked, not
-  hosted-CI-covered** (there is no iOS lane; its output belongs in the
-  commit body of any `ios/` change). The subscribe-bind message is assembled
+  CI-covered** (CI's `ios` lane runs the app's tests, not this script; its
+  output belongs in the commit body of any `ios/` change). The subscribe-bind message is assembled
   in native Swift rather than through `ios/mesh-cert-ffi`: a deliberate,
   bounded exception to the stamping discipline above, admissible because the
   artifact is a challenge-response — nothing stamped, nothing persisted, no
