@@ -336,9 +336,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 ## Workflow conventions
 
 - For any new milestone or non-trivial change, **propose a plan first** and
-  wait for explicit greenlight; the skeleton and its **hard-requirement**
-  blocks (data inventory · custody · approval surface · disclosure · evidence ·
-  session plan) are [`docs/plan-template.md`](docs/plan-template.md) — read it first.
+  wait for explicit greenlight; read [`docs/plan-template.md`](docs/plan-template.md)
+  first: its **hard-requirement** blocks are warrant · disclosure · evidence
+  (always) + data inventory · custody · approval surface · session plan (when due).
 - After implementation, run the acceptance gate locally before claiming ready.
 - A parallel batch follows [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md):
   fan out to author, integrate into ONE branch; `main` still moves once.
