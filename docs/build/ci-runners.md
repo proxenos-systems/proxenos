@@ -16,6 +16,7 @@ it, and what to check when something queues.
 | `linux` | guest pool on frigg (hlin/syn) | `vars.LINUX_RUNNER` | `ubuntu-latest` |
 | `linux-app-build` | guest pool (ubuntu-22.04 container) | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
 | `macos` | fulla | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-15` |
+| `ios` | fulla (one runner: it and `macos` serialize) | `vars.IOS_RUNNER` (JSON label ARRAY) | `macos-26` (macos-15 has no iOS 26.5 simulator SDK) |
 | `windows` | saga (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
 | `preflight`, `app`, `license`, `ee`, `docs-tracker`, `agent-hooks` | hosted always | — | — |
 | `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware) | — | — |
@@ -27,7 +28,8 @@ lane is hosted again on the next run. The levers are independent.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
-`MACOS_RUNNER`, and `WINDOWS_RUNNER`, and clear `LINUX_POOL_MEMBERS`; then
+`MACOS_RUNNER`, `IOS_RUNNER`, and `WINDOWS_RUNNER`, and clear
+`LINUX_POOL_MEMBERS`; then
 disable and remove every repo-scoped runner. All `pull_request` and
 `merge_group` gates run hosted. Hardware may return only in the reviewed-main
 or manual tier, or as a clean disposable worker, defined by the
@@ -41,7 +43,7 @@ untrusted code.
 |---|---|---|---|
 | frigg (bare metal) | `[self-hosted, Linux, X64, frigg-ci]` | legacy label, cutover complete to the guests | `self-hosted-ci-runner.md` |
 | hlin / syn (VM guests on frigg) | `linux-vm, nested-kvm, host-frigg, guest-<name>` | `linux`, `linux-app-build`, nightly refresh | `self-hosted-ci-runner.md` (Phase 2 + nightly sections) |
-| fulla (Mac mini, arm64) | `[self-hosted, proxenos-ci, macos, arm64, avf]` (`avf` claimed on the recorded 2026-08-21 verdict) | `macos` gate lane | `self-hosted-ci-runner-macos.md` |
+| fulla (Mac mini, arm64) | `[self-hosted, proxenos-ci, macos, arm64, avf]` (`avf` claimed on the recorded 2026-08-21 verdict) | `macos` gate lane, `ios` | `self-hosted-ci-runner-macos.md` |
 | saga (Windows 11 Home tablet, x64; registered 2026-09-21, runner id 27) | `[self-hosted, proxenos-ci, windows, x64]` (`hcs` remains unclaimed) | `windows` gate lane (the §5.1 hermetic tests) | `self-hosted-ci-runner-windows.md` |
 
 saga is a stopgap: baldur (runner id 26) served the lane 2026-08-23 →
@@ -85,7 +87,7 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   `ee` run on every main push, so they restore main's entries. Merge-queue
   runs restore but never save (`save-if`).
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45,
-  macos gate 60, windows gate 60; the manual Windows selftest is 90). If a box
+  macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.
 - **Bundle consumption:** `selfhost update --from latest` resolves the
   newest main run whose `proxd-artifact-<os>` job succeeded — per-platform,

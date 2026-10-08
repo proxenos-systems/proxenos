@@ -323,15 +323,21 @@ links here rather than carrying the detail inline.
   currently use persistent repo-scoped runners and warm writable state. Before
   changing visibility, perform one fail-closed cutover:
 
-  1. Delete/unset **all four routing variables**: `LINUX_RUNNER`,
-     `LINUX_APP_RUNNER`, `MACOS_RUNNER`, and `WINDOWS_RUNNER` (routed to saga
-     since 2026-09-21); also delete or clear `LINUX_POOL_MEMBERS` so
-     the scheduled matrix cannot address pool members directly.
+  1. Delete/unset **all five routing variables**: `LINUX_RUNNER`,
+     `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER` (fulla's second lane,
+     since 2026-10-08), and `WINDOWS_RUNNER` (routed to saga since
+     2026-09-21); also delete or clear `LINUX_POOL_MEMBERS` so the scheduled
+     matrix cannot address pool members directly.
   2. Make every `pull_request` and `merge_group` gate structurally
      GitHub-hosted; do not rely only on an unset variable. (`merge_group`
      runs now reach the same `vars.*_RUNNER` selectors as PR runs do.) Verify `linux` →
      `ubuntu-latest`, `linux-app-build` → `ubuntu-22.04`, `macos` → `macos-15`,
-     and `windows` → `windows-latest`. **Windows loses no coverage at the
+     `ios` → `macos-26`, and `windows` → `windows-latest`. `ios` runs the
+     same tests on the same iOS 26.5 runtime on either arm, but hosted builds
+     with that image's Xcode 26.6 and 26.5 SDK where fulla uses Xcode 27.0,
+     and nothing exercises the hosted arm while the lane is routed: re-check
+     that the image still carries the deployment target's runtime at the
+     flip. **Windows loses no coverage at the
      flip:** the hosted arm has run the full hermetic gate — clippy with the
      prover, nextest, doctests, rustdoc — since #321, so no trusted-hardware
      tier or disposable worker is needed to preserve it. Any OTHER lane whose
@@ -365,7 +371,7 @@ links here rather than carrying the detail inline.
      endpoints, and other sensitive services; allow only the egress required
      for GitHub and declared dependency sources.
 
-  Pre-flip acceptance: the repository-variable API shows all five variables
+  Pre-flip acceptance: the repository-variable API shows all six variables
   absent or empty; the repository runner API shows no repo-scoped
   registrations; the nightly jobs are skipped; an ordinary PR control shows
   every required job on GitHub-hosted runners; and no workflow reachable from
@@ -404,9 +410,14 @@ links here rather than carrying the detail inline.
   one `channel` line, sweep locally BEFORE pushing with
   `cargo +<version> clippy --workspace --all-targets -- -D warnings` plus the
   same over `--manifest-path ee/Cargo.toml` (ee/ is not covered by
-  `scripts/gate.sh` and is where the drift bit), then let each seat self-heal —
+  `scripts/gate.sh` and is where the drift bit) and over
+  `--manifest-path ios/mesh-cert-ffi/Cargo.toml` (CI's `ios` lane holds it to
+  `-D warnings` on a toolchain PR), then let each seat self-heal —
   rustup tops up the toml's components and targets on the first `cargo`
-  invocation, so no per-machine `rustup target add` is needed. A toolchain
+  invocation, so no per-machine `rustup target add` is needed. (The one
+  exception is the two iOS targets, which the toml does not list: the `ios`
+  job adds them itself on its first run, and a Mac building the app by hand
+  gets them from `build-ios.sh`.) A toolchain
   change invalidates every cargo fingerprint, so `cargo clean` per seat before
   the first rebuild — this repo's `target/` has reached ~650 GB. Then
   `rustup toolchain uninstall <previous>` on the persistent seats and CI
