@@ -34,9 +34,9 @@
 #                                staging: one host-visible upload path wherever
 #                                CARGO_TARGET_DIR points)
 #   PROXENOS_APPIMAGE_UNOPTIMIZED=1  compile the WORKSPACE crates at opt-level 0
-#                                (dependencies stay optimized): a PR check build
-#                                (ci.yml sets it on pull_request runs only).
-#                                Unset, everything is optimized.
+#                                (dependencies stay optimized): a check build
+#                                (ci.yml sets it on every run but a push to
+#                                main). Unset, everything is optimized.
 #   PROXENOS_FIRECRACKER_VMM_DIR the output dir of assets/firecracker-vmm/fetch.sh
 #                                (release.yml sets it): the pinned `firecracker`
 #                                VMM is added beside proxd in the repacked AppDir
@@ -69,8 +69,8 @@ echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
 # CARGO_PROFILE_RELEASE_OPT_LEVEL=0 with the dependencies pinned back through
 # `package."*"` (same opt-level, different metadata hash: 331 dependencies
 # rebuilt), and opt-level 0 for everything, which rebuilds them all by
-# definition. Same bundle, sidecar and EGL repack. Releases, main pushes, the
-# merge queue and anything else leaving this unset build fully optimized.
+# definition. Same bundle, sidecar and EGL repack. Releases, main pushes and
+# anything else leaving this unset build fully optimized.
 UNOPT=()
 TAURI_RUNNER_ARGS=()
 if [[ "${PROXENOS_APPIMAGE_UNOPTIMIZED:-0}" == "1" ]]; then
@@ -88,7 +88,7 @@ if [[ "${PROXENOS_APPIMAGE_UNOPTIMIZED:-0}" == "1" ]]; then
     TAURI_RUNNER_ARGS=(-- "${UNOPT[@]}")
     echo "build-app-appimage-linux.sh: UNOPTIMIZED build (PROXENOS_APPIMAGE_UNOPTIMIZED=1):" \
          "$(wc -w <<<"${members}") workspace crates at opt-level 0, dependencies optimized." \
-         "A PR check, NOT a release build."
+         "A check build, NOT a release build."
 fi
 
 # 1. Build proxd (release). build.rs embeds the Linux base image, or copies
