@@ -307,7 +307,7 @@ fn build_probe() -> Option<PathBuf> {
         }
     };
     if !status.success() {
-        defer_probe(&format!("build_probe: cargo build failed with {status:?}"));
+        defer_probe(&format!("build_probe: cargo build failed: {status}"));
         return None;
     }
     let probe = here.join(
