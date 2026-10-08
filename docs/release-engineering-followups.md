@@ -208,7 +208,13 @@ links here rather than carrying the detail inline.
   write to `$GITHUB_ENV` is code execution in later steps) and `blame
   --contents` (an arbitrary read), which the CLI's own vetting refuses when
   no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
-  `/proc/self/environ`, the OAuth token included. **What it replaced, and
+  `/proc/self/environ`, the OAuth token included. Part of the guarantee is
+  the CLI's own command vetting, which ships inside the CLI the action pin
+  bundles: `tools/review/probe-permissions.py` asserts all of it (19 probes
+  against that exact CLI version, about a cent on Haiku) and must pass
+  before any bump of the action pin or edit to the review's tool flags.
+  Against the allow-list #533 shipped it fails 9 of 19, a real file write
+  among them. **What it replaced, and
   why**: the automatic `pull_request` review on the upstream `code-review`
   plugin went green without reviewing in four documented ways — the action's
   anti-tamper skip on any PR editing the workflow (#197, once a trigger fix

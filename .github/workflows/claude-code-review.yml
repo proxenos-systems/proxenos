@@ -51,7 +51,8 @@ permissions:
 env:
   # Shown by `/review help`. Keep it equal to the comment on the action's
   # `uses:` pin below: the model aliases resolve on the Claude Code CLI that
-  # release bundles.
+  # release bundles. Before moving that pin, run
+  # tools/review/probe-permissions.py against the new one.
   REVIEW_ACTION_VERSION: v1.0.245
 
 jobs:
@@ -258,6 +259,10 @@ jobs:
       #   redirection under an allow rule needs approval, so it is refused.
       # - The inline-comment MCP tool must be named, or the action does not
       #   start that server. No `gh api`, no `gh pr comment`.
+      # tools/review/probe-permissions.py asserts all of this against the CLI
+      # the pin bundles (19 probes, ~1 cent on Haiku). Part of it is that
+      # CLI's own vetting, which moves with the pin: run the probe before any
+      # pin bump and after any edit to these flags.
       #
       # CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: every subagent runs in the
       # foreground. A background agent outliving the session's last turn is
