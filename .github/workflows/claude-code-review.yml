@@ -180,6 +180,27 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB (below) needs bubblewrap, and the
+      # CLI refuses to start without it. The action installs it only when
+      # `allowed_non_write_users` is set, so this mirrors that step, with one
+      # difference: it is not continue-on-error. A review without the
+      # isolation does not run.
+      - name: Install bubblewrap for subprocess isolation
+        if: steps.parse.outputs.mode == 'review'
+        run: |
+          set -euo pipefail
+          for i in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
+            [ "$i" -lt 3 ] || exit 1
+            echo "apt-get attempt $i failed, retrying..."
+            sleep 5
+          done
+          # Ubuntu 24.04+ restricts unprivileged user namespaces through
+          # AppArmor; bubblewrap needs them. Older kernels lack the sysctl.
+          if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
       # Claude Code's built-in /code-review skill, not the code-review plugin:
       # it has no "already commented" or draft gate, so a second /review
       # re-reviews, and it ships inside the CLI this pin bundles.
@@ -254,7 +275,11 @@ jobs:
             else
               echo "**Claude review did not complete** for ${what}"
               echo
-              echo "conclusion: \`${CONCLUSION:-none}\`. The run's \`result\` field says why it stopped: \`gh run view ${RUN_URL##*/} --log | grep -A3 '\"result\":'\`."
+              if [ -n "$EXEC_FILE" ]; then
+                echo "conclusion: \`${CONCLUSION:-none}\`. The run's \`result\` field says why it stopped: \`gh run view ${RUN_URL##*/} --log | grep -A3 '\"result\":'\`."
+              else
+                echo "No session record was written: the review never started, or its step was killed before writing one. The failing step's log in the run has the error."
+              fi
             fi
             if [ -n "$result" ]; then
               echo
