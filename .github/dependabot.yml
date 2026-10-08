@@ -16,11 +16,8 @@
 # npm-side detector and its frontend-autofix job is the mechanical
 # remediation (advisories.yml).
 #
-# The Rust workspaces are deliberately ABSENT: Dependabot's cargo support
-# wants to edit a manifest and punts on the transitive lockfile-only bumps
-# our advisories actually need — the scheduled advisories lane
-# (.github/workflows/advisories.yml) is the detector there, and its
-# remediation probe names the fix. Alerts + security updates were enabled at
+# Cargo is split by whether CI can check a Dependabot PR before it merges
+# (the two cargo entries below). Alerts + security updates were enabled at
 # the repo settings level 2026-08-08; posture in
 # docs/release-engineering-followups.md.
 version: 2
@@ -36,20 +33,52 @@ updates:
         patterns:
           - "*"
 
-  # Cargo: security-update PRs are DISABLED (ignore-all; the repo-level
-  # toggle is all-ecosystem, so suppression must live here). Cargo lock
-  # re-resolution is not safe to automate in this repo: the two coexisting
-  # windows-crate generations (Tauri's 0.61 vs netwatch's 0.62) make
-  # wide-range lock edges meta-stable — Dependabot's resolver re-rolled
-  # wmi's windows-core edge into a Windows-lane compile break (PR #187),
-  # and plain `cargo update` does the same. Rust remediation stays a
-  # reviewed `cargo update` guarded by proxenos-audit's
-  # cargo_lock_windows_family_edges_are_consistent tripwire; ALERTS remain
-  # on for Cargo — only the auto-PRs are suppressed.
+  # Cargo, no PRs. ALERTS stay on for every directory; only the auto-PRs are
+  # off (ignore-all, because the repo-level security-updates toggle covers all
+  # ecosystems, so suppression has to live here).
+  #
+  # - "/" and "/ee": the scheduled advisories lane
+  #   (.github/workflows/advisories.yml) is their detector, and the fix is a
+  #   reviewed `cargo update`. Automated re-resolution is not safe there: the
+  #   two coexisting windows-crate generations (Tauri's 0.61 vs netwatch's
+  #   0.62) make wide-range lock edges meta-stable, and Dependabot's resolver
+  #   re-rolled wmi's windows-core edge into a Windows-lane compile break
+  #   (PR #187). `cargo update -p` does the same (seen again on 2026-10-08), so
+  #   the review is guarded by proxenos-audit's
+  #   cargo_lock_windows_family_edges_are_consistent tripwire.
+  # - "/ios/mesh-cert-ffi" and "/spikes/context-delta": CI only checks that
+  #   they resolve (scripts/check-lockfiles.sh), it never compiles them, so a
+  #   PR here would merge unbuilt. mesh-cert-ffi ships in the iOS app.
+  # - "/third_party/*": vendored upstream trees that CI asserts are the
+  #   pristine tarball plus our patch; a Dependabot edit would break that.
   - package-ecosystem: "cargo"
-    directory: "/"
+    directories:
+      - "/"
+      - "/ee"
+      - "/ios/mesh-cert-ffi"
+      - "/spikes/context-delta"
+      - "/third_party/*"
     schedule:
       interval: "daily"
     open-pull-requests-limit: 0
     ignore:
       - dependency-name: "*"
+
+  # Cargo, security PRs ON (version PRs off, as for bun): the standalone
+  # lockfiles that CI compiles on a PR touching only that lockfile, so a bad
+  # bump shows up red on the PR rather than on main. Nothing else remediates
+  # them; the advisories lane covers only "/" and "/ee".
+  # - "/spikes/iroh-mesh": the gate's spike check (the ceremony tools).
+  # - the ssh-agent-broker fuzz package: the fuzz lane's change filter
+  #   includes its crate directory.
+  # - the seccomp-probe fixture: the linux lane's native_linux integration
+  #   test builds it on every run.
+  # A new standalone Cargo.lock belongs in exactly one of these two lists.
+  - package-ecosystem: "cargo"
+    directories:
+      - "/spikes/iroh-mesh"
+      - "/crates/proxenos-ssh-agent-broker/fuzz"
+      - "/crates/proxenos-sandbox/tests/fixtures/seccomp-probe"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 0

@@ -516,8 +516,15 @@ links here rather than carrying the detail inline.
   bun security updates (the 2025-02 GA is version-updates only) and
   bun.lock is not a dependency-graph source, so the bun graph gets no
   alerts and no PRs from Dependabot today; the grouping config lights up
-  when upstream ships. Cargo is EXCLUDED from security-update PRs (`dependabot.yml`
-  ignore-all, 2026-08-08): the two coexisting windows-crate generations
+  when upstream ships. Cargo's root and `ee/` workspaces are EXCLUDED from
+  security-update PRs (`dependabot.yml` ignore-all, 2026-08-08; until
+  2026-10-08 the entry covered only `/`, so the other standalone lockfiles
+  quietly got PRs — #531/#532). Since 2026-10-08 the split is explicit: the
+  standalone lockfiles CI compiles on such a PR (`spikes/iroh-mesh`, the
+  broker fuzz package, the seccomp-probe fixture) get security PRs, and
+  `ios/mesh-cert-ffi`, `spikes/context-delta` and `third_party/*` stay
+  excluded with the root — `dependabot.yml` says why for each. For the root
+  and `ee/`: the two coexisting windows-crate generations
   (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges meta-stable —
   Dependabot and plain `cargo update` alike re-roll wmi's `windows-core`
   edge into a Windows-lane-only cold-cache compile break (PR #187 was the
