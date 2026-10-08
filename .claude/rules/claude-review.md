@@ -26,7 +26,9 @@ Headlines only. Full text: the comments in
   `.mcp.json`. No `Skill` tool: a project skill's `allowed-tools` would widen
   the session.
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
-  merge base), never the live PR diff. Green means CERTIFIED coverage: the
+  merge base), never the live PR diff; the system prompt names the PR that
+  range belongs to, or the skill (inline only on a PR target) ignores
+  `--comment`. Green means CERTIFIED coverage: the
   Report step lists the changed files itself and finds each one's `diff --git`
   header in the session's transcript, counted by PROVENANCE only — a `git
   diff` / `gh pr diff` command's own output, or a Read of the exact file the
