@@ -205,7 +205,7 @@ axum = { version = "0.8", default-features = false, features = ["json", "tokio",
 # exception to the "zero further setup" build rule, documented alongside
 # the existing `protoc` requirement: `brew install z3` /
 # `apt install libz3-dev` / `dnf install z3-devel`.
-z3 = "0.20"
+z3 = "0.21"
 keyring = { version = "3", default-features = false, features = ["apple-native", "sync-secret-service", "windows-native", "crypto-rust"] }
 zeroize = { version = "1", features = ["derive", "zeroize_derive"] }
 rpassword = "7"
