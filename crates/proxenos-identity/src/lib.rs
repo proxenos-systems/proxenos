@@ -130,7 +130,7 @@ pub struct RoleBinding {
     /// Namespace-path glob the role applies under. Default `"/**"`.
     pub scope: String,
     /// User that granted the binding, when known. `None` for the
-    /// initial-startup auto-grant.
+    /// first-connection auto-grant.
     pub granted_by: Option<UserId>,
     /// Time the binding was created (RFC 3339 UTC).
     pub granted_at: OffsetDateTime,
@@ -174,9 +174,11 @@ pub enum IdentityError {
 #[async_trait]
 pub trait IdentityStore: Send + Sync {
     /// Look up the user matching `os_user`'s `LocalOs` identity, or
-    /// create one when the `users` table is empty (initial-startup
-    /// path). Returns [`IdentityError::AutoCreateRefused`] if the table
-    /// already holds an unrelated user. Emits `user.created` on the
+    /// create one when the `users` table is empty (the first
+    /// connection's path, decided under the write lock so two first
+    /// connections cannot both become owner). Returns
+    /// [`IdentityError::AutoCreateRefused`] if the table already holds an
+    /// unrelated user. Emits `user.created` on the
     /// creation path. Idempotent on subsequent calls with the same
     /// `os_user.uid_or_sid`.
     async fn get_or_create_local_user(&self, os_user: OsUserInfo) -> Result<User, IdentityError>;

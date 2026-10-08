@@ -31,6 +31,33 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
 - **Migrations are append-only.** Migrations under
   `crates/proxenos-store/migrations/` are append-only. Never edit a committed
   migration. Add a new one.
+- **A migration's recorded checksum never depends on line endings.** sqlx 0.8
+  records each applied migration's checksum as the SHA-384 of the embedded SQL
+  bytes and compares it exactly on every open. Before this rule, the hosted
+  Windows runner (autocrlf) embedded CRLF SQL, and the 0.29.0 Windows bundle's
+  stores and every LF build refused each other ("migration N was previously
+  applied but has been modified"); every Windows bundle since the producer
+  existed (2026-08-22) stamped the same way. So `Store::open` builds its
+  migrator with each checksum computed by sqlx's own `Migration::new` over the
+  SQL with every `\r` dropped (the SQL that runs is unchanged): the semantics of
+  sqlx 0.9's `[migrate] ignored-chars = ["\r"]`, so adopting that on an upgrade
+  changes no recorded checksum, and LF-stamped stores keep theirs. Before the
+  migrations run, a recorded checksum that is a CRLF checkout's raw hash is
+  healed to that value in one transaction, with one WARN; equality with the CRLF
+  form of the exact embedded SQL is the whole proof, so no version bound
+  applies. The heal is all or nothing, and an open the recorded rows already
+  condemn (a checksum that differs in another way, an applied version this build
+  does not embed, a failed migration) writes nothing; a pending migration that
+  fails after a heal leaves the heal committed. The transaction is deferred, so
+  an open with nothing to heal takes no write lock. The heal is one-way: every
+  Windows bundle built before this rule (releases through 0.29.0, pre-merge and
+  branch bundles) refuses a healed store. A healed store keeps CRLF in its
+  stored schema text (`sqlite_master.sql`): never compare schema text across
+  seats byte for byte. Dropping `\r` is safe only while no migration breaks a
+  line inside a string literal (a test pins it; write `char(10)` instead).
+  `.gitattributes` also pins `*.sql text eol=lf`, so the embedded bytes are the
+  same everywhere. Pinned by the `proxenos-store` unit tests and
+  `tests/integration/line_ending_checksum_{table,proptest}.rs`.
 - **Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2
   boundary.** The append-only invariant resets there. Future schema changes
   (Phase 4+) ship as new migrations on top of `0001_initial.sql`. Existing dev
@@ -158,10 +185,21 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `internal` (Phase 1) plus `permission_denied`, `revoked` (Phase 2). No new wire
   codes were added in Phase 3 or Phase 4; every `CredentialError`/`SandboxError`
   variant maps onto these eight via the `map_*_error_to_wire` functions in
-  `proxenos-kernel/src/dispatch.rs`.
+  `proxenos-kernel/src/dispatch/`. `IdentityError::AutoCreateRefused` (a peer the
+  transport admitted whose OS identity is not the store's owner) answers
+  `unauthenticated`, before any session, naming neither identity.
 - **`auth_methods.parameters` is canonical JSON** serialized from a
   `BTreeMap<&str, &str>` for byte-stable `UNIQUE(kind, parameters)` matching.
   Don't change the producer.
+- **The owner is created by the first connection, never at startup, and the
+  create-or-refuse decision is serialized.** `get_or_create_local_user` looks
+  the peer's identity up without a lock (every later connection by the owner's
+  identity ends there); only a miss takes the write lock (`BEGIN IMMEDIATE`) and
+  repeats the lookup and the empty-table check under it, so two first
+  connections cannot both become owner, and the same identity twice gets one
+  user. A refusal logs the stored and presented identities (WARN). Pinned by
+  `proxenos-identity`'s `two_first_connections_*` tests, which hold the write
+  lock so both first connections reach the decision together.
 - **Every consequential audit event carries a requestor.** Per
   `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
   path produces a consequential audit event without recording who the immediate

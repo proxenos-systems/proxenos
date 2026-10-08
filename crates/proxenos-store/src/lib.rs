@@ -13,8 +13,13 @@
 #![deny(missing_docs)]
 
 use sqlx::SqlitePool;
+use sqlx::migrate::{Migration, MigrationSource, Migrator};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -192,6 +197,17 @@ impl Store {
     /// WAL journal mode, `synchronous = NORMAL`, foreign-key enforcement,
     /// and tightens the DB file to `0o600` on Unix. Applies all embedded
     /// migrations.
+    ///
+    /// A migration's checksum is computed over its SQL with every carriage
+    /// return dropped, so it never depends on the checkout's line endings
+    /// (sqlx 0.9's `ignored-chars = ["\r"]`, built here on 0.8). Before the
+    /// migrations run, a recorded checksum that a CRLF checkout's raw hash
+    /// produced (any Windows bundle built before this) is healed to that value,
+    /// with one WARN naming the versions. The heal is all or nothing, and an
+    /// open sqlx would refuse anyway (a checksum that differs in another way,
+    /// an applied version this build does not embed, a failed migration)
+    /// writes nothing and is refused as before. A healed store keeps CRLF in
+    /// its stored schema text (`sqlite_master.sql`).
     pub async fn open(state_dir: impl AsRef<Path>) -> Result<Self, StoreError> {
         let state_dir = state_dir.as_ref().to_path_buf();
 
@@ -223,7 +239,18 @@ impl Store {
             std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))?;
         }
 
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        let migrations = checksummed_without_cr(sqlx::migrate!("./migrations").iter());
+        let healed = heal_crlf_checksums(&pool, &migrations).await?;
+        if !healed.is_empty() {
+            tracing::warn!(
+                versions = ?healed,
+                "healed migration checksums that a CRLF checkout recorded (a Windows bundle \
+                 built before line-ending-independent checksums); the SQL is identical, and \
+                 every such bundle now refuses this store"
+            );
+        }
+        let migrator = Migrator::new(Resolved(migrations)).await?;
+        migrator.run(&pool).await?;
 
         Ok(Self {
             pool,
@@ -252,6 +279,139 @@ impl Store {
         self.pool.close().await;
         // `self._lock` (the StateLock) drops here, releasing flock(2).
     }
+}
+
+/// The embedded migrations, each with its checksum recomputed over its SQL with
+/// every `\r` dropped; the SQL that runs is unchanged.
+///
+/// sqlx 0.8 checksums the embedded bytes, so a CRLF checkout (an autocrlf
+/// Windows clone) and an LF one stamp different checksums for the same SQL and
+/// refuse each other's stores. This is the semantics of sqlx 0.9's
+/// `[migrate] ignored-chars = ["\r"]`, so adopting that on an upgrade changes
+/// no recorded checksum. For LF SQL, every store this repo has ever stamped
+/// outside a CRLF checkout, the value is unchanged. The digest is sqlx's own
+/// `Migration::new`, so it cannot drift from the algorithm sqlx compares.
+fn checksummed_without_cr<'m>(embedded: impl IntoIterator<Item = &'m Migration>) -> Vec<Migration> {
+    embedded
+        .into_iter()
+        .map(|m| Migration {
+            checksum: Migration::new(
+                m.version,
+                m.description.clone(),
+                m.migration_type,
+                Cow::Owned(m.sql.replace('\r', "")),
+                m.no_tx,
+            )
+            .checksum,
+            ..m.clone()
+        })
+        .collect()
+}
+
+/// A resolved migration list, handed to [`Migrator::new`] (sqlx's public way to
+/// build a migrator from migrations it did not read itself).
+#[derive(Debug)]
+struct Resolved(Vec<Migration>);
+
+impl<'s> MigrationSource<'s> for Resolved {
+    fn resolve(
+        self,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<Migration>, sqlx::error::BoxDynError>> + Send + 's>>
+    {
+        Box::pin(async move { Ok(self.0) })
+    }
+}
+
+/// Heal every recorded checksum that is the raw hash a CRLF checkout of that
+/// migration produced, to the line-ending-independent checksum; return the
+/// versions healed.
+///
+/// Until the checksum dropped carriage returns, the hosted Windows runner
+/// (autocrlf) embedded CRLF SQL, so every Windows bundle built before this
+/// change (releases through 0.29.0, pre-merge and branch bundles) stamped
+/// `Sha384` of the CRLF bytes. No build of this code stamps that form, so the
+/// heal runs once per store such a build created. Equality with the CRLF form
+/// of this build's exact SQL is the whole proof; no version bound is needed.
+///
+/// All or nothing, and a store the recorded rows already condemn is never
+/// written: a recorded checksum that is neither value, an applied version this
+/// build does not embed (a newer build's store), or a migration sqlx recorded
+/// as failed means
+/// nothing is written, and `run` refuses the store exactly as it would have. A
+/// pending migration that then fails to apply leaves the heal committed. The
+/// transaction is deferred, so an open with nothing to heal takes no write
+/// lock.
+async fn heal_crlf_checksums(
+    pool: &SqlitePool,
+    migrations: &[Migration],
+) -> Result<Vec<i64>, StoreError> {
+    let mut tx = pool.begin().await?;
+    // `run` creates the table; a fresh database has nothing to heal.
+    let has_table: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if has_table.is_none() {
+        return Ok(Vec::new());
+    }
+
+    let recorded: Vec<(i64, Vec<u8>, bool)> =
+        sqlx::query_as("SELECT version, checksum, success FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&mut *tx)
+            .await?;
+    let by_version: HashMap<i64, &Migration> = migrations
+        .iter()
+        .filter(|m| !m.migration_type.is_down_migration())
+        .map(|m| (m.version, m))
+        .collect();
+
+    let mut to_heal = Vec::new();
+    for (version, stored, success) in &recorded {
+        let Some(m) = by_version.get(version) else {
+            return Ok(Vec::new());
+        };
+        if !success {
+            return Ok(Vec::new());
+        }
+        if stored.as_slice() == &*m.checksum {
+            continue;
+        }
+        if stored.as_slice() != crlf_checksum(m).as_slice() {
+            return Ok(Vec::new());
+        }
+        to_heal.push(*m);
+    }
+    if to_heal.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    for m in &to_heal {
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+            .bind(&*m.checksum)
+            .bind(m.version)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(to_heal.iter().map(|m| m.version).collect())
+}
+
+/// The checksum sqlx 0.8 stamped for `m` from a CRLF checkout: `Sha384` of its
+/// SQL with every line ending CRLF. The migrations hold no bare CR (they are LF
+/// in the index under `*.sql text eol=lf`), so this is exactly the autocrlf
+/// smudge of the committed bytes, whichever form this build embedded.
+fn crlf_checksum(m: &Migration) -> Vec<u8> {
+    let crlf = m.sql.replace('\r', "").replace('\n', "\r\n");
+    Migration::new(
+        m.version,
+        m.description.clone(),
+        m.migration_type,
+        Cow::Owned(crlf),
+        m.no_tx,
+    )
+    .checksum
+    .into_owned()
 }
 
 #[cfg(test)]
@@ -387,5 +547,290 @@ mod tests {
 
         assert_eq!(alice_roles, vec![("owner".to_string(),)]);
         assert_eq!(bob_roles, vec![("operator".to_string(),)]);
+    }
+
+    // ---- Line-ending-independent checksums ---------------------------------
+
+    fn embedded() -> Vec<Migration> {
+        sqlx::migrate!("./migrations").iter().cloned().collect()
+    }
+
+    /// The embedded migrations as a checkout with the given line ending would
+    /// embed them.
+    fn as_checked_out(eol: &str) -> Vec<Migration> {
+        embedded()
+            .into_iter()
+            .map(|m| {
+                let sql = m.sql.replace('\r', "").replace('\n', eol);
+                Migration::new(
+                    m.version,
+                    m.description,
+                    m.migration_type,
+                    Cow::Owned(sql),
+                    m.no_tx,
+                )
+            })
+            .collect()
+    }
+
+    fn checksums(migrations: &[Migration]) -> Vec<(i64, Vec<u8>)> {
+        migrations
+            .iter()
+            .map(|m| (m.version, m.checksum.to_vec()))
+            .collect()
+    }
+
+    async fn recorded(pool: &SqlitePool) -> Vec<(i64, Vec<u8>)> {
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn set_checksum(pool: &SqlitePool, version: i64, checksum: &[u8]) {
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = ? WHERE version = ?")
+            .bind(checksum)
+            .bind(version)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn the_macro_stamps_migration_new_over_the_embedded_sql() {
+        // Both checksums here are derived with `Migration::new`; this pins
+        // that it is the function the `migrate!` macro stamped with.
+        for m in embedded() {
+            let rebuilt = Migration::new(
+                m.version,
+                m.description.clone(),
+                m.migration_type,
+                m.sql.clone(),
+                m.no_tx,
+            );
+            assert_eq!(rebuilt.checksum, m.checksum, "migration {}", m.version);
+        }
+    }
+
+    /// No checkout can stamp a different checksum: an LF and a CRLF checkout
+    /// produce the same values, and those are sqlx's own checksums of the LF
+    /// SQL, so every LF-stamped store keeps its hashes.
+    #[test]
+    fn the_checksum_does_not_depend_on_line_endings() {
+        let lf = as_checked_out("\n");
+        let from_lf = checksummed_without_cr(lf.iter());
+        let from_crlf = checksummed_without_cr(as_checked_out("\r\n").iter());
+        let from_this_checkout = checksummed_without_cr(embedded().iter());
+        assert_eq!(checksums(&from_lf), checksums(&from_crlf));
+        assert_eq!(checksums(&from_lf), checksums(&from_this_checkout));
+        assert_eq!(checksums(&from_lf), checksums(&lf));
+        // The SQL that runs is the embedded SQL, untouched.
+        for (ours, theirs) in from_crlf.iter().zip(as_checked_out("\r\n")) {
+            assert_eq!(ours.sql, theirs.sql);
+        }
+    }
+
+    /// `crlf_checksum` is the value a CRLF checkout's macro stamped, whichever
+    /// form this build embedded.
+    #[test]
+    fn crlf_checksum_is_what_a_crlf_checkout_stamped() {
+        let stamped_by_crlf = as_checked_out("\r\n");
+        for (m, crlf) in checksummed_without_cr(embedded().iter())
+            .iter()
+            .zip(&stamped_by_crlf)
+        {
+            assert_eq!(
+                crlf_checksum(m),
+                crlf.checksum.to_vec(),
+                "migration {}",
+                m.version
+            );
+            assert_ne!(
+                crlf_checksum(m),
+                m.checksum.to_vec(),
+                "migration {}",
+                m.version
+            );
+        }
+        // From a build that embedded CRLF itself, the same value: what that
+        // build's macro stamped.
+        for m in &stamped_by_crlf {
+            assert_eq!(
+                crlf_checksum(m),
+                m.checksum.to_vec(),
+                "migration {}",
+                m.version
+            );
+        }
+    }
+
+    /// The line breaks inside SQL string literals in `sql`, by line number.
+    /// Single-quoted literals ('' escapes) and `--` comments only: a quote this
+    /// does not understand makes it report too much, never too little.
+    fn literal_line_breaks(sql: &str) -> Vec<usize> {
+        let mut found = Vec::new();
+        let (mut in_literal, mut line) = (false, 1);
+        let mut rest = sql;
+        while let Some(c) = rest.chars().next() {
+            if !in_literal && rest.starts_with("--") {
+                rest = &rest[rest.find('\n').unwrap_or(rest.len())..];
+                continue;
+            }
+            match c {
+                '\'' => in_literal = !in_literal,
+                '\n' => {
+                    if in_literal {
+                        found.push(line);
+                    }
+                    line += 1;
+                }
+                _ => {}
+            }
+            rest = &rest[c.len_utf8()..];
+        }
+        found
+    }
+
+    #[test]
+    fn literal_line_breaks_cases() {
+        for (sql, want) in [
+            ("SELECT 'a';\n", vec![]),
+            ("INSERT INTO t VALUES ('a\nb');\n", vec![1]),
+            ("-- don't\nSELECT 1;\n", vec![]),
+            ("SELECT 'it''s';\n", vec![]),
+            ("SELECT 'x -- y';\nSELECT 1;\n", vec![]),
+        ] {
+            assert_eq!(literal_line_breaks(sql), want, "{sql:?}");
+        }
+    }
+
+    /// Dropping `\r` from the checksum is safe only while no migration puts a
+    /// line break inside a string literal: there a CRLF and an LF checkout
+    /// would store different data under one checksum. A migration that needs
+    /// one writes it as `char(10)`.
+    #[test]
+    fn no_migration_breaks_a_line_inside_a_string_literal() {
+        for m in embedded() {
+            assert_eq!(
+                literal_line_breaks(&m.sql),
+                Vec::<usize>::new(),
+                "migration {} breaks a line inside a string literal",
+                m.version
+            );
+        }
+    }
+
+    /// No version bound: a CRLF stamp on a migration added after this change
+    /// (a Windows branch bundle cut from an older ref can still record one) is
+    /// healed like any other, because equality with the CRLF form of the exact
+    /// SQL is the whole proof.
+    #[tokio::test]
+    async fn a_crlf_stamp_on_a_later_migration_is_healed() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        let mut ours = checksummed_without_cr(embedded().iter());
+        let later = checksummed_without_cr(
+            [Migration::new(
+                ours.last().unwrap().version + 1,
+                Cow::Borrowed("added after the change"),
+                sqlx::migrate::MigrationType::Simple,
+                Cow::Borrowed("SELECT 1;\nSELECT 2;\n"),
+                false,
+            )]
+            .iter(),
+        )
+        .remove(0);
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+             VALUES (?, 'added after the change', 1, ?, 0)",
+        )
+        .bind(later.version)
+        .bind(crlf_checksum(&later))
+        .execute(store.pool())
+        .await
+        .unwrap();
+        ours.push(later);
+
+        let healed = heal_crlf_checksums(store.pool(), &ours).await.unwrap();
+        assert_eq!(healed, vec![ours.last().unwrap().version]);
+        assert_eq!(recorded(store.pool()).await, checksums(&ours));
+    }
+
+    #[tokio::test]
+    async fn a_crlf_stamped_store_is_healed_once() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        let ours = checksummed_without_cr(embedded().iter());
+        for m in &ours {
+            set_checksum(store.pool(), m.version, &crlf_checksum(m)).await;
+        }
+
+        let healed = heal_crlf_checksums(store.pool(), &ours).await.unwrap();
+        assert_eq!(healed, ours.iter().map(|m| m.version).collect::<Vec<_>>());
+        assert_eq!(recorded(store.pool()).await, checksums(&ours));
+
+        let healed = heal_crlf_checksums(store.pool(), &ours).await.unwrap();
+        assert!(healed.is_empty(), "{healed:?}");
+    }
+
+    #[tokio::test]
+    async fn one_checksum_that_is_neither_writes_nothing() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        let ours = checksummed_without_cr(embedded().iter());
+        set_checksum(store.pool(), ours[0].version, &crlf_checksum(&ours[0])).await;
+        set_checksum(store.pool(), ours[2].version, &[0u8; 48]).await;
+        let before = recorded(store.pool()).await;
+
+        let healed = heal_crlf_checksums(store.pool(), &ours).await.unwrap();
+        assert!(healed.is_empty(), "{healed:?}");
+        assert_eq!(recorded(store.pool()).await, before);
+    }
+
+    /// An open with nothing to heal takes no write lock: with another
+    /// connection holding one, it still answers at once rather than waiting
+    /// out the busy timeout and failing the open.
+    #[tokio::test]
+    async fn nothing_to_heal_takes_no_write_lock() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        let ours = checksummed_without_cr(embedded().iter());
+        let mut writer = store.pool().acquire().await.unwrap();
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+
+        let healed = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            heal_crlf_checksums(store.pool(), &ours),
+        )
+        .await
+        .expect("the heal waited on the write lock")
+        .unwrap();
+        assert!(healed.is_empty(), "{healed:?}");
+        sqlx::query("ROLLBACK").execute(&mut *writer).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_fresh_database_has_nothing_to_heal() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let pool = SqlitePoolOptions::new()
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(tmp.path().join("state.db"))
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        let healed = heal_crlf_checksums(&pool, &checksummed_without_cr(embedded().iter()))
+            .await
+            .unwrap();
+        assert!(healed.is_empty(), "{healed:?}");
+        let tables: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(tables, 0, "the heal must not create the table");
     }
 }

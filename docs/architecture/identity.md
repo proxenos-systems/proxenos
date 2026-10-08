@@ -25,8 +25,8 @@ What identity explicitly **does not** do in v1:
   hangs off them yet — that's Phase 2.
 - No remote authentication. No tokens, no SSO, no API keys. The
   trust root is the OS peer-credential check.
-- No user management UI / CLI. The single user is auto-created on
-  first daemon startup; subsequent users would be added via
+- No user management UI / CLI. The single user is auto-created by
+  the first connection; subsequent users would be added via
   direct SQL, but Phase 1 has no use case for that.
 
 ## Trust root: peer-credential verification
@@ -114,11 +114,12 @@ invariant — see CLAUDE.md §"Normative invariants".
    any exit path  ─►  IdentityStore::close_session  ─►  audit: session.closed
 ```
 
-The dispatch loop lives in `proxenos-kernel/src/dispatch.rs`. It is
+The dispatch loop lives in `proxenos-kernel/src/dispatch/mod.rs`. It is
 biased on the cancellation token so a daemon shutdown wins over an
-in-flight `recv()`. The six wire error codes
+in-flight `recv()`. The eight wire error codes
 (`unauthenticated`, `bad_request`, `session_expired`, `not_found`,
-`unavailable`, `internal`) are append-only forever; see CLAUDE.md.
+`unavailable`, `internal`, `permission_denied`, `revoked`) are
+append-only forever; see `docs/architecture/invariants.md`.
 
 ## Audit events emitted
 
@@ -129,7 +130,7 @@ Phase 1 registers four payload kinds:
 | `session.opened`    | `IdentityStore::open_session` succeeds          | `client_name`, `client_version`, `client_host` |
 | `session.closed`    | `IdentityStore::close_session`                  | `close_reason`                                |
 | `session.expired`   | (reserved; Phase 1 has no expiry sweep)         | empty                                         |
-| `user.created`      | initial-startup auto-create succeeds            | `uid_or_sid`, `username`                      |
+| `user.created`      | first-connection auto-create succeeds           | `uid_or_sid`, `username`                      |
 
 Each kind has a `// AUDITED: kind = "..."` marker in
 `proto/audit_events.proto` and an `AuditPayload` impl in
@@ -141,9 +142,12 @@ typed decoding).
 
 ## Initial-user creation
 
-On first daemon startup, the `users` table is empty. The daemon
-calls `get_or_create_local_user` with the OS user info derived from
-its own process (`proxenos-ipc::lookup_local_user`). The store:
+The owner is created by the first CONNECTION, never at startup: the
+dispatch door calls `get_or_create_local_user` with the connecting
+peer's OS identity (its uid on Unix, its SID on Windows). Resolving the
+daemon's own identity through this path at startup is a trap: on a
+root-run daemon it would claim the single-user slot for root (see
+`IdentityStore::seat_user`). Against an empty `users` table the store:
 
 1. Inserts a `users` row.
 2. Inserts an `auth_methods` row with `kind = 'local_os'` and the
@@ -152,10 +156,18 @@ its own process (`proxenos-ipc::lookup_local_user`). The store:
    `/**` with `granted_by = NULL`.
 4. Emits `user.created`.
 
-On subsequent startups the same three rows are loaded; the
-`AutoCreateRefused` branch only fires if the table is non-empty
-**and** no `auth_methods` row matches the daemon's UID — which
-under peer-cred verification is impossible.
+Later connections by the owner's identity find those rows without
+taking a lock. Only a miss takes the write lock and repeats the lookup
+and the empty-table check under it, so two first connections cannot both
+become owner. A different identity, with the table non-empty, gets
+`AutoCreateRefused` (on every attempt): the store logs the stored and
+presented identities (WARN), and the door answers `unauthenticated`
+naming neither. The transport's admission (the peer-uid check on Unix,
+the pipe's DACL on Windows) keeps most such peers out, but not all: a
+store whose owner was created under another uid (a restored state dir,
+`sudo proxd`), LocalSystem on the Windows pipe, and a Windows store
+created before R39 (`0abb56ee`), whose owner is keyed by the placeholder
+`"0"` that no current peer presents (future/0132).
 
 ## v2 forward-compatibility plan
 

@@ -1,9 +1,10 @@
 # future/0132 — a pre-R39 Windows store refuses its own owner after upgrade
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** Not blocking. R39 (`0abb56ee`, 2026-08-19) gave Windows
+> **Blocking:** Nothing. No released store holds the placeholder; until the
+> fix, the refusal below answered `internal`. R39 (`0abb56ee`, 2026-08-19) gave Windows
 > named-pipe peers their real SID. Before it, every Windows peer was the
 > placeholder `uid_or_sid` `"0"` (R39's commit message; the store's rows were
 > not read), so a store created earlier holds ONE owner whose `local_os` auth
@@ -18,6 +19,9 @@
 > (`docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt`, the control leg).
 > **Trigger:** the next Windows seat upgraded from a pre-`0abb56ee` build, or
 > any Windows packaging/installer work.
+> **Resolved:** 2026-10-07 — remedy 1: the refusal answers `unauthenticated`
+> and logs both identities; remedies 2–3 declined, since the shape is
+> pre-release only (the windows-store-upgrade PR).
 
 The seat still works as a mesh peer, so the failure reads like a daemon bug
 rather than an identity mismatch. The log line says the case is unreachable,
@@ -39,3 +43,20 @@ Remedies, smallest first:
 The migration has to respect the append-only migrations rule and
 `auth_methods.parameters`' canonical-JSON producer (CLAUDE.md §Audit &
 identity). It re-keys a row's value and never changes the producer.
+
+## Resolution (2026-10-07)
+
+Remedy 1 landed. The dispatch door answers `unauthenticated`, not
+`internal`, and names neither identity. The identity store logs a WARN with
+the stored `local_os` identities and the presented one, so a placeholder
+owner reads as `stored=["{\"uid_or_sid\":\"0\"}"]` beside the real SID,
+not as a daemon bug. The same commit serializes first-user creation.
+
+Remedies 2 and 3 were declined (the operator, 2026-10-07). Only a Windows
+store created before R39 holds the placeholder, and R39 predates every
+release, so no released user can have one. The known stores are m74 and its
+copy on mjolnir, and mjolnir's seat already runs a fresh store. A one-shot
+re-key would add a permanent startup step and an audit kind to repair one
+archived pre-release store. A general way to rebind a store's owner to
+another OS account (a new account, a uid change, a store moved between
+machines) is separate work that would apply on every OS.

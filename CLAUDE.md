@@ -131,7 +131,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - Normative specs (SQL schemas, public Rust signatures, `.proto` in the phase
   docs) are normative; internal impl shape is the agent's discretion.
 - Migrations are append-only (squashed into `0001_initial.sql` at the
-  0.0.1→0.0.2 boundary).
+  0.0.1→0.0.2 boundary); migration checksums are computed with `\r` dropped,
+  and `Store::open` heals ONLY a CRLF checkout's raw stamp (all or nothing).
 - The audit hash format (`compute_entry_hash`) is permanent — a new format
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the migration-0002 hex literal stay in lockstep.

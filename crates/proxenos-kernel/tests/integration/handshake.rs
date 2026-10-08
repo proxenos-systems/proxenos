@@ -682,6 +682,62 @@ async fn an_ambiguous_seat_latches_no_subject() {
     h.shutdown().await;
 }
 
+/// A peer the transport admitted whose OS identity is not the store's owner
+/// is refused `unauthenticated`, before any session, and the answer names
+/// neither identity. It used to answer `internal` and log "should be
+/// unreachable", which reads like a daemon bug (future/0132): LocalSystem can
+/// open the Windows pipe, and a pre-R39 store's owner is keyed by `"0"`.
+#[tokio::test]
+async fn a_peer_that_is_not_the_owner_is_refused_unauthenticated() {
+    // An owner keyed by an identity no test process can present.
+    const OWNER: &str = "not-a-principal";
+    let state = TempDir::new().unwrap();
+    let store = Store::open(state.path()).await.unwrap();
+    let owner = uuid::Uuid::new_v4().to_string();
+    for sql in [
+        "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+         VALUES (?1, 'owner', 'Owner', 'active', '2026-08-01T00:00:00Z', '2026-08-01T00:00:00Z')",
+        "INSERT INTO role_bindings (id, user_id, role_id, scope, granted_at) \
+         VALUES (?2, ?1, 'owner', '/**', '2026-08-01T00:00:00Z')",
+        "INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) \
+         VALUES (?3, ?1, 'local_os', ?4, '2026-08-01T00:00:00Z')",
+    ] {
+        sqlx::query(sql)
+            .bind(&owner)
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(format!(r#"{{"uid_or_sid":"{OWNER}"}}"#))
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+    store.close().await;
+
+    let h = Harness::start_with_grant_plane_at(state).await;
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let message = expect_error(&mut conn, 1, error_codes::UNAUTHENTICATED).await;
+    assert!(
+        !message.contains(OWNER),
+        "the answer must not name the stored identity: {message}"
+    );
+    drop(conn);
+
+    let state = h.shutdown_keeping_state().await;
+    let store = Store::open(state.path()).await.unwrap();
+    let (users, sessions): (i64, i64) =
+        sqlx::query_as("SELECT (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM sessions)")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        (users, sessions),
+        (1, 0),
+        "no user and no session was created"
+    );
+    store.close().await;
+}
+
 #[tokio::test]
 async fn session_lifecycle_in_process() {
     let h = Harness::start().await;
