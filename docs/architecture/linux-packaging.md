@@ -262,14 +262,17 @@ right vehicle for *this* app even on a Flatpak-first distro.
   `CREATE_UPDATER_ARTIFACTS=1` emits the signed `.AppImage.tar.gz` + `.sig`
   (needs `TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]`), tarred + signed **after** the
   repack so the signature matches the shipped bytes.
-- **CI `linux-app-build` job** (ubuntu-22.04, the glibc floor): installs
-  webkit2gtk-4.1 + the link deps, runs the desktop clippy/test/doc gates, and
-  builds + uploads the AppImage. It uses the documented **empty base-image
-  hatch** (`PROXENOS_PREBUILT_BASE_IMAGE` → an empty file) so `proxd` links
-  without podman/musl — the job proves the desktop compile + the bundle
-  structure, not the sandbox runtime (the real base image is a devbox/release
-  concern, mirroring the `macos` job's guest-image hatch). The cheap `linux`
-  `--workspace` job and the `app` (frontend/ts-rs) job are untouched.
+- **CI `linux-app-check` and `linux-app-build` jobs** (ubuntu-22.04, the
+  glibc floor; one job until 2026-10-08, split so the checks run beside the
+  bundle build rather than in front of it): both install webkit2gtk-4.1 + the
+  link deps; `linux-app-check` runs the desktop clippy/test/doc gates and
+  `linux-app-build` builds + uploads the AppImage. Both use the documented
+  **empty base-image hatch** (`PROXENOS_PREBUILT_BASE_IMAGE` → an empty file)
+  so `proxd` links without podman/musl — the jobs prove the desktop compile +
+  the bundle structure, not the sandbox runtime (the real base image is a
+  devbox/release concern, mirroring the `macos` job's guest-image hatch). The
+  cheap `linux` `--workspace` job and the `app` (frontend/ts-rs) job are
+  untouched.
 - **`release.yml`** gains a Linux AppImage build + a `latest.json` merge step,
   authored alongside the pending-secrets macOS path.
 

@@ -84,7 +84,7 @@ cargo run -p proxenos-app --features desktop
 
 Checks. **Only the first three run in CI's `app` job** — it builds default
 features, so nothing under `--features desktop` is compiled there (the
-macOS `--workspace` gates and `linux-app-build` cover that half):
+macOS `--workspace` gates and `linux-app-check` cover that half):
 
 ```sh
 cargo test -p proxenos-app --lib   # ts-rs codegen (+ unit tests); regenerate bindings

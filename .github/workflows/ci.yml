@@ -886,13 +886,135 @@ jobs:
       - name: Production build
         run: bun run build
 
+  linux-app-check:
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    # The `--features desktop` half of proxenos-app: clippy, tests and docs on
+    # the GTK/webkit toolchain. linux-app-build (below) packages the AppImage
+    # from the same commit. They were one job until 2026-10-08; split so these
+    # checks (~2 min warm, ~10 cold) run beside the AppImage build instead of
+    # in front of it, since that job is the workflow's critical path. Each job
+    # keeps its own rust-cache entry: this one holds debug artifacts, that one
+    # release, and sharing one key would let whichever saves first evict the
+    # other's.
+    #
+    # Second failover lever, same shape as the linux job's LINUX_RUNNER
+    # (independent — the two jobs flip separately). On the self-hosted runner
+    # (frigg, FCOS — modern glibc) the gate + build commands run inside an
+    # ubuntu-22.04 container via scripts/ci-app-exec.sh, because the glibc
+    # floor is a property of the ARTIFACT, not the host; on hosted the shim is
+    # a transparent exec, so the commands below stay byte-identical on both.
+    # Design + measurements: docs/build/self-hosted-ci-runner.md ("Phase 2").
+    runs-on: ${{ vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}
+    # Same reasoning as the linux job: bound a wedged self-hosted box. Hosted
+    # needs more room: the first hosted run after the lane moved back there
+    # (2026-10-08, empty cache) took 44m57s, 30 min of it the AppImage build,
+    # three seconds inside the old flat 45. A timed-out run saves no cache, so
+    # a limit under the cold time would keep every run cold. 75 covers cold
+    # plus growth; the self-hosted bound stays 45.
+    timeout-minutes: ${{ vars.LINUX_APP_RUNNER && 45 || 75 }}
+    steps:
+      - name: Free up runner disk
+        # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
+        # top of the workspace; reclaim the big preinstalled SDKs like the linux
+        # job does. Hosted only: Ubuntu-image paths (the linux job's reasoning).
+        if: runner.environment == 'github-hosted'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      # Same trap as the linux job's checkout (ci.yml:90): both jobs share the
+      # frigg-ci label and thus a per-instance _work checkout — default clean's
+      # `git clean -ffdx` here would delete the linux job's warm in-tree
+      # target/ on every app-build run, silently regressing the phase-1 win.
+      # (This job's own build cache lives OUTSIDE the tree, in the container
+      # target mount — see scripts/ci-app-exec.sh.)
+      - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
+      # Cache/bun/apt/protoc/nextest setup is hosted-only from here: the
+      # self-hosted path gets all of it from the CI container image
+      # (scripts/ci-app-image/Containerfile) + the persistent /root mount. The
+      # toolchain step below is the exception — it runs in BOTH environments,
+      # through the shim, because the container's toolchain is the one that
+      # builds the AppImage.
+      - name: Rust toolchain (rust-toolchain.toml)
+        # Through the shim, like every other gate command in this job: on
+        # self-hosted the toolchain that matters lives in the ubuntu-22.04
+        # container's persistent /root mount, and the FCOS host has no rustup at
+        # all. Transparent exec on hosted, so one step is correct on both — and
+        # it replaces a `github-hosted`-only action step, giving the self-hosted
+        # path an explicit toolchain install rather than an implicit one on the
+        # first cargo call.
+        shell: bash
+        run: scripts/ci-app-exec.sh bash -c 'set -e; rustup --version; rustup show active-toolchain || rustup toolchain install; rustup show active-toolchain; rustc -vV'
+      - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+        with:
+          key: app-check
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
+      - name: Install webkit2gtk-4.1 + build deps
+        # webkit2gtk-4.1 is the Tauri-2 Linux runtime (bundled into the
+        # AppImage); the rest are proxenos's link-time deps (proxenos-app pulls
+        # the daemon-side crates). On 22.04 webkit2gtk-4.1 is in-archive.
+        # protoc deliberately NOT from apt: 22.04 ships 3.12, which predates
+        # standard proto3 `optional` (byzantion/9.11 needs >= 3.15) — the
+        # 22.04 pin is the AppImage's GLIBC floor, not a host-tool floor; a
+        # modern protoc is installed below (the windows job's idiom).
+        # KEEP IN LOCKSTEP with scripts/ci-app-image/Containerfile (the
+        # container twin of this list).
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
+            libz3-dev pkg-config
+      - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
+        if: runner.environment == 'github-hosted'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
+      - name: Provide empty prebuilt base image
+        # proxenos-app pulls proxenos-sandbox, whose build.rs embeds the Linux
+        # base image. CI only needs proxd to LINK (this job proves the desktop
+        # compile + the AppImage bundle structure, not the sandbox runtime), so
+        # point the documented prebuilt hatch at an empty file — build.rs copies
+        # it and include_bytes! yields &[], skipping the podman rootfs + musl
+        # entrypoint build. Mirrors the macos job's guest-image hatch; the real
+        # base image is a devbox/release concern. Hosted only: the container
+        # bakes the same empty file and ci-app-exec.sh exports its path.
+        if: runner.environment == 'github-hosted'
+        run: |
+          img="$RUNNER_TEMP/empty-base-image.tar.zst"
+          touch "$img"
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: clippy (proxenos-app, desktop)
+        run: scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+      - name: Install cargo-nextest
+        if: runner.environment == 'github-hosted'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: test (proxenos-app, desktop)
+        # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
+        # doctests, so nextest drops no coverage.
+        run: scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
+      - name: doc (proxenos-app, desktop)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
+
   linux-app-build:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
-    # The first-ever Linux Tauri build (v1.0/10.2): compile the `--features
-    # desktop` half and produce the AppImage. Distinct from the cheap `app` job
-    # (frontend + ts-rs only) and the `linux` --workspace gate (webkit2gtk-free)
-    # — this is the one job carrying the GTK/webkit toolchain. ubuntu-22.04 is
+    # The first-ever Linux Tauri build (v1.0/10.2): produce the AppImage from
+    # the `--features desktop` half (whose clippy/test/doc run in
+    # linux-app-check, above). Distinct from the cheap `app` job (frontend +
+    # ts-rs only) and the `linux` --workspace gate (webkit2gtk-free) — these
+    # two are the jobs carrying the GTK/webkit toolchain. ubuntu-22.04 is
     # the Tauri-2 glibc floor (decision 5) so the AppImage runs on
     # same-or-newer-glibc distros, incl. immutable ones (Bazzite/ucore).
     #
@@ -992,21 +1114,6 @@ jobs:
           img="$RUNNER_TEMP/empty-base-image.tar.zst"
           touch "$img"
           echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
-      - name: clippy (proxenos-app, desktop)
-        run: scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
-      - name: Install cargo-nextest
-        if: runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: test (proxenos-app, desktop)
-        # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
-        # doctests, so nextest drops no coverage.
-        run: scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
-      - name: doc (proxenos-app, desktop)
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
       - name: Build the AppImage
         # appimagetool is run extract-and-run so it needs no FUSE on the runner.
         # APPIMAGE_OUT stages the artifact at a workspace-relative path valid on
@@ -2327,7 +2434,7 @@ jobs:
     # The bundle producers stay out (main-only, 60-90 min timeouts): a PR or
     # queue entry never runs them, and verify-close.sh judges them on the push
     # run instead.
-    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz, review-probe, ios]
+    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz, review-probe, ios]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -2346,8 +2453,8 @@ jobs:
           set -euo pipefail
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
-            ["linux", "macos", "windows", "linux-app-build", "docs-tracker", "agent-hooks",
-             "fuzz", "review-probe", "ios"] as $may_skip
+            ["linux", "macos", "windows", "linux-app-check", "linux-app-build",
+             "docs-tracker", "agent-hooks", "fuzz", "review-probe", "ios"] as $may_skip
             | .preflight.outputs.run as $run
             | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
             | [ if $run == "true" or $run == "false" then empty
