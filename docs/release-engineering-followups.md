@@ -194,12 +194,21 @@ links here rather than carrying the detail inline.
   follows `github.event.repository.private`, so transcripts stop reaching the
   world-readable logs at the flip with no edit; comments post through the job
   token (contents read, PR + issue write — the prompt-injection ceiling);
-  Claude gets read-only tools and read-only `gh`/`git` subcommands, hooks
-  disabled, the OAuth token scrubbed from subprocess environments, and `.git/`
-  unreadable. A maintainer's `/review` on a fork PR runs on the fork's head
-  with secrets present, which is sound only while nothing in the job
-  EXECUTES a file the PR supplies — never add a build, test or
-  package-manager command to its `--allowedTools`. **What it replaced, and
+  Claude gets file tools scoped to the workspace, `gh pr diff`/`gh pr view`
+  as its only granted commands, hooks disabled, the OAuth token scrubbed from
+  subprocess environments (bubblewrap, installed by the workflow), and
+  `.git/` plus the git commands that print the token-bearing remote URL
+  denied. A maintainer's `/review` on a fork PR runs on the fork's head with
+  secrets present, which is sound only while nothing in the job can EXECUTE
+  a file the PR supplies, WRITE a file, or READ outside the workspace. The
+  rules that keep it so, each proven by a probe on the pinned CLI before it
+  landed (the reasons are on the allow-list in the workflow): never add a
+  build, test or package-manager command; never add a `Bash(git …:*)` rule —
+  it admits `--output=<path>` (a file write with PR-controlled content, and a
+  write to `$GITHUB_ENV` is code execution in later steps) and `blame
+  --contents` (an arbitrary read), which the CLI's own vetting refuses when
+  no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
+  `/proc/self/environ`, the OAuth token included. **What it replaced, and
   why**: the automatic `pull_request` review on the upstream `code-review`
   plugin went green without reviewing in four documented ways — the action's
   anti-tamper skip on any PR editing the workflow (#197), the plugin's draft
