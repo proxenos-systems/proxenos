@@ -32,7 +32,7 @@
 //!
 //! This layout is **load-bearing and permanent**. Any change invalidates
 //! every existing chain — including the genesis row embedded as a hex
-//! literal in migration `0002_audit_log.sql`. If a newer format is ever
+//! literal in `0001_initial.sql`. If a newer format is ever
 //! required, introduce a second table (for example `audit_entries_v2`)
 //! rather than editing this function.
 //!

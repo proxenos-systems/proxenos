@@ -68,9 +68,10 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `compute_entry_hash` is the sole source of truth for the byte layout. If a new
   format is ever needed, introduce an `audit_entries_v2` table — never modify this
   function.
-- **GENESIS_HASH stays in lockstep with migration 0002.** `proxenos_audit::
-  GENESIS_HASH` and the hex literal in migration 0002 (`X'1b6b...c98b'`) must stay
-  in lockstep. The unit test `genesis_hash_matches_computation` enforces it at
+- **GENESIS_HASH stays in lockstep with the genesis literal in
+  `0001_initial.sql`.** `proxenos_audit::GENESIS_HASH` and the hex literal in
+  `0001_initial.sql` (`X'1b6b...c98b'`; migration 0002 until the 0.0.1 → 0.0.2
+  squash) must stay in lockstep. The unit test `genesis_hash_matches_computation` enforces it at
   build time; the startup check in `SqliteAuditLog::open` panics on mismatch.
 - **Every `// AUDITED: kind = "..."` marker has a matching `AuditPayload` impl,
   and vice versa.** In `proto/audit_events.proto` ↔ `proxenos-audit`. The test
