@@ -231,7 +231,9 @@ Rules that keep the evidence honest:
 - **CI replays the seeds, never explores on a PR.** ci.yml's `fuzz` job runs
   the three replays (and rustfmt + nightly clippy on the fuzz package) only
   when the crate, `scripts/fuzz.sh`, `scripts/fuzz-sh-table.sh`,
-  `panoptest.toml` or ci.yml itself changed; `fuzz-explore.yml` explores weekly and on `workflow_dispatch`
+  `panoptest.toml`, the shared `scripts/ci-change-filter.sh` or ci.yml itself
+  changed (`scripts/ci-change-filter-table.py` pins the list);
+  `fuzz-explore.yml` explores weekly and on `workflow_dispatch`
   (inputs: target, seconds), uploading `fuzz/artifacts/` on a finding.
 - **Regenerate the fuzz lock on a dep-graph change or the phase-close version
   bump** (`cargo +<nightly> generate-lockfile --manifest-path

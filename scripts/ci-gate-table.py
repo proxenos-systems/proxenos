@@ -154,6 +154,8 @@ def structure(text, all_jobs):
     hooks = all_jobs["agent-hooks"]
     check("agent-hooks-gate-table-wired", "      - name: ci-gate table (scripts/ci-gate-table.py)\n"
           "        run: python3 scripts/ci-gate-table.py\n" in hooks)
+    check("agent-hooks-filter-table-wired", "      - name: change-filter table (scripts/ci-change-filter-table.py)\n"
+          "        run: python3 scripts/ci-change-filter-table.py\n" in hooks)
     # Q8 adds main gate caches beside the producers; the budget covers both.
     cleanup = WORKFLOW.with_name("cache-cleanup.yml").read_text()
     check("cache-budget-main-scope", "# becomes (open PRs x their caches) + main's caches," in cleanup)
