@@ -194,16 +194,32 @@ links here rather than carrying the detail inline.
   follows `github.event.repository.private`, so transcripts stop reaching the
   world-readable logs at the flip with no edit; comments post through the job
   token (contents read, PR + issue write — the prompt-injection ceiling);
-  Claude gets read-only tools and read-only `gh`/`git` subcommands, hooks
-  disabled, the OAuth token scrubbed from subprocess environments, and `.git/`
-  unreadable. A maintainer's `/review` on a fork PR runs on the fork's head
-  with secrets present, which is sound only while nothing in the job
-  EXECUTES a file the PR supplies — never add a build, test or
-  package-manager command to its `--allowedTools`. **What it replaced, and
+  Claude gets file tools scoped to the workspace, `gh pr diff`/`gh pr view`
+  as its only granted commands, hooks disabled, the OAuth token scrubbed from
+  subprocess environments (bubblewrap, installed by the workflow), and
+  `.git/` plus the git commands that print the token-bearing remote URL
+  denied. A maintainer's `/review` on a fork PR runs on the fork's head with
+  secrets present, which is sound only while nothing in the job can EXECUTE
+  a file the PR supplies, WRITE a file, or READ outside the workspace. The
+  rules that keep it so, each proven by a probe on the pinned CLI before it
+  landed (the reasons are on the allow-list in the workflow): never add a
+  build, test or package-manager command; never add a `Bash(git …:*)` rule —
+  it admits `--output=<path>` (a file write with PR-controlled content, and a
+  write to `$GITHUB_ENV` is code execution in later steps) and `blame
+  --contents` (an arbitrary read), which the CLI's own vetting refuses when
+  no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
+  `/proc/self/environ`, the OAuth token included. Part of the guarantee is
+  the CLI's own command vetting, which ships inside the CLI the action pin
+  bundles: `tools/review/probe-permissions.py` asserts all of it (19 probes
+  against that exact CLI version, about a cent on Haiku) and must pass
+  before any bump of the action pin or edit to the review's tool flags.
+  Against the allow-list #533 shipped it fails 9 of 19, a real file write
+  among them. **What it replaced, and
   why**: the automatic `pull_request` review on the upstream `code-review`
   plugin went green without reviewing in four documented ways — the action's
-  anti-tamper skip on any PR editing the workflow (#197), the plugin's draft
-  gate, async subagents outliving the session (#62, #210), and the plugin's
+  anti-tamper skip on any PR editing the workflow (#197, once a trigger fix
+  rode its branch), the plugin's draft gate (#197 again, before that), async
+  subagents outliving the session (#62, #210), and the plugin's
   "Claude has already commented" gate, which skipped every push after a PR's
   first review. Each is gone by construction: an `issue_comment` run always
   uses main's copy of the workflow (so the old "never edit this file in a PR
@@ -215,9 +231,10 @@ links here rather than carrying the detail inline.
   the OAuth token, not API rates (confirmed 2026-06-17; Anthropic billing is
   in flux — revisit if it changes). The plugin cost ~$5.5 per run, flat, on
   every push; on demand, a review is spent only when asked for.
-  **Diagnosing a failed review**: the status comment says "did not complete"
-  and links the run, whose `result` field states why the session stopped —
-  `gh run view <id> --log | grep -A3 '"result":'`. The full history of the
+  **Diagnosing a failed review**: the status comment says "did not complete",
+  links the run, and carries the session's final message when there is one;
+  the Claude step's log has any error. While the repository is private the
+  log also holds the full transcript (`show_full_output`). The full history of the
   automatic era is in `git log -- .github/workflows/claude-code-review.yml`.
 - **`ci.yml` `preflight` — KEPT through the merge queue (was THROWAWAY)**: the
   plan to delete it with the `push: main` trigger at go-public is withdrawn.
