@@ -211,8 +211,9 @@ links here rather than carrying the detail inline.
   `/proc/self/environ`, the OAuth token included. **What it replaced, and
   why**: the automatic `pull_request` review on the upstream `code-review`
   plugin went green without reviewing in four documented ways — the action's
-  anti-tamper skip on any PR editing the workflow (#197), the plugin's draft
-  gate, async subagents outliving the session (#62, #210), and the plugin's
+  anti-tamper skip on any PR editing the workflow (#197, once a trigger fix
+  rode its branch), the plugin's draft gate (#197 again, before that), async
+  subagents outliving the session (#62, #210), and the plugin's
   "Claude has already commented" gate, which skipped every push after a PR's
   first review. Each is gone by construction: an `issue_comment` run always
   uses main's copy of the workflow (so the old "never edit this file in a PR
@@ -224,9 +225,10 @@ links here rather than carrying the detail inline.
   the OAuth token, not API rates (confirmed 2026-06-17; Anthropic billing is
   in flux — revisit if it changes). The plugin cost ~$5.5 per run, flat, on
   every push; on demand, a review is spent only when asked for.
-  **Diagnosing a failed review**: the status comment says "did not complete"
-  and links the run, whose `result` field states why the session stopped —
-  `gh run view <id> --log | grep -A3 '"result":'`. The full history of the
+  **Diagnosing a failed review**: the status comment says "did not complete",
+  links the run, and carries the session's final message when there is one;
+  the Claude step's log has any error. While the repository is private the
+  log also holds the full transcript (`show_full_output`). The full history of the
   automatic era is in `git log -- .github/workflows/claude-code-review.yml`.
 - **`ci.yml` `preflight` — KEPT through the merge queue (was THROWAWAY)**: the
   plan to delete it with the `push: main` trigger at go-public is withdrawn.

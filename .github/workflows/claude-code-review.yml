@@ -93,7 +93,11 @@ jobs:
           set -euo pipefail
           model_re='^(opus|sonnet|haiku|fable|best|claude-[a-z0-9.-]+)(\[1m\])?$'
 
-          first=$(printf '%s\n' "$BODY" | head -n 1 | tr -d '\r' | tr '[:upper:]' '[:lower:]')
+          # First line by expansion, not `printf | head`: under pipefail a body
+          # past the pipe buffer kills printf with SIGPIPE and the step dies.
+          first=${BODY%%$'\n'*}
+          first=${first%$'\r'}
+          first=${first,,}
           read -r -a toks <<< "$first"
           if [ "${toks[0]:-}" != "/review" ]; then
             echo "Not a /review command (first token '${toks[0]:-}')."
@@ -283,8 +287,12 @@ jobs:
       # pass or fail, naming the commit, model and effort. That comment is the
       # per-head record: a check colour or a PR-wide comment count cannot say
       # which head was reviewed. Success means the session concluded AND left
-      # something behind — an inline finding or a final summary. Anything else
-      # is a failed review, reported red; `review` is not a required check.
+      # something behind — an inline finding or a final message — and the
+      # comment carries that message, so a session that concluded without
+      # reviewing says so where it is read. Anything else is reported red;
+      # `review` is not a required check. The old "posted nothing" guard is
+      # not needed here: the mode it caught, a background agent outliving the
+      # session, cannot happen with CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1.
       - name: Report
         if: always()
         env:
@@ -298,6 +306,9 @@ jobs:
           CONCLUSION: ${{ steps.claude.outputs.conclusion }}
           EXEC_FILE: ${{ steps.claude.outputs.execution_file }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # The account the job token posts as. A named review App would
+          # change it.
+          BOT_LOGIN: github-actions[bot]
         run: |
           set -uo pipefail
           result="" used=""
@@ -306,7 +317,7 @@ jobs:
             used=$(jq -r '[.[] | select(.type == "system" and .subtype == "init")] | first | .model // ""' "$EXEC_FILE")
           fi
           inline=$(gh api --paginate "repos/${REPO}/pulls/${PR}/comments" \
-            --jq ".[] | select(.user.type == \"Bot\" and .created_at >= \"${STARTED}\") | .id" | wc -l | tr -d ' ')
+            --jq ".[] | select(.user.login == \"${BOT_LOGIN}\" and .created_at >= \"${STARTED}\") | .id" | wc -l | tr -d ' ')
           [ -n "$inline" ] || inline=0
           # `/code-review <pr>` fetches the PR's diff live, while the files it
           # reads are the checkout of SHA: a push during the review mixes the
@@ -323,7 +334,7 @@ jobs:
               echo "**Claude review did not complete** for ${what}"
               echo
               if [ -n "$EXEC_FILE" ]; then
-                echo "conclusion: \`${CONCLUSION:-none}\`. The run's \`result\` field says why it stopped: \`gh run view ${RUN_URL##*/} --log | grep -A3 '\"result\":'\`."
+                echo "The session ended (conclusion \`${CONCLUSION:-none}\`) without leaving a review. Its final message, if it left one, is below; the Claude step's log in the run has any error."
               else
                 echo "No session record was written: the review never started, or its step was killed before writing one. The failing step's log in the run has the error."
               fi
