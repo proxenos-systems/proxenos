@@ -1224,7 +1224,12 @@ async fn eof_just_after_an_ok_is_an_approval_and_closes_eof() {
 /// An ask nobody answers ends `approval_timeout` inside its bound, and its
 /// notice — on disk when the refusal is read (Q07) — carries the effective
 /// timeout its row records (6.2's slot: `timeout_secs=<n>`, never `-`, for
-/// an ask). Scaled: 15 "seconds" of 100 ms; the rows keep the config value.
+/// an ask). Scaled: 15 "seconds" of 400 ms; the rows keep the config value.
+/// The 6 s bound covers the helper's start as well as the sheet: a freshly
+/// written puppet's first exec takes up to about 2 s on the self-hosted macOS
+/// runner, and at 100 ms "seconds" (a 1.5 s bound) the ask killed the helper
+/// before it wrote `started` in 2 of 20 measured runs (future/0212's
+/// measurement).
 #[tokio::test]
 async fn an_unanswered_ask_times_out_and_its_notice_carries_the_timeout() {
     let mut rig = Rig::new(EnforcePosture::On, AgentApproval::Prompt, Factor::Enrolled).await;
@@ -1233,7 +1238,7 @@ async fn an_unanswered_ask_times_out_and_its_notice_carries_the_timeout() {
         Some(rig.dir.path().join("proxenos-approval")),
         rig.dir.path().join("factors"),
         rustix::process::geteuid().as_raw(),
-        std::time::Duration::from_millis(100),
+        std::time::Duration::from_millis(400),
     ));
     rig.install(1, &[allowance("allowance-1", &[1], USERAUTH)]);
     let (mut client, stop, task) = rig.connect();
