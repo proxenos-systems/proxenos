@@ -534,9 +534,11 @@ links here rather than carrying the detail inline.
   remediation stays a reviewed `cargo update` with each flipped edge
   hand-rebound, guarded by proxenos-audit's
   `cargo_lock_windows_family_edges_are_consistent` tripwire. That tripwire
-  reads the root `Cargo.lock` only; `ee/`'s lock carries none of those
-  crates. Auto-MERGE stays off everywhere by posture — a lockfile diff gets
-  human eyes. House rule: every `deny.toml`
+  reads the root `Cargo.lock` only. `ee/`'s lock has none of the
+  `windows` / `windows-core` / `wmi` crates behind #187; it does carry
+  `windows-sys`, whose edges can re-roll, but nothing builds `ee/` for
+  Windows, so a re-rolled one is inert. Auto-MERGE stays off everywhere by
+  posture — a lockfile diff gets human eyes. House rule: every `deny.toml`
   `[advisories]` ignore carries a written reason + revisit trigger — zero
   unexplained entries. The 2026-08-07 backlog disposition: three lockfile-only
   updates cleared RUSTSEC-2026-0194/0195 (quick-xml, via plist 1.10),
