@@ -1302,11 +1302,27 @@ async fn credential_bytes_not_added_to_daemon_heap_by_create() {
 // 4.4c-2: probe-execution-based security tests.
 // ============================================================
 
+/// Every way a probe test gives up without running the probe (kernel
+/// features, the probe build, the rootfs, `create`, `exec_in`, a kernel
+/// too old for the right under test) exits through here: a greppable
+/// deferral, and a hard failure where `PROXENOS_REQUIRE_SECCOMP_PROBE`
+/// is set. CI's Linux job sets it. These tests are what proves the
+/// seccomp and landlock denials, and a skip passes green, so a fixture
+/// that stops building (a toolchain change, a lock bump) would otherwise
+/// switch them off unseen. Same contract as `PROXENOS_REQUIRE_LANDLOCK`,
+/// which keeps `landlock_blocks_etc_write`'s no-landlock deferral.
+fn defer_probe(why: &str) {
+    assert!(
+        std::env::var_os("PROXENOS_REQUIRE_SECCOMP_PROBE").is_none(),
+        "PROXENOS_REQUIRE_SECCOMP_PROBE is set, but a probe test did not run the probe: {why}"
+    );
+    eprintln!("DEFERRED[seccomp-probe-not-run]: {why}");
+}
+
 /// Build the static-pie musl `seccomp-probe` test fixture and
-/// return the artifact path. Returns `None` if the build fails
-/// (typically: no `x86_64-unknown-linux-musl` target installed
-/// for the active toolchain), in which case the caller skips the
-/// test gracefully.
+/// return the artifact path, or `None` through [`defer_probe`] if
+/// it cannot be built (typically: no `x86_64-unknown-linux-musl`
+/// target installed for the active toolchain).
 ///
 /// The probe lives at
 /// `crates/proxenos-sandbox/tests/fixtures/seccomp-probe/`. It's
@@ -1314,14 +1330,20 @@ async fn credential_bytes_not_added_to_daemon_heap_by_create() {
 /// acceptance gate doesn't operate on it; we build via
 /// `--manifest-path`.
 fn build_probe() -> Option<PathBuf> {
-    let workspace = workspace_root()?;
+    let Some(workspace) = workspace_root() else {
+        defer_probe("build_probe: no workspace root above CARGO_MANIFEST_DIR");
+        return None;
+    };
     let manifest =
         workspace.join("crates/proxenos-sandbox/tests/fixtures/seccomp-probe/Cargo.toml");
     if !manifest.exists() {
-        eprintln!("build_probe: manifest not found at {}", manifest.display());
+        defer_probe(&format!(
+            "build_probe: manifest not found at {}",
+            manifest.display()
+        ));
         return None;
     }
-    let status = std::process::Command::new("cargo")
+    let status = match std::process::Command::new("cargo")
         .args([
             "build",
             "--target",
@@ -1331,25 +1353,35 @@ fn build_probe() -> Option<PathBuf> {
         ])
         .arg(&manifest)
         .status()
-        .ok()?;
+    {
+        Ok(status) => status,
+        Err(e) => {
+            defer_probe(&format!("build_probe: could not run cargo: {e}"));
+            return None;
+        }
+    };
     if !status.success() {
-        eprintln!("build_probe: cargo build failed with {status:?}");
+        defer_probe(&format!("build_probe: cargo build failed: {status}"));
         return None;
     }
     let probe = workspace.join(
         "crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target/x86_64-unknown-linux-musl/release/seccomp-probe",
     );
     if !probe.exists() {
-        eprintln!("build_probe: artifact not found at {}", probe.display());
+        defer_probe(&format!(
+            "build_probe: artifact not found at {}",
+            probe.display()
+        ));
         return None;
     }
     Some(probe)
 }
 
 /// Bind-mount the probe binary at `/host/seccomp-probe` and
-/// `exec_in` it with `subcommand`. Returns the `ExecutionReport`
-/// or `None` to skip (build failed, kernel features missing,
-/// rootfs unavailable, or handshake didn't complete).
+/// `exec_in` it with `subcommand`. Returns the `ExecutionReport`,
+/// or `None` through [`defer_probe`] to skip (kernel features
+/// missing, build failed, rootfs unavailable, create failed, or
+/// the handshake didn't complete).
 async fn exec_probe(
     subcommand: &str,
     spec_overrides: impl FnOnce(&mut SandboxSpec),
@@ -1358,11 +1390,16 @@ async fn exec_probe(
     use proxenos_sandbox::spec::Mount;
 
     if let Some(reason) = should_skip() {
-        eprintln!("skipping probe ({subcommand}): {reason}");
+        defer_probe(&format!("probe ({subcommand}): {reason}"));
         return None;
     }
     let probe = build_probe()?;
-    let harness = build_harness().await?;
+    let Some(harness) = build_harness().await else {
+        defer_probe(&format!(
+            "probe ({subcommand}): no base-image tarball (PROXENOS_PREBUILT_BASE_IMAGE or target/*/build)"
+        ));
+        return None;
+    };
     let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
     let mut spec = fixture_spec();
     spec.mounts.push(Mount::Bind {
@@ -1385,7 +1422,7 @@ async fn exec_probe(
     {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("skipping probe ({subcommand}): backend.create failed: {e}");
+            defer_probe(&format!("probe ({subcommand}): backend.create failed: {e}"));
             return None;
         }
     };
@@ -1412,9 +1449,9 @@ async fn exec_probe(
     match result {
         Ok(report) => Some(report),
         Err(e) => {
-            eprintln!(
-                "skipping probe ({subcommand}): exec_in failed (likely rootfs missing 4.4c-1 entrypoint): {e}"
-            );
+            defer_probe(&format!(
+                "probe ({subcommand}): exec_in failed (likely rootfs missing 4.4c-1 entrypoint): {e}"
+            ));
             None
         }
     }
@@ -1477,7 +1514,7 @@ async fn landlock_blocks_etc_write() {
 async fn landlock_blocks_etc_truncate() {
     let _serial = serial_guard().await;
     if !kernel_at_least(6, 2) {
-        eprintln!("skipping landlock_blocks_etc_truncate: kernel < 6.2 (no landlock TRUNCATE)");
+        defer_probe("landlock_blocks_etc_truncate: kernel < 6.2 (no landlock TRUNCATE)");
         return;
     }
     let Some(report) = exec_probe("etc-truncate", |_spec| {}).await else {

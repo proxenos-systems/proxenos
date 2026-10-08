@@ -276,7 +276,11 @@ ios/tools/simulator-tests.sh --check-prereqs     # only judge the box: SDK, the 
   return. Set **`PROXENOS_REQUIRE_LANDLOCK=1`** to turn every such deferral
   into a hard failure — CI's Linux job sets it, and so should any lane whose
   job is to prove the confinement. Grep the token to see what a run actually
-  skipped.
+  skipped. **`PROXENOS_REQUIRE_SECCOMP_PROBE=1`** is its twin for the
+  seccomp-probe tests (`native_linux`, `sandbox_live_e2e`): a probe test that
+  gives up without running the probe (its build, kernel checks, create, exec)
+  prints `DEFERRED[seccomp-probe-not-run]: <why>`, or fails with it set. CI's
+  Linux job sets both.
   **`p9_share_closed_when_confinement_cannot_be_armed` never defers** — it
   forces the failure through a nonexistent share root, so it asserts the
   fail-closed property on every Linux lane regardless of the host's LSM. If

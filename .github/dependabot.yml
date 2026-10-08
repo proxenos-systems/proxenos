@@ -16,11 +16,9 @@
 # npm-side detector and its frontend-autofix job is the mechanical
 # remediation (advisories.yml).
 #
-# The Rust workspaces are deliberately ABSENT: Dependabot's cargo support
-# wants to edit a manifest and punts on the transitive lockfile-only bumps
-# our advisories actually need — the scheduled advisories lane
-# (.github/workflows/advisories.yml) is the detector there, and its
-# remediation probe names the fix. Alerts + security updates were enabled at
+# Cargo is split by whether CI can check a Dependabot PR before it merges
+# (the two cargo entries below, which scripts/check-lockfiles.sh holds to
+# every tracked Cargo.lock). Alerts + security updates were enabled at
 # the repo settings level 2026-08-08; posture in
 # docs/release-engineering-followups.md.
 version: 2
@@ -36,20 +34,68 @@ updates:
         patterns:
           - "*"
 
-  # Cargo: security-update PRs are DISABLED (ignore-all; the repo-level
-  # toggle is all-ecosystem, so suppression must live here). Cargo lock
-  # re-resolution is not safe to automate in this repo: the two coexisting
-  # windows-crate generations (Tauri's 0.61 vs netwatch's 0.62) make
-  # wide-range lock edges meta-stable — Dependabot's resolver re-rolled
-  # wmi's windows-core edge into a Windows-lane compile break (PR #187),
-  # and plain `cargo update` does the same. Rust remediation stays a
-  # reviewed `cargo update` guarded by proxenos-audit's
-  # cargo_lock_windows_family_edges_are_consistent tripwire; ALERTS remain
-  # on for Cargo — only the auto-PRs are suppressed.
+  # Cargo, no PRs. ALERTS stay on for every directory; only the auto-PRs are
+  # off (ignore-all, because the repo-level security-updates toggle covers all
+  # ecosystems, so suppression has to live here). Each directory is here
+  # because CI cannot check a Dependabot PR to its lockfile before it merges:
+  #
+  # - "/": the scheduled advisories lane (.github/workflows/advisories.yml) is
+  #   its detector, and the fix is a reviewed `cargo update`. Automated
+  #   re-resolution is not safe there: the two coexisting windows-crate
+  #   generations (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges
+  #   meta-stable, and Dependabot's resolver re-rolled wmi's windows-core edge
+  #   into a Windows-lane compile break (PR #187). A targeted `cargo update -p`
+  #   re-rolls wide-range edges too (one z3 bump on 2026-10-08 re-pointed 23,
+  #   14 of them windows-sys), so the review is guarded by proxenos-audit's
+  #   cargo_lock_windows_family_edges_are_consistent tripwire.
+  # - "/ios/mesh-cert-ffi" and "/spikes/context-delta": CI only checks that
+  #   they resolve (scripts/check-lockfiles.sh), it never compiles them, so a
+  #   PR here would merge unbuilt. mesh-cert-ffi ships in the iOS app.
+  # - "/spikes/iroh-mesh": CI compiles the ceremony tools on Linux only, and
+  #   the ceremonies run them on mac-dev, so a bump in the macOS-only stack
+  #   (security-framework, core-foundation, system-configuration) would merge
+  #   unbuilt for the platform that uses it.
+  # - "/third_party/*": vendored upstream trees that CI asserts are the
+  #   pristine tarball plus our patch; a Dependabot edit would break that.
   - package-ecosystem: "cargo"
-    directory: "/"
+    directories:
+      - "/"
+      - "/ios/mesh-cert-ffi"
+      - "/spikes/context-delta"
+      - "/spikes/iroh-mesh"
+      - "/third_party/*"
     schedule:
       interval: "daily"
     open-pull-requests-limit: 0
     ignore:
       - dependency-name: "*"
+
+  # Cargo, security PRs ON (version PRs off and security fixes grouped, as for
+  # bun): the lockfiles CI builds and tests on a PR that touches only the
+  # lockfile, so a bad bump shows up red on the PR rather than on main.
+  # - "/ee": the ee job (fmt, clippy, tests, cargo-deny) runs on every PR. Its
+  #   lock has none of the windows/windows-core/wmi crates behind the root's
+  #   hazard, and nothing builds ee for Windows. The advisories lane scans it
+  #   too.
+  # - the ssh-agent-broker fuzz package: the fuzz lane's change filter covers
+  #   its crate directory. It builds proxenos-grants, so a url/IDNA-stack bump
+  #   here stays red (check-lockfiles.sh's IDNA_STACK) until the root lock
+  #   takes the same bump by hand; that red is the intended refusal.
+  # - the seccomp-probe fixture: the linux job builds it and runs the probe
+  #   tests with PROXENOS_REQUIRE_SECCOMP_PROBE set, so a bump that breaks
+  #   the build fails the PR instead of turning those tests into skips.
+  # Every tracked Cargo.lock's directory goes in exactly one of the two cargo
+  # entries: scripts/check-lockfiles.sh fails one that is in neither or both.
+  - package-ecosystem: "cargo"
+    directories:
+      - "/ee"
+      - "/crates/proxenos-ssh-agent-broker/fuzz"
+      - "/crates/proxenos-sandbox/tests/fixtures/seccomp-probe"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"

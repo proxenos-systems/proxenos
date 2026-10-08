@@ -325,8 +325,14 @@ jobs:
         # fail-open stayed green for a phase. These runners demonstrably enforce
         # landlock today — the confinement assertions pass here — so a deferral
         # is a regression in the lane, not a property of the host.
+        # PROXENOS_REQUIRE_SECCOMP_PROBE does the same for the seccomp-probe
+        # tests (native_linux's and sandbox_live_e2e's `defer_probe`): every
+        # way they give up without running the probe (its build, the kernel
+        # checks, create, exec) fails instead. They are what proves the
+        # seccomp and landlock denials, and they run in full here today.
         env:
           PROXENOS_REQUIRE_LANDLOCK: "1"
+          PROXENOS_REQUIRE_SECCOMP_PROBE: "1"
         run: cargo nextest run --workspace --profile ci
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are
