@@ -4968,9 +4968,10 @@ For the operator's Codex rounds after the Fable review, in priority order:
   other than v1 enters pairing, a trigger the
   `every_grant_profile_is_v1_until_pairing_stores_provenance` tripwire
   enforces.
-- **An iOS and spike test lane** (`future/0204`): CI runs neither the phone's
+- **An iOS and spike test lane** (`future/0204`): CI ran neither the phone's
   XCTest suites nor `spikes/iroh-mesh`'s tests, so 6.3's iOS pins ran by
-  hand on the simulator.
+  hand on the simulator. The phone half is resolved since 2026-10-08
+  (ci.yml's `ios` lane, PR #545); the spike's tests still do not run in CI.
 
 The honest close line to carry: Touch ID live-proven on AVF (mac-dev); the
 container and Firecracker notice gate-proven; Linux and Windows seats have no

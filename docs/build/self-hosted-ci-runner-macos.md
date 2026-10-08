@@ -151,8 +151,7 @@ at it; and on fulla itself before its Rust iOS targets existed.
   `sudo xcodebuild -runFirstLaunch` is an OPERATOR step (the runner has no
   sudo); until it runs, `simctl` answers "Authorization is required". Done
   2026-10-07 for Xcode 27.0; repeat it after every Xcode update, and bump the
-  pin with a deliberate major upgrade. homelab-iac's provisioner does neither
-  yet.
+  pin with a deliberate major upgrade.
 - **An iOS simulator SDK at or above the project's deployment target, and
   exactly one available runtime at it** (`IPHONEOS_DEPLOYMENT_TARGET`, read from the project — 26.5
   today). Xcode 27.0 ships the 27.0 SDK; the 26.5 runtime is a separate
@@ -184,7 +183,7 @@ in-tree `ios/mesh-cert-ffi/target/` stays warm like the root `target/` (~340
 MB), and the cache report measures it. The §4.3 tension now covers that
 directory too.
 
-**Routing kill criterion, written before `IOS_RUNNER` is set:** a routed
+**Routing kill criterion, written before `IOS_RUNNER` was set:** a routed
 `ios` run no slower than the hosted proof run; no systematic queueing of
 either fulla lane beyond ~15 min now that each PR puts two jobs on one runner
 (M5.3's bound); wedged or offline ⇒ unset `IOS_RUNNER`.
