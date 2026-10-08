@@ -2168,7 +2168,10 @@ jobs:
     # Behind its own change filter, the fuzz lane's shape (that lane's
     # comment says why it is git and what each event diffs against). A fork
     # PR gets no secrets, so a run there fails closed: a fork that edits the
-    # review's posture is taken onto a branch here before it merges.
+    # review's posture is taken onto a branch here before it merges. It gates
+    # merges on purpose (it sits in ci-gate): a posture change must not land
+    # unprobed. A model that skips a probe gets one retry inside the script;
+    # an outage or an expired token is a real red — reviews would fail too.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -2185,8 +2188,11 @@ jobs:
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
+          # Not ci.yml: ordinary CI work must not wait on a Claude session
+          # (an API, npm or token outage would block it). An edit to this lane
+          # itself is reviewed like any ci.yml change.
           paths=(.github/workflows/claude-code-review.yml tools/review
-                 .claude/settings.json .claude/skills .mcp.json .github/workflows/ci.yml)
+                 .claude/settings.json .claude/skills .mcp.json)
           decide() { echo "run=$1 — $2"; echo "run=$1" >>"$GITHUB_OUTPUT"; exit 0; }
           case "${{ github.event_name }}" in
             pull_request)
