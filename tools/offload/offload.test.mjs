@@ -138,19 +138,24 @@ test('a malformed request (400) is fatal: the next candidate is never tried', as
 
 test('a context-window refusal hands over, since the next model may fit', async () => {
   // vLLM's /v1/messages relays the refusal as a 500 internal_error (the shape measured
-  // live through proxd); another engine answers 400. Both are the same refusal.
+  // live through proxd); another engine answers 400. llama.cpp's llama-server words it
+  // its own way, as a 400 exceed_context_size_error (measured live through proxd,
+  // 2026-10-08). All three are the same refusal.
   const tooLong = "This model's maximum context length is 32768 tokens. However, you requested 64 output tokens and your prompt contains at least 32705 input tokens";
+  const llamaTooLong = 'request (109038 tokens) exceeds the available context size (65536 tokens), try increasing it';
   const routes = {
     'gpu-vllm-shape': refuse(500, 'internal_error', tooLong),
     'gpu-400-shape': refuse(400, 'invalid_request_error', tooLong),
+    'gpu-llamacpp-shape': refuse(400, 'exceed_context_size_error', llamaTooLong),
     'local/floor': ok('summary'),
   };
-  await withRig(routes, [], 'task summarize gpu-vllm-shape gpu-400-shape local/floor\n', async ({ s, run }) => {
+  await withRig(routes, [], 'task summarize gpu-vllm-shape gpu-400-shape gpu-llamacpp-shape local/floor\n', async ({ s, run }) => {
     const r = await run(['run', '--task', 'summarize']);
     assert.equal(r.code, 0, r.stderr);
-    assert.deepEqual(models(s), ['gpu-vllm-shape', 'gpu-400-shape', 'local/floor']);
+    assert.deepEqual(models(s), ['gpu-vllm-shape', 'gpu-400-shape', 'gpu-llamacpp-shape', 'local/floor']);
     assert.match(r.stderr, /\[gpu-vllm-shape: context too long for this model \(HTTP 500\)/);
     assert.match(r.stderr, /\[gpu-400-shape: context too long for this model \(HTTP 400\)/);
+    assert.match(r.stderr, /\[gpu-llamacpp-shape: context too long for this model \(HTTP 400\)/);
   });
 });
 

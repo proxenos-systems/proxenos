@@ -498,11 +498,12 @@ async function resolveCandidates(opts, config, endpoint) {
 // unreachable, a peer refusal); an engine's own 5xx, a 403 grant
 // denial, a 429, or a context-window refusal mean THIS model can't take the request. The
 // window refusal is matched on its text whatever the status: vLLM's /v1/messages relays it
-// as a 500 `internal_error` (measured 2026-09-15), other engines as a 400. 413 is proxd's
+// as a 500 `internal_error` (measured 2026-09-15), other engines as a 400 — llama.cpp's
+// llama-server says "exceeds the available context size" (measured 2026-10-08). 413 is proxd's
 // own body cap and binds every candidate alike. A malformed request fails every candidate
 // alike too, and proxd itself being down leaves nothing to fall back to, so those stay
 // fatal. Returns a short reason, or null when fatal.
-const CONTEXT_OVERFLOW = /maximum context length|context (length|window)|prompt is too long|too many (input )?tokens/i;
+const CONTEXT_OVERFLOW = /maximum context length|context (length|window|size)|prompt is too long|too many (input )?tokens/i;
 function fallbackReason(e) {
   if (e instanceof OffloadError && e.streamError) return truncate(e.message, 160);
   if (!(e instanceof OffloadError) || e.unreachable || e.status == null) return null;
