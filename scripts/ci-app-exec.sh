@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Transparent execution shim for the linux-app-build CI job.
+# Transparent execution shim for the linux-app-check and linux-app-build CI jobs.
 #
 # On a GitHub-hosted runner (or a dev machine) this execs the given command
 # unchanged — the job's gate commands stay byte-identical in ci.yml and the
@@ -20,7 +20,7 @@
 # cannot build the desktop tier natively: odin is an atomic Fedora image with
 # the GTK/webkit RUNTIME but no -devel half (docs/future/0124). The box opts
 # in from its toolchain env (tools/fleet/README.md) and gets this lane's own
-# image, so a green app step there predicts a green linux-app-build.
+# image, so a green app step there predicts a green linux-app-check.
 #
 # Design + measurements: docs/build/self-hosted-ci-runner.md ("Phase 2").
 
@@ -78,7 +78,7 @@ envargs=(
     -e "CARGO_TARGET_DIR=${TARGET}"
     -e PROXENOS_PREBUILT_BASE_IMAGE=/opt/proxenos/empty-base-image.tar.zst
 )
-for v in RUSTDOCFLAGS APPIMAGE_EXTRACT_AND_RUN APPIMAGE_OUT VITE_PROXENOS_CRITIC; do
+for v in RUSTDOCFLAGS APPIMAGE_EXTRACT_AND_RUN APPIMAGE_OUT VITE_PROXENOS_CRITIC PROXENOS_APPIMAGE_UNOPTIMIZED; do
     if [[ -n "${!v:-}" ]]; then
         envargs+=(-e "${v}=${!v}")
     fi

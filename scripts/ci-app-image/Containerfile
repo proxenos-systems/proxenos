@@ -1,4 +1,5 @@
-# The linux-app-build CI container (built on demand by scripts/ci-app-exec.sh).
+# The app lanes' CI container (linux-app-check, linux-app-build; built on
+# demand by scripts/ci-app-exec.sh).
 #
 # ubuntu-22.04 is the AppImage's glibc floor (Tauri-2, v1.0/phase-10 decision
 # 5): the artifact must be BUILT against it even when the CI job lands on a
