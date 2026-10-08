@@ -38,11 +38,12 @@
 #     them on. A directory in neither falls to the repo-wide security-updates
 #     toggle and gets PRs nobody decided on (#531/#532 arrived that way); one
 #     in both gets whichever entry Dependabot reads. An item must be an exact
-#     directory or "<dir>/*" (the directories directly under <dir>, not
-#     dot-directories); one that covers no lock is stale. The file is read
-#     line by line in its own layout, not parsed as YAML, so an entry, key or
-#     value outside that layout FAILs as unreadable instead of being guessed
-#     at.
+#     directory or, under `directories:`, "<dir>/*" (the directories directly
+#     under <dir>); one that covers no lock is stale. The file is not parsed
+#     as YAML: EVERY line must be one of the forms dependabot_cargo_items
+#     knows, or it FAILs. A new Dependabot option therefore means extending
+#     that list first, on purpose: some (target-branch, exclude-paths) change
+#     which locks an entry covers or whether its ignore applies.
 
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
@@ -95,16 +96,23 @@ idna_stack() {
 # The cargo entries of dependabot.yml, one record per line:
 #   ITEM <n> <line> exact <dir>      the n-th cargo entry (from 1; <line> is
 #   ITEM <n> <line> children <dir>   where it starts) names <dir>, or <dir>/*
-#   BAD  <n> <line> <what>           line <line> is outside the layout read here
-# The layout: entries start "  - package-ecosystem:", keys sit at four spaces,
-# "directories:" items at six as "- <value>", and a value is ONE token,
-# double-quoted, single-quoted or bare, with no quote, "#", backslash or blank
-# inside, then at most a comment. This is a line reader, not a YAML parser:
-# anything else is a BAD record, never a guess, so a reshaped file FAILs.
+#   BAD  <n> <line> <what>           line <line> is not a form listed here
+# Not a YAML parser but a whitelist: every line of the file must be blank, a
+# comment, or one of the forms below, at exactly its indentation; anything
+# else is BAD, never skipped and never guessed at. A value is ONE token after
+# a blank: double-quoted, single-quoted or bare, with no quote, "#",
+# backslash or blank inside, then at most a comment.
+#   version: 2 / updates:
+#   "  - package-ecosystem: V" starts an entry; its keys at four spaces:
+#     directory: V · directories: (then "      - V" items) · schedule: (then
+#     "      interval: V") · open-pull-requests-limit: N · ignore: (then
+#     "      - dependency-name: V") · groups: (then "      NAME:", whose
+#     "        applies-to: V" and "        patterns:" with "          - V")
 dependabot_cargo_items() {
   # q is the single quote, passed in: the program text sits in single quotes.
   awk -v q="'" '
     function token(s,   m) {
+      if (s !~ /^[ \t]/) return ""
       sub(/^[ \t]+/, "", s)
       if (match(s, /^"[^"#\\ \t]+"/) || match(s, "^" q "[^\"#\\\\" q " \t]+" q)) {
         m = substr(s, 2, RLENGTH - 2)
@@ -113,50 +121,61 @@ dependabot_cargo_items() {
       } else return ""
       return (substr(s, RLENGTH + 1) ~ /^([ \t]+#.*)?[ \t]*$/) ? m : ""
     }
-    function item(v) {
-      if (v ~ /^\/[^*?[]*$/) print "ITEM", n, at, "exact", v
-      else if (v ~ /^\/([^*?[]*\/)?\*$/) print "ITEM", n, at, "children", substr(v, 1, length(v) - 2)
-      else print "BAD", n, NR, "an item that is neither an exact directory nor <dir>/*"
+    function val(prefix) { return (index($0, prefix) == 1) ? token(substr($0, length(prefix) + 1)) : "" }
+    function key(prefix) { return index($0, prefix) == 1 && substr($0, length(prefix) + 1) ~ /^([ \t]+#.*)?[ \t]*$/ }
+    function bad(what) { print "BAD", n + 0, NR, what }
+    function item(v, globs) {
+      if (v !~ /^\// || v ~ /\/\/|\/\.\.?(\/|$)/ || (v ~ /\/$/ && v != "/"))
+        bad("a directory that is not written canonically (absolute, no //, ./, ../ or trailing /)")
+      else if (v ~ /^\/[^*?[]*$/) print "ITEM", n, at, "exact", v
+      else if (globs && v ~ /^\/([^*?[]*\/)?\*$/) print "ITEM", n, at, "children", substr(v, 1, length(v) - 2)
+      else bad(globs ? "an item that is neither an exact directory nor <dir>/*" : "a glob under directory: (Dependabot reads globs only under directories:)")
     }
     { sub(/\r$/, "") }
-    /^[ \t]*(#|$)/ { next }
+    /^[ \t]*(#.*)?$/ { next }
+    /^version:/ { if (updates || val("version:") != "2") bad("a version line other than version: 2 before updates:"); next }
+    /^updates:/ { if (!key("updates:")) bad("an updates: line with a value"); updates = 1; next }
+    !updates || /^[^ ]/ { bad("a top-level line this check does not know"); next }
     /^  - / {
-      cargo = 0; list = 0
-      if ($0 !~ /^  - package-ecosystem:/) { print "BAD", 0, NR, "an entry whose first key is not package-ecosystem"; next }
-      v = token(substr($0, 23))
-      if (v == "") print "BAD", 0, NR, "a package-ecosystem value this check cannot read"
-      else if (v == "cargo") { cargo = 1; n++; at = NR }
+      cargo = 0; block = ""; v = val("  - package-ecosystem:")
+      if (v == "") { bad("an entry that does not start with a readable package-ecosystem"); next }
+      if (v == "cargo") { cargo = 1; n++; at = NR }
       next
     }
-    /^    package-ecosystem:/ { print "BAD", 0, NR, "a package-ecosystem key that does not start its entry"; next }
-    !cargo { next }
-    /^    directory:/ {
-      list = 0; v = token(substr($0, 15))
-      if (v == "") print "BAD", n, NR, "a directory value this check cannot read"; else item(v)
-      next
+    /^    [^ ]/ {
+      block = ""
+      if ((v = val("    directory:")) != "") { if (cargo) item(v, 0); next }
+      if (key("    directories:")) { block = "dirs"; next }
+      if (key("    schedule:")) { block = "schedule"; next }
+      if (val("    open-pull-requests-limit:") ~ /^[0-9]+$/) next
+      if (key("    ignore:")) { block = "ignore"; next }
+      if (key("    groups:")) { block = "groups"; next }
     }
-    /^    directories:/ {
-      list = ($0 ~ /^    directories:([ \t]+#.*)?[ \t]*$/)
-      if (!list) print "BAD", n, NR, "a directories value that is not a block list, one item per line"
-      next
+    /^      [^ ]/ {
+      if (block == "dirs" && (v = val("      -")) != "") { if (cargo) item(v, 1); next }
+      if (block == "schedule" && val("      interval:") != "") next
+      if (block == "ignore" && val("      - dependency-name:") != "") next
+      if ((block == "groups" || block == "group" || block == "patterns") && $0 ~ /^      [a-z0-9-]+:([ \t]+#.*)?[ \t]*$/) { block = "group"; next }
     }
-    list && /^      - / {
-      v = token(substr($0, 9))
-      if (v == "") print "BAD", n, NR, "a directories item this check cannot read"; else item(v)
-      next
+    /^        [^ ]/ {
+      if ((block == "group" || block == "patterns") && val("        applies-to:") != "") { block = "group"; next }
+      if ((block == "group" || block == "patterns") && key("        patterns:")) { block = "patterns"; next }
     }
-    /^    [^ ]/ { list = 0 }
+    /^          [^ ]/ { if (block == "patterns" && val("          -") != "") next }
+    { bad("a line this check does not know") }
   ' .github/dependabot.yml
 }
 
-# Does an item of <kind> exact|children and <base> cover directory $1?
+# Does an item of <kind> exact|children and <base> cover directory $1? A
+# dot-directory under a children item is neither covered nor uncovered here:
+# the dependabot check refuses it before asking.
 covers() {
   case "$2" in
     exact) [ "$1" = "$3" ] ;;
     children)
       case "$1" in "$3"/?*) ;; *) return 1 ;; esac
       local rest="${1#"$3"/}"
-      [[ $rest != */* && $rest != .* ]] ;;
+      [[ $rest != */* ]] ;;
     *) return 1 ;;
   esac
 }
@@ -254,6 +273,9 @@ fi
 if [ ! -f .github/dependabot.yml ]; then
   echo "FAIL  .github/dependabot.yml — missing: every lock must be in one of its cargo entries"
   failed=1
+elif ! records="$(dependabot_cargo_items 2>"$errf")"; then
+  printf 'FAIL  .github/dependabot.yml — the reader (dependabot_cargo_items) failed, so nothing below was checked:\n%s\n' "$(head -8 "$errf")"
+  failed=1
 else
   dfailed=0
   bad=0
@@ -261,10 +283,10 @@ else
   while read -r rec n at rest; do
     case "$rec" in
       ITEM) items+="$n $at $rest"$'\n' ;;
-      BAD)  printf 'FAIL  .github/dependabot.yml — line %s: %s (the layout this check reads: dependabot_cargo_items in %s)\n' "$at" "$rest" "$0"
+      BAD)  printf 'FAIL  .github/dependabot.yml — line %s: %s (the forms this check reads: dependabot_cargo_items in %s)\n' "$at" "$rest" "$0"
             bad=1; dfailed=1 ;;
     esac
-  done < <(dependabot_cargo_items)
+  done <<<"$records"
   # Each lock's directory as dependabot.yml spells it ("/" for the root).
   lock_dirs="$(while IFS= read -r lock; do
                  [ -n "$lock" ] || continue
@@ -272,10 +294,21 @@ else
                done <<<"$all_locks")"
   while IFS= read -r d; do
     [ -n "$d" ] || continue
+    lock="${d#/}/Cargo.lock"; [ "$d" = / ] && lock=Cargo.lock
+    # Whether Dependabot's `*` reaches a dot-directory is not pinned here, so
+    # a lock that only a children item could reach that way is refused.
+    dotted="$(while read -r n at kind base; do
+                [ "$kind" = children ] && [ "${d%/*}" = "$base" ] && [[ ${d##*/} == .* ]] && echo "$n $at $base"
+              done <<<"$items" | head -1)"
+    if [ -n "$dotted" ]; then
+      read -r n at base <<<"$dotted"
+      printf 'FAIL  %s — sits in a dot-directory that cargo entry %s (line %s)'"'"'s %s/* may or may not reach; move the lock, or list the directories under %s one by one\n' "$lock" "$n" "$at" "$base" "${base:-/}"
+      dfailed=1
+      continue
+    fi
     entries="$(while read -r n _ kind base; do
                  covers "$d" "$kind" "$base" && echo "$n"
                done <<<"$items" | LC_ALL=C sort -u | wc -l | tr -d ' ')"
-    lock="${d#/}/Cargo.lock"; [ "$d" = / ] && lock=Cargo.lock
     case "$entries" in
       1) ;;
       0) if [ "$bad" -eq 1 ]; then
