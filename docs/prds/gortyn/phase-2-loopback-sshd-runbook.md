@@ -553,8 +553,10 @@ are also required to be absolute and tilde-free: ssh runs the hooks with the
 user's current directory as cwd and does not expand `~` inside their quotes,
 so a relative value would make the include work from one directory only.
 
-Both hook lines (`ProxyCommand … dial "%h"` and `KnownHostsCommand … known-hosts`)
-then carry `--state-dir`. Without it they resolve `proxenos_store::default_state_dir()`
+Both hook lines (`ProxyCommand … dial -- '%h'` and `KnownHostsCommand …
+known-hosts -- '%h'`; an include written by 0.27.0–0.29.0 still shows
+`dial "%h"`, and a plain `enable` upgrades it — `crates/proxenos-ssh/README.md`
+§Quoting `%h`) then carry `--state-dir`. Without it they resolve `proxenos_store::default_state_dir()`
 and every dial refuses `unavailable` — the gortyn/2.4 C2 change exists
 because the 2.2 live run string-rewrote the include by hand instead.
 
