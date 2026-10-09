@@ -249,19 +249,23 @@ jobs:
                 reply "\`${base:0:7}\` is not an ancestor of the head \`${sha:0:7}\` (${status} — a rebase or force-push?). Run a whole-PR \`/review\` instead."
                 exit 1 ;;
             esac
-            # Listed first, then searched, never `gh … | grep -q`: under
-            # pipefail, grep exiting at a match kills gh with SIGPIPE while it
-            # is still writing, and the pipeline fails — a commit of the PR
-            # was refused as "not a commit of this PR" (#551). A failed
-            # listing stays an error, never that refusal.
-            if ! commits=$(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" --jq '.[].sha'); then
-              echo "::error::Could not list #${PR}'s commits."
+            # A commit of the PR is one the head reaches (shown above) and the
+            # base branch does not: then `${target}...${base}` is `ahead` or
+            # `diverged`. One compare, where listing the PR's commits pages,
+            # stops at 250, and under pipefail piped into `grep -q` refused a
+            # real commit when gh died of SIGPIPE mid-write (#551). Not the
+            # PR's merge base against <base>: on a branch that merged its base
+            # branch in, its earlier commits are `diverged` from that.
+            if ! side=$(gh api "repos/${REPO}/compare/${target}...${base}" --jq .status 2>/dev/null); then
+              reply "Could not check whether \`${base:0:7}\` is a commit of this PR (GitHub's compare API failed) — nothing was run. Try again."
               exit 1
             fi
-            if ! grep -qx "$base" <<< "$commits"; then
-              reply "\`${base:0:7}\` is not a commit of this PR — nothing was run."
-              exit 1
-            fi
+            case "$side" in
+              ahead|diverged) ;;
+              *)
+                reply "\`${base:0:7}\` is not a commit of this PR — \`${target}\` already has it (${side}) — nothing was run."
+                exit 1 ;;
+            esac
             if [ "$range" = delta ]; then kind="delta"; else kind="explicit"; fi
           fi
           # Enough history for <base> to be in the checkout: <base>..<sha>
