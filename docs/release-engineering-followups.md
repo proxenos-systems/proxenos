@@ -288,9 +288,11 @@ links here rather than carrying the detail inline.
   **Main's hosted caches**: `app`, `license`, `ee`, `linux-app-check` and
   `linux-app-build` (the last two since #550) run on every `main` push, so
   their caches stay warm. `fuzz` has no regular `main` refresh while
-  `preflight` skips it, and keeps its PR-scoped writes; `linux` runs on the
-  guests and writes no hosted cache. Revisit the remaining hosted gate caches
-  at go-public.
+  `preflight` skips it, and keeps its PR-scoped writes. `linux` is skipped on
+  a queue-tested push too, and runs on the guests anyway, so `main` holds no
+  hosted `linux` cache: the hosted failover always starts cold (1585 s warm,
+  20.5 min to its red result cold, below). Revisit the remaining hosted gate
+  caches at go-public.
 - **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
   queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no
   bypass actors): MERGE, build 3, merge 1 (min 1, no wait), ALLGREEN, check
@@ -310,7 +312,11 @@ links here rather than carrying the detail inline.
   cannot be pushed (GH006, below): dequeue it with `dequeuePullRequest`, then
   re-review and enqueue again with fresh words. **Hotfix or rollback**: dequeue
   every entry, then set the ruleset's `enforcement` to `disabled`; `ci-gate`
-  stays required. The queue-off fallback is serial direct merges: a PR only
+  stays required. If the guests are the outage, unsetting `LINUX_RUNNER` does
+  not help today: hosted `linux` fails five tests and classic protection
+  requires `linux`, so a hotfix then needs the operator's admin merge past
+  classic protection (`enforce_admins` is off) with the ruleset disabled,
+  until those five are fixed. The queue-off fallback is serial direct merges: a PR only
   when main is in its head and every check is green, `gh pr merge N --merge
   --match-head-commit <sha>`, taking main between merges (the gitignored
   2026-10-02 merge-in-order script; while the ruleset is active it stops with
@@ -330,9 +336,11 @@ links here rather than carrying the detail inline.
     run per merge, subject `Merge pull request #N from …` with the PR title as
     the body, committer GitHub, verification `valid`. Queue refs are
     `gh-readonly-queue/main/pr-<N>-<base sha>`, the base being main or the
-    queue commit of the entry ahead. Every queue commit carried `ci-gate`,
-    `linux`, `macos` and `windows` from app 15368, and `review-probe`'s filter
-    read "no listed path changed" every time (no fetch fall-through).
+    queue commit of the entry ahead. Every queue run that got past preflight
+    (D, A, B, E, both of F's) carried `ci-gate`, `linux`, `macos` and `windows`
+    from app 15368 (C was never built; G stopped at preflight), and
+    `review-probe`'s filter read "no listed path changed" every time (no fetch
+    fall-through).
   - *Push runs (d).* Each named its queue run ("merge_group run 37869134009
     passed ci-gate on 98877b11… — the queue tested this commit; skipping.") and
     skipped exactly the eight may-skip lanes; preflight,
@@ -371,8 +379,8 @@ links here rather than carrying the detail inline.
     ~0:50, `license` ~0:45, `ee` ~1:05, `linux-app-check` 3:40–5:45,
     `linux-app-build` (unoptimized since #550) 6:40–8:40.
   - *Live tier (j).* `live_boot_handshake_exec_and_mac_stack` passed in
-    2.401–2.513 s in all five queue runs (syn-1 three times, hlin-1 twice), with
-    no handshake timeout.
+    2.401–2.513 s in all six queue runs that reached `linux` (D, A, E on
+    syn-1; B and both of F's on hlin-1), with no handshake timeout.
   - *`linux` waits (l).* Queue runs waited 0:01–0:02 for a guest; PR runs a
     median 6.6 min and at most 21:11, the seven drill PRs having opened at once
     on two guests.
@@ -380,7 +388,9 @@ links here rather than carrying the detail inline.
     (`merge_group.base_sha`), not with main: F's first run, on E's queue
     commit, read "no listed path changed" for `fuzz` and `ios`, while E's own
     run ran both. Each change's paths are tested on a tree holding everything
-    ahead of it.
+    ahead of it, and an ejection rebuilds the entries behind it against the new
+    base. A lane its filter skips relies on that filter's path list being
+    complete, exactly as on a PR run.
   **Owed**: `tools/release/verify-close.sh` at the first bump through the
   queue; (b)'s fragment half (`changelog.mjs preview` printing the
   `([#N](…))` link) at the first landing that carries a fragment; the PR
@@ -388,10 +398,14 @@ links here rather than carrying the detail inline.
   the 10-05–10-08 baseline (p90 20.4 min, worst 62.4); `linux` routed hosted
   for queue and push runs (operator ruling R9, #551, parked: five tests fail
   on hosted `ubuntu-latest`, so the `LINUX_RUNNER` failover is red too, in
-  `build/ci-runners.md`); pruning superseded `main` rust-cache keys per job in
-  `cache-cleanup.yml`; the review workflow's `delta` refusing a valid base
-  (`grep -q` under `pipefail`); and a nightly Firecracker live tier on `main`
-  if the queue's composition gap ever bites, or at go-public.
+  `build/ci-runners.md`; once it lands, the tree that lands loses the
+  Firecracker live tier, and a nightly live tier on `main` follows if that gap
+  ever bites, or at go-public); pruning superseded `main` rust-cache keys per
+  job in `cache-cleanup.yml`; cancelling a queue run its entry's rebuild
+  superseded (GitHub leaves it running: F's held hlin-1 for 5½ min after E's
+  ejection, time a PR's `linux` could need; a `merge_group` concurrency group
+  keyed on the PR number is the likely fix); and the review workflow's `delta`
+  refusing a valid base (`grep -q` under `pipefail`).
 - **Self-hosted Apple-Silicon AVF CI (PARTIALLY DISCHARGED — capability
   proved; recurring lane still open)**: fulla carries `avf` only on the
   definitive replacement verdict, workflow run `32515611909` at `df5b9c2`
