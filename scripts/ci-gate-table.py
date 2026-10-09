@@ -257,6 +257,13 @@ def structure(text, all_jobs):
                                                            "PROXENOS_REQUIRE_SECCOMP_PROBE": '"1"',
                                                            "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"'},
           repr(env_of(nextest)))
+    # Hosted, the hard RLIMIT_NOFILE (65536) admits no 9p share; the step
+    # raises it to the daemon's NOFILE_TARGET before nextest inherits it.
+    script = run_script(nextest)
+    raise_ = ('if [ "${{ runner.environment }}" = github-hosted ]; then\n'
+              "  sudo prlimit --pid $$ --nofile=262144:262144\nfi\n")
+    check("linux-hosted-nofile-raised", raise_ in script
+          and script.index(raise_) < script.find("cargo nextest run --workspace --profile ci"), script)
 
 
 def verdict_rows(gate):
