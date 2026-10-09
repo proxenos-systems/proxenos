@@ -115,10 +115,12 @@ async fn live_happy_path_create_exec_destroy() -> Result<()> {
             Ok(c) => c,
             Err(e) => {
                 // No embedded image / no cgroups / no systemd-user -> self-skip.
-                eprintln!(
-                    "skipping live_happy_path_create_exec_destroy: SandboxCreate failed \
-                     (proxd likely built without an embedded base image, or no \
-                     cgroups/systemd here): {e}"
+                defer_live_sandbox(
+                    "live_happy_path_create_exec_destroy",
+                    &format!(
+                        "SandboxCreate failed (proxd likely built without an embedded base \
+                         image, or no cgroups/systemd here): {e}"
+                    ),
                 );
                 return Ok(());
             }
@@ -393,6 +395,7 @@ async fn live_glibc_fork_pipeline_clone3() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-fork",
+        "live_glibc_fork_pipeline_clone3",
     )
     .await?
     else {
@@ -463,6 +466,7 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-sec",
+        "live_landlock_and_seccomp_deny",
     )
     .await?
     else {
@@ -561,6 +565,7 @@ async fn live_cgroup_oom() -> Result<()> {
         vec![],
         limits,
         "live-oom",
+        "live_cgroup_oom",
     )
     .await?
     else {
@@ -600,6 +605,7 @@ async fn live_wall_clock_terminates() -> Result<()> {
         vec![],
         limits,
         "live-wall",
+        "live_wall_clock_terminates",
     )
     .await?
     else {
@@ -655,6 +661,7 @@ async fn live_multi_user_isolation() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-iso",
+        "live_multi_user_isolation",
     )
     .await?
     else {
@@ -752,6 +759,7 @@ async fn live_daemon_restart_reconciles_orphan() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-orphan",
+        "live_daemon_restart_reconciles_orphan",
     )
     .await?
     else {
@@ -959,10 +967,12 @@ async fn live_dns_allow_list_egress_denies() -> Result<()> {
         let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
             Ok(c) => c,
             Err(e) => {
-                eprintln!(
-                    "skipping live_dns_allow_list_egress_denies: SandboxCreate failed \
-                     (proxd likely built without an embedded base image, or no \
-                     cgroups/systemd here): {e}"
+                defer_live_sandbox(
+                    "live_dns_allow_list_egress_denies",
+                    &format!(
+                        "SandboxCreate failed (proxd likely built without an embedded base \
+                         image, or no cgroups/systemd here): {e}"
+                    ),
                 );
                 return Ok(());
             }
@@ -1093,10 +1103,12 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
         let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
             Ok(c) => c,
             Err(e) => {
-                eprintln!(
-                    "skipping live_dns_allow_list_egress_allows: SandboxCreate failed \
-                     (proxd likely built without an embedded base image, or no \
-                     cgroups/systemd here): {e}"
+                defer_live_sandbox(
+                    "live_dns_allow_list_egress_allows",
+                    &format!(
+                        "SandboxCreate failed (proxd likely built without an embedded base \
+                         image, or no cgroups/systemd here): {e}"
+                    ),
                 );
                 return Ok(());
             }
@@ -1259,10 +1271,12 @@ async fn live_real_internet_git_clone_allows() -> Result<()> {
         let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
             Ok(c) => c,
             Err(e) => {
-                eprintln!(
-                    "skipping live_real_internet_git_clone_allows: SandboxCreate failed \
-                     (proxd likely built without an embedded base image, or no \
-                     cgroups/systemd here): {e}"
+                defer_live_sandbox(
+                    "live_real_internet_git_clone_allows",
+                    &format!(
+                        "SandboxCreate failed (proxd likely built without an embedded base \
+                         image, or no cgroups/systemd here): {e}"
+                    ),
                 );
                 return Ok(());
             }
@@ -1419,10 +1433,12 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
         let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
             Ok(c) => c,
             Err(e) => {
-                eprintln!(
-                    "skipping live_real_internet_git_clone_denies: SandboxCreate failed \
-                     (proxd likely built without an embedded base image, or no \
-                     cgroups/systemd here): {e}"
+                defer_live_sandbox(
+                    "live_real_internet_git_clone_denies",
+                    &format!(
+                        "SandboxCreate failed (proxd likely built without an embedded base \
+                         image, or no cgroups/systemd here): {e}"
+                    ),
                 );
                 return Ok(());
             }
@@ -1532,6 +1548,7 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
             vec![],
             minimal_limits(),
             "live-rw-bind",
+            "live_sandbox_writable_bind_roundtrip",
         )
         .await?
         else {

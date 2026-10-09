@@ -250,6 +250,29 @@ def structure(text, all_jobs):
                                                      "SHA": "${{ github.sha }}",
                                                      "REPO": "${{ github.repository }}"}, repr(env_of(decide)))
 
+    # The linux lane never passes a suite by skipping it: each REQUIRE turns
+    # that suite's DEFERRED/skip exits into failures, on both runner kinds.
+    nextest = step(all_jobs["linux"], "- name: test (nextest, serial-sandboxes enforced)")
+    check("linux-nextest-require-env", env_of(nextest) == {"PROXENOS_REQUIRE_LANDLOCK": '"1"',
+                                                           "PROXENOS_REQUIRE_SECCOMP_PROBE": '"1"',
+                                                           "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"'},
+          repr(env_of(nextest)))
+    # Hosted, the hard RLIMIT_NOFILE (65536) admits no 9p share; the step
+    # raises it to the daemon's NOFILE_TARGET before nextest inherits it.
+    script = run_script(nextest)
+    raise_ = ('if [ "${{ runner.environment }}" = github-hosted ]; then\n'
+              "  sudo prlimit --pid $$ --nofile=262144:262144\nfi\n")
+    check("linux-hosted-nofile-raised", raise_ in script
+          and script.index(raise_) < script.find("cargo nextest run --workspace --profile ci"), script)
+    # Below the target on either runner kind, the step fails before nextest
+    # with the cause named, not twenty minutes later as a refused create.
+    floor = re.compile(r'if \[ "\$hard" != unlimited \] && \[ "\$hard" -lt 262144 \]; then\n'
+                       r'  echo "::error::RLIMIT_NOFILE hard=\$hard[^\n]*"\n'
+                       r'  exit 1\nfi\n')
+    block = floor.search(script)
+    check("linux-nofile-below-target-fails-fast", block is not None
+          and block.start() < script.find("cargo nextest run --workspace --profile ci"), script)
+
 
 def verdict_rows(gate):
     verdict = step(gate, "- name: Verdict over every gate job")

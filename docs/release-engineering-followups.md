@@ -316,7 +316,8 @@ links here rather than carrying the detail inline.
   not help today: hosted `linux` fails five tests and classic protection
   requires `linux`, so a hotfix then needs the operator's admin merge past
   classic protection (`enforce_admins` is off) with the ruleset disabled,
-  until those five are fixed. The queue-off fallback is serial direct merges: a PR only
+  until #563 and #565 land and the open sixth hosted failure is settled
+  (`build/ci-runners.md`). The queue-off fallback is serial direct merges: a PR only
   when main is in its head and every check is green, `gh pr merge N --merge
   --match-head-commit <sha>`, taking main between merges (the gitignored
   2026-10-02 merge-in-order script; while the ruleset is active it stops with
@@ -396,9 +397,9 @@ links here rather than carrying the detail inline.
   `([#N](…))` link) at the first landing that carries a fragment; the PR
   `linux` wait under the queue (p90 and worst over about three days) against
   the 10-05–10-08 baseline (p90 20.4 min, worst 62.4); `linux` routed hosted
-  for queue and push runs (operator ruling R9, #551, parked: five tests fail
-  on hosted `ubuntu-latest`, so the `LINUX_RUNNER` failover is red too, in
-  `build/ci-runners.md`; once it lands, the tree that lands loses the
+  for queue and push runs (operator ruling R9, #551, parked until #563 and
+  #565 land: five tests fail on hosted `ubuntu-latest`, so the `LINUX_RUNNER`
+  failover is red too, in `build/ci-runners.md`; once it lands, the tree that lands loses the
   Firecracker live tier, and a nightly live tier on `main` follows if that gap
   ever bites, or at go-public); pruning superseded `main` rust-cache keys per
   job in `cache-cleanup.yml`; cancelling a queue run its entry's rebuild
