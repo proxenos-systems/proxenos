@@ -260,7 +260,7 @@ fn build_windows_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &
 ///   placeholder is never read. Only the self-hosted `linux` CI lane's tests
 ///   set it: with a real image every proxd-spawning test would unpack ~540 MB
 ///   into its state dir (the byzantion/8.5 ENOSPC on a 16 GiB `/tmp`), so the
-///   daemon test fixture hard-links one shared unpack per guest hash into
+///   daemon test fixture symlinks one shared unpack per guest hash into
 ///   each state dir instead.
 fn build_firecracker_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &str) {
     let asset_dir = workspace_dir.join("assets").join("firecracker-guest");

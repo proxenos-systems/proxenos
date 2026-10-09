@@ -98,9 +98,11 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   archive is cached at `$RUNNER_TOOL_CACHE/proxenos-fc-guest/<sha256>.tar.zst`,
   one at a time: a content-addressed path keeps an unchanged guest from
   re-running `proxenos-sandbox`'s build script. Test daemons share one unpack
-  per guest hash in `/tmp` by hard link, which keeps the ~540 MB-per-daemon
-  unpack off the tmpfs. Hosted embeds nothing (no `/dev/kvm`) and those tests
-  skip. Design: `self-hosted-ci-runner.md`, "The daemon's Firecracker tests".
+  per guest hash by symlink, kept on the runner's disk
+  (`$RUNNER_TOOL_CACHE/proxenos-fc-guest-unpacked`) because the guests' `/tmp`
+  is a ~6 GB tmpfs with a per-user quota. Hosted embeds nothing (no
+  `/dev/kvm`) and those tests skip. Design: `self-hosted-ci-runner.md`, "The
+  daemon's Firecracker tests".
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45,
   macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.

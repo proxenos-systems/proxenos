@@ -138,31 +138,48 @@ fn dbus_unix_path_address_escapes_what_the_spec_requires() {
     assert_eq!(dbus_unix_path_address(non_utf8), "unix:path=/tmp/%ff/bus");
 }
 
-/// Give a test daemon's state dir the embedded Firecracker guest as hard
-/// links into ONE shared unpack, so the daemon does not unpack its own copy.
-/// Call it before every `proxd` spawn.
+/// Give a test daemon's state dir the embedded Firecracker guest as
+/// symlinks into ONE shared unpack, so the daemon does not unpack its own
+/// copy. Call it before every `proxd` spawn.
 ///
 /// A `proxd` built with `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` unpacks
 /// the ~540 MB guest into `${state_dir}/firecracker-guest/` at startup unless
 /// the `.hash` there matches the embedded archive. Each test daemon gets a
 /// fresh tempdir state dir, so at gate concurrency those copies filled a
 /// 16 GiB `/tmp` tmpfs (24 ENOSPC failures, byzantion/8.5). Here the
-/// product's own `unpack_if_needed` runs once per guest hash, into a dir in
-/// the temp dir the state dirs live in (hard links cannot cross
-/// filesystems), and each daemon then finds a matching `.hash` and keeps the
+/// product's own `unpack_if_needed` runs once per guest hash into a shared
+/// directory, and each daemon then finds a matching `.hash` and keeps the
 /// links. Sharing is safe because nothing writes the files after the unpack:
 /// the backend attaches the rootdisk `is_read_only` and only reads the
-/// kernel.
+/// kernel. A run with a different guest evicts the copy that running daemons
+/// link to, so two checkouts with different guests must not share a base at
+/// once (CI runs one job per guest).
+///
+/// The shared directory is `<base>/proxenos-test-fc-guest-u<uid>/`, where
+/// `<base>` is `PROXENOS_TEST_FC_GUEST_DIR` when set (CI points it at the
+/// runner's disk: the guests' `/tmp` is a small tmpfs with a per-user
+/// quota) and the temp dir otherwise. Symlinks, unlike hard links, reach
+/// another filesystem. The directory is created 0700. The uid in its name
+/// only keeps users apart: anyone can create that name in a shared `/tmp`,
+/// so it is used only when it is a real directory (not a symlink), owned by
+/// this uid and writable by nobody else, inside an absolute base that no one
+/// else can write without the sticky bit. Otherwise the daemon unpacks its
+/// own copy, and one line on stderr says why. Inside it, the lock and the
+/// per-hash unpacks are this user's alone.
 ///
 /// A no-op when the embedded archive is empty: every non-Linux build, and a
 /// Linux build without the hatch (the hosted CI lane).
 pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
     use proxenos_sandbox::firecracker_guest_image as guest;
-    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
     if guest::FIRECRACKER_GUEST_IMAGE_TARBALL.is_empty() {
         return Ok(());
     }
-    // A hash pass over the ~115 MB archive: once per test process, not per spawn.
+    // One hash pass over the ~115 MB archive per test process: nextest runs
+    // each test in its own process, so the cache spares only a second spawn
+    // in that process (a restart, or a test with two daemons). Measured ~50
+    // ms a pass on Odin (median of 59 spawns), so it stays rather than
+    // become a build-time constant.
     static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let hash = HASH.get_or_init(|| proxenos_types::hex(&guest::embedded_hash()));
     let linked = guest::guest_image_paths(state_dir);
@@ -170,16 +187,56 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
     if std::fs::read_to_string(dest.join(".hash")).is_ok_and(|h| h.trim() == hash) {
         return Ok(()); // a restart on the same state dir
     }
+    let fall_back = |why: String| {
+        eprintln!("link_shared_firecracker_guest: {why}; proxd unpacks its own guest copy");
+        Ok(())
+    };
 
-    // Per uid: another user's copies in a shared /tmp can be neither linked
-    // nor evicted by this one.
     let uid = std::fs::metadata(state_dir)
         .with_context(|| format!("stat {}", state_dir.display()))?
         .uid();
-    let tmp = std::env::temp_dir();
-    let prefix = format!("proxenos-test-fc-guest-u{uid}-");
-    let shared_root = tmp.join(format!("{prefix}{hash}"));
-    let lock_path = tmp.join(format!("proxenos-test-fc-guest-u{uid}.lock"));
+    let base = std::env::var_os("PROXENOS_TEST_FC_GUEST_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    // Relative symlink targets would resolve against the state dir.
+    if !base.is_absolute() {
+        return fall_back(format!("{} is not an absolute path", base.display()));
+    }
+    if let Err(e) = std::fs::create_dir_all(&base) {
+        return fall_back(format!("cannot create {}: {e}", base.display()));
+    }
+    match std::fs::metadata(&base) {
+        // Writable by others without the sticky bit: another user could
+        // swap the private directory below after the checks.
+        Ok(m) if m.mode() & 0o022 != 0 && m.mode() & 0o1000 == 0 => {
+            return fall_back(format!(
+                "{} is writable by others without the sticky bit",
+                base.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(e) => return fall_back(format!("cannot stat {}: {e}", base.display())),
+    }
+    let private = base.join(format!("proxenos-test-fc-guest-u{uid}"));
+    match std::fs::DirBuilder::new().mode(0o700).create(&private) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+            return fall_back(format!("cannot create {}: {e}", private.display()));
+        }
+        _ => {}
+    }
+    match std::fs::symlink_metadata(&private) {
+        Ok(m) if m.is_dir() && m.uid() == uid && m.mode() & 0o022 == 0 => {}
+        Ok(m) => {
+            return fall_back(format!(
+                "{} is not a private directory of uid {uid} (owner {}, mode {:o})",
+                private.display(),
+                m.uid(),
+                m.mode() & 0o7777
+            ));
+        }
+        Err(e) => return fall_back(format!("cannot stat {}: {e}", private.display())),
+    }
+    let lock_path = private.join(".lock");
     let lock = std::fs::File::options()
         .create(true)
         .truncate(false)
@@ -191,6 +248,7 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
     lock.lock()
         .with_context(|| format!("lock {}", lock_path.display()))?;
 
+    let shared_root = private.join(hash);
     let shared = guest::guest_image_paths(&shared_root);
     let shared_dir = shared_root.join("firecracker-guest");
     let complete = std::fs::read_to_string(shared_dir.join(".hash"))
@@ -198,15 +256,41 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
         && shared.kernel.is_file()
         && shared.rootdisk.is_file();
     if !complete {
-        // Bound /tmp to one guest: evict every other hash's unpack. Links
-        // into an evicted copy keep its files alive until those state dirs go.
-        for entry in std::fs::read_dir(&tmp).with_context(|| format!("read {}", tmp.display()))? {
-            let path = entry?.path();
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if name.starts_with(&prefix) && path != shared_root {
-                std::fs::remove_dir_all(&path)
-                    .with_context(|| format!("evict {}", path.display()))?;
+        // Keep one guest: evict every other hash's unpack. Best effort: a
+        // failure is printed and never fails a spawn.
+        match std::fs::read_dir(&private) {
+            Ok(entries) => {
+                for entry in entries {
+                    let entry = match entry {
+                        Ok(entry) => entry,
+                        Err(e) => {
+                            eprintln!(
+                                "link_shared_firecracker_guest: cannot read {}: {e}",
+                                private.display()
+                            );
+                            continue;
+                        }
+                    };
+                    let path = entry.path();
+                    if path == shared_root || path == lock_path {
+                        continue;
+                    }
+                    let removed = match entry.file_type() {
+                        Ok(t) if t.is_dir() => std::fs::remove_dir_all(&path),
+                        _ => std::fs::remove_file(&path),
+                    };
+                    if let Err(e) = removed {
+                        eprintln!(
+                            "link_shared_firecracker_guest: could not evict {}: {e}",
+                            path.display()
+                        );
+                    }
+                }
             }
+            Err(e) => eprintln!(
+                "link_shared_firecracker_guest: cannot list {}: {e}",
+                private.display()
+            ),
         }
         // `unpack_if_needed` trusts a matching `.hash` alone, so a copy that
         // lost a file to a /tmp cleaner must go before it runs.
@@ -220,18 +304,27 @@ pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
             .with_context(|| format!("unpack the guest into {}", shared_root.display()))?;
     }
 
-    std::fs::create_dir_all(&dest).with_context(|| format!("create {}", dest.display()))?;
-    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o700))
-        .with_context(|| format!("chmod {}", dest.display()))?;
-    // `.hash` last: a link set cut short has no sentinel, and the daemon
-    // then unpacks its own copy instead of trusting a partial one.
+    // Cleared first: an earlier call on this state dir that failed mid-link
+    // left links without a `.hash`, and linking over them would hit EEXIST.
+    match std::fs::remove_dir_all(&dest) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("clear {}", dest.display()));
+        }
+        _ => {}
+    }
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dest)
+        .with_context(|| format!("create {}", dest.display()))?;
+    // `.hash` last, so only a complete set carries the sentinel the fast
+    // path above and the daemon's own unpack trust.
     for (from, to) in [
         (shared.kernel, linked.kernel),
         (shared.rootdisk, linked.rootdisk),
         (shared_dir.join(".hash"), dest.join(".hash")),
     ] {
-        std::fs::hard_link(&from, &to)
-            .with_context(|| format!("hard-link {} -> {}", from.display(), to.display()))?;
+        std::os::unix::fs::symlink(&from, &to)
+            .with_context(|| format!("symlink {} -> {}", to.display(), from.display()))?;
     }
     Ok(())
 }
@@ -899,12 +992,14 @@ pub fn kernel_skip_reason() -> Option<&'static str> {
 /// `LaunchRecipe` refused for missing live prerequisites. The Firecracker
 /// tier has its own gate, [`defer_firecracker_tier`], whose variable CI sets
 /// only on the self-hosted guests, which have KVM and embed this commit's
-/// guest (a hosted runner has neither, so there a tier-less answer skips). A
-/// Firecracker launch answered `internal` is a fault on any host, so it is
-/// gated here as well. On GitHub's hosted runner
-/// the daemon once could not reach the session bus, so creates failed across
-/// these suites, and only the two tests behind
-/// `PROXENOS_REQUIRE_SECCOMP_PROBE` went red.
+/// guest (a hosted runner has neither, so there a tier-less answer skips).
+/// Only that `unavailable` answer, and a guest without tmux, go there. A
+/// Firecracker launch answered `internal`, or a Firecracker create in the
+/// attach drives failing any other way, is a fault on any host and is gated
+/// here, through [`defer_live_sandbox`]; other launch codes fail the test
+/// directly. On GitHub's hosted runner the daemon once could not reach the
+/// session bus, so creates failed across these suites, and only the two
+/// tests behind `PROXENOS_REQUIRE_SECCOMP_PROBE` went red.
 #[track_caller]
 pub fn require_live_sandbox(test_name: &str, why: &str) {
     assert!(
@@ -1509,9 +1604,9 @@ pub async fn recipe_launch_or_skip(
 enum LiveTier {
     /// The rootless container tier: every give-up is gated.
     Container,
-    /// The Firecracker tier: every give-up goes through
-    /// [`defer_firecracker_tier`], which skips only where the lane has no
-    /// KVM or no embedded guest; an `internal` is also gated as a fault.
+    /// The Firecracker tier: an `unavailable` (a tier-less host) goes through
+    /// [`defer_firecracker_tier`]; an `internal` is gated as a fault, as on
+    /// the container tier.
     Firecracker,
 }
 
@@ -1537,20 +1632,18 @@ fn launch_body_or_skip(
         // else (`not_found`, `bad_request`, `permission_denied`) is a
         // launch-path LOGIC error and must fail the test loudly — an
         // earlier broader skip masked a real exec-before-handshake bug.
-        // Each tier's give-up runs through its own gate: the container's
-        // (`defer_live_sandbox`) and the micro-VM's (`defer_firecracker_tier`,
-        // a skip only on a lane with no KVM or no embedded guest: hosted).
-        // A Firecracker `internal` is a fault on any host, so it is also
-        // gated by `require_live_sandbox`, as on the container tier.
+        // Of these two, only a Firecracker `unavailable` is a tier-less
+        // host: it goes through `defer_firecracker_tier`, a failure where
+        // the lane embeds a guest (the self-hosted guests) and a skip
+        // elsewhere. A Firecracker `internal` is a fault on any host and,
+        // like both codes on the container tier, goes through
+        // `defer_live_sandbox`.
         proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
             let why = format!(
                 "LaunchRecipe failed (live-backend prerequisites missing): {} {}",
                 e.code, e.message
             );
-            if tier == LiveTier::Firecracker {
-                if e.code == "internal" {
-                    require_live_sandbox(test_name, &why);
-                }
+            if tier == LiveTier::Firecracker && e.code == "unavailable" {
                 defer_firecracker_tier(test_name, &why);
             } else {
                 defer_live_sandbox(test_name, &why);
@@ -1563,6 +1656,57 @@ fn launch_body_or_skip(
             e.message
         )),
         other => Err(anyhow!("unexpected LaunchRecipe response: {other:?}")),
+    }
+}
+
+/// Destroy every live micro-VM this daemon holds. A VMM outlives a killed
+/// daemon, and the next test's daemon has its own state dir, so a VM a
+/// failed test leaves is never reaped. The Firecracker launch helpers call
+/// this on every error a launch answers, before it gives up or fails: a
+/// launch whose setup command fails keeps the sandbox up for the caller to
+/// inspect (`recipe_launch`'s `SetupCommandFailed`), and the wire error does
+/// not always name it. The
+/// long Firecracker drives call it when they fail before their own
+/// destroy. Best effort: a cleanup failure is printed and never replaces
+/// the test's own error.
+pub async fn destroy_live_vms(d: &mut LiveDaemon) {
+    let cleaned = async {
+        let caps = list_capabilities(d, "session").await?;
+        let lifecycle = find_cap(&caps, "sandbox_lifecycle")?;
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::SandboxList(proto::SandboxListRequest {
+                include_terminated: false,
+            }),
+        )
+        .await?;
+        let listed = expect_ok(body, |b| match b {
+            proto::server_frame::Body::SandboxList(r) => Some(r),
+            _ => None,
+        })?;
+        for vm in listed
+            .sandboxes
+            .iter()
+            .filter(|s| s.kind == "native_linux_vm")
+        {
+            match sandbox_destroy(d, &vm.id, &lifecycle).await {
+                Ok(()) => eprintln!("destroyed micro-VM {} that a failure left running", vm.id),
+                Err(e) => eprintln!("could not destroy micro-VM {}: {e:#}", vm.id),
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    };
+    // Bounded: a daemon that stopped answering must not turn a test's own
+    // error into a slow-timeout kill.
+    match tokio::time::timeout(Duration::from_secs(60), cleaned).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => eprintln!(
+            "could not ask this daemon for micro-VMs to destroy (it may already be shut \
+             down): {e:#}"
+        ),
+        Err(_) => eprintln!("gave up destroying this daemon's micro-VMs after 60 s"),
     }
 }
 
@@ -1594,6 +1738,9 @@ pub async fn recipe_launch_no_host_paths_or_skip(
         }),
     )
     .await?;
+    if matches!(body, proto::server_frame::Body::Error(_)) {
+        destroy_live_vms(d).await;
+    }
     launch_body_or_skip(body, test_name, LiveTier::Firecracker)
 }
 
@@ -1626,6 +1773,9 @@ pub async fn recipe_launch_workspace_share_or_skip(
         }),
     )
     .await?;
+    if matches!(body, proto::server_frame::Body::Error(_)) {
+        destroy_live_vms(d).await;
+    }
     launch_body_or_skip(body, test_name, LiveTier::Firecracker)
 }
 
@@ -2513,105 +2663,113 @@ async fn drive_live_claude_code_broker_local_engine(
     else {
         return Ok(());
     };
-    anyhow::ensure!(
-        launched.kind == expected_kind,
-        "kind should be {expected_kind}: {}",
-        launched.kind
-    );
     let sandbox_id = launched.sandbox_id.clone();
-    eprintln!(
-        "{test_name}: launched sandbox {sandbox_id} (kind {})",
-        launched.kind
-    );
+    // Destroy on EVERY exit after the launch, a failed assertion included:
+    // on the Firecracker lane the VMM outlives a killed daemon.
+    let outcome: Result<()> = async {
+        anyhow::ensure!(
+            launched.kind == expected_kind,
+            "kind should be {expected_kind}: {}",
+            launched.kind
+        );
+        eprintln!(
+            "{test_name}: launched sandbox {sandbox_id} (kind {})",
+            launched.kind
+        );
 
-    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
-        .context("decode setup ExecutionReportProto")?;
-    anyhow::ensure!(
-        setup.has_exit_code && setup.exit_code == 0,
-        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
-        setup.exit_code,
-        String::from_utf8_lossy(&setup.stderr)
-    );
-    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+        let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+            .context("decode setup ExecutionReportProto")?;
+        anyhow::ensure!(
+            setup.has_exit_code && setup.exit_code == 0,
+            "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+            setup.exit_code,
+            String::from_utf8_lossy(&setup.stderr)
+        );
+        eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
 
-    // Pin the installed Claude Code version in the transcript (the setup
-    // installs latest; the Anthropic-surface churn risk — e.g. vLLM's
-    // upstream #44000 — makes the exact CLI version a load-bearing fact of
-    // any recorded flagship run).
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh("claude --version", 60_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "`claude --version` failed (exit {}): {}",
-        report.exit_code,
-        String::from_utf8_lossy(&report.stderr)
-    );
-    let cc_version = String::from_utf8_lossy(&report.stdout).trim().to_string();
-    eprintln!("{test_name}: in-guest claude {cc_version}");
+        // Pin the installed Claude Code version in the transcript (the setup
+        // installs latest; the Anthropic-surface churn risk — e.g. vLLM's
+        // upstream #44000 — makes the exact CLI version a load-bearing fact of
+        // any recorded flagship run).
+        let report = sandbox_exec_when_ready(
+            &mut d,
+            &sandbox_id,
+            &recipe_sh("claude --version", 60_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "`claude --version` failed (exit {}): {}",
+            report.exit_code,
+            String::from_utf8_lossy(&report.stderr)
+        );
+        let cc_version = String::from_utf8_lossy(&report.stdout).trim().to_string();
+        eprintln!("{test_name}: in-guest claude {cc_version}");
 
-    // ---- the broker translation, asserted in-guest -------------------------
-    // The sentinel never reaches the guest: the base var carries the pump's
-    // loopback address (anthropic flavor ⇒ host root, no /v1) and the model
-    // var carries the alias.
-    let env_script = "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
+        // ---- the broker translation, asserted in-guest -------------------------
+        // The sentinel never reaches the guest: the base var carries the pump's
+        // loopback address (anthropic flavor ⇒ host root, no /v1) and the model
+        // var carries the alias.
+        let env_script = "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
          && test \"$ANTHROPIC_MODEL\" = \"proxenos/default\" \
          && test \"$ANTHROPIC_API_KEY\" = \"proxenos-keyless-local\"";
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(env_script, 15_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "in-guest broker-translation env assertion failed (exit {}): stderr: {}",
-        report.exit_code,
-        String::from_utf8_lossy(&report.stderr)
-    );
-    eprintln!("{test_name}: in-guest env carries the translated pump address + the alias");
+        let report = sandbox_exec_when_ready(
+            &mut d,
+            &sandbox_id,
+            &recipe_sh(env_script, 15_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "in-guest broker-translation env assertion failed (exit {}): stderr: {}",
+            report.exit_code,
+            String::from_utf8_lossy(&report.stderr)
+        );
+        eprintln!("{test_name}: in-guest env carries the translated pump address + the alias");
 
-    // ---- the flagship round-trip: claude → pump → channel → daemon → oMLX --
-    // Generous wall: local time-to-first-token + completion. The debug-log
-    // tail rides the failure message (claude swallows some failures into a
-    // silent zero-exit, 4.7-proven).
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(
-            "claude --debug -p 'Reply with exactly the single word: proxenos' \
+        // ---- the flagship round-trip: claude → pump → channel → daemon → oMLX --
+        // Generous wall: local time-to-first-token + completion. The debug-log
+        // tail rides the failure message (claude swallows some failures into a
+        // silent zero-exit, 4.7-proven).
+        let report = sandbox_exec_when_ready(
+            &mut d,
+            &sandbox_id,
+            &recipe_sh(
+                "claude --debug -p 'Reply with exactly the single word: proxenos' \
              --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
              cat /harness/claude-stderr.txt >&2; \
              tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
              exit $rc",
-            300_000,
-        ),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "claude -p through the broker failed (exit {}): stderr: {stderr}; stdout: {stdout}",
-        report.exit_code
-    );
-    anyhow::ensure!(
-        !stdout.trim().is_empty(),
-        "claude -p printed nothing; stderr: {stderr}"
-    );
-    eprintln!(
-        "{test_name}: claude (brokered, local {}) replied: {}",
-        engine.engine_label,
-        stdout.trim()
-    );
+                300_000,
+            ),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "claude -p through the broker failed (exit {}): stderr: {stderr}; stdout: {stdout}",
+            report.exit_code
+        );
+        anyhow::ensure!(
+            !stdout.trim().is_empty(),
+            "claude -p printed nothing; stderr: {stderr}"
+        );
+        eprintln!(
+            "{test_name}: claude (brokered, local {}) replied: {}",
+            engine.engine_label,
+            stdout.trim()
+        );
 
-    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+        Ok(())
+    }
+    .await;
+    let destroyed = sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await;
+    outcome?;
+    destroyed?;
 
     // ---- audit: the response provably came THROUGH the daemon ---------------
     let (_store, audit) = d.shutdown_and_open_audit().await?;
@@ -2851,162 +3009,170 @@ async fn drive_live_claude_code_workspace_share(
     else {
         return Ok(());
     };
-    anyhow::ensure!(
-        launched.kind == expected_kind,
-        "kind should be {expected_kind}: {}",
-        launched.kind
-    );
     let sandbox_id = launched.sandbox_id.clone();
-    eprintln!(
-        "{test_name}: launched sandbox {sandbox_id} (kind {}) with a 9p /workspace share",
-        launched.kind
-    );
+    // Destroy on EVERY exit after the launch, a failed assertion included:
+    // on the Firecracker lane the VMM outlives a killed daemon.
+    let outcome: Result<()> = async {
+        anyhow::ensure!(
+            launched.kind == expected_kind,
+            "kind should be {expected_kind}: {}",
+            launched.kind
+        );
+        eprintln!(
+            "{test_name}: launched sandbox {sandbox_id} (kind {}) with a 9p /workspace share",
+            launched.kind
+        );
 
-    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
-        .context("decode setup ExecutionReportProto")?;
-    anyhow::ensure!(
-        setup.has_exit_code && setup.exit_code == 0,
-        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
-        setup.exit_code,
-        String::from_utf8_lossy(&setup.stderr)
-    );
-    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+        let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+            .context("decode setup ExecutionReportProto")?;
+        anyhow::ensure!(
+            setup.has_exit_code && setup.exit_code == 0,
+            "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+            setup.exit_code,
+            String::from_utf8_lossy(&setup.stderr)
+        );
+        eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
 
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh("claude --version", 60_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "`claude --version` failed (exit {}): {}",
-        report.exit_code,
-        String::from_utf8_lossy(&report.stderr)
-    );
-    eprintln!(
-        "{test_name}: in-guest claude {}",
-        String::from_utf8_lossy(&report.stdout).trim()
-    );
+        let report = sandbox_exec_when_ready(
+            &mut d,
+            &sandbox_id,
+            &recipe_sh("claude --version", 60_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "`claude --version` failed (exit {}): {}",
+            report.exit_code,
+            String::from_utf8_lossy(&report.stderr)
+        );
+        eprintln!(
+            "{test_name}: in-guest claude {}",
+            String::from_utf8_lossy(&report.stdout).trim()
+        );
 
-    // ---- the broker translation, asserted in-guest -------------------------
-    let env_script = "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
+        // ---- the broker translation, asserted in-guest -------------------------
+        let env_script = "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
          && test \"$ANTHROPIC_MODEL\" = \"proxenos/default\" \
          && test \"$ANTHROPIC_API_KEY\" = \"proxenos-keyless-local\"";
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(env_script, 15_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "in-guest broker-translation env assertion failed (exit {}): stderr: {}",
-        report.exit_code,
-        String::from_utf8_lossy(&report.stderr)
-    );
+        let report = sandbox_exec_when_ready(
+            &mut d,
+            &sandbox_id,
+            &recipe_sh(env_script, 15_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "in-guest broker-translation env assertion failed (exit {}): stderr: {}",
+            report.exit_code,
+            String::from_utf8_lossy(&report.stderr)
+        );
 
-    // ---- (1) the flagship edit: Claude Code writes a file in the 9p share ---
-    // Model-driven (the spec proof). `--permission-mode acceptEdits`
-    // auto-accepts file edits headlessly — `--dangerously-skip-permissions` is
-    // REFUSED as root ("cannot be used with root/sudo privileges") and the FC
-    // guest runs as root. The debug tail rides the failure message (claude
-    // swallows some failures into a silent zero-exit, 4.7-proven); the `sync`
-    // flushes the 9p write through before the host reads the backing dir.
-    let edit_script = format!(
-        "cd /workspace && claude --debug --permission-mode acceptEdits \
+        // ---- (1) the flagship edit: Claude Code writes a file in the 9p share ---
+        // Model-driven (the spec proof). `--permission-mode acceptEdits`
+        // auto-accepts file edits headlessly — `--dangerously-skip-permissions` is
+        // REFUSED as root ("cannot be used with root/sudo privileges") and the FC
+        // guest runs as root. The debug tail rides the failure message (claude
+        // swallows some failures into a silent zero-exit, 4.7-proven); the `sync`
+        // flushes the 9p write through before the host reads the backing dir.
+        let edit_script = format!(
+            "cd /workspace && claude --debug --permission-mode acceptEdits \
          -p 'Create a file at /workspace/{file} whose entire contents are exactly \
          the single line {marker} and nothing else. Use your file-writing tool.' \
          --output-format text 2>/harness/claude-stderr.txt; rc=$?; sync; \
          cat /harness/claude-stderr.txt >&2; \
          tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
          exit $rc",
-        file = EDIT_FILE,
-        marker = EDIT_MARKER,
-    );
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(&edit_script, 300_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    let edit_stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "claude -p (the workspace edit) failed (exit {}): stderr: {edit_stderr}",
-        report.exit_code
-    );
+            file = EDIT_FILE,
+            marker = EDIT_MARKER,
+        );
+        let report = sandbox_exec_when_ready(
+            &mut d,
+            &sandbox_id,
+            &recipe_sh(&edit_script, 300_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        let edit_stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "claude -p (the workspace edit) failed (exit {}): stderr: {edit_stderr}",
+            report.exit_code
+        );
 
-    // ---- observe the edit HOST-SIDE through the 9p backing dir --------------
-    // The host reads the real backing directory; the guest `sync` has flushed
-    // the 9p write. A short bounded retry absorbs any writeback lag.
-    let host_edit_path = workspace.path().join(EDIT_FILE);
-    let mut observed = None;
-    for _ in 0..25 {
-        if let Ok(contents) = std::fs::read_to_string(&host_edit_path)
-            && contents.contains(EDIT_MARKER)
-        {
-            observed = Some(contents);
-            break;
+        // ---- observe the edit HOST-SIDE through the 9p backing dir --------------
+        // The host reads the real backing directory; the guest `sync` has flushed
+        // the 9p write. A short bounded retry absorbs any writeback lag.
+        let host_edit_path = workspace.path().join(EDIT_FILE);
+        let mut observed = None;
+        for _ in 0..25 {
+            if let Ok(contents) = std::fs::read_to_string(&host_edit_path)
+                && contents.contains(EDIT_MARKER)
+            {
+                observed = Some(contents);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-    anyhow::ensure!(
-        observed.is_some(),
-        "WORKSPACE-RW: the guest's Claude Code edit did not appear host-side at \
+        anyhow::ensure!(
+            observed.is_some(),
+            "WORKSPACE-RW: the guest's Claude Code edit did not appear host-side at \
          {host_edit_path:?} carrying {EDIT_MARKER} — the 9p workspace share did not \
          carry the write through; claude stderr: {edit_stderr}"
-    );
-    eprintln!(
-        "{test_name}: WORKSPACE-RW: host observed edit — Claude Code wrote {EDIT_MARKER} \
+        );
+        eprintln!(
+            "{test_name}: WORKSPACE-RW: host observed edit — Claude Code wrote {EDIT_MARKER} \
          to /workspace/{EDIT_FILE}, visible in the host backing dir"
-    );
+        );
 
-    // ---- (2) the ADR-0027 headline: `npm install` (with a bin) on the share -
-    // Exec-driven so the merge gate does not hinge on the model choosing to run
-    // npm. `cowsay` declares a `bin`, so npm realizes `node_modules/.bin/cowsay`
-    // as a SYMLINK — exactly the op upstream `p9` refused before ADR 0027. The
-    // install fetches from registry.npmjs.org through the CONNECT egress (the
-    // seed's policy admits it); the cache lives on the `/harness` tmpfs (HOME),
-    // node_modules on the 9p share.
-    let npm_script = "cd /workspace && \
+        // ---- (2) the ADR-0027 headline: `npm install` (with a bin) on the share -
+        // Exec-driven so the merge gate does not hinge on the model choosing to run
+        // npm. `cowsay` declares a `bin`, so npm realizes `node_modules/.bin/cowsay`
+        // as a SYMLINK — exactly the op upstream `p9` refused before ADR 0027. The
+        // install fetches from registry.npmjs.org through the CONNECT egress (the
+        // seed's policy admits it); the cache lives on the `/harness` tmpfs (HOME),
+        // node_modules on the 9p share.
+        let npm_script = "cd /workspace && \
          npm install --no-audit --no-fund --loglevel=error cowsay && \
          test -L node_modules/.bin/cowsay && \
          node_modules/.bin/cowsay proxenos >/dev/null && \
          sync && echo NPM_ON_SHARE_OK";
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh(npm_script, 180_000),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    let npm_stdout = String::from_utf8_lossy(&report.stdout).into_owned();
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0 && npm_stdout.contains("NPM_ON_SHARE_OK"),
-        "npm install on the 9p share failed (exit {}): stdout: {npm_stdout}; stderr: {}",
-        report.exit_code,
-        String::from_utf8_lossy(&report.stderr)
-    );
-    // Host-side: the `.bin` symlink is real on the backing dir.
-    let host_bin = workspace.path().join("node_modules/.bin/cowsay");
-    let bin_meta = std::fs::symlink_metadata(&host_bin).with_context(|| {
-        format!("the npm-created .bin symlink is not visible host-side at {host_bin:?}")
-    })?;
-    anyhow::ensure!(
-        bin_meta.file_type().is_symlink(),
-        "node_modules/.bin/cowsay should be a symlink host-side (ADR 0027 target-containment): \
+        let report = sandbox_exec_when_ready(
+            &mut d,
+            &sandbox_id,
+            &recipe_sh(npm_script, 180_000),
+            &launched.exec_capability_id,
+        )
+        .await?;
+        let npm_stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0 && npm_stdout.contains("NPM_ON_SHARE_OK"),
+            "npm install on the 9p share failed (exit {}): stdout: {npm_stdout}; stderr: {}",
+            report.exit_code,
+            String::from_utf8_lossy(&report.stderr)
+        );
+        // Host-side: the `.bin` symlink is real on the backing dir.
+        let host_bin = workspace.path().join("node_modules/.bin/cowsay");
+        let bin_meta = std::fs::symlink_metadata(&host_bin).with_context(|| {
+            format!("the npm-created .bin symlink is not visible host-side at {host_bin:?}")
+        })?;
+        anyhow::ensure!(
+            bin_meta.file_type().is_symlink(),
+            "node_modules/.bin/cowsay should be a symlink host-side (ADR 0027 target-containment): \
          {host_bin:?}"
-    );
-    eprintln!(
-        "{test_name}: WORKSPACE-RW: npm install on the share OK — node_modules/.bin/cowsay \
+        );
+        eprintln!(
+            "{test_name}: WORKSPACE-RW: npm install on the share OK — node_modules/.bin/cowsay \
          is a host-visible symlink that executes in-guest"
-    );
+        );
 
-    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+        Ok(())
+    }
+    .await;
+    let destroyed = sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await;
+    outcome?;
+    destroyed?;
 
     // ---- (3) audit: the edit's inference provably came THROUGH the daemon ---
     let (_store, audit) = d.shutdown_and_open_audit().await?;
@@ -3945,11 +4111,15 @@ pub async fn drive_live_tmux_reattach(
     let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
         Ok(c) => c.sandbox_id,
         Err(e) => {
-            // Each tier's give-up runs through its own gate; the Firecracker
-            // one fails only where PROXENOS_REQUIRE_FIRECRACKER_TIER is set
-            // (the self-hosted guests) and skips elsewhere.
-            let why = format!("sandbox create unavailable on this host: {e}");
-            if expected_kind == "native_linux_vm" {
+            // Only a Firecracker `unavailable` (`sandbox_create`'s
+            // "SandboxCreate error unavailable:") is a tier-less host, gated
+            // by PROXENOS_REQUIRE_FIRECRACKER_TIER (the self-hosted guests).
+            // Any other failure, on any tier, is gated as a fault.
+            let why = format!("sandbox create failed: {e}");
+            if expected_kind == "native_linux_vm"
+                && e.to_string()
+                    .starts_with("SandboxCreate error unavailable:")
+            {
                 defer_firecracker_tier(test_name, &why);
             } else {
                 defer_live_sandbox(test_name, &why);
@@ -3957,23 +4127,26 @@ pub async fn drive_live_tmux_reattach(
             return Ok(());
         }
     };
-    let summary = sandbox_get(&mut d, &sandbox_id).await?;
-    anyhow::ensure!(
-        summary.kind == expected_kind,
-        "expected {expected_kind}, got {}",
-        summary.kind
-    );
-    let socket_path = wait_for_discovery_file(
-        &d.state_dir.path().join("socket-path"),
-        Duration::from_secs(5),
-    )
-    .await?;
-    let exec_grant = encode_grant(&CapabilityGrant::SandboxExec {
-        sandbox_patterns: vec![summary.name.clone()],
-    });
-    // Destroy on EVERY exit, a failed assertion included: a Firecracker VM
-    // outlives a killed daemon, so an early `?` would orphan it.
-    let outcome = tmux_reattach_steps(&socket_path, &sandbox_id, &exec_grant, socket).await;
+    // Destroy on EVERY exit after the create, a failed assertion included: a
+    // Firecracker VM outlives a killed daemon, so an early `?` would orphan it.
+    let outcome: Result<bool> = async {
+        let summary = sandbox_get(&mut d, &sandbox_id).await?;
+        anyhow::ensure!(
+            summary.kind == expected_kind,
+            "expected {expected_kind}, got {}",
+            summary.kind
+        );
+        let socket_path = wait_for_discovery_file(
+            &d.state_dir.path().join("socket-path"),
+            Duration::from_secs(5),
+        )
+        .await?;
+        let exec_grant = encode_grant(&CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec![summary.name.clone()],
+        });
+        tmux_reattach_steps(&socket_path, &sandbox_id, &exec_grant, socket).await
+    }
+    .await;
     let destroyed = sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await;
     let tmux_present = outcome?;
     destroyed?;
@@ -4154,11 +4327,15 @@ pub async fn drive_live_pty_tty_hardening(
     let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
         Ok(c) => c.sandbox_id,
         Err(e) => {
-            // Each tier's give-up runs through its own gate; the Firecracker
-            // one fails only where PROXENOS_REQUIRE_FIRECRACKER_TIER is set
-            // (the self-hosted guests) and skips elsewhere.
-            let why = format!("sandbox create unavailable on this host: {e}");
-            if expected_kind == "native_linux_vm" {
+            // Only a Firecracker `unavailable` (`sandbox_create`'s
+            // "SandboxCreate error unavailable:") is a tier-less host, gated
+            // by PROXENOS_REQUIRE_FIRECRACKER_TIER (the self-hosted guests).
+            // Any other failure, on any tier, is gated as a fault.
+            let why = format!("sandbox create failed: {e}");
+            if expected_kind == "native_linux_vm"
+                && e.to_string()
+                    .starts_with("SandboxCreate error unavailable:")
+            {
                 defer_firecracker_tier(test_name, &why);
             } else {
                 defer_live_sandbox(test_name, &why);
@@ -4166,23 +4343,26 @@ pub async fn drive_live_pty_tty_hardening(
             return Ok(());
         }
     };
-    let summary = sandbox_get(&mut d, &sandbox_id).await?;
-    anyhow::ensure!(
-        summary.kind == expected_kind,
-        "expected {expected_kind}, got {}",
-        summary.kind
-    );
-    let socket_path = wait_for_discovery_file(
-        &d.state_dir.path().join("socket-path"),
-        Duration::from_secs(5),
-    )
-    .await?;
-    let exec_grant = encode_grant(&CapabilityGrant::SandboxExec {
-        sandbox_patterns: vec![summary.name.clone()],
-    });
-    // Destroy on EVERY exit, as the tmux drive does: a Firecracker VM
-    // outlives a killed daemon.
-    let outcome = tty_hardening_steps(&socket_path, &sandbox_id, &exec_grant).await;
+    // Destroy on EVERY exit after the create, as the tmux drive does: a
+    // Firecracker VM outlives a killed daemon.
+    let outcome: Result<TtyHardening> = async {
+        let summary = sandbox_get(&mut d, &sandbox_id).await?;
+        anyhow::ensure!(
+            summary.kind == expected_kind,
+            "expected {expected_kind}, got {}",
+            summary.kind
+        );
+        let socket_path = wait_for_discovery_file(
+            &d.state_dir.path().join("socket-path"),
+            Duration::from_secs(5),
+        )
+        .await?;
+        let exec_grant = encode_grant(&CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec![summary.name.clone()],
+        });
+        tty_hardening_steps(&socket_path, &sandbox_id, &exec_grant).await
+    }
+    .await;
     let destroyed = sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await;
     let seen = outcome?;
     destroyed?;

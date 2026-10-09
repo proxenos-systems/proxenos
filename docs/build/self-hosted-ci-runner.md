@@ -329,10 +329,10 @@ Now, on the guests only:
   fetch step downloads this commit's guest artifact. It stores the archive at
   `$RUNNER_TOOL_CACHE/proxenos-fc-guest/<sha256>.tar.zst`, fetches the pinned
   VMM, and exports `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`,
-  `PROXENOS_FIRECRACKER_BINARY` and `PROXENOS_REQUIRE_FIRECRACKER_TIER=1`
-  through `$GITHUB_ENV`. The daemon's Firecracker tests then run in the main
-  nextest step. Hosted runners have no `/dev/kvm` and embed nothing, so those
-  tests skip there. The G1 and notice twins still skip on the guests too:
+  `PROXENOS_FIRECRACKER_BINARY`, `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` and
+  `PROXENOS_TEST_FC_GUEST_DIR` (below) through `$GITHUB_ENV`. The daemon's
+  Firecracker tests then run in the main nextest step. Hosted runners have
+  no `/dev/kvm` and embed nothing, so those tests skip there. The G1 and notice twins still skip on the guests too:
   `host_tools_skip_reason` finds that `ssh-keygen` cannot write a key there
   (CI run 34210798953; every `ssh_e2e` test took ~0.02 s on `syn` in run
   37905417070), and that skip is not gated. They run on Odin.
@@ -354,24 +354,62 @@ Now, on the guests only:
   fixture `link_shared_firecracker_guest`
   (`crates/proxenos-daemon/tests/integration/common/mod.rs`) runs the
   product's `unpack_if_needed` once per guest hash into
-  `${TMPDIR:-/tmp}/proxenos-test-fc-guest-u<uid>-<sha>/`. It holds a file
-  lock while it does so, evicts other hashes' copies, and hard-links
-  `vmlinux`, `rootdisk.ext4` and `.hash` into the daemon's
-  `${state_dir}/firecracker-guest/`. The daemon finds a matching `.hash` and
-  keeps the links. The shared copy is on the tempdir state dirs' filesystem,
-  so the links work, and nothing writes the files after the unpack (the
-  backend attaches the rootdisk `is_read_only`). `/tmp` holds one ~540 MB copy
-  instead of one per daemon.
-- **The REQUIRE gate.** A daemon Firecracker test gives up in one place,
-  `defer_firecracker_tier`: a refused micro-VM `LaunchRecipe`, a failed
-  `SandboxCreate` in the two attach drives, or a guest without tmux. Under
-  `PROXENOS_REQUIRE_FIRECRACKER_TIER` the give-up fails the test; otherwise it
-  prints `skipping <test>: DEFERRED[firecracker-tier]: <why>` (the evidence
-  runners match the `skipping` head). A launch answered `internal` is a
-  fault on any host, so `PROXENOS_REQUIRE_LIVE_SANDBOX` also fails it, on
-  hosted too. On the guests a 9p share-budget refusal, which is also
-  `unavailable`, now fails rather than skipping. The G1/notice host-tools
-  skip and the opt-in tests' env gates do not go through it.
+  `<base>/proxenos-test-fc-guest-u<uid>/<sha>/`. It holds a file lock in that
+  directory while it does so, evicts other hashes' copies (best effort: a
+  failure is printed, never fatal), clears the daemon's
+  `${state_dir}/firecracker-guest/`, and symlinks `vmlinux`, `rootdisk.ext4`
+  and `.hash` into it. The daemon finds a matching `.hash` and keeps the
+  links, and nothing writes the files after the unpack (the backend attaches
+  the rootdisk `is_read_only`). `<base>` is `PROXENOS_TEST_FC_GUEST_DIR`,
+  which the embed step sets to `$RUNNER_TOOL_CACHE/proxenos-fc-guest-unpacked`
+  on the runner's disk, beside the archive cache and out of reach of its
+  eviction; elsewhere it is the temp dir. A daemon's state dir holds three
+  symlinks rather than ~540 MB. Anyone can create the directory's name in a
+  shared `/tmp`, so the fixture creates it 0700 and uses it only when it is
+  a real directory, owned by the test's uid and writable by nobody else,
+  under an absolute base that no one else can write without the sticky bit.
+  Otherwise the daemon unpacks its own copy and the fixture prints one line
+  saying why (proved on Odin with the directory chmodded 0777: the line
+  printed, proxd unpacked, the test passed). A run with a different guest
+  evicts the copy that running daemons link to, so two checkouts with
+  different guests must not share a base at once (CI runs one job per
+  guest). The fixture's own hash of the archive costs ~50 ms per test on Odin
+  (median of 59 spawns), one pass per test process.
+- **Why the copy is not in the guests' `/tmp`.** The first CI run of the
+  embed (run 37910947678, `syn-1`) failed 11 daemon tests on both tries with
+  `Disk quota exceeded`. The guests' `/tmp` is a 5.9 GB tmpfs mounted with
+  `usrquota`; read idle on `syn` after that run, it held 2.0 GB in 119
+  entries, the fixture's 513 MB copy among them. The shared copy added no
+  per-daemon bytes; the per-daemon base-image unpacks at gate concurrency,
+  which predate the embed, did the rest. The copy now lives on the runner's
+  disk, so the embed adds nothing to `/tmp`, and the embed step removes this
+  user's fixture copies from `/tmp` (any there is a leftover, like that
+  run's). Test state dirs stay in `/tmp`: the Firecracker backend refuses a
+  state dir whose `fc/<sandbox id>/v.sock_52007` path passes 107 bytes,
+  which leaves about 54 characters for the state dir, and `/tmp/.tmpXXXXXX`
+  is 15. Leftover test directories in `/tmp` are this host's concern: a test
+  killed by a signal leaves its `TempDir` behind, and only
+  `systemd-tmpfiles` (10 days on Fedora) or a reboot removes it.
+- **The REQUIRE gate.** A daemon Firecracker test whose tier is absent
+  gives up in one place, `defer_firecracker_tier`: a micro-VM `LaunchRecipe`
+  or, in the two attach drives, a `SandboxCreate` refused `unavailable`, or
+  a guest without tmux. Under `PROXENOS_REQUIRE_FIRECRACKER_TIER` the give-up
+  fails the test; otherwise it prints
+  `skipping <test>: DEFERRED[firecracker-tier]: <why>` (the evidence runners
+  match the `skipping` head). A Firecracker launch answered `internal`, or
+  an attach drive's create failing any other way, is a fault on any host and
+  goes through `defer_live_sandbox`, so `PROXENOS_REQUIRE_LIVE_SANDBOX` fails
+  it on hosted too; any other launch code fails the test directly. A failed
+  Firecracker launch first destroys every live micro-VM the daemon holds,
+  since a failed setup command leaves its sandbox running, and every
+  Firecracker test destroys its VM on every exit after the launch (the
+  orphan test's post-crash half relies on the reconcile it tests): a VMM
+  outlives a killed daemon. A test that nextest kills at its slow-timeout
+  runs no destroy, and its VMM survives; test code has no cgroup-scoped,
+  identity-checked kill to fall back on, so there is no backstop in
+  `LiveDaemon`'s `Drop`. On the guests a 9p share-budget refusal, which
+  is also `unavailable`, now fails rather than skipping. The G1/notice
+  host-tools skip and the opt-in tests' env gates do not go through it.
 - **If the image job fails**, both new steps skip. Nothing embeds, the
   daemon's Firecracker tests skip as on hosted, and the lane's last step still
   fails naming the image job.

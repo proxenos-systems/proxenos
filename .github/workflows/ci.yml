@@ -312,7 +312,7 @@ jobs:
       - name: Embed this commit's Firecracker guest (self-hosted only)
         # The guests have /dev/kvm, so their proxd embeds this commit's guest
         # and the daemon's Firecracker-tier tests run instead of skipping on
-        # an absent tier. Hosted runners have no KVM and embed nothing. Three
+        # an absent tier. Hosted runners have no KVM and embed nothing. Four
         # exports for every later step:
         #
         # - PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE, before the first cargo
@@ -332,13 +332,22 @@ jobs:
         # - PROXENOS_REQUIRE_FIRECRACKER_TIER: a Firecracker-tier give-up in
         #   the daemon's tests (`defer_firecracker_tier`) fails instead of
         #   skipping. Only here: hosted, the tier is absent by design.
+        # - PROXENOS_TEST_FC_GUEST_DIR: where the daemon tests' fixture keeps
+        #   its one shared unpack of the guest. Every test proxd would unpack
+        #   the ~540 MB guest into its own tempdir state dir, which at gate
+        #   concurrency filled a 16 GiB /tmp tmpfs (24 ENOSPC failures,
+        #   byzantion/8.5), so the fixture (`link_shared_firecracker_guest`)
+        #   unpacks once per guest hash and symlinks it into each state dir.
+        #   The copy goes on the runner's disk beside the archive cache, out
+        #   of reach of its eviction: the guests' /tmp is a ~6 GB tmpfs with
+        #   a per-user quota, and on the embed's first run (37910947678) the
+        #   copy there, with the per-daemon base-image unpacks, ran it out of
+        #   quota; the copy would also have stayed across jobs. The step
+        #   removes this user's copies from /tmp too, since any there is a
+        #   leftover.
         #
-        # Every test proxd would unpack the ~540 MB guest into its own
-        # tempdir state dir, which at gate concurrency filled the 16 GiB /tmp
-        # tmpfs (24 ENOSPC failures, byzantion/8.5). The daemon tests' fixture
-        # (`link_shared_firecracker_guest`) unpacks once per guest hash and
-        # hard-links it into each state dir instead. Skipped when the image
-        # job failed: nothing embeds, and the last step fails the lane.
+        # Skipped when the image job failed: nothing embeds, and the last
+        # step fails the lane.
         if: runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'
         run: |
           set -euo pipefail
@@ -359,6 +368,9 @@ jobs:
             echo "guest ${sum}: cached"
           fi
           find "$cache" -mindepth 1 -maxdepth 1 ! -name "${sum}.tar.zst" -exec rm -rf -- {} +
+          stale="${TMPDIR:-/tmp}/proxenos-test-fc-guest-u$(id -u)"
+          rm -rf -- "$stale" "$stale.lock" "$stale"-* \
+            || echo "::warning::could not remove every leftover fixture copy under ${stale}*"
           assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
             echo "::warning::/dev/kvm is not read-write on this runner: the Firecracker tier will be absent, and PROXENOS_REQUIRE_FIRECRACKER_TIER fails its daemon tests"
@@ -367,6 +379,7 @@ jobs:
             echo "PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=${img}"
             echo "PROXENOS_FIRECRACKER_BINARY=${RUNNER_TEMP}/fc-vmm/firecracker"
             echo "PROXENOS_REQUIRE_FIRECRACKER_TIER=1"
+            echo "PROXENOS_TEST_FC_GUEST_DIR=${RUNNER_TOOL_CACHE}/proxenos-fc-guest-unpacked"
           } >>"$GITHUB_ENV"
       - name: rustfmt
         run: cargo fmt --all -- --check

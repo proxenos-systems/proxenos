@@ -407,10 +407,15 @@ async fn live_fc_recipe_launch_claude_code_workspace_rw() -> Result<()> {
 /// byzantion/8.5 arm (b): COEXISTENCE — a Firecracker micro-VM sandbox and
 /// a youki container sandbox alive under ONE daemon, concurrency proven by
 /// serving an exec in EACH while both run (the runtime two-backend registry
-/// composition, live). The VM half launches the no-internet variant at the
-/// NativeVm floor with no host paths; the container half launches the plain
-/// variant with the two host dirs. Either half's missing prerequisites
-/// self-skip (the VM is destroyed first when the youki half skips).
+/// composition, live). The container half launches the plain variant with
+/// the two host dirs; the VM half then launches the no-internet variant at
+/// the NativeVm floor with no host paths. Either half's missing
+/// prerequisites give up through its tier's gate.
+///
+/// The container goes first because a give-up can panic under the REQUIRE
+/// gates, and a Firecracker VMM outlives a killed daemon while a youki
+/// container's entrypoint exits with it. So nothing that can panic runs while
+/// the VM is up, and every exit after the VM launch destroys it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_coexists_with_youki_sandbox() -> Result<()> {
     let _serial = serial_guard().await;
@@ -425,25 +430,7 @@ async fn live_fc_coexists_with_youki_sandbox() -> Result<()> {
     let caps = list_capabilities(&mut d, "session").await?;
     let recipe_cap = find_cap(&caps, "recipe_manage")?;
 
-    // The micro-VM half.
-    let vm_recipe = recipe_register(
-        &mut d,
-        &recipe_cap,
-        no_internet_vm_launch_recipe_proto("claude-code-fc-coexist"),
-    )
-    .await?;
-    let Some(vm) =
-        recipe_launch_no_host_paths_or_skip(&mut d, &recipe_cap, &vm_recipe, test_name).await?
-    else {
-        return Ok(());
-    };
-    anyhow::ensure!(
-        vm.kind == "native_linux_vm",
-        "the VM half should be native_linux_vm: {}",
-        vm.kind
-    );
-
-    // The container half, launched while the VM is alive.
+    // The container half.
     let project = TempDir::new().context("project tempdir")?;
     let work = TempDir::new().context("work tempdir")?;
     let container_recipe = recipe_register(
@@ -462,9 +449,6 @@ async fn live_fc_coexists_with_youki_sandbox() -> Result<()> {
     )
     .await?
     else {
-        // The FC half is up but the youki prerequisites are missing: tear
-        // the VM down and let the skip above name the missing half.
-        sandbox_destroy(&mut d, &vm.sandbox_id, &vm.lifecycle_capability_id).await?;
         return Ok(());
     };
     anyhow::ensure!(
@@ -473,35 +457,68 @@ async fn live_fc_coexists_with_youki_sandbox() -> Result<()> {
         container.kind
     );
 
-    // BOTH alive: prove concurrency by serving an exec in each, not by rows.
-    for (label, s) in [("micro-VM", &vm), ("container", &container)] {
-        let report = sandbox_exec_when_ready(
+    // The micro-VM half, launched while the container is alive.
+    let vm_recipe = recipe_register(
+        &mut d,
+        &recipe_cap,
+        no_internet_vm_launch_recipe_proto("claude-code-fc-coexist"),
+    )
+    .await?;
+    let Some(vm) =
+        recipe_launch_no_host_paths_or_skip(&mut d, &recipe_cap, &vm_recipe, test_name).await?
+    else {
+        // The container half is up but the Firecracker tier is not: tear the
+        // container down and let the give-up above name the missing half.
+        sandbox_destroy(
             &mut d,
-            &s.sandbox_id,
-            &recipe_sh("node --version", 30_000),
-            &s.exec_capability_id,
+            &container.sandbox_id,
+            &container.lifecycle_capability_id,
         )
         .await?;
+        return Ok(());
+    };
+
+    // BOTH alive: prove concurrency by serving an exec in each, not by rows.
+    let outcome: Result<()> = async {
         anyhow::ensure!(
-            report.has_exit_code && report.exit_code == 0,
-            "{label} exec failed while coexisting (exit {}): {}",
-            report.exit_code,
-            String::from_utf8_lossy(&report.stderr)
+            vm.kind == "native_linux_vm",
+            "the VM half should be native_linux_vm: {}",
+            vm.kind
         );
+        for (label, s) in [("micro-VM", &vm), ("container", &container)] {
+            let report = sandbox_exec_when_ready(
+                &mut d,
+                &s.sandbox_id,
+                &recipe_sh("node --version", 30_000),
+                &s.exec_capability_id,
+            )
+            .await?;
+            anyhow::ensure!(
+                report.has_exit_code && report.exit_code == 0,
+                "{label} exec failed while coexisting (exit {}): {}",
+                report.exit_code,
+                String::from_utf8_lossy(&report.stderr)
+            );
+        }
+        Ok(())
     }
+    .await;
+    // Destroy on EVERY exit, a failed assertion included.
+    let vm_destroyed = sandbox_destroy(&mut d, &vm.sandbox_id, &vm.lifecycle_capability_id).await;
+    let container_destroyed = sandbox_destroy(
+        &mut d,
+        &container.sandbox_id,
+        &container.lifecycle_capability_id,
+    )
+    .await;
+    outcome?;
+    vm_destroyed?;
+    container_destroyed?;
     eprintln!(
         "{test_name}: COEXISTENCE {} (native_linux_vm) + {} (native_linux) both served \
          execs concurrently",
         vm.sandbox_id, container.sandbox_id
     );
-
-    sandbox_destroy(
-        &mut d,
-        &container.sandbox_id,
-        &container.lifecycle_capability_id,
-    )
-    .await?;
-    sandbox_destroy(&mut d, &vm.sandbox_id, &vm.lifecycle_capability_id).await?;
 
     let (_store, audit) = d.shutdown_and_open_audit().await?;
     let chain = audit.verify_chain(false).await.context("verify chain")?;
@@ -551,48 +568,68 @@ async fn live_fc_daemon_restart_reconciles_orphan() -> Result<()> {
     else {
         return Ok(());
     };
-    anyhow::ensure!(
-        vm.kind == "native_linux_vm",
-        "expected native_linux_vm: {}",
-        vm.kind
-    );
     let sandbox_id = vm.sandbox_id.clone();
 
-    // Fully up (handshake + exec channel) so the crash leaves a live VMM.
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &sandbox_id,
-        &recipe_sh("echo ready", 15_000),
-        &vm.exec_capability_id,
-    )
-    .await?;
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "pre-crash readiness exec failed (exit {})",
-        report.exit_code
-    );
+    // Until the crash, every exit destroys the VM: the VMM outlives a killed
+    // daemon, and the next test's daemon has its own state dir, so no
+    // reconcile would ever reap it.
+    let pre_crash: Result<(String, FcHandle)> = async {
+        anyhow::ensure!(
+            vm.kind == "native_linux_vm",
+            "expected native_linux_vm: {}",
+            vm.kind
+        );
+        // Fully up (handshake + exec channel) so the crash leaves a live VMM.
+        let report = sandbox_exec_when_ready(
+            &mut d,
+            &sandbox_id,
+            &recipe_sh("echo ready", 15_000),
+            &vm.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            report.has_exit_code && report.exit_code == 0,
+            "pre-crash readiness exec failed (exit {})",
+            report.exit_code
+        );
 
-    // The VMM identity from the persisted handle, via the side channel.
-    let handle_str: String = {
-        let pool = open_side_pool(d.state_dir.path()).await?;
-        let row: (Option<String>,) =
-            sqlx::query_as("SELECT backend_handle FROM sandboxes WHERE id = ?")
-                .bind(&sandbox_id)
-                .fetch_one(&pool)
-                .await
-                .context("read backend_handle")?;
-        pool.close().await;
-        row.0.context("backend_handle is null")?
+        // The VMM identity from the persisted handle, via the side channel.
+        let handle_str: String = {
+            let pool = open_side_pool(d.state_dir.path()).await?;
+            let row: (Option<String>,) =
+                sqlx::query_as("SELECT backend_handle FROM sandboxes WHERE id = ?")
+                    .bind(&sandbox_id)
+                    .fetch_one(&pool)
+                    .await
+                    .context("read backend_handle")?;
+            pool.close().await;
+            row.0.context("backend_handle is null")?
+        };
+        let handle = FcHandle::parse(&handle_str)
+            .with_context(|| format!("backend_handle {handle_str:?} is not an fc handle"))?;
+        anyhow::ensure!(
+            handle.identity_matches(),
+            "the VMM {handle_str} should be alive and identity-matched before the crash"
+        );
+        Ok((handle_str, handle))
+    }
+    .await;
+    let (handle_str, handle) = match pre_crash {
+        Ok(found) => found,
+        Err(e) => {
+            return match sandbox_destroy(&mut d, &sandbox_id, &vm.lifecycle_capability_id).await {
+                Ok(()) => Err(e),
+                Err(destroy) => {
+                    Err(e.context(format!("and destroying the VM failed: {destroy:#}")))
+                }
+            };
+        }
     };
-    let handle = FcHandle::parse(&handle_str)
-        .with_context(|| format!("backend_handle {handle_str:?} is not an fc handle"))?;
-    anyhow::ensure!(
-        handle.identity_matches(),
-        "the VMM {handle_str} should be alive and identity-matched before the crash"
-    );
 
     // Hard crash: SIGKILL proxd, fresh proxd on the same state dir;
-    // reconcile_at_startup runs before the IPC listener binds.
+    // reconcile_at_startup runs before the IPC listener binds. From here the
+    // reap is the reconcile under test. If it fails, the VMM can survive:
+    // test code has no cgroup-scoped, identity-checked kill to fall back on.
     d.restart().await?;
 
     open_session(&mut d).await?;
@@ -874,134 +911,144 @@ async fn live_fc_workspace_bench_9p_tmpfs_native() -> Result<()> {
     else {
         return Ok(());
     };
-    anyhow::ensure!(
-        vm9p.kind == "native_linux_vm",
-        "the 9p arm should be native_linux_vm: {}",
-        vm9p.kind
-    );
-    for (script, wall) in bench_stage_scripts("9p", "/workspace/bench", None) {
-        let r = sandbox_exec_when_ready(
-            &mut d,
-            &vm9p.sandbox_id,
-            &recipe_sh(&script, wall),
-            &vm9p.exec_capability_id,
-        )
-        .await?;
+    // A failure before either destroy below leaves a Firecracker VM running,
+    // and its VMM outlives the daemon: destroy what is left before
+    // propagating.
+    let outcome: Result<()> = async {
         anyhow::ensure!(
-            r.has_exit_code && r.exit_code == 0,
-            "9p bench stage failed (exit {}): {}",
-            r.exit_code,
-            String::from_utf8_lossy(&r.stderr)
+            vm9p.kind == "native_linux_vm",
+            "the 9p arm should be native_linux_vm: {}",
+            vm9p.kind
         );
-        collect_bench(test_name, &r.stdout, &mut samples);
-    }
-    sandbox_destroy(&mut d, &vm9p.sandbox_id, &vm9p.lifecycle_capability_id).await?;
+        for (script, wall) in bench_stage_scripts("9p", "/workspace/bench", None) {
+            let r = sandbox_exec_when_ready(
+                &mut d,
+                &vm9p.sandbox_id,
+                &recipe_sh(&script, wall),
+                &vm9p.exec_capability_id,
+            )
+            .await?;
+            anyhow::ensure!(
+                r.has_exit_code && r.exit_code == 0,
+                "9p bench stage failed (exit {}): {}",
+                r.exit_code,
+                String::from_utf8_lossy(&r.stderr)
+            );
+            collect_bench(test_name, &r.stdout, &mut samples);
+        }
+        sandbox_destroy(&mut d, &vm9p.sandbox_id, &vm9p.lifecycle_capability_id).await?;
 
-    // ---- arm tmpfs: no-host-paths launch → /workspace is guest tmpfs -------
-    // A skip HERE (after the 9p arm ran) is a hard error, not a self-skip.
-    let vmt = recipe_launch_no_host_paths_or_skip(&mut d, &recipe_cap, &recipe_id, test_name)
-        .await?
-        .context("the tmpfs arm launch failed though the 9p arm just succeeded")?;
-    anyhow::ensure!(
-        vmt.kind == "native_linux_vm",
-        "the tmpfs arm should be native_linux_vm: {}",
-        vmt.kind
-    );
-    for (script, wall) in bench_stage_scripts("tmpfs", "/workspace/bench", None) {
-        let r = sandbox_exec_when_ready(
-            &mut d,
-            &vmt.sandbox_id,
-            &recipe_sh(&script, wall),
-            &vmt.exec_capability_id,
-        )
-        .await?;
+        // ---- arm tmpfs: no-host-paths launch → /workspace is guest tmpfs -------
+        // A skip HERE (after the 9p arm ran) is a hard error, not a self-skip.
+        let vmt = recipe_launch_no_host_paths_or_skip(&mut d, &recipe_cap, &recipe_id, test_name)
+            .await?
+            .context("the tmpfs arm launch failed though the 9p arm just succeeded")?;
         anyhow::ensure!(
-            r.has_exit_code && r.exit_code == 0,
-            "tmpfs bench stage failed (exit {}): {}",
-            r.exit_code,
-            String::from_utf8_lossy(&r.stderr)
+            vmt.kind == "native_linux_vm",
+            "the tmpfs arm should be native_linux_vm: {}",
+            vmt.kind
         );
-        collect_bench(test_name, &r.stdout, &mut samples);
-    }
-    sandbox_destroy(&mut d, &vmt.sandbox_id, &vmt.lifecycle_capability_id).await?;
+        for (script, wall) in bench_stage_scripts("tmpfs", "/workspace/bench", None) {
+            let r = sandbox_exec_when_ready(
+                &mut d,
+                &vmt.sandbox_id,
+                &recipe_sh(&script, wall),
+                &vmt.exec_capability_id,
+            )
+            .await?;
+            anyhow::ensure!(
+                r.has_exit_code && r.exit_code == 0,
+                "tmpfs bench stage failed (exit {}): {}",
+                r.exit_code,
+                String::from_utf8_lossy(&r.stderr)
+            );
+            collect_bench(test_name, &r.stdout, &mut samples);
+        }
+        sandbox_destroy(&mut d, &vmt.sandbox_id, &vmt.lifecycle_capability_id).await?;
 
-    // ---- arm native: the same scripts on the host (Odin NVMe) --------------
-    let nat = TempDir::new().context("native bench tempdir")?;
-    let nat_cache = TempDir::new().context("native npm cache tempdir")?;
-    let nat_home = TempDir::new().context("native npm home tempdir")?;
-    let nat_root = nat.path().display().to_string();
-    let nat_cache_s = nat_cache.path().display().to_string();
-    let nat_home_s = nat_home.path().display().to_string();
-    for (script, _wall) in bench_stage_scripts(
-        "native",
-        &nat_root,
-        Some((nat_cache_s.as_str(), nat_home_s.as_str())),
-    ) {
-        let out = tokio::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg(&script)
-            .output()
-            .await
-            .context("run the native bench stage")?;
-        anyhow::ensure!(
-            out.status.success(),
-            "native bench stage failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        );
-        collect_bench(test_name, &out.stdout, &mut samples);
-    }
+        // ---- arm native: the same scripts on the host (Odin NVMe) --------------
+        let nat = TempDir::new().context("native bench tempdir")?;
+        let nat_cache = TempDir::new().context("native npm cache tempdir")?;
+        let nat_home = TempDir::new().context("native npm home tempdir")?;
+        let nat_root = nat.path().display().to_string();
+        let nat_cache_s = nat_cache.path().display().to_string();
+        let nat_home_s = nat_home.path().display().to_string();
+        for (script, _wall) in bench_stage_scripts(
+            "native",
+            &nat_root,
+            Some((nat_cache_s.as_str(), nat_home_s.as_str())),
+        ) {
+            let out = tokio::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(&script)
+                .output()
+                .await
+                .context("run the native bench stage")?;
+            anyhow::ensure!(
+                out.status.success(),
+                "native bench stage failed ({}): {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            collect_bench(test_name, &out.stdout, &mut samples);
+        }
 
-    // ---- structural completeness: every (substrate, workload) cell present -
-    let expected: [(&str, u32); 4] = [
-        ("repo_gen", 1),
-        ("git_status", 3),
-        ("edit_loop", 3),
-        ("npm_install", 1),
-    ];
-    for sub in ["9p", "tmpfs", "native"] {
-        for (workload, want) in expected {
-            let got = samples
+        // ---- structural completeness: every (substrate, workload) cell present -
+        let expected: [(&str, u32); 4] = [
+            ("repo_gen", 1),
+            ("git_status", 3),
+            ("edit_loop", 3),
+            ("npm_install", 1),
+        ];
+        for sub in ["9p", "tmpfs", "native"] {
+            for (workload, want) in expected {
+                let got = samples
+                    .iter()
+                    .filter(|s| s.substrate == sub && s.workload == workload)
+                    .count() as u32;
+                anyhow::ensure!(
+                    got == want,
+                    "benchmark incomplete: {sub}/{workload} has {got} samples, expected {want}"
+                );
+            }
+        }
+
+        // ---- medians + the ratio summary the runner greps ----------------------
+        let med = |sub: &str, workload: &str| -> Option<i64> {
+            let rows: Vec<&BenchSample> = samples
                 .iter()
                 .filter(|s| s.substrate == sub && s.workload == workload)
-                .count() as u32;
-            anyhow::ensure!(
-                got == want,
-                "benchmark incomplete: {sub}/{workload} has {got} samples, expected {want}"
+                .collect();
+            median_ms(&rows)
+        };
+        let fmt = |v: Option<i64>| v.map(|m| m.to_string()).unwrap_or_else(|| "na".into());
+        let ratio = |num: Option<i64>, den: Option<i64>| match (num, den) {
+            (Some(n), Some(d)) if d > 0 => format!("{:.1}", n as f64 / d as f64),
+            _ => "na".into(),
+        };
+        for (workload, _) in expected {
+            let p9 = med("9p", workload);
+            let tm = med("tmpfs", workload);
+            let na = med("native", workload);
+            eprintln!(
+                "{test_name}: BENCH_SUMMARY workload={workload} 9p_ms={} tmpfs_ms={} native_ms={} \
+             9p_over_tmpfs={}x 9p_over_native={}x",
+                fmt(p9),
+                fmt(tm),
+                fmt(na),
+                ratio(p9, tm),
+                ratio(p9, na),
             );
         }
-    }
-
-    // ---- medians + the ratio summary the runner greps ----------------------
-    let med = |sub: &str, workload: &str| -> Option<i64> {
-        let rows: Vec<&BenchSample> = samples
-            .iter()
-            .filter(|s| s.substrate == sub && s.workload == workload)
-            .collect();
-        median_ms(&rows)
-    };
-    let fmt = |v: Option<i64>| v.map(|m| m.to_string()).unwrap_or_else(|| "na".into());
-    let ratio = |num: Option<i64>, den: Option<i64>| match (num, den) {
-        (Some(n), Some(d)) if d > 0 => format!("{:.1}", n as f64 / d as f64),
-        _ => "na".into(),
-    };
-    for (workload, _) in expected {
-        let p9 = med("9p", workload);
-        let tm = med("tmpfs", workload);
-        let na = med("native", workload);
         eprintln!(
-            "{test_name}: BENCH_SUMMARY workload={workload} 9p_ms={} tmpfs_ms={} native_ms={} \
-             9p_over_tmpfs={}x 9p_over_native={}x",
-            fmt(p9),
-            fmt(tm),
-            fmt(na),
-            ratio(p9, tm),
-            ratio(p9, na),
+            "{test_name}: benchmark complete — {} samples recorded",
+            samples.len()
         );
+        Ok(())
     }
-    eprintln!(
-        "{test_name}: benchmark complete — {} samples recorded",
-        samples.len()
-    );
-    Ok(())
+    .await;
+    if outcome.is_err() {
+        destroy_live_vms(&mut d).await;
+    }
+    outcome
 }

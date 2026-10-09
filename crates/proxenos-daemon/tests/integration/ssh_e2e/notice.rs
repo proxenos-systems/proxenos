@@ -39,7 +39,7 @@
 
 use super::g1::{G1Rig, Posture, Tier, pub_line_blob, rows_of};
 use super::rig::emit_evidence;
-use crate::common::sandbox_destroy;
+use crate::common::{destroy_live_vms, sandbox_destroy};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use prost::Message as _;
 use proxenos_audit::{AuditLog as _, AuditQuery};
@@ -181,216 +181,224 @@ pub(super) async fn run_notice(tier: Tier, recipe_name: &str, test_name: &str) -
         return Ok(());
     };
     let sandbox_id = rig.launch.sandbox_id.clone();
-
-    // The sample's inputs: the served key's public line (an identities
-    // answer the door serves at `on`), a file to sign, and the script.
-    let prep = rig
-        .exec(
-            &format!(
-                "set -e\nmkdir -p {GUEST_DIR}\nssh-add -L > {GUEST_DIR}/key.pub\n\
+    // A failure before the destroy below leaves a Firecracker VM running, and
+    // its VMM outlives the daemon: destroy what is left before propagating.
+    let outcome: Result<()> = async {
+        // The sample's inputs: the served key's public line (an identities
+        // answer the door serves at `on`), a file to sign, and the script.
+        let prep = rig
+            .exec(
+                &format!(
+                    "set -e\nmkdir -p {GUEST_DIR}\nssh-add -L > {GUEST_DIR}/key.pub\n\
                  printf 'proxenos notice probe\\n' > {GUEST_DIR}/data\n\
                  cat > {GUEST_DIR}/sample.sh <<'SAMPLE'\n{SAMPLE_SH}SAMPLE\n\
                  command -v bash >/dev/null\ncat {GUEST_DIR}/key.pub\n"
-            ),
-            20_000,
+                ),
+                20_000,
+            )
+            .await?;
+        ensure!(
+            prep.exit == 0,
+            "{} tier: the sample's inputs: exit {}: {}{}",
+            tier.label(),
+            prep.exit,
+            prep.stdout,
+            prep.stderr
+        );
+        let listed: Vec<&str> = prep.stdout.lines().collect();
+        ensure!(
+            listed.len() == 1,
+            "exactly one served identity: {:?}",
+            prep.stdout
+        );
+        ensure!(
+            Fingerprint::of_blob(&pub_line_blob(listed[0])?) == rig.key_fingerprint,
+            "the guest holds the rig key's public line: {}",
+            listed[0]
+        );
+
+        let signs_before = sign_requests_seen(&rig);
+        let mut samples: Vec<Sample> = Vec::with_capacity(SAMPLES);
+        for index in 0..SAMPLES {
+            // A repeated line would be byte-identical and coalesced (P6-8):
+            // start each sample in a host second strictly after the previous
+            // line's `at=`, as the flagship's repeated arms do.
+            if let Some(previous) = samples.last() {
+                loop {
+                    let now = OffsetDateTime::now_utc();
+                    if floor_second(now) > previous.at {
+                        break;
+                    }
+                    let next = previous.at + time::Duration::seconds(1);
+                    let wait = Duration::try_from(next - now).unwrap_or(Duration::ZERO);
+                    tokio::time::sleep(wait + Duration::from_millis(5)).await;
+                }
+            }
+            let t0_host = floor_second(OffsetDateTime::now_utc());
+            let run = rig
+                .exec(&format!("bash {GUEST_DIR}/sample.sh"), 30_000)
+                .await?;
+            let after_host = floor_second(OffsetDateTime::now_utc());
+            ensure!(
+                run.exit == 0,
+                "{} sample {index}: exit {}: {}{}",
+                tier.label(),
+                run.exit,
+                run.stdout,
+                run.stderr
+            );
+            let head = run
+                .stdout
+                .lines()
+                .find(|line| line.starts_with("NOTICE-SAMPLE "))
+                .ok_or_else(|| anyhow!("sample {index}: no NOTICE-SAMPLE line: {}", run.stdout))?;
+            let client = run
+                .stdout
+                .lines()
+                .find(|line| line.starts_with("NOTICE-CLIENT "))
+                .ok_or_else(|| anyhow!("sample {index}: no NOTICE-CLIENT line: {}", run.stdout))?;
+            let line = run
+                .stdout
+                .split_once("NOTICE-FILE ")
+                .map(|(_, line)| line)
+                .ok_or_else(|| anyhow!("sample {index}: no NOTICE-FILE: {}", run.stdout))?;
+            ensure!(
+                field(head, "rc")? != 0 && client.contains("agent refused operation"),
+                "sample {index}: the door refused the sign: {head} / {client}"
+            );
+            ensure!(
+                field(head, "changed")? == 1,
+                "sample {index}: the notice did not change within {} s of the refusal: {head}\n{}",
+                DELIVERY_CAP_US / 1_000_000,
+                run.stdout
+            );
+            let (at, reason, key, timeout) =
+                parse_notice(line).with_context(|| format!("sample {index}"))?;
+            ensure!(
+                key == rig.key_fingerprint.as_str(),
+                "sample {index}: the notice names the refused request's key {}: {line:?}",
+                rig.key_fingerprint
+            );
+            ensure!(
+                timeout == "-",
+                "sample {index}: a refusal that was not an ask has no timeout: {line:?}"
+            );
+            ensure!(
+                at >= t0_host && at <= after_host,
+                "sample {index}: at= {at} is this refusal's, within [T0 {t0_host}, {after_host}]"
+            );
+            let (t0, t1, t2) = (field(head, "t0")?, field(head, "t1")?, field(head, "t2")?);
+            samples.push(Sample {
+                t0_host,
+                at,
+                reason,
+                refusal_us: t1.saturating_sub(t0),
+                lag_us: t2.saturating_sub(t1),
+                polls: field(head, "polls")?,
+            });
+        }
+        ensure!(
+            sign_requests_seen(&rig) == signs_before,
+            "the upstream agent saw none of the refused signs"
+        );
+
+        sandbox_destroy(
+            &mut rig.daemon,
+            &sandbox_id,
+            &rig.launch.lifecycle_capability_id,
         )
         .await?;
-    ensure!(
-        prep.exit == 0,
-        "{} tier: the sample's inputs: exit {}: {}{}",
-        tier.label(),
-        prep.exit,
-        prep.stdout,
-        prep.stderr
-    );
-    let listed: Vec<&str> = prep.stdout.lines().collect();
-    ensure!(
-        listed.len() == 1,
-        "exactly one served identity: {:?}",
-        prep.stdout
-    );
-    ensure!(
-        Fingerprint::of_blob(&pub_line_blob(listed[0])?) == rig.key_fingerprint,
-        "the guest holds the rig key's public line: {}",
-        listed[0]
-    );
-
-    let signs_before = sign_requests_seen(&rig);
-    let mut samples: Vec<Sample> = Vec::with_capacity(SAMPLES);
-    for index in 0..SAMPLES {
-        // A repeated line would be byte-identical and coalesced (P6-8):
-        // start each sample in a host second strictly after the previous
-        // line's `at=`, as the flagship's repeated arms do.
-        if let Some(previous) = samples.last() {
-            loop {
-                let now = OffsetDateTime::now_utc();
-                if floor_second(now) > previous.at {
-                    break;
-                }
-                let next = previous.at + time::Duration::seconds(1);
-                let wait = Duration::try_from(next - now).unwrap_or(Duration::ZERO);
-                tokio::time::sleep(wait + Duration::from_millis(5)).await;
-            }
+        let (_store, audit) = rig.daemon.shutdown_and_open_audit().await?;
+        ensure!(
+            audit.verify_chain(false).await?.valid,
+            "audit chain invalid"
+        );
+        let entries = audit.query(AuditQuery::default()).await?;
+        // The refused rows the notices consumed: one per sample, the reason the
+        // notice carried, the rig's key, the namespace asked for.
+        let refused: Vec<audit_proto::AgentRequestPayload> =
+            rows_of(&entries, "agent.request", &sandbox_id)
+                .filter_map(|e| audit_proto::AgentRequestPayload::decode(&e.payload[..]).ok())
+                .filter(|r| {
+                    r.message_type == u32::from(SSH_AGENTC_SIGN_REQUEST) && r.outcome == "refused"
+                })
+                .collect();
+        ensure!(
+            refused.len() == SAMPLES,
+            "{} refused sign rows for {SAMPLES} samples: {refused:?}",
+            refused.len()
+        );
+        for (row, sample) in refused.iter().zip(&samples) {
+            ensure!(
+                row.reason == sample.reason,
+                "the notice carries its row's reason: {row:?}"
+            );
+            ensure!(
+                row.key_fingerprint == rig.key_fingerprint.as_str(),
+                "{row:?}"
+            );
+            ensure!(row.namespace == REFUSED_NAMESPACE, "{row:?}");
+            ensure!(row.posture == "on", "{row:?}");
         }
-        let t0_host = floor_second(OffsetDateTime::now_utc());
-        let run = rig
-            .exec(&format!("bash {GUEST_DIR}/sample.sh"), 30_000)
-            .await?;
-        let after_host = floor_second(OffsetDateTime::now_utc());
         ensure!(
-            run.exit == 0,
-            "{} sample {index}: exit {}: {}{}",
-            tier.label(),
-            run.exit,
-            run.stdout,
-            run.stderr
+            samples.iter().all(|s| s.reason == "no_matching_grant"),
+            "a namespace the one grant does not cover is refused no_matching_grant: {:?}",
+            samples.iter().map(|s| &s.reason).collect::<Vec<_>>()
         );
-        let head = run
-            .stdout
-            .lines()
-            .find(|line| line.starts_with("NOTICE-SAMPLE "))
-            .ok_or_else(|| anyhow!("sample {index}: no NOTICE-SAMPLE line: {}", run.stdout))?;
-        let client = run
-            .stdout
-            .lines()
-            .find(|line| line.starts_with("NOTICE-CLIENT "))
-            .ok_or_else(|| anyhow!("sample {index}: no NOTICE-CLIENT line: {}", run.stdout))?;
-        let line = run
-            .stdout
-            .split_once("NOTICE-FILE ")
-            .map(|(_, line)| line)
-            .ok_or_else(|| anyhow!("sample {index}: no NOTICE-FILE: {}", run.stdout))?;
-        ensure!(
-            field(head, "rc")? != 0 && client.contains("agent refused operation"),
-            "sample {index}: the door refused the sign: {head} / {client}"
-        );
-        ensure!(
-            field(head, "changed")? == 1,
-            "sample {index}: the notice did not change within {} s of the refusal: {head}\n{}",
-            DELIVERY_CAP_US / 1_000_000,
-            run.stdout
-        );
-        let (at, reason, key, timeout) =
-            parse_notice(line).with_context(|| format!("sample {index}"))?;
-        ensure!(
-            key == rig.key_fingerprint.as_str(),
-            "sample {index}: the notice names the refused request's key {}: {line:?}",
-            rig.key_fingerprint
-        );
-        ensure!(
-            timeout == "-",
-            "sample {index}: a refusal that was not an ask has no timeout: {line:?}"
-        );
-        ensure!(
-            at >= t0_host && at <= after_host,
-            "sample {index}: at= {at} is this refusal's, within [T0 {t0_host}, {after_host}]"
-        );
-        let (t0, t1, t2) = (field(head, "t0")?, field(head, "t1")?, field(head, "t2")?);
-        samples.push(Sample {
-            t0_host,
-            at,
-            reason,
-            refusal_us: t1.saturating_sub(t0),
-            lag_us: t2.saturating_sub(t1),
-            polls: field(head, "polls")?,
+
+        let mut lags: Vec<u64> = samples.iter().map(|s| s.lag_us).collect();
+        lags.sort_unstable();
+        let already = samples.iter().filter(|s| s.polls == 1).count();
+        let summary = serde_json::json!({
+            "n": lags.len(),
+            "min_us": lags[0],
+            "p50_us": percentile(&lags, 50),
+            "p95_us": percentile(&lags, 95),
+            "max_us": lags[lags.len() - 1],
+            "already_present_at_first_read": already,
         });
-    }
-    ensure!(
-        sign_requests_seen(&rig) == signs_before,
-        "the upstream agent saw none of the refused signs"
-    );
-
-    sandbox_destroy(
-        &mut rig.daemon,
-        &sandbox_id,
-        &rig.launch.lifecycle_capability_id,
-    )
-    .await?;
-    let (_store, audit) = rig.daemon.shutdown_and_open_audit().await?;
-    ensure!(
-        audit.verify_chain(false).await?.valid,
-        "audit chain invalid"
-    );
-    let entries = audit.query(AuditQuery::default()).await?;
-    // The refused rows the notices consumed: one per sample, the reason the
-    // notice carried, the rig's key, the namespace asked for.
-    let refused: Vec<audit_proto::AgentRequestPayload> =
-        rows_of(&entries, "agent.request", &sandbox_id)
-            .filter_map(|e| audit_proto::AgentRequestPayload::decode(&e.payload[..]).ok())
-            .filter(|r| {
-                r.message_type == u32::from(SSH_AGENTC_SIGN_REQUEST) && r.outcome == "refused"
-            })
-            .collect();
-    ensure!(
-        refused.len() == SAMPLES,
-        "{} refused sign rows for {SAMPLES} samples: {refused:?}",
-        refused.len()
-    );
-    for (row, sample) in refused.iter().zip(&samples) {
-        ensure!(
-            row.reason == sample.reason,
-            "the notice carries its row's reason: {row:?}"
+        eprintln!(
+            "NOTICE-LAG tier={} n={} min_us={} p50_us={} p95_us={} max_us={} already_present={}/{}",
+            tier.label(),
+            lags.len(),
+            lags[0],
+            percentile(&lags, 50),
+            percentile(&lags, 95),
+            lags[lags.len() - 1],
+            already,
+            lags.len()
         );
-        ensure!(
-            row.key_fingerprint == rig.key_fingerprint.as_str(),
-            "{row:?}"
+        emit_evidence(
+            &format!("notice-{}.json", tier.label()),
+            &serde_json::json!({
+                "tier": tier.label(),
+                "launch_kind": rig.launch.kind,
+                "sandbox_id": sandbox_id,
+                "posture": "on",
+                "refused_namespace": REFUSED_NAMESPACE,
+                "agent_key_fingerprint": rig.key_fingerprint.to_string(),
+                "method": "guest clock ($EPOCHREALTIME, microseconds): lag = the refused \
+                           ssh-keygen's return to the first fork-free read of \
+                           /run/proxenos/agent-refusal showing the new line; T0 = the host \
+                           clock floored to the second before each request",
+                "lag_us": summary,
+                "samples": samples.iter().map(|s| serde_json::json!({
+                    "t0_host": s.t0_host.format(&Rfc3339).unwrap_or_default(),
+                    "at": s.at.format(&Rfc3339).unwrap_or_default(),
+                    "reason": s.reason,
+                    "refusal_us": s.refusal_us,
+                    "lag_us": s.lag_us,
+                    "polls": s.polls,
+                })).collect::<Vec<_>>(),
+            }),
         );
-        ensure!(row.namespace == REFUSED_NAMESPACE, "{row:?}");
-        ensure!(row.posture == "on", "{row:?}");
+        Ok(())
     }
-    ensure!(
-        samples.iter().all(|s| s.reason == "no_matching_grant"),
-        "a namespace the one grant does not cover is refused no_matching_grant: {:?}",
-        samples.iter().map(|s| &s.reason).collect::<Vec<_>>()
-    );
-
-    let mut lags: Vec<u64> = samples.iter().map(|s| s.lag_us).collect();
-    lags.sort_unstable();
-    let already = samples.iter().filter(|s| s.polls == 1).count();
-    let summary = serde_json::json!({
-        "n": lags.len(),
-        "min_us": lags[0],
-        "p50_us": percentile(&lags, 50),
-        "p95_us": percentile(&lags, 95),
-        "max_us": lags[lags.len() - 1],
-        "already_present_at_first_read": already,
-    });
-    eprintln!(
-        "NOTICE-LAG tier={} n={} min_us={} p50_us={} p95_us={} max_us={} already_present={}/{}",
-        tier.label(),
-        lags.len(),
-        lags[0],
-        percentile(&lags, 50),
-        percentile(&lags, 95),
-        lags[lags.len() - 1],
-        already,
-        lags.len()
-    );
-    emit_evidence(
-        &format!("notice-{}.json", tier.label()),
-        &serde_json::json!({
-            "tier": tier.label(),
-            "launch_kind": rig.launch.kind,
-            "sandbox_id": sandbox_id,
-            "posture": "on",
-            "refused_namespace": REFUSED_NAMESPACE,
-            "agent_key_fingerprint": rig.key_fingerprint.to_string(),
-            "method": "guest clock ($EPOCHREALTIME, microseconds): lag = the refused \
-                       ssh-keygen's return to the first fork-free read of \
-                       /run/proxenos/agent-refusal showing the new line; T0 = the host \
-                       clock floored to the second before each request",
-            "lag_us": summary,
-            "samples": samples.iter().map(|s| serde_json::json!({
-                "t0_host": s.t0_host.format(&Rfc3339).unwrap_or_default(),
-                "at": s.at.format(&Rfc3339).unwrap_or_default(),
-                "reason": s.reason,
-                "refusal_us": s.refusal_us,
-                "lag_us": s.lag_us,
-                "polls": s.polls,
-            })).collect::<Vec<_>>(),
-        }),
-    );
-    Ok(())
+    .await;
+    if outcome.is_err() {
+        destroy_live_vms(&mut rig.daemon).await;
+    }
+    outcome
 }
 
 /// How many SIGN_REQUESTs the recording relay has forwarded to the real

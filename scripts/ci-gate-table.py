@@ -624,6 +624,7 @@ FETCH = "      - name: Fetch this commit's Firecracker guest image (self-hosted 
 GUEST_GUARD = "runner.environment == 'self-hosted' && needs.guest-image-firecracker.result == 'success'"
 PREBUILT_SET = re.compile(r"PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE(=|: )")
 REQUIRE_SET = re.compile(r"PROXENOS_REQUIRE_FIRECRACKER_TIER(=|: )")
+UNPACK_DIR_SET = re.compile(r"PROXENOS_TEST_FC_GUEST_DIR(=|: )")
 
 
 def steps_of(block):
@@ -666,9 +667,13 @@ def firecracker_embed_rows(text, all_jobs, root):
           first_cargo is not None and index[FETCH] < index[EMBED] < first_cargo,
           f"fetch {index[FETCH]}, embed {index[EMBED]}, first cargo step {first_cargo}: "
           f"{steps[first_cargo].splitlines()[0] if first_cargo is not None else None}")
+    # PREBUILT is also set by the bundle producers, so its scope is the
+    # workflow-level env plus the linux job; REQUIRE's is the whole file.
     header = text.split("\njobs:\n", 1)[0]
-    for label, pattern, scope in (("prebuilt", PREBUILT_SET, linux), ("require", REQUIRE_SET, text)):
-        everywhere = pattern.findall(code(scope)) + pattern.findall(code(header))
+    for label, pattern, scope in (("prebuilt", PREBUILT_SET, header + "\n" + linux),
+                                  ("require", REQUIRE_SET, text),
+                                  ("unpack-dir", UNPACK_DIR_SET, text)):
+        everywhere = pattern.findall(code(scope))
         here = pattern.findall(code(embed))
         check(f"linux-fc-{label}-set-only-by-the-embed-step", len(here) == 1 and len(everywhere) == 1,
               f"{len(here)} in the embed step, {len(everywhere)} in scope")
@@ -683,7 +688,8 @@ def firecracker_embed_rows(text, all_jobs, root):
     stub.parent.mkdir(parents=True)
     stub.write_text('#!/usr/bin/env bash\nset -eu\nmkdir -p "$1"\nprintf vmm >"$1/firecracker"\n')
     stub.chmod(0o755)
-    temp, tools, genv = work / "runner-temp", work / "tool-cache", work / "github-env"
+    temp, tools, genv, tmp = work / "runner-temp", work / "tool-cache", work / "github-env", work / "tmp"
+    tmp.mkdir()
     cache = tools / "proxenos-fc-guest"
 
     def embed_run(archive):
@@ -692,7 +698,8 @@ def firecracker_embed_rows(text, all_jobs, root):
         if archive is not None:
             download.write_bytes(archive)
         genv.write_text("")
-        env = dict(os.environ, RUNNER_TEMP=str(temp), RUNNER_TOOL_CACHE=str(tools), GITHUB_ENV=str(genv))
+        env = dict(os.environ, RUNNER_TEMP=str(temp), RUNNER_TOOL_CACHE=str(tools), GITHUB_ENV=str(genv),
+                   TMPDIR=str(tmp))
         result = subprocess.run(["bash", "-c", script], cwd=work / "repo", env=env, capture_output=True, text=True)
         exported = dict(line.split("=", 1) for line in genv.read_text().splitlines() if "=" in line)
         return result, exported
@@ -707,6 +714,16 @@ def firecracker_embed_rows(text, all_jobs, root):
     def holds(path, data):
         return path.is_file() and path.read_bytes() == data
 
+    # A copy the fixture left in /tmp before CI moved it to the runner's disk
+    # is a leftover; another uid's names, and other files, stay.
+    uid = os.getuid()
+    stale = [tmp / f"proxenos-test-fc-guest-u{uid}", tmp / f"proxenos-test-fc-guest-u{uid}-abc",
+             tmp / f"proxenos-test-fc-guest-u{uid}.lock"]
+    kept = [tmp / f"proxenos-test-fc-guest-u{uid}0", tmp / "unrelated"]
+    for path in stale[:2] + kept[:1]:
+        (path / "firecracker-guest").mkdir(parents=True)
+    stale[2].write_text("")
+    kept[1].write_text("")
     a, b = b"guest archive A\n", b"guest archive B\n"
     path_a, path_b = cache / f"{sha(a)}.tar.zst", cache / f"{sha(b)}.tar.zst"
     result, exported = embed_run(a)
@@ -714,6 +731,9 @@ def firecracker_embed_rows(text, all_jobs, root):
     check("fc-embed-content-addressed-path", result.returncode == 0
           and exported.get("PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE") == str(path_a)
           and holds(path_a, a), f"exit {result.returncode}, exports {exported}\n{log}")
+    check("fc-embed-clears-this-uids-tmp-copies", result.returncode == 0
+          and not any(path.exists() for path in stale) and all(path.exists() for path in kept),
+          f"left {[p.name for p in stale if p.exists()]}, lost {[p.name for p in kept if not p.exists()]}")
     check("fc-embed-exports-vmm-and-require", exported.get("PROXENOS_FIRECRACKER_BINARY") ==
           str(temp / "fc-vmm" / "firecracker") and exported.get("PROXENOS_REQUIRE_FIRECRACKER_TIER") == "1",
           repr(exported))
@@ -726,7 +746,15 @@ def firecracker_embed_rows(text, all_jobs, root):
           and path_a.exists() and int(path_a.stat().st_mtime) == old,
           f"exit {result.returncode}, mtime {path_a.stat().st_mtime if path_a.exists() else None}, "
           f"exports {exported}\n{result.stdout}{result.stderr}")
+    # The fixture's shared unpack sits beside the archive cache, on the
+    # runner's disk, where the archive eviction cannot reach it.
+    unpack_dir = tools / "proxenos-fc-guest-unpacked"
+    (unpack_dir / "proxenos-test-fc-guest-u1").mkdir(parents=True, exist_ok=True)
     result, exported = embed_run(b)
+    check("fc-embed-unpack-dir-beside-the-cache", result.returncode == 0
+          and exported.get("PROXENOS_TEST_FC_GUEST_DIR") == str(unpack_dir)
+          and (unpack_dir / "proxenos-test-fc-guest-u1").is_dir(),
+          f"exit {result.returncode}, exports {exported}\n{result.stdout}{result.stderr}")
     check("fc-embed-new-guest-new-path-evicts-the-old", result.returncode == 0
           and exported.get("PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE") == str(path_b)
           and listing() == [path_b.name],

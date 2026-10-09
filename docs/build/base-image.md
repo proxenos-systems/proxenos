@@ -185,9 +185,9 @@ only `main` saves, only a kernel whose sha matches the baseline. With a real
 guest embedded, every proxd-spawning test would unpack ~540 MB into its own
 state dir, which produced 24 ENOSPC failures on a 16 GiB `/tmp` at
 byzantion/8.5. The daemon tests' fixture therefore unpacks once per guest hash
-and hard-links that copy into each state dir, and the hosted lanes leave the
-hatch unset (`docs/build/self-hosted-ci-runner.md`, "The daemon's Firecracker
-tests").
+and symlinks that copy into each state dir (in CI the copy sits on the
+runner's disk), and the hosted lanes leave the hatch unset
+(`docs/build/self-hosted-ci-runner.md`, "The daemon's Firecracker tests").
 
 **On a seat**, an embedded guest is necessary but not sufficient. The tier is
 offered only when the startup probe also passes:
