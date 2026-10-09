@@ -106,6 +106,13 @@ expect = "pass"
 timeout = "2m"
 description = "scripts/ci-change-filter.sh, and each filtered ci.yml lane's filter step as written (fuzz, review-probe, ios), against a fake git that never contacts origin: a lane skips only when no listed path changed, per event (pull_request merge parents, push before-sha, the queue's base_sha), runs on every input it cannot resolve, and keeps its env bindings and every listed path; CI runs it unfiltered in agent-hooks"
 
+[suite.report-step-table]
+cmd = ["python3", "-I", "tools/review/test_report.py"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "tools/review/report.py, the review workflow's Report step: coverage is credited by provenance only (a chain that starts with a diff credits as before; any other chain only when every segment is a diff, a header-free listing or a bare echo), a finding outside the pinned diff's hunks is listed instead of posted, every body is sanitized as the action's inline tool sanitizes, one review carries the findings with per-finding markers, and the status comment writes the delta marker only when certified; CI runs it unfiltered in agent-hooks"
+
 [suite.changelog-table]
 cmd = ["node", "--test", "tools/release/changelog.test.mjs"]
 parser = "generic"

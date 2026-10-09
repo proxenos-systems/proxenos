@@ -2360,7 +2360,10 @@ jobs:
     # scripts/ci-gate-table.py rides here for the same reason: a ci-gate that
     # wrongly passes is silent until the run it should have stopped merges.
     # So does scripts/ci-change-filter-table.py: a filter that wrongly skips
-    # turns its lane green without running it.
+    # turns its lane green without running it. And tools/review/test_report.py:
+    # the review's Report step certifies coverage and posts findings with the
+    # job token, and a rule that credits a planted header, or posts a finding
+    # the PR's text shaped, is silent until a review relies on it.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -2384,6 +2387,8 @@ jobs:
         run: python3 scripts/ci-gate-table.py
       - name: change-filter table (scripts/ci-change-filter-table.py)
         run: python3 scripts/ci-change-filter-table.py
+      - name: report-step table (tools/review/test_report.py)
+        run: python3 -I tools/review/test_report.py
 
   fuzz:
     # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):

@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# Unit tests for tools/review/report.py, the review workflow's Report step.
+# Run: python3 -I tools/review/test_report.py  (stdlib only; no network, the
+# gh calls are injected). Each test names the rule it pins; the discriminating
+# ones were checked red against a copy with the rule removed:
+#   - provenance: a compound command that does not start with a diff credits
+#     nothing unless every segment is a diff, a header-free listing or a bare
+#     echo (remove the all-segments rule → `cat planted.patch && git diff`'s
+#     planted header is credited; drop the bare-echo bound → an `echo` with a
+#     header in it is credited);
+#   - anchors: a line outside every hunk is unanchorable (remove the hunk
+#     check → it would be posted and GitHub would 422 the whole review);
+#   - sanitizer: a hidden HTML comment and a GitHub token leave the body
+#     (remove either port → they are posted verbatim).
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import report  # noqa: E402
+
+DIFF = """diff --git a/tools/x.sh b/tools/x.sh
+index 1111111..2222222 100755
+--- a/tools/x.sh
++++ b/tools/x.sh
+@@ -10,4 +10,5 @@ set -eu
+ keep10
+-old11
++new11
++new12
+ keep13
+ keep14
+diff --git a/docs/new.md b/docs/new.md
+new file mode 100644
+index 0000000..3333333
+--- /dev/null
++++ b/docs/new.md
+@@ -0,0 +1,2 @@
++line one
++line two
+diff --git a/gone.txt b/gone.txt
+deleted file mode 100644
+index 4444444..0000000
+--- a/gone.txt
++++ /dev/null
+@@ -1,2 +0,0 @@
+-a
+-b
+diff --git a/img.png b/img.png
+Binary files differ
+"""
+
+
+def msg(tool_name, inp, body, tid="t1", is_error=False):
+    return [
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, "name": tool_name, "input": inp}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid, "is_error": is_error,
+                                                  "content": [{"type": "text", "text": body}]}]}},
+    ]
+
+
+HEADERS = "diff --git a/one.rs b/one.rs\nindex 1..2\n--- a/one.rs\n+++ b/one.rs\n@@ -1 +1 @@\n-x\n+y\ndiff --git a/two.rs b/two.rs\n"
+
+
+class Provenance(unittest.TestCase):
+    def credits(self, command, body=HEADERS):
+        return report.credited_headers(msg("Bash", {"command": command}, body))
+
+    def test_plain_diff_credits(self):
+        self.assertEqual(self.credits("git diff abc123..def456"), {"one.rs", "two.rs"})
+
+    def test_gh_pr_diff_and_git_C_credit(self):
+        self.assertEqual(self.credits("gh pr diff 5"), {"one.rs", "two.rs"})
+        self.assertEqual(self.credits("git -C /work diff a..b -- one.rs"), {"one.rs", "two.rs"})
+
+    def test_compound_of_benign_segments_credits(self):
+        # #566 round 1 and #550 round 2: all headers in the output, formerly uncredited.
+        self.assertEqual(self.credits("git show --stat 1aafb0e && git diff 0dc6bdc..1aafb0e"), {"one.rs", "two.rs"})
+        self.assertEqual(self.credits("git log --oneline a..b && git diff --stat a..b && git diff a..b"), {"one.rs", "two.rs"})
+        self.assertEqual(self.credits("cd crates/x && git diff a..b -- ."), {"one.rs", "two.rs"})
+        self.assertEqual(self.credits("git show --stat X && git diff a..b && echo ======WORKTREE"), {"one.rs", "two.rs"})
+
+    def test_leading_diff_still_credits_as_before(self):
+        # The previous rule, kept so no review that passed goes red (#519 rounds
+        # 4-6 and #551 round 1 chained an echo or a `git log --format=%B` on).
+        # It still credits a planted tail; the per-file diff channel retires it.
+        self.assertEqual(self.credits("git diff a..b && echo ==== && git diff HEAD"), {"one.rs", "two.rs"})
+        self.assertEqual(self.credits("git diff a..b && git log -1 --format=%B d9ce38b"), {"one.rs", "two.rs"})
+        self.assertEqual(self.credits("git diff a..b && cat planted.patch"), {"one.rs", "two.rs"})
+
+    def test_planted_or_pr_text_segment_before_the_diff_credits_nothing(self):
+        self.assertEqual(self.credits("cat planted.patch && git diff a..b"), set())
+        self.assertEqual(self.credits("sed -n 1,80p x.sh; git diff a..b"), set())
+        self.assertEqual(self.credits("git log -p a..b"), set())
+        self.assertEqual(self.credits("git log -1 --format=%B d9ce38b && git diff a..b"), set())
+        self.assertEqual(self.credits("git show --stat HEAD:planted.patch && git diff a..b"), set())
+        self.assertEqual(self.credits("git show --stat X && git diff a..b && echo diff --git a/x b/x"), set())
+        self.assertEqual(self.credits("git show --stat X && git diff a..b && echo 'x y'"), set())
+
+    def test_no_index_redirection_and_substitution_credit_nothing(self):
+        self.assertEqual(self.credits("git diff --no-index a.txt b.txt"), set())
+        self.assertEqual(self.credits("git show --stat X && git diff a..b > $TMPDIR/d.diff"), set())
+        self.assertEqual(self.credits("git show --stat X && git diff a..b $(cat x)"), set())
+
+    def test_header_not_at_line_start_or_in_other_output_does_not_count(self):
+        self.assertEqual(self.credits("git diff a..b", " diff --git a/one.rs b/one.rs\n"), set())
+        self.assertEqual(report.credited_headers(msg("Bash", {"command": "cat fake.patch"}, HEADERS)), set())
+        self.assertEqual(report.credited_headers(msg("Read", {"file_path": "fake.patch"}, "1\tdiff --git a/one.rs b/one.rs\n")), set())
+
+    def test_read_of_saved_output_credits_only_that_path(self):
+        saved = "/home/r/.claude/projects/x/tool-results/abc.txt"
+        messages = msg("Bash", {"command": "git diff a..b"}, f"<persisted-output>\nFull output saved to: {saved}\n\nPreview", "t1")
+        messages += msg("Read", {"file_path": saved}, "1\tdiff --git a/one.rs b/one.rs\n2\tindex 1..2\n", "t2")
+        messages += msg("Read", {"file_path": "/other.txt"}, "1\tdiff --git a/two.rs b/two.rs\n", "t3")
+        self.assertEqual(report.credited_headers(messages), {"one.rs"})
+
+    def test_errored_result_does_not_count(self):
+        self.assertEqual(report.credited_headers(msg("Bash", {"command": "git diff a..b"}, HEADERS, is_error=True)), set())
+
+
+class Findings(unittest.TestCase):
+    RESULT = ("I reviewed the range and found two things.\n\n```json\n"
+              + json.dumps([{"file": "./tools/x.sh", "line": "12", "summary": "Bad <!-- hidden --> thing",
+                             "failure_scenario": "token ghp_" + "a" * 36 + " leaks"},
+                            {"file": "docs/new.md", "line": 9, "summary": "s", "failure_scenario": "f"}])
+              + "\n```\n\nThat is all.")
+
+    def test_extracts_normalizes_and_sanitizes(self):
+        findings, prose = report.extract_findings(self.RESULT)
+        self.assertEqual([f["file"] for f in findings], ["tools/x.sh", "docs/new.md"])
+        self.assertEqual(findings[0]["line"], 12)
+        self.assertEqual(findings[0]["summary"], "Bad  thing")
+        self.assertIn("[REDACTED_GITHUB_TOKEN]", findings[0]["failure_scenario"])
+        self.assertNotIn("ghp_", findings[0]["failure_scenario"])
+        self.assertEqual(prose, "I reviewed the range and found two things.\n\nThat is all.")
+
+    def test_empty_list_malformed_and_non_findings_blocks(self):
+        self.assertEqual(report.extract_findings("```json\n[]\n```")[0], [])
+        self.assertEqual(report.extract_findings("```json\n[1, 2]\n```\nprose")[0], [])
+        self.assertEqual(report.extract_findings("```json\n{not json\n```")[0], [])
+        self.assertEqual(report.extract_findings("no block")[1], "no block")
+
+    def test_caps(self):
+        many = json.dumps([{"file": f"f{i}", "line": 1, "summary": "s" * 1000, "failure_scenario": "x"} for i in range(40)])
+        findings, _ = report.extract_findings(f"```json\n{many}\n```")
+        self.assertEqual(len(findings), report.MAX_FINDINGS)
+        self.assertEqual(len(findings[0]["summary"]), report.MAX_SUMMARY)
+
+
+class Sanitizer(unittest.TestCase):
+    def test_ports(self):
+        s = report.sanitize
+        self.assertEqual(s("a<!-- x -->b"), "ab")
+        self.assertEqual(s("a​b‮c\x07d"), "abcd")
+        self.assertEqual(s("![alt text](u) ![alt][ref]"), "![](u) ![][ref]")
+        self.assertEqual(s('[t](u "title") [t](u \'t\')'), "[t](u) [t](u)")
+        self.assertEqual(s('<img src=x title="hidden" data-x=\'y\' alt=z>'), "<img src=x>")
+        self.assertEqual(s("&#65;&#7;&#x42;"), "AB")
+        self.assertEqual(s("k=sk-ant-" + "A" * 24), "k=[REDACTED_ANTHROPIC_KEY]")
+        self.assertEqual(s("t=github_pat_" + "x" * 30 + " end"), "t=[REDACTED_GITHUB_TOKEN] end")
+        self.assertEqual(s("eyJ" + "a" * 20 + ".eyJ" + "b" * 20 + "." + "c" * 20), "[REDACTED_JWT]")
+        self.assertEqual(s("AKIA" + "A" * 16 + " xoxb-" + "1" * 12), "[REDACTED_AWS_KEY_ID] [REDACTED_SLACK_TOKEN]")
+        self.assertEqual(s("\\nAKIA" + "B" * 16 + " x"), "\\n[REDACTED_AWS_KEY_ID] x")
+        self.assertEqual(s("\x1b[31mAKIA" + "C" * 16), "\x1b[31m[REDACTED_AWS_KEY_ID]".replace("\x1b", ""))
+        self.assertEqual(s("notAKIA" + "D" * 16), "notAKIA" + "D" * 16)
+        self.assertEqual(s("plain **markdown** `code`"), "plain **markdown** `code`")
+
+
+class Anchors(unittest.TestCase):
+    def test_hunks(self):
+        h = report.parse_hunks(DIFF)
+        self.assertEqual(h["tools/x.sh"], {10, 11, 12, 13, 14})
+        self.assertEqual(h["docs/new.md"], {1, 2})
+        self.assertNotIn("gone.txt", h)
+        self.assertNotIn("img.png", h)
+
+    def test_split(self):
+        f = lambda path, line: {"file": path, "line": line, "summary": "s", "failure_scenario": "x"}
+        ok, bad = report.split_anchorable([f("tools/x.sh", 13), f("tools/x.sh", 15), f("docs/new.md", 2),
+                                           f("gone.txt", 1), f("missing.rs", 3), f("tools/x.sh", 0)],
+                                          report.parse_hunks(DIFF))
+        self.assertEqual([(x["file"], x["line"]) for x in ok], [("tools/x.sh", 13), ("docs/new.md", 2)])
+        self.assertEqual([(x["file"], x["line"]) for x in bad], [("tools/x.sh", 15), ("gone.txt", 1), ("missing.rs", 3), ("tools/x.sh", 0)])
+        self.assertTrue(all(x["reason"] for x in bad))
+
+
+class Posting(unittest.TestCase):
+    F = [{"file": "tools/x.sh", "line": 12, "summary": "s1", "failure_scenario": "f1"},
+         {"file": "docs/new.md", "line": 2, "summary": "s2", "failure_scenario": "f2"}]
+
+    def test_one_review_with_markers(self):
+        calls = []
+        def run(args, stdin=None):
+            calls.append((args, json.loads(stdin)))
+            return 0, "", ""
+        posted, failed = report.post_findings(self.F, "o/r", "7", "a" * 40, "999", "what", run=run)
+        self.assertEqual((len(posted), failed), (2, []))
+        self.assertEqual(len(calls), 1)
+        args, payload = calls[0]
+        self.assertEqual(args[:4], ["api", "-X", "POST", "repos/o/r/pulls/7/reviews"])
+        self.assertEqual((payload["event"], payload["commit_id"]), ("COMMENT", "a" * 40))
+        self.assertEqual([c["line"] for c in payload["comments"]], [12, 2])
+        self.assertTrue(all(c["side"] == "RIGHT" for c in payload["comments"]))
+        self.assertIn("<!-- claude-review finding=999/1 -->", payload["comments"][0]["body"])
+        self.assertIn("<!-- claude-review finding=999/2 -->", payload["comments"][1]["body"])
+        self.assertTrue(payload["comments"][0]["body"].startswith("**s1**\n\nf1"))
+
+    def test_refused_review_falls_back_per_comment(self):
+        def run(args, stdin=None):
+            if args[3].endswith("/reviews"):
+                return 1, "", "HTTP 422 Validation Failed"
+            return (1, "", "422 line") if '"line": 2' in stdin else (0, "", "")
+        posted, failed = report.post_findings(self.F, "o/r", "7", "a" * 40, "999", "what", run=run)
+        self.assertEqual([p["line"] for p in posted], [12])
+        self.assertEqual([(f["line"], f["reason"][:25]) for f in failed], [(2, "GitHub refused the anchor")])
+
+    def test_nothing_to_post(self):
+        self.assertEqual(report.post_findings([], "o/r", "7", "s", "1", "w", run=lambda *a, **k: (1, "", "")), ([], []))
+
+
+class Status(unittest.TestCase):
+    def render(self, **kw):
+        base = dict(ok=True, concluded=True, has_record=True, what="W", total=3, unseen=[], sha="b" * 40, kind="full",
+                    fallback=False, posted=[], unanchorable=[], prose="", findings=[], conclusion="success")
+        base.update(kw)
+        return report.render_status(**base)
+
+    def test_certified_writes_marker_except_explicit(self):
+        self.assertIn("<!-- claude-review reviewed=" + "b" * 40 + " -->", self.render())
+        self.assertIn("Coverage certified: the session read the diff of all 3 changed file(s).", self.render())
+        self.assertNotIn("claude-review reviewed=", self.render(kind="explicit"))
+
+    def test_incomplete_names_files_and_writes_no_marker(self):
+        out = self.render(ok=False, unseen=["a.rs", "b.rs"])
+        self.assertIn("**Claude review incomplete**", out)
+        self.assertIn("never read the diff of 2 of 3 changed file(s)", out)
+        self.assertIn("- `a.rs`", out)
+        self.assertNotIn("claude-review reviewed=", out)
+
+    def test_did_not_complete(self):
+        self.assertIn("No session record was written", self.render(ok=False, concluded=False, has_record=False))
+        self.assertIn("conclusion `failure`", self.render(ok=False, concluded=False, conclusion="failure"))
+
+    def test_fallback_unanchorable_prose_and_details(self):
+        f = {"file": "x", "line": 9, "summary": "S", "failure_scenario": "F", "reason": "line outside the reviewed diff"}
+        out = self.render(fallback=True, unanchorable=[f], prose="hello <!-- hide --> world",
+                          findings=[{"file": "x", "line": 9, "summary": "S", "failure_scenario": "F"}])
+        self.assertIn("`delta` had no certified review", out)
+        self.assertIn("- `x:9` — **S** F _(line outside the reviewed diff)_", out)
+        self.assertIn("hello  world", out)
+        self.assertIn("<details>", out)
+        self.assertIn("<summary>Findings as JSON (1)</summary>", out)
+
+
+class Guarded(unittest.TestCase):
+    def test_crash_still_posts_a_record(self):
+        calls = []
+        real = report.extract_findings
+        report.extract_findings = lambda result: (_ for _ in ()).throw(RuntimeError("boom"))
+        try:
+            rc = report.guarded(["--exec-file", "", "--post", "--repo", "o/r", "--pr", "7", "--sha", "c" * 40,
+                                 "--run-url", "http://run"],
+                                run=lambda args, stdin=None: calls.append(args) or (0, "", ""))
+        finally:
+            report.extract_findings = real
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls[0][:4], ["pr", "comment", "7", "--repo"])
+        self.assertIn("**Claude review did not complete** for `ccccccc`", calls[0][-1])
+
+
+class Main(unittest.TestCase):
+    def test_end_to_end_dry_run_and_post(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exec_file = os.path.join(tmp, "exec.json")
+            messages = [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}]
+            messages += msg("Bash", {"command": "git diff a..b"}, DIFF)
+            messages.append({"type": "result", "result": Findings.RESULT, "permission_denials": []})
+            json.dump(messages, open(exec_file, "w"))
+            expected = os.path.join(tmp, "expected.txt")
+            open(expected, "w").write("tools/x.sh\ndocs/new.md\ngone.txt\nimg.png\n")
+            diff = os.path.join(tmp, "pinned.diff")
+            open(diff, "w").write(DIFF)
+            status = os.path.join(tmp, "status.md")
+            calls = []
+            def run(args, stdin=None):
+                calls.append(args[:4])
+                return 0, "", ""
+            args = ["--exec-file", exec_file, "--expected", expected, "--diff", diff, "--repo", "o/r", "--pr", "7",
+                    "--sha", "b" * 40, "--base", "a" * 40, "--kind", "full", "--model", "m", "--effort", "medium",
+                    "--conclusion", "success", "--run-url", "http://run", "--run-id", "42", "--status-out", status]
+            self.assertEqual(report.main(args + ["--post"], run=run), 0)
+            self.assertEqual(calls, [["api", "-X", "POST", "repos/o/r/pulls/7/reviews"], ["pr", "comment", "7", "--repo"]])
+            out = open(status).read()
+            self.assertIn("1 inline finding(s) · 1 listed in the summary", out)
+            self.assertIn("`claude-opus-5-5` · effort `medium`", out)
+            self.assertIn("<!-- claude-review reviewed=" + "b" * 40 + " -->", out)
+            self.assertIn("- `docs/new.md:9`", out)
+            # Not certified when a file was never read, and the exit says so.
+            open(expected, "a").write("unread.rs\n")
+            self.assertEqual(report.main(args, run=run), 1)
+            self.assertIn("- `unread.rs`", open(status).read())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
