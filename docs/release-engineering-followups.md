@@ -309,8 +309,12 @@ links here rather than carrying the detail inline.
   that is not OPEN, MERGEABLE and CLEAN on `main`, one already queued, and one
   whose head is not exactly the approved SHA, and enqueues with that head as
   `expectedHeadOid`; `--watch` waits for MERGED, an ejection or its 3 h
-  deadline. The fallback is the same call by hand, with the PR's node id
-  (`gh pr view <pr> --json id`) and all 40 characters of its head:
+  deadline. After exit 3 (the deadline) or 4 (a failed enqueue call whose
+  outcome is unknown), `--resume` picks the watch back up and never
+  enqueues: a PR that left the queue unmerged is refused, since enqueueing
+  it again needs a fresh approval. The fallback is the same call by hand, with the
+  PR's node id (`gh pr view <pr> --json id`) and all 40 characters of its
+  head:
 
   ```sh
   gh api graphql -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position state}}}' \

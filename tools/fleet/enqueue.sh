@@ -4,7 +4,7 @@
 #
 # Put a green PR into main's merge queue, pinned to the head that was approved.
 #
-#   tools/fleet/enqueue.sh <pr> --head SHA [--watch]
+#   tools/fleet/enqueue.sh <pr> --head SHA [--watch | --resume]
 #
 # Why this exists: `main` merges only through the merge queue (ruleset
 # 24759463), and `gh pr merge` cannot put a PR there — gh 2.101.0 sends
@@ -15,11 +15,20 @@
 # enqueues whatever the head is by then, which may not be the head anyone
 # reviewed.
 #
-# So this reads the PR once and refuses unless it is OPEN, not a draft, based
-# on main, MERGEABLE and CLEAN (every check green) and not already in
-# the queue; then it enqueues THAT read's full head. `--head` is REQUIRED: it
-# is the SHA the operator approved, and an enqueue nobody pinned is the hazard
-# this exists to remove, so there is no opt-out. It is the FULL 40-digit SHA,
+# So this reads the PR once and refuses unless its head is exactly the
+# approved one and it is OPEN, not a draft, based on main, MERGEABLE and CLEAN
+# (every check green) and not already in the queue; then it enqueues THAT
+# read's full head. With `--watch` or `--resume`, a PR whose head reads as
+# the approved one and that is already in the queue is watched instead of
+# refused (its branch cannot be pushed while it is queued, GH006), and its
+# state is not checked — no OPEN, draft, base, mergeable or merge-state
+# refusal; a PR that has already merged at the approved head ends the watch
+# at once with 0. `--resume` is how a watch is picked back up after exit 3 or
+# 4: it never enqueues, so a PR that left the queue unmerged in between (an
+# ejection) is refused rather than enqueued again — another enqueue is a new
+# one and needs a fresh approval. `--head` is REQUIRED: it is the SHA the
+# operator approved, and an enqueue nobody pinned is the hazard this exists
+# to remove, so there is no opt-out. It is the FULL 40-digit SHA,
 # never a prefix: someone who can push to the branch can grind a commit to
 # match a prefix (12 digits is about 2^48 tries). A current head that is not
 # exactly it is refused, so the approval and the enqueue name the same
@@ -49,23 +58,28 @@
 # past it.
 # tools/fleet/test-enqueue.sh is the table.
 #
-# Exit: 0 enqueued (with --watch: merged); 1 refused by this script, the
-# enqueue call failed, or, with --watch, the PR closed or left the queue
-# unmerged; 2 usage or a `gh` read that failed; 3 the watch deadline passed
-# with the PR still OPEN (it may still merge).
+# Exit: 0 enqueued (with --watch or --resume: merged); 1 refused by this
+# script (with --resume: also a PR neither queued nor merged), or, while
+# watching, the PR closed or left the queue unmerged; 2 usage or a `gh` read
+# that failed; 3 the watch deadline passed with the PR still OPEN (it may
+# still merge); 4 the enqueue call failed, so whether the PR is queued is
+# unknown — re-run with --resume, which watches it if it got queued and
+# refuses if not.
 set -uo pipefail
 
-usage="usage: $0 <pr> --head SHA [--watch]"
+usage="usage: $0 <pr> --head SHA [--watch | --resume]"
 pr="${1:-}"
 [[ -z "$pr" ]] && { echo "$usage" >&2; exit 2; }
 shift
 want=""
 watch=0
+resume=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     # Not ${2:?}: that exits 1, which here means "refused", not "usage".
     --head) [[ $# -ge 2 ]] || { echo "--head needs a value" >&2; exit 2; }; want="$2"; shift 2 ;;
     --watch) watch=1; shift ;;
+    --resume) watch=1; resume=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -114,62 +128,78 @@ IFS=$'\037' read -r node_id state is_draft base mergeable merge_state head title
 printf '#%s  %s\n' "$pr" "$title"
 printf 'head %s\n' "$head"
 [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "the head GitHub returned is not a full SHA: ${head:-<empty>}" >&2; exit 2; }
-[[ "$head" == "$want" ]] && echo "     = the approved --head"
-
-[[ "$state" == OPEN ]] || refuse "#${pr} is ${state:-<null>}, not OPEN"
-[[ "$is_draft" == false ]] || refuse "#${pr} is a draft; a draft cannot be enqueued"
-[[ "$base" == main ]] || refuse "#${pr} is based on ${base:-<null>}; the merge queue is main's"
-case "$mergeable" in
-  MERGEABLE) ;;
-  UNKNOWN) refuse "#${pr} is UNKNOWN, not MERGEABLE: GitHub is still computing it; re-run in a moment" ;;
-  *) refuse "#${pr} is ${mergeable:-<null>}, not MERGEABLE" ;;
-esac
-ms="#${pr}'s merge state is ${merge_state:-<null>}, not CLEAN"
-case "$merge_state" in
-  CLEAN) ;;
-  UNSTABLE) refuse "${ms}: a check that is not required failed or is still running; only an all-green PR is enqueued here" ;;
-  BLOCKED) refuse "${ms}: a required check (ci-gate) has not passed, or a rule is not satisfied" ;;
-  BEHIND) refuse "${ms}: the head is behind main and a rule requires it up to date; take main" ;;
-  DIRTY) refuse "${ms}: it conflicts with main; take main and resolve the conflict" ;;
-  UNKNOWN) refuse "${ms}: GitHub is still computing it; re-run in a moment" ;;
-  HAS_HOOKS) refuse "${ms}: mergeable and green, but pre-receive hooks apply; this script takes only CLEAN" ;;
-  DRAFT) refuse "${ms}: it is a draft" ;;
-  *) refuse "${ms}: a state this script does not know" ;;
-esac
 [[ "$head" == "$want" ]] \
   || refuse "#${pr}'s head is ${head}, not the approved ${want}; re-review the new head and pass it"
+echo "     = the approved --head"
+# A watch picked back up (--resume, after exit 3 or 4) may find the merge
+# already done.
+if [[ "$watch" -eq 1 && "$state" == MERGED ]]; then
+  echo "MERGED #${pr} at the approved head (before this run)"
+  exit 0
+fi
 
+# The queue before the PR's own state: a queued PR is watched or refused on
+# that alone, whatever its merge state reads while it is queued.
 if ! entries="$(queue_entries)"; then
   echo "cannot read main's merge queue: $(head -n 1 "$err")" >&2
   exit 2
 fi
 if mine="$(grep "^#${pr}:" <<<"$entries")"; then
-  refuse "#${pr} is already in the merge queue (${mine}); dequeue it first to change anything"
-fi
+  [[ "$watch" -eq 1 ]] \
+    || refuse "#${pr} is already in the merge queue (${mine}); dequeue it first to change anything, or pass --resume to watch it"
+  echo "#${pr} is already in the merge queue at the approved head (${mine}); watching it"
+  seen="${mine} (the queue read before the watch)"
+else
+  # Never an enqueue: the approval this run carries may already have been
+  # spent on an enqueue that was ejected.
+  [[ "$resume" -eq 0 ]] \
+    || refuse "#${pr} is not in the merge queue and has not merged; enqueueing it again is a new enqueue and needs a fresh approval (run without --resume)"
+  [[ "$state" == OPEN ]] || refuse "#${pr} is ${state:-<null>}, not OPEN"
+  [[ "$is_draft" == false ]] || refuse "#${pr} is a draft; a draft cannot be enqueued"
+  [[ "$base" == main ]] || refuse "#${pr} is based on ${base:-<null>}; the merge queue is main's"
+  case "$mergeable" in
+    MERGEABLE) ;;
+    UNKNOWN) refuse "#${pr} is UNKNOWN, not MERGEABLE: GitHub is still computing it; re-run in a moment" ;;
+    *) refuse "#${pr} is ${mergeable:-<null>}, not MERGEABLE" ;;
+  esac
+  ms="#${pr}'s merge state is ${merge_state:-<null>}, not CLEAN"
+  case "$merge_state" in
+    CLEAN) ;;
+    UNSTABLE) refuse "${ms}: a check that is not required failed or is still running; only an all-green PR is enqueued here" ;;
+    BLOCKED) refuse "${ms}: a required check (ci-gate) has not passed, or a rule is not satisfied" ;;
+    BEHIND) refuse "${ms}: the head is behind main and a rule requires it up to date; take main" ;;
+    DIRTY) refuse "${ms}: it conflicts with main; take main and resolve the conflict" ;;
+    UNKNOWN) refuse "${ms}: GitHub is still computing it; re-run in a moment" ;;
+    HAS_HOOKS) refuse "${ms}: mergeable and green, but pre-receive hooks apply; this script takes only CLEAN" ;;
+    DRAFT) refuse "${ms}: it is a draft" ;;
+    *) refuse "${ms}: a state this script does not know" ;;
+  esac
 
-# shellcheck disable=SC2016 # $id and $oid are GraphQL variables, not the shell's
-if ! got="$(gh api graphql \
-  -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position state}}}' \
-  -f id="$node_id" -f oid="$head" \
-  --jq '.data.enqueuePullRequest.mergeQueueEntry | "position \(.position), \(.state)"' 2>"$err")"; then
-  # A refusal (a moved head) and a lost response look alike from here, and the
-  # second may have enqueued it. Re-running is safe either way: a queued PR is
-  # refused before this call.
-  echo "the enqueue call failed: $(cat "$err")" >&2
-  echo "re-run to retry (a PR that did get queued is then refused as already queued), or check the queue" >&2
-  exit 1
-fi
-echo "ENQUEUED #${pr} at ${head}: ${got}"
+  # shellcheck disable=SC2016 # $id and $oid are GraphQL variables, not the shell's
+  if ! got="$(gh api graphql \
+    -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position state}}}' \
+    -f id="$node_id" -f oid="$head" \
+    --jq '.data.enqueuePullRequest.mergeQueueEntry | "position \(.position), \(.state)"' 2>"$err")"; then
+    # A refusal (a moved head) and a lost response look alike from here, and
+    # the second may have enqueued it, so this is not exit 1 ("nothing
+    # happened"). Re-running with --resume settles it without enqueueing: a
+    # queued PR is watched, and one that is not is refused.
+    echo "the enqueue call failed: $(cat "$err")" >&2
+    echo "whether #${pr} is queued is unknown: re-run with --resume (it watches #${pr} if it got queued, refuses if not)" >&2
+    exit 4
+  fi
+  echo "ENQUEUED #${pr} at ${head}: ${got}"
 
-if [[ "$watch" -eq 0 ]]; then
-  echo "it merges later, if at all: keep the branch until #${pr} shows MERGED (--watch waits for that)"
-  exit 0
+  if [[ "$watch" -eq 0 ]]; then
+    echo "it merges later, if at all: keep the branch until #${pr} shows MERGED (--watch waits for that)"
+    exit 0
+  fi
+  seen="${got} (the enqueue's answer; not read since)"
 fi
 
 last=""
 absent=0
 failures=0
-seen="${got} (the enqueue's answer; not read since)"
 started="$(date +%s)"
 # One interval, unless the deadline has passed: checked before every wait,
 # a failed sweep's included. A wait that would cross the deadline stops at it.
@@ -177,8 +207,8 @@ pause() {
   local elapsed=$(( $(date +%s) - started ))
   if [[ "$elapsed" -ge "$max_watch" ]]; then
     echo "gave up after ${elapsed}s (ENQUEUE_WATCH_MAX_SECS=${max_watch}) — #${pr}'s last-seen queue state:" \
-      "${seen}; it may still merge: check it with \`gh pr view ${pr} --json state\`" \
-      "(re-running this script refuses a PR that is still queued)" >&2
+      "${seen}; it may still merge: re-run with --resume to keep watching (it never enqueues)," \
+      "or check it with \`gh pr view ${pr} --json state\`" >&2
     exit 3
   fi
   local nap="$interval"

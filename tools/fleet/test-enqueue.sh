@@ -9,14 +9,15 @@
 # ENQUEUE_WATCH_MAX_SECS, no gh), each read that must fail closed (the PR, a
 # head that is not a full SHA, the queue before the enqueue), each refusal
 # (closed, draft, a base other than main, CONFLICTING, UNKNOWN, a null field,
-# UNSTABLE, BLOCKED, BEHIND, a moved head, already queued), the enqueue itself
-# — the fake must be sent the FULL head — a failed enqueue call, and --watch's
-# exits: merged, ejected, closed, a merge whose state lags its entry's
-# removal, an entry that shows up a sweep late, a queue or PR state that
-# cannot be read, and the deadline (set, reached on a failed sweep, cut
-# short to, and the 3 h default). The fake counts
-# queue reads (the pre-enqueue check is read 1, each watch sweep one more); a
-# scenario's `queue.N` / `state.N` / `run.N` answer from read N on until a
+# every merge state but CLEAN, a moved head, already queued), the enqueue
+# itself — the fake must be sent the FULL head — a failed enqueue call (exit
+# 4), a queued or merged PR watched again (--watch, --resume), --resume
+# refusing a PR neither queued nor merged, and --watch's exits: merged, ejected,
+# closed, a merge whose state lags its entry's removal, an entry that shows
+# up a sweep late, a queue or PR state that cannot be read, and the deadline
+# (set, reached on a failed sweep, cut short to, and the 3 h default). The
+# fake counts queue reads (the check before the PR's own state is read 1,
+# each watch sweep one more); a scenario's `queue.N` / `state.N` / `run.N` answer from read N on until a
 # higher N takes over. Registered in panoptest.toml.
 set -uo pipefail
 
@@ -143,11 +144,6 @@ row() {
   if [ -e "$fake/unexpected" ]; then verdict="FAIL (unexpected call: $(head -n 1 "$fake/unexpected"))"
   elif [ "$status" -ne "$want_exit" ]; then verdict="FAIL (exit $status, expected $want_exit)"
   elif [ "$reads" -ne "$want_reads" ]; then verdict="FAIL (decided at queue read $reads, expected $want_reads)"
-  elif [ -e "$fake/want_slept" ]; then
-    [ "$(cat "$fake/slept" 2>/dev/null)" = "$(cat "$fake/want_slept")" ] \
-      || verdict="FAIL (slept $(tr '\n' ' ' <"$fake/slept" 2>/dev/null)between sweeps, expected $(tr '\n' ' ' <"$fake/want_slept"))"
-  elif [ -e "$fake/slept" ] && grep -qvxF -- "${poll:-60}" "$fake/slept"; then
-    verdict="FAIL (slept $(sort -u "$fake/slept" | tr '\n' ' ')between sweeps, expected ${poll:-60})"
   elif [ -e "$fake/want_oid" ]; then
     if [ "$(cat "$fake/sent_oid" 2>/dev/null)" != "$(cat "$fake/want_oid")" ]; then
       verdict="FAIL (enqueued oid '$(cat "$fake/sent_oid" 2>/dev/null)', expected the full head)"
@@ -155,6 +151,16 @@ row() {
       verdict="FAIL (enqueued node id '$(cat "$fake/sent_id" 2>/dev/null)', expected PR_kwDOtest)"
     fi
   elif [ -e "$fake/sent_oid" ]; then verdict="FAIL (called the enqueue mutation; this row must not)"
+  fi
+  # The waits are checked on their own, after the enqueue checks, so a row
+  # that pins its waits still has its oid and node id checked.
+  if [ "$verdict" = PASS ]; then
+    if [ -e "$fake/want_slept" ]; then
+      [ "$(cat "$fake/slept" 2>/dev/null)" = "$(cat "$fake/want_slept")" ] \
+        || verdict="FAIL (slept $(tr '\n' ' ' <"$fake/slept" 2>/dev/null)between sweeps, expected $(tr '\n' ' ' <"$fake/want_slept"))"
+    elif [ -e "$fake/slept" ] && grep -qvxF -- "${poll:-60}" "$fake/slept"; then
+      verdict="FAIL (slept $(sort -u "$fake/slept" | tr '\n' ' ')between sweeps, expected ${poll:-60})"
+    fi
   fi
   if [ "$verdict" = PASS ]; then
     for needle in "$@"; do
@@ -244,45 +250,68 @@ row queue-unreadable 2 1 "1 --head $SHA" "cannot read main's merge queue: HTTP 5
 
 scenario closed
 pr closed CLOSED false main UNKNOWN UNKNOWN
-row closed 1 0 "1 --head $SHA" '#1 is CLOSED, not OPEN' "head $SHA" '#1  tools(fleet): a title'
+row closed 1 1 "1 --head $SHA" '#1 is CLOSED, not OPEN' "head $SHA" '#1  tools(fleet): a title'
 
 scenario draft
 pr draft OPEN true main MERGEABLE DRAFT
-row draft 1 0 "1 --head $SHA" 'a draft cannot be enqueued'
+row draft 1 1 "1 --head $SHA" 'a draft cannot be enqueued'
 
 scenario not-main
 pr not-main OPEN false release MERGEABLE CLEAN
-row not-main 1 0 "1 --head $SHA" 'based on release'
+row not-main 1 1 "1 --head $SHA" 'based on release'
 
 scenario conflicting
 pr conflicting OPEN false main CONFLICTING DIRTY
-row conflicting 1 0 "1 --head $SHA" 'CONFLICTING, not MERGEABLE'
+row conflicting 1 1 "1 --head $SHA" 'CONFLICTING, not MERGEABLE'
 
 scenario mergeable-unknown
 pr mergeable-unknown OPEN false main UNKNOWN UNKNOWN
-row mergeable-unknown 1 0 "1 --head $SHA" 'UNKNOWN, not MERGEABLE: GitHub is still computing it'
+row mergeable-unknown 1 1 "1 --head $SHA" 'UNKNOWN, not MERGEABLE: GitHub is still computing it'
 
 # A null field must stay in its own slot. Read as tab-separated, the empty
 # mergeable collapses and every later field shifts (merge state into
 # mergeable, the head into merge state, the title into the head).
 scenario null-field
 pr null-field OPEN false main '' CLEAN
-row null-field 1 0 "1 --head $SHA" '#1 is <null>, not MERGEABLE'
+row null-field 1 1 "1 --head $SHA" '#1 is <null>, not MERGEABLE'
 
 # Mergeable and its required checks green, a check that is not required red
 # or still running: refused by choice, and the reason says so.
 scenario unstable
 pr unstable OPEN false main MERGEABLE UNSTABLE
-row unstable 1 0 "1 --head $SHA" 'UNSTABLE, not CLEAN: a check that is not required failed or is still running'
+row unstable 1 1 "1 --head $SHA" 'UNSTABLE, not CLEAN: a check that is not required failed or is still running'
 
 # A required check (ci-gate) still running or red.
 scenario not-clean
 pr not-clean OPEN false main MERGEABLE BLOCKED
-row not-clean 1 0 "1 --head $SHA" 'BLOCKED, not CLEAN: a required check (ci-gate) has not passed'
+row not-clean 1 1 "1 --head $SHA" 'BLOCKED, not CLEAN: a required check (ci-gate) has not passed'
 
 scenario behind
 pr behind OPEN false main MERGEABLE BEHIND
-row behind 1 0 "1 --head $SHA" 'BEHIND, not CLEAN: the head is behind main'
+row behind 1 1 "1 --head $SHA" 'BEHIND, not CLEAN: the head is behind main'
+
+# The rest of the merge-state arms, each reached with mergeable MERGEABLE and
+# isDraft false so no earlier check refuses first.
+scenario dirty
+pr dirty OPEN false main MERGEABLE DIRTY
+row dirty 1 1 "1 --head $SHA" 'DIRTY, not CLEAN: it conflicts with main'
+
+scenario has-hooks
+pr has-hooks OPEN false main MERGEABLE HAS_HOOKS
+row has-hooks 1 1 "1 --head $SHA" 'HAS_HOOKS, not CLEAN: mergeable and green, but pre-receive hooks apply'
+
+scenario merge-state-draft
+pr merge-state-draft OPEN false main MERGEABLE DRAFT
+row merge-state-draft 1 1 "1 --head $SHA" 'DRAFT, not CLEAN: it is a draft'
+
+scenario merge-state-unknown
+pr merge-state-unknown OPEN false main MERGEABLE UNKNOWN
+row merge-state-unknown 1 1 "1 --head $SHA" 'UNKNOWN, not CLEAN: GitHub is still computing it'
+
+# A state GitHub adds later is refused, never enqueued.
+scenario merge-state-new
+pr merge-state-new OPEN false main MERGEABLE SOMETHING_NEW
+row merge-state-new 1 1 "1 --head $SHA" 'SOMETHING_NEW, not CLEAN: a state this script does not know'
 
 # The head moved after the operator approved $OTHER.
 ok_pr head-mismatch
@@ -290,7 +319,46 @@ row head-mismatch 1 0 "1 --head $OTHER" "head is $SHA, not the approved $OTHER"
 
 ok_pr already-queued
 put already-queued queue.1 '#7:1:AWAITING_CHECKS\n#1:2:QUEUED\n'
-row already-queued 1 1 "1 --head $SHA" 'already in the merge queue (#1:2:QUEUED)'
+row already-queued 1 1 "1 --head $SHA" 'already in the merge queue (#1:2:QUEUED)' 'or pass --resume to watch it'
+
+# With --watch, a PR already queued at the approved head is watched, not
+# enqueued again, and its merge state (BLOCKED here) is not a refusal: what a
+# queued PR's merge state reads is not something this script relies on.
+scenario already-queued-watch
+pr already-queued-watch OPEN false main MERGEABLE BLOCKED
+put already-queued-watch queue.1 '#1:2:QUEUED\n'
+put already-queued-watch state.3 'MERGED'
+row already-queued-watch 0 3 "1 --head $SHA --watch" \
+  'already in the merge queue at the approved head (#1:2:QUEUED); watching it' 'MERGED #1 after 60s'
+
+# A watch picked back up after exit 3 or 4 finds the PR merged: 0, not the
+# "not OPEN" refusal, and without reading the queue. Without --watch a merged
+# PR is still refused (the `closed` row's path).
+scenario already-merged-watch
+pr already-merged-watch MERGED false main UNKNOWN UNKNOWN
+row already-merged-watch 0 0 "1 --head $SHA --watch" 'MERGED #1 at the approved head (before this run)'
+
+# --resume watches a queued PR like --watch, and ends at once on a merged one.
+scenario resume-queued
+pr resume-queued OPEN false main MERGEABLE BLOCKED
+put resume-queued queue.1 '#1:2:QUEUED\n'
+put resume-queued state.3 'MERGED'
+row resume-queued 0 3 "1 --head $SHA --resume" \
+  'already in the merge queue at the approved head (#1:2:QUEUED); watching it' 'MERGED #1 after 60s'
+
+scenario resume-merged
+pr resume-merged MERGED false main UNKNOWN UNKNOWN
+row resume-merged 0 0 "1 --head $SHA --resume" 'MERGED #1 at the approved head (before this run)'
+
+# A green PR that is neither queued nor merged (ejected since the last run, or
+# never queued) is refused, never enqueued: the approval may be spent.
+ok_pr resume-not-queued
+row resume-not-queued 1 1 "1 --head $SHA --resume" \
+  'not in the merge queue and has not merged; enqueueing it again is a new enqueue and needs a fresh approval'
+
+scenario already-merged
+pr already-merged MERGED false main UNKNOWN UNKNOWN
+row already-merged 1 1 "1 --head $SHA" '#1 is MERGED, not OPEN'
 
 # --- the enqueue ------------------------------------------------------------
 
@@ -309,12 +377,13 @@ row enqueue-uppercase-head 0 1 '1 --head 0123456789ABCDEF0123456789ABCDEF0123456
   '= the approved --head' "ENQUEUED #1 at $SHA"
 
 # GitHub refusing (the head moved between the read and the call) and a lost
-# response look the same here; neither may claim more than "failed".
+# response look the same here; neither may claim more than "failed", and the
+# exit is 4 (outcome unknown), not 1 (refused, nothing happened).
 ok_pr enqueue-call-fails
 put enqueue-call-fails want_oid "$SHA\n"
 put enqueue-call-fails enqueue_fails 'GraphQL: expected head oid does not match the current head oid (enqueuePullRequest)\n'
-row enqueue-call-fails 1 1 "1 --head $SHA" \
-  'the enqueue call failed: GraphQL: expected head oid does not match' 're-run to retry'
+row enqueue-call-fails 4 1 "1 --head $SHA" \
+  'the enqueue call failed: GraphQL: expected head oid does not match' 'whether #1 is queued is unknown: re-run with --resume'
 
 # --- --watch ----------------------------------------------------------------
 
@@ -418,14 +487,16 @@ put watch-deadline-cut-short watch_max '900'
 put watch-deadline-cut-short want_slept '600\n300'
 put watch-deadline-cut-short queue.2 '#1:1:AWAITING_CHECKS\n'
 row watch-deadline-cut-short 3 4 "1 --head $SHA --watch" \
-  "gave up after 900s (ENQUEUE_WATCH_MAX_SECS=900)" 'gh pr view 1 --json state'
+  "gave up after 900s (ENQUEUE_WATCH_MAX_SECS=900)" 'gh pr view 1 --json state' 're-run with --resume to keep watching (it never enqueues)'
 
-# The default is 3 h: 181 sweeps 60 s apart (0 … 10800 s), plus the
-# pre-enqueue read.
+# The default is 3 h. At a 600 s poll that is 19 sweeps (0 … 10800 s) plus
+# the pre-enqueue read; the 60 s default would take 181 sweeps, about 8 s of
+# real time against the row's 20 s killer.
 ok_pr watch-deadline-default
 put watch-deadline-default want_oid "$SHA\n"
+put watch-deadline-default poll_secs '600'
 put watch-deadline-default queue.2 '#1:3:QUEUED\n'
-row watch-deadline-default 3 182 "1 --head $SHA --watch" \
+row watch-deadline-default 3 20 "1 --head $SHA --watch" \
   "gave up after 10800s (ENQUEUE_WATCH_MAX_SECS=10800) — #1's last-seen queue state: #1:3:QUEUED"
 
 if [ "$fails" -ne 0 ]; then echo "test-enqueue: $fails row(s) FAILED"; exit 1; fi
