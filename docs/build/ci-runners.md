@@ -14,7 +14,7 @@ it, and what to check when something queues.
 | job (workflow; bare = ci.yml) | runs on | lever (repo variable) | unset ⇒ |
 |---|---|---|---|
 | `linux` | guest pool on frigg (hlin/syn) | `vars.LINUX_RUNNER` | `ubuntu-latest` |
-| `linux-app-check`, `linux-app-build` (one lever for both) | guest pool (ubuntu-22.04 container) | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
+| `linux-app-check`, `linux-app-build` (one lever for both) | hosted `ubuntu-22.04` while the lever is unset (since 2026-10-08); the guest pool's ubuntu-22.04 container when set | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
 | `macos` | fulla | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-15` |
 | `ios` | fulla (one runner: it and `macos` serialize) | `vars.IOS_RUNNER` (JSON label ARRAY) | `macos-26` (macos-15 has no iOS 26.5 simulator SDK) |
 | `windows` | saga (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
