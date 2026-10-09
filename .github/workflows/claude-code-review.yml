@@ -165,6 +165,7 @@ jobs:
           - \`delta\`: only the commits since this PR's last completed review (a fix round)
           - \`<sha>..\`: only the commits after \`<sha>\`, a commit of this PR (7–40 hex digits)
           - refused when that commit is not an ancestor of the head (a rebase or force-push): run a whole-PR \`/review\`
+          - refused when the base branch already has that commit (it is not one of this PR's): name a later commit, or run a whole-PR \`/review\`
 
           **effort** — default \`${DEFAULT_EFFORT}\`
           - \`low\`: only the findings it is most confident in
@@ -249,10 +250,23 @@ jobs:
                 reply "\`${base:0:7}\` is not an ancestor of the head \`${sha:0:7}\` (${status} — a rebase or force-push?). Run a whole-PR \`/review\` instead."
                 exit 1 ;;
             esac
-            if ! gh api --paginate "repos/${REPO}/pulls/${PR}/commits" --jq '.[].sha' | grep -qx "$base"; then
-              reply "\`${base:0:7}\` is not a commit of this PR — nothing was run."
-              exit 1
+            # A commit of the PR is one the head reaches (checked above) and the
+            # base branch does not, so `${target}...${base}` must be `ahead` or
+            # `diverged`. Not the PR's merge base against <base>: on a branch
+            # that merged its base branch in, the earlier commits are
+            # `diverged` from it. per_page=1: only `.status` is read.
+            if ! side=$(gh api "repos/${REPO}/compare/${target}...${base}?per_page=1" --jq .status 2>/dev/null); then
+              side=""
             fi
+            case "$side" in
+              ahead|diverged) ;;
+              behind|identical)
+                reply "\`${base:0:7}\` is not a commit of this PR — \`${target}\` already has it (${side}) — nothing was run."
+                exit 1 ;;
+              *)
+                reply "Could not check whether \`${base:0:7}\` is a commit of this PR (GitHub's compare API failed) — nothing was run. Try again."
+                exit 1 ;;
+            esac
             if [ "$range" = delta ]; then kind="delta"; else kind="explicit"; fi
           fi
           # Enough history for <base> to be in the checkout: <base>..<sha>
