@@ -31,12 +31,15 @@
 #      when EVERY segment is a diff command, a header-free read-only form
 #      (`git log --oneline`, `git show --stat`) or a bare one-word `echo`
 #      (#566 round 1's `git show --stat X && git diff …` read every header and
-#      was refused under the old rule). Nothing is credited from the first
-#      `cd`/`pushd`/`popd` on — that command and every later one — because the
-#      Bash tool keeps its directory between calls and a PR can commit a bare
-#      repository (`fake.git/HEAD`, `objects/`, `refs/` are ordinary files)
-#      whose diff prints any header it likes; `git -C` is not credited for the
-#      same reason. The first clause still credits `git diff … && cat
+#      was refused under the old rule). A `cd`/`pushd`/`popd` anywhere in a
+#      command, other than a leading `cd <workspace> &&`, stops the credit for
+#      that command and every later one until a command starts with that
+#      prefix again, because the Bash tool keeps its directory between calls
+#      and a PR can commit a bare repository (`fake.git/HEAD`, `objects/`,
+#      `refs/` are ordinary files) whose diff prints any header it likes;
+#      `git -C` is not credited for the same reason. The leading
+#      `cd <workspace> &&` is the habit agents have (#573's own delta review
+#      used it), and it puts the shell back where the checkout is. The first clause still credits `git diff … && cat
 #      planted.patch`; it goes when the workflow writes the per-file diffs
 #      itself and a Read of those is the channel;
 #   3. extracts the findings from the final message's ```json block, bounds
@@ -61,6 +64,7 @@
 # Posting needs `gh` authenticated with the job token (GH_TOKEN).
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -114,8 +118,10 @@ DIFF_SEGMENT = re.compile(r"^(?:git\s+diff|gh\s+pr\s+diff)\b[^<>`$]*$")
 # Read-only forms whose output cannot carry a header at the start of a line:
 # a stat or a one-line log never prints file or commit-message content.
 BENIGN_SEGMENT = re.compile(r"^git\s+(?:log|show)\b[^<>`$:]*$")
-# A segment that moves the shell's directory (a subshell's `(cd x` too).
-CWD_CHANGE = re.compile(r"^[({\s]*(?:cd|pushd|popd)\b")
+# A directory change anywhere in a command, as a shell word: `builtin cd x`,
+# `then cd x`, `true & cd x` and a subshell's `(cd x` too. A false match only
+# withholds credit.
+CWD_WORD = re.compile(r"(?:^|[\s;&|(){}!`])(?:cd|pushd|popd)(?=$|[\s;&|)}`])")
 # One bare word: without whitespace or quoting it cannot print a header.
 BARE_ECHO = re.compile(r"^echo(?:\s+[A-Za-z0-9=_.:/-]+)?$")
 BENIGN_NEEDS = re.compile(r"(?:^|\s)--(?:stat|oneline|name-only|name-status)\b")
@@ -146,15 +152,24 @@ def command_credits(command):
     return True
 
 
-def moves_directory(command):
-    return any(CWD_CHANGE.match(s) for s in SEGMENT_SPLIT.split(command.strip()))
+def from_workspace(command, workspace):
+    """The rest of `command` when it starts `cd <workspace> &&` (the rest runs
+    only if that cd succeeded, so it runs in the checkout), else None."""
+    if not workspace:
+        return None
+    root = workspace.rstrip("/")
+    m = re.match(r"\s*cd\s+([\"']?)(\S+?)/?\1\s*&&\s*(.*)\Z", command, re.S)
+    return m.group(3) if m and m.group(2) == root else None
 
 
-def tool_results(messages):
-    """[(tool_use block, result text, moved)] for every successful tool result;
-    `moved` is True once any Bash call so far (failed ones too: `cd x && false`
-    fails after moving) changed directory, this result's own call included."""
-    uses, results, moved = {}, [], False
+def credited_headers(messages, workspace=""):
+    """The files whose `diff --git` header a credited command printed, walked in
+    order. `moved` is set when a call that moves the directory is ISSUED (a
+    failed one may have moved before failing: `cd x && false`) and cleared only
+    by a successful call that starts from the workspace and moves nowhere
+    else."""
+    seen, saved, uses, moved = set(), set(), {}, False
+    reads = []
     for m in messages:
         msg = m.get("message") if isinstance(m, dict) else None
         blocks = msg.get("content") if isinstance(msg, dict) else None
@@ -164,26 +179,35 @@ def tool_results(messages):
             if b.get("type") == "tool_use":
                 uses[b.get("id")] = b
                 command = (b.get("input") or {}).get("command") if b.get("name") == "Bash" else None
-                if isinstance(command, str) and moves_directory(command):
-                    moved = True
-            elif b.get("type") == "tool_result" and not b.get("is_error"):
-                body = b.get("content")
-                if isinstance(body, list):
-                    body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
-                results.append((uses.get(b.get("tool_use_id")) or {}, str(body), moved))
-    return results
-
-
-def credited_headers(messages):
-    seen, saved = set(), set()
-    pairs = tool_results(messages)
-    for use, body, moved in pairs:
-        command = (use.get("input") or {}).get("command", "")
-        if use.get("name") == "Bash" and not moved and isinstance(command, str) and command_credits(command):
-            seen.update(HEADER_IN_OUTPUT.findall(body))
-            saved.update(SAVED_AT.findall(body))
-    for use, body, _ in pairs:
-        if use.get("name") == "Read" and (use.get("input") or {}).get("file_path") in saved:
+                if isinstance(command, str):
+                    rest = from_workspace(command, workspace)
+                    if CWD_WORD.search(command if rest is None else rest):
+                        moved = True
+                continue
+            if b.get("type") != "tool_result":
+                continue
+            use = uses.get(b.get("tool_use_id")) or {}
+            body = b.get("content")
+            if isinstance(body, list):
+                body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
+            body, ok = str(body), not b.get("is_error")
+            command = (use.get("input") or {}).get("command")
+            if use.get("name") == "Read" and ok:
+                reads.append(((use.get("input") or {}).get("file_path"), body))
+            if use.get("name") != "Bash" or not isinstance(command, str):
+                continue
+            rest = from_workspace(command, workspace)
+            if rest is not None and not CWD_WORD.search(rest):
+                credits = command_credits(rest)
+                if ok:
+                    moved = False
+            else:
+                credits = not moved and not CWD_WORD.search(command) and command_credits(command)
+            if ok and credits:
+                seen.update(HEADER_IN_OUTPUT.findall(body))
+                saved.update(SAVED_AT.findall(body))
+    for path, body in reads:
+        if path in saved:
             seen.update(HEADER_IN_READ.findall(body))
     return seen
 
@@ -476,6 +500,8 @@ def main(argv=None, run=None):
     for name in ("exec-file", "expected", "diff", "repo", "pr", "sha", "base", "kind", "model", "effort",
                  "conclusion", "run-url", "run-id", "status-out"):
         ap.add_argument("--" + name, default="")
+    # Where the session's shell started: the checkout (the runner sets it).
+    ap.add_argument("--workspace", default=os.environ.get("GITHUB_WORKSPACE", ""))
     ap.add_argument("--fallback", default="0")
     ap.add_argument("--post", action="store_true", help="post the review and the status comment (else print them)")
     a = ap.parse_args(argv)
@@ -490,7 +516,7 @@ def main(argv=None, run=None):
     except OSError:
         expected = []
     total = len(expected)
-    seen = credited_headers(messages)
+    seen = credited_headers(messages, a.workspace)
     unseen = [f for f in expected if f not in seen]
     if total == 0:
         unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]

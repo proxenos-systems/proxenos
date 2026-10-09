@@ -39,8 +39,9 @@ Headlines only. Full text: the comments in
   `gh pr diff` command's own output (a chained command when it starts with a
   diff, as before, or when every segment is a diff, a header-free listing or
   a bare `echo` — the leading-diff clause goes once the workflow writes the
-  per-file diffs itself; nothing from the first `cd`/`pushd`/`popd` on, and
-  no `git -C`, since a PR can commit a bare repository), or a Read of the exact
+  per-file diffs itself; nothing from a `cd`/`pushd`/`popd` on until a call
+  starts `cd <workspace> &&`, and no `git -C`, since a PR can commit a bare
+  repository), or a Read of the exact
   file the CLI saved that output to — never a header in another file (a PR
   can carry fake ones), never the model's prose. Only a certified whole-PR or
   `delta` review writes the `<!-- claude-review reviewed=<sha> -->` marker

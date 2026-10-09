@@ -11,7 +11,10 @@
 #     echo (remove the all-segments rule → `cat planted.patch && git diff`'s
 #     planted header is credited; drop the bare-echo bound → an `echo` with a
 #     header in it is credited); nothing from a `cd` on, in that call or any
-#     later one (drop the rule → a planted bare repo's diff is credited);
+#     later one (drop the rule → a planted bare repo's diff is credited), a
+#     `cd` found anywhere in the command (match only a segment's start →
+#     `builtin cd` slips past), until a call starts `cd <workspace> &&`
+#     (drop the reset → an agent's usual prefix turns the review red);
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
 #     check → it would be posted and GitHub would 422 the whole review); an
 #     added `++ ` line keeps its file, a spaced name loses git's TAB;
@@ -129,6 +132,39 @@ class Provenance(unittest.TestCase):
         messages = msg("Bash", {"command": "git diff a..b"}, HEADERS, "t1")
         messages += msg("Bash", {"command": "cd fake.git"}, "", "t2")
         self.assertEqual(report.credited_headers(messages), {"one.rs", "two.rs"})
+
+    def test_a_cd_anywhere_in_the_command_moves(self):
+        for first in ("builtin cd fake.git", "if true; then cd fake.git; fi", "true & cd fake.git",
+                      "command cd fake.git", "! cd fake.git"):
+            messages = msg("Bash", {"command": first}, "", "t1")
+            messages += msg("Bash", {"command": "git diff a..b"}, HEADERS, "t2")
+            self.assertEqual(report.credited_headers(messages), set(), first)
+
+    def test_cd_to_the_workspace_first_credits_and_resets(self):
+        ws = "/home/runner/work/p/p"
+        both = {"one.rs", "two.rs"}
+        for prefix in (f"cd {ws} && ", f"cd {ws}/ && ", f"cd '{ws}' && "):
+            self.assertEqual(report.credited_headers(msg("Bash", {"command": prefix + "git diff a..b"}, HEADERS), ws),
+                             both, prefix)
+        # It puts the shell back: a later plain diff counts again.
+        messages = msg("Bash", {"command": "cd fake.git"}, "", "t1")
+        messages += msg("Bash", {"command": f"cd {ws} && git log --oneline -3"}, "", "t2")
+        messages += msg("Bash", {"command": "git diff a..b"}, HEADERS, "t3")
+        self.assertEqual(report.credited_headers(messages, ws), both)
+
+    def test_cd_to_the_workspace_is_the_only_reset(self):
+        ws = "/home/runner/work/p/p"
+        cases = [(f"cd {ws} && cd fake.git && git diff a..b", ws),   # moves again after it
+                 (f"cd {ws}x && git diff a..b", ws),                   # another directory
+                 (f"cd {ws}; git diff a..b", ws),                      # runs even when the cd failed
+                 (f"cd {ws} && git diff a..b", "")]                    # no workspace known
+        for command, workspace in cases:
+            self.assertEqual(report.credited_headers(msg("Bash", {"command": command}, HEADERS), workspace), set(), command)
+        # A failed reset leaves the shell where it was.
+        messages = msg("Bash", {"command": "cd fake.git"}, "", "t1")
+        messages += msg("Bash", {"command": f"cd {ws} && git log --oneline -3"}, "", "t2", is_error=True)
+        messages += msg("Bash", {"command": "git diff a..b"}, HEADERS, "t3")
+        self.assertEqual(report.credited_headers(messages, ws), set())
 
     def test_no_index_redirection_and_substitution_credit_nothing(self):
         self.assertEqual(self.credits("git diff --no-index a.txt b.txt"), set())
