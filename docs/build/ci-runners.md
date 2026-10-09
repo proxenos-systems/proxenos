@@ -23,8 +23,10 @@ it, and what to check when something queues.
 | the same five jobs (`branch-bundles.yml`, `workflow_dispatch` only) | HOSTED permanently (same producer trust tier; opt-in, UNATTESTED by design — the deliberate contrast with the attested producer row above) | — | — |
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 
-Every lever is an instant, deploy-free rollback: unset the variable and the
-lane is hosted again on the next run. The levers are independent.
+Every lever but `linux`'s is an instant, deploy-free rollback: unset the
+variable and the lane is hosted again on the next run. `linux`'s is not, today:
+its hosted lane fails five tests (Measured baselines below), and classic
+protection requires `linux`. The levers are independent.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
