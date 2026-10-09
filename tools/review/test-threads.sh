@@ -44,6 +44,15 @@ case "$*" in
     cat "$FAKE/issues" ;;
   'api repos/{owner}/{repo}/issues/comments/'*' --jq .node_id')
     echo "IC_${2##*/}" ;;
+  'api repos/{owner}/{repo}/issues/comments/'*' --jq "\(.issue_url) \(.node_id)"')
+    # `on.<id>` names the PR a comment is on (default 1); `gone.<id>` is a 404.
+    id="${2##*/}"
+    if [ -e "$FAKE/gone.$id" ]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
+    echo "https://api.github.com/repos/o/r/issues/$(cat "$FAKE/on.$id" 2>/dev/null || echo 1) IC_$id" ;;
+  'api repos/{owner}/{repo}/collaborators/'*'/permission --jq .permission')
+    # `perm.<login>` holds a login's permission; none = a 404, as for a stranger.
+    login="${2#repos/\{owner\}/\{repo\}/collaborators/}"; login="${login%/permission}"
+    if [ -e "$FAKE/perm.$login" ]; then cat "$FAKE/perm.$login"; else echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi ;;
   'api graphql -F id=IC_'*' -f query=mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: RESOLVED})'*)
     id="${4#id=IC_}"; echo "$id" >>"$FAKE/minimized"; echo "comment $id minimized: true" ;;
   'api graphql -F id=IC_'*' -f query=mutation($id: ID!) { unminimizeComment'*)
@@ -101,49 +110,71 @@ row() {
 scenario() { mkdir -p "$tmp/$1"; : >"$tmp/$1/threads"; echo '[]' >"$tmp/$1/issues"; }
 put() { printf '%b' "$3" >"$tmp/$1/$2"; }
 # thread <scenario> <thread id> <comment id> <marker run/n|-> <path> <line|null>
-#   <original line> <outdated> <resolved> <comment count> <author|null> <first line>
+#   <original line> <outdated> <resolved> <replies> <author|null> <first line>
+# <replies> is `-` or a comma list of <login>:<kind>, oldest first, kind one of
+# fixed / not / pending (threads.sh's three openings) or text (anything else).
 thread() {
-  local marker=""
+  local marker="" r replies='[]' body
   [ "$4" = - ] || marker="\n\n<!-- claude-review finding=$4 -->"
+  if [ "${10}" != - ]; then
+    for r in $(tr ',' ' ' <<<"${10}"); do
+      case "${r#*:}" in
+        fixed) body='**Fixed in `abcdef1`.** pinned' ;;
+        not) body='**Not changed.** by ruling' ;;
+        pending) body='**Not changed, awaiting ruling.** which way?' ;;
+        *) body='done?' ;;
+      esac
+      replies=$(jq -c --arg who "${r%%:*}" --arg body "$body" '. + [{databaseId: 1, body: $body, author: {login: $who}}]' <<<"$replies")
+    done
+  fi
   jq -n --arg t "$2" --argjson c "$3" --arg path "$5" --argjson line "$6" --argjson orig "$7" \
-    --argjson out "$8" --argjson res "$9" --argjson n "${10}" --arg who "${11}" \
+    --argjson out "$8" --argjson res "$9" --argjson replies "$replies" --arg who "${11}" \
     --arg body "$(printf '**%s**\n\nThe failure scenario.%b' "${12}" "$marker")" \
-    '{id: $t, isResolved: $res, isOutdated: $out, comments: {totalCount: $n, nodes: [{databaseId: $c,
-      body: $body, path: $path, line: $line, originalLine: $orig,
-      author: (if $who == "null" then null else {login: $who} end)}]}}' >>"$tmp/$1/threads"
+    '{id: $t, isResolved: $res, isOutdated: $out, comments: {totalCount: (1 + ($replies | length)),
+      nodes: ([{databaseId: $c, body: $body, path: $path, line: $line, originalLine: $orig,
+      author: (if $who == "null" then null else {login: $who} end)}] + $replies)}}' >>"$tmp/$1/threads"
 }
-# status <scenario> <comment id> <login> <run id>: an issue comment linking that run.
+# status <scenario> <comment id> <login> <run id> [run the body's prose links]:
+# an issue comment naming that run on its first line, as the Report step's do.
 status() {
-  jq --argjson id "$2" --arg who "$3" --arg run "$4" \
-    '. + [{id: $id, user: {login: $who}, body: ("**Claude review** of `abc1234` · [run](https://github.com/o/r/actions/runs/" + $run + ")")}]' \
+  local prose="Summary."
+  [ -z "${5:-}" ] || prose="Summary; see the earlier [run](https://github.com/o/r/actions/runs/$5)."
+  jq --argjson id "$2" --arg who "$3" --arg run "$4" --arg prose "$prose" \
+    '. + [{id: $id, node_id: ("IC_" + ($id|tostring)), user: {login: $who},
+      body: ("**Claude review** of `abc1234` · [run](https://github.com/o/r/actions/runs/" + $run + ")\n\n" + $prose)}]' \
     "$tmp/$1/issues" >"$tmp/$1/issues.new" && mv "$tmp/$1/issues.new" "$tmp/$1/issues"
 }
 
-# round <scenario> <comments on 77/1> <comments on 77/2>: a PR as the round
+# round <scenario> <replies on 77/1> <replies on 77/2>: a PR as the round
 # leaves it — run 77's two findings, run 78's one, two threads from before the
-# markers, another author's thread, a deleted author's thread.
+# markers, another author's thread, a deleted author's thread; `op` has write
+# access, `ro` read access, a stranger none. Run 79's status comment links run
+# 77 in its prose (a final message citing an earlier review).
 round() {
   scenario "$1"
+  put "$1" perm.op 'write'
+  put "$1" perm.ro 'read'
   thread "$1" PRRT_a 101 77/1 src/a.rs 12 12 false false "$2" github-actions 'Finding one'
   thread "$1" PRRT_b 102 77/2 src/b.rs null 40 true false "$3" github-actions 'Finding two'
-  thread "$1" PRRT_c 103 78/1 src/c.rs 7 7 false false 1 github-actions 'Run 78 finding'
-  thread "$1" PRRT_d 104 - docs/d.md 3 3 false true 2 github-actions 'Old \"quoted\" finding'
-  thread "$1" PRRT_e 105 - docs/e.md null 9 true false 1 github-actions 'Old outdated finding'
-  thread "$1" PRRT_h 106 - src/h.rs 5 5 false false 1 someone 'A human comment'
-  thread "$1" PRRT_g 107 - src/g.rs 6 6 false false 1 null 'A ghost comment'
+  thread "$1" PRRT_c 103 78/1 src/c.rs 7 7 false false - github-actions 'Run 78 finding'
+  thread "$1" PRRT_d 104 - docs/d.md 3 3 false true op:not github-actions 'Old \"quoted\" finding'
+  thread "$1" PRRT_e 105 - docs/e.md null 9 true false - github-actions 'Old outdated finding'
+  thread "$1" PRRT_h 106 - src/h.rs 5 5 false false - someone 'A human comment'
+  thread "$1" PRRT_g 107 - src/g.rs 6 6 false false - null 'A ghost comment'
   status "$1" 900 'github-actions[bot]' 770
   status "$1" 901 'github-actions[bot]' 77
   status "$1" 902 someone 77
+  status "$1" 903 'github-actions[bot]' 79 77
 }
 
 # --- list --------------------------------------------------------------------
-round list 1 1
+round list op:pending,op:fixed op:fixed,op:pending
 row list 0 'list 1' \
-  'PRRT_a  comment=101  run=77/1  src/a.rs:12  open  replies=0  | Finding one' \
-  'PRRT_b  comment=102  run=77/2  src/b.rs:40~  open  replies=0  | Finding two' \
-  'PRRT_d  comment=104  run=-  docs/d.md:3  resolved  replies=1  | Old \"quoted\" finding' \
-  'PRRT_e  comment=105  run=-  docs/e.md:9~  open  replies=0' \
-  '5 bot thread(s) on #1: 1 resolved, 2 outdated, 1 with a reply' \
+  'PRRT_a  comment=101  run=77/1  src/a.rs:12  open  replies=2  answer=fixed  | Finding one' \
+  'PRRT_b  comment=102  run=77/2  src/b.rs:40~  open  replies=2  answer=pending  | Finding two' \
+  'PRRT_d  comment=104  run=-  docs/d.md:3  resolved  replies=1  answer=not-changed  | Old \"quoted\" finding' \
+  'PRRT_e  comment=105  run=-  docs/e.md:9~  open  replies=0  answer=-' \
+  '5 bot thread(s) on #1: 1 resolved, 2 outdated, 3 with a reply' \
   '!PRRT_h' '!PRRT_g' '!\\'
 
 scenario list-read-fails
@@ -151,72 +182,97 @@ put list-read-fails threadsfail ''
 row list-read-fails 1 'list 1' 'HTTP 502' '!bot thread(s)'
 
 # --- reply -------------------------------------------------------------------
-round reply-fixed 1 1
+round reply-fixed - -
 put reply-fixed want_posted '101 **Fixed in `abcdef1`.** the test pins it\n'
 put reply-fixed want_resolved 'PRRT_a\n'
 row reply-fixed 0 'reply 1 101 --fixed abcdef1234567 the test pins it' 'resolved: true'
 
-round reply-not-changed-by-thread 1 1
+round reply-not-changed-by-thread - -
 put reply-not-changed-by-thread want_posted '102 **Not changed.** by ruling\n'
 put reply-not-changed-by-thread want_resolved 'PRRT_b\n'
 row reply-not-changed-by-thread 0 'reply 1 PRRT_b --not-changed by ruling' 'resolved: true'
 
-round reply-pending 1 1
+round reply-pending - -
 put reply-pending want_posted '103 **Not changed, awaiting ruling.** needs the operator\n'
 row reply-pending 0 'reply 1 103 --pending needs the operator' 'left open (awaiting ruling)'
 
-round reply-unknown-id 1 1
+round reply-unknown-id - -
 row reply-unknown-id 1 'reply 1 999 --fixed abcdef1 proof' 'no bot thread on #1 has id 999'
 
-round reply-human-thread 1 1
+round reply-human-thread - -
 row reply-human-thread 1 'reply 1 PRRT_h --not-changed why' 'no bot thread on #1 has id PRRT_h'
 
-round reply-no-text 1 1
+round reply-no-text - -
 row reply-no-text 1 'reply 1 101 --not-changed' 'a reply needs the proof or the reason'
 
-round reply-fixed-no-sha 1 1
+round reply-fixed-no-sha - -
 row reply-fixed-no-sha 1 'reply 1 101 --fixed the test pins it' "--fixed needs the fix commit's sha first: the"
 
-round reply-fixed-sha-only 1 1
+round reply-fixed-sha-only - -
 row reply-fixed-sha-only 1 'reply 1 101 --fixed abcdef1' 'a reply needs the proof or the reason'
 
-round reply-bad-mode 1 1
+round reply-bad-mode - -
 row reply-bad-mode 1 'reply 1 101 --done proof' 'tools/review/threads.sh reply'
 
 # --- close-round -------------------------------------------------------------
-round close-unanswered 1 2
-row close-unanswered 2 'close-round 1 77' '1 finding(s) of run 77 have no reply yet' \
-  '77/1 src/a.rs:12 (comment 101) Finding one' '!77/2'
+round close-unanswered - op:not
+row close-unanswered 2 'close-round 1 77' '1 finding(s) of run 77 are not answered' \
+  '77/1 src/a.rs:12 (comment 101) no reply: Finding one' '!77/2'
 
 scenario close-resolved-no-reply
-thread close-resolved-no-reply PRRT_a 101 77/1 src/a.rs 12 12 false true 1 github-actions 'Finding one'
+thread close-resolved-no-reply PRRT_a 101 77/1 src/a.rs 12 12 false true - github-actions 'Finding one'
 status close-resolved-no-reply 901 'github-actions[bot]' 77
-row close-resolved-no-reply 2 'close-round 1 77' '1 finding(s) of run 77 have no reply yet' '77/1'
+row close-resolved-no-reply 2 'close-round 1 77' '1 finding(s) of run 77 are not answered' '77/1'
 
-round close-answered 2 2
+round close-pending op:fixed op:pending
+row close-pending 2 'close-round 1 77' '77/2 src/b.rs:40 (comment 102) awaiting ruling: Finding two' '!77/1'
+
+round close-ruled-after-pending op:fixed op:pending,op:not
+put close-ruled-after-pending want_minimized '901\n'
+row close-ruled-after-pending 0 'close-round 1 77' 'round 77 closed: 2 marked finding(s) answered'
+
+round close-other-text op:fixed op:text
+row close-other-text 2 'close-round 1 77' '77/2 src/b.rs:40 (comment 102) no reply'
+
+round close-read-only-reply op:fixed ro:fixed
+row close-read-only-reply 2 'close-round 1 77' '77/2 src/b.rs:40 (comment 102) no reply'
+
+round close-stranger-reply op:fixed stranger:not
+row close-stranger-reply 2 'close-round 1 77' '77/2 src/b.rs:40 (comment 102) no reply'
+
+round close-answered op:fixed op:not
 put close-answered want_minimized '901\n555\n'
 row close-answered 0 'close-round 1 77 555' 'comment 901 minimized: true' \
   'round 77 closed: 2 marked finding(s) answered'
 
-round close-no-markers 2 2
+round close-summary-elsewhere op:fixed op:not
+put close-summary-elsewhere on.556 '2'
+row close-summary-elsewhere 1 'close-round 1 77 555 556' 'comment 556 is not on #1 (it is on 2); nothing was minimized'
+
+round close-summary-gone op:fixed op:not
+put close-summary-gone gone.557 ''
+row close-summary-gone 1 'close-round 1 77 557' 'cannot read comment 557'
+
+round close-no-markers op:fixed op:not
 row close-no-markers 2 'close-round 1 79' 'no thread on #1 carries a finding marker of run 79' 'needs --legacy'
 
 scenario close-legacy
-status close-legacy 903 'github-actions[bot]' 80
-put close-legacy want_minimized '903\n556\n'
+status close-legacy 904 'github-actions[bot]' 80
+put close-legacy want_minimized '904\n556\n'
 row close-legacy 0 'close-round 1 80 556 --legacy' 'round 80 closed: 0 marked finding(s) answered'
 
 scenario close-legacy-first
-status close-legacy-first 903 'github-actions[bot]' 80
-put close-legacy-first want_minimized '903\n'
+status close-legacy-first 904 'github-actions[bot]' 80
+put close-legacy-first want_minimized '904\n'
 row close-legacy-first 0 'close-round 1 80 --legacy' 'round 80 closed'
 
 scenario close-no-status
-thread close-no-status PRRT_c 103 78/1 src/c.rs 7 7 false false 2 github-actions 'Run 78 finding'
+put close-no-status perm.op 'write'
+thread close-no-status PRRT_c 103 78/1 src/c.rs 7 7 false false op:fixed github-actions 'Run 78 finding'
 status close-no-status 901 'github-actions[bot]' 77
 row close-no-status 1 'close-round 1 78' 'no status comment of run 78 on #1'
 
-round close-bad-summary-id 2 2
+round close-bad-summary-id op:fixed op:not
 row close-bad-summary-id 1 'close-round 1 77 abc' 'not a summary comment id: abc'
 
 # --- unminimize and usage ----------------------------------------------------

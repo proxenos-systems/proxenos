@@ -68,8 +68,18 @@ bodies (#565: 15 findings fixed, 0 threads resolved).
    run's status comment and the index comment as RESOLVED — collapsed, still
    expandable; the API still returns the whole body (checked on #569's
    minimized status comments), so the `reviewed=<sha>` marker the next
-   `delta` reads survives. It refuses while a marked finding has no reply.
-   `threads.sh unminimize <comment-id>` reverses it.
+   `delta` reads survives. It refuses while a marked finding is unanswered
+   or awaits a ruling, and checks that every summary id is a comment on this
+   PR before it minimizes anything. `threads.sh unminimize <comment-id>`
+   reverses it.
+
+**What counts as an answer** (operator ruling, 2026-10-09): a finding's
+latest reply that opens with one of the three texts `reply` writes AND is by
+someone with write access (admin, maintain or write, read per author; an
+unreadable permission does not count). A question, a stranger's "done" or a
+thread resolved by hand without a reply answers nothing; an "awaiting ruling"
+reply holds the round open until a later Fixed / Not changed settles it.
+`threads.sh list` shows each finding's answer.
 
 Replies post under the operator's account: only on the PR the session was
 asked to work on, and never as a backfill of PRs from before this process.

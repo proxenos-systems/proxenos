@@ -100,7 +100,9 @@ own rules.
   - findings listed only in the status comment: ONE PR comment indexing
     finding → outcome; its id goes to `close-round`.
   - then `threads.sh close-round <pr> <run-id> [<summary-comment-id>]`, which
-    refuses while a marked finding has no reply. A run from before
+    refuses while a marked finding has no Fixed / Not changed reply by
+    someone with write access, or still awaits a ruling (a later Not changed
+    reply settles a pending one). A run from before
     `report.py`'s markers needs `--legacy`, which checks nothing — say so.
 - Replies post under the operator's account: only on the PR this session was
   asked to work on, never as a backfill (#565, #566).

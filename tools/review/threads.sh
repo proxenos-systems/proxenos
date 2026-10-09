@@ -9,7 +9,7 @@
 #       every review thread the bot opened on the PR: thread id, comment id,
 #       the finding marker (run/n, or `-` for a thread posted before markers),
 #       path:line (`~` = outdated: the anchor moved), open/resolved, replies,
-#       the first line of the finding; then the totals
+#       the answer (below), the first line of the finding; then the totals
 #   tools/review/threads.sh reply <pr> <comment-id|thread-id> --fixed <sha> <text...>
 #   tools/review/threads.sh reply <pr> <comment-id|thread-id> --not-changed <text...>
 #   tools/review/threads.sh reply <pr> <comment-id|thread-id> --pending <text...>
@@ -17,15 +17,23 @@
 #       "**Not changed, awaiting ruling.** …") and RESOLVES the thread — both
 #       outcomes resolve; only --pending leaves it open for the operator
 #   tools/review/threads.sh close-round <pr> <run-id> [<issue-comment-id>...] [--legacy]
-#       once every finding of that run has a reply, minimizes the run's status
-#       comment, and the given summary-reply comments, as RESOLVED (collapsed,
-#       still expandable; the delta marker inside stays readable to the API);
-#       refuses, naming them, while a finding has no reply (resolving without
-#       one does not count). A run from before the markers has no findings to
-#       check: pass --legacy to minimize anyway (it checks nothing). Findings
-#       listed only in the status comment have no thread: answer them in a
-#       summary-reply comment and pass its id; nothing checks those answers.
+#       once every finding of that run is answered, minimizes the run's status
+#       comment, and the given summary-reply comments (each checked to be on
+#       <pr> before anything is minimized), as RESOLVED (collapsed, still
+#       expandable; the delta marker inside stays readable to the API).
+#       Refuses, naming them, while a finding is unanswered or awaits a
+#       ruling. A run from before the markers has no findings to check: pass
+#       --legacy to minimize anyway (it checks nothing). Findings listed only
+#       in the status comment have no thread: answer them in a summary-reply
+#       comment and pass its id; nothing checks those answers.
 #   tools/review/threads.sh unminimize <issue-comment-id>
+#
+# The answer of a finding is its LATEST reply that starts with one of the three
+# texts above AND is by someone with write access (admin, maintain or write;
+# one permission read per reply author, and an unreadable one does not count):
+# fixed, not-changed, pending, or `-` for none. Any other reply — a question, a
+# stranger's "done" — answers nothing, and resolving a thread by hand without a
+# reply answers nothing either.
 #
 # Why: on #565 fifteen findings were fixed and zero threads were resolved — the
 # fixes lived in commit messages, where a later reader never looks; on #569 the
@@ -36,12 +44,13 @@
 # comment. The marker comes from tools/review/report.py, which ends every
 # inline body it posts with `<!-- claude-review finding=<run>/<n> -->`.
 #
-# Reads the first 100 review threads of a PR and does not paginate: the most
-# any PR has had is 15. Needs `gh` authenticated as the operator (resolving and
-# minimizing are the PR author's or a maintainer's rights) and a checkout of
-# the repo: the `{owner}`/`{repo}` placeholders are gh's, filled in `-F` values
-# too. Exit: 0 done; 1 usage or a failed call; 2 close-round refused (findings
-# unanswered, or none marked). Tested by tools/review/test-threads.sh.
+# Reads the first 100 review threads of a PR and the first 50 comments of each,
+# and does not paginate: the most any PR has had is 15 threads. Needs `gh`
+# authenticated as the operator (resolving and minimizing are the PR author's
+# or a maintainer's rights) and a checkout of the repo: the `{owner}`/`{repo}`
+# placeholders are gh's, filled in `-F` values too. Exit: 0 done; 1 usage or a
+# failed call; 2 close-round refused (findings unanswered or pending, or none
+# marked). Tested by tools/review/test-threads.sh.
 set -euo pipefail
 
 US=$'\037'
@@ -52,41 +61,59 @@ number() { [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "not a $1: $2"; }
 
 # The bot's threads, one unit-separated row each (not @tsv: it escapes the
 # backslashes a finding quotes):
-#   <thread id> <comment id> <run/n|-> <path> <line|-> <outdated 1/0> <resolved 1/0> <replies> <first line>
-# The caller captures it in a variable, so a failed call stops the script
-# instead of reading as "no threads".
+#   <thread id> <comment id> <run/n|-> <path> <line|-> <outdated 1/0> <resolved 1/0>
+#   <replies> <answer> <first line>
+# `threads <pr> answers` also reads each reply author's permission to fill the
+# answer; `threads <pr>` leaves it `-`. The caller captures it in a variable,
+# so a failed call stops the script instead of reading as "no threads".
 threads() {
-  gh api graphql -F owner='{owner}' -F name='{repo}' -F pr="$1" -f query='
+  local raw login perm maint=() maint_json='[]'
+  raw=$(gh api graphql -F owner='{owner}' -F name='{repo}' -F pr="$1" -f query='
     query($owner: String!, $name: String!, $pr: Int!) {
       repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
         reviewThreads(first: 100) { nodes {
           id isResolved isOutdated
-          comments(first: 1) { totalCount nodes { databaseId body path line originalLine author { login } } } } } } } }' \
-  | jq -r '
+          comments(first: 50) { totalCount nodes { databaseId body path line originalLine author { login } } } } } } } }') \
+    || return 1
+  if [ "${2:-}" = answers ]; then
+    for login in $(jq -r '[.data.repository.pullRequest.reviewThreads.nodes[]
+        | select((.comments.nodes[0].author.login // "") | startswith("github-actions"))
+        | .comments.nodes[1:][] | .author.login // empty] | unique[]' <<<"$raw"); do
+      perm=$(gh api "repos/{owner}/{repo}/collaborators/${login}/permission" --jq .permission 2>/dev/null) || perm=unreadable
+      case "$perm" in admin | maintain | write) maint+=("$login") ;; esac
+    done
+    [ "${#maint[@]}" -eq 0 ] || maint_json=$(printf '%s\n' "${maint[@]}" | jq -R . | jq -sc .)
+  fi
+  jq -r --argjson maint "$maint_json" '
+      def kind: if startswith("**Fixed in `") then "fixed"
+                elif startswith("**Not changed, awaiting ruling.**") then "pending"
+                elif startswith("**Not changed.**") then "not-changed" else empty end;
       .data.repository.pullRequest.reviewThreads.nodes[]
       | select((.comments.nodes[0].author.login // "") | startswith("github-actions"))
       | .comments.nodes[0] as $c
+      | ([ .comments.nodes[1:][] | select((.author.login // "") as $l | $maint | any(. == $l))
+           | .body | kind ] | last // "-") as $answer
       | [ .id, ($c.databaseId|tostring),
           (($c.body | capture("<!-- claude-review finding=(?<m>[0-9]+/[0-9]+) -->") | .m) // "-"),
           $c.path, (($c.line // $c.originalLine // "-")|tostring),
           (if .isOutdated then "1" else "0" end), (if .isResolved then "1" else "0" end),
-          ((.comments.totalCount - 1)|tostring),
+          ((.comments.totalCount - 1)|tostring), $answer,
           ($c.body | split("\n")[0] | gsub("\\*\\*"; "") | gsub("[\u001f\t\r]"; " ") | .[0:110]) ]
-      | join("\u001f")'
+      | join("\u001f")' <<<"$raw"
 }
 
 cmd_list() {
-  local pr="$1" rows n=0 nres=0 nout=0 nrep=0 tid cid run path line outdated resolved replies first
-  rows=$(threads "$pr")
-  while IFS="$US" read -r tid cid run path line outdated resolved replies first; do
+  local pr="$1" rows n=0 nres=0 nout=0 nrep=0 tid cid run path line outdated resolved replies answer first
+  rows=$(threads "$pr" answers)
+  while IFS="$US" read -r tid cid run path line outdated resolved replies answer first; do
     [ -n "$tid" ] || continue
     n=$((n + 1))
     [ "$resolved" = 1 ] && nres=$((nres + 1))
     [ "$outdated" = 1 ] && nout=$((nout + 1))
     [ "$replies" -gt 0 ] && nrep=$((nrep + 1))
-    printf '%s  comment=%s  run=%s  %s:%s%s  %s  replies=%s  | %s\n' \
+    printf '%s  comment=%s  run=%s  %s:%s%s  %s  replies=%s  answer=%s  | %s\n' \
       "$tid" "$cid" "$run" "$path" "$line" "$([ "$outdated" = 1 ] && echo '~' || true)" \
-      "$([ "$resolved" = 1 ] && echo resolved || echo open)" "$replies" "$first"
+      "$([ "$resolved" = 1 ] && echo resolved || echo open)" "$replies" "$answer" "$first"
   done <<<"$rows"
   echo "$n bot thread(s) on #$pr: $nres resolved, $nout outdated, $nrep with a reply"
 }
@@ -118,47 +145,65 @@ cmd_reply() {
   fi
 }
 
-minimize() { # <issue comment id> <RESOLVED|unminimize>
-  local node
-  node=$(gh api "repos/{owner}/{repo}/issues/comments/$1" --jq .node_id)
-  if [ "$2" = unminimize ]; then
-    gh api graphql -F id="$node" -f query='mutation($id: ID!) { unminimizeComment(input: {subjectId: $id}) { unminimizedComment { isMinimized } } }' \
+minimize() { # <issue comment id> <node id> <RESOLVED|unminimize>
+  if [ "$3" = unminimize ]; then
+    gh api graphql -F id="$2" -f query='mutation($id: ID!) { unminimizeComment(input: {subjectId: $id}) { unminimizedComment { isMinimized } } }' \
       --jq '"comment '"$1"' minimized: \(.data.unminimizeComment.unminimizedComment.isMinimized)"'
   else
-    gh api graphql -F id="$node" -f query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: RESOLVED}) { minimizedComment { isMinimized } } }' \
+    gh api graphql -F id="$2" -f query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: RESOLVED}) { minimizedComment { isMinimized } } }' \
       --jq '"comment '"$1"' minimized: \(.data.minimizeComment.minimizedComment.isMinimized)"'
   fi
 }
 
 cmd_close_round() {
   local pr="$1" run="$2"; shift 2
-  local legacy=0 marked=0 extra=() unanswered=() rows status_ids a id tid cid r path line outdated resolved replies first
+  local legacy=0 marked=0 extra=() targets="" open=() rows a id node url tid cid r path line outdated resolved replies answer first
   for a in "$@"; do
     if [ "$a" = --legacy ]; then legacy=1; else number "summary comment id" "$a"; extra+=("$a"); fi
   done
-  rows=$(threads "$pr")
-  while IFS="$US" read -r tid cid r path line outdated resolved replies first; do
+  rows=$(threads "$pr" answers)
+  while IFS="$US" read -r tid cid r path line outdated resolved replies answer first; do
     case "$r" in "$run"/*) ;; *) continue ;; esac
     marked=$((marked + 1))
-    [ "$replies" -gt 0 ] || unanswered+=("$r $path:$line (comment $cid) $first")
+    case "$answer" in
+      fixed | not-changed) ;;
+      pending) open+=("$r $path:$line (comment $cid) awaiting ruling: $first") ;;
+      *) open+=("$r $path:$line (comment $cid) no reply: $first") ;;
+    esac
   done <<<"$rows"
   if [ "$marked" = 0 ] && [ "$legacy" = 0 ]; then
     echo "threads.sh: no thread on #$pr carries a finding marker of run $run; a run from before the markers needs --legacy" >&2
     exit 2
   fi
-  if [ "${#unanswered[@]}" -gt 0 ]; then
-    echo "threads.sh: ${#unanswered[@]} finding(s) of run $run have no reply yet:" >&2
-    printf '  %s\n' "${unanswered[@]}" >&2
+  if [ "${#open[@]}" -gt 0 ]; then
+    echo "threads.sh: ${#open[@]} finding(s) of run $run are not answered (a Fixed / Not changed reply by someone with write access):" >&2
+    printf '  %s\n' "${open[@]}" >&2
     exit 2
   fi
-  # The status comment links its run: `[run](…/actions/runs/<id>)`. The digit
-  # guard keeps run 77 from matching run 770's comment.
-  status_ids=$(gh api --paginate "repos/{owner}/{repo}/issues/${pr}/comments" \
+  # The status comment names its run on its FIRST line (`… · [run](…/actions/
+  # runs/<id>)`); the session's final message below it may link other runs.
+  # The digit guard keeps run 77 from matching run 770.
+  targets=$(gh api --paginate "repos/{owner}/{repo}/issues/${pr}/comments" \
     | jq -r --arg run "$run" '.[] | select(.user.login == "github-actions[bot]"
-        and (.body | test("/actions/runs/" + $run + "([^0-9]|$)"))) | .id')
-  [ -n "$status_ids" ] || die "no status comment of run $run on #$pr"
-  for id in $status_ids ${extra[@]+"${extra[@]}"}; do minimize "$id" RESOLVED; done
+        and (.body | split("\n")[0] | test("/actions/runs/" + $run + "([^0-9]|$)"))) | "\(.id) \(.node_id)"')
+  [ -n "$targets" ] || die "no status comment of run $run on #$pr"
+  # Every summary id must be a comment on THIS PR, checked before anything is
+  # minimized: a stale id from another PR's round would collapse a comment
+  # there, under the operator's account.
+  for id in ${extra[@]+"${extra[@]}"}; do
+    read -r url node < <(gh api "repos/{owner}/{repo}/issues/comments/$id" --jq '"\(.issue_url) \(.node_id)"') \
+      || die "cannot read comment $id"
+    case "$url" in */issues/"$pr") ;; *) die "comment $id is not on #$pr (it is on ${url##*/issues/}); nothing was minimized" ;; esac
+    targets="$targets"$'\n'"$id $node"
+  done
+  while read -r id node; do minimize "$id" "$node" RESOLVED; done <<<"$targets"
   echo "round $run closed: $marked marked finding(s) answered"
+}
+
+cmd_unminimize() {
+  local node
+  node=$(gh api "repos/{owner}/{repo}/issues/comments/$1" --jq .node_id)
+  minimize "$1" "$node" unminimize
 }
 
 [ $# -ge 1 ] || usage
@@ -166,6 +211,6 @@ case "$1" in
   list) [ $# -eq 2 ] || usage; number "PR number" "$2"; cmd_list "$2" ;;
   reply) [ $# -ge 4 ] || usage; number "PR number" "$2"; cmd_reply "$2" "$3" "$4" "${@:5}" ;;
   close-round) [ $# -ge 3 ] || usage; number "PR number" "$2"; number "run id" "$3"; cmd_close_round "$2" "$3" "${@:4}" ;;
-  unminimize) [ $# -eq 2 ] || usage; number "comment id" "$2"; minimize "$2" unminimize ;;
+  unminimize) [ $# -eq 2 ] || usage; number "comment id" "$2"; cmd_unminimize "$2" ;;
   *) usage ;;
 esac
