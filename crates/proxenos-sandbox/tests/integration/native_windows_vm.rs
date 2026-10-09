@@ -309,7 +309,7 @@ async fn vm_create_exec_destroy_round_trip() {
     let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
     // M6 acceptance: capture BEFORE create so the accept loops this sandbox
     // spawns are outside the baseline.
-    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture().await;
     let sandbox = harness
         .backend
         .create(

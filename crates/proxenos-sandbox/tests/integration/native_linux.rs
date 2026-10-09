@@ -137,6 +137,10 @@ struct Harness {
     _tmp: TempDir,
     state_dir: PathBuf,
     rootfs_path: PathBuf,
+    /// The pool every component shares. Tests read rows back through it
+    /// rather than opening a second one: a new pool keeps a sqlx maintenance
+    /// task alive for its whole life, which `TaskBaseline` would count.
+    pool: sqlx::SqlitePool,
     audit: Arc<dyn AuditLog>,
     identity: Arc<dyn IdentityStore>,
     capabilities: Arc<dyn CapabilityEngine>,
@@ -192,7 +196,7 @@ async fn build_harness_with(
     );
     let broker = Arc::new(broker_impl);
 
-    let sandbox_store = Arc::new(SandboxStore::new(pool));
+    let sandbox_store = Arc::new(SandboxStore::new(pool.clone()));
     let attribution = Arc::new(Attribution::new());
 
     // Optionally wire a live egress proxy sharing `attribution` so the
@@ -238,6 +242,7 @@ async fn build_harness_with(
         _tmp: tmp,
         state_dir,
         rootfs_path,
+        pool,
         audit,
         identity,
         capabilities,
@@ -472,7 +477,7 @@ async fn create_destroy_round_trip() {
 
     // M6 acceptance: capture BEFORE create so the accept loops this sandbox
     // spawns are outside the baseline.
-    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture().await;
     let spec = fixture_spec();
     let create_result = harness
         .backend
@@ -518,8 +523,13 @@ async fn create_destroy_round_trip() {
         .await
         .unwrap();
 
-    // Read back the persisted record.
-    let store = SandboxStore::new(reopen_pool(&harness).await);
+    // Read back the persisted record, through the rig's own pool (a second
+    // pool would add a task the baseline below does not hold). Nothing checks
+    // the rule statically, and nothing needs to: because the baseline is
+    // settled, a stray `Store::open` whose pool is still held at the check
+    // fails this test on every run where it executes, so its author finds it
+    // at once.
+    let store = SandboxStore::new(harness.pool.clone());
     let record = store.get_sandbox(sandbox.id).await.unwrap().unwrap();
     assert!(
         record.sandbox.terminated_at.is_some(),
@@ -537,14 +547,6 @@ async fn create_destroy_round_trip() {
     // clause. Post-destroy the backend must hold NOTHING for the sandbox.
     crate::lifecycle_parity::assert_torn_down(&*harness.backend, sandbox.id).await;
     baseline.assert_returned("native_linux").await;
-}
-
-async fn reopen_pool(harness: &Harness) -> sqlx::SqlitePool {
-    Store::open(&harness.state_dir)
-        .await
-        .unwrap()
-        .pool()
-        .clone()
 }
 
 /// Wait up to `timeout` for the entrypoint to complete its
@@ -1637,7 +1639,7 @@ async fn wall_clock_terminates() {
     tokio::time::sleep(Duration::from_secs(6)).await;
 
     // Read back the persisted record and assert WallClockExceeded.
-    let store = SandboxStore::new(reopen_pool(&harness).await);
+    let store = SandboxStore::new(harness.pool.clone());
     let record = store
         .get_sandbox(sandbox.id)
         .await
