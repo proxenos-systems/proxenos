@@ -145,8 +145,10 @@ The demo takes found the SSH notice only because the staged repository's
 agent notes said where to look; nothing an agent meets at the failure says so,
 and egress still answers the bodiless 403 above.
 [`0214`](0214-an-agent-learns-why-it-was-refused-only-when-its-repository-says-where-to-look.md)
-(Gate RELEASE) carries piece 1 for egress, in-band on the refused connection
-and never in the SSH notice's file, plus a recipe-declared briefing for discovery. It also ties to piece 2:
+(Gate RELEASE) carries piece 1 for egress: an egress file keyed by host group
+(it names no host) by default, the in-band reason on the refused connection
+for the clients that print it, never the SSH notice's file, and a
+recipe-declared briefing for discovery. It also ties to piece 2:
 - the notice is the push half (the last refusal), and piece 2 is the pull
   half (the counterfactual);
 - an in-sandbox piece 2 answers in the notice's grammar, which is the

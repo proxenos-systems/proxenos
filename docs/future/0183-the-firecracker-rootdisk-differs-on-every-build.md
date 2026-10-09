@@ -3,7 +3,7 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** low
-> **Blocking:** **Track release-eng (T9)** of the release-readiness PRD
+> **Blocking:** **Track release-engineering (T9)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Two builds of one
 > commit on one machine give the same `vmlinux` but different `rootdisk.ext4`
 > bytes, so the guest archive's sha changes on every build. Since 2026-10-01

@@ -2,7 +2,7 @@
 
 > **Status:** Open
 > **Kind:** limitation
-> **Blocking:** **Track release-eng (T9)** of the release-readiness PRD
+> **Blocking:** **Track release-engineering (T9)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
 > not blocking; it only affects advisories filed against the vendored crates
 > themselves. Every `third_party/<crate>` resolves through `[patch.crates-io]`

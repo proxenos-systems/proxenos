@@ -96,8 +96,8 @@ No harness knowledge is involved.
    several model-catalogue hosts. In a shared latest-value file, one of
    those can replace `approval_declined` seconds after it is written. The
    agent would then read the wrong reason and may retry the declined push.
-3. **An egress notice file, if there is one, is its own file, keyed by a
-   closed vocabulary,** not a latest value.
+3. **An egress notice file is its own file, keyed by a closed vocabulary,**
+   not a latest value, and it is the default.
    - Within egress the same overwrite holds: the agent's own refusal can be
      replaced by a background one before the agent reads it.
    - A file is useful only if the agent can find its own line in it, which
@@ -105,11 +105,11 @@ No harness knowledge is involved.
      one (see Bounds). The key is the named host group the refused
      destination falls in (`0093`'s groups, such as a package registry), or
      `unlisted`. The file holds one latest line per (group, reason).
-   - **Whether there is one is the client matrix's call** (Acceptance 3),
-     made before Layer 1 is built. The in-band reason ships either way. If
-     the common clients drop it, the egress file is the default; curl
-     already does (`CONNECT tunnel failed, response 403`, observed). Only
-     if they surface it is in-band alone enough.
+   - **The file is the default because curl already drops the in-band
+     reason** (`CONNECT tunnel failed, response 403`, observed), so in-band
+     alone cannot carry egress for the common clients. The in-band reason
+     ships too, for the clients that print it. The client matrix
+     (Acceptance 3) scopes that half; it does not decide the file.
 4. **SSH needs verification, not new mechanism.** Verify the comment-in-error
    path above. If it holds, the case left without an in-band pointer is a
    config that names the key file, plus `ssh-keygen -Y sign`, which no layer
@@ -173,8 +173,7 @@ surface.
     notice's worth is that every byte in it is Proxenos speaking. It names
     the host group from a closed vocabulary, or `unlisted`. Until `0093`'s
     groups exist, the vocabulary is `unlisted` alone, keyed by reason.
-  - Whether the file exists is the client matrix's call (the PRD's
-    default, Layer 1 item 3).
+  - The file is the PRD's default (Layer 1 item 3).
 - **Bounded against floods.** One line per (group, reason), so the file's
   size is the vocabulary's. In-sandbox code cannot push the agent's line out
   with refusals of its own; a flood to unlisted hosts collapses into one
@@ -209,9 +208,10 @@ surface.
      test makes it deterministic.
 3. **A client matrix** of what curl, git, npm, pip, cargo and go print for a
    CONNECT 403 carrying a reason phrase and a body. It is measured, not
-   assumed, before Layer 1 is built, and it decides whether the egress
-   file exists (Layer 1 item 3). If any of curl, git or npm drops the
-   reason, the file is the default.
+   assumed, before Layer 1 is built, and it scopes the in-band half:
+   which clients surface the reason phrase or the body, so the briefing
+   and the glosses can say where each client shows it. The egress file is
+   the default either way (Layer 1 item 3).
 
 ## References
 

@@ -3,7 +3,7 @@
 > **Status:** Open
 > **Kind:** design-input
 > **Severity:** low
-> **Blocking:** **Track testflight (T2)** of the release-readiness PRD
+> **Blocking:** **Track Apple-team cutover + the beta ring (T1+T2)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06), for its §1
 > bundle-id question. The operator ruled 2026-10-05 to keep
 > `systems.proxenos.ProxenosRoot` with a separate `.beta` app record, so the

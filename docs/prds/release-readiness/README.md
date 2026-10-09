@@ -28,8 +28,8 @@
 
 ## Context
 
-gortyn/phase-6 (Touch ID runtime approval on a local Mac) closes on
-2026-10-06 at `0.29.0`. The operator wants to start implementation on
+gortyn/phase-6 (Touch ID runtime approval on a local Mac) closed on
+2026-10-07 at `0.29.0` (#436; its flagship ran 2026-10-06). The operator wants to start implementation on
 everything that must land before two releases:
 
 1. **An internal TestFlight beta** of Proxenos Root, plus the desktop app
@@ -104,11 +104,13 @@ Each criterion is numbered so it can close with a close-text line
   `403 subscription_not_live` live. If Apple's sandbox cannot issue the
   refund (H5), the expired variant passes and the refund arm is recorded NOT
   PROVEN, with the real-money arm owed at RELEASE (T12).
-- **BETA-4** The desktop DMG and AppImage testers install are signed and
-  notarized under the company Developer ID: from a `release.yml` dispatch
-  (all nine secrets set; Actions minutes checked first) or, if minutes are
-  blocked, the local `scripts/build-app-dmg-macos.sh` path with the
-  notarization ticket stapled.
+- **BETA-4** The desktop DMG testers install is signed under the company
+  Developer ID and notarized, and the AppImage is signed with the updater
+  key (`TAURI_SIGNING_PRIVATE_KEY`, minisign; notarization is macOS-only):
+  from a `release.yml` dispatch (all nine secrets set; Actions minutes
+  checked first) or, if minutes are blocked, the local
+  `scripts/build-app-dmg-macos.sh` path for the DMG with the notarization
+  ticket stapled.
 - **BETA-5** The house fleet runs under the new root, every running seat
   re-paired, mjolnir included (§W3).
 - **BETA-6** Every Gate-BETA future in Appendix B is Resolved, or carries an
@@ -156,12 +158,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 
 | Id | Track | Owner document | Gate | Size | Closes or carries |
 |---|---|---|---|---|---|
-| T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run |
+| T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run |
 | T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
 | T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142, 0213 (the key-centred view); one tier vocabulary |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (8.0–8.4), then a successor phase | its PRD (S0) | RELEASE (phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
-| T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
+| T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
 | T10 | Android | a research note → its own PRD | none | one research session | — |
@@ -218,14 +220,14 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **T4 adds a dark scheme** (the desktop app has none today).
 - **The youki / libcontainer bump** (it clears two real advisories) is
   deferred with an accepted-risk line.
-- **0214's egress default is set by its client matrix**, measured before
-  Layer 1 is built. The in-band reason (the CONNECT 403 and the
-  `--egress-connect` line) ships either way. If curl, git or npm drops it,
-  and curl already does, a separate egress file is the default. It names
-  no host: one line per (host group, reason), keyed by 0093's closed
-  vocabulary or `unlisted`, so sandbox-chosen text never reaches it and a
-  flood cannot evict a line. The SSH notice never shares a file with
-  egress, because background egress refusals would overwrite a decline.
+- **0214's egress default is a separate egress file**, because curl
+  already drops the in-band reason (observed). It names no host: one line
+  per (host group, reason), keyed by 0093's closed vocabulary or
+  `unlisted`, so sandbox-chosen text never reaches it and a flood cannot
+  evict a line. The in-band reason (the CONNECT 403 and the
+  `--egress-connect` line) ships too, scoped by 0214's client matrix. The
+  SSH notice never shares a file with egress, because background egress
+  refusals would overwrite a decline.
 - **Windows Hello** ships only if phase-8's H0 spike finds it signs P-256
   r‖s over caller bytes; otherwise it moves to its own phase and
   YubiKey-on-Windows ships regardless.
@@ -415,7 +417,8 @@ pinned its issuer.
   (the base ref is the script's first argument, default `main`, `:34`).
   The beta → main merge carries ONE enumerated expected-FAIL list (0130's
   constant; T3's reviewed copy).
-  (`future/0204`, on `gortyn/phase-6`, records that CI runs no iOS tests.)
+  (CI runs the phone's unit tests in `ci.yml`'s `ios` job since 2026-10-08,
+  #545; R1's mutation-harness lane goes beside that job.)
 
 ### The attended windows
 
@@ -637,8 +640,8 @@ verified at `106b22ac`:
   before `ready`; one deadline and one sheet permit across tries.
 - **LOCAL scope only.** Fleet scope needs `phone_signed` registration and
   re-presenting peer-bound records; it is a later decision.
-- **ADR 0034** goes Accepted as-built at the phase-6 close and takes ONE
-  amendment at the phase-7 close.
+- **ADR 0034** went Accepted as-built at the phase-6 close (ratified
+  2026-10-07) and takes ONE amendment at the phase-7 close.
 - **Spike gates G1–G11** (the PRD carries them): no-wire-change sign/verify,
   touch-timeout re-issue, pcscd access from a `systemctl --user` proxd,
   macOS coexistence with the PIV token, attestation on the operator's
@@ -995,9 +998,10 @@ restarting backend answers 404, not 503) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · via T8:
 0188, 0189, 0190.
 
-**Tracks (not gates):** T2: 0067 · T3: 0131, 0173 · T4: 0065, 0068, 0141,
-0142 · T5: 0063 (role 3) · T6: 0082, 0090, 0154 · T7: 0086, 0181,
-0182, 0185, 0187, 0192, 0195 · T9: 0172, 0183, 0184 · 0041 §1 stays open
+**Tracks (not gates):** T2: 0067 · T3: 0062, 0068 (the phone half), 0131,
+0173 · T4: 0065, 0068 (the seat half), 0141, 0142, 0213 · T5: 0063 (role 3)
+· T6: 0082, 0154, and 0090 in the successor · T7: 0086, 0087, 0181, 0182,
+0185, 0187, 0192, 0195 · T9: 0172, 0183, 0184 · 0041 §1 stays open
 (the separate-app lean holds; the beta is a second app record, not a
 rename).
 

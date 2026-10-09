@@ -2,7 +2,7 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** **Track release-eng (T9)** of the release-readiness PRD
+> **Blocking:** **Track release-engineering (T9)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06).
 > `assets/windows-guest/build-kernel.sh` runs its kernel build in
 > `debian:trixie-slim` by TAG and extracts the `linux-6.6.87.tar.xz` it

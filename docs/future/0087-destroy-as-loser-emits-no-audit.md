@@ -3,7 +3,9 @@
 > **Status:** Open
 > **Kind:** deferred-refinement
 > **Severity:** low
-> **Blocking:** Nothing. The sandbox is torn down correctly and a terminal
+> **Blocking:** **Track linux-parity (T7, batch a)** of the release-readiness
+> PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-08). Was recorded
+> as not blocking: the sandbox is torn down correctly and a terminal
 > event IS recorded — by the other arm. What is missing is the fact that a
 > human asked for it.
 > **First flagged:** repo-correctness hardening, the pre-merge review round

@@ -2,7 +2,7 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** **Track testflight (T2)** of the release-readiness PRD
+> **Blocking:** **Track Apple-team cutover + the beta ring (T1+T2)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06), where it is
 > answered by the beta ring's dress rehearsal on the test mesh. The epoch-17
 > rollback window closed 2026-08-10 (kits deleted on the operator's word after

@@ -3,7 +3,8 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** low
-> **Blocking:** **Track windows-parity (T6, gortyn/phase-8)** of the
+> **Blocking:** **Track windows-parity (T6), the successor phase after
+> gortyn/phase-8** of the
 > release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
 > 2026-10-06). No blocking observed. Windows only, and it requires the helper
 > service to accept a connection and then never answer.
