@@ -123,6 +123,11 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   `linux` hosted (the `LINUX_RUNNER` failover) is RED as of 2026-10-09: five
   tests fail on `ubuntu-latest`, both tries (#551's PR run `37862565123`, 20.5
   min to the failure with no cache). Fix them before relying on the failover.
+  The five: `live_cgroup_oom` and `live_landlock_and_seccomp_deny` (no user
+  dbus session for libcontainer's systemd cgroups),
+  `create_ro_bind_refused_writable_bind_accepted`,
+  `a_stale_socket_is_replaced_whether_or_not_anything_answers` and
+  `openssh_match_rejects_shell_active_hostnames_before_hook_expansion`.
 
 ## Adding a box (the shape to follow)
 
