@@ -304,13 +304,13 @@ links here rather than carrying the detail inline.
   commits on, squash off, auto-merge off): a rebase or squash landing would
   make `changelog.mjs assemble` refuse its fragment.
   **How to merge**: `tools/fleet/enqueue.sh <pr> --head <approved sha>
-  [--watch]` (`tools/fleet/README.md`; `--head` is required, at least 12 hex
-  digits). It refuses a draft, a PR that is not OPEN, MERGEABLE and CLEAN on
-  `main`, one already queued, and one whose head does not start with the
-  approved SHA, and enqueues with the full head as `expectedHeadOid`;
-  `--watch` waits for MERGED or an ejection. The fallback
-  is the same call by hand, with the PR's node id (`gh pr view <pr> --json
-  id`) and all 40 characters of its head:
+  [--watch]` (`tools/fleet/README.md`; `--head` is required and is the full
+  40-digit SHA, since a prefix can be ground for). It refuses a draft, a PR
+  that is not OPEN, MERGEABLE and CLEAN on `main`, one already queued, and one
+  whose head is not exactly the approved SHA, and enqueues with that head as
+  `expectedHeadOid`; `--watch` waits for MERGED, an ejection or its 3 h
+  deadline. The fallback is the same call by hand, with the PR's node id
+  (`gh pr view <pr> --json id`) and all 40 characters of its head:
 
   ```sh
   gh api graphql -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position state}}}' \

@@ -280,33 +280,46 @@ refused while auto-merge is off. `enqueue.sh` makes the GraphQL
 
 ```sh
 tools/fleet/enqueue.sh <pr> --head SHA [--watch]
-tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f --watch   # the approved head; wait for the merge
+tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --watch  # the approved head, all 40 digits
 ```
 
 - It prints the PR's number, title and full head, then refuses (exit 1)
-  unless the PR is OPEN, not a draft, based on `main`, MERGEABLE and CLEAN
-  (the required checks green), and not already in the queue.
-- `--head` is REQUIRED, with no opt-out: the approved SHA, full or at least
-  12 hex digits (7 is short enough for someone who can push to the branch to
-  grind a matching commit). A current head that does not start with it is
-  refused. GitHub always gets all 40 characters, so it refuses the enqueue
-  itself if a push lands between the read and the call. A failed enqueue call
-  says only that it failed: a refusal and a lost response look alike, and
-  re-running is safe because a PR that did get queued is then refused.
+  unless the PR is OPEN, not a draft, based on `main`, MERGEABLE and CLEAN,
+  and not already in the queue. Any merge state but CLEAN is refused, by
+  choice, and the refusal says what it means: UNSTABLE (a check that is not
+  required failed or is still running), BLOCKED (a required check or a rule not satisfied),
+  BEHIND, DIRTY, UNKNOWN (GitHub still computing; retry), HAS_HOOKS, DRAFT.
+- `--head` is REQUIRED, with no opt-out, and is the FULL 40-digit SHA you
+  approved (any case). A prefix is refused: someone who can push to the branch
+  can grind a commit to match one (12 digits is about 2^48 tries). A current
+  head that is not exactly it is refused, and GitHub, sent the same 40
+  digits, refuses the enqueue itself if a push lands between the read and the
+  call. A failed enqueue call says only that it failed: a refusal and a lost
+  response look alike, and re-running is safe because a PR that did get
+  queued is then refused.
 - An enqueue is not a merge: keep the branch until the PR shows MERGED,
   because an ejected PR still needs it. A queued branch cannot be pushed
   (GH006); dequeue it first (`dequeuePullRequest`).
 - `--watch` polls every `ENQUEUE_POLL_SECS` (default 60) and prints a line
   when the PR state, the queue entries (`#N:position:state`) or the PR's newest
-  `merge_group` run changes. Exit 0 on MERGED; 1 when the PR is CLOSED, or OPEN
-  and out of the queue on two sweeps in a row ("ejected?" — the PR's timeline
-  says why). Exit 2 after three failed reads in a row, or on usage (no
-  `--head`, a PR number that is not canonical digits, an `ENQUEUE_POLL_SECS`
-  that is not a positive integer) or a failed read before the enqueue.
+  `merge_group` run (among the newest 100) changes, until the deadline
+  `ENQUEUE_WATCH_MAX_SECS` (default 10800, 3 h); the last wait is cut short
+  to the deadline, so the watch ends at it.
+
+**Exit:** 0 enqueued (with `--watch`: merged) · 1 refused, the enqueue call
+failed, or (`--watch`) the PR was CLOSED or OPEN and out of the queue on two
+sweeps in a row ("ejected?" — the PR's timeline says why) · 2 usage (a
+`--head` that is missing, has no value, or is not 40 hex digits, an unknown
+argument, a PR number that is not canonical digits, a poll or deadline that
+is not a positive integer, no `gh`), a failed read before the enqueue, or
+three failed reads in a row while watching · 3 the watch deadline passed with
+the PR still OPEN; the message names its last-seen queue state, and it may
+still merge.
 
 It never dequeues, merges, pushes or comments. `tools/fleet/test-enqueue.sh` is
 the hermetic table (panoptest `enqueue-table`): a mocked `gh` that records the
-id and oid it was sent and fails loudly on any other call.
+id and oid it was sent and fails loudly on any other call, and a `sleep` /
+`date` pair on a virtual clock, so the 3 h default deadline runs in seconds.
 
 ## scan-ssh-exposure.sh — the fleet's ssh-exposure picture (G2)
 

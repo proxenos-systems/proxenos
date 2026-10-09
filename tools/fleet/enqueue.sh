@@ -16,14 +16,17 @@
 # reviewed.
 #
 # So this reads the PR once and refuses unless it is OPEN, not a draft, based
-# on main, MERGEABLE and CLEAN (the required checks green) and not already in
+# on main, MERGEABLE and CLEAN (every check green) and not already in
 # the queue; then it enqueues THAT read's full head. `--head` is REQUIRED: it
 # is the SHA the operator approved, and an enqueue nobody pinned is the hazard
-# this exists to remove, so there is no opt-out. It may be a prefix, but of at
-# least 12 hex digits — someone who can push to the branch could grind a
-# commit to match 7 — and a current head that does not start with it is
-# refused, so the approval and the enqueue name the same commit. GitHub
-# refuses the enqueue itself if the head moved between the read and the call.
+# this exists to remove, so there is no opt-out. It is the FULL 40-digit SHA,
+# never a prefix: someone who can push to the branch can grind a commit to
+# match a prefix (12 digits is about 2^48 tries). A current head that is not
+# exactly it is refused, so the approval and the enqueue name the same
+# commit. GitHub refuses the enqueue itself if the head moved between the
+# read and the call. Any merge state but CLEAN is refused — UNSTABLE (a check
+# that is not required failed or is still running) included, by choice — each
+# with what it means.
 # The call returns at ENQUEUE, not at merge: keep the branch until the PR
 # shows MERGED, because an ejected PR still needs it. A queued PR's branch
 # cannot be pushed (GH006); to change one, dequeue it (`dequeuePullRequest`),
@@ -38,11 +41,18 @@
 # whose state lags its entry's removal nor a first read that does not show the
 # new entry yet may end the watch with the wrong verdict. A read that fails is
 # never an empty queue (that would look like an ejection); three failed sweeps
-# in a row end the watch with 2. tools/fleet/test-enqueue.sh is the table.
+# in a row end the watch with 2. The watch gives up after
+# ENQUEUE_WATCH_MAX_SECS (default 10800, 3 h: a queue run is ~15 min and its
+# check timeout 120 min) with its own exit code, naming the PR's last-seen
+# queue state, so a stuck queue cannot hold a session forever. The last wait is
+# cut short to the deadline, so the watch ends at it, not up to an interval
+# past it.
+# tools/fleet/test-enqueue.sh is the table.
 #
-# Exit: 0 enqueued (with --watch: merged), 1 refused by this script, the
-# enqueue call failed, or, with --watch, closed or out of the queue unmerged,
-# 2 usage or a `gh` read that failed.
+# Exit: 0 enqueued (with --watch: merged); 1 refused by this script, the
+# enqueue call failed, or, with --watch, the PR closed or left the queue
+# unmerged; 2 usage or a `gh` read that failed; 3 the watch deadline passed
+# with the PR still OPEN (it may still merge).
 set -uo pipefail
 
 usage="usage: $0 <pr> --head SHA [--watch]"
@@ -64,10 +74,13 @@ done
 [[ -n "$want" ]] || { echo "--head is required: the SHA you approved" >&2; echo "$usage" >&2; exit 2; }
 # bash 3.2 (what macOS ships) has no ${var,,}.
 want="$(tr '[:upper:]' '[:lower:]' <<<"$want")"
-[[ "$want" =~ ^[0-9a-f]{12,40}$ ]] || { echo "--head must be 12 to 40 hex digits: $want" >&2; exit 2; }
+[[ "$want" =~ ^[0-9a-f]{40}$ ]] || { echo "--head must be the full 40-hex-digit SHA you approved: $want" >&2; exit 2; }
 interval="${ENQUEUE_POLL_SECS:-60}"
 [[ "$interval" =~ ^[1-9][0-9]*$ ]] \
   || { echo "ENQUEUE_POLL_SECS must be a positive integer of seconds: $interval" >&2; exit 2; }
+max_watch="${ENQUEUE_WATCH_MAX_SECS:-10800}"
+[[ "$max_watch" =~ ^[1-9][0-9]*$ ]] \
+  || { echo "ENQUEUE_WATCH_MAX_SECS must be a positive integer of seconds: $max_watch" >&2; exit 2; }
 
 command -v gh >/dev/null || { echo "gh is not installed" >&2; exit 2; }
 
@@ -85,34 +98,46 @@ queue_entries() {
     --jq '.data.repository.mergeQueue.entries.nodes[] | "#\(.pullRequest.number):\(.position):\(.state)"' 2>"$err"
 }
 
-# ONE read, so every check below and the enqueue name the same head. @tsv
-# escapes a tab or newline in the title, and the title is read last, so it
-# cannot shift the fields before it.
+# ONE read, so every check below and the enqueue name the same head. The
+# fields are joined with the unit separator (0x1F), not tabs: tab is IFS
+# whitespace, so `read` would collapse an empty (null) field and shift every
+# field after it into the wrong name. The title is last, so a separator or a
+# stray character in it stays in the title.
 if ! row="$(gh pr view "$pr" --json id,state,isDraft,baseRefName,mergeable,mergeStateStatus,headRefOid,title \
-  --jq '[.id, .state, (.isDraft|tostring), .baseRefName, .mergeable, .mergeStateStatus, .headRefOid, .title] | @tsv' 2>"$err")"; then
+  --jq '[.id, .state, .isDraft, .baseRefName, .mergeable, .mergeStateStatus, .headRefOid, .title]
+    | map(if . == null then "" else tostring end) | join("\u001f")' 2>"$err")"; then
   echo "cannot read #${pr}: $(head -n 1 "$err")" >&2
   exit 2
 fi
-IFS=$'\t' read -r node_id state is_draft base mergeable merge_state head title <<<"$row"
+IFS=$'\037' read -r node_id state is_draft base mergeable merge_state head title <<<"$row"
 
 printf '#%s  %s\n' "$pr" "$title"
 printf 'head %s\n' "$head"
 [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "the head GitHub returned is not a full SHA: ${head:-<empty>}" >&2; exit 2; }
-[[ "$head" == "$want"* ]] && echo "     pinned: starts with the approved --head ${want}"
+[[ "$head" == "$want" ]] && echo "     = the approved --head"
 
-[[ "$state" == OPEN ]] || refuse "#${pr} is ${state}, not OPEN"
+[[ "$state" == OPEN ]] || refuse "#${pr} is ${state:-<null>}, not OPEN"
 [[ "$is_draft" == false ]] || refuse "#${pr} is a draft; a draft cannot be enqueued"
-[[ "$base" == main ]] || refuse "#${pr} is based on ${base}; the merge queue is main's"
+[[ "$base" == main ]] || refuse "#${pr} is based on ${base:-<null>}; the merge queue is main's"
 case "$mergeable" in
   MERGEABLE) ;;
   UNKNOWN) refuse "#${pr} is UNKNOWN, not MERGEABLE: GitHub is still computing it; re-run in a moment" ;;
-  *) refuse "#${pr} is ${mergeable}, not MERGEABLE" ;;
+  *) refuse "#${pr} is ${mergeable:-<null>}, not MERGEABLE" ;;
 esac
-[[ "$merge_state" == CLEAN ]] \
-  || refuse "#${pr}'s merge state is ${merge_state}, not CLEAN: a required check is not green yet, or a rule blocks it"
-if [[ "$head" != "$want"* ]]; then
-  refuse "#${pr}'s head is ${head}, not the approved ${want}; re-review the new head and pass it"
-fi
+ms="#${pr}'s merge state is ${merge_state:-<null>}, not CLEAN"
+case "$merge_state" in
+  CLEAN) ;;
+  UNSTABLE) refuse "${ms}: a check that is not required failed or is still running; only an all-green PR is enqueued here" ;;
+  BLOCKED) refuse "${ms}: a required check (ci-gate) has not passed, or a rule is not satisfied" ;;
+  BEHIND) refuse "${ms}: the head is behind main and a rule requires it up to date; take main" ;;
+  DIRTY) refuse "${ms}: it conflicts with main; take main and resolve the conflict" ;;
+  UNKNOWN) refuse "${ms}: GitHub is still computing it; re-run in a moment" ;;
+  HAS_HOOKS) refuse "${ms}: mergeable and green, but pre-receive hooks apply; this script takes only CLEAN" ;;
+  DRAFT) refuse "${ms}: it is a draft" ;;
+  *) refuse "${ms}: a state this script does not know" ;;
+esac
+[[ "$head" == "$want" ]] \
+  || refuse "#${pr}'s head is ${head}, not the approved ${want}; re-review the new head and pass it"
 
 if ! entries="$(queue_entries)"; then
   echo "cannot read main's merge queue: $(head -n 1 "$err")" >&2
@@ -144,25 +169,48 @@ fi
 last=""
 absent=0
 failures=0
+seen="${got} (the enqueue's answer; not read since)"
 started="$(date +%s)"
+# One interval, unless the deadline has passed: checked before every wait,
+# a failed sweep's included. A wait that would cross the deadline stops at it.
+pause() {
+  local elapsed=$(( $(date +%s) - started ))
+  if [[ "$elapsed" -ge "$max_watch" ]]; then
+    echo "gave up after ${elapsed}s (ENQUEUE_WATCH_MAX_SECS=${max_watch}) — #${pr}'s last-seen queue state:" \
+      "${seen}; it may still merge: check it with \`gh pr view ${pr} --json state\`" \
+      "(re-running this script refuses a PR that is still queued)" >&2
+    exit 3
+  fi
+  local nap="$interval"
+  [[ $(( max_watch - elapsed )) -lt "$nap" ]] && nap=$(( max_watch - elapsed ))
+  sleep "$nap"
+}
 while :; do
   # The queue first: a merge between the two reads then shows as MERGED.
-  if entries="$(queue_entries)" \
-    && pr_state="$(gh pr view "$pr" --json state --jq .state 2>"$err")" && [[ -n "$pr_state" ]]; then
-    failures=0
-  else
+  reason=""
+  if ! entries="$(queue_entries)"; then
+    reason="queue read: $(head -n 1 "$err")"
+  elif ! pr_state="$(gh pr view "$pr" --json state --jq .state 2>"$err")"; then
+    reason="PR state read: $(head -n 1 "$err")"
+  elif [[ -z "$pr_state" ]]; then
+    reason="the PR state read returned nothing"
+  fi
+  if [[ -n "$reason" ]]; then
     failures=$((failures + 1))
-    echo "… a read failed (${failures}/3): $(head -n 1 "$err")"
+    echo "… a read failed (${failures}/3): ${reason}"
     if [[ "$failures" -ge 3 ]]; then
       echo "cannot read #${pr} or main's merge queue; no verdict is possible without them" >&2
       exit 2
     fi
-    sleep "$interval"
+    pause
     continue
   fi
+  failures=0
   # Context only, never part of the verdict, so a failed read is just "none".
   # Queue refs are gh-readonly-queue/main/pr-<N>-<base sha>; newest first.
-  run="$(gh run list --event merge_group --limit 20 --json databaseId,headBranch,status,conclusion \
+  # 100 is one API page, filtered here: the queue builds at most 3 entries at a
+  # time, ~15 min a run (the S3 drill), so the newest 100 reach back hours.
+  run="$(gh run list --event merge_group --limit 100 --json databaseId,headBranch,status,conclusion \
     --jq "[.[] | select(.headBranch | startswith(\"gh-readonly-queue/main/pr-${pr}-\"))][0] // empty
       | \"\(.databaseId) \" + (if .conclusion == \"\" then .status else .conclusion end)" 2>/dev/null || true)"
   queue="$(tr '\n' ' ' <<<"$entries")"
@@ -177,9 +225,11 @@ while :; do
     MERGED) echo "MERGED #${pr} after $(( $(date +%s) - started ))s"; exit 0 ;;
     CLOSED) echo "#${pr} was CLOSED without merging" >&2; exit 1 ;;
   esac
-  if grep -q "^#${pr}:" <<<"$entries"; then
+  if mine="$(grep "^#${pr}:" <<<"$entries")"; then
     absent=0
+    seen="$mine"
   else
+    seen="OPEN, not in the queue"
     absent=$((absent + 1))
     if [[ "$absent" -ge 2 ]]; then
       echo "#${pr} left the queue without merging (ejected?) after $(( $(date +%s) - started ))s;" \
@@ -188,5 +238,5 @@ while :; do
     fi
     echo "… #${pr} is OPEN and not in the queue; re-reading once before calling it"
   fi
-  sleep "$interval"
+  pause
 done
