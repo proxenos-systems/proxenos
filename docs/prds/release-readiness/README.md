@@ -218,12 +218,14 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **T4 adds a dark scheme** (the desktop app has none today).
 - **The youki / libcontainer bump** (it clears two real advisories) is
   deferred with an accepted-risk line.
-- **0214's egress reason is in-band only** (the CONNECT 403 and the
-  `--egress-connect` line): no host and no egress notice file. The host is
-  guest-chosen bytes, and the refused connection already knows its target.
-  The SSH notice never shares a file with egress, because background egress
-  refusals would overwrite a decline. The alternative is a separate egress
-  file holding a bounded recent list, with grammar-validated canonical hosts.
+- **0214's egress default is set by its client matrix**, measured before
+  Layer 1 is built. The in-band reason (the CONNECT 403 and the
+  `--egress-connect` line) ships either way. If curl, git or npm drops it,
+  and curl already does, a separate egress file is the default. It names
+  no host: one line per (host group, reason), keyed by 0093's closed
+  vocabulary or `unlisted`, so sandbox-chosen text never reaches it and a
+  flood cannot evict a line. The SSH notice never shares a file with
+  egress, because background egress refusals would overwrite a decline.
 - **Windows Hello** ships only if phase-8's H0 spike finds it signs P-256
   r‖s over caller bytes; otherwise it moves to its own phase and
   YubiKey-on-Windows ships regardless.
