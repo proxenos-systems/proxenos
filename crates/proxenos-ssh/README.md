@@ -18,18 +18,21 @@ below the floor for the same reason).
 
 `<host>` is normally the quoted `%h` token, after `--`: `<device-uuid>.mesh`
 or a bare uuid. Direct invocation also accepts `%H`'s
-`[<device-uuid>.mesh]:port` form, with or without the `--`; ASCII whitespace
-at either end is trimmed (a `$(...)` newline). Both doors refuse (exit 255,
-before any daemon contact) a `.mesh` host argument that is not a plain
+`[<device-uuid>.mesh]:port` form, with or without the `--`. Both doors refuse
+(exit 255, before any daemon contact) a host argument that is not a plain
 hostname — anything but ASCII letters, digits, `.`, `-`, `_`, `:`, `[` and
-`]`, inner whitespace included — and clap refuses a second one (exit 2);
-after `--` that includes anything shaped like an option. A name that is not
-plain and not `.mesh` (an IPv6 literal with a zone id, an IDN) is "not ours"
-to `known-hosts` (exit 0), and `dial` refuses it. That check judges only what reaches
-proxenos-ssh's argv: on Unix, `ProxyCommand`'s shell runs BEFORE
-proxenos-ssh, so for `dial` it cannot stop a shell breakout — the include's
-Match line is the only Unix boundary there. It bounds what a split that
-involves no shell delivers: `KnownHostsCommand`, and both hooks on Windows.
+`]`, whitespace anywhere included — and clap refuses a second one (exit 2);
+after `--` that includes anything shaped like an option. Every such token is
+refused, never answered "not ours": it names no seat (a seat's `%h` is
+`<device-uuid>.mesh`), and on Windows a "not ours" answer could let the two
+doors disagree about the same name. Under a broader Match of your own that
+wires `known-hosts` to other hosts, a name that is not plain (an IPv6
+literal with a zone id, an IDN) gets 255 too, which ends that connection.
+That check judges only what reaches proxenos-ssh's argv: on Unix,
+`ProxyCommand`'s shell runs BEFORE proxenos-ssh, so for `dial` it cannot
+stop a shell breakout — the include's Match line is the only Unix boundary
+there. It bounds what a split that involves no shell delivers:
+`KnownHostsCommand`, and both hooks on Windows.
 The daemon resolves **only** device uuids —
 a human alias lives in the operator's `~/.ssh/config`:
 
@@ -119,18 +122,26 @@ an option.
   those releases share) double-quoted `%h` with no `--` on both platforms,
   and on Unix relied on the ``!*\"*`` exclusion OpenSSH 8.5–9.8 ignores —
   there a HostName such as `x"|cmd|".mesh` ran `cmd` in a shell. While
-  one is on disk, every `dial` prints ONE stderr line saying so (best
-  effort: it never fails a dial; `known-hosts` stays silent).
+  `~/.ssh/config.d/proxenos` has a ProxyCommand hook line in that form
+  (judged from the hook line, so a hand-edited old include counts too),
+  every `dial` prints ONE stderr line — worded "if your ssh config includes
+  it", since `dial` cannot tell — naming the command to run: the include's
+  own daemon flags, `--identity-agent` if it has a live line (not on
+  Windows), and `--force` when it can tell a plain update will not apply (a
+  hand edit, a door line on Windows, a `dial` run from another executable).
+  It cannot see a moved door or which `proxenos-ssh` your PATH runs; a plain
+  `enable` that cannot apply asks for `--force` itself. Best effort: it never
+  fails a dial, and `known-hosts` stays silent.
   Re-running `proxenos-ssh enable` from the same executable path, with the
   SAME daemon flags (and `--identity-agent` if the include has the line),
-  upgrades it without `--force`, with a one-line notice. With any other
-  difference — another executable path (a versioned install path such as a
-  Homebrew Cellar or nix store path changes on every upgrade), other flags,
-  another door — it still needs `--force`, which reads the file as one of
-  its own: it names the flag or door change AND says the include was
-  updated. A hand-edited file, or an include written by 0.26.0 or earlier
-  (an older template), needs `--force` too, and is replaced under the
-  neutral "did not write" notice.
+  upgrades it without `--force`, with a one-line notice naming the risk the
+  update closed. With any other difference — another executable path (a
+  versioned install path such as a Homebrew Cellar or nix store path changes
+  on every upgrade), other flags, another door — it still needs `--force`,
+  which reads the file as one of its own: it names the flag or door change
+  AND the closed risk. A hand-edited file, or an include written by 0.26.0
+  or earlier (an older template), needs `--force` too, and is replaced under
+  the neutral "did not write" notice.
 
 ## `--identity-agent`: the host agent door (gortyn/4.4)
 
@@ -189,23 +200,23 @@ What `enable` itself does and does not do:
 ## Exit codes and stderr
 
 - `0` — the target closed cleanly (`closed{eof}`); for `known-hosts`,
-  also "no pin yet" (empty output is a state, never an error) and a token
-  that is not ours — plain, or not plain but not `.mesh` (OpenSSH may ask
-  for names this hook does not own; a non-zero exit would terminate the
-  connection).
+  also "no pin yet" (empty output is a state, never an error) and a plain
+  token that is not ours (OpenSSH may ask for names this hook does not own;
+  a non-zero exit would terminate the connection).
 - `255` — anything ssh should read as "the proxy failed": a refused or
   failed dial, a relay fault, an unreachable daemon (deliberately loud for
   `known-hosts` too — a silent empty answer would degrade the pin to
-  trust-on-first-use), and on both doors a `.mesh` host argument that is
-  not a plain hostname.
+  trust-on-first-use), and on both doors a host argument that is not a
+  plain hostname.
 - `2` — clap usage, a second host argument included (after `--`, an appended
   `--pipe=…` is one). `1` — a refused `enable` (an existing
   `config.d/proxenos` with other content; `--force` overwrites it and
   never applies to `config`).
 
-Every failure is one stderr line, `proxenos-ssh: <code>: <message>` for a
-daemon refusal. ssh inherits the ProxyCommand's stderr, so that line is
-what the operator sees when a dial is refused.
+Every failure but a clap usage error (exit 2) is one stderr line (after
+`dial`'s stale-include warning, if any), `proxenos-ssh: <code>: <message>`
+for a daemon refusal. ssh inherits the ProxyCommand's stderr, so that line
+is what the operator sees when a dial is refused.
 
 ## Not a netcat
 

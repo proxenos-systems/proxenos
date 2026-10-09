@@ -117,17 +117,15 @@ fn an_unreachable_daemon_is_loud_on_both_doors() {
         let pipe = format!(r"\\.\pipe\proxenos-nonexistent-{}", std::process::id());
         ("--pipe", pipe.clone(), pipe)
     };
-    // A trailing newline (a `$(...)` result) is trimmed: the same seat.
-    for host in [format!("{uuid}.mesh"), format!("{uuid}.mesh\n")] {
-        for sub in ["dial", "known-hosts"] {
-            for end in HOST_SPELLINGS {
-                let args = [&[flag, endpoint.as_str(), sub], end, &[host.as_str()]].concat();
-                let (code, stdout, stderr) = run(&args);
-                assert_eq!(code, 255, "{args:?}");
-                assert!(stdout.is_empty(), "{args:?}");
-                assert!(stderr.starts_with("proxenos-ssh: "), "{args:?}: {stderr}");
-                assert!(stderr.contains(&needle), "{args:?}: {stderr}");
-            }
+    let host = format!("{uuid}.mesh");
+    for sub in ["dial", "known-hosts"] {
+        for end in HOST_SPELLINGS {
+            let args = [&[flag, endpoint.as_str(), sub], end, &[host.as_str()]].concat();
+            let (code, stdout, stderr) = run(&args);
+            assert_eq!(code, 255, "{args:?}");
+            assert!(stdout.is_empty(), "{args:?}");
+            assert!(stderr.starts_with("proxenos-ssh: "), "{args:?}: {stderr}");
+            assert!(stderr.contains(&needle), "{args:?}: {stderr}");
         }
     }
 }
@@ -649,7 +647,8 @@ Match host "*.mesh,!*$*,!*`*,!*\"*"
 /// ONE escaped stderr line, before any daemon discovery — where `known-hosts`
 /// still answers "not ours" (exit 0) for a plain name that is not a uuid
 /// (`a_non_uuid_token_answers_before_any_connect`). Each row is a token a
-/// hostile `HostName` could put into `%h`.
+/// hostile `HostName` could put into `%h` — or, `fe80::1%en0`, an operator's
+/// own name under a broader Match, refused all the same by decision.
 #[test]
 fn a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors() {
     let refused = [
@@ -661,8 +660,11 @@ fn a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors() {
         "a b.mesh",
         "a\\b.mesh",
         "a;b.mesh",
-        "a\nb.mesh",
+        "a.mesh\n",
         "ü.mesh",
+        // Not `.mesh`, and refused all the same (`HostRefusal::NotPlain`).
+        "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.me\"sh",
+        "fe80::1%en0",
     ];
     for sub in ["dial", "known-hosts"] {
         for (host, end) in refused.iter().flat_map(|h| HOST_SPELLINGS.map(|e| (*h, e))) {
@@ -683,41 +685,6 @@ fn a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors() {
             assert!(
                 !stderr.contains("socket-path") && !stderr.contains("connect"),
                 "{sub} {host:?}: refused before any discovery: {stderr}"
-            );
-        }
-    }
-}
-
-/// A name that is not plain but not `.mesh` either is a real host OpenSSH may
-/// ask `known-hosts` about under a broader operator Match: "not ours", exit 0,
-/// never the loud refusal. `dial` still refuses it (255). Before any connect.
-#[test]
-fn a_host_that_is_not_plain_and_not_mesh_is_not_ours_to_known_hosts() {
-    for host in ["fe80::1%en0", "bücher.example"] {
-        for end in HOST_SPELLINGS {
-            let args = [
-                &["--state-dir", "/nonexistent", "known-hosts"],
-                end,
-                &[host],
-            ]
-            .concat();
-            let (code, stdout, stderr) = run(&args);
-            assert_eq!(code, 0, "{args:?}: {stderr}");
-            assert!(stdout.is_empty(), "{args:?}");
-            assert!(
-                stderr.contains("no pins from proxenos"),
-                "{args:?}: {stderr}"
-            );
-            let args = [&["--state-dir", "/nonexistent", "dial"], end, &[host]].concat();
-            let (code, _, stderr) = run(&args);
-            assert_eq!(code, 255, "{args:?}: {stderr}");
-            assert!(
-                stderr.contains("names no `.mesh` host"),
-                "{args:?}: {stderr}"
-            );
-            assert!(
-                !stderr.contains("socket-path"),
-                "{args:?}: before any connect"
             );
         }
     }
@@ -813,8 +780,9 @@ fn a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written() {
     let (code, _, stderr) = run_with_home(home.path(), &plain);
     assert_eq!(code, 0, "{stderr}");
     assert!(
-        stderr.contains("was written by an earlier proxenos-ssh")
-            && stderr.contains("has been updated"),
+        stderr.contains("was written by an earlier proxenos-ssh, in a form in which")
+            && stderr.contains("could break out of")
+            && stderr.contains("it has been updated"),
         "{stderr}"
     );
     assert_eq!(stderr.lines().count(), 1, "ONE line: {stderr}");
@@ -854,7 +822,7 @@ fn a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written() {
             "{case}: {stderr}"
         );
         assert_eq!(
-            stderr.contains("in a form this build no longer writes, and has been updated"),
+            stderr.contains("could break out of") && stderr.contains("it has been updated"),
             case != "a hand edit",
             "{case}: a pre-fix include read as ours is told it was upgraded: {stderr}"
         );
@@ -862,11 +830,14 @@ fn a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written() {
     }
 }
 
-/// `dial` says, in ONE stderr line, when the include `enable` writes is one an
-/// earlier proxenos-ssh wrote in a form this build no longer writes — then
-/// dials as if nothing were said (here it reaches daemon discovery, which
-/// fails: there is no daemon). A current, a hand-edited or an absent include
-/// says nothing, and `known-hosts` never says it (ssh would print it twice).
+/// `dial` says, in ONE stderr line, when the include `enable` writes carries a
+/// hook line in a form this build no longer writes — and names the exact
+/// command: the include's own daemon flags, `--identity-agent` for a live
+/// door line (Unix), and `--force` only where a plain `enable` will not
+/// apply (another executable, a hand edit, a door line on Windows). It then dials as if nothing were
+/// said (here it reaches daemon discovery, which fails: there is no daemon).
+/// A current or an absent include says nothing, and `known-hosts` never
+/// says it (ssh would print it twice).
 #[test]
 fn dial_warns_once_about_a_stale_include_and_proceeds() {
     let seat = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh";
@@ -881,24 +852,52 @@ fn dial_warns_once_about_a_stale_include_and_proceeds() {
         let pipe = format!(r"\\.\pipe\proxenos-nonexistent-{}", std::process::id());
         ("--pipe", pipe.clone(), pipe)
     };
-    let stale = pre_fix_include("/opt/proxenos/bin/proxenos-ssh", "", None);
+    // The executable a fresh `enable` names — what a plain update needs.
     let fresh = tempfile::tempdir().unwrap();
     let (code, _, stderr) = run_with_home(fresh.path(), &["enable"]);
     assert_eq!(code, 0, "{stderr}");
     let current = std::fs::read_to_string(fresh.path().join(".ssh/config.d/proxenos")).unwrap();
+    let open = current.find("ProxyCommand \"").unwrap() + "ProxyCommand \"".len();
+    let this_exe = &current[open..open + current[open..].find('"').unwrap()];
+
+    let flags = " --state-dir \"/srv/proxd-state\"";
+    let stale = pre_fix_include(this_exe, flags, None);
+    let elsewhere = pre_fix_include("/opt/proxenos/bin/proxenos-ssh", flags, None);
     let hand_edited = stale.replacen("UpdateHostKeys no", "UpdateHostKeys  no", 1);
     assert_ne!(hand_edited, stale, "the fixture must actually edit");
-    // (case, the include on disk, if any, warned)
-    let cases = [
-        ("stale", Some(stale.as_str()), true),
-        ("current", Some(current.as_str()), false),
-        ("hand-edited stale", Some(hand_edited.as_str()), false),
-        ("absent", None, false),
+    let with_door = pre_fix_include(this_exe, flags, Some("/old/agent.sock"));
+    let command = "re-run: proxenos-ssh --state-dir \"/srv/proxd-state\" enable";
+    // Windows has no `--identity-agent`, so a door line there means `--force`.
+    let door_tail = if cfg!(windows) {
+        " --force"
+    } else {
+        " --identity-agent"
+    };
+    // (case, the include on disk, if any, the command the line ends with)
+    let cases: [(&str, Option<&str>, Option<String>); 6] = [
+        ("stale, this exe", Some(&stale), Some(command.to_owned())),
+        (
+            "stale, another exe",
+            Some(&elsewhere),
+            Some(format!("{command} --force")),
+        ),
+        (
+            "stale, hand-edited",
+            Some(&hand_edited),
+            Some(format!("{command} --force")),
+        ),
+        (
+            "stale, live door",
+            Some(&with_door),
+            Some(format!("{command}{door_tail}")),
+        ),
+        ("current", Some(&current), None),
+        ("absent", None, None),
     ];
-    for (case, include, warned) in cases {
+    for (case, include, warning) in cases {
         let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".ssh/config.d/proxenos");
         if let Some(text) = include {
-            let path = home.path().join(".ssh/config.d/proxenos");
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, text).unwrap();
         }
@@ -910,22 +909,22 @@ fn dial_warns_once_about_a_stale_include_and_proceeds() {
             stderr.contains(&needle),
             "{case}: the dial proceeds to discovery: {stderr}"
         );
-        let warnings: Vec<&str> = stderr
-            .lines()
-            .filter(|line| line.contains("was written by an earlier proxenos-ssh"))
-            .collect();
-        assert_eq!(warnings.len(), usize::from(warned), "{case}: {stderr}");
-        assert_eq!(
-            stderr.lines().count(),
-            1 + usize::from(warned),
-            "{case}: {stderr}"
-        );
-        if warned {
-            assert!(
-                warnings[0].starts_with("proxenos-ssh: warning: ")
-                    && warnings[0].contains("re-run `proxenos-ssh enable` (same flags)"),
-                "{case}: {stderr}"
-            );
+        let lines: Vec<&str> = stderr.lines().collect();
+        match &warning {
+            Some(tail) => {
+                assert_eq!(lines.len(), 2, "{case}: ONE warning line: {stderr}");
+                let line = lines[0];
+                assert!(
+                    line.starts_with(&format!(
+                        "proxenos-ssh: warning: {} (if your ssh config includes it) was \
+                         written by an earlier proxenos-ssh; ",
+                        path.display()
+                    )),
+                    "{case}: {line}"
+                );
+                assert!(line.ends_with(tail.as_str()), "{case}: {line} !~ {tail}");
+            }
+            None => assert_eq!(lines.len(), 1, "{case}: silent: {stderr}"),
         }
         let known = [flag, endpoint.as_str(), "known-hosts", "--", seat];
         let (_, _, stderr) = run_with_home(home.path(), &known);

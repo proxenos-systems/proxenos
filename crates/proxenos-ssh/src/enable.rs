@@ -186,25 +186,27 @@ fn quoted_arg<'a>(what: &str, value: &'a str) -> Result<&'a str> {
 /// as `DaemonFlags::render` wrote them (empty string when it carries none).
 /// `None` when the line is not one this tool wrote.
 fn embedded_flags(include: &str) -> Option<String> {
-    embedded_exe_and_flags(include).map(|(_, flags)| flags.trim().to_owned())
+    embedded_hook(include).map(|(_, flags, _)| flags.trim().to_owned())
 }
 
-/// The `(exe, flags)` a generated include's hook line carries, with `flags`
-/// EXACTLY as rendered — leading space included — so [`unedited_generated_form`]
-/// can rebuild the text byte for byte. Every [`IncludeForm`]'s hook argument is
-/// read, whichever platform wrote it: the rebuild, not this parse, decides
-/// which form (if any) the file is.
-fn embedded_exe_and_flags(include: &str) -> Option<(String, String)> {
+/// The `(exe, flags, form)` a generated include's ProxyCommand hook line
+/// carries: `flags` EXACTLY as rendered — leading space included — so
+/// [`unedited_generated_form`] can rebuild the text byte for byte, and the
+/// [`IncludeForm`] whose hook argument the line ends with. Every form's is
+/// read, whichever platform wrote it. The form read here describes the hook
+/// LINE only: whether the whole file is that form, unedited, is the
+/// rebuild's question, not this parse's.
+fn embedded_hook(include: &str) -> Option<(String, String, IncludeForm)> {
     let line = include
         .lines()
         .find(|line| line.trim_start().starts_with("ProxyCommand \""))?;
     let open = line.find("ProxyCommand \"")? + "ProxyCommand \"".len();
     let close = open + line[open..].find('"')?;
     let tail = &line[close + 1..];
-    let rest = [IncludeForm::Unix, IncludeForm::Windows, IncludeForm::Legacy]
-        .into_iter()
-        .find_map(|form| tail.strip_suffix(form.host_arg())?.strip_suffix(" dial "))?;
-    Some((line[open..close].to_owned(), rest.to_owned()))
+    IncludeForm::ALL.into_iter().find_map(|form| {
+        let flags = tail.strip_suffix(form.host_arg())?.strip_suffix(" dial ")?;
+        Some((line[open..close].to_owned(), flags.to_owned(), form))
+    })
 }
 
 /// Does this file REPRODUCE from what we read out of it?
@@ -224,21 +226,24 @@ fn embedded_exe_and_flags(include: &str) -> Option<(String, String)> {
 /// notice, and is told it was updated. `None` for anything else. `on_windows`
 /// is passed IN (the `refuse_identity_agent_on_windows` idiom).
 fn unedited_generated_form(existing: &str, on_windows: bool) -> Option<IncludeForm> {
-    let (exe, flags) = embedded_exe_and_flags(existing)?;
+    let (exe, flags, _) = embedded_hook(existing)?;
     let door = embedded_identity_agent(existing);
     IncludeForm::recognized(on_windows)
-        .into_iter()
         .find(|&form| render_include_parts(&exe, &flags, door.as_deref(), form) == existing)
 }
 
-/// What a rewrite of a stale include says (after `warning: <path>`). Said
-/// whenever the file reproduced under a stale [`IncludeForm`]: by a plain
-/// `enable` for exactly the parts it writes, and beside the flag or door
-/// warning under `--force` for other ones. An include older than 0.27.0
-/// reproduces under no form this build knows, so `--force` replaces it under
-/// the neutral notice instead.
-const UPGRADED_NOTICE: &str = "was written by an earlier proxenos-ssh, in a form this build no \
-     longer writes, and has been updated";
+/// What a rewrite of a stale include says (after `warning: <path>`), naming
+/// the risk the update closed — the stale form's own
+/// [`IncludeForm::stale_reason`]. Said whenever the file reproduced under a
+/// stale form: by a plain `enable` for exactly the parts it writes, and
+/// beside the flag or door warning under `--force` for other ones. An
+/// include older than 0.27.0 reproduces under no form this build knows, so
+/// `--force` replaces it under the neutral notice instead.
+fn upgraded_notice(reason: &str) -> String {
+    format!(
+        "was written by an earlier proxenos-ssh, in a form in which {reason}; it has been updated"
+    )
+}
 
 /// The include `enable` writes, under `ssh_dir` — the ONE derivation `enable`
 /// writes to and `dial` checks.
@@ -246,23 +251,53 @@ pub fn include_path(ssh_dir: &Path) -> PathBuf {
     ssh_dir.join("config.d").join("proxenos")
 }
 
-/// The one stderr line `dial` prints when the include at `path` is one an
-/// earlier proxenos-ssh wrote, in a form this build no longer writes, or
-/// `None`. Best effort by design: an absent, unreadable, hand-edited, foreign
-/// or current include says nothing, and nothing here can fail a dial. A
-/// later template change gets this for free by marking its old form stale
-/// (see [`IncludeForm`]).
-pub fn stale_include_warning(path: &Path, on_windows: bool) -> Option<String> {
+/// The one stderr line `dial` prints when the include at `path` carries a
+/// ProxyCommand hook line in a form this build no longer writes, or `None`.
+///
+/// Judged from the hook LINE, not the whole file, so a hand-edited old
+/// include still warns; a missing, unreadable or current include, or one
+/// whose hook line this build cannot read, says nothing. Best effort by
+/// design: nothing here can fail a dial. `dial` cannot know whether the
+/// operator's ssh config still includes the file, so the line says "if".
+///
+/// The line names the exact command, with the daemon flags the hook line
+/// carries and `--identity-agent` when the file has a live `IdentityAgent`
+/// line (never on Windows, which refuses the flag). It adds `--force` unless
+/// a plain `enable` will update the file: the file must be, byte for byte,
+/// what an earlier build wrote for those parts ([`unedited_generated_form`])
+/// with the executable `current_exe` names. Under ssh that is the include's
+/// own executable, so the check matters for a `dial` run by hand; the
+/// command says a bare `proxenos-ssh`, whichever one PATH runs. The door
+/// `enable` would derive is not checked here either — it needs the daemon's
+/// socket path. Where the plain update cannot apply after all, `enable`
+/// refuses and names `--force` itself. A later template change gets this for
+/// free by giving its old form a [`IncludeForm::stale_reason`] — as long as
+/// that form's hook argument differs from every form this build writes, since
+/// the form is read from the hook line (pinned in
+/// `each_quoting_form_renders_its_own_hook_argument_and_match_line`).
+pub fn stale_include_warning(
+    path: &Path,
+    current_exe: Option<&Path>,
+    on_windows: bool,
+) -> Option<String> {
     let existing = std::fs::read_to_string(path).ok()?;
-    unedited_generated_form(&existing, on_windows)
-        .filter(|form| form.is_stale())
-        .map(|_| {
-            format!(
-                "proxenos-ssh: warning: {} was written by an earlier proxenos-ssh; re-run \
-                 `proxenos-ssh enable` (same flags) to update it",
-                path.display()
-            )
-        })
+    let (exe, flags, form) = embedded_hook(&existing)?;
+    form.stale_reason()?;
+    let door = embedded_identity_agent(&existing).is_some();
+    let identity_agent = if door && !on_windows {
+        " --identity-agent"
+    } else {
+        ""
+    };
+    let plain_update = unedited_generated_form(&existing, on_windows) == Some(form)
+        && current_exe.and_then(Path::to_str) == Some(exe.as_str())
+        && !(door && on_windows);
+    let force = if plain_update { "" } else { " --force" };
+    Some(format!(
+        "proxenos-ssh: warning: {} (if your ssh config includes it) was written by an earlier \
+         proxenos-ssh; re-run: proxenos-ssh{flags} enable{identity_agent}{force}",
+        path.display()
+    ))
 }
 
 /// The command that arms the host agent door — the daemon's own
@@ -412,8 +447,10 @@ fn is_door_socket_of(uid: u32, owner: u32, mode: u32) -> bool {
 
 /// Recognize the directive in OpenSSH's keyword syntax, including an
 /// operator's case, quoting or whitespace edit. Best effort by design: what
-/// decides whether the operator is TOLD is [`unedited_generated_form`]'s byte
-/// comparison, not this.
+/// decides whether `enable` gives the PRECISE warnings is
+/// [`unedited_generated_form`]'s byte comparison, not this; its other uses
+/// only shape hedged advice (`replaced_notice`'s list of live lines, `dial`'s
+/// suggested command via [`embedded_identity_agent`]).
 fn identity_agent_value(line: &str) -> Option<&str> {
     let (keyword, value) = keyword_and_value(line)?;
     // An EMPTY value is not a live setting: MEASURED, ssh refuses the whole
@@ -429,11 +466,13 @@ fn identity_agent_value(line: &str) -> Option<&str> {
 /// The door value a generated include's `IdentityAgent` line carries, best
 /// effort — `None` for no recognizable live line.
 ///
-/// Best effort is SAFE here because the only caller that acts on it is gated
-/// by [`unedited_generated_form`], which rebuilds the file from this value and
+/// Best effort is SAFE here because `enable` acts on it only behind
+/// [`unedited_generated_form`], which rebuilds the file from this value and
 /// compares bytes: a value read wrongly, or missed, fails that comparison and
-/// the neutral notice fires instead. This reader is never the thing that
-/// decides whether the operator is told.
+/// the neutral notice fires instead. `dial`'s [`stale_include_warning`] also
+/// reads it, to decide whether the suggested command carries
+/// `--identity-agent` (Unix) or `--force` (Windows) — a misread changes only
+/// the suggestion, and `enable` then judges the file by the byte comparison.
 fn embedded_identity_agent(include: &str) -> Option<String> {
     include.lines().map(str::trim).find_map(|line| {
         let value = identity_agent_value(line)?;
@@ -623,9 +662,13 @@ impl IncludeParts {
 /// The forms differ in how the hooks quote ssh's `%h` — and so which
 /// hostnames the Match line must keep away from them — and in one header
 /// paragraph. A later template change appends its old form as one more
-/// variant, lists it in [`IncludeForm::recognized`] and marks it in
-/// [`IncludeForm::is_stale`]; the plain-`enable` update, the precise `--force`
-/// warnings and `dial`'s stale-include warning then cover it for free.
+/// variant, adds it to [`IncludeForm::ALL`], and the exhaustive matches —
+/// [`IncludeForm::host_arg`], [`IncludeForm::stale_reason`] (the risk its
+/// update closes) and `render_include_parts` — make it decide the rest; the
+/// plain-`enable` update, the precise `--force` warnings and `dial`'s
+/// stale-include warning then cover it for free, provided its hook argument
+/// differs from every current form's (`dial` reads the form from the hook
+/// line).
 ///
 /// The trust boundary (operator ruling on PR #565): the Match line filters
 /// the name ssh is GIVEN — the command line, or `-o HostName=`. MEASURED:
@@ -680,12 +723,19 @@ enum IncludeForm {
     /// recognized, never written — `enable` updates a file that is exactly
     /// this render of what it would write, [`unedited_generated_form`]
     /// rebuilds with it so a forced regenerate over one is told precisely
-    /// what it changed, and `dial` warns while one is on disk. An older
-    /// release's include matches no form here.
+    /// what it changed, and `dial` warns while a hook line in this form is on
+    /// disk. An include from 0.26.0 or earlier reproduces under no form here,
+    /// but its hook line (` dial "%h"`) reads as this form, so `dial` warns
+    /// about it too (with `--force`).
     Legacy,
 }
 
 impl IncludeForm {
+    /// Every form, in ONE place: the hook-line reader, recognition and the
+    /// stale checks all iterate this. A new form goes here; the exhaustive
+    /// matches below make it decide the rest.
+    const ALL: [IncludeForm; 3] = [IncludeForm::Unix, IncludeForm::Windows, IncludeForm::Legacy];
+
     /// The form this build writes. Pure, with `cfg!(windows)` passed IN at
     /// the call site, so a table renders both arms on every lane.
     fn for_platform(on_windows: bool) -> Self {
@@ -697,17 +747,24 @@ impl IncludeForm {
     }
 
     /// Every form this build recognizes as one a proxenos-ssh wrote on this
-    /// platform: the form it writes first, then each stale one.
-    fn recognized(on_windows: bool) -> [Self; 2] {
-        [Self::for_platform(on_windows), IncludeForm::Legacy]
+    /// platform: the form it writes, and each stale one.
+    fn recognized(on_windows: bool) -> impl Iterator<Item = Self> {
+        let current = Self::for_platform(on_windows);
+        Self::ALL
+            .into_iter()
+            .filter(move |&form| form == current || form.stale_reason().is_some())
     }
 
-    /// A form this build recognizes but no longer writes. Exhaustive, so a
-    /// new form has to decide.
-    fn is_stale(self) -> bool {
+    /// For a form this build recognizes but no longer writes, the risk its
+    /// update closes, as `enable`'s notice names it; `None` for a form this
+    /// build writes. Exhaustive, so a new form has to decide.
+    fn stale_reason(self) -> Option<&'static str> {
         match self {
-            IncludeForm::Unix | IncludeForm::Windows => false,
-            IncludeForm::Legacy => true,
+            IncludeForm::Unix | IncludeForm::Windows => None,
+            IncludeForm::Legacy => Some(
+                "a HostName holding `\"` could break out of the hooks' `\"%h\"` — into the \
+                 shell on OpenSSH 8.5–9.8, or into extra arguments on Windows",
+            ),
         }
     }
 
@@ -749,8 +806,8 @@ const UNIX_QUOTING_NOTE: &str = "
 # is trusted like a ProxyCommand you wrote: under a `.mesh` alias the
 # first block matches the alias, so a HostName below reaches `%h`
 # unfiltered. An include proxenos-ssh 0.27.0-0.29.0 wrote double-quoted
-# `%h`, which a `\"` HostName broke out of on OpenSSH 8.5-9.8: re-run
-# `proxenos-ssh enable` (same install path, same flags) to upgrade it.";
+# `%h`, which a `\"` HostName broke out of on OpenSSH 8.5-9.8: `dial`
+# warns about one and prints the `proxenos-ssh enable` command to run.";
 const WINDOWS_QUOTING_NOTE: &str = "
 #
 # Quoting: Windows OpenSSH starts ProxyCommand directly, with no shell,
@@ -762,8 +819,8 @@ const WINDOWS_QUOTING_NOTE: &str = "
 # argument (refused) or loses its quotes, and after `--` it is never read
 # as an option such as `--pipe` (measured). A HostName line in your own
 # ssh config is trusted like a ProxyCommand you wrote. An include
-# proxenos-ssh 0.27.0-0.29.0 wrote had no `--`: re-run `proxenos-ssh
-# enable` (same install path, same flags) to upgrade it.";
+# proxenos-ssh 0.27.0-0.29.0 wrote had no `--`: `dial` warns about one
+# and prints the `proxenos-ssh enable` command to run.";
 
 /// The include's text from already-validated parts. Split out so
 /// [`unedited_generated_form`] can rebuild a file from what it read and compare
@@ -1050,23 +1107,29 @@ pub fn enable(
     // failed `enable` must not tell the operator their `IdentityAgent` line is
     // gone when the file on disk still carries it.
     let mut changes: Vec<String> = Vec::new();
-    let (include, write_include) = match include_existing.as_deref() {
-        Some(existing) if existing == golden => (Outcome::Unchanged, false),
-        // The one content change a plain `enable` makes: the include an
-        // earlier proxenos-ssh wrote for EXACTLY this exe, these flags and
-        // this door, in a stale form (rendered only once the golden arm has
-        // missed). Nothing the operator chose differs — the bytes say so — so
-        // the update needs no `--force`, and re-running `enable` is the whole
-        // remedy. Any other difference, a hand edit included, still refuses.
-        Some(existing)
-            if IncludeForm::recognized(cfg!(windows))
+    // The one content change a plain `enable` makes: the include an earlier
+    // proxenos-ssh wrote for EXACTLY this exe, these flags and this door, in a
+    // stale form (rendered only once the golden comparison has missed).
+    // Nothing the operator chose differs — the bytes say so — so the update
+    // needs no `--force`, and re-running `enable` is the whole remedy. Any
+    // other difference, a hand edit included, still refuses below.
+    let stale_form = include_existing
+        .as_deref()
+        .filter(|existing| *existing != golden)
+        .and_then(|existing| {
+            IncludeForm::ALL
                 .into_iter()
-                .any(|form| form.is_stale() && existing == parts.render(form)) =>
-        {
-            changes.push(UPGRADED_NOTICE.to_owned());
+                .find(|&form| form.stale_reason().is_some() && existing == parts.render(form))
+        });
+    let (include, write_include) = match (include_existing.as_deref(), stale_form) {
+        (Some(existing), _) if existing == golden => (Outcome::Unchanged, false),
+        (Some(_), Some(form)) => {
+            if let Some(reason) = form.stale_reason() {
+                changes.push(upgraded_notice(reason));
+            }
             (Outcome::Wrote, true)
         }
-        Some(_) if !force => bail!(
+        (Some(_), None) if !force => bail!(
             "{} exists with different content; re-run with --force to overwrite it",
             include_path.display()
         ),
@@ -1076,15 +1139,15 @@ pub fn enable(
         // every later dial looks for proxd at the default state dir and
         // refuses `unavailable`. The header's "regenerate with the SAME flags"
         // is prose the operator has to have read; this is the mechanism.
-        Some(existing) => {
+        (Some(existing), None) => {
             let wrote_flags = parts.flags.trim();
             let wrote_door = parts.door.as_deref();
             if let Some(form) = unedited_generated_form(existing, cfg!(windows)) {
                 // One of ours, rebuilt byte for byte from its own contents —
                 // so every value below was read correctly and the precise
                 // warnings mean what they say.
-                if form.is_stale() {
-                    changes.push(UPGRADED_NOTICE.to_owned());
+                if let Some(reason) = form.stale_reason() {
+                    changes.push(upgraded_notice(reason));
                 }
                 if let Some(before) = embedded_flags(existing)
                     && before != wrote_flags
@@ -1112,7 +1175,7 @@ pub fn enable(
             }
             (Outcome::Wrote, true)
         }
-        None => (Outcome::Wrote, true),
+        (None, _) => (Outcome::Wrote, true),
     };
 
     // Preflight BOTH final files before the first mutation. In particular, a
@@ -1352,6 +1415,28 @@ mod tests {
     fn each_quoting_form_renders_its_own_hook_argument_and_match_line() {
         assert_eq!(IncludeForm::for_platform(false), IncludeForm::Unix);
         assert_eq!(IncludeForm::for_platform(true), IncludeForm::Windows);
+        // Each platform recognizes the form it writes and the stale one, and
+        // only the form no build writes is stale, naming the risk it closed.
+        assert_eq!(
+            IncludeForm::recognized(false).collect::<Vec<_>>(),
+            [IncludeForm::Unix, IncludeForm::Legacy]
+        );
+        assert_eq!(
+            IncludeForm::recognized(true).collect::<Vec<_>>(),
+            [IncludeForm::Windows, IncludeForm::Legacy]
+        );
+        for form in IncludeForm::ALL {
+            assert_eq!(
+                form.stale_reason().is_some(),
+                form == IncludeForm::Legacy,
+                "{form:?}"
+            );
+        }
+        assert!(
+            IncludeForm::Legacy
+                .stale_reason()
+                .is_some_and(|reason| reason.contains("could break out of")),
+        );
         // (form, hook argument, Match patterns, a phrase of its paragraph)
         let rows = [
             (
@@ -1373,6 +1458,24 @@ mod tests {
                 "takes this route. OpenSSH runs\n# ProxyCommand through `$SHELL -c`",
             ),
         ];
+        assert_eq!(rows.map(|row| row.0), IncludeForm::ALL, "one row per form");
+        // `dial`'s stale-include warning reads the form from the hook line, so
+        // no stale form may share its hook argument with a current one.
+        for stale in IncludeForm::ALL
+            .into_iter()
+            .filter(|f| f.stale_reason().is_some())
+        {
+            for current in IncludeForm::ALL
+                .into_iter()
+                .filter(|f| f.stale_reason().is_none())
+            {
+                assert_ne!(
+                    stale.host_arg(),
+                    current.host_arg(),
+                    "{stale:?} vs {current:?}"
+                );
+            }
+        }
         let mut skeletons = Vec::new();
         for (form, arg, hosts, phrase) in rows {
             let text = render_include_parts(EXE, "", None, form);
@@ -1950,8 +2053,8 @@ mod tests {
         }
     }
 
-    /// The recognition test, which is what decides whether the operator is
-    /// told anything: a file REPRODUCES from its own contents, or it does not.
+    /// The recognition test, which is what decides whether `enable` tells the
+    /// operator anything: a file REPRODUCES from its own contents, or it does not.
     ///
     /// Four review rounds found four directive spellings OpenSSH accepts and
     /// this tool did not — a quoted keyword, a leading `=`, single quotes, an
