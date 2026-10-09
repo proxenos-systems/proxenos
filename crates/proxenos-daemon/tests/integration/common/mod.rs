@@ -92,6 +92,22 @@ pub async fn serial_guard() -> tokio::sync::SemaphorePermit<'static> {
 // Live `proxd` harness
 // =============================================================================
 
+/// The session-bus address to hand a spawned `proxd`, when the caller's own
+/// would be lost to the per-test `XDG_RUNTIME_DIR` (see `spawn_on`). The
+/// rootless cgroup driver (libcgroups' systemd manager) reads
+/// `DBUS_SESSION_BUS_ADDRESS` when it is set and otherwise looks for
+/// `$XDG_RUNTIME_DIR/bus`, which the override moves into the tempdir. A host
+/// that exports the variable (the CI guests' runner unit) needs nothing; a
+/// host with only the socket (GitHub's hosted runner) gets its address
+/// spelled out. `None` when there is nothing to carry.
+fn session_bus_address() -> Option<String> {
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+        return None; // inherited unchanged
+    }
+    let bus = Path::new(&std::env::var_os("XDG_RUNTIME_DIR")?).join("bus");
+    bus.exists().then(|| format!("unix:path={}", bus.display()))
+}
+
 /// A spawned `proxd` subprocess plus a connected client. `Drop` SIGKILLs the
 /// daemon so a panicking test never leaks it.
 pub struct LiveDaemon {
@@ -183,11 +199,14 @@ impl LiveDaemon {
             // any host where XDG_RUNTIME_DIR is set (this devbox + the GitHub
             // ubuntu-latest runner — the original incomplete fix isolated only
             // TMPDIR and flaked hard under nextest's concurrent daemon spawns).
-            // DBUS_SESSION_BUS_ADDRESS is left untouched, so the rootless
-            // systemd-user bus stays reachable for container creates. The
-            // discovery file keeps client wiring transparent.
+            // The rootless systemd-user bus stays reachable for container
+            // creates: an inherited DBUS_SESSION_BUS_ADDRESS passes through, and
+            // without one the caller's `$XDG_RUNTIME_DIR/bus` is spelled out
+            // (`session_bus_address`). The discovery file keeps client wiring
+            // transparent.
             .env("TMPDIR", state_dir.path())
             .env("XDG_RUNTIME_DIR", state_dir.path())
+            .envs(session_bus_address().map(|a| ("DBUS_SESSION_BUS_ADDRESS", a)))
             .envs(extra_env.iter().copied())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -278,9 +297,10 @@ impl LiveDaemon {
             // fires, but no backend is registered yet, so it is a no-op.
             .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
             // Socket isolation (TMPDIR + the higher-precedence XDG_RUNTIME_DIR)
-            // — see spawn_with_probe_interval.
+            // and the session bus carried past it — see spawn_on.
             .env("TMPDIR", self.state_dir.path())
             .env("XDG_RUNTIME_DIR", self.state_dir.path())
+            .envs(session_bus_address().map(|a| ("DBUS_SESSION_BUS_ADDRESS", a)))
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()
