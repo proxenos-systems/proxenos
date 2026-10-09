@@ -94,12 +94,13 @@ pub struct TaskBaseline(usize);
 
 /// Sampling period of the settle wait.
 const SETTLE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
-/// Consecutive equal samples that count as settled: four samples span 75 ms
-/// of quiet, against return tasks that finish in well under a millisecond.
+/// Consecutive samples at the minimum that end the wait early: four samples
+/// span 75 ms or more of quiet, against return tasks that finish in about a
+/// millisecond or less.
 const SETTLE_SAMPLES: u32 = 4;
-/// Upper bound on the settle wait. A count that has not settled by then is
-/// captured at the lowest value seen, the strictest baseline the window
-/// offers.
+/// Upper bound on the settle wait. The capture is the lowest count seen
+/// either way; the bound only stops a count that never holds at its minimum
+/// for [`SETTLE_SAMPLES`] samples in a row.
 const SETTLE_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn alive_tasks() -> usize {
@@ -111,37 +112,43 @@ fn alive_tasks() -> usize {
 impl TaskBaseline {
     /// Capture the settled count BEFORE the sandbox is created.
     ///
-    /// Samples every [`SETTLE_INTERVAL`] and returns the first count that
-    /// holds for [`SETTLE_SAMPLES`] samples in a row: the latest level, not
-    /// the lowest. A return task that drains settles at the lower count; a
-    /// long-lived rig task that starts inside the window settles at the
-    /// higher one, and belongs in the baseline. If no level holds by
-    /// [`SETTLE_BOUND`], the lowest count seen is returned instead, the
-    /// strictest baseline the window offers.
+    /// Samples every [`SETTLE_INTERVAL`] and returns the lowest count seen,
+    /// once the count has held at that minimum for [`SETTLE_SAMPLES`]
+    /// samples in a row, or at [`SETTLE_BOUND`]. It always returns the
+    /// minimum.
+    ///
+    /// The rig must be fully built and quiescent before `capture`, with
+    /// nothing but return tasks in flight, so that tasks only DRAIN during the
+    /// window. The minimum is strict on purpose. A task that starts inside the
+    /// window cannot lift the baseline above the count at the window's start,
+    /// where a rule that kept a later, higher level would count it. So a
+    /// long-lived one, a test bug, fails `assert_returned` loudly instead of
+    /// joining the baseline, and a finite one cannot hand its slot to a
+    /// leaked task once it ends. A task already in flight at capture is
+    /// excluded only if it ends before the count holds still (75 ms or more);
+    /// one that outlives that is counted, which the quiescence requirement
+    /// rules out.
     ///
     /// Needs a real-time runtime (no `start_paused`): the window exists to
     /// give in-flight tasks wall-clock time to finish, and a paused clock
     /// auto-advances through the sleeps without giving them any.
     pub async fn capture() -> Self {
         let deadline = std::time::Instant::now() + SETTLE_BOUND;
-        let mut level = alive_tasks();
-        let mut lowest = level;
+        let mut lowest = alive_tasks();
         let mut held = 1;
-        while held < SETTLE_SAMPLES {
-            if std::time::Instant::now() >= deadline {
-                return Self(lowest);
-            }
+        while held < SETTLE_SAMPLES && std::time::Instant::now() < deadline {
             tokio::time::sleep(SETTLE_INTERVAL).await;
             let now = alive_tasks();
-            lowest = lowest.min(now);
-            if now == level {
+            if now < lowest {
+                lowest = now;
+                held = 1;
+            } else if now == lowest {
                 held += 1;
             } else {
-                level = now;
-                held = 1;
+                held = 0;
             }
         }
-        Self(level)
+        Self(lowest)
     }
 
     /// After `destroy`, wait (bounded) for the count to return to the baseline.
@@ -151,6 +158,11 @@ impl TaskBaseline {
     /// the call. The rig's long-lived tasks (its sqlite pool's) are inside the
     /// baseline; a pool the test opens after `capture` is not, so read rows
     /// through the rig's pool.
+    ///
+    /// It returns on the first sample at or below the baseline. A leak could
+    /// pass only if a task counted in the baseline ended after capture,
+    /// freeing the slot the leaked task holds; a quiescent rig's baseline (see
+    /// [`Self::capture`]) holds only long-lived tasks, none of which end.
     pub async fn assert_returned(self, who: &str) {
         for _ in 0..200 {
             if alive_tasks() <= self.0 {
@@ -174,26 +186,27 @@ impl TaskBaseline {
 }
 
 /// The settle keeps a pool's return task out of the baseline. Read right after
-/// a database write, an unsettled count includes it, and the native_linux arm
-/// failed on hosted CI when a capture missed it and a later pool added one.
-/// Hermetic (a pool, no sandbox), so it runs in every lane, unlike the four
-/// backend arms.
+/// a database write, an unsettled count usually includes it, and the
+/// native_linux arm failed on hosted CI when a capture missed it and a later
+/// pool added one. Hermetic (a pool, no sandbox), so it runs in every lane,
+/// unlike the four backend arms.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capture_settles_past_a_pool_return_task() {
     let tmp = tempfile::TempDir::new().unwrap();
     let store = proxenos_store::Store::open(tmp.path()).await.unwrap();
-    // Let the open-time return tasks drain: what stays is the pool's
-    // maintenance task.
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    let floor = alive_tasks();
+    // Let the open-time return tasks drain across a 200 ms quiet window: what
+    // stays is the pool's maintenance task. The reference is the minimum of
+    // samples taken every 25 ms across that window, not one read.
+    let mut floor = alive_tasks();
+    for _ in 0..8 {
+        tokio::time::sleep(SETTLE_INTERVAL).await;
+        floor = floor.min(alive_tasks());
+    }
     // Releasing the connection spawns a return task; capture right behind it.
     sqlx::query("SELECT 1").execute(store.pool()).await.unwrap();
     let baseline = TaskBaseline::capture().await;
-    // `<=`, not `==`: `floor` is a single unsettled read, and the defect this
-    // pins is a capture ABOVE it (the return task counted).
-    assert!(
-        baseline.0 <= floor,
-        "capture must settle past the pool's return task (baseline {}, long-lived floor {floor})",
-        baseline.0
+    assert_eq!(
+        baseline.0, floor,
+        "capture must settle past the pool's return task to the long-lived floor"
     );
 }

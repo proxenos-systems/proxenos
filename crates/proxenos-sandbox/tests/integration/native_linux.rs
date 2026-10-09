@@ -524,7 +524,11 @@ async fn create_destroy_round_trip() {
         .unwrap();
 
     // Read back the persisted record, through the rig's own pool (a second
-    // pool would add a task the baseline below does not hold).
+    // pool would add a task the baseline below does not hold). Nothing checks
+    // the rule statically, and nothing needs to: because the baseline is
+    // settled, a stray `Store::open` whose pool is still held at the check
+    // fails this test on every run where it executes, so its author finds it
+    // at once.
     let store = SandboxStore::new(harness.pool.clone());
     let record = store.get_sandbox(sandbox.id).await.unwrap().unwrap();
     assert!(
