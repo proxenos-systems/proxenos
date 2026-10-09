@@ -38,3 +38,15 @@ location = "docker.io"
 location = "ghcr.io/proxenos-systems/mirror"
 TOML
 echo "podman: docker.io pulls try ghcr.io/proxenos-systems/mirror first (${conf})"
+
+# podman's own reading of it, so the job log shows the drop-in was parsed, not
+# just written. A normal pull log cannot show it: "Trying to pull" names the
+# image, and the mirror attempts inside a pull are logged only at debug level
+# (mirror-images.yml proves the serving end that way). A warning, not a
+# failure: the builds still work through Docker Hub without it.
+parsed=$(podman info --format json | jq -c '.registries["docker.io"] // empty')
+echo "podman's docker.io registry: ${parsed:-<none>}"
+case "$parsed" in
+    *'"ghcr.io/proxenos-systems/mirror"'*) ;;
+    *) echo "::warning::podman did not load the GHCR mirror for docker.io; this job pulls from Docker Hub" ;;
+esac

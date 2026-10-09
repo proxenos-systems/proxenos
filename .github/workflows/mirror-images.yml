@@ -62,3 +62,31 @@ jobs:
         run: printf '%s' "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Mirror the digest-pinned base images
         run: scripts/mirror-images.sh
+      # The end-to-end check, the way a consuming job pulls: anonymously,
+      # through the drop-in. podman logs which source it tried only at debug
+      # level ("Trying to access ..."), so a pull that needed Docker Hub after
+      # the mirror shows as an access to docker.io here, and fails the step.
+      - name: Prove podman is served from the mirror
+        run: |
+          podman logout --all >/dev/null 2>&1 || true
+          scripts/ci-registry-mirror.sh
+          failed=0
+          for src in $(scripts/mirror-images.sh --list | awk '{print $1}' | sed 's|^docker://||'); do
+            log=$(podman --log-level=debug pull --quiet "$src" 2>&1) || { echo "::error::podman could not pull ${src}"; failed=1; continue; }
+            # Both lines are containers/image's own wording (docker_image_src.go);
+            # podman's logrus output escapes the inner quotes, so \" or ".
+            # Requiring the mirror line too keeps a changed wording from
+            # passing this as "never touched Docker Hub".
+            if ! printf '%s\n' "$log" | grep -qE 'Trying to access \\?"ghcr\.io/proxenos-systems/mirror/'; then
+              echo "::error::${src}: no mirror access in podman's debug log; the drop-in was not used, or the log wording changed"
+              failed=1
+            elif printf '%s\n' "$log" | grep -qE 'Trying to access \\?"docker\.io/'; then
+              echo "::error::${src} came from Docker Hub, not the mirror:"
+              printf '%s\n' "$log" | grep -E 'Trying to access|Accessing .* failed' | head -4
+              failed=1
+            else
+              echo "served by the mirror: ${src}"
+            fi
+            podman rmi --force "$src" >/dev/null 2>&1 || true
+          done
+          exit "$failed"
