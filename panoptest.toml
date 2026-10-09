@@ -71,6 +71,13 @@ expect = "pass"
 timeout = "2m"
 description = "tools/review/threads.sh lists only the review bot's threads (another author's and a deleted author's left out) with the finding marker or `-`, path:line (`~` and the original line when outdated), open/resolved, replies, a quoted backslash as written, and the totals, and fails (never \"0 threads\") when the thread read fails; reply posts \"**Fixed in `<sha7>`.**\" / \"**Not changed.**\" and resolves, by comment id or thread id, while --pending posts and leaves the thread open, and refuses an unknown id, another author's thread, no text or --fixed without a sha, posting nothing; close-round exits 2 naming each finding of the run with no reply (resolved without one included) or when no thread carries the run's marker (unless --legacy, in any position), exits 1 with no status comment, and otherwise minimizes the bot's status comment of exactly that run (not run 770's, not a human's quoting the link) and the given summary ids; unminimize; usage errors; with a mocked gh that refuses any other call"
 
+[suite.yield-table]
+cmd = ["tools/review/test-yield.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "tools/review/yield.sh prints one Markdown row per review run from the bot's status comments across pages (run id, when, kind — whole PR, commits since, or a delta that fell back — range, model, effort, certified / incomplete / did not complete, inline and listed counts, `-` for what report.py's early failure line does not carry), leaves out the /review help reply, a human quoting a status line and a bot comment that is not a status, counts each run's marked threads with a reply and resolved (`-` without markers; a pre-marker thread counts for no run), then each PR's rounds by state, a PR with no runs included; a failed comment or thread read prints no table; usage errors; with a mocked gh that refuses any other call"
+
 [suite.selfhost-latest-table]
 cmd = ["tools/selfhost/test-selfhost-latest.sh"]
 parser = "generic"
