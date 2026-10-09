@@ -62,7 +62,10 @@ Then `git add -u` plus `git add <path>` for each kept new file, by name
 **3. Gate.** `scripts/gate.sh fast`, or the affected crate's full nextest run
 for a Rust change (never `--lib` alone); for tools and docs, the affected
 panoptest suites (`start_run` with `root` = this worktree) and
-`node tools/tracker/tracker.mjs lint` when docs or CLAUDE.md changed. A red
+`node tools/tracker/tracker.mjs lint` when docs or CLAUDE.md changed;
+`python3 .codex/hooks/test_pre_tool_use.py` when a skill is added or renamed
+(each needs its `.agents/skills/` link, and `agents/openai.yaml` when it sets
+`disable-model-invocation`; ci.yml's `agent-hooks` lane runs it). A red
 gate is fixed, the fix staged (`git add -u`, new files by name) and the gate
 re-run before step 4: the pre-check and the commit read the index, not the
 working tree.
