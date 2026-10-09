@@ -1,0 +1,107 @@
+---
+name: review-round
+description: The local review round before EVERY push — a medium --fix fixer pass, its diff read hunk by hunk, the gate, then a fresh read-only pre-check with the severity floor and one rule-level lens; then the PR's thread lifecycle (threads.sh reply, close-round).
+argument-hint: [lens]
+disable-model-invocation: true
+---
+Run one local review round in the worktree, before a push. The process page is
+`docs/build/review-process.md`; the design is `.claude/plan-review-process.md`
+item 5. `$ARGUMENTS`, if given, is this round's lens (step 4).
+
+## The round
+
+**0. Base.** The round reviews COMMITTED work: commit the round's change
+first (message shown to the operator first, as always), so the fixer's edits
+are exactly `git diff`. Then fix the range by sha, never by name:
+```
+git fetch origin
+UP=$(git rev-parse '@{upstream}' 2>/dev/null || true)
+MB=$(git merge-base origin/main HEAD)
+if [ -n "$UP" ] && git merge-base --is-ancestor "$MB" "$UP"; then BASE=$UP; else BASE=$MB; fi
+git diff --stat "$BASE"...HEAD    # the round's files
+```
+A fix round starts at what this branch last pushed (`@{upstream}`). Before the
+first push, or after main was merged or rebased in since the last push, it is
+the whole PR against `origin/main`: a range from the last push would carry
+main's own changes into the review, and `--fix` would edit other PRs' code.
+Note the round number (1 or 2).
+
+**1. Fixer.** Invoke the `code-review` skill with `medium --fix <BASE>...HEAD`
+(the sha spelled out: it reads a target as a range only when both ends are
+plain refs, and `@{upstream}` is not one). With no target it picks the range itself —
+`@{upstream}...HEAD`, else `main...HEAD` (a stale local `main` drags in other
+people's commits, and `--fix` edits them) or `HEAD~1` (the last commit only)
+— measured from CLI 2.1.296's recipe text. Its report must name the files of
+step 0's `--stat`; an empty or different file list is a void round, not a
+clean one. Never `high` (its recipe targets at least 5 findings) or `low` (it
+targets min(files, 4)): `--fix` applies whatever survives, so either writes
+padded findings into the commit. `medium` is the precision recipe with a
+verify vote. On top of the skill's own skip rule (it skips a fix that would
+change intended behaviour, reach well outside the diff, or that it judges
+false):
+- a super-minor (wording, line width, comment polish that changes no
+  behaviour) is dropped — not fixed, not tracked;
+- no whole-file reflow, ever: only changed lines; never touch `>` or header
+  lines;
+- a MAJOR (behaviour, security, documented contract) the fixer skipped becomes
+  a **ruling line** for the operator — `MAJOR <path:line>: <finding> — skipped
+  because <reason>` — never an edit you improvise.
+
+**2. Read the fixer's diff.** `git diff` (the fixer's edits), hunk by hunk.
+Revert, with Edit, every hunk that is polish-only or reaches past the finding
+it answers. Keep a one-line note per hunk: kept / reverted and why. Then
+`git add -A`; the kept hunks stay staged until step 5.
+
+**3. Gate.** `scripts/gate.sh fast`, or the affected crate's full nextest run
+for a Rust change (never `--lib` alone); for tools and docs, the affected
+panoptest suites (`start_run` with `root` = this worktree) and
+`node tools/tracker/tracker.mjs lint` when docs or CLAUDE.md changed. A red
+gate is fixed before step 4.
+
+**4. Pre-check.** Launch a FRESH subagent (Agent tool, `subagent_type: "Plan"`,
+which has no Edit or Write tool, and the prompt forbids edits; `model:
+"opus"`) with `precheck-prompt.md` from this
+directory, its placeholders filled: `git diff --cached <BASE>` as the diff
+command (the round's commits plus the kept fixer hunks, sha spelled out) and
+exactly ONE lens. The lens is `$ARGUMENTS` when given; otherwise
+write one yourself for this change (the rule most at risk: an operator rule,
+a CLAUDE.md invariant or a memory rule) and name it in the report.
+- Empty result → the round is clean.
+- A MAJOR → STOP. The loop ends; the finding goes to the operator.
+- Minors at or above the floor → fix them, then back to step 1 for round 2.
+  After round 2, whatever remains goes to the operator; there is no round 3.
+
+**5. Report**, in a few lines: the range, the fixer's findings (applied /
+kept / reverted / skipped), the gate result, the pre-check verdict and its
+lens, and any ruling lines. Then commit the kept hunks (message shown to the
+operator first; minors grouped in one commit) and push under the session's
+own rules.
+
+## After the push: the PR's review and its threads
+
+- At PR open, the default is `/review medium` — `high` only for a risky PR
+  (security, CI secrets, normative specs): it pads, so it runs only where a
+  person triages its findings and nothing applies them. **Ask the operator before posting
+  any `/review`.**
+- After a `/review`, the fix round is this skill again, then the push, then a
+  reply on EVERY finding, written against the pushed diff
+  (`tools/review/threads.sh list <pr>` first: `~` marks an outdated anchor;
+  the thread keeps its id):
+  - `threads.sh reply <pr> <id> --fixed <sha> "<what changed + the proof>"`
+  - `threads.sh reply <pr> <id> --not-changed "<why>"` (resolves too)
+  - `threads.sh reply <pr> <id> --pending "<the question>"` (left open: awaiting
+    the operator's ruling)
+  - findings listed only in the status comment: ONE PR comment indexing
+    finding → outcome; its id goes to `close-round`.
+  - then `threads.sh close-round <pr> <run-id> [<summary-comment-id>]`, which
+    refuses while a marked finding has no reply. A run from before
+    `report.py`'s markers needs `--legacy`, which checks nothing — say so.
+- Replies post under the operator's account: only on the PR this session was
+  asked to work on, never as a backfill (#565, #566).
+- Cap: the first pass + ONE `delta` (`/review delta medium`); a further `delta`
+  only when that one found a MAJOR. Past the cap this round's pre-check
+  replaces review. A `delta` after an "incomplete" run fails: check that run's
+  commands first (a compound `git show … && git diff …` or a path-limited diff
+  is a false incomplete), then re-run the whole PR.
+- `tools/review/yield.sh <pr>` prints the PR's rounds for its body or a yield
+  file.
