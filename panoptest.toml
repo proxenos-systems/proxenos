@@ -57,6 +57,13 @@ expect = "pass"
 timeout = "2m"
 description = "watch-pr-checks.sh calls a head green only once every pull_request run for it has completed (never on the lanes seen so far), and counts cancel and an unknown bucket as failures, and reports a new comment from each of the three sources (top-level, inline review comment, review body), with a mocked gh"
 
+[suite.enqueue-table]
+cmd = ["tools/fleet/test-enqueue.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "enqueue.sh exits 2 without a --head of 12 to 40 hex digits (upper case accepted), on a non-canonical PR number (01 would dodge the already-queued match) or a non-positive ENQUEUE_POLL_SECS, and on a PR read, a non-40-hex head or a queue read that fails, enqueueing nothing; refuses a closed, draft, non-main, non-MERGEABLE (UNKNOWN with a hint) or non-CLEAN PR, a head that does not start with --head, and a PR already queued; otherwise sends GitHub the FULL head as expectedHeadOid with the PR's node id, and a failed call says only that it failed; --watch sleeps ENQUEUE_POLL_SECS (default 60), prints only changes and exits 0 on MERGED, 1 on CLOSED or on two sweeps in a row OPEN and out of the queue (a lagging MERGED or a late entry is not an ejection), and 2 on three failed queue or PR-state reads (an empty state is a failed read), with a mocked gh and sleep"
+
 [suite.selfhost-latest-table]
 cmd = ["tools/selfhost/test-selfhost-latest.sh"]
 parser = "generic"

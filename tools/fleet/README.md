@@ -270,6 +270,44 @@ seam in place of `remote-gate` (`WAVE_PREVIEW_WORKTREE` pins the worktree path).
 
 The pins and run details are in this paragraph's commit.
 
+## enqueue.sh — put a green PR into main's merge queue
+
+`main` merges only through the merge queue (ruleset 24759463), and `gh pr
+merge` cannot enqueue there: it sends `enablePullRequestAutoMerge`, which is
+refused while auto-merge is off. `enqueue.sh` makes the GraphQL
+`enqueuePullRequest` call instead, always with the PR's full head as
+`expectedHeadOid`.
+
+```sh
+tools/fleet/enqueue.sh <pr> --head SHA [--watch]
+tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f --watch   # the approved head; wait for the merge
+```
+
+- It prints the PR's number, title and full head, then refuses (exit 1)
+  unless the PR is OPEN, not a draft, based on `main`, MERGEABLE and CLEAN
+  (the required checks green), and not already in the queue.
+- `--head` is REQUIRED, with no opt-out: the approved SHA, full or at least
+  12 hex digits (7 is short enough for someone who can push to the branch to
+  grind a matching commit). A current head that does not start with it is
+  refused. GitHub always gets all 40 characters, so it refuses the enqueue
+  itself if a push lands between the read and the call. A failed enqueue call
+  says only that it failed: a refusal and a lost response look alike, and
+  re-running is safe because a PR that did get queued is then refused.
+- An enqueue is not a merge: keep the branch until the PR shows MERGED,
+  because an ejected PR still needs it. A queued branch cannot be pushed
+  (GH006); dequeue it first (`dequeuePullRequest`).
+- `--watch` polls every `ENQUEUE_POLL_SECS` (default 60) and prints a line
+  when the PR state, the queue entries (`#N:position:state`) or the PR's newest
+  `merge_group` run changes. Exit 0 on MERGED; 1 when the PR is CLOSED, or OPEN
+  and out of the queue on two sweeps in a row ("ejected?" — the PR's timeline
+  says why). Exit 2 after three failed reads in a row, or on usage (no
+  `--head`, a PR number that is not canonical digits, an `ENQUEUE_POLL_SECS`
+  that is not a positive integer) or a failed read before the enqueue.
+
+It never dequeues, merges, pushes or comments. `tools/fleet/test-enqueue.sh` is
+the hermetic table (panoptest `enqueue-table`): a mocked `gh` that records the
+id and oid it was sent and fails loudly on any other call.
+
 ## scan-ssh-exposure.sh — the fleet's ssh-exposure picture (G2)
 
 gortyn/2.3 P2-14. For every seat: is its sshd reachable from OFF the box, and

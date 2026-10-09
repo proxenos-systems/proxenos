@@ -343,7 +343,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - A parallel batch follows [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md):
   fan out to author, integrate into ONE branch; `main` still moves once.
 - **`main` merges through the merge queue** (ruleset 24759463): enqueue a
-  green head via GraphQL `enqueuePullRequest` + `expectedHeadOid` (`gh pr merge`
+  green head with `tools/fleet/enqueue.sh <pr> --head <sha>` (`gh pr merge`
   cannot); a queued branch cannot be pushed; rollback = dequeue all + ruleset
   `disabled` (followups §"Merge queue on `main`").
 - **A numbered normative item does not close without a per-item close-text
