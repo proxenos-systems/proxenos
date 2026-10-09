@@ -24,10 +24,10 @@ it, and what to check when something queues.
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 
 Every lever but `linux`'s is an instant, deploy-free rollback: unset the
-variable and the lane is hosted again on the next run. `linux`'s is not until
-#563 and #565 both land: on `main` its hosted lane fails five tests (Measured
-baselines below), and classic protection requires `linux`. The levers are
-independent.
+variable and the lane is hosted again on the next run. `linux`'s is not: on
+`main` its hosted lane fails five tests, which #563 and #565 fix, and a sixth
+is open (Measured baselines below), and classic protection requires `linux`.
+The levers are independent.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
@@ -143,10 +143,11 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
     real bug. OpenSSH 8.5–9.8 ignore the include's `!*\"*` exclusion (#565).
   Measured on hosted with the fixes (2026-10-09): #563's run `37892528548`
   (attempt 2) fails only the OpenSSH test, and #565's run `37895538189`
-  passes it and fails the other four, so the failover goes green once both
-  land. A sixth, `native_linux::create_destroy_round_trip` ("1 task(s)
-  outlived destroy"), failed both tries on #565's hosted run alone (11 s
-  against 3.5–7 s passing on #563's and #551's); it is open.
+  passes it and fails the other four, so the five pass once both land. The
+  failover is still not proven green: a sixth,
+  `native_linux::create_destroy_round_trip` ("1 task(s) outlived destroy"),
+  failed both tries on #565's hosted run alone (11 s against 3.5–7 s passing
+  on #563's and #551's), and it is open.
 
 ## Adding a box (the shape to follow)
 

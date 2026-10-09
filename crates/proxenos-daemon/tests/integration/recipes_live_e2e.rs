@@ -57,9 +57,9 @@ async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
         return Ok(());
     }
     if locate_test_client_bin().is_none() {
-        eprintln!(
-            "skipping live_recipe_launch_exec_driver_keeps_one_session: proxenos-test-client \
-             binary not found beside proxd (build it first)"
+        defer_live_sandbox(
+            "live_recipe_launch_exec_driver_keeps_one_session",
+            "proxenos-test-client binary not found beside proxd (build it first)",
         );
         return Ok(());
     }

@@ -770,11 +770,11 @@ pub fn live_pty_skip_reason() -> Option<&'static str> {
 /// The base-image / cgroups / systemd availability is probed by the first live
 /// create instead (`create_live` / `recipe_launch_or_skip` self-skip on a
 /// failed create). Shared by the sandbox, recipe and gortyn/3.2 G1 live suites.
-#[cfg(target_os = "linux")]
 ///
 /// Not a pure predicate: under `PROXENOS_REQUIRE_LIVE_SANDBOX` a missing
 /// prerequisite fails the calling test (`require_live_sandbox`), and the
 /// panic points at the caller's line.
+#[cfg(target_os = "linux")]
 #[track_caller]
 pub fn kernel_skip_reason() -> Option<&'static str> {
     let f = proxenos_sandbox::backend::kernel_features::KernelFeatures::probe();
@@ -1146,6 +1146,7 @@ pub async fn create_live(
     env: Vec<sbx::EnvEntryProto>,
     limits: sbx::ResourceLimitsProto,
     name_hint: &str,
+    test_name: &str,
 ) -> Result<Option<(String, String)>> {
     let spec = sbx::SandboxSpecProto {
         kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
@@ -1165,7 +1166,7 @@ pub async fn create_live(
         Ok(c) => c,
         Err(e) => {
             defer_live_sandbox(
-                name_hint,
+                test_name,
                 &format!("SandboxCreate failed (no image / backend unavailable): {e}"),
             );
             return Ok(None);
@@ -1378,7 +1379,17 @@ pub async fn recipe_launch_or_skip(
         }),
     )
     .await?;
-    launch_body_or_skip(body, test_name, false)
+    launch_body_or_skip(body, test_name, LiveTier::Container)
+}
+
+/// The tier a launch-or-skip helper drives, which decides whether its
+/// give-up is gated (see [`launch_body_or_skip`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LiveTier {
+    /// The rootless container tier: every give-up is gated.
+    Container,
+    /// The Firecracker tier: `unavailable` (a tier-less host) self-skips.
+    Firecracker,
 }
 
 /// The shared `LaunchRecipe` response tail for the launch-or-skip helpers
@@ -1387,7 +1398,7 @@ pub async fn recipe_launch_or_skip(
 fn launch_body_or_skip(
     body: proto::server_frame::Body,
     test_name: &str,
-    vm_tier: bool,
+    tier: LiveTier,
 ) -> Result<Option<proto::LaunchRecipeResponse>> {
     match body {
         proto::server_frame::Body::LaunchRecipe(r) => Ok(Some(r)),
@@ -1398,26 +1409,20 @@ fn launch_body_or_skip(
         // else (`not_found`, `bad_request`, `permission_denied`) is a
         // launch-path LOGIC error and must fail the test loudly — an
         // earlier broader skip masked a real exec-before-handshake bug.
-        // A container-tier give-up is gated (`defer_live_sandbox`); a
-        // Firecracker-tier one is a tier-less host by design (no KVM hosted).
-        proto::server_frame::Body::Error(e)
-            if !vm_tier && (e.code == "internal" || e.code == "unavailable") =>
-        {
-            defer_live_sandbox(
-                test_name,
-                &format!(
-                    "LaunchRecipe failed (live-backend prerequisites missing): {} {}",
-                    e.code, e.message
-                ),
-            );
-            Ok(None)
-        }
+        // Every give-up is gated (`defer_live_sandbox`) except a Firecracker
+        // launch answered `unavailable`: a tier-less host by design (no KVM
+        // hosted, and no lane's proxd embeds a guest). A Firecracker
+        // `internal` is a fault, so it is gated like any other.
         proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
-            eprintln!(
-                "skipping {test_name}: LaunchRecipe failed (live-backend prerequisites \
-                 missing): {} {}",
+            let why = format!(
+                "LaunchRecipe failed (live-backend prerequisites missing): {} {}",
                 e.code, e.message
             );
+            if tier == LiveTier::Firecracker && e.code == "unavailable" {
+                eprintln!("skipping {test_name}: {why}");
+            } else {
+                defer_live_sandbox(test_name, &why);
+            }
             Ok(None)
         }
         proto::server_frame::Body::Error(e) => Err(anyhow!(
@@ -1457,7 +1462,7 @@ pub async fn recipe_launch_no_host_paths_or_skip(
         }),
     )
     .await?;
-    launch_body_or_skip(body, test_name, true)
+    launch_body_or_skip(body, test_name, LiveTier::Firecracker)
 }
 
 /// Launch through tag 84 with ONLY a workspace host path — the byzantion/9.6
@@ -1489,7 +1494,7 @@ pub async fn recipe_launch_workspace_share_or_skip(
         }),
     )
     .await?;
-    launch_body_or_skip(body, test_name, true)
+    launch_body_or_skip(body, test_name, LiveTier::Firecracker)
 }
 
 /// Kind-dispatched launch for the shared drivers (byzantion/8.5): the
@@ -4154,10 +4159,10 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
         vec![],
         limits,
         "pty-attach",
+        test_name,
     )
     .await?
     else {
-        eprintln!("skipping {test_name}: sandbox create unavailable on this host");
         return Ok(());
     };
     let summary = sandbox_get(&mut d, &sandbox_id).await?;

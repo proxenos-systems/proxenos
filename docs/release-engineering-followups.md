@@ -316,7 +316,8 @@ links here rather than carrying the detail inline.
   not help today: hosted `linux` fails five tests and classic protection
   requires `linux`, so a hotfix then needs the operator's admin merge past
   classic protection (`enforce_admins` is off) with the ruleset disabled,
-  until #563 and #565 both land (`build/ci-runners.md`). The queue-off fallback is serial direct merges: a PR only
+  until #563 and #565 land and the open sixth hosted failure is settled
+  (`build/ci-runners.md`). The queue-off fallback is serial direct merges: a PR only
   when main is in its head and every check is green, `gh pr merge N --merge
   --match-head-commit <sha>`, taking main between merges (the gitignored
   2026-10-02 merge-in-order script; while the ruleset is active it stops with

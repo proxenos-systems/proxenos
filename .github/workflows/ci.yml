@@ -354,7 +354,8 @@ jobs:
           hard=$(ulimit -Hn)
           echo "RLIMIT_NOFILE soft=$(ulimit -Sn) hard=$hard on ${{ runner.environment }}"
           if [ "$hard" != unlimited ] && [ "$hard" -lt 262144 ]; then
-            echo "::warning::RLIMIT_NOFILE hard=$hard is below the daemon's NOFILE_TARGET (262144): the Firecracker 9p share budget is capped by it, and a writable Bind create can be refused"
+            echo "::error::RLIMIT_NOFILE hard=$hard is below the daemon's NOFILE_TARGET (262144): the Firecracker 9p share budget is capped by it and writable Bind creates are refused; raise the runner's LimitNOFILE"
+            exit 1
           fi
           cargo nextest run --workspace --profile ci
       - name: doctests

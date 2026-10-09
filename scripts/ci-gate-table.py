@@ -264,6 +264,13 @@ def structure(text, all_jobs):
               "  sudo prlimit --pid $$ --nofile=262144:262144\nfi\n")
     check("linux-hosted-nofile-raised", raise_ in script
           and script.index(raise_) < script.find("cargo nextest run --workspace --profile ci"), script)
+    # Below the target on either runner kind, the step fails before nextest
+    # with the cause named, not twenty minutes later as a refused create.
+    floor = ('if [ "$hard" != unlimited ] && [ "$hard" -lt 262144 ]; then\n'
+             '  echo "::error::RLIMIT_NOFILE hard=$hard')
+    check("linux-nofile-below-target-fails-fast", floor in script
+          and "  exit 1\nfi\n" in script[script.find(floor):]
+          and script.index(floor) < script.find("cargo nextest run --workspace --profile ci"), script)
 
 
 def verdict_rows(gate):

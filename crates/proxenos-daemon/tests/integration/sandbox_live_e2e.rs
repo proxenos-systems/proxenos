@@ -395,6 +395,7 @@ async fn live_glibc_fork_pipeline_clone3() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-fork",
+        "live_glibc_fork_pipeline_clone3",
     )
     .await?
     else {
@@ -465,6 +466,7 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-sec",
+        "live_landlock_and_seccomp_deny",
     )
     .await?
     else {
@@ -563,6 +565,7 @@ async fn live_cgroup_oom() -> Result<()> {
         vec![],
         limits,
         "live-oom",
+        "live_cgroup_oom",
     )
     .await?
     else {
@@ -602,6 +605,7 @@ async fn live_wall_clock_terminates() -> Result<()> {
         vec![],
         limits,
         "live-wall",
+        "live_wall_clock_terminates",
     )
     .await?
     else {
@@ -657,6 +661,7 @@ async fn live_multi_user_isolation() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-iso",
+        "live_multi_user_isolation",
     )
     .await?
     else {
@@ -754,6 +759,7 @@ async fn live_daemon_restart_reconciles_orphan() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-orphan",
+        "live_daemon_restart_reconciles_orphan",
     )
     .await?
     else {
@@ -1542,6 +1548,7 @@ async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
             vec![],
             minimal_limits(),
             "live-rw-bind",
+            "live_sandbox_writable_bind_roundtrip",
         )
         .await?
         else {

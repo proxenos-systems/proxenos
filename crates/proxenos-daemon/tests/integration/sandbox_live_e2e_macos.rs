@@ -326,6 +326,7 @@ async fn live_macos_mount_enforcement() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-macos-mount",
+        "live_macos_mount_enforcement",
     )
     .await?
     else {
@@ -395,6 +396,7 @@ async fn live_macos_writable_scratch() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-macos-scratch",
+        "live_macos_writable_scratch",
     )
     .await?
     else {
@@ -460,6 +462,7 @@ async fn live_macos_writable_bind_roundtrip() -> Result<()> {
             vec![],
             minimal_limits(),
             "live-macos-rw-bind",
+            "live_macos_writable_bind_roundtrip",
         )
         .await?
         else {
@@ -564,6 +567,7 @@ async fn live_macos_wall_clock_terminates() -> Result<()> {
         vec![],
         limits,
         "live-macos-wall",
+        "live_macos_wall_clock_terminates",
     )
     .await?
     else {
@@ -619,6 +623,7 @@ async fn live_macos_multi_user_isolation() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-macos-iso",
+        "live_macos_multi_user_isolation",
     )
     .await?
     else {
@@ -706,6 +711,7 @@ async fn live_macos_daemon_restart_reconciles_orphan() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-macos-orphan",
+        "live_macos_daemon_restart_reconciles_orphan",
     )
     .await?
     else {

@@ -281,13 +281,17 @@ if [ "$MODE" = "avf" ]; then
             # under --nocapture libtest prints "test <name> ... " with no
             # newline, so the FIRST streamed marker glues onto that line and
             # a ^-anchor misses it (observed live). The three spellings below
-            # are the complete test-skip grammar in scope: named daemon skips,
-            # the shared create_live marker used by six daemon tests, and the
-            # sandbox parity marker. A bare "skipping" is deliberately NOT
+            # are the complete test-skip grammar in scope: named daemon skips
+            # (create_live's give-up names its test too, since #563), the
+            # tag every gated live-sandbox give-up carries
+            # (`defer_live_sandbox`), and the sandbox parity marker. #563
+            # retired the old shared create_live marker, "skipping
+            # (SandboxCreate failed -- no image / backend unavailable)",
+            # which this list matched until then. A bare "skipping" is deliberately NOT
             # enough: round 7 (run 32515051485) proved successful guest/kernel
             # logs contain "skipping root file system", "skipping orphan
             # cleanup", and "skipping backend probe".
-            skip_re='skipping live_macos_|skipping \(SandboxCreate failed -- no image / backend unavailable\)|PARITY-SKIP'
+            skip_re='skipping live_macos_|DEFERRED\[live-sandbox\]|PARITY-SKIP'
             if grep -qE "$skip_re" "$avf_log"; then
                 fail "avf: a scoped test self-skipped — green-by-skip is not evidence: $(grep -E "$skip_re" "$avf_log" | head -3 | tr '\n' ';')"
             elif ! grep -qE "test .*native_macos_vm::vm_create_destroy_round_trip" "$avf_log"; then
