@@ -32,7 +32,8 @@ Headlines only. Full text: the comments in
   finding anchored inside the pinned diff as ONE review pinned to the reviewed
   sha, sanitized as the action's inline tool would, each body ending in a
   hidden `<!-- claude-review finding=<run>/<n> -->` marker; the rest are
-  listed in the status comment. Green means CERTIFIED coverage: the Report
+  listed in the status comment. No session-derived text it posts (`file`
+  included) can contain `<!--`, so none can forge a marker. Green means CERTIFIED coverage: the Report
   step lists the changed files itself and finds each one's `diff --git` header
   in the session's transcript, counted by PROVENANCE only — a `git diff` /
   `gh pr diff` command's own output (a chained command when it starts with a

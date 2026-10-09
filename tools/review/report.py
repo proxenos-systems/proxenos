@@ -35,8 +35,10 @@
 #      credits `git diff … && cat planted.patch`; it goes when the workflow
 #      writes the per-file diffs itself and a Read of those is the channel;
 #   3. extracts the findings from the final message's ```json block, bounds
-#      and sanitizes each field the way the action's own inline-comment tool
-#      does (its sanitizer, ported below — re-diff it at every action-pin bump);
+#      and sanitizes each field (`file` too) the way the action's own
+#      inline-comment tool does (its sanitizer, ported below — re-diff it at
+#      every action-pin bump), plus one rule of ours: no session-derived text
+#      this step posts can contain `<!--`, so none can forge a marker;
 #   4. anchors each finding against the pinned diff: GitHub refuses a review
 #      comment on a line outside a hunk, so a finding whose line is not in the
 #      new side of `git diff <base>..<sha>` is listed in the status comment
@@ -197,7 +199,9 @@ def extract_findings(result):
             except (TypeError, ValueError):
                 line = 0
             findings.append({
-                "file": normalize_path(str(x.get("file") or "")),
+                # Sanitized like the rest: a path that matches no hunk is
+                # printed in the status comment and its JSON.
+                "file": normalize_path(sanitize(str(x.get("file") or ""))),
                 "line": line,
                 "summary": sanitize(str(x.get("summary") or ""))[:MAX_SUMMARY],
                 "failure_scenario": sanitize(str(x.get("failure_scenario") or ""))[:MAX_SCENARIO],
@@ -210,10 +214,19 @@ def extract_findings(result):
 # The action's sanitizer (anthropics/claude-code-action
 # src/github/utils/sanitizer.ts at the pinned sha), ported function by
 # function: `sanitizeContent` then `redactSecrets`, as its inline-comment tool
-# applies them. Re-diff against upstream at every action-pin bump.
+# applies them, with two additions marked below (the comment strip runs to a
+# fixed point; a surviving `<!--` is escaped). Re-diff against upstream at
+# every action-pin bump.
 
 def strip_html_comments(s):
-    return re.sub(r"<!--[\s\S]*?-->", "", s)
+    # Upstream strips once; here a stripped body can carry authority (the
+    # `reviewed=` marker the next `delta` starts from), so strip until nothing
+    # changes: one pass turns `<!<!---->-- … --<!---->>` into a live comment.
+    while True:
+        out = re.sub(r"<!--[\s\S]*?-->", "", s)
+        if out == s:
+            return out
+        s = out
 
 
 def strip_invisible_characters(s):
@@ -266,6 +279,14 @@ def redact_secrets(s):
                   "[REDACTED_JWT]", s)
 
 
+def defang_comment_openers(s):
+    """Not upstream's. Whatever the session wrote, an opener that survives the
+    strip (unclosed, or rebuilt from `&#60;!--` by the entity step) is escaped,
+    so no session-derived text in a comment this step posts can contain
+    `<!--` — and so none can carry a `claude-review` marker."""
+    return s.replace("<!--", "&lt;!--")
+
+
 def sanitize(s):
     s = strip_html_comments(s)
     s = strip_invisible_characters(s)
@@ -274,7 +295,7 @@ def sanitize(s):
     s = strip_hidden_attributes(s)
     s = normalize_html_entities(s)
     s = redact_github_tokens(s)
-    return redact_secrets(s)
+    return defang_comment_openers(redact_secrets(s))
 
 
 # ---------------------------------------------------------------------------

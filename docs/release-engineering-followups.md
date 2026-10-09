@@ -195,7 +195,10 @@ links here rather than carrying the detail inline.
   anchored inside the pinned diff as ONE review pinned to the reviewed sha,
   sanitized as the action's inline tool would, each ending in a hidden
   `<!-- claude-review finding=<run>/<n> -->` marker; findings it cannot
-  anchor are listed in the status comment, whose header counts both. A
+  anchor are listed in the status comment, whose header counts both. No
+  session-derived text it posts, a finding's `file` included, can contain
+  `<!--` (comments stripped to a fixed point, a surviving opener escaped), so
+  the session cannot forge the `reviewed=` marker a `delta` starts from. A
   review is green only when its coverage is CERTIFIED from the session's own
   transcript: the Report step lists the changed files itself and requires
   each one's `diff --git` header in the output of a diff command the session
