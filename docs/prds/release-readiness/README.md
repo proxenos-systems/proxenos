@@ -160,7 +160,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
 | T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142, 0213 (the key-centred view); one tier vocabulary |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
-| T6 | windows-parity → gortyn/phase-8 (8.0–8.4), then a successor phase | its PRD (S0) | RELEASE (phase-8) | ~6 sessions; the successor after the release | 0132, 0154, 0082; 0090 in the successor |
+| T6 | windows-parity → gortyn/phase-8 (8.0–8.4), then a successor phase | its PRD (S0) | RELEASE (phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
 | T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
@@ -654,10 +654,9 @@ Its PRD is written at S0 (kickoff `.claude/kickoff-rr-phase8-prd.md`).
 so the work after the first public release is a named successor phase,
 numbered when it is planned. The first public release carries:
 - **8.0** mjolnir: `cargo-nextest`, an interactive-session launch, the
-  OpenSSH agent service; fold 0132 (rebind the pre-R39 owner `"0"` to the
-  real SID on the first owner-only connection, gated on exactly one user),
-  0082 (a second local account is refused), 0154 (does `Instant` count
-  sleep).
+  OpenSSH agent service; fold 0082 (a second local account is refused) and
+  0154 (does `Instant` count sleep). (0132 is resolved by #541; its rebind of
+  the pre-R39 owner was declined 2026-10-07.)
 - **8.1** the named-pipe upstream agent client (`\\.\pipe\openssh-ssh-agent`).
 - **8.2** serve `proxenos/agent/1` on Windows — the gortyn README's
   "smallest first step", the key-holding seat.
@@ -995,7 +994,7 @@ refusal's reason only when its repository says where to look) · via T8:
 0188, 0189, 0190.
 
 **Tracks (not gates):** T2: 0067 · T3: 0131, 0173 · T4: 0065, 0068, 0141,
-0142 · T5: 0063 (role 3) · T6: 0082, 0090, 0132, 0154 · T7: 0086, 0181,
+0142 · T5: 0063 (role 3) · T6: 0082, 0090, 0154 · T7: 0086, 0181,
 0182, 0185, 0187, 0192, 0195 · T9: 0172, 0183, 0184 · 0041 §1 stays open
 (the separate-app lean holds; the beta is a second app record, not a
 rename).
