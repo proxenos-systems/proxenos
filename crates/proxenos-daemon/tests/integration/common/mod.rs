@@ -797,9 +797,10 @@ pub fn kernel_skip_reason() -> Option<&'static str> {
 /// container-tier give-up runs through here: the kernel prerequisites above,
 /// and through [`defer_live_sandbox`] a failed `SandboxCreate` or a
 /// `LaunchRecipe` refused for missing live prerequisites. The Firecracker
-/// tier is not covered: a hosted runner has no KVM, so its launches
-/// self-skip by design, and that tier's live coverage is the self-hosted
-/// step behind `PROXENOS_LIVE_FIRECRACKER_TESTS`. On GitHub's hosted runner
+/// tier is not covered: a hosted runner has no KVM, and no lane's proxd
+/// embeds a Firecracker guest, so those launches self-skip everywhere. The
+/// self-hosted step behind `PROXENOS_LIVE_FIRECRACKER_TESTS` covers only
+/// proxenos-sandbox's own Firecracker tests, not these. On GitHub's hosted runner
 /// the daemon once could not reach the session bus, so creates failed across
 /// these suites, and only the two tests behind
 /// `PROXENOS_REQUIRE_SECCOMP_PROBE` went red.
@@ -812,12 +813,15 @@ pub fn require_live_sandbox(test_name: &str, why: &str) {
 }
 
 /// A container-tier live test gives up here: a failure under
-/// `PROXENOS_REQUIRE_LIVE_SANDBOX`, else `DEFERRED[live-sandbox]` on stderr.
-/// One call, so a new give-up cannot print its skip line and miss the gate.
+/// `PROXENOS_REQUIRE_LIVE_SANDBOX`, else a `skipping <test>:
+/// DEFERRED[live-sandbox]: <why>` line on stderr. The `skipping <test>` head
+/// is what the evidence runners match (`skipping <test>` in m85/m96,
+/// `^skipping g1_` in gortyn-m33/m34 and g1-criteria.mjs), so it stays. One
+/// call, so a new give-up cannot print its skip line and miss the gate.
 #[track_caller]
 pub fn defer_live_sandbox(test_name: &str, why: &str) {
     require_live_sandbox(test_name, why);
-    eprintln!("DEFERRED[live-sandbox]: {test_name}: {why}");
+    eprintln!("skipping {test_name}: DEFERRED[live-sandbox]: {why}");
 }
 
 /// An HTTPS [`NetworkPolicy`] allowing `github.com` — both the apex (what git's
