@@ -5,18 +5,25 @@ name: linux-hosted-cache
 # `linux` runs on the self-hosted guests for pull requests only; merge-queue
 # and main-push runs are hosted (ci.yml's job header says why). Queue runs
 # restore main's cache entries and save none, and a main push that
-# fast-forwards a green queue run skips the lane. So nothing in ci.yml writes
-# this entry any more, and without this workflow every hosted queue run would
-# build cold. This job builds what that lane builds, on main, and saves under
-# the same key (`shared-key: linux`, the same workflow `env`, the same
-# toolchain file). scripts/ci-gate-table.py pins all three.
+# fast-forwards a green queue run skips the lane. ci.yml still writes this
+# entry, but only from a main push that runs the lane, which happens when
+# preflight cannot skip it (the queue off, or a merge tree that differs from
+# what was tested).
+# Under the queue that is rare, so without this workflow hosted queue runs
+# would build cold. This job builds what that lane builds, on main, and saves
+# under the same key (`shared-key: linux`, the same workflow `env`, the same
+# toolchain file). scripts/ci-gate-table.py pins the key, the commands and
+# the triggers.
 #
 # It runs separately from nightly-cache-refresh.yml so that a dispatch never
 # wipes and rebuilds the guests, which that workflow does to every pool
-# member. Triggers: daily; on a main push that changes the toolchain or the
-# lock, since a toolchain change leaves no partial match to restore; and by
-# hand. rust-cache prunes the workspace's own artifacts before saving, so a
-# build without the tests warms what matters.
+# member. Triggers: daily; on a main push that changes any input of the key
+# (rust-cache hashes every Cargo.toml and Cargo.lock, the root toolchain
+# files and .cargo/config.toml), since a toolchain change leaves no partial
+# match to restore; and by hand. An exact hit means the entry is already
+# current: the job restores it (which keeps it from ageing out) and builds
+# nothing. rust-cache prunes the workspace's own artifacts before saving, so
+# a build without the tests warms what matters.
 #
 # A red run is a SIGNAL (a queue run will build colder), never a merge blocker.
 
@@ -25,7 +32,7 @@ on:
     - cron: "41 10 * * *"
   push:
     branches: [main]
-    paths: [rust-toolchain.toml, Cargo.lock]
+    paths: ["**/Cargo.toml", "**/Cargo.lock", rust-toolchain, rust-toolchain.toml, .cargo/config.toml]
   workflow_dispatch:
 
 permissions:
@@ -37,8 +44,10 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
 
+# Per ref: a newer main run supersedes an older one, and a dispatch on a
+# branch (which never saves) cannot cancel main's.
 concurrency:
-  group: linux-hosted-cache
+  group: linux-hosted-cache-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -68,23 +77,29 @@ jobs:
           # branch would spend the budget on an entry nothing reads.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
+        if: steps.cache.outputs.cache-hit != 'true'
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
       - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
+        if: steps.cache.outputs.cache-hit != 'true'
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
-      # The lane's cargo invocations, minus running anything: the same
-      # commands, flags and feature sets, so the dependency builds match.
+      # The lane's hosted cargo builds, minus running anything: the same
+      # commands, flags and feature sets, so the dependency builds match
+      # (the gate table holds the two lists together).
       - name: clippy
+        if: steps.cache.outputs.cache-hit != 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: build the tests (nextest --no-run)
+        if: steps.cache.outputs.cache-hit != 'true'
         run: cargo nextest run --workspace --profile ci --no-run
       - name: no-mesh opt-out build
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
           cargo nextest run -p proxenos-daemon --no-default-features --no-run
       - name: Report the cache outcome
         if: always()
         run: |
-          echo "restored key: ${{ steps.cache.outputs.cache-hit == 'true' && 'exact hit' || 'partial or none' }}"
+          echo "restore: ${{ steps.cache.outputs.cache-hit == 'true' && 'exact hit, nothing to refresh' || 'partial or none, rebuilt and saved (main only)' }}"
           df -h /

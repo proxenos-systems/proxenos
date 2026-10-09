@@ -260,7 +260,8 @@ def structure(text, all_jobs):
 
     def workflow_env(workflow):
         block = workflow.split("\nenv:\n", 1)[1] if "\nenv:\n" in workflow else ""
-        return block[:re.search(r"^(?!  )", block, re.M).start()]
+        end = re.search(r"^(?!  )", block, re.M)
+        return (block[:end.start()] if end else block).rstrip("\n")
     check("linux-cache-same-env", workflow_env(text) == workflow_env(refresh_text) != ""
           and not re.search(r"^    env:", linux + refresh, re.M),
           f"ci.yml {workflow_env(text)!r} vs refresh {workflow_env(refresh_text)!r}")
@@ -268,6 +269,51 @@ def structure(text, all_jobs):
           f"runs-on: {job_key(refresh, 'runs-on')}")
     check("linux-cache-refresh-saves-main-only",
           "          save-if: ${{ github.ref == 'refs/heads/main' }}\n" in refresh_cache, refresh_cache)
+
+    # The refresh builds what the lane builds on hosted, or main's entry lacks
+    # what a queue run needs: the clippy lines, the nextest lines (the lane's
+    # less its test filters, the refresh's less --no-run, which every one of
+    # them carries) and the apt line are the same lists.
+    # Self-hosted-only steps (the Firecracker live tier) never run hosted.
+    def hosted_lines(block):
+        lines = []
+        for chunk in block.split("\n      - ")[1:]:
+            if re.search(r"^        if: runner\.environment == 'self-hosted'", chunk, re.M):
+                continue
+            for line in chunk.splitlines():
+                line = line.strip().removeprefix("run: ")
+                if line.startswith(("cargo clippy", "cargo nextest run", "sudo apt-get")):
+                    lines.append(line)
+        return lines
+    lane, built = hosted_lines(linux), hosted_lines(refresh)
+    def builds(lines):
+        out = []
+        for line in lines:
+            if line.startswith("cargo nextest run"):
+                line = re.sub(r" -E '[^']*'| --no-tests=fail", "", line)
+            out.append(line)
+        return sorted(out)
+    no_run = [line for line in built if line.startswith("cargo nextest run")]
+    check("linux-cache-refresh-builds-the-lane",
+          no_run != [] and all(line.endswith(" --no-run") for line in no_run)
+          and builds(lane) == builds(line.removesuffix(" --no-run") for line in built)
+          and any(line.startswith("sudo apt-get") for line in built),
+          "lane:\n  " + "\n  ".join(lane) + "\nrefresh:\n  " + "\n  ".join(built))
+    # It skips the build on an exact hit (nothing to refresh), and nowhere else.
+    build_steps = [c for c in refresh.split("\n      - ")[1:]
+                   if "cargo " in c or "apt-get" in c or "install-action" in c]
+    check("linux-cache-refresh-skips-exact-hit", build_steps != [] and all(
+          "        if: steps.cache.outputs.cache-hit != 'true'\n" in c for c in build_steps),
+          "\n".join(c.splitlines()[0] for c in build_steps))
+    # Triggers: every input of rust-cache's key, so a key change refreshes
+    # main the same day; one group per ref, so a branch dispatch cannot
+    # cancel main's saving run.
+    check("linux-cache-refresh-triggers-on-key-inputs",
+          '    paths: ["**/Cargo.toml", "**/Cargo.lock", rust-toolchain, rust-toolchain.toml, '
+          '.cargo/config.toml]\n' in refresh_text and "\n  workflow_dispatch:\n" in refresh_text
+          and "\n  schedule:\n" in refresh_text)
+    check("linux-cache-refresh-concurrency-per-ref",
+          "concurrency:\n  group: linux-hosted-cache-${{ github.ref }}\n" in refresh_text)
 
     # Preflight's lookup needs actions: read, and job-level permissions
     # replace the workflow's, so contents must be restated.

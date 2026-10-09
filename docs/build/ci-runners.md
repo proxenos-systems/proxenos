@@ -88,10 +88,12 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   `ee`, `linux-app-check` and `linux-app-build` run on every main push, so they
   restore main's entries. Merge-queue
   runs restore but never save (`save-if`). `linux` is hosted on queue and
-  main-push runs, so the guests serve only pull requests, and its main entry
-  (`shared-key: linux`) comes from `linux-hosted-cache.yml` alone. That
-  workflow runs daily, on a main push that changes `rust-toolchain.toml` or
-  `Cargo.lock`, and by hand. Without it every hosted queue run would build
+  main-push runs, so the guests serve only pull requests. Its main entry
+  (`shared-key: linux`) comes from `linux-hosted-cache.yml`, and from a main
+  push that runs the lane, which under the queue is rare. That workflow runs
+  daily, on a main push that changes an input of the key (any `Cargo.toml`
+  or `Cargo.lock`, the toolchain file, `.cargo/config.toml`), and by hand;
+  on an exact hit it builds nothing. Without it hosted queue runs would build
   cold.
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45 on
   the guests and 75 hosted, macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
