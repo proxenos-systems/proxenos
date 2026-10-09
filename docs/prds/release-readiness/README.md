@@ -70,7 +70,7 @@ cutover is a **fleet re-root**:
 - the standing grants re-issued (the 6.5 demo key `K_U` is kept to
   2026-12-20, so it rides).
 
-**Dating.** The 6.5 ceremony on 2026-10-06 is epoch 28 → 29 and already
+**Dating.** The gortyn/6.5 ceremony on 2026-10-06 is epoch 28 → 29 and already
 carries the certs re-mint at the current 30-day member-cert validity
 (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:17`). The next cert
 deadline is therefore **D ≈ 2026-11-05**, read from `QueryMeshStatus`
@@ -80,9 +80,9 @@ root (a fresh phone signs epoch 1 and refuses any request whose installed
 epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
 needs a new-root path — R4), then a first grant set under the new root with
 new grant ids (a genesis epoch carries no grants). The grant signing
-re-issues the standing grants and carries the phase-8 key-holding
-allowance; the phase-7 YubiKey allowance rides it only if the phone build
-by then carries phase-7's copy edit — until it does, the phone's
+re-issues the standing grants and carries the gortyn/phase-8 key-holding
+allowance; the gortyn/phase-7 YubiKey allowance rides it only if the phone build
+by then carries gortyn/phase-7's copy edit — until it does, the phone's
 human-in-the-loop row reads "today: Touch ID at this seat", which would
 misdescribe a YubiKey seat to the approver. W3 must come before the first
 TestFlight build, before any new Touch ID enrollment, and before the
@@ -162,7 +162,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
 | T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142, 0213 (the key-centred view); one tier vocabulary |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
-| T6 | windows-parity → gortyn/phase-8 (8.0–8.4), then a successor phase | its PRD (S0) | RELEASE (phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
+| T6 | windows-parity → gortyn/phase-8 (8.0–8.4), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
 | T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
@@ -184,7 +184,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **YubiKeys:** the operator has several 5-series keys. PIN entry should be
   an OS prompt that is consistent and can raise a notification (§T5).
 - **First public release carries** gortyn/phase-7 and gortyn/phase-8
-  through 8.4. Phase-8's entry gate amends from "the source-only posture
+  through 8.4. gortyn/phase-8's entry gate amends from "the source-only posture
   ends (OV signing)" to "fleet source builds; ships in a tagged release only
   once signing exists".
 - **mjolnir is up and ready.** Notes saying its proxd is not running are
@@ -215,7 +215,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **The personal Apple team and Developer ID** stay active and unrevoked
   until RELEASE. Revocation is irreversible, and older last-known-good
   `selfhost` builds are signed with it.
-- **Phase-7:** PIV slot 9c; the YubiKey is tried before Touch ID with no
+- **gortyn/phase-7:** PIV slot 9c; the YubiKey is tried before Touch ID with no
   config key; LOCAL scope only; installed allowances are not re-presented.
 - **T4 adds a dark scheme** (the desktop app has none today).
 - **The youki / libcontainer bump** (it clears two real advisories) is
@@ -224,13 +224,15 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   already drops the in-band reason (observed). It names no host: one line
   per (host group, reason), keyed by 0093's closed vocabulary or
   `unlisted`, so sandbox-chosen text never reaches it and a flood cannot
-  evict a line. The in-band reason (the CONNECT 403 and the
-  `--egress-connect` line) ships too, scoped by 0214's client matrix. The
+  evict a line; it lands with or after F3's groups. The in-band reason
+  (the CONNECT 403 and the `--egress-connect` line) ships too, scoped by
+  0214's client matrix. The
   SSH notice never shares a file with egress, because background egress
   refusals would overwrite a decline.
-- **Windows Hello** ships only if phase-8's H0 spike finds it signs P-256
-  r‖s over caller bytes; otherwise it moves to its own phase and
-  YubiKey-on-Windows ships regardless.
+- **Windows Hello** ships only if the H0 spike finds it signs P-256 r‖s
+  over caller bytes; otherwise it moves to its own phase. Both the spike and
+  YubiKey-on-Windows belong to the successor phase after gortyn/phase-8
+  (§T6, wave 5), and YubiKey-on-Windows ships there regardless.
 
 ### Data inventory — the beta ring and the cutover
 
@@ -269,7 +271,7 @@ first epoch of the re-root is an unusual shape.
 
 | Question | Answer |
 |---|---|
-| What exactly does the approver see? | The re-root's first epoch and its grant re-issue render as **all-new** rows on a fresh baseline: no removals, no tombstones. 0130 changes `not_after` in the member certs the phone signs; the membership line does not show it today (`ContentView.swift:330-333`, 0131's open item — T3 adds it). Grant cards already show their window (`GrantDiff.swift:507-512`). |
+| What exactly does the approver see? | The re-root's first epoch and its grant re-issue render as **all-new** rows on a fresh baseline: no removals, no tombstones. 0130 changes `not_after` in the member certs the phone signs; the membership line does not show it today (`ContentView.swift:330-333`, 0131's open item — T3 pass 1 adds it, and W3's phone build carries T3 pass 1, §W3). Grant cards already show their window (`GrantDiff.swift:507-512`). |
 | Can a compromised composer change what is signed without changing what the approver sees? | No more than today: the rendered rows are computed from the signed bytes (`GrantDiff`, `MembershipDiff`, unchanged). |
 | Diff or inventory? | **Inventory**, for the re-root's first epoch only. Acceptable because N is small (≤ 6 members, ~10 grants) and every member's confirmation words are checked at that member's seat before signing; the runbook says so. Every later epoch is a diff again. |
 | Where does naming come from? | Petnames held on the phone, re-entered on the new root. The beta app shows "Root Beta" and a ring banner (not a SIGNING_FILE), so testers do not confuse the apps. A ceremony signed by a beta root does not verify on production seats. |
@@ -293,13 +295,14 @@ first epoch of the re-root is an unusual shape.
 ### Evidence
 
 - **Clause 1** (CI cannot make the claim): BETA-1, BETA-2, BETA-3,
-  BETA-5, and the Touch ID helper reading `ready` after the company
-  re-signing.
+  BETA-5, the Touch ID helper reading `ready` after the company
+  re-signing, and F1 (0157 closes only if the scripted Wi-Fi-drop repro on
+  mac-dev passes with the bound).
 - **Clause 3** (the close cites proofs CI does not re-run): the bounded-
   egress mutation harness, both directions (R1) — unless its CI lane carries
   it, in which case the merge commit is the pin and no record is needed.
 - **Clause 4** (no code): the re-root ceremony (W3); the W2 ring stand-up.
-- **None:** F1–F3, T3, T9 — their gates express their claims.
+- **None:** F2, F3, T3, T9 — their gates express their claims.
 - Records live in `docs/prds/release-readiness/results/`. The first session
   that collects one (R6) creates the directory, its
   `evidence-registry.json` and the `SCOPES` entry in
@@ -415,8 +418,10 @@ pinned its issuer.
   branch carrying 0130, it would read FAIL forever. Sub-PRs into
   `release-readiness/beta` run the script with that branch as its base
   (the base ref is the script's first argument, default `main`, `:34`).
-  The beta → main merge carries ONE enumerated expected-FAIL list (0130's
-  constant; T3's reviewed copy).
+  The beta → main merge carries ONE enumerated expected-FAIL list: 0130's
+  constant. T3's reviewed copy is not on it: T3 lands on `main` first and
+  reaches the beta branch through its merge of `main` (§W3), so it sits in
+  the merge base and never shows in check 3 on the beta → main merge.
   (CI runs the phone's unit tests in `ci.yml`'s `ios` job since 2026-10-08,
   #545; R1's mutation-harness lane goes beside that job.)
 
@@ -489,9 +494,12 @@ after R1–R4 merge).**
 
 **W3 — the house re-root (~3 h in one sitting, ≤ D − 3 ≈ 2026-11-02).**
 Rollback kits staged per seat (the old `root_pub`, snapshot, cert and
-config). OP installs the PBC production app, built from a pushed head the
-record pins, beside the old app if the ids differ. New root; its words and
-hash recorded. AGENT on the production box: `comp add <new_hash> --until
+config). OP installs the PBC production app, built from a pushed
+`release-readiness/beta` head the record pins, taken after that branch
+merges `main` with T3 pass 1 in, so the phone signs 0130's 90-day certs and
+the membership line shows their `not_after` (the operator's ruling,
+2026-10-09; W3 waits for that merge); beside the old app if the ids differ.
+New root; its words and hash recorded. AGENT on the production box: `comp add <new_hash> --until
 never` BEFORE any seat moves. **Signing 1:** OP composes the genesis epoch
 (R4's new-root path) for every running member, **mjolnir included**; the
 phone approves after the words are checked at each seat. Seat-by-seat
@@ -499,7 +507,8 @@ changeover, mac-dev first: stop → install the new `root_pub`, snapshot and
 cert → start → the voucher answers → fsn1 creates a slot from the voucher
 while its configured slot is still the old root. **Signing 2:** the first
 grant set under the new root, new grant ids: the re-issued standing grants
-(K_U), the phase-8 key-holding allowance, and the phase-7 YubiKey allowance
+(K_U), the gortyn/phase-8 key-holding allowance, and the gortyn/phase-7
+YubiKey allowance
 only under the copy condition in §The re-root. Re-enroll Touch ID only if W2
 read `key_invalidated`. The production relay swaps `root_pub` and its boot
 snapshot LAST. The B4 runbook's validation section. R5 merges. **Fallback:** if W1 slips past D − 3, a same-root
@@ -553,7 +562,7 @@ wording-session pattern). Scope:
   SIGNING_FILE; 0131's open item — grant cards already show their window);
 - no layout shift: every banner keeps one reserved height.
 
-T3 lands before phase-7's phone-copy commit and does not touch the
+T3 lands before gortyn/phase-7's phone-copy commit and does not touch the
 `FACTOR-COPY-REVIEWED` marker or the allowance row's ruled words.
 
 **Pass 2, after the beta (in the UX PRD):** 0068's ceremony-half symbolon
@@ -602,24 +611,25 @@ verified at `106b22ac`:
   treat `yubikey_piv` and format 2 as unknown and FLIP
   (`crates/proxenos-grants/tests/integration/approval_table.rs:382-389`;
   `crates/proxenos-daemon/src/approval/enrollment_tests.rs:219-225`).
-  Nothing is appended before the 7.0 spike's GO.
+  Nothing is appended before the gortyn/7.0 spike's GO.
 - **PIN entry is the OS prompt** (operator, 2026-10-05). macOS: the Swift
   `proxenos-approval` helper reaches the PIV key through CryptoTokenKit's
   built-in PIV token, and macOS shows its own smart-card PIN dialog; one Mac
-  helper. Windows (the phase-8 successor): the inbox minidriver and the Microsoft Smart Card
+  helper. Windows (the gortyn/phase-8 successor): the inbox minidriver and the
+  Microsoft Smart Card
   Key Storage Provider show the Windows PIN prompt. Linux desktops: a
   `notify-send` banner and the OpenSSH askpass convention
   (`ssh-askpass` / `ksshaskpass` / the GNOME prompter, then GnuPG pinentry).
   Headless Linux seats only: a foreground `unlock` terminal session that
   holds the PIN in RAM. The PIN never reaches proxd and never touches disk.
-- **When the PIN is asked, and what a wrong one costs — for the phase-7 PRD
-  to settle.** The helper protocol answers `ready` BEFORE proxd sends the
+- **When the PIN is asked, and what a wrong one costs — for the gortyn/phase-7
+  PRD to settle.** The helper protocol answers `ready` BEFORE proxd sends the
   request and the sheet text (`crates/proxenos-daemon/src/approval/
   runner.rs:7-17`), and the macOS smart-card PIN dialog appears inside the
   signing call, i.e. after `ready`. So a PIN entered at the OS prompt is
   entered with the request in view, and a wrong one is an answered ask:
-  `pin_wrong` → `approval_failed`, and the use is spent, as phase-6 spends
-  every admitted ask that reaches the human (a failed Touch ID match
+  `pin_wrong` → `approval_failed`, and the use is spent, as gortyn/phase-6
+  spends every admitted ask that reaches the human (a failed Touch ID match
   included). Before `ready`, nothing is spent: the readiness checks (token
   present, the slot key unchanged, PIN retries above zero, and on headless
   seats a running `unlock` session) refuse with their own failure values.
@@ -640,8 +650,8 @@ verified at `106b22ac`:
   before `ready`; one deadline and one sheet permit across tries.
 - **LOCAL scope only.** Fleet scope needs `phone_signed` registration and
   re-presenting peer-bound records; it is a later decision.
-- **ADR 0034** went Accepted as-built at the phase-6 close (ratified
-  2026-10-07) and takes ONE amendment at the phase-7 close.
+- **ADR 0034** went Accepted as-built at the gortyn/phase-6 close (ratified
+  2026-10-07) and takes ONE amendment at the gortyn/phase-7 close.
 - **Spike gates G1–G11** (the PRD carries them): no-wire-change sign/verify,
   touch-timeout re-issue, pcscd access from a `systemctl --user` proxd,
   macOS coexistence with the PIV token, attestation on the operator's
@@ -708,12 +718,12 @@ product exists. Not a beta gate; a RELEASE gate (ruled).
 ## T9 — release-engineering
 
 Batches; each one builder session unless marked:
-- **CI hygiene** (S, wave 1, first into `.github/workflows/`): SHA-pin 58
-  of the 60 tag-pinned `uses:` (128 total; re-count at the session) plus a
-  check that refuses an unpinned one. The other 2 are in
-  `claude-code-review.yml`, which a reviewed PR must never edit: they get
-  their own small PR, and the refusing check names that file as an
-  exemption until it lands; `cargo-sbom` in the bundle jobs; an
+- **CI hygiene** (S, wave 1, first into `.github/workflows/`): SHA-pin the
+  63 tag-pinned `uses:` (135 total, counted 2026-10-09; re-count at the
+  session) plus a check that refuses an unpinned one, with no exemption:
+  `claude-code-review.yml`'s two are already SHA-pinned (#533). Bumping the
+  claude-code-action pin requires `tools/review/probe-permissions.py` to
+  pass against the new pin; `cargo-sbom` in the bundle jobs; an
   MSRV 1.91 job; clippy on the iroh-mesh spike step or a recorded decision
   that `check` suffices; a `cargo-semver-checks` lane on
   `proxenos-credentials`. Never edit `claude-code-review.yml` inside a PR
@@ -888,9 +898,10 @@ hijack the live seat.)
 
 **Critical path (operator-attended):** the 6.5 ceremony and the `0.29.0`
 close, then the #436 → main review (2026-10-06/07; flag SC-Q04 there) → S0 →
-W1 (2026-10-08/09) → the hardware day (the phase-7 spike on mac-dev and
+W1 (2026-10-08/09) → the hardware day (the gortyn/phase-7 spike on mac-dev and
 odin-dev; mjolnir's 8.0 checks) → W2 (late October, after R1–R4) → W3
-(≤ 2026-11-02) → the first TestFlight build → W4 → the phase-7 and phase-8
+(≤ 2026-11-02) → the first TestFlight build → W4 → the gortyn/phase-7 and
+gortyn/phase-8
 live legs. Everything else is width.
 
 **Branch model.** Every track lands by its own READY PR to `main` (no
@@ -908,19 +919,22 @@ straight to main. Nothing merges without the operator's words in session.
 | **1** (2026-10-08 →, six builders) | R1 ios-ring · R3 ring-kit · R4 reroot · T3 ux-phone pass 1 · F2 app session · T9 CI hygiene | W1; the ruling on 0093's default set; the YubiKeys ready |
 | **2** | R2 ios-store · 7.0 spike → 7.1 vocabulary (its phone-copy commit after T3 merges) · 8.0 → 8.1 · T4 ux-desktop × 2 · T7 (a) + (b) · F1 · F3 · T9 advisories | the hardware day; W2 |
 | **3** | 7.2a → 7.2b · 8.2 + 8.4 · T7 (c) + (d) · T9 reproducibility · T9 RFC1918 lint · the T8 PRD session · T9 SMAppService | W3; R5 merges after it |
-| **4** | 7.3 → the phase-7 security review → 7.4 → 7.5 · 8.3 → the phase-8 review (8.1–8.4) · R6 · T3 pass 2 + T4's symbolon vectors · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the 7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
-| **5** (after the first release) | the phase-8 successor: the HCS door · the `.mesh` lift · Windows YubiKey · the H0 spike → Windows Hello · their security review | mjolnir, attended, for the factor touches |
+| **4** | 7.3 → the gortyn/phase-7 security review → 7.4 → 7.5 · 8.3 → the gortyn/phase-8 review (8.1–8.4) · R6 · T3 pass 2 + T4's symbolon vectors · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the 7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
+| **5** (after the first release) | the gortyn/phase-8 successor: the HCS door · the `.mesh` lift · Windows YubiKey · the H0 spike → Windows Hello · their security review | mjolnir, attended, for the factor touches |
 
 **File-overlap watch.**
 - `crates/proxenos-daemon/src/main.rs`: 7.1 (the helper resolution), 8.1 and
   8.2 (the module gates), T9's daemon hygiene (the memory backend). Small
   textual merges; the daemon hygiene lands last.
-- `ask.rs` and `approval/*`: phase-7 only, until phase-7 merges to main;
-  the phase-8 successor's Windows factors after.
+- `ask.rs` and `approval/*`: gortyn/phase-7 only, until gortyn/phase-7 merges
+  to main;
+  the gortyn/phase-8 successor's Windows factors after.
 - `GrantDiff.swift` and `CeremonyEngine.swift` (SIGNING_FILES): T3 lands
-  first; phase-7's copy-and-marker commit is written after phase-7 takes main
+  first; gortyn/phase-7's copy-and-marker commit is written after
+  gortyn/phase-7 takes main
   by merge.
-- `.github/workflows/`: T9's CI hygiene merges first; R1's lane and phase-7's
+- `.github/workflows/`: T9's CI hygiene merges first; R1's lane and
+  gortyn/phase-7's
   CI-image change take main by merge after.
 - `project.pbxproj`: R1, then R2, then R5.
 - The Svelte app: F2 owns 0071 and 0197; T4 restyles after F2 merges.
