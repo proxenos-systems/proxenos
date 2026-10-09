@@ -14,7 +14,7 @@ it, and what to check when something queues.
 | job (workflow; bare = ci.yml) | runs on | lever (repo variable) | unset ⇒ |
 |---|---|---|---|
 | `linux` | guest pool on frigg (hlin/syn) for `pull_request` runs; queue and main-push runs are always hosted (2026-10-08) | `vars.LINUX_RUNNER` (pull requests only) | `ubuntu-latest` |
-| `linux-app-check`, `linux-app-build` (one lever for both) | guest pool (ubuntu-22.04 container) | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
+| `linux-app-check`, `linux-app-build` (one lever for both) | hosted `ubuntu-22.04` while the lever is unset (since 2026-10-08); the guest pool's ubuntu-22.04 container when set | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
 | `macos` | fulla | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-15` |
 | `ios` | fulla (one runner: it and `macos` serialize) | `vars.IOS_RUNNER` (JSON label ARRAY) | `macos-26` (macos-15 has no iOS 26.5 simulator SDK) |
 | `windows` | saga (the FULL hermetic gate on either arm since #321; hosted is a neutral failover, not a downgrade) | `vars.WINDOWS_RUNNER` (JSON label ARRAY) | `windows-latest` |
@@ -24,8 +24,10 @@ it, and what to check when something queues.
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 | `linux-hosted-cache.yml` (main's rust-cache for `linux`'s hosted runs) | hosted always | — | — |
 
-Every lever is an instant, deploy-free rollback: unset the variable and the
-lane is hosted again on the next run. The levers are independent.
+Every lever but `linux`'s is an instant, deploy-free rollback: unset the
+variable and the lane is hosted again on the next run. `linux`'s is not, today:
+its hosted lane fails five tests (Measured baselines below), and classic
+protection requires `linux`. The levers are independent.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
@@ -129,6 +131,14 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   hit clippy fell to 2.6 min with a 55 s restore — the warm nextest sample
   was cancelled before completing. Kill criteria and samples: the per-box
   ledgers.
+  `linux` hosted (the `LINUX_RUNNER` failover) is RED as of 2026-10-09: five
+  tests fail on `ubuntu-latest`, both tries (#551's PR run `37862565123`, 20.5
+  min to the failure with no cache). Fix them before relying on the failover.
+  The five: `live_cgroup_oom` and `live_landlock_and_seccomp_deny` (no user
+  dbus session for libcontainer's systemd cgroups),
+  `create_ro_bind_refused_writable_bind_accepted`,
+  `a_stale_socket_is_replaced_whether_or_not_anything_answers` and
+  `openssh_match_rejects_shell_active_hostnames_before_hook_expansion`.
 
 ## Adding a box (the shape to follow)
 
