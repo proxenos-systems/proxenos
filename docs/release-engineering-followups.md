@@ -176,93 +176,106 @@ links here rather than carrying the detail inline.
   signer-asserted — and one anchored commit vouches for every commit before it
   through the hash chain.
   See `docs/architecture/licensing-and-contribution.md`.
-- **Claude Code PR-review Action — billing confirmation (0.8.2; posting fix applied +
-  validated 2026-06-17)**: `.github/workflows/claude-code-review.yml` is
-  armed (the `CLAUDE_CODE_OAUTH_TOKEN` secret is set) and the review runs, but the
-  earlier "runs a full review, posts nothing" failure (#31 / #33 / #34) traced to
-  **three independent gaps**, now addressed in the workflow and **validated on PR
-  #35** (which doesn't edit the workflow; the action skips/401s PRs that touch it):
-  (1) the `code-review` plugin's command **stops before posting unless `--comment`
-  is on the prompt** (bare = terminal/log output only); (2) the action is
-  deny-by-default in non-interactive mode and does **not** honor the plugin's
-  frontmatter `allowed-tools` there, so the posting tools (`Bash(gh:*)` for
-  `gh pr comment` + the `mcp__github_inline_comment__create_inline_comment` MCP
-  tool) must be granted via `claude_args: --allowedTools` — which **replaces** the
-  toolset, so the list is the full review set and names the MCP tool explicitly;
-  (3) `issues: write` is required (`gh pr comment` → issue-comments API). Posting
-  via the plugin's own `--comment` also sidesteps upstream
-  **anthropics/claude-code-action#1087** (the action's result-capture returns empty
-  because the session's final turn is a `TodoWrite`; **OPEN** as of 2026-03-19 — if
-  it lands, the result-capture path works too, belt-and-suspenders). **Validation
-  result (PR #35, run 27662766355)**: the summary comment posted via `gh pr comment`
-  — posting CONFIRMED. Two loose ends: the *inline* path stayed unexercised (clean
-  branch → no high-confidence issues), and 14 residual non-comment tool denials
-  remain (they did NOT block posting) — both provable in one seeded-issue run with
-  `show_full_output` if wanted. **Billing (clarified 2026-06-17)**: the feared
-  June-15 change — a separate Agent-SDK/Action budget billed at API rates — was
-  **cancelled**, so Action usage draws from the owner's Max-plan usage (far more
-  headroom than API rates); ~$5.5/run is fine for now. Anthropic billing is in flux
-  — revisit if it changes again (the `@v1` pin + `claude_code_oauth_token` input
-  remain current). **Cost data point**: ~**$5.5/run, roughly flat** — PR #34 (~5k
-  lines) was $5.23 / 27 turns; PR #35 (~600 lines) was $5.54 / 26 turns (the smaller
-  PR cost *more*). The 4-parallel-agent opus fan-out dominates, so cost is **not**
-  diff-size-driven — trimming PR size won't help; to cut it, change the plugin's
-  model/agent-count, narrow the trigger, `paths-ignore` docs, or label-gate. No
-  conflict with the unarmed CLA bot (separate concurrency group).
-  **2026-07-05 regression + response**: the review posted NOTHING from the
-  PR #49 run (2026-07-03 09:39Z) through #56 — an unpinned upstream change
-  (action `@v1` moving tag / plugin marketplace HEAD); two modes observed
-  (a new plugin step-1 "automated PR" haiku-gate early exit, and full runs
-  with 12–28 unenumerated denials that never post). Fix on main: main-loop
-  model pinned `claude-opus-4-8`, an `--append-system-prompt` countering
-  the automated-PR skip, and `show_full_output: true` for denial
-  enumeration — the repo is private today, but **turn `show_full_output`
-  OFF (or accept public transcripts) at go-public**. Validation = the
-  first substantive PR run after the fix lands.
-  **2026-08-13 — the workflow-validation trap, now fail-loud**: the
-  parenthetical above ("the action skips/401s PRs that touch it") is a
-  hard rule, not an aside. An edit to the trigger committed on a feature
-  branch (`e8ef198`) put that branch's copy of the workflow out of sync
-  with `main`, and the action's anti-tampering gate — *"the workflow file
-  must … have identical content to the version on the repository's
-  default branch"* — then skips the run **by exiting green**. **NEVER
-  carry an edit to `claude-code-review.yml` inside a PR you want
-  reviewed**; it can only take effect from `main`. Response: the trigger
-  fix (`ready_for_review`, so a draft marked ready is actually reviewed)
-  landed on `main` on its own, plus a guard step asserting
-  `steps.claude.outputs.conclusion == 'success'` — a review that never
-  executed now reports RED instead of passing for a clean one. `review`
-  is not a required check, so the guard never blocks a merge.
-  **2026-08-13 (second) — the async-subagent abandonment mode**: a THIRD
-  way to go green having reviewed nothing, and the first two guards miss
-  it because the session really did end cleanly. The orchestrator fans
-  out its bug agents asynchronously, then ends its turn to wait for them
-  (`result`: *"The final bug agent is still working. I'll wait for its
-  notification…"*, `terminal_reason: completed`, action exits 0). That is
-  correct interactive behaviour — the user's next turn resumes the
-  session — but in CI there is no next turn, so the review is discarded
-  before the plugin's validate/post steps. Seen on #62 (2026-07-09) and
-  #210 (2026-08-13), both ~4 min and ~$0.8 rather than the usual ~$5.5,
-  because it quits before the finalize phase. Intermittent, not a
-  regression: #197 and #198 posted normally the same evening. Response:
-  the `--append-system-prompt` now states that the run is
-  non-interactive and that subagents must be synchronous, plus a second
-  guard step asserting a `claude[bot]` comment exists on the PR — a
-  review that finishes ALWAYS posts (step 7 posts "No issues found" even
-  when clean), so zero comments means it did not finish. **A rerun is
-  worth exactly one try, not more**: it re-passes the plugin's
-  already-commented gate (nothing was posted), and that recovered #62 in
-  July — but on #210 two consecutive attempts hit the same wall (247s
-  then 137s, the second ending *"The review agents are running in the
-  background… Waiting for those results before proceeding to
-  validation"*), so on some PRs the mode is reproducible rather than a
-  coin flip. The prompt change is the actual lever. **Fastest diagnostic
-  for any silent review: the `result` field**, not the check colour —
-  `gh run view <id> --log | grep -A3 '"result":'`.
+- **Claude Code PR review — on demand, maintainer-only (rewritten
+  2026-10-07)**: `.github/workflows/claude-code-review.yml` runs ONLY when
+  someone with write access comments `/review [delta] [effort] [model]` on a PR
+  (`/review help` prints usage); nothing runs on a push. It runs Claude
+  Code's built-in `/code-review` skill on the PR head the request resolved
+  to, authenticated by the `CLAUDE_CODE_OAUTH_TOKEN` subscription token, and
+  leaves inline findings plus ONE status comment per request naming the
+  commit, model and effort — that comment, not a check colour, is the record
+  that a head was reviewed. Every review reads a pinned diff, `git diff
+  <base>..<sha>` in its own checkout (a whole-PR review's base is the merge
+  base GitHub computes for the PR), never the PR's live diff. The skill
+  posts inline only to a PR target, and a range is not one to it, so the
+  system prompt names the PR the range belongs to and pins each comment to
+  the reviewed sha; findings it prints instead are counted in the status
+  comment's header beside the inline ones. A review is
+  green only when its coverage is CERTIFIED from the session's own
+  transcript: the Report step lists the changed files itself and requires
+  each one's `diff --git` header in the output of a diff command the session
+  ran (or its Read of the exact file the CLI saved that output to) — a header
+  in any other file does not count, since a PR can carry fake ones. Anything
+  less is red and names the files never read. The default model is `claude-opus-5-5`, pinned
+  rather than the `opus` alias: the alias resolves on the CLI the action pin
+  bundles, so a pin bump would move it silently. The repo variable
+  `CLAUDE_REVIEW_MODEL` moves the default without a PR; per request, any
+  alias or `claude-…` ID runs the whole review, subagents included.
+  **`/review delta`** reviews only the commits since the PR's last completed
+  review — a fix round — so settled findings on unchanged lines are not
+  raised again; `/review <sha>..` takes an explicit base. The base must be an
+  ancestor of the head and a commit of the PR (a rebase or force-push is
+  refused with a pointer to a whole-PR review); `delta` reads it from the
+  `<!-- claude-review reviewed=<sha> -->` marker the Report step writes on a
+  successful whole-PR or `delta` review, never on an explicit-base one, whose
+  base may never have been reviewed.
+  **Go-public posture, already in place**: the action is SHA-pinned
+  (`v1.0.245`, past the GHSA-8q5r `.mcp.json` fix); `show_full_output`
+  follows `github.event.repository.private`, so transcripts stop reaching the
+  world-readable logs at the flip with no edit — for NEW runs only. **A flip
+  step, not automatic:** every review run since July (the automatic era, and
+  `/review` while private) wrote its full transcript — files read, command
+  output — into its Actions log, and making the repository public is expected
+  to expose existing run history and logs (confirm against the warning in
+  GitHub's change-visibility dialog). Before the flip, delete those logs —
+  `gh run list --workflow=claude-code-review.yml` then `gh api -X DELETE
+  repos/<owner>/<repo>/actions/runs/<id>/logs` per run, or delete the runs —
+  in the same window as the scrub commit above, so nothing it scrubs survives
+  in a log. Comments post through the job
+  token (contents read, PR + issue write — the prompt-injection ceiling);
+  Claude gets file tools scoped to the workspace, `gh pr diff`/`gh pr view`
+  as its only granted commands, hooks disabled, the OAuth token scrubbed from
+  subprocess environments (bubblewrap, installed by the workflow), and
+  `.git/` plus the git commands that print the token-bearing remote URL
+  denied. The job token itself stays reachable — `gh` needs it in its
+  environment, so `gh pr view --jq '$ENV.GH_TOKEN'` prints it — which is why
+  its scope is the ceiling, not its secrecy. No `Skill` tool: a project
+  skill's `allowed-tools` would pre-approve tools for the whole session. A maintainer's `/review` on a fork PR runs on the fork's head with
+  secrets present, which is sound only while nothing in the job can EXECUTE
+  a file the PR supplies, WRITE a file, or READ outside the workspace. The
+  rules that keep it so (the reasons are on the allow-list in the
+  workflow): never add a
+  build, test or package-manager command; never add a `Bash(git …:*)` rule —
+  it admits `--output=<path>` (a file write with PR-controlled content, and a
+  write to `$GITHUB_ENV` is code execution in later steps) and `blame
+  --contents` (an arbitrary read), which the CLI's own vetting refuses when
+  no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
+  `/proc/self/environ`, the OAuth token included. Part of the guarantee is
+  the CLI's own command vetting, which ships inside the CLI the action pin
+  bundles: `tools/review/probe-permissions.py` asserts all of it against that
+  exact CLI version (about a cent on Haiku), and ci.yml's `review-probe` lane
+  runs it on every PR that touches the review workflow, `tools/review/`, or
+  the `.claude/` settings and skills and `.mcp.json` the action restores into
+  a review — so a pin bump cannot land unprobed. Against the allow-list #533
+  shipped, it went red on a real file write. **What it replaced, and
+  why**: the automatic `pull_request` review on the upstream `code-review`
+  plugin went green without reviewing in four documented ways — the action's
+  anti-tamper skip on any PR editing the workflow (#197, once a trigger fix
+  rode its branch), the plugin's draft gate (#197 again, before that), async
+  subagents outliving the session (#62, #210), and the plugin's
+  "Claude has already commented" gate, which skipped every push after a PR's
+  first review. Each is gone by construction: an `issue_comment` run always
+  uses main's copy of the workflow (so the old "never edit this file in a PR
+  you want reviewed" rule is retired — an edit simply takes effect once it is
+  on main), the built-in skill has no eligibility gate, and
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` keeps every subagent in the
+  foreground. The plugin is all-rights-reserved, so it could never have been
+  vendored and fixed in this repository. **Billing**: Max-plan usage through
+  the OAuth token, not API rates (confirmed 2026-06-17; Anthropic billing is
+  in flux — revisit if it changes). The plugin cost ~$5.5 per run, flat, on
+  every push; on demand, a review is spent only when asked for.
+  **Diagnosing a failed review**: the status comment says "incomplete" (the
+  session concluded but never read some files' diffs — it names them) or
+  "did not complete", links the run, and carries the session's final
+  message when there is one; the Claude step's log has any error. A `max` or
+  Fable review gets a 90-minute job timeout: one ran past 45 (#536). While the repository is private the
+  log also holds the full transcript (`show_full_output`). The full history of the
+  automatic era is in `git log -- .github/workflows/claude-code-review.yml`.
 - **`ci.yml` `preflight` — KEPT through the merge queue (was THROWAWAY)**: the
   plan to delete it with the `push: main` trigger at go-public is withdrawn.
-  `ci.yml` is queue-ready (`merge_group` trigger; `ci-gate`, the one job a
-  merge waits on, over every gate lane); the queue itself is a repository
+  `ci.yml` is queue-ready (`merge_group` trigger; `ci-gate` over every gate
+  lane, required by classic protection beside `windows`/`linux`/`macos` and by
+  the queue's ruleset); the queue itself is a repository
   ruleset, an operator-owned setting, and turning it off restores direct
   merges. `push: main` stays because it carries the bundle producers, whose
   push run `tools/release/verify-close.sh` judges. `preflight` stays so that
@@ -272,10 +285,127 @@ links here rather than carrying the detail inline.
   else runs. It also refuses a `[skip ci]`-style directive in anything about
   to land, since one would suppress that push run. Concurrency needed no
   change: queue refs are per entry and `main` is keyed by SHA.
-  **Main's hosted caches**: `app`, `license` and `ee` run on every `main`
-  push, so their caches stay warm. `fuzz` has no regular `main` refresh while
-  `preflight` skips it, and keeps its PR-scoped writes; revisit the remaining
-  hosted gate caches at go-public.
+  **Main's hosted caches**: `app`, `license`, `ee`, `linux-app-check` and
+  `linux-app-build` (the last two since #550) run on every `main` push, so
+  their caches stay warm. `fuzz` has no regular `main` refresh while
+  `preflight` skips it, and keeps its PR-scoped writes. `linux` is skipped on
+  a queue-tested push too, and runs on the guests anyway, so `main` holds no
+  hosted `linux` cache: the hosted failover always starts cold (1585 s warm,
+  20.5 min to its red result cold, below). Revisit the remaining hosted gate
+  caches at go-public.
+- **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
+  queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no
+  bypass actors): MERGE, build 3, merge 1 (min 1, no wait), ALLGREEN, check
+  timeout 120 min (GraphQL reports 7200 s), requiring `ci-gate` (app 15368,
+  strict off). Created `disabled` at 00:59Z and `active` at 01:00:39Z.
+  Classic protection separately requires `windows`, `linux`, `macos` and
+  `ci-gate` (app 15368, strict off; signatures on, approvals off), so `ci-gate`
+  stays required with the ruleset disabled. Rebase merging is off (merge
+  commits on, squash off, auto-merge off): a rebase or squash landing would
+  make `changelog.mjs assemble` refuse its fragment.
+  **How to merge**: enqueue a green head with GraphQL `enqueuePullRequest`
+  and its full `expectedHeadOid`. `gh pr merge` cannot enqueue here: gh
+  2.101.0 sends `enablePullRequestAutoMerge`, which is refused while
+  auto-merge is off (cli/cli#13398). The call returns at enqueue, so keep the
+  branch until the PR shows MERGED; an ejected PR still needs it (merged
+  branches auto-delete). The UI's merge button enqueues. A queued PR's branch
+  cannot be pushed (GH006, below): dequeue it with `dequeuePullRequest`, then
+  re-review and enqueue again with fresh words. **Hotfix or rollback**: dequeue
+  every entry, then set the ruleset's `enforcement` to `disabled`; `ci-gate`
+  stays required. If the guests are the outage, unsetting `LINUX_RUNNER` does
+  not help today: hosted `linux` fails five tests and classic protection
+  requires `linux`, so a hotfix then needs the operator's admin merge past
+  classic protection (`enforce_admins` is off) with the ruleset disabled,
+  until those five are fixed. The queue-off fallback is serial direct merges: a PR only
+  when main is in its head and every check is green, `gh pr merge N --merge
+  --match-head-commit <sha>`, taking main between merges (the gitignored
+  2026-10-02 merge-in-order script; while the ruleset is active it stops with
+  "merge refused").
+  **The drill**, 2026-10-09 (merge freeze from 23:35Z on 10-08; main
+  `c52ff0fc` → `02eb34a8`), seven throwaway or harmless PRs (A #552, B #553,
+  C #554, D #558, E #555, F #556, G #559):
+  - *Head pin (i).* A stale `expectedHeadOid` was refused ("expected head oid
+    does not match the current head oid", `UNPROCESSABLE`) and the queue
+    stayed empty; the current SHA created the entry. A push to the queued PR's
+    branch is refused server-side: "GH006 … Branches that are queued for
+    merging cannot be updated. To modify this branch, dequeue the associated
+    pull request." A queued head cannot change. An entry's `headCommit` is its
+    queue commit; the pin shows as `pullRequest.headRefOid`.
+  - *Landings (a)–(c).* D, A, B and F each landed as exactly the queue commit
+    its run tested (`98877b11`, `07f17519`, `0e11c631`, `02eb34a8`), one push
+    run per merge, subject `Merge pull request #N from …` with the PR title as
+    the body, committer GitHub, verification `valid`. Queue refs are
+    `gh-readonly-queue/main/pr-<N>-<base sha>`, the base being main or the
+    queue commit of the entry ahead. Every queue run that got past preflight
+    (D, A, B, E, both of F's) carried `ci-gate`, `linux`, `macos` and `windows`
+    from app 15368 (C was never built; G stopped at preflight), and
+    `review-probe`'s filter read "no listed path changed" every time (no fetch
+    fall-through).
+  - *Push runs (d).* Each named its queue run ("merge_group run 37869134009
+    passed ci-gate on 98877b11… — the queue tested this commit; skipping.") and
+    skipped exactly the eight may-skip lanes; preflight,
+    guest-image-firecracker, `app`, `license`, `ee`, `linux-app-check` and
+    `linux-app-build` ran green, and every producer passed (37870286158,
+    37872309393, 37872310961, 37875077963).
+  - *Ejections (e).* C, enqueued behind A and B with a conflict against A,
+    could not be built (`UNMERGEABLE`) and was removed by
+    `github-merge-queue[bot]` when A landed, 14:53 later; A and B built
+    concurrently and landed. E carried a merge_group-only `docs-tracker` step
+    that fails unless F's marker is in the tree. Its `ci-gate` failed at
+    02:17:46Z and it was removed 23 s later. F, enqueued at E+6:03, had its
+    first run, on E's queue commit, mid-`linux` at that instant; F was rebuilt
+    on main without E within 3 s and landed. The superseded first run was not
+    cancelled and finished green 5½ min later. E never reached main.
+  - *Skip directives (CQ1, G).* A directive in the PR title fails the PR
+    preflight ("the PR title carries a push-skip directive"). G was retitled
+    clean, pushed and went green, then retitled back without a push: no new
+    run, checks unchanged. Enqueued so, its queue commit's message was `Merge
+    pull request #559 from …` / `drill G [skip ci]`. GitHub still ran the queue
+    run, whose preflight refused it ("commit 597c4d43… carries a push-skip
+    directive"); `ci-gate` went red, G was removed when F landed and never
+    reached main. A directive in a commit message suppresses even the PR run
+    (#557, a drill slip), and such a PR can never be enqueued.
+  - *Claude review (f):* not exercised; the review is `issue_comment`-only and
+    no run in the window had another event.
+  - *Timing (g), (k).* A queue run took 13:52–14:53 from creation to
+    `ci-gate`, set every time by `linux` (guest image 4:32, then 8:47–10:02 on
+    a guest); enqueue to landed was 14:34 for D and 15:18/15:16 for A/B in one
+    generation. The references: 10-02's serial script (≈ 26 min per merge, on
+    the old runner map) and 10-08's batch direct merges (≈ 0, untested
+    combinations). fulla serialized `macos` and `ios` across entries (A's
+    `macos` waited 4:44 behind B's) and saga `windows` (2:56), both off the
+    critical path.
+  - *Hosted lanes (h).* Every run restored main's entries as exact hits: `app`
+    ~0:50, `license` ~0:45, `ee` ~1:05, `linux-app-check` 3:40–5:45,
+    `linux-app-build` (unoptimized since #550) 6:40–8:40.
+  - *Live tier (j).* `live_boot_handshake_exec_and_mac_stack` passed in
+    2.401–2.513 s in all six queue runs that reached `linux` (D, A, E on
+    syn-1; B and both of F's on hlin-1), with no handshake timeout.
+  - *`linux` waits (l).* Queue runs waited 0:01–0:02 for a guest; PR runs a
+    median 6.6 min and at most 21:11, the seven drill PRs having opened at once
+    on two guests.
+  - *Change filters.* A queue entry's filter compares it with the entry ahead
+    (`merge_group.base_sha`), not with main: F's first run, on E's queue
+    commit, read "no listed path changed" for `fuzz` and `ios`, while E's own
+    run ran both. Each change's paths are tested on a tree holding everything
+    ahead of it, and an ejection rebuilds the entries behind it against the new
+    base. A lane its filter skips relies on that filter's path list being
+    complete, exactly as on a PR run.
+  **Owed**: `tools/release/verify-close.sh` at the first bump through the
+  queue; (b)'s fragment half (`changelog.mjs preview` printing the
+  `([#N](…))` link) at the first landing that carries a fragment; the PR
+  `linux` wait under the queue (p90 and worst over about three days) against
+  the 10-05–10-08 baseline (p90 20.4 min, worst 62.4); `linux` routed hosted
+  for queue and push runs (operator ruling R9, #551, parked: five tests fail
+  on hosted `ubuntu-latest`, so the `LINUX_RUNNER` failover is red too, in
+  `build/ci-runners.md`; once it lands, the tree that lands loses the
+  Firecracker live tier, and a nightly live tier on `main` follows if that gap
+  ever bites, or at go-public); pruning superseded `main` rust-cache keys per
+  job in `cache-cleanup.yml`; cancelling a queue run its entry's rebuild
+  superseded (GitHub leaves it running: F's held hlin-1 for 5½ min after E's
+  ejection, time a PR's `linux` could need; a `merge_group` concurrency group
+  keyed on the PR number is the likely fix); and the review workflow's `delta`
+  refusing a valid base (`grep -q` under `pipefail`).
 - **Self-hosted Apple-Silicon AVF CI (PARTIALLY DISCHARGED — capability
   proved; recurring lane still open)**: fulla carries `avf` only on the
   definitive replacement verdict, workflow run `32515611909` at `df5b9c2`
@@ -315,15 +445,21 @@ links here rather than carrying the detail inline.
   currently use persistent repo-scoped runners and warm writable state. Before
   changing visibility, perform one fail-closed cutover:
 
-  1. Delete/unset **all four routing variables**: `LINUX_RUNNER`,
-     `LINUX_APP_RUNNER`, `MACOS_RUNNER`, and `WINDOWS_RUNNER` (routed to saga
-     since 2026-09-21); also delete or clear `LINUX_POOL_MEMBERS` so
-     the scheduled matrix cannot address pool members directly.
+  1. Delete/unset **all five routing variables**: `LINUX_RUNNER`,
+     `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER` (fulla's second lane,
+     since 2026-10-08), and `WINDOWS_RUNNER` (routed to saga since
+     2026-09-21); also delete or clear `LINUX_POOL_MEMBERS` so the scheduled
+     matrix cannot address pool members directly.
   2. Make every `pull_request` and `merge_group` gate structurally
      GitHub-hosted; do not rely only on an unset variable. (`merge_group`
      runs now reach the same `vars.*_RUNNER` selectors as PR runs do.) Verify `linux` →
      `ubuntu-latest`, `linux-app-build` → `ubuntu-22.04`, `macos` → `macos-15`,
-     and `windows` → `windows-latest`. **Windows loses no coverage at the
+     `ios` → `macos-26`, and `windows` → `windows-latest`. `ios` runs the
+     same tests on the same iOS 26.5 runtime on either arm, but hosted builds
+     with that image's Xcode 26.6 and 26.5 SDK where fulla uses Xcode 27.0,
+     and nothing exercises the hosted arm while the lane is routed: re-check
+     that the image still carries the deployment target's runtime at the
+     flip. **Windows loses no coverage at the
      flip:** the hosted arm has run the full hermetic gate — clippy with the
      prover, nextest, doctests, rustdoc — since #321, so no trusted-hardware
      tier or disposable worker is needed to preserve it. Any OTHER lane whose
@@ -357,7 +493,7 @@ links here rather than carrying the detail inline.
      endpoints, and other sensitive services; allow only the egress required
      for GitHub and declared dependency sources.
 
-  Pre-flip acceptance: the repository-variable API shows all five variables
+  Pre-flip acceptance: the repository-variable API shows all six variables
   absent or empty; the repository runner API shows no repo-scoped
   registrations; the nightly jobs are skipped; an ordinary PR control shows
   every required job on GitHub-hosted runners; and no workflow reachable from
@@ -396,9 +532,14 @@ links here rather than carrying the detail inline.
   one `channel` line, sweep locally BEFORE pushing with
   `cargo +<version> clippy --workspace --all-targets -- -D warnings` plus the
   same over `--manifest-path ee/Cargo.toml` (ee/ is not covered by
-  `scripts/gate.sh` and is where the drift bit), then let each seat self-heal —
+  `scripts/gate.sh` and is where the drift bit) and over
+  `--manifest-path ios/mesh-cert-ffi/Cargo.toml` (CI's `ios` lane holds it to
+  `-D warnings` on a toolchain PR), then let each seat self-heal —
   rustup tops up the toml's components and targets on the first `cargo`
-  invocation, so no per-machine `rustup target add` is needed. A toolchain
+  invocation, so no per-machine `rustup target add` is needed. (The one
+  exception is the two iOS targets, which the toml does not list: the `ios`
+  job adds them itself on its first run, and a Mac building the app by hand
+  gets them from `build-ios.sh`.) A toolchain
   change invalidates every cargo fingerprint, so `cargo clean` per seat before
   the first rebuild — this repo's `target/` has reached ~650 GB. Then
   `rustup toolchain uninstall <previous>` on the persistent seats and CI
@@ -539,15 +680,32 @@ links here rather than carrying the detail inline.
   bun security updates (the 2025-02 GA is version-updates only) and
   bun.lock is not a dependency-graph source, so the bun graph gets no
   alerts and no PRs from Dependabot today; the grouping config lights up
-  when upstream ships. Cargo is EXCLUDED from security-update PRs (`dependabot.yml`
-  ignore-all, 2026-08-08): the two coexisting windows-crate generations
-  (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges meta-stable —
-  Dependabot and plain `cargo update` alike re-roll wmi's `windows-core`
-  edge into a Windows-lane-only cold-cache compile break (PR #187 was the
-  exhibit) — so Rust remediation stays a reviewed `cargo update` with the
-  flipped edge hand-rebound when needed, guarded by proxenos-audit's
-  `cargo_lock_windows_family_edges_are_consistent` tripwire (auto-MERGE
-  stays off by posture — a lockfile diff gets human eyes). House rule: every `deny.toml`
+  when upstream ships. Cargo security-update PRs are split by whether CI
+  can check one before it merges (`dependabot.yml` gives each directory's reason, and
+  `scripts/check-lockfiles.sh` fails a tracked `Cargo.lock` that is in
+  neither cargo entry or in both). From 2026-08-08 the ignore-all entry
+  covered only `/`, so every other standalone lockfile quietly got PRs
+  (#531/#532). Since 2026-10-08 the root, `ios/mesh-cert-ffi`,
+  `spikes/context-delta`, `spikes/iroh-mesh` and `third_party/*` are
+  excluded, and `ee/`, the broker fuzz package and the seccomp-probe
+  fixture get grouped security PRs. The fixture qualifies because CI's
+  linux job sets `PROXENOS_REQUIRE_SECCOMP_PROBE`: a probe test that gives
+  up without running the probe (a failed build included) fails there
+  instead of skipping green. For the root: the two coexisting windows-crate
+  generations (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges
+  meta-stable — Dependabot and plain `cargo update` alike re-roll wmi's
+  `windows-core` edge into a Windows-lane-only cold-cache compile break
+  (PR #187 was the exhibit), and a targeted `cargo update -p` re-rolls
+  wide-range edges too (one z3 bump re-pointed 23, 14 of them windows-sys,
+  2026-10-08) — so root
+  remediation stays a reviewed `cargo update` with each flipped edge
+  hand-rebound, guarded by proxenos-audit's
+  `cargo_lock_windows_family_edges_are_consistent` tripwire. That tripwire
+  reads the root `Cargo.lock` only. `ee/`'s lock has none of the
+  `windows` / `windows-core` / `wmi` crates behind #187; it does carry
+  `windows-sys`, whose edges can re-roll, but nothing builds `ee/` for
+  Windows, so a re-rolled one is inert. Auto-MERGE stays off everywhere by
+  posture — a lockfile diff gets human eyes. House rule: every `deny.toml`
   `[advisories]` ignore carries a written reason + revisit trigger — zero
   unexplained entries. The 2026-08-07 backlog disposition: three lockfile-only
   updates cleared RUSTSEC-2026-0194/0195 (quick-xml, via plist 1.10),

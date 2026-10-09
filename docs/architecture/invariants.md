@@ -31,6 +31,33 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
 - **Migrations are append-only.** Migrations under
   `crates/proxenos-store/migrations/` are append-only. Never edit a committed
   migration. Add a new one.
+- **A migration's recorded checksum never depends on line endings.** sqlx 0.8
+  records each applied migration's checksum as the SHA-384 of the embedded SQL
+  bytes and compares it exactly on every open. Before this rule, the hosted
+  Windows runner (autocrlf) embedded CRLF SQL, and the 0.29.0 Windows bundle's
+  stores and every LF build refused each other ("migration N was previously
+  applied but has been modified"); every Windows bundle since the producer
+  existed (2026-08-22) stamped the same way. So `Store::open` builds its
+  migrator with each checksum computed by sqlx's own `Migration::new` over the
+  SQL with every `\r` dropped (the SQL that runs is unchanged): the semantics of
+  sqlx 0.9's `[migrate] ignored-chars = ["\r"]`, so adopting that on an upgrade
+  changes no recorded checksum, and LF-stamped stores keep theirs. Before the
+  migrations run, a recorded checksum that is a CRLF checkout's raw hash is
+  healed to that value in one transaction, with one WARN; equality with the CRLF
+  form of the exact embedded SQL is the whole proof, so no version bound
+  applies. The heal is all or nothing, and an open the recorded rows already
+  condemn (a checksum that differs in another way, an applied version this build
+  does not embed, a failed migration) writes nothing; a pending migration that
+  fails after a heal leaves the heal committed. The transaction is deferred, so
+  an open with nothing to heal takes no write lock. The heal is one-way: every
+  Windows bundle built before this rule (releases through 0.29.0, pre-merge and
+  branch bundles) refuses a healed store. A healed store keeps CRLF in its
+  stored schema text (`sqlite_master.sql`): never compare schema text across
+  seats byte for byte. Dropping `\r` is safe only while no migration breaks a
+  line inside a string literal (a test pins it; write `char(10)` instead).
+  `.gitattributes` also pins `*.sql text eol=lf`, so the embedded bytes are the
+  same everywhere. Pinned by the `proxenos-store` unit tests and
+  `tests/integration/line_ending_checksum_{table,proptest}.rs`.
 - **Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2
   boundary.** The append-only invariant resets there. Future schema changes
   (Phase 4+) ship as new migrations on top of `0001_initial.sql`. Existing dev
@@ -41,9 +68,10 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `compute_entry_hash` is the sole source of truth for the byte layout. If a new
   format is ever needed, introduce an `audit_entries_v2` table — never modify this
   function.
-- **GENESIS_HASH stays in lockstep with migration 0002.** `proxenos_audit::
-  GENESIS_HASH` and the hex literal in migration 0002 (`X'1b6b...c98b'`) must stay
-  in lockstep. The unit test `genesis_hash_matches_computation` enforces it at
+- **GENESIS_HASH stays in lockstep with the genesis literal in
+  `0001_initial.sql`.** `proxenos_audit::GENESIS_HASH` and the hex literal in
+  `0001_initial.sql` (`X'1b6b...c98b'`; migration 0002 until the 0.0.1 → 0.0.2
+  squash) must stay in lockstep. The unit test `genesis_hash_matches_computation` enforces it at
   build time; the startup check in `SqliteAuditLog::open` panics on mismatch.
 - **Every `// AUDITED: kind = "..."` marker has a matching `AuditPayload` impl,
   and vice versa.** In `proto/audit_events.proto` ↔ `proxenos-audit`. The test
@@ -158,10 +186,21 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `internal` (Phase 1) plus `permission_denied`, `revoked` (Phase 2). No new wire
   codes were added in Phase 3 or Phase 4; every `CredentialError`/`SandboxError`
   variant maps onto these eight via the `map_*_error_to_wire` functions in
-  `proxenos-kernel/src/dispatch.rs`.
+  `proxenos-kernel/src/dispatch/`. `IdentityError::AutoCreateRefused` (a peer the
+  transport admitted whose OS identity is not the store's owner) answers
+  `unauthenticated`, before any session, naming neither identity.
 - **`auth_methods.parameters` is canonical JSON** serialized from a
   `BTreeMap<&str, &str>` for byte-stable `UNIQUE(kind, parameters)` matching.
   Don't change the producer.
+- **The owner is created by the first connection, never at startup, and the
+  create-or-refuse decision is serialized.** `get_or_create_local_user` looks
+  the peer's identity up without a lock (every later connection by the owner's
+  identity ends there); only a miss takes the write lock (`BEGIN IMMEDIATE`) and
+  repeats the lookup and the empty-table check under it, so two first
+  connections cannot both become owner, and the same identity twice gets one
+  user. A refusal logs the stored and presented identities (WARN). Pinned by
+  `proxenos-identity`'s `two_first_connections_*` tests, which hold the write
+  lock so both first connections reach the decision together.
 - **Every consequential audit event carries a requestor.** Per
   `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
   path produces a consequential audit event without recording who the immediate
@@ -3465,6 +3504,28 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   which found two of them missing gortyn/6.1's `proxenos-grants` edges and
   `spikes/context-delta` unresolvable since the 0.27.2 iroh pin.
 
+- **Every lock that builds `proxenos-grants` resolves `Cargo.lock`'s url/IDNA
+  stack, crate for crate and version for version.** `canonical_endpoint_host`
+  runs in the seat (the workspace lock) and in the composer
+  (`spikes/iroh-mesh`'s mesh-root, its own lock), and an IDNA backend or
+  Unicode data version that differs between the two derives a host on one side
+  that the other refuses. Two halves: the `idna_adapter` manifest edge lives
+  in `proxenos-grants` itself, so workspace inheritance carries the
+  workspace's `=1.1.0` pin into every graph that builds it; and
+  `scripts/check-lockfiles.sh` compares the closed `IDNA_STACK` list (plus any
+  `icu_*` crate), by name, version and source, within the graph cargo
+  resolves for `proxenos-grants` (`cargo tree --locked`, normal and build
+  edges only), between `Cargo.lock` and every other non-skipped lock that
+  names `proxenos-grants`, and FAILs a dependency of a stack crate that
+  neither `IDNA_STACK` nor `IDNA_INERT` classifies. Why: until this rule the edge lived
+  in `proxenos-pools`, which only the workspace graph contains, so mesh-root
+  and the iOS FFI shim resolved the ICU4X backend (Unicode 17 data) while the
+  seat ran the unicode-rs one (a UTS 46 16.0 table) — mesh-root accepted
+  `xn--031o.example` (U+323B0, new in Unicode 17) as canonical, a host the
+  seat can neither derive nor register. Pinned behaviourally by that host's
+  rows in `endpoint_host_table.rs` and the composer's lint test
+  (`endpoint_host_lint_refuses_with_the_canonical_suggestion`).
+
 - **Docs don't drift from code (the "docs currency" rule).**
   - The hard, code-derived numbers cited in the docs are CI-checked: the
     registered-audit-kind count (`REGISTERED_AUDIT_KINDS.len()`, cited in CLAUDE.md and
@@ -3940,8 +4001,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     scoped to one server nonce and one Apple transaction and is worthless
     outside that pair.
   Enforced by `ios/tools/assert-bounded-egress.sh` — **runbook-invoked, not
-  hosted-CI-covered** (there is no iOS lane; its output belongs in the
-  commit body of any `ios/` change). The subscribe-bind message is assembled
+  CI-covered** (CI's `ios` lane runs the app's tests, not this script; its
+  output belongs in the commit body of any `ios/` change). The subscribe-bind message is assembled
   in native Swift rather than through `ios/mesh-cert-ffi`: a deliberate,
   bounded exception to the stamping discipline above, admissible because the
   artifact is a challenge-response — nothing stamped, nothing persisted, no

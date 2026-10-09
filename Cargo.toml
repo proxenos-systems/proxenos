@@ -150,13 +150,16 @@ url = "2"
 # icu_* runtime + const data in every graph and the lock. idna_adapter is the
 # idna maintainer's backend seam: `=1.1.0` selects the unicode-rs backend
 # (~2 small crates) instead — the pre-ICU4X UTS-46 behavior, sufficient for
-# our use (operator endpoint URLs + egress CONNECT hostnames; the allow-list
-# check and the dial path share this same library, so no split-brain risk).
-# The pin needs a manifest edge to be durable (wired in proxenos-pools, the
-# original direct `url` user) — a lock-only `--precise` pin would silently
-# float back on the next `cargo update`. REVISIT: if a future idna requires
-# idna_adapter ^1.2, resolution fails loudly (never silent drift) — decide
-# then between dropping this pin (re-accepting ICU4X) or holding idna back.
+# our use (operator endpoint URLs + egress CONNECT hostnames).
+# The backend is also a parity contract between the seat and mesh-root, so the
+# manifest edge lives in proxenos-grants (docs/architecture/invariants.md
+# §"Build, image & versioning", the url/IDNA stack rule). A lock-only
+# `--precise` pin would silently float back on the next `cargo update`.
+# REVISIT: while this pin holds, a future idna that needs
+# idna_adapter ^1.2 is never selected; a dependent that requires one fails
+# resolution in every proxenos-grants graph at once — decide then between
+# dropping this pin (re-accepting ICU4X, in every such lock together) or
+# holding idna back.
 idna_adapter = "=1.1.0"
 # v1.0/phase-2: the oMLX backend adapter's async JSON HTTP client — the FIRST
 # HTTP client in the tree (the phase-3 egress proxy is a CONNECT TCP-splicer,
@@ -205,7 +208,7 @@ axum = { version = "0.8", default-features = false, features = ["json", "tokio",
 # exception to the "zero further setup" build rule, documented alongside
 # the existing `protoc` requirement: `brew install z3` /
 # `apt install libz3-dev` / `dnf install z3-devel`.
-z3 = "0.20"
+z3 = "0.21"
 keyring = { version = "3", default-features = false, features = ["apple-native", "sync-secret-service", "windows-native", "crypto-rust"] }
 zeroize = { version = "1", features = ["derive", "zeroize_derive"] }
 rpassword = "7"

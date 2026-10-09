@@ -19,9 +19,10 @@ permissions:
 # lanes' warm in-tree target/ — the one resource ci-cache-report.sh exists to
 # watch. Workflow-level so it reaches every JOB, as the per-job action did.
 #
-# It stops at the linux-app-build container boundary: scripts/ci-app-exec.sh
-# forwards an explicit allowlist and podman passes no host env. That is not a
-# regression -- that job's action step was hosted-only too, so the self-hosted
+# It stops at the app jobs' container boundary (linux-app-check,
+# linux-app-build): scripts/ci-app-exec.sh forwards an explicit allowlist and
+# podman passes no host env. That is not a regression -- the old single
+# linux-app-build job's action step was hosted-only too, so the self-hosted
 # path never had these -- and its incremental artifacts land in the container's
 # own CARGO_TARGET_DIR cache, not the shared in-tree target/.
 env:
@@ -206,7 +207,7 @@ jobs:
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     # A self-hosted runner that wedges would otherwise hold a job for the 6-hour
     # default. Only the jobs that can land on hardware we own carry a timeout
-    # (this one and linux-app-build).
+    # (this one, linux-app-check and linux-app-build).
     timeout-minutes: 45
     steps:
       - name: Free up runner disk
@@ -325,8 +326,14 @@ jobs:
         # fail-open stayed green for a phase. These runners demonstrably enforce
         # landlock today — the confinement assertions pass here — so a deferral
         # is a regression in the lane, not a property of the host.
+        # PROXENOS_REQUIRE_SECCOMP_PROBE does the same for the seccomp-probe
+        # tests (native_linux's and sandbox_live_e2e's `defer_probe`): every
+        # way they give up without running the probe (its build, the kernel
+        # checks, create, exec) fails instead. They are what proves the
+        # seccomp and landlock denials, and they run in full here today.
         env:
           PROXENOS_REQUIRE_LANDLOCK: "1"
+          PROXENOS_REQUIRE_SECCOMP_PROBE: "1"
         run: cargo nextest run --workspace --profile ci
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are
@@ -886,15 +893,27 @@ jobs:
       - name: Production build
         run: bun run build
 
-  linux-app-build:
+  linux-app-check:
     needs: preflight
-    if: needs.preflight.outputs.run == 'true'
-    # The first-ever Linux Tauri build (v1.0/10.2): compile the `--features
-    # desktop` half and produce the AppImage. Distinct from the cheap `app` job
-    # (frontend + ts-rs only) and the `linux` --workspace gate (webkit2gtk-free)
-    # — this is the one job carrying the GTK/webkit toolchain. ubuntu-22.04 is
-    # the Tauri-2 glibc floor (decision 5) so the AppImage runs on
-    # same-or-newer-glibc distros, incl. immutable ones (Bazzite/ucore).
+    # On every push to main too, skip or not, like the app/license/ee cache
+    # lanes: a PR restores only its own rust-cache entries and main's, so a
+    # new PR starts warm only once a main run has saved this job's entry.
+    # When preflight skipped the push and there is nothing to seed (an exact
+    # cache hit, or a self-hosted runner), the checks below are skipped
+    # ("Nothing to check or refresh").
+    if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
+    # The `--features desktop` half of proxenos-app: clippy, tests and docs on
+    # the GTK/webkit toolchain. linux-app-build (below) packages the AppImage
+    # from the same commit. They were one job until 2026-10-08; split so these
+    # checks (~2 min warm, ~10 cold) run beside the AppImage build instead of
+    # in front of it, since that job is the workflow's critical path. Beside
+    # it on HOSTED runners only: pointed at the self-hosted guest pool through
+    # vars.LINUX_APP_RUNNER, the two jobs and `linux` share two runners and
+    # queue. rust-cache keys each entry by job id, so this job's debug
+    # artifacts and that job's release ones never overwrite each other.
+    # The two jobs' setup steps are one block written twice, and
+    # scripts/ci-gate-table.py fails when they differ (bun aside, which only
+    # the bundle needs).
     #
     # Second failover lever, same shape as the linux job's LINUX_RUNNER
     # (independent — the two jobs flip separately). On the self-hosted runner
@@ -904,19 +923,34 @@ jobs:
     # a transparent exec, so the commands below stay byte-identical on both.
     # Design + measurements: docs/build/self-hosted-ci-runner.md ("Phase 2").
     runs-on: ${{ vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}
-    # Same reasoning as the linux job: bound a wedged self-hosted box (hosted
-    # cold-cache runs have reached ~35 min — headroom, but not idle room).
-    timeout-minutes: 45
+    # Same reasoning as the linux job: bound a wedged self-hosted box. Hosted
+    # needs more room: the first hosted run after the lane moved back there
+    # (2026-10-08, empty cache) took 44m57s, 30 min of it the AppImage build,
+    # three seconds inside the old flat 45. A timed-out run saves no cache, so
+    # a limit under the cold time would keep every run cold. 75 covers cold
+    # plus growth; the self-hosted bound stays 45.
+    timeout-minutes: ${{ vars.LINUX_APP_RUNNER && 45 || 75 }}
     steps:
-      - name: Free up runner disk
+      - name: Free up runner disk (in the background)
         # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
         # top of the workspace; reclaim the big preinstalled SDKs like the linux
         # job does. Hosted only: Ubuntu-image paths (the linux job's reasoning).
+        # In the BACKGROUND: run in line, the delete took 2.4 min median (4.7
+        # max, 12 PR runs to 2026-10-08) on the critical path, and nothing
+        # needs the space before the first cargo build. "Wait for the disk
+        # cleanup" joins it there and fails if the delete failed.
         if: runner.environment == 'github-hosted'
         run: |
           df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
+          # The subshell inherits the step's `bash -e`, so rm's status is
+          # caught rather than left to end the subshell unrecorded (the wait
+          # would then time out and blame a slow delete), and the status file
+          # is renamed into place so the wait never reads it half-written.
+          ( rc=0
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/free-disk.rc.tmp"
+            mv "$RUNNER_TEMP/free-disk.rc.tmp" "$RUNNER_TEMP/free-disk.rc" ) > "$RUNNER_TEMP/free-disk.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/free-disk.pid"
       # Same trap as the linux job's checkout (ci.yml:90): both jobs share the
       # frigg-ci label and thus a per-instance _work checkout — default clean's
       # `git clean -ffdx` here would delete the linux job's warm in-tree
@@ -946,6 +980,184 @@ jobs:
         shell: bash
         run: scripts/ci-app-exec.sh bash -c 'set -e; rustup --version; rustup show active-toolchain || rustup toolchain install; rustup show active-toolchain; rustc -vV'
       - uses: Swatinem/rust-cache@v2
+        id: cache
+        if: runner.environment == 'github-hosted'
+        with:
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
+      - name: Install webkit2gtk-4.1 + build deps
+        # webkit2gtk-4.1 is the Tauri-2 Linux runtime (bundled into the
+        # AppImage); the rest are proxenos's link-time deps (proxenos-app pulls
+        # the daemon-side crates). On 22.04 webkit2gtk-4.1 is in-archive.
+        # protoc deliberately NOT from apt: 22.04 ships 3.12, which predates
+        # standard proto3 `optional` (byzantion/9.11 needs >= 3.15) — the
+        # 22.04 pin is the AppImage's GLIBC floor, not a host-tool floor; a
+        # modern protoc is installed below (the windows job's idiom).
+        # KEEP IN LOCKSTEP with scripts/ci-app-image/Containerfile (the
+        # container twin of this list).
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            librsvg2-dev patchelf libseccomp-dev libdbus-1-dev \
+            libz3-dev pkg-config
+      - name: Install protoc (>= 3.15; apt's 22.04 protoc is 3.12)
+        if: runner.environment == 'github-hosted'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
+      - name: Provide empty prebuilt base image
+        # proxenos-app pulls proxenos-sandbox, whose build.rs embeds the Linux
+        # base image. CI only needs proxd to LINK (this job proves the desktop
+        # compile + the AppImage bundle structure, not the sandbox runtime), so
+        # point the documented prebuilt hatch at an empty file — build.rs copies
+        # it and include_bytes! yields &[], skipping the podman rootfs + musl
+        # entrypoint build. Mirrors the macos job's guest-image hatch; the real
+        # base image is a devbox/release concern. Hosted only: the container
+        # bakes the same empty file and ci-app-exec.sh exports its path.
+        if: runner.environment == 'github-hosted'
+        run: |
+          img="$RUNNER_TEMP/empty-base-image.tar.zst"
+          touch "$img"
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: Wait for the disk cleanup
+        if: runner.environment == 'github-hosted'
+        run: |
+          # Stop waiting when the status lands OR the cleanup has ended without
+          # writing one (a failed write or rename), so neither is reported as
+          # a slow delete.
+          pid="$(cat "$RUNNER_TEMP/free-disk.pid")"
+          for _ in $(seq 900); do
+            [ -f "$RUNNER_TEMP/free-disk.rc" ] && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          echo "waited ${SECONDS}s for the background delete"
+          cat "$RUNNER_TEMP/free-disk.log"
+          if [ ! -f "$RUNNER_TEMP/free-disk.rc" ]; then
+            if kill -0 "$pid" 2>/dev/null; then
+              echo "::error::the disk cleanup was still running after 15 min"
+            else
+              echo "::error::the disk cleanup ended without recording a status; its output is above"
+            fi
+            exit 1
+          fi
+          df -h /
+          rc="$(cat "$RUNNER_TEMP/free-disk.rc")"
+          [ "$rc" = 0 ] || echo "::error::the background disk cleanup failed (exit $rc); its output is above"
+          exit "$rc"
+      - name: Nothing to check or refresh
+        # A push to main whose tree these checks already passed on (preflight
+        # skipped the lanes) runs this job only to seed main's cache. With an
+        # exact cache hit there is nothing to seed: rust-cache saves only on a
+        # miss. On a self-hosted runner there is nothing to seed either: no
+        # rust-cache, only the runner's own target dir. So the checks below
+        # are skipped, and this says so.
+        if: needs.preflight.outputs.run != 'true' && (runner.environment != 'github-hosted' || steps.cache.outputs.cache-hit == 'true')
+        run: |
+          echo "::notice::preflight skipped this push's lanes, and there is no cache to seed (exact hit, or a self-hosted runner): nothing to check or refresh."
+          echo "linux-app-check: skipped (tree already checked; nothing to seed)" >> "$GITHUB_STEP_SUMMARY"
+      - name: clippy (proxenos-app, desktop)
+        if: needs.preflight.outputs.run == 'true' || (runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true')
+        run: scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+      - name: Install cargo-nextest
+        if: runner.environment == 'github-hosted' && (needs.preflight.outputs.run == 'true' || (runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true'))
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: test (proxenos-app, desktop)
+        if: needs.preflight.outputs.run == 'true' || (runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true')
+        # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
+        # doctests, so nextest drops no coverage.
+        run: scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
+      - name: doc (proxenos-app, desktop)
+        if: needs.preflight.outputs.run == 'true' || (runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true')
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
+
+  linux-app-build:
+    needs: preflight
+    # On every push to main too, skip or not, like the app/license/ee cache
+    # lanes, for two reasons. A PR restores only its own rust-cache entries
+    # and main's, so a new PR starts warm only once a main run has saved this
+    # job's entry. And every other run builds the AppImage unoptimized
+    # (below), PR and merge-queue runs alike, so the push run is the one
+    # optimized build of each merged tree.
+    if: needs.preflight.outputs.run == 'true' || github.event_name == 'push'
+    # The first-ever Linux Tauri build (v1.0/10.2): produce the AppImage from
+    # the `--features desktop` half (whose clippy/test/doc run in
+    # linux-app-check, above). Distinct from the cheap `app` job (frontend +
+    # ts-rs only) and the `linux` --workspace gate (webkit2gtk-free) — these
+    # two are the jobs carrying the GTK/webkit toolchain. ubuntu-22.04 is
+    # the Tauri-2 glibc floor (decision 5) so the AppImage runs on
+    # same-or-newer-glibc distros, incl. immutable ones (Bazzite/ucore).
+    #
+    # Second failover lever, same shape as the linux job's LINUX_RUNNER
+    # (independent — the two jobs flip separately). On the self-hosted runner
+    # (frigg, FCOS — modern glibc) the gate + build commands run inside an
+    # ubuntu-22.04 container via scripts/ci-app-exec.sh, because the glibc
+    # floor is a property of the ARTIFACT, not the host; on hosted the shim is
+    # a transparent exec, so the commands below stay byte-identical on both.
+    # Design + measurements: docs/build/self-hosted-ci-runner.md ("Phase 2").
+    runs-on: ${{ vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}
+    # Same reasoning as the linux job: bound a wedged self-hosted box. Hosted
+    # needs more room: the first hosted run after the lane moved back there
+    # (2026-10-08, empty cache) took 44m57s, 30 min of it the AppImage build,
+    # three seconds inside the old flat 45. A timed-out run saves no cache, so
+    # a limit under the cold time would keep every run cold. 75 covers cold
+    # plus growth; the self-hosted bound stays 45.
+    timeout-minutes: ${{ vars.LINUX_APP_RUNNER && 45 || 75 }}
+    steps:
+      - name: Free up runner disk (in the background)
+        # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
+        # top of the workspace; reclaim the big preinstalled SDKs like the linux
+        # job does. Hosted only: Ubuntu-image paths (the linux job's reasoning).
+        # In the BACKGROUND: run in line, the delete took 2.4 min median (4.7
+        # max, 12 PR runs to 2026-10-08) on the critical path, and nothing
+        # needs the space before the first cargo build. "Wait for the disk
+        # cleanup" joins it there and fails if the delete failed.
+        if: runner.environment == 'github-hosted'
+        run: |
+          df -h /
+          # The subshell inherits the step's `bash -e`, so rm's status is
+          # caught rather than left to end the subshell unrecorded (the wait
+          # would then time out and blame a slow delete), and the status file
+          # is renamed into place so the wait never reads it half-written.
+          ( rc=0
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || rc=$?
+            echo "$rc" > "$RUNNER_TEMP/free-disk.rc.tmp"
+            mv "$RUNNER_TEMP/free-disk.rc.tmp" "$RUNNER_TEMP/free-disk.rc" ) > "$RUNNER_TEMP/free-disk.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/free-disk.pid"
+      # Same trap as the linux job's checkout (ci.yml:90): both jobs share the
+      # frigg-ci label and thus a per-instance _work checkout — default clean's
+      # `git clean -ffdx` here would delete the linux job's warm in-tree
+      # target/ on every app-build run, silently regressing the phase-1 win.
+      # (This job's own build cache lives OUTSIDE the tree, in the container
+      # target mount — see scripts/ci-app-exec.sh.)
+      - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
+      # Cache/bun/apt/protoc/nextest setup is hosted-only from here: the
+      # self-hosted path gets all of it from the CI container image
+      # (scripts/ci-app-image/Containerfile) + the persistent /root mount. The
+      # toolchain step below is the exception — it runs in BOTH environments,
+      # through the shim, because the container's toolchain is the one that
+      # builds the AppImage.
+      - name: Rust toolchain (rust-toolchain.toml)
+        # Through the shim, like every other gate command in this job: on
+        # self-hosted the toolchain that matters lives in the ubuntu-22.04
+        # container's persistent /root mount, and the FCOS host has no rustup at
+        # all. Transparent exec on hosted, so one step is correct on both — and
+        # it replaces a `github-hosted`-only action step, giving the self-hosted
+        # path an explicit toolchain install rather than an implicit one on the
+        # first cargo call.
+        shell: bash
+        run: scripts/ci-app-exec.sh bash -c 'set -e; rustup --version; rustup show active-toolchain || rustup toolchain install; rustup show active-toolchain; rustc -vV'
+      - uses: Swatinem/rust-cache@v2
+        id: cache
         if: runner.environment == 'github-hosted'
         with:
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
@@ -988,36 +1200,75 @@ jobs:
           img="$RUNNER_TEMP/empty-base-image.tar.zst"
           touch "$img"
           echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
-      - name: clippy (proxenos-app, desktop)
-        run: scripts/ci-app-exec.sh cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
-      - name: Install cargo-nextest
+      - name: Wait for the disk cleanup
         if: runner.environment == 'github-hosted'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - name: test (proxenos-app, desktop)
-        # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
-        # doctests, so nextest drops no coverage.
-        run: scripts/ci-app-exec.sh cargo nextest run -p proxenos-app --features desktop
-      - name: doc (proxenos-app, desktop)
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: scripts/ci-app-exec.sh cargo doc --no-deps -p proxenos-app --features desktop
+        run: |
+          # Stop waiting when the status lands OR the cleanup has ended without
+          # writing one (a failed write or rename), so neither is reported as
+          # a slow delete.
+          pid="$(cat "$RUNNER_TEMP/free-disk.pid")"
+          for _ in $(seq 900); do
+            [ -f "$RUNNER_TEMP/free-disk.rc" ] && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          echo "waited ${SECONDS}s for the background delete"
+          cat "$RUNNER_TEMP/free-disk.log"
+          if [ ! -f "$RUNNER_TEMP/free-disk.rc" ]; then
+            if kill -0 "$pid" 2>/dev/null; then
+              echo "::error::the disk cleanup was still running after 15 min"
+            else
+              echo "::error::the disk cleanup ended without recording a status; its output is above"
+            fi
+            exit 1
+          fi
+          df -h /
+          rc="$(cat "$RUNNER_TEMP/free-disk.rc")"
+          [ "$rc" = 0 ] || echo "::error::the background disk cleanup failed (exit $rc); its output is above"
+          exit "$rc"
       - name: Build the AppImage
         # appimagetool is run extract-and-run so it needs no FUSE on the runner.
         # APPIMAGE_OUT stages the artifact at a workspace-relative path valid on
         # both runner environments (the container's target dir is a cache mount
         # outside the workspace — target/... would be empty on the host there).
+        #
+        # Every run but a push to main builds it UNOPTIMIZED: the workspace
+        # crates at opt-level 0, every dependency exactly as optimized as main
+        # builds it, so main's dependency cache still hits
+        # (build-app-appimage-linux.sh has the measurements). A PR or queue
+        # run proves the app compiles, bundles and repacks; it does not ship.
+        # A push to main builds it fully optimized, once per merged tree (the
+        # queue's own run is not a second optimized build of the same tree),
+        # and release.yml builds its own. The trade, accepted by the operator
+        # on 2026-10-08 over two optimized builds per merge: under the queue,
+        # a failure only the optimized build hits (a cold build past the
+        # timeout, disk, a link error) first shows on main's push run, after
+        # the merge, and turns main's ci-gate red. The artifact name and the
+        # run summary say which build a run produced.
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           APPIMAGE_OUT: ${{ github.workspace }}/appimage-out
-        run: scripts/ci-app-exec.sh scripts/build-app-appimage-linux.sh
+          PROXENOS_APPIMAGE_UNOPTIMIZED: ${{ github.event_name != 'push' && '1' || '0' }}
+        run: |
+          scripts/ci-app-exec.sh scripts/build-app-appimage-linux.sh
+          if [ "$PROXENOS_APPIMAGE_UNOPTIMIZED" = 1 ]; then
+            echo "**AppImage: UNOPTIMIZED check build** (\`$GITHUB_EVENT_NAME\`). Workspace crates at opt-level 0, dependencies optimized. Artifact \`proxenos-appimage-unoptimized\`: a check, not a release build." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**AppImage: optimized build** (release profile throughout). Artifact \`proxenos-appimage\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload the AppImage artifact
+        # ~100 MB each, and the 90-day default kept every run's: at ~4.7 main
+        # pushes a day plus every PR push (and, under the queue, every queue
+        # run), that is tens of GB of plan storage for artifacts nobody
+        # downloads after the review. Only a push to main keeps one for 14
+        # days, a week or two of "which merge broke it"; PR, queue and other
+        # runs keep theirs 3. Releases ship from release.yml, never from these.
         uses: actions/upload-artifact@v4
         with:
-          name: proxenos-appimage
+          name: ${{ github.event_name != 'push' && 'proxenos-appimage-unoptimized' || 'proxenos-appimage' }}
           path: appimage-out/*.AppImage
           if-no-files-found: error
+          retention-days: ${{ github.event_name == 'push' && 14 || 3 }}
 
   # DRIFT CONTRACT: .github/workflows/branch-bundles.yml carries dispatch-
   # triggered COPIES of the six producer jobs below (guest-image-firecracker
@@ -1845,9 +2096,10 @@ jobs:
       - name: every checked-in Cargo.lock resolves --locked
         # BEFORE the cargo tree guards below: cargo tree runs without --locked
         # and would rewrite a stale root lock on the runner before this read
-        # it. The out-of-workspace locks (the fuzz package, the iOS FFI shim,
-        # ee/, the spikes) are built elsewhere in CI without --locked, which
-        # rewrites a stale lock and passes. gate.sh runs it first too.
+        # it. The out-of-workspace locks (the fuzz package, ee/, the spikes)
+        # are built elsewhere in CI without --locked, which rewrites a stale
+        # lock and passes; `ios` builds the iOS FFI shim --locked, but only
+        # when its paths change. gate.sh runs it first too.
         run: scripts/check-lockfiles.sh
       - name: ZDR dependency guard (proxenos-mesh + proxenos-agora)
         # byzantion/5.4 (ADR 0020 layer 1): the crates hosting the
@@ -1989,6 +2241,8 @@ jobs:
     # (same fail-silent argument: a broken commit-msg hook rejects nothing).
     # scripts/ci-gate-table.py rides here for the same reason: a ci-gate that
     # wrongly passes is silent until the run it should have stopped merges.
+    # So does scripts/ci-change-filter-table.py: a filter that wrongly skips
+    # turns its lane green without running it.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -2010,6 +2264,8 @@ jobs:
         run: .githooks/commit-msg --test
       - name: ci-gate table (scripts/ci-gate-table.py)
         run: python3 scripts/ci-gate-table.py
+      - name: change-filter table (scripts/ci-change-filter-table.py)
+        run: python3 scripts/ci-change-filter-table.py
 
   fuzz:
     # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):
@@ -2025,16 +2281,13 @@ jobs:
     # is the instrument verdict either way, and a libFuzzer artifact path in
     # the output is a real finding.
     #
-    # Behind its OWN change filter — the first in this file. preflight's skip
-    # is a merge-tree-equality check, not a path filter, and a cold ASan
-    # build on a hosted runner is minutes a docs PR should not pay. The
-    # filter is git, not a third-party action: on pull_request the checkout
-    # is refs/pull/N/merge (parents: the base tip, the PR head), so
-    # HEAD^1..HEAD is exactly the PR's changes against its base; on push it is
-    # `github.event.before`..HEAD, the whole push; on merge_group it is the
-    # queue's base_sha..HEAD, the entry's cumulative changes. Anything the
-    # filter cannot resolve RUNS — it skips only when it can prove no relevant
-    # path changed.
+    # Behind a change filter (scripts/ci-change-filter.sh, which
+    # `review-probe` and `ios` share; the per-event base it diffs against is
+    # in its header). preflight's skip is a merge-tree-equality check, not a
+    # path filter, and a cold ASan build on a hosted runner is minutes a docs
+    # PR should not pay. The filter is git, not a third-party action, and
+    # anything it cannot resolve RUNS — it skips only when it can prove no
+    # relevant path changed.
     #
     # ASan is cargo-fuzz's default on x86_64 Linux and was verified on this
     # job's first run. Should ASan on the hosted image ever prove trouble, the
@@ -2053,41 +2306,17 @@ jobs:
         name: Change filter (the fuzz lane's paths)
         shell: bash
         env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          set -euo pipefail
-          # Include the broker's local dependency graph and inherited Cargo
-          # settings. Ask git about pathspecs: parsing name-only output loses
-          # quoted filenames, and an early grep exit can SIGPIPE its producer.
+          # The broker's local dependency graph, the inherited Cargo settings,
+          # and this lane's own machinery.
           paths=(crates/proxenos-ssh-agent-broker crates/proxenos-grants crates/proxenos-mesh-cert
                  Cargo.toml Cargo.lock rust-toolchain.toml .cargo
-                 scripts/fuzz.sh scripts/fuzz-sh-table.sh scripts/fuzz-ci-table.py panoptest.toml
+                 scripts/fuzz.sh scripts/fuzz-sh-table.sh scripts/ci-change-filter.sh panoptest.toml
                  .github/workflows/ci.yml .github/workflows/fuzz-explore.yml)
-          decide() { echo "run=$1 — $2"; echo "run=$1" >>"$GITHUB_OUTPUT"; exit 0; }
-          case "${{ github.event_name }}" in
-            pull_request)
-              [ "$(git rev-list --parents -n1 HEAD | wc -w)" -eq 3 ] || decide true "HEAD is not the 2-parent merge checkout"
-              base="$(git rev-parse HEAD^1)" || decide true "merge parent is not resolvable" ;;
-            push)
-              base="${{ github.event.before }}"
-              case "$base" in ''|0000000000000000000000000000000000000000) decide true "no before-sha (a new ref)" ;; esac
-              git fetch -q --no-tags --depth=1 origin "$base" || decide true "before-sha $base is not fetchable" ;;
-            merge_group)
-              # The payload's base, which need not be HEAD^1 (a preceding entry,
-              # or an older main) nor already in this depth-2 checkout.
-              base="$BASE_SHA"
-              [ -n "$base" ] || decide true "no merge_group base_sha"
-              git rev-parse -q --verify "$base^{commit}" >/dev/null ||
-                git fetch -q --no-tags --depth=1 origin "$base" || decide true "merge_group base $base is not fetchable" ;;
-            *) decide true "event ${{ github.event_name }}" ;;
-          esac
-          if git diff --quiet "$base" HEAD -- "${paths[@]}"; then
-            decide false "no fuzz-lane path changed"
-          else
-            status=$?
-            [ "$status" -eq 1 ] && decide true "a fuzz-lane path changed"
-            decide true "git diff failed with status $status"
-          fi
+          scripts/ci-change-filter.sh "${paths[@]}"
       - name: Rust toolchain (rust-toolchain.toml)
         # The pinned stable, for its rustfmt (the minimal nightly ships none)
         # and so rust-cache's toolchain fingerprint is deterministic.
@@ -2154,6 +2383,186 @@ jobs:
           path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
           if-no-files-found: ignore
 
+  review-probe:
+    # The on-demand Claude PR review's tool posture
+    # (.github/workflows/claude-code-review.yml, the fork-head rules on its
+    # allow-list) is half its own flags and half the Claude Code CLI's own
+    # command vetting, which moves with the action pin.
+    # tools/review/probe-permissions.py asserts both against the exact CLI the
+    # pin bundles; this lane runs it whenever either side changes, or the
+    # config the action restores from main into a review (`.claude/` settings
+    # and skills, `.mcp.json`). About a cent of the subscription per run, on
+    # Haiku.
+    #
+    # Behind the shared change filter (scripts/ci-change-filter.sh, whose
+    # header says what each event diffs against). A fork
+    # PR gets no secrets, so a run there fails closed: a fork that edits the
+    # review's posture is taken onto a branch here before it merges. It gates
+    # merges on purpose (it sits in ci-gate): a posture change must not land
+    # unprobed. A model that skips a probe gets one retry inside the script;
+    # an outage or an expired token is a real red — reviews would fail too.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2 # pull_request: the merge commit + both parents
+          persist-credentials: false
+      - id: filter
+        name: Change filter (the review posture's paths)
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          # Not ci.yml: ordinary CI work must not wait on a Claude session
+          # (an API, npm or token outage would block it). An edit to this lane
+          # itself is reviewed like any ci.yml change. Nor the filter script:
+          # scripts/ci-change-filter-table.py pins it on every PR.
+          paths=(.github/workflows/claude-code-review.yml tools/review
+                 .claude/settings.json .claude/skills .mcp.json)
+          scripts/ci-change-filter.sh "${paths[@]}"
+      - name: Probe the review's permissions (tools/review/probe-permissions.py)
+        if: steps.filter.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::error::No CLAUDE_CODE_OAUTH_TOKEN in this run (a fork PR?). The review's posture changed and cannot be probed here — move the change onto a branch of this repository."
+            exit 1
+          fi
+          python3 tools/review/probe-permissions.py
+
+  ios:
+    # Proxenos Root (ios/ProxenosRoot) and its Rust FFI (ios/mesh-cert-ffi),
+    # which no other lane builds: the FFI is its own cargo workspace, and the
+    # app's tests need Xcode and an iOS simulator. Tier 1 holds the FFI to the
+    # gate's standard (rustfmt, then clippy and tests, then the device and
+    # simulator release builds, all --locked). Tier 2 is
+    # ios/tools/simulator-tests.sh: the app's unit tests on a fresh simulator
+    # with every environment-gated test armed, refusing any skip, because the
+    # vector-conformance suite (the Swift<->Rust byte-parity contract) skips
+    # rather than fails when its directory is not wired in.
+    #
+    # vars.IOS_RUNNER is this lane's own lever, a JSON label ARRAY like
+    # MACOS_RUNNER's (docs/build/self-hosted-ci-runner-macos.md, "The iOS
+    # lane"): it routes to fulla, the box `macos` uses, but rolls back alone,
+    # so an Xcode or simulator problem never moves the `macos` lane. Unset ⇒
+    # hosted macos-26, not the `macos` job's macos-15: the project's
+    # deployment target is iOS 26.5, past macos-15's newest simulator SDK.
+    # A change filter skips the work, not the job, on a PR that touches
+    # nothing this lane builds.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ${{ fromJSON(vars.IOS_RUNNER || '"macos-26"') }}
+    # The 6-hour default would let a wedged simulator hold a self-hosted
+    # runner, and every PR's `macos` job queues behind it.
+    timeout-minutes: 45
+    steps:
+      # See the macos job: `clean` would delete a persistent runner's ignored
+      # target/; fetch-depth 2 gives the filter the PR merge's parents.
+      - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment == 'github-hosted' }}
+          fetch-depth: 2
+      - name: Reset tree, preserving ignored build caches (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: git clean -ffd && git reset --hard HEAD
+      - id: filter
+        name: Change filter (the ios lane's paths)
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: |
+          # What the FFI build and the app's tests read: the two path crates
+          # and the vectors under them, the root manifest they inherit their
+          # versions and dependency specs from, the toolchain, and this lane's
+          # own machinery. Not Cargo.lock: the FFI is its own workspace and
+          # never reads it (check-lockfiles.sh, in `license`, keeps the two
+          # locks' url/IDNA stacks together).
+          paths=(ios crates/proxenos-grants crates/proxenos-mesh-cert Cargo.toml rust-toolchain.toml .cargo
+                 scripts/runner-bootstrap-assert-macos.sh scripts/ci-sweep-simulators.sh scripts/ci-change-filter.sh
+                 .github/workflows/ci.yml)
+          scripts/ci-change-filter.sh "${paths[@]}"
+      - name: Rust toolchain (rust-toolchain.toml) and the two iOS targets
+        if: steps.filter.outputs.run == 'true'
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          # The macos job's sanctioned self-mutation, extended to the targets:
+          # keyed to the pin, so a pin bump brings its iOS targets on its
+          # first run. Not rust-toolchain.toml's `targets`, which every
+          # machine that builds the repo would then download.
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          rustup show active-toolchain
+      # Hosted only, as in the macos lane: on a persistent runner the warm
+      # in-tree ios/mesh-cert-ffi/target/ IS the cache. The FFI is its own
+      # workspace, so the cache names it.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        if: steps.filter.outputs.run == 'true' && runner.environment == 'github-hosted'
+        with:
+          workspaces: ios/mesh-cert-ffi -> target
+          save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
+      - name: Runner bootstrap assertions, iOS mode (self-hosted)
+        # The posture checks every self-hosted job runs, plus what this lane
+        # needs that a PR job cannot install: Xcode past its first launch and
+        # a simulator SDK and runtime at the deployment target.
+        if: steps.filter.outputs.run == 'true' && runner.environment == 'self-hosted'
+        run: scripts/runner-bootstrap-assert-macos.sh --ios
+      - name: FFI rustfmt, clippy, tests (--locked)
+        if: steps.filter.outputs.run == 'true'
+        working-directory: ios/mesh-cert-ffi
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: FFI release builds, device and simulator, and the XCFramework (build-ios.sh, --locked)
+        # The one recipe the app and simulator-tests.sh build with, so this
+        # step cannot drift from it; the test step's own call then finds the
+        # builds fresh.
+        if: steps.filter.outputs.run == 'true'
+        run: ios/mesh-cert-ffi/build-ios.sh
+      - name: Sweep simulators a killed run left (self-hosted)
+        # simulator-tests.sh deletes its device on exit, but a cancelled or
+        # killed job never runs that trap, and a booted simulator is a
+        # launchd child the runner's cleanup does not reach. One runner
+        # serializes jobs, so any device named for a CI run now is a
+        # leftover; a by-hand run's device is never touched.
+        if: steps.filter.outputs.run == 'true' && runner.environment == 'self-hosted'
+        run: scripts/ci-sweep-simulators.sh
+      - name: Proxenos Root unit tests on an iOS simulator (ios/tools/simulator-tests.sh)
+        if: steps.filter.outputs.run == 'true'
+        # Bounds a hung simulator or a dialog under the runner's session well
+        # inside the job's timeout.
+        timeout-minutes: 25
+        run: ios/tools/simulator-tests.sh "$RUNNER_TEMP/ios"
+      - name: The lane's verdict was written
+        # A mistyped step `if:` skips that step and the job still goes green;
+        # the filter said run, so the script's verdict file must exist.
+        if: always() && steps.filter.outputs.run == 'true'
+        run: grep -qx "passed [0-9]*" "$RUNNER_TEMP/ios/verdict"
+      - name: Upload the result bundle and snapshots
+        # Diagnostics only: test output and PNGs of fixture grant cards, no
+        # credentials. Seven days covers a debugging session.
+        if: failure() && steps.filter.outputs.run == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ios-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ios/result.xcresult
+            ${{ runner.temp }}/ios/snapshots
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Sweep simulators again (self-hosted)
+        if: always() && steps.filter.outputs.run == 'true' && runner.environment == 'self-hosted'
+        run: scripts/ci-sweep-simulators.sh
+
   ci-gate:
     # The one check a merge waits on. A required check that is SKIPPED counts
     # as passing, so requiring the lanes themselves lets a failed or missing
@@ -2165,7 +2574,7 @@ jobs:
     # The bundle producers stay out (main-only, 60-90 min timeouts): a PR or
     # queue entry never runs them, and verify-close.sh judges them on the push
     # run instead.
-    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz]
+    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz, review-probe, ios]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -2174,8 +2583,9 @@ jobs:
         # exception is preflight's own skip of a post-merge push to main
         # (`run` exactly "false"), where the queue or the PR already tested the
         # tree: there the lanes behind preflight may be skipped, never failed or
-        # cancelled. preflight, the guest image, and the three cache lanes that
-        # run on every main push (app, license, ee) still have to succeed.
+        # cancelled. preflight, the guest image, and the five lanes that run on
+        # every main push (app, license, ee, linux-app-check, linux-app-build)
+        # still have to succeed.
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
@@ -2184,8 +2594,8 @@ jobs:
           set -euo pipefail
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
-            ["linux", "macos", "windows", "linux-app-build", "docs-tracker", "agent-hooks",
-             "fuzz"] as $may_skip
+            ["linux", "macos", "windows", "docs-tracker", "agent-hooks", "fuzz",
+             "review-probe", "ios"] as $may_skip
             | .preflight.outputs.run as $run
             | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
             | [ if $run == "true" or $run == "false" then empty

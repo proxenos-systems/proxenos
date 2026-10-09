@@ -23,9 +23,10 @@
 #      message. (The count is interpolated from the array at run time; it has
 #      drifted in prose three times, so it is never written out here.)
 #
-# HONEST LIMIT: there is no iOS CI lane. This is runbook-invoked, and its output
-# belongs in the commit body of any change to ios/. It is a tripwire for
-# accidental widening, not a sandbox.
+# HONEST LIMIT: CI does not run this (CI's `ios` lane runs the app's tests, not
+# this tripwire). It is runbook-invoked, and its output belongs in the commit
+# body of any change to ios/. It is a tripwire for accidental widening, not a
+# sandbox.
 #
 # Usage: ios/tools/assert-bounded-egress.sh [base-ref]     (default: main)
 

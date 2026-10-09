@@ -1,0 +1,392 @@
+# Windows store upgrade (PR #541) on mjolnir: transcript of the recorded run, 2026-10-08.
+#
+# Seat: mjolnir (Windows, x86_64-pc-windows-msvc), seat dir C:\Users\dustin\proxenos-seat, task
+#   proxenos-seat (Interactive, at logon); operator logged in at the console. Driven from mac-dev over
+#   SSH (tools/fleet/win-pwsh); scripts staged in C:\Users\dustin\wsu-proof.
+# Tree: fix/windows-store-upgrade at 555aab76dee58f7057626949e95c9fdf8de0281e. PR lanes on that head
+#   (run 37728010366): windows, macos, app, ee, license, fuzz, docs-tracker, agent-hooks,
+#   guest-image-firecracker, preflight green at collection; linux queued (self-hosted pool);
+#   linux-app-build skipped by the operator (cold hosted run).
+# PR bundle: branch-bundles run 37728450364 (hosted windows-latest, fresh checkout), artifact
+#   proxd-windows-x86_64-555aab7.tar.zst sha256 c66525f25c603f20b086815590bc9fa4eec9c8ca865cae36182f2ffeb59d248b,
+#   manifest git_sha_full 555aab76dee58f7057626949e95c9fdf8de0281e; SHA256SUMS verified on mac-dev and on the box.
+#   proxd.exe 544fd47e720b22036101550db572673c902ebe5b8cd3bd1b7db394920a1b0b03
+#   proxenos-test-client.exe 400ebb09231f1eb3abaed6a43cf18ac0bc3617475d725d7f040db2272b3bcccc
+# 0.29.0 bundle: the seat's own bin\ (attested ci.yml proxd-artifact-windows, manifest git_sha_full
+#   b85462d54b05da920ce7f03a2acfcf671bbada24, built 2026-10-07T22:36:54Z).
+#   proxd.exe 4c3b38cab7756121b6ea8c1fab89caa2373bb720252cfc3b8112f9f496457ebf
+# Stores: COPIES only (wsu-prep.ps1: robocopy /E /COPY:DAT /XD mesh /XF daemon.lock; [mesh] and [grants]
+#   removed from each copy's config.toml; state.db sha256 equal source/copy). The originals were never
+#   written. proxd ran with --backend memory (the live seat's Credential Manager entries untouched).
+# Redaction: the Windows account SID's machine sub-authorities are replaced by <machine>.
+# Note: "exited before ready, code=" prints an empty code (Start-Process ExitCode read too early); the
+#   refusal itself is the logged error that follows.
+
+## embedded checksums (wsu-binscan.py: which LF/CRLF SHA-384 digests each proxd.exe contains)
+-- 0.29.0 proxd.exe (on the box)
+migration 1: LF absent, CRLF embedded
+migration 2: LF absent, CRLF embedded
+migration 3: LF absent, CRLF embedded
+migration 4: LF absent, CRLF embedded
+migration 5: LF absent, CRLF embedded
+migration 6: LF absent, CRLF embedded
+migration 7: LF absent, CRLF embedded
+-- PR proxd.exe (on mac-dev, same sha256)
+migration 1: LF embedded, CRLF absent
+migration 2: LF embedded, CRLF absent
+migration 3: LF embedded, CRLF absent
+migration 4: LF embedded, CRLF absent
+migration 5: LF embedded, CRLF absent
+migration 6: LF embedded, CRLF absent
+migration 7: LF embedded, CRLF absent
+
+## copies made before the window (wsu-prep.ps1 -Phase m74)
+m74-control: robocopy_exit=1 (0-7 = success); state.db sha256 src=86DD9F80144C0166C5FA2EBB4F93040295AB36D6B50BE05675182ECC109BFCCC dst=86DD9F80144C0166C5FA2EBB4F93040295AB36D6B50BE05675182ECC109BFCCC; config.toml tables kept: []
+m74-pr: robocopy_exit=1 (0-7 = success); state.db sha256 src=86DD9F80144C0166C5FA2EBB4F93040295AB36D6B50BE05675182ECC109BFCCC dst=86DD9F80144C0166C5FA2EBB4F93040295AB36D6B50BE05675182ECC109BFCCC; config.toml tables kept: []
+m74copy-pr: robocopy_exit=1 (0-7 = success); state.db sha256 src=488E8A4143CE2B7666D6FB0CD0FDF69CA2C45CD3F58E686AC073EB362B293AC5 dst=488E8A4143CE2B7666D6FB0CD0FDF69CA2C45CD3F58E686AC073EB362B293AC5; config.toml: none
+
+## the window (wsu-window.ps1 -PrBin C:\Users\dustin\wsu-proof\proxd-windows-x86_64-555aab7)
+===== window start utc=2026-10-08T05:43:55.8665191Z
+seat stopped; pipe free
+live-pr: robocopy_exit=1 (0-7 = success); state.db sha256 src=838EC2B8EE3D8B8699BAEA6C0C5BA113EEAC42A67CF2EC2032BBB2BD71F3A906 dst=838EC2B8EE3D8B8699BAEA6C0C5BA113EEAC42A67CF2EC2032BBB2BD71F3A906; config.toml tables kept: []
+===== leg L0-m74-control-0.29.0 utc=2026-10-08T05:43:59.4653924Z
+bin=C:\Users\dustin\proxenos-seat\bin state=C:\Users\dustin\wsu-proof\m74-control\state
+sha256 proxd.exe 4C3B38CAB7756121B6EA8C1FAB89CAA2373BB720252CFC3B8112F9F496457EBF
+sha256 proxenos-test-client.exe 991145D154D3AAE9F1FB2B0CBC1ECA075F2DD842256561341A81528DB96AC1EF
+----- store before
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+owner local_os {"uid_or_sid":"0"}
+users=1 sessions=13 live_sandboxes=0
+----- proxd exited before ready, code=
+----- proxd log (selected lines)
+Error: open store at C:\Users\dustin\wsu-proof\m74-control\state
+    0: migration error: migration 1 was previously applied but has been modified
+    1: migration 1 was previously applied but has been modified
+----- store after
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+owner local_os {"uid_or_sid":"0"}
+users=1 sessions=13 live_sandboxes=0
+===== end leg L0-m74-control-0.29.0
+===== leg L1-m74-pr utc=2026-10-08T05:44:00.3988740Z
+bin=C:\Users\dustin\wsu-proof\proxd-windows-x86_64-555aab7 state=C:\Users\dustin\wsu-proof\m74-pr\state
+sha256 proxd.exe 544FD47E720B22036101550DB572673C902EBE5B8CD3BD1B7DB394920A1B0B03
+sha256 proxenos-test-client.exe 400EBB09231F1EB3ABAED6A43CF18AC0BC3617475D725D7F040DB2272B3BCCCC
+----- store before
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+owner local_os {"uid_or_sid":"0"}
+users=1 sessions=13 live_sandboxes=0
+----- proxd ready
+----- test-client get-identity
+Error: daemon error: code=unauthenticated message=this OS identity is not this store's owner
+exit=1
+----- test-client backend list
+Error: daemon error: code=unauthenticated message=this OS identity is not this store's owner
+exit=1
+----- proxd stopped
+----- proxd log (selected lines)
+2026-10-08T05:44:01.670467Z  INFO proxd: verifying the full audit chain at startup; every entry is re-hashed, so this takes longer as the log grows
+2026-10-08T05:44:01.672714Z  INFO proxd: audit chain verified entries_checked=311 fast_start=false
+2026-10-08T05:44:01.674205Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-10-08T05:44:01.677462Z  INFO proxd: ready state_dir=C:\Users\dustin\wsu-proof\m74-pr\state socket=\\.\pipe\proxenos version="0.29.0"
+2026-10-08T05:44:01.979057Z  WARN proxenos_identity::sqlite: refused a connection: its OS identity matches no local_os identity of this store, which already has an owner (a stored "0" is a Windows store created before R39, future/0132) presented=S-1-5-21-<machine>-1000 stored=["{\"uid_or_sid\":\"0\"}"]
+2026-10-08T05:44:01.999170Z  WARN proxenos_identity::sqlite: refused a connection: its OS identity matches no local_os identity of this store, which already has an owner (a stored "0" is a Windows store created before R39, future/0132) presented=S-1-5-21-<machine>-1000 stored=["{\"uid_or_sid\":\"0\"}"]
+----- store after
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+migration 7: LF success=1
+owner local_os {"uid_or_sid":"0"}
+users=1 sessions=13 live_sandboxes=0
+===== end leg L1-m74-pr
+===== leg L1b-m74-pr-restart utc=2026-10-08T05:44:02.2050260Z
+bin=C:\Users\dustin\wsu-proof\proxd-windows-x86_64-555aab7 state=C:\Users\dustin\wsu-proof\m74-pr\state
+sha256 proxd.exe 544FD47E720B22036101550DB572673C902EBE5B8CD3BD1B7DB394920A1B0B03
+sha256 proxenos-test-client.exe 400EBB09231F1EB3ABAED6A43CF18AC0BC3617475D725D7F040DB2272B3BCCCC
+----- store before
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+migration 7: LF success=1
+owner local_os {"uid_or_sid":"0"}
+users=1 sessions=13 live_sandboxes=0
+----- proxd ready
+----- test-client get-identity
+Error: daemon error: code=unauthenticated message=this OS identity is not this store's owner
+exit=1
+----- test-client backend list
+Error: daemon error: code=unauthenticated message=this OS identity is not this store's owner
+exit=1
+----- proxd stopped
+----- proxd log (selected lines)
+2026-10-08T05:44:02.600658Z  INFO proxd: verifying the full audit chain at startup; every entry is re-hashed, so this takes longer as the log grows
+2026-10-08T05:44:02.602912Z  INFO proxd: audit chain verified entries_checked=312 fast_start=false
+2026-10-08T05:44:02.604539Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-10-08T05:44:02.606931Z  INFO proxd: ready state_dir=C:\Users\dustin\wsu-proof\m74-pr\state socket=\\.\pipe\proxenos version="0.29.0"
+2026-10-08T05:44:03.007649Z  WARN proxenos_identity::sqlite: refused a connection: its OS identity matches no local_os identity of this store, which already has an owner (a stored "0" is a Windows store created before R39, future/0132) presented=S-1-5-21-<machine>-1000 stored=["{\"uid_or_sid\":\"0\"}"]
+2026-10-08T05:44:03.023343Z  WARN proxenos_identity::sqlite: refused a connection: its OS identity matches no local_os identity of this store, which already has an owner (a stored "0" is a Windows store created before R39, future/0132) presented=S-1-5-21-<machine>-1000 stored=["{\"uid_or_sid\":\"0\"}"]
+----- store after
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+migration 7: LF success=1
+owner local_os {"uid_or_sid":"0"}
+users=1 sessions=13 live_sandboxes=0
+===== end leg L1b-m74-pr-restart
+===== leg L2-m74copy-pr utc=2026-10-08T05:44:03.1956889Z
+bin=C:\Users\dustin\wsu-proof\proxd-windows-x86_64-555aab7 state=C:\Users\dustin\wsu-proof\m74copy-pr\state
+sha256 proxd.exe 544FD47E720B22036101550DB572673C902EBE5B8CD3BD1B7DB394920A1B0B03
+sha256 proxenos-test-client.exe 400EBB09231F1EB3ABAED6A43CF18AC0BC3617475D725D7F040DB2272B3BCCCC
+----- store before
+migration 1: CRLF success=1
+migration 2: CRLF success=1
+migration 3: CRLF success=1
+migration 4: CRLF success=1
+migration 5: CRLF success=1
+migration 6: CRLF success=1
+migration 7: CRLF success=1
+owner local_os {"uid_or_sid":"0"}
+users=1 sessions=13 live_sandboxes=0
+----- proxd ready
+----- test-client get-identity
+Error: daemon error: code=unauthenticated message=this OS identity is not this store's owner
+exit=1
+----- test-client backend list
+Error: daemon error: code=unauthenticated message=this OS identity is not this store's owner
+exit=1
+----- proxd stopped
+----- proxd log (selected lines)
+2026-10-08T05:44:03.495054Z  WARN proxenos_store: healed migration checksums that a CRLF checkout recorded (a Windows bundle built before line-ending-independent checksums); the SQL is identical, and every such bundle now refuses this store versions=[1, 2, 3, 4, 5, 6, 7]
+2026-10-08T05:44:04.196272Z  INFO proxd: verifying the full audit chain at startup; every entry is re-hashed, so this takes longer as the log grows
+2026-10-08T05:44:04.203170Z  INFO proxd: audit chain verified entries_checked=317 fast_start=false
+2026-10-08T05:44:04.204051Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-10-08T05:44:04.206259Z  INFO proxd: ready state_dir=C:\Users\dustin\wsu-proof\m74copy-pr\state socket=\\.\pipe\proxenos version="0.29.0"
+2026-10-08T05:44:04.498394Z  WARN proxenos_identity::sqlite: refused a connection: its OS identity matches no local_os identity of this store, which already has an owner (a stored "0" is a Windows store created before R39, future/0132) presented=S-1-5-21-<machine>-1000 stored=["{\"uid_or_sid\":\"0\"}"]
+2026-10-08T05:44:04.511869Z  WARN proxenos_identity::sqlite: refused a connection: its OS identity matches no local_os identity of this store, which already has an owner (a stored "0" is a Windows store created before R39, future/0132) presented=S-1-5-21-<machine>-1000 stored=["{\"uid_or_sid\":\"0\"}"]
+----- store after
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+migration 7: LF success=1
+owner local_os {"uid_or_sid":"0"}
+users=1 sessions=13 live_sandboxes=0
+===== end leg L2-m74copy-pr
+===== leg L3-live-pr utc=2026-10-08T05:44:04.7029740Z
+bin=C:\Users\dustin\wsu-proof\proxd-windows-x86_64-555aab7 state=C:\Users\dustin\wsu-proof\live-pr\state
+sha256 proxd.exe 544FD47E720B22036101550DB572673C902EBE5B8CD3BD1B7DB394920A1B0B03
+sha256 proxenos-test-client.exe 400EBB09231F1EB3ABAED6A43CF18AC0BC3617475D725D7F040DB2272B3BCCCC
+----- store before
+migration 1: CRLF success=1
+migration 2: CRLF success=1
+migration 3: CRLF success=1
+migration 4: CRLF success=1
+migration 5: CRLF success=1
+migration 6: CRLF success=1
+migration 7: CRLF success=1
+owner local_os {"uid_or_sid":"S-1-5-21-<machine>-1000"}
+users=1 sessions=5 live_sandboxes=0
+----- proxd ready
+----- test-client get-identity
+{
+  "display_name": "MJOLNIR\\Dustin",
+  "session_id": "faa2363b-953b-42df-80c0-ccc5ad6325b4",
+  "user_handle": "MJOLNIR\\Dustin",
+  "user_id": "c6bd488e-cae0-498b-a060-69678c3f204c"
+}
+exit=0
+----- test-client backend list
+[
+  {
+    "endpoint_url": "http://127.0.0.1:8081/v1",
+    "id": "cfc96b5f-7a40-4787-99da-a73ce23b3580",
+    "kind": "llama_cpp",
+    "paging_policy": "pinned",
+    "reachability": "reachable"
+  }
+]
+exit=0
+----- proxd stopped
+----- proxd log (selected lines)
+2026-10-08T05:44:04.992257Z  WARN proxenos_store: healed migration checksums that a CRLF checkout recorded (a Windows bundle built before line-ending-independent checksums); the SQL is identical, and every such bundle now refuses this store versions=[1, 2, 3, 4, 5, 6, 7]
+2026-10-08T05:44:05.740532Z  INFO proxd: verifying the full audit chain at startup; every entry is re-hashed, so this takes longer as the log grows
+2026-10-08T05:44:05.746132Z  INFO proxd: audit chain verified entries_checked=179 fast_start=false
+2026-10-08T05:44:05.747174Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-10-08T05:44:05.749342Z  INFO proxd: ready state_dir=C:\Users\dustin\wsu-proof\live-pr\state socket=\\.\pipe\proxenos version="0.29.0"
+----- store after
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+migration 7: LF success=1
+owner local_os {"uid_or_sid":"S-1-5-21-<machine>-1000"}
+users=1 sessions=7 live_sandboxes=0
+===== end leg L3-live-pr
+===== leg L3b-live-pr-restart utc=2026-10-08T05:44:06.2100163Z
+bin=C:\Users\dustin\wsu-proof\proxd-windows-x86_64-555aab7 state=C:\Users\dustin\wsu-proof\live-pr\state
+sha256 proxd.exe 544FD47E720B22036101550DB572673C902EBE5B8CD3BD1B7DB394920A1B0B03
+sha256 proxenos-test-client.exe 400EBB09231F1EB3ABAED6A43CF18AC0BC3617475D725D7F040DB2272B3BCCCC
+----- store before
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+migration 7: LF success=1
+owner local_os {"uid_or_sid":"S-1-5-21-<machine>-1000"}
+users=1 sessions=7 live_sandboxes=0
+----- proxd ready
+----- test-client get-identity
+{
+  "display_name": "MJOLNIR\\Dustin",
+  "session_id": "278b9643-98cb-408a-b2dc-88b9a56bc817",
+  "user_handle": "MJOLNIR\\Dustin",
+  "user_id": "c6bd488e-cae0-498b-a060-69678c3f204c"
+}
+exit=0
+----- test-client backend list
+[
+  {
+    "endpoint_url": "http://127.0.0.1:8081/v1",
+    "id": "cfc96b5f-7a40-4787-99da-a73ce23b3580",
+    "kind": "llama_cpp",
+    "paging_policy": "pinned",
+    "reachability": "reachable"
+  }
+]
+exit=0
+----- proxd stopped
+----- proxd log (selected lines)
+2026-10-08T05:44:06.603209Z  INFO proxd: verifying the full audit chain at startup; every entry is re-hashed, so this takes longer as the log grows
+2026-10-08T05:44:06.605925Z  INFO proxd: audit chain verified entries_checked=213 fast_start=false
+2026-10-08T05:44:06.608211Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-10-08T05:44:06.610608Z  INFO proxd: ready state_dir=C:\Users\dustin\wsu-proof\live-pr\state socket=\\.\pipe\proxenos version="0.29.0"
+----- store after
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+migration 7: LF success=1
+owner local_os {"uid_or_sid":"S-1-5-21-<machine>-1000"}
+users=1 sessions=9 live_sandboxes=0
+===== end leg L3b-live-pr-restart
+===== leg L3c-live-healed-0.29.0 utc=2026-10-08T05:44:07.2573979Z
+bin=C:\Users\dustin\proxenos-seat\bin state=C:\Users\dustin\wsu-proof\live-pr\state
+sha256 proxd.exe 4C3B38CAB7756121B6EA8C1FAB89CAA2373BB720252CFC3B8112F9F496457EBF
+sha256 proxenos-test-client.exe 991145D154D3AAE9F1FB2B0CBC1ECA075F2DD842256561341A81528DB96AC1EF
+----- store before
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+migration 7: LF success=1
+owner local_os {"uid_or_sid":"S-1-5-21-<machine>-1000"}
+users=1 sessions=9 live_sandboxes=0
+----- proxd exited before ready, code=
+----- proxd log (selected lines)
+Error: open store at C:\Users\dustin\wsu-proof\live-pr\state
+    0: migration error: migration 1 was previously applied but has been modified
+    1: migration 1 was previously applied but has been modified
+----- store after
+migration 1: LF success=1
+migration 2: LF success=1
+migration 3: LF success=1
+migration 4: LF success=1
+migration 5: LF success=1
+migration 6: LF success=1
+migration 7: LF success=1
+owner local_os {"uid_or_sid":"S-1-5-21-<machine>-1000"}
+users=1 sessions=9 live_sandboxes=0
+===== end leg L3c-live-healed-0.29.0
+===== L3d: the documented reverse on the live copy, then 0.29.0 again
+migration 1: reversed=1
+migration 2: reversed=1
+migration 3: reversed=1
+migration 4: reversed=1
+migration 5: reversed=1
+migration 6: reversed=1
+migration 7: reversed=1
+===== leg L3e-live-reversed-0.29.0 utc=2026-10-08T05:44:08.1811440Z
+bin=C:\Users\dustin\proxenos-seat\bin state=C:\Users\dustin\wsu-proof\live-pr\state
+sha256 proxd.exe 4C3B38CAB7756121B6EA8C1FAB89CAA2373BB720252CFC3B8112F9F496457EBF
+sha256 proxenos-test-client.exe 991145D154D3AAE9F1FB2B0CBC1ECA075F2DD842256561341A81528DB96AC1EF
+----- store before
+migration 1: CRLF success=1
+migration 2: CRLF success=1
+migration 3: CRLF success=1
+migration 4: CRLF success=1
+migration 5: CRLF success=1
+migration 6: CRLF success=1
+migration 7: CRLF success=1
+owner local_os {"uid_or_sid":"S-1-5-21-<machine>-1000"}
+users=1 sessions=9 live_sandboxes=0
+----- proxd ready
+----- test-client get-identity
+{
+  "display_name": "MJOLNIR\\Dustin",
+  "session_id": "923fdd24-afa4-47bf-9174-8a9f1c5cb459",
+  "user_handle": "MJOLNIR\\Dustin",
+  "user_id": "c6bd488e-cae0-498b-a060-69678c3f204c"
+}
+exit=0
+----- test-client backend list
+[
+  {
+    "endpoint_url": "http://127.0.0.1:8081/v1",
+    "id": "cfc96b5f-7a40-4787-99da-a73ce23b3580",
+    "kind": "llama_cpp",
+    "paging_policy": "pinned",
+    "reachability": "reachable"
+  }
+]
+exit=0
+----- proxd stopped
+----- proxd log (selected lines)
+2026-10-08T05:44:09.236039Z  INFO proxd: verifying the full audit chain at startup; every entry is re-hashed, so this takes longer as the log grows
+2026-10-08T05:44:09.238621Z  INFO proxd: audit chain verified entries_checked=247 fast_start=false
+2026-10-08T05:44:09.239672Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+2026-10-08T05:44:09.243847Z  INFO proxd: ready state_dir=C:\Users\dustin\wsu-proof\live-pr\state socket=\\.\pipe\proxenos version="0.29.0"
+----- store after
+migration 1: CRLF success=1
+migration 2: CRLF success=1
+migration 3: CRLF success=1
+migration 4: CRLF success=1
+migration 5: CRLF success=1
+migration 6: CRLF success=1
+migration 7: CRLF success=1
+owner local_os {"uid_or_sid":"S-1-5-21-<machine>-1000"}
+users=1 sessions=11 live_sandboxes=0
+===== end leg L3e-live-reversed-0.29.0
+===== window end utc=2026-10-08T05:44:29.7499079Z seat pipe held: True

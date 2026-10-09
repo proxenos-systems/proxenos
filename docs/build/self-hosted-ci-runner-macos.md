@@ -11,16 +11,19 @@ hardening spec.
 
 ## Decision
 
-- **Exactly one CI job moves: `macos`** (the gate lane). The bundle producer
-  `proxd-artifact-macos` stays HOSTED permanently under the same trust
-  reasoning as `proxd-artifact-linux`: this runner executes every PR's
-  unreviewed code and keeps a warm ignored `target/`, so it must never
-  attest a bundle.
+- **Two gate jobs run here: `macos`, and since 2026-10-08 `ios`** (Proxenos
+  Root's simulator tests and the Rust FFI it links; the iOS lane section
+  below). The bundle producer `proxd-artifact-macos` stays HOSTED permanently
+  under the same trust reasoning as `proxd-artifact-linux`: this runner
+  executes every PR's unreviewed code and keeps a warm ignored `target/`, so
+  it must never attest a bundle.
 - **`vars.MACOS_RUNNER`** is the one-second failover lever, holding a JSON
   label **array** (`["self-hosted","proxenos-ci","macos","arm64"]`), not a
   scalar — the runner is addressed by its capability-label set, and a scalar
   would silently misroute the day any single label lands on another box.
-  Unset ⇒ hosted `macos-15`.
+  Unset ⇒ hosted `macos-15`. The `ios` lane has its own lever,
+  `vars.IOS_RUNNER` (same shape; unset ⇒ hosted `macos-26`), so either lane
+  rolls back without moving the other.
 - **Labels are capabilities, never hostnames** (§3.4/§4.1):
   `self-hosted, proxenos-ci, macos, arm64` — **plus `avf`, held on the
   definitive 2026-08-21 replacement verdict, run `32515611909`** at
@@ -63,9 +66,10 @@ hardening spec.
   (`scripts/runner-bootstrap-assert-macos.sh`, §4.4/§3.3): toolchain vs the
   repo pins, platform, virtualization availability, disk floors, and the
   credential-ABSENCE posture below. A capability the box lost fails the job
-  loudly; nothing green-by-skips. `runner-selftest.yml` is the manual
-  dispatch of the same script (± `--avf`); a scheduled daily runner-health
-  workflow is a follow-on (ledger).
+  loudly; nothing green-by-skips. `ios` runs it with `--ios`, which adds that
+  lane's prerequisites. `runner-selftest.yml` is the manual dispatch of the
+  same script (± `--avf`); a scheduled daily runner-health workflow is a
+  follow-on (ledger).
 
 ## Runtime identity and credential posture
 
@@ -100,7 +104,8 @@ command-specific `NOPASSWD` grant exists.
 ## Divergences from the hosted macos job
 
 Hosted-only (guarded on `runner.environment`): `Swatinem/rust-cache`,
-cargo-nextest install, `brew install protobuf z3`, `sudo spctl`. Self-hosted
+cargo-nextest install, `brew install protobuf z3`, `sudo spctl`. (The `ios`
+job's divergences are in its own section below.) Self-hosted
 gains: the no-`-x` checkout + tree reset, and the bootstrap assertions
 (placed AFTER the rustup step so a `rust-toolchain.toml` pin bump installs
 itself before being asserted). Unconditional in both worlds: the rustup
@@ -110,19 +115,84 @@ unchanged — no bun exists in either lane.
 
 ## Known limits (accepted at M5)
 
-- **Private-state runner only** — before go-public, unset `MACOS_RUNNER`,
-  disable the LaunchAgent, and remove fulla's repo-scoped registration. Public
-  PR/merge-queue macOS gates use `macos-15`. A retained fulla tier is
-  organization-group-restricted and main-ref-only; JIT registration on the
-  same warm auto-login Mac is not a disposable machine.
+- **Private-state runner only** — before go-public, unset `MACOS_RUNNER` and
+  `IOS_RUNNER`, disable the LaunchAgent, and remove fulla's repo-scoped
+  registration. Public PR/merge-queue macOS gates use `macos-15` (and
+  `macos-26` for `ios`). A retained fulla tier is organization-group-restricted
+  and main-ref-only; JIT registration on the same warm auto-login Mac is not a
+  disposable machine.
 - **No disk eviction timer yet** — the bootstrap disk floor plus the cache
   report are the only backstops (follow-on: an iac sweep timer like
   frigg's).
-- **One runner** serializes PR macos jobs the hosted pool ran in parallel —
-  a measured decision at flip time; the variable is the rollback.
+- **One runner** serializes PR `macos` and `ios` jobs the hosted pool ran in
+  parallel — a measured decision at flip time; each lane's variable is its
+  rollback.
 - **OS drift is loud, not absorbed**: the box runs a newer macOS than
   hosted `macos-15`; the assert script pins the major and a deliberate
   upgrade bumps the pin in the same change.
+
+## The iOS lane (`ios`)
+
+Proxenos Root's unit tests on a simulator plus the Rust FFI it links
+(`ios/tools/simulator-tests.sh`; ci.yml's `ios` job). Routed by
+`vars.IOS_RUNNER`, a JSON label array like `MACOS_RUNNER`'s; unset ⇒ hosted
+`macos-26`. It shares this one runner with `macos`, so the two serialize.
+
+What it needs from the box that a PR job cannot install, each asserted by
+`scripts/runner-bootstrap-assert-macos.sh --ios` at the start of every
+self-hosted `ios` run. The SDK, runtime and device-type checks are
+`ios/tools/simulator-tests.sh --check-prereqs`, which the assertion calls, so
+the assertion and the test step judge the box by one code path. Each check
+was proved to fail on a splice: an Xcode pin above the installed one, a
+deployment target with no installed runtime, one above the SDK, two runtimes
+at it; and on fulla itself before its Rust iOS targets existed.
+
+- **Xcode, pinned by major (27)**, past its first launch.
+  `sudo xcodebuild -runFirstLaunch` is an OPERATOR step (the runner has no
+  sudo); until it runs, `simctl` answers "Authorization is required". Done
+  2026-10-07 for Xcode 27.0; repeat it after every Xcode update, and bump the
+  pin with a deliberate major upgrade.
+- **An iOS simulator SDK at or above the project's deployment target, and
+  exactly one available runtime at it** (`IPHONEOS_DEPLOYMENT_TARGET`, read from the project — 26.5
+  today). Xcode 27.0 ships the 27.0 SDK; the 26.5 runtime is a separate
+  component (Xcode → Settings → Components), and the tests run on it, the
+  floor the app claims to support. Measured 2026-10-08: the 27.0 SDK's
+  preferred runtime build (24A430, iOS 27.0) is NOT installed, and the app,
+  its asset catalog included, still builds and tests green.
+- **The two Rust iOS targets** (`aarch64-apple-ios`, `aarch64-apple-ios-sim`).
+  The job adds them itself right after the rustup step: a second sanctioned
+  self-mutation beside the toolchain install, keyed to the same pin, so a pin
+  bump brings its targets on the first run. They are not in
+  `rust-toolchain.toml`'s `targets`, which every machine that builds the repo
+  would download. In the lane the assert's target check therefore cannot
+  fire; it is the by-hand instrument.
+
+Its two arms differ only on `runner.environment`. Self-hosted adds the
+tree reset, the `--ios` assertions and the two sweeps; hosted-only is the
+`Swatinem/rust-cache` step (keyed to the FFI's own workspace), because here,
+as in `macos`, the warm in-tree target/ is the cache.
+
+What a run leaves behind: nothing it creates per run. The simulator device is
+created fresh, tests run on it with parallel testing OFF (no clones), and it
+is deleted at exit; `scripts/ci-sweep-simulators.sh` runs before and after the
+test step to delete any a killed CI run left (a device named for a run id),
+and fails the job if one survives. A by-hand run's device (named `local`)
+shares the runner user's simulator set and is never swept.
+Derived data and the result bundle live under `$RUNNER_TEMP`. The FFI's
+in-tree `ios/mesh-cert-ffi/target/` stays warm like the root `target/` (~340
+MB), and the cache report measures it. The §4.3 tension now covers that
+directory too.
+
+**Routing kill criterion, written before `IOS_RUNNER` was set:** a routed
+`ios` run no slower than the hosted proof run; no systematic queueing of
+either fulla lane beyond ~15 min now that each PR puts two jobs on one runner
+(M5.3's bound); wedged or offline ⇒ unset `IOS_RUNNER`.
+
+| # | step (2026-10-08, PR #545) | evidence |
+|---|---|---|
+| I.1 | measured over ssh on fulla, niced under a running `macos` job | 164/164, 0 skipped; 71 s cold for the FFI release builds, the app build and the tests; no leftover device |
+| I.2 | hosted proof, `IOS_RUNNER` unset | run `37737234349` job `113179497558` at `f6aa3add` on `macos-26` (iOS 26.5 SDK): 164/164, 0 skipped, every self-hosted step skipped; job 6m31s (the kill criterion's ceiling) |
+| I.3 | flip: `IOS_RUNNER` set to `["self-hosted","proxenos-ci","macos","arm64"]`, the job re-run | job `113191073802` on `fulla`, the runner-session verdict: `--ios` ALL CHECKS PASSED, 164/164, 0 skipped, both sweeps 0; job 1m22s |
 
 ## M5 rollout ledger
 

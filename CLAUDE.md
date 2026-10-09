@@ -125,16 +125,18 @@ Subtree headlines live in path-scoped rules, loaded when a matching file is
 read — read the rule file itself before Bash-only, docs, or CI work on that
 subtree: `.claude/rules/vm-backends.md` (Firecracker + Windows HCS) ·
 `mesh.md` (mesh + grant plane) · `app-distribution.md` (app, Linux
-packaging, release) · `licensing.md` · `docs-tracker.md`.
+packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
+(the on-demand PR review).
 
 ### Audit & identity
 - Normative specs (SQL schemas, public Rust signatures, `.proto` in the phase
   docs) are normative; internal impl shape is the agent's discretion.
 - Migrations are append-only (squashed into `0001_initial.sql` at the
-  0.0.1→0.0.2 boundary).
+  0.0.1→0.0.2 boundary); migration checksums are computed with `\r` dropped,
+  and `Store::open` heals ONLY a CRLF checkout's raw stamp (all or nothing).
 - The audit hash format (`compute_entry_hash`) is permanent — a new format
   means `audit_entries_v2`, never an edit to the function.
-- `GENESIS_HASH` ↔ the migration-0002 hex literal stay in lockstep.
+- `GENESIS_HASH` ↔ the genesis hex literal in `0001_initial.sql` stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
   total **60** (test `proto_audited_markers_match_registered_kinds`; the
   docs-cited count is CI-checked).
@@ -334,9 +336,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 ## Workflow conventions
 
 - For any new milestone or non-trivial change, **propose a plan first** and
-  wait for explicit greenlight; the skeleton and its **hard-requirement**
-  blocks (data inventory · custody · approval surface · disclosure · evidence ·
-  session plan) are [`docs/plan-template.md`](docs/plan-template.md) — read it first.
+  wait for explicit greenlight; read [`docs/plan-template.md`](docs/plan-template.md)
+  first: its **hard-requirement** blocks are warrant · disclosure · evidence
+  (always) + data inventory · custody · approval surface · session plan (when due).
 - After implementation, run the acceptance gate locally before claiming ready.
 - A parallel batch follows [`docs/parallel-batch-protocol.md`](docs/parallel-batch-protocol.md):
   fan out to author, integrate into ONE branch; `main` still moves once.
@@ -356,6 +358,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md`.
 - Run `/code-review` and other review workflows from an **Opus 5** session
   unless the review is what the budget is for — workflow agents inherit the
   session model (129 security-review agents ran on Fable in 30 days).
+- **PR review is on demand**: a maintainer comments `/review [delta]
+  [effort] [model]` (`/review help`); `delta` reviews only a fix round's
+  commits. Offer the operator effort/model options calibrated to the PR's
+  risk and scope, with cost and time — never a fixed rule.
 - **Review question for every per-request resource** (connection, stream,
   task, permit, counter): where is it released on each exit path, and which
   test pins that release? (`RouterState`'s balance rule, generalized.)

@@ -49,7 +49,9 @@ if a deciding fact changes:
   one-line edit is legitimate, its diff goes in the commit body, and nothing
   on the wire or in the committed vectors moves. The cost is that there is no
   iOS CI lane: build, deploy to the device, and confirm the baseline line
-  still reads the current epoch and member count.
+  still reads the current epoch and member count. (Since 2026-10-08 CI's
+  `ios` lane builds the app and runs its unit tests on a simulator; the
+  device deploy and the baseline check stay manual.)
 
 ## What the stopgap number would be, and why
 

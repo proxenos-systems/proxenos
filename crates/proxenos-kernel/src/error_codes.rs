@@ -10,7 +10,9 @@
 //! must never be renamed or removed. New codes can be added; existing
 //! ones are frozen.
 
-/// First frame on a connection wasn't `OpenSessionRequest`.
+/// The connection was refused before a session existed: its first frame
+/// wasn't `OpenSessionRequest`, or it was but the peer's OS identity is not
+/// the store's owner (`IdentityError::AutoCreateRefused`).
 pub const UNAUTHENTICATED: &str = "unauthenticated";
 
 /// The request was structurally invalid: missing oneof body, an

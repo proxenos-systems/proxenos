@@ -2,7 +2,7 @@
 // Copyright 2026 Proxenos Systems PBC
 //
 // The grant plane's cross-language conformance (gortyn/1.1 Chunk E, M6):
-// operator-run arms over the FROZEN A3 corpus — READ-ONLY, env-gated on
+// arms over the FROZEN A3 corpus (CI's `ios` lane) — READ-ONLY, env-gated on
 // PROXENOS_VECTORS_DIR. Each expressible acceptance stem's structured
 // fields are restated as Swift literals and driven through the FFI
 // builders; the output must equal LABEL || the committed *-payload.bin

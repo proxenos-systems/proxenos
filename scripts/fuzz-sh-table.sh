@@ -172,8 +172,6 @@ row explore-missing-time 2 '^usage:' '' -- explore tbs
 row unknown-target 2 '^usage:' '' -- replay nope
 row unknown-command 2 '^usage:' '' -- frobnicate
 
-python3 scripts/fuzz-ci-table.py || fails=$((fails + 1))
-
 if [ "$fails" -ne 0 ]; then
   echo "fuzz-sh-table: $fails row(s) FAILED"
   exit 1

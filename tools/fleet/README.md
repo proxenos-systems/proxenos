@@ -40,7 +40,7 @@ delete `tools/fleet/` and nothing else breaks.
    # Mutation sweeps: cargo-mutants reads this natively. Size it to the box —
    # 8 on odin (32 cores / 30 GiB; a 1-job sweep left it idle).
    export CARGO_MUTANTS_JOBS=8
-   # The gate's app tier, in the linux-app-build lane's container — see
+   # The gate's app tier, in the app lanes' CI container — see
    # "The app tier on an atomic box" below.
    export PROXENOS_CI_APP_CONTAINER=1
    ```
@@ -104,9 +104,10 @@ tools/fleet/fleet-lock.sh --self-test    # prove the lock still engages
   packages. An atomic Fedora image ships the runtime and not the `-devel` half,
   and this README avoids `rpm-ostree` layering. So with
   `PROXENOS_CI_APP_CONTAINER=1` in the toolchain env, `gate.sh` runs those three
-  cargo steps through `scripts/ci-app-exec.sh`. That is the `linux-app-build`
-  lane's own shim and ubuntu-22.04 image (built on demand by rootless podman,
-  cached under `~/ci-app-cache`), so a green step here predicts that lane. The
+  cargo steps through `scripts/ci-app-exec.sh`. That is the CI app lanes' own
+  shim and ubuntu-22.04 image (built on demand by rootless podman, cached under
+  `~/ci-app-cache`), so a green step here predicts `linux-app-check`, which runs
+  the same three cargo steps. The
   labels say where the steps ran (`PASS  app (test desktop) [ci-app container]`).
   Two consequences of the synced tree:
   - **It has no `.git`**, so the drift check becomes `app (bindings drift vs

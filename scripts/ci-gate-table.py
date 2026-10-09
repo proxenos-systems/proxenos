@@ -14,6 +14,7 @@ list is every job except the main-only producers, those producers stay
 main-gated and independent of preflight, and the job guards, permissions and
 cache settings the verdict relies on.
 """
+import difflib
 import itertools
 import json
 import os
@@ -27,13 +28,14 @@ WORKFLOW = Path(".github/workflows/ci.yml")
 # Main-only and slow (60-90 min); verify-close.sh judges them on the push run.
 PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-windows",
              "guest-image-macos", "guest-image-windows"}
-# Run on every push to main (Q8: they refresh main's caches), so they must
-# succeed even when preflight skips a post-merge push.
-PUSH_LANES = ("app", "license", "ee")
+# Run on every push to main (Q8: they refresh main's caches; linux-app-build's
+# push run is also the optimized AppImage build, PRs building it unoptimized),
+# so they must succeed even when preflight skips a post-merge push.
+PUSH_LANES = ("app", "license", "ee", "linux-app-check", "linux-app-build")
 MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
 # May be skipped on that push, never failed or cancelled.
-MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "linux-app-build", "docs-tracker", "agent-hooks",
-                    "fuzz")
+MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "docs-tracker", "agent-hooks", "fuzz",
+                    "review-probe", "ios")
 PREFLIGHT_RUN = "needs.preflight.outputs.run == 'true'"
 SAVE_IF = "save-if: ${{ github.event_name != 'merge_group' }}"
 REPO = "proxenos-systems/proxenos"
@@ -154,6 +156,8 @@ def structure(text, all_jobs):
     hooks = all_jobs["agent-hooks"]
     check("agent-hooks-gate-table-wired", "      - name: ci-gate table (scripts/ci-gate-table.py)\n"
           "        run: python3 scripts/ci-gate-table.py\n" in hooks)
+    check("agent-hooks-filter-table-wired", "      - name: change-filter table (scripts/ci-change-filter-table.py)\n"
+          "        run: python3 scripts/ci-change-filter-table.py\n" in hooks)
     # Q8 adds main gate caches beside the producers; the budget covers both.
     cleanup = WORKFLOW.with_name("cache-cleanup.yml").read_text()
     check("cache-budget-main-scope", "# becomes (open PRs x their caches) + main's caches," in cleanup)
@@ -165,7 +169,7 @@ def structure(text, all_jobs):
         check(f"trigger-{trigger.split(':')[0].strip()}", trigger in triggers + "\n", triggers)
 
     # Every lane behind preflight keeps `needs: preflight`, so a failed
-    # preflight skips it (red at ci-gate). Only Q8's three admit a push.
+    # preflight skips it (red at ci-gate). Only the PUSH_LANES admit a push.
     for name in NEEDS:
         if name in ("preflight", "guest-image-firecracker"):
             continue
@@ -187,6 +191,54 @@ def structure(text, all_jobs):
         block = all_jobs[name]
         for cache in cache_steps(block):
             check(f"cache-{name}-no-queue-save", SAVE_IF in cache, cache)
+
+    # The two app jobs run one setup block, written twice: a composite action
+    # would hide each job's rust-cache step from the rows above. Everything
+    # from `steps:` through "Wait for the disk cleanup" must match, bun aside
+    # (only the bundle needs it), so a fix to the apt list, protoc or the
+    # disk cleanup cannot land in one job alone.
+    def found_step(block, marker):
+        """step(), or None when the marker is gone (a renamed or removed step
+        is a FAIL row, never a traceback)."""
+        return step(block, marker) if marker in block else None
+
+    def app_setup(name):
+        block = all_jobs[name]
+        wait = found_step(block, "      - name: Wait for the disk cleanup\n")
+        if wait is None or "    steps:\n" not in block:
+            return f"{name}: no steps: block or no 'Wait for the disk cleanup' step\n"
+        setup = block[block.index("    steps:\n"):block.index(wait)] + wait
+        return re.sub(r"      - uses: oven-sh/setup-bun@[^\n]*\n(?:        [^\n]*\n)*", "", setup)
+    check_setup, build_setup = app_setup("linux-app-check"), app_setup("linux-app-build")
+    check("app-jobs-share-setup", check_setup == build_setup,
+          "".join(difflib.unified_diff(check_setup.splitlines(keepends=True), build_setup.splitlines(keepends=True),
+                                       "linux-app-check", "linux-app-build")))
+
+    # linux-app-check skips its checks only on a push whose lanes preflight
+    # skipped (the tree already passed them) AND that has nothing to seed (an
+    # exact cache hit, or a self-hosted runner with no rust-cache). Every
+    # other event, a PR above all, runs them. The nextest install carries the
+    # same rule inside its hosted-only guard, or a cache-miss push would run
+    # the tests with no nextest.
+    runs_checks = ("needs.preflight.outputs.run == 'true' || "
+                   "(runner.environment == 'github-hosted' && steps.cache.outputs.cache-hit != 'true')")
+    app_check = all_jobs["linux-app-check"]
+    for label, marker, want in (
+            ("clippy", "      - name: clippy (proxenos-app, desktop)\n", runs_checks),
+            ("nextest-install", "      - name: Install cargo-nextest\n",
+             f"runner.environment == 'github-hosted' && ({runs_checks})"),
+            ("test", "      - name: test (proxenos-app, desktop)\n", runs_checks),
+            ("doc", "      - name: doc (proxenos-app, desktop)\n", runs_checks)):
+        found = found_step(app_check, marker)
+        guard = re.search(r"^        if: (.*)$", found, re.M) if found else None
+        check(f"app-check-{label}-skips-only-up-to-date-push", guard is not None and guard.group(1) == want,
+              guard.group(1) if guard else f"no step or no if: ({marker.strip()})")
+    notice = found_step(app_check, "      - name: Nothing to check or refresh\n") or ""
+    check("app-check-notice-is-the-complement",
+          "        if: needs.preflight.outputs.run != 'true' && (runner.environment != 'github-hosted' || "
+          "steps.cache.outputs.cache-hit == 'true')\n" in notice, notice or "no 'Nothing to check or refresh' step")
+    check("app-cache-step-has-id", all("        id: cache\n" in next(cache_steps(all_jobs[n]), "")
+                                         for n in ("linux-app-check", "linux-app-build")))
 
     # Preflight's lookup needs actions: read, and job-level permissions
     # replace the workflow's, so contents must be restated.
@@ -242,7 +294,8 @@ def verdict_rows(gate):
             print(f"    red on {mask}")
     check(f"verdict-push-skip-all-{2 ** len(MAY_SKIP_ON_PUSH)}-subsets-green", subsets_ok)
     every_skipped = {n: "skipped" for n in MAY_SKIP_ON_PUSH}
-    verdict_row("push-skip-seven-skipped-five-mandatory-green", True, needs_json(run="false", **every_skipped), "push")
+    verdict_row(f"push-skip-{len(MAY_SKIP_ON_PUSH)}-skipped-{len(MANDATORY_ON_PUSH)}-mandatory-green", True,
+                needs_json(run="false", **every_skipped), "push")
     for need in NEEDS:
         for bad in ("failure", "cancelled", "neutral"):
             verdict_row(f"push-skip-{need}-{bad}", False, needs_json(run="false", **{**every_skipped, need: bad}), "push")

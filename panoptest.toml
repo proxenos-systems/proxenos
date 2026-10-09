@@ -92,6 +92,13 @@ expect = "pass"
 timeout = "5m"
 description = "wave-preview classes a conflict MECHANICAL only for a tracker:index-block-only README conflict or an all-empty-base CHANGELOG union and EJECTS (NOT GATED) everything else while the rest of the wave still merges, refuses a draft/closed/non-main PR, a moved head and an unpinned or absent replay SHA, lets a red lint or gate beat a conflict and passes a busy box's 75 through, and hands the gate the preview worktree as FLEET_SYNC_ROOT, in a fixture repo with a mocked gh and gate"
 
+[suite.ci-change-filter-table]
+cmd = ["python3", "scripts/ci-change-filter-table.py"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "scripts/ci-change-filter.sh, and each filtered ci.yml lane's filter step as written (fuzz, review-probe, ios), against a fake git that never contacts origin: a lane skips only when no listed path changed, per event (pull_request merge parents, push before-sha, the queue's base_sha), runs on every input it cannot resolve, and keeps its env bindings and every listed path; CI runs it unfiltered in agent-hooks"
+
 [suite.changelog-table]
 cmd = ["node", "--test", "tools/release/changelog.test.mjs"]
 parser = "generic"

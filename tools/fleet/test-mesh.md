@@ -190,8 +190,9 @@ uuid was tombstoned when it left, and a `device_uuid` is never re-enrolled
 - **zsh reads `"$host:path"` as a history modifier** when the text after the
   colon starts with a modifier letter (`t`, `h`, `r`, `e`, …).
   `scp x "$h:tm-stage/"` sends to the wrong place; write `"${h}:tm-stage/"`.
-- **`build-ios.sh` can restamp `ios/mesh-cert-ffi/Cargo.lock`.** Check
-  `git status` after a build, and never commit a restamped lock from a drill.
+- **`build-ios.sh` builds `--locked`.** A stale `ios/mesh-cert-ffi/Cargo.lock`
+  refuses the build instead of being restamped; on main it is always current
+  (`scripts/check-lockfiles.sh`), so a refusal means the checkout is not main.
 - **The first launch of a fresh install can refuse** with "Developer App
   Certificate is not trusted". Trust the developer under Settings → General →
   VPN & Device Management, or delete and reinstall.

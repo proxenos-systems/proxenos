@@ -33,6 +33,10 @@
 #   APPIMAGE_OUT                 also copy the final .AppImage into this dir (CI
 #                                staging: one host-visible upload path wherever
 #                                CARGO_TARGET_DIR points)
+#   PROXENOS_APPIMAGE_UNOPTIMIZED=1  compile the WORKSPACE crates at opt-level 0
+#                                (dependencies stay optimized): a check build
+#                                (ci.yml sets it on every run but a push to
+#                                main). Unset, everything is optimized.
 #   PROXENOS_FIRECRACKER_VMM_DIR the output dir of assets/firecracker-vmm/fetch.sh
 #                                (release.yml sets it): the pinned `firecracker`
 #                                VMM is added beside proxd in the repacked AppDir
@@ -56,10 +60,41 @@ TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 
 echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
 
+# A check build (PRs, the merge queue) needs to know the app compiles, bundles
+# and repacks, not that its code is fast. Unoptimized, our crates compile ~8x
+# faster (proxd's 20 on odin, 2026-10-08: 11 s against 93 s). Each WORKSPACE
+# member is named in its own profile override, because that is the one shape
+# that leaves every dependency's build identical to the optimized one, so the
+# dependency cache main saves still hits. Two shapes that do not:
+# CARGO_PROFILE_RELEASE_OPT_LEVEL=0 with the dependencies pinned back through
+# `package."*"` (same opt-level, different metadata hash: 331 dependencies
+# rebuilt), and opt-level 0 for everything, which rebuilds them all by
+# definition. Same bundle, sidecar and EGL repack. Releases, main pushes and
+# anything else leaving this unset build fully optimized.
+UNOPT=()
+TAURI_RUNNER_ARGS=()
+if [[ "${PROXENOS_APPIMAGE_UNOPTIMIZED:-0}" == "1" ]]; then
+    # bun, not jq/python3: the ubuntu-22.04 CI image has neither, and this
+    # script needs bun for `tauri build` anyway.
+    members="$(cargo metadata --no-deps --format-version 1 --manifest-path "${REPO_ROOT}/Cargo.toml" \
+        | bun -e 'for (const p of JSON.parse(await Bun.stdin.text()).packages) console.log(p.name)')"
+    if [[ -z "${members}" ]]; then
+        echo "build-app-appimage-linux.sh: could not list the workspace members" >&2
+        exit 1
+    fi
+    for m in ${members}; do
+        UNOPT+=(--config "profile.release.package.${m}.opt-level=0")
+    done
+    TAURI_RUNNER_ARGS=(-- "${UNOPT[@]}")
+    echo "build-app-appimage-linux.sh: UNOPTIMIZED build (PROXENOS_APPIMAGE_UNOPTIMIZED=1):" \
+         "$(wc -w <<<"${members}") workspace crates at opt-level 0, dependencies optimized." \
+         "A check build, NOT a release build."
+fi
+
 # 1. Build proxd (release). build.rs embeds the Linux base image, or copies
 #    PROXENOS_PREBUILT_BASE_IMAGE when set (skipping the podman rootfs rebuild).
 echo "==> building proxd (release)"
-cargo build --release -p proxenos-daemon
+cargo build --release -p proxenos-daemon "${UNOPT[@]}"
 
 # 2. Stage proxd as the Tauri externalBin sidecar (triple-suffixed). Tauri
 #    strips the suffix and places `proxd` beside proxenos-app in the AppImage's
@@ -92,7 +127,8 @@ fi
 TAURI_CFG="${TAURI_CFG}}"
 
 ( cd "${REPO_ROOT}/app" && bun install \
-    && bun tauri build --features desktop --bundles appimage deb --config "${TAURI_CFG}" )
+    && bun tauri build --features desktop --bundles appimage deb --config "${TAURI_CFG}" \
+        "${TAURI_RUNNER_ARGS[@]}" )
 
 APPIMAGE="$(find "${TARGET_DIR}" -type f -name '*.AppImage' -path '*bundle/appimage*' 2>/dev/null | head -1)"
 if [[ -z "${APPIMAGE}" || ! -f "${APPIMAGE}" ]]; then

@@ -156,7 +156,7 @@ fi
 # full tier runs it rather than leaving it to a pre-push hook.
 #
 # The three cargo steps run through scripts/ci-app-exec.sh — byte-identical to
-# the linux-app-build lane's commands. Everywhere else the shim is a plain
+# the linux-app-check lane's commands. Everywhere else the shim is a plain
 # exec; with RUNNER_ENVIRONMENT=self-hosted (the nightly cache refresh on the
 # CI guests) or PROXENOS_CI_APP_CONTAINER=1 (a gate host with the GUI runtime
 # but no -devel half: odin, docs/future/0124) it runs them in that lane's

@@ -111,6 +111,7 @@ below; they remain here to preserve the decision sequence and its measurements.
 | `linux-app-build` | ~~**stay hosted (`ubuntu-22.04`)**~~ **superseded — Phase 2 (below)** | The 22.04 pin is the Tauri-2 **glibc floor** for the AppImage — a correctness constraint. Fedora 44 silently raises the floor and breaks the artifact for users. Also off the critical path, so moving it buys **zero** wall clock until `linux` drops under 14m11s. *Both premises expired at milestone 5: the trigger fired, and Phase 2 moves the job inside an ubuntu-22.04 container so the floor holds on frigg.* |
 | `preflight` | stay hosted | 6–8s; keeping it hosted means frigg's health never gates the workflow. |
 | `macos` | ~~stay hosted~~ **→ Apple-Silicon runner (`vars.MACOS_RUNNER`)** | *The "no macOS hardware" premise expired 2026-08-20 (a Mac mini joined the fleet). The macOS lane's design + rollout ledger: [`self-hosted-ci-runner-macos.md`](self-hosted-ci-runner-macos.md).* |
+| `ios` | **→ the same Mac (`vars.IOS_RUNNER`)**, new 2026-10-08 | *Proxenos Root's simulator tests and its FFI; hosted `macos-26` otherwise. Its own lever so it rolls back without moving `macos`: [`self-hosted-ci-runner-macos.md`](self-hosted-ci-runner-macos.md), "The iOS lane".* |
 | `windows` | ~~stay hosted pending M6.2~~ → routed to baldur 2026-08-23 → **hosted again, full gate** (baldur retired 2026-09-16) | *The hosted arm gained the full hermetic gate in #321 — the pinned z3 made `proxenos-prover` buildable there — so retiring the box cost wall time, not coverage. `vars.WINDOWS_RUNNER` is unset and no Windows runner is registered. Mjolnir is a separate Windows artifact-consumer seat, never a runner. Design + ledger: [`self-hosted-ci-runner-windows.md`](self-hosted-ci-runner-windows.md).* |
 | `app` / `license` / `ee` / `docs-tracker` | stay hosted | ≤47s each. `ee` is new at byzantion/10.3 and unmeasured. |
 
@@ -469,7 +470,8 @@ PR-only warning can never catch. The watchdog also appends
 The current repo-scoped, non-ephemeral runners are a private-repository
 optimization, not a public-PR execution substrate. At the visibility flip,
 `pull_request` and `merge_group` remain entirely hosted. Atomically delete
-`LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, and `WINDOWS_RUNNER`, clear
+`LINUX_RUNNER`, `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER`, and
+`WINDOWS_RUNNER`, clear
 `LINUX_POOL_MEMBERS`, then disable the local services and remove every
 repo-scoped registration through trusted OS and GitHub APIs. Do this before —
 not after — the repository becomes public. A workflow can request labels

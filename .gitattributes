@@ -4,6 +4,7 @@
 # whitespace-checked, always shown as binary diffs.
 *.bin binary
 *.sec1 binary
+*.der binary
 
 # A unified-diff blank context line is a single space by definition. Treating
 # patch artifacts like source makes `git diff --check` report those required
@@ -20,3 +21,9 @@ app/src/lib/bindings/*.ts -whitespace
 # language stats. They stay ordinary text — grep, blame and `git diff` are
 # unaffected.
 docs/prds/**/transcripts/** linguist-generated=true
+
+# Migration SQL is embedded by `sqlx::migrate!` and executed in every store, so
+# keep its bytes identical in every checkout. `Store::open` also checksums it
+# with carriage returns dropped, so a stale CRLF tree cannot strand a store; an
+# autocrlf checkout once did (every Windows bundle built before the rule).
+*.sql text eol=lf

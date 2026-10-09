@@ -6,10 +6,11 @@
 # Its own workspace root (empty `[workspace]` table — the spike-quarantine
 # pattern, mirroring spikes/iroh-mesh) so the mechanical pointer/len `unsafe`
 # stays OUT of the main workspace's allowed-`unsafe` set and the main
-# acceptance gate never builds it. Built and tested explicitly:
+# acceptance gate (scripts/gate.sh) never builds it. CI's `ios` lane does,
+# and so can you:
 #
 #   cd ios/mesh-cert-ffi && cargo fmt --check && \
-#     cargo clippy --all-targets -- -D warnings && cargo test
+#     cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
 #   ./build-ios.sh   # device + simulator staticlibs -> XCFramework
 
 [workspace]

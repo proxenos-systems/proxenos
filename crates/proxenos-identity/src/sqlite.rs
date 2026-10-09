@@ -31,6 +31,26 @@ fn canonical_local_os_params(uid_or_sid: &str) -> String {
         .expect("canonical JSON serialization over BTreeMap<&str, &str> cannot fail")
 }
 
+/// The user whose `local_os` auth method carries exactly `params`, if any.
+async fn local_os_user<'e, E>(params: &str, executor: E) -> Result<Option<UserId>, IdentityError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
+{
+    let user_id: Option<String> = sqlx::query_scalar(
+        "SELECT user_id FROM auth_methods WHERE kind = 'local_os' AND parameters = ? LIMIT 1",
+    )
+    .bind(params)
+    .fetch_optional(executor)
+    .await?;
+    user_id
+        .map(|id| {
+            Uuid::parse_str(&id)
+                .map(UserId)
+                .map_err(|_| IdentityError::UserNotFound)
+        })
+        .transpose()
+}
+
 /// SQLite-backed [`IdentityStore`]. Constructed with a pool from
 /// `proxenos_store::Store::pool()` and an [`AuditLog`] for emitting the
 /// `user.created` / `session.opened` / `session.closed` events.
@@ -61,27 +81,46 @@ impl IdentityStore for SqliteIdentityStore {
     async fn get_or_create_local_user(&self, os_user: OsUserInfo) -> Result<User, IdentityError> {
         let params = canonical_local_os_params(&os_user.uid_or_sid);
 
-        // 1. Existing auth method? Load and return its user.
-        let existing_user_id: Option<String> = sqlx::query_scalar(
-            "SELECT user_id FROM auth_methods WHERE kind = 'local_os' AND parameters = ? LIMIT 1",
-        )
-        .bind(&params)
-        .fetch_optional(&self.pool)
-        .await?;
-
-        if let Some(user_id_str) = existing_user_id {
-            let user_id = Uuid::parse_str(&user_id_str).map_err(|_| IdentityError::UserNotFound)?;
+        // 1. Existing auth method? Load and return its user. Every later
+        //    connection by the owner's identity ends here, without a write lock.
+        if let Some(user_id) = local_os_user(&params, &self.pool).await? {
             return self
-                .load_user(UserId(user_id))
+                .load_user(user_id)
                 .await?
                 .ok_or(IdentityError::UserNotFound);
         }
 
-        // 2. No matching auth method. Refuse if users table already populated.
+        // 2. A miss: create the first user, or refuse. Decided under the write
+        //    lock (`BEGIN IMMEDIATE`), so two first connections cannot both see
+        //    an empty table and both become owner: the second waits, then finds
+        //    its own row (the same identity) or a populated table (another).
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(user_id) = local_os_user(&params, &mut *tx).await? {
+            drop(tx);
+            return self
+                .load_user(user_id)
+                .await?
+                .ok_or(IdentityError::UserNotFound);
+        }
         let user_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *tx)
             .await?;
         if user_count > 0 {
+            // Name both sides: without this the refusal reads like a daemon bug
+            // (future/0132). The identities stay in the local log; the wire
+            // answer names neither.
+            let stored: Vec<String> = sqlx::query_scalar(
+                "SELECT parameters FROM auth_methods WHERE kind = 'local_os' ORDER BY created_at",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            tracing::warn!(
+                presented = %os_user.uid_or_sid,
+                stored = ?stored,
+                "refused a connection: its OS identity matches no local_os identity of \
+                 this store, which already has an owner (a stored \"0\" is a Windows \
+                 store created before R39, future/0132)"
+            );
             return Err(IdentityError::AutoCreateRefused);
         }
 
@@ -94,8 +133,6 @@ impl IdentityStore for SqliteIdentityStore {
         let now_str = now
             .format(&Rfc3339)
             .expect("Rfc3339 formatter cannot fail on a valid OffsetDateTime");
-
-        let mut tx = self.pool.begin().await?;
 
         sqlx::query(
             "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
@@ -523,6 +560,97 @@ mod tests {
             "the committed row is compensated away; an orphan here can never \
              be closed and no sweep exists to collect it"
         );
+        store.close().await;
+    }
+
+    /// Start `first` then `second` against a store whose write lock is held,
+    /// so both reach the create-or-refuse decision before either can make
+    /// it; then release the lock and return both results in start order.
+    /// Before creation was serialized both saw an empty table, and both
+    /// inserted.
+    async fn race_first_connections(
+        identity: Arc<SqliteIdentityStore>,
+        store: &Store,
+        first: OsUserInfo,
+        second: OsUserInfo,
+    ) -> (Result<User, IdentityError>, Result<User, IdentityError>) {
+        let mut holder = store.pool().acquire().await.unwrap();
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+        let spawn = |os_user: OsUserInfo| {
+            let identity = identity.clone();
+            tokio::spawn(async move { identity.get_or_create_local_user(os_user).await })
+        };
+        let a = spawn(first);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let b = spawn(second);
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        sqlx::query("ROLLBACK").execute(&mut *holder).await.unwrap();
+        drop(holder);
+        (a.await.unwrap(), b.await.unwrap())
+    }
+
+    async fn owner_count(store: &Store) -> (i64, i64) {
+        let users: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        let owners: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM role_bindings WHERE role_id = 'owner'")
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        (users, owners)
+    }
+
+    /// Two different identities' first connections on an empty store, in
+    /// both orders: exactly one becomes the owner and the other is refused.
+    /// On Windows the pipe admits the daemon's account and LocalSystem, so
+    /// both can arrive at once.
+    #[tokio::test]
+    async fn two_first_connections_by_different_identities_make_one_owner() {
+        for (first, second) in [("1000", "1001"), ("1001", "1000")] {
+            let (identity, _audit, store, _tmp) = fresh_env().await;
+            let (a, b) = race_first_connections(
+                Arc::new(identity),
+                &store,
+                sample_os_user(first, &format!("u{first}")),
+                sample_os_user(second, &format!("u{second}")),
+            )
+            .await;
+            let refused = [&a, &b]
+                .iter()
+                .filter(|r| matches!(r, Err(IdentityError::AutoCreateRefused)))
+                .count();
+            let created = [&a, &b].iter().filter(|r| r.is_ok()).count();
+            assert_eq!(
+                (created, refused),
+                (1, 1),
+                "{first} then {second}: {a:?} / {b:?}"
+            );
+            assert_eq!(owner_count(&store).await, (1, 1), "{first} then {second}");
+            store.close().await;
+        }
+    }
+
+    /// The same identity's first connection twice at once: both get the one
+    /// user. Before, the second hit `UNIQUE(handle)` and its connection
+    /// dropped.
+    #[tokio::test]
+    async fn two_first_connections_by_the_same_identity_get_one_user() {
+        let (identity, _audit, store, _tmp) = fresh_env().await;
+        let (a, b) = race_first_connections(
+            Arc::new(identity),
+            &store,
+            sample_os_user("1000", "alice"),
+            sample_os_user("1000", "alice"),
+        )
+        .await;
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a.id, b.id);
+        assert_eq!(owner_count(&store).await, (1, 1));
         store.close().await;
     }
 

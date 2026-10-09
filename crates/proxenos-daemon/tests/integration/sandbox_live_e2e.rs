@@ -257,21 +257,39 @@ async fn live_happy_path_create_exec_destroy() -> Result<()> {
 // Linux-only fixtures: the static-musl `seccomp-probe` + kernel checks.
 // =============================================================================
 
-/// Build the static-pie musl `seccomp-probe` fixture; `None` if the musl
-/// target / build is unavailable (test then self-skips). Mirrors
+/// Every way a probe test gives up without running the probe (kernel
+/// features, the probe build, a failed create, a kernel too old for the
+/// right under test) exits through here: a greppable deferral, and a hard
+/// failure where `PROXENOS_REQUIRE_SECCOMP_PROBE` is set (CI's Linux job).
+/// Mirrors `native_linux.rs::defer_probe`, which carries the why.
+fn defer_probe(why: &str) {
+    assert!(
+        std::env::var_os("PROXENOS_REQUIRE_SECCOMP_PROBE").is_none(),
+        "PROXENOS_REQUIRE_SECCOMP_PROBE is set, but a probe test did not run the probe: {why}"
+    );
+    eprintln!("DEFERRED[seccomp-probe-not-run]: {why}");
+}
+
+/// Build the static-pie musl `seccomp-probe` fixture; `None` through
+/// [`defer_probe`] if the musl target / build is unavailable. Mirrors
 /// `native_linux.rs::build_probe`.
 fn build_probe() -> Option<PathBuf> {
     let mut here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     while !here.join("Cargo.lock").exists() {
         if !here.pop() {
+            defer_probe("build_probe: no workspace root above CARGO_MANIFEST_DIR");
             return None;
         }
     }
     let manifest = here.join("crates/proxenos-sandbox/tests/fixtures/seccomp-probe/Cargo.toml");
     if !manifest.exists() {
+        defer_probe(&format!(
+            "build_probe: manifest not found at {}",
+            manifest.display()
+        ));
         return None;
     }
-    let status = std::process::Command::new("cargo")
+    let status = match std::process::Command::new("cargo")
         .args([
             "build",
             "--target",
@@ -281,15 +299,29 @@ fn build_probe() -> Option<PathBuf> {
         ])
         .arg(&manifest)
         .status()
-        .ok()?;
+    {
+        Ok(status) => status,
+        Err(e) => {
+            defer_probe(&format!("build_probe: could not run cargo: {e}"));
+            return None;
+        }
+    };
     if !status.success() {
+        defer_probe(&format!("build_probe: cargo build failed: {status}"));
         return None;
     }
     let probe = here.join(
         "crates/proxenos-sandbox/tests/fixtures/seccomp-probe/\
          target/x86_64-unknown-linux-musl/release/seccomp-probe",
     );
-    probe.exists().then_some(probe)
+    if !probe.exists() {
+        defer_probe(&format!(
+            "build_probe: artifact not found at {}",
+            probe.display()
+        ));
+        return None;
+    }
+    Some(probe)
 }
 
 /// A read-only bind of the probe binary at `/host/seccomp-probe`.
@@ -415,11 +447,10 @@ async fn live_glibc_fork_pipeline_clone3() -> Result<()> {
 async fn live_landlock_and_seccomp_deny() -> Result<()> {
     let _serial = serial_guard().await;
     if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_landlock_and_seccomp_deny: {reason}");
+        defer_probe(&format!("live_landlock_and_seccomp_deny: {reason}"));
         return Ok(());
     }
     let Some(probe) = build_probe() else {
-        eprintln!("skipping live_landlock_and_seccomp_deny: seccomp-probe build unavailable");
         return Ok(());
     };
 
@@ -435,6 +466,9 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
     )
     .await?
     else {
+        defer_probe(
+            "live_landlock_and_seccomp_deny: SandboxCreate failed (the reason is logged above)",
+        );
         return Ok(());
     };
 
@@ -455,6 +489,8 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
             "landlock should deny truncate with EACCES on kernel >= 6.2; stderr: {}",
             String::from_utf8_lossy(&r.stderr)
         );
+    } else {
+        defer_probe("live_landlock_and_seccomp_deny: kernel < 6.2, etc-truncate not checked");
     }
     // seccomp-deny: keyctl -> EPERM (probe exits 0).
     let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("keyctl"), &exec_cap).await?;
@@ -508,11 +544,10 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
 async fn live_cgroup_oom() -> Result<()> {
     let _serial = serial_guard().await;
     if let Some(reason) = kernel_skip_reason() {
-        eprintln!("skipping live_cgroup_oom: {reason}");
+        defer_probe(&format!("live_cgroup_oom: {reason}"));
         return Ok(());
     }
     let Some(probe) = build_probe() else {
-        eprintln!("skipping live_cgroup_oom: seccomp-probe build unavailable");
         return Ok(());
     };
     let mut d = LiveDaemon::spawn().await?;
@@ -529,6 +564,7 @@ async fn live_cgroup_oom() -> Result<()> {
     )
     .await?
     else {
+        defer_probe("live_cgroup_oom: SandboxCreate failed (the reason is logged above)");
         return Ok(());
     };
 

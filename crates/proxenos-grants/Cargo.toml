@@ -30,6 +30,10 @@ thiserror.workspace = true
 # the two sides of the endpoint_host equality drift — already in this crate's
 # graph via proxenos-mesh-cert.
 url.workspace = true
+# Not imported by any module: the edge that pins `url`'s IDNA backend into
+# every graph that builds `canonical_endpoint_host` (the url/IDNA stack rule,
+# docs/architecture/invariants.md §"Build, image & versioning").
+idna_adapter.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
