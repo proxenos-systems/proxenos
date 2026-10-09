@@ -363,9 +363,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   unless the review is what the budget is for — workflow agents inherit the
   session model (129 security-review agents ran on Fable in 30 days).
 - **PR review is on demand**: a maintainer comments `/review [delta]
-  [effort] [model]` (`/review help`); `delta` reviews only a fix round's
-  commits. Offer the operator effort/model options calibrated to the PR's
-  risk and scope, with cost and time — never a fixed rule.
+  [effort] [model]`; the round before each push and the threads after it:
+  `docs/build/review-process.md`. Offer effort/model options calibrated
+  to the PR's risk and scope, with cost and time — never a fixed rule.
 - **Review question for every per-request resource** (connection, stream,
   task, permit, counter): where is it released on each exit path, and which
   test pins that release? (`RouterState`'s balance rule, generalized.)
