@@ -400,21 +400,45 @@ brokering, coordination as the paid layer — remains unoccupied by it.
   is how it offers method/path rules and credential substitution inside
   request bodies. One axis now has three shipped positions: refuse
   (Proxenos), opt-in per route (nono), and on by default (OpenShell).
-- **Runtime approval of new authority: OpenShell and nono ship a flow; ADR
-  0034 specifies the properties of Proxenos's.**
-  - **OpenShell's policy advisor.** Its approval loop has shipped since
-    2026-05, and digest-bound review since 2026-08. A denied connection
-    becomes a proposed rule, which the agent can refine with a rationale. A
-    workspace admin approves it in the CLI or TUI. The approval is bound to
-    a digest of the reviewed inputs, so drift forces a re-review. An
-    approved rule persists until it is undone.
+- **Runtime approval: three shipped flows that approve different things.**
+  - **OpenShell's policy advisor approves a policy change.** Its approval
+    loop has shipped since 2026-05, and digest-bound review since 2026-08.
+    - A denied connection becomes a proposed rule, which the agent can
+      refine with a rationale.
+    - A workspace admin approves it in the CLI or TUI; an opt-in auto-approval
+      is gated by the prover's risk delta (below).
+    - The approval is bound to a digest of the reviewed inputs, so drift
+      forces a re-review. An approved rule persists until it is undone.
+    - It can unblock access no policy anticipated, at the cost of a durable
+      widening.
   - **nono** ships a second instance: the `openat` user-notification prompt
     below.
-  - **Proxenos's ADR 0034** (Draft, 2026-08-18) targets the same moment and
-    specifies three properties: an approval is a time-bounded grant, it is
-    attributed to the approving principal on the audit chain, and it is
-    signed on a second device. Today Proxenos ships only the fail-closed
-    half: a human-in-loop grant denies with `prompt_unavailable`.
+  - **Proxenos approves one use of an allowance the phone signed in
+    advance** (ADR 0034, ratified 2026-10-07 on the gortyn/phase-6 flagship,
+    `0.29.0`).
+    - A Touch ID touch at the seat spends it, through the Mac's Secure
+      Enclave key, biometry-only. Nothing durable is minted. Every ask
+      spends, so the allowance bounds the prompts a person can be shown as
+      well as the acts.
+    - With no answer, the request fails closed in bounded time, with one of
+      four typed reasons (`approval_timeout`, `approval_declined`,
+      `approval_failed`, `approval_withdrawn`). They are never relayed to
+      another seat, and they reach the sandbox through the
+      `/run/proxenos/agent-refusal` notice.
+    - The existing `grant.allowed` / `grant.denied` rows record the factor
+      kind, its key fingerprint, the allowance spent and whether a use was
+      counted. No audit kind was added.
+    - Runtime approval consumes and never creates, so a compromised daemon
+      has nothing to widen; creating authority stays with the phone.
+    - The trade-off mirrors OpenShell's: it never unblocks an act no grant
+      anticipated.
+    - The shipped scope is SSH-agent signing (`userauth` and `sshsig`) for
+      a Mac seat's own sandboxes. The approval is daemon-side, so any harness
+      gets it unmodified. The phase's demo takes (non-evidence, listed by
+      sha256 in `docs/prds/gortyn/results/M6.5-real-fleet.md`) ran Claude
+      Code, Hermes and Pi.
+    - An agent learns why it was refused only when its repository points
+      it at the notice: `future/0214`.
 - **Machine-checked policy: the same tool, aimed at different objects.**
   OpenShell shipped a Z3 policy prover first, in 2026-04. Proxenos's prover
   crate (2026-05-29) was prompted by reviewing it, and aims the solver
