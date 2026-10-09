@@ -70,7 +70,10 @@ the identity list. No take ran on an unstaged repository.
 - A `.mesh` refusal decided after the allowed row (the target seat's
   admission refusal, a host-key pin mismatch) leaves through
   `upstream_failed` as a bodiless `HTTP/1.1 502 Bad Gateway`, the same
-  bytes as a plain upstream failure; only the audit row tells them apart.
+  bytes as a plain upstream failure. The audit row cannot tell them apart
+  either: `upstream_failed` writes `network.connection_closed` with no
+  failure kind, so only the WARN log line (`egress mesh dial failed`, with
+  the error string) separates a refusal from an outage.
 - The guest's own `--egress-connect` helper, the `ProxyCommand` for SSH over
   egress, prints `CONNECT <host>:<port> refused: <status line>`
   (`crates/proxenos-agent-entrypoint/src/egress_connect.rs`). It is
@@ -95,8 +98,11 @@ No harness knowledge is involved.
    - The CONNECT 403 carries the registered reason in its reason phrase,
      and a short body. That is `0096` piece 1 for egress; the body is for
      clients that show one.
-   - The `.mesh` path's 502 carries its registered failure kind the same way,
-     so a target seat's refusal is not read as an upstream outage.
+   - The `.mesh` path's 502 has no registered failure kind to carry today:
+     `MeshDialFailure::Dial(String)` is free text, partly authored by the
+     remote seat. Carrying one needs a closed refusal-vs-outage vocabulary
+     appended to the `network.*` reason set (a reason, not a new kind),
+     never the remote-authored string.
    - An in-band reason needs no correlation: the client that gets it already
      knows its own target. It also cannot be overwritten by another refusal.
 2. **The SSH notice never shares its file with egress.** `agent-refusal`
