@@ -15,20 +15,23 @@ first (message shown to the operator first, as always), so the fixer's edits
 are exactly `git diff`. Then fix the range by sha, never by name:
 ```
 git fetch origin
-UP=$(git rev-parse '@{upstream}' 2>/dev/null || true)
+UP=$(git rev-parse -q --verify "refs/remotes/origin/$(git branch --show-current)" || true)
 MB=$(git merge-base origin/main HEAD)
-if [ -n "$UP" ] && git merge-base --is-ancestor "$MB" "$UP"; then BASE=$UP; else BASE=$MB; fi
+if [ -n "$UP" ] && git merge-base --is-ancestor "$UP" HEAD && git merge-base --is-ancestor "$MB" "$UP"
+then BASE=$UP; else BASE=$MB; fi
 git diff --stat "$BASE"...HEAD    # the round's files
 ```
-A fix round starts at what this branch last pushed (`@{upstream}`). Before the
-first push, or after main was merged or rebased in since the last push, it is
-the whole PR against `origin/main`: a range from the last push would carry
-main's own changes into the review, and `--fix` would edit other PRs' code.
-Note the round number (1 or 2).
+A fix round starts at what this branch last pushed (`origin/<branch>`, not
+`@{upstream}`: a worktree branch made from `origin/main` tracks main). Before
+the first push, or after main was merged or rebased in since the last push,
+it is the whole PR against `origin/main`: a range from the last push would
+carry main's own changes into the review, and `--fix` would edit other PRs'
+code. `BASE` is always an ancestor of `HEAD`, so step 4's two-dot diff
+against it holds only this branch's changes. Note the round number (1 or 2).
 
 **1. Fixer.** Invoke the `code-review` skill with `medium --fix <BASE>...HEAD`
-(the sha spelled out: it reads a target as a range only when both ends are
-plain refs, and `@{upstream}` is not one). With no target it picks the range itself —
+(the sha spelled out; it reads a target as a range only when both ends are
+plain refs). With no target it picks the range itself —
 `@{upstream}...HEAD`, else `main...HEAD` (a stale local `main` drags in other
 people's commits, and `--fix` edits them) or `HEAD~1` (the last commit only)
 — measured from CLI 2.1.296's recipe text. Its report must name the files of
