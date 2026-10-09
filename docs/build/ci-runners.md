@@ -24,7 +24,9 @@ it, and what to check when something queues.
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 
 Every lever is an instant, deploy-free rollback: unset the variable and the
-lane is hosted again on the next run. The levers are independent.
+lane is hosted again on the next run. The levers are independent. Except `linux`
+today: its hosted lane fails five tests (Measured baselines below), so
+unsetting `LINUX_RUNNER` is not a rollback until they are fixed.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
