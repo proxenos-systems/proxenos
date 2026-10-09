@@ -67,27 +67,25 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
             identity_agent,
         } => Ok(run_enable(&args, *force, *identity_agent)),
         cli::Command::Dial { host } => {
-            // Refuses a token that is not a plain hostname before anything
-            // else reads it (`check_plain_host`).
+            // Both refusals are a failed dial (255).
             let uuid = host_token::parse_host_token(host)?;
             let (endpoint, connect) = connector(&args)?;
             dial::dial(&endpoint, connect, &uuid).await
         }
         cli::Command::KnownHosts { host } => {
-            // A token that is not a plain hostname is LOUD (255), never "not
-            // ours": no host anyone owns looks like that, so it came from a
-            // hostile or broken HostName, and failing ends the connection.
-            host_token::check_plain_host(host)?;
             let uuid = match host_token::parse_host_token(host) {
                 Ok(uuid) => uuid,
-                Err(e) => {
+                // LOUD (255), never "not ours": no host anyone owns looks like
+                // that, so it came from a hostile or broken HostName, and
+                // failing ends the connection.
+                Err(refusal @ host_token::HostRefusal::NotPlain(_)) => return Err(refusal.into()),
+                Err(host_token::HostRefusal::NotOurs(why)) => {
                     // OpenSSH may ask for names this hook does not own (a
                     // broader Match, or `%I` pre-KEX forms). A non-zero
                     // exit TERMINATES the connection, so "not ours" is an
                     // honest empty answer, not a failure.
                     eprintln!(
-                        "proxenos-ssh: known-hosts: no pins from proxenos for {host:?}: {}",
-                        render_chain(&e)
+                        "proxenos-ssh: known-hosts: no pins from proxenos for {host:?}: {why}"
                     );
                     return Ok(dial::EXIT_OK);
                 }

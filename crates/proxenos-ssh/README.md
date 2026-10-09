@@ -22,7 +22,11 @@ or a bare uuid. Direct invocation also accepts `%H`'s
 (exit 255, before any daemon contact) a host argument that is not a plain
 hostname — anything but ASCII letters, digits, `.`, `-`, `_`, `:`, `[` and
 `]` — and clap refuses a second one (exit 2); after `--` that includes
-anything shaped like an option.
+anything shaped like an option. That check judges only what reaches
+proxenos-ssh's argv: on Unix, `ProxyCommand`'s shell runs BEFORE
+proxenos-ssh, so for `dial` it cannot stop a shell breakout — the include's
+Match line is the only Unix boundary there. It bounds what a split that
+involves no shell delivers: `KnownHostsCommand`, and both hooks on Windows.
 The daemon resolves **only** device uuids —
 a human alias lives in the operator's `~/.ssh/config`:
 
@@ -56,10 +60,23 @@ the operator's real `known_hosts`.
 
 ## Quoting `%h`
 
-ssh substitutes a config-supplied `HostName` into `%h` without escaping it,
-so the quoting around `%h` is the security boundary:
+ssh substitutes `%h` without escaping it, so the quoting around `%h` and the
+Match line decide what a hostname can do to the hooks. The trust boundary:
 
-Both forms put `--` before `%h`, so nothing a HostName holds is ever read as
+- **The Match line filters the name ssh is GIVEN** — on the command line or
+  with `-o HostName=`. MEASURED: every supported client refuses `"`, `'` and
+  a space in a command-line hostname ("hostname contains invalid
+  characters", exit 255 — the CVE-2023-51385 check; OpenSSH 8.9p1, 9.2p1,
+  9.6p1, 10.0p2, 10.3p1 and Windows 9.5p2), and the `-o` parser strips quotes
+  (`-o 'HostName=x"|true|".mesh'` resolves to `x|true|.mesh`).
+- **A `HostName` line in your own ssh config is trusted like a
+  `ProxyCommand` you wrote.** A hostile byte reaches `%h` only that way.
+  Pass one matches a `.mesh` ALIAS by its name, before a `HostName` declared
+  below the Include is read, so under `Host box.mesh` a hostile `HostName`
+  reaches `%h` unfiltered (the final pass, which hooks a short alias, does
+  see the `HostName`). Do not paste untrusted hostnames into `HostName`.
+
+Both forms put `--` before `%h`, so nothing a hostname holds is ever read as
 an option.
 
 - **Unix: `'%h'`, excluding `!*'*`.** OpenSSH runs `ProxyCommand` through
@@ -69,11 +86,11 @@ an option.
   `` !*`* `` as defense in depth. `KnownHostsCommand` is exec'd directly:
   OpenSSH's own `argv_split` strips the quotes and expands `%h` per argument
   afterwards. MEASURED (OpenSSH 8.9p1, 9.2p1, 9.6p1, 10.0p2; ProxyCommand
-  also on 10.3p1): `a'b.mesh` gets no hook; `a"b.mesh` and `a b.mesh` reach
-  both hooks as ONE literal argument.
-  There is deliberately no `"` exclusion: the Match parser of OpenSSH 8.5–9.8
-  truncates the pattern list at an escaped `\"`, which would silently drop
-  the `'` exclusion after it.
+  also on 10.3p1), for short aliases hooked on the final pass: `a'b.mesh`
+  gets no hook; `a"b.mesh` and `a b.mesh` reach both hooks as ONE literal
+  argument. There is deliberately no `"` exclusion: the Match parser of
+  OpenSSH 8.5–9.8 truncates the pattern list at an escaped `\"`, which would
+  silently drop the `'` exclusion after it.
 - **Windows: `"%h"`, the pre-fix Match line.** Windows OpenSSH starts
   `ProxyCommand` directly, with no shell (MEASURED, 9.5p2: an injected `&`
   command did not run), and a single quote is not a quote to Windows
@@ -86,16 +103,19 @@ an option.
   `dial -- "%h"` the same HostName is a usage error ("unexpected argument",
   exit 2), and a plain HostName dials as before. The host-argument check
   above refuses a split HOST.
-- **An include written before this fix** double-quoted `%h` with no `--` on
-  both platforms, and on Unix relied on the ``!*\"*`` exclusion OpenSSH
-  8.5–9.8 ignores — there a HostName such as `x"|cmd|".mesh` ran `cmd` in a
-  shell. Re-running `proxenos-ssh enable` with the SAME daemon flags (and
-  `--identity-agent` if the include has the line) upgrades it: a file that is
-  byte-for-byte what an earlier build wrote for exactly what this call writes
-  is rewritten without `--force`, with a one-line notice. Any other
-  difference — other flags, another door, a hand edit — still needs
-  `--force`, which reads an unedited pre-fix file as one of its own and
-  names what it changes.
+- **An include written by proxenos-ssh 0.27.0 through 0.29.0** (the template
+  those releases share) double-quoted `%h` with no `--` on both platforms,
+  and on Unix relied on the ``!*\"*`` exclusion OpenSSH 8.5–9.8 ignores —
+  there a HostName such as `x"|cmd|".mesh` ran `cmd` in a shell.
+  Re-running `proxenos-ssh enable` from the same executable path, with the
+  SAME daemon flags (and `--identity-agent` if the include has the line),
+  upgrades it without `--force`, with a one-line notice. With any other
+  difference — another executable path, other flags, another door — it
+  still needs `--force`, which reads the file as one of its own: it names
+  the flag or door change AND says the quoting was upgraded. A hand-edited
+  file, or an include written by 0.26.0 or earlier (an older template),
+  needs `--force` too, and is replaced under the neutral "did not write"
+  notice.
 
 ## `--identity-agent`: the host agent door (gortyn/4.4)
 

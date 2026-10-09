@@ -11,7 +11,8 @@
 //! case-insensitive `.mesh`, parse a uuid, render it canonical (lowercase
 //! hyphenated).
 
-use anyhow::{Result, bail};
+use std::fmt;
+
 use uuid::Uuid;
 
 /// The one message an operator sees for the common mistake — an alias
@@ -20,46 +21,70 @@ pub const NOT_A_UUID: &str = "not a device uuid; put `HostName <uuid>.mesh` in y
 
 const MESH_SUFFIX: &str = ".mesh";
 
-/// Refuses a host argument that is not a plain hostname: anything but ASCII
-/// letters, digits, `.`, `-`, `_`, `:`, `[` and `]`.
+/// Why a host argument yields no device uuid. The two doors answer the arms
+/// differently, so [`parse_host_token`] is the ONE place that decides which
+/// arm a token is in, and in what order: the allow-list first, then the uuid.
+#[derive(Debug, PartialEq, Eq)]
+pub enum HostRefusal {
+    /// Not a plain hostname: refused on both doors (exit 255). No host anyone
+    /// owns looks like that, so it came from a hostile or broken HostName.
+    NotPlain(String),
+    /// A plain hostname that names no device uuid: `dial` refuses it (255);
+    /// `known-hosts` answers "not ours" (0), because OpenSSH may ask that hook
+    /// for names it does not own.
+    NotOurs(String),
+}
+
+impl fmt::Display for HostRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HostRefusal::NotPlain(message) | HostRefusal::NotOurs(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for HostRefusal {}
+
+/// The canonical (lowercase hyphenated) device uuid inside `token`.
 ///
-/// Defense in depth behind the include's quoting. ssh substitutes a
-/// config-supplied `HostName` into `%h` unescaped, and a HostName holding a
-/// quote broke out of the pre-fix `"%h"` on OpenSSH 8.5–9.8 (on Windows,
-/// where no shell runs, it can still split this process's argv). Nothing
-/// legitimate needs more: a seat's `%h` is `<device-uuid>.mesh`, `%H`'s form
-/// adds `[`, `]:` and a port, and the other bytes keep a name that is not
-/// ours (an IPv6 literal, an underscore host) on `known-hosts`' honest
-/// "not ours" path instead of a refusal. Whitespace, quotes, `$`, backticks,
-/// `\`, `%`, glob and control bytes and every non-ASCII byte refuse — a
-/// token holding one names no seat, so it came from a HostName that is not
-/// a proxenos one. The token is echoed with `{:?}`, which escapes quotes
-/// and control bytes, so the refusal stays one inert stderr line.
-pub fn check_plain_host(token: &str) -> Result<()> {
+/// A plain hostname is ASCII letters, digits, `.`, `-`, `_`, `:`, `[` and
+/// `]`: a seat's `%h` is `<device-uuid>.mesh`, `%H`'s form adds `[`, `]:` and
+/// a port, and the other bytes keep a name that is not ours (an IPv6 literal,
+/// an underscore host) on `known-hosts`' "not ours" path. Whitespace, quotes,
+/// `$`, backticks, `\`, `%`, glob and control bytes and every non-ASCII byte
+/// refuse; the token is echoed with `{:?}`, which escapes quotes and control
+/// bytes, so the refusal stays one inert stderr line.
+///
+/// What this check can and cannot do: it judges only what reaches this
+/// process's argv. On Unix, ProxyCommand's `$SHELL -c` runs BEFORE
+/// proxenos-ssh, so a HostName that broke out of the include's quoting has
+/// already run its command by then — for `dial` on Unix the include's Match
+/// line is the only boundary, and this check stops nothing there. It bounds
+/// what a split that involves NO shell delivers: KnownHostsCommand (exec'd
+/// directly) and both hooks on Windows, where a `"` HostName splits the argv.
+pub fn parse_host_token(token: &str) -> Result<String, HostRefusal> {
     let plain =
         |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']');
     if !token.bytes().all(plain) {
-        bail!(
+        return Err(HostRefusal::NotPlain(format!(
             "refusing host argument {token:?}: not a plain hostname (only ASCII letters, digits, \
              `.`, `-`, `_`, `:`, `[` and `]`); a seat's is `<device-uuid>.mesh`"
-        );
+        )));
     }
-    Ok(())
-}
-
-/// The canonical (lowercase hyphenated) device uuid inside `token`.
-pub fn parse_host_token(token: &str) -> Result<String> {
-    check_plain_host(token)?;
     if token.is_empty() {
-        bail!("empty host token");
+        return Err(HostRefusal::NotOurs("empty host token".to_owned()));
     }
     let unwrapped = match token.strip_prefix('[') {
         Some(rest) => {
             let Some((inner, port)) = rest.rsplit_once("]:") else {
-                bail!("{token:?}: `[host]` without a `:port` is not a known_hosts host token");
+                return Err(HostRefusal::NotOurs(format!(
+                    "{token:?}: `[host]` without a `:port` is not a known_hosts host token"
+                )));
             };
             if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) {
-                bail!("{token:?}: `[host]:port` with a non-numeric port {port:?}");
+                return Err(HostRefusal::NotOurs(format!(
+                    "{token:?}: `[host]:port` with a non-numeric port {port:?}"
+                )));
             }
             inner
         }
@@ -68,7 +93,9 @@ pub fn parse_host_token(token: &str) -> Result<String> {
     let bare = strip_mesh_suffix(unwrapped).unwrap_or(unwrapped);
     match Uuid::parse_str(bare) {
         Ok(uuid) => Ok(uuid.hyphenated().to_string()),
-        Err(_) => bail!("{unwrapped:?} is {NOT_A_UUID}"),
+        Err(_) => Err(HostRefusal::NotOurs(format!(
+            "{unwrapped:?} is {NOT_A_UUID}"
+        ))),
     }
 }
 
@@ -125,7 +152,12 @@ mod tests {
             (String::new(), "empty host token"),
         ];
         for (row, needle) in rows {
-            let err = parse_host_token(&row).expect_err(&row).to_string();
+            let refusal = parse_host_token(&row).expect_err(&row);
+            assert!(
+                matches!(refusal, HostRefusal::NotOurs(_)),
+                "{row:?} is plain, so it is `known-hosts`' \"not ours\": {refusal:?}"
+            );
+            let err = refusal.to_string();
             assert!(err.contains(needle), "{row:?} → {err:?} lacks {needle:?}");
         }
         // Whitespace is no longer trimmed into a uuid: it is not a plain
@@ -135,17 +167,25 @@ mod tests {
             format!("  {UUID}.mesh\n"),
             format!("{{{UUID}}}"),
         ] {
-            let err = parse_host_token(&row).expect_err(&row).to_string();
-            assert!(err.contains("not a plain hostname"), "{row:?} → {err:?}");
+            let refusal = parse_host_token(&row).expect_err(&row);
+            assert!(
+                matches!(refusal, HostRefusal::NotPlain(_)),
+                "{row:?}: {refusal:?}"
+            );
+            assert!(
+                refusal.to_string().contains("not a plain hostname"),
+                "{row:?}"
+            );
         }
     }
 
     /// The host-argument allow-list, one row per byte class: what a seat's
     /// `%h` and `%H` need (and the plausible names that are not ours, which
     /// `known-hosts` answers "not ours"), then every class that could end a
-    /// quote, split an argument, expand, glob or hide in a terminal.
+    /// quote, split an argument, expand, glob or hide in a terminal. Judged by
+    /// the arm `parse_host_token` puts each row in.
     #[test]
-    fn check_plain_host_table() {
+    fn plain_host_allow_list_table() {
         let accepted = [
             format!("{UUID}.mesh"),
             format!("{}.MESH", UUID.to_uppercase()),
@@ -155,11 +195,14 @@ mod tests {
             "192.168.1.9".to_owned(),
             "fe80::1".to_owned(),
             "[fe80::1]:22".to_owned(),
-            // Empty is judged by `parse_host_token` ("empty host token").
+            // Empty is plain, and refused as not ours ("empty host token").
             String::new(),
         ];
         for row in &accepted {
-            check_plain_host(row).unwrap_or_else(|e| panic!("{row:?}: {e}"));
+            assert!(
+                !matches!(parse_host_token(row), Err(HostRefusal::NotPlain(_))),
+                "{row:?} is a plain hostname"
+            );
         }
         let refused = [
             "a b.mesh",
@@ -197,7 +240,12 @@ mod tests {
             "a\u{1b}[2Jb.mesh",
         ];
         for row in refused {
-            let err = check_plain_host(row).expect_err(row).to_string();
+            let refusal = parse_host_token(row).expect_err(row);
+            assert!(
+                matches!(refusal, HostRefusal::NotPlain(_)),
+                "{row:?}: {refusal:?}"
+            );
+            let err = refusal.to_string();
             assert!(err.contains("not a plain hostname"), "{row:?}: {err}");
             // Echoed escaped: one line, no raw control byte, quotes inert.
             assert!(err.contains(&format!("{row:?}")), "{row:?}: {err}");

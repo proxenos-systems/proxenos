@@ -190,7 +190,7 @@ fn embedded_flags(include: &str) -> Option<String> {
 }
 
 /// The `(exe, flags)` a generated include's hook line carries, with `flags`
-/// EXACTLY as rendered — leading space included — so [`is_unedited_generated`]
+/// EXACTLY as rendered — leading space included — so [`unedited_generated_form`]
 /// can rebuild the text byte for byte. Every [`Quoting`] form's hook argument
 /// is read: the rebuild, not this parse, decides which form (if any) the file
 /// is.
@@ -217,22 +217,26 @@ fn embedded_exe_and_flags(include: &str) -> Option<(String, String)> {
 /// make it MORE cautious — never silent. A hand edit, a foreign file, or a
 /// directive spelling this build does not know all land in the same arm.
 ///
-/// Two forms count as ours: what this build writes on this platform, and the
-/// [`Quoting::Legacy`] form every earlier build wrote — so the forced
-/// regenerate that upgrades a pre-fix include gets the precise warnings, not
-/// the neutral "did not write" notice. `on_windows` is passed IN (the
-/// `refuse_identity_agent_on_windows` idiom).
-fn is_unedited_generated(existing: &str, on_windows: bool) -> bool {
-    let Some((exe, flags)) = embedded_exe_and_flags(existing) else {
-        return false;
-    };
+/// Two forms count as ours, and the answer names which one reproduced: what
+/// this build writes on this platform, or the [`Quoting::Legacy`] form 0.27.0
+/// through 0.29.0 wrote — so a forced regenerate over a pre-fix include gets
+/// the precise warnings, not the neutral "did not write" notice, and is told
+/// the quoting was upgraded. `None` for anything else. `on_windows` is passed
+/// IN (the `refuse_identity_agent_on_windows` idiom).
+fn unedited_generated_form(existing: &str, on_windows: bool) -> Option<Quoting> {
+    let (exe, flags) = embedded_exe_and_flags(existing)?;
     let door = embedded_identity_agent(existing);
     [Quoting::for_platform(on_windows), Quoting::Legacy]
         .into_iter()
-        .any(|quoting| render_include_parts(&exe, &flags, door.as_deref(), quoting) == existing)
+        .find(|&quoting| render_include_parts(&exe, &flags, door.as_deref(), quoting) == existing)
 }
 
-/// What a rewrite of a pre-fix include says (after `warning: <path>`).
+/// What a rewrite of a pre-fix include says (after `warning: <path>`). Said
+/// whenever the file reproduced under [`Quoting::Legacy`]: by a plain
+/// `enable` for exactly the parts it writes, and beside the flag or door
+/// warning under `--force` for other ones. An include older than 0.27.0
+/// reproduces under no form this build knows, so `--force` replaces it under
+/// the neutral notice instead.
 const UPGRADED_NOTICE: &str = "was written by an earlier proxenos-ssh with the pre-fix `%h` \
      quoting, which a HostName holding `\"` could break out of, and has been upgraded to the \
      fixed quoting";
@@ -384,7 +388,7 @@ fn is_door_socket_of(uid: u32, owner: u32, mode: u32) -> bool {
 
 /// Recognize the directive in OpenSSH's keyword syntax, including an
 /// operator's case, quoting or whitespace edit. Best effort by design: what
-/// decides whether the operator is TOLD is [`is_unedited_generated`]'s byte
+/// decides whether the operator is TOLD is [`unedited_generated_form`]'s byte
 /// comparison, not this.
 fn identity_agent_value(line: &str) -> Option<&str> {
     let (keyword, value) = keyword_and_value(line)?;
@@ -402,7 +406,7 @@ fn identity_agent_value(line: &str) -> Option<&str> {
 /// effort — `None` for no recognizable live line.
 ///
 /// Best effort is SAFE here because the only caller that acts on it is gated
-/// by [`is_unedited_generated`], which rebuilds the file from this value and
+/// by [`unedited_generated_form`], which rebuilds the file from this value and
 /// compares bytes: a value read wrongly, or missed, fails that comparison and
 /// the neutral notice fires instead. This reader is never the thing that
 /// decides whether the operator is told.
@@ -458,8 +462,8 @@ fn identity_agent_flip(
 
 /// The notice for a forced regenerate over an include that does NOT
 /// reproduce from its own contents: a hand edit, a foreign file, a spelling
-/// this build cannot read — or an include an EARLIER build wrote, whose
-/// template differs. Four review rounds found four directive forms OpenSSH
+/// this build cannot read — or an include a build older than 0.27.0 wrote,
+/// whose template differs. Four review rounds found four directive forms OpenSSH
 /// accepts and this tool did not, each one a live setting it would have
 /// replaced in silence — so the notice does not depend on recognizing them. It
 /// states what this call wrote and leaves the rest to `ssh -G`.
@@ -534,59 +538,76 @@ pub fn identity_agent_notice(door: &Path) -> String {
 /// The golden include text for a client at `exe` reaching the daemon
 /// `flags` name. `identity_agent` is the host agent door's socket when the
 /// live `IdentityAgent` line was asked for, already proved to exist.
-pub fn render_include(
+/// Test-only: `enable` validates ONCE and renders both forms it compares
+/// against from the same [`IncludeParts`].
+#[cfg(test)]
+fn render_include(
     exe: &Path,
     flags: &DaemonFlags,
     identity_agent: Option<&Path>,
 ) -> Result<String> {
-    render_include_as(
-        exe,
-        flags,
-        identity_agent,
-        Quoting::for_platform(cfg!(windows)),
-    )
+    Ok(IncludeParts::validate(exe, flags, identity_agent)?
+        .render(Quoting::for_platform(cfg!(windows))))
 }
 
-/// [`render_include`] in a given [`Quoting`] form: ONE validation of the
-/// parts, so the [`Quoting::Legacy`] text `enable` compares against is built
-/// from exactly what the golden is built from.
-fn render_include_as(
-    exe: &Path,
-    flags: &DaemonFlags,
-    identity_agent: Option<&Path>,
-    quoting: Quoting,
-) -> Result<String> {
-    let exe = exe
-        .to_str()
-        .context("the proxenos-ssh executable path is not UTF-8")?;
-    let exe = quoted_arg("executable path", exe).map_err(|_| {
-        anyhow::anyhow!(
-            "refusing to write an OpenSSH command for unsafe executable path {exe:?}; move \
-             proxenos-ssh to a path without quotes, newlines, `$`, backticks, `%`, or Unix \
-             backslashes"
-        )
-    })?;
-    let flags = flags.render()?;
-    // The door path sits inside double quotes like every other value here, and
-    // `IdentityAgent` EXPANDS `%h`-style tokens, `${VAR}` and a leading `~`
-    // (measured, OpenSSH 10.3) — so it takes the same two refusals the flag
-    // paths take: absolute and tilde-free, then nothing quote-active.
-    let identity_agent = identity_agent
-        .map(|door| absolute_flag_path("--identity-agent", door))
-        .transpose()?;
-    if let Some(door) = identity_agent.as_deref() {
-        quoted_arg("host agent door path", door)?;
+/// The three values every render of the include takes, validated once: the
+/// executable as the hooks name it, the daemon flags as rendered (leading
+/// space included) and the door path, if any.
+struct IncludeParts {
+    exe: String,
+    flags: String,
+    door: Option<String>,
+}
+
+impl IncludeParts {
+    fn validate(exe: &Path, flags: &DaemonFlags, identity_agent: Option<&Path>) -> Result<Self> {
+        let exe = exe
+            .to_str()
+            .context("the proxenos-ssh executable path is not UTF-8")?;
+        let exe = quoted_arg("executable path", exe).map_err(|_| {
+            anyhow::anyhow!(
+                "refusing to write an OpenSSH command for unsafe executable path {exe:?}; move \
+                 proxenos-ssh to a path without quotes, newlines, `$`, backticks, `%`, or Unix \
+                 backslashes"
+            )
+        })?;
+        let flags = flags.render()?;
+        // The door path sits inside double quotes like every other value here,
+        // and `IdentityAgent` EXPANDS `%h`-style tokens, `${VAR}` and a leading
+        // `~` (measured, OpenSSH 10.3) — so it takes the same two refusals the
+        // flag paths take: absolute and tilde-free, then nothing quote-active.
+        let door = identity_agent
+            .map(|door| absolute_flag_path("--identity-agent", door))
+            .transpose()?;
+        if let Some(door) = door.as_deref() {
+            quoted_arg("host agent door path", door)?;
+        }
+        Ok(IncludeParts {
+            exe: exe.to_owned(),
+            flags,
+            door,
+        })
     }
-    Ok(render_include_parts(
-        exe,
-        &flags,
-        identity_agent.as_deref(),
-        quoting,
-    ))
+
+    fn render(&self, quoting: Quoting) -> String {
+        render_include_parts(&self.exe, &self.flags, self.door.as_deref(), quoting)
+    }
 }
 
 /// How the two hooks quote ssh's `%h` — and so which hostnames the Match
 /// line must keep away from them, and what the header says about it.
+///
+/// The trust boundary (operator ruling on PR #565): the Match line filters
+/// the name ssh is GIVEN — the command line, or `-o HostName=`. MEASURED:
+/// every supported client refuses `"`, `'` and a space in a command-line
+/// hostname ("hostname contains invalid characters", rc 255, the
+/// CVE-2023-51385 check: 8.9p1, 9.2p1, 9.6p1, 10.0p2, 10.3p1 and Windows
+/// 9.5p2), and the `-o` parser strips quotes (`-o 'HostName=x"|true|".mesh'`
+/// resolves to `x|true|.mesh`). A HostName LINE in the operator's own ssh
+/// config is trusted like a ProxyCommand they wrote: pass one matches a
+/// `.mesh` ALIAS by its name, before a HostName declared below the Include
+/// is read, so that HostName reaches `%h` unfiltered (the final pass, which
+/// hooks a short alias, does see it). Nothing here claims more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Quoting {
     /// `-- '%h'`. OpenSSH runs ProxyCommand through `$SHELL -c`, and inside
@@ -596,7 +617,8 @@ enum Quoting {
     /// split by OpenSSH's own `argv_split`, which strips the quotes, and
     /// expanded per argument afterwards: one literal argument either way.
     /// The `--` is [`Quoting::Windows`]'s, kept here too so no hostname is
-    /// ever read as an option on either platform.
+    /// ever read as an option on either platform. proxenos-ssh's own
+    /// host-argument check cannot help `dial` here: the shell runs first.
     /// It does NOT exclude `"`: MEASURED on OpenSSH 8.9p1, 9.2p1 and 9.6p1,
     /// the old Match parser truncates the pattern list at an escaped `\"`,
     /// so keeping that exclusion would silently drop the `'` one after it —
@@ -614,13 +636,14 @@ enum Quoting {
     /// piece is a positional, so the same HostName is a usage error, exit 2
     /// ("unexpected argument"), and a plain one dials as before (measured).
     Windows,
-    /// What every earlier build wrote, on both platforms: `"%h"` with no
+    /// What 0.27.0 through 0.29.0 wrote, on both platforms (the template is
+    /// byte-stable from gortyn/4.4's e263b8cb to this fix): `"%h"` with no
     /// `--`, which a HostName holding `"` breaks out of — into the shell on
     /// Unix (OpenSSH 8.5–9.8), into extra arguments on Windows. RECOGNITION
     /// ONLY: `enable` upgrades a file that is exactly this render of what it
-    /// would write, and [`is_unedited_generated`] rebuilds with it so a
-    /// forced regenerate over one is told precisely what it changed. Nothing
-    /// writes it.
+    /// would write, and [`unedited_generated_form`] rebuilds with it so a
+    /// forced regenerate over one is told precisely what it changed. An
+    /// older release's include matches no form here. Nothing writes it.
     Legacy,
 }
 
@@ -646,7 +669,7 @@ const SINGLE_QUOTED_HOSTS: &str = "*.mesh,!*$*,!*`*,!*'*";
 
 /// The header's quoting paragraph per form. [`Quoting::Legacy`]'s is FROZEN
 /// byte for byte — it opens mid-line, after "takes this route." — because
-/// recognizing an include an earlier build wrote means reproducing it.
+/// recognizing an include 0.27.0–0.29.0 wrote means reproducing it.
 const LEGACY_QUOTING_NOTE: &str = " OpenSSH runs
 # ProxyCommand through `$SHELL -c` (KnownHostsCommand is exec'd directly,
 # no shell), so the negative patterns exclude the characters that stay
@@ -654,32 +677,33 @@ const LEGACY_QUOTING_NOTE: &str = " OpenSSH runs
 const UNIX_QUOTING_NOTE: &str = "
 #
 # Quoting: OpenSSH runs ProxyCommand through `$SHELL -c` and execs
-# KnownHostsCommand directly (no shell), so both hooks take `%h` in
-# SINGLE quotes, inside which the shell reads every byte literally --
-# `$`, backticks, `\"`, `\\` and spaces alike -- and after `--`, so no
-# hostname is read as an option. Only a `'` would end the quotes, so the
-# Match patterns keep any hostname holding one (and, belt and braces, `$`
-# or a backtick) away from the hooks, and proxenos-ssh refuses a host
-# argument that is not a plain hostname. An include an earlier
-# proxenos-ssh wrote double-quoted `%h` and relied on a `\"` exclusion
-# OpenSSH 8.5-9.8 ignores: re-running `proxenos-ssh enable` with the same
-# flags upgrades it.";
+# KnownHostsCommand directly, so both hooks take `%h` after `--`, in
+# SINGLE quotes: the shell reads every byte in them literally but `'`.
+# The Match patterns keep names holding `'` (and `$` or a backtick) away
+# from the hooks. They guard the name ssh is GIVEN -- which ssh itself
+# refuses if it holds `\"`, `'` or a space (CVE-2023-51385) -- not a
+# HostName line in your own ssh config, which is trusted like a
+# ProxyCommand you wrote: under a `.mesh` alias the first block matches
+# the alias, so a HostName below reaches `%h` unfiltered. An include
+# proxenos-ssh 0.27.0-0.29.0 wrote double-quoted `%h`, which a `\"`
+# HostName broke out of on OpenSSH 8.5-9.8: re-running
+# `proxenos-ssh enable` with the same flags upgrades it.";
 const WINDOWS_QUOTING_NOTE: &str = "
 #
 # Quoting: Windows OpenSSH starts ProxyCommand directly, with no shell,
-# so both hooks take `%h` in double quotes, as Windows argument quoting
-# (a single quote would reach proxenos-ssh literally). OpenSSH 8.5-9.8,
-# Windows OpenSSH 9.5 included, ignores the `!*\\\"*` pattern below, so a
-# HostName holding `\"` splits the arguments proxenos-ssh receives
-# (measured, 9.5p2). The `--` before `%h` makes every piece a positional
-# argument: a split is refused as a second host argument, never read as
-# an option such as `--pipe` (measured), and proxenos-ssh refuses a host
-# argument that is not a plain hostname. An include an earlier
-# proxenos-ssh wrote had no `--`: re-running `proxenos-ssh enable` with
-# the same flags upgrades it.";
+# so both hooks take `%h` after `--`, in double quotes (a single quote
+# would reach proxenos-ssh literally). OpenSSH 8.5-9.8, Windows OpenSSH
+# 9.5 included, ignores the `!*\\\"*` pattern below, so a HostName holding
+# `\"` splits the arguments proxenos-ssh receives (measured); after `--` a
+# split is refused as a second host argument, never read as an option
+# such as `--pipe` (measured). ssh itself refuses `\"`, `'` or a space in
+# a hostname given on the command line (CVE-2023-51385); a HostName line
+# in your own ssh config is trusted like a ProxyCommand you wrote. An
+# include proxenos-ssh 0.27.0-0.29.0 wrote had no `--`: re-running
+# `proxenos-ssh enable` with the same flags upgrades it.";
 
 /// The include's text from already-validated parts. Split out so
-/// [`is_unedited_generated`] can rebuild a file from what it read and compare
+/// [`unedited_generated_form`] can rebuild a file from what it read and compare
 /// bytes — the same renderer, never a second copy that could drift; the
 /// [`Quoting`] arms differ only in the hook argument, the Match patterns and
 /// one header paragraph.
@@ -950,8 +974,9 @@ pub fn enable(
     // ProxyCommand through the user's shell and exec's KnownHostsCommand
     // directly after `argv_split`; a path or flag value we cannot represent
     // literally in BOTH must fail without partial setup.
-    let golden = render_include(exe, flags, identity_agent)?;
-    let pre_fix = render_include_as(exe, flags, identity_agent, Quoting::Legacy)?;
+    let parts = IncludeParts::validate(exe, flags, identity_agent)?;
+    let golden = parts.render(Quoting::for_platform(cfg!(windows)));
+    let pre_fix = parts.render(Quoting::Legacy);
     let config_d = ssh_dir.join("config.d");
     let include_path = config_d.join("proxenos");
     let include_existing = read_optional(&include_path)?;
@@ -961,8 +986,8 @@ pub fn enable(
     let mut changes: Vec<String> = Vec::new();
     let (include, write_include) = match include_existing.as_deref() {
         Some(existing) if existing == golden => (Outcome::Unchanged, false),
-        // The one content change a plain `enable` makes: the include an
-        // earlier build wrote for EXACTLY this exe, these flags and this door,
+        // The one content change a plain `enable` makes: the include 0.27.0
+        // through 0.29.0 wrote for EXACTLY this exe, these flags and this door,
         // in the pre-fix quoting. Nothing the operator chose differs — the
         // bytes say so — so the upgrade needs no `--force`, and re-running
         // `enable` is the whole remedy. Any other difference, a hand edit
@@ -982,15 +1007,15 @@ pub fn enable(
         // refuses `unavailable`. The header's "regenerate with the SAME flags"
         // is prose the operator has to have read; this is the mechanism.
         Some(existing) => {
-            let wrote_flags = flags.render()?.trim().to_owned();
-            let wrote_door = identity_agent
-                .map(|door| absolute_flag_path("--identity-agent", door))
-                .transpose()
-                .expect("render_include validated this path above");
-            if is_unedited_generated(existing, cfg!(windows)) {
+            let wrote_flags = parts.flags.trim();
+            let wrote_door = parts.door.as_deref();
+            if let Some(form) = unedited_generated_form(existing, cfg!(windows)) {
                 // One of ours, rebuilt byte for byte from its own contents —
                 // so every value below was read correctly and the precise
                 // warnings mean what they say.
+                if form == Quoting::Legacy {
+                    changes.push(UPGRADED_NOTICE.to_owned());
+                }
                 if let Some(before) = embedded_flags(existing)
                     && before != wrote_flags
                 {
@@ -1002,7 +1027,7 @@ pub fn enable(
                 }
                 if let Some(flip) = identity_agent_flip(
                     embedded_identity_agent(existing).as_deref(),
-                    wrote_door.as_deref(),
+                    wrote_door,
                     cfg!(windows),
                 ) {
                     changes.push(flip);
@@ -1010,8 +1035,8 @@ pub fn enable(
             } else {
                 changes.push(replaced_notice(
                     existing,
-                    &wrote_flags,
-                    wrote_door.as_deref(),
+                    wrote_flags,
+                    wrote_door,
                     cfg!(windows),
                 ));
             }
@@ -1263,7 +1288,7 @@ mod tests {
                 Quoting::Unix,
                 "-- '%h'",
                 "\"*.mesh,!*$*,!*`*,!*'*\"",
-                "both hooks take `%h` in\n# SINGLE quotes",
+                "both hooks take `%h` after `--`, in\n# SINGLE quotes",
             ),
             (
                 Quoting::Windows,
@@ -1611,7 +1636,7 @@ mod tests {
         // told — the file does not reproduce from its own contents, so a
         // forced regenerate owes the neutral notice rather than silence.
         assert_eq!(embedded_flags(hand_edited), None);
-        assert!(!is_unedited_generated(hand_edited, cfg!(windows)));
+        assert_eq!(unedited_generated_form(hand_edited, cfg!(windows)), None);
         // Without --force nothing is written — and so nothing may be claimed.
         enable(&ssh, &exe(), &DaemonFlags::default(), None, false).expect_err("needs --force");
         assert_eq!(std::fs::read_to_string(&include).unwrap(), hand_edited);
@@ -1686,8 +1711,15 @@ mod tests {
         );
         assert_eq!(embedded_identity_agent(&comment), None);
         // Both are ours, and both reproduce.
-        assert!(is_unedited_generated(&live, false) && is_unedited_generated(&comment, false));
-        assert!(!is_unedited_generated("nothing like a hook line", false));
+        assert_eq!(unedited_generated_form(&live, false), Some(Quoting::Unix));
+        assert_eq!(
+            unedited_generated_form(&comment, false),
+            Some(Quoting::Unix)
+        );
+        assert_eq!(
+            unedited_generated_form("nothing like a hook line", false),
+            None
+        );
 
         let door = door.to_str().unwrap();
         let on = identity_agent_flip(None, Some(door), false).expect("-> live");
@@ -1868,7 +1900,7 @@ mod tests {
         ] {
             let golden = render_include(&exe(), &DaemonFlags::default(), path).unwrap();
             assert!(
-                is_unedited_generated(&golden, false),
+                unedited_generated_form(&golden, false) == Some(Quoting::Unix),
                 "this renderer's own output must reproduce: {path:?}"
             );
         }
@@ -1905,15 +1937,18 @@ mod tests {
             let edited = golden.replacen(&ours, replacement, 1);
             assert_ne!(edited, golden, "{case}: the fixture must actually edit");
             assert!(
-                !is_unedited_generated(&edited, false),
+                unedited_generated_form(&edited, false).is_none(),
                 "{case}: an edited include must never be read as ours"
             );
         }
         // And a file that is not ours at all.
-        assert!(!is_unedited_generated("nothing like a hook line", false));
+        assert_eq!(
+            unedited_generated_form("nothing like a hook line", false),
+            None
+        );
     }
 
-    /// The include every earlier build wrote — `"%h"` with no `--`, under the
+    /// The include 0.27.0 through 0.29.0 wrote — `"%h"` with no `--`, under the
     /// `!*\"*` Match line, which a `"` HostName breaks out of — is still read
     /// as OURS on both platforms, door or not, so a forced regenerate over one
     /// written for OTHER parts takes the precise path (no "did not write"
@@ -1933,17 +1968,27 @@ mod tests {
             let edited = legacy.replacen("UpdateHostKeys no", "UpdateHostKeys  no", 1);
             assert_ne!(edited, legacy, "the fixture must actually edit");
             for on_windows in [false, true] {
-                assert!(
-                    is_unedited_generated(&legacy, on_windows),
+                assert_eq!(
+                    unedited_generated_form(&legacy, on_windows),
+                    Some(Quoting::Legacy),
                     "door {door:?}, windows {on_windows}: the pre-fix include is ours"
                 );
-                assert!(!is_unedited_generated(&edited, on_windows), "{door:?}");
+                assert_eq!(
+                    unedited_generated_form(&edited, on_windows),
+                    None,
+                    "{door:?}"
+                );
             }
         }
         let unix = render_include_parts(EXE, "", None, Quoting::Unix);
         let windows = render_include_parts(EXE, "", None, Quoting::Windows);
-        assert!(is_unedited_generated(&unix, false) && !is_unedited_generated(&unix, true));
-        assert!(is_unedited_generated(&windows, true) && !is_unedited_generated(&windows, false));
+        assert_eq!(unedited_generated_form(&unix, false), Some(Quoting::Unix));
+        assert_eq!(unedited_generated_form(&unix, true), None);
+        assert_eq!(
+            unedited_generated_form(&windows, true),
+            Some(Quoting::Windows)
+        );
+        assert_eq!(unedited_generated_form(&windows, false), None);
     }
 
     /// A plain `enable` upgrades a pre-fix include iff it is EXACTLY the legacy
@@ -1993,7 +2038,9 @@ mod tests {
             let ssh = dir.path().join(".ssh");
             let include = ssh.join("config.d").join("proxenos");
             std::fs::create_dir_all(include.parent().unwrap()).unwrap();
-            let legacy = render_include_as(&exe(), file_flags, file_door, Quoting::Legacy).unwrap();
+            let legacy = IncludeParts::validate(&exe(), file_flags, file_door)
+                .unwrap()
+                .render(Quoting::Legacy);
             std::fs::write(&include, &legacy).unwrap();
             let result = enable(&ssh, &exe(), flags, door, false);
             if upgraded {
@@ -2016,8 +2063,9 @@ mod tests {
         let ssh = dir.path().join(".ssh");
         let include = ssh.join("config.d").join("proxenos");
         std::fs::create_dir_all(include.parent().unwrap()).unwrap();
-        let edited = render_include_as(&exe(), &state, None, Quoting::Legacy)
+        let edited = IncludeParts::validate(&exe(), &state, None)
             .unwrap()
+            .render(Quoting::Legacy)
             .replacen("UpdateHostKeys no", "UpdateHostKeys  no", 1);
         std::fs::write(&include, &edited).unwrap();
         let err = enable(&ssh, &exe(), &state, None, false)
@@ -2617,6 +2665,14 @@ mod tests {
     /// broke out would run its own `touch pwned` in ssh's cwd, or hand the
     /// stub more than `dial -- <hostname>`. The control row is the instrument
     /// firing on a plain seat name.
+    ///
+    /// Every table alias is a SHORT name, hooked on the final pass, where the
+    /// Match line sees the resolved HostName. A `.mesh` ALIAS is hooked on pass
+    /// one, where it sees the alias name and not a HostName declared below the
+    /// Include — the documented trust boundary (a HostName line in your own
+    /// config is trusted like a ProxyCommand you wrote). Its row is benign by
+    /// design: it proves pass one hooks such an alias (beating a later
+    /// `Host *` ProxyCommand) and that `%h` is then the HostName.
     #[cfg(unix)]
     #[test]
     fn openssh_match_rejects_shell_active_hostnames_before_hook_expansion() {
@@ -2687,8 +2743,8 @@ mod tests {
         std::fs::write(&config, text).unwrap();
 
         let stub = stub.display();
-        for (alias, _, hostname, hooked) in rows {
-            let rendered = ssh_g(&config, alias);
+        let check = |config: &Path, alias: &str, hostname: &str, hooked: bool| {
+            let rendered = ssh_g(config, alias);
             let value = |keyword: &str| {
                 rendered
                     .lines()
@@ -2702,7 +2758,7 @@ mod tests {
                     "{alias} got a hook: {rendered}"
                 );
                 assert_eq!(value("knownhostscommand"), None, "{alias}: {rendered}");
-                continue;
+                return;
             }
             let want_proxy = format!("\"{stub}\" dial -- '%h'");
             assert_eq!(value("proxycommand"), Some(want_proxy.as_str()), "{alias}");
@@ -2742,11 +2798,29 @@ mod tests {
                 ["dial", "--", hostname],
                 "{alias}: the hostname must reach the stub as ONE literal argument"
             );
+        };
+        for (alias, _, hostname, hooked) in rows {
+            check(&config, alias, hostname, hooked);
         }
         assert!(
             !dir.path().join("pwned").exists(),
             "a hostile HostName ran its own command"
         );
+
+        // The `.mesh` alias, through its own config: a later `Host *` would win
+        // the transport if pass one did not hook the alias by its NAME.
+        let seat = "11111111-2222-4333-8444-555555555555.mesh";
+        let alias_config = dir.path().join("config-mesh-alias");
+        std::fs::write(
+            &alias_config,
+            format!(
+                "Include \"{}\"\nHost box.mesh\n    HostName {seat}\n\
+                 Host *\n    ProxyCommand /bin/false\n",
+                include.display()
+            ),
+        )
+        .unwrap();
+        check(&alias_config, "box.mesh", seat, true);
     }
 
     #[test]

@@ -739,13 +739,14 @@ fn after_the_end_of_options_an_appended_flag_is_a_usage_error_on_both_doors() {
     }
 }
 
-/// A plain `enable` over the include every build before the quoting fix wrote
-/// (frozen below) for EXACTLY the exe, flags and door it would write upgrades
-/// it and says so in one line. The same include for other flags, with a door
-/// this call does not write, or hand-edited, still refuses without `--force`;
-/// `--force` then takes the precise arm for the first two (the file is read as
-/// ours) and the neutral one for the edit. The old include is only read as
-/// TEXT: every lane.
+/// A plain `enable` over the include 0.27.0 through 0.29.0 wrote (frozen
+/// below) for EXACTLY the exe, flags and door it would write upgrades it and
+/// says so in one line. The same include for other flags, with a door this
+/// call does not write, or hand-edited, still refuses without `--force`;
+/// `--force` then takes the precise arm for the first two — the file is read
+/// as ours, so it ALSO says the quoting was upgraded, beside the flag or door
+/// warning — and the neutral one for the edit. The old include is only read
+/// as TEXT: every lane.
 #[test]
 fn a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written() {
     let home = tempfile::tempdir().unwrap();
@@ -810,12 +811,17 @@ fn a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written() {
             case == "a hand edit",
             "{case}: {stderr}"
         );
+        assert_eq!(
+            stderr.contains("has been upgraded to the fixed quoting"),
+            case != "a hand edit",
+            "{case}: a pre-fix include read as ours is told it was upgraded: {stderr}"
+        );
         assert_eq!(std::fs::read_to_string(&include).unwrap(), golden, "{case}");
     }
 }
 
-/// `render_include` as main wrote it up to the quoting fix (0.29.0's
-/// gortyn/4.4 template), FROZEN from that build's own `enable` output and only
+/// `render_include` as 0.27.0 through 0.29.0 wrote it (the gortyn/4.4
+/// template, unchanged since e263b8cb), FROZEN from 0.29.0's own `enable` output and only
 /// parameterized: `exe`, the rendered `flags` (leading space included) and an
 /// optional live door. `"%h"` under the `!*\"*` Match line.
 fn pre_fix_include(exe: &str, flags: &str, door: Option<&str>) -> String {
