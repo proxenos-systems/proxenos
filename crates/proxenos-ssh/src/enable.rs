@@ -191,14 +191,19 @@ fn embedded_flags(include: &str) -> Option<String> {
 
 /// The `(exe, flags)` a generated include's hook line carries, with `flags`
 /// EXACTLY as rendered — leading space included — so [`is_unedited_generated`]
-/// can rebuild the text byte for byte.
+/// can rebuild the text byte for byte. Every [`Quoting`] form's hook argument
+/// is read: the rebuild, not this parse, decides which form (if any) the file
+/// is.
 fn embedded_exe_and_flags(include: &str) -> Option<(String, String)> {
     let line = include
         .lines()
         .find(|line| line.trim_start().starts_with("ProxyCommand \""))?;
     let open = line.find("ProxyCommand \"")? + "ProxyCommand \"".len();
     let close = open + line[open..].find('"')?;
-    let rest = line[close + 1..].strip_suffix(" dial \"%h\"")?;
+    let tail = &line[close + 1..];
+    let rest = [" dial -- '%h'", " dial -- \"%h\"", " dial \"%h\""]
+        .into_iter()
+        .find_map(|suffix| tail.strip_suffix(suffix))?;
     Some((line[open..close].to_owned(), rest.to_owned()))
 }
 
@@ -211,13 +216,26 @@ fn embedded_exe_and_flags(include: &str) -> Option<(String, String)> {
 /// was misread the rebuild differs, so a parse this tool cannot do can only
 /// make it MORE cautious — never silent. A hand edit, a foreign file, or a
 /// directive spelling this build does not know all land in the same arm.
-fn is_unedited_generated(existing: &str) -> bool {
+///
+/// Two forms count as ours: what this build writes on this platform, and the
+/// [`Quoting::Legacy`] form every earlier build wrote — so the forced
+/// regenerate that upgrades a pre-fix include gets the precise warnings, not
+/// the neutral "did not write" notice. `on_windows` is passed IN (the
+/// `refuse_identity_agent_on_windows` idiom).
+fn is_unedited_generated(existing: &str, on_windows: bool) -> bool {
     let Some((exe, flags)) = embedded_exe_and_flags(existing) else {
         return false;
     };
     let door = embedded_identity_agent(existing);
-    render_include_parts(&exe, &flags, door.as_deref()) == existing
+    [Quoting::for_platform(on_windows), Quoting::Legacy]
+        .into_iter()
+        .any(|quoting| render_include_parts(&exe, &flags, door.as_deref(), quoting) == existing)
 }
+
+/// What a rewrite of a pre-fix include says (after `warning: <path>`).
+const UPGRADED_NOTICE: &str = "was written by an earlier proxenos-ssh with the pre-fix `%h` \
+     quoting, which a HostName holding `\"` could break out of, and has been upgraded to the \
+     fixed quoting";
 
 /// The command that arms the host agent door — the daemon's own
 /// `ARM_COMMAND`, which it prints when an unarmed door is asked. `enable`
@@ -521,6 +539,23 @@ pub fn render_include(
     flags: &DaemonFlags,
     identity_agent: Option<&Path>,
 ) -> Result<String> {
+    render_include_as(
+        exe,
+        flags,
+        identity_agent,
+        Quoting::for_platform(cfg!(windows)),
+    )
+}
+
+/// [`render_include`] in a given [`Quoting`] form: ONE validation of the
+/// parts, so the [`Quoting::Legacy`] text `enable` compares against is built
+/// from exactly what the golden is built from.
+fn render_include_as(
+    exe: &Path,
+    flags: &DaemonFlags,
+    identity_agent: Option<&Path>,
+    quoting: Quoting,
+) -> Result<String> {
     let exe = exe
         .to_str()
         .context("the proxenos-ssh executable path is not UTF-8")?;
@@ -542,13 +577,123 @@ pub fn render_include(
     if let Some(door) = identity_agent.as_deref() {
         quoted_arg("host agent door path", door)?;
     }
-    Ok(render_include_parts(exe, &flags, identity_agent.as_deref()))
+    Ok(render_include_parts(
+        exe,
+        &flags,
+        identity_agent.as_deref(),
+        quoting,
+    ))
 }
+
+/// How the two hooks quote ssh's `%h` — and so which hostnames the Match
+/// line must keep away from them, and what the header says about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quoting {
+    /// `-- '%h'`. OpenSSH runs ProxyCommand through `$SHELL -c`, and inside
+    /// single quotes POSIX sh reads `$`, backticks, `"` and `\` literally;
+    /// only `'` ends them, so the Match line excludes `'` (and keeps the
+    /// `$`/backtick exclusions as defense in depth). KnownHostsCommand is
+    /// split by OpenSSH's own `argv_split`, which strips the quotes, and
+    /// expanded per argument afterwards: one literal argument either way.
+    /// The `--` is [`Quoting::Windows`]'s, kept here too so no hostname is
+    /// ever read as an option on either platform.
+    /// It does NOT exclude `"`: MEASURED on OpenSSH 8.9p1, 9.2p1 and 9.6p1,
+    /// the old Match parser truncates the pattern list at an escaped `\"`,
+    /// so keeping that exclusion would silently drop the `'` one after it —
+    /// the one that matters here.
+    Unix,
+    /// `-- "%h"`, the pre-fix Match line. Windows OpenSSH starts ProxyCommand
+    /// directly, with no shell (MEASURED, 9.5p2: an injected `&` command did
+    /// not run), and single quotes are not quotes to Windows argument
+    /// parsing — they would reach proxenos-ssh literally. Its `"` exclusion
+    /// is dead on that parser too, so a `"` HostName splits the argv, and
+    /// clap reads a global flag AFTER the subcommand: MEASURED on Windows
+    /// OpenSSH 9.5p2 with the 0.29.0 client, a HostName ending
+    /// `.mesh" --state-dir=C:/probe-nx.mesh` had `dial "%h"` accept the
+    /// appended flag (a `--pipe=` would redirect the dial). After `--` every
+    /// piece is a positional, so the same HostName is a usage error, exit 2
+    /// ("unexpected argument"), and a plain one dials as before (measured).
+    Windows,
+    /// What every earlier build wrote, on both platforms: `"%h"` with no
+    /// `--`, which a HostName holding `"` breaks out of — into the shell on
+    /// Unix (OpenSSH 8.5–9.8), into extra arguments on Windows. RECOGNITION
+    /// ONLY: `enable` upgrades a file that is exactly this render of what it
+    /// would write, and [`is_unedited_generated`] rebuilds with it so a
+    /// forced regenerate over one is told precisely what it changed. Nothing
+    /// writes it.
+    Legacy,
+}
+
+impl Quoting {
+    /// The form this build writes. Pure, with `cfg!(windows)` passed IN at
+    /// the call site, so a table renders both arms on every lane.
+    fn for_platform(on_windows: bool) -> Self {
+        if on_windows {
+            Quoting::Windows
+        } else {
+            Quoting::Unix
+        }
+    }
+}
+
+/// The Match line's host patterns for the double-quoted forms. The `"`
+/// exclusion is MEASURED honoured by OpenSSH 10.0p2 and 10.3p1 and ignored by
+/// 8.9p1, 9.2p1, 9.6p1 and Windows 9.5p2 (see [`Quoting::Unix`]).
+const DOUBLE_QUOTED_HOSTS: &str = r#"*.mesh,!*$*,!*`*,!*\"*"#;
+/// The Match line's host patterns under `'%h'`: every byte but `'` is
+/// literal inside single quotes.
+const SINGLE_QUOTED_HOSTS: &str = "*.mesh,!*$*,!*`*,!*'*";
+
+/// The header's quoting paragraph per form. [`Quoting::Legacy`]'s is FROZEN
+/// byte for byte — it opens mid-line, after "takes this route." — because
+/// recognizing an include an earlier build wrote means reproducing it.
+const LEGACY_QUOTING_NOTE: &str = " OpenSSH runs
+# ProxyCommand through `$SHELL -c` (KnownHostsCommand is exec'd directly,
+# no shell), so the negative patterns exclude the characters that stay
+# active inside ProxyCommand's double-quoted \"%h\" below.";
+const UNIX_QUOTING_NOTE: &str = "
+#
+# Quoting: OpenSSH runs ProxyCommand through `$SHELL -c` and execs
+# KnownHostsCommand directly (no shell), so both hooks take `%h` in
+# SINGLE quotes, inside which the shell reads every byte literally --
+# `$`, backticks, `\"`, `\\` and spaces alike -- and after `--`, so no
+# hostname is read as an option. Only a `'` would end the quotes, so the
+# Match patterns keep any hostname holding one (and, belt and braces, `$`
+# or a backtick) away from the hooks, and proxenos-ssh refuses a host
+# argument that is not a plain hostname. An include an earlier
+# proxenos-ssh wrote double-quoted `%h` and relied on a `\"` exclusion
+# OpenSSH 8.5-9.8 ignores: re-running `proxenos-ssh enable` with the same
+# flags upgrades it.";
+const WINDOWS_QUOTING_NOTE: &str = "
+#
+# Quoting: Windows OpenSSH starts ProxyCommand directly, with no shell,
+# so both hooks take `%h` in double quotes, as Windows argument quoting
+# (a single quote would reach proxenos-ssh literally). OpenSSH 8.5-9.8,
+# Windows OpenSSH 9.5 included, ignores the `!*\\\"*` pattern below, so a
+# HostName holding `\"` splits the arguments proxenos-ssh receives
+# (measured, 9.5p2). The `--` before `%h` makes every piece a positional
+# argument: a split is refused as a second host argument, never read as
+# an option such as `--pipe` (measured), and proxenos-ssh refuses a host
+# argument that is not a plain hostname. An include an earlier
+# proxenos-ssh wrote had no `--`: re-running `proxenos-ssh enable` with
+# the same flags upgrades it.";
 
 /// The include's text from already-validated parts. Split out so
 /// [`is_unedited_generated`] can rebuild a file from what it read and compare
-/// bytes — the same renderer, never a second copy that could drift.
-fn render_include_parts(exe: &str, flags: &str, identity_agent: Option<&str>) -> String {
+/// bytes — the same renderer, never a second copy that could drift; the
+/// [`Quoting`] arms differ only in the hook argument, the Match patterns and
+/// one header paragraph.
+fn render_include_parts(
+    exe: &str,
+    flags: &str,
+    identity_agent: Option<&str>,
+    quoting: Quoting,
+) -> String {
+    let (host_arg, hosts, quoting_note) = match quoting {
+        Quoting::Unix => ("-- '%h'", SINGLE_QUOTED_HOSTS, UNIX_QUOTING_NOTE),
+        Quoting::Windows => ("-- \"%h\"", DOUBLE_QUOTED_HOSTS, WINDOWS_QUOTING_NOTE),
+        Quoting::Legacy => ("\"%h\"", DOUBLE_QUOTED_HOSTS, LEGACY_QUOTING_NOTE),
+    };
     let identity_agent_line = match identity_agent {
         Some(door) => format!("    IdentityAgent \"{door}\"\n"),
         None => String::new(),
@@ -560,8 +705,8 @@ fn render_include_parts(exe: &str, flags: &str, identity_agent: Option<&str>) ->
     // a direct `<uuid>.mesh` target to any earlier `IdentityAgent` of the
     // operator's (measured) — both blocks, like everything else.
     let body = format!(
-        "    ProxyCommand \"{exe}\"{flags} dial \"%h\"\n\
-         \x20   KnownHostsCommand \"{exe}\"{flags} known-hosts \"%h\"\n\
+        "    ProxyCommand \"{exe}\"{flags} dial {host_arg}\n\
+         \x20   KnownHostsCommand \"{exe}\"{flags} known-hosts {host_arg}\n\
          \x20   StrictHostKeyChecking yes\n\
          \x20   UpdateHostKeys no\n\
          {identity_agent_line}"
@@ -602,10 +747,7 @@ fn render_include_parts(exe: &str, flags: &str, identity_agent: Option<&str>) ->
 # encrypted fleet mesh, to a seat the local grant set admits. proxd
 # resolves ONLY device uuids: name a seat `<device-uuid>.mesh`, or alias
 # it (template at the bottom). `*.mesh` is a glob -- any hostname ending
-# in `.mesh`, a real DNS name included, takes this route. OpenSSH runs
-# ProxyCommand through `$SHELL -c` (KnownHostsCommand is exec'd directly,
-# no shell), so the negative patterns exclude the characters that stay
-# active inside ProxyCommand's double-quoted "%h" below.
+# in `.mesh`, a real DNS name included, takes this route.{quoting_note}
 #
 # Two blocks, one body. ssh keeps the FIRST value it obtains for a keyword
 # and evaluates `Match final` blocks only on a second pass, so the first
@@ -622,8 +764,8 @@ fn render_include_parts(exe: &str, flags: &str, identity_agent: Option<&str>) ->
 # and refuses a mismatch BEFORE any bytes cross; `known-hosts` answers from
 # that pin. ssh's own trust-on-first-use prompt (`ask`) has nothing to add,
 # and UpdateHostKeys would copy mesh keys into your real known_hosts.
-Match host "*.mesh,!*$*,!*`*,!*\"*"
-{body}Match final host "*.mesh,!*$*,!*`*,!*\"*"
+Match host "{hosts}"
+{body}Match final host "{hosts}"
 {body}{identity_agent_comment}    #
     # Recommended: multiplex, so one mesh dial serves later sessions to
     # the same seat. Multiplexed sessions never spawn the ProxyCommand, so
@@ -809,15 +951,26 @@ pub fn enable(
     // directly after `argv_split`; a path or flag value we cannot represent
     // literally in BOTH must fail without partial setup.
     let golden = render_include(exe, flags, identity_agent)?;
+    let pre_fix = render_include_as(exe, flags, identity_agent, Quoting::Legacy)?;
     let config_d = ssh_dir.join("config.d");
     let include_path = config_d.join("proxenos");
     let include_existing = read_optional(&include_path)?;
-    // What a forced regenerate CHANGED, said only once it has: a refused or
+    // What a rewrite CHANGED, said only once it has: a refused or
     // failed `enable` must not tell the operator their `IdentityAgent` line is
     // gone when the file on disk still carries it.
     let mut changes: Vec<String> = Vec::new();
     let (include, write_include) = match include_existing.as_deref() {
         Some(existing) if existing == golden => (Outcome::Unchanged, false),
+        // The one content change a plain `enable` makes: the include an
+        // earlier build wrote for EXACTLY this exe, these flags and this door,
+        // in the pre-fix quoting. Nothing the operator chose differs — the
+        // bytes say so — so the upgrade needs no `--force`, and re-running
+        // `enable` is the whole remedy. Any other difference, a hand edit
+        // included, still refuses below.
+        Some(existing) if existing == pre_fix => {
+            changes.push(UPGRADED_NOTICE.to_owned());
+            (Outcome::Wrote, true)
+        }
         Some(_) if !force => bail!(
             "{} exists with different content; re-run with --force to overwrite it",
             include_path.display()
@@ -834,7 +987,7 @@ pub fn enable(
                 .map(|door| absolute_flag_path("--identity-agent", door))
                 .transpose()
                 .expect("render_include validated this path above");
-            if is_unedited_generated(existing) {
+            if is_unedited_generated(existing, cfg!(windows)) {
                 // One of ours, rebuilt byte for byte from its own contents —
                 // so every value below was read correctly and the precise
                 // warnings mean what they say.
@@ -1025,6 +1178,18 @@ mod tests {
         PathBuf::from(EXE)
     }
 
+    /// `%h` as the hooks this platform's build writes it: after `--`, in
+    /// single quotes under Unix's `$SHELL -c`, double for Windows' spawn.
+    #[cfg(not(windows))]
+    const HOST_ARG: &str = "-- '%h'";
+    #[cfg(windows)]
+    const HOST_ARG: &str = "-- \"%h\"";
+    /// The Match line's host patterns this platform's build writes.
+    #[cfg(not(windows))]
+    const MATCH_HOSTS: &str = "\"*.mesh,!*$*,!*`*,!*'*\"";
+    #[cfg(windows)]
+    const MATCH_HOSTS: &str = "\"*.mesh,!*$*,!*`*,!*\\\"*\"";
+
     #[test]
     fn the_golden_include_names_the_two_hooks_with_the_quoted_absolute_exe() {
         let text = render_include(&exe(), &DaemonFlags::default(), None).unwrap();
@@ -1033,20 +1198,27 @@ mod tests {
         // must not win the transport for a direct target, and an alias
         // resolved on the final pass must get the same policy.
         let first = text
-            .find("Match host \"*.mesh,!*$*,!*`*,!*\\\"*\"\n")
+            .find(&format!("Match host {MATCH_HOSTS}\n"))
             .expect("the first-pass Match line");
         let last = text
-            .find("Match final host \"*.mesh,!*$*,!*`*,!*\\\"*\"\n")
+            .find(&format!("Match final host {MATCH_HOSTS}\n"))
             .expect("the final-pass Match line");
         assert!(first < last, "the first-pass block comes first");
         for directive in [
-            format!("    ProxyCommand \"{EXE}\" dial \"%h\"\n"),
-            format!("    KnownHostsCommand \"{EXE}\" known-hosts \"%h\"\n"),
+            format!("    ProxyCommand \"{EXE}\" dial {HOST_ARG}\n"),
+            format!("    KnownHostsCommand \"{EXE}\" known-hosts {HOST_ARG}\n"),
             "    StrictHostKeyChecking yes\n".to_owned(),
             "    UpdateHostKeys no\n".to_owned(),
         ] {
             assert_eq!(text.matches(&directive).count(), 2, "{directive:?}");
         }
+        // The quoting rule, for this platform, in the header.
+        let quoting = if cfg!(windows) {
+            "# Quoting: Windows OpenSSH starts ProxyCommand directly, with no shell,"
+        } else {
+            "# Quoting: OpenSSH runs ProxyCommand through `$SHELL -c` and execs"
+        };
+        assert!(text.contains(quoting), "missing {quoting:?}");
         // The OpenSSH floor, the precedence costs, the host-key policy, the
         // reserved slot, the mux note, the glob caveat, the alias template
         // — each present, each as a comment.
@@ -1074,6 +1246,81 @@ mod tests {
             .collect();
         assert_eq!(live.len(), 10, "{live:?}");
         assert!(text.ends_with('\n'));
+    }
+
+    /// Every [`Quoting`] arm on every lane: what each renders for the hook
+    /// argument and the Match line, that the three differ ONLY there and in
+    /// the header's quoting paragraph, and which arm each platform writes.
+    /// The legacy arm's bytes are pinned against the frozen pre-fix include in
+    /// `tests/cli.rs`; this table pins the arms against each other.
+    #[test]
+    fn each_quoting_form_renders_its_own_hook_argument_and_match_line() {
+        assert_eq!(Quoting::for_platform(false), Quoting::Unix);
+        assert_eq!(Quoting::for_platform(true), Quoting::Windows);
+        // (form, hook argument, Match patterns, a phrase of its paragraph)
+        let rows = [
+            (
+                Quoting::Unix,
+                "-- '%h'",
+                "\"*.mesh,!*$*,!*`*,!*'*\"",
+                "both hooks take `%h` in\n# SINGLE quotes",
+            ),
+            (
+                Quoting::Windows,
+                "-- \"%h\"",
+                "\"*.mesh,!*$*,!*`*,!*\\\"*\"",
+                "ignores the `!*\\\"*` pattern below",
+            ),
+            (
+                Quoting::Legacy,
+                "\"%h\"",
+                "\"*.mesh,!*$*,!*`*,!*\\\"*\"",
+                "takes this route. OpenSSH runs\n# ProxyCommand through `$SHELL -c`",
+            ),
+        ];
+        let mut skeletons = Vec::new();
+        for (quoting, arg, hosts, phrase) in rows {
+            let text = render_include_parts(EXE, "", None, quoting);
+            for line in [
+                format!("Match host {hosts}\n"),
+                format!("Match final host {hosts}\n"),
+                format!("    ProxyCommand \"{EXE}\" dial {arg}\n"),
+                format!("    KnownHostsCommand \"{EXE}\" known-hosts {arg}\n"),
+            ] {
+                let want = if line.starts_with("Match") { 1 } else { 2 };
+                assert_eq!(text.matches(&line).count(), want, "{quoting:?}: {line:?}");
+            }
+            assert!(text.contains(phrase), "{quoting:?}: missing {phrase:?}");
+            // `"` must not be excluded beside `'`: on OpenSSH 8.5-9.8 the
+            // Match parser truncates at an escaped `\"`, which would silently
+            // drop the `'` exclusion after it (measured).
+            if quoting == Quoting::Unix {
+                assert!(!text.contains("\\\"*"), "{quoting:?} excludes `\"`");
+                assert!(!text.contains("\"%h\""), "{quoting:?} double-quotes %h");
+            } else {
+                assert!(!text.contains("'%h'"), "{quoting:?} single-quotes %h");
+            }
+            // `--` ends the options in both forms this build writes, and the
+            // frozen legacy form never had it.
+            assert_eq!(
+                text.contains(" dial -- ") && text.contains(" known-hosts -- "),
+                quoting != Quoting::Legacy,
+                "{quoting:?}"
+            );
+            // Everything else is shared: blank out the three differences and
+            // the texts must agree byte for byte.
+            let (_, paragraph) = text
+                .split_once("takes this route.")
+                .and_then(|(head, rest)| Some((head, rest.split_once("\n#\n# Two blocks")?.0)))
+                .expect("the quoting paragraph's bounds");
+            skeletons.push(
+                text.replace(paragraph, "<PARAGRAPH>")
+                    .replace(hosts, "<HOSTS>")
+                    .replace(arg, "<ARG>"),
+            );
+        }
+        assert_eq!(skeletons[0], skeletons[1], "Unix vs Windows");
+        assert_eq!(skeletons[1], skeletons[2], "Windows vs Legacy");
     }
 
     /// The same golden text under `--identity-agent`. Unix-only, like the flag:
@@ -1364,7 +1611,7 @@ mod tests {
         // told — the file does not reproduce from its own contents, so a
         // forced regenerate owes the neutral notice rather than silence.
         assert_eq!(embedded_flags(hand_edited), None);
-        assert!(!is_unedited_generated(hand_edited));
+        assert!(!is_unedited_generated(hand_edited, cfg!(windows)));
         // Without --force nothing is written — and so nothing may be claimed.
         enable(&ssh, &exe(), &DaemonFlags::default(), None, false).expect_err("needs --force");
         assert_eq!(std::fs::read_to_string(&include).unwrap(), hand_edited);
@@ -1439,8 +1686,8 @@ mod tests {
         );
         assert_eq!(embedded_identity_agent(&comment), None);
         // Both are ours, and both reproduce.
-        assert!(is_unedited_generated(&live) && is_unedited_generated(&comment));
-        assert!(!is_unedited_generated("nothing like a hook line"));
+        assert!(is_unedited_generated(&live, false) && is_unedited_generated(&comment, false));
+        assert!(!is_unedited_generated("nothing like a hook line", false));
 
         let door = door.to_str().unwrap();
         let on = identity_agent_flip(None, Some(door), false).expect("-> live");
@@ -1621,7 +1868,7 @@ mod tests {
         ] {
             let golden = render_include(&exe(), &DaemonFlags::default(), path).unwrap();
             assert!(
-                is_unedited_generated(&golden),
+                is_unedited_generated(&golden, false),
                 "this renderer's own output must reproduce: {path:?}"
             );
         }
@@ -1658,12 +1905,126 @@ mod tests {
             let edited = golden.replacen(&ours, replacement, 1);
             assert_ne!(edited, golden, "{case}: the fixture must actually edit");
             assert!(
-                !is_unedited_generated(&edited),
+                !is_unedited_generated(&edited, false),
                 "{case}: an edited include must never be read as ours"
             );
         }
         // And a file that is not ours at all.
-        assert!(!is_unedited_generated("nothing like a hook line"));
+        assert!(!is_unedited_generated("nothing like a hook line", false));
+    }
+
+    /// The include every earlier build wrote — `"%h"` with no `--`, under the
+    /// `!*\"*` Match line, which a `"` HostName breaks out of — is still read
+    /// as OURS on both platforms, door or not, so a forced regenerate over one
+    /// written for OTHER parts takes the precise path (no "did not write"
+    /// notice). One edited byte still is not ours, and each platform's current
+    /// form is ours only where this build writes it. Every lane: the door is
+    /// only rendered from parts, never validated.
+    #[test]
+    fn a_pre_fix_include_is_read_as_ours_on_both_platforms() {
+        let flags = DaemonFlags {
+            state_dir: Some(PathBuf::from(ABS_STATE)),
+            ..DaemonFlags::default()
+        };
+        let rendered = flags.render().unwrap();
+        for door in [None, Some("/run/user/1000/proxenos-1000-agent.sock")] {
+            let legacy = render_include_parts(EXE, &rendered, door, Quoting::Legacy);
+            assert!(legacy.contains(" dial \"%h\"\n") && legacy.contains("!*\\\"*\"\n"));
+            let edited = legacy.replacen("UpdateHostKeys no", "UpdateHostKeys  no", 1);
+            assert_ne!(edited, legacy, "the fixture must actually edit");
+            for on_windows in [false, true] {
+                assert!(
+                    is_unedited_generated(&legacy, on_windows),
+                    "door {door:?}, windows {on_windows}: the pre-fix include is ours"
+                );
+                assert!(!is_unedited_generated(&edited, on_windows), "{door:?}");
+            }
+        }
+        let unix = render_include_parts(EXE, "", None, Quoting::Unix);
+        let windows = render_include_parts(EXE, "", None, Quoting::Windows);
+        assert!(is_unedited_generated(&unix, false) && !is_unedited_generated(&unix, true));
+        assert!(is_unedited_generated(&windows, true) && !is_unedited_generated(&windows, false));
+    }
+
+    /// A plain `enable` upgrades a pre-fix include iff it is EXACTLY the legacy
+    /// render of the exe, flags and door this call writes; every other
+    /// difference still needs `--force` — other flags, dropped flags, a door
+    /// this call does not write, a hand edit. The door rows render a Unix
+    /// socket path, which only Unix calls absolute; the rest run everywhere.
+    #[test]
+    fn a_plain_enable_upgrades_only_the_exact_pre_fix_include_it_would_write() {
+        let state = DaemonFlags {
+            state_dir: Some(PathBuf::from(ABS_STATE)),
+            ..DaemonFlags::default()
+        };
+        let socket = DaemonFlags {
+            socket: Some(PathBuf::from(ABS_SOCKET)),
+            ..DaemonFlags::default()
+        };
+        let none = DaemonFlags::default();
+        // (row, the legacy file's flags + door, this call's flags + door,
+        // upgraded without --force)
+        type Row<'a> = (
+            &'a str,
+            &'a DaemonFlags,
+            Option<&'a Path>,
+            &'a DaemonFlags,
+            Option<&'a Path>,
+            bool,
+        );
+        let rows: Vec<Row> = vec![
+            ("bare", &none, None, &none, None, true),
+            ("--state-dir", &state, None, &state, None, true),
+            ("different flags", &socket, None, &state, None, false),
+            ("flags dropped", &state, None, &none, None, false),
+        ];
+        // Shadowed rather than pushed: a `let mut` only Unix mutates is an
+        // unused-mut error on the Windows clippy lane.
+        #[cfg(unix)]
+        let rows = {
+            let door = Some(Path::new("/run/user/1000/proxenos-1000-agent.sock"));
+            let mut rows = rows;
+            rows.push(("--identity-agent", &none, door, &none, door, true));
+            rows.push(("a door this call drops", &none, door, &none, None, false));
+            rows
+        };
+        for (row, file_flags, file_door, flags, door, upgraded) in rows {
+            let dir = tempfile::tempdir().unwrap();
+            let ssh = dir.path().join(".ssh");
+            let include = ssh.join("config.d").join("proxenos");
+            std::fs::create_dir_all(include.parent().unwrap()).unwrap();
+            let legacy = render_include_as(&exe(), file_flags, file_door, Quoting::Legacy).unwrap();
+            std::fs::write(&include, &legacy).unwrap();
+            let result = enable(&ssh, &exe(), flags, door, false);
+            if upgraded {
+                let written = result.unwrap_or_else(|e| panic!("{row}: {e}"));
+                assert_eq!(written[0].outcome, Outcome::Wrote, "{row}");
+                assert_eq!(
+                    std::fs::read_to_string(&include).unwrap(),
+                    render_include(&exe(), flags, door).unwrap(),
+                    "{row}: upgraded to the current golden"
+                );
+            } else {
+                let err = result.expect_err(row).to_string();
+                assert!(err.contains("--force"), "{row}: {err}");
+                assert_eq!(std::fs::read_to_string(&include).unwrap(), legacy, "{row}");
+            }
+        }
+
+        // A hand edit to the exact legacy render is not ours: refused.
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = dir.path().join(".ssh");
+        let include = ssh.join("config.d").join("proxenos");
+        std::fs::create_dir_all(include.parent().unwrap()).unwrap();
+        let edited = render_include_as(&exe(), &state, None, Quoting::Legacy)
+            .unwrap()
+            .replacen("UpdateHostKeys no", "UpdateHostKeys  no", 1);
+        std::fs::write(&include, &edited).unwrap();
+        let err = enable(&ssh, &exe(), &state, None, false)
+            .expect_err("a hand-edited pre-fix include")
+            .to_string();
+        assert!(err.contains("--force"), "{err}");
+        assert_eq!(std::fs::read_to_string(&include).unwrap(), edited);
     }
 
     /// The arm command `enable` prints is the daemon's, byte for byte: the
@@ -1718,7 +2079,7 @@ mod tests {
         };
         let text = render_include(&exe(), &flags, None).unwrap();
         for hook in ["dial", "known-hosts"] {
-            let line = format!("\"{EXE}\" --state-dir \"{state}\" {hook} \"%h\"\n");
+            let line = format!("\"{EXE}\" --state-dir \"{state}\" {hook} {HOST_ARG}\n");
             assert_eq!(text.matches(&line).count(), 2, "{line:?} in {text}");
         }
         let flags = DaemonFlags {
@@ -1727,13 +2088,15 @@ mod tests {
             pipe: Some("proxenos-dev".to_owned()),
         };
         let text = render_include(&exe(), &flags, None).unwrap();
-        let line =
-            format!("\"{EXE}\" --socket \"{ABS_SOCKET}\" --pipe \"proxenos-dev\" dial \"%h\"\n");
+        let line = format!(
+            "\"{EXE}\" --socket \"{ABS_SOCKET}\" --pipe \"proxenos-dev\" dial {HOST_ARG}\n"
+        );
         assert_eq!(text.matches(&line).count(), 2, "{text}");
         // No flags: the hook lines are exactly the pre-2.4 shape.
         let bare = render_include(&exe(), &DaemonFlags::default(), None).unwrap();
         assert_eq!(
-            bare.matches(&format!("\"{EXE}\" dial \"%h\"\n")).count(),
+            bare.matches(&format!("\"{EXE}\" dial {HOST_ARG}\n"))
+                .count(),
             2,
             "{bare}"
         );
@@ -1836,6 +2199,18 @@ mod tests {
             embedded_flags("    ProxyCommand \"/bin/echo\" dial %h\n"),
             None
         );
+        // Every form's hook argument reads, so the flags of an include an
+        // earlier build wrote are named too.
+        for arg in ["-- '%h'", "-- \"%h\"", "\"%h\""] {
+            assert_eq!(
+                embedded_flags(&format!(
+                    "    ProxyCommand \"/x\" --state-dir \"/s\" dial {arg}\n"
+                ))
+                .as_deref(),
+                Some("--state-dir \"/s\""),
+                "{arg}"
+            );
+        }
 
         // The downgrade this guards: an include that carried the flag,
         // regenerated with none, is a CHANGE the operator must be told about.
@@ -1971,12 +2346,12 @@ mod tests {
         };
         assert_eq!(
             value("proxycommand"),
-            "\"/bin/echo\" dial \"%h\"",
+            "\"/bin/echo\" dial -- '%h'",
             "the later Host * ProxyCommand won the direct target: {rendered}"
         );
         assert_eq!(
             value("knownhostscommand"),
-            "\"/bin/echo\" known-hosts \"%h\""
+            "\"/bin/echo\" known-hosts -- '%h'"
         );
         // `ssh -G` spells the multistate booleans `true`/`false`.
         assert_eq!(value("stricthostkeychecking"), "true", "{rendered}");
@@ -2217,52 +2592,161 @@ mod tests {
         assert!(
             rendered
                 .lines()
-                .any(|line| line.starts_with("proxycommand ") && line.contains(" dial \"%h\"")),
+                .any(|line| line.starts_with("proxycommand ") && line.contains(" dial -- '%h'")),
             "the later alias did not acquire ProxyCommand: {rendered}"
         );
         assert!(
             rendered.lines().any(|line| {
-                line.starts_with("knownhostscommand ") && line.contains(" known-hosts \"%h\"")
+                line.starts_with("knownhostscommand ") && line.contains(" known-hosts -- '%h'")
             }),
             "the later alias did not acquire KnownHostsCommand: {rendered}"
         );
     }
 
+    /// The quoting rule through REAL OpenSSH, on whichever version the lane
+    /// has (GitHub's ubuntu-24.04 ships 9.6p1, whose Match parser ignored the
+    /// pre-fix `!*\"*` and so let a `"` HostName break out of `"%h"`). Each
+    /// hostile `HostName` either gets NO hook — `$`, a backtick and `'` are
+    /// excluded by the Match line — or gets hooks whose `%h` is single-quoted
+    /// and therefore inert.
+    ///
+    /// The second half is not read off `ssh -G`: ssh itself is RUN, so OpenSSH
+    /// expands `%h` and runs ProxyCommand through `$SHELL -c` exactly as in
+    /// use, with the executable an argv-recording stub that exits at once (ssh
+    /// then fails at the banner, before any key exchange). A hostname that
+    /// broke out would run its own `touch pwned` in ssh's cwd, or hand the
+    /// stub more than `dial -- <hostname>`. The control row is the instrument
+    /// firing on a plain seat name.
     #[cfg(unix)]
     #[test]
     fn openssh_match_rejects_shell_active_hostnames_before_hook_expansion() {
+        use std::os::unix::fs::PermissionsExt as _;
         if !openssh_can_parse_the_include() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
-        let include = dir.path().join("proxenos");
-        let config = dir.path().join("config");
+        let recorded = dir.path().join("argv");
+        let stub = dir.path().join("record-argv");
         std::fs::write(
-            &include,
-            render_include(Path::new("/bin/echo"), &DaemonFlags::default(), None).unwrap(),
-        )
-        .unwrap();
-        std::fs::write(
-            &config,
+            &stub,
             format!(
-                "Include \"{}\"\n\
-                 Host dollar\n    HostName \"$(printf injected).mesh\"\n\
-                 Host backtick\n    HostName \"`printf injected`.mesh\"\n\
-                 Host quote\n    HostName \"a\\\"b.mesh\"\n",
-                include.display()
+                "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"{}\"\n",
+                recorded.display()
             ),
         )
         .unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let include = dir.path().join("proxenos");
+        std::fs::write(
+            &include,
+            render_include(&stub, &DaemonFlags::default(), None).unwrap(),
+        )
+        .unwrap();
+        // (alias, HostName as ssh_config spells it, as ssh resolves it,
+        // hooked). Every name is lowercase: ssh lowercases the HostName.
+        let rows: [(&str, &str, &str, bool); 8] = [
+            (
+                "control",
+                "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh",
+                "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh",
+                true,
+            ),
+            (
+                "dollar",
+                r#""$(touch pwned).mesh""#,
+                "$(touch pwned).mesh",
+                false,
+            ),
+            (
+                "backtick",
+                r#""`touch pwned`.mesh""#,
+                "`touch pwned`.mesh",
+                false,
+            ),
+            ("apostrophe", r#""a'b.mesh""#, "a'b.mesh", false),
+            (
+                "apostrophe-breakout",
+                r#""x'|touch pwned|'.mesh""#,
+                "x'|touch pwned|'.mesh",
+                false,
+            ),
+            ("quote", r#""a\"b.mesh""#, "a\"b.mesh", true),
+            ("space", r#""a b.mesh""#, "a b.mesh", true),
+            (
+                "quote-breakout",
+                r#""x\"|touch pwned|\".mesh""#,
+                "x\"|touch pwned|\".mesh",
+                true,
+            ),
+        ];
+        let mut text = format!("Include \"{}\"\n", include.display());
+        for (alias, written, _, _) in rows {
+            text.push_str(&format!("Host {alias}\n    HostName {written}\n"));
+        }
+        let config = dir.path().join("config");
+        std::fs::write(&config, text).unwrap();
 
-        for alias in ["dollar", "backtick", "quote"] {
+        let stub = stub.display();
+        for (alias, _, hostname, hooked) in rows {
             let rendered = ssh_g(&config, alias);
-            assert!(
-                !rendered.lines().any(|line| {
-                    line.starts_with("proxycommand ") || line.starts_with("knownhostscommand ")
-                }),
-                "shell-active alias {alias:?} acquired a hook: {rendered}"
+            let value = |keyword: &str| {
+                rendered
+                    .lines()
+                    .find_map(|line| line.strip_prefix(keyword).and_then(|v| v.strip_prefix(' ')))
+            };
+            assert_eq!(value("hostname"), Some(hostname), "{alias}: {rendered}");
+            if !hooked {
+                assert_eq!(
+                    value("proxycommand"),
+                    None,
+                    "{alias} got a hook: {rendered}"
+                );
+                assert_eq!(value("knownhostscommand"), None, "{alias}: {rendered}");
+                continue;
+            }
+            let want_proxy = format!("\"{stub}\" dial -- '%h'");
+            assert_eq!(value("proxycommand"), Some(want_proxy.as_str()), "{alias}");
+            let want_known = format!("\"{stub}\" known-hosts -- '%h'");
+            assert_eq!(
+                value("knownhostscommand"),
+                Some(want_known.as_str()),
+                "{alias}"
+            );
+
+            let _ = std::fs::remove_file(&recorded);
+            let run = std::process::Command::new("ssh")
+                .args(["-F".as_ref(), config.as_os_str()])
+                .args(["-o", "BatchMode=yes", alias, "true"])
+                .env("SHELL", "/bin/sh")
+                .current_dir(dir.path())
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap_or_else(|e| panic!("run ssh for {alias}: {e}"));
+            assert_eq!(
+                run.status.code(),
+                Some(255),
+                "{alias}: the stub serves no SSH"
+            );
+            let argv = std::fs::read(&recorded)
+                .unwrap_or_else(|e| panic!("{alias}: the ProxyCommand stub never ran: {e}"));
+            // Lossy is exact here: the expected values are valid UTF-8 with no
+            // U+FFFD, so only identical bytes compare equal.
+            let argv: Vec<String> = argv
+                .strip_suffix(b"\0")
+                .expect("NUL-terminated")
+                .split(|b| *b == 0)
+                .map(|arg| String::from_utf8_lossy(arg).into_owned())
+                .collect();
+            assert_eq!(
+                argv,
+                ["dial", "--", hostname],
+                "{alias}: the hostname must reach the stub as ONE literal argument"
             );
         }
+        assert!(
+            !dir.path().join("pwned").exists(),
+            "a hostile HostName ran its own command"
+        );
     }
 
     #[test]
@@ -2308,14 +2792,14 @@ mod tests {
             let text = render_include(Path::new(path), &DaemonFlags::default(), None)
                 .unwrap_or_else(|e| panic!("{path}: {e}"));
             assert_eq!(
-                text.matches(&format!("    ProxyCommand \"{path}\" dial \"%h\"\n"))
+                text.matches(&format!("    ProxyCommand \"{path}\" dial {HOST_ARG}\n"))
                     .count(),
                 2,
                 "{path}: {text}"
             );
             assert_eq!(
                 text.matches(&format!(
-                    "    KnownHostsCommand \"{path}\" known-hosts \"%h\"\n"
+                    "    KnownHostsCommand \"{path}\" known-hosts {HOST_ARG}\n"
                 ))
                 .count(),
                 2,

@@ -6,9 +6,9 @@ per hook:
 
 | Subcommand | Hook | What it does |
 |---|---|---|
-| `dial <host>` | `ProxyCommand … dial "%h"` | Opens a session on the local `proxd`, mints a per-dial `SshDial` capability for that one seat, asks the daemon to dial the fleet-SSH bridge (IPC tag 102), then relays ssh's **own** transport bytes over stdin/stdout until the target closes. `proxd` never terminates SSH. |
-| `known-hosts <host>` | `KnownHostsCommand … known-hosts "%h"` | Prints the seat's pinned host keys (tag 103) as invocation-local wildcard `known_hosts` lines. The daemon query is still bound to this one UUID. `%h` rather than `%H` is a FUNCTIONAL choice: `%h` is always the resolved `<uuid>.mesh`, while `%H` is the lookup key — a `HostKeyAlias` or `[host]:port` — the client cannot map to a uuid, so `StrictHostKeyChecking yes` failed. The `*` pattern is safe because OpenSSH feeds the command's stdout only into the in-memory key list for the host currently being verified — nothing is written to any `known_hosts` file. |
-| `enable [--force] [--identity-agent]` | — | Writes `~/.ssh/config.d/proxenos` — two blocks with one body, a first-pass ``Match host "*.mesh,!*$*,!*`*,!*\"*"`` and the same pattern as `Match final host`, each naming this executable in both hooks plus `StrictHostKeyChecking yes` / `UpdateHostKeys no` — and makes sure `~/.ssh/config` reaches it with a global `Include`, moving a buried one — below a `Host`/`Match` block or ANY top-level directive, since ssh keeps the first value it obtains — to the top, every other byte preserved (a glob or multi-pattern Include stays put and gets the exact line on top instead). The first-pass block wins the transport for a direct `<uuid>.mesh` target; the final pass lets the block see `HostName` from aliases declared after the Include. `--identity-agent` adds the live `IdentityAgent` line (below). Never connects: filesystem work on `~/.ssh`, plus — under `--identity-agent` — a read of the daemon's discovery file and an `lstat` each of the door's socket and its directory. |
+| `dial <host>` | `ProxyCommand … dial -- '%h'` | Opens a session on the local `proxd`, mints a per-dial `SshDial` capability for that one seat, asks the daemon to dial the fleet-SSH bridge (IPC tag 102), then relays ssh's **own** transport bytes over stdin/stdout until the target closes. `proxd` never terminates SSH. |
+| `known-hosts <host>` | `KnownHostsCommand … known-hosts -- '%h'` | Prints the seat's pinned host keys (tag 103) as invocation-local wildcard `known_hosts` lines. The daemon query is still bound to this one UUID. `%h` rather than `%H` is a FUNCTIONAL choice: `%h` is always the resolved `<uuid>.mesh`, while `%H` is the lookup key — a `HostKeyAlias` or `[host]:port` — the client cannot map to a uuid, so `StrictHostKeyChecking yes` failed. The `*` pattern is safe because OpenSSH feeds the command's stdout only into the in-memory key list for the host currently being verified — nothing is written to any `known_hosts` file. |
+| `enable [--force] [--identity-agent]` | — | Writes `~/.ssh/config.d/proxenos` — two blocks with one body, a first-pass ``Match host "*.mesh,!*$*,!*`*,!*'*"`` and the same pattern as `Match final host`, each naming this executable in both hooks with `%h` after `--` (Windows: `"%h"` and ``!*\"*`` in place of `'%h'` and `!*'*`, below) plus `StrictHostKeyChecking yes` / `UpdateHostKeys no` — and makes sure `~/.ssh/config` reaches it with a global `Include`, moving a buried one — below a `Host`/`Match` block or ANY top-level directive, since ssh keeps the first value it obtains — to the top, every other byte preserved (a glob or multi-pattern Include stays put and gets the exact line on top instead). The first-pass block wins the transport for a direct `<uuid>.mesh` target; the final pass lets the block see `HostName` from aliases declared after the Include. `--identity-agent` adds the live `IdentityAgent` line (below). Never connects: filesystem work on `~/.ssh`, plus — under `--identity-agent` — a read of the daemon's discovery file and an `lstat` each of the door's socket and its directory. |
 
 **Requirements:** OpenSSH ≥ 8.5 on the client (`KnownHostsCommand` landed in
 8.5, `Match final` in 8.0). An older ssh treats an unknown keyword as a
@@ -16,8 +16,13 @@ FATAL error for the whole config — every host, not only `.mesh` — so do not
 run `enable` on such a box (`ssh -V` tells; the crate's `ssh -G` tests skip
 below the floor for the same reason).
 
-`<host>` is normally the quoted `%h` token: `<device-uuid>.mesh` or a bare
-uuid. Direct invocation also accepts `%H`'s `[<device-uuid>.mesh]:port` form.
+`<host>` is normally the quoted `%h` token, after `--`: `<device-uuid>.mesh`
+or a bare uuid. Direct invocation also accepts `%H`'s
+`[<device-uuid>.mesh]:port` form, with or without the `--`. Both doors refuse
+(exit 255, before any daemon contact) a host argument that is not a plain
+hostname — anything but ASCII letters, digits, `.`, `-`, `_`, `:`, `[` and
+`]` — and clap refuses a second one (exit 2); after `--` that includes
+anything shaped like an option.
 The daemon resolves **only** device uuids —
 a human alias lives in the operator's `~/.ssh/config`:
 
@@ -42,17 +47,55 @@ buys two things and costs two (measured with `ssh -G` on OpenSSH 10.3):
    pass for EVERY host, not only `.mesh`, so an operator `Match exec` body
    runs twice per ssh.
 
-The Match exclusions (`!*$*`, `` !*`* ``, `!*\"*`) exist for `ProxyCommand`
-alone: OpenSSH runs it through `$SHELL -c`, where those stay active inside
-the double-quoted `"%h"`. `KnownHostsCommand` is exec'd directly
-(`argv_split` → `subprocess`/`execve`, no shell) and needs none of them.
-
 Host-key policy rides in both blocks: `StrictHostKeyChecking yes` and
 `UpdateHostKeys no`, scoped to `*.mesh`. proxd is the host-key authority —
 it pins on first connect and refuses a mismatch BEFORE any bytes cross, and
 `known-hosts` answers from that pin — so ssh's own trust-on-first-use
 prompt has nothing to add, and `UpdateHostKeys` would copy mesh keys into
 the operator's real `known_hosts`.
+
+## Quoting `%h`
+
+ssh substitutes a config-supplied `HostName` into `%h` without escaping it,
+so the quoting around `%h` is the security boundary:
+
+Both forms put `--` before `%h`, so nothing a HostName holds is ever read as
+an option.
+
+- **Unix: `'%h'`, excluding `!*'*`.** OpenSSH runs `ProxyCommand` through
+  `$SHELL -c`; inside single quotes POSIX sh reads `$`, backticks, `"`, `\`
+  and spaces literally, and only a `'` ends them — so the Match line keeps
+  any hostname holding `'` away from both hooks, and keeps `!*$*` and
+  `` !*`* `` as defense in depth. `KnownHostsCommand` is exec'd directly:
+  OpenSSH's own `argv_split` strips the quotes and expands `%h` per argument
+  afterwards. MEASURED (OpenSSH 8.9p1, 9.2p1, 9.6p1, 10.0p2; ProxyCommand
+  also on 10.3p1): `a'b.mesh` gets no hook; `a"b.mesh` and `a b.mesh` reach
+  both hooks as ONE literal argument.
+  There is deliberately no `"` exclusion: the Match parser of OpenSSH 8.5–9.8
+  truncates the pattern list at an escaped `\"`, which would silently drop
+  the `'` exclusion after it.
+- **Windows: `"%h"`, the pre-fix Match line.** Windows OpenSSH starts
+  `ProxyCommand` directly, with no shell (MEASURED, 9.5p2: an injected `&`
+  command did not run), and a single quote is not a quote to Windows
+  argument parsing. Its ``!*\"*`` exclusion is dead on 9.5p2 as on every
+  8.5–9.8 parser, so a `"` in a HostName splits the arguments proxenos-ssh
+  receives — and clap reads a global flag after the subcommand. MEASURED on
+  Windows OpenSSH 9.5p2 with the 0.29.0 client: a HostName ending
+  `.mesh" --state-dir=C:/probe-nx.mesh` had `dial "%h"` accept the appended
+  flag after a valid uuid (a `--pipe=` would redirect the dial); under
+  `dial -- "%h"` the same HostName is a usage error ("unexpected argument",
+  exit 2), and a plain HostName dials as before. The host-argument check
+  above refuses a split HOST.
+- **An include written before this fix** double-quoted `%h` with no `--` on
+  both platforms, and on Unix relied on the ``!*\"*`` exclusion OpenSSH
+  8.5–9.8 ignores — there a HostName such as `x"|cmd|".mesh` ran `cmd` in a
+  shell. Re-running `proxenos-ssh enable` with the SAME daemon flags (and
+  `--identity-agent` if the include has the line) upgrades it: a file that is
+  byte-for-byte what an earlier build wrote for exactly what this call writes
+  is rewritten without `--force`, with a one-line notice. Any other
+  difference — other flags, another door, a hand edit — still needs
+  `--force`, which reads an unedited pre-fix file as one of its own and
+  names what it changes.
 
 ## `--identity-agent`: the host agent door (gortyn/4.4)
 
@@ -111,14 +154,16 @@ What `enable` itself does and does not do:
 ## Exit codes and stderr
 
 - `0` — the target closed cleanly (`closed{eof}`); for `known-hosts`,
-  also "no pin yet" (empty output is a state, never an error) and a token
-  that is not ours (OpenSSH may ask for names this hook does not own; a
-  non-zero exit would terminate the connection).
+  also "no pin yet" (empty output is a state, never an error) and a plain
+  token that is not ours (OpenSSH may ask for names this hook does not own;
+  a non-zero exit would terminate the connection).
 - `255` — anything ssh should read as "the proxy failed": a refused or
   failed dial, a relay fault, an unreachable daemon (deliberately loud for
   `known-hosts` too — a silent empty answer would degrade the pin to
-  trust-on-first-use).
-- `2` — clap usage. `1` — a refused `enable` (an existing
+  trust-on-first-use), and on both doors a host argument that is not a
+  plain hostname.
+- `2` — clap usage, a second host argument included (after `--`, an appended
+  `--pipe=…` is one). `1` — a refused `enable` (an existing
   `config.d/proxenos` with other content; `--force` overwrites it and
   never applies to `config`).
 
@@ -142,7 +187,7 @@ The test-client's: `--socket` ▸ `--state-dir` ▸
 globals are accepted before or after the subcommand, and `enable` writes
 the ones it was invoked with into BOTH hook lines, so
 `proxenos-ssh --state-dir /absolute/X enable` yields an include that reads
-`ProxyCommand "…/proxenos-ssh" --state-dir "/absolute/X" dial "%h"` — the selfhost
+`ProxyCommand "…/proxenos-ssh" --state-dir "/absolute/X" dial -- '%h'` — the selfhost
 seats (state under `~/.proxenos/selfhost/state`) need exactly this, and
 regenerating with `--force` must repeat the same flags.
 `proxenos-store` is linked for that one derivation; it brings sqlx along.

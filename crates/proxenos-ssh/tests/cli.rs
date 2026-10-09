@@ -50,6 +50,7 @@ fn help_names_the_three_hooks() {
 fn usage_errors_exit_2() {
     assert_eq!(run(&[]).0, 2, "no subcommand");
     assert_eq!(run(&["dial"]).0, 2, "dial without a host");
+    assert_eq!(run(&["dial", "--"]).0, 2, "dial -- without a host");
     assert_eq!(
         run(&["--socket", "/x", "--state-dir", "/y", "dial", "h"]).0,
         2,
@@ -57,27 +58,45 @@ fn usage_errors_exit_2() {
     );
 }
 
+/// The include passes `%h` after `--` (`dial -- '%h'`); every host-argument
+/// test runs both spellings, so the end-of-options marker changes nothing for
+/// a host it reads.
+const HOST_SPELLINGS: [&[&str]; 2] = [&[], &["--"]];
+
 #[test]
 fn a_non_uuid_token_answers_before_any_connect() {
-    // No daemon anywhere near `/nonexistent`: these must not try to reach one.
-    let (code, stdout, stderr) = run(&["--state-dir", "/nonexistent", "dial", "mac-dev.mesh"]);
-    assert_eq!(code, 255);
-    assert!(stdout.is_empty());
-    assert!(stderr.starts_with("proxenos-ssh: "), "{stderr}");
-    assert!(
-        stderr.contains("put `HostName <uuid>.mesh` in your alias"),
-        "{stderr}"
-    );
-    assert_eq!(stderr.lines().count(), 1, "ONE line: {stderr}");
+    for end in HOST_SPELLINGS {
+        // No daemon anywhere near `/nonexistent`: these must not try to reach one.
+        let args = [
+            &["--state-dir", "/nonexistent", "dial"],
+            end,
+            &["mac-dev.mesh"],
+        ]
+        .concat();
+        let (code, stdout, stderr) = run(&args);
+        assert_eq!(code, 255, "{args:?}");
+        assert!(stdout.is_empty());
+        assert!(stderr.starts_with("proxenos-ssh: "), "{stderr}");
+        assert!(
+            stderr.contains("put `HostName <uuid>.mesh` in your alias"),
+            "{stderr}"
+        );
+        assert_eq!(stderr.lines().count(), 1, "ONE line: {stderr}");
 
-    let (code, stdout, stderr) =
-        run(&["--state-dir", "/nonexistent", "known-hosts", "mac-dev.mesh"]);
-    assert_eq!(
-        code, 0,
-        "not ours is an honest empty answer, never a failure"
-    );
-    assert!(stdout.is_empty());
-    assert!(stderr.contains("no pins from proxenos"), "{stderr}");
+        let args = [
+            &["--state-dir", "/nonexistent", "known-hosts"],
+            end,
+            &["mac-dev.mesh"],
+        ]
+        .concat();
+        let (code, stdout, stderr) = run(&args);
+        assert_eq!(
+            code, 0,
+            "{args:?}: not ours is an honest empty answer, never a failure"
+        );
+        assert!(stdout.is_empty());
+        assert!(stderr.contains("no pins from proxenos"), "{stderr}");
+    }
 }
 
 #[test]
@@ -96,11 +115,14 @@ fn an_unreachable_daemon_is_loud_on_both_doors() {
     };
     let host = format!("{uuid}.mesh");
     for sub in ["dial", "known-hosts"] {
-        let (code, stdout, stderr) = run(&[flag, &endpoint, sub, &host]);
-        assert_eq!(code, 255, "{sub}");
-        assert!(stdout.is_empty(), "{sub}");
-        assert!(stderr.starts_with("proxenos-ssh: "), "{sub}: {stderr}");
-        assert!(stderr.contains(&needle), "{sub}: {stderr}");
+        for end in HOST_SPELLINGS {
+            let args = [&[flag, endpoint.as_str(), sub], end, &[host.as_str()]].concat();
+            let (code, stdout, stderr) = run(&args);
+            assert_eq!(code, 255, "{args:?}");
+            assert!(stdout.is_empty(), "{args:?}");
+            assert!(stderr.starts_with("proxenos-ssh: "), "{args:?}: {stderr}");
+            assert!(stderr.contains(&needle), "{args:?}: {stderr}");
+        }
     }
 }
 
@@ -602,6 +624,270 @@ Match host "*.mesh,!*$*,!*`*,!*\"*"
 {body}    # IdentityAgent: reserved. gortyn/phase-3 (ssh-agent brokering) will
     # broker the agent through proxd; until then ssh's own agent applies.
     #
+    # Recommended: multiplex, so one mesh dial serves later sessions to
+    # the same seat. Multiplexed sessions never spawn the ProxyCommand, so
+    # a refused dial shows only on the MASTER's terminal.
+    #ControlMaster auto
+    #ControlPath ~/.ssh/proxenos-%C
+    #ControlPersist 10m
+
+# Alias template (goes in ~/.ssh/config, not here):
+#Host odin
+#    HostName 00000000-0000-4000-8000-000000000000.mesh
+#    User operator
+"#
+    )
+}
+
+/// Both doors refuse a host argument that is not a plain hostname — exit 255,
+/// ONE escaped stderr line, before any daemon discovery — where `known-hosts`
+/// still answers "not ours" (exit 0) for a plain name that is not a uuid
+/// (`a_non_uuid_token_answers_before_any_connect`). Each row is a token a
+/// hostile `HostName` could put into `%h`.
+#[test]
+fn a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors() {
+    let refused = [
+        "a\"b.mesh",
+        "x\"|touch pwned|\".mesh",
+        "a'b.mesh",
+        "$(id).mesh",
+        "`id`.mesh",
+        "a b.mesh",
+        "a\\b.mesh",
+        "a;b.mesh",
+        "a.mesh\n",
+        "ü.mesh",
+    ];
+    for sub in ["dial", "known-hosts"] {
+        for (host, end) in refused.iter().flat_map(|h| HOST_SPELLINGS.map(|e| (*h, e))) {
+            let args = [&["--state-dir", "/nonexistent", sub], end, &[host]].concat();
+            let (code, stdout, stderr) = run(&args);
+            assert_eq!(code, 255, "{sub} {host:?}: {stderr}");
+            assert!(stdout.is_empty(), "{sub} {host:?}: {stdout}");
+            assert!(
+                stderr.starts_with("proxenos-ssh: refusing host argument")
+                    && stderr.contains("not a plain hostname"),
+                "{sub} {host:?}: {stderr}"
+            );
+            assert_eq!(
+                stderr.lines().count(),
+                1,
+                "{sub} {host:?}: ONE line: {stderr:?}"
+            );
+            assert!(
+                !stderr.contains("socket-path") && !stderr.contains("connect"),
+                "{sub} {host:?}: refused before any discovery: {stderr}"
+            );
+        }
+    }
+}
+
+/// A second positional argument is a usage error (exit 2) on both doors. On
+/// Windows, where ProxyCommand runs with no shell, a `"` in a HostName can
+/// split `"%h"` into two arguments; the second must never be read as a host.
+#[test]
+fn a_second_host_argument_is_a_usage_error_on_both_doors() {
+    let seat = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh";
+    for sub in ["dial", "known-hosts"] {
+        for split in [[seat, "extra"], ["x", seat]] {
+            for end in HOST_SPELLINGS {
+                let args = [&["--state-dir", "/nonexistent", sub], end, &split].concat();
+                let (code, stdout, stderr) = run(&args);
+                assert_eq!(code, 2, "{args:?}: {stderr}");
+                assert!(stdout.is_empty(), "{args:?}");
+                assert!(stderr.contains("unexpected argument"), "{args:?}: {stderr}");
+            }
+        }
+    }
+}
+
+/// The Windows split, closed by `--`. MEASURED on Windows OpenSSH 9.5p2: a
+/// HostName ending `.mesh" --state-dir=C:/probe-nx.mesh` splits `"%h"`, and
+/// clap read the appended piece as a FLAG after a valid uuid (a `--pipe=`
+/// would redirect the dial). After `--` it is a second positional: a usage
+/// error on both doors, before any daemon discovery. The Unix contrast row
+/// proves the instrument: without `--`, the appended flag IS honoured.
+#[test]
+fn after_the_end_of_options_an_appended_flag_is_a_usage_error_on_both_doors() {
+    let seat = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh";
+    for sub in ["dial", "known-hosts"] {
+        // No leading `--state-dir` beside the appended one: were it read as a
+        // flag, clap's "used multiple times" would also exit 2 — a false pass.
+        for appended in ["--pipe=x", "--state-dir=/nonexistent-appended"] {
+            let args = [sub, "--", seat, appended];
+            let (code, stdout, stderr) = run(&args);
+            assert_eq!(code, 2, "{args:?}: {stderr}");
+            assert!(stdout.is_empty(), "{args:?}");
+            assert!(
+                stderr.contains(&format!("unexpected argument '{appended}'")),
+                "{args:?}: {stderr}"
+            );
+            assert!(
+                !stderr.contains("socket-path") && !stderr.contains("connect"),
+                "{args:?}: no daemon discovery: {stderr}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            let (code, _, stderr) = run(&[sub, seat, "--state-dir=/nonexistent-appended"]);
+            assert_eq!(code, 255, "{sub}: {stderr}");
+            assert!(
+                stderr.contains("/nonexistent-appended/socket-path"),
+                "{sub}: without `--` the appended flag is read as one: {stderr}"
+            );
+        }
+    }
+}
+
+/// A plain `enable` over the include every build before the quoting fix wrote
+/// (frozen below) for EXACTLY the exe, flags and door it would write upgrades
+/// it and says so in one line. The same include for other flags, with a door
+/// this call does not write, or hand-edited, still refuses without `--force`;
+/// `--force` then takes the precise arm for the first two (the file is read as
+/// ours) and the neutral one for the edit. The old include is only read as
+/// TEXT: every lane.
+#[test]
+fn a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("selfhost-state");
+    let state = state.to_str().unwrap();
+    // What this build writes for the same flags, from a second HOME, and the
+    // exe it names: "exactly" includes the executable path.
+    let fresh = tempfile::tempdir().unwrap();
+    let (code, _, stderr) = run_with_home(fresh.path(), &["--state-dir", state, "enable"]);
+    assert_eq!(code, 0, "{stderr}");
+    let golden = std::fs::read_to_string(fresh.path().join(".ssh/config.d/proxenos")).unwrap();
+    let open = golden.find("ProxyCommand \"").unwrap() + "ProxyCommand \"".len();
+    let exe = &golden[open..open + golden[open..].find('"').unwrap()];
+
+    let include = home.path().join(".ssh/config.d/proxenos");
+    std::fs::create_dir_all(include.parent().unwrap()).unwrap();
+    let flags = format!(" --state-dir \"{state}\"");
+    let plain = ["--state-dir", state, "enable"];
+    let forced = ["--state-dir", state, "enable", "--force"];
+
+    let old = pre_fix_include(exe, &flags, None);
+    std::fs::write(&include, &old).unwrap();
+    let (code, _, stderr) = run_with_home(home.path(), &plain);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.contains("pre-fix `%h` quoting") && stderr.contains("has been upgraded"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.lines().count(), 1, "ONE line: {stderr}");
+    assert_eq!(std::fs::read_to_string(&include).unwrap(), golden);
+
+    // (case, the pre-fix file, what `--force` must then say)
+    let cases = [
+        (
+            "other flags",
+            pre_fix_include(exe, " --state-dir \"/srv/other-state\"", None),
+            "regenerated with DIFFERENT daemon flags",
+        ),
+        (
+            "a door this call does not write",
+            pre_fix_include(exe, &flags, Some("/old/agent.sock")),
+            "regenerated WITHOUT",
+        ),
+        (
+            "a hand edit",
+            old.replacen("UpdateHostKeys no", "UpdateHostKeys  no", 1),
+            "replaced content this tool did not write",
+        ),
+    ];
+    for (case, file, forced_says) in cases {
+        assert_ne!(file, old, "{case}: the fixture must differ");
+        std::fs::write(&include, &file).unwrap();
+        let (code, _, stderr) = run_with_home(home.path(), &plain);
+        assert_eq!(code, 1, "{case}: {stderr}");
+        assert!(stderr.contains("--force"), "{case}: {stderr}");
+        assert_eq!(std::fs::read_to_string(&include).unwrap(), file, "{case}");
+        let (code, _, stderr) = run_with_home(home.path(), &forced);
+        assert_eq!(code, 0, "{case}: {stderr}");
+        assert!(stderr.contains(forced_says), "{case}: {stderr}");
+        assert_eq!(
+            stderr.contains("did not write"),
+            case == "a hand edit",
+            "{case}: {stderr}"
+        );
+        assert_eq!(std::fs::read_to_string(&include).unwrap(), golden, "{case}");
+    }
+}
+
+/// `render_include` as main wrote it up to the quoting fix (0.29.0's
+/// gortyn/4.4 template), FROZEN from that build's own `enable` output and only
+/// parameterized: `exe`, the rendered `flags` (leading space included) and an
+/// optional live door. `"%h"` under the `!*\"*` Match line.
+fn pre_fix_include(exe: &str, flags: &str, door: Option<&str>) -> String {
+    let door_line = door
+        .map(|door| format!("    IdentityAgent \"{door}\"\n"))
+        .unwrap_or_default();
+    let body = format!(
+        "    ProxyCommand \"{exe}\"{flags} dial \"%h\"\n\
+         \x20   KnownHostsCommand \"{exe}\"{flags} known-hosts \"%h\"\n\
+         \x20   StrictHostKeyChecking yes\n\
+         \x20   UpdateHostKeys no\n\
+         {door_line}"
+    );
+    let comment = if door.is_some() {
+        "    # IdentityAgent above is LIVE (`enable --identity-agent`): for hosts named\n\
+         \x20   # `*.mesh`, ssh asks the Proxenos host agent door instead of your own\n\
+         \x20   # agent, and only the keys the key-holding seat's grant covers are\n\
+         \x20   # offered. It loses to any IdentityAgent ssh obtained EARLIER: a short\n\
+         \x20   # alias under a `Host *` IdentityAgent of yours keeps your agent unless\n\
+         \x20   # the alias's own block carries this line above that `Host *`. The path\n\
+         \x20   # is FIXED here, unlike the hooks above, which re-read the daemon's\n\
+         \x20   # socket path on every dial: re-run `enable --force --identity-agent` if\n\
+         \x20   # proxd's socket path changes. Regenerate WITHOUT the flag to remove it --\n\
+         \x20   # and do that BEFORE unsetting the daemon's forward seat, or this line\n\
+         \x20   # points at nothing and hides your own agent's keys from `.mesh` hosts.\n"
+    } else {
+        "    # IdentityAgent: not set. `proxenos-ssh enable --identity-agent` writes a\n\
+         \x20   # live line here pointing ssh at this seat's host agent door, which\n\
+         \x20   # forwards signing to a key-holding seat under its grant. The door's\n\
+         \x20   # socket exists only while proxd runs with `ssh_agent_forward_seat` set,\n\
+         \x20   # and it serves only once ARMED; a live line REPLACES your own agent for\n\
+         \x20   # hosts named `*.mesh`. Until then ssh's own agent applies.\n"
+    };
+    format!(
+        r#"# Proxenos fleet SSH -- written by `proxenos-ssh enable` (gortyn/2.2).
+# Regenerate with `proxenos-ssh enable --force`; keep your own aliases in
+# ~/.ssh/config, never in this file. The daemon flags `enable` was run
+# with (--state-dir / --socket / --pipe) are written into both hooks, so
+# regenerate with the SAME flags.
+#
+# Requires OpenSSH >= 8.5 on this client (KnownHostsCommand landed in 8.5,
+# `Match final` in 8.0). An older ssh treats an unknown keyword as a FATAL
+# error for the WHOLE config -- every host, not only `.mesh` -- so do not
+# run `proxenos-ssh enable` on such a box (`ssh -V` tells).
+#
+# Every host ending in `.mesh` is dialed through the local proxd, over the
+# encrypted fleet mesh, to a seat the local grant set admits. proxd
+# resolves ONLY device uuids: name a seat `<device-uuid>.mesh`, or alias
+# it (template at the bottom). `*.mesh` is a glob -- any hostname ending
+# in `.mesh`, a real DNS name included, takes this route. OpenSSH runs
+# ProxyCommand through `$SHELL -c` (KnownHostsCommand is exec'd directly,
+# no shell), so the negative patterns exclude the characters that stay
+# active inside ProxyCommand's double-quoted "%h" below.
+#
+# Two blocks, one body. ssh keeps the FIRST value it obtains for a keyword
+# and evaluates `Match final` blocks only on a second pass, so the first
+# block wins the transport for a direct `<uuid>.mesh` target even when a
+# later `Host *` sets ProxyCommand, and the `final` block reaches an alias
+# whose HostName resolves to `.mesh` only after the first pass. Measured
+# limits (OpenSSH 10.3): a `Host *` ProxyCommand still wins pass one for a
+# SHORT alias -- nothing beats `Host *` on a pass-1 name, and the final
+# block cannot take it back -- and a globally included `Match final` makes
+# ssh run a second config pass for EVERY host, so a `Match exec` body of
+# yours runs twice per ssh.
+#
+# Host keys: proxd is the authority. It pins a seat's key on first connect
+# and refuses a mismatch BEFORE any bytes cross; `known-hosts` answers from
+# that pin. ssh's own trust-on-first-use prompt (`ask`) has nothing to add,
+# and UpdateHostKeys would copy mesh keys into your real known_hosts.
+Match host "*.mesh,!*$*,!*`*,!*\"*"
+{body}Match final host "*.mesh,!*$*,!*`*,!*\"*"
+{body}{comment}    #
     # Recommended: multiplex, so one mesh dial serves later sessions to
     # the same seat. Multiplexed sessions never spawn the ProxyCommand, so
     # a refused dial shows only on the MASTER's terminal.

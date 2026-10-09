@@ -811,11 +811,12 @@ pub(super) async fn enable_derived_ssh_config(
     );
     let generated = std::fs::read_to_string(home.join(".ssh/config.d/proxenos"))?;
     // `enable` names the canonical executable and the dialer's state dir on
-    // both hook lines — that is the contract this rig depends on.
+    // both hook lines, `%h` single-quoted after `--` (Unix) — that is the
+    // contract this rig depends on.
     let exe = pair.client.canonicalize()?;
     for hook in ["dial", "known-hosts"] {
         let line = format!(
-            "\"{}\" --state-dir \"{}\" {hook} \"%h\"",
+            "\"{}\" --state-dir \"{}\" {hook} -- '%h'",
             exe.display(),
             pair.dialer_state.display()
         );

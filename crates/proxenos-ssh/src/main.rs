@@ -67,11 +67,17 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
             identity_agent,
         } => Ok(run_enable(&args, *force, *identity_agent)),
         cli::Command::Dial { host } => {
+            // Refuses a token that is not a plain hostname before anything
+            // else reads it (`check_plain_host`).
             let uuid = host_token::parse_host_token(host)?;
             let (endpoint, connect) = connector(&args)?;
             dial::dial(&endpoint, connect, &uuid).await
         }
         cli::Command::KnownHosts { host } => {
+            // A token that is not a plain hostname is LOUD (255), never "not
+            // ours": no host anyone owns looks like that, so it came from a
+            // hostile or broken HostName, and failing ends the connection.
+            host_token::check_plain_host(host)?;
             let uuid = match host_token::parse_host_token(host) {
                 Ok(uuid) => uuid,
                 Err(e) => {

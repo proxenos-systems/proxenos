@@ -6,9 +6,10 @@
 //! The generated ProxyCommand and KnownHostsCommand both pass quoted `%h`
 //! (the resolved `HostName`); the direct CLI also accepts `%H`'s
 //! `[host]:port` form. The daemon resolves ONLY uuids (a `<name>.mesh` alias
-//! belongs in the operator's ssh config), so this is exactly: strip one
-//! `[...]:<port>` wrapper, strip one case-insensitive `.mesh`, parse a uuid,
-//! render it canonical (lowercase hyphenated).
+//! belongs in the operator's ssh config), so this is exactly: refuse a token
+//! that is not a plain hostname, strip one `[...]:<port>` wrapper, strip one
+//! case-insensitive `.mesh`, parse a uuid, render it canonical (lowercase
+//! hyphenated).
 
 use anyhow::{Result, bail};
 use uuid::Uuid;
@@ -19,9 +20,36 @@ pub const NOT_A_UUID: &str = "not a device uuid; put `HostName <uuid>.mesh` in y
 
 const MESH_SUFFIX: &str = ".mesh";
 
+/// Refuses a host argument that is not a plain hostname: anything but ASCII
+/// letters, digits, `.`, `-`, `_`, `:`, `[` and `]`.
+///
+/// Defense in depth behind the include's quoting. ssh substitutes a
+/// config-supplied `HostName` into `%h` unescaped, and a HostName holding a
+/// quote broke out of the pre-fix `"%h"` on OpenSSH 8.5–9.8 (on Windows,
+/// where no shell runs, it can still split this process's argv). Nothing
+/// legitimate needs more: a seat's `%h` is `<device-uuid>.mesh`, `%H`'s form
+/// adds `[`, `]:` and a port, and the other bytes keep a name that is not
+/// ours (an IPv6 literal, an underscore host) on `known-hosts`' honest
+/// "not ours" path instead of a refusal. Whitespace, quotes, `$`, backticks,
+/// `\`, `%`, glob and control bytes and every non-ASCII byte refuse — a
+/// token holding one names no seat, so it came from a HostName that is not
+/// a proxenos one. The token is echoed with `{:?}`, which escapes quotes
+/// and control bytes, so the refusal stays one inert stderr line.
+pub fn check_plain_host(token: &str) -> Result<()> {
+    let plain =
+        |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']');
+    if !token.bytes().all(plain) {
+        bail!(
+            "refusing host argument {token:?}: not a plain hostname (only ASCII letters, digits, \
+             `.`, `-`, `_`, `:`, `[` and `]`); a seat's is `<device-uuid>.mesh`"
+        );
+    }
+    Ok(())
+}
+
 /// The canonical (lowercase hyphenated) device uuid inside `token`.
 pub fn parse_host_token(token: &str) -> Result<String> {
-    let token = token.trim();
+    check_plain_host(token)?;
     if token.is_empty() {
         bail!("empty host token");
     }
@@ -69,10 +97,11 @@ mod tests {
             UUID.to_string(),
             format!("[{UUID}.mesh]:2222"),
             format!("[{UUID}]:22"),
-            format!("  {UUID}.mesh\n"),
             // uuid's other parse forms canonicalize too — the daemon
-            // canonicalizes the same way, so the two never disagree.
+            // canonicalizes the same way, so the two never disagree — as long
+            // as they are plain hostnames (the braced form is not).
             UUID.replace('-', ""),
+            format!("urn:uuid:{UUID}"),
         ];
         for row in rows {
             assert_eq!(
@@ -99,7 +128,81 @@ mod tests {
             let err = parse_host_token(&row).expect_err(&row).to_string();
             assert!(err.contains(needle), "{row:?} → {err:?} lacks {needle:?}");
         }
-        assert!(parse_host_token("   ").is_err(), "whitespace is empty");
+        // Whitespace is no longer trimmed into a uuid: it is not a plain
+        // hostname, so `parse_host_token` refuses it before reading it.
+        for row in [
+            "   ".to_owned(),
+            format!("  {UUID}.mesh\n"),
+            format!("{{{UUID}}}"),
+        ] {
+            let err = parse_host_token(&row).expect_err(&row).to_string();
+            assert!(err.contains("not a plain hostname"), "{row:?} → {err:?}");
+        }
+    }
+
+    /// The host-argument allow-list, one row per byte class: what a seat's
+    /// `%h` and `%H` need (and the plausible names that are not ours, which
+    /// `known-hosts` answers "not ours"), then every class that could end a
+    /// quote, split an argument, expand, glob or hide in a terminal.
+    #[test]
+    fn check_plain_host_table() {
+        let accepted = [
+            format!("{UUID}.mesh"),
+            format!("{}.MESH", UUID.to_uppercase()),
+            format!("[{UUID}.mesh]:2222"),
+            "mac-dev.mesh".to_owned(),
+            "build_box.example.com".to_owned(),
+            "192.168.1.9".to_owned(),
+            "fe80::1".to_owned(),
+            "[fe80::1]:22".to_owned(),
+            // Empty is judged by `parse_host_token` ("empty host token").
+            String::new(),
+        ];
+        for row in &accepted {
+            check_plain_host(row).unwrap_or_else(|e| panic!("{row:?}: {e}"));
+        }
+        let refused = [
+            "a b.mesh",
+            "a\tb.mesh",
+            "a.mesh\n",
+            "a\r.mesh",
+            "a\0b.mesh",
+            "a\"b.mesh",
+            "x\"|touch /tmp/pwned|\".mesh",
+            "a'b.mesh",
+            "$(id).mesh",
+            "${HOME}.mesh",
+            "`id`.mesh",
+            "a\\b.mesh",
+            "a;b.mesh",
+            "a|b.mesh",
+            "a&b.mesh",
+            "a<b.mesh",
+            "a>b.mesh",
+            "a(b).mesh",
+            "{a}.mesh",
+            "*.mesh",
+            "a?.mesh",
+            "!a.mesh",
+            "a#b.mesh",
+            "~a.mesh",
+            "a%h.mesh",
+            "--socket=/tmp/evil.mesh",
+            "a,b.mesh",
+            "a/b.mesh",
+            "user@a.mesh",
+            "ü.mesh",
+            "a\u{a0}b.mesh",
+            "a\u{202e}b.mesh",
+            "a\u{1b}[2Jb.mesh",
+        ];
+        for row in refused {
+            let err = check_plain_host(row).expect_err(row).to_string();
+            assert!(err.contains("not a plain hostname"), "{row:?}: {err}");
+            // Echoed escaped: one line, no raw control byte, quotes inert.
+            assert!(err.contains(&format!("{row:?}")), "{row:?}: {err}");
+            assert!(!err.chars().any(char::is_control), "{row:?}: {err:?}");
+        }
     }
 
     #[test]
