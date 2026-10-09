@@ -1,0 +1,611 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# The Report step of `.github/workflows/claude-code-review.yml`.
+#
+# WHY A SCRIPT. The step used to be forty lines of inline python plus shell.
+# It now also POSTS the findings, and that is the part that must be
+# deterministic: of the 22 reviews run on 2026-10-08/09, only 8 posted their
+# findings inline, because the built-in /code-review skill posts only when IT
+# judges the target "a GitHub PR" and a pinned commit range is not one to it,
+# whatever the system prompt says. So the session prints the findings as the
+# skill's JSON block and this step posts them — every anchorable one, as ONE
+# review (one timeline event per run, not one review per comment).
+#
+# WHERE IT RUNS FROM. The workflow fetches this file from the repository's
+# default branch and runs it from $RUNNER_TEMP with `python3 -I`, never from
+# the PR's checkout: the step holds the job token, and nothing the PR supplies
+# may execute in it (the same rule the reviewer's tool posture states).
+#
+# WHAT IT DOES, in order:
+#   1. reads the session's record (the CLI's execution file): the final
+#      message, the model that ran, the permission denials;
+#   2. certifies coverage BY PROVENANCE — every file `git diff --name-only
+#      <base>..<sha>` lists (computed by the workflow, never by the session)
+#      had its `diff --git` header in the output of a real diff command, or in
+#      a Read of the exact file the CLI saved such output to. A header in any
+#      other file never counts: a PR can carry fake ones. A compound command
+#      (`a && b; c`) is credited when it STARTS with a diff command (the rule
+#      the inline step had, kept so no review that passed before goes red) or
+#      when EVERY segment is a diff command, a header-free read-only form
+#      (`git log --oneline`, `git show --stat`) or a bare one-word `echo`
+#      (#566 round 1's `git show --stat X && git diff …` read every header and
+#      was refused under the old rule). A `cd`/`pushd`/`popd` anywhere in a
+#      command, other than a leading `cd <workspace> &&`, stops the credit for
+#      that command and every later one until a command starts with that
+#      prefix again, because the Bash tool keeps its directory between calls
+#      and a PR can commit a bare repository (`fake.git/HEAD`, `objects/`,
+#      `refs/` are ordinary files) whose diff prints any header it likes;
+#      `git -C` is not credited for the same reason, nor a `gh pr diff` of any
+#      PR but this one (another PR, `-R`/`--repo` or a URL prints a diff its
+#      author chose; any fork can open one). The leading
+#      `cd <workspace> &&` is the habit agents have (#573's own delta review
+#      used it), and it puts the shell back where the checkout is. The first clause still credits `git diff … && cat
+#      planted.patch`; it goes when the workflow writes the per-file diffs
+#      itself and a Read of those is the channel;
+#   3. extracts the findings from the final message's ```json block, bounds
+#      and sanitizes each field (`file` too) the way the action's own
+#      inline-comment tool does (its sanitizer, ported below — re-diff it at
+#      every action-pin bump), plus one rule of ours: no session-derived text
+#      this step posts can contain `<!--`, so none can forge a marker;
+#   4. anchors each finding against the pinned diff: GitHub refuses a review
+#      comment on a line outside a hunk, so a finding whose line is not in the
+#      new side of `git diff <base>..<sha>` is listed in the status comment
+#      instead of failing the whole review;
+#   5. posts the anchorable findings as one review (`event: COMMENT`, pinned to
+#      the reviewed sha; the review never approves or requests changes), each
+#      comment ending in a hidden `<!-- claude-review finding=<run>/<n> -->`
+#      marker, so its thread can be addressed by run and finding number;
+#   6. writes and posts the status comment: certified (with the marker the
+#      next `delta` reads), incomplete (naming the files never read), or did
+#      not complete, bounded below GitHub's comment limit; exits 1 unless
+#      certified.
+#
+# Exit: 0 certified; 1 anything else (the status comment says which).
+# Posting needs `gh` authenticated with the job token (GH_TOKEN).
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+MARKER_REVIEWED = "<!-- claude-review reviewed={sha} -->"
+MARKER_FINDING = "<!-- claude-review finding={run}/{n} -->"
+MAX_FINDINGS = 32
+MAX_SUMMARY = 400
+MAX_SCENARIO = 4000
+MAX_PROSE = 60000
+STRIP_PASSES = 8
+# GitHub refuses a comment body over 65536 characters, and then the head has
+# no status record at all.
+MAX_STATUS = 65000
+
+# ---------------------------------------------------------------------------
+# 1. The session's record
+
+def load_messages(path):
+    if not path:
+        return []
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def session_record(messages):
+    """(final message text, model that ran, permission denials)."""
+    result, model, denials = "", "", []
+    for m in messages:
+        if not isinstance(m, dict):
+            continue
+        if m.get("type") == "system" and m.get("subtype") == "init" and not model:
+            model = str(m.get("model") or "")
+        if m.get("type") == "result":
+            result = str(m.get("result") or "")
+            denials = m.get("permission_denials") or []
+    return result, model, denials
+
+
+# ---------------------------------------------------------------------------
+# 2. Coverage by provenance
+
+SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
+LEADING_DIFF = re.compile(r"^\s*(git diff|gh pr diff)\b")
+# A real diff command, nothing chained inside the segment (no redirection, no
+# substitution), never `--no-index` (which diffs arbitrary files).
+DIFF_SEGMENT = re.compile(r"^(?:git\s+diff|gh\s+pr\s+diff)\b[^<>`$]*$")
+# Read-only forms whose output cannot carry a header at the start of a line:
+# a stat or a one-line log never prints file or commit-message content.
+BENIGN_SEGMENT = re.compile(r"^git\s+(?:log|show)\b[^<>`$:]*$")
+# A directory change anywhere in a command, as a shell word: `builtin cd x`,
+# `then cd x`, `true & cd x` and a subshell's `(cd x` too. A false match only
+# withholds credit.
+CWD_WORD = re.compile(r"(?:^|[\s;&|(){}!`])(?:cd|pushd|popd)(?=$|[\s;&|)}`])")
+# One bare word: without whitespace or quoting it cannot print a header.
+BARE_ECHO = re.compile(r"^echo(?:\s+[A-Za-z0-9=_.:/-]+)?$")
+BENIGN_NEEDS = re.compile(r"(?:^|\s)--(?:stat|oneline|name-only|name-status)\b")
+BENIGN_FORBIDS = re.compile(r"(?:^|\s)(?:-p|-u|--patch|--format\S*|--pretty\S*|-L\S*|-c)\b")
+HEADER_IN_OUTPUT = re.compile(r"^diff --git a/.+? b/(.+)$", re.M)
+HEADER_IN_READ = re.compile(r"^\s*\d+\tdiff --git a/.+? b/(.+)$", re.M)
+SAVED_AT = re.compile(r"Full output saved to: (\S+)")
+GH_PR_DIFF_ARGS = re.compile(r"\bgh\s+pr\s+diff\b([^\n;&|]*)")
+
+
+def gh_diff_is_this_pr(command, pr):
+    """Every `gh pr diff` in the command names exactly this PR by number, with
+    no `-R`/`--repo`. A flag's value counts as a second argument, which only
+    withholds credit."""
+    for m in GH_PR_DIFF_ARGS.finditer(command):
+        args = m.group(1).split()
+        if any(a.startswith("-R") or a.startswith("--repo") for a in args):
+            return False
+        if not pr or [a for a in args if not a.startswith("-")] != [pr]:
+            return False
+    return True
+
+
+def command_credits(command, pr=""):
+    """True when the headers in a Bash command's output are a real diff's: the
+    command starts with a diff command (the previous rule, kept for now), or
+    every segment is a diff command, a header-free read-only form or a bare
+    one-word echo."""
+    if "--no-index" in command or not gh_diff_is_this_pr(command, pr):
+        return False
+    if LEADING_DIFF.match(command):
+        return True
+    segments = [s for s in SEGMENT_SPLIT.split(command.strip()) if s]
+    if not segments or not any(DIFF_SEGMENT.match(s) for s in segments):
+        return False
+    for s in segments:
+        if DIFF_SEGMENT.match(s) or BARE_ECHO.match(s):
+            continue
+        if BENIGN_SEGMENT.match(s) and BENIGN_NEEDS.search(s) and not BENIGN_FORBIDS.search(s):
+            continue
+        return False
+    return True
+
+
+def from_workspace(command, workspace):
+    """The rest of `command` when it starts `cd <workspace> &&` (the rest runs
+    only if that cd succeeded, so it runs in the checkout), else None."""
+    if not workspace:
+        return None
+    root = workspace.rstrip("/")
+    m = re.match(r"\s*cd\s+([\"']?)(\S+?)/?\1\s*&&\s*(.*)\Z", command, re.S)
+    return m.group(3) if m and m.group(2) == root else None
+
+
+def credited_headers(messages, workspace="", pr=""):
+    """The files whose `diff --git` header a credited command printed, walked in
+    order. `moved` is set when a call that moves the directory is ISSUED (a
+    failed one may have moved before failing: `cd x && false`) and cleared only
+    by a successful call that starts from the workspace and moves nowhere
+    else."""
+    seen, saved, uses, moved = set(), set(), {}, False
+    reads = []
+    for m in messages:
+        msg = m.get("message") if isinstance(m, dict) else None
+        blocks = msg.get("content") if isinstance(msg, dict) else None
+        for b in blocks if isinstance(blocks, list) else []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use":
+                uses[b.get("id")] = b
+                command = (b.get("input") or {}).get("command") if b.get("name") == "Bash" else None
+                if isinstance(command, str):
+                    rest = from_workspace(command, workspace)
+                    if CWD_WORD.search(command if rest is None else rest):
+                        moved = True
+                continue
+            if b.get("type") != "tool_result":
+                continue
+            use = uses.get(b.get("tool_use_id")) or {}
+            body = b.get("content")
+            if isinstance(body, list):
+                body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
+            body, ok = str(body), not b.get("is_error")
+            command = (use.get("input") or {}).get("command")
+            if use.get("name") == "Read" and ok:
+                reads.append(((use.get("input") or {}).get("file_path"), body))
+            if use.get("name") != "Bash" or not isinstance(command, str):
+                continue
+            rest = from_workspace(command, workspace)
+            if rest is not None and not CWD_WORD.search(rest):
+                credits = command_credits(rest, pr)
+                if ok:
+                    moved = False
+            else:
+                credits = not moved and not CWD_WORD.search(command) and command_credits(command, pr)
+            if ok and credits:
+                seen.update(HEADER_IN_OUTPUT.findall(body))
+                saved.update(SAVED_AT.findall(body))
+    for path, body in reads:
+        if path in saved:
+            seen.update(HEADER_IN_READ.findall(body))
+    return seen
+
+
+# ---------------------------------------------------------------------------
+# 3. Findings, bounded and sanitized
+
+JSON_BLOCK = re.compile(r"```json\s*\n(.*?)\n```", re.S)
+KEYS = ("file", "line", "summary", "failure_scenario")
+
+
+def normalize_path(p):
+    p = p.strip().replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    return p
+
+
+def extract_findings(result):
+    """(findings, prose): the LAST ```json block that is a list of finding
+    objects, normalized; the final message with that block removed. Last,
+    because the session ends with its findings: an earlier block is an
+    interim `[]` or an example quoted from the PR."""
+    for m in reversed(list(JSON_BLOCK.finditer(result))):
+        try:
+            data = json.loads(m.group(1))
+        except ValueError:
+            continue
+        if not isinstance(data, list) or not all(isinstance(x, dict) and "file" in x and "summary" in x for x in data):
+            continue
+        findings = []
+        for x in data[:MAX_FINDINGS]:
+            try:
+                line = int(x.get("line") or 0)
+            except (TypeError, ValueError):
+                line = 0
+            findings.append({
+                # Raw, so a real path anchors as the diff spells it; every
+                # place it is SHOWN sanitizes it (render_status).
+                "file": normalize_path(str(x.get("file") or "")),
+                "line": line,
+                "summary": sanitize(str(x.get("summary") or ""))[:MAX_SUMMARY],
+                "failure_scenario": sanitize(str(x.get("failure_scenario") or ""))[:MAX_SCENARIO],
+            })
+        prose = re.sub(r"\n{3,}", "\n\n", result[:m.start()] + result[m.end():]).strip()
+        return findings, prose
+    return [], result.strip()
+
+
+# The action's sanitizer (anthropics/claude-code-action
+# src/github/utils/sanitizer.ts at the pinned sha), ported function by
+# function: `sanitizeContent` then `redactSecrets`, as its inline-comment tool
+# applies them, with two additions marked below (the comment strip runs to a
+# fixed point; a surviving `<!--` is escaped). Re-diff against upstream at
+# every action-pin bump.
+
+def strip_html_comments(s):
+    # Upstream strips once; here a stripped body can carry authority (the
+    # `reviewed=` marker the next `delta` starts from), so strip again while
+    # anything changes: one pass turns `<!<!---->-- … --<!---->>` into a live
+    # comment. Bounded, because each level of nesting costs a pass over the
+    # whole text; whatever is still nested after the last pass is escaped by
+    # defang_comment_openers, so the bound costs only tidiness.
+    for _ in range(STRIP_PASSES):
+        out = re.sub(r"<!--[\s\S]*?-->", "", s)
+        if out == s:
+            break
+        s = out
+    return s
+
+
+def strip_invisible_characters(s):
+    s = re.sub("[\u200B\u200C\u200D\uFEFF]", "", s)
+    s = re.sub("[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]", "", s)
+    s = s.replace("\u00AD", "")
+    return re.sub("[\u202A-\u202E\u2066-\u2069]", "", s)
+
+
+def strip_markdown_image_alt_text(s):
+    s = re.sub(r"!\[[^\]]*\]\(", "![](", s)
+    return re.sub(r"!\[[^\]]*\](\[[^\]]*\])", r"![]\1", s)
+
+
+def strip_markdown_link_titles(s):
+    s = re.sub(r"(\[[^\]]*\]\([^)]+)\s+\"[^\"]*\"", r"\1", s)
+    return re.sub(r"(\[[^\]]*\]\([^)]+)\s+'[^']*'", r"\1", s)
+
+
+def strip_hidden_attributes(s):
+    for attr in ("alt", "title", "aria-label", r"data-[a-zA-Z0-9-]+", "placeholder"):
+        s = re.sub(r"\s" + attr + r"\s*=\s*\"[^\"]*\"", "", s, flags=re.I)
+        s = re.sub(r"\s" + attr + r"\s*=\s*'[^']*'", "", s, flags=re.I)
+        s = re.sub(r"\s" + attr + r"\s*=\s*[^\s>]+", "", s, flags=re.I)
+    return s
+
+
+def normalize_html_entities(s):
+    def printable(n):
+        return chr(n) if 32 <= n <= 126 else ""
+    s = re.sub(r"&#(\d+);", lambda m: printable(int(m.group(1))), s)
+    return re.sub(r"&#x([0-9a-fA-F]+);", lambda m: printable(int(m.group(1), 16)), s)
+
+
+def redact_github_tokens(s):
+    s = re.sub(r"gh[opusr]_[A-Za-z0-9]{36}\b", "[REDACTED_GITHUB_TOKEN]", s)
+    return re.sub(r"github_pat_[A-Za-z0-9_]{11,221}\b", "[REDACTED_GITHUB_TOKEN]", s)
+
+
+def redact_secrets(s):
+    s = redact_github_tokens(s)
+    s = re.sub(r"sk-ant-[A-Za-z0-9_-]{20,}", "[REDACTED_ANTHROPIC_KEY]", s)
+    # Upstream uses variable-width look-behinds (a JSON escape or an ANSI colour
+    # code as a boundary); Python's `re` cannot, so the boundary is captured and
+    # kept instead — the same strings match.
+    s = re.sub(r"(\b|\\(?:[nrtbf\"\\/]|u[0-9a-fA-F]{4})|\[[0-9;]*m)((?:AKIA|ASIA)[A-Z0-9]{16})\b",
+               r"\1[REDACTED_AWS_KEY_ID]", s)
+    s = re.sub(r"xox[abpsr]-[A-Za-z0-9-]{10,}", "[REDACTED_SLACK_TOKEN]", s)
+    return re.sub(r"eyJ[A-Za-z0-9_-]{10,2000}\.eyJ[A-Za-z0-9_-]{10,4000}\.[A-Za-z0-9_-]{10,2000}\b",
+                  "[REDACTED_JWT]", s)
+
+
+def defang_comment_openers(s):
+    """Not upstream's. Whatever the session wrote, an opener that survives the
+    strip (unclosed, or rebuilt from `&#60;!--` by the entity step) is escaped,
+    so no session-derived text in a comment this step posts can contain
+    `<!--` — and so none can carry a `claude-review` marker."""
+    return s.replace("<!--", "&lt;!--")
+
+
+def sanitize(s):
+    s = strip_html_comments(s)
+    s = strip_invisible_characters(s)
+    s = strip_markdown_image_alt_text(s)
+    s = strip_markdown_link_titles(s)
+    s = strip_hidden_attributes(s)
+    s = normalize_html_entities(s)
+    s = redact_github_tokens(s)
+    return defang_comment_openers(redact_secrets(s))
+
+
+# ---------------------------------------------------------------------------
+# 4. Anchors: the new-side lines the pinned diff covers
+
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def parse_hunks(diff_text):
+    """{path: set of new-side line numbers inside a hunk (context + added)}.
+    A deleted file has no new side; a binary file has no hunks. A `+++ ` line
+    is a header only before the file's first hunk (inside one it is an added
+    line that starts `++ `), and git ends it with a TAB when the name has a
+    space."""
+    hunks, path, line = {}, None, None
+    for raw in diff_text.splitlines():
+        if raw.startswith("diff --git "):
+            path, line = None, None
+        elif raw.startswith("+++ ") and line is None:
+            target = raw[4:].rstrip("\t")
+            path = None if target == "/dev/null" else (target[2:] if target.startswith("b/") else target)
+            if path is not None:
+                hunks.setdefault(path, set())
+            line = None
+        elif raw.startswith("@@ "):
+            m = HUNK.match(raw)
+            line = int(m.group(1)) if m else None
+        elif line is not None and path is not None:
+            if raw.startswith("\\"):
+                continue
+            if raw.startswith("+") or raw.startswith(" ") or raw == "":
+                hunks[path].add(line)
+                line += 1
+    return hunks
+
+
+def split_anchorable(findings, hunks):
+    anchorable, unanchorable = [], []
+    for f in findings:
+        if f["line"] >= 1 and f["line"] in hunks.get(f["file"], ()):
+            anchorable.append(f)
+        else:
+            unanchorable.append(dict(f, reason="line outside the reviewed diff"))
+    return anchorable, unanchorable
+
+
+# ---------------------------------------------------------------------------
+# 5. Posting
+
+def comment_body(f, run_id, n):
+    return f"**{f['summary']}**\n\n{f['failure_scenario']}\n\n" + MARKER_FINDING.format(run=run_id, n=n)
+
+
+def review_payload(findings, sha, run_id, what):
+    return {
+        "commit_id": sha,
+        "event": "COMMENT",
+        "body": f"**Claude review** of {what}: {len(findings)} inline finding(s); the status comment carries the summary.",
+        "comments": [
+            {"path": f["file"], "line": f["line"], "side": "RIGHT", "body": comment_body(f, run_id, n)}
+            for n, f in enumerate(findings, 1)
+        ],
+    }
+
+
+def gh(args, stdin=None):
+    p = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True)
+    return p.returncode, p.stdout, p.stderr
+
+
+def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
+    """Post as one review. On a 422 (GitHub refused an anchor) fall back to
+    one comment per finding, so a single bad anchor cannot take the others
+    down; any other failure (rate limit, 5xx, a timeout after the review was
+    created) posts nothing more, so nothing is posted twice. Returns
+    (posted, failed)."""
+    if not findings:
+        return [], []
+    payload = review_payload(findings, sha, run_id, what)
+    code, _, err = run(["api", "-X", "POST", f"repos/{repo}/pulls/{pr}/reviews", "--input", "-"], json.dumps(payload))
+    if code == 0:
+        return list(findings), []
+    if "HTTP 422" not in err:
+        print(f"::warning::The review could not be posted: {err.strip()[:300]}")
+        return [], [dict(f, reason=f"the review could not be posted ({sanitize(err.strip()[:120])})") for f in findings]
+    print(f"::warning::One review refused ({err.strip()[:300]}); posting the findings one by one.")
+    posted, failed = [], []
+    for n, f in enumerate(findings, 1):
+        single = {"commit_id": sha, "path": f["file"], "line": f["line"], "side": "RIGHT",
+                  "body": comment_body(f, run_id, n)}
+        code, _, err = run(["api", "-X", "POST", f"repos/{repo}/pulls/{pr}/comments", "--input", "-"], json.dumps(single))
+        if code == 0:
+            posted.append(f)
+        else:
+            failed.append(dict(f, reason=f"GitHub refused the anchor ({sanitize(err.strip()[:120])})"))
+    return posted, failed
+
+
+# ---------------------------------------------------------------------------
+# 6. The status comment
+
+def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, fallback, posted, unanchorable,
+                  prose, findings, conclusion):
+    out = []
+    if ok:
+        out += [f"**Claude review** of {what}", "",
+                f"Coverage certified: the session read the diff of all {total} changed file(s)."]
+        # Read by the next `/review delta` on this PR; an explicit `<sha>..`
+        # review writes no marker (its base may never have been reviewed).
+        if kind != "explicit":
+            out.append(MARKER_REVIEWED.format(sha=sha))
+    elif concluded:
+        out += [f"**Claude review incomplete** for {what}", "",
+                f"The session concluded but never read the diff of {len(unseen)} of {total} changed file(s), "
+                "so this review certifies nothing and a later `/review delta` will not skip these commits:"]
+        out += [f"- `{f}`" for f in unseen[:20]]
+        if len(unseen) > 20:
+            out.append(f"- … and {len(unseen) - 20} more")
+    else:
+        out += [f"**Claude review did not complete** for {what}", ""]
+        if has_record:
+            out.append(f"The session ended (conclusion `{conclusion or 'none'}`) without leaving a review. "
+                       "Its final message, if it left one, is below; the Claude step's log in the run has any error.")
+        else:
+            out.append("No session record was written: the review never started, or its step was killed before "
+                       "writing one. The failing step's log in the run has the error.")
+    if fallback:
+        out += ["", "`delta` had no certified review on this PR to start from, so this reviewed the whole PR."]
+    if unanchorable:
+        out += ["", "Not posted inline (the line is outside the reviewed diff, or posting failed):"]
+        out += [f"- `{sanitize(f['file'])}:{f['line']}` — **{f['summary']}** {f['failure_scenario']} _({f['reason']})_"
+                for f in unanchorable]
+    if prose:
+        out += ["", sanitize(prose)[:MAX_PROSE]]
+    body = "\n".join(out) + "\n"
+    details = ""
+    if findings:
+        details = "\n".join(["", "<details>", f"<summary>Findings as JSON ({len(findings)})</summary>", "", "```json",
+                             json.dumps([dict(f, file=sanitize(f["file"])) for f in findings], indent=2,
+                                        ensure_ascii=False), "```", "</details>"]) + "\n"
+    if len(body) + len(details) <= MAX_STATUS:
+        return body + details
+    # Too long: the JSON goes first (every finding is listed above it or
+    # posted inline), then the tail is cut. The marker sits in the head.
+    note = "\n_The findings JSON is omitted: it would take this comment past GitHub's size limit._\n" if findings else ""
+    if len(body) + len(note) > MAX_STATUS:
+        cut = "\n\n_… cut here: the rest would take this comment past GitHub's size limit._\n"
+        body = body[:MAX_STATUS - len(note) - len(cut)] + cut
+    return body + note
+
+
+# ---------------------------------------------------------------------------
+
+def main(argv=None, run=None):
+    run = run or gh  # resolved at call time so a test can inject a fake
+    ap = argparse.ArgumentParser(description=__doc__)
+    for name in ("exec-file", "expected", "diff", "repo", "pr", "sha", "base", "kind", "model", "effort",
+                 "conclusion", "run-url", "run-id", "status-out"):
+        ap.add_argument("--" + name, default="")
+    # Where the session's shell started: the checkout (the runner sets it).
+    ap.add_argument("--workspace", default=os.environ.get("GITHUB_WORKSPACE", ""))
+    ap.add_argument("--fallback", default="0")
+    ap.add_argument("--post", action="store_true", help="post the review and the status comment (else print them)")
+    a = ap.parse_args(argv)
+
+    messages = load_messages(a.exec_file)
+    result, used, _denials = session_record(messages)
+    has_record = bool(messages)
+    concluded = a.conclusion == "success"
+
+    try:
+        expected = [l for l in open(a.expected, encoding="utf-8").read().splitlines() if l] if a.expected else []
+    except OSError:
+        expected = []
+    total = len(expected)
+    seen = credited_headers(messages, a.workspace, a.pr)
+    unseen = [f for f in expected if f not in seen]
+    if total == 0:
+        unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]
+    ok = concluded and not unseen
+
+    findings, prose = extract_findings(result)
+    try:
+        diff_text = open(a.diff, encoding="utf-8", errors="replace").read() if a.diff else ""
+    except OSError:
+        diff_text = ""
+    anchorable, unanchorable = split_anchorable(findings, parse_hunks(diff_text))
+
+    if a.kind == "full":
+        reviewed = f"`{a.sha[:7]}` (the whole PR, from `{a.base[:7]}`)"
+    else:
+        reviewed = f"`{a.base[:7]}..{a.sha[:7]}` (the commits since `{a.base[:7]}`)"
+    what_short = f"{reviewed} · `{used or a.model}` · effort `{a.effort}`"
+
+    posted, failed = [], []
+    if a.post:
+        posted, failed = post_findings(anchorable, a.repo, a.pr, a.sha, a.run_id, what_short, run=run)
+    else:
+        posted = anchorable
+        print(json.dumps(review_payload(anchorable, a.sha, a.run_id, what_short), indent=2))
+    unanchorable += failed
+
+    found = f"{len(posted)} inline finding(s)"
+    if unanchorable:
+        found += f" · {len(unanchorable)} listed in the summary"
+    what = f"{what_short} · {found} · [run]({a.run_url})"
+
+    status = render_status(ok=ok, concluded=concluded, has_record=has_record, what=what, total=total, unseen=unseen,
+                           sha=a.sha, kind=a.kind, fallback=a.fallback == "1", posted=posted,
+                           unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion)
+    if a.status_out:
+        with open(a.status_out, "w", encoding="utf-8") as f:
+            f.write(status)
+    if a.post:
+        code, _, err = run(["pr", "comment", a.pr, "--repo", a.repo, "--body-file", a.status_out])
+        if code != 0:
+            print(f"::error::Could not post the status comment: {err.strip()[:300]}")
+            return 1
+    else:
+        print(status)
+    if not ok:
+        print(f"::error::Review not certified (conclusion='{a.conclusion}'; changed files {total}, unread: {len(unseen)}).")
+        return 1
+    return 0
+
+
+def guarded(argv, run=None):
+    """A crash here must still leave the per-head record: post a minimal
+    'did not complete' status before exiting red."""
+    run = run or gh
+    try:
+        return main(argv, run=run)
+    except Exception as e:  # noqa: BLE001 — the record matters more than the cause
+        print(f"::error::The Report step failed: {type(e).__name__}: {e}")
+        args = list(argv if argv is not None else sys.argv[1:])
+        opt = lambda k: args[args.index(k) + 1] if k in args and args.index(k) + 1 < len(args) else ""
+        if "--post" in args and opt("--repo") and opt("--pr"):
+            body = (f"**Claude review did not complete** for `{opt('--sha')[:7]}` · [run]({opt('--run-url')})\n\n"
+                    f"The Report step failed ({type(e).__name__}), so nothing was posted or certified; "
+                    "the step's log in the run has the error.\n")
+            run(["pr", "comment", opt("--pr"), "--repo", opt("--repo"), "--body", body])
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(guarded(None))

@@ -187,23 +187,42 @@ links here rather than carrying the detail inline.
   that a head was reviewed. Every review reads a pinned diff, `git diff
   <base>..<sha>` in its own checkout (a whole-PR review's base is the merge
   base GitHub computes for the PR), never the PR's live diff. The skill
-  posts inline only to a PR target, and a range is not one to it, so the
-  system prompt names the PR the range belongs to and pins each comment to
-  the reviewed sha; findings it prints instead are counted in the status
-  comment's header beside the inline ones. A review is
-  green only when its coverage is CERTIFIED from the session's own
+  posts inline only when IT judges the target a PR, and a pinned range is
+  not one to it (8 of 22 runs posted with the system prompt naming the PR,
+  2026-10-08/09), so the session prints its findings and the Report step
+  (`tools/review/report.py`, fetched from the default branch, never run from
+  the PR's checkout — the step holds the job token) posts every finding
+  anchored inside the pinned diff as ONE review pinned to the reviewed sha,
+  sanitized as the action's inline tool would, each ending in a hidden
+  `<!-- claude-review finding=<run>/<n> -->` marker; findings it cannot
+  anchor are listed in the status comment, whose header counts both. No
+  session-derived text it posts, a finding's `file` included, can contain
+  `<!--` (comments stripped to a fixed point, a surviving opener escaped), so
+  the session cannot forge the `reviewed=` marker a `delta` starts from. A
+  review is green only when its coverage is CERTIFIED from the session's own
   transcript: the Report step lists the changed files itself and requires
   each one's `diff --git` header in the output of a diff command the session
-  ran (or its Read of the exact file the CLI saved that output to) — a header
-  in any other file does not count, since a PR can carry fake ones. Anything
-  less is red and names the files never read. The default model is `claude-opus-5-5`, pinned
+  ran (a chained command when it starts with a diff, as before, or when every
+  segment is a diff, a header-free listing or a bare `echo` — `cat
+  planted.patch && git diff …` credits nothing; `git diff … && cat
+  planted.patch` still does until the workflow writes the per-file diffs
+  itself, the next step; nothing counts from a `cd`/`pushd`/`popd` on until
+  a call starts `cd <workspace> &&` (the agents' habit, which puts the shell
+  back in the checkout), nor a `git -C`, because a PR can commit a bare
+  repository whose diff prints any header, nor a `gh pr diff` of anything
+  but this PR by number, since any fork can open a PR whose diff it chose)
+  or its
+  Read of the exact file the CLI saved that output to — a header in any
+  other file does not count, since a PR can carry fake ones. Anything less
+  is red and names the files never read. The default model is `claude-opus-5-5`, pinned
   rather than the `opus` alias: the alias resolves on the CLI the action pin
   bundles, so a pin bump would move it silently. The repo variable
   `CLAUDE_REVIEW_MODEL` moves the default without a PR; per request, any
   alias or `claude-…` ID runs the whole review, subagents included.
   **`/review delta`** reviews only the commits since the PR's last completed
   review — a fix round — so settled findings on unchanged lines are not
-  raised again; `/review <sha>..` takes an explicit base. The base must be an
+  raised again; with no completed review yet it reviews the whole PR and the
+  status comment says so; `/review <sha>..` takes an explicit base. The base must be an
   ancestor of the head and a commit of the PR (a rebase or force-push is
   refused with a pointer to a whole-PR review); `delta` reads it from the
   `<!-- claude-review reviewed=<sha> -->` marker the Report step writes on a
