@@ -21,10 +21,12 @@ The review workflow itself (trigger, posture, certification) is in
 commit the work; fix the range by sha (the last push for a fix round; the
 whole PR against `origin/main` before the first push or after main was merged
 in); `/code-review medium --fix <base>...HEAD` as the fixer; read the fixer's
-diff hunk by hunk and revert anything polish-only or over-reaching; the gate
-(`scripts/gate.sh fast`, or the affected crate or panoptest suites); then a
-fresh read-only pre-check subagent with the severity floor and ONE rule-level
-lens. At most two loops; a MAJOR stops the loop and goes to the operator.
+diff hunk by hunk, new files included, and revert anything polish-only or
+over-reaching; the gate (`scripts/gate.sh fast`, or the affected crate or
+panoptest suites); then a fresh read-only pre-check subagent with the
+severity floor and ONE rule-level lens. Only an answer of exactly `CLEAN` is
+a clean round; an empty or malformed one is void. A MAJOR stops the loop and
+goes to the operator; minors are fixed and committed before round 2.
 
 **Why `medium` wherever findings are applied or posted.** The CLI's recipes
 (read from the pinned binary, 2.1.293): `low` targets min(files changed, 4)
@@ -41,8 +43,13 @@ width, comment polish and restatements of settled findings are not findings;
 an empty list is a valid result. A super-minor is dropped, not fixed and not
 tracked.
 
-**The cap.** The first pass plus ONE `delta`; a further `delta` only when that
-one found a MAJOR. Past the cap, the local pre-check replaces review. A
+**The caps are soft, for a MAJOR only** (operator, 2026-10-09). Locally: two
+loops by default; a further round needs a named reason — a MAJOR, including
+one a fix introduced — and the operator's go-ahead. On the PR: the first
+pass plus ONE `delta`; a further `delta` needs a MAJOR from the last review
+(or one a fix introduced), written as the reason in the `/review` request
+comment. Never for minors or polish. Past the cap, the local pre-check
+replaces review. A
 `delta` after an "incomplete" run fails: first read that run's commands (a
 compound `git show … && git diff …` or a path-limited diff is a false
 incomplete, and its findings stand), then re-run the whole PR.

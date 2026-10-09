@@ -50,11 +50,13 @@ false):
   a **ruling line** for the operator — `MAJOR <path:line>: <finding> — skipped
   because <reason>` — never an edit you improvise.
 
-**2. Read the fixer's diff.** `git diff` (the fixer's edits), hunk by hunk.
-Revert, with Edit, every hunk that is polish-only or reaches past the finding
-it answers. Keep a one-line note per hunk: kept / reverted and why. Then
-`git add -u` (tracked files only: `-A` would sweep scratch files in); the
-kept hunks stay staged until step 5.
+**2. Read the fixer's diff.** `git diff` (the fixer's edits), hunk by hunk,
+and every file in `git status --porcelain` marked `??` that the fixer created
+(`git diff` never shows a new file). Revert, with Edit, every hunk that is
+polish-only or reaches past the finding it answers; delete a new file you do
+not keep. Keep a one-line note per hunk and file: kept / reverted and why.
+Then `git add -u` plus `git add <path>` for each kept new file, by name
+(`-A` would sweep scratch files in); the kept hunks stay staged until step 5.
 
 **3. Gate.** `scripts/gate.sh fast`, or the affected crate's full nextest run
 for a Rust change (never `--lib` alone); for tools and docs, the affected
@@ -70,12 +72,17 @@ command (the round's commits plus the kept fixer hunks, sha spelled out) and
 exactly ONE lens. The lens is `$ARGUMENTS` when given; otherwise
 write one yourself for this change (the rule most at risk: an operator rule,
 a CLAUDE.md invariant or a memory rule) and name it in the report.
-- Empty result → the round is clean.
+- The answer is exactly `CLEAN` → the round is clean.
+- An empty, cut-off or malformed answer (no `CLEAN`, no finding blocks) →
+  the round is VOID, not clean: run the pre-check again, never push on it.
 - A MAJOR → STOP. The loop ends; the finding goes to the operator.
-- Minors at or above the floor → fix them and stage the fixes (`git add -u`)
-  so round 2's `git diff` is again only the fixer's edits, then back to step
-  1 for round 2.
-  After round 2, whatever remains goes to the operator; there is no round 3.
+- Minors at or above the floor → fix them, then commit the round's kept
+  hunks and these fixes (message shown to the operator first) so HEAD moves
+  and round 2's fixer and pre-check read them; back to step 1 for round 2.
+- The cap is soft, for a MAJOR only: two loops by default. A further round
+  needs a named reason — a MAJOR, including one a fix introduced — and the
+  operator's go-ahead (a MAJOR already stops the loop and goes to them).
+  Never for minors or polish; the report names the reason.
 
 **5. Report**, in a few lines: the range, the fixer's findings (applied /
 kept / reverted / skipped), the gate result, the pre-check verdict and its
@@ -106,10 +113,12 @@ own rules.
     `report.py`'s markers needs `--legacy`, which checks nothing — say so.
 - Replies post under the operator's account: only on the PR this session was
   asked to work on, never as a backfill (#565, #566).
-- Cap: the first pass + ONE `delta` (`/review delta medium`); a further `delta`
-  only when that one found a MAJOR. Past the cap this round's pre-check
-  replaces review. A `delta` after an "incomplete" run fails: check that run's
-  commands first (a compound `git show … && git diff …` or a path-limited diff
-  is a false incomplete), then re-run the whole PR.
+- Cap: the first pass + ONE `delta` (`/review delta medium`). Soft for a
+  MAJOR only: a further `delta` needs a MAJOR from the last review, or one a
+  fix introduced, written as the reason in the `/review` request comment.
+  Past the cap this round's pre-check replaces review. A `delta` after an
+  "incomplete" run fails: check that run's commands first (a compound
+  `git show … && git diff …` or a path-limited diff is a false incomplete),
+  then re-run the whole PR.
 - `tools/review/yield.sh <pr>` prints the PR's rounds for its body or a yield
   file.
