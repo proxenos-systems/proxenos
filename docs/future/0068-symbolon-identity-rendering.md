@@ -2,12 +2,13 @@
 
 > **Status:** Open
 > **Kind:** deferred-feature
-> **Blocking:** Not blocking. Operator-stated pre-release UX intent
-> (2026-08-11, session F — recorded beside the key-binding
-> confirmation-words landing at `5d9979f`): extend the brand mark into a
-> functional identity rendering. Natural vehicles: an app Fleet-pane
-> increment for the seat half, the next phone increment for the ceremony
-> half; the derivation vectors cut with whichever lands first.
+> **Blocking:** **Track ux-desktop (T4)**, and ux-phone (T3) pass 2, of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06). Operator-stated pre-release UX intent (2026-08-11, session F —
+> recorded beside the key-binding confirmation-words landing at `5d9979f`):
+> extend the brand mark into a functional identity rendering. Natural vehicles:
+> an app Fleet-pane increment for the seat half, the next phone increment for
+> the ceremony half; the derivation vectors cut with whichever lands first.
 
 The Proxenos mark is already a symbolon — `app/src/lib/Symbolon.svelte`, a
 split token whose halves key together, with a STATIC tooth pattern at the

@@ -3,10 +3,12 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking. A zombie holds a PID-table slot and nothing else, and every zombie goes
-> when the sandbox does. It bites a long-lived sandbox whose agent spawns and kills process groups all
-> day (a daily Hermes sandbox, a multi-hour sweep), and any tool that reads "the pid still answers
-> `kill(pid, 0)`" as "still running".
+> **Blocking:** **Track linux-parity (T7)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). A zombie holds a
+> PID-table slot and nothing else, and every zombie goes when the sandbox does.
+> It bites a long-lived sandbox whose agent spawns and kills process groups all
+> day (a daily Hermes sandbox, a multi-hour sweep), and any tool that reads "the
+> pid still answers `kill(pid, 0)`" as "still running".
 > **Trigger:** the next change to `proxenos-agent-entrypoint`'s init path, or a sandbox that runs for
 > days.
 > **Related:** `docs/prds/gortyn/results/hermes-daily.md` §S3 (where it surfaced);

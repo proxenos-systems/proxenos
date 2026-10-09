@@ -3,9 +3,12 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** Not blocking a release. It ends any long agent run that spans a model restart on the
-> serving seat: the client sees a permanent-looking 404 for what is a transient outage, a harness that
-> retries 5xx (Hermes does) gives up, and proxd logs nothing. Measured once, and it cost a 2-hour run.
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> not blocking a release, but it ends any long agent run that spans a model
+> restart on the serving seat: the client sees a permanent-looking 404 for what
+> is a transient outage, a harness that retries 5xx (Hermes does) gives up, and
+> proxd logs nothing. Measured once, and it cost a 2-hour run.
 > **Trigger:** the next change to the endpoint's error mapping or to routing's resolution, or the next
 > model update on a seat that serves a long-running harness.
 > **Related:** `docs/prds/gortyn/results/hermes-daily.md` §S4 event 5 (where it was measured);

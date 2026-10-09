@@ -2,7 +2,9 @@
 
 > **Status:** Open
 > **Kind:** deferred-refinement
-> **Blocking:** Nothing ships on it. R39's fix is in and evidenced from both
+> **Blocking:** **Track windows-parity (T6, gortyn/phase-8)** of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06). Nothing ships on it. R39's fix is in and evidenced from both
 > ends; this is the acceptance clause that turns "the DACL excludes Everyone"
 > into "another account is actually refused".
 > **First flagged:** repo-correctness hardening M12 (2026-08-19) — named in

@@ -3,15 +3,16 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking. The container-tier profile's module doc says
-> `unshare` and `setns` are denied as "namespace manipulation". But `clone`
-> is allow-listed with no argument filter, so `clone(CLONE_NEWUSER | …)`
-> reaches the same surface `unshare` would. The in-guest filter works the
-> same way. `clone3`'s namespace-flag surface was deliberately closed with
-> `ENOSYS`; `clone`'s was not. In the rootless container tier this lets a
-> workload create nested user namespaces. That widens the kernel attack
-> surface available to it, and the widely used default profiles filter it
-> out.
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The
+> container-tier profile's module doc says `unshare` and `setns` are denied as
+> "namespace manipulation". But `clone` is allow-listed with no argument filter,
+> so `clone(CLONE_NEWUSER | …)` reaches the same surface `unshare` would. The
+> in-guest filter works the same way. `clone3`'s namespace-flag surface was
+> deliberately closed with `ENOSYS`; `clone`'s was not. In the rootless
+> container tier this lets a workload create nested user namespaces. That widens
+> the kernel attack surface available to it, and the widely used default
+> profiles filter it out.
 > **Note:** Recorded 2026-09-28 from a security review of the sandbox and
 > egress surfaces, run alongside that month's landscape review
 > (`docs/architecture/landscape.md`). Severity is `minor` because a nested

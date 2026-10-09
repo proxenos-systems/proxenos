@@ -3,14 +3,15 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** low
-> **Blocking:** Not blocking. Two builds of one commit on one machine give the
-> same `vmlinux` but different `rootdisk.ext4` bytes, so the guest archive's
-> sha changes on every build. Since 2026-10-01 every Linux proxd bundle
-> embeds the guest CI builds for that commit. So every bundle carries a new
-> archive sha, and a seat re-unpacks ~540 MB into
+> **Blocking:** **Track release-engineering (T9)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Two builds of one
+> commit on one machine give the same `vmlinux` but different `rootdisk.ext4`
+> bytes, so the guest archive's sha changes on every build. Since 2026-10-01
+> every Linux proxd bundle embeds the guest CI builds for that commit. So every
+> bundle carries a new archive sha, and a seat re-unpacks ~540 MB into
 > `<state_dir>/firecracker-guest/` on every update, even when nothing in the
-> guest changed. It also means no CI-built rootdisk can be compared with a
-> doc baseline. Measured on Odin: the ONE file that differs is the
+> guest changed. It also means no CI-built rootdisk can be compared with a doc
+> baseline. Measured on Odin: the ONE file that differs is the
 > `proxenos-agent-entrypoint` binary itself. File timestamps are already
 > normalized, so they are not the cause. Why the entrypoint compile varies has
 > not been found.

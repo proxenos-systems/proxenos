@@ -2,18 +2,19 @@
 
 > **Status:** Open
 > **Kind:** deferred-refinement
-> **Blocking:** Not blocking. Launching a seeded Claude Code recipe on the
-> container tier or on macOS AVF takes TWO host folders every time — the
-> `workspace` the harness works on and the `harness` folder that becomes its
-> `HOME` — and the app's Recipes pane forgets both between launches
-> (`launchPaths` resets per launch dialog). The two usually sit next to each
-> other, so picking both is repetitive, and the operator has already tried
-> to remove the second one once. The earlier single-folder change
+> **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Launching a
+> seeded Claude Code recipe on the container tier or on macOS AVF takes TWO host
+> folders every time — the `workspace` the harness works on and the `harness`
+> folder that becomes its `HOME` — and the app's Recipes pane forgets both
+> between launches (`launchPaths` resets per launch dialog). The two usually sit
+> next to each other, so picking both is repetitive, and the operator has
+> already tried to remove the second one once. The earlier single-folder change
 > (byzantion/9.5 and 9.10) covered only the Linux Firecracker and Windows HCS
 > tiers, which is why the container tier looked like a regression when the
-> gortyn/4.6 Checkpoint driver hit the refusal (fixed in the tool,
-> `e63e1df6`). This item is the input for PLANNING the single-folder launch;
-> it chooses nothing.
+> gortyn/4.6 Checkpoint driver hit the refusal (fixed in the tool, `e63e1df6`).
+> This item is the input for PLANNING the single-folder launch; it chooses
+> nothing.
 > **Trigger:** the next app-side work on the Recipes pane or on
 > `recipe launch`; or a plan whose operator flow launches recipes often (the
 > dogfood loop, a new seeded harness).

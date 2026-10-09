@@ -2,14 +2,16 @@
 
 > **Status:** Open
 > **Kind:** limitation
-> **Blocking:** Not blocking; it costs only log attribution, on a Windows seat
-> that sleeps. proxd's `host_resumed` line
+> **Blocking:** **Track windows-parity (T6, gortyn/phase-8)** of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06). Was recorded as not blocking; it costs only log attribution, on a
+> Windows seat that sleeps. proxd's `host_resumed` line
 > (`crates/proxenos-daemon/src/host_clock.rs`) detects a suspend as wall-clock
-> time the monotonic clock did not see. std's `Instant` is `CLOCK_UPTIME_RAW`
-> on Apple and `CLOCK_MONOTONIC` on Linux, and neither counts sleep. On
-> Windows it is `QueryPerformanceCounter`, which is reported to count sleep and
-> hibernate. If so, the gap stays near zero and a Windows seat never logs the
-> line, so the relay and peer resets after its wake stay unattributed.
+> time the monotonic clock did not see. std's `Instant` is `CLOCK_UPTIME_RAW` on
+> Apple and `CLOCK_MONOTONIC` on Linux, and neither counts sleep. On Windows it
+> is `QueryPerformanceCounter`, which is reported to count sleep and hibernate.
+> If so, the gap stays near zero and a Windows seat never logs the line, so the
+> relay and peer resets after its wake stay unattributed.
 > **Trigger:** a Windows laptop seat, or a Windows seat whose resets need
 > attributing.
 > **Related:** `tools/selfhost/README.md` §A laptop seat and sleep,

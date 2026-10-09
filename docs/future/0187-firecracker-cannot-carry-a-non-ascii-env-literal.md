@@ -2,13 +2,14 @@
 
 > **Status:** Open
 > **Kind:** limitation
-> **Blocking:** Not blocking. R24 admits a literal env value that both
-> command-line readers take whole, including non-ASCII text (`José`,
-> `日本語`), and AVF and HCS carry it. Firecracker's command-line loader
-> (linux-loader's `Cmdline`, v0.13.2 in Firecracker v1.16.x) accepts only
-> printable ASCII. So `guest_env_literals` refuses a non-ASCII literal on
-> Firecracker, typed, at create, rather than letting the VMM fail later. Such a
-> value can ride a credential or a file instead.
+> **Blocking:** **Track linux-parity (T7)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). R24 admits a
+> literal env value that both command-line readers take whole, including
+> non-ASCII text (`José`, `日本語`), and AVF and HCS carry it. Firecracker's
+> command-line loader (linux-loader's `Cmdline`, v0.13.2 in Firecracker v1.16.x)
+> accepts only printable ASCII. So `guest_env_literals` refuses a non-ASCII
+> literal on Firecracker, typed, at create, rather than letting the VMM fail
+> later. Such a value can ride a credential or a file instead.
 > **First flagged:** PR #468's Codex review (2026-10-01, Q2). The operator ruled
 > the early refusal into that PR and a Unicode-capable delivery out of it.
 > **Owner:** founder.

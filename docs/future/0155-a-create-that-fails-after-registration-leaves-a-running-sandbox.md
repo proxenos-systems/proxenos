@@ -3,17 +3,18 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking. Every backend's `create` registers the
-> sandbox's egress entry and starts its supervisor (in either order) BEFORE
-> the fallible `sandbox.created` audit append, and on that append's error
-> returns `Err` with no unregister and no teardown: the sandbox keeps running, its
-> `sandboxes` row stays active, no `sandbox.created` row exists, and the
-> caller never learns its id. Since gortyn/5.3 (its security review's U2)
-> `recipe_launch` revokes its pre-issues on a failed create, so a recipe
-> launch's orphan holds no live `NetworkPolicy` or `SshDial`; a raw create's
-> orphan still holds the caller's. A persistent audit fault fails closed
-> anyway (every capability check appends first); only a transient one opens
-> the gap.
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Every backend's
+> `create` registers the sandbox's egress entry and starts its supervisor (in
+> either order) BEFORE the fallible `sandbox.created` audit append, and on that
+> append's error returns `Err` with no unregister and no teardown: the sandbox
+> keeps running, its `sandboxes` row stays active, no `sandbox.created` row
+> exists, and the caller never learns its id. Since gortyn/5.3 (its security
+> review's U2) `recipe_launch` revokes its pre-issues on a failed create, so a
+> recipe launch's orphan holds no live `NetworkPolicy` or `SshDial`; a raw
+> create's orphan still holds the caller's. A persistent audit fault fails
+> closed anyway (every capability check appends first); only a transient one
+> opens the gap.
 > **Trigger:** a create-path atomicity pass, or a report of an unlisted
 > running sandbox after an audit-store fault.
 > **Related:** [future/0073](0073-session-bound-network-policy-outlives-nothing.md),

@@ -2,7 +2,9 @@
 
 > **Status:** Open
 > **Kind:** design-input
-> **Blocking:** Not blocking — post-B4 (the epoch-18 transition, ADR 0030),
+> **Blocking:** **Track ux-phone (T3, pass 2)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-08). Was recorded as
+> not blocking — post-B4 (the epoch-18 transition, ADR 0030),
 > baseline loss WITHOUT root loss costs a full fleet re-enrollment: the
 > deliberate d9 identity-reset path (new UUIDs, every grant re-issued),
 > with no trust-the-composer shortcut. Today's mitigation is the runbook's

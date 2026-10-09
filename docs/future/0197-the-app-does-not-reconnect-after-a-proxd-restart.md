@@ -3,10 +3,12 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking. After a proxd restart the app's panes fail with "Broken pipe (os error
-> 32)" and render empty ("No recipes", "Nothing running") while the sidebar reads "connected", until
-> the operator reconnects in Settings or restarts the app. Nothing records it: the app's log file is
-> empty.
+> **Blocking:** **Gate BETA** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). After a proxd
+> restart the app's panes fail with "Broken pipe (os error 32)" and render empty
+> ("No recipes", "Nothing running") while the sidebar reads "connected", until
+> the operator reconnects in Settings or restarts the app. Nothing records it:
+> the app's log file is empty.
 > **Trigger:** the next app-side change to `daemon.rs`, or a proxd update rolled to a seat while the app
 > is open.
 > **Related:** `docs/prds/gortyn/results/hermes-daily.md` §S1b ("the app keeps a dead daemon session")

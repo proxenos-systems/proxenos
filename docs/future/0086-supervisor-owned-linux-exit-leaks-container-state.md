@@ -3,9 +3,10 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** low
-> **Blocking:** Nothing. Disk and an empty cgroup directory, per
-> supervisor-observed exit, on the container tier only. Nothing incorrect is
-> recorded and no sandbox stays reachable.
+> **Blocking:** **Track linux-parity (T7)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The cost is disk
+> and an empty cgroup directory, per supervisor-observed exit, on the container
+> tier only. Nothing incorrect is recorded and no sandbox stays reachable.
 > **First flagged:** repo-correctness hardening, the pre-merge review round
 > (2026-08-20), while checking the `ExitGate` invariant text against the code.
 > **Owner:** founder

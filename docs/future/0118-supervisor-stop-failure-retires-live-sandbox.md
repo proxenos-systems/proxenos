@@ -3,7 +3,12 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** medium
-> **Blocking:** Not the sandbox exit-path batch: this is pre-existing supervisor behavior. A failed wall-clock stop can retire the active entry and record terminal state while the sandbox is still running, leaving no ordinary lifecycle handle for a retry.
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). It did not block
+> the sandbox exit-path batch: this is pre-existing supervisor behavior. A
+> failed wall-clock stop can retire the active entry and record terminal state
+> while the sandbox is still running, leaving no ordinary lifecycle handle for a
+> retry.
 > **First flagged:** PR #331 independent review, Q5 (2026-09-17); deferred explicitly during confirmation of the exit-path fixes.
 > **Owner:** founder
 
