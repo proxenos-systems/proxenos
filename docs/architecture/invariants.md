@@ -3604,9 +3604,9 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   line `> **Status:** <Draft|Proposed|Accepted|Superseded|Deprecated>` as a bare
   single token; `> **Date:** YYYY-MM-DD` bare; `> **Superseded-by:** ADR NNNN`
   required iff Superseded — is enforced by `node tools/tracker/tracker.mjs lint`
-  (the `docs-tracker` CI job). The corpus README index tables are **generated
+  (the `docs-tracker` CI job). The corpus README indexes are **generated
   regions** (`tracker:index:begin/end` markers, written by `tracker.mjs index`)
-  — edit the docs and regenerate, never hand-edit the table; the per-file header
+  — edit the docs and regenerate, never hand-edit the index; the per-file header
   is authoritative and the index can no longer drift. The docs are the source of
   truth: the GitHub-issue mirror is one-way (manual issue edits are reverted by
   the sync). `docs/future/` is in scope since its normalization (`# future/NNNN
