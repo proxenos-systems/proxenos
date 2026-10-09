@@ -53,7 +53,8 @@ false):
 **2. Read the fixer's diff.** `git diff` (the fixer's edits), hunk by hunk.
 Revert, with Edit, every hunk that is polish-only or reaches past the finding
 it answers. Keep a one-line note per hunk: kept / reverted and why. Then
-`git add -A`; the kept hunks stay staged until step 5.
+`git add -u` (tracked files only: `-A` would sweep scratch files in); the
+kept hunks stay staged until step 5.
 
 **3. Gate.** `scripts/gate.sh fast`, or the affected crate's full nextest run
 for a Rust change (never `--lib` alone); for tools and docs, the affected
@@ -71,7 +72,9 @@ write one yourself for this change (the rule most at risk: an operator rule,
 a CLAUDE.md invariant or a memory rule) and name it in the report.
 - Empty result → the round is clean.
 - A MAJOR → STOP. The loop ends; the finding goes to the operator.
-- Minors at or above the floor → fix them, then back to step 1 for round 2.
+- Minors at or above the floor → fix them and stage the fixes (`git add -u`)
+  so round 2's `git diff` is again only the fixer's edits, then back to step
+  1 for round 2.
   After round 2, whatever remains goes to the operator; there is no round 3.
 
 **5. Report**, in a few lines: the range, the fixer's findings (applied /

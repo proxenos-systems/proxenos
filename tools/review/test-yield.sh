@@ -10,9 +10,10 @@
 # model or effort), read across two pages; what is not a run is left out (the
 # `/review help` reply, a human quoting a status line, a bot comment that is
 # not a status); marked threads are counted per run (replied, resolved), a
-# run without them shows `-`, and a pre-marker thread counts for no run; the
-# per-PR rounds table, a PR with no runs included; a failed comment or thread
-# read prints no table; usage errors. Registered in panoptest.toml.
+# run without them shows `-`, and a pre-marker thread or a human's thread
+# quoting a marker counts for no run; the per-PR rounds table, a PR with no
+# runs included; a failed comment or thread read prints no table; usage
+# errors. Registered in panoptest.toml.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -81,12 +82,12 @@ comment() {
   jq --arg who "$4" --arg at "$5" --arg body "$(printf '%b' "$6")" '. + [{user: {login: $who}, created_at: $at, body: $body}]' \
     "$f" >"$f.new" && mv "$f.new" "$f"
 }
-# thread <scenario> <pr> <marker run/n|-> <comment count> <resolved>
+# thread <scenario> <pr> <marker run/n|-> <comment count> <resolved> [author]
 thread() {
   local body="**A finding**"
   [ "$3" = - ] || body="$body"$'\n\n'"<!-- claude-review finding=$3 -->"
-  jq -n --arg body "$body" --argjson n "$4" --argjson res "$5" \
-    '{isResolved: $res, comments: {totalCount: $n, nodes: [{body: $body}]}}' >>"$tmp/$1/threads.$2"
+  jq -n --arg body "$body" --argjson n "$4" --argjson res "$5" --arg who "${6:-github-actions}" \
+    '{isResolved: $res, comments: {totalCount: $n, nodes: [{body: $body, author: {login: $who}}]}}' >>"$tmp/$1/threads.$2"
 }
 B='github-actions[bot]'
 U='https://github.com/o/r/actions/runs'
@@ -107,6 +108,7 @@ thread shapes 1 11/2 2 false
 thread shapes 1 11/3 1 false
 thread shapes 1 13/1 1 true
 thread shapes 1 - 3 true
+thread shapes 1 11/9 2 true someone
 row shapes 0 '1' \
   '| PR | run | when (UTC) | kind | reviewed | model | effort | state | inline | listed | marked threads | replied | resolved |' \
   '| #1 | 11 | 2026-10-09 05:00Z | whole PR | `aaaaaaa` | claude-opus-5-5 | medium | certified | 3 | 1 | 3 | 2 | 1 |' \

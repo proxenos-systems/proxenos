@@ -44,10 +44,12 @@ for pr in "$@"; do
   threads=$(gh api graphql -F owner='{owner}' -F name='{repo}' -F pr="$pr" -f query='
     query($owner: String!, $name: String!, $pr: Int!) {
       repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
-        reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { totalCount nodes { body } } } } } } }')
-  out=$(jq -rn --arg pr "$pr" --argjson threads "$threads" --slurpfile pages <(printf '%s' "$comments") '
+        reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { totalCount nodes { body author { login } } } } } } } }')
+  # Both through files, not argv: one argument over 128 KiB fails on Linux.
+  out=$(jq -rn --arg pr "$pr" --slurpfile t <(printf '%s' "$threads") --slurpfile pages <(printf '%s' "$comments") '
     def field(re): (capture(re) | .v) // "-";
-    ([ $threads.data.repository.pullRequest.reviewThreads.nodes[]
+    ([ $t[0].data.repository.pullRequest.reviewThreads.nodes[]
+       | select((.comments.nodes[0].author.login // "") | startswith("github-actions"))
        | (.comments.nodes[0].body | capture("<!-- claude-review finding=(?<run>[0-9]+)/[0-9]+ -->") | .run) as $run
        | {run: $run, replied: (.comments.totalCount > 1), resolved: .isResolved} ]
      | group_by(.run) | map({key: .[0].run, value: .}) | from_entries) as $marked
