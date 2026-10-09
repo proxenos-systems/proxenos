@@ -252,6 +252,11 @@ jobs:
       - name: Reset tree, preserving ignored build caches (self-hosted)
         if: runner.environment == 'self-hosted'
         run: git clean -ffd && git reset --hard HEAD
+      - name: Pull Docker Hub images through the GHCR mirror (hosted)
+        # podman tries the digest-pinned copies on ghcr.io first and falls back
+        # to Docker Hub (scripts/ci-registry-mirror.sh says why).
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci-registry-mirror.sh
       - name: Rust toolchain (rust-toolchain.toml)
         # rust-toolchain.toml is the single declared toolchain input: channel,
         # components AND targets. The musl std that proxenos-sandbox's build.rs
@@ -1081,6 +1086,11 @@ jobs:
       - name: Reset tree, preserving ignored build caches (self-hosted)
         if: runner.environment == 'self-hosted'
         run: git clean -ffd && git reset --hard HEAD
+      - name: Pull Docker Hub images through the GHCR mirror (hosted)
+        # podman tries the digest-pinned copies on ghcr.io first and falls back
+        # to Docker Hub (scripts/ci-registry-mirror.sh says why).
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci-registry-mirror.sh
       # Cache/bun/apt/protoc/nextest setup is hosted-only from here: the
       # self-hosted path gets all of it from the CI container image
       # (scripts/ci-app-image/Containerfile) + the persistent /root mount. The
@@ -1258,6 +1268,11 @@ jobs:
       - name: Reset tree, preserving ignored build caches (self-hosted)
         if: runner.environment == 'self-hosted'
         run: git clean -ffd && git reset --hard HEAD
+      - name: Pull Docker Hub images through the GHCR mirror (hosted)
+        # podman tries the digest-pinned copies on ghcr.io first and falls back
+        # to Docker Hub (scripts/ci-registry-mirror.sh says why).
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci-registry-mirror.sh
       # Cache/bun/apt/protoc/nextest setup is hosted-only from here: the
       # self-hosted path gets all of it from the CI container image
       # (scripts/ci-app-image/Containerfile) + the persistent /root mount. The
@@ -1437,6 +1452,11 @@ jobs:
       FCGUEST_VMLINUX_SHA256: d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Pull Docker Hub images through the GHCR mirror (hosted)
+        # podman tries the digest-pinned copies on ghcr.io first and falls back
+        # to Docker Hub (scripts/ci-registry-mirror.sh says why).
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci-registry-mirror.sh
       - name: Restore the kernel cache (vmlinux)
         # The kernel's true inputs all live in two files: build-kernel.sh
         # holds the version default, the tarball sha256, the digest-pinned
@@ -1920,6 +1940,11 @@ jobs:
       WINGUEST_BZIMAGE_SHA256: e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Pull Docker Hub images through the GHCR mirror (hosted)
+        # podman tries the digest-pinned copies on ghcr.io first and falls back
+        # to Docker Hub (scripts/ci-registry-mirror.sh says why).
+        if: runner.environment == 'github-hosted'
+        run: scripts/ci-registry-mirror.sh
       - name: Restore the kernel cache (bzImage)
         # ~17 of this job's ~20 minutes rebuild linux-6.6.87 from source,
         # and build-kernel.sh is the kernel's ONLY in-repo input (the

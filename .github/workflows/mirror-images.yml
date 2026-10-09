@@ -1,0 +1,92 @@
+name: mirror-images
+
+# Copy the digest-pinned Docker Hub base images to ghcr.io/proxenos-systems/
+# mirror, where scripts/ci-registry-mirror.sh points podman first.
+#
+# Docker Hub limits anonymous pulls per IP, GitHub-hosted runners share their
+# IPs, and the registry has outages of its own: on 2026-10-09
+# guest-image-firecracker failed four times in 15 minutes on its node base
+# image (two rate limits, two token-endpoint 504s). The mirror takes Docker
+# Hub out of the build path without touching a Containerfile: every FROM is
+# pinned by digest, the copies keep those digests, and podman falls back to
+# Docker Hub whenever the mirror lacks one.
+#
+# When it runs:
+#   - on a main push that changes a Containerfile (a digest bump, usually from
+#     Dependabot), so the new digest is mirrored as it merges. Until then that
+#     PR's own builds fall back to Docker Hub, as every build did before this.
+#   - weekly, a no-op unless something was missed (a present digest is skipped
+#     without touching Docker Hub).
+#   - by hand, to seed the mirror or after a failure.
+#
+# The mirror packages are PUBLIC on purpose: they are byte-identical copies of
+# public Docker Official / vendor images, a public package needs no login in
+# the consuming jobs, and it does not count against the org's package storage
+# (--all copies every platform an index lists). A package GitHub creates is
+# private, so after the first run each one is made public once by hand in its
+# package settings. Until it is, the consuming jobs' lookups fail and fall
+# back to Docker Hub with every build still green, which is why the script
+# ends by pulling each digest anonymously and fails this workflow, naming the
+# package, while any one is not public.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'assets/*/Containerfile'
+      - 'scripts/ci-app-image/Containerfile'
+      - 'assets/*/build-kernel.sh'
+      - 'scripts/mirror-images.sh'
+      - '.github/workflows/mirror-images.yml'
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: mirror-images
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Mirror the digest-pinned base images
+        run: scripts/mirror-images.sh
+      # The end-to-end check, the way a consuming job pulls: anonymously,
+      # through the drop-in. podman logs which source it tried only at debug
+      # level ("Trying to access ..."), so a pull that needed Docker Hub after
+      # the mirror shows as an access to docker.io here, and fails the step.
+      - name: Prove podman is served from the mirror
+        run: |
+          podman logout --all >/dev/null 2>&1 || true
+          scripts/ci-registry-mirror.sh
+          failed=0
+          for src in $(scripts/mirror-images.sh --list | awk '{print $1}' | sed 's|^docker://||'); do
+            log=$(podman --log-level=debug pull --quiet "$src" 2>&1) || { echo "::error::podman could not pull ${src}"; failed=1; continue; }
+            # Both lines are containers/image's own wording (docker_image_src.go);
+            # podman's logrus output escapes the inner quotes, so \" or ".
+            # Requiring the mirror line too keeps a changed wording from
+            # passing this as "never touched Docker Hub".
+            if ! printf '%s\n' "$log" | grep -qE 'Trying to access \\?"ghcr\.io/proxenos-systems/mirror/'; then
+              echo "::error::${src}: no mirror access in podman's debug log; the drop-in was not used, or the log wording changed"
+              failed=1
+            elif printf '%s\n' "$log" | grep -qE 'Trying to access \\?"docker\.io/'; then
+              echo "::error::${src} came from Docker Hub, not the mirror:"
+              printf '%s\n' "$log" | grep -E 'Trying to access|Accessing .* failed' | head -4
+              failed=1
+            else
+              echo "served by the mirror: ${src}"
+            fi
+            podman rmi --force "$src" >/dev/null 2>&1 || true
+          done
+          exit "$failed"

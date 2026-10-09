@@ -100,6 +100,21 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   Without it hosted queue runs would build cold. A red refresh still saves
   what it built, and that entry then counts as current for its key: delete
   main's `v0-rust-linux-` entry and dispatch the workflow to rebuild it.
+- **Docker Hub pulls go through a GHCR mirror on hosted runners:** every image
+  a build pulls is pinned by digest, `mirror-images.yml` copies those digests
+  to `ghcr.io/proxenos-systems/mirror/<repository>` (`scripts/mirror-images.sh
+  --list` prints the set), and `scripts/ci-registry-mirror.sh` makes podman
+  try the mirror first in `linux` (hosted), `linux-app-check`,
+  `linux-app-build`, `guest-image-firecracker` and `guest-image-windows`. A
+  miss or any mirror error falls back to Docker Hub, so a digest bump works
+  before it is mirrored. The packages are public by design and GitHub creates
+  them private: after a run adds a new repository to the mirror, make that
+  package public once in its settings. Until then the lookups fall back with
+  every build green, so `mirror-images` ends with an anonymous pull of each
+  digest and stays red, naming the package, while any one is private. Not
+  covered: `guest-image-macos` (its build prefers Docker, whose mirror setting
+  cannot name a GHCR path; main-only) and the self-hosted guests (pre-pulled
+  at provision time, and their pulls leave from a home IP).
 - **Firecracker tier (`linux`, guests only, since 2026-10-09):** the lane
   embeds this commit's Firecracker guest in proxd and fetches the pinned VMM,
   so the daemon's Firecracker-tier tests run in the main nextest step (the
