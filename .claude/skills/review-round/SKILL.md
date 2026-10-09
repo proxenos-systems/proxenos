@@ -5,8 +5,8 @@ argument-hint: [lens]
 disable-model-invocation: true
 ---
 Run one local review round in the worktree, before a push. The process page is
-`docs/build/review-process.md`; the design is `.claude/plan-review-process.md`
-item 5. `$ARGUMENTS`, if given, is this round's lens (step 4).
+`docs/build/review-process.md`. `$ARGUMENTS`, if given, is this round's lens
+(step 4).
 
 ## The round
 
@@ -34,7 +34,8 @@ against it holds only this branch's changes. Note the round number (1 or 2).
 plain refs). With no target it picks the range itself —
 `@{upstream}...HEAD`, else `main...HEAD` (a stale local `main` drags in other
 people's commits, and `--fix` edits them) or `HEAD~1` (the last commit only)
-— measured from CLI 2.1.296's recipe text. Its report must name the files of
+— read from the recipe text of the local CLI (2.1.296; the review job pins
+2.1.293). Its report must name the files of
 step 0's `--stat`; an empty or different file list is a void round, not a
 clean one. Never `high` (its recipe targets at least 5 findings) or `low` (it
 targets min(files, 4)): `--fix` applies whatever survives, so either writes
@@ -62,7 +63,9 @@ Then `git add -u` plus `git add <path>` for each kept new file, by name
 for a Rust change (never `--lib` alone); for tools and docs, the affected
 panoptest suites (`start_run` with `root` = this worktree) and
 `node tools/tracker/tracker.mjs lint` when docs or CLAUDE.md changed. A red
-gate is fixed before step 4.
+gate is fixed, the fix staged (`git add -u`, new files by name) and the gate
+re-run before step 4: the pre-check and the commit read the index, not the
+working tree.
 
 **4. Pre-check.** Launch a FRESH subagent (Agent tool, `subagent_type: "Plan"`,
 which has no Edit or Write tool, and the prompt forbids edits; `model:
@@ -116,9 +119,10 @@ own rules.
 - Cap: the first pass + ONE `delta` (`/review delta medium`). Soft for a
   MAJOR only: a further `delta` needs a MAJOR from the last review, or one a
   fix introduced, written as the reason in the `/review` request comment.
-  Past the cap this round's pre-check replaces review. A `delta` after an
-  "incomplete" run fails: check that run's commands first (a compound
-  `git show … && git diff …` or a path-limited diff is a false incomplete),
-  then re-run the whole PR.
+  Past the cap this round's pre-check replaces review. An "incomplete" run
+  writes no marker: the next `delta` re-reviews from the last certified one,
+  and only a PR with no certified review refuses `delta` (re-run the whole
+  PR). First check the incomplete run's commands (a compound
+  `git show … && git diff …` or a path-limited diff is a false incomplete).
 - `tools/review/yield.sh <pr>` prints the PR's rounds for its body or a yield
   file.

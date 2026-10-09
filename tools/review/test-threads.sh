@@ -281,7 +281,7 @@ put unminimize want_unminimized '901\n'
 row unminimize 0 'unminimize 901' 'comment 901 minimized: false'
 
 scenario usage-none
-row usage-none 1 '' 'tools/review/threads.sh list <pr>'
+row usage-none 1 '' 'tools/review/threads.sh list <pr>' 'tools/review/threads.sh unminimize <issue-comment-id>'
 scenario usage-unknown
 row usage-unknown 1 'resolve 1' 'tools/review/threads.sh list <pr>'
 scenario usage-bad-pr

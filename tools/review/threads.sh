@@ -55,7 +55,7 @@ set -euo pipefail
 
 US=$'\037'
 
-usage() { sed -n '8,28p' "$0" | sed 's/^# \{0,3\}//' >&2; exit 1; }
+usage() { sed -n '8,29p' "$0" | sed 's/^# \{0,3\}//' >&2; exit 1; }
 die() { echo "threads.sh: $*" >&2; exit 1; }
 number() { [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "not a $1: $2"; }
 

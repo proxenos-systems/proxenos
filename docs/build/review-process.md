@@ -5,8 +5,8 @@ round before every push, the on-demand Claude review at PR open, and a
 lifecycle that leaves every finding answered and the handled ones collapsed.
 The review workflow itself (trigger, posture, certification) is in
 [`release-engineering-followups.md`](../release-engineering-followups.md)
-§ "Claude Code PR review — on demand"; the design and its measurements are
-`.claude/plan-review-process.md`.
+§ "Claude Code PR review — on demand"; the measurements this process rests
+on are under Metrics below.
 
 ## When to run what
 
@@ -29,13 +29,13 @@ a clean round; an empty or malformed one is void. A MAJOR stops the loop and
 goes to the operator; minors are fixed and committed before round 2.
 
 **Why `medium` wherever findings are applied or posted.** The CLI's recipes
-(read from the pinned binary, 2.1.293): `low` targets min(files changed, 4)
-findings and does one more pass if it has fewer; `high` targets at least 5;
-`medium` asks that every finding be one a maintainer would act on, with a
-verify vote. `--fix` applies whatever survives, so a padded recipe writes
-padding into the commit. `high` is for a read-only pass a person triages: the
-PR-open review of a risky PR (security, CI secrets, normative specs), or an
-extra local pass the author asks for. `low` is never used.
+(read from the binary the review job pins, 2.1.293): `low` targets min(files
+changed, 4) findings and does one more pass if it has fewer; `high` targets at
+least 5; `medium` asks that every finding be one a maintainer would act on,
+with a verify vote. `--fix` applies whatever survives, so a padded recipe
+writes padding into the commit. `high` is for a read-only pass a person
+triages: the PR-open review of a risky PR (security, CI secrets, normative
+specs), or an extra local pass the author asks for. `low` is never used.
 
 **The severity floor**, in every pre-check and (with S2) every `delta`:
 report only behaviour, security or documented-contract defects; wording, line
@@ -49,10 +49,12 @@ one a fix introduced — and the operator's go-ahead. On the PR: the first
 pass plus ONE `delta`; a further `delta` needs a MAJOR from the last review
 (or one a fix introduced), written as the reason in the `/review` request
 comment. Never for minors or polish. Past the cap, the local pre-check
-replaces review. A
-`delta` after an "incomplete" run fails: first read that run's commands (a
-compound `git show … && git diff …` or a path-limited diff is a false
-incomplete, and its findings stand), then re-run the whole PR.
+replaces review. An "incomplete" run writes no `reviewed=` marker, so the
+next `delta` starts again from the last certified one (the same range); it
+fails only when the PR has no certified review at all, and then the whole PR
+is re-run. Either way, first read the incomplete run's commands: a compound
+`git show … && git diff …` or a path-limited diff is a false incomplete, and
+its findings stand.
 
 ## The thread lifecycle
 
@@ -113,7 +115,9 @@ that touches `tools/review/`.
 
 `yield.sh` prints the mechanical half; classing each finding as real /
 earlier-fix (about an earlier round's own fix) / polish / false stays manual,
-in a yield file shaped like `.claude/review-yield-551-566.md`. Before
+in a yield file kept outside the repository: per round, the run, model,
+effort and range; per finding, its class, `path:line`, one-line summary and
+outcome (fixed in `<sha>` / ruled / deferred). Before
 `report.py`, `listed` counts every finding in the summary's JSON (the run's
 total); after it, only the findings that could not be anchored inline.
 

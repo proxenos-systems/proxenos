@@ -21,11 +21,11 @@
 # only the findings that could not be anchored inline.
 #
 # Classification (real / earlier-fix / polish / false) stays manual, in a
-# yield file shaped like .claude/review-yield-551-566.md; this is the
-# mechanical half. Reads the first 100 review threads per PR (the most any PR
-# has had is 15). Needs `gh` and a checkout of the repo (gh's `{owner}`/
-# `{repo}` placeholders). Exit: 0 printed; 1 usage or a failed call. Tested
-# by tools/review/test-yield.sh.
+# yield file kept outside the repository (docs/build/review-process.md,
+# Metrics); this is the mechanical half. Reads the first 100 review threads
+# per PR (the most any PR has had is 15). Needs `gh` and a checkout of the
+# repo (gh's `{owner}`/`{repo}` placeholders). Exit: 0 printed; 1 usage or
+# a failed call. Tested by tools/review/test-yield.sh.
 set -euo pipefail
 
 usage() { sed -n '7p' "$0" | sed 's/^# \{0,3\}/usage: /' >&2; exit 1; }
