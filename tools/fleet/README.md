@@ -270,6 +270,70 @@ seam in place of `remote-gate` (`WAVE_PREVIEW_WORKTREE` pins the worktree path).
 
 The pins and run details are in this paragraph's commit.
 
+## enqueue.sh — put a green PR into main's merge queue
+
+`main` merges only through the merge queue (ruleset 24759463), and `gh pr
+merge` cannot enqueue there: it sends `enablePullRequestAutoMerge`, which is
+refused while auto-merge is off. `enqueue.sh` makes the GraphQL
+`enqueuePullRequest` call instead, always with the PR's full head as
+`expectedHeadOid`.
+
+```sh
+tools/fleet/enqueue.sh <pr> --head SHA [--watch | --resume]
+tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --watch  # the approved head, all 40 digits
+tools/fleet/enqueue.sh 565 --head 1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b --resume # after exit 3 or 4: watch, never enqueue
+```
+
+- It prints the PR's number, title and full head, then refuses (exit 1)
+  unless the head is exactly `--head` and the PR is not already in the
+  queue, OPEN, not a draft, based on `main`, MERGEABLE and CLEAN. Any merge
+  state but CLEAN is refused, by choice, and the refusal says what it means:
+  UNSTABLE (a check that is not required failed or is still running),
+  BLOCKED (a required check or a rule not satisfied), BEHIND, DIRTY, UNKNOWN
+  (GitHub still computing; retry), HAS_HOOKS, DRAFT.
+- With `--watch` or `--resume`, a PR whose head reads as the approved one
+  and that is already in the queue is watched instead of refused (its branch
+  cannot be pushed while queued), and its state is not checked; one that has
+  already merged at the approved head exits 0 at once. `--resume` is how to
+  pick a watch back up after a lost enqueue response (exit 4) or the
+  deadline (exit 3): it never enqueues, so a PR that left the queue unmerged
+  in between (an ejection) is refused, not enqueued again — that would be a
+  new enqueue, and it needs a fresh approval.
+- `--head` is REQUIRED, with no opt-out, and is the FULL 40-digit SHA you
+  approved (any case). A prefix is refused: someone who can push to the branch
+  can grind a commit to match one (12 digits is about 2^48 tries). A current
+  head that is not exactly it is refused, and GitHub, sent the same 40
+  digits, refuses the enqueue itself if a push lands between the read and the
+  call. A failed enqueue call says only that it failed and exits 4: a
+  refusal and a lost response look alike, so whether the PR is queued is
+  unknown. Re-run with `--resume`: it watches a PR that did get queued and
+  refuses one that did not.
+- An enqueue is not a merge: keep the branch until the PR shows MERGED,
+  because an ejected PR still needs it. A queued branch cannot be pushed
+  (GH006); dequeue it first (`dequeuePullRequest`).
+- `--watch` polls every `ENQUEUE_POLL_SECS` (default 60) and prints a line
+  when the PR state, the queue entries (`#N:position:state`) or the PR's newest
+  `merge_group` run (among the newest 100) changes, until the deadline
+  `ENQUEUE_WATCH_MAX_SECS` (default 10800, 3 h); the last wait is cut short
+  to the deadline, so the watch ends at it.
+
+**Exit:** 0 enqueued (with `--watch` or `--resume`: merged) · 1 refused
+(nothing was enqueued; with `--resume`, also a PR neither queued nor
+merged), or (watching) the PR was CLOSED or OPEN and out of the queue on two
+sweeps in a row ("ejected?" — the PR's timeline says why) · 2 usage (a
+`--head` that is missing, has no value, or is not 40 hex digits, an unknown
+argument, a PR number that is not canonical digits, a poll or deadline that
+is not a positive integer, no `gh`), a failed read before the enqueue, or
+three failed reads in a row while watching · 3 the watch deadline passed with
+the PR still OPEN; the message names its last-seen queue state, and it may
+still merge; re-run with `--resume` · 4 the enqueue call failed and the
+outcome is unknown; re-run with `--resume`.
+
+It never dequeues, merges, pushes or comments. `tools/fleet/test-enqueue.sh` is
+the hermetic table (panoptest `enqueue-table`): a mocked `gh` that records the
+id and oid it was sent and fails loudly on any other call, and a `sleep` /
+`date` pair on a virtual clock, so the 3 h default deadline runs in seconds.
+
 ## scan-ssh-exposure.sh — the fleet's ssh-exposure picture (G2)
 
 gortyn/2.3 P2-14. For every seat: is its sshd reachable from OFF the box, and

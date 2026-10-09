@@ -303,12 +303,29 @@ links here rather than carrying the detail inline.
   stays required with the ruleset disabled. Rebase merging is off (merge
   commits on, squash off, auto-merge off): a rebase or squash landing would
   make `changelog.mjs assemble` refuse its fragment.
-  **How to merge**: enqueue a green head with GraphQL `enqueuePullRequest`
-  and its full `expectedHeadOid`. `gh pr merge` cannot enqueue here: gh
-  2.101.0 sends `enablePullRequestAutoMerge`, which is refused while
-  auto-merge is off (cli/cli#13398). The call returns at enqueue, so keep the
-  branch until the PR shows MERGED; an ejected PR still needs it (merged
-  branches auto-delete). The UI's merge button enqueues. A queued PR's branch
+  **How to merge**: `tools/fleet/enqueue.sh <pr> --head <approved sha>
+  [--watch]` (`tools/fleet/README.md`; `--head` is required and is the full
+  40-digit SHA, since a prefix can be ground for). It refuses a draft, a PR
+  that is not OPEN, MERGEABLE and CLEAN on `main`, one already queued, and one
+  whose head is not exactly the approved SHA, and enqueues with that head as
+  `expectedHeadOid`; `--watch` waits for MERGED, an ejection or its 3 h
+  deadline. After exit 3 (the deadline) or 4 (a failed enqueue call whose
+  outcome is unknown), `--resume` picks the watch back up and never
+  enqueues: a PR that left the queue unmerged is refused, since enqueueing
+  it again needs a fresh approval. The fallback is the same call by hand, with the
+  PR's node id (`gh pr view <pr> --json id`) and all 40 characters of its
+  head:
+
+  ```sh
+  gh api graphql -f query='mutation($id:ID!,$oid:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$oid}){mergeQueueEntry{position state}}}' \
+    -f id=<PR node id> -f oid=<full head sha>
+  ```
+
+  `gh pr merge` cannot enqueue here: gh 2.101.0 sends
+  `enablePullRequestAutoMerge`, which is refused while auto-merge is off
+  (cli/cli#13398). The call returns at enqueue, so keep the branch until the
+  PR shows MERGED; an ejected PR still needs it (merged branches
+  auto-delete). The UI's merge button enqueues. A queued PR's branch
   cannot be pushed (GH006, below): dequeue it with `dequeuePullRequest`, then
   re-review and enqueue again with fresh words. **Hotfix or rollback**: dequeue
   every entry, then set the ruleset's `enforcement` to `disabled`; `ci-gate`
@@ -407,6 +424,13 @@ links here rather than carrying the detail inline.
   ejection, time a PR's `linux` could need; a `merge_group` concurrency group
   keyed on the PR number is the likely fix); and the review workflow's `delta`
   refusing a valid base (`grep -q` under `pipefail`).
+  **Index-collision observation** (once #564's slot-stable tracker index
+  lands): the drill is observational, on real work rather than throwaway
+  PRs. The first real pair of PRs that both touch a tracker index
+  (`docs/future/README.md` or `docs/decisions/README.md`) is enqueued
+  together on purpose, and index ejections are counted over the next ~60
+  merges (expected zero). The pair, the count and any ejected PR go in this
+  record.
 - **Self-hosted Apple-Silicon AVF CI (PARTIALLY DISCHARGED — capability
   proved; recurring lane still open)**: fulla carries `avf` only on the
   definitive replacement verdict, workflow run `32515611909` at `df5b9c2`
