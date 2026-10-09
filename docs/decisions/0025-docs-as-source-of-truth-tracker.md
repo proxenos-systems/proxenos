@@ -2,6 +2,10 @@
 
 > **Status:** Accepted
 > **Date:** 2026-07-19
+> **Note:** 2026-10-09: the README indexes are still generated regions, but
+> no longer tables: since the slot-stable layout (`tools/tracker/README.md`
+> §Generated index regions) each entry is one line, so concurrent PRs merge
+> cleanly. The decision below is unchanged.
 > **Related:** [`tools/tracker/README.md`](../../tools/tracker/README.md) (the
 > normative header grammar + sync semantics), [decisions/README.md](./README.md)
 > (the ADR format this ratifies), `docs/future/README.md` (the second corpus in

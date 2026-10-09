@@ -265,7 +265,7 @@ async fn vm_create_destroy_round_trip() {
     let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
     // M6 acceptance: capture BEFORE create so the accept loops this sandbox
     // spawns are outside the baseline.
-    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture().await;
     let spec = minimal_spec();
 
     let sandbox = match harness
@@ -405,7 +405,7 @@ async fn vm_wall_clock_exit_cancels_agent_listener() {
         forward_target_device_uuid: None,
         forward_capability_id: None,
     });
-    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture().await;
     let sandbox = match harness
         .backend
         .create(

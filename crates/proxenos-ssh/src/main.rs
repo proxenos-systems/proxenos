@@ -14,8 +14,9 @@
 //!
 //! Exit codes: `0` · `255` for anything ssh should read as "the proxy
 //! failed" (a refused or failed dial, an unreachable daemon) · `2` for
-//! clap usage · `1` for a refused `enable`. Every failure is ONE stderr
-//! line prefixed `proxenos-ssh:` — ssh inherits the ProxyCommand's stderr,
+//! clap usage · `1` for a refused `enable`. Every failure but a clap usage
+//! error is ONE stderr line prefixed `proxenos-ssh:` (after `dial`'s
+//! stale-include warning, if any) — ssh inherits the ProxyCommand's stderr,
 //! so that line is what the operator reads (future/0096).
 
 mod cli;
@@ -67,6 +68,21 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
             identity_agent,
         } => Ok(run_enable(&args, *force, *identity_agent)),
         cli::Command::Dial { host } => {
+            // An include an earlier proxenos-ssh wrote stays on disk until
+            // `enable` runs again, and `dial` runs on every new connection:
+            // say so here, with the command to run. Best effort — never a
+            // failure, never an exit-code change — and `known-hosts` stays
+            // silent, or ssh would print it twice.
+            if let Some(warning) = enable::ssh_dir().ok().and_then(|dir| {
+                enable::stale_include_warning(
+                    &enable::include_path(&dir),
+                    enable::client_exe().ok().as_deref(),
+                    cfg!(windows),
+                )
+            }) {
+                eprintln!("{warning}");
+            }
+            // Both refusals are a failed dial (255).
             let uuid = host_token::parse_host_token(host)?;
             let (endpoint, connect) = connector(&args)?;
             dial::dial(&endpoint, connect, &uuid).await
@@ -74,14 +90,18 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
         cli::Command::KnownHosts { host } => {
             let uuid = match host_token::parse_host_token(host) {
                 Ok(uuid) => uuid,
-                Err(e) => {
+                // LOUD (255), never "not ours", for every token that is not a
+                // plain hostname (`HostRefusal::NotPlain`): it names no seat,
+                // and failing ends the connection. Under an operator's broader
+                // Match, such a name of theirs gets 255 too — by decision.
+                Err(refusal @ host_token::HostRefusal::NotPlain(_)) => return Err(refusal.into()),
+                Err(host_token::HostRefusal::NotOurs(why)) => {
                     // OpenSSH may ask for names this hook does not own (a
                     // broader Match, or `%I` pre-KEX forms). A non-zero
                     // exit TERMINATES the connection, so "not ours" is an
                     // honest empty answer, not a failure.
                     eprintln!(
-                        "proxenos-ssh: known-hosts: no pins from proxenos for {host:?}: {}",
-                        render_chain(&e)
+                        "proxenos-ssh: known-hosts: no pins from proxenos for {host:?}: {why}"
                     );
                     return Ok(dial::EXIT_OK);
                 }

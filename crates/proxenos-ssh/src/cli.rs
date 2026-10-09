@@ -41,7 +41,8 @@ pub enum Command {
     /// ProxyCommand: dial one seat through the local proxd and relay ssh's
     /// own transport bytes over stdin/stdout until the target closes.
     Dial {
-        /// The `%h` token: `<device-uuid>.mesh` or a bare device uuid.
+        /// The `%h` token: `<device-uuid>.mesh` or a bare device uuid. A
+        /// token that is not a plain hostname refuses (exit 255).
         host: String,
     },
     /// KnownHostsCommand: print the seat's pinned host keys as invocation-local
@@ -49,7 +50,8 @@ pub enum Command {
     #[command(name = "known-hosts")]
     KnownHosts {
         /// The `%h` token: `<device-uuid>.mesh` or a bare uuid. The direct CLI
-        /// also accepts `%H`'s `[host]:port` form.
+        /// also accepts `%H`'s `[host]:port` form. A token that is not a
+        /// plain hostname refuses (exit 255).
         host: String,
     },
     /// Write `~/.ssh/config.d/proxenos` and make sure `~/.ssh/config`

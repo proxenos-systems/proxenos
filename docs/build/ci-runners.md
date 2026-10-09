@@ -13,7 +13,7 @@ it, and what to check when something queues.
 
 | job (workflow; bare = ci.yml) | runs on | lever (repo variable) | unset ⇒ |
 |---|---|---|---|
-| `linux` | guest pool on frigg (hlin/syn) | `vars.LINUX_RUNNER` | `ubuntu-latest` |
+| `linux` | guest pool on frigg (hlin/syn) for `pull_request` runs; queue and main-push runs are always hosted (2026-10-08) | `vars.LINUX_RUNNER` (pull requests only) | `ubuntu-latest` |
 | `linux-app-check`, `linux-app-build` (one lever for both) | hosted `ubuntu-22.04` while the lever is unset (since 2026-10-08); the guest pool's ubuntu-22.04 container when set | `vars.LINUX_APP_RUNNER` | `ubuntu-22.04` |
 | `macos` | fulla | `vars.MACOS_RUNNER` (JSON label ARRAY) | `macos-15` |
 | `ios` | fulla (one runner: it and `macos` serialize) | `vars.IOS_RUNNER` (JSON label ARRAY) | `macos-26` (macos-15 has no iOS 26.5 simulator SDK) |
@@ -22,6 +22,7 @@ it, and what to check when something queues.
 | `guest-image-macos`, `guest-image-windows`, `proxd-artifact-linux`, `proxd-artifact-macos`, `proxd-artifact-windows` | HOSTED permanently (trust tier: bundle producers never run on PR-touched hardware) | — | — |
 | the same five jobs (`branch-bundles.yml`, `workflow_dispatch` only) | HOSTED permanently (same producer trust tier; opt-in, UNATTESTED by design — the deliberate contrast with the attested producer row above) | — | — |
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
+| `linux-hosted-cache.yml` (main's rust-cache for `linux`'s hosted runs) | hosted always | — | — |
 
 Every lever but `linux`'s is an instant, deploy-free rollback: unset the
 variable and the lane is hosted again on the next run. `linux`'s is not: on
@@ -45,7 +46,7 @@ untrusted code.
 | box | labels | lanes | deep-dive |
 |---|---|---|---|
 | frigg (bare metal) | `[self-hosted, Linux, X64, frigg-ci]` | legacy label, cutover complete to the guests | `self-hosted-ci-runner.md` |
-| hlin / syn (VM guests on frigg) | `linux-vm, nested-kvm, host-frigg, guest-<name>` | `linux`, nightly refresh; `linux-app-check` + `linux-app-build` only when `vars.LINUX_APP_RUNNER` points here (unset since 2026-10-08), and then the three share two runners and queue | `self-hosted-ci-runner.md` (Phase 2 + nightly sections) |
+| hlin / syn (VM guests on frigg) | `linux-vm, nested-kvm, host-frigg, guest-<name>` | `linux` (pull requests only), nightly refresh; `linux-app-check` + `linux-app-build` only when `vars.LINUX_APP_RUNNER` points here (unset since 2026-10-08), and then the three share two runners and queue | `self-hosted-ci-runner.md` (Phase 2 + nightly sections) |
 | fulla (Mac mini, arm64) | `[self-hosted, proxenos-ci, macos, arm64, avf]` (`avf` claimed on the recorded 2026-08-21 verdict) | `macos` gate lane, `ios` | `self-hosted-ci-runner-macos.md` |
 | saga (Windows 11 Home tablet, x64; registered 2026-09-21, runner id 27) | `[self-hosted, proxenos-ci, windows, x64]` (`hcs` remains unclaimed) | `windows` gate lane (the §5.1 hermetic tests) | `self-hosted-ci-runner-windows.md` |
 
@@ -86,9 +87,19 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   restored again but would otherwise out-rank older live entries under LRU.
   Most gate jobs do NOT cache on main: `preflight` skips their post-merge run
   when the merge queue or the PR already tested that tree, so a PR's first
-  push is cold and later pushes restore its own entries. `app`, `license` and
-  `ee` run on every main push, so they restore main's entries. Merge-queue
-  runs restore but never save (`save-if`).
+  push is cold and later pushes restore its own entries. `app`, `license`,
+  `ee`, `linux-app-check` and `linux-app-build` run on every main push, so they
+  restore main's entries. Merge-queue
+  runs restore but never save (`save-if`). `linux` is hosted on queue and
+  main-push runs, so the guests serve only pull requests. Its main entry
+  (`shared-key: linux`) comes from `linux-hosted-cache.yml`, and from a main
+  push that runs the lane, which under the queue is rare. That workflow runs
+  daily, on a main push that changes an input of the key (any `Cargo.toml`,
+  `Cargo.lock`, `rust-toolchain{,.toml}` or `.cargo/config.toml` in the tree,
+  nested ones included), and by hand; on an exact hit it builds nothing.
+  Without it hosted queue runs would build cold. A red refresh still saves
+  what it built, and that entry then counts as current for its key: delete
+  main's `v0-rust-linux-` entry and dispatch the workflow to rebuild it.
 - **Firecracker tier (`linux`, guests only, since 2026-10-09):** the lane
   embeds this commit's Firecracker guest in proxd and fetches the pinned VMM,
   so the daemon's Firecracker-tier tests run in the main nextest step (the
@@ -103,8 +114,8 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   is a ~6 GB tmpfs with a per-user quota. Hosted embeds nothing (no
   `/dev/kvm`) and those tests skip. Design: `self-hosted-ci-runner.md`, "The
   daemon's Firecracker tests".
-- **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45,
-  macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
+- **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45 on
+  the guests and 75 hosted, macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.
 - **Bundle consumption:** `selfhost update --from latest` resolves the
   newest main run whose `proxd-artifact-<os>` job succeeded — per-platform,

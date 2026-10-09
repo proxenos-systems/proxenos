@@ -134,6 +134,10 @@ async fn run_client_timed(
     let mut child = tokio::process::Command::new(bin)
         .arg("--state-dir")
         .arg(state_dir)
+        // HOME is the dialer's state dir, which holds no `.ssh`: `dial` reads
+        // `~/.ssh/config.d/proxenos` for its stale-include warning, and this
+        // machine's own include must not add a line to a stderr assertion.
+        .env("HOME", state_dir)
         .args(["dial", host])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

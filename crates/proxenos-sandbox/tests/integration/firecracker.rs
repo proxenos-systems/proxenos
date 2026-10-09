@@ -657,7 +657,7 @@ async fn create_spawns_configures_and_destroy_reaps() {
     let fx = build_fixture().await;
     // M6 acceptance: capture BEFORE create so the accept loops this sandbox
     // spawns are outside the baseline.
-    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture().await;
     let sandbox = fx
         .backend
         .create(
@@ -760,7 +760,7 @@ async fn create_api_failure_discards_pending_client_files() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn supervisor_discards_pending_client_files_before_handshake() {
     let fx = build_fixture().await;
-    let baseline = crate::lifecycle_parity::TaskBaseline::capture();
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture().await;
     let sandbox = fx
         .backend
         .create(
