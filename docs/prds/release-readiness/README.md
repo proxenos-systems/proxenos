@@ -218,6 +218,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **T4 adds a dark scheme** (the desktop app has none today).
 - **The youki / libcontainer bump** (it clears two real advisories) is
   deferred with an accepted-risk line.
+- **0214's egress reason is in-band only** (the CONNECT 403 and the
+  `--egress-connect` line): no host and no egress notice file. The host is
+  guest-chosen bytes, and the refused connection already knows its target.
+  The SSH notice never shares a file with egress, because background egress
+  refusals would overwrite a decline. The alternative is a separate egress
+  file holding a bounded recent list, with grammar-validated canonical hosts.
 - **Windows Hello** ships only if phase-8's H0 spike finds it signs P-256
   r‖s over caller bytes; otherwise it moves to its own phase and
   YubiKey-on-Windows ships regardless.
@@ -984,7 +990,9 @@ T7a) · 0129 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict
 rows lack `actor_sandbox`) · 0155 (a failed create leaves a running sandbox —
 T7a) · 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny
 floor on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
-restarting backend answers 404, not 503) · via T8: 0188, 0189, 0190.
+restarting backend answers 404, not 503) · 0214 (an agent learns a
+refusal's reason only when its repository says where to look) · via T8:
+0188, 0189, 0190.
 
 **Tracks (not gates):** T2: 0067 · T3: 0131, 0173 · T4: 0065, 0068, 0141,
 0142 · T5: 0063 (role 3) · T6: 0082, 0090, 0132, 0154 · T7: 0086, 0181,
@@ -994,7 +1002,8 @@ rename).
 
 The RELEASE items without a named session are scheduled by the session that
 plans wave 3 (a kickoff slot), in batches by subsystem: audit attribution
-(0150, 0155, 0156), egress (0112, 0158), the SSH door (0129), the sandbox
-lifecycle (0073, the ownership ruling in `gortyn/results/hermes-daily.md`
-first), the seccomp filter (0159, security-sensitive), the endpoint (0194),
-the grant plane (0056, 0102).
+(0150, 0155, 0156), egress (0112, 0158), the SSH door (0129), refusal
+legibility (0214, beside F3's 0093), the sandbox lifecycle (0073, the
+ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp
+filter (0159, security-sensitive), the endpoint (0194), the grant plane
+(0056, 0102).

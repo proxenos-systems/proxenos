@@ -138,3 +138,19 @@ container's control dir, the VM tiers' latest-value slot). The gortyn/6.5 flagsh
 guest after every refused arm (P6-26's predicate, `results/M6.5-real-fleet.md`). The egress 403
 and the rest of this entry are unchanged. The day also found `query-audit` printing two kinds as
 a length: [`0207`](0207-query-audit-shows-route-decided-and-capability-checked-as-a-length.md).
+
+## 0214 (2026-10-08): piece 1 for egress, discovery, and the tie to piece 2
+
+The demo takes found the SSH notice only because the staged repository's
+agent notes said where to look; nothing an agent meets at the failure says so,
+and egress still answers the bodiless 403 above.
+[`0214`](0214-an-agent-learns-why-it-was-refused-only-when-its-repository-says-where-to-look.md)
+(Gate RELEASE) carries piece 1 for egress, in-band on the refused connection
+and never in the SSH notice's file, plus a recipe-declared briefing for discovery. It also ties to piece 2:
+- the notice is the push half (the last refusal), and piece 2 is the pull
+  half (the counterfactual);
+- an in-sandbox piece 2 answers in the notice's grammar, which is the
+  coarser in-sandbox form this entry's bounds ask for;
+- once piece 2 has an in-sandbox surface, the briefing and the glosses name
+  it;
+- it rides the per-sandbox control channel, never a new door.
