@@ -149,11 +149,12 @@ treat a phase that lowers it as having traded an assertion for a green.
 nonblank lines, including lazy continuations, continued paragraphs, and nested
 content. Fenced examples cannot introduce headings or terminate the checklist;
 LF and CRLF are equivalent. It checks shape, never a byte budget.
-`lint` then runs three fixture suites and fails if any fails (so CI's
-`docs-tracker` job runs them; it needs `node` and `python3`):
+`lint` then runs four fixture suites and fails if any fails (so CI's
+`docs-tracker` job runs them; it needs `node`, `git` and `python3`):
 `node --test tools/tracker/shape.test.mjs` (this check's boundaries),
-`node --test tools/tracker/changelog.test.mjs` (the next section's) and
-`python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
+`node --test tools/tracker/changelog.test.mjs` (the next section's),
+`node --test tools/tracker/index.test.mjs` (the slot-stable index, below)
+and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
 
 ## CHANGELOG fragments (`lint`)
 

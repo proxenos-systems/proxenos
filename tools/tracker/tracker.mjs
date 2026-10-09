@@ -313,7 +313,7 @@ async function loadCorpus(corpusName, findings) {
 function renderIndex(corpusName, docs) {
   const corpus = CORPORA[corpusName];
   const byNumber = new Map();
-  for (const doc of [...docs].sort((a, b) => a.file.localeCompare(b.file))) {
+  for (const doc of docs) { // loadCorpus's order: a byte sort, the same on every machine
     const n = Number(doc.id);
     byNumber.set(n, [...(byNumber.get(n) ?? []), doc]); // a duplicate ID is a lint finding; keep both
   }
@@ -1147,8 +1147,9 @@ async function cmdLint() {
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);
   lintChangelog(REPO_ROOT, findings);
-  // The shape and context-footprint fixtures ride this command so the CI
-  // docs-tracker job runs them; output is shown only when one fails.
+  // The shape, changelog, index and context-footprint fixtures ride this
+  // command so the CI docs-tracker job runs them; output is shown only when
+  // one fails.
   for (const [cmd, args] of [
     ['node', ['--test', 'tools/tracker/shape.test.mjs']],
     ['node', ['--test', 'tools/tracker/changelog.test.mjs']],
