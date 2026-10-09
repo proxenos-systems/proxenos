@@ -100,9 +100,9 @@ async fn live_recipe_launch_exec_driver_keeps_one_session() -> Result<()> {
     if !out.status.success()
         && (stderr.contains("code=internal") || stderr.contains("code=unavailable"))
     {
-        eprintln!(
-            "skipping live_recipe_launch_exec_driver_keeps_one_session: LaunchRecipe failed \
-             (live-backend prerequisites missing): {stderr}"
+        defer_live_sandbox(
+            "live_recipe_launch_exec_driver_keeps_one_session",
+            &format!("LaunchRecipe failed (live-backend prerequisites missing): {stderr}"),
         );
         return Ok(());
     }

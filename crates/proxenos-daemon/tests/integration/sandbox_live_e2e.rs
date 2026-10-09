@@ -115,14 +115,12 @@ async fn live_happy_path_create_exec_destroy() -> Result<()> {
             Ok(c) => c,
             Err(e) => {
                 // No embedded image / no cgroups / no systemd-user -> self-skip.
-                require_live_sandbox(
+                defer_live_sandbox(
                     "live_happy_path_create_exec_destroy",
-                    &format!("SandboxCreate failed: {e}"),
-                );
-                eprintln!(
-                    "skipping live_happy_path_create_exec_destroy: SandboxCreate failed \
-                     (proxd likely built without an embedded base image, or no \
-                     cgroups/systemd here): {e}"
+                    &format!(
+                        "SandboxCreate failed (proxd likely built without an embedded base \
+                         image, or no cgroups/systemd here): {e}"
+                    ),
                 );
                 return Ok(());
             }
@@ -963,14 +961,12 @@ async fn live_dns_allow_list_egress_denies() -> Result<()> {
         let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
             Ok(c) => c,
             Err(e) => {
-                require_live_sandbox(
+                defer_live_sandbox(
                     "live_dns_allow_list_egress_denies",
-                    &format!("SandboxCreate failed: {e}"),
-                );
-                eprintln!(
-                    "skipping live_dns_allow_list_egress_denies: SandboxCreate failed \
-                     (proxd likely built without an embedded base image, or no \
-                     cgroups/systemd here): {e}"
+                    &format!(
+                        "SandboxCreate failed (proxd likely built without an embedded base \
+                         image, or no cgroups/systemd here): {e}"
+                    ),
                 );
                 return Ok(());
             }
@@ -1101,14 +1097,12 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
         let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
             Ok(c) => c,
             Err(e) => {
-                require_live_sandbox(
+                defer_live_sandbox(
                     "live_dns_allow_list_egress_allows",
-                    &format!("SandboxCreate failed: {e}"),
-                );
-                eprintln!(
-                    "skipping live_dns_allow_list_egress_allows: SandboxCreate failed \
-                     (proxd likely built without an embedded base image, or no \
-                     cgroups/systemd here): {e}"
+                    &format!(
+                        "SandboxCreate failed (proxd likely built without an embedded base \
+                         image, or no cgroups/systemd here): {e}"
+                    ),
                 );
                 return Ok(());
             }
@@ -1271,14 +1265,12 @@ async fn live_real_internet_git_clone_allows() -> Result<()> {
         let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
             Ok(c) => c,
             Err(e) => {
-                require_live_sandbox(
+                defer_live_sandbox(
                     "live_real_internet_git_clone_allows",
-                    &format!("SandboxCreate failed: {e}"),
-                );
-                eprintln!(
-                    "skipping live_real_internet_git_clone_allows: SandboxCreate failed \
-                     (proxd likely built without an embedded base image, or no \
-                     cgroups/systemd here): {e}"
+                    &format!(
+                        "SandboxCreate failed (proxd likely built without an embedded base \
+                         image, or no cgroups/systemd here): {e}"
+                    ),
                 );
                 return Ok(());
             }
@@ -1435,14 +1427,12 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
         let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
             Ok(c) => c,
             Err(e) => {
-                require_live_sandbox(
+                defer_live_sandbox(
                     "live_real_internet_git_clone_denies",
-                    &format!("SandboxCreate failed: {e}"),
-                );
-                eprintln!(
-                    "skipping live_real_internet_git_clone_denies: SandboxCreate failed \
-                     (proxd likely built without an embedded base image, or no \
-                     cgroups/systemd here): {e}"
+                    &format!(
+                        "SandboxCreate failed (proxd likely built without an embedded base \
+                         image, or no cgroups/systemd here): {e}"
+                    ),
                 );
                 return Ok(());
             }

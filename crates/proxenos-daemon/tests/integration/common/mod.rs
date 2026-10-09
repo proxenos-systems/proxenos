@@ -105,7 +105,37 @@ fn session_bus_address() -> Option<String> {
         return None; // inherited unchanged
     }
     let bus = Path::new(&std::env::var_os("XDG_RUNTIME_DIR")?).join("bus");
-    bus.exists().then(|| format!("unix:path={}", bus.display()))
+    bus.exists().then(|| dbus_unix_path_address(&bus))
+}
+
+/// `unix:path=<path>` as a D-Bus address: every byte outside the spec's
+/// optionally-escaped set `[-0-9A-Za-z_/.\*]` is written `%xx`, so a runtime
+/// dir with a comma, a space or a non-UTF-8 byte still names the same socket.
+fn dbus_unix_path_address(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut address = String::from("unix:path=");
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"-_/.\\*".contains(&b) {
+            address.push(char::from(b));
+        } else {
+            address.push_str(&format!("%{b:02x}"));
+        }
+    }
+    address
+}
+
+#[test]
+fn dbus_unix_path_address_escapes_what_the_spec_requires() {
+    for (path, want) in [
+        ("/run/user/1001/bus", "unix:path=/run/user/1001/bus"),
+        ("/tmp/a b,c;d=e/bus", "unix:path=/tmp/a%20b%2cc%3bd%3de/bus"),
+        ("/tmp/x-y_z.\\*/bus", "unix:path=/tmp/x-y_z.\\*/bus"),
+    ] {
+        assert_eq!(dbus_unix_path_address(Path::new(path)), want, "{path}");
+    }
+    use std::os::unix::ffi::OsStrExt as _;
+    let non_utf8 = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/\xff/bus"));
+    assert_eq!(dbus_unix_path_address(non_utf8), "unix:path=/tmp/%ff/bus");
 }
 
 /// A spawned `proxd` subprocess plus a connected client. `Drop` SIGKILLs the
@@ -741,6 +771,11 @@ pub fn live_pty_skip_reason() -> Option<&'static str> {
 /// create instead (`create_live` / `recipe_launch_or_skip` self-skip on a
 /// failed create). Shared by the sandbox, recipe and gortyn/3.2 G1 live suites.
 #[cfg(target_os = "linux")]
+///
+/// Not a pure predicate: under `PROXENOS_REQUIRE_LIVE_SANDBOX` a missing
+/// prerequisite fails the calling test (`require_live_sandbox`), and the
+/// panic points at the caller's line.
+#[track_caller]
 pub fn kernel_skip_reason() -> Option<&'static str> {
     let f = proxenos_sandbox::backend::kernel_features::KernelFeatures::probe();
     let reason = if !f.cgroup_v2 {
@@ -759,17 +794,30 @@ pub fn kernel_skip_reason() -> Option<&'static str> {
 /// Fails the calling test where `PROXENOS_REQUIRE_LIVE_SANDBOX` is set
 /// (ci.yml's `linux` job, on the guests and hosted alike), so a host that
 /// cannot run the live sandbox suites never passes them by skipping. Every
-/// live-sandbox give-up runs through here: the kernel prerequisites above, a
-/// failed `SandboxCreate`, a `LaunchRecipe` refused for missing live
-/// prerequisites. Without the variable the caller prints its own skip line.
-/// On GitHub's hosted runner the daemon once could not reach the session bus,
-/// so creates failed across these suites, and only the two tests behind
+/// container-tier give-up runs through here: the kernel prerequisites above,
+/// and through [`defer_live_sandbox`] a failed `SandboxCreate` or a
+/// `LaunchRecipe` refused for missing live prerequisites. The Firecracker
+/// tier is not covered: a hosted runner has no KVM, so its launches
+/// self-skip by design, and that tier's live coverage is the self-hosted
+/// step behind `PROXENOS_LIVE_FIRECRACKER_TESTS`. On GitHub's hosted runner
+/// the daemon once could not reach the session bus, so creates failed across
+/// these suites, and only the two tests behind
 /// `PROXENOS_REQUIRE_SECCOMP_PROBE` went red.
+#[track_caller]
 pub fn require_live_sandbox(test_name: &str, why: &str) {
     assert!(
         std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
         "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but {test_name} could not run: {why}"
     );
+}
+
+/// A container-tier live test gives up here: a failure under
+/// `PROXENOS_REQUIRE_LIVE_SANDBOX`, else `DEFERRED[live-sandbox]` on stderr.
+/// One call, so a new give-up cannot print its skip line and miss the gate.
+#[track_caller]
+pub fn defer_live_sandbox(test_name: &str, why: &str) {
+    require_live_sandbox(test_name, why);
+    eprintln!("DEFERRED[live-sandbox]: {test_name}: {why}");
 }
 
 /// An HTTPS [`NetworkPolicy`] allowing `github.com` — both the apex (what git's
@@ -1112,8 +1160,10 @@ pub async fn create_live(
     let created = match sandbox_create(d, &spec, lifecycle_cap, "").await {
         Ok(c) => c,
         Err(e) => {
-            require_live_sandbox(name_hint, &format!("SandboxCreate failed: {e}"));
-            eprintln!("skipping (SandboxCreate failed -- no image / backend unavailable): {e}");
+            defer_live_sandbox(
+                name_hint,
+                &format!("SandboxCreate failed (no image / backend unavailable): {e}"),
+            );
             return Ok(None);
         }
     };
@@ -1324,7 +1374,7 @@ pub async fn recipe_launch_or_skip(
         }),
     )
     .await?;
-    launch_body_or_skip(body, test_name)
+    launch_body_or_skip(body, test_name, false)
 }
 
 /// The shared `LaunchRecipe` response tail for the launch-or-skip helpers
@@ -1333,6 +1383,7 @@ pub async fn recipe_launch_or_skip(
 fn launch_body_or_skip(
     body: proto::server_frame::Body,
     test_name: &str,
+    vm_tier: bool,
 ) -> Result<Option<proto::LaunchRecipeResponse>> {
     match body {
         proto::server_frame::Body::LaunchRecipe(r) => Ok(Some(r)),
@@ -1343,11 +1394,21 @@ fn launch_body_or_skip(
         // else (`not_found`, `bad_request`, `permission_denied`) is a
         // launch-path LOGIC error and must fail the test loudly — an
         // earlier broader skip masked a real exec-before-handshake bug.
-        proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
-            require_live_sandbox(
+        // A container-tier give-up is gated (`defer_live_sandbox`); a
+        // Firecracker-tier one is a tier-less host by design (no KVM hosted).
+        proto::server_frame::Body::Error(e)
+            if !vm_tier && (e.code == "internal" || e.code == "unavailable") =>
+        {
+            defer_live_sandbox(
                 test_name,
-                &format!("LaunchRecipe failed: {} {}", e.code, e.message),
+                &format!(
+                    "LaunchRecipe failed (live-backend prerequisites missing): {} {}",
+                    e.code, e.message
+                ),
             );
+            Ok(None)
+        }
+        proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
             eprintln!(
                 "skipping {test_name}: LaunchRecipe failed (live-backend prerequisites \
                  missing): {} {}",
@@ -1392,7 +1453,7 @@ pub async fn recipe_launch_no_host_paths_or_skip(
         }),
     )
     .await?;
-    launch_body_or_skip(body, test_name)
+    launch_body_or_skip(body, test_name, true)
 }
 
 /// Launch through tag 84 with ONLY a workspace host path — the byzantion/9.6
@@ -1424,7 +1485,7 @@ pub async fn recipe_launch_workspace_share_or_skip(
         }),
     )
     .await?;
-    launch_body_or_skip(body, test_name)
+    launch_body_or_skip(body, test_name, true)
 }
 
 /// Kind-dispatched launch for the shared drivers (byzantion/8.5): the

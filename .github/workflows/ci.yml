@@ -351,7 +351,11 @@ jobs:
           if [ "${{ runner.environment }}" = github-hosted ]; then
             sudo prlimit --pid $$ --nofile=262144:262144
           fi
-          echo "RLIMIT_NOFILE soft=$(ulimit -Sn) hard=$(ulimit -Hn) on ${{ runner.environment }}"
+          hard=$(ulimit -Hn)
+          echo "RLIMIT_NOFILE soft=$(ulimit -Sn) hard=$hard on ${{ runner.environment }}"
+          if [ "$hard" != unlimited ] && [ "$hard" -lt 262144 ]; then
+            echo "::warning::RLIMIT_NOFILE hard=$hard is below the daemon's NOFILE_TARGET (262144): the Firecracker 9p share budget is capped by it, and a writable Bind create can be refused"
+          fi
           cargo nextest run --workspace --profile ci
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are
