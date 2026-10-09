@@ -77,6 +77,7 @@ MAX_FINDINGS = 32
 MAX_SUMMARY = 400
 MAX_SCENARIO = 4000
 MAX_PROSE = 60000
+STRIP_PASSES = 8
 # GitHub refuses a comment body over 65536 characters, and then the head has
 # no status record at all.
 MAX_STATUS = 65000
@@ -261,9 +262,9 @@ def extract_findings(result):
             except (TypeError, ValueError):
                 line = 0
             findings.append({
-                # Sanitized like the rest: a path that matches no hunk is
-                # printed in the status comment and its JSON.
-                "file": normalize_path(sanitize(str(x.get("file") or ""))),
+                # Raw, so a real path anchors as the diff spells it; every
+                # place it is SHOWN sanitizes it (render_status).
+                "file": normalize_path(str(x.get("file") or "")),
                 "line": line,
                 "summary": sanitize(str(x.get("summary") or ""))[:MAX_SUMMARY],
                 "failure_scenario": sanitize(str(x.get("failure_scenario") or ""))[:MAX_SCENARIO],
@@ -282,13 +283,17 @@ def extract_findings(result):
 
 def strip_html_comments(s):
     # Upstream strips once; here a stripped body can carry authority (the
-    # `reviewed=` marker the next `delta` starts from), so strip until nothing
-    # changes: one pass turns `<!<!---->-- … --<!---->>` into a live comment.
-    while True:
+    # `reviewed=` marker the next `delta` starts from), so strip again while
+    # anything changes: one pass turns `<!<!---->-- … --<!---->>` into a live
+    # comment. Bounded, because each level of nesting costs a pass over the
+    # whole text; whatever is still nested after the last pass is escaped by
+    # defang_comment_openers, so the bound costs only tidiness.
+    for _ in range(STRIP_PASSES):
         out = re.sub(r"<!--[\s\S]*?-->", "", s)
         if out == s:
-            return out
+            break
         s = out
+    return s
 
 
 def strip_invisible_characters(s):
@@ -442,7 +447,7 @@ def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
         return list(findings), []
     if "HTTP 422" not in err:
         print(f"::warning::The review could not be posted: {err.strip()[:300]}")
-        return [], [dict(f, reason=f"the review could not be posted ({err.strip()[:120]})") for f in findings]
+        return [], [dict(f, reason=f"the review could not be posted ({sanitize(err.strip()[:120])})") for f in findings]
     print(f"::warning::One review refused ({err.strip()[:300]}); posting the findings one by one.")
     posted, failed = [], []
     for n, f in enumerate(findings, 1):
@@ -452,7 +457,7 @@ def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
         if code == 0:
             posted.append(f)
         else:
-            failed.append(dict(f, reason=f"GitHub refused the anchor ({err.strip()[:120]})"))
+            failed.append(dict(f, reason=f"GitHub refused the anchor ({sanitize(err.strip()[:120])})"))
     return posted, failed
 
 
@@ -488,7 +493,7 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
         out += ["", "`delta` had no certified review on this PR to start from, so this reviewed the whole PR."]
     if unanchorable:
         out += ["", "Not posted inline (the line is outside the reviewed diff, or posting failed):"]
-        out += [f"- `{f['file']}:{f['line']}` — **{f['summary']}** {f['failure_scenario']} _({f['reason']})_"
+        out += [f"- `{sanitize(f['file'])}:{f['line']}` — **{f['summary']}** {f['failure_scenario']} _({f['reason']})_"
                 for f in unanchorable]
     if prose:
         out += ["", sanitize(prose)[:MAX_PROSE]]
@@ -496,7 +501,8 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
     details = ""
     if findings:
         details = "\n".join(["", "<details>", f"<summary>Findings as JSON ({len(findings)})</summary>", "", "```json",
-                             json.dumps(findings, indent=2, ensure_ascii=False), "```", "</details>"]) + "\n"
+                             json.dumps([dict(f, file=sanitize(f["file"])) for f in findings], indent=2,
+                                        ensure_ascii=False), "```", "</details>"]) + "\n"
     if len(body) + len(details) <= MAX_STATUS:
         return body + details
     # Too long: the JSON goes first (every finding is listed above it or

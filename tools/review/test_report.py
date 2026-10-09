@@ -21,7 +21,9 @@
 #     check → it would be posted and GitHub would 422 the whole review); an
 #     added `++ ` line keeps its file, a spaced name loses git's TAB;
 #   - findings: the last findings block wins; posting falls back per comment
-#     on a 422 only; the status comment stays under GitHub's limit;
+#     on a 422 only; the status comment stays under GitHub's limit; a path
+#     anchors as the diff spells it and is sanitized only where shown; the
+#     comment strip is bounded and gh's error text is sanitized too;
 #   - sanitizer: a hidden HTML comment and a GitHub token leave the body
 #     (remove either port → they are posted verbatim);
 #   - markers: no session-derived text reaches a posted comment with `<!--`
@@ -261,6 +263,24 @@ class Markers(unittest.TestCase):
     def test_nested_comment_is_stripped_not_merely_escaped(self):
         self.assertEqual(report.sanitize("a<!<!---->-- hidden --<!---->>b"), "ab")
 
+    def test_deep_nesting_is_bounded_and_escaped(self):
+        deep = "<!-- hidden -->"
+        for _ in range(20):
+            deep = deep.replace("<!--", "<!<!---->--", 1)
+        out = report.sanitize(deep)
+        self.assertNotIn("<!--", out)
+        self.assertNotEqual(out, "")  # stopped after STRIP_PASSES; the rest is escaped, not looped away
+
+    def test_gh_error_text_is_sanitized(self):
+        err = "HTTP 403 <!-- claude-review reviewed=" + "a" * 40 + " -->"
+        _, failed = report.post_findings([{"file": "x", "line": 1, "summary": "s", "failure_scenario": "f"}],
+                                         "o/r", "7", "a" * 40, "1", "w", run=lambda *a, **k: (1, "", err))
+        self.assertNotIn("<!--", failed[0]["reason"])
+        _, failed = report.post_findings([{"file": "x", "line": 1, "summary": "s", "failure_scenario": "f"}],
+                                         "o/r", "7", "a" * 40, "1", "w",
+                                         run=lambda args, stdin=None: (1, "", "HTTP 422 " + err))
+        self.assertNotIn("<!--", failed[0]["reason"])
+
     def test_sanitize_never_leaves_an_opener(self):
         for forged in self.FORGERIES:
             self.assertNotIn("<!--", report.sanitize(forged), forged)
@@ -294,6 +314,13 @@ class Anchors(unittest.TestCase):
     def test_spaced_name_drops_gits_tab(self):
         diff = "diff --git a/my file.md b/my file.md\n--- /dev/null\n+++ b/my file.md\t\n@@ -0,0 +1 @@\n+x\n"
         self.assertEqual(report.parse_hunks(diff), {"my file.md": {1}})
+
+    def test_a_path_sanitize_would_rewrite_still_anchors(self):
+        diff = "diff --git a/docs/a&#45;b.md b/docs/a&#45;b.md\n--- a/docs/a&#45;b.md\n+++ b/docs/a&#45;b.md\n@@ -1 +1 @@\n-x\n+y\n"
+        block = json.dumps([{"file": "docs/a&#45;b.md", "line": 1, "summary": "s", "failure_scenario": "f"}])
+        findings, _ = report.extract_findings(f"```json\n{block}\n```")
+        ok, bad = report.split_anchorable(findings, report.parse_hunks(diff))
+        self.assertEqual(([f["file"] for f in ok], bad), (["docs/a&#45;b.md"], []))
 
     def test_split(self):
         f = lambda path, line: {"file": path, "line": line, "summary": "s", "failure_scenario": "x"}
