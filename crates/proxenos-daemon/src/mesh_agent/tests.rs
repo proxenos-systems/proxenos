@@ -2941,94 +2941,89 @@ async fn the_attested_slot_is_never_an_authorization_input() {
     }
 }
 
-proptest::proptest! {
-    #![proptest_config(proptest::prelude::ProptestConfig {
+/// **P4-30, the proptest twin.** No attested slot changes what this seat
+/// decides.
+///
+/// The generator is weighted toward the values a mistake would key on —
+/// the three member uuids and the covered key's fingerprint — because
+/// uniform random strings would almost never produce them and the table
+/// twin already carries the fixed cases. The rig and its runtime are built
+/// ONCE, outside the cases: a store per case would make this minutes.
+///
+/// An explicit `TestRunner` rather than `proptest!`, so the rig is a local
+/// that drops when the test ends. It used to live in a `static` the macro's
+/// cases could share, and a static is never dropped: the rig's tempdir, a
+/// 4.8 MB state dir, outlived every run on every machine that ran it.
+#[test]
+fn no_attested_slot_changes_what_the_seat_decides() {
+    use proptest::prelude::*;
+    let slot = prop::option::of((
+        prop_oneof![
+            Just(SEAT.to_owned()),
+            Just(PEER.to_owned()),
+            Just(OTHER.to_owned()),
+            Just(USER.to_owned()),
+            Just(String::new()),
+            "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
+            ".{0,64}",
+        ],
+        prop_oneof![
+            Just(String::new()),
+            "[0-9a-f]{64}",
+            Just(
+                Fingerprint::of_blob(
+                    &TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]).public_blob(),
+                )
+                .to_string(),
+            ),
+            ".{0,80}",
+        ],
+    ));
+    // Declared before the rig so it drops after it: the rig's fake upstream
+    // is a task ON this runtime, and must stay up across every case.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (rig, baseline) = runtime.block_on(async {
+        let rig = Rig::new(EnforcePosture::On).await;
+        rig.install(1, rig.binding(&[PEER]));
+        let baseline = decide(&rig, None).await;
+        assert_eq!(
+            baseline.identities.len(),
+            1,
+            "the baseline must DECIDE something, or invariance is vacuous"
+        );
+        (rig, baseline)
+    });
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
         // One rig serves every case, so a case is a few stream opens rather
         // than a fresh store; 256 is affordable and the space is small.
         cases: 256,
-        ..proptest::prelude::ProptestConfig::default()
-    })]
-
-    /// **P4-30, the proptest twin.** No attested slot changes what this seat
-    /// decides.
-    ///
-    /// The generator is weighted toward the values a mistake would key on —
-    /// the three member uuids and the covered key's fingerprint — because
-    /// uniform random strings would almost never produce them and the table
-    /// twin already carries the fixed cases. The rig and its runtime are built
-    /// ONCE outside the loop: a store per case would make this minutes.
-    #[test]
-    fn no_attested_slot_changes_what_the_seat_decides(
-        slot in proptest::prelude::prop::option::of((
-            proptest::prop_oneof![
-                proptest::prelude::Just(SEAT.to_owned()),
-                proptest::prelude::Just(PEER.to_owned()),
-                proptest::prelude::Just(OTHER.to_owned()),
-                proptest::prelude::Just(USER.to_owned()),
-                proptest::prelude::Just(String::new()),
-                "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}",
-                ".{0,64}",
-            ],
-            proptest::prop_oneof![
-                proptest::prelude::Just(String::new()),
-                "[0-9a-f]{64}",
-                proptest::prelude::Just(
-                    Fingerprint::of_blob(
-                        &TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]).public_blob(),
-                    )
-                    .to_string(),
-                ),
-                ".{0,80}",
-            ],
-        )),
-    ) {
-        let (runtime, rig, baseline) = attested_slot_fixture();
-        let decided = runtime.block_on(decide(rig, slot.clone().map(
-            |(sandbox_id, recipe_content_hash)| AttestedPrincipal {
-                sandbox_id,
-                recipe_content_hash,
-            },
-        )));
-        proptest::prop_assert_eq!(
-            &decided,
-            baseline,
-            "the attested slot {:?} changed a decision",
-            slot
-        );
-    }
-}
-
-/// The proptest's shared runtime, rig and baseline, built once.
-///
-/// A `OnceLock` rather than a `lazy_static`-shaped dependency, and the runtime
-/// is held beside the rig because the rig's fake upstream is a task ON that
-/// runtime: dropping it would take the upstream down under the next case.
-fn attested_slot_fixture() -> (
-    &'static tokio::runtime::Runtime,
-    &'static Rig,
-    &'static Decided,
-) {
-    static FIXTURE: std::sync::OnceLock<(tokio::runtime::Runtime, Rig, Decided)> =
-        std::sync::OnceLock::new();
-    let (runtime, rig, baseline) = FIXTURE.get_or_init(|| {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let (rig, baseline) = runtime.block_on(async {
-            let rig = Rig::new(EnforcePosture::On).await;
-            rig.install(1, rig.binding(&[PEER]));
-            let baseline = decide(&rig, None).await;
-            assert_eq!(
-                baseline.identities.len(),
-                1,
-                "the baseline must DECIDE something, or invariance is vacuous"
-            );
-            (rig, baseline)
-        });
-        (runtime, rig, baseline)
+        // What `proptest!` fills in, so a failure still persists under
+        // proptest-regressions/ beside the macro-form twins.
+        source_file: Some(file!()),
+        ..ProptestConfig::default()
     });
-    (runtime, rig, baseline)
+    runner
+        .run(&slot, |slot| {
+            let decided = runtime.block_on(decide(
+                &rig,
+                slot.clone()
+                    .map(|(sandbox_id, recipe_content_hash)| AttestedPrincipal {
+                        sandbox_id,
+                        recipe_content_hash,
+                    }),
+            ));
+            prop_assert_eq!(
+                &decided,
+                &baseline,
+                "the attested slot {:?} changed a decision",
+                slot
+            );
+            Ok(())
+        })
+        .unwrap();
 }
 
 // ---- P4-26: the daemon-wide pending-sign cap ----
