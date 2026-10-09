@@ -2211,6 +2211,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0 # a record's rev must resolve and be an ancestor of HEAD
+      - name: drill E — fail this merge group unless F's marker is in the tree
+        # Throwaway (merge-queue S3, check e): never lands. A queue tree
+        # without docs/merge-queue-drill-f-17593e.md waits 180 s, then fails.
+        if: github.event_name == 'merge_group'
+        run: |
+          if [ -f docs/merge-queue-drill-f-17593e.md ]; then exit 0; fi
+          sleep 180
+          exit 1
       - name: tracker lint
         run: node tools/tracker/tracker.mjs lint
       - name: evidence self-test
