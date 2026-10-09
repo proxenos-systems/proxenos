@@ -168,11 +168,29 @@ included.
 
 ## Generated index regions
 
-Each corpus README's index table lives between `<!-- tracker:index:begin -->`
-and `<!-- tracker:index:end -->` and is written by `tracker.mjs index` from the
-doc headers (rows sorted by ID, titles verbatim from the H1s). Edit the docs,
+Each corpus README's index lives between `<!-- tracker:index:begin -->` and
+`<!-- tracker:index:end -->` and is written by `tracker.mjs index` from the doc
+headers (entries in ID order, titles verbatim from the H1s). Edit the docs,
 regenerate, commit — the lint fails if the region is stale, and hand-edits to
 the region are overwritten. Prose outside the markers is hand-written.
+
+The region is **slot-stable**, because `main` merges through the merge queue
+and GitHub's merges run no custom merge driver:
+
+- every entry is one line, and a blank line separates each line from the
+  next;
+- every ID from 0001 to a ceiling that is not yet filed holds a placeholder
+  line, `<!-- future/0215: unfiled -->`, which renders as nothing.
+
+Filing a note, or editing a header, rewrites that ID's line alone, and two such
+edits are never adjacent, so concurrent PRs merge cleanly and the merge is
+already fresh. The ceiling is the next multiple of `INDEX_SLOT_GRID` (50) above
+the newest ID plus `INDEX_SLOT_MARGIN` (25). It moves only when a PR brings the
+newest ID within the margin, and every PR that moves it writes the same new
+tail. The margin has to exceed what concurrent PRs file past `main`'s newest
+ID: the most measured in one merge is 20 futures (2026-10-08, the last 60
+days). Two PRs that take the same ID, or edit the same note two ways, still
+conflict. `index.test.mjs` merges real branches for each case.
 
 ## Sync semantics (the reconciler contract)
 

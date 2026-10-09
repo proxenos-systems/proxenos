@@ -35,5 +35,5 @@ goes HERE, never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   `idna_adapter` pin's manifest edge lives in `proxenos-grants`, so the seat
   and mesh-root canonicalize endpoint hosts on one backend and one data set.
 - Tracked-doc headers (`docs/decisions/` + `docs/future/`) are machine-read and
-  lint-enforced (`tools/tracker`); README index tables are generated regions;
+  lint-enforced (`tools/tracker`); README indexes are generated regions;
   GitHub issues are a one-way generated mirror (ADR 0025).

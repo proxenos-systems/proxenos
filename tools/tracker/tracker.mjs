@@ -9,9 +9,10 @@
 //           date shape, ID uniqueness, filename↔H1 agreement) and check that
 //           the generated README index regions are fresh. Exit nonzero on any
 //           finding. Runs in CI on every PR (ci.yml `docs-tracker`).
-//   index   regenerate the README index tables in place, between the
+//   index   regenerate the README index regions in place, between the
 //           `<!-- tracker:index:begin -->` / `<!-- tracker:index:end -->`
-//           markers. The prose around the region stays hand-written.
+//           markers (slot-stable: see renderIndex). The prose around the
+//           region stays hand-written.
 //           Also: the CLAUDE.md checklist shape, and the CHANGELOG fragments
 //           (tools/release/changelog.mjs `lintChangelog`).
 //   sync    reconcile GitHub issues to the docs (one issue per doc, identity
@@ -42,6 +43,18 @@ const SCOPES = ['decisions', 'future'];
 
 const INDEX_BEGIN = '<!-- tracker:index:begin -->';
 const INDEX_END = '<!-- tracker:index:end -->';
+// The index is slot-stable so concurrent PRs merge cleanly on GitHub's own
+// merges (PR mergeability, the merge queue), where no custom merge driver
+// runs. Each entry is one line, blank-line separated, and every unfiled ID up
+// to a ceiling holds a placeholder line, so filing a note or editing a header
+// rewrites only that note's line and two such edits are never adjacent. The
+// ceiling moves only once the newest ID is within INDEX_SLOT_MARGIN of it, and
+// every PR that moves it computes the same new ceiling, so their tails match.
+// The margin must exceed the IDs concurrent PRs file past main's newest: over
+// main's 60 days to 2026-10-08 one merge filed at most 20 futures (151 in all,
+// and 8 ADRs). The grid only sets how often the tail moves.
+const INDEX_SLOT_GRID = 50;
+const INDEX_SLOT_MARGIN = 25;
 
 const CORPORA = {
   decisions: {
@@ -70,9 +83,8 @@ const CORPORA = {
         }
       }
     },
-    indexHeader: ['| # | Title | Status |', '|---|---|---|'],
-    indexRow: (doc) =>
-      `| [${doc.id}](./${doc.file}) | ${escapePipes(doc.title)} | ${doc.status} |`,
+    slot: (id) => `ADR ${id}`,
+    indexEntry: (doc) => `**[${doc.id}](./${doc.file})** ${doc.title} — ${doc.status}.`,
     issue: (doc) => {
       const state =
         doc.status === 'Draft' || doc.status === 'Proposed'
@@ -117,14 +129,12 @@ const CORPORA = {
         fail(fields.get('Status').line, 'Status: Resolved requires `> **Resolved:** <milestone> (<date>) — <note>`');
       }
     },
-    indexHeader: [
-      '| # | Title | Status | Kind | Severity | Blocking |',
-      '|---|---|---|---|---|---|',
-    ],
-    indexRow: (doc) =>
-      `| [${doc.id}](./${doc.file}) | ${escapePipes(doc.title)} | ${doc.status} | ` +
-      `${doc.fields.get('Kind')?.value ?? '—'} | ${doc.fields.get('Severity')?.value ?? '—'} | ` +
-      `${escapePipes(doc.fields.get('Blocking')?.value ?? '')} |`,
+    slot: (id) => `future/${id}`,
+    indexEntry: (doc) => {
+      const facets = [doc.status, doc.fields.get('Kind')?.value, doc.fields.get('Severity')?.value];
+      const blocking = doc.fields.get('Blocking')?.value ?? '';
+      return `**[${doc.id}](./${doc.file})** ${doc.title} — ${facets.filter(Boolean).join(' · ')}. ${blocking}`.trimEnd();
+    },
     issue: (doc) => {
       const state =
         doc.status === 'Open'
@@ -141,10 +151,6 @@ const CORPORA = {
     },
   },
 };
-
-function escapePipes(s) {
-  return s.replaceAll('|', '\\|');
-}
 
 // --- parsing ----------------------------------------------------------------
 
@@ -306,10 +312,20 @@ async function loadCorpus(corpusName, findings) {
 
 function renderIndex(corpusName, docs) {
   const corpus = CORPORA[corpusName];
-  const rows = [...docs]
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .map((d) => corpus.indexRow(d));
-  return [INDEX_BEGIN, ...corpus.indexHeader, ...rows, INDEX_END].join('\n');
+  const byNumber = new Map();
+  for (const doc of [...docs].sort((a, b) => a.file.localeCompare(b.file))) {
+    const n = Number(doc.id);
+    byNumber.set(n, [...(byNumber.get(n) ?? []), doc]); // a duplicate ID is a lint finding; keep both
+  }
+  const newest = Math.max(0, ...byNumber.keys());
+  const ceiling = (Math.floor((newest + INDEX_SLOT_MARGIN) / INDEX_SLOT_GRID) + 1) * INDEX_SLOT_GRID;
+  const lines = [];
+  for (let n = Math.min(1, ...byNumber.keys()); n <= ceiling; n++) {
+    const filed = byNumber.get(n);
+    if (filed) lines.push(...filed.map((d) => corpus.indexEntry(d)));
+    else lines.push(`<!-- ${corpus.slot(String(n).padStart(4, '0'))}: unfiled -->`);
+  }
+  return [INDEX_BEGIN, ...lines, INDEX_END].join('\n\n');
 }
 
 function spliceIndex(readmeText, rendered) {
@@ -330,7 +346,7 @@ async function checkOrWriteIndex(corpusName, docs, { write }, findings) {
     findings.push({
       rel: readmeRel,
       line: 0,
-      msg: `missing ${INDEX_BEGIN} / ${INDEX_END} markers around the index table`,
+      msg: `missing ${INDEX_BEGIN} / ${INDEX_END} markers around the index`,
     });
     return false;
   }
@@ -1136,6 +1152,7 @@ async function cmdLint() {
   for (const [cmd, args] of [
     ['node', ['--test', 'tools/tracker/shape.test.mjs']],
     ['node', ['--test', 'tools/tracker/changelog.test.mjs']],
+    ['node', ['--test', 'tools/tracker/index.test.mjs']],
     ['python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tools/context-footprint', '-p', 'test_*.py']],
   ]) {
     try {
@@ -1155,7 +1172,7 @@ async function cmdLint() {
   console.log('tracker claude-md shape: OK');
   const fragments = (await readdir(path.join(REPO_ROOT, FRAGMENT_DIR)).catch(() => [])).filter((n) => n !== 'README.md');
   console.log(`tracker changelog: OK (${fragments.length} fragment(s) in ${FRAGMENT_DIR}/)`);
-  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, tools/context-footprint/test_*.py)');
+  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, tools/context-footprint/test_*.py)');
 }
 
 async function cmdCite() {
