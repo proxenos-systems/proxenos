@@ -280,9 +280,17 @@ jobs:
           # that entry, and the repo sits near its 10 GB cache budget: queue
           # runs restore main's entries and write none.
           save-if: ${{ github.event_name != 'merge_group' }}
-          # The key linux-hosted-cache.yml writes on main. A job-id key would
-          # differ there, and queue runs would restore nothing.
+          # Named on both sides: it equals this job's id, but the refresh job's
+          # id differs, and linux-hosted-cache.yml must write the key queue
+          # runs restore. Naming it means a rename of either job cannot split
+          # them.
           shared-key: linux
+          # The spike is its own workspace with its own target/, so without
+          # its line the spike check rebuilds iroh's tree cold on every hosted
+          # run. Both sides list the same paths, or the entries never match.
+          workspaces: |
+            . -> target
+            spikes/iroh-mesh -> target
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:

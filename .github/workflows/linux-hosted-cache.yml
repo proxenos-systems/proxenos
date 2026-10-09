@@ -11,9 +11,9 @@ name: linux-hosted-cache
 # what was tested).
 # Under the queue that is rare, so without this workflow hosted queue runs
 # would build cold. This job builds what that lane builds, on main, and saves
-# under the same key (`shared-key: linux`, the same workflow `env`, the same
-# toolchain file). scripts/ci-gate-table.py pins the key, the commands and
-# the triggers.
+# under the same key (`shared-key: linux`, the same workspaces, the same
+# workflow `env`, the same toolchain file). scripts/ci-gate-table.py pins the
+# key, the commands and the triggers.
 #
 # It runs separately from nightly-cache-refresh.yml so that a dispatch never
 # wipes and rebuilds the guests, which that workflow does to every pool
@@ -44,11 +44,13 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
 
-# Per ref: a newer main run supersedes an older one, and a dispatch on a
-# branch (which never saves) cannot cancel main's.
+# Per ref, so a dispatch on a branch (which never saves) cannot touch main's.
+# Never cancel: a refresh in progress is never stale enough to kill, and
+# killing one nearly done (the daily run firing during a key-change rebuild)
+# wastes it unsaved. Pending runs still collapse to one.
 concurrency:
   group: linux-hosted-cache-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   refresh-linux-cache:
@@ -73,6 +75,9 @@ jobs:
         id: cache
         with:
           shared-key: linux
+          workspaces: |
+            . -> target
+            spikes/iroh-mesh -> target
           # Only main's scope is restorable by queue runs; a dispatch on a
           # branch would spend the budget on an entry nothing reads.
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -90,6 +95,12 @@ jobs:
       - name: clippy
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: spike check (the ceremony tools build)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: >-
+          cargo check --manifest-path spikes/iroh-mesh/Cargo.toml
+          --lib --bin mesh-root --example verify_snapshot
+          --example verify_grant_set --example dump_members
       - name: build the tests (nextest --no-run)
         if: steps.cache.outputs.cache-hit != 'true'
         run: cargo nextest run --workspace --profile ci --no-run
@@ -99,7 +110,11 @@ jobs:
           cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
           cargo nextest run -p proxenos-daemon --no-default-features --no-run
       - name: Report the cache outcome
+        # Facts only: whether the restore was exact, the job's status so far
+        # and the ref. rust-cache's post step decides the save itself.
         if: always()
         run: |
-          echo "restore: ${{ steps.cache.outputs.cache-hit == 'true' && 'exact hit, nothing to refresh' || 'partial or none, rebuilt and saved (main only)' }}"
+          echo "exact hit: ${{ steps.cache.outputs.cache-hit == 'true' }} (true: nothing was built)"
+          echo "job status so far: ${{ job.status }}; ref: ${{ github.ref }}"
+          echo "rust-cache saves only on refs/heads/main, after a miss, and only if the job succeeded."
           df -h /
