@@ -284,10 +284,10 @@ if [ "$MODE" = "avf" ]; then
             # are the complete test-skip grammar in scope: named daemon skips
             # (create_live's give-up names its test too, since #563), the
             # tag every gated live-sandbox give-up carries
-            # (`defer_live_sandbox`), and the sandbox parity marker. #563
-            # retired the old shared create_live marker, "skipping
-            # (SandboxCreate failed -- no image / backend unavailable)",
-            # which this list matched until then. A bare "skipping" is deliberately NOT
+            # (`defer_live_sandbox`), and the sandbox parity marker. On main
+            # before #563, create_live printed one shared marker, "skipping
+            # (SandboxCreate failed -- no image / backend unavailable)", which
+            # this list matched; #563 replaced it. A bare "skipping" is deliberately NOT
             # enough: round 7 (run 32515051485) proved successful guest/kernel
             # logs contain "skipping root file system", "skipping orphan
             # cleanup", and "skipping backend probe".

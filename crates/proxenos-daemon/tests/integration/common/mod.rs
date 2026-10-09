@@ -797,10 +797,12 @@ pub fn kernel_skip_reason() -> Option<&'static str> {
 /// container-tier give-up runs through here: the kernel prerequisites above,
 /// and through [`defer_live_sandbox`] a failed `SandboxCreate` or a
 /// `LaunchRecipe` refused for missing live prerequisites. The Firecracker
-/// tier is not covered: a hosted runner has no KVM, and no lane's proxd
-/// embeds a Firecracker guest, so those launches self-skip everywhere. The
-/// self-hosted step behind `PROXENOS_LIVE_FIRECRACKER_TESTS` covers only
-/// proxenos-sandbox's own Firecracker tests, not these. On GitHub's hosted runner
+/// tier is gated only for a fault: a launch or create answered as a
+/// tier-less host (a hosted runner has no KVM, and no lane's proxd embeds a
+/// Firecracker guest) self-skips, while a Firecracker `internal` is gated
+/// like any other give-up. The self-hosted step behind
+/// `PROXENOS_LIVE_FIRECRACKER_TESTS` covers only proxenos-sandbox's own
+/// Firecracker tests, not these. On GitHub's hosted runner
 /// the daemon once could not reach the session bus, so creates failed across
 /// these suites, and only the two tests behind
 /// `PROXENOS_REQUIRE_SECCOMP_PROBE` went red.
@@ -1395,6 +1397,11 @@ enum LiveTier {
 /// The shared `LaunchRecipe` response tail for the launch-or-skip helpers
 /// (extracted at byzantion/8.5 so the host-path and no-host-paths variants
 /// cannot drift).
+///
+/// `#[track_caller]` reaches only as far as the async launch helper that
+/// calls this (an async fn cannot forward the location), so a gated failure
+/// points into this file; its message names the test.
+#[track_caller]
 fn launch_body_or_skip(
     body: proto::server_frame::Body,
     test_name: &str,
@@ -3811,7 +3818,14 @@ pub async fn drive_live_tmux_reattach(
     let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
         Ok(c) => c.sandbox_id,
         Err(e) => {
-            eprintln!("skipping {test_name}: sandbox create unavailable on this host: {e}");
+            // The Firecracker tier's give-up stays a plain skip here (no lane
+            // embeds a guest yet); every other tier's is gated.
+            let why = format!("sandbox create unavailable on this host: {e}");
+            if expected_kind == "native_linux_vm" {
+                eprintln!("skipping {test_name}: {why}");
+            } else {
+                defer_live_sandbox(test_name, &why);
+            }
             return Ok(());
         }
     };
@@ -4008,7 +4022,14 @@ pub async fn drive_live_pty_tty_hardening(
     let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
         Ok(c) => c.sandbox_id,
         Err(e) => {
-            eprintln!("skipping {test_name}: sandbox create unavailable on this host: {e}");
+            // The Firecracker tier's give-up stays a plain skip here (no lane
+            // embeds a guest yet); every other tier's is gated.
+            let why = format!("sandbox create unavailable on this host: {e}");
+            if expected_kind == "native_linux_vm" {
+                eprintln!("skipping {test_name}: {why}");
+            } else {
+                defer_live_sandbox(test_name, &why);
+            }
             return Ok(());
         }
     };
