@@ -94,12 +94,12 @@ pub struct TaskBaseline(usize);
 
 /// Sampling period of the settle wait.
 const SETTLE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
-/// Consecutive samples at the floor that count as settled: four samples span
-/// 75 ms of quiet, against return tasks that finish in well under a
-/// millisecond.
+/// Consecutive equal samples that count as settled: four samples span 75 ms
+/// of quiet, against return tasks that finish in well under a millisecond.
 const SETTLE_SAMPLES: u32 = 4;
 /// Upper bound on the settle wait. A count that has not settled by then is
-/// still captured at its floor, the strictest baseline the window offers.
+/// captured at the lowest value seen, the strictest baseline the window
+/// offers.
 const SETTLE_BOUND: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn alive_tasks() -> usize {
@@ -111,28 +111,37 @@ fn alive_tasks() -> usize {
 impl TaskBaseline {
     /// Capture the settled count BEFORE the sandbox is created.
     ///
-    /// Samples every [`SETTLE_INTERVAL`] and returns the lowest count seen
-    /// once it has held for [`SETTLE_SAMPLES`] samples in a row, or at
-    /// [`SETTLE_BOUND`]. The test body is parked here, so only background
-    /// tasks move the count; the floor that holds for the window is the rig's
-    /// long-lived set, which is what destroy must return the count to.
+    /// Samples every [`SETTLE_INTERVAL`] and returns the first count that
+    /// holds for [`SETTLE_SAMPLES`] samples in a row: the latest level, not
+    /// the lowest. A return task that drains settles at the lower count; a
+    /// long-lived rig task that starts inside the window settles at the
+    /// higher one, and belongs in the baseline. If no level holds by
+    /// [`SETTLE_BOUND`], the lowest count seen is returned instead, the
+    /// strictest baseline the window offers.
+    ///
+    /// Needs a real-time runtime (no `start_paused`): the window exists to
+    /// give in-flight tasks wall-clock time to finish, and a paused clock
+    /// auto-advances through the sleeps without giving them any.
     pub async fn capture() -> Self {
         let deadline = std::time::Instant::now() + SETTLE_BOUND;
-        let mut floor = alive_tasks();
-        let mut at_floor = 1;
-        while at_floor < SETTLE_SAMPLES && std::time::Instant::now() < deadline {
+        let mut level = alive_tasks();
+        let mut lowest = level;
+        let mut held = 1;
+        while held < SETTLE_SAMPLES {
+            if std::time::Instant::now() >= deadline {
+                return Self(lowest);
+            }
             tokio::time::sleep(SETTLE_INTERVAL).await;
             let now = alive_tasks();
-            if now < floor {
-                floor = now;
-                at_floor = 1;
-            } else if now == floor {
-                at_floor += 1;
+            lowest = lowest.min(now);
+            if now == level {
+                held += 1;
             } else {
-                at_floor = 0;
+                level = now;
+                held = 1;
             }
         }
-        Self(floor)
+        Self(level)
     }
 
     /// After `destroy`, wait (bounded) for the count to return to the baseline.
@@ -150,6 +159,9 @@ impl TaskBaseline {
             tokio::time::sleep(SETTLE_INTERVAL).await;
         }
         let now = alive_tasks();
+        if now <= self.0 {
+            return;
+        }
         panic!(
             "{who}: {} task(s) more than the settled pre-create baseline remain after destroy \
              (baseline {}, now {now}). The count is the whole runtime's and includes the \
@@ -177,8 +189,11 @@ async fn capture_settles_past_a_pool_return_task() {
     // Releasing the connection spawns a return task; capture right behind it.
     sqlx::query("SELECT 1").execute(store.pool()).await.unwrap();
     let baseline = TaskBaseline::capture().await;
-    assert_eq!(
-        baseline.0, floor,
-        "capture must settle past the pool's return task to the long-lived floor"
+    // `<=`, not `==`: `floor` is a single unsettled read, and the defect this
+    // pins is a capture ABOVE it (the return task counted).
+    assert!(
+        baseline.0 <= floor,
+        "capture must settle past the pool's return task (baseline {}, long-lived floor {floor})",
+        baseline.0
     );
 }
