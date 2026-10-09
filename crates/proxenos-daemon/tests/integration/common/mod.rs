@@ -92,6 +92,52 @@ pub async fn serial_guard() -> tokio::sync::SemaphorePermit<'static> {
 // Live `proxd` harness
 // =============================================================================
 
+/// The session-bus address to hand a spawned `proxd`, when the caller's own
+/// would be lost to the per-test `XDG_RUNTIME_DIR` (see `spawn_on`). The
+/// rootless cgroup driver (libcgroups' systemd manager) reads
+/// `DBUS_SESSION_BUS_ADDRESS` when it is set and otherwise looks for
+/// `$XDG_RUNTIME_DIR/bus`, which the override moves into the tempdir. A host
+/// that exports the variable (the CI guests' runner unit) needs nothing; a
+/// host with only the socket (GitHub's hosted runner) gets its address
+/// spelled out. `None` when there is nothing to carry.
+fn session_bus_address() -> Option<String> {
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
+        return None; // inherited unchanged
+    }
+    let bus = Path::new(&std::env::var_os("XDG_RUNTIME_DIR")?).join("bus");
+    bus.exists().then(|| dbus_unix_path_address(&bus))
+}
+
+/// `unix:path=<path>` as a D-Bus address: every byte outside the spec's
+/// optionally-escaped set `[-0-9A-Za-z_/.\*]` is written `%xx`, so a runtime
+/// dir with a comma, a space or a non-UTF-8 byte still names the same socket.
+fn dbus_unix_path_address(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut address = String::from("unix:path=");
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"-_/.\\*".contains(&b) {
+            address.push(char::from(b));
+        } else {
+            address.push_str(&format!("%{b:02x}"));
+        }
+    }
+    address
+}
+
+#[test]
+fn dbus_unix_path_address_escapes_what_the_spec_requires() {
+    for (path, want) in [
+        ("/run/user/1001/bus", "unix:path=/run/user/1001/bus"),
+        ("/tmp/a b,c;d=e/bus", "unix:path=/tmp/a%20b%2cc%3bd%3de/bus"),
+        ("/tmp/x-y_z.\\*/bus", "unix:path=/tmp/x-y_z.\\*/bus"),
+    ] {
+        assert_eq!(dbus_unix_path_address(Path::new(path)), want, "{path}");
+    }
+    use std::os::unix::ffi::OsStrExt as _;
+    let non_utf8 = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/\xff/bus"));
+    assert_eq!(dbus_unix_path_address(non_utf8), "unix:path=/tmp/%ff/bus");
+}
+
 /// A spawned `proxd` subprocess plus a connected client. `Drop` SIGKILLs the
 /// daemon so a panicking test never leaks it.
 pub struct LiveDaemon {
@@ -183,11 +229,14 @@ impl LiveDaemon {
             // any host where XDG_RUNTIME_DIR is set (this devbox + the GitHub
             // ubuntu-latest runner — the original incomplete fix isolated only
             // TMPDIR and flaked hard under nextest's concurrent daemon spawns).
-            // DBUS_SESSION_BUS_ADDRESS is left untouched, so the rootless
-            // systemd-user bus stays reachable for container creates. The
-            // discovery file keeps client wiring transparent.
+            // The rootless systemd-user bus stays reachable for container
+            // creates: an inherited DBUS_SESSION_BUS_ADDRESS passes through, and
+            // without one the caller's `$XDG_RUNTIME_DIR/bus` is spelled out
+            // (`session_bus_address`). The discovery file keeps client wiring
+            // transparent.
             .env("TMPDIR", state_dir.path())
             .env("XDG_RUNTIME_DIR", state_dir.path())
+            .envs(session_bus_address().map(|a| ("DBUS_SESSION_BUS_ADDRESS", a)))
             .envs(extra_env.iter().copied())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
@@ -278,9 +327,10 @@ impl LiveDaemon {
             // fires, but no backend is registered yet, so it is a no-op.
             .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
             // Socket isolation (TMPDIR + the higher-precedence XDG_RUNTIME_DIR)
-            // — see spawn_with_probe_interval.
+            // and the session bus carried past it — see spawn_on.
             .env("TMPDIR", self.state_dir.path())
             .env("XDG_RUNTIME_DIR", self.state_dir.path())
+            .envs(session_bus_address().map(|a| ("DBUS_SESSION_BUS_ADDRESS", a)))
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()
@@ -720,16 +770,60 @@ pub fn live_pty_skip_reason() -> Option<&'static str> {
 /// The base-image / cgroups / systemd availability is probed by the first live
 /// create instead (`create_live` / `recipe_launch_or_skip` self-skip on a
 /// failed create). Shared by the sandbox, recipe and gortyn/3.2 G1 live suites.
+///
+/// Not a pure predicate: under `PROXENOS_REQUIRE_LIVE_SANDBOX` a missing
+/// prerequisite fails the calling test (`require_live_sandbox`), and the
+/// panic points at the caller's line.
 #[cfg(target_os = "linux")]
+#[track_caller]
 pub fn kernel_skip_reason() -> Option<&'static str> {
     let f = proxenos_sandbox::backend::kernel_features::KernelFeatures::probe();
-    if !f.cgroup_v2 {
-        return Some("cgroup v2 not mounted at /sys/fs/cgroup");
+    let reason = if !f.cgroup_v2 {
+        Some("cgroup v2 not mounted at /sys/fs/cgroup")
+    } else if !f.user_namespaces {
+        Some("unprivileged user namespaces are blocked")
+    } else {
+        None
+    };
+    if let Some(why) = reason {
+        require_live_sandbox("a live-sandbox test", why);
     }
-    if !f.user_namespaces {
-        return Some("unprivileged user namespaces are blocked");
-    }
-    None
+    reason
+}
+
+/// Fails the calling test where `PROXENOS_REQUIRE_LIVE_SANDBOX` is set
+/// (ci.yml's `linux` job, on the guests and hosted alike), so a host that
+/// cannot run the live sandbox suites never passes them by skipping. Every
+/// container-tier give-up runs through here: the kernel prerequisites above,
+/// and through [`defer_live_sandbox`] a failed `SandboxCreate` or a
+/// `LaunchRecipe` refused for missing live prerequisites. The Firecracker
+/// tier is gated only for a fault: a launch or create answered as a
+/// tier-less host (a hosted runner has no KVM, and no lane's proxd embeds a
+/// Firecracker guest) self-skips, while a Firecracker `internal` is gated
+/// like any other give-up. The self-hosted step behind
+/// `PROXENOS_LIVE_FIRECRACKER_TESTS` covers only proxenos-sandbox's own
+/// Firecracker tests, not these. On GitHub's hosted runner
+/// the daemon once could not reach the session bus, so creates failed across
+/// these suites, and only the two tests behind
+/// `PROXENOS_REQUIRE_SECCOMP_PROBE` went red.
+#[track_caller]
+pub fn require_live_sandbox(test_name: &str, why: &str) {
+    assert!(
+        std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+        "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but {test_name} could not run: {why}"
+    );
+}
+
+/// A container-tier live test gives up here: a failure under
+/// `PROXENOS_REQUIRE_LIVE_SANDBOX`, else a `skipping <test>:
+/// DEFERRED[live-sandbox]: <why>` line on stderr. The `skipping <test>` head
+/// is what the evidence runners match (`skipping <test>` in m85/m96,
+/// `^skipping g1_` in gortyn-m33/m34 and g1-criteria.mjs), so it stays. One
+/// call, so a new give-up cannot print its skip line and miss the gate.
+#[track_caller]
+pub fn defer_live_sandbox(test_name: &str, why: &str) {
+    require_live_sandbox(test_name, why);
+    eprintln!("skipping {test_name}: DEFERRED[live-sandbox]: {why}");
 }
 
 /// An HTTPS [`NetworkPolicy`] allowing `github.com` — both the apex (what git's
@@ -1054,6 +1148,7 @@ pub async fn create_live(
     env: Vec<sbx::EnvEntryProto>,
     limits: sbx::ResourceLimitsProto,
     name_hint: &str,
+    test_name: &str,
 ) -> Result<Option<(String, String)>> {
     let spec = sbx::SandboxSpecProto {
         kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
@@ -1072,7 +1167,10 @@ pub async fn create_live(
     let created = match sandbox_create(d, &spec, lifecycle_cap, "").await {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("skipping (SandboxCreate failed -- no image / backend unavailable): {e}");
+            defer_live_sandbox(
+                test_name,
+                &format!("SandboxCreate failed (no image / backend unavailable): {e}"),
+            );
             return Ok(None);
         }
     };
@@ -1283,15 +1381,31 @@ pub async fn recipe_launch_or_skip(
         }),
     )
     .await?;
-    launch_body_or_skip(body, test_name)
+    launch_body_or_skip(body, test_name, LiveTier::Container)
+}
+
+/// The tier a launch-or-skip helper drives, which decides whether its
+/// give-up is gated (see [`launch_body_or_skip`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LiveTier {
+    /// The rootless container tier: every give-up is gated.
+    Container,
+    /// The Firecracker tier: `unavailable` (a tier-less host) self-skips.
+    Firecracker,
 }
 
 /// The shared `LaunchRecipe` response tail for the launch-or-skip helpers
 /// (extracted at byzantion/8.5 so the host-path and no-host-paths variants
 /// cannot drift).
+///
+/// `#[track_caller]` reaches only as far as the async launch helper that
+/// calls this (an async fn cannot forward the location), so a gated failure
+/// points into this file; its message names the test.
+#[track_caller]
 fn launch_body_or_skip(
     body: proto::server_frame::Body,
     test_name: &str,
+    tier: LiveTier,
 ) -> Result<Option<proto::LaunchRecipeResponse>> {
     match body {
         proto::server_frame::Body::LaunchRecipe(r) => Ok(Some(r)),
@@ -1302,12 +1416,20 @@ fn launch_body_or_skip(
         // else (`not_found`, `bad_request`, `permission_denied`) is a
         // launch-path LOGIC error and must fail the test loudly — an
         // earlier broader skip masked a real exec-before-handshake bug.
+        // Every give-up is gated (`defer_live_sandbox`) except a Firecracker
+        // launch answered `unavailable`: a tier-less host by design (no KVM
+        // hosted, and no lane's proxd embeds a guest). A Firecracker
+        // `internal` is a fault, so it is gated like any other.
         proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
-            eprintln!(
-                "skipping {test_name}: LaunchRecipe failed (live-backend prerequisites \
-                 missing): {} {}",
+            let why = format!(
+                "LaunchRecipe failed (live-backend prerequisites missing): {} {}",
                 e.code, e.message
             );
+            if tier == LiveTier::Firecracker && e.code == "unavailable" {
+                eprintln!("skipping {test_name}: {why}");
+            } else {
+                defer_live_sandbox(test_name, &why);
+            }
             Ok(None)
         }
         proto::server_frame::Body::Error(e) => Err(anyhow!(
@@ -1347,7 +1469,7 @@ pub async fn recipe_launch_no_host_paths_or_skip(
         }),
     )
     .await?;
-    launch_body_or_skip(body, test_name)
+    launch_body_or_skip(body, test_name, LiveTier::Firecracker)
 }
 
 /// Launch through tag 84 with ONLY a workspace host path — the byzantion/9.6
@@ -1379,7 +1501,7 @@ pub async fn recipe_launch_workspace_share_or_skip(
         }),
     )
     .await?;
-    launch_body_or_skip(body, test_name)
+    launch_body_or_skip(body, test_name, LiveTier::Firecracker)
 }
 
 /// Kind-dispatched launch for the shared drivers (byzantion/8.5): the
@@ -3696,7 +3818,14 @@ pub async fn drive_live_tmux_reattach(
     let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
         Ok(c) => c.sandbox_id,
         Err(e) => {
-            eprintln!("skipping {test_name}: sandbox create unavailable on this host: {e}");
+            // The Firecracker tier's give-up stays a plain skip here (no lane
+            // embeds a guest yet); every other tier's is gated.
+            let why = format!("sandbox create unavailable on this host: {e}");
+            if expected_kind == "native_linux_vm" {
+                eprintln!("skipping {test_name}: {why}");
+            } else {
+                defer_live_sandbox(test_name, &why);
+            }
             return Ok(());
         }
     };
@@ -3893,7 +4022,14 @@ pub async fn drive_live_pty_tty_hardening(
     let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
         Ok(c) => c.sandbox_id,
         Err(e) => {
-            eprintln!("skipping {test_name}: sandbox create unavailable on this host: {e}");
+            // The Firecracker tier's give-up stays a plain skip here (no lane
+            // embeds a guest yet); every other tier's is gated.
+            let why = format!("sandbox create unavailable on this host: {e}");
+            if expected_kind == "native_linux_vm" {
+                eprintln!("skipping {test_name}: {why}");
+            } else {
+                defer_live_sandbox(test_name, &why);
+            }
             return Ok(());
         }
     };
@@ -4044,10 +4180,10 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
         vec![],
         limits,
         "pty-attach",
+        test_name,
     )
     .await?
     else {
-        eprintln!("skipping {test_name}: sandbox create unavailable on this host");
         return Ok(());
     };
     let summary = sandbox_get(&mut d, &sandbox_id).await?;

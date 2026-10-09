@@ -24,9 +24,10 @@ it, and what to check when something queues.
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 
 Every lever but `linux`'s is an instant, deploy-free rollback: unset the
-variable and the lane is hosted again on the next run. `linux`'s is not, today:
-its hosted lane fails five tests (Measured baselines below), and classic
-protection requires `linux`. The levers are independent.
+variable and the lane is hosted again on the next run. `linux`'s is not: on
+`main` its hosted lane fails five tests, which #563 and #565 fix, and a sixth
+is open (Measured baselines below), and classic protection requires `linux`.
+The levers are independent.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
@@ -122,14 +123,31 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   hit clippy fell to 2.6 min with a 55 s restore — the warm nextest sample
   was cancelled before completing. Kill criteria and samples: the per-box
   ledgers.
-  `linux` hosted (the `LINUX_RUNNER` failover) is RED as of 2026-10-09: five
-  tests fail on `ubuntu-latest`, both tries (#551's PR run `37862565123`, 20.5
-  min to the failure with no cache). Fix them before relying on the failover.
-  The five: `live_cgroup_oom` and `live_landlock_and_seccomp_deny` (no user
-  dbus session for libcontainer's systemd cgroups),
-  `create_ro_bind_refused_writable_bind_accepted`,
-  `a_stale_socket_is_replaced_whether_or_not_anything_answers` and
-  `openssh_match_rejects_shell_active_hostnames_before_hook_expansion`.
+  `linux` hosted (the `LINUX_RUNNER` failover) is RED on `main` as of
+  2026-10-09: five tests fail on `ubuntu-latest`, both tries (#551's PR run
+  `37862565123`, 20.5 min to the failure with no cache). The measured causes:
+  - `live_cgroup_oom` and `live_landlock_and_seccomp_deny`: the daemon test
+    fixture gives the proxd it spawns its own `XDG_RUNTIME_DIR`, and with no
+    `DBUS_SESSION_BUS_ADDRESS` (hosted sets none; the guests' runner unit
+    does) libcgroups' systemd driver looks for the bus under that directory,
+    so every create fails. The hosted runner HAS a user session bus. The
+    fixture now passes the real bus address through (#563).
+  - `create_ro_bind_refused_writable_bind_accepted`: hosted caps the hard
+    RLIMIT_NOFILE at 65536, which leaves the Firecracker 9p share budget,
+    (soft − 65536) / 8196 shares, at 0. The nextest step raises it to 262144,
+    the daemon's `NOFILE_TARGET`, on hosted (#563); the guests run at 524288.
+  - `a_stale_socket_is_replaced_whether_or_not_anything_answers`: ext4 reuses
+    a freed inode number (200 of 200 trials; tmpfs 0 of 200), so the dead
+    arm's socket kept its identity; the test now holds a hard link (#563).
+  - `openssh_match_rejects_shell_active_hostnames_before_hook_expansion`: a
+    real bug. OpenSSH 8.5–9.8 ignore the include's `!*\"*` exclusion (#565).
+  Measured on hosted with the fixes (2026-10-09): #563's run `37892528548`
+  (attempt 2) fails only the OpenSSH test, and #565's run `37895538189`
+  passes it and fails the other four, so the five pass once both land. The
+  failover is still not proven green: a sixth,
+  `native_linux::create_destroy_round_trip` ("1 task(s) outlived destroy"),
+  failed both tries on #565's hosted run alone (11 s against 3.5–7 s passing
+  on #563's and #551's), and it is open.
 
 ## Adding a box (the shape to follow)
 

@@ -2,17 +2,18 @@
 
 > **Status:** Open
 > **Kind:** deferred-refinement
-> **Blocking:** Not blocking — the trust model is sound and every failure mode
-> below is caught eventually — with ONE exception (item 5, a skipped boot-file
-> refresh silently re-admitting a revoked device at the next agora restart).
-> What is deferred is moving those catches EARLIER and making the silent-wrong
-> cases loud. Fix = split `--member` (must exist, refuse to mint) from
-> `--new-member` (may mint) in `mesh-root compose-request`; add a
-> `--baseline <snapshot.bin>` that prints the added / re-keyed / dropped table
-> before the request leaves the workstation; give proxd a `mesh identity` read
-> so a seat can emit its own ceremony inputs; decide whether a seat may mint
-> its own capability key; and close the durable leg of distribution so a
-> revocation cannot be half-applied.
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> not blocking — the trust model is sound and every failure mode below is caught
+> eventually — with ONE exception (item 5, a skipped boot-file refresh silently
+> re-admitting a revoked device at the next agora restart). What is deferred is
+> moving those catches EARLIER and making the silent-wrong cases loud. Fix =
+> split `--member` (must exist, refuse to mint) from `--new-member` (may mint)
+> in `mesh-root compose-request`; add a `--baseline <snapshot.bin>` that prints
+> the added / re-keyed / dropped table before the request leaves the
+> workstation; give proxd a `mesh identity` read so a seat can emit its own
+> ceremony inputs; decide whether a seat may mint its own capability key; and
+> close the durable leg of distribution so a revocation cannot be half-applied.
 
 ## Background
 

@@ -331,10 +331,33 @@ jobs:
         # way they give up without running the probe (its build, the kernel
         # checks, create, exec) fails instead. They are what proves the
         # seccomp and landlock denials, and they run in full here today.
+        # PROXENOS_REQUIRE_LIVE_SANDBOX widens that to every live-sandbox
+        # give-up in proxd's integration suites (`require_live_sandbox`: the
+        # kernel prerequisites, a failed create, a refused recipe launch).
+        # Their bare "skipping" exits let a hosted run whose creates all
+        # failed pass everything but the two probe tests.
         env:
           PROXENOS_REQUIRE_LANDLOCK: "1"
           PROXENOS_REQUIRE_SECCOMP_PROBE: "1"
-        run: cargo nextest run --workspace --profile ci
+          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
+        run: |
+          # GitHub's hosted runner caps the hard RLIMIT_NOFILE at 65536, which
+          # leaves the Firecracker backend's 9p share budget at zero (65536
+          # descriptors stay daemon headroom, 8196 per share), so writable
+          # Bind creates are refused there. Raise this shell's limits to the
+          # daemon's NOFILE_TARGET (fc_shares.rs), which is also the deployed
+          # unit's LimitNOFILE (tools/selfhost/selfhost), before the tests
+          # inherit them. Both runner kinds print what the tests get.
+          if [ "${{ runner.environment }}" = github-hosted ]; then
+            sudo prlimit --pid $$ --nofile=262144:262144
+          fi
+          hard=$(ulimit -Hn)
+          echo "RLIMIT_NOFILE soft=$(ulimit -Sn) hard=$hard on ${{ runner.environment }}"
+          if [ "$hard" != unlimited ] && [ "$hard" -lt 262144 ]; then
+            echo "::error::RLIMIT_NOFILE hard=$hard is below the daemon's NOFILE_TARGET (262144): the Firecracker 9p share budget is capped by it and writable Bind creates are refused; raise the runner's LimitNOFILE"
+            exit 1
+          fi
+          cargo nextest run --workspace --profile ci
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are
         # normative compile_fail structural guards (secret.rs, pass.rs).

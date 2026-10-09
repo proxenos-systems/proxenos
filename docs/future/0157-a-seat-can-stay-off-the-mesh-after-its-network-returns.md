@@ -3,12 +3,14 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking. Operator ruling 2026-09-28: the 0.27.2 rollout
-> continues. Seen once, on mac-dev, in 2 Wi-Fi drops on 0.27.2 (the 1 drop on
-> 0.27.1 recovered). The seat stays off the mesh until proxd restarts, at ~0 %
-> CPU. That is far cheaper than the future/0121 spin 0.27.2 removes, and a
-> restart cures both. Cause unknown. The coordinator dial has no time bound,
-> which is our own gap whatever the cause.
+> **Blocking:** **Gate BETA** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Not blocking the
+> 0.27.2 rollout (operator ruling 2026-09-28: the rollout continues). Seen once,
+> on mac-dev, in 2 Wi-Fi drops on 0.27.2 (the 1 drop on 0.27.1 recovered). The
+> seat stays off the mesh until proxd restarts, at ~0 % CPU. That is far cheaper
+> than the future/0121 spin 0.27.2 removes, and a restart cures both. Cause
+> unknown. The coordinator dial has no time bound, which is our own gap whatever
+> the cause.
 > **First flagged:** the 0.27.2 rollout's drop test on mac-dev, 2026-09-28.
 > **Owner:** founder.
 

@@ -241,6 +241,7 @@ async fn live_host_door_is_unreachable_from_a_state_dir_bind() -> Result<()> {
         vec![],
         minimal_limits(),
         "live-host-door",
+        "live_host_door_is_unreachable_from_a_state_dir_bind",
     )
     .await?
     else {

@@ -2,15 +2,18 @@
 
 > **Status:** Open
 > **Kind:** design-input
-> **Blocking:** Not blocking — the phone SE root + re-pair (ADR 0014) is
-> the shipped posture. This records the standing option of a hardware
-> second signer (YubiKey PIV) for recovery/succession, and the ONE design
-> gate that decides whether it can ever be more than that: a YubiKey has
-> no display, so it signs WHATEVER THE COMPOSER SHOWS IT — the exact
+> **Blocking:** **Track factor-xplat (T5, gortyn/phase-7)** of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06), where role 3 (runtime approval, ADR 0034) is gortyn/phase-7's and
+> roles 1 and 2 stay design input. Was recorded as not blocking — the phone SE
+> root + re-pair (ADR 0014) is the shipped posture. This records the standing
+> option of a hardware second signer (YubiKey PIV) for recovery/succession, and
+> the ONE design gate that decides whether it can ever be more than that: a
+> YubiKey has no display, so it signs WHATEVER THE COMPOSER SHOWS IT — the exact
 > compromised-composer hole the phone's diff screen exists to close
 > (`docs/plan-template.md`'s approval surface; ADR 0030's approval-surface
-> block). Any design that hands a screenless token ordinary ceremony
-> authority re-opens that hole by construction.
+> block). Any design that hands a screenless token ordinary ceremony authority
+> re-opens that hole by construction.
 
 ## What makes it format-compatible today
 

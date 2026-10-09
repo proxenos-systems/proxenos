@@ -3,13 +3,15 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** Not blocking a release, but it blocks the plain
-> `recipe launch` → `sandbox exec` workflow from being usable for any harness
-> that needs the network, which is every seeded one. The sandbox survives the
-> launching process; its `NetworkPolicy` capability does not, so the VM keeps
-> running and keeps computing while every egress attempt is refused
-> `capability_revoked`. Nothing warns at launch, nothing warns at exec, and the
-> harness sees only a generic connection failure.
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> not blocking a release, but it blocks the plain `recipe launch` → `sandbox
+> exec` workflow from being usable for any harness that needs the network, which
+> is every seeded one. The sandbox survives the launching process; its
+> `NetworkPolicy` capability does not, so the VM keeps running and keeps
+> computing while every egress attempt is refused `capability_revoked`. Nothing
+> warns at launch, nothing warns at exec, and the harness sees only a generic
+> connection failure.
 
 ## What happens
 

@@ -767,6 +767,13 @@ mod socket {
                 // Unix socket with a backlog, so the DEAD case drops the
                 // listener entirely and leaves only the inode behind.
                 drop(squatter);
+                // A second name keeps that inode allocated. Once the door
+                // unlinks the path nothing references it, and ext4 hands the
+                // freed number straight to the door's new socket (GitHub's
+                // hosted runner failed this assertion that way; the guests'
+                // tmpfs does not reuse numbers), so (dev, ino) would no longer
+                // tell the old socket from the new one.
+                std::fs::hard_link(&path, dir.path().join("dead-squatter")).unwrap();
                 None
             };
             let socket = bind_door_socket(&path, uid())

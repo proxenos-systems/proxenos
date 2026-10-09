@@ -2,18 +2,20 @@
 
 > **Status:** Open
 > **Kind:** design-input
-> **Blocking:** Not blocking. Every ceremony re-mints every member cert with
-> `not_after` = signing time + `CeremonyEngine.defaultValiditySeconds`
-> (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift`), which is 30 days.
-> The value has two references in the app, no UI, no composer flag and no
-> recorded rationale, and no verifier enforces a ceiling on it — envelopes cap
-> at 7 days and grants at their class ceiling, a member cert at nothing. With
-> renewal a manual, attended, AirDrop-proximity ceremony, 30 days makes the
-> cert the fleet's binding cadence and its lapse a synchronized cliff: all
-> nine certs are minted in one Face-ID window, so a missed ceremony plus any
-> daemon restart partitions the whole fleet — including the mesh path to the
-> loopback-only seats — and at `on` it is a silent git outage in sandboxes.
-> Surfaced at the gortyn/4 fleet-ops window (2026-09-21,
+> **Blocking:** **Gate BETA** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Every ceremony
+> re-mints every member cert with `not_after` = signing time +
+> `CeremonyEngine.defaultValiditySeconds`
+> (`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift`), which is 30 days. The
+> value has two references in the app, no UI, no composer flag and no recorded
+> rationale, and no verifier enforces a ceiling on it — envelopes cap at 7 days
+> and grants at their class ceiling, a member cert at nothing. With renewal a
+> manual, attended, AirDrop-proximity ceremony, 30 days makes the cert the
+> fleet's binding cadence and its lapse a synchronized cliff: all nine certs are
+> minted in one Face-ID window, so a missed ceremony plus any daemon restart
+> partitions the whole fleet — including the mesh path to the loopback-only
+> seats — and at `on` it is a silent git outage in sandboxes. Surfaced at the
+> gortyn/4 fleet-ops window (2026-09-21,
 > `docs/prds/gortyn/results/M4-fleet-ops.md` finding 1), whose early run moved
 > the cert deadline by seven days while every grant it minted runs ninety.
 > **Trigger:** the live-factor-channel ADR (use-driven refresh), which decides

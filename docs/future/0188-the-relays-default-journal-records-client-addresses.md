@@ -2,11 +2,14 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** Not blocking the shipped relay. The byzantion/phase-2 data
+> **Blocking:** **Gate RELEASE** via the free-tier track (T8) of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06; the operator ruled the free tier a public-release gate
+> 2026-10-05). Not blocking the shipped relay. The byzantion/phase-2 data
 > inventory concedes that the relay sees source addresses, but it names the
 > access-event log as their channel, not the journal. It blocks the proposed
-> free relay tier, whose "RAM-only" claim fails while the journal keeps
-> these lines (`future/0190`).
+> free relay tier, whose "RAM-only" claim fails while the journal keeps these
+> lines (`future/0190`).
 > **Trigger:** the free-relay-tier phase, or a strict-ZDR deployment of agora,
 > whichever comes first.
 > **Related:** `docs/prds/byzantion/phase-2-fleet-coordination.md` (the agora

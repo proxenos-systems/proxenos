@@ -3,13 +3,14 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking. Building any non-seeded recipe takes both
-> surfaces — the CLI for Ssh destinations, `--agent-brokering` and
-> `--agent-forward`; the app for setup, entrypoint, `extra_env`, limits and
-> HTTPS hosts — and each surface saves by re-registering the whole
-> descriptor from its own view. A CLI re-register drops the app's edits; an
-> app older than a field drops that field on save (app 0.24.1 silently set
-> `agent_brokering = false`). Every app save also mints a new recipe id.
+> **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Building any
+> non-seeded recipe takes both surfaces — the CLI for Ssh destinations,
+> `--agent-brokering` and `--agent-forward`; the app for setup, entrypoint,
+> `extra_env`, limits and HTTPS hosts — and each surface saves by re-registering
+> the whole descriptor from its own view. A CLI re-register drops the app's
+> edits; an app older than a field drops that field on save (app 0.24.1 silently
+> set `agent_brokering = false`). Every app save also mints a new recipe id.
 > **Trigger:** the next recipe-authoring work in the app or CLI, or the
 > first operator-authored recipe that loses a field in the wild.
 > **Related:** [future/0141](0141-a-recipe-launch-asks-for-two-folders.md),

@@ -2,10 +2,13 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** Not blocking. Per-root fetch timing is a conceded datum (the
-> byzantion/phase-10 data inventory, "the recorded liveness concession"), but
-> its retention is unbounded. It blocks the proposed free relay tier, which
-> would multiply the roots recorded (`future/0190`).
+> **Blocking:** **Gate RELEASE** via the free-tier track (T8) of the
+> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
+> 2026-10-06; the operator ruled the free tier a public-release gate
+> 2026-10-05). Per-root fetch timing is a conceded datum (the byzantion/phase-10
+> data inventory, "the recorded liveness concession"), but its retention is
+> unbounded. It blocks the proposed free relay tier, which would multiply the
+> roots recorded (`future/0190`).
 > **Trigger:** the free-relay-tier phase, or the first paying customer beyond
 > the operator's own `comp` row, whichever comes first.
 > **Related:** `docs/prds/byzantion/phase-10-billing-and-subscription.md` (the

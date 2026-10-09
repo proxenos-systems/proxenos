@@ -2,15 +2,17 @@
 
 > **Status:** Open
 > **Kind:** hardening
-> **Blocking:** Not blocking a release; blocking the first-run experience of
-> every seeded recipe. `harness_egress_destinations()` returns exactly two
+> **Blocking:** **Gate BETA** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> not blocking a release, but it blocks the first-run experience of every seeded
+> recipe. `harness_egress_destinations()` returns exactly two
 > `AllowedDestination`s — `registry.npmjs.org` and `github.com`, HTTPS:443 (the
 > third, `*.github.com`, went in `future/0148`) — and a test fixes that number
-> at 2. Any harness that installs
-> a Python, Rust, Go, Ruby, Java, or container dependency fails on first use
-> inside a seeded sandbox, and the failure surfaces as a bodiless 403
-> (`future/0096`). Two halves: the missing **vocabulary** (named composable host
-> groups) and the missing **data** (a curated default set).
+> at 2. Any harness that installs a Python, Rust, Go, Ruby, Java, or container
+> dependency fails on first use inside a seeded sandbox, and the failure
+> surfaces as a bodiless 403 (`future/0096`). Two halves: the missing
+> **vocabulary** (named composable host groups) and the missing **data** (a
+> curated default set).
 > **Note:** Recorded 2026-08-18 from the Proxenos × nono assessment. The
 > assessment's harness-operator judge scored recipe coverage 4/10 and named
 > this specifically: the seeded egress is three hostnames, so `pip install`

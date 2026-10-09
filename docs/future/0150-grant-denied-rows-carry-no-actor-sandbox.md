@@ -3,16 +3,17 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking; the attribution is recoverable, just not
-> structural. An egress grant verdict's `grant.allowed` / `grant.denied`
-> envelope carries no `actor_sandbox`: `EgressOp`
-> (`crates/proxenos-endpoint/src/egress_grant.rs`) holds no sandbox, it is
-> built on the unauthenticated serve path, and the all-`None` actor shape is
-> pinned by a test in `daemon/src/grants/egress.rs`. The invariant is "every
-> consequential audit event carries a requestor"; a grant denial is
-> consequential. The signing half of this gap (a sandbox's `ssh-signing`
-> verdict rows) was fixed at gortyn/5.3 P5-4; its history, from the Hermes
-> demo, is in the body.
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
+> not blocking: the attribution is recoverable, just not structural. An egress
+> grant verdict's `grant.allowed` / `grant.denied` envelope carries no
+> `actor_sandbox`: `EgressOp` (`crates/proxenos-endpoint/src/egress_grant.rs`)
+> holds no sandbox, it is built on the unauthenticated serve path, and the
+> all-`None` actor shape is pinned by a test in `daemon/src/grants/egress.rs`.
+> The invariant is "every consequential audit event carries a requestor"; a
+> grant denial is consequential. The signing half of this gap (a sandbox's
+> `ssh-signing` verdict rows) was fixed at gortyn/5.3 P5-4; its history, from
+> the Hermes demo, is in the body.
 > **Trigger:** any tool that reads grant denials per sandbox (the app's
 > Grants pane, an evidence validator), or the ADR 0031 `Requestor::Agent`
 > work, which threads this same seam.
