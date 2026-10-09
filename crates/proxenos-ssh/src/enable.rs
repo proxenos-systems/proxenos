@@ -191,9 +191,9 @@ fn embedded_flags(include: &str) -> Option<String> {
 
 /// The `(exe, flags)` a generated include's hook line carries, with `flags`
 /// EXACTLY as rendered — leading space included — so [`unedited_generated_form`]
-/// can rebuild the text byte for byte. Every [`Quoting`] form's hook argument
-/// is read: the rebuild, not this parse, decides which form (if any) the file
-/// is.
+/// can rebuild the text byte for byte. Every [`IncludeForm`]'s hook argument is
+/// read, whichever platform wrote it: the rebuild, not this parse, decides
+/// which form (if any) the file is.
 fn embedded_exe_and_flags(include: &str) -> Option<(String, String)> {
     let line = include
         .lines()
@@ -201,9 +201,9 @@ fn embedded_exe_and_flags(include: &str) -> Option<(String, String)> {
     let open = line.find("ProxyCommand \"")? + "ProxyCommand \"".len();
     let close = open + line[open..].find('"')?;
     let tail = &line[close + 1..];
-    let rest = [" dial -- '%h'", " dial -- \"%h\"", " dial \"%h\""]
+    let rest = [IncludeForm::Unix, IncludeForm::Windows, IncludeForm::Legacy]
         .into_iter()
-        .find_map(|suffix| tail.strip_suffix(suffix))?;
+        .find_map(|form| tail.strip_suffix(form.host_arg())?.strip_suffix(" dial "))?;
     Some((line[open..close].to_owned(), rest.to_owned()))
 }
 
@@ -217,29 +217,53 @@ fn embedded_exe_and_flags(include: &str) -> Option<(String, String)> {
 /// make it MORE cautious — never silent. A hand edit, a foreign file, or a
 /// directive spelling this build does not know all land in the same arm.
 ///
-/// Two forms count as ours, and the answer names which one reproduced: what
-/// this build writes on this platform, or the [`Quoting::Legacy`] form 0.27.0
-/// through 0.29.0 wrote — so a forced regenerate over a pre-fix include gets
-/// the precise warnings, not the neutral "did not write" notice, and is told
-/// the quoting was upgraded. `None` for anything else. `on_windows` is passed
-/// IN (the `refuse_identity_agent_on_windows` idiom).
-fn unedited_generated_form(existing: &str, on_windows: bool) -> Option<Quoting> {
+/// The forms [`IncludeForm::recognized`] lists count as ours, and the answer
+/// names which one reproduced: what this build writes on this platform, or a
+/// stale form an earlier proxenos-ssh wrote — so a forced regenerate over a
+/// stale include gets the precise warnings, not the neutral "did not write"
+/// notice, and is told it was updated. `None` for anything else. `on_windows`
+/// is passed IN (the `refuse_identity_agent_on_windows` idiom).
+fn unedited_generated_form(existing: &str, on_windows: bool) -> Option<IncludeForm> {
     let (exe, flags) = embedded_exe_and_flags(existing)?;
     let door = embedded_identity_agent(existing);
-    [Quoting::for_platform(on_windows), Quoting::Legacy]
+    IncludeForm::recognized(on_windows)
         .into_iter()
-        .find(|&quoting| render_include_parts(&exe, &flags, door.as_deref(), quoting) == existing)
+        .find(|&form| render_include_parts(&exe, &flags, door.as_deref(), form) == existing)
 }
 
-/// What a rewrite of a pre-fix include says (after `warning: <path>`). Said
-/// whenever the file reproduced under [`Quoting::Legacy`]: by a plain
+/// What a rewrite of a stale include says (after `warning: <path>`). Said
+/// whenever the file reproduced under a stale [`IncludeForm`]: by a plain
 /// `enable` for exactly the parts it writes, and beside the flag or door
 /// warning under `--force` for other ones. An include older than 0.27.0
 /// reproduces under no form this build knows, so `--force` replaces it under
 /// the neutral notice instead.
-const UPGRADED_NOTICE: &str = "was written by an earlier proxenos-ssh with the pre-fix `%h` \
-     quoting, which a HostName holding `\"` could break out of, and has been upgraded to the \
-     fixed quoting";
+const UPGRADED_NOTICE: &str = "was written by an earlier proxenos-ssh, in a form this build no \
+     longer writes, and has been updated";
+
+/// The include `enable` writes, under `ssh_dir` — the ONE derivation `enable`
+/// writes to and `dial` checks.
+pub fn include_path(ssh_dir: &Path) -> PathBuf {
+    ssh_dir.join("config.d").join("proxenos")
+}
+
+/// The one stderr line `dial` prints when the include at `path` is one an
+/// earlier proxenos-ssh wrote, in a form this build no longer writes, or
+/// `None`. Best effort by design: an absent, unreadable, hand-edited, foreign
+/// or current include says nothing, and nothing here can fail a dial. A
+/// later template change gets this for free by marking its old form stale
+/// (see [`IncludeForm`]).
+pub fn stale_include_warning(path: &Path, on_windows: bool) -> Option<String> {
+    let existing = std::fs::read_to_string(path).ok()?;
+    unedited_generated_form(&existing, on_windows)
+        .filter(|form| form.is_stale())
+        .map(|_| {
+            format!(
+                "proxenos-ssh: warning: {} was written by an earlier proxenos-ssh; re-run \
+                 `proxenos-ssh enable` (same flags) to update it",
+                path.display()
+            )
+        })
+}
 
 /// The command that arms the host agent door — the daemon's own
 /// `ARM_COMMAND`, which it prints when an unarmed door is asked. `enable`
@@ -547,7 +571,7 @@ fn render_include(
     identity_agent: Option<&Path>,
 ) -> Result<String> {
     Ok(IncludeParts::validate(exe, flags, identity_agent)?
-        .render(Quoting::for_platform(cfg!(windows))))
+        .render(IncludeForm::for_platform(cfg!(windows))))
 }
 
 /// The three values every render of the include takes, validated once: the
@@ -589,35 +613,46 @@ impl IncludeParts {
         })
     }
 
-    fn render(&self, quoting: Quoting) -> String {
-        render_include_parts(&self.exe, &self.flags, self.door.as_deref(), quoting)
+    fn render(&self, form: IncludeForm) -> String {
+        render_include_parts(&self.exe, &self.flags, self.door.as_deref(), form)
     }
 }
 
-/// How the two hooks quote ssh's `%h` — and so which hostnames the Match
-/// line must keep away from them, and what the header says about it.
+/// Which form an include is in: what this build writes on each platform, and
+/// every form an earlier proxenos-ssh wrote that this build still RECOGNIZES.
+/// The forms differ in how the hooks quote ssh's `%h` — and so which
+/// hostnames the Match line must keep away from them — and in one header
+/// paragraph. A later template change appends its old form as one more
+/// variant, lists it in [`IncludeForm::recognized`] and marks it in
+/// [`IncludeForm::is_stale`]; the plain-`enable` update, the precise `--force`
+/// warnings and `dial`'s stale-include warning then cover it for free.
 ///
 /// The trust boundary (operator ruling on PR #565): the Match line filters
 /// the name ssh is GIVEN — the command line, or `-o HostName=`. MEASURED:
-/// every supported client refuses `"`, `'` and a space in a command-line
-/// hostname ("hostname contains invalid characters", rc 255, the
-/// CVE-2023-51385 check: 8.9p1, 9.2p1, 9.6p1, 10.0p2, 10.3p1 and Windows
-/// 9.5p2), and the `-o` parser strips quotes (`-o 'HostName=x"|true|".mesh'`
-/// resolves to `x|true|.mesh`). A HostName LINE in the operator's own ssh
-/// config is trusted like a ProxyCommand they wrote: pass one matches a
-/// `.mesh` ALIAS by its name, before a HostName declared below the Include
-/// is read, so that HostName reaches `%h` unfiltered (the final pass, which
-/// hooks a short alias, does see it). Nothing here claims more.
+/// every client measured refuses `"`, `'` and a space in a command-line
+/// hostname ("hostname contains invalid characters", rc 255: 8.9p1, 9.2p1,
+/// 9.6p1, 10.0p2, 10.3p1 and Windows 9.5p2), and the `-o` parser strips
+/// quotes (`-o 'HostName=x"|true|".mesh'` resolves to `x|true|.mesh`). That
+/// is the CVE-2023-51385 check, upstream since 9.6p1; the Ubuntu 22.04
+/// 8.9p1 and Debian 12 9.2p1 builds carry it as distro backports, and
+/// vanilla 8.5–9.5 and Windows OpenSSH before 9.5 accept those characters on
+/// the command line (on Unix the `!*'*` exclusion still holds there; on
+/// Windows a command-line `"` can split `"%h"`, and `--` is the defence). A
+/// HostName LINE in the operator's own ssh config is trusted like a
+/// ProxyCommand they wrote: pass one matches a `.mesh` ALIAS by its name,
+/// before a HostName declared below the Include is read, so that HostName
+/// reaches `%h` unfiltered (the final pass, which hooks a short alias, does
+/// see it). Nothing here claims more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Quoting {
+enum IncludeForm {
     /// `-- '%h'`. OpenSSH runs ProxyCommand through `$SHELL -c`, and inside
     /// single quotes POSIX sh reads `$`, backticks, `"` and `\` literally;
     /// only `'` ends them, so the Match line excludes `'` (and keeps the
     /// `$`/backtick exclusions as defense in depth). KnownHostsCommand is
     /// split by OpenSSH's own `argv_split`, which strips the quotes, and
     /// expanded per argument afterwards: one literal argument either way.
-    /// The `--` is [`Quoting::Windows`]'s, kept here too so no hostname is
-    /// ever read as an option on either platform. proxenos-ssh's own
+    /// The `--` is [`IncludeForm::Windows`]'s, kept here too so no hostname
+    /// is ever read as an option on either platform. proxenos-ssh's own
     /// host-argument check cannot help `dial` here: the shell runs first.
     /// It does NOT exclude `"`: MEASURED on OpenSSH 8.9p1, 9.2p1 and 9.6p1,
     /// the old Match parser truncates the pattern list at an escaped `\"`,
@@ -632,42 +667,70 @@ enum Quoting {
     /// clap reads a global flag AFTER the subcommand: MEASURED on Windows
     /// OpenSSH 9.5p2 with the 0.29.0 client, a HostName ending
     /// `.mesh" --state-dir=C:/probe-nx.mesh` had `dial "%h"` accept the
-    /// appended flag (a `--pipe=` would redirect the dial). After `--` every
-    /// piece is a positional, so the same HostName is a usage error, exit 2
-    /// ("unexpected argument"), and a plain one dials as before (measured).
+    /// appended flag (a `--pipe=` would redirect the dial). After `--`, a
+    /// split HostName either becomes a second argument (a usage error, exit
+    /// 2: measured) or — Windows argument parsing joins adjacent quoted runs,
+    /// so paired quotes vanish — loses its quotes and stays one argument; it
+    /// is never read as an option. A plain one dials as before (measured).
     Windows,
     /// What 0.27.0 through 0.29.0 wrote, on both platforms (the template is
     /// byte-stable from gortyn/4.4's e263b8cb to this fix): `"%h"` with no
     /// `--`, which a HostName holding `"` breaks out of — into the shell on
-    /// Unix (OpenSSH 8.5–9.8), into extra arguments on Windows. RECOGNITION
-    /// ONLY: `enable` upgrades a file that is exactly this render of what it
-    /// would write, and [`unedited_generated_form`] rebuilds with it so a
-    /// forced regenerate over one is told precisely what it changed. An
-    /// older release's include matches no form here. Nothing writes it.
+    /// Unix (OpenSSH 8.5–9.8), into extra arguments on Windows. STALE:
+    /// recognized, never written — `enable` updates a file that is exactly
+    /// this render of what it would write, [`unedited_generated_form`]
+    /// rebuilds with it so a forced regenerate over one is told precisely
+    /// what it changed, and `dial` warns while one is on disk. An older
+    /// release's include matches no form here.
     Legacy,
 }
 
-impl Quoting {
+impl IncludeForm {
     /// The form this build writes. Pure, with `cfg!(windows)` passed IN at
     /// the call site, so a table renders both arms on every lane.
     fn for_platform(on_windows: bool) -> Self {
         if on_windows {
-            Quoting::Windows
+            IncludeForm::Windows
         } else {
-            Quoting::Unix
+            IncludeForm::Unix
+        }
+    }
+
+    /// Every form this build recognizes as one a proxenos-ssh wrote on this
+    /// platform: the form it writes first, then each stale one.
+    fn recognized(on_windows: bool) -> [Self; 2] {
+        [Self::for_platform(on_windows), IncludeForm::Legacy]
+    }
+
+    /// A form this build recognizes but no longer writes. Exhaustive, so a
+    /// new form has to decide.
+    fn is_stale(self) -> bool {
+        match self {
+            IncludeForm::Unix | IncludeForm::Windows => false,
+            IncludeForm::Legacy => true,
+        }
+    }
+
+    /// The hooks' argument after `dial ` / `known-hosts ` — the ONE spelling
+    /// both the renderer and the reader use.
+    fn host_arg(self) -> &'static str {
+        match self {
+            IncludeForm::Unix => "-- '%h'",
+            IncludeForm::Windows => "-- \"%h\"",
+            IncludeForm::Legacy => "\"%h\"",
         }
     }
 }
 
 /// The Match line's host patterns for the double-quoted forms. The `"`
 /// exclusion is MEASURED honoured by OpenSSH 10.0p2 and 10.3p1 and ignored by
-/// 8.9p1, 9.2p1, 9.6p1 and Windows 9.5p2 (see [`Quoting::Unix`]).
+/// 8.9p1, 9.2p1, 9.6p1 and Windows 9.5p2 (see [`IncludeForm::Unix`]).
 const DOUBLE_QUOTED_HOSTS: &str = r#"*.mesh,!*$*,!*`*,!*\"*"#;
 /// The Match line's host patterns under `'%h'`: every byte but `'` is
 /// literal inside single quotes.
 const SINGLE_QUOTED_HOSTS: &str = "*.mesh,!*$*,!*`*,!*'*";
 
-/// The header's quoting paragraph per form. [`Quoting::Legacy`]'s is FROZEN
+/// The header's quoting paragraph per form. [`IncludeForm::Legacy`]'s is FROZEN
 /// byte for byte — it opens mid-line, after "takes this route." — because
 /// recognizing an include 0.27.0–0.29.0 wrote means reproducing it.
 const LEGACY_QUOTING_NOTE: &str = " OpenSSH runs
@@ -680,44 +743,45 @@ const UNIX_QUOTING_NOTE: &str = "
 # KnownHostsCommand directly, so both hooks take `%h` after `--`, in
 # SINGLE quotes: the shell reads every byte in them literally but `'`.
 # The Match patterns keep names holding `'` (and `$` or a backtick) away
-# from the hooks. They guard the name ssh is GIVEN -- which ssh itself
-# refuses if it holds `\"`, `'` or a space (CVE-2023-51385) -- not a
-# HostName line in your own ssh config, which is trusted like a
-# ProxyCommand you wrote: under a `.mesh` alias the first block matches
-# the alias, so a HostName below reaches `%h` unfiltered. An include
-# proxenos-ssh 0.27.0-0.29.0 wrote double-quoted `%h`, which a `\"`
-# HostName broke out of on OpenSSH 8.5-9.8: re-running
-# `proxenos-ssh enable` with the same flags upgrades it.";
+# from the hooks. They guard the name ssh is GIVEN (every client measured
+# also refuses `\"`, `'` or a space there: OpenSSH 9.6 or later, or a
+# distro backport) -- not a HostName line in your own ssh config, which
+# is trusted like a ProxyCommand you wrote: under a `.mesh` alias the
+# first block matches the alias, so a HostName below reaches `%h`
+# unfiltered. An include proxenos-ssh 0.27.0-0.29.0 wrote double-quoted
+# `%h`, which a `\"` HostName broke out of on OpenSSH 8.5-9.8: re-run
+# `proxenos-ssh enable` (same install path, same flags) to upgrade it.";
 const WINDOWS_QUOTING_NOTE: &str = "
 #
 # Quoting: Windows OpenSSH starts ProxyCommand directly, with no shell,
 # so both hooks take `%h` after `--`, in double quotes (a single quote
 # would reach proxenos-ssh literally). OpenSSH 8.5-9.8, Windows OpenSSH
-# 9.5 included, ignores the `!*\\\"*` pattern below, so a HostName holding
-# `\"` splits the arguments proxenos-ssh receives (measured); after `--` a
-# split is refused as a second host argument, never read as an option
-# such as `--pipe` (measured). ssh itself refuses `\"`, `'` or a space in
-# a hostname given on the command line (CVE-2023-51385); a HostName line
-# in your own ssh config is trusted like a ProxyCommand you wrote. An
-# include proxenos-ssh 0.27.0-0.29.0 wrote had no `--`: re-running
-# `proxenos-ssh enable` with the same flags upgrades it.";
+# 9.5 included, ignores the `!*\\\"*` pattern below, so a `\"` in a HostName
+# line -- or, on a client older than Windows OpenSSH 9.5, in a hostname
+# given on the command line -- can split `\"%h\"`: a piece becomes a second
+# argument (refused) or loses its quotes, and after `--` it is never read
+# as an option such as `--pipe` (measured). A HostName line in your own
+# ssh config is trusted like a ProxyCommand you wrote. An include
+# proxenos-ssh 0.27.0-0.29.0 wrote had no `--`: re-run `proxenos-ssh
+# enable` (same install path, same flags) to upgrade it.";
 
 /// The include's text from already-validated parts. Split out so
 /// [`unedited_generated_form`] can rebuild a file from what it read and compare
 /// bytes — the same renderer, never a second copy that could drift; the
-/// [`Quoting`] arms differ only in the hook argument, the Match patterns and
+/// [`IncludeForm`] arms differ only in the hook argument, the Match patterns and
 /// one header paragraph.
 fn render_include_parts(
     exe: &str,
     flags: &str,
     identity_agent: Option<&str>,
-    quoting: Quoting,
+    form: IncludeForm,
 ) -> String {
-    let (host_arg, hosts, quoting_note) = match quoting {
-        Quoting::Unix => ("-- '%h'", SINGLE_QUOTED_HOSTS, UNIX_QUOTING_NOTE),
-        Quoting::Windows => ("-- \"%h\"", DOUBLE_QUOTED_HOSTS, WINDOWS_QUOTING_NOTE),
-        Quoting::Legacy => ("\"%h\"", DOUBLE_QUOTED_HOSTS, LEGACY_QUOTING_NOTE),
+    let (hosts, quoting_note) = match form {
+        IncludeForm::Unix => (SINGLE_QUOTED_HOSTS, UNIX_QUOTING_NOTE),
+        IncludeForm::Windows => (DOUBLE_QUOTED_HOSTS, WINDOWS_QUOTING_NOTE),
+        IncludeForm::Legacy => (DOUBLE_QUOTED_HOSTS, LEGACY_QUOTING_NOTE),
     };
+    let host_arg = form.host_arg();
     let identity_agent_line = match identity_agent {
         Some(door) => format!("    IdentityAgent \"{door}\"\n"),
         None => String::new(),
@@ -975,10 +1039,12 @@ pub fn enable(
     // directly after `argv_split`; a path or flag value we cannot represent
     // literally in BOTH must fail without partial setup.
     let parts = IncludeParts::validate(exe, flags, identity_agent)?;
-    let golden = parts.render(Quoting::for_platform(cfg!(windows)));
-    let pre_fix = parts.render(Quoting::Legacy);
-    let config_d = ssh_dir.join("config.d");
-    let include_path = config_d.join("proxenos");
+    let golden = parts.render(IncludeForm::for_platform(cfg!(windows)));
+    let include_path = include_path(ssh_dir);
+    let config_d = include_path
+        .parent()
+        .context("the include path has no parent")?
+        .to_owned();
     let include_existing = read_optional(&include_path)?;
     // What a rewrite CHANGED, said only once it has: a refused or
     // failed `enable` must not tell the operator their `IdentityAgent` line is
@@ -986,13 +1052,17 @@ pub fn enable(
     let mut changes: Vec<String> = Vec::new();
     let (include, write_include) = match include_existing.as_deref() {
         Some(existing) if existing == golden => (Outcome::Unchanged, false),
-        // The one content change a plain `enable` makes: the include 0.27.0
-        // through 0.29.0 wrote for EXACTLY this exe, these flags and this door,
-        // in the pre-fix quoting. Nothing the operator chose differs — the
-        // bytes say so — so the upgrade needs no `--force`, and re-running
-        // `enable` is the whole remedy. Any other difference, a hand edit
-        // included, still refuses below.
-        Some(existing) if existing == pre_fix => {
+        // The one content change a plain `enable` makes: the include an
+        // earlier proxenos-ssh wrote for EXACTLY this exe, these flags and
+        // this door, in a stale form (rendered only once the golden arm has
+        // missed). Nothing the operator chose differs — the bytes say so — so
+        // the update needs no `--force`, and re-running `enable` is the whole
+        // remedy. Any other difference, a hand edit included, still refuses.
+        Some(existing)
+            if IncludeForm::recognized(cfg!(windows))
+                .into_iter()
+                .any(|form| form.is_stale() && existing == parts.render(form)) =>
+        {
             changes.push(UPGRADED_NOTICE.to_owned());
             (Outcome::Wrote, true)
         }
@@ -1013,7 +1083,7 @@ pub fn enable(
                 // One of ours, rebuilt byte for byte from its own contents —
                 // so every value below was read correctly and the precise
                 // warnings mean what they say.
-                if form == Quoting::Legacy {
+                if form.is_stale() {
                     changes.push(UPGRADED_NOTICE.to_owned());
                 }
                 if let Some(before) = embedded_flags(existing)
@@ -1273,39 +1343,39 @@ mod tests {
         assert!(text.ends_with('\n'));
     }
 
-    /// Every [`Quoting`] arm on every lane: what each renders for the hook
+    /// Every [`IncludeForm`] arm on every lane: what each renders for the hook
     /// argument and the Match line, that the three differ ONLY there and in
     /// the header's quoting paragraph, and which arm each platform writes.
     /// The legacy arm's bytes are pinned against the frozen pre-fix include in
     /// `tests/cli.rs`; this table pins the arms against each other.
     #[test]
     fn each_quoting_form_renders_its_own_hook_argument_and_match_line() {
-        assert_eq!(Quoting::for_platform(false), Quoting::Unix);
-        assert_eq!(Quoting::for_platform(true), Quoting::Windows);
+        assert_eq!(IncludeForm::for_platform(false), IncludeForm::Unix);
+        assert_eq!(IncludeForm::for_platform(true), IncludeForm::Windows);
         // (form, hook argument, Match patterns, a phrase of its paragraph)
         let rows = [
             (
-                Quoting::Unix,
+                IncludeForm::Unix,
                 "-- '%h'",
                 "\"*.mesh,!*$*,!*`*,!*'*\"",
                 "both hooks take `%h` after `--`, in\n# SINGLE quotes",
             ),
             (
-                Quoting::Windows,
+                IncludeForm::Windows,
                 "-- \"%h\"",
                 "\"*.mesh,!*$*,!*`*,!*\\\"*\"",
                 "ignores the `!*\\\"*` pattern below",
             ),
             (
-                Quoting::Legacy,
+                IncludeForm::Legacy,
                 "\"%h\"",
                 "\"*.mesh,!*$*,!*`*,!*\\\"*\"",
                 "takes this route. OpenSSH runs\n# ProxyCommand through `$SHELL -c`",
             ),
         ];
         let mut skeletons = Vec::new();
-        for (quoting, arg, hosts, phrase) in rows {
-            let text = render_include_parts(EXE, "", None, quoting);
+        for (form, arg, hosts, phrase) in rows {
+            let text = render_include_parts(EXE, "", None, form);
             for line in [
                 format!("Match host {hosts}\n"),
                 format!("Match final host {hosts}\n"),
@@ -1313,24 +1383,24 @@ mod tests {
                 format!("    KnownHostsCommand \"{EXE}\" known-hosts {arg}\n"),
             ] {
                 let want = if line.starts_with("Match") { 1 } else { 2 };
-                assert_eq!(text.matches(&line).count(), want, "{quoting:?}: {line:?}");
+                assert_eq!(text.matches(&line).count(), want, "{form:?}: {line:?}");
             }
-            assert!(text.contains(phrase), "{quoting:?}: missing {phrase:?}");
+            assert!(text.contains(phrase), "{form:?}: missing {phrase:?}");
             // `"` must not be excluded beside `'`: on OpenSSH 8.5-9.8 the
             // Match parser truncates at an escaped `\"`, which would silently
             // drop the `'` exclusion after it (measured).
-            if quoting == Quoting::Unix {
-                assert!(!text.contains("\\\"*"), "{quoting:?} excludes `\"`");
-                assert!(!text.contains("\"%h\""), "{quoting:?} double-quotes %h");
+            if form == IncludeForm::Unix {
+                assert!(!text.contains("\\\"*"), "{form:?} excludes `\"`");
+                assert!(!text.contains("\"%h\""), "{form:?} double-quotes %h");
             } else {
-                assert!(!text.contains("'%h'"), "{quoting:?} single-quotes %h");
+                assert!(!text.contains("'%h'"), "{form:?} single-quotes %h");
             }
             // `--` ends the options in both forms this build writes, and the
             // frozen legacy form never had it.
             assert_eq!(
                 text.contains(" dial -- ") && text.contains(" known-hosts -- "),
-                quoting != Quoting::Legacy,
-                "{quoting:?}"
+                form != IncludeForm::Legacy,
+                "{form:?}"
             );
             // Everything else is shared: blank out the three differences and
             // the texts must agree byte for byte.
@@ -1711,10 +1781,13 @@ mod tests {
         );
         assert_eq!(embedded_identity_agent(&comment), None);
         // Both are ours, and both reproduce.
-        assert_eq!(unedited_generated_form(&live, false), Some(Quoting::Unix));
+        assert_eq!(
+            unedited_generated_form(&live, false),
+            Some(IncludeForm::Unix)
+        );
         assert_eq!(
             unedited_generated_form(&comment, false),
-            Some(Quoting::Unix)
+            Some(IncludeForm::Unix)
         );
         assert_eq!(
             unedited_generated_form("nothing like a hook line", false),
@@ -1900,7 +1973,7 @@ mod tests {
         ] {
             let golden = render_include(&exe(), &DaemonFlags::default(), path).unwrap();
             assert!(
-                unedited_generated_form(&golden, false) == Some(Quoting::Unix),
+                unedited_generated_form(&golden, false) == Some(IncludeForm::Unix),
                 "this renderer's own output must reproduce: {path:?}"
             );
         }
@@ -1963,14 +2036,14 @@ mod tests {
         };
         let rendered = flags.render().unwrap();
         for door in [None, Some("/run/user/1000/proxenos-1000-agent.sock")] {
-            let legacy = render_include_parts(EXE, &rendered, door, Quoting::Legacy);
+            let legacy = render_include_parts(EXE, &rendered, door, IncludeForm::Legacy);
             assert!(legacy.contains(" dial \"%h\"\n") && legacy.contains("!*\\\"*\"\n"));
             let edited = legacy.replacen("UpdateHostKeys no", "UpdateHostKeys  no", 1);
             assert_ne!(edited, legacy, "the fixture must actually edit");
             for on_windows in [false, true] {
                 assert_eq!(
                     unedited_generated_form(&legacy, on_windows),
-                    Some(Quoting::Legacy),
+                    Some(IncludeForm::Legacy),
                     "door {door:?}, windows {on_windows}: the pre-fix include is ours"
                 );
                 assert_eq!(
@@ -1980,13 +2053,16 @@ mod tests {
                 );
             }
         }
-        let unix = render_include_parts(EXE, "", None, Quoting::Unix);
-        let windows = render_include_parts(EXE, "", None, Quoting::Windows);
-        assert_eq!(unedited_generated_form(&unix, false), Some(Quoting::Unix));
+        let unix = render_include_parts(EXE, "", None, IncludeForm::Unix);
+        let windows = render_include_parts(EXE, "", None, IncludeForm::Windows);
+        assert_eq!(
+            unedited_generated_form(&unix, false),
+            Some(IncludeForm::Unix)
+        );
         assert_eq!(unedited_generated_form(&unix, true), None);
         assert_eq!(
             unedited_generated_form(&windows, true),
-            Some(Quoting::Windows)
+            Some(IncludeForm::Windows)
         );
         assert_eq!(unedited_generated_form(&windows, false), None);
     }
@@ -2040,7 +2116,7 @@ mod tests {
             std::fs::create_dir_all(include.parent().unwrap()).unwrap();
             let legacy = IncludeParts::validate(&exe(), file_flags, file_door)
                 .unwrap()
-                .render(Quoting::Legacy);
+                .render(IncludeForm::Legacy);
             std::fs::write(&include, &legacy).unwrap();
             let result = enable(&ssh, &exe(), flags, door, false);
             if upgraded {
@@ -2065,7 +2141,7 @@ mod tests {
         std::fs::create_dir_all(include.parent().unwrap()).unwrap();
         let edited = IncludeParts::validate(&exe(), &state, None)
             .unwrap()
-            .render(Quoting::Legacy)
+            .render(IncludeForm::Legacy)
             .replacen("UpdateHostKeys no", "UpdateHostKeys  no", 1);
         std::fs::write(&include, &edited).unwrap();
         let err = enable(&ssh, &exe(), &state, None, false)

@@ -67,6 +67,16 @@ async fn run(args: cli::Args) -> anyhow::Result<i32> {
             identity_agent,
         } => Ok(run_enable(&args, *force, *identity_agent)),
         cli::Command::Dial { host } => {
+            // An include an earlier proxenos-ssh wrote stays on disk until
+            // `enable` runs again, and `dial` runs on every new connection:
+            // say so here. Best effort — never a failure, never an exit-code
+            // change — and `known-hosts` stays silent, or ssh would print it
+            // twice.
+            if let Some(warning) = enable::ssh_dir().ok().and_then(|dir| {
+                enable::stale_include_warning(&enable::include_path(&dir), cfg!(windows))
+            }) {
+                eprintln!("{warning}");
+            }
             // Both refusals are a failed dial (255).
             let uuid = host_token::parse_host_token(host)?;
             let (endpoint, connect) = connector(&args)?;

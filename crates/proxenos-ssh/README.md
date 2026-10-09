@@ -18,11 +18,14 @@ below the floor for the same reason).
 
 `<host>` is normally the quoted `%h` token, after `--`: `<device-uuid>.mesh`
 or a bare uuid. Direct invocation also accepts `%H`'s
-`[<device-uuid>.mesh]:port` form, with or without the `--`. Both doors refuse
-(exit 255, before any daemon contact) a host argument that is not a plain
+`[<device-uuid>.mesh]:port` form, with or without the `--`; ASCII whitespace
+at either end is trimmed (a `$(...)` newline). Both doors refuse (exit 255,
+before any daemon contact) a `.mesh` host argument that is not a plain
 hostname — anything but ASCII letters, digits, `.`, `-`, `_`, `:`, `[` and
-`]` — and clap refuses a second one (exit 2); after `--` that includes
-anything shaped like an option. That check judges only what reaches
+`]`, inner whitespace included — and clap refuses a second one (exit 2);
+after `--` that includes anything shaped like an option. A name that is not
+plain and not `.mesh` (an IPv6 literal with a zone id, an IDN) is "not ours"
+to `known-hosts` (exit 0), and `dial` refuses it. That check judges only what reaches
 proxenos-ssh's argv: on Unix, `ProxyCommand`'s shell runs BEFORE
 proxenos-ssh, so for `dial` it cannot stop a shell breakout — the include's
 Match line is the only Unix boundary there. It bounds what a split that
@@ -64,11 +67,17 @@ ssh substitutes `%h` without escaping it, so the quoting around `%h` and the
 Match line decide what a hostname can do to the hooks. The trust boundary:
 
 - **The Match line filters the name ssh is GIVEN** — on the command line or
-  with `-o HostName=`. MEASURED: every supported client refuses `"`, `'` and
+  with `-o HostName=`. MEASURED: every client measured refuses `"`, `'` and
   a space in a command-line hostname ("hostname contains invalid
-  characters", exit 255 — the CVE-2023-51385 check; OpenSSH 8.9p1, 9.2p1,
-  9.6p1, 10.0p2, 10.3p1 and Windows 9.5p2), and the `-o` parser strips quotes
-  (`-o 'HostName=x"|true|".mesh'` resolves to `x|true|.mesh`).
+  characters", exit 255; OpenSSH 8.9p1, 9.2p1, 9.6p1, 10.0p2, 10.3p1 and
+  Windows 9.5p2), and the `-o` parser strips quotes
+  (`-o 'HostName=x"|true|".mesh'` resolves to `x|true|.mesh`). That is the
+  CVE-2023-51385 check, upstream since 9.6p1; the Ubuntu 22.04 8.9p1 and
+  Debian 12 9.2p1 builds carry it as distro backports, while vanilla
+  8.5–9.5 and Windows OpenSSH before 9.5 accept those characters on the
+  command line. On Unix the `!*'*` exclusion still holds there; on Windows
+  a command-line `"` can split `"%h"` on such a client, and `--` is the
+  defence (below).
 - **A `HostName` line in your own ssh config is trusted like a
   `ProxyCommand` you wrote.** A hostile byte reaches `%h` only that way.
   Pass one matches a `.mesh` ALIAS by its name, before a `HostName` declared
@@ -101,21 +110,27 @@ an option.
   `.mesh" --state-dir=C:/probe-nx.mesh` had `dial "%h"` accept the appended
   flag after a valid uuid (a `--pipe=` would redirect the dial); under
   `dial -- "%h"` the same HostName is a usage error ("unexpected argument",
-  exit 2), and a plain HostName dials as before. The host-argument check
-  above refuses a split HOST.
+  exit 2), and a plain HostName dials as before. In general, after `--` a
+  split HostName either becomes a second argument (refused, exit 2) or —
+  Windows argument parsing joins adjacent quoted runs, so paired quotes
+  vanish — loses its quotes and stays one argument; it is never read as an
+  option.
 - **An include written by proxenos-ssh 0.27.0 through 0.29.0** (the template
   those releases share) double-quoted `%h` with no `--` on both platforms,
   and on Unix relied on the ``!*\"*`` exclusion OpenSSH 8.5–9.8 ignores —
-  there a HostName such as `x"|cmd|".mesh` ran `cmd` in a shell.
+  there a HostName such as `x"|cmd|".mesh` ran `cmd` in a shell. While
+  one is on disk, every `dial` prints ONE stderr line saying so (best
+  effort: it never fails a dial; `known-hosts` stays silent).
   Re-running `proxenos-ssh enable` from the same executable path, with the
   SAME daemon flags (and `--identity-agent` if the include has the line),
   upgrades it without `--force`, with a one-line notice. With any other
-  difference — another executable path, other flags, another door — it
-  still needs `--force`, which reads the file as one of its own: it names
-  the flag or door change AND says the quoting was upgraded. A hand-edited
-  file, or an include written by 0.26.0 or earlier (an older template),
-  needs `--force` too, and is replaced under the neutral "did not write"
-  notice.
+  difference — another executable path (a versioned install path such as a
+  Homebrew Cellar or nix store path changes on every upgrade), other flags,
+  another door — it still needs `--force`, which reads the file as one of
+  its own: it names the flag or door change AND says the include was
+  updated. A hand-edited file, or an include written by 0.26.0 or earlier
+  (an older template), needs `--force` too, and is replaced under the
+  neutral "did not write" notice.
 
 ## `--identity-agent`: the host agent door (gortyn/4.4)
 
@@ -174,14 +189,15 @@ What `enable` itself does and does not do:
 ## Exit codes and stderr
 
 - `0` — the target closed cleanly (`closed{eof}`); for `known-hosts`,
-  also "no pin yet" (empty output is a state, never an error) and a plain
-  token that is not ours (OpenSSH may ask for names this hook does not own;
-  a non-zero exit would terminate the connection).
+  also "no pin yet" (empty output is a state, never an error) and a token
+  that is not ours — plain, or not plain but not `.mesh` (OpenSSH may ask
+  for names this hook does not own; a non-zero exit would terminate the
+  connection).
 - `255` — anything ssh should read as "the proxy failed": a refused or
   failed dial, a relay fault, an unreachable daemon (deliberately loud for
   `known-hosts` too — a silent empty answer would degrade the pin to
-  trust-on-first-use), and on both doors a host argument that is not a
-  plain hostname.
+  trust-on-first-use), and on both doors a `.mesh` host argument that is
+  not a plain hostname.
 - `2` — clap usage, a second host argument included (after `--`, an appended
   `--pipe=…` is one). `1` — a refused `enable` (an existing
   `config.d/proxenos` with other content; `--force` overwrites it and

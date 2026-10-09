@@ -264,6 +264,10 @@ pub(super) fn spawn_client_held(bin: &Path, state_dir: &Path, host: &str) -> Res
     let mut child = tokio::process::Command::new(bin)
         .arg("--state-dir")
         .arg(state_dir)
+        // HOME is the dialer's state dir, which holds no `.ssh`: `dial` reads
+        // `~/.ssh/config.d/proxenos` for its stale-include warning, and this
+        // machine's own include must not add a line to a stderr assertion.
+        .env("HOME", state_dir)
         .args(["dial", host])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -426,6 +430,10 @@ pub(super) async fn run_client(
     let mut child = tokio::process::Command::new(bin)
         .arg("--state-dir")
         .arg(state_dir)
+        // HOME is the dialer's state dir, which holds no `.ssh`: `dial` reads
+        // `~/.ssh/config.d/proxenos` for its stale-include warning, and this
+        // machine's own include must not add a line to a stderr assertion.
+        .env("HOME", state_dir)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

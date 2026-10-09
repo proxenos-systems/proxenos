@@ -13,8 +13,12 @@
 use std::path::Path;
 use std::process::Command;
 
+/// Always under a fresh, empty HOME: `dial` reads `~/.ssh/config.d/proxenos`
+/// for its stale-include warning, and this machine's own include must never
+/// reach a test.
 fn run(args: &[&str]) -> (i32, String, String) {
-    output(Command::new(env!("CARGO_BIN_EXE_proxenos-ssh")).args(args))
+    let home = tempfile::tempdir().unwrap();
+    run_with_home(home.path(), args)
 }
 
 fn output(command: &mut Command) -> (i32, String, String) {
@@ -113,15 +117,17 @@ fn an_unreachable_daemon_is_loud_on_both_doors() {
         let pipe = format!(r"\\.\pipe\proxenos-nonexistent-{}", std::process::id());
         ("--pipe", pipe.clone(), pipe)
     };
-    let host = format!("{uuid}.mesh");
-    for sub in ["dial", "known-hosts"] {
-        for end in HOST_SPELLINGS {
-            let args = [&[flag, endpoint.as_str(), sub], end, &[host.as_str()]].concat();
-            let (code, stdout, stderr) = run(&args);
-            assert_eq!(code, 255, "{args:?}");
-            assert!(stdout.is_empty(), "{args:?}");
-            assert!(stderr.starts_with("proxenos-ssh: "), "{args:?}: {stderr}");
-            assert!(stderr.contains(&needle), "{args:?}: {stderr}");
+    // A trailing newline (a `$(...)` result) is trimmed: the same seat.
+    for host in [format!("{uuid}.mesh"), format!("{uuid}.mesh\n")] {
+        for sub in ["dial", "known-hosts"] {
+            for end in HOST_SPELLINGS {
+                let args = [&[flag, endpoint.as_str(), sub], end, &[host.as_str()]].concat();
+                let (code, stdout, stderr) = run(&args);
+                assert_eq!(code, 255, "{args:?}");
+                assert!(stdout.is_empty(), "{args:?}");
+                assert!(stderr.starts_with("proxenos-ssh: "), "{args:?}: {stderr}");
+                assert!(stderr.contains(&needle), "{args:?}: {stderr}");
+            }
         }
     }
 }
@@ -655,7 +661,7 @@ fn a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors() {
         "a b.mesh",
         "a\\b.mesh",
         "a;b.mesh",
-        "a.mesh\n",
+        "a\nb.mesh",
         "ü.mesh",
     ];
     for sub in ["dial", "known-hosts"] {
@@ -677,6 +683,41 @@ fn a_host_argument_that_is_not_a_plain_hostname_refuses_on_both_doors() {
             assert!(
                 !stderr.contains("socket-path") && !stderr.contains("connect"),
                 "{sub} {host:?}: refused before any discovery: {stderr}"
+            );
+        }
+    }
+}
+
+/// A name that is not plain but not `.mesh` either is a real host OpenSSH may
+/// ask `known-hosts` about under a broader operator Match: "not ours", exit 0,
+/// never the loud refusal. `dial` still refuses it (255). Before any connect.
+#[test]
+fn a_host_that_is_not_plain_and_not_mesh_is_not_ours_to_known_hosts() {
+    for host in ["fe80::1%en0", "bücher.example"] {
+        for end in HOST_SPELLINGS {
+            let args = [
+                &["--state-dir", "/nonexistent", "known-hosts"],
+                end,
+                &[host],
+            ]
+            .concat();
+            let (code, stdout, stderr) = run(&args);
+            assert_eq!(code, 0, "{args:?}: {stderr}");
+            assert!(stdout.is_empty(), "{args:?}");
+            assert!(
+                stderr.contains("no pins from proxenos"),
+                "{args:?}: {stderr}"
+            );
+            let args = [&["--state-dir", "/nonexistent", "dial"], end, &[host]].concat();
+            let (code, _, stderr) = run(&args);
+            assert_eq!(code, 255, "{args:?}: {stderr}");
+            assert!(
+                stderr.contains("names no `.mesh` host"),
+                "{args:?}: {stderr}"
+            );
+            assert!(
+                !stderr.contains("socket-path"),
+                "{args:?}: before any connect"
             );
         }
     }
@@ -772,7 +813,8 @@ fn a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written() {
     let (code, _, stderr) = run_with_home(home.path(), &plain);
     assert_eq!(code, 0, "{stderr}");
     assert!(
-        stderr.contains("pre-fix `%h` quoting") && stderr.contains("has been upgraded"),
+        stderr.contains("was written by an earlier proxenos-ssh")
+            && stderr.contains("has been updated"),
         "{stderr}"
     );
     assert_eq!(stderr.lines().count(), 1, "ONE line: {stderr}");
@@ -812,11 +854,85 @@ fn a_plain_enable_upgrades_the_pre_fix_include_it_would_have_written() {
             "{case}: {stderr}"
         );
         assert_eq!(
-            stderr.contains("has been upgraded to the fixed quoting"),
+            stderr.contains("in a form this build no longer writes, and has been updated"),
             case != "a hand edit",
             "{case}: a pre-fix include read as ours is told it was upgraded: {stderr}"
         );
         assert_eq!(std::fs::read_to_string(&include).unwrap(), golden, "{case}");
+    }
+}
+
+/// `dial` says, in ONE stderr line, when the include `enable` writes is one an
+/// earlier proxenos-ssh wrote in a form this build no longer writes — then
+/// dials as if nothing were said (here it reaches daemon discovery, which
+/// fails: there is no daemon). A current, a hand-edited or an absent include
+/// says nothing, and `known-hosts` never says it (ssh would print it twice).
+#[test]
+fn dial_warns_once_about_a_stale_include_and_proceeds() {
+    let seat = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b.mesh";
+    #[cfg(unix)]
+    let (flag, endpoint, needle) = (
+        "--state-dir",
+        "/nonexistent".to_owned(),
+        "/nonexistent/socket-path".to_owned(),
+    );
+    #[cfg(windows)]
+    let (flag, endpoint, needle) = {
+        let pipe = format!(r"\\.\pipe\proxenos-nonexistent-{}", std::process::id());
+        ("--pipe", pipe.clone(), pipe)
+    };
+    let stale = pre_fix_include("/opt/proxenos/bin/proxenos-ssh", "", None);
+    let fresh = tempfile::tempdir().unwrap();
+    let (code, _, stderr) = run_with_home(fresh.path(), &["enable"]);
+    assert_eq!(code, 0, "{stderr}");
+    let current = std::fs::read_to_string(fresh.path().join(".ssh/config.d/proxenos")).unwrap();
+    let hand_edited = stale.replacen("UpdateHostKeys no", "UpdateHostKeys  no", 1);
+    assert_ne!(hand_edited, stale, "the fixture must actually edit");
+    // (case, the include on disk, if any, warned)
+    let cases = [
+        ("stale", Some(stale.as_str()), true),
+        ("current", Some(current.as_str()), false),
+        ("hand-edited stale", Some(hand_edited.as_str()), false),
+        ("absent", None, false),
+    ];
+    for (case, include, warned) in cases {
+        let home = tempfile::tempdir().unwrap();
+        if let Some(text) = include {
+            let path = home.path().join(".ssh/config.d/proxenos");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+        }
+        let dial = [flag, endpoint.as_str(), "dial", "--", seat];
+        let (code, stdout, stderr) = run_with_home(home.path(), &dial);
+        assert_eq!(code, 255, "{case}: {stderr}");
+        assert!(stdout.is_empty(), "{case}");
+        assert!(
+            stderr.contains(&needle),
+            "{case}: the dial proceeds to discovery: {stderr}"
+        );
+        let warnings: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains("was written by an earlier proxenos-ssh"))
+            .collect();
+        assert_eq!(warnings.len(), usize::from(warned), "{case}: {stderr}");
+        assert_eq!(
+            stderr.lines().count(),
+            1 + usize::from(warned),
+            "{case}: {stderr}"
+        );
+        if warned {
+            assert!(
+                warnings[0].starts_with("proxenos-ssh: warning: ")
+                    && warnings[0].contains("re-run `proxenos-ssh enable` (same flags)"),
+                "{case}: {stderr}"
+            );
+        }
+        let known = [flag, endpoint.as_str(), "known-hosts", "--", seat];
+        let (_, _, stderr) = run_with_home(home.path(), &known);
+        assert!(
+            !stderr.contains("was written by an earlier"),
+            "{case}: known-hosts stays silent: {stderr}"
+        );
     }
 }
 
