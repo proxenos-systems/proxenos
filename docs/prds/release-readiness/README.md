@@ -107,15 +107,15 @@ Each criterion is numbered so it can close with a close-text line
   refund (H5), the expired variant passes and the refund arm is recorded NOT
   PROVEN, with the real-money arm owed at RELEASE (T12).
 - **BETA-4** The desktop DMG testers install is signed under the company
-  Developer ID and notarized. The AppImage testers install is not signed:
-  notarization is macOS-only, and the updater key
-  (`TAURI_SIGNING_PRIVATE_KEY`, minisign) signs only the updater artifacts.
-  So the release publishes the AppImage's SHA-256, and the tester notice
-  (BETA-7) tells testers to check it before running it. Both come from a
-  `release.yml` dispatch (all nine secrets set; Actions minutes checked
-  first) or, if minutes are blocked, the local scripts:
-  `scripts/build-app-dmg-macos.sh` for the DMG, with the notarization ticket
-  stapled, and `scripts/build-app-appimage-linux.sh` for the AppImage.
+  Developer ID and notarized. The AppImage is not signed (notarization is
+  macOS-only, and the updater key, `TAURI_SIGNING_PRIVATE_KEY`, signs only
+  the updater artifacts): the operator hands it to testers directly, and
+  signing or attestation is owed at RELEASE (REL-5; the operator's ruling,
+  2026-10-09). The DMG and the AppImage come from a `release.yml` dispatch
+  (all nine secrets set; Actions minutes checked first) or, if minutes are
+  blocked, the local scripts: `scripts/build-app-dmg-macos.sh` for the DMG,
+  with the notarization ticket stapled, and
+  `scripts/build-app-appimage-linux.sh` for the AppImage.
 - **BETA-5** The house fleet runs under the new root, every running seat
   re-paired, mjolnir included (§W3).
 - **BETA-6** Every Gate-BETA future in Appendix B is Resolved, or carries an
@@ -142,12 +142,13 @@ source-only, and the tester notice says so.
 - **REL-4** Patent and trademark are filed; the CLA is armed; the
   `deny.toml` mask set is re-dispositioned.
 - **REL-5** A tagged release's DMG and AppImage come out of `release.yml`,
-  with the byte-honesty control run and recorded.
+  with the byte-honesty control run and recorded, and the AppImage signed or
+  attested (owed from BETA-4).
 - **REL-6** The free relay tier is built (T8 — operator ruling 2026-10-05:
   a public-release gate).
-- **REL-7** gortyn/phase-7 is closed, and gortyn/phase-8 is closed at 8.4,
-  the key-holding Windows seat (operator ruling 2026-10-05; the later
-  Windows work is a successor phase, §T6).
+- **REL-7** gortyn/phase-7 is closed, and gortyn/phase-8 is closed at
+  gortyn/8.4, the key-holding Windows seat (operator ruling 2026-10-05; the
+  later Windows work is a successor phase, §T6).
 - **REL-8** Proxenos Root is on the production App Store, or the operator
   descopes the store from the first public release in writing (T12).
 - **REL-9** Every Gate-RELEASE future in Appendix B is Resolved or carries an
@@ -167,7 +168,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
 | T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142, 0213 (the key-centred view); one tier vocabulary |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
-| T6 | windows-parity → gortyn/phase-8 (8.0–8.4), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
+| T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
 | T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
@@ -287,8 +288,8 @@ first epoch of the re-root is an unusual shape.
   time-limited comp grant; what the beta box and relay log (the inventory
   above); TestFlight sends crash data and feedback to Apple, the desktop app
   reports nothing; the desktop app does not update itself while the
-  repository is private; the AppImage is not signed, so check its published
-  SHA-256 before running it; member certs need a ceremony every 90 days (30 if
+  repository is private; the AppImage is not signed and comes from the
+  operator directly; member certs need a ceremony every 90 days (30 if
   0130 is not taken); losing the phone means re-pairing; no Windows testers;
   the ring may be reset.
 - CHANGELOG fragments (`changelog.d/`): the production phone app moves to the
@@ -309,13 +310,13 @@ first epoch of the re-root is an unusual shape.
 - **Clause 4** (no code): the re-root ceremony (W3); the W2 ring stand-up.
 - **None:** F2, F3, T3, T9 — their gates express their claims.
 - Records live in `docs/prds/release-readiness/results/`. The first session
-  that collects one (F1 or W2's Touch ID record, whichever runs first;
-  otherwise R6) creates the directory, its `evidence-registry.json` and the
-  `SCOPES` entry in `tools/evidence/evidence.mjs`, with an `id_pattern`
-  matching this PRD's item ids (`BETA-\d+|REL-\d+`), and picks the stem.
-  Record names follow
-  [`tools/evidence/README.md`](../../../tools/evidence/README.md). F1's
-  record (0157) files under BETA-6, the Gate-BETA futures.
+  that collects one (R1, F1 or W2, whichever runs first; otherwise R6)
+  creates the directory, its `evidence-registry.json` and the `SCOPES` entry
+  in `tools/evidence/evidence.mjs`, with an `id_pattern` matching this PRD's
+  item and session ids (`BETA-\d+|REL-\d+|[RFW]\d+`), and picks the stem. A
+  record names the session it proves (R1's mutation harness, F1's 0157
+  repro, W2's Touch ID read) or the BETA/REL item. Record names follow
+  [`tools/evidence/README.md`](../../../tools/evidence/README.md).
 - Collection follows the house order: push → every lane green → collect →
   commit the record → push.
 
@@ -517,9 +518,9 @@ re-issued standing grants (K_U) and the gortyn/phase-8 key-holding allowance;
 the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
 re-root). Re-enroll Touch ID only if W2 read `key_invalidated`. The production
 relay swaps `root_pub` and its boot snapshot LAST. The B4 runbook's validation
-section. R5 merges. **Fallback:** if W1 slips past D − 3, or T3 pass 1 is not
-merged into the beta branch by then, a same-root certs-only re-mint with the old
-app, and W3 moves to the next cycle.
+section. R5 merges. **Fallback:** if W3 cannot run by D − 3, for any
+reason (W1, W2, R4, or T3 pass 1 not merged into the beta branch), a same-root
+certs-only re-mint with the old app, and W3 moves to the next cycle.
 
 **W4 — cleanup (~30 min, W3 + 8 days).** `comp remove <old_hash>` (the old
 vouchers have expired) · ⚠ delete the old personal-team app · the personal
@@ -671,23 +672,24 @@ verified at `106b22ac`:
 ## T6 — windows-parity → gortyn/phase-8
 
 Its PRD is written at S0 (kickoff `.claude/kickoff-rr-phase8-prd.md`).
-**gortyn/phase-8 is 8.0–8.4 and closes there** — a phase moves `main` once,
-so the work after the first public release is a named successor phase,
+**gortyn/phase-8 is gortyn/8.0–8.4 and closes there** — a phase moves `main`
+once, so the work after the first public release is a named successor phase,
 numbered when it is planned. The first public release carries:
-- **8.0** mjolnir: `cargo-nextest`, an interactive-session launch, the
+- **gortyn/8.0** mjolnir: `cargo-nextest`, an interactive-session launch, the
   OpenSSH agent service; fold 0082 (a second local account is refused) and
   0154 (does `Instant` count sleep). (0132 is resolved by #541; its rebind of
   the pre-R39 owner was declined 2026-10-07.)
-- **8.1** the named-pipe upstream agent client (`\\.\pipe\openssh-ssh-agent`).
-- **8.2** serve `proxenos/agent/1` on Windows — the gortyn README's
+- **gortyn/8.1** the named-pipe upstream agent client
+  (`\\.\pipe\openssh-ssh-agent`).
+- **gortyn/8.2** serve `proxenos/agent/1` on Windows — the gortyn README's
   "smallest first step", the key-holding seat.
-- **8.3** the host named-pipe door and `proxenos-ssh enable
+- **gortyn/8.3** the host named-pipe door and `proxenos-ssh enable
   --identity-agent` on Windows.
-- **8.4** the :22 carve-out: Windows host-key and known_hosts defaults, a
+- **gortyn/8.4** the :22 carve-out: Windows host-key and known_hosts defaults, a
   loopback-sshd runbook, the exposure scanner.
 - **The successor phase, after the first release** (the planning
-  design's 8.5–8.7): the HCS agent door (HvSocket on the guest's port 52007;
-  fold 0090), lifting the `.mesh` refusal, and Windows factors (YubiKey
+  design's gortyn/8.5–8.7): the HCS agent door (HvSocket on the guest's port
+  52007; fold 0090), lifting the `.mesh` refusal, and Windows factors (YubiKey
   through the Smart Card KSP; Windows Hello only after an H0 spike), each
   with its own security review.
 - saga is the Windows CI lane; mjolnir is the live seat, remotely drivable
@@ -845,10 +847,10 @@ NOT PROVEN.
   lane runs only checks 4 and 5 on fixtures; sub-PRs pass their base
   explicitly; one enumerated expected-FAIL list at the merge to main.
 - **A Team-ID change invalidates the Touch ID enrollment.** The gortyn/6.0
-  spike measured one domain-state hash across ad-hoc and Developer ID signings of
-  the bare helper, but the DMG ↔ selfhost direction read `key_invalidated`
-  with no recorded cause. Bound: the throwaway enroll and `sign` probe at W2
-  step 7; the old enrollment files are kept.
+  spike measured one domain-state hash across ad-hoc and Developer ID
+  signings of the bare helper, but the DMG ↔ selfhost direction read
+  `key_invalidated` with no recorded cause. Bound: the throwaway enroll and
+  `sign` probe at W2 step 7; the old enrollment files are kept.
 - **AGPL and the App Store.** An open legal question; T12 does not submit
   without counsel's answer.
 - **Operator bandwidth.** Merge words, wording rulings and the hardware days
@@ -902,9 +904,9 @@ hijack the live seat.)
 **Critical path (operator-attended):** done: the gortyn/6.5 ceremony, the
 `0.29.0` close and the #436 merge to main (2026-10-07). Ahead: S0 → W1
 (2026-10-08/09) → the hardware day (the gortyn/phase-7 spike on mac-dev and
-odin-dev; mjolnir's 8.0 checks) → W2 (late October, after R1–R4) → W3
-(≤ 2026-11-02) → the first TestFlight build → W4 → the gortyn/phase-7 and
-gortyn/phase-8 live legs. Everything else is width.
+odin-dev; mjolnir's gortyn/8.0 checks) → W2 (late October, after R1–R4) →
+W3 (≤ 2026-11-02) → the first TestFlight build → W4 → the gortyn/phase-7
+and gortyn/phase-8 live legs. Everything else is width.
 
 **Branch model.** Every track lands by its own READY PR to `main` (no
 stacked PRs), except three integration branches whose PRs open DRAFT at
@@ -919,15 +921,15 @@ straight to main. Nothing merges without the operator's words in session.
 |---|---|---|
 | **S0** (2026-10-07, after #436 merges) | this PR · the gortyn/phase-7 PRD session · the gortyn/phase-8 PRD session (Fable; review rounds to CLEAR) | merge words; read D from IPC tag 98 |
 | **1** (2026-10-08 →, six builders) | R1 ios-ring · R3 ring-kit · R4 reroot · T3 ux-phone pass 1 · F2 app session · T9 CI hygiene | W1; the ruling on 0093's default set; the YubiKeys ready |
-| **2** | R2 ios-store · 7.0 spike → 7.1 vocabulary (its phone-copy commit after T3 merges) · 8.0 → 8.1 · T4 ux-desktop × 2 · T7 (a) + (b) · F1 · F3 · T9 advisories | the hardware day; W2 |
-| **3** | 7.2a → 7.2b · 8.2 + 8.4 · T7 (c) + (d) · T9 reproducibility · T9 RFC1918 lint · the T8 PRD session · T9 SMAppService | W3; R5 merges after it |
-| **4** | 7.3 → the gortyn/phase-7 security review → 7.4 → 7.5 · 8.3 → the gortyn/phase-8 review (8.1–8.4) · R6 · T3 pass 2 + T4's symbolon vectors · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the 7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
+| **2** | R2 ios-store · gortyn/7.0 spike → gortyn/7.1 vocabulary (its phone-copy commit after T3 merges) · gortyn/8.0 → gortyn/8.1 · T4 ux-desktop × 2 · T7 (a) + (b) · F1 · F3 · T9 advisories | the hardware day; W2 |
+| **3** | gortyn/7.2a → gortyn/7.2b · gortyn/8.2 + gortyn/8.4 · T7 (c) + (d) · T9 reproducibility · T9 RFC1918 lint · the T8 PRD session · T9 SMAppService | W3; R5 merges after it |
+| **4** | gortyn/7.3 → the gortyn/phase-7 security review → gortyn/7.4 → gortyn/7.5 · gortyn/8.3 → the gortyn/phase-8 review (gortyn/8.1–8.4) · R6 · T3 pass 2 + T4's symbolon vectors · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the gortyn/7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
 | **5** (after the first release) | the gortyn/phase-8 successor: the HCS door · the `.mesh` lift · Windows YubiKey · the H0 spike → Windows Hello · their security review | mjolnir, attended, for the factor touches |
 
 **File-overlap watch.**
-- `crates/proxenos-daemon/src/main.rs`: 7.1 (the helper resolution), 8.1 and
-  8.2 (the module gates), T9's daemon hygiene (the memory backend). Small
-  textual merges; the daemon hygiene lands last.
+- `crates/proxenos-daemon/src/main.rs`: gortyn/7.1 (the helper resolution),
+  gortyn/8.1 and gortyn/8.2 (the module gates), T9's daemon hygiene (the memory
+  backend). Small textual merges; the daemon hygiene lands last.
 - `ask.rs` and `approval/*`: gortyn/phase-7 only, until gortyn/phase-7
   merges to main; the gortyn/phase-8 successor's Windows factors after.
 - `GrantDiff.swift` and `CeremonyEngine.swift` (SIGNING_FILES): T3 lands
