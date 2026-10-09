@@ -53,6 +53,7 @@ async fn credential_lifecycle_through_ipc() -> Result<()> {
     // and we want to confirm the boot sequence runs through doctor +
     // reconcile cleanly.
     let daemon_bin = env!("CARGO_BIN_EXE_proxd");
+    crate::common::link_shared_firecracker_guest(state_dir.path())?;
     let mut child = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())

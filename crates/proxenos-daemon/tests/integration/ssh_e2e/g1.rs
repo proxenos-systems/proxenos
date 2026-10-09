@@ -18,8 +18,10 @@
 //! `tools/fleet/remote-gate` forwards no env, so an opt-in knob would keep
 //! the odin gate from ever running it; it prints a `skip:` line where the
 //! kernel, the OpenSSH tools or the base image are missing, and the
-//! Firecracker twin self-skips through the launch's `unavailable` on a host
-//! without the embedded micro-VM guest (the FC live lanes' contract).
+//! Firecracker twin skips through the launch's `unavailable` on a host
+//! without KVM or the embedded micro-VM guest, and fails instead under
+//! `PROXENOS_REQUIRE_FIRECRACKER_TIER` (`common::defer_firecracker_tier`,
+//! set on the self-hosted guests, which embed the guest).
 //!
 //! Three instrument choices, recorded (the S8 plan + its adversarial pass;
 //! the 3.3 plan §P3-32a):
@@ -63,7 +65,7 @@ use crate::common::kernel_skip_reason;
 #[cfg(target_os = "linux")]
 use crate::common::serial_guard;
 use crate::common::{
-    LiveDaemon, find_cap, list_capabilities, network_connection_rows,
+    LiveDaemon, destroy_live_vms, find_cap, list_capabilities, network_connection_rows,
     no_internet_launch_recipe_proto, no_internet_vm_launch_recipe_proto, open_session,
     recipe_launch_or_skip, recipe_launch_workspace_share_or_skip, recipe_register, recipe_sh,
     revoke_capability, sandbox_destroy, sandbox_exec_when_ready, sandbox_get,
@@ -721,28 +723,41 @@ impl G1Rig {
         else {
             return Ok(None);
         };
-        ensure!(
-            launch.kind == tier.expected_kind(),
-            "{} tier: launched as {}",
-            tier.label(),
-            launch.kind
-        );
+        // A failure from here leaves the launched VM running, and its VMM
+        // outlives the daemon: destroy what is left before propagating.
+        let checked: Result<(String, proto::SandboxSummary)> = async {
+            ensure!(
+                launch.kind == tier.expected_kind(),
+                "{} tier: launched as {}",
+                tier.label(),
+                launch.kind
+            );
 
-        // The launch response carries no presence-capability id; the
-        // daemon labels the pre-issued one by recipe name.
-        let caps = list_capabilities(&mut daemon, "session").await?;
-        let label = presence_label(recipe_name);
-        let presence_capability = caps
-            .capabilities
-            .iter()
-            .find(|c| c.grant_kind == "agent_brokering" && c.label == label)
-            .map(|c| c.id.clone())
-            .ok_or_else(|| anyhow!("no presence capability labelled {label}: {caps:?}"))?;
-        let summary = sandbox_get(&mut daemon, &launch.sandbox_id).await?;
-        ensure!(
-            !summary.recipe_content_hash.is_empty(),
-            "a launched sandbox carries its recipe hash (tag 13)"
-        );
+            // The launch response carries no presence-capability id; the
+            // daemon labels the pre-issued one by recipe name.
+            let caps = list_capabilities(&mut daemon, "session").await?;
+            let label = presence_label(recipe_name);
+            let presence_capability = caps
+                .capabilities
+                .iter()
+                .find(|c| c.grant_kind == "agent_brokering" && c.label == label)
+                .map(|c| c.id.clone())
+                .ok_or_else(|| anyhow!("no presence capability labelled {label}: {caps:?}"))?;
+            let summary = sandbox_get(&mut daemon, &launch.sandbox_id).await?;
+            ensure!(
+                !summary.recipe_content_hash.is_empty(),
+                "a launched sandbox carries its recipe hash (tag 13)"
+            );
+            Ok((presence_capability, summary))
+        }
+        .await;
+        let (presence_capability, summary) = match checked {
+            Ok(checked) => checked,
+            Err(e) => {
+                destroy_live_vms(&mut daemon).await;
+                return Err(e);
+            }
+        };
 
         let policy_json = serde_json::json!({
             "allowed_destinations": policy
@@ -1081,6 +1096,18 @@ pub(super) async fn run_g1(tier: Tier, recipe_name: &str, test_name: &str) -> Re
     let Some(mut rig) = G1Rig::boot(recipe_name, tier, test_name, Posture::Off).await? else {
         return Ok(());
     };
+    // A failure before the steps' own destroy leaves a Firecracker VM
+    // running, and its VMM outlives the daemon: destroy what is left
+    // before propagating.
+    let outcome = g1_steps(&mut rig, tier).await;
+    if outcome.is_err() {
+        destroy_live_vms(&mut rig.daemon).await;
+    }
+    outcome
+}
+
+/// [`run_g1`] once the rig is up.
+async fn g1_steps(rig: &mut G1Rig, tier: Tier) -> Result<()> {
     let sandbox_id = rig.launch.sandbox_id.clone();
     let mut evidence = serde_json::Map::new();
     evidence.insert("tier".into(), tier.label().into());
@@ -1240,7 +1267,7 @@ pub(super) async fn run_g1(tier: Tier, recipe_name: &str, test_name: &str) -> Re
 
     // ---- 4. Revocation on an EXISTING agent connection ------------------
     let sign = git_sshsig_sign_request(&rig.key_blob);
-    let held = Held::open(&mut rig, &sign).await?;
+    let held = Held::open(rig, &sign).await?;
     let seen_before = rig.seen_len();
     ensure!(
         rig.seen.lock().unwrap().last() == Some(&SSH_AGENTC_SIGN_REQUEST),
@@ -1553,8 +1580,9 @@ async fn g1_container_clone_push_refusal_and_revocation() -> Result<()> {
 /// socket is the guest relay over the `v.sock_52007` mux and whose stanza
 /// + known_hosts arrived by the SshClientFiles frame. No kernel-feature
 /// pre-gate (the tier needs KVM + the firecracker binary + the embedded
-/// guest, not cgroup-v2/userns); a tier-less host self-skips through the
-/// launch's `unavailable`.
+/// guest, not cgroup-v2/userns). A tier-less host (hosted: no KVM) skips
+/// through the launch's `unavailable`; under
+/// `PROXENOS_REQUIRE_FIRECRACKER_TIER` (the self-hosted guests) that fails.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn g1_firecracker_clone_push_refusal_and_revocation() -> Result<()> {

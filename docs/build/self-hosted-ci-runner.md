@@ -257,24 +257,29 @@ loaded, and all 8 cores carry SVM. Measured on frigg with firecracker v1.16.1
 `PROXENOS_LIVE_INTERNET_TESTS` and self-skipped). Boot handshake 1.21s against
 Odin's recorded 0.87s — the expected Zen 1 penalty, still inside the 2s budget.
 
-**This must be an ISOLATED step, never a job-wide env.** A non-empty
-`PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` plus a valid binary makes every
-proxd-spawning hermetic test unpack the ~540 MB guest into `/tmp` at startup;
-at gate concurrency that produced **24 ENOSPC failures on Odin's 16 GiB tmpfs**
-(byzantion/8.5 as-built). frigg's `/tmp` is tmpfs **15.6 G** — the identical
-exposure. The proven shape is `tools/m85/run-odin.sh`: one nextest invocation
-per arm with the env exported only inside it. So the FC step:
+**It was an ISOLATED step, never a job-wide env (2026-07-26 to 2026-10-09).**
+A non-empty `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` plus a valid binary
+makes every proxd-spawning hermetic test unpack the ~540 MB guest into `/tmp`
+at startup; at gate concurrency that produced **24 ENOSPC failures on Odin's
+16 GiB tmpfs** (byzantion/8.5 as-built). frigg's `/tmp` is tmpfs **15.6 G** —
+the identical exposure. The proven shape was `tools/m85/run-odin.sh`: one
+nextest invocation per arm with the env exported only inside it. Since
+2026-10-09 the guests embed the guest job-wide and the daemon's test fixture
+removes the per-daemon unpack instead ("The daemon's Firecracker tests",
+below). The FC step:
 
 - sets `PROXENOS_LIVE_FIRECRACKER_TESTS=1` and
   `PROXENOS_FIRECRACKER_{GUEST_KERNEL,GUEST_ROOTDISK}` **in that step only**,
   over the two files of the guest this commit built (below);
-- sets `PROXENOS_FIRECRACKER_BINARY` to the VMM the Linux bundle ships:
+- uses the VMM the Linux bundle ships as `PROXENOS_FIRECRACKER_BINARY`:
   `assets/firecracker-vmm/fetch.sh` fetches the same pinned, sha256-checked
-  release into the same scratch directory (since 2026-10-01; the runner's env
-  file supplied it before). A runner without read-write `/dev/kvm` reports and
-  skips;
-- deliberately leaves `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` **unset** — the
-  sandbox tier reads the kernel/rootdisk paths directly and needs no embed;
+  release (since 2026-10-01; the runner's env file supplied it before; since
+  2026-10-09 the embed step fetches it once for the whole job). A runner
+  without read-write `/dev/kvm` reports and skips;
+- needs no embed: the sandbox tier reads the kernel/rootdisk paths directly.
+  The job-level `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` reaches this step
+  unused, with the same value as every other cargo step, so it costs no
+  rebuild;
 - runs `-E 'test(/^firecracker::live_/)'` so it is one bounded invocation.
 
 Verified during the run: `/tmp` never exceeded 1%.
@@ -284,9 +289,11 @@ read `GUEST_KERNEL`/`GUEST_ROOTDISK` from the runner's env file, pointing at a
 copy built by hand under `/var/lib/proxenos-ci/guest/`. That copy went stale
 whenever the guest changed, so a guest change was never tested here before it
 merged. Now the hosted `guest-image-firecracker` job builds the guest, the
-`linux` job `needs:` it, and the step downloads the artifact, unpacks it ONCE
-into `RUNNER_TEMP` (the runner's disk, not the `/tmp` tmpfs, emptied per job),
-and deletes it on exit. The runner env file's three
+`linux` job `needs:` it, and the step unpacks the archive ONCE into
+`RUNNER_TEMP` (the runner's disk, not the `/tmp` tmpfs, emptied per job) and
+deletes the unpack on exit. Since 2026-10-09 the download happens earlier, in
+the embed step, and the archive stays in the runner's tool cache. The runner
+env file's three
 `PROXENOS_FIRECRACKER_*` paths are overridden and no longer read, and neither
 is `/usr/local/bin/firecracker` on the guests. The cost is the `linux` job's start: it waits for the image job.
 With a cached kernel that is estimated at ~5 min (the Windows guest job's
@@ -305,6 +312,127 @@ cross-machine reproduction. `rootdisk.ext4` did NOT match (`70f9ed88…` vs
 cross-compiled entrypoint, and `build.sh`'s own header scopes cross-machine
 identity to "the same rustc, musl-target, tar and zstd versions" (frigg is on
 rustc 1.97.1; the Odin build predates it).
+
+### The daemon's Firecracker tests (2026-10-09)
+
+The FC step covers the sandbox crate. The daemon's own Firecracker-tier
+tests (`recipes_live_e2e::live_fc_coexists_with_youki_sandbox` and
+`live_fc_daemon_restart_reconciles_orphan`,
+`attach_live_e2e::live_fc_tmux_session_survives_a_dropped_attach` and
+`live_fc_pty_tty_hardening`, and the `ssh_e2e` G1 and notice Firecracker
+twins) need more: proxd itself must embed the guest, or its tier is absent and
+their launches return `unavailable`. Until 2026-10-09 no CI lane embedded it,
+so they skipped everywhere and ran only by hand (`tools/m85/run-odin.sh`).
+Now, on the guests only:
+
+- **The embed step** runs before the first cargo step, right after the
+  fetch step downloads this commit's guest artifact. It stores the archive at
+  `$RUNNER_TOOL_CACHE/proxenos-fc-guest/<sha256>.tar.zst`, fetches the pinned
+  VMM, and exports `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`,
+  `PROXENOS_FIRECRACKER_BINARY`, `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` and
+  `PROXENOS_TEST_FC_GUEST_DIR` (below) through `$GITHUB_ENV`. The daemon's
+  Firecracker tests then run in the main nextest step. Hosted runners have
+  no `/dev/kvm` and embed nothing, so those tests skip there. The G1 and notice twins still skip on the guests too:
+  `host_tools_skip_reason` finds that `ssh-keygen` cannot write a key there
+  (CI run 34210798953; every `ssh_e2e` test took ~0.02 s on `syn` in run
+  37905417070), and that skip is not gated. They run on Odin.
+- **Why a content-addressed path.** `build.rs` re-runs on the variable's
+  value (`rerun-if-env-changed`) and on the archive's mtime
+  (`rerun-if-changed`). A re-download of the same bytes has a fresh mtime, so
+  it would re-run the build script on every job and recompile
+  `proxenos-sandbox` and everything that depends on it in the warm `target/`.
+  The step writes the archive only when its sha256-named path is absent or
+  fails its checksum. An unchanged guest therefore leaves both the value and
+  the mtime alone, and a changed guest is a new path, so a new value. The cache
+  keeps one archive. Every cargo step sees the same value, because a step
+  without it would rebuild the same dependents again. The design rests on
+  CI's archive being byte-reproducible: six PR runs at six heads produced one
+  sha (`237e1bac…`). `future/0183` records two Odin builds whose entrypoints
+  differ. If CI's archive stops reproducing, every job re-embeds and rebuilds
+  those dependents; the disk stays bounded.
+- **One unpack, shared.** Before every proxd spawn, the daemon tests'
+  fixture `link_shared_firecracker_guest`
+  (`crates/proxenos-daemon/tests/integration/common/mod.rs`) runs the
+  product's `unpack_if_needed` once per guest hash into
+  `<base>/proxenos-test-fc-guest-u<uid>/<sha>/`. It holds a file lock in that
+  directory while it does so, evicts other hashes' copies (best effort: a
+  failure is printed, never fatal), clears the daemon's
+  `${state_dir}/firecracker-guest/`, and symlinks `vmlinux`, `rootdisk.ext4`
+  and `.hash` into it. The daemon finds a matching `.hash` and keeps the
+  links, and nothing writes the files after the unpack (the backend attaches
+  the rootdisk `is_read_only`). `<base>` is `PROXENOS_TEST_FC_GUEST_DIR`,
+  which the embed step sets to `$RUNNER_TOOL_CACHE/proxenos-fc-guest-unpacked`
+  on the runner's disk, beside the archive cache and out of reach of its
+  eviction; elsewhere it is the temp dir. A daemon's state dir holds three
+  symlinks rather than ~540 MB. Anyone can create the directory's name in a
+  shared `/tmp`, so the fixture creates it 0700 and uses it only when it is
+  a real directory, owned by the test's uid and writable by nobody else,
+  under an absolute base that no one else can write without the sticky bit.
+  Otherwise the daemon unpacks its own copy and the fixture prints one line
+  saying why (proved on Odin with the directory chmodded 0777: the line
+  printed, proxd unpacked, the test passed). A run with a different guest
+  evicts the copy that running daemons link to, so two checkouts with
+  different guests must not share a base at once (CI runs one job per
+  guest). The fixture's own hash of the archive costs ~50 ms per test on Odin
+  (median of 59 spawns), one pass per test process.
+- **Why the copy is not in the guests' `/tmp`.** The first CI run of the
+  embed (run 37910947678, `syn-1`) failed 11 daemon tests on both tries with
+  `Disk quota exceeded`. The guests' `/tmp` is a 5.9 GB tmpfs mounted with
+  `usrquota`; read idle on `syn` after that run, it held 2.0 GB in 119
+  entries, the fixture's 513 MB copy among them. The shared copy added no
+  per-daemon bytes; the per-daemon base-image unpacks at gate concurrency,
+  which predate the embed, did the rest. The copy now lives on the runner's
+  disk, so the embed adds nothing to `/tmp`, and the embed step removes this
+  user's fixture copies from `/tmp` (any there is a leftover, like that
+  run's). Test state dirs stay in `/tmp`: the Firecracker backend refuses a
+  state dir whose `fc/<sandbox id>/v.sock_52007` path passes 107 bytes,
+  which leaves about 54 characters for the state dir, and `/tmp/.tmpXXXXXX`
+  is 15. Leftover test directories in `/tmp` are this host's concern: a test
+  killed by a signal leaves its `TempDir` behind, and only
+  `systemd-tmpfiles` (10 days on Fedora) or a reboot removes it.
+- **The REQUIRE gate.** A daemon Firecracker test whose tier is absent
+  gives up in one place, `defer_firecracker_tier`: a micro-VM `LaunchRecipe`
+  or, in the two attach drives, a `SandboxCreate` refused `unavailable`, or
+  a guest without tmux. Under `PROXENOS_REQUIRE_FIRECRACKER_TIER` the give-up
+  fails the test; otherwise it prints
+  `skipping <test>: DEFERRED[firecracker-tier]: <why>` (the evidence runners
+  match the `skipping` head). A Firecracker launch answered `internal`, or
+  an attach drive's create failing any other way, is a fault on any host and
+  goes through `defer_live_sandbox`, so `PROXENOS_REQUIRE_LIVE_SANDBOX` fails
+  it on hosted too; any other launch code fails the test directly. A failed
+  Firecracker launch first destroys every live micro-VM the daemon holds,
+  since a failed setup command leaves its sandbox running, and every
+  Firecracker test destroys its VM on every exit after the launch (the
+  orphan test's post-crash half relies on the reconcile it tests): a VMM
+  outlives a killed daemon. A test that nextest kills at its slow-timeout
+  runs no destroy, and its VMM survives; test code has no cgroup-scoped,
+  identity-checked kill to fall back on, so there is no backstop in
+  `LiveDaemon`'s `Drop`. On the guests a 9p share-budget refusal, which
+  is also `unavailable`, now fails rather than skipping. The G1/notice
+  host-tools skip and the opt-in tests' env gates do not go through it.
+- **If the image job fails**, both new steps skip. Nothing embeds, the
+  daemon's Firecracker tests skip as on hosted, and the lane's last step still
+  fails naming the image job.
+
+Costs: proxd and the daemon's integration test binary each carry the ~115 MB
+archive. Every test proxd on the guests hashes it at startup and, with the
+tier offered, runs the Firecracker reconcile and its empty-slice sweep. The
+nightly refresh builds without the embed, so on each member the first
+`linux` job after it rebuilds `proxenos-sandbox`'s dependents once.
+
+Measured on Odin before the flip (2026-10-08/09, CI's guest `237e1bac…`, the
+lane's REQUIRE variables set), three runs: `cargo nextest run -p
+proxenos-daemon --profile ci` ran 546 tests, all passed, none deferred. The
+five daemon Firecracker tests took 2.5–5.6 s each and the notice lag
+measurement 27–28 s. Up to 25 test daemons held links to the one 513 MB
+shared unpack at once, and its `.hash` kept its first-run mtime across the
+later runs (no re-unpack). `/tmp` peaked at 9.3–10.3 GiB, most of it the
+per-daemon base-image unpacks that predate this change. The suite took
+125–126 s against 91 s with no embed, about the Firecracker tests' own serial
+time. The gate fires: with no embed and `PROXENOS_REQUIRE_FIRECRACKER_TIER=1`
+the six Firecracker tests (the five plus notice) all failed on the gate's
+message, and without the variable they all skipped with
+`DEFERRED[firecracker-tier]`.
 
 ### `ci.yml` changes
 

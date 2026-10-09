@@ -41,6 +41,7 @@ async fn capability_lifecycle_through_ipc() -> Result<()> {
     // headless host the default keyring backend's probe would fail and
     // the daemon would exit before writing its discovery file.
     let daemon_bin = env!("CARGO_BIN_EXE_proxd");
+    crate::common::link_shared_firecracker_guest(state_dir.path())?;
     let mut child = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())

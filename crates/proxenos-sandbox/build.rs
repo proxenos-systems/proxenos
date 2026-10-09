@@ -257,9 +257,11 @@ fn build_windows_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &
 ///   then comes up with the micro-VM tier absent (the doctor probe may still
 ///   pass, but the tier is offered only with a real embedded image — the macOS
 ///   empty-image posture); on other targets the const is `&[]` and the
-///   placeholder is never read. Test lanes deliberately stay on the
-///   placeholder: with a real image every proxd-spawning test unpacks ~540 MB
-///   into its state dir (the byzantion/8.5 ENOSPC on a 16 GiB `/tmp`).
+///   placeholder is never read. Only the self-hosted `linux` CI lane's tests
+///   set it: with a real image every proxd-spawning test would unpack ~540 MB
+///   into its state dir (the byzantion/8.5 ENOSPC on a 16 GiB `/tmp`), so the
+///   daemon test fixture symlinks one shared unpack per guest hash into
+///   each state dir instead.
 fn build_firecracker_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &str) {
     let asset_dir = workspace_dir.join("assets").join("firecracker-guest");
     for f in ["Containerfile", "build.sh", "build-kernel.sh"] {

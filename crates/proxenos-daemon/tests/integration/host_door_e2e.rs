@@ -244,6 +244,7 @@ impl DoorDaemon {
             .join(format!("proxd-boot-{}.log", self.boots));
         let out = std::fs::File::create(&log)?;
         let runtime = self.runtime.path().to_string_lossy().into_owned();
+        link_shared_firecracker_guest(self.state.path())?;
         let child = tokio::process::Command::new(env!("CARGO_BIN_EXE_proxd"))
             .arg("--state-dir")
             .arg(self.state.path())

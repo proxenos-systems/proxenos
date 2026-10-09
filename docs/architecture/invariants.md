@@ -2927,7 +2927,8 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   embed the guest that `guest-image-firecracker` built from the SAME commit,
   through `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`. Each producer refuses a
   missing or empty guest artifact (`-s`) rather than embed the placeholder, and
-  test lanes never set that hatch (the byzantion/8.5 ENOSPC). The same artifacts
+  only the self-hosted `linux` lane's tests set that hatch, sharing one unpack
+  per guest hash (the byzantion/8.5 ENOSPC). The same artifacts
   carry the pinned upstream `firecracker` beside `proxd`
   (`assets/firecracker-vmm/fetch.sh`: the tarball AND the binary sha256-pinned,
   the jailer never extracted) with its upstream LICENSE / NOTICE / THIRD-PARTY,

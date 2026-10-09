@@ -30,6 +30,7 @@ use tokio::time::Instant;
 async fn full_session_lifecycle_and_clean_shutdown() -> Result<()> {
     let state_dir = TempDir::new().context("create tempdir")?;
     let daemon_bin = env!("CARGO_BIN_EXE_proxd");
+    crate::common::link_shared_firecracker_guest(state_dir.path())?;
 
     // --backend memory so the test never touches the OS keychain /
     // Secret Service: this test exercises the session lifecycle, not

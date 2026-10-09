@@ -28,10 +28,11 @@
 //! does on Linux: tmux's own 0700 `/tmp/tmux-0/`, in the writable `/tmp`
 //! tmpfs of both Linux tiers. The container one is gated like the PTY drive (and
 //! needs a base image with tmux); the Firecracker one, like the other
-//! micro-VM live arms, self-skips when the tier cannot be created (it needs
-//! KVM, `PROXENOS_FIRECRACKER_BINARY` and a proxd built with
+//! micro-VM live arms, skips when the tier cannot be created (it needs KVM,
+//! `PROXENOS_FIRECRACKER_BINARY` and a proxd built with
 //! `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` pointing at a guest with
-//! tmux).
+//! tmux), and fails instead under `PROXENOS_REQUIRE_FIRECRACKER_TIER`, which
+//! the self-hosted guests set.
 
 #![cfg(target_os = "linux")]
 
