@@ -28,7 +28,7 @@ deviations.
 
 Spellings explicitly **not** to use: `Proxenus`, `Proxeny`, `Proxenia`,
 `Proxen`, or any other variant. The form is fixed.
-(Drill G, merge-queue S3: a throwaway line that never lands.)
+(Drill G, merge-queue S3: a throwaway line that never lands; second push.)
 
 ## Generation codenames — poleis
 
