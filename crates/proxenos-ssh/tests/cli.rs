@@ -896,7 +896,9 @@ fn dial_warns_once_about_a_stale_include_and_proceeds() {
     ];
     for (case, include, warning) in cases {
         let home = tempfile::tempdir().unwrap();
-        let path = home.path().join(".ssh/config.d/proxenos");
+        // Joined per component, as `enable::include_path` does: the warning
+        // prints the path with Windows separators, so the expectation must too.
+        let path = home.path().join(".ssh").join("config.d").join("proxenos");
         if let Some(text) = include {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, text).unwrap();
