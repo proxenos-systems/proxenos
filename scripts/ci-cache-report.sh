@@ -3,14 +3,12 @@
 # Report build-cache disk usage at the end of a CI run.
 #
 # REPORTS ONLY. It never deletes anything, and that is deliberate. Eviction
-# belongs to the host (homelab-iac). The guest pool (hlin, syn) reclaims at
-# three points, none of them mid-job: the nightly cache refresh, a pre-job
-# free-space floor in the runner's job-started hook (gh-runner-prejob), and the
-# daily sweep's high-water tier. The bare-metal runner on frigg, kept as the
-# rollback lever, has a daily `cargo sweep` plus a hard XFS project quota whose
-# watchdog stops the runner. A cleanup step here would add latency to every PR
-# and would only ever run when CI runs — precisely the moment it may already
-# be too late.
+# belongs to the host. A self-hosted guest reclaims at three points, none of
+# them mid-job: the nightly cache refresh, a free-space floor checked before
+# each job, and a daily high-water sweep. A bare-metal runner kept as the
+# rollback lever has a daily `cargo sweep` and a hard disk quota. A cleanup step
+# here would add latency to every PR and would only ever run when CI runs —
+# precisely the moment it may already be too late.
 #
 # Output goes to the step log, plus a `::warning::` annotation when free space
 # gets low. Annotations rather than a PR comment on purpose: a comment needs
