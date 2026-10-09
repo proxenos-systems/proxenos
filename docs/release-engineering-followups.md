@@ -273,8 +273,9 @@ links here rather than carrying the detail inline.
   automatic era is in `git log -- .github/workflows/claude-code-review.yml`.
 - **`ci.yml` `preflight` — KEPT through the merge queue (was THROWAWAY)**: the
   plan to delete it with the `push: main` trigger at go-public is withdrawn.
-  `ci.yml` is queue-ready (`merge_group` trigger; `ci-gate`, the one job a
-  merge waits on, over every gate lane); the queue itself is a repository
+  `ci.yml` is queue-ready (`merge_group` trigger; `ci-gate` over every gate
+  lane, required by classic protection beside `windows`/`linux`/`macos` and by
+  the queue's ruleset); the queue itself is a repository
   ruleset, an operator-owned setting, and turning it off restores direct
   merges. `push: main` stays because it carries the bundle producers, whose
   push run `tools/release/verify-close.sh` judges. `preflight` stays so that
