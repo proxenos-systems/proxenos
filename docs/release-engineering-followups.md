@@ -285,10 +285,113 @@ links here rather than carrying the detail inline.
   else runs. It also refuses a `[skip ci]`-style directive in anything about
   to land, since one would suppress that push run. Concurrency needed no
   change: queue refs are per entry and `main` is keyed by SHA.
-  **Main's hosted caches**: `app`, `license` and `ee` run on every `main`
-  push, so their caches stay warm. `fuzz` has no regular `main` refresh while
-  `preflight` skips it, and keeps its PR-scoped writes; revisit the remaining
-  hosted gate caches at go-public.
+  **Main's hosted caches**: `app`, `license`, `ee`, `linux-app-check` and
+  `linux-app-build` (the last two since #550) run on every `main` push, so
+  their caches stay warm. `fuzz` has no regular `main` refresh while
+  `preflight` skips it, and keeps its PR-scoped writes; `linux` runs on the
+  guests and writes no hosted cache. Revisit the remaining hosted gate caches
+  at go-public.
+- **Merge queue on `main` — ENABLED 2026-10-09 (the S3 drill record)**: the
+  queue is ruleset `24759463` ("main — merge queue", `~DEFAULT_BRANCH`, no
+  bypass actors): MERGE, build 3, merge 1 (min 1, no wait), ALLGREEN, check
+  timeout 120 min (GraphQL reports 7200 s), requiring `ci-gate` (app 15368,
+  strict off). Created `disabled` at 00:59Z and `active` at 01:00:39Z.
+  Classic protection separately requires `windows`, `linux`, `macos` and
+  `ci-gate` (app 15368, strict off; signatures on, approvals off), so `ci-gate`
+  stays required with the ruleset disabled. Rebase merging is off (merge
+  commits on, squash off, auto-merge off): a rebase or squash landing would
+  make `changelog.mjs assemble` refuse its fragment.
+  **How to merge**: enqueue a green head with GraphQL `enqueuePullRequest`
+  and its full `expectedHeadOid`. `gh pr merge` cannot enqueue here: gh
+  2.101.0 sends `enablePullRequestAutoMerge`, which is refused while
+  auto-merge is off (cli/cli#13398). The call returns at enqueue, so keep the
+  branch until the PR shows MERGED; an ejected PR still needs it (merged
+  branches auto-delete). The UI's merge button enqueues. A queued PR's branch
+  cannot be pushed (GH006, below): dequeue it with `dequeuePullRequest`, then
+  re-review and enqueue again with fresh words. **Hotfix or rollback**: dequeue
+  every entry, then set the ruleset's `enforcement` to `disabled`; `ci-gate`
+  stays required. The queue-off fallback is serial direct merges: a PR only
+  when main is in its head and every check is green, `gh pr merge N --merge
+  --match-head-commit <sha>`, taking main between merges (the gitignored
+  2026-10-02 merge-in-order script; while the ruleset is active it stops with
+  "merge refused").
+  **The drill**, 2026-10-09 (merge freeze from 23:35Z on 10-08; main
+  `c52ff0fc` → `02eb34a8`), seven throwaway or harmless PRs (A #552, B #553,
+  C #554, D #558, E #555, F #556, G #559):
+  - *Head pin (i).* A stale `expectedHeadOid` was refused ("expected head oid
+    does not match the current head oid", `UNPROCESSABLE`) and the queue
+    stayed empty; the current SHA created the entry. A push to the queued PR's
+    branch is refused server-side: "GH006 … Branches that are queued for
+    merging cannot be updated. To modify this branch, dequeue the associated
+    pull request." A queued head cannot change. An entry's `headCommit` is its
+    queue commit; the pin shows as `pullRequest.headRefOid`.
+  - *Landings (a)–(c).* D, A, B and F each landed as exactly the queue commit
+    its run tested (`98877b11`, `07f17519`, `0e11c631`, `02eb34a8`), one push
+    run per merge, subject `Merge pull request #N from …` with the PR title as
+    the body, committer GitHub, verification `valid`. Queue refs are
+    `gh-readonly-queue/main/pr-<N>-<base sha>`, the base being main or the
+    queue commit of the entry ahead. Every queue commit carried `ci-gate`,
+    `linux`, `macos` and `windows` from app 15368, and `review-probe`'s filter
+    read "no listed path changed" every time (no fetch fall-through).
+  - *Push runs (d).* Each named its queue run ("merge_group run 37869134009
+    passed ci-gate on 98877b11… — the queue tested this commit; skipping.") and
+    skipped exactly the eight may-skip lanes; preflight,
+    guest-image-firecracker, `app`, `license`, `ee`, `linux-app-check` and
+    `linux-app-build` ran green, and every producer passed (37870286158,
+    37872309393, 37872310961, 37875077963).
+  - *Ejections (e).* C, enqueued behind A and B with a conflict against A,
+    could not be built (`UNMERGEABLE`) and was removed by
+    `github-merge-queue[bot]` when A landed, 14:53 later; A and B built
+    concurrently and landed. E carried a merge_group-only `docs-tracker` step
+    that fails unless F's marker is in the tree. Its `ci-gate` failed at
+    02:17:46Z and it was removed 23 s later. F, enqueued at E+6:03, had its
+    first run, on E's queue commit, mid-`linux` at that instant; F was rebuilt
+    on main without E within 3 s and landed. The superseded first run was not
+    cancelled and finished green 5½ min later. E never reached main.
+  - *Skip directives (CQ1, G).* A directive in the PR title fails the PR
+    preflight ("the PR title carries a push-skip directive"). G was retitled
+    clean, pushed and went green, then retitled back without a push: no new
+    run, checks unchanged. Enqueued so, its queue commit's message was `Merge
+    pull request #559 from …` / `drill G [skip ci]`. GitHub still ran the queue
+    run, whose preflight refused it ("commit 597c4d43… carries a push-skip
+    directive"); `ci-gate` went red, G was removed when F landed and never
+    reached main. A directive in a commit message suppresses even the PR run
+    (#557, a drill slip), and such a PR can never be enqueued.
+  - *Claude review (f):* not exercised; the review is `issue_comment`-only and
+    no run in the window had another event.
+  - *Timing (g), (k).* A queue run took 13:52–14:53 from creation to
+    `ci-gate`, set every time by `linux` (guest image 4:32, then 8:47–10:02 on
+    a guest); enqueue to landed was 14:34 for D and 15:18/15:16 for A/B in one
+    generation. The references: 10-02's serial script (≈ 26 min per merge, on
+    the old runner map) and 10-08's batch direct merges (≈ 0, untested
+    combinations). fulla serialized `macos` and `ios` across entries (A's
+    `macos` waited 4:44 behind B's) and saga `windows` (2:56), both off the
+    critical path.
+  - *Hosted lanes (h).* Every run restored main's entries as exact hits: `app`
+    ~0:50, `license` ~0:45, `ee` ~1:05, `linux-app-check` 3:40–5:45,
+    `linux-app-build` (unoptimized since #550) 6:40–8:40.
+  - *Live tier (j).* `live_boot_handshake_exec_and_mac_stack` passed in
+    2.401–2.513 s in all five queue runs (syn-1 three times, hlin-1 twice), with
+    no handshake timeout.
+  - *`linux` waits (l).* Queue runs waited 0:01–0:02 for a guest; PR runs a
+    median 6.6 min and at most 21:11, the seven drill PRs having opened at once
+    on two guests.
+  - *Change filters.* A queue entry's filter compares it with the entry ahead
+    (`merge_group.base_sha`), not with main: F's first run, on E's queue
+    commit, read "no listed path changed" for `fuzz` and `ios`, while E's own
+    run ran both. Each change's paths are tested on a tree holding everything
+    ahead of it.
+  **Owed**: `tools/release/verify-close.sh` at the first bump through the
+  queue; (b)'s fragment half (`changelog.mjs preview` printing the
+  `([#N](…))` link) at the first landing that carries a fragment; the PR
+  `linux` wait under the queue (p90 and worst over about three days) against
+  the 10-05–10-08 baseline (p90 20.4 min, worst 62.4); `linux` routed hosted
+  for queue and push runs (operator ruling R9, #551, parked: five tests fail
+  on hosted `ubuntu-latest`, so the `LINUX_RUNNER` failover is red too, in
+  `build/ci-runners.md`); pruning superseded `main` rust-cache keys per job in
+  `cache-cleanup.yml`; the review workflow's `delta` refusing a valid base
+  (`grep -q` under `pipefail`); and a nightly Firecracker live tier on `main`
+  if the queue's composition gap ever bites, or at go-public.
 - **Self-hosted Apple-Silicon AVF CI (PARTIALLY DISCHARGED — capability
   proved; recurring lane still open)**: fulla carries `avf` only on the
   definitive replacement verdict, workflow run `32515611909` at `df5b9c2`
