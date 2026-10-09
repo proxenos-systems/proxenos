@@ -117,7 +117,8 @@ Each criterion is numbered so it can close with a close-text line
   with the notarization ticket stapled, and
   `scripts/build-app-appimage-linux.sh` for the AppImage.
 - **BETA-5** The house fleet runs under the new root, every running seat
-  re-paired, mjolnir included (§W3).
+  re-paired, mjolnir included (§W3), with W2 step 7's Touch ID probe on each
+  Mac seat recorded: `ready`, or `key_invalidated` and W3's re-enroll.
 - **BETA-6** Every Gate-BETA future in Appendix B is Resolved, or carries an
   operator-accepted line naming why the beta ships with it open.
 - **BETA-7** `docs/beta/README.md` (the tester notice) exists and states
@@ -190,9 +191,9 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **YubiKeys:** the operator has several 5-series keys. PIN entry should be
   an OS prompt that is consistent and can raise a notification (§T5).
 - **First public release carries** gortyn/phase-7 and gortyn/phase-8
-  through 8.4. gortyn/phase-8's entry gate amends from "the source-only posture
-  ends (OV signing)" to "fleet source builds; ships in a tagged release only
-  once signing exists".
+  through gortyn/8.4. gortyn/phase-8's entry gate amends from "the
+  source-only posture ends (OV signing)" to "fleet source builds; ships in
+  a tagged release only once signing exists".
 - **mjolnir is up and ready.** Notes saying its proxd is not running are
   stale.
 - **The home re-number** is the operator's, in a separate session; it and the
@@ -261,7 +262,7 @@ Other tracks carry their own inventories in their PRDs.
 |---|---|---|---|
 | Beta issuer key: generation and use | `/srv/proxenos-beta/issuer.key` on the entitlement host; generated there, never leaves, no backup | plaintext file, 0600, uid 10001 | root on that host (the same reach as the production issuer while co-hosted) |
 | Beta issuer public key | the host, then `/etc/proxenos-agora-beta/` on the beta relay | public | anyone |
-| PBC App Store Connect API key (beta) | downloaded once → the operator's Mac `~/.proxenos/secrets/` (0600) and `/srv/proxenos-beta/asc.p8` (0600) | plaintext file | the operator; root on the host. **The key id never appears in a committed filename** (the 10.6a transcript leaked one) |
+| PBC App Store Connect API key (beta) | downloaded once → the operator's Mac `~/.proxenos/secrets/` (0600) and `/srv/proxenos-beta/asc.p8` (0600) | plaintext file | the operator; root on the host. **The key id never appears in a committed filename** (the byzantion/10.6a transcript leaked one) |
 | PBC Developer ID | CSR in the operator's login keychain → `.p12` (password) → each Mac seat's login keychain (the transport file is deleted after import) → a GitHub secret | keychain / encrypted `.p12` | the operator's sessions; CI's ephemeral keychain |
 | iOS signing certificates | Xcode-managed on the operator's Mac | keychain | the operator |
 | New house root; beta roots | the Secure Enclave, team-prefixed keychain group | hardware-held, non-extractable | that device, with user presence |
@@ -301,8 +302,8 @@ first epoch of the re-root is an unusual shape.
 ### Evidence
 
 - **Clause 1** (CI cannot make the claim): BETA-1, BETA-2, BETA-3,
-  BETA-5, the Touch ID helper reading `ready` after the company
-  re-signing, and F1 (0157 closes only if the scripted Wi-Fi-drop repro on
+  BETA-5 (including W2 step 7's Touch ID probe after the company
+  re-signing), and F1 (0157 closes only if the scripted Wi-Fi-drop repro on
   mac-dev passes with the bound).
 - **Clause 3** (the close cites proofs CI does not re-run): the bounded-
   egress mutation harness, both directions (R1) — unless its CI lane carries
@@ -310,13 +311,17 @@ first epoch of the re-root is an unusual shape.
 - **Clause 4** (no code): the re-root ceremony (W3); the W2 ring stand-up.
 - **None:** F2, F3, T3, T9 — their gates express their claims.
 - Records live in `docs/prds/release-readiness/results/`. The first session
-  that collects one (R1, F1 or W2, whichever runs first; otherwise R6)
-  creates the directory, its `evidence-registry.json` and the `SCOPES` entry
-  in `tools/evidence/evidence.mjs`, with an `id_pattern` matching this PRD's
-  item and session ids (`BETA-\d+|REL-\d+|[RFW]\d+`), and picks the stem. A
-  record names the session it proves (R1's mutation harness, F1's 0157
-  repro, W2's Touch ID read) or the BETA/REL item. Record names follow
-  [`tools/evidence/README.md`](../../../tools/evidence/README.md).
+  to collect one creates the directory, its `evidence-registry.json` and
+  the `SCOPES` entry in `tools/evidence/evidence.mjs`, with an `id_pattern`
+  matching the items §Close texts closes (`BETA-\d+|REL-\d+|\d{4}`: the
+  numbered items and the hoisted futures), and picks the stem. A record
+  binds to the close-text items in its own block at its own rev. F1 closes
+  0157 before R6 runs, so it opens its own block (the opener on one line:
+  `*Close texts (<date>, release-readiness/F1 — `) and collects that record
+  itself. Every other record is R6's, after W3 and W4 (its row in §Sessions
+  for T1 + T2): W2's ring stand-up binds to BETA-2 and BETA-3, and W3 to
+  BETA-5, whose record's notes cite W2 step 7's Touch ID probe. Record names
+  follow [`tools/evidence/README.md`](../../../tools/evidence/README.md).
 - Collection follows the house order: push → every lane green → collect →
   commit the record → push.
 
@@ -518,9 +523,11 @@ re-issued standing grants (K_U) and the gortyn/phase-8 key-holding allowance;
 the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
 re-root). Re-enroll Touch ID only if W2 read `key_invalidated`. The production
 relay swaps `root_pub` and its boot snapshot LAST. The B4 runbook's validation
-section. R5 merges. **Fallback:** if W3 cannot run by D − 3, for any
-reason (W1, W2, R4, or T3 pass 1 not merged into the beta branch), a same-root
-certs-only re-mint with the old app, and W3 moves to the next cycle.
+section. R5 merges. **Fallback:** if W3 cannot complete by D − 3, for
+any reason (for example W1 or W2 not done, where W2 needs R1–R4; T3 pass 1
+not merged into the beta branch; or W3 failing mid-way and rolling back), a
+same-root certs-only re-mint with the old app, and W3 moves to the next
+cycle.
 
 **W4 — cleanup (~30 min, W3 + 8 days).** `comp remove <old_hash>` (the old
 vouchers have expired) · ⚠ delete the old personal-team app · the personal
@@ -540,7 +547,7 @@ Each session ≤ 4 commits; kickoffs in `.claude/kickoff-rr-<id>.md`.
 | **F2 app session** | 0197 (dead daemon session after a proxd restart) and 0071 (auto-refresh "Off" on a fresh install) | Independent; F2 owns the behaviour, T4 restyles later |
 | **F3 0093** | named egress host groups + a curated default set | Needs the operator's ruling on the default set first |
 | **R5 cutover** | the `selfhost:112` signing default; docs; CHANGELOG fragments | Merges after W3 |
-| **R6 evidence** | the results directory, its registry, the records, the close texts | After W3 and W4 |
+| **R6 evidence** | the remaining records and close texts (the results directory and its registry too, if F1 has not created them) | After W3 and W4 |
 
 R1 → R2 run in series (the same files). R1, R3 and R4 start in wave 1.
 

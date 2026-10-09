@@ -98,16 +98,13 @@ No harness knowledge is involved.
    - The CONNECT 403 carries the registered reason in its reason phrase,
      and a short body. That is `0096` piece 1 for egress; the body is for
      clients that show one.
-   - The `.mesh` path's typed outcome exists upstream and is dropped on the
-     way to the 502: `SshDialError` splits `UnknownPeer`, `Unavailable`,
-     `Refused` and `Protocol`, `ssh_dial_error_wire_code` maps each to a
-     wire code (a target's refusal reason passes only if registered,
-     `relayable_deny_reason`), and `crates/proxenos-kernel/src/ssh_egress.rs`
-     keeps only the message (`.1`) in `MeshDialFailure::Dial`. For the
-     agent, keep the variant in `MeshDialFailure` and map it onto the 502.
-     For the audit chain, `network.connection_closed` has no reason field,
-     so carrying the outcome there needs an append-only proto field or a new
-     row shape: a design-session question.
+   - The `.mesh` path's 502 tells the agent nothing about whether the target
+     refused, the seat's host key failed its pin, or the dial failed. The
+     outcome is on no row: `network.connection_closed` has no field for it.
+     So making it legible first needs an append-only field there (not a new
+     kind), and then the agent may see only what that field holds: a
+     relayable registered reason or a closed vocabulary, never text a peer
+     wrote. The design session decides both together.
    - An in-band reason needs no correlation: the client that gets it already
      knows its own target. It also cannot be overwritten by another refusal.
 2. **The SSH notice never shares its file with egress.** `agent-refusal`
