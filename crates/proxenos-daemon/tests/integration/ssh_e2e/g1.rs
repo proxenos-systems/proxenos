@@ -18,8 +18,10 @@
 //! `tools/fleet/remote-gate` forwards no env, so an opt-in knob would keep
 //! the odin gate from ever running it; it prints a `skip:` line where the
 //! kernel, the OpenSSH tools or the base image are missing, and the
-//! Firecracker twin self-skips through the launch's `unavailable` on a host
-//! without the embedded micro-VM guest (the FC live lanes' contract).
+//! Firecracker twin skips through the launch's `unavailable` on a host
+//! without KVM or the embedded micro-VM guest, and fails instead under
+//! `PROXENOS_REQUIRE_FIRECRACKER_TIER` (`common::defer_firecracker_tier`,
+//! set on the self-hosted guests, which embed the guest).
 //!
 //! Three instrument choices, recorded (the S8 plan + its adversarial pass;
 //! the 3.3 plan §P3-32a):
@@ -1553,8 +1555,9 @@ async fn g1_container_clone_push_refusal_and_revocation() -> Result<()> {
 /// socket is the guest relay over the `v.sock_52007` mux and whose stanza
 /// + known_hosts arrived by the SshClientFiles frame. No kernel-feature
 /// pre-gate (the tier needs KVM + the firecracker binary + the embedded
-/// guest, not cgroup-v2/userns); a tier-less host self-skips through the
-/// launch's `unavailable`.
+/// guest, not cgroup-v2/userns). A tier-less host (hosted: no KVM) skips
+/// through the launch's `unavailable`; under
+/// `PROXENOS_REQUIRE_FIRECRACKER_TIER` (the self-hosted guests) that fails.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn g1_firecracker_clone_push_refusal_and_revocation() -> Result<()> {

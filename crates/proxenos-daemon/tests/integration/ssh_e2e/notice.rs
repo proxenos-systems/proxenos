@@ -420,13 +420,17 @@ async fn notice_container_refusal_is_read_in_the_guest_and_its_lag_measured() ->
 }
 
 /// The Firecracker tier: the notice crosses the control channel as tag 18
-/// and the guest entrypoint writes it. No CI lane runs this, because test
-/// lanes never embed the micro-VM guest (`docs/build/base-image.md`). It
-/// self-skips through the launch's `unavailable` there. The measurement runs
-/// by hand on a KVM host with `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`
-/// and `PROXENOS_FIRECRACKER_BINARY` set (the M6.2 record names the run).
-/// CI's Firecracker pin is the sandbox crate's
-/// `firecracker::live_refusal_notice_reaches_the_guest_and_the_newest_wins`.
+/// and the guest entrypoint writes it. The self-hosted guests embed this
+/// commit's guest and set `PROXENOS_REQUIRE_FIRECRACKER_TIER`, but this test
+/// still skips there on `host_tools_skip_reason` (`ssh-keygen` cannot write
+/// a key on those runners), which the variable does not gate; a hosted
+/// runner has no KVM, and the test skips through the launch's `unavailable`.
+/// Odin runs it for real. By hand: a KVM
+/// host with `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` and
+/// `PROXENOS_FIRECRACKER_BINARY` set (the M6.2 record names the run). The
+/// sandbox crate's
+/// `firecracker::live_refusal_notice_reaches_the_guest_and_the_newest_wins`
+/// pins the same path below the daemon.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured() -> Result<()> {

@@ -41,7 +41,8 @@ into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   mount.
 - Linux `proxd` bundles and the release AppImage embed the REAL Firecracker
   guest built from the same commit (a producer refuses a missing/empty one;
-  test lanes never set the hatch) and carry the sha256-pinned `firecracker`
+  only the self-hosted `linux` lane's tests set the hatch, sharing one unpack
+  per guest hash) and carry the sha256-pinned `firecracker`
   VMM beside `proxd`, never the jailer; the VMM resolves env ▸ config ▸
   beside-the-executable ▸ PATH in the daemon and the doctor alike.
 - The shipped AppImage is REPACKED to exclude bundled

@@ -60,6 +60,7 @@ async fn boot_log(key: Option<bool>) -> Result<String> {
     let proxd = env!("CARGO_BIN_EXE_proxd");
     #[cfg(target_os = "macos")]
     ensure_proxd_signed(std::path::Path::new(proxd))?;
+    crate::common::link_shared_firecracker_guest(state.path())?;
     let log_path = logs.path().join("proxd.log");
     let log = std::fs::File::create(&log_path)?;
     let mut child = Command::new(proxd)

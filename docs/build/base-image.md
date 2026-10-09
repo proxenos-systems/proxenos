@@ -174,16 +174,20 @@ consumers:
 - the Linux bundle producers (`proxd-artifact-linux`, and `appimage-linux` in
   `release.yml`) point the hatch at it, so every Linux proxd bundle — and the
   release AppImage's proxd — embeds the real guest;
-- the self-hosted `linux` lane's Firecracker live step unpacks it once into
-  `RUNNER_TEMP` and boots its two files, so the live tier tests this commit's
-  guest.
+- the self-hosted `linux` lane (the KVM guests, never hosted) points the
+  hatch at it for the whole job, so the daemon's Firecracker-tier tests run
+  against this commit's guest, and its Firecracker live step unpacks it once
+  into `RUNNER_TEMP` and boots its two files.
 
 The job caches `vmlinux` under a key made of the doc-baseline sha below plus
 the hashes of `build-kernel.sh` and `build.sh`; it verifies every restore, and
-only `main` saves, only a kernel whose sha matches the baseline. Test lanes
-never set the hatch: with a real guest embedded, every proxd-spawning test
-unpacks ~540 MB into its state dir, which produced 24 ENOSPC failures on a
-16 GiB `/tmp` at byzantion/8.5 (`docs/build/self-hosted-ci-runner.md`).
+only `main` saves, only a kernel whose sha matches the baseline. With a real
+guest embedded, every proxd-spawning test would unpack ~540 MB into its own
+state dir, which produced 24 ENOSPC failures on a 16 GiB `/tmp` at
+byzantion/8.5. The daemon tests' fixture therefore unpacks once per guest hash
+and hard-links that copy into each state dir, and the hosted lanes leave the
+hatch unset (`docs/build/self-hosted-ci-runner.md`, "The daemon's Firecracker
+tests").
 
 **On a seat**, an embedded guest is necessary but not sufficient. The tier is
 offered only when the startup probe also passes:

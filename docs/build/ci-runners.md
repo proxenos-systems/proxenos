@@ -89,6 +89,18 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   push is cold and later pushes restore its own entries. `app`, `license` and
   `ee` run on every main push, so they restore main's entries. Merge-queue
   runs restore but never save (`save-if`).
+- **Firecracker tier (`linux`, guests only, since 2026-10-09):** the lane
+  embeds this commit's Firecracker guest in proxd and fetches the pinned VMM,
+  so the daemon's Firecracker-tier tests run in the main nextest step (the
+  G1/notice twins aside: the guests' `ssh-keygen` limitation still skips
+  them), and `PROXENOS_REQUIRE_FIRECRACKER_TIER` turns their give-ups into
+  failures. The
+  archive is cached at `$RUNNER_TOOL_CACHE/proxenos-fc-guest/<sha256>.tar.zst`,
+  one at a time: a content-addressed path keeps an unchanged guest from
+  re-running `proxenos-sandbox`'s build script. Test daemons share one unpack
+  per guest hash in `/tmp` by hard link, which keeps the ~540 MB-per-daemon
+  unpack off the tmpfs. Hosted embeds nothing (no `/dev/kvm`) and those tests
+  skip. Design: `self-hosted-ci-runner.md`, "The daemon's Firecracker tests".
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45,
   macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.

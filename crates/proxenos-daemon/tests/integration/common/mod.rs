@@ -138,6 +138,104 @@ fn dbus_unix_path_address_escapes_what_the_spec_requires() {
     assert_eq!(dbus_unix_path_address(non_utf8), "unix:path=/tmp/%ff/bus");
 }
 
+/// Give a test daemon's state dir the embedded Firecracker guest as hard
+/// links into ONE shared unpack, so the daemon does not unpack its own copy.
+/// Call it before every `proxd` spawn.
+///
+/// A `proxd` built with `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` unpacks
+/// the ~540 MB guest into `${state_dir}/firecracker-guest/` at startup unless
+/// the `.hash` there matches the embedded archive. Each test daemon gets a
+/// fresh tempdir state dir, so at gate concurrency those copies filled a
+/// 16 GiB `/tmp` tmpfs (24 ENOSPC failures, byzantion/8.5). Here the
+/// product's own `unpack_if_needed` runs once per guest hash, into a dir in
+/// the temp dir the state dirs live in (hard links cannot cross
+/// filesystems), and each daemon then finds a matching `.hash` and keeps the
+/// links. Sharing is safe because nothing writes the files after the unpack:
+/// the backend attaches the rootdisk `is_read_only` and only reads the
+/// kernel.
+///
+/// A no-op when the embedded archive is empty: every non-Linux build, and a
+/// Linux build without the hatch (the hosted CI lane).
+pub fn link_shared_firecracker_guest(state_dir: &Path) -> Result<()> {
+    use proxenos_sandbox::firecracker_guest_image as guest;
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    if guest::FIRECRACKER_GUEST_IMAGE_TARBALL.is_empty() {
+        return Ok(());
+    }
+    // A hash pass over the ~115 MB archive: once per test process, not per spawn.
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let hash = HASH.get_or_init(|| proxenos_types::hex(&guest::embedded_hash()));
+    let linked = guest::guest_image_paths(state_dir);
+    let dest = state_dir.join("firecracker-guest");
+    if std::fs::read_to_string(dest.join(".hash")).is_ok_and(|h| h.trim() == hash) {
+        return Ok(()); // a restart on the same state dir
+    }
+
+    // Per uid: another user's copies in a shared /tmp can be neither linked
+    // nor evicted by this one.
+    let uid = std::fs::metadata(state_dir)
+        .with_context(|| format!("stat {}", state_dir.display()))?
+        .uid();
+    let tmp = std::env::temp_dir();
+    let prefix = format!("proxenos-test-fc-guest-u{uid}-");
+    let shared_root = tmp.join(format!("{prefix}{hash}"));
+    let lock_path = tmp.join(format!("proxenos-test-fc-guest-u{uid}.lock"));
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("open {}", lock_path.display()))?;
+    // Held through the links below, so no other test evicts or re-unpacks
+    // the files between the check and the link; a dead holder releases it.
+    lock.lock()
+        .with_context(|| format!("lock {}", lock_path.display()))?;
+
+    let shared = guest::guest_image_paths(&shared_root);
+    let shared_dir = shared_root.join("firecracker-guest");
+    let complete = std::fs::read_to_string(shared_dir.join(".hash"))
+        .is_ok_and(|h| h.trim() == hash)
+        && shared.kernel.is_file()
+        && shared.rootdisk.is_file();
+    if !complete {
+        // Bound /tmp to one guest: evict every other hash's unpack. Links
+        // into an evicted copy keep its files alive until those state dirs go.
+        for entry in std::fs::read_dir(&tmp).with_context(|| format!("read {}", tmp.display()))? {
+            let path = entry?.path();
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            if name.starts_with(&prefix) && path != shared_root {
+                std::fs::remove_dir_all(&path)
+                    .with_context(|| format!("evict {}", path.display()))?;
+            }
+        }
+        // `unpack_if_needed` trusts a matching `.hash` alone, so a copy that
+        // lost a file to a /tmp cleaner must go before it runs.
+        match std::fs::remove_dir_all(&shared_dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("clear {}", shared_dir.display()));
+            }
+            _ => {}
+        }
+        guest::unpack_if_needed(&shared_root)
+            .with_context(|| format!("unpack the guest into {}", shared_root.display()))?;
+    }
+
+    std::fs::create_dir_all(&dest).with_context(|| format!("create {}", dest.display()))?;
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("chmod {}", dest.display()))?;
+    // `.hash` last: a link set cut short has no sentinel, and the daemon
+    // then unpacks its own copy instead of trusting a partial one.
+    for (from, to) in [
+        (shared.kernel, linked.kernel),
+        (shared.rootdisk, linked.rootdisk),
+        (shared_dir.join(".hash"), dest.join(".hash")),
+    ] {
+        std::fs::hard_link(&from, &to)
+            .with_context(|| format!("hard-link {} -> {}", from.display(), to.display()))?;
+    }
+    Ok(())
+}
+
 /// A spawned `proxd` subprocess plus a connected client. `Drop` SIGKILLs the
 /// daemon so a panicking test never leaks it.
 pub struct LiveDaemon {
@@ -199,6 +297,7 @@ impl LiveDaemon {
         // No-op on Linux.
         #[cfg(target_os = "macos")]
         ensure_proxd_signed(Path::new(daemon_bin))?;
+        link_shared_firecracker_guest(state_dir.path())?;
         let child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(state_dir.path())
@@ -312,6 +411,7 @@ impl LiveDaemon {
         let _ = std::fs::remove_file(&discovery);
 
         let daemon_bin = env!("CARGO_BIN_EXE_proxd");
+        link_shared_firecracker_guest(self.state_dir.path())?;
         let child = Command::new(daemon_bin)
             .arg("--state-dir")
             .arg(self.state_dir.path())
@@ -797,12 +897,11 @@ pub fn kernel_skip_reason() -> Option<&'static str> {
 /// container-tier give-up runs through here: the kernel prerequisites above,
 /// and through [`defer_live_sandbox`] a failed `SandboxCreate` or a
 /// `LaunchRecipe` refused for missing live prerequisites. The Firecracker
-/// tier is gated only for a fault: a launch or create answered as a
-/// tier-less host (a hosted runner has no KVM, and no lane's proxd embeds a
-/// Firecracker guest) self-skips, while a Firecracker `internal` is gated
-/// like any other give-up. The self-hosted step behind
-/// `PROXENOS_LIVE_FIRECRACKER_TESTS` covers only proxenos-sandbox's own
-/// Firecracker tests, not these. On GitHub's hosted runner
+/// tier has its own gate, [`defer_firecracker_tier`], whose variable CI sets
+/// only on the self-hosted guests, which have KVM and embed this commit's
+/// guest (a hosted runner has neither, so there a tier-less answer skips). A
+/// Firecracker launch answered `internal` is a fault on any host, so it is
+/// gated here as well. On GitHub's hosted runner
 /// the daemon once could not reach the session bus, so creates failed across
 /// these suites, and only the two tests behind
 /// `PROXENOS_REQUIRE_SECCOMP_PROBE` went red.
@@ -824,6 +923,26 @@ pub fn require_live_sandbox(test_name: &str, why: &str) {
 pub fn defer_live_sandbox(test_name: &str, why: &str) {
     require_live_sandbox(test_name, why);
     eprintln!("skipping {test_name}: DEFERRED[live-sandbox]: {why}");
+}
+
+/// A Firecracker-tier live test gives up here: a failure where
+/// `PROXENOS_REQUIRE_FIRECRACKER_TIER` is set, else a skip line. ci.yml sets
+/// it only on the self-hosted guests, which have KVM and build proxd with
+/// this commit's guest embedded; a hosted runner has no KVM, so there the
+/// tier is absent by design and its tests skip. One call, so a new give-up
+/// cannot print its skip line and miss the gate.
+///
+/// The line keeps the `skipping <test>:` head the evidence runners match
+/// (`tools/m85/run-odin.sh`, `tools/gortyn-evidence/g1-criteria.mjs`), with
+/// the `DEFERRED[...]` tag after it.
+#[track_caller]
+pub fn defer_firecracker_tier(test_name: &str, why: &str) {
+    assert!(
+        std::env::var_os("PROXENOS_REQUIRE_FIRECRACKER_TIER").is_none(),
+        "PROXENOS_REQUIRE_FIRECRACKER_TIER is set, but {test_name} could not run on the \
+         Firecracker tier: {why}"
+    );
+    eprintln!("skipping {test_name}: DEFERRED[firecracker-tier]: {why}");
 }
 
 /// An HTTPS [`NetworkPolicy`] allowing `github.com` — both the apex (what git's
@@ -1390,7 +1509,9 @@ pub async fn recipe_launch_or_skip(
 enum LiveTier {
     /// The rootless container tier: every give-up is gated.
     Container,
-    /// The Firecracker tier: `unavailable` (a tier-less host) self-skips.
+    /// The Firecracker tier: every give-up goes through
+    /// [`defer_firecracker_tier`], which skips only where the lane has no
+    /// KVM or no embedded guest; an `internal` is also gated as a fault.
     Firecracker,
 }
 
@@ -1416,17 +1537,21 @@ fn launch_body_or_skip(
         // else (`not_found`, `bad_request`, `permission_denied`) is a
         // launch-path LOGIC error and must fail the test loudly — an
         // earlier broader skip masked a real exec-before-handshake bug.
-        // Every give-up is gated (`defer_live_sandbox`) except a Firecracker
-        // launch answered `unavailable`: a tier-less host by design (no KVM
-        // hosted, and no lane's proxd embeds a guest). A Firecracker
-        // `internal` is a fault, so it is gated like any other.
+        // Each tier's give-up runs through its own gate: the container's
+        // (`defer_live_sandbox`) and the micro-VM's (`defer_firecracker_tier`,
+        // a skip only on a lane with no KVM or no embedded guest: hosted).
+        // A Firecracker `internal` is a fault on any host, so it is also
+        // gated by `require_live_sandbox`, as on the container tier.
         proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
             let why = format!(
                 "LaunchRecipe failed (live-backend prerequisites missing): {} {}",
                 e.code, e.message
             );
-            if tier == LiveTier::Firecracker && e.code == "unavailable" {
-                eprintln!("skipping {test_name}: {why}");
+            if tier == LiveTier::Firecracker {
+                if e.code == "internal" {
+                    require_live_sandbox(test_name, &why);
+                }
+                defer_firecracker_tier(test_name, &why);
             } else {
                 defer_live_sandbox(test_name, &why);
             }
@@ -1447,11 +1572,11 @@ fn launch_body_or_skip(
 /// per-launch decision; supplying paths would instead bind them as 9p
 /// shares), so the daemon realizes the roles as VM-private scratch — the
 /// same shape the app pane submits when its pickers are left empty.
-/// Same skip contract as [`recipe_launch_or_skip`]: a tier-less host (no
-/// firecracker binary / no KVM / empty embedded guest image) surfaces
-/// `unavailable` from the create and self-skips, keeping the hosted no-KVM
-/// lanes green; `bad_request` here would mean a host path leaked into the
-/// request and stays a loud failure.
+/// A tier-less host (no firecracker binary / no KVM / empty embedded guest
+/// image) surfaces `unavailable` from the create and gives up through
+/// [`defer_firecracker_tier`]: a skip on the hosted no-KVM lanes, a failure
+/// on the self-hosted guests. `bad_request` here would mean a host path
+/// leaked into the request and stays a loud failure.
 pub async fn recipe_launch_no_host_paths_or_skip(
     d: &mut LiveDaemon,
     cap: &str,
@@ -1477,9 +1602,9 @@ pub async fn recipe_launch_no_host_paths_or_skip(
 /// seam realizes the workspace role as a 9p SHARE (a supplied path ⇒ HostBind)
 /// while the harness role stays guest tmpfs ALWAYS; submitting a harness path
 /// too would be a typed `bad_request` (the `fc_vm_floor_launch_refusals_*`
-/// hermetic pin), so the harness mount is deliberately omitted. Same skip
-/// contract as the sibling launch helpers: a tier-less host surfaces
-/// `unavailable` from the create and self-skips.
+/// hermetic pin), so the harness mount is deliberately omitted. Same
+/// give-up as [`recipe_launch_no_host_paths_or_skip`]: a tier-less host's
+/// `unavailable` goes through [`defer_firecracker_tier`].
 pub async fn recipe_launch_workspace_share_or_skip(
     d: &mut LiveDaemon,
     cap: &str,
@@ -2229,8 +2354,9 @@ pub async fn set_class_override(
 /// The recipe id a container-lane live driver should LAUNCH for a seeded
 /// harness (byzantion/8.3). The seeded brokered recipes request the VM
 /// floor (ledger 12), so on the youki lane (`expected_kind ==
-/// "native_linux"`) launching the seed would refuse `unavailable` — there
-/// is no Firecracker to route to. These drivers instead register a
+/// "native_linux"`) launching the seed would not reach youki: it refuses
+/// `unavailable` where there is no Firecracker tier, and boots a micro-VM
+/// where there is (the self-hosted guests). These drivers instead register a
 /// container-tier copy of the seed — ledger 12's recorded remedy
 /// (`recipe register --tier container`), exercised for real — and launch
 /// that. The macOS lane launches the seed unedited (`NativeVm` resolves to
@@ -3790,7 +3916,8 @@ pub fn tmux_attach_request(
 /// not left attached. Under `-L` the server's directory is tmux's own
 /// `/tmp/tmux-<uid>/`, mode 0700 and owned by the caller (root). A guest
 /// image without tmux, or a tier this host cannot create, skips with the
-/// reason.
+/// reason; on the Firecracker tier both go through
+/// [`defer_firecracker_tier`].
 pub async fn drive_live_tmux_reattach(
     kind_requested: sbx::SandboxKindRequestProto,
     expected_kind: &str,
@@ -3818,11 +3945,12 @@ pub async fn drive_live_tmux_reattach(
     let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
         Ok(c) => c.sandbox_id,
         Err(e) => {
-            // The Firecracker tier's give-up stays a plain skip here (no lane
-            // embeds a guest yet); every other tier's is gated.
+            // Each tier's give-up runs through its own gate; the Firecracker
+            // one fails only where PROXENOS_REQUIRE_FIRECRACKER_TIER is set
+            // (the self-hosted guests) and skips elsewhere.
             let why = format!("sandbox create unavailable on this host: {e}");
             if expected_kind == "native_linux_vm" {
-                eprintln!("skipping {test_name}: {why}");
+                defer_firecracker_tier(test_name, &why);
             } else {
                 defer_live_sandbox(test_name, &why);
             }
@@ -3854,6 +3982,9 @@ pub async fn drive_live_tmux_reattach(
             "{test_name}: PASS on {expected_kind} — the pane's shell outlived a dropped attach and \
              was rejoined; the dropped client was hung up; UTF-8 drawn"
         );
+    } else if expected_kind == "native_linux_vm" {
+        // The guest is this commit's (the embed hatch), and it ships tmux.
+        defer_firecracker_tier(test_name, "the guest image has no tmux");
     } else {
         eprintln!(
             "skipping {test_name}: the guest image has no tmux (an image from before it \
@@ -3994,7 +4125,8 @@ struct TtyHardening {
 ///   `TIOCSTI`, `TIOCCONS` and `TIOCLINUX` return EPERM. Elsewhere their
 ///   outcome is printed, not asserted.
 ///
-/// A tier this host cannot create skips with the reason.
+/// A tier this host cannot create skips with the reason (on the Firecracker
+/// tier through [`defer_firecracker_tier`]).
 pub async fn drive_live_pty_tty_hardening(
     kind_requested: sbx::SandboxKindRequestProto,
     expected_kind: &str,
@@ -4022,11 +4154,12 @@ pub async fn drive_live_pty_tty_hardening(
     let sandbox_id = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
         Ok(c) => c.sandbox_id,
         Err(e) => {
-            // The Firecracker tier's give-up stays a plain skip here (no lane
-            // embeds a guest yet); every other tier's is gated.
+            // Each tier's give-up runs through its own gate; the Firecracker
+            // one fails only where PROXENOS_REQUIRE_FIRECRACKER_TIER is set
+            // (the self-hosted guests) and skips elsewhere.
             let why = format!("sandbox create unavailable on this host: {e}");
             if expected_kind == "native_linux_vm" {
-                eprintln!("skipping {test_name}: {why}");
+                defer_firecracker_tier(test_name, &why);
             } else {
                 defer_live_sandbox(test_name, &why);
             }

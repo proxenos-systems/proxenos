@@ -339,8 +339,11 @@ async fn live_recipe_launch_claude_code_interactive_broker() -> Result<()> {
 // =============================================================================
 // byzantion/8.5 — the Firecracker (micro-VM tier) lane. No kernel-feature
 // pre-gate: the tier needs KVM + the pinned firecracker binary + the
-// embedded FC guest, not cgroup-v2/userns, and a tier-less host self-skips
-// through the launch's `unavailable` (`recipe_launch_no_host_paths_or_skip`).
+// embedded FC guest, not cgroup-v2/userns. A tier-less host (hosted: no KVM)
+// skips through the launch's `unavailable`
+// (`recipe_launch_no_host_paths_or_skip`); the self-hosted guests embed the
+// guest and set `PROXENOS_REQUIRE_FIRECRACKER_TIER`, so there a give-up fails
+// (`defer_firecracker_tier`).
 // =============================================================================
 
 /// The byzantion/8.5 m85 FLAGSHIP (arm a, vLLM form): the same in-sandbox

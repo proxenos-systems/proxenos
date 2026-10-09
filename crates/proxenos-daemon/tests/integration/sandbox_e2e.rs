@@ -55,6 +55,7 @@ const FIXTURE_A_NAME: &str = "e2e-fixture-a";
 async fn sandbox_management_through_ipc() -> Result<()> {
     let state_dir = TempDir::new().context("create tempdir")?;
     let daemon_bin = env!("CARGO_BIN_EXE_proxd");
+    crate::common::link_shared_firecracker_guest(state_dir.path())?;
     let mut child = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())
