@@ -743,13 +743,33 @@ pub fn live_pty_skip_reason() -> Option<&'static str> {
 #[cfg(target_os = "linux")]
 pub fn kernel_skip_reason() -> Option<&'static str> {
     let f = proxenos_sandbox::backend::kernel_features::KernelFeatures::probe();
-    if !f.cgroup_v2 {
-        return Some("cgroup v2 not mounted at /sys/fs/cgroup");
+    let reason = if !f.cgroup_v2 {
+        Some("cgroup v2 not mounted at /sys/fs/cgroup")
+    } else if !f.user_namespaces {
+        Some("unprivileged user namespaces are blocked")
+    } else {
+        None
+    };
+    if let Some(why) = reason {
+        require_live_sandbox("a live-sandbox test", why);
     }
-    if !f.user_namespaces {
-        return Some("unprivileged user namespaces are blocked");
-    }
-    None
+    reason
+}
+
+/// Fails the calling test where `PROXENOS_REQUIRE_LIVE_SANDBOX` is set
+/// (ci.yml's `linux` job, on the guests and hosted alike), so a host that
+/// cannot run the live sandbox suites never passes them by skipping. Every
+/// live-sandbox give-up runs through here: the kernel prerequisites above, a
+/// failed `SandboxCreate`, a `LaunchRecipe` refused for missing live
+/// prerequisites. Without the variable the caller prints its own skip line.
+/// On GitHub's hosted runner the daemon once could not reach the session bus,
+/// so creates failed across these suites, and only the two tests behind
+/// `PROXENOS_REQUIRE_SECCOMP_PROBE` went red.
+pub fn require_live_sandbox(test_name: &str, why: &str) {
+    assert!(
+        std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+        "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but {test_name} could not run: {why}"
+    );
 }
 
 /// An HTTPS [`NetworkPolicy`] allowing `github.com` — both the apex (what git's
@@ -1092,6 +1112,7 @@ pub async fn create_live(
     let created = match sandbox_create(d, &spec, lifecycle_cap, "").await {
         Ok(c) => c,
         Err(e) => {
+            require_live_sandbox(name_hint, &format!("SandboxCreate failed: {e}"));
             eprintln!("skipping (SandboxCreate failed -- no image / backend unavailable): {e}");
             return Ok(None);
         }
@@ -1323,6 +1344,10 @@ fn launch_body_or_skip(
         // launch-path LOGIC error and must fail the test loudly — an
         // earlier broader skip masked a real exec-before-handshake bug.
         proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
+            require_live_sandbox(
+                test_name,
+                &format!("LaunchRecipe failed: {} {}", e.code, e.message),
+            );
             eprintln!(
                 "skipping {test_name}: LaunchRecipe failed (live-backend prerequisites \
                  missing): {} {}",

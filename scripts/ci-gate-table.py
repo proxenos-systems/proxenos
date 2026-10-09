@@ -250,6 +250,14 @@ def structure(text, all_jobs):
                                                      "SHA": "${{ github.sha }}",
                                                      "REPO": "${{ github.repository }}"}, repr(env_of(decide)))
 
+    # The linux lane never passes a suite by skipping it: each REQUIRE turns
+    # that suite's DEFERRED/skip exits into failures, on both runner kinds.
+    nextest = step(all_jobs["linux"], "- name: test (nextest, serial-sandboxes enforced)")
+    check("linux-nextest-require-env", env_of(nextest) == {"PROXENOS_REQUIRE_LANDLOCK": '"1"',
+                                                           "PROXENOS_REQUIRE_SECCOMP_PROBE": '"1"',
+                                                           "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"'},
+          repr(env_of(nextest)))
+
 
 def verdict_rows(gate):
     verdict = step(gate, "- name: Verdict over every gate job")

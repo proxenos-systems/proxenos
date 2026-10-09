@@ -331,9 +331,15 @@ jobs:
         # way they give up without running the probe (its build, the kernel
         # checks, create, exec) fails instead. They are what proves the
         # seccomp and landlock denials, and they run in full here today.
+        # PROXENOS_REQUIRE_LIVE_SANDBOX widens that to every live-sandbox
+        # give-up in proxd's integration suites (`require_live_sandbox`: the
+        # kernel prerequisites, a failed create, a refused recipe launch).
+        # Their bare "skipping" exits let a hosted run whose creates all
+        # failed pass everything but the two probe tests.
         env:
           PROXENOS_REQUIRE_LANDLOCK: "1"
           PROXENOS_REQUIRE_SECCOMP_PROBE: "1"
+          PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
         run: cargo nextest run --workspace --profile ci
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are
