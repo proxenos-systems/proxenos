@@ -249,7 +249,16 @@ jobs:
                 reply "\`${base:0:7}\` is not an ancestor of the head \`${sha:0:7}\` (${status} — a rebase or force-push?). Run a whole-PR \`/review\` instead."
                 exit 1 ;;
             esac
-            if ! gh api --paginate "repos/${REPO}/pulls/${PR}/commits" --jq '.[].sha' | grep -qx "$base"; then
+            # Listed first, then searched, never `gh … | grep -q`: under
+            # pipefail, grep exiting at a match kills gh with SIGPIPE while it
+            # is still writing, and the pipeline fails — a commit of the PR
+            # was refused as "not a commit of this PR" (#551). A failed
+            # listing stays an error, never that refusal.
+            if ! commits=$(gh api --paginate "repos/${REPO}/pulls/${PR}/commits" --jq '.[].sha'); then
+              echo "::error::Could not list #${PR}'s commits."
+              exit 1
+            fi
+            if ! grep -qx "$base" <<< "$commits"; then
               reply "\`${base:0:7}\` is not a commit of this PR — nothing was run."
               exit 1
             fi
