@@ -93,10 +93,12 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   main-push runs, so the guests serve only pull requests. Its main entry
   (`shared-key: linux`) comes from `linux-hosted-cache.yml`, and from a main
   push that runs the lane, which under the queue is rare. That workflow runs
-  daily, on a main push that changes an input of the key (any `Cargo.toml`
-  or `Cargo.lock`, the toolchain file, `.cargo/config.toml`), and by hand;
-  on an exact hit it builds nothing. Without it hosted queue runs would build
-  cold.
+  daily, on a main push that changes an input of the key (any `Cargo.toml`,
+  `Cargo.lock`, `rust-toolchain{,.toml}` or `.cargo/config.toml` in the tree,
+  nested ones included), and by hand; on an exact hit it builds nothing.
+  Without it hosted queue runs would build cold. A red refresh still saves
+  what it built, and that entry then counts as current for its key: delete
+  main's `v0-rust-linux-` entry and dispatch the workflow to rebuild it.
 - **A wedged self-hosted job** is bounded by `timeout-minutes` (linux gate 45 on
   the guests and 75 hosted, macos gate 60, ios 45, windows gate 60; the manual Windows selftest is 90). If a box
   wedges repeatedly: unset its lever, then debug.

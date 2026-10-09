@@ -18,21 +18,28 @@ name: linux-hosted-cache
 # It runs separately from nightly-cache-refresh.yml so that a dispatch never
 # wipes and rebuilds the guests, which that workflow does to every pool
 # member. Triggers: daily; on a main push that changes any input of the key
-# (rust-cache hashes every Cargo.toml and Cargo.lock, the root toolchain
-# files and .cargo/config.toml), since a toolchain change leaves no partial
-# match to restore; and by hand. An exact hit means the entry is already
-# current: the job restores it (which keeps it from ageing out) and builds
-# nothing. rust-cache prunes the workspace's own artifacts before saving, so
-# a build without the tests warms what matters.
+# (rust-cache hashes every Cargo.toml and Cargo.lock, and every
+# rust-toolchain, rust-toolchain.toml and .cargo/config.toml under each
+# workspace, nested ones included), since a toolchain change leaves no
+# partial match to restore; and by hand. An exact hit means the entry is
+# already current: the job restores it (which keeps it from ageing out) and
+# builds nothing. rust-cache prunes the workspace's own artifacts before
+# saving, so a build without the tests warms what matters.
 #
-# A red run is a SIGNAL (a queue run will build colder), never a merge blocker.
+# A red run is a SIGNAL (a queue run will build colder), never a merge
+# blocker. Every build step still runs after an earlier one fails, and the
+# entry is saved anyway (`cache-on-failure`), so a failure costs that step's
+# artifacts, not the whole entry. The price: the saved entry is exact for
+# its key, so later runs restore it and build nothing until the key changes.
+# After a red refresh, delete main's `v0-rust-linux-` entry and dispatch
+# this workflow.
 
 on:
   schedule:
     - cron: "41 10 * * *"
   push:
     branches: [main]
-    paths: ["**/Cargo.toml", "**/Cargo.lock", rust-toolchain, rust-toolchain.toml, .cargo/config.toml]
+    paths: ["**/Cargo.toml", "**/Cargo.lock", "**/rust-toolchain", "**/rust-toolchain.toml", "**/.cargo/config.toml"]
   workflow_dispatch:
 
 permissions:
@@ -44,10 +51,12 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
 
-# Per ref, so a dispatch on a branch (which never saves) cannot touch main's.
-# Never cancel: a refresh in progress is never stale enough to kill, and
-# killing one nearly done (the daily run firing during a key-change rebuild)
-# wastes it unsaved. Pending runs still collapse to one.
+# Per ref, so a dispatch on a branch (which never saves) lands in its own
+# group and cannot touch main's. Never cancel: a refresh in progress is never
+# stale enough to kill, and killing one nearly done (the daily run firing
+# during a key-change rebuild) wastes it unsaved. GitHub keeps one pending run
+# per group, so a newer main run replaces an older pending one; the survivor
+# builds main's newer HEAD.
 concurrency:
   group: linux-hosted-cache-${{ github.ref }}
   cancel-in-progress: false
@@ -81,31 +90,34 @@ jobs:
           # Only main's scope is restorable by queue runs; a dispatch on a
           # branch would spend the budget on an entry nothing reads.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Save what was built even when a build step failed (the header says
+          # why, and what it costs).
+          cache-on-failure: true
       - name: Install cargo-nextest
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
       - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
       # The lane's hosted cargo builds, minus running anything: the same
       # commands, flags and feature sets, so the dependency builds match
       # (the gate table holds the two lists together).
       - name: clippy
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: spike check (the ceremony tools build)
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: >-
           cargo check --manifest-path spikes/iroh-mesh/Cargo.toml
           --lib --bin mesh-root --example verify_snapshot
           --example verify_grant_set --example dump_members
       - name: build the tests (nextest --no-run)
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: cargo nextest run --workspace --profile ci --no-run
       - name: no-mesh opt-out build
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: |
           cargo clippy -p proxenos-daemon --no-default-features --all-targets -- -D warnings
           cargo nextest run -p proxenos-daemon --no-default-features --no-run
@@ -116,5 +128,5 @@ jobs:
         run: |
           echo "exact hit: ${{ steps.cache.outputs.cache-hit == 'true' }} (true: nothing was built)"
           echo "job status so far: ${{ job.status }}; ref: ${{ github.ref }}"
-          echo "rust-cache saves only on refs/heads/main, after a miss, and only if the job succeeded."
+          echo "rust-cache saves only on refs/heads/main and after a miss, even if a build step failed (cache-on-failure)."
           df -h /

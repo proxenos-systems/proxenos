@@ -278,26 +278,41 @@ def structure(text, all_jobs):
     # RUN_ONLY, whose dependency builds the others already make or which
     # build nothing; the refresh runs none of RUN_ONLY. The apt lines match.
     # Self-hosted-only steps (the Firecracker live tier) never run hosted.
+    # Fail closed: a `run:` line that calls cargo in any other shape (`if !
+    # cargo …`, `FOO=1 cargo …`, `time cargo …`) is UNCLASSIFIED and fails
+    # the row, so the two lists cannot drift through a shape it cannot read.
     RUN_ONLY = ("cargo fmt ", "cargo test --doc ", "cargo doc --no-deps ", "cargo tree ")
     def hosted_commands(block):
         found = []
         for chunk in block.split("\n      - ")[1:]:
             if re.search(r"^        if: runner\.environment == 'self-hosted'", chunk, re.M):
                 continue
-            lines, i = chunk.splitlines(), 0
-            while i < len(lines):
-                text = lines[i].strip().removeprefix("run: ")
-                i += 1
-                if text == ">-":
-                    folded = []
-                    while i < len(lines) and lines[i].startswith("          "):
-                        folded.append(lines[i].strip())
-                        i += 1
-                    text = " ".join(folded)
-                if text.startswith(("cargo ", "sudo apt-get")):
-                    found.append(text)
-                elif not text.startswith("#"):
+            lines = chunk.splitlines()
+            for i, line in enumerate(lines):
+                run = re.match(r"(?:        )?run: (.*)$", line)
+                if not run:
+                    continue
+                if run[1] in ("|", ">-"):
+                    body = []
+                    for more in lines[i + 1:]:
+                        if not more.startswith("          "):
+                            break
+                        if body and body[-1].endswith("\\"):
+                            body[-1] = body[-1][:-1] + more.strip()
+                        else:
+                            body.append(more.strip())
+                    script = [" ".join(body)] if run[1] == ">-" else body
+                else:
+                    script = [run[1]]
+                for text in script:
+                    if not text or text.startswith("#"):
+                        continue
+                    if text.startswith(("cargo ", "sudo apt-get")):
+                        found.append(text)
+                        continue
                     found += re.findall(r"\$\((cargo [^)]*)\)", text)
+                    if re.search(r"(?:^|[\s;&|(`'\"])cargo\s", re.sub(r"\$\(cargo [^)]*\)", "", text)):
+                        found.append("UNCLASSIFIED " + text)
         return found
     lane, built = hosted_commands(linux), hosted_commands(refresh)
     def normal(cmd):
@@ -310,20 +325,28 @@ def structure(text, all_jobs):
           no_run != [] and all(cmd.endswith(" --no-run") for cmd in no_run)
           and not any(cmd.startswith(RUN_ONLY) for cmd in built)
           and lane_built == sorted(normal(c) for c in built)
+          and not any(c.startswith("UNCLASSIFIED ") for c in lane + built)
           and any(c.startswith("sudo apt-get") for c in built),
           "lane:\n  " + "\n  ".join(lane) + "\nrefresh:\n  " + "\n  ".join(built))
-    # It skips the build on an exact hit (nothing to refresh), and nowhere else.
+    # It skips the build on an exact hit (nothing to refresh), and nowhere
+    # else; every build step runs even after an earlier one failed
+    # (`!cancelled()`), and the entry is saved anyway (`cache-on-failure`), so
+    # a red refresh still keeps whatever it built.
     build_steps = [c for c in refresh.split("\n      - ")[1:]
                    if "cargo " in c or "apt-get" in c or "install-action" in c]
     check("linux-cache-refresh-skips-exact-hit", build_steps != [] and all(
-          "        if: steps.cache.outputs.cache-hit != 'true'\n" in c for c in build_steps),
-          "\n".join(c.splitlines()[0] for c in build_steps))
+          "        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}\n" in c
+          for c in build_steps), "\n".join(c.splitlines()[0] for c in build_steps))
+    check("linux-cache-refresh-saves-on-failure", "          cache-on-failure: true\n" in refresh_cache,
+          refresh_cache)
     # Triggers: every input of rust-cache's key, so a key change refreshes
-    # main the same day; one group per ref that never cancels, so neither a
-    # branch dispatch nor the daily run kills main's saving run.
+    # main the same day. rust-cache v2 hashes the toolchain files and
+    # .cargo/config.toml under each workspace, nested ones included
+    # (`${root}/**/.cargo/config.toml`); one group per ref that never cancels,
+    # so neither a branch dispatch nor the daily run kills main's saving run.
     check("linux-cache-refresh-triggers-on-key-inputs",
-          '    paths: ["**/Cargo.toml", "**/Cargo.lock", rust-toolchain, rust-toolchain.toml, '
-          '.cargo/config.toml]\n' in refresh_text and "\n  workflow_dispatch:\n" in refresh_text
+          '    paths: ["**/Cargo.toml", "**/Cargo.lock", "**/rust-toolchain", "**/rust-toolchain.toml", '
+          '"**/.cargo/config.toml"]\n' in refresh_text and "\n  workflow_dispatch:\n" in refresh_text
           and "\n  schedule:\n" in refresh_text)
     check("linux-cache-refresh-concurrency-per-ref-never-cancels",
           "concurrency:\n  group: linux-hosted-cache-${{ github.ref }}\n  cancel-in-progress: false\n"
