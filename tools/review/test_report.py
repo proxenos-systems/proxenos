@@ -13,7 +13,10 @@
 #     header in it is credited); nothing from a `cd` on, in that call or any
 #     later one (drop the rule → a planted bare repo's diff is credited);
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
-#     check → it would be posted and GitHub would 422 the whole review);
+#     check → it would be posted and GitHub would 422 the whole review); an
+#     added `++ ` line keeps its file, a spaced name loses git's TAB;
+#   - findings: the last findings block wins; posting falls back per comment
+#     on a 422 only; the status comment stays under GitHub's limit;
 #   - sanitizer: a hidden HTML comment and a GitHub token leave the body
 #     (remove either port → they are posted verbatim);
 #   - markers: no session-derived text reaches a posted comment with `<!--`
@@ -170,6 +173,12 @@ class Findings(unittest.TestCase):
         self.assertEqual(report.extract_findings("```json\n{not json\n```")[0], [])
         self.assertEqual(report.extract_findings("no block")[1], "no block")
 
+    def test_last_findings_block_wins(self):
+        real = json.dumps([{"file": "a.rs", "line": 1, "summary": "s", "failure_scenario": "f"}])
+        findings, prose = report.extract_findings(f"Interim:\n```json\n[]\n```\nThen:\n```json\n{real}\n```")
+        self.assertEqual([f["file"] for f in findings], ["a.rs"])
+        self.assertIn("```json\n[]\n```", prose)
+
     def test_caps(self):
         many = json.dumps([{"file": f"f{i}", "line": 1, "summary": "s" * 1000, "failure_scenario": "x"} for i in range(40)])
         findings, _ = report.extract_findings(f"```json\n{many}\n```")
@@ -231,6 +240,14 @@ class Anchors(unittest.TestCase):
         self.assertNotIn("gone.txt", h)
         self.assertNotIn("img.png", h)
 
+    def test_added_line_starting_plus_plus_keeps_its_file(self):
+        diff = "diff --git a/c.md b/c.md\n--- a/c.md\n+++ b/c.md\n@@ -1,1 +1,3 @@\n a\n+++ counter\n+b\n"
+        self.assertEqual(report.parse_hunks(diff), {"c.md": {1, 2, 3}})
+
+    def test_spaced_name_drops_gits_tab(self):
+        diff = "diff --git a/my file.md b/my file.md\n--- /dev/null\n+++ b/my file.md\t\n@@ -0,0 +1 @@\n+x\n"
+        self.assertEqual(report.parse_hunks(diff), {"my file.md": {1}})
+
     def test_split(self):
         f = lambda path, line: {"file": path, "line": line, "summary": "s", "failure_scenario": "x"}
         ok, bad = report.split_anchorable([f("tools/x.sh", 13), f("tools/x.sh", 15), f("docs/new.md", 2),
@@ -271,6 +288,15 @@ class Posting(unittest.TestCase):
         self.assertEqual([p["line"] for p in posted], [12])
         self.assertEqual([(f["line"], f["reason"][:25]) for f in failed], [(2, "GitHub refused the anchor")])
 
+    def test_other_failure_posts_nothing_more(self):
+        calls = []
+        def run(args, stdin=None):
+            calls.append(args[3])
+            return 1, "", "gh: API rate limit exceeded (HTTP 403)"
+        posted, failed = report.post_findings(self.F, "o/r", "7", "a" * 40, "999", "what", run=run)
+        self.assertEqual((posted, calls), ([], ["repos/o/r/pulls/7/reviews"]))
+        self.assertEqual([f["reason"][:30] for f in failed], ["the review could not be posted"] * 2)
+
     def test_nothing_to_post(self):
         self.assertEqual(report.post_findings([], "o/r", "7", "s", "1", "w", run=lambda *a, **k: (1, "", "")), ([], []))
 
@@ -293,6 +319,16 @@ class Status(unittest.TestCase):
         self.assertIn("never read the diff of 2 of 3 changed file(s)", out)
         self.assertIn("- `a.rs`", out)
         self.assertNotIn("claude-review reviewed=", out)
+
+    def test_bounded_below_githubs_limit(self):
+        f = {"file": "x", "line": 9, "summary": "S" * 400, "failure_scenario": "F" * 4000}
+        many = [dict(f, reason="line outside the reviewed diff")] * 10
+        out = self.render(unanchorable=many, prose="p" * 60000, findings=[f] * 10)
+        self.assertLessEqual(len(out), report.MAX_STATUS)
+        self.assertIn("The findings JSON is omitted", out)
+        self.assertIn("<!-- claude-review reviewed=" + "b" * 40 + " -->", out)
+        small = self.render(prose="p", findings=[f])
+        self.assertIn("<details>", small)
 
     def test_did_not_complete(self):
         self.assertIn("No session record was written", self.render(ok=False, concluded=False, has_record=False))

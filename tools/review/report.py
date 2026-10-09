@@ -51,10 +51,11 @@
 #   5. posts the anchorable findings as one review (`event: COMMENT`, pinned to
 #      the reviewed sha; the review never approves or requests changes), each
 #      comment ending in a hidden `<!-- claude-review finding=<run>/<n> -->`
-#      marker so tools/review/threads.sh can address its thread;
+#      marker, so its thread can be addressed by run and finding number;
 #   6. writes and posts the status comment: certified (with the marker the
 #      next `delta` reads), incomplete (naming the files never read), or did
-#      not complete; exits 1 unless certified.
+#      not complete, bounded below GitHub's comment limit; exits 1 unless
+#      certified.
 #
 # Exit: 0 certified; 1 anything else (the status comment says which).
 # Posting needs `gh` authenticated with the job token (GH_TOKEN).
@@ -70,6 +71,9 @@ MAX_FINDINGS = 32
 MAX_SUMMARY = 400
 MAX_SCENARIO = 4000
 MAX_PROSE = 60000
+# GitHub refuses a comment body over 65536 characters, and then the head has
+# no status record at all.
+MAX_STATUS = 65000
 
 # ---------------------------------------------------------------------------
 # 1. The session's record
@@ -199,9 +203,11 @@ def normalize_path(p):
 
 
 def extract_findings(result):
-    """(findings, prose): the first ```json block that is a list of finding
-    objects, normalized; the final message with that block removed."""
-    for m in JSON_BLOCK.finditer(result):
+    """(findings, prose): the LAST ```json block that is a list of finding
+    objects, normalized; the final message with that block removed. Last,
+    because the session ends with its findings: an earlier block is an
+    interim `[]` or an example quoted from the PR."""
+    for m in reversed(list(JSON_BLOCK.finditer(result))):
         try:
             data = json.loads(m.group(1))
         except ValueError:
@@ -322,13 +328,16 @@ HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 def parse_hunks(diff_text):
     """{path: set of new-side line numbers inside a hunk (context + added)}.
-    A deleted file has no new side; a binary file has no hunks."""
+    A deleted file has no new side; a binary file has no hunks. A `+++ ` line
+    is a header only before the file's first hunk (inside one it is an added
+    line that starts `++ `), and git ends it with a TAB when the name has a
+    space."""
     hunks, path, line = {}, None, None
     for raw in diff_text.splitlines():
         if raw.startswith("diff --git "):
             path, line = None, None
-        elif raw.startswith("+++ "):
-            target = raw[4:]
+        elif raw.startswith("+++ ") and line is None:
+            target = raw[4:].rstrip("\t")
             path = None if target == "/dev/null" else (target[2:] if target.startswith("b/") else target)
             if path is not None:
                 hunks.setdefault(path, set())
@@ -380,14 +389,20 @@ def gh(args, stdin=None):
 
 
 def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
-    """Post as one review; on refusal fall back to one comment per finding so
-    a single bad anchor cannot take the others down. Returns (posted, failed)."""
+    """Post as one review. On a 422 (GitHub refused an anchor) fall back to
+    one comment per finding, so a single bad anchor cannot take the others
+    down; any other failure (rate limit, 5xx, a timeout after the review was
+    created) posts nothing more, so nothing is posted twice. Returns
+    (posted, failed)."""
     if not findings:
         return [], []
     payload = review_payload(findings, sha, run_id, what)
     code, _, err = run(["api", "-X", "POST", f"repos/{repo}/pulls/{pr}/reviews", "--input", "-"], json.dumps(payload))
     if code == 0:
         return list(findings), []
+    if "HTTP 422" not in err:
+        print(f"::warning::The review could not be posted: {err.strip()[:300]}")
+        return [], [dict(f, reason=f"the review could not be posted ({err.strip()[:120]})") for f in findings]
     print(f"::warning::One review refused ({err.strip()[:300]}); posting the findings one by one.")
     posted, failed = [], []
     for n, f in enumerate(findings, 1):
@@ -432,15 +447,25 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
     if fallback:
         out += ["", "`delta` had no certified review on this PR to start from, so this reviewed the whole PR."]
     if unanchorable:
-        out += ["", "Not posted inline (the line is outside the reviewed diff, or GitHub refused the anchor):"]
+        out += ["", "Not posted inline (the line is outside the reviewed diff, or posting failed):"]
         out += [f"- `{f['file']}:{f['line']}` — **{f['summary']}** {f['failure_scenario']} _({f['reason']})_"
                 for f in unanchorable]
     if prose:
         out += ["", sanitize(prose)[:MAX_PROSE]]
+    body = "\n".join(out) + "\n"
+    details = ""
     if findings:
-        out += ["", "<details>", f"<summary>Findings as JSON ({len(findings)})</summary>", "", "```json",
-                json.dumps(findings, indent=2, ensure_ascii=False), "```", "</details>"]
-    return "\n".join(out) + "\n"
+        details = "\n".join(["", "<details>", f"<summary>Findings as JSON ({len(findings)})</summary>", "", "```json",
+                             json.dumps(findings, indent=2, ensure_ascii=False), "```", "</details>"]) + "\n"
+    if len(body) + len(details) <= MAX_STATUS:
+        return body + details
+    # Too long: the JSON goes first (every finding is listed above it or
+    # posted inline), then the tail is cut. The marker sits in the head.
+    note = "\n_The findings JSON is omitted: it would take this comment past GitHub's size limit._\n" if findings else ""
+    if len(body) + len(note) > MAX_STATUS:
+        cut = "\n\n_… cut here: the rest would take this comment past GitHub's size limit._\n"
+        body = body[:MAX_STATUS - len(note) - len(cut)] + cut
+    return body + note
 
 
 # ---------------------------------------------------------------------------
