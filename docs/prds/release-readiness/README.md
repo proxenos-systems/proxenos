@@ -118,7 +118,8 @@ Each criterion is numbered so it can close with a close-text line
   `scripts/build-app-appimage-linux.sh` for the AppImage.
 - **BETA-5** The house fleet runs under the new root, every running seat
   re-paired, mjolnir included (§W3), with W2 step 7's Touch ID probe on each
-  Mac seat recorded: `ready`, or `key_invalidated` and W3's re-enroll.
+  Mac seat that has a Touch ID enrollment recorded: `ready`, or
+  `key_invalidated` and W3's re-enroll.
 - **BETA-6** Every Gate-BETA future in Appendix B is Resolved, or carries an
   operator-accepted line naming why the beta ships with it open.
 - **BETA-7** `docs/beta/README.md` (the tester notice) exists and states
@@ -310,18 +311,16 @@ first epoch of the re-root is an unusual shape.
   it, in which case the merge commit is the pin and no record is needed.
 - **Clause 4** (no code): the re-root ceremony (W3); the W2 ring stand-up.
 - **None:** F2, F3, T3, T9 — their gates express their claims.
-- Records live in `docs/prds/release-readiness/results/`. The first session
-  to collect one creates the directory, its `evidence-registry.json` and
-  the `SCOPES` entry in `tools/evidence/evidence.mjs`, with an `id_pattern`
-  matching the items §Close texts closes (`BETA-\d+|REL-\d+|\d{4}`: the
-  numbered items and the hoisted futures), and picks the stem. A record
-  binds to the close-text items in its own block at its own rev. F1 closes
-  0157 before R6 runs, so it opens its own block (the opener on one line:
-  `*Close texts (<date>, release-readiness/F1 — `) and collects that record
-  itself. Every other record is R6's, after W3 and W4 (its row in §Sessions
-  for T1 + T2): W2's ring stand-up binds to BETA-2 and BETA-3, and W3 to
-  BETA-5, whose record's notes cite W2 step 7's Touch ID probe. Record names
-  follow [`tools/evidence/README.md`](../../../tools/evidence/README.md).
+- Records live in `docs/prds/release-readiness/results/`, built with
+  `tools/evidence` ([its README](../../../tools/evidence/README.md) is the
+  contract). The first collector (F1 or R6) designs the plumbing against
+  the tool: the directory, registry, `SCOPES` entry and `id_pattern`, and
+  each record's close-text block and binding. In scope: F1's 0157 repro
+  (if F1 closes 0157 before R6, it collects that record itself), W2 steps
+  5 and 6 (BETA-2, BETA-3, with W2b if step 5's purchase moves there), W2
+  step 7's Touch ID probe (W2 keeps its result in the window's
+  transcript), W3 (BETA-5), and R1's mutation harness only if its CI lane
+  does not carry it.
 - Collection follows the house order: push → every lane green → collect →
   commit the record → push.
 
@@ -523,11 +522,12 @@ re-issued standing grants (K_U) and the gortyn/phase-8 key-holding allowance;
 the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
 re-root). Re-enroll Touch ID only if W2 read `key_invalidated`. The production
 relay swaps `root_pub` and its boot snapshot LAST. The B4 runbook's validation
-section. R5 merges. **Fallback:** if W3 cannot complete by D − 3, for
-any reason (for example W1 or W2 not done, where W2 needs R1–R4; T3 pass 1
-not merged into the beta branch; or W3 failing mid-way and rolling back), a
-same-root certs-only re-mint with the old app, and W3 moves to the next
-cycle.
+section. R5 merges. **Fallback:** if W3 cannot start by D − 3, for any
+reason (for example W1 or W2 not done, where W2 needs R1–R4, or T3 pass 1
+not merged into the beta branch), a same-root certs-only re-mint with the
+old app, and W3 moves to the next cycle. A W3 that fails mid-way rolls back
+(§Risks) and then takes the same re-mint, unless the old app was deleted
+(H3), in which case the re-mint cannot be relied on.
 
 **W4 — cleanup (~30 min, W3 + 8 days).** `comp remove <old_hash>` (the old
 vouchers have expired) · ⚠ delete the old personal-team app · the personal
@@ -759,7 +759,11 @@ Batches; each one builder session unless marked:
   every build because the entrypoint binary does) and the AVF `--no-cache`
   same-host control; amend `docs/build/base-image.md` either way.
 - **The public-flip set:** the RFC1918 lint staged now, the scrub after the
-  operator's re-number; `show_full_output: false`; the SMAppService decision
+  operator's re-number; deleting the review runs' Actions logs, in the same
+  window as the scrub commit and checked against GitHub's change-visibility
+  warning (`show_full_output` already follows the repository's visibility,
+  but only for new runs; the existing logs hold full transcripts since
+  July); the SMAppService decision
   (recommended: take it, extending the `unsafe` allow-list to
   `app/src-tauri` with `// SAFETY:` comments — a public app should appear
   under Login Items).
@@ -997,7 +1001,8 @@ with a per-item line here: what shipped, the deviation, and the pinning test
 10. Check Actions minutes; then dispatch `release.yml` from a branch
     (`gh workflow run release.yml --ref <branch>`; artifacts only, the upload
     is tag-gated), or record that the local
-    `scripts/build-app-dmg-macos.sh` path will be used.
+    `scripts/build-app-dmg-macos.sh` and `scripts/build-app-appimage-linux.sh`
+    paths will be used.
 11. Optional now, required at T12: the DSA trader declaration.
 
 ## Appendix B — the hoisted `future/` items

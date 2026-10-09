@@ -100,11 +100,13 @@ No harness knowledge is involved.
      clients that show one.
    - The `.mesh` path's 502 tells the agent nothing about whether the target
      refused, the seat's host key failed its pin, or the dial failed. The
-     outcome is on no row: `network.connection_closed` has no field for it.
-     So making it legible first needs an append-only field there (not a new
-     kind), and then the agent may see only what that field holds: a
-     relayable registered reason or a closed vocabulary, never text a peer
-     wrote. The design session decides both together.
+     typed dial outcome is flattened to a message at
+     `crates/proxenos-kernel/src/ssh_egress.rs:123`, and the dialing seat's
+     `network.connection_closed` row has no field for it (a refusing target
+     records its own `grant.denied`, on its own chain). How to carry it is
+     the design session's call, inside this entry's bounds: the agent sees
+     only a relayable registered reason or a closed vocabulary, never text a
+     peer wrote, and no new audit kind.
    - An in-band reason needs no correlation: the client that gets it already
      knows its own target. It also cannot be overwritten by another refusal.
 2. **The SSH notice never shares its file with egress.** `agent-refusal`
