@@ -10,7 +10,8 @@
 #     nothing unless every segment is a diff, a header-free listing or a bare
 #     echo (remove the all-segments rule → `cat planted.patch && git diff`'s
 #     planted header is credited; drop the bare-echo bound → an `echo` with a
-#     header in it is credited);
+#     header in it is credited); nothing from a `cd` on, in that call or any
+#     later one (drop the rule → a planted bare repo's diff is credited);
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
 #     check → it would be posted and GitHub would 422 the whole review);
 #   - sanitizer: a hidden HTML comment and a GitHub token leave the body
@@ -79,15 +80,13 @@ class Provenance(unittest.TestCase):
     def test_plain_diff_credits(self):
         self.assertEqual(self.credits("git diff abc123..def456"), {"one.rs", "two.rs"})
 
-    def test_gh_pr_diff_and_git_C_credit(self):
+    def test_gh_pr_diff_credits(self):
         self.assertEqual(self.credits("gh pr diff 5"), {"one.rs", "two.rs"})
-        self.assertEqual(self.credits("git -C /work diff a..b -- one.rs"), {"one.rs", "two.rs"})
 
     def test_compound_of_benign_segments_credits(self):
         # #566 round 1 and #550 round 2: all headers in the output, formerly uncredited.
         self.assertEqual(self.credits("git show --stat 1aafb0e && git diff 0dc6bdc..1aafb0e"), {"one.rs", "two.rs"})
         self.assertEqual(self.credits("git log --oneline a..b && git diff --stat a..b && git diff a..b"), {"one.rs", "two.rs"})
-        self.assertEqual(self.credits("cd crates/x && git diff a..b -- ."), {"one.rs", "two.rs"})
         self.assertEqual(self.credits("git show --stat X && git diff a..b && echo ======WORKTREE"), {"one.rs", "two.rs"})
 
     def test_leading_diff_still_credits_as_before(self):
@@ -106,6 +105,27 @@ class Provenance(unittest.TestCase):
         self.assertEqual(self.credits("git show --stat HEAD:planted.patch && git diff a..b"), set())
         self.assertEqual(self.credits("git show --stat X && git diff a..b && echo diff --git a/x b/x"), set())
         self.assertEqual(self.credits("git show --stat X && git diff a..b && echo 'x y'"), set())
+
+    def test_another_repository_credits_nothing(self):
+        # A PR can commit a bare repository (HEAD, objects/, refs/ are plain
+        # files) whose diff prints any header it likes.
+        self.assertEqual(self.credits("git show --stat X && git -C fake.git diff a..b"), set())
+        self.assertEqual(self.credits("cd fake.git && git diff a..b"), set())
+        self.assertEqual(self.credits("(cd fake.git && git diff a..b)"), set())
+        self.assertEqual(self.credits("git diff a..b && cd fake.git && git diff c..d"), set())
+        self.assertEqual(self.credits("git diff a..b && (cd fake.git && git diff c..d)"), set())
+
+    def test_nothing_credits_after_the_directory_moved(self):
+        # The Bash tool keeps its directory between calls; a failed call may
+        # have moved it before failing.
+        for first, is_error in (("cd fake.git", False), ("cd fake.git && false", True), ("pushd fake.git", False)):
+            messages = msg("Bash", {"command": first}, "", "t1", is_error=is_error)
+            messages += msg("Bash", {"command": "git diff a..b"}, HEADERS, "t2")
+            self.assertEqual(report.credited_headers(messages), set(), first)
+        # Before the move still counts.
+        messages = msg("Bash", {"command": "git diff a..b"}, HEADERS, "t1")
+        messages += msg("Bash", {"command": "cd fake.git"}, "", "t2")
+        self.assertEqual(report.credited_headers(messages), {"one.rs", "two.rs"})
 
     def test_no_index_redirection_and_substitution_credit_nothing(self):
         self.assertEqual(self.credits("git diff --no-index a.txt b.txt"), set())

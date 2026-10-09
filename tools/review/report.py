@@ -29,11 +29,16 @@
 #      (`a && b; c`) is credited when it STARTS with a diff command (the rule
 #      the inline step had, kept so no review that passed before goes red) or
 #      when EVERY segment is a diff command, a header-free read-only form
-#      (`git log --oneline`, `git show --stat`, `cd <dir>`) or a bare one-word
-#      `echo` (#566 round 1's `git show --stat X && git diff …` read every
-#      header and was refused under the old rule). The first clause still
-#      credits `git diff … && cat planted.patch`; it goes when the workflow
-#      writes the per-file diffs itself and a Read of those is the channel;
+#      (`git log --oneline`, `git show --stat`) or a bare one-word `echo`
+#      (#566 round 1's `git show --stat X && git diff …` read every header and
+#      was refused under the old rule). Nothing is credited from the first
+#      `cd`/`pushd`/`popd` on — that command and every later one — because the
+#      Bash tool keeps its directory between calls and a PR can commit a bare
+#      repository (`fake.git/HEAD`, `objects/`, `refs/` are ordinary files)
+#      whose diff prints any header it likes; `git -C` is not credited for the
+#      same reason. The first clause still credits `git diff … && cat
+#      planted.patch`; it goes when the workflow writes the per-file diffs
+#      itself and a Read of those is the channel;
 #   3. extracts the findings from the final message's ```json block, bounds
 #      and sanitizes each field (`file` too) the way the action's own
 #      inline-comment tool does (its sanitizer, ported below — re-diff it at
@@ -101,10 +106,12 @@ SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
 LEADING_DIFF = re.compile(r"^\s*(git diff|gh pr diff)\b")
 # A real diff command, nothing chained inside the segment (no redirection, no
 # substitution), never `--no-index` (which diffs arbitrary files).
-DIFF_SEGMENT = re.compile(r"^(?:git(?:\s+-C\s+\S+)?\s+diff|gh\s+pr\s+diff)\b[^<>`$]*$")
+DIFF_SEGMENT = re.compile(r"^(?:git\s+diff|gh\s+pr\s+diff)\b[^<>`$]*$")
 # Read-only forms whose output cannot carry a header at the start of a line:
 # a stat or a one-line log never prints file or commit-message content.
-BENIGN_SEGMENT = re.compile(r"^(?:cd\s+\S+|git(?:\s+-C\s+\S+)?\s+(?:log|show)\b[^<>`$:]*)$")
+BENIGN_SEGMENT = re.compile(r"^git\s+(?:log|show)\b[^<>`$:]*$")
+# A segment that moves the shell's directory (a subshell's `(cd x` too).
+CWD_CHANGE = re.compile(r"^[({\s]*(?:cd|pushd|popd)\b")
 # One bare word: without whitespace or quoting it cannot print a header.
 BARE_ECHO = re.compile(r"^echo(?:\s+[A-Za-z0-9=_.:/-]+)?$")
 BENIGN_NEEDS = re.compile(r"(?:^|\s)--(?:stat|oneline|name-only|name-status)\b")
@@ -129,15 +136,21 @@ def command_credits(command):
     for s in segments:
         if DIFF_SEGMENT.match(s) or BARE_ECHO.match(s):
             continue
-        if BENIGN_SEGMENT.match(s) and (s.startswith("cd ") or (BENIGN_NEEDS.search(s) and not BENIGN_FORBIDS.search(s))):
+        if BENIGN_SEGMENT.match(s) and BENIGN_NEEDS.search(s) and not BENIGN_FORBIDS.search(s):
             continue
         return False
     return True
 
 
+def moves_directory(command):
+    return any(CWD_CHANGE.match(s) for s in SEGMENT_SPLIT.split(command.strip()))
+
+
 def tool_results(messages):
-    """[(tool_use block, result text)] for every successful tool result."""
-    uses, results = {}, []
+    """[(tool_use block, result text, moved)] for every successful tool result;
+    `moved` is True once any Bash call so far (failed ones too: `cd x && false`
+    fails after moving) changed directory, this result's own call included."""
+    uses, results, moved = {}, [], False
     for m in messages:
         msg = m.get("message") if isinstance(m, dict) else None
         blocks = msg.get("content") if isinstance(msg, dict) else None
@@ -146,23 +159,26 @@ def tool_results(messages):
                 continue
             if b.get("type") == "tool_use":
                 uses[b.get("id")] = b
+                command = (b.get("input") or {}).get("command") if b.get("name") == "Bash" else None
+                if isinstance(command, str) and moves_directory(command):
+                    moved = True
             elif b.get("type") == "tool_result" and not b.get("is_error"):
                 body = b.get("content")
                 if isinstance(body, list):
                     body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
-                results.append((uses.get(b.get("tool_use_id")) or {}, str(body)))
+                results.append((uses.get(b.get("tool_use_id")) or {}, str(body), moved))
     return results
 
 
 def credited_headers(messages):
     seen, saved = set(), set()
     pairs = tool_results(messages)
-    for use, body in pairs:
+    for use, body, moved in pairs:
         command = (use.get("input") or {}).get("command", "")
-        if use.get("name") == "Bash" and isinstance(command, str) and command_credits(command):
+        if use.get("name") == "Bash" and not moved and isinstance(command, str) and command_credits(command):
             seen.update(HEADER_IN_OUTPUT.findall(body))
             saved.update(SAVED_AT.findall(body))
-    for use, body in pairs:
+    for use, body, _ in pairs:
         if use.get("name") == "Read" and (use.get("input") or {}).get("file_path") in saved:
             seen.update(HEADER_IN_READ.findall(body))
     return seen

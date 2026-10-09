@@ -206,7 +206,9 @@ links here rather than carrying the detail inline.
   segment is a diff, a header-free listing or a bare `echo` — `cat
   planted.patch && git diff …` credits nothing; `git diff … && cat
   planted.patch` still does until the workflow writes the per-file diffs
-  itself, the next step) or its
+  itself, the next step; nothing counts from the first `cd`/`pushd`/`popd`
+  on, nor a `git -C`, because a PR can commit a bare repository whose diff
+  prints any header) or its
   Read of the exact file the CLI saved that output to — a header in any
   other file does not count, since a PR can carry fake ones. Anything less
   is red and names the files never read. The default model is `claude-opus-5-5`, pinned
