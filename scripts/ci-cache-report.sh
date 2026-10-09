@@ -3,10 +3,12 @@
 # Report build-cache disk usage at the end of a CI run.
 #
 # REPORTS ONLY. It never deletes anything, and that is deliberate. Eviction
-# belongs to the host: the self-hosted runner carries a daily `cargo sweep`
-# timer plus a hard XFS project quota (homelab-iac: configure-gh-runner.yml).
-# A cleanup step here would add latency to every PR and would only ever run
-# when CI runs — precisely the moment it may already be too late.
+# belongs to the host. A self-hosted guest reclaims at three points, none of
+# them mid-job: the nightly cache refresh, a free-space floor checked before
+# each job, and a daily high-water sweep. A bare-metal runner kept as the
+# rollback lever has a daily `cargo sweep` and a hard disk quota. A cleanup step
+# here would add latency to every PR and would only ever run when CI runs —
+# precisely the moment it may already be too late.
 #
 # Output goes to the step log, plus a `::warning::` annotation when free space
 # gets low. Annotations rather than a PR comment on purpose: a comment needs
@@ -58,5 +60,5 @@ echo
 echo "free: ${free_gib} GiB (warn below ${warn_free_gib} GiB)"
 
 if [ "$free_gib" -lt "$warn_free_gib" ]; then
-    echo "::warning title=CI cache disk low::${free_gib} GiB free on the runner; build caches total $((total_kib / 1024 / 1024)) GiB. On a self-hosted runner the daily sweep or the quota watchdog will act; on a hosted runner this run may be close to ENOSPC."
+    echo "::warning title=CI cache disk low::${free_gib} GiB free on the runner; build caches total $((total_kib / 1024 / 1024)) GiB. A self-hosted guest reclaims at its next job start (the pre-job floor) or at the nightly cache refresh, never mid-job: if a step here hit ENOSPC, re-run it on a clear disk. On a hosted runner this run may be close to ENOSPC."
 fi
