@@ -37,7 +37,9 @@
 #      prefix again, because the Bash tool keeps its directory between calls
 #      and a PR can commit a bare repository (`fake.git/HEAD`, `objects/`,
 #      `refs/` are ordinary files) whose diff prints any header it likes;
-#      `git -C` is not credited for the same reason. The leading
+#      `git -C` is not credited for the same reason, nor a `gh pr diff` of any
+#      PR but this one (another PR, `-R`/`--repo` or a URL prints a diff its
+#      author chose; any fork can open one). The leading
 #      `cd <workspace> &&` is the habit agents have (#573's own delta review
 #      used it), and it puts the shell back where the checkout is. The first clause still credits `git diff … && cat
 #      planted.patch`; it goes when the workflow writes the per-file diffs
@@ -129,14 +131,28 @@ BENIGN_FORBIDS = re.compile(r"(?:^|\s)(?:-p|-u|--patch|--format\S*|--pretty\S*|-
 HEADER_IN_OUTPUT = re.compile(r"^diff --git a/.+? b/(.+)$", re.M)
 HEADER_IN_READ = re.compile(r"^\s*\d+\tdiff --git a/.+? b/(.+)$", re.M)
 SAVED_AT = re.compile(r"Full output saved to: (\S+)")
+GH_PR_DIFF_ARGS = re.compile(r"\bgh\s+pr\s+diff\b([^\n;&|]*)")
 
 
-def command_credits(command):
+def gh_diff_is_this_pr(command, pr):
+    """Every `gh pr diff` in the command names exactly this PR by number, with
+    no `-R`/`--repo`. A flag's value counts as a second argument, which only
+    withholds credit."""
+    for m in GH_PR_DIFF_ARGS.finditer(command):
+        args = m.group(1).split()
+        if any(a.startswith("-R") or a.startswith("--repo") for a in args):
+            return False
+        if not pr or [a for a in args if not a.startswith("-")] != [pr]:
+            return False
+    return True
+
+
+def command_credits(command, pr=""):
     """True when the headers in a Bash command's output are a real diff's: the
     command starts with a diff command (the previous rule, kept for now), or
     every segment is a diff command, a header-free read-only form or a bare
     one-word echo."""
-    if "--no-index" in command:
+    if "--no-index" in command or not gh_diff_is_this_pr(command, pr):
         return False
     if LEADING_DIFF.match(command):
         return True
@@ -162,7 +178,7 @@ def from_workspace(command, workspace):
     return m.group(3) if m and m.group(2) == root else None
 
 
-def credited_headers(messages, workspace=""):
+def credited_headers(messages, workspace="", pr=""):
     """The files whose `diff --git` header a credited command printed, walked in
     order. `moved` is set when a call that moves the directory is ISSUED (a
     failed one may have moved before failing: `cd x && false`) and cleared only
@@ -198,11 +214,11 @@ def credited_headers(messages, workspace=""):
                 continue
             rest = from_workspace(command, workspace)
             if rest is not None and not CWD_WORD.search(rest):
-                credits = command_credits(rest)
+                credits = command_credits(rest, pr)
                 if ok:
                     moved = False
             else:
-                credits = not moved and not CWD_WORD.search(command) and command_credits(command)
+                credits = not moved and not CWD_WORD.search(command) and command_credits(command, pr)
             if ok and credits:
                 seen.update(HEADER_IN_OUTPUT.findall(body))
                 saved.update(SAVED_AT.findall(body))
@@ -516,7 +532,7 @@ def main(argv=None, run=None):
     except OSError:
         expected = []
     total = len(expected)
-    seen = credited_headers(messages, a.workspace)
+    seen = credited_headers(messages, a.workspace, a.pr)
     unseen = [f for f in expected if f not in seen]
     if total == 0:
         unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]

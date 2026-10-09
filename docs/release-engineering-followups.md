@@ -209,7 +209,9 @@ links here rather than carrying the detail inline.
   itself, the next step; nothing counts from a `cd`/`pushd`/`popd` on until
   a call starts `cd <workspace> &&` (the agents' habit, which puts the shell
   back in the checkout), nor a `git -C`, because a PR can commit a bare
-  repository whose diff prints any header) or its
+  repository whose diff prints any header, nor a `gh pr diff` of anything
+  but this PR by number, since any fork can open a PR whose diff it chose)
+  or its
   Read of the exact file the CLI saved that output to — a header in any
   other file does not count, since a PR can carry fake ones. Anything less
   is red and names the files never read. The default model is `claude-opus-5-5`, pinned

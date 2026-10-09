@@ -41,7 +41,8 @@ Headlines only. Full text: the comments in
   a bare `echo` — the leading-diff clause goes once the workflow writes the
   per-file diffs itself; nothing from a `cd`/`pushd`/`popd` on until a call
   starts `cd <workspace> &&`, and no `git -C`, since a PR can commit a bare
-  repository), or a Read of the exact
+  repository; a `gh pr diff` only of THIS PR by number, never `-R`/`--repo`,
+  a URL or another PR, which any fork can open), or a Read of the exact
   file the CLI saved that output to — never a header in another file (a PR
   can carry fake ones), never the model's prose. Only a certified whole-PR or
   `delta` review writes the `<!-- claude-review reviewed=<sha> -->` marker

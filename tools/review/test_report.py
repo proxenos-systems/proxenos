@@ -14,7 +14,9 @@
 #     later one (drop the rule → a planted bare repo's diff is credited), a
 #     `cd` found anywhere in the command (match only a segment's start →
 #     `builtin cd` slips past), until a call starts `cd <workspace> &&`
-#     (drop the reset → an agent's usual prefix turns the review red);
+#     (drop the reset → an agent's usual prefix turns the review red); a
+#     `gh pr diff` only of this PR (drop the check → another repo's or
+#     another PR's diff is credited);
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
 #     check → it would be posted and GitHub would 422 the whole review); an
 #     added `++ ` line keeps its file, a spaced name loses git's TAB;
@@ -81,13 +83,22 @@ HEADERS = "diff --git a/one.rs b/one.rs\nindex 1..2\n--- a/one.rs\n+++ b/one.rs\
 
 class Provenance(unittest.TestCase):
     def credits(self, command, body=HEADERS):
-        return report.credited_headers(msg("Bash", {"command": command}, body))
+        return report.credited_headers(msg("Bash", {"command": command}, body), pr="5")
 
     def test_plain_diff_credits(self):
         self.assertEqual(self.credits("git diff abc123..def456"), {"one.rs", "two.rs"})
 
     def test_gh_pr_diff_credits(self):
         self.assertEqual(self.credits("gh pr diff 5"), {"one.rs", "two.rs"})
+        self.assertEqual(self.credits("gh pr diff 5 --patch"), {"one.rs", "two.rs"})
+
+    def test_gh_pr_diff_of_anything_but_this_pr_credits_nothing(self):
+        # Any fork can open a PR, here or elsewhere, whose diff it chose.
+        for command in ("gh pr diff 600", "gh pr diff", "gh pr diff 5 -R attacker/fake", "gh pr diff 5 --repo=a/f",
+                        "gh pr diff -Rattacker/fake 5", "gh pr diff https://github.com/attacker/fake/pull/5",
+                        "git diff a..b && gh pr diff 1 -R attacker/fake", "git show --stat X && gh pr diff 600"):
+            self.assertEqual(self.credits(command), set(), command)
+        self.assertEqual(report.credited_headers(msg("Bash", {"command": "gh pr diff 5"}, HEADERS)), set())
 
     def test_compound_of_benign_segments_credits(self):
         # #566 round 1 and #550 round 2: all headers in the output, formerly uncredited.
