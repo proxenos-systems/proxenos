@@ -88,7 +88,7 @@ while IFS= read -r ref; do
     if skopeo inspect --raw --no-creds "docker://${dst}@${digest}" >/dev/null 2>&1; then
         echo "public: ${dst}@${digest}"
     else
-        echo "::error::${dst} is not pullable anonymously, so CI falls back to Docker Hub for it. Make the package public: https://github.com/orgs/proxenos-systems/packages/container/package/$(printf '%s' "mirror/${name}" | sed 's|/|%2F|g')/settings" >&2
+        echo "::error::${dst} is not pullable anonymously, so CI falls back to Docker Hub for it. Make the package public: https://github.com/orgs/proxenos-systems/packages/container/$(printf '%s' "mirror/${name}" | sed 's|/|%2F|g')/settings (if its visibility switch is disabled, the org first has to allow public packages: https://github.com/organizations/proxenos-systems/settings/packages)" >&2
         failed=1
     fi
 done <<<"$refs"
