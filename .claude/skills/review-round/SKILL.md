@@ -27,7 +27,9 @@ the first push, or after main was merged or rebased in since the last push,
 it is the whole PR against `origin/main`: a range from the last push would
 carry main's own changes into the review, and `--fix` would edit other PRs'
 code. `BASE` is always an ancestor of `HEAD`, so step 4's two-dot diff
-against it holds only this branch's changes. Note the round number (1 or 2).
+against it holds only this branch's changes. An empty `--stat` (nothing
+committed since the last push) means there is nothing to review: no round,
+not a void one. Note the round number (1 or 2).
 
 **1. Fixer.** Invoke the `code-review` skill with `medium --fix <BASE>...HEAD`
 (the sha spelled out; it reads a target as a range only when both ends are
@@ -56,8 +58,9 @@ and every file in `git status --porcelain` marked `??` that the fixer created
 (`git diff` never shows a new file). Revert, with Edit, every hunk that is
 polish-only or reaches past the finding it answers; delete a new file you do
 not keep. Keep a one-line note per hunk and file: kept / reverted and why.
-Then `git add -u` plus `git add <path>` for each kept new file, by name
-(`-A` would sweep scratch files in); the kept hunks stay staged until step 5.
+Then `git add <path>…` for the files whose hunks you kept, by name, new files
+included (`-u` would sweep in an unrelated tracked edit, `-A` scratch files
+too); the kept hunks stay staged until step 5.
 
 **3. Gate.** `scripts/gate.sh fast`, or the affected crate's full nextest run
 for a Rust change (never `--lib` alone); for tools and docs, the affected
@@ -66,7 +69,7 @@ panoptest suites (`start_run` with `root` = this worktree) and
 `python3 .codex/hooks/test_pre_tool_use.py` when a skill is added or renamed
 (each needs its `.agents/skills/` link, and `agents/openai.yaml` when it sets
 `disable-model-invocation`; ci.yml's `agent-hooks` lane runs it). A red
-gate is fixed, the fix staged (`git add -u`, new files by name) and the gate
+gate is fixed, the fix staged (`git add <path>…`, by name) and the gate
 re-run before step 4: the pre-check and the commit read the index, not the
 working tree.
 
@@ -124,8 +127,8 @@ own rules.
   fix introduced, written as the reason in the `/review` request comment.
   Past the cap this round's pre-check replaces review. An "incomplete" run
   writes no marker: the next `delta` re-reviews from the last certified one,
-  and only a PR with no certified review refuses `delta` (re-run the whole
-  PR). First check the incomplete run's commands (a compound
+  or the whole PR when there is none (the status comment says it fell back).
+  First check the incomplete run's commands (a compound
   `git show … && git diff …` or a path-limited diff is a false incomplete).
 - `tools/review/yield.sh <pr>` prints the PR's rounds for its body or a yield
   file.

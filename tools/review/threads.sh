@@ -18,13 +18,14 @@
 #       outcomes resolve; only --pending leaves it open for the operator
 #   tools/review/threads.sh close-round <pr> <run-id> [<issue-comment-id>...] [--legacy]
 #       once every finding of that run is answered, minimizes the run's status
-#       comment, and the given summary-reply comments (each checked to be on
-#       <pr> before anything is minimized), as RESOLVED (collapsed, still
-#       expandable; the delta marker inside stays readable to the API).
-#       Refuses, naming them, while a finding is unanswered or awaits a
-#       ruling. A run from before the markers has no findings to check: pass
-#       --legacy to minimize anyway (it checks nothing). Findings listed only
-#       in the status comment have no thread: answer them in a summary-reply
+#       comment, and the given summary-reply comments (each checked to be yours
+#       and on <pr> before anything is minimized), as RESOLVED (collapsed,
+#       still expandable; the delta marker inside stays readable to the API).
+#       Refuses, naming them, while a finding is unanswered or awaits a ruling.
+#       A run that posted inline findings none of which carries its marker is
+#       from before the markers: --legacy minimizes anyway (it checks nothing);
+#       a run that posted nothing inline needs no flag. Findings listed only in
+#       the status comment have no thread: answer them in a summary-reply
 #       comment and pass its id; nothing checks those answers.
 #   tools/review/threads.sh unminimize <issue-comment-id>
 #
@@ -55,7 +56,7 @@ set -euo pipefail
 
 US=$'\037'
 
-usage() { sed -n '8,29p' "$0" | sed 's/^# \{0,3\}//' >&2; exit 1; }
+usage() { sed -n '8,/unminimize <issue-comment-id>$/p' "$0" | sed 's/^# \{0,3\}//' >&2; exit 1; }
 die() { echo "threads.sh: $*" >&2; exit 1; }
 number() { [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "not a $1: $2"; }
 
@@ -157,7 +158,7 @@ minimize() { # <issue comment id> <node id> <RESOLVED|unminimize>
 
 cmd_close_round() {
   local pr="$1" run="$2"; shift 2
-  local legacy=0 marked=0 extra=() targets="" open=() rows a id node url tid cid r path line outdated resolved replies answer first
+  local legacy=0 marked=0 extra=() targets="" open=() rows status inline me a id node url who tid cid r path line outdated resolved replies answer first
   for a in "$@"; do
     if [ "$a" = --legacy ]; then legacy=1; else number "summary comment id" "$a"; extra+=("$a"); fi
   done
@@ -171,8 +172,21 @@ cmd_close_round() {
       *) open+=("$r $path:$line (comment $cid) no reply: $first") ;;
     esac
   done <<<"$rows"
-  if [ "$marked" = 0 ] && [ "$legacy" = 0 ]; then
-    echo "threads.sh: no thread on #$pr carries a finding marker of run $run; a run from before the markers needs --legacy" >&2
+  # The status comment names its run on its FIRST line (`… · N inline
+  # finding(s) · [run](…/actions/runs/<id>)`); the session's final message
+  # below it may link other runs. The digit guard keeps run 77 from matching
+  # run 770. `-` when the line carries no inline count.
+  status=$(gh api --paginate "repos/{owner}/{repo}/issues/${pr}/comments" \
+    | jq -r --arg run "$run" '.[] | select(.user.login == "github-actions[bot]"
+        and (.body | split("\n")[0] | test("/actions/runs/" + $run + "([^0-9]|$)")))
+        | "\(.id) \(.node_id) \((.body | split("\n")[0] | capture("(?<n>[0-9]+) inline finding") | .n) // "-")"')
+  [ -n "$status" ] || die "no status comment of run $run on #$pr"
+  read -r _ _ inline <<<"$status"
+  # No marked thread is fine for a run that posted nothing inline (its listed
+  # findings are answered in the summary comment); otherwise it is a run from
+  # before the markers, and only --legacy closes it.
+  if [ "$marked" = 0 ] && [ "$legacy" = 0 ] && [ "$inline" != 0 ]; then
+    echo "threads.sh: run $run posted ${inline/#-/an unknown number of} inline finding(s) and none carries its finding marker (a run from before the markers); --legacy closes it without checking" >&2
     exit 2
   fi
   if [ "${#open[@]}" -gt 0 ]; then
@@ -180,20 +194,17 @@ cmd_close_round() {
     printf '  %s\n' "${open[@]}" >&2
     exit 2
   fi
-  # The status comment names its run on its FIRST line (`… · [run](…/actions/
-  # runs/<id>)`); the session's final message below it may link other runs.
-  # The digit guard keeps run 77 from matching run 770.
-  targets=$(gh api --paginate "repos/{owner}/{repo}/issues/${pr}/comments" \
-    | jq -r --arg run "$run" '.[] | select(.user.login == "github-actions[bot]"
-        and (.body | split("\n")[0] | test("/actions/runs/" + $run + "([^0-9]|$)"))) | "\(.id) \(.node_id)"')
-  [ -n "$targets" ] || die "no status comment of run $run on #$pr"
-  # Every summary id must be a comment on THIS PR, checked before anything is
-  # minimized: a stale id from another PR's round would collapse a comment
-  # there, under the operator's account.
+  targets=$(cut -d' ' -f1,2 <<<"$status")
+  # Every summary id must be a comment on THIS PR written by whoever runs
+  # this, checked before anything is minimized: a stale id from another PR,
+  # or someone else's comment here, would be collapsed under the operator's
+  # account.
+  if [ "${#extra[@]}" -gt 0 ]; then me=$(gh api user --jq .login); fi
   for id in ${extra[@]+"${extra[@]}"}; do
-    read -r url node < <(gh api "repos/{owner}/{repo}/issues/comments/$id" --jq '"\(.issue_url) \(.node_id)"') \
+    read -r url node who < <(gh api "repos/{owner}/{repo}/issues/comments/$id" --jq '"\(.issue_url) \(.node_id) \(.user.login)"') \
       || die "cannot read comment $id"
     case "$url" in */issues/"$pr") ;; *) die "comment $id is not on #$pr (it is on ${url##*/issues/}); nothing was minimized" ;; esac
+    [ "$who" = "$me" ] || die "comment $id is $who's, not yours ($me); nothing was minimized"
     targets="$targets"$'\n'"$id $node"
   done
   while read -r id node; do minimize "$id" "$node" RESOLVED; done <<<"$targets"

@@ -50,9 +50,9 @@ pass plus ONE `delta`; a further `delta` needs a MAJOR from the last review
 (or one a fix introduced), written as the reason in the `/review` request
 comment. Never for minors or polish. Past the cap, the local pre-check
 replaces review. An "incomplete" run writes no `reviewed=` marker, so the
-next `delta` starts again from the last certified one (the same range); it
-fails only when the PR has no certified review at all, and then the whole PR
-is re-run. Either way, first read the incomplete run's commands: a compound
+next `delta` starts again from the last certified one (the same range); on a
+PR with no certified review at all, `delta` reviews the whole PR and its
+status comment says so (S1, #573). Either way, first read the incomplete run's commands: a compound
 `git show … && git diff …` or a path-limited diff is a false incomplete, and
 its findings stand.
 
@@ -78,8 +78,8 @@ bodies (#565: 15 findings fixed, 0 threads resolved).
    expandable; the API still returns the whole body (checked on #569's
    minimized status comments), so the `reviewed=<sha>` marker the next
    `delta` reads survives. It refuses while a marked finding is unanswered
-   or awaits a ruling, and checks that every summary id is a comment on this
-   PR before it minimizes anything. `threads.sh unminimize <comment-id>`
+   or awaits a ruling, and checks that every summary id is your own comment
+   on this PR before it minimizes anything. `threads.sh unminimize <comment-id>`
    reverses it.
 
 **What counts as an answer** (operator ruling, 2026-10-09): a finding's
@@ -94,15 +94,16 @@ Replies post under the operator's account: only on the PR the session was
 asked to work on, and never as a backfill of PRs from before this process.
 
 **Limits.** `close-round` checks only threads that carry the finding marker,
-which only the Report step's `report.py` writes (S1). A run from before it
-needs `--legacy`, which checks nothing and only collapses. Status-comment-only
+which only the Report step's `report.py` writes (S1, #573). A run from before
+it that posted inline findings needs `--legacy`, which checks nothing and only
+collapses; a run that posted nothing inline needs no flag. Status-comment-only
 findings are answered in the index comment; nothing checks them.
 
 ## The tools
 
 | tool | what it does | tested by |
 |---|---|---|
-| `tools/review/report.py` (S1, branch `ci/review-report-posting`, not on main at 2026-10-09) | the workflow's Report step: posts the anchorable findings as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
+| `tools/review/report.py` (S1, #573, merged 2026-10-10) | the workflow's Report step: posts the anchorable findings as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
 | `tools/review/threads.sh` | `list`, `reply`, `close-round`, `unminimize` (above) | `panoptest run threads-table` |
 | `tools/review/yield.sh <pr>...` | one Markdown row per review run: run id, when, kind, range, model, effort, state, inline/listed counts, marked threads replied/resolved; then rounds per PR | `panoptest run yield-table` |
 | `.claude/skills/review-round/` | the local round; `precheck-prompt.md` is the pre-check's prompt | used before each push |
@@ -139,9 +140,10 @@ review once the local round runs before every push.
 
 ## Next
 
-- **S1 — Report-step posting**: the workflow posts the findings itself, one
-  review per run, each with its marker; a `delta` with no certified review
-  falls back to the whole PR. It turns `close-round`'s reply check on.
+- **S1 — Report-step posting** (merged, #573): the workflow posts the
+  findings itself, one review per run, each with its marker; a `delta` with
+  no certified review falls back to the whole PR. It turned `close-round`'s
+  reply check on: #574's own review was the first run with markers.
 - **S2 — the diff channel and quiet deltas**: the workflow writes the pinned
   diff one file per path for the session to Read, and certification credits
   those Reads; every `delta` gets the severity floor and the PR's settled

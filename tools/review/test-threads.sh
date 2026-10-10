@@ -44,11 +44,14 @@ case "$*" in
     cat "$FAKE/issues" ;;
   'api repos/{owner}/{repo}/issues/comments/'*' --jq .node_id')
     echo "IC_${2##*/}" ;;
-  'api repos/{owner}/{repo}/issues/comments/'*' --jq "\(.issue_url) \(.node_id)"')
-    # `on.<id>` names the PR a comment is on (default 1); `gone.<id>` is a 404.
+  'api repos/{owner}/{repo}/issues/comments/'*' --jq "\(.issue_url) \(.node_id) \(.user.login)"')
+    # `on.<id>` names the PR a comment is on (default 1), `by.<id>` its author
+    # (default op); `gone.<id>` is a 404.
     id="${2##*/}"
     if [ -e "$FAKE/gone.$id" ]; then echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
-    echo "https://api.github.com/repos/o/r/issues/$(cat "$FAKE/on.$id" 2>/dev/null || echo 1) IC_$id" ;;
+    echo "https://api.github.com/repos/o/r/issues/$(cat "$FAKE/on.$id" 2>/dev/null || echo 1) IC_$id $(cat "$FAKE/by.$id" 2>/dev/null || echo op)" ;;
+  'api user --jq .login')
+    echo op ;;
   'api repos/{owner}/{repo}/collaborators/'*'/permission --jq .permission')
     # `perm.<login>` holds a login's permission; none = a 404, as for a stranger.
     login="${2#repos/\{owner\}/\{repo\}/collaborators/}"; login="${login%/permission}"
@@ -134,14 +137,16 @@ thread() {
       nodes: ([{databaseId: $c, body: $body, path: $path, line: $line, originalLine: $orig,
       author: (if $who == "null" then null else {login: $who} end)}] + $replies)}}' >>"$tmp/$1/threads"
 }
-# status <scenario> <comment id> <login> <run id> [run the body's prose links]:
-# an issue comment naming that run on its first line, as the Report step's do.
+# status <scenario> <comment id> <login> <run id> [inline count|-] [run the
+# body's prose links]: an issue comment naming that run on its first line, as
+# the Report step's do; `-` (the default) leaves the inline count out.
 status() {
-  local prose="Summary."
-  [ -z "${5:-}" ] || prose="Summary; see the earlier [run](https://github.com/o/r/actions/runs/$5)."
-  jq --argjson id "$2" --arg who "$3" --arg run "$4" --arg prose "$prose" \
+  local prose="Summary." count=""
+  [ "${5:--}" = - ] || count=" · $5 inline finding(s)"
+  [ -z "${6:-}" ] || prose="Summary; see the earlier [run](https://github.com/o/r/actions/runs/$6)."
+  jq --argjson id "$2" --arg who "$3" --arg run "$4" --arg count "$count" --arg prose "$prose" \
     '. + [{id: $id, node_id: ("IC_" + ($id|tostring)), user: {login: $who},
-      body: ("**Claude review** of `abc1234` · [run](https://github.com/o/r/actions/runs/" + $run + ")\n\n" + $prose)}]' \
+      body: ("**Claude review** of `abc1234`" + $count + " · [run](https://github.com/o/r/actions/runs/" + $run + ")\n\n" + $prose)}]' \
     "$tmp/$1/issues" >"$tmp/$1/issues.new" && mv "$tmp/$1/issues.new" "$tmp/$1/issues"
 }
 
@@ -161,10 +166,10 @@ round() {
   thread "$1" PRRT_e 105 - docs/e.md null 9 true false - github-actions 'Old outdated finding'
   thread "$1" PRRT_h 106 - src/h.rs 5 5 false false - someone 'A human comment'
   thread "$1" PRRT_g 107 - src/g.rs 6 6 false false - null 'A ghost comment'
-  status "$1" 900 'github-actions[bot]' 770
-  status "$1" 901 'github-actions[bot]' 77
-  status "$1" 902 someone 77
-  status "$1" 903 'github-actions[bot]' 79 77
+  status "$1" 900 'github-actions[bot]' 770 2
+  status "$1" 901 'github-actions[bot]' 77 2
+  status "$1" 902 someone 77 2
+  status "$1" 903 'github-actions[bot]' 79 3 77
 }
 
 # --- list --------------------------------------------------------------------
@@ -254,7 +259,20 @@ put close-summary-gone gone.557 ''
 row close-summary-gone 1 'close-round 1 77 557' 'cannot read comment 557'
 
 round close-no-markers op:fixed op:not
-row close-no-markers 2 'close-round 1 79' 'no thread on #1 carries a finding marker of run 79' 'needs --legacy'
+row close-no-markers 2 'close-round 1 79' 'run 79 posted 3 inline finding(s) and none carries its finding marker' '--legacy closes it'
+
+scenario close-no-markers-no-count
+status close-no-markers-no-count 905 'github-actions[bot]' 82
+row close-no-markers-no-count 2 'close-round 1 82' 'run 82 posted an unknown number of inline finding(s)'
+
+scenario close-zero-inline
+status close-zero-inline 906 'github-actions[bot]' 81 0
+put close-zero-inline want_minimized '906\n558\n'
+row close-zero-inline 0 'close-round 1 81 558' 'round 81 closed: 0 marked finding(s) answered'
+
+round close-summary-not-mine op:fixed op:not
+put close-summary-not-mine by.559 'someone'
+row close-summary-not-mine 1 'close-round 1 77 559' "comment 559 is someone's, not yours (op); nothing was minimized"
 
 scenario close-legacy
 status close-legacy 904 'github-actions[bot]' 80

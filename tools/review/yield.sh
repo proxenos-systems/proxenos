@@ -61,7 +61,9 @@ for pr in "$@"; do
         | {
             run: $run,
             when: (.created_at | sub("T"; " ") | sub(":[0-9]{2}Z$"; "Z")),
-            kind: (if (.body | test("had no certified review on this PR to start from")) then "whole PR (delta fell back)"
+            # report.py writes the fallback notice as a line of its own; the
+            # session prose below it may quote the words.
+            kind: (if (.body | split("\n") | any(. == "`delta` had no certified review on this PR to start from, so this reviewed the whole PR.")) then "whole PR (delta fell back)"
                    elif ($head | test("\\(the whole PR, from ")) then "whole PR"
                    elif ($head | test("\\(the commits since ")) then "commits since"
                    else "-" end),

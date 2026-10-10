@@ -5,7 +5,8 @@
 # Hermetic table for yield.sh, with a PATH-shimmed `gh`. One row per thing
 # the script decides: each status-comment shape becomes its run row (a
 # certified whole-PR run with inline and listed counts, a certified `delta`,
-# a `delta` that fell back to the whole PR, an incomplete run, a run that did
+# a `delta` that fell back to the whole PR (and one whose prose only quotes
+# the notice, which did not), an incomplete run, a run that did
 # not complete, and report.py's early "did not complete" that carries no
 # model or effort), read across two pages; what is not a run is left out (the
 # `/review help` reply, a human quoting a status line, a bot comment that is
@@ -103,6 +104,7 @@ comment shapes 1 2 "$B" 2026-10-09T07:00:00Z "**Claude review** of \`ddddddd\` (
 comment shapes 1 2 "$B" 2026-10-09T08:00:00Z "**Claude review incomplete** for \`eeeeeee\` (the whole PR, from \`bbbbbbb\`) · \`claude-fable-5-1\` · effort \`high\` · 0 inline finding(s) · 9 listed in the summary · [run]($U/14)"
 comment shapes 1 2 "$B" 2026-10-09T09:00:00Z "**Claude review did not complete** for \`fffffff\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · 0 inline finding(s) · [run]($U/15)"
 comment shapes 1 2 "$B" 2026-10-09T10:00:00Z "**Claude review did not complete** for \`1234567\` · [run]($U/16)\n\nThe Report step failed."
+comment shapes 1 2 "$B" 2026-10-09T11:00:00Z "**Claude review** of \`2345678\` (the whole PR, from \`bbbbbbb\`) · \`claude-opus-5-5\` · effort \`medium\` · 0 inline finding(s) · [run]($U/17)\n\nCoverage certified.\n\nThe prose quotes yield.sh: \`delta\` had no certified review on this PR to start from, so this reviewed the whole PR."
 thread shapes 1 11/1 2 true
 thread shapes 1 11/2 2 false
 thread shapes 1 11/3 1 false
@@ -117,7 +119,8 @@ row shapes 0 '1' \
   '| #1 | 14 | 2026-10-09 08:00Z | whole PR | `eeeeeee` | claude-fable-5-1 | high | incomplete | 0 | 9 | - | - | - |' \
   '| #1 | 15 | 2026-10-09 09:00Z | whole PR | `fffffff` | claude-opus-5-5 | medium | did not complete | 0 | 0 | - | - | - |' \
   '| #1 | 16 | 2026-10-09 10:00Z | - | `1234567` | - | - | did not complete | - | - | - | - | - |' \
-  '| #1 | 6 | 3 | 1 | 2 |' \
+  '| #1 | 17 | 2026-10-09 11:00Z | whole PR | `2345678` | claude-opus-5-5 | medium | certified | 0 | 0 | - | - | - |' \
+  '| #1 | 7 | 4 | 1 | 2 |' \
   '!| 99 |' '!| 98 |' '!| 97 |'
 
 # --- two PRs, one with no runs -----------------------------------------------
