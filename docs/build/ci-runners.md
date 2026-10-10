@@ -24,11 +24,10 @@ it, and what to check when something queues.
 | nightly cache refresh | per-member fan-out | `vars.LINUX_POOL_MEMBERS` | — |
 | `linux-hosted-cache.yml` (main's rust-cache for `linux`'s hosted runs) | hosted always | — | — |
 
-Every lever but `linux`'s is an instant, deploy-free rollback: unset the
-variable and the lane is hosted again on the next run. `linux`'s is not: on
-`main` its hosted lane fails five tests, which #563 and #565 fix, and a sixth
-is open (Measured baselines below), and classic protection requires `linux`.
-The levers are independent.
+Every lever is an instant, deploy-free rollback: unset the variable and the
+lane is hosted again on the next run. `linux`'s became one on 2026-10-09,
+when its hosted lane went green (Measured baselines below); queue and
+main-push runs have run it hosted since. The levers are independent.
 
 **Visibility boundary.** This table describes the current private-repository
 routing. Before public launch, delete `LINUX_RUNNER`, `LINUX_APP_RUNNER`,
@@ -164,9 +163,10 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   hit clippy fell to 2.6 min with a 55 s restore — the warm nextest sample
   was cancelled before completing. Kill criteria and samples: the per-box
   ledgers.
-  `linux` hosted (the `LINUX_RUNNER` failover) is RED on `main` as of
-  2026-10-09: five tests fail on `ubuntu-latest`, both tries (#551's PR run
-  `37862565123`, 20.5 min to the failure with no cache). The measured causes:
+  `linux` hosted (the `LINUX_RUNNER` failover, and every queue and main-push
+  run since #551) has been GREEN since 2026-10-09. Before that, five tests
+  failed on `ubuntu-latest`, both tries (#551's PR run `37862565123`, 20.5 min
+  to the failure with no cache). The measured causes, each fixed:
   - `live_cgroup_oom` and `live_landlock_and_seccomp_deny`: the daemon test
     fixture gives the proxd it spawns its own `XDG_RUNTIME_DIR`, and with no
     `DBUS_SESSION_BUS_ADDRESS` (hosted sets none; the guests' runner unit
@@ -182,13 +182,18 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
     arm's socket kept its identity; the test now holds a hard link (#563).
   - `openssh_match_rejects_shell_active_hostnames_before_hook_expansion`: a
     real bug. OpenSSH 8.5–9.8 ignore the include's `!*\"*` exclusion (#565).
-  Measured on hosted with the fixes (2026-10-09): #563's run `37892528548`
-  (attempt 2) fails only the OpenSSH test, and #565's run `37895538189`
-  passes it and fails the other four, so the five pass once both land. The
-  failover is still not proven green: a sixth,
-  `native_linux::create_destroy_round_trip` ("1 task(s) outlived destroy"),
-  failed both tries on #565's hosted run alone (11 s against 3.5–7 s passing
-  on #563's and #551's), and it is open.
+  - `native_linux::create_destroy_round_trip` ("1 task(s) outlived destroy"),
+    a sixth that failed both tries on #565's hosted run `37895538189` alone:
+    the instrument, not a leak. The test reopened the store after destroy,
+    so a second sqlx pool's maintenance task sat inside the counted window,
+    and it passed only when the baseline caught a connection-return task in
+    flight. It also failed about 5 runs in 11 on odin, which CI's
+    `retries = 1` mostly hid. #566 settles the baseline and opens no pool
+    inside the window.
+  The first green hosted run was #551's merge-queue run `37970684842`
+  (39.3 min, no cache). All 11 hosted queue runs from then to 2026-10-10
+  01:35Z passed: 38–39 min before `linux-hosted-cache.yml` had saved main's
+  entry, 20–28 min after, restoring it as an exact hit (`full match: true`).
 
 ## Adding a box (the shape to follow)
 
