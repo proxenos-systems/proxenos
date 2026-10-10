@@ -66,6 +66,26 @@ class Measurement(unittest.TestCase):
         self.assertEqual(m.price('claude-opus-4-8')[0], 5)
         self.assertEqual(m.price('claude-fable-5-unknown'), m.ZERO)
 
+    def test_five_five_rows(self):
+        self.assertEqual(m.price('claude-opus-5-5'), (4, 8, .2, 20))
+        self.assertEqual(m.price('claude-sonnet-5-5'), (2, 4, .1, 10))
+        self.assertEqual(m.price('claude-haiku-5-5'), (.1, .2, .01, .5))
+        self.assertEqual(m.price('claude-opus-5')[0], 5)  # not shadowed by opus-5-5
+
+    def test_haiku_five_five_long_prompt_card(self):
+        # Exactly 100,000 prompt tokens bills the short card; one more, the long
+        # card for every category, cache reads included.
+        def api(i, w, r, o):
+            p = self.write('h.jsonl', response('h', model='claude-haiku-5-5', input_tokens=i, output_tokens=o,
+                cache_creation_input_tokens=w, cache_creation={'ephemeral_5m_input_tokens': w},
+                cache_read_input_tokens=r))
+            return m.measure_file(p, False)['api']
+        self.assertAlmostEqual(api(10_000, 40_000, 50_000, 1_000_000),
+                               (10_000 * .1 + 40_000 * .125 + 50_000 * .01 + 1_000_000 * .5) / 1e6)
+        self.assertAlmostEqual(api(10_000, 40_000, 50_001, 1_000_000),
+                               (10_000 * .5 + 40_000 * .625 + 50_001 * .05 + 1_000_000 * 2.5) / 1e6)
+        self.assertEqual(m.unknown_models, set())
+
     def test_cross_file_copy(self):
         self.write('a.jsonl', response('same', output_tokens=2))
         self.write('b.jsonl', response('same', stamp='2026-09-15T00:01:00Z', output_tokens=9))
