@@ -290,6 +290,9 @@ links here rather than carrying the detail inline.
   Fable review gets a 90-minute job timeout: one ran past 45 (#536). While the repository is private the
   log also holds the full transcript (`show_full_output`). The full history of the
   automatic era is in `git log -- .github/workflows/claude-code-review.yml`.
+  The process around a review — the local round before each push, replying
+  on and closing its threads, the yield metrics — is
+  [`docs/build/review-process.md`](build/review-process.md).
 - **`ci.yml` `preflight` — KEPT through the merge queue (was THROWAWAY)**: the
   plan to delete it with the `push: main` trigger at go-public is withdrawn.
   `ci.yml` is queue-ready (`merge_group` trigger; `ci-gate` over every gate

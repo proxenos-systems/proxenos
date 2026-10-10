@@ -1,0 +1,153 @@
+# Review process — the round before a push, the threads after it
+
+How a change gets reviewed between the author's worktree and `main`: a local
+round before every push, the on-demand Claude review at PR open, and a
+lifecycle that leaves every finding answered and the handled ones collapsed.
+The review workflow itself (trigger, posture, certification) is in
+[`release-engineering-followups.md`](../release-engineering-followups.md)
+§ "Claude Code PR review — on demand"; the measurements this process rests
+on are under Metrics below.
+
+## When to run what
+
+| moment | what | effort |
+|---|---|---|
+| before EVERY push | the `review-round` skill (`/review-round [lens]`) in the worktree | `medium` |
+| PR open | a maintainer's `/review medium` (asked for, never assumed) | `medium`; `high` for a risky PR |
+| after each review's fix push | the round again, then a reply on every finding, then `close-round` | `medium` |
+| one fix round in | `/review delta medium`, only if worth it | `medium` |
+
+**The local round** (`.claude/skills/review-round/SKILL.md` has the steps):
+commit the work; fix the range by sha (the last push for a fix round; the
+whole PR against `origin/main` before the first push or after main was merged
+in); `/code-review medium --fix <base>...HEAD` as the fixer; read the fixer's
+diff hunk by hunk, new files included, and revert anything polish-only or
+over-reaching; the gate (`scripts/gate.sh fast`, or the affected crate or
+panoptest suites); then a fresh read-only pre-check subagent with the
+severity floor and ONE rule-level lens. Only an answer of exactly `CLEAN` is
+a clean round; an empty or malformed one is void. A MAJOR stops the loop and
+goes to the operator; minors are fixed and committed before round 2.
+
+**Why `medium` wherever findings are applied or posted.** The CLI's recipes
+(read from the binary the review job pins, 2.1.293): `low` targets min(files
+changed, 4) findings and does one more pass if it has fewer; `high` targets at
+least 5; `medium` asks that every finding be one a maintainer would act on,
+with a verify vote. `--fix` applies whatever survives, so a padded recipe
+writes padding into the commit. `high` is for a read-only pass a person
+triages: the PR-open review of a risky PR (security, CI secrets, normative
+specs), or an extra local pass the author asks for. `low` is never used.
+
+**The severity floor**, in every pre-check and (with S2) every `delta`:
+report only behaviour, security or documented-contract defects; wording, line
+width, comment polish and restatements of settled findings are not findings;
+an empty list is a valid result. A super-minor is dropped, not fixed and not
+tracked.
+
+**The caps are soft, for a MAJOR only** (operator, 2026-10-09). Locally: two
+loops by default; a further round needs a named reason — a MAJOR, including
+one a fix introduced — and the operator's go-ahead. On the PR: the first
+pass plus ONE `delta`; a further `delta` needs a MAJOR from the last review
+(or one a fix introduced), written as the reason in the `/review` request
+comment. Never for minors or polish. Past the cap, the local pre-check
+replaces review. An "incomplete" run writes no `reviewed=` marker, so the
+next `delta` starts again from the last certified one (the same range); on a
+PR with no certified review at all, `delta` reviews the whole PR and its
+status comment says so (S1, #573). Either way, first read the incomplete run's commands: a compound
+`git show … && git diff …` or a path-limited diff is a false incomplete, and
+its findings stand.
+
+## The thread lifecycle
+
+Every finding gets an answer, on the PR, after the fix is pushed — written
+against the pushed diff, because a reader looks at the PR, not at commit
+bodies (#565: 15 findings fixed, 0 threads resolved).
+
+1. `tools/review/threads.sh list <pr>` — the bot's threads: thread id,
+   comment id, finding marker (`<run>/<n>`, or `-` before markers existed),
+   `path:line` (`~` = outdated: the anchor moved; the thread keeps its id),
+   open/resolved, replies.
+2. One reply per finding, which also resolves the thread:
+   - `threads.sh reply <pr> <id> --fixed <sha> "<what changed + the proof>"`
+   - `threads.sh reply <pr> <id> --not-changed "<why>"`
+   - `threads.sh reply <pr> <id> --pending "<the question>"` — the one
+     outcome that stays open, awaiting the operator's ruling.
+3. Findings listed only in the status comment (no thread): ONE PR comment
+   indexing finding → outcome.
+4. `threads.sh close-round <pr> <run-id> [<that comment's id>]` minimizes the
+   run's status comment and the index comment as RESOLVED — collapsed, still
+   expandable; the API still returns the whole body (checked on #569's
+   minimized status comments), so the `reviewed=<sha>` marker the next
+   `delta` reads survives. It refuses while a marked finding is unanswered
+   or awaits a ruling, and checks that every summary id is your own comment
+   on this PR before it minimizes anything. `threads.sh unminimize <comment-id>`
+   reverses it.
+
+**What counts as an answer** (operator ruling, 2026-10-09): a finding's
+latest reply that opens with one of the three texts `reply` writes AND is by
+someone with write access (admin, maintain or write, read per author; an
+unreadable permission does not count). A question, a stranger's "done" or a
+thread resolved by hand without a reply answers nothing; an "awaiting ruling"
+reply holds the round open until a later Fixed / Not changed settles it.
+`threads.sh list` shows each finding's answer.
+
+Replies post under the operator's account: only on the PR the session was
+asked to work on, and never as a backfill of PRs from before this process.
+
+**Limits.** `close-round` checks only threads that carry the finding marker,
+which only the Report step's `report.py` writes (S1, #573). A run from before
+it that posted inline findings needs `--legacy`, which checks nothing and only
+collapses; a run that posted nothing inline needs no flag. Status-comment-only
+findings are answered in the index comment; nothing checks them.
+
+## The tools
+
+| tool | what it does | tested by |
+|---|---|---|
+| `tools/review/report.py` (S1, #573, merged 2026-10-09) | the workflow's Report step: posts the anchorable findings as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
+| `tools/review/threads.sh` | `list`, `reply`, `close-round`, `unminimize` (above) | `panoptest run threads-table` |
+| `tools/review/yield.sh <pr>...` | one Markdown row per review run: run id, when, kind, range, model, effort, state, inline/listed counts, marked threads replied/resolved; then rounds per PR | `panoptest run yield-table` |
+| `.claude/skills/review-round/` | the local round; `precheck-prompt.md` is the pre-check's prompt | used before each push |
+| `tools/review/probe-permissions.py` | the review job's tool posture against the pinned CLI | the `review-probe` lane |
+
+The shell tables run through panoptest, not in CI: run them before every push
+that touches `tools/review/`.
+
+## Metrics
+
+`yield.sh` prints the mechanical half; classing each finding as real /
+earlier-fix (about an earlier round's own fix) / polish / false stays manual,
+in a yield file kept outside the repository: per round, the run, model,
+effort and range; per finding, its class, `path:line`, one-line summary and
+outcome (fixed in `<sha>` / ruled / deferred). Before
+`report.py`, `listed` counts every finding in the summary's JSON (the run's
+total); after it, only the findings that could not be anchored inline.
+
+**Baseline, 2026-10-09** (before this process):
+
+- Posting: of 22 runs, 8 posted inline and 14 printed every finding in the
+  summary instead — the same request posted or printed from run to run.
+- Coverage: 6 of 22 runs "incomplete"; 5 of the 6 because the session
+  path-limited its diff and read the rest with `sed`/Read, 1 a compound
+  command the certification did not credit.
+- Yield (#551, #563, #565, #566; 11 rounds, 79 findings): 19 real, 35
+  earlier-fix, 22 polish, 3 false. Real defects by round: 12, 5, 2.
+- Deltas: 26 findings, 22 of them about an earlier round's fix.
+
+What should move: posted = anchorable on every run (S1), no false
+incompletes (S2), deltas with ≤ 3 findings and none polish (S2), every
+finding replied and every round closed (this page), and findings per PR-open
+review once the local round runs before every push.
+
+## Next
+
+- **S1 — Report-step posting** (merged, #573): the workflow posts the
+  findings itself, one review per run, each with its marker; a `delta` with
+  no certified review falls back to the whole PR. It turned `close-round`'s
+  reply check on: #574's own review was the first run with markers.
+- **S2 — the diff channel and quiet deltas**: the workflow writes the pinned
+  diff one file per path for the session to Read, and certification credits
+  those Reads; every `delta` gets the severity floor and the PR's settled
+  rulings ("Not changed" replies by a maintainer), so they are not raised
+  again.
+- **Revisit**: if a PR-open review finds ~0 after a clean local round over
+  several PRs, whether the local round can replace it.

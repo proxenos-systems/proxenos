@@ -9,6 +9,8 @@ paths:
 Headlines only. Full text: the comments in
 `.github/workflows/claude-code-review.yml` and
 `docs/release-engineering-followups.md` § "Claude Code PR review — on demand".
+The process around it (the local round, the thread lifecycle, the yield
+metrics): `docs/build/review-process.md`.
 
 - It runs ONLY on a write-access maintainer's PR comment: `/review [delta |
   <sha>..] [effort] [model]`, `/review help`. Never an automatic trigger,
