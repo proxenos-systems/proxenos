@@ -103,7 +103,7 @@ findings are answered in the index comment; nothing checks them.
 
 | tool | what it does | tested by |
 |---|---|---|
-| `tools/review/report.py` (S1, #573, merged 2026-10-10) | the workflow's Report step: posts the anchorable findings as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
+| `tools/review/report.py` (S1, #573, merged 2026-10-09) | the workflow's Report step: posts the anchorable findings as ONE review ending each body with the finding marker, lists the rest in the status comment | `tools/review/test_report.py`, in ci.yml's `agent-hooks` lane |
 | `tools/review/threads.sh` | `list`, `reply`, `close-round`, `unminimize` (above) | `panoptest run threads-table` |
 | `tools/review/yield.sh <pr>...` | one Markdown row per review run: run id, when, kind, range, model, effort, state, inline/listed counts, marked threads replied/resolved; then rounds per PR | `panoptest run yield-table` |
 | `.claude/skills/review-round/` | the local round; `precheck-prompt.md` is the pre-check's prompt | used before each push |

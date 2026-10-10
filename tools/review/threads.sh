@@ -158,7 +158,7 @@ minimize() { # <issue comment id> <node id> <RESOLVED|unminimize>
 
 cmd_close_round() {
   local pr="$1" run="$2"; shift 2
-  local legacy=0 marked=0 extra=() targets="" open=() rows status inline me a id node url who tid cid r path line outdated resolved replies answer first
+  local legacy=0 marked=0 extra=() targets="" open=() rows status inline why me a id node url who tid cid r path line outdated resolved replies answer first
   for a in "$@"; do
     if [ "$a" = --legacy ]; then legacy=1; else number "summary comment id" "$a"; extra+=("$a"); fi
   done
@@ -172,6 +172,11 @@ cmd_close_round() {
       *) open+=("$r $path:$line (comment $cid) no reply: $first") ;;
     esac
   done <<<"$rows"
+  if [ "${#open[@]}" -gt 0 ]; then
+    echo "threads.sh: ${#open[@]} finding(s) of run $run are not answered (a Fixed / Not changed reply by someone with write access):" >&2
+    printf '  %s\n' "${open[@]}" >&2
+    exit 2
+  fi
   # The status comment names its run on its FIRST line (`… · N inline
   # finding(s) · [run](…/actions/runs/<id>)`); the session's final message
   # below it may link other runs. The digit guard keeps run 77 from matching
@@ -186,12 +191,9 @@ cmd_close_round() {
   # findings are answered in the summary comment); otherwise it is a run from
   # before the markers, and only --legacy closes it.
   if [ "$marked" = 0 ] && [ "$legacy" = 0 ] && [ "$inline" != 0 ]; then
-    echo "threads.sh: run $run posted ${inline/#-/an unknown number of} inline finding(s) and none carries its finding marker (a run from before the markers); --legacy closes it without checking" >&2
-    exit 2
-  fi
-  if [ "${#open[@]}" -gt 0 ]; then
-    echo "threads.sh: ${#open[@]} finding(s) of run $run are not answered (a Fixed / Not changed reply by someone with write access):" >&2
-    printf '  %s\n' "${open[@]}" >&2
+    why="a run from before the markers"
+    [ "$inline" != - ] || why="a run from before the markers, or one whose Report step failed before counting"
+    echo "threads.sh: run $run posted ${inline/#-/an unknown number of} inline finding(s) and none carries its finding marker ($why); --legacy closes it without checking" >&2
     exit 2
   fi
   targets=$(cut -d' ' -f1,2 <<<"$status")
@@ -199,7 +201,7 @@ cmd_close_round() {
   # this, checked before anything is minimized: a stale id from another PR,
   # or someone else's comment here, would be collapsed under the operator's
   # account.
-  if [ "${#extra[@]}" -gt 0 ]; then me=$(gh api user --jq .login); fi
+  if [ "${#extra[@]}" -gt 0 ]; then me=$(gh api user --jq .login) || die "cannot read your login"; fi
   for id in ${extra[@]+"${extra[@]}"}; do
     read -r url node who < <(gh api "repos/{owner}/{repo}/issues/comments/$id" --jq '"\(.issue_url) \(.node_id) \(.user.login)"') \
       || die "cannot read comment $id"
