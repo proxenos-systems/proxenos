@@ -24,7 +24,9 @@ name: mirror-images
 # the consuming jobs, and it does not count against the org's package storage
 # (--all copies every platform an index lists). A package GitHub creates is
 # private, so after the first run each one is made public once by hand in its
-# package settings. Until it is, the consuming jobs' lookups fail and fall
+# package settings, which the org allows only while its own package settings
+# permit public packages (that can be switched off again afterwards; a public
+# package stays public). Until it is, the consuming jobs' lookups fail and fall
 # back to Docker Hub with every build still green, which is why the script
 # ends by pulling each digest anonymously and fails this workflow, naming the
 # package, while any one is not public.

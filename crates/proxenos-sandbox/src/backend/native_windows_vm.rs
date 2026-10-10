@@ -2394,12 +2394,8 @@ mod tests {
         let listener = Listener::bind_pipe(pipe.clone()).expect("bind stalling helper pipe");
         let recorded: Arc<tokio::sync::Mutex<Vec<Guid>>> =
             Arc::new(tokio::sync::Mutex::new(Vec::new()));
-        // Fires once the push below is visible. The pipe handshake is REAL I/O
-        // while the pass deadline is VIRTUAL and elapses the instant every task
-        // parks, so without this the assertion races a round trip it cannot
-        // outrun on a loaded runner (observed FLAKY on a hosted runner; always
-        // won on the dedicated box). Same hazard the `tokio::time::pause()`
-        // comment below already describes for sqlx — this is the other I/O.
+        // Fires once the push below is visible: the moment the test pauses the
+        // clock on (see `pause_once_stalled`).
         let (recorded_tx, recorded_rx) = tokio::sync::oneshot::channel::<()>();
         let server = {
             let recorded = Arc::clone(&recorded);
@@ -2449,11 +2445,29 @@ mod tests {
             .await;
         }
 
-        // Pause only after SQLite setup: a runtime paused from test start can
-        // auto-advance sqlx's pool-acquire timeout while blocking I/O is still
-        // opening the fixture database on Windows.
-        tokio::time::pause();
-        let report = env.backend.reconcile_at_startup().await.unwrap();
+        // The paused clock auto-advances to the next timer the instant the
+        // runtime idles, and it cannot see two kinds of I/O this test does:
+        // the named-pipe round trip to the helper (FLAKY on a hosted runner)
+        // and every sqlx query, whose SQLite worker thread is invisible to
+        // tokio while the pool-acquire timeout is a timer of its own
+        // (`Storage(PoolTimedOut)` at the reconcile call on saga, even with
+        // the pause after the fixture setup). Either one racing a virtual
+        // timer loses on a loaded runner. So the pass reads its rows and sends
+        // the first helper request on the real clock; the clock pauses only
+        // once the helper has recorded that request, when the pass deadline
+        // is the one timer left; and it resumes before the store is read
+        // again. A missing request is a FAILURE after 30 real seconds, never
+        // a skip, so the assertions still bind if the pass sent nothing.
+        let pause_once_stalled = async {
+            tokio::time::timeout(std::time::Duration::from_secs(30), recorded_rx)
+                .await
+                .expect("the stalled helper never received a shutdown request")
+                .expect("the helper task dropped its sender without recording");
+            tokio::time::pause();
+        };
+        let (report, ()) = tokio::join!(env.backend.reconcile_at_startup(), pause_once_stalled);
+        tokio::time::resume();
+        let report = report.unwrap();
         assert_eq!(report.probed, 2, "probed counts database rows examined");
         assert_eq!(report.orphaned_terminated, 0);
         assert_eq!(
@@ -2466,16 +2480,6 @@ mod tests {
             2
         );
         assert_eq!(env.backend.degraded_survivors.read().await.len(), 2);
-        // Real time again before waiting on real I/O: a `timeout` under the
-        // paused clock would auto-advance and fire immediately, reintroducing
-        // the race it is here to remove. A timeout here is a FAILURE, never a
-        // skip, so the assertion still binds if the pass sent nothing at all.
-        tokio::time::resume();
-        tokio::time::timeout(std::time::Duration::from_secs(30), recorded_rx)
-            .await
-            .expect("the stalled helper never received a shutdown request")
-            .expect("the helper task dropped its sender without recording");
-
         assert_eq!(
             recorded.lock().await.len(),
             1,
