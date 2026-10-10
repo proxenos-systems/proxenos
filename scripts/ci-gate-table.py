@@ -367,7 +367,8 @@ def structure(text, all_jobs):
     nextest = step(all_jobs["linux"], "- name: test (nextest, serial-sandboxes enforced)")
     check("linux-nextest-require-env", env_of(nextest) == {"PROXENOS_REQUIRE_LANDLOCK": '"1"',
                                                            "PROXENOS_REQUIRE_SECCOMP_PROBE": '"1"',
-                                                           "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"'},
+                                                           "PROXENOS_REQUIRE_LIVE_SANDBOX": '"1"',
+                                                           "PROXENOS_REQUIRE_SSH_TOOLS": '"1"'},
           repr(env_of(nextest)))
     # Hosted, the hard RLIMIT_NOFILE (65536) admits no 9p share; the step
     # raises it to the daemon's NOFILE_TARGET before nextest inherits it.

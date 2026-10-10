@@ -1868,14 +1868,16 @@ mod tests {
         );
 
         if which_binary("ssh-keygen").is_none() {
+            require_ssh_tools("the ssh-keygen -F boundary check", "ssh-keygen not found");
             eprintln!("skipping the ssh-keygen -F boundary check: ssh-keygen not found");
             return;
         }
         let dir = tempfile::tempdir().unwrap();
         // Probe before judging: a confined ssh-keygen that cannot read a
-        // file in this tempdir (the hlin-1 CI runner's SELinux shape, which
-        // also refuses to WRITE a key there) would fail the positive
-        // control for a reason unrelated to the boundary.
+        // file in this tempdir (a host whose SELinux policy confines it, as
+        // a self-hosted CI runner's did until 2026-10-10; it also refused to
+        // WRITE a key there) would fail the positive control for a reason
+        // unrelated to the boundary.
         let probe = dir.path().join("probe");
         std::fs::write(&probe, format!("helper.example {KEY}\n")).unwrap();
         let probe_ok = std::process::Command::new("ssh-keygen")
@@ -1887,6 +1889,10 @@ mod tests {
             .unwrap()
             .success();
         if !probe_ok {
+            require_ssh_tools(
+                "the ssh-keygen -F boundary check",
+                "ssh-keygen cannot read a known_hosts file in this tempdir",
+            );
             eprintln!(
                 "skipping the ssh-keygen -F boundary check: ssh-keygen cannot read a known_hosts \
                  file in this tempdir (a confined runner)"
@@ -1910,6 +1916,17 @@ mod tests {
                 field.len() - "helper.example,".len()
             );
         }
+    }
+
+    /// Every OpenSSH self-skip in this module runs through here first: a
+    /// failure where `PROXENOS_REQUIRE_SSH_TOOLS` is set (ci.yml's `linux`
+    /// job, on both runner kinds), so CI never passes these by skipping.
+    #[track_caller]
+    fn require_ssh_tools(check: &str, why: &str) {
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_SSH_TOOLS").is_none(),
+            "PROXENOS_REQUIRE_SSH_TOOLS is set, but {check} could not run: {why}"
+        );
     }
 
     fn which_binary(name: &str) -> Option<PathBuf> {
@@ -2174,7 +2191,8 @@ mod tests {
     /// would have said "changed" — and the same verification where the
     /// source verifies. `sshd -i` runs as this user over the
     /// ProxyCommand's stdio. Self-skips without OpenSSH's three binaries
-    /// or where `ssh-keygen` cannot write a key (the hlin-1 runner).
+    /// or where `ssh-keygen` cannot write a key (a confined host), except
+    /// under `PROXENOS_REQUIRE_SSH_TOOLS`, where either fails.
     #[test]
     fn derived_store_reaches_the_source_store_verdict_under_a_real_client() {
         let (Some(ssh), Some(sshd), Some(keygen)) = (
@@ -2182,6 +2200,10 @@ mod tests {
             which_binary("sshd"),
             which_binary("ssh-keygen"),
         ) else {
+            require_ssh_tools(
+                "the real-client oracle",
+                "ssh, sshd or ssh-keygen not found",
+            );
             eprintln!("skipping the real-client oracle: ssh, sshd or ssh-keygen not found");
             return;
         };
@@ -2195,10 +2217,12 @@ mod tests {
                 .output()
                 .unwrap();
             if !out.status.success() {
-                eprintln!(
-                    "skipping the real-client oracle: ssh-keygen cannot write a key here: {}",
+                let why = format!(
+                    "ssh-keygen cannot write a key here: {}",
                     String::from_utf8_lossy(&out.stderr).trim()
                 );
+                require_ssh_tools("the real-client oracle", &why);
+                eprintln!("skipping the real-client oracle: {why}");
                 return None;
             }
             let pub_line = std::fs::read_to_string(dir.path().join(format!("{name}.pub"))).unwrap();

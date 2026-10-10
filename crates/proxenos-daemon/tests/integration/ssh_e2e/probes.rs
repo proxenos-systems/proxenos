@@ -28,8 +28,9 @@
 //! `-vvv` is captured for the transcript only.
 //!
 //! DEFAULT-GATE, self-skipping (`host_tools_skip_reason`), never opt-in:
-//! `tools/fleet/remote-gate` forwards no env, and hlin-1's `ssh-keygen`
-//! cannot write. A transcript rides the existing
+//! `tools/fleet/remote-gate` forwards no env. Where the tools cannot run,
+//! it skips with the reason, except under `PROXENOS_REQUIRE_SSH_TOOLS`
+//! (ci.yml's `linux` job), which fails it. A transcript rides the existing
 //! `PROXENOS_LIVE_SSH_TRANSCRIPT_DIR` seam; `PROXENOS_LIVE_SSH_SEAT` names
 //! the seat in the filename (the hostname otherwise — this Mac answers
 //! `thor` but is the seat `mac-dev`).

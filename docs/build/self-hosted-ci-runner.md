@@ -332,10 +332,14 @@ Now, on the guests only:
   `PROXENOS_FIRECRACKER_BINARY`, `PROXENOS_REQUIRE_FIRECRACKER_TIER=1` and
   `PROXENOS_TEST_FC_GUEST_DIR` (below) through `$GITHUB_ENV`. The daemon's
   Firecracker tests then run in the main nextest step. Hosted runners have
-  no `/dev/kvm` and embed nothing, so those tests skip there. The G1 and notice twins still skip on the guests too:
-  `host_tools_skip_reason` finds that `ssh-keygen` cannot write a key there
+  no `/dev/kvm` and embed nothing, so those tests skip there. The G1 and
+  notice twins run on the guests too. Until 2026-10-10 they skipped there:
+  `host_tools_skip_reason` found that `ssh-keygen` could not write a key
   (CI run 34210798953; every `ssh_e2e` test took ~0.02 s on `syn` in run
-  37905417070), and that skip is not gated. They run on Odin.
+  37905417070), and nothing gated that skip. The guests' SELinux policy
+  confined `ssh-keygen`; the fix was on the guests. Since then
+  `PROXENOS_REQUIRE_SSH_TOOLS` on the main nextest step fails any test that
+  would skip because OpenSSH cannot run, on both runner kinds.
 - **Why a content-addressed path.** `build.rs` re-runs on the variable's
   value (`rerun-if-env-changed`) and on the archive's mtime
   (`rerun-if-changed`). A re-download of the same bytes has a fresh mtime, so

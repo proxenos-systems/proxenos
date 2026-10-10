@@ -45,7 +45,7 @@ untrusted code.
 
 | box | labels | lanes | deep-dive |
 |---|---|---|---|
-| frigg (bare metal) | `[self-hosted, Linux, X64, frigg-ci]` | legacy label, cutover complete to the guests | `self-hosted-ci-runner.md` |
+| frigg (bare metal) | `[self-hosted, Linux, X64, frigg-ci]` | legacy label, cutover complete to the guests. Not a drop-in failover for `linux`: its runner has not had the guests' 2026-10-10 OpenSSH fix (read 2026-10-10: SELinux enforcing, the runner in `initrc_t`, the guests' old shape), so `LINUX_RUNNER=frigg-ci` would most likely fail `PROXENOS_REQUIRE_SSH_TOOLS` on every PR. Fail over to hosted (unset `LINUX_RUNNER`) | `self-hosted-ci-runner.md` |
 | hlin / syn (VM guests on frigg) | `linux-vm, nested-kvm, host-frigg, guest-<name>` | `linux` (pull requests only), nightly refresh; `linux-app-check` + `linux-app-build` only when `vars.LINUX_APP_RUNNER` points here (unset since 2026-10-08), and then the three share two runners and queue | `self-hosted-ci-runner.md` (Phase 2 + nightly sections) |
 | fulla (Mac mini, arm64) | `[self-hosted, proxenos-ci, macos, arm64, avf]` (`avf` claimed on the recorded 2026-08-21 verdict) | `macos` gate lane, `ios` | `self-hosted-ci-runner-macos.md` |
 | saga (Windows 11 Home tablet, x64; registered 2026-09-21, runner id 27) | `[self-hosted, proxenos-ci, windows, x64]` (`hcs` remains unclaimed) | `windows` gate lane (the §5.1 hermetic tests) | `self-hosted-ci-runner-windows.md` |
@@ -117,10 +117,11 @@ docs). `.github/actionlint.yaml` mirrors the label set for local linting.
   at provision time, and their pulls leave from a home IP).
 - **Firecracker tier (`linux`, guests only, since 2026-10-09):** the lane
   embeds this commit's Firecracker guest in proxd and fetches the pinned VMM,
-  so the daemon's Firecracker-tier tests run in the main nextest step (the
-  G1/notice twins aside: the guests' `ssh-keygen` limitation still skips
-  them), and `PROXENOS_REQUIRE_FIRECRACKER_TIER` turns their give-ups into
-  failures. The
+  so the daemon's Firecracker-tier tests run in the main nextest step, the
+  G1/notice twins included since 2026-10-10, and
+  `PROXENOS_REQUIRE_FIRECRACKER_TIER` turns their give-ups into failures.
+  `PROXENOS_REQUIRE_SSH_TOOLS` (both runner kinds) does the same for a test
+  that would skip because OpenSSH cannot run on the host. The
   archive is cached at `$RUNNER_TOOL_CACHE/proxenos-fc-guest/<sha256>.tar.zst`,
   one at a time: a content-addressed path keeps an unchanged guest from
   re-running `proxenos-sandbox`'s build script. Test daemons share one unpack

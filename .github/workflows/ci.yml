@@ -448,10 +448,18 @@ jobs:
         # failed pass everything but the two probe tests. On the guests the
         # embed step above adds PROXENOS_REQUIRE_FIRECRACKER_TIER for the
         # micro-VM tier's give-ups; hosted has no KVM, so it is not set here.
+        # PROXENOS_REQUIRE_SSH_TOOLS does the same for every test that stands
+        # up real OpenSSH (ssh, sshd, ssh-keygen, ssh-agent, ssh-add) and
+        # skips where the host cannot: the ssh_e2e rig, the G5 rig and
+        # ssh_plumbing's real-client checks. A MAC policy that confined
+        # ssh-keygen once made all of them skip on the self-hosted guests
+        # (each "passed" in ~0.02 s) with the lane green. Both runner kinds
+        # run them for real now, so a skip is a regression.
         env:
           PROXENOS_REQUIRE_LANDLOCK: "1"
           PROXENOS_REQUIRE_SECCOMP_PROBE: "1"
           PROXENOS_REQUIRE_LIVE_SANDBOX: "1"
+          PROXENOS_REQUIRE_SSH_TOOLS: "1"
         run: |
           # GitHub's hosted runner caps the hard RLIMIT_NOFILE at 65536, which
           # leaves the Firecracker backend's 9p share budget at zero (65536
