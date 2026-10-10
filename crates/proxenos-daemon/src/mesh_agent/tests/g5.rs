@@ -222,16 +222,18 @@ impl Drop for Upstream {
 ///
 /// Two conditions, and the second is not implied by the first. The tools must
 /// be on PATH — and `ssh-keygen` must actually be able to WRITE a key into a
-/// tempdir here, which on the self-hosted `hlin-1` CI runner it cannot
-/// ("Saving key ... failed: Permission denied"). `ssh_e2e`'s
-/// `host_tools_skip_reason` documents the same limitation on the same runner
-/// and probes it the same way; this rig hit it the first time it ran there,
+/// tempdir here, which a host whose MAC policy confines it may not allow
+/// ("Saving key ... failed: Permission denied" on a self-hosted CI runner
+/// until 2026-10-10). `ssh_e2e`'s `host_tools_skip_reason` probes the same
+/// limitation the same way; this rig hit it the first time it ran there,
 /// having checked only PATH.
 ///
 /// How callers use it is deliberately split: the default-gate legs SELF-SKIP
 /// with the reason, because a host that cannot create a key is a host
 /// limitation and not a door defect, while the opt-in MEASUREMENT panics —
-/// once someone has asked for a number, a silent skip would read as one.
+/// once someone has asked for a number, a silent skip would read as one. And
+/// where `PROXENOS_REQUIRE_SSH_TOOLS` is set (ci.yml's `linux` job), the
+/// default-gate legs fail too ([`G5::start_or_skip`]).
 fn rig_skip_reason() -> Option<String> {
     for tool in ["ssh-agent", "ssh-add", "ssh-keygen"] {
         if which(tool).is_none() {
@@ -378,9 +380,15 @@ impl G5 {
     }
 
     /// The default-gate legs' entry point: `None` when this host cannot run
-    /// the rig, with the reason already printed.
+    /// the rig, with the reason already printed. A failure instead where
+    /// `PROXENOS_REQUIRE_SSH_TOOLS` is set: the legs' one skip site.
     pub(super) async fn start_or_skip() -> Option<Self> {
         if let Some(reason) = rig_skip_reason() {
+            assert!(
+                std::env::var_os("PROXENOS_REQUIRE_SSH_TOOLS").is_none(),
+                "PROXENOS_REQUIRE_SSH_TOOLS is set, but the G5 end-to-end rig cannot run \
+                 here: {reason}"
+            );
             eprintln!("DEFERRED[host]: the G5 end-to-end rig cannot run here — {reason}");
             return None;
         }

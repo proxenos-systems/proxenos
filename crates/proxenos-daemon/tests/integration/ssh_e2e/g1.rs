@@ -199,7 +199,23 @@ fn presence_label(recipe_name: &str) -> String {
 /// The base image / the embedded guest is probed by the launch itself
 /// (`recipe_launch_or_skip` and its share-only twin), the `sandbox_create`
 /// skip contract.
+///
+/// Where `PROXENOS_REQUIRE_SSH_TOOLS` is set (ci.yml's `linux` job, on both
+/// runner kinds) a host that cannot stand the rig up FAILS here instead:
+/// every caller (the G1, notice and probe tests here and the macOS twin)
+/// skips through this one function, so none can skip past the gate.
+#[track_caller]
 pub(super) fn host_tools_skip_reason() -> Option<String> {
+    let reason = host_tools_unavailable()?;
+    assert!(
+        std::env::var_os("PROXENOS_REQUIRE_SSH_TOOLS").is_none(),
+        "PROXENOS_REQUIRE_SSH_TOOLS is set, but this host cannot stand up the OpenSSH rig: \
+         {reason}"
+    );
+    Some(reason)
+}
+
+fn host_tools_unavailable() -> Option<String> {
     for tool in ["ssh", "ssh-keygen", "ssh-agent", "ssh-add", "git"] {
         if which(tool).is_none() {
             return Some(format!("{tool} not on PATH"));
@@ -210,13 +226,13 @@ pub(super) fn host_tools_skip_reason() -> Option<String> {
             "sshd not found (/usr/sbin, /usr/local/sbin, /opt/homebrew/sbin, PATH)".into(),
         );
     }
-    // The tools being on PATH is not the same as their working here: on the
-    // self-hosted `hlin-1` CI runner `ssh-keygen` exists but cannot write a
+    // The tools being on PATH is not the same as their working here: a host
+    // whose MAC policy confines `ssh-keygen` can leave it unable to write a
     // key into the test's own tempdir ("Saving key ... failed: Permission
-    // denied"; CI run 34210798953), which is a host limitation, not a door
-    // defect. Probe it the way the kernel features are probed, so the rig
-    // self-skips with the reason instead of failing on a host that cannot
-    // stand up the rig at all. Odin runs it for real.
+    // denied"; a self-hosted CI runner, CI run 34210798953, until its runner
+    // context changed on 2026-10-10). That is a host limitation, not a door
+    // defect, so it is probed the way the kernel features are: a developer
+    // host self-skips with the reason, and CI fails through the gate above.
     match tempfile::tempdir() {
         Ok(dir) => {
             if let Err(e) = keygen(&dir.path().join("probe")) {
