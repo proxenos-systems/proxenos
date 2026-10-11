@@ -40,8 +40,11 @@ releases:
    its testers install. This is the true priority. The repository stays
    private through it.
 2. **The public repository flip and the first tagged release.** Patent and
-   trademark filings are with counsel and expected the week of 2026-10-06 or
-   the week after.
+   trademark filing status is operator-owned. On 2026-10-11 the operator
+   reported trademark ITUs filed and the provisional patent filing expected
+   that week; the patent filed-status remains pending confirmation. These
+   gate the public flip/release and external-TestFlight decision, not
+   development or internal beta. No trademark examination wait is added.
 
 The operator's additions to the release-engineering list: Windows parity,
 Linux parity (YubiKey PIN + touch as the human-in-the-loop vehicle, since
@@ -206,6 +209,19 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **The home re-number** is the operator's, in a separate session; it and the
   repository scrub gate any public or external release.
 
+### Rulings taken 2026-10-11
+
+- **RR-Q01:** track `future/0215` and assign the voucher-root startup guard
+  to R4b, a separate daemon PR alongside R4. Keep manual cache clearing in
+  the cutover and rollback procedures. R4b is a scheduled track item, not
+  an additional gate on W3 or release; its own Warrant and proofs apply.
+- **RR-Q02:** H6 gates the upload and its export declarations, not R2's
+  implementation, private integration or local archives. Until confirmed,
+  omit the exemption assertion; do not substitute an assumed manual answer.
+  W2's cutover checks and distribution checks may run in separate sittings.
+  W3 waits for the former; all distribution proofs remain owed before BETA.
+  Preview/public release can wait for the operator's release decision.
+
 ### Defaults (stand unless the operator rules otherwise)
 
 - **0130:** member-cert validity → 90 days, in its own reviewed commit (R4),
@@ -249,8 +265,8 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 
 ### Warrant
 
-This revision adds no permanent mechanism: the coordinator, handoffs and
-seat-id mapping are execution procedures. R1–R3's build/ring separation
+The coordinator, handoffs and seat-id mapping add no permanent mechanism;
+they are execution procedures. R1–R3's build/ring separation
 serves the internal testers without admitting beta vouchers to production;
 its cheapest alternative, sharing production, fails BETA-2. R2's renewal
 deduplication, F1/F2's recovery fixes and F3's egress groups serve beta users
@@ -260,6 +276,14 @@ R4's new-root composer serves this cutover and future phone loss; manual
 signed-byte construction is not an acceptable ceremony interface. It adds
 no persistent old-to-new identity compatibility layer. T3 changes the
 existing approval display; T9a's pin check enforces the build-input policy.
+R4b adds a startup cache check for root switches with retained endpoint
+keys. Released state exists at the 0.22.0 close (`8a56c747`, the recorded
+byzantion/10.6b fleet flip); current code still seeds the cache unchecked.
+R4b verifies that release record before design. The consumers are future
+re-pairs as well as this cutover. The commitment is a startup repair path,
+with no new signed format, config key or identity mapping. Manual clearing
+is the cheaper ceremony fix; the operator chose the guard to cover other
+re-pair paths. `future/0215` records the contract and proof obligations.
 R5/R6 and W1–W4 add no permanent mechanism. Each later PRD and kickoff must
 answer the plan template's Warrant questions for its own additions before
 designing them; a new off-thesis mechanism returns to the operator beside
@@ -491,6 +515,17 @@ bundle id. The DSA trader declaration is optional now and required at T12.
 
 **W2 — the beta ring, the Mac seats, the rehearsal (~2.5 h,
 after W1 and R1–R4 are integrated and green on the beta branch).**
+The coordinator records two results. **Cutover readiness** requires steps
+1, 2, 4, 7 and 8, plus step 5's comp-backed voucher/admission and production
+refusal proof. Use a development-signed beta app and scratch root for the
+rehearsal if TestFlight is pending. Only this result gates W3.
+**Distribution readiness** requires step 3, step 5's actual purchase and
+step 6's refund/expiry result. H6 must be resolved before uploading or
+answering export declarations; Paid Apps must be Active for purchases.
+Defer these checks to **W2b**, a separately scheduled attended follow-up,
+when either prerequisite is pending. Record each missing proof NOT PROVEN;
+all remain owed before BETA. A failed cutover check still blocks W3.
+
 1. OP: the beta relay's host (its own public IP); DNS for `entitlement.beta`
    and the beta relay; the Caddy vhost.
    OP + AGENT: `keygen` on the host, `chown 10001`, install `asc.p8`,
@@ -499,7 +534,10 @@ after W1 and R1–R4 are integrated and green on the beta branch).**
 2. OP: the sandbox notification URL on the beta app record. AGENT: the
    `test-notification` round trip.
 3. OP: install the beta app from Xcode (development-signed), create a
-   scratch root, upload the first archive, install it from TestFlight on top.
+   scratch root, then, after H6 is resolved, upload the first archive and
+   install it from TestFlight on top. If deferred to W2b, preserve a
+   development-signed scratch root for that comparison, or recreate one
+   before the later upload. Keep it separate from the house root.
    AGENT records whether the root survives (H2). This is operator-only;
    tester onboarding waits for all of Gate BETA, including W3.
 4. **The re-root dress rehearsal runs on the iPad test mesh**
@@ -514,10 +552,12 @@ after W1 and R1–R4 are integrated and green on the beta branch).**
    path and the two-signing re-root. This answers `future/0067`.
 5. OP + AGENT: purchase → active beta row → voucher 200 under the beta
    `issuer_key_id` → agora-beta admits; the same voucher against production
-   fsn1 is refused. If Paid Apps is not Active yet, `comp add` the test root
-   to prove the voucher → relay half, and run the purchase in a 20-minute
-   follow-up (W2b).
-6. OP + AGENT: the refund probe (H5). Stop the beta box → buy (the bind
+   fsn1 is refused. If H6 or Paid Apps is pending, `comp add` the test root
+   to prove the voucher → relay half and production refusal now; the actual
+   purchase remains owed at W2b. The purchase-only follow-up takes about
+   20 minutes; allow more time if upload/H2 or refund probes are also owed.
+6. OP + AGENT: after the distribution prerequisites, the refund probe
+   (H5), at W2b if deferred. Stop the beta box → buy (the bind
    fails; the transaction stays unfinished) → request a refund → start the
    box → relaunch → expect `403 subscription_not_live`. If the sandbox cannot
    refund: cancel, let it lapse, first-bind — the same `confirm_live` path —
@@ -551,6 +591,9 @@ after W1 and R1–R4 are integrated and green on the beta branch).**
    homes.
 
 **W3 — the house re-root (~3 h in one sitting, ≤ D − 3 ≈ 2026-11-02).**
+Requires W2's recorded cutover-readiness PASS; its deferred distribution
+checks do not gate this private ceremony. The phone is development-signed
+under the PBC team; H2 makes no promise about a later TestFlight migration.
 R4 inventories every running seat and every reference to its identity:
 SSH aliases and host pins, daemon forwarding flags/env/config, recipes,
 grant bindings and seat-scoped capabilities. A fresh root allocates **new
@@ -617,10 +660,11 @@ grace/sweep settings. Keep the old app and rollback kits through W4. A later
 rollback restores old-root comp before moving seats back and invalidates
 the retirement clock; repeat validation and establish a new cutoff. R5 may
 merge after W3. **Fallback:** if W3 cannot start by D − 3, for any
-reason (for example W1 or W2 not done, where W2 needs R1–R4, or T3 pass 1
-not merged into the beta branch), a same-root certs-only re-mint with the
-old app, and W3 moves to the next cycle. A W3 that fails mid-way rolls back
-(§Risks) and then takes the same re-mint, unless the old app was deleted
+reason (for example W1 or W2 cutover readiness not done, where W2 needs
+R1–R4, or T3 pass 1 not merged into the beta branch), a same-root certs-only
+re-mint with the old app, and W3 moves to the next cycle. A W3 that fails
+mid-way rolls back (§Risks) and then takes the same re-mint, unless the old app
+was deleted
 (H3), in which case the re-mint cannot be relied on.
 
 **W4 — cleanup (~30 min, after the recorded retirement horizon).** An
@@ -641,7 +685,7 @@ Each session ≤ 4 commits; kickoffs in `.claude/kickoff-rr-<id>.md`.
 | Session | Commits | Why the cut is here |
 |---|---|---|
 | **R1 ios-ring** | the Beta configuration, schemes and PBC team · the `#if` origin and product ids (monthly removed) · checks 4 and 5 · the mutation harness and its CI lane | One reviewable egress change |
-| **R2 ios-store** | `PrivacyInfo.xcprivacy` (the `UserDefaults` reason `CA92.1`) and `ITSAppUsesNonExemptEncryption = NO` (H6; counsel confirms) · AppIcon and AppIconBeta placeholders in the brand colour (real art is T3's, when the operator supplies it — the asset catalogue holds no PNGs today, H7) · an archive/export and build-number script · 0061 (bind only the newest unfinished transaction per `originalTransactionId`, finish the rest) | Everything a TestFlight upload needs |
+| **R2 ios-store** | Packaging and renewal handling below | Upload tooling |
 | **R3 ring-kit** | `compose.beta.yaml` and the README runbook · the agora-beta unit template and runbook · the tester notice `docs/beta/README.md` and a seat snippet | Operator-runnable W2 |
 | **R4 reroot** | the re-root runbook (B4-shaped, two signings) · the new-root composer path (a genesis epoch the fresh phone can sign, then a first grant set with new grant ids) and a loopback rehearsal · **0130 → 90 days, its own commit** (a SIGNING_FILE: the body carries check 3's FAIL line) · per-seat kit scripts | Ready before W2's rehearsal |
 | **F1 0157** | a time bound on the coordinator dial + a scripted Wi-Fi-drop repro on mac-dev | 0157's cause is unknown: it closes only if the repro passes with the bound |
@@ -649,6 +693,22 @@ Each session ≤ 4 commits; kickoffs in `.claude/kickoff-rr-<id>.md`.
 | **F3 0093** | named egress host groups + a curated default set | Needs the operator's ruling on the default set first |
 | **R5 cutover** | the `selfhost:112` signing default; docs; CHANGELOG fragments | Merges after W3 |
 | **R6 evidence** | assemble producer records, collect remaining proofs and write close texts (coordinate the results registry with the first collector) | Gate audit after W3; retirement close after W4 |
+
+R2 owns `PrivacyInfo.xcprivacy` (UserDefaults reason `CA92.1`),
+brand-color AppIcon/AppIconBeta placeholders until operator art arrives,
+archive/export and build-number scripting, and 0061: bind only the newest
+unfinished transaction per originalTransactionId and finish the rest.
+H6 gates setting `ITSAppUsesNonExemptEncryption = NO` and uploading, not
+merging this implementation. The operator supplies counsel's answer; the
+coordinator assigns the confirmed declaration and any required documentation
+before the upload. Keep it absent while unconfirmed.
+
+**R4b voucher guard** owns `future/0215`, a separate READY PR to main from
+its own worktree, alongside R4. Reuse token decoding, cache removal and
+refresh; reject a root mismatch before the first bind. The guard does not
+replace manual clearing in W2/W3 or their rollback paths. The coordinator
+imports its accepted main head into beta before building any ceremony daemon
+that claims the guard. The R4b kickoff owns its Warrant and regression proof.
 
 R1 → R2 run in series (the same files). R1's simulator work, R3 and R4 can
 start independently; §Session plan names their integration prerequisites.
@@ -964,6 +1024,12 @@ NOT PROVEN.
   after startup, then verify the old-root paths. If retirement has started,
   restore old-root comp first and reset its clock. Both new-root signings
   are verified before any enforced seat moves.
+- **H6 or Paid Apps delays distribution.** R2 code and local archives may
+  integrate; W2's local rehearsal, comp-backed relay proof and Mac/production
+  checks proceed. W2b owns upload/H2 and purchase/refund proofs once their
+  prerequisites are met. R6 cannot open BETA without those results; W3
+  needs the separate cutover-readiness PASS. No unconfirmed exemption or
+  manual export answer bypasses H6.
 - **H2 is false** (a TestFlight install cannot read a development build's
   keychain items). Noticed at W2 step 3. Bound: testers start fresh from
   TestFlight; the tester notice says so.
@@ -1005,7 +1071,7 @@ None of these can be settled from the tree. Each names where it is measured.
 | H3 | Keychain items survive deleting the app. | W1 (only if the installed app's id equals the new production id) |
 | H4 | TestFlight's renewal cadence differs from the ~5-minute sandbox-tester cadence. | W2 step 5 (0061) |
 | H5 | Apple's sandbox can issue a refund for the refund-before-first-bind arm. | W2 step 6 |
-| H6 | The app qualifies for `ITSAppUsesNonExemptEncryption = NO`. | counsel, before R2 merges |
+| H6 | The app qualifies for the export exemption key. | Before upload |
 | H7 | Upload validation refuses an app with no icon or no privacy manifest. | the first upload (R2 ships both regardless) |
 | H8 | An internal TestFlight needs no privacy labels and no DSA declaration. | W1 |
 | H9 | agora starts with a zero-member boot snapshot (the code only warns). | R3 |
@@ -1013,6 +1079,10 @@ None of these can be settled from the tree. Each names where it is measured.
 | H12 | Apple accepts a `.beta` suffix for a standalone app record. | W1 |
 | H13 | The desktop updater gets a 404 from the private repository's releases. | the first tester install |
 | H14 | fsn1's events-file rotation matches production's. | R3 |
+
+H6 is counsel's confirmation of `ITSAppUsesNonExemptEncryption = NO`;
+its answer gates that assertion and upload, not R2's merge. H2/H4/H5 are
+measured at W2b if their distribution steps were deferred.
 
 (H10 — a second proxd on one seat — is withdrawn: the tree shows it would
 hijack the live seat.)
@@ -1040,14 +1110,15 @@ hijack the live seat.)
 
 ### Session plan
 
-**Critical path to BETA:** W1 and green R1–R4 → W2 (including the
-operator's scratch-root TestFlight rehearsal) → W3 with T3 pass 1 merged
-into beta → R6's gate audit → tester onboarding. W2b joins when purchase
-evidence is deferred. F1–F3 and every other BETA criterion must also close
-or carry the allowed operator ruling. W4 follows its measured retirement
-clock; R6 closes retirement there. The gortyn/phase-7 hardware spike and
-gortyn/8.0 bringup run in parallel on their own prerequisites: neither is
-an artificial predecessor of W2. W3's cert deadline still applies.
+**Cutover path:** W1 and green R1–R4 → W2 cutover-readiness PASS → W3
+with T3 pass 1 merged into beta. **Distribution path:** R2's archive plus
+H6 and Paid Apps → W2's distribution checks (W2b if deferred). R6 joins
+both paths and every other BETA criterion before tester onboarding. F1–F3
+and every Gate-BETA future must close or carry the allowed operator ruling.
+W4 follows its measured retirement clock; R6 closes retirement there.
+R4b is scheduled alongside R4 without a new ceremony/release gate. The
+phase-7 hardware spike and gortyn/8.0 bringup run on their own prerequisites;
+neither is an artificial predecessor of W2. W3's cert deadline still applies.
 
 **Branch model.** Every track lands by its own READY PR to `main` (no
 stacked PRs), except three integration branches that take sub-PRs as MERGE
@@ -1078,12 +1149,16 @@ queued head. Sub-PR merges into integration are coordinated separately.
 | R1 simulator work | Coordinator has created beta | R3's compose contract integrated; T9a landed on main and merged into beta before R1's lane; W1's verified team/App IDs before any device build |
 | T3 pass 1 | Mockups and wording window can start immediately | Operator accepts wording before code; main landing before beta imports it for W3 |
 | F3 | Inventory and default-set proposal can start immediately | Operator's default-host-group ruling before code |
-| R2 / T4 | R1 integrated / F2 merged, respectively | R2's counsel and upload prerequisites / T4's own reviewed UX PRD |
+| R2 / T4 | R1 / F2 integrated | Code gates / reviewed UX PRD |
 | Phase builds | Their PRDs are reviewed to CLEAR | Their spike GO and milestone prerequisites; phone copy after T3 |
 | F1 disruptive repro | A bounded diagnostic script and reserved attended Wi-Fi window | Pause competing remote/evidence activity; the closing fix proof runs only on its CI-accepted head |
-| W2 | W1 plus R1–R4 integrated and green | Purchase leg may defer only to W2b; failures retain explicit NOT PROVEN status |
-| W3 | W2 rehearsal passes; T3 on beta; CI-green phone build, old-identity inventory and rollback kits ready | Complete the new-id map and both offline signings before seat installs; every seat and relay validated before old-root mint cutoff; fallback at D − 3 |
+| W2 | W1 and green R1–R4 | Separate cutover/distribution results above |
+| W3 | W2 cutover PASS; T3 on beta | Kits, signings and all seat checks |
 | W4 / general beta onboarding | Recorded retirement horizon / all BETA criteria, respectively | W4 verifies retirement before deleting recovery materials; neither a date nor W2's upload alone opens BETA |
+
+R4b may start with R4 in wave 1; its READY PR lands on main independently.
+W2b waits for H6 and Paid Apps, then completes every deferred distribution
+check. It can follow W3; that does not release the beta gate early.
 
 | Wave | Builders (one worktree and branch each) | The operator, in parallel |
 |---|---|---|
@@ -1107,6 +1182,8 @@ queued head. Sub-PR merges into integration are coordinated separately.
   gortyn/phase-7's CI-image change take main by merge after.
 - `project.pbxproj`: R1, then R2, then R5.
 - The Svelte app: F2 owns 0071 and 0197; T4 restyles after F2 merges.
+- R4b owns the daemon voucher-cache guard. Coordinate any mesh startup edits
+  with F1; R4's composer/runbook work remains in its own PR.
 
 **Hosts and concurrency.** Thor owns Xcode/macOS work and the coordinator;
 Odin takes native Linux work; Mjolnir can be dedicated to Windows parity.
@@ -1199,9 +1276,10 @@ restarting backend answers 404, not 503) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · via T8:
 0188, 0189, 0190.
 
-**Tracks (not gates):** T1+T2: 0041 (§1), 0067 · T3: 0062, 0068 (the phone
-half), 0131, 0173 · T4: 0065, 0068 (the seat half), 0141, 0142, 0213 · T5:
-0063 (role 3) · T6: 0082, 0154, and 0090 in the successor · T7: 0086, 0087,
+**Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
+0068 (the phone half), 0131, 0173 · T4: 0065, 0068 (the seat half), 0141,
+0142, 0213 · T5: 0063 (role 3) · T6: 0082, 0154, and 0090 in the successor · T7:
+0086, 0087,
 0181, 0182, 0185, 0187, 0192, 0195 · T9: 0172, 0183, 0184. 0041 §1 stays
 open: the separate-app lean holds, and the beta is a second app record, not a
 rename.
