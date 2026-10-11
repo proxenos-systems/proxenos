@@ -558,6 +558,14 @@ Prepare each seat's config/reference edits and rollback kit
 and affected local references). Preserve the old grant-set bytes and their
 resolved `[grants].set_path`, including an override outside `state/mesh`;
 restore that set with the old root artifacts before restarting on rollback.
+The kit also keeps the seat's cached relay voucher
+(`<state_dir>/mesh/voucher.b64`), and the root switch CLEARS it: proxd seeds
+its relay auth from that file unverified at boot, agora seats the connection
+in the slot of the voucher's root (the seat is a member of that snapshot
+too, same keys), and the coordinator resolves the seat's new-root fetch
+against a slot only a new-root voucher can create — refused, so no new-root
+slot appears and the seat finds no peers. The refresh task's first pass
+mints the new root's voucher once `comp add` has run.
 Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green
@@ -575,8 +583,9 @@ the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
 re-root). Verify **both signed artifacts offline before installing either
 on an enforced seat**; the grant subjects and targets use the new ids.
 Seat-by-seat at the console, mac-dev first: stop → install the new root,
-snapshot, cert and grant set → update mapped file/config references →
-start → reissue mapped capabilities and update recipes through the supported
+snapshot, cert and grant set → clear the cached voucher → update mapped
+file/config references → start → reissue mapped capabilities and update
+recipes through the supported
 owner-session RPCs (these require the running daemon). Validate the local
 install and voucher admission before moving to the next seat; fsn1 creates
 a slot from the voucher while its configured slot is still the old root. Validate mesh SSH,
@@ -589,7 +598,9 @@ snapshot LAST, after the B4-shaped validation passes on every seat.
 
 After successful end-to-end W3 validation, **stop old-root voucher minting**:
 remove its production comp row and verify no other active entitlement can
-mint for it. Record a conservative last-possible-mint cutoff that includes
+mint for it (a `/v1/voucher` request carrying the old root's SEC1 key
+answers 404 `unknown_root` or 403 `subscription_inactive`, never 200).
+Record a conservative last-possible-mint cutoff that includes
 requests already in flight, the actual voucher horizon and the live relay
 grace/sweep settings. Keep the old app and rollback kits through W4. A later
 rollback restores old-root comp before moving seats back and invalidates
@@ -933,8 +944,9 @@ NOT PROVEN.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
-  Restore mapped file/config references as well as root artifacts and the
-  old signed grant set at its recorded path before restarting each seat;
+  Restore mapped file/config references as well as root artifacts, the
+  old signed grant set at its recorded path and the kit's cached voucher
+  (or clear the new one) before restarting each seat;
   restore affected capability/recipe references through owner-session RPCs
   after startup, then verify the old-root paths. If retirement has started,
   restore old-root comp first and reset its clock. Both new-root signings
