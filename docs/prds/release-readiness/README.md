@@ -529,7 +529,11 @@ after W1 and R1–R4 are integrated and green on the beta branch).**
    domain-state hash), runs a throwaway `enroll` and a `sign` probe against
    the EXISTING enrollment, records `ready` or `key_invalidated`, and keeps
    the old enrollment files. At that seat's console, stop the managed proxd
-   and confirm it exited; launch the company-signed proxd in the foreground
+   with `tools/selfhost/selfhost stop` — the LaunchAgent is `KeepAlive`, so
+   a bare kill or `launchctl stop` relaunches it within seconds and the
+   relaunch takes the IPC socket back (the B4 runbook's §8 step 1) — and
+   confirm it is gone (`launchctl print` of the agent fails; no proxd holds
+   that state dir); launch the company-signed proxd in the foreground
    using the intended seat's state and runtime directories. OP clicks
    "Always Allow" — never under `selfhost update`, whose 120 s health wait
    rolls back while the prompt is open. Stop the foreground process and
