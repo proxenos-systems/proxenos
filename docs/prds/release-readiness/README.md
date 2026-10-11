@@ -586,10 +586,13 @@ the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
 re-root). Verify **both signed artifacts offline before installing either
 on an enforced seat**; the grant subjects and targets use the new ids.
 Seat-by-seat at the console, mac-dev first: stop with the service
-manager's verb (`tools/selfhost/selfhost stop` on the selfhost seats, the
-task's stop on mjolnir; never a bare kill — the `KeepAlive` agent would
-relaunch mid-swap, boot with the OLD cached voucher, and `selfhost start`
-would answer "already running") → install the new root,
+manager's verb (`tools/selfhost/selfhost stop` on the selfhost seats;
+on mjolnir the task stop and then a kill of any surviving runner or
+`proxd.exe`, the `stop-m74.ps1` shape — a leftover holds the state lock
+and the old root in memory; never a bare kill of a selfhost seat — the
+`KeepAlive` agent would relaunch mid-swap, boot with the OLD cached
+voucher, and `selfhost start` would answer "already running"), confirm
+nothing holds the state dir → install the new root,
 snapshot, cert and grant set → clear the cached voucher → update mapped
 file/config references → start with the same verb → reissue mapped
 capabilities and update recipes through the supported
@@ -951,9 +954,11 @@ NOT PROVEN.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
-  Restore mapped file/config references as well as root artifacts, the
+  Stop each seat with the service manager's verb (as in the forward
+  step; a relaunch mid-restore boots a mixed root/voucher state), restore
+  mapped file/config references as well as root artifacts, the
   old signed grant set at its recorded path and the kit's cached voucher
-  (or clear the new one) before restarting each seat;
+  (or clear the new one), then start with the same verb;
   restore affected capability/recipe references through owner-session RPCs
   after startup, then verify the old-root paths. If retirement has started,
   restore old-root comp first and reset its clock. Both new-root signings
