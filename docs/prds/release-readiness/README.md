@@ -530,8 +530,9 @@ after W1 and R1–R4 are integrated and green on the beta branch).**
    the EXISTING enrollment, records `ready` or `key_invalidated`, and keeps
    the old enrollment files. At that seat's console, stop the managed proxd
    with `tools/selfhost/selfhost stop` — the LaunchAgent is `KeepAlive`, so
-   a bare kill or `launchctl stop` relaunches it within seconds and the
-   relaunch takes the IPC socket back (the B4 runbook's §8 step 1) — and
+   a bare kill or `launchctl stop` leaves it able to relaunch and race the
+   foreground process for the state lock; the second daemon refuses before
+   binding IPC (`main.rs:239,1536`, `proxenos-store/src/lib.rs:221`) — and
    confirm it is gone (`launchctl print` of the agent fails; no proxd holds
    that state dir); launch the company-signed proxd in the foreground
    using the intended seat's state and runtime directories. OP clicks
