@@ -550,8 +550,11 @@ seat UUIDs** even when endpoint/SSH keys are retained. Inventory the old ids
 and public keys now; complete the old→new map after signing the new genesis,
 from verified snapshots and preserved public keys, never petnames alone.
 Prepare each seat's config/reference edits and rollback kit
-(old `root_pub`, snapshot, cert, config, enrollment files and affected local
-references); keep existing local secrets on that seat. Verify console
+(old `root_pub`, snapshot, cert, signed grant set, config, enrollment files
+and affected local references). Preserve the old grant-set bytes and their
+resolved `[grants].set_path`, including an override outside `state/mesh`;
+restore that set with the old root artifacts before restarting on rollback.
+Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green
 `release-readiness/beta` head the record pins, taken after that branch
@@ -568,10 +571,11 @@ the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
 re-root). Verify **both signed artifacts offline before installing either
 on an enforced seat**; the grant subjects and targets use the new ids.
 Seat-by-seat at the console, mac-dev first: stop → install the new root,
-snapshot, cert and grant set → update/reissue the mapped references using
-their supported paths → start. Validate the local install and voucher
-admission before moving to the next seat; fsn1 creates a slot from the
-voucher while its configured slot is still the old root. Validate mesh SSH,
+snapshot, cert and grant set → update mapped file/config references →
+start → reissue mapped capabilities and update recipes through the supported
+owner-session RPCs (these require the running daemon). Validate the local
+install and voucher admission before moving to the next seat; fsn1 creates
+a slot from the voucher while its configured slot is still the old root. Validate mesh SSH,
 agent forwarding and standing-grant sandbox use as their peer endpoints
 join the new root, completing all paths before the final relay swap.
 Preserve SSH keys where intended, verify pins under the new
@@ -925,8 +929,10 @@ NOT PROVEN.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
-  Restore the mapped local references as well as root artifacts at each
-  console, and verify the old-root paths. If retirement has started,
+  Restore mapped file/config references as well as root artifacts and the
+  old signed grant set at its recorded path before restarting each seat;
+  restore affected capability/recipe references through owner-session RPCs
+  after startup, then verify the old-root paths. If retirement has started,
   restore old-root comp first and reset its clock. Both new-root signings
   are verified before any enforced seat moves.
 - **H2 is false** (a TestFlight install cannot read a development build's
