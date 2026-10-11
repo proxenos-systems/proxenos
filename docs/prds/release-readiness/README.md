@@ -541,7 +541,10 @@ after W1 and R1–R4 are integrated and green on the beta branch).**
    state directory does not make sharing a runtime socket safe (§W2 step 4).
    Then
    `PROXD_SIGN_ID="Developer ID Application: Proxenos Systems PBC (<T_PBC>)"
-   selfhost update` → healthy.
+   selfhost update` → healthy. If `update` aborts before the swap (its
+   smoke test failed), the agent is still unloaded: `selfhost start`
+   reloads the unchanged `current`; confirm `launchctl print` succeeds
+   before leaving the seat.
 8. OP + AGENT: the production box → comp-only (§Rings); the house voucher
    still answers 200. Then ⚠ OP revokes `GGX4Z26KZB` and deletes both of its
    homes.
@@ -582,10 +585,14 @@ re-issued standing grants (K_U) and the gortyn/phase-8 key-holding allowance;
 the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
 re-root). Verify **both signed artifacts offline before installing either
 on an enforced seat**; the grant subjects and targets use the new ids.
-Seat-by-seat at the console, mac-dev first: stop → install the new root,
+Seat-by-seat at the console, mac-dev first: stop with the service
+manager's verb (`tools/selfhost/selfhost stop` on the selfhost seats, the
+task's stop on mjolnir; never a bare kill — the `KeepAlive` agent would
+relaunch mid-swap, boot with the OLD cached voucher, and `selfhost start`
+would answer "already running") → install the new root,
 snapshot, cert and grant set → clear the cached voucher → update mapped
-file/config references → start → reissue mapped capabilities and update
-recipes through the supported
+file/config references → start with the same verb → reissue mapped
+capabilities and update recipes through the supported
 owner-session RPCs (these require the running daemon). Validate the local
 install and voucher admission before moving to the next seat; fsn1 creates
 a slot from the voucher while its configured slot is still the old root. Validate mesh SSH,
