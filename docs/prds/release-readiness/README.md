@@ -7,6 +7,9 @@
 > checked against the tree, the Apple-account bindings, the approval seams,
 > the UX surfaces) and two Opus designs, then reviewed by a fresh-context
 > Opus pass whose 3 blockers and 11 majors are applied here.
+> **Orchestration revision:** 2026-10-10; prerequisites, integration ownership,
+> identity migration and retirement corrected after the operator's review.
+> This revision is a plan, not a record that any cutover has run.
 > **Scope:** this file owns the two gates, the beta ring and the Apple-team
 > cutover (§The beta ring and the cutover), the wave plan, and the hoisted
 > `future/` items (Appendix B). Phase-sized tracks get their own PRDs:
@@ -86,9 +89,11 @@ allowance. The gortyn/phase-7 YubiKey allowance waits for a later grant
 signing: W3's phone build cannot carry gortyn/phase-7's copy edit, which
 reaches `main` in wave 4, after W3, and without it the phone's
 human-in-the-loop row reads "today: Touch ID at this seat", which would
-misdescribe a YubiKey seat to the approver. W3 must come before the first
-TestFlight build, before any new Touch ID enrollment, and before the
-personal Developer ID is revoked.
+misdescribe a YubiKey seat to the approver. W3 must come before tester
+onboarding and any new house Touch ID enrollment. W2 may upload and install
+an **operator-only beta TestFlight build on a scratch root** to measure H2;
+that rehearsal does not open Gate BETA. The personal Developer ID stays
+unrevoked until RELEASE.
 
 ### The two gates
 
@@ -98,7 +103,8 @@ Each criterion is numbered so it can close with a close-text line
 **Gate BETA — internal TestFlight, repository private.** Done when:
 
 - **BETA-1** A team tester installs Proxenos Root from TestFlight under the
-  beta bundle id, on the beta ring.
+  beta bundle id, on the beta ring. The operator acts as this acceptance
+  tester at W2; broader tester onboarding waits for the completed gate.
 - **BETA-2** On the beta ring: a sandbox purchase → active row → voucher
   200 under the beta issuer → admission at the beta relay. Production fsn1
   refuses the same voucher.
@@ -241,6 +247,24 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   YubiKey-on-Windows belong to the successor phase after gortyn/phase-8
   (§T6, wave 5), and YubiKey-on-Windows ships there regardless.
 
+### Warrant
+
+This revision adds no permanent mechanism: the coordinator, handoffs and
+seat-id mapping are execution procedures. R1–R3's build/ring separation
+serves the internal testers without admitting beta vouchers to production;
+its cheapest alternative, sharing production, fails BETA-2. R2's renewal
+deduplication, F1/F2's recovery fixes and F3's egress groups serve beta users
+in the states named by 0061, 0157, 0197/0071 and 0093; their kickoffs retain
+those consumers and test the existing failure before adding machinery.
+R4's new-root composer serves this cutover and future phone loss; manual
+signed-byte construction is not an acceptable ceremony interface. It adds
+no persistent old-to-new identity compatibility layer. T3 changes the
+existing approval display; T9a's pin check enforces the build-input policy.
+R5/R6 and W1–W4 add no permanent mechanism. Each later PRD and kickoff must
+answer the plan template's Warrant questions for its own additions before
+designing them; a new off-thesis mechanism returns to the operator beside
+the cheapest alternative.
+
 ### Data inventory — the beta ring and the cutover
 
 Other tracks carry their own inventories in their PRDs.
@@ -256,6 +280,7 @@ Other tracks carry their own inventories in their PRDs.
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
 | Production DB archive | the throwaway rehearsal rows and the house comp row | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
 | Production DB backup | the house root's `--until never` comp row | box → the operator's backup | the operator's backup | Rolling; replaced at each backup, deleted at decommission |
+| Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4 and any rollback; then delete superseded kits and identity notes, retaining the redacted ceremony record |
 
 ### Custody table — the beta ring and the cutover
 
@@ -309,20 +334,27 @@ first epoch of the re-root is an unusual shape.
 - **Clause 3** (the close cites proofs CI does not re-run): the bounded-
   egress mutation harness, both directions (R1) — unless its CI lane carries
   it, in which case the merge commit is the pin and no record is needed.
-- **Clause 4** (no code): the re-root ceremony (W3); the W2 ring stand-up.
-- **None:** F2, F3, T3, T9 — their gates express their claims.
+  The same rule applies to F2's hand-run parser/splice probes, T3's display
+  splices, R4's loopback/new-root proofs and T9's refusal probes: if the close
+  relies on them and CI does not replay them, their producer records them.
+- **Clause 4** (no code): the re-root ceremony (W3); the W2 ring stand-up;
+  W4's observed retirement and cleanup.
+- **None** for claims fully expressed by CI; do not transcribe its verdict.
 - Records live in `docs/prds/release-readiness/results/`, built with
   `tools/evidence` ([its README](../../../tools/evidence/README.md) is the
-  contract). The first collector (F1 or R6) designs the plumbing against
-  the tool: the directory, registry, `SCOPES` entry and `id_pattern`, and
-  each record's close-text block and binding. In scope: F1's 0157 repro
+  contract). The first collector coordinates with the coordinator and designs
+  the plumbing against the tool: the directory, registry, `SCOPES` entry and `id_pattern`, and
+  each record's close-text block and binding. In scope: the local-only
+  proofs above, F1's 0157 repro
   (if F1 closes 0157 before R6, it collects that record itself), W2 steps
   5 and 6 (BETA-2, BETA-3, with W2b if step 5's purchase moves there), W2
   step 7's Touch ID probe (W2 keeps its result in the window's
-  transcript), W3 (BETA-5), and R1's mutation harness only if its CI lane
+  transcript), W3 (BETA-5), W4, and R1's mutation harness only if its CI lane
   does not carry it.
 - Collection follows the house order: push → every lane green → collect →
-  commit the record → push.
+  commit the record → push. Each producer captures its own observations on
+  that accepted head and hands off the record and limits; R6 assembles the
+  remaining records and closes the gate, never reconstructs a past probe.
 
 ## The beta ring and the cutover (T1 + T2)
 
@@ -439,9 +471,10 @@ pinned its issuer.
 ### The attended windows
 
 **OP** = the operator; **AGENT** = a session. ⚠ marks an irreversible step.
-Dates are targets.
+Dispatch is by the prerequisites in §Session plan. Durations are estimates;
+the cert deadline is the live constraint, read again before W3.
 
-**W1 — the Apple portal (~90 min, 2026-10-08/09).** Appendix A is the
+**W1 — the Apple portal (~90 min, earliest available attended window).** Appendix A is the
 checklist. In order: confirm the PBC membership is Active and record its
 Team ID (`T_PBC`) · ⚠ the Paid Applications agreement plus tax and banking
 (the clock starts here; it gates the purchase evidence, not the re-root) ·
@@ -456,8 +489,8 @@ the first real `release.yml` dispatch from a branch (artifacts only — the
 upload is tag-gated) or the local fallback · read the installed house app's
 bundle id. The DSA trader declaration is optional now and required at T12.
 
-**W2 — the beta ring, the Mac seats, the rehearsal (~2.5 h, late October,
-after R1–R4 merge).**
+**W2 — the beta ring, the Mac seats, the rehearsal (~2.5 h,
+after W1 and R1–R4 are integrated and green on the beta branch).**
 1. OP: the beta relay's host (its own public IP); DNS for `entitlement.beta`
    and the beta relay; the Caddy vhost.
    OP + AGENT: `keygen` on the host, `chown 10001`, install `asc.p8`,
@@ -467,7 +500,8 @@ after R1–R4 merge).**
    `test-notification` round trip.
 3. OP: install the beta app from Xcode (development-signed), create a
    scratch root, upload the first archive, install it from TestFlight on top.
-   AGENT records whether the root survives (H2).
+   AGENT records whether the root survives (H2). This is operator-only;
+   tester onboarding waits for all of Gate BETA, including W3.
 4. **The re-root dress rehearsal runs on the iPad test mesh**
    ([`tools/fleet/test-mesh.md`](../../../tools/fleet/test-mesh.md):
    frigg, fulla and saga under a throwaway root), whose ceremony names the
@@ -494,9 +528,14 @@ after R1–R4 merge).**
    `--identifier proxenos-approval` UNCHANGED (changing it changes the
    domain-state hash), runs a throwaway `enroll` and a `sign` probe against
    the EXISTING enrollment, records `ready` or `key_invalidated`, and keeps
-   the old enrollment files. OP launches the company-signed proxd in the
-   foreground once and clicks "Always Allow" — never under `selfhost update`,
-   whose 120 s health wait rolls back while the prompt is open. Then
+   the old enrollment files. At that seat's console, stop the managed proxd
+   and confirm it exited; launch the company-signed proxd in the foreground
+   using the intended seat's state and runtime directories. OP clicks
+   "Always Allow" — never under `selfhost update`, whose 120 s health wait
+   rolls back while the prompt is open. Stop the foreground process and
+   confirm it exited before handing the seat back to the service. A second
+   state directory does not make sharing a runtime socket safe (§W2 step 4).
+   Then
    `PROXD_SIGN_ID="Developer ID Application: Proxenos Systems PBC (<T_PBC>)"
    selfhost update` → healthy.
 8. OP + AGENT: the production box → comp-only (§Rings); the house voucher
@@ -504,8 +543,17 @@ after R1–R4 merge).**
    homes.
 
 **W3 — the house re-root (~3 h in one sitting, ≤ D − 3 ≈ 2026-11-02).**
-Rollback kits staged per seat (the old `root_pub`, snapshot, cert and
-config). OP installs the PBC production app, built from a pushed
+R4 inventories every running seat and every reference to its identity:
+SSH aliases and host pins, daemon forwarding flags/env/config, recipes,
+grant bindings and seat-scoped capabilities. A fresh root allocates **new
+seat UUIDs** even when endpoint/SSH keys are retained. Inventory the old ids
+and public keys now; complete the old→new map after signing the new genesis,
+from verified snapshots and preserved public keys, never petnames alone.
+Prepare each seat's config/reference edits and rollback kit
+(old `root_pub`, snapshot, cert, config, enrollment files and affected local
+references); keep existing local secrets on that seat. Verify console
+access and offline copies on Thor, Odin and Mjolnir before moving any seat.
+OP installs the PBC production app, built from a pushed, CI-green
 `release-readiness/beta` head the record pins, taken after that branch
 merges `main` with T3 pass 1 in, so the phone signs 0130's 90-day certs and
 the membership line shows their `not_after` (the operator's ruling,
@@ -514,24 +562,47 @@ New root; its words and hash recorded. AGENT on the production box:
 `comp add <new_hash> --until never` BEFORE any seat moves. **Signing 1:** OP
 composes the genesis epoch (R4's new-root path) for every running member,
 **mjolnir included**; the phone approves after the words are checked at each
-seat. Seat-by-seat changeover, mac-dev first: stop → install the new
-`root_pub`, snapshot and cert → start → the voucher answers → fsn1 creates a
-slot from the voucher while its configured slot is still the old root.
-**Signing 2:** the first grant set under the new root, new grant ids: the
+seat. **Signing 2:** the first grant set under the new root, new grant ids: the
 re-issued standing grants (K_U) and the gortyn/phase-8 key-holding allowance;
 the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
-re-root). Re-enroll Touch ID only if W2 read `key_invalidated`. The production
-relay swaps `root_pub` and its boot snapshot LAST. The B4 runbook's validation
-section. R5 merges. **Fallback:** if W3 cannot start by D − 3, for any
+re-root). Verify **both signed artifacts offline before installing either
+on an enforced seat**; the grant subjects and targets use the new ids.
+Seat-by-seat at the console, mac-dev first: stop → install the new root,
+snapshot, cert and grant set → update/reissue the mapped references using
+their supported paths → start. Validate the local install and voucher
+admission before moving to the next seat; fsn1 creates a slot from the
+voucher while its configured slot is still the old root. Validate mesh SSH,
+agent forwarding and standing-grant sandbox use as their peer endpoints
+join the new root, completing all paths before the final relay swap.
+Preserve SSH keys where intended, verify pins under the new
+aliases, and retain audit history unchanged. Re-enroll Touch ID only if W2
+read `key_invalidated`. The production relay swaps `root_pub` and its boot
+snapshot LAST, after the B4-shaped validation passes on every seat.
+
+After successful end-to-end W3 validation, **stop old-root voucher minting**:
+remove its production comp row and verify no other active entitlement can
+mint for it. Record a conservative last-possible-mint cutoff that includes
+requests already in flight, the actual voucher horizon and the live relay
+grace/sweep settings. Keep the old app and rollback kits through W4. A later
+rollback restores old-root comp before moving seats back and invalidates
+the retirement clock; repeat validation and establish a new cutoff. R5 may
+merge after W3. **Fallback:** if W3 cannot start by D − 3, for any
 reason (for example W1 or W2 not done, where W2 needs R1–R4, or T3 pass 1
 not merged into the beta branch), a same-root certs-only re-mint with the
 old app, and W3 moves to the next cycle. A W3 that fails mid-way rolls back
 (§Risks) and then takes the same re-mint, unless the old app was deleted
 (H3), in which case the re-mint cannot be relied on.
 
-**W4 — cleanup (~30 min, W3 + 8 days).** `comp remove <old_hash>` (the old
-vouchers have expired) · ⚠ delete the old personal-team app · the personal
-Developer ID stays unrevoked until RELEASE.
+**W4 — cleanup (~30 min, after the recorded retirement horizon).** An
+active comp row can mint another seven-day voucher on every request;
+waiting eight days from the ceremony while leaving that row active is not
+retirement. W3 stops minting. W4 waits past the last possible voucher expiry
+**plus the live relay's connection grace and a completed sweep**, and
+confirms no old-root admission/connection survives. The current defaults
+are seven days of voucher validity and one day of relay grace; these are
+inputs to verify, not a fixed appointment. Only then ⚠ delete the old
+personal-team app and retire superseded kits. The personal Developer ID
+stays unrevoked until RELEASE.
 
 ### Sessions for T1 + T2
 
@@ -547,9 +618,10 @@ Each session ≤ 4 commits; kickoffs in `.claude/kickoff-rr-<id>.md`.
 | **F2 app session** | 0197 (dead daemon session after a proxd restart) and 0071 (auto-refresh "Off" on a fresh install) | Independent; F2 owns the behaviour, T4 restyles later |
 | **F3 0093** | named egress host groups + a curated default set | Needs the operator's ruling on the default set first |
 | **R5 cutover** | the `selfhost:112` signing default; docs; CHANGELOG fragments | Merges after W3 |
-| **R6 evidence** | the remaining records and close texts (the results directory and its registry too, if F1 has not created them) | After W3 and W4 |
+| **R6 evidence** | assemble producer records, collect remaining proofs and write close texts (coordinate the results registry with the first collector) | Gate audit after W3; retirement close after W4 |
 
-R1 → R2 run in series (the same files). R1, R3 and R4 start in wave 1.
+R1 → R2 run in series (the same files). R1's simulator work, R3 and R4 can
+start independently; §Session plan names their integration prerequisites.
 
 ## T3 — ux-phone (Proxenos Root)
 
@@ -733,16 +805,19 @@ product exists. Not a beta gate; a RELEASE gate (ruled).
 ## T9 — release-engineering
 
 Batches; each one builder session unless marked:
-- **CI hygiene** (S, wave 1, first into `.github/workflows/`): SHA-pin the
+- **T9a — action pins** (S, earliest dispatch, first into `.github/workflows/`): SHA-pin the
   63 tag-pinned `uses:` (135 total, counted 2026-10-09; re-count at the
   session) plus a check that refuses an unpinned one, with no exemption:
   `claude-code-review.yml`'s two are already SHA-pinned (#533). Bumping the
   claude-code-action pin requires `tools/review/probe-permissions.py` to
-  pass against the new pin; `cargo-sbom` in the bundle jobs; an
-  MSRV 1.91 job; clippy on the iroh-mesh spike step or a recorded decision
-  that `check` suffices; a `cargo-semver-checks` lane on
-  `proxenos-credentials`. Never edit `claude-code-review.yml` inside a PR
-  you want reviewed.
+  pass against the new pin. This is an independent PR; its pin/refusal check
+  must land before R1 adds its lane. Never edit `claude-code-review.yml`
+  inside a PR you want reviewed.
+- **T9b — CI tooling** (a separate session after T9a): `cargo-sbom` in the
+  bundle jobs; an MSRV 1.91 job; clippy on the iroh-mesh spike step or a
+  recorded decision that `check` suffices; a `cargo-semver-checks` lane on
+  `proxenos-credentials`. Coordinate workflow edits with R1, but none of
+  these gates is a prerequisite for R1's mutation lane.
 - **Daemon hygiene** (M, wave 4, last into the daemon's `main.rs`): the
   memory-backend gate. `selfhost` smoke-tests the release proxd with
   `--backend memory` (`tools/selfhost/selfhost:1187-1190`, called from
@@ -835,9 +910,10 @@ NOT PROVEN.
 - **The `unlock` terminal session on every platform.** The planning design's
   first answer; the operator asked for a consistent OS prompt that can raise
   a notification, so `unlock` is the headless-Linux fallback only.
-- **Twelve builders in wave 1.** The planning draft's number; the review
-  showed it collides with mac-dev's thermals, shared CI runners and the
-  operator's merge words. Six per wave.
+- **A fixed six- or twelve-builder wave.** Replaced by prerequisite-driven
+  dispatch across Thor, Odin and Mjolnir. A count alone neither protects
+  shared state nor uses the available machines well; host locks, measured
+  memory/storage headroom and attended windows govern concurrency.
 
 ## Risks
 
@@ -849,6 +925,10 @@ NOT PROVEN.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
+  Restore the mapped local references as well as root artifacts at each
+  console, and verify the old-root paths. If retirement has started,
+  restore old-root comp first and reset its clock. Both new-root signings
+  are verified before any enforced seat moves.
 - **H2 is false** (a TestFlight install cannot read a development build's
   keychain items). Noticed at W2 step 3. Bound: testers start fresh from
   TestFlight; the tester notice says so.
@@ -865,8 +945,19 @@ NOT PROVEN.
 - **AGPL and the App Store.** An open legal question; T12 does not submit
   without counsel's answer.
 - **Operator bandwidth.** Merge words, wording rulings and the hardware days
-  bound the rate, not tokens. The waves are sized to six builders for this
-  reason.
+  bound the rate, not tokens. One coordinator serializes shared integration
+  and reserves the operator's dock/console/touch windows. F1's Wi-Fi-drop
+  repro must not interrupt other sessions' remote access or evidence.
+
+The scheduling and host assignments are reversible. The coordinator costs
+one session but removes races over integration heads and handoffs; splitting
+T9a adds a PR but keeps tooling work off the beta's critical path. W2's
+scratch-root TestFlight exception exposes signing problems earlier without
+moving the house root. Re-rooting has operational rollback only while the
+old app, valid artifacts and kits remain; deleting that app, revoking keys
+and registering Apple identifiers are one-way doors. W4 deliberately pays
+the extra retention time for that recovery option. The UUID map is temporary
+procedure, not a permanent compatibility promise.
 
 ## Hypotheses
 
@@ -894,7 +985,8 @@ hijack the live seat.)
 ## First milestones
 
 - **S0 — this PR and the two PRD sessions.** Done when: this PRD is merged;
-  the kickoffs for S0 and wave 1 exist (`.claude/kickoff-rr-*.md`); the
+  the coordinator, beta build and W1–W4 kickoffs exist
+  (`.claude/kickoff-rr-*.md`); the
   gortyn/phase-7 and gortyn/phase-8 PRDs are written and reviewed to CLEAR;
   every hoisted `future/` item's `Blocking:` line names its gate or track.
 - **W1 — the Apple portal.** Done when Appendix A is complete, its outputs
@@ -907,32 +999,62 @@ hijack the live seat.)
   operator-runnable from the runbook alone, and the tester notice covers
   §Disclosure.
 - **R4.** Done when the re-root runbook covers every running seat (mjolnir
-  included), the rollback kits, the comp step, the relay swap last and the
+  included), both offline signings, the UUID/reference map, the rollback
+  kits, the comp steps and retirement clock, the relay swap last and the
   fallback; and 0130's commit carries check 3's FAIL line and its reason.
 
 ### Session plan
 
-**Critical path (operator-attended):** done: the gortyn/6.5 ceremony, the
-`0.29.0` close and the #436 merge to main (2026-10-07). Ahead: S0 → W1
-(2026-10-08/09) → the hardware day (the gortyn/phase-7 spike on mac-dev and
-odin-dev; mjolnir's gortyn/8.0 checks) → W2 (late October, after R1–R4) →
-W3 (≤ 2026-11-02) → the first TestFlight build → W4 → the gortyn/phase-7
-and gortyn/phase-8 live legs. Everything else is width.
+**Critical path to BETA:** W1 and green R1–R4 → W2 (including the
+operator's scratch-root TestFlight rehearsal) → W3 with T3 pass 1 merged
+into beta → R6's gate audit → tester onboarding. W2b joins when purchase
+evidence is deferred. F1–F3 and every other BETA criterion must also close
+or carry the allowed operator ruling. W4 follows its measured retirement
+clock; R6 closes retirement there. The gortyn/phase-7 hardware spike and
+gortyn/8.0 bringup run in parallel on their own prerequisites: neither is
+an artificial predecessor of W2. W3's cert deadline still applies.
 
 **Branch model.** Every track lands by its own READY PR to `main` (no
-stacked PRs), except three integration branches whose PRs open DRAFT at
-their first push and take sub-PRs as MERGE commits: `release-readiness/beta`
-(R1–R6; created by the first of R1/R3/R4 to start, from main after #436
-merges, remote-ref first), `gortyn/phase-7` and `gortyn/phase-8`. Every
+stacked PRs), except three integration branches that take sub-PRs as MERGE
+commits: `release-readiness/beta` (R1–R6), `gortyn/phase-7` and
+`gortyn/phase-8`. The **dedicated coordinator** creates them from fetched
+`origin/main`, remote-ref first, and is their sole integration writer.
+Builders use separate worktrees/branches and READY sub-PRs. An empty base
+branch cannot open a PR: immediately after the first sub-PR produces a
+diff, the coordinator opens the integration PR DRAFT and obtains every
+CI lane's verdict on that resulting head before the next integration.
+Repeat that check after each sub-PR or merge from main, per
+[`parallel-batch-protocol.md`](../../parallel-batch-protocol.md); a green
+builder head or an old rollup does not certify the accumulated tree. Every
 integration branch takes main by merge commit, never by rebase: evidence
 records pin heads that must stay ancestors. F1–F3, T3, T4, T7 and T9 go
-straight to main. Nothing merges without the operator's words in session.
+straight to main. The coordinator preserves integration history through
+the final main landing; no squash/rebase. Nothing merges without the
+operator's words in session. For main, enqueue the authorized, green head
+with `tools/fleet/enqueue.sh <pr> --head <approved-sha>`; its successful
+enqueue is a handoff, not evidence that the PR has merged. Do not push to a
+queued head. Sub-PR merges into integration are coordinated separately.
+
+**Dispatch prerequisites (the waves below are an overview, not barriers).**
+
+| Work | May start when | Completion / next dispatch waits for |
+|---|---|---|
+| Coordinator, R3, R4, F2, T9a, F1 investigation, both phase PRD sessions | This orchestration revision is available; separate worktrees and named owners | Each session's own gate and operator rulings |
+| R1 simulator work | Coordinator has created beta | R3's compose contract integrated; T9a landed on main and merged into beta before R1's lane; W1's verified team/App IDs before any device build |
+| T3 pass 1 | Mockups and wording window can start immediately | Operator accepts wording before code; main landing before beta imports it for W3 |
+| F3 | Inventory and default-set proposal can start immediately | Operator's default-host-group ruling before code |
+| R2 / T4 | R1 integrated / F2 merged, respectively | R2's counsel and upload prerequisites / T4's own reviewed UX PRD |
+| Phase builds | Their PRDs are reviewed to CLEAR | Their spike GO and milestone prerequisites; phone copy after T3 |
+| F1 disruptive repro | A bounded diagnostic script and reserved attended Wi-Fi window | Pause competing remote/evidence activity; the closing fix proof runs only on its CI-accepted head |
+| W2 | W1 plus R1–R4 integrated and green | Purchase leg may defer only to W2b; failures retain explicit NOT PROVEN status |
+| W3 | W2 rehearsal passes; T3 on beta; CI-green phone build, old-identity inventory and rollback kits ready | Complete the new-id map and both offline signings before seat installs; every seat and relay validated before old-root mint cutoff; fallback at D − 3 |
+| W4 / general beta onboarding | Recorded retirement horizon / all BETA criteria, respectively | W4 verifies retirement before deleting recovery materials; neither a date nor W2's upload alone opens BETA |
 
 | Wave | Builders (one worktree and branch each) | The operator, in parallel |
 |---|---|---|
-| **S0** (2026-10-07, after #436 merges) | this PR · the gortyn/phase-7 PRD session · the gortyn/phase-8 PRD session (Fable; review rounds to CLEAR) | merge words; read D from IPC tag 98 |
-| **1** (2026-10-08 →, six builders) | R1 ios-ring · R3 ring-kit · R4 reroot · T3 ux-phone pass 1 · F2 app session · T9 CI hygiene | W1; the ruling on 0093's default set; the YubiKeys ready |
-| **2** | R2 ios-store · gortyn/7.0 spike → gortyn/7.1 vocabulary (its phone-copy commit after T3 merges) · gortyn/8.0 → gortyn/8.1 · T4 ux-desktop × 2 · T7 (a) + (b) · F1 · F3 · T9 advisories | the hardware day; W2 |
+| **S0** (#436 done) | coordinator · this revision · the gortyn/phase-7 PRD session · the gortyn/phase-8 PRD session (review rounds to CLEAR) | merge words; read D from IPC tag 98 |
+| **1** (dispatch by prerequisites) | R1 ios-ring · R3 ring-kit · R4 reroot · T3 ux-phone pass 1 · F2 app session · T9a action pins · F1 investigation | W1; wording and 0093 default-set rulings; reserve hardware/network windows |
+| **2** | R2 ios-store · gortyn/7.0 spike → gortyn/7.1 vocabulary (its phone-copy commit after T3 merges) · gortyn/8.0 → gortyn/8.1 · T4 ux-desktop × 2 · T7 (a) + (b) · F1 repro · F3 · T9b tooling · T9 advisories | reserved hardware/network windows; W2 |
 | **3** | gortyn/7.2a → gortyn/7.2b · gortyn/8.2 + gortyn/8.4 · T7 (c) + (d) · T9 reproducibility · T9 RFC1918 lint · the T8 PRD session · T9 SMAppService | W3; R5 merges after it |
 | **4** | gortyn/7.3 → the gortyn/phase-7 security review → gortyn/7.4 → gortyn/7.5 · gortyn/8.3 → the gortyn/phase-8 review (gortyn/8.1–8.4) · R6 · T3 pass 2 + T4's symbolon vectors · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the gortyn/7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
 | **5** (after the first release) | the gortyn/phase-8 successor: the HCS door · the `.mesh` lift · Windows YubiKey · the H0 spike → Windows Hello · their security review | mjolnir, attended, for the factor touches |
@@ -946,20 +1068,37 @@ straight to main. Nothing merges without the operator's words in session.
 - `GrantDiff.swift` and `CeremonyEngine.swift` (SIGNING_FILES): T3 lands
   first; gortyn/phase-7's copy-and-marker commit is written after
   gortyn/phase-7 takes main by merge.
-- `.github/workflows/`: T9's CI hygiene merges first; R1's lane and
+- `.github/workflows/`: T9a's pins/check merge first; R1's lane and
   gortyn/phase-7's CI-image change take main by merge after.
 - `project.pbxproj`: R1, then R2, then R5.
 - The Svelte app: F2 owns 0071 and 0197; T4 restyles after F2 merges.
 
-**Budget.** About forty builder sessions across the waves, six at a time on
-mac-dev and the Linux boxes. The week of 2026-10-06 realistically holds S0,
-wave 1, W1 and the hardware day.
+**Hosts and concurrency.** Thor owns Xcode/macOS work and the coordinator;
+Odin takes native Linux work; Mjolnir can be dedicated to Windows parity.
+Use distinct source/build directories per branch and branch-specific guest
+artifacts when their inputs differ; do not redirect `CARGO_TARGET_DIR`
+around the fixture contract. CPU overprovision is acceptable when measured
+memory and disk permit it. Keep `fleet-lock` around heavy gates, VM tests
+and fleet mutations: separate directories do not isolate host-global test
+state. Schedule rather than bypass a held lock. If Odin needs the memory,
+record Qwen's prior service state and who will restore it before stopping
+it; the owning session restores that state at close. Check disk before
+large builds and ask the operator to free storage when needed. Physical
+console access and the shared Thunderbolt dock are attended resources;
+reserve them for W2/W3, disruptive network tests and factor touches.
 
-**House rules that bind every session.** The first session that pushes on an
-integration branch opens its PR as a DRAFT. Evidence is collected only after
-a CI-green push. Every background loop has a stated end and is confirmed
-stopped at the session's close. Each session's close fills the next
-kickoff's handoff slots.
+**Handoffs and gates.** The coordinator owns the canonical ignored kickoffs
+in the primary checkout's `.claude/`; builders write reports in their own
+worktrees and send head, PR, checks, unresolved rulings, evidence and next
+prerequisites back. They do not edit shared handoffs concurrently. A fresh
+worktree may not contain ignored kickoffs: the coordinator supplies the
+named kickoff and its current handoff before dispatch. Each kickoff carries
+its Warrant and the plan-template blocks. `scripts/gate.sh fast` is an
+inner loop; code builders run the full gate and the platform-specific
+lanes required by the `testing` skill before handoff. Evidence follows a
+CI-green push. Every background loop has a stated end and is confirmed
+stopped at close. The coordinator schedules the still-unassigned RELEASE
+batches and supplies their kickoffs before dispatch.
 
 ## Close texts
 
@@ -1032,8 +1171,8 @@ half), 0131, 0173 · T4: 0065, 0068 (the seat half), 0141, 0142, 0213 · T5:
 open: the separate-app lean holds, and the beta is a second app record, not a
 rename.
 
-The RELEASE items without a named session are scheduled by the session that
-plans wave 3 (a kickoff slot), in batches by subsystem: audit attribution
+The coordinator owns scheduling the RELEASE items without a named session,
+with reviewed kickoffs before dispatch, in batches by subsystem: audit attribution
 (0150, 0155, 0156), egress (0112, 0158), the SSH door (0129), refusal
 legibility (0214, beside F3's 0093), the sandbox lifecycle (0073, the
 ownership ruling in `gortyn/results/hermes-daily.md` first), the seccomp
