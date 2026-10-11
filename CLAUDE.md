@@ -362,6 +362,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Run `/code-review` and other review workflows from an **Opus 5** session
   unless the review is what the budget is for — workflow agents inherit the
   session model (129 security-review agents ran on Fable in 30 days).
+- **Explore model by task:** locate/list searches spawn Explore with `model:
+  haiku`, effort `high` (pinned); re-read what you act on, and treat its
+  "doesn't exist" and "only these" as unverified. Behaviour, analysis and
+  absence questions stay on the default model.
 - **PR review is on demand**: a maintainer comments `/review [delta]
   [effort] [model]`; the round before each push and the threads after it:
   `docs/build/review-process.md`. Offer effort/model options calibrated
