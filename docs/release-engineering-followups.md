@@ -773,20 +773,48 @@ links here rather than carrying the detail inline.
   Windows, so a re-rolled one is inert. Auto-MERGE stays off everywhere by
   posture — a lockfile diff gets human eyes. House rule: every `deny.toml`
   `[advisories]` ignore carries a written reason + revisit trigger — zero
-  unexplained entries. The 2026-08-07 backlog disposition: three lockfile-only
-  updates cleared RUSTSEC-2026-0194/0195 (quick-xml, via plist 1.10),
-  RUSTSEC-2026-0173 (proc-macro-error2, dropped via getset 0.1.7) and the
-  yanked spin 0.9.8; seven advisories are MASKED with reasons —
-  RUSTSEC-2024-0437 (protobuf 3.2.0, a REAL vulnerability riding the
-  invariant-pinned `libcontainer =0.6.0`; the youki bump security review is
-  the fix path and must re-run this disposition), RUSTSEC-2024-0436 (paste,
-  same pin), and the five rust-unic advisories
-  (RUSTSEC-2025-{0075,0080,0081,0098,0100}) riding tauri-utils' `urlpattern
-  ^0.3` (re-check at Tauri upgrades). **A mask is a pre-release loan, not a
-  disposition: before a tagged release, re-run the disposition and clear the
-  set — any mask that survives needs an explicit per-entry accepted-risk
-  decision, never a silent carry** (the cut-gated twin of this item is
+  unexplained entries. The 2026-08-07 backlog disposition cleared three
+  advisories by lockfile-only updates and masked seven; the 2026-08-07
+  `[graph].all-features` widening and gortyn/3.1 brought the set to 21.
+  **A mask is a pre-release loan, not a disposition: before a tagged
+  release, re-run the disposition and clear the set — any mask that
+  survives needs an explicit per-entry accepted-risk decision, never a
+  silent carry** (the cut-gated twin of this item is
   `docs/prds/v1.0/pre-1.0-release-readiness.md` §2 item 7).
+
+  **Re-disposition, 2026-10-12 (release-readiness T9), as built.** Measured
+  with cargo-deny 0.19.8 against advisory-db `57dcc0f2`; root and `ee/`.
+  `ee/` has no ignore list and no finding. Of the root's 21 masks, ten
+  were DROPPED (upstream withdrew the gtk-rs GTK3 advisories,
+  `withdrawn = "2026-08-14"`, advisory-db commit `b266fb89`, after the
+  gtk-rs repository was unarchived; gtk 0.18.2 is still locked), two were
+  FIXED by an in-req lockfile update (`wayland-scanner` 0.31.7 → 0.31.11
+  drops quick-xml 0.37.5), and nine survive as **proposed** accepted risks,
+  one row each below. Their `deny.toml` reasons match this table; change
+  both together. The **Ruling** column is the operator's; until it is
+  filled, nothing here is accepted. Three earlier reasons stated wrong
+  facts and were corrected: `paste` also enters through iroh, so the youki
+  bump does not clear it; rust-unic is a RUNTIME dependency of the app, not
+  build-only; and `proc-macro-error` enters through `glib-macros` and
+  `gtk3-macros`. Each fix path is costed in
+  [`future/0244`](future/0244-pre-release-dependency-refresh.md), and the
+  lockfiles no lane scans are
+  [`future/0240`](future/0240-the-advisories-lane-scans-two-of-nine-lockfiles.md).
+  The advisories lane itself has been off since 2026-10-01 (workflow
+  state `disabled_manually`; nothing recorded why). Its stale-mask warning,
+  which this posture relies on, fires only when it runs.
+
+  | ID | Crate | How it enters (`cargo tree -i <crate> --all-features --target all -e normal,build`) | Lands in | Exposure, and the check behind it | Fix path | Revisit | Ruling |
+  |---|---|---|---|---|---|---|---|
+  | RUSTSEC-2024-0437 (vulnerability) | protobuf 3.2.0 | `libcontainer =0.6.0` (direct, and via `rust-criu 0.4.0`) ← `proxenos-sandbox` | proxd, Linux only (`proxenos-sandbox/Cargo.toml`, `cfg(target_os = "linux")`) | Recursion in `CodedInputStream::skip_group`. Only libcontainer's `container_checkpoint.rs` parses protobuf (grep `protobuf\|rust_criu` in libcontainer-0.6.0/src: that file only), and no workspace crate calls `checkpoint` (grep `\.checkpoint\(\|CheckpointOptions\|rust_criu` in crates/ app/ ee/: 0 hits) | libcontainer 0.7.0 (rust-criu ^0.6.1 → protobuf =3.7.2, the patched release) | the youki bump review (0244) | pending |
+  | RUSTSEC-2024-0436 (unmaintained) | paste 1.0.15 | `netlink-packet-core 0.8.1` ← `libcontainer =0.6.0` AND ← iroh's `netwatch 0.19.3` | proc-macro: compile time only; Linux graph | No vulnerability; nothing of paste reaches a binary | none today: libcontainer 0.7.0 and iroh 1.3.0 both keep netlink-packet-core 0.8; 0.9.0 drops paste | both routes on netlink-packet-core ≥ 0.9 (0244) | pending |
+  | RUSTSEC-2025-0075, -0080, -0081, -0098, -0100 (unmaintained) | unic-char-range, unic-common, unic-char-property, unic-ucd-version, unic-ucd-ident 0.9.0 | `urlpattern 0.3.0` ← `tauri-utils 2.9.2` (a non-optional normal dep) ← `tauri` | the desktop app, every platform (`desktop` feature) | No vulnerability. Runtime, not build-only: tauri-utils' ACL (`src/acl/mod.rs`, `RemoteUrlPattern`) compiles the app's own capability remote-URL patterns and matches webview URLs | in-req: `cargo update -p tauri-utils` → 2.10.1 (urlpattern ^0.6); moves ~30 packages, so not taken in T9 | the Tauri refresh (0244) | pending (one answer may cover all five) |
+  | RUSTSEC-2024-0370 (unmaintained) | proc-macro-error 1.0.4 | `glib-macros 0.18.5` and `gtk3-macros 0.18.2` ← gtk-rs 0.18 ← wry/tauri | proc-macro: compile time only; Linux desktop app | No vulnerability; nothing of it reaches a binary | wry leaving gtk-rs 0.18 (glib-macros 0.19+ drops it) | Tauri upgrades (0244) | pending |
+  | RUSTSEC-2023-0071 (vulnerability) | rsa 0.9.10 | `ssh-key 0.6.7` (`rsa` feature) ← `proxenos-ssh-agent-broker` ← `proxenos-kernel` | proxd, every platform | Marvin is a timing channel in private-key operations. The broker only verifies (`hostkey.rs` `verify`); its `generators` feature (dev and fuzz only; `proxenos-kernel` takes the broker without it) makes Ed25519/ECDSA keys only; no RSA private key exists in proxd | none: no patched rsa (advisory-db `f246ae1a`, 2026-09-14) | the first patched rsa / ssh-key 0.7 (0244) | pending |
+
+  The PRD's "two real advisories" for the youki pair (release-readiness
+  §Decisions) is loose: RUSTSEC-2024-0437 is the vulnerability and
+  RUSTSEC-2024-0436 is unmaintained-only.
 - **Entitlement deployment rings: decide the pre-release / beta story before
   the granting lever gets automated.** Today there is one entitlement
   deployment, one house `comp` row, and no pipeline, so nothing is wrong. Going

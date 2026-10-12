@@ -104,31 +104,44 @@ unknown-git = "deny"
 # free here (this section never gates a PR) and makes the lane loud on it.
 yanked = "deny"
 ignore = [
-    # -- Stuck behind the libcontainer =0.6.0 invariant pin (CLAUDE.md
-    #    "Sandboxing"; a bump is a security review). Both entries clear at
-    #    that review, which MUST re-run this disposition.
-    { id = "RUSTSEC-2024-0437", reason = "protobuf 3.2.0 stack overflow on untrusted input; libcontainer 0.6.0 pins protobuf ==3.2.0 and libcontainer itself is invariant-pinned =0.6.0. Exposure: the parser sits on libcontainer's CRIU checkpoint integration, which Proxenos never invokes. Revisit: the libcontainer/youki bump security review." },
-    { id = "RUSTSEC-2024-0436", reason = "paste is archived (unmaintained, no vulnerability); 1.0.15 is its final release, reached via netlink-packet-core <- libcontainer =0.6.0. Revisit: the libcontainer/youki bump security review." },
+    # Every entry below is a PROPOSED accepted risk, operator ruling pending
+    # (release-readiness T9, 2026-10-12). The per-entry table, with the
+    # command behind each exposure claim, is in
+    # docs/release-engineering-followups.md (the advisory-posture item);
+    # keep the two in lockstep. Each entry's fix path is listed in
+    # docs/future/0244-pre-release-dependency-refresh.md.
+    #
+    # -- protobuf 3.2.0, behind the libcontainer =0.6.0 invariant pin
+    #    (invariants.md §Sandboxing; a bump is a security review). Linux only
+    #    (proxenos-sandbox takes libcontainer under cfg(target_os = "linux")).
+    { id = "RUSTSEC-2024-0437", reason = "Proposed accepted risk, operator ruling pending (T9, 2026-10-12). protobuf 3.2.0 uncontrolled recursion in CodedInputStream::skip_group (patched >=3.7.2), a vulnerability; libcontainer =0.6.0 pins protobuf ==3.2.0. Exposure: inside libcontainer only container_checkpoint.rs (CRIU via rust-criu) parses protobuf, and no Proxenos crate calls checkpoint. Fix: libcontainer 0.7.0 (rust-criu ^0.6.1 -> protobuf =3.7.2). Revisit: the libcontainer/youki bump review (future/0244)." },
+    # -- paste: two routes, both on the Linux graph, both through
+    #    netlink-packet-core 0.8.1. A proc-macro, so compile-time only.
+    { id = "RUSTSEC-2024-0436", reason = "Proposed accepted risk, operator ruling pending (T9, 2026-10-12). paste 1.0.15 is archived (unmaintained, no vulnerability); a proc-macro, compile-time only. Reached on Linux via netlink-packet-core 0.8.1 from libcontainer =0.6.0 AND from iroh's netwatch 0.19.3. netlink-packet-core 0.9.0 drops it, but libcontainer 0.7.0 and iroh 1.3.0 both still require the 0.8 line, so neither bump alone clears it. Revisit: both routes on netlink-packet-core >=0.9 (future/0244)." },
     # -- The rust-unic org is unmaintained wholesale (one announcement, five
-    #    advisories). Reached only via urlpattern 0.3 <- tauri-utils ^0.3 — a
-    #    build-dependency of proxenos-app (tauri-build) parsing no untrusted
-    #    input — and no fixed release exists inside tauri-utils' req
-    #    (`cargo update -p urlpattern` moves nothing). Revisit: Tauri
-    #    upgrades — check whether tauri-utils moved off urlpattern/rust-unic.
-    { id = "RUSTSEC-2025-0075", reason = "unic-char-range: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    { id = "RUSTSEC-2025-0080", reason = "unic-common: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    { id = "RUSTSEC-2025-0081", reason = "unic-char-property: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained (no vulnerability); desktop-feature-only via gtk3-macros — rides the GTK3 family above. Revisit at Tauri upgrades (GTK4 move)." },
+    #    advisories; no vulnerability). urlpattern 0.3 is a NON-optional
+    #    normal dependency of tauri-utils 2.9.2, which tauri links at runtime:
+    #    tauri-utils' ACL compiles the app's own capability remote-URL
+    #    patterns and matches webview URLs against them. All platforms,
+    #    `desktop` feature. An in-req fix exists and is deliberately NOT
+    #    taken in T9: `cargo update -p tauri-utils` -> 2.10.1 (urlpattern
+    #    ^0.6 on ICU, rust-version 1.90) removes all five but moves ~30
+    #    packages (syn 3, html5ever, icu_*, ctor 0.8 -> 1.0).
+    { id = "RUSTSEC-2025-0075", reason = "Proposed accepted risk, operator ruling pending (T9, 2026-10-12). unic-char-range: rust-unic unmaintained (no vulnerability); runtime dep of the desktop app via urlpattern 0.3 <- tauri-utils 2.9.2 (ACL remote-URL patterns from the app's own capability files). Fix: tauri-utils 2.10.1 (in-req, ~30-package move). Revisit: the Tauri refresh (future/0244)." },
+    { id = "RUSTSEC-2025-0080", reason = "Proposed accepted risk, operator ruling pending (T9, 2026-10-12). unic-common: rust-unic unmaintained (no vulnerability); runtime dep of the desktop app via urlpattern 0.3 <- tauri-utils 2.9.2 (ACL remote-URL patterns from the app's own capability files). Fix: tauri-utils 2.10.1 (in-req, ~30-package move). Revisit: the Tauri refresh (future/0244)." },
+    { id = "RUSTSEC-2025-0081", reason = "Proposed accepted risk, operator ruling pending (T9, 2026-10-12). unic-char-property: rust-unic unmaintained (no vulnerability); runtime dep of the desktop app via urlpattern 0.3 <- tauri-utils 2.9.2 (ACL remote-URL patterns from the app's own capability files). Fix: tauri-utils 2.10.1 (in-req, ~30-package move). Revisit: the Tauri refresh (future/0244)." },
+    { id = "RUSTSEC-2025-0098", reason = "Proposed accepted risk, operator ruling pending (T9, 2026-10-12). unic-ucd-version: rust-unic unmaintained (no vulnerability); runtime dep of the desktop app via urlpattern 0.3 <- tauri-utils 2.9.2 (ACL remote-URL patterns from the app's own capability files). Fix: tauri-utils 2.10.1 (in-req, ~30-package move). Revisit: the Tauri refresh (future/0244)." },
+    { id = "RUSTSEC-2025-0100", reason = "Proposed accepted risk, operator ruling pending (T9, 2026-10-12). unic-ucd-ident: rust-unic unmaintained (no vulnerability); runtime dep of the desktop app via urlpattern 0.3 <- tauri-utils 2.9.2 (ACL remote-URL patterns from the app's own capability files). Fix: tauri-utils 2.10.1 (in-req, ~30-package move). Revisit: the Tauri refresh (future/0244)." },
+    # -- proc-macro-error: a proc-macro dependency of the gtk-rs 0.18
+    #    macros that Tauri v2's Linux backend (wry) still uses.
+    { id = "RUSTSEC-2024-0370", reason = "Proposed accepted risk, operator ruling pending (T9, 2026-10-12). proc-macro-error 1.0.4 unmaintained (no vulnerability); a dependency of the proc-macros glib-macros 0.18.5 and gtk3-macros 0.18.2 (gtk-rs 0.18 via wry/tauri), so compile-time only, Linux desktop feature. Revisit: wry leaving gtk-rs 0.18 (Tauri upgrades, future/0244)." },
     # -- rsa 0.9 (Marvin) entered the shipped graph with gortyn/3.1's
     #    proxenos-ssh-agent-broker (ssh-key's `rsa` feature). The advisory is a
     #    timing side channel in PRIVATE-KEY operations (decryption, signing);
-    #    this crate performs public-key VERIFICATION only — a server host key's
-    #    signature over a session id — and no RSA private key ever exists in a
-    #    proxd process. No fixed release exists yet (upstream is migrating to
-    #    a constant-time implementation). Revisit: the first `rsa` release that
-    #    closes RUSTSEC-2023-0071, or ssh-key moving its `rsa` req past it
-    #    (cargo-deny warns when this ignore stops matching).
-    { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 Marvin timing side channel is in private-key operations; proxenos-ssh-agent-broker (via ssh-key) verifies host-key signatures only and holds no RSA private key. No fixed release exists. Revisit at the first constant-time rsa release / ssh-key req bump." },
+    #    the broker performs public-key VERIFICATION only (hostkey.rs
+    #    `verify`: a server host key's signature over a session id). Its
+    #    `generators` feature (dev/fuzz only; proxenos-kernel takes the
+    #    broker without it) makes Ed25519/ECDSA keys only, so no RSA private
+    #    key exists in a proxd process.
+    { id = "RUSTSEC-2023-0071", reason = "Proposed accepted risk, operator ruling pending (T9, 2026-10-12). rsa 0.9.10 Marvin timing side channel in private-key operations; no patched release exists (advisory-db f246ae1a, 2026-09-14: 0.9.10 and 0.10-rc unpatched). proxenos-ssh-agent-broker (via ssh-key) only verifies host-key signatures and holds no RSA private key. Revisit: the first patched rsa / ssh-key 0.7 (future/0244)." },
 ]
