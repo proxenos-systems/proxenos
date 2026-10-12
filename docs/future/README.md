@@ -458,7 +458,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0214](./0214-an-agent-learns-why-it-was-refused-only-when-its-repository-says-where-to-look.md)** An agent learns why it was refused only when its repository says where to look — Open · deferred-feature. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-08). A sandboxed agent can read the typed reason for a refused SSH sign in `/run/proxenos/agent-refusal`, but nothing it meets at the moment of failure tells it the file exists. An egress refusal has no reason at all on the agent's side: a bodiless 403 and no notice. In the gortyn/6.5 demo takes the agents found the reason because the staged repository's `AGENTS.md` and `CLAUDE.md` said where to look and not to retry. A released user's repository says neither. Internal beta testers can be told, so this gates RELEASE, not BETA.
 
-<!-- future/0215: unfiled -->
+**[0215](./0215-voucher.md)** Stale relay voucher — Open · defect · minor. R4b
 
 <!-- future/0216: unfiled -->
 
