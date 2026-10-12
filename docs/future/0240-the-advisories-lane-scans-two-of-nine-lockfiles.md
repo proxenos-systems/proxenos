@@ -17,10 +17,10 @@ Filed by release-readiness T9 (2026-10-12).
 
 `advisories.yml` runs `cargo deny check advisories` on the root and `ee/`
 workspaces. Nine `Cargo.lock` files are tracked. The other seven get no
-advisory check from any lane:
+cargo-deny check from any lane:
 
 - `ios/mesh-cert-ffi` ships in the iOS app. It is the one shipped graph the
-  lane misses.
+  lane misses (Dependabot alerts still reach it; see below).
 - `crates/proxenos-ssh-agent-broker/fuzz` and
   `crates/proxenos-sandbox/tests/fixtures/seccomp-probe` are test-only.
 - `spikes/context-delta` and `spikes/iroh-mesh` are spikes.
@@ -29,9 +29,18 @@ advisory check from any lane:
   load either manifest standalone (each believes it is in the root
   workspace).
 
-Dependabot covers part of this: `ee/`, the fuzz package and the
-seccomp-probe fixture get grouped security PRs. The iOS lock and the spikes
-are excluded (`docs/release-engineering-followups.md`, the advisory item).
+Dependabot covers part of this. Its ALERTS stay on for every directory
+(`.github/dependabot.yml:37-38`): `ios/mesh-cert-ffi`, both spikes and
+`third_party/*` sit in the no-PR entry, so an advisory in GitHub's
+advisory database against a crate in their locks does raise an alert
+(alerts #8 and #9, rustls GHSA-2mjx-qc3c-rqvc, were raised against
+`spikes/context-delta/Cargo.lock` and `spikes/iroh-mesh/Cargo.lock` on
+2026-10-07 and marked fixed on 2026-10-08). `ee/`, the fuzz package and the
+seccomp-probe fixture also get grouped security PRs. What no lane gives
+those locks is a cargo-deny run: none of its unmaintained or yanked
+findings, and no per-entry disposition. For the iOS lock, the one shipped
+graph here, the gap is those checks and the disposition, not detection of
+a vulnerability GitHub's database carries.
 
 ## One-off check (2026-10-12)
 
