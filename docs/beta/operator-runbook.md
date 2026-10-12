@@ -393,7 +393,7 @@ R4's runbook lays it out:
    naming them by hand:
 
    ```
-   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/dump_members <installed test-mesh snapshot.bin> > ~/rr-beta-artifacts/installed.json && jq '{epoch, member_count, revoked_device_uuids}' ~/rr-beta-artifacts/installed.json
+   ! install -d -m 0700 ~/rr-beta-artifacts && cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/dump_members <installed test-mesh snapshot.bin> > ~/rr-beta-artifacts/installed.json && jq '{epoch, member_count, revoked_device_uuids}' ~/rr-beta-artifacts/installed.json
    ```
 
    If `revoked_device_uuids` is not empty, stop: those carried certs need
@@ -426,13 +426,17 @@ Leaving LAN-only changes the test mesh's topology (`tools/fleet/test-mesh.md`
 §Topology). The seat-side config is `docs/beta/seat-config.toml`; W2 step 4
 installs it, with agora-beta's endpoint id in place of the all-zero
 placeholder. The seat parses the placeholder without complaint, but no
-coordinator answers to it, so check every seat's config before it starts:
+coordinator answers to it, so check every seat's config before it starts.
+The seats are remote; one line each, with that seat's state directory:
 
 ```
-! grep -c 'endpoint_id = "0000000000000000000000000000000000000000000000000000000000000000"' <seat state dir>/config.toml
+! ssh frigg.idealsolenoid.com "grep -c 'endpoint_id = \"0000000000000000000000000000000000000000000000000000000000000000\"' <frigg state dir>/config.toml"
+! ssh fulla.idealsolenoid.com "grep -c 'endpoint_id = \"0000000000000000000000000000000000000000000000000000000000000000\"' <fulla state dir>/config.toml"
+! ~/workspace/proxenos/tools/fleet/win-pwsh --host saga -c '(Select-String -SimpleMatch -Path C:\Users\proxenos\proxenos-seat\state\config.toml -Pattern "0000000000000000000000000000000000000000000000000000000000000000").Count'
 ```
 
-Expect `0`.
+Expect `0` from each. An error instead of a count means the path is wrong,
+not that the seat passed.
 
 **Undo:** don't install the snapshot. The seats keep the installed one. If
 it is already installed, the next ceremony composes `--lan-only` again.
