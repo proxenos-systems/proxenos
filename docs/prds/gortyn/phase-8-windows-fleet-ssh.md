@@ -7,8 +7,10 @@
 > milestones are gortyn/8.0–8.4 and **gortyn/8.5 is the close** — the review
 > gate, the real-fleet leg L3 and the minor bump; confirmed by the
 > release-readiness coordinator the same day) and **Q6** (mjolnir's grant
-> records: none at the house re-root W3; two standing records on the first
-> grant signing after 8.2/8.4 — answered as a Warrant, below). The remaining
+> records: none REQUIRED at the house re-root W3; two standing records on
+> the first grant signing after 8.2/8.4 — answered as a Warrant, below;
+> **Q6b**, ruled the same day: they ride W3's signing 2 if 8.0 has produced
+> the key before the manifest freeze). The remaining
 > questions stand on their defaults (§Open for the review) until the Fable
 > design review and the operator's Codex rounds, to CLEAR. Every mechanism
 > below is a HYPOTHESIS until built or measured; line anchors are to `main`
@@ -127,14 +129,17 @@ answered in full.
   `ssh-signing` record binds exists only after 8.0 (read 2026-10-12: the
   OpenSSH agent service is Stopped/Disabled, no key). Commitment: ceremony
   cost only (records are revoked by omission; ids are never reused).
-  Cheapest alternative, **chosen**: nothing for mjolnir on W3's signing 2;
-  the standing records get a DEDICATED small grant signing (one file
-  ceremony on the phone, the gortyn/6.5 `compose-29.sh` shape) scheduled
-  by the coordinator within ONE WEEK of 8.2 and 8.4 landing on the
-  integration branch — never the pre-2026-12-20 standing renewal, which
+  Cheapest alternative, **chosen**: W3 never WAITS for mjolnir; the
+  standing records ride W3's signing 2 only if 8.0 has produced the key
+  before the manifest freeze (Q6b, ruled 2026-10-12), else they get a
+  DEDICATED small grant signing (one file ceremony on the phone, the
+  gortyn/6.5 `compose-29.sh` shape) scheduled by the coordinator within ONE
+  WEEK of 8.2 and 8.4 landing on the integration branch — never the
+  pre-2026-12-20 standing renewal, which
   would push the close and so the first release (REL-7) into mid-December
   (operator, 2026-10-12: "we need this sorted out within a week or two").
-  The W3 re-root runbook's §7 step 2 therefore reads "none at W3" (that
+  The W3 re-root runbook's §7 step 2 therefore reads "none required at W3"
+  (the fold-in when the key exists, Q6b; that
   runbook is release-readiness R4's, not on `main` at `d3fedc74` — the
   phase-1 transition runbook's §7 is a different step; review Q-3).
 - **Mechanism serving no goal: `future/0154`'s sleep-excluding clock.** If
@@ -227,7 +232,8 @@ kickoff's question number is in brackets.
    name; bound by `Listener::bind_pipe_scoped` with the daemon user's SID +
    `LocalSystem` (the R39 SDDL, `D:P(A;;FA;;;SY)(A;;FA;;;<own-sid>)`),
    attributed by `peer::read_named_pipe_client`; accepted through the
-   existing `Listener`, so no new `unsafe` anywhere. The first instance is
+   existing `Listener`, so no new `unsafe` for the door (decision 4's
+   server check is the phase's one block). The first instance is
    created `FILE_FLAG_FIRST_PIPE_INSTANCE` already (`listener.rs:114-120`),
    so a squatted name fails the bind; a failed twin bind REFUSES STARTUP
    like the Unix door's `AddrInUse` (`host_door.rs:474-480`), never a seat
@@ -282,9 +288,10 @@ kickoff's question number is in brackets.
     `ProxyCommand proxenos-ssh dial <uuid>.mesh` so `tools/fleet/win-pwsh`
     keeps working. Nothing in proxd changes for it. A LAN firewall exception
     for thor is rejected: it is the listener the gate exists to remove.
-11. **Mjolnir's records are STANDING, never an allowance, and ride the
-    first grant signing after 8.2/8.4 — none at W3 [Q6, RULED
-    2026-10-12 as a Warrant].** The records: (a) `ssh-signing`, seat =
+11. **Mjolnir's records are STANDING, never an allowance; none are
+    REQUIRED at W3 [Q6, RULED 2026-10-12 as a Warrant] — they ride W3's
+    signing 2 if 8.0 has the key by the manifest freeze, else the dedicated
+    signing after 8.2/8.4 [Q6b, RULED the same day].** The records: (a) `ssh-signing`, seat =
     mjolnir, key = the phase-8 key's fingerprint, peer requester = mac-dev
     (odin-dev if the operator wants a second dialer), user `git`, GitHub's
     three host keys, kind `userauth`, no budget, a window ending with the
@@ -299,14 +306,15 @@ kickoff's question number is in brackets.
     successor — and the phone's human-in-loop copy ("today: Touch ID at this
     seat") would misdescribe the seat. Standing records render the existing
     ADDED card: no copy edit on any build. The W3 re-root runbook's §7
-    step 2 (R4's document) reads "none at W3"; W3 never waits on this
-    phase. **The carrier is a
+    step 2 (R4's document) reads "none required at W3"; W3 never waits on
+    this phase. **The carrier is a
     dedicated signing within one week of 8.2 + 8.4** (the Warrant above);
     8.5 is scheduled against that signing, not against the December
-    renewal. Option for the operator (Q6b): if 8.0 has produced the key
-    before W3's manifest freeze, folding the records into signing 2 is
-    cheaper still and the ruling does not forbid it — it says W3 does not
-    WAIT for them.
+    renewal. **Q6b, RULED 2026-10-12:** if 8.0 has produced the key before
+    W3's manifest freeze, the three records ride signing 2 instead — the
+    "none at W3" ruling says W3 does not WAIT for them, not that W3 may not
+    carry them; the key's fingerprint goes to the coordinator the day it
+    exists (§Open).
 12. **The ship gate is a code-complete Fable security review of 8.1–8.4
     before 8.5 serves a real key to a peer** (gortyn/phase-6's 6.4b/6.4c
     precedent): a new platform serving signatures and a new named-pipe trust
@@ -366,7 +374,7 @@ The hard constraint: the successor phase lands WITHOUT changing anything
 | Config | no new key | no new key (`serve_agent` + the mount directive already exist) | no new key (`SshDial` already exists) | `[approval]` keys already exist; a Windows runner resolves beside proxd |
 | Audit / reasons | none new | none new | none new | none new (the four local-only reasons exist); factor VALUES append (`yubikey_piv` on Windows, `windows_hello` only on H0 GO) |
 | Phone | the existing ADDED card | — | — | the `GrantDiff.swift` tripwire forces the copy for a new factor kind |
-| `unsafe` | none | none expected (HvSocket bind exists in `proxenos-hcs`) | none | ACL reads → `proxenos-ipc` |
+| `unsafe` | one block in `proxenos-ipc` (decision 4's server check, P8-7a) | none expected (HvSocket bind exists in `proxenos-hcs`) | none | ACL reads → `proxenos-ipc` |
 | Session | the seat runs in the interactive session (8.0 G2) | helper-mediated if a per-user bind fails [Q4] | — | the prompt in the interactive session, never session 0 |
 
 Nothing in the walk needs a changed wire, key, record or verdict path. The one
@@ -411,9 +419,9 @@ states as a limitation.
 | Milestone | Size | Scope | Gates / items |
 |---|---|---|---|
 | **8.0 mjolnir bring-up** | S, attended ½ day | cargo-nextest; the seat's session; the OpenSSH `ssh-agent` service Automatic + the phase-8 key; 0082's second local account and the pipe-open refusal; 0154 measured; the 8.4 before-state recorded; the Defender decision | G1–G5 below; P8-1…P8-5; `M8.0.jsonl` (clause 1) |
-| **8.1 the named-pipe upstream client** | M, inert | the `agent` split; `Upstream`; the bounded `ERROR_PIPE_BUSY` retry; the probe and diagnostic on a pipe path; the pipe-server rig; the key's pipe value | P8-6…P8-11; saga green; one live probe on mjolnir; `M8.1.jsonl` |
+| **8.1 the named-pipe upstream client** | M, inert | the `agent` split; `Upstream`; the bounded `ERROR_PIPE_BUSY` retry; the probe and diagnostic on a pipe path; the upstream server check (P8-7a); the pipe-server rig; the key's pipe value | P8-6…P8-11; saga green; one live probe on mjolnir; `M8.1.jsonl` |
 | **8.2 serve `proxenos/agent/1` on Windows** | M, live behind `serve_agent` | the table flip; `mesh_agent` on Windows; the serve site; the live-requester WARN | P8-12…P8-16; saga green; live: the ALPN offered, a peer refused `no_matching_grant`; `M8.2.jsonl` |
-| **8.3 the host pipe door + `enable --identity-agent`** | M, live behind `ssh_agent_forward_seat` | the twin's name; the SDDL bind + attribution; the forward-seat flip; the Windows `enable` path (existence check, measured form, flip text) | P8-17…P8-22; saga green; live: stock `ssh` lists keys through the door, a refused request puts zero frames on the wire; `M8.3.jsonl` |
+| **8.3 the host pipe door + `enable --identity-agent`** | M, live behind `ssh_agent_forward_seat` | the twin's name; the SDDL bind + attribution; the forward-seat flip; the Windows `enable` path (existence check, measured form, flip text) | P8-17…P8-22; saga green; live: stock `ssh-add -l` through the door reaches the peer (its answer as it stands, P8-22), a refused request puts zero frames on the wire; `M8.3.jsonl` |
 | **8.4 the :22 carve-out** | M, OP (admin edit, attended) | Windows defaults; `serve_ssh` on mjolnir; the runbook's Windows section + the dead-man twin; the scanner's Windows leg; the alias flip; the flip itself | P8-23…P8-27; the gate scan passes with mjolnir classified; `M8.4.jsonl` |
 | **8.5 review gate → L3 → close** | M, attended | the code-complete security review (8.1–8.4); the records minted (decision 11); L3 on the real fleet; the next minor; the as-built texts | P8-28…P8-30; `phase-8-code-security-review.md`; `M8.5.jsonl` + `M8.5-real-fleet.md`; `tools/release/verify-close.sh <version>` exits 0 |
 
@@ -511,10 +519,12 @@ append. Every "Pin" is an intent; its shape is the build session's.
   safe fn over one `// SAFETY:` block, pure where it can be (the
   SID-comparison half takes the SIDs as values and is table-tested on every
   lane). Pin: the rig's pipe server is the test's own SID → admitted; the
-  comparison fn with a foreign SID → refused; a splice that skips the check
-  before the first frame turns the rig's "no frame reached the squatter"
-  assertion red (a counting server under a different name stands in for
-  the squatter, since a rig cannot run as another account).
+  comparison fn with a foreign SID → refused; and because a rig cannot run
+  a server as another account, the dial takes its admitted set as a VALUE:
+  the rig hands it a set that excludes the test's own SID, so its counting
+  pipe server stands in for the squatter and must count zero frames — a
+  splice that skips the check before the first frame turns that assertion
+  red (the `discriminate` suite).
 - **P8-8 `ERROR_PIPE_BUSY` is bounded.** Retried with a short sleep only
   until `UPSTREAM_PROBE_DEADLINE`; past it the probe reports unreachable
   and a request answers `upstream_unavailable`. Pin: a rig with one busy
@@ -663,15 +673,19 @@ The clause each record earns (`docs/plan-template.md` §Evidence; a record
 for a claim the gate already expresses is transcription):
 - **8.0 → clause 1** (facts no test can state: the seat's session, the
   agent service, 0082's refusal, 0154's measurement, the before-state).
-- **8.1 → clause 1** for the one live probe; the rig tests are the gate.
+- **8.1 → clause 1** for the one live probe; **clause 3** for its two
+  splices (the unbounded retry, P8-8; the skipped server check, P8-7a)
+  observed through the `discriminate` suite; the rig tests are the gate.
 - **8.2, 8.3 → clause 1** for the live checks; **clause 3** for the
-  splices (the unbounded-retry splice, the connecting existence check, the
-  Windows arm restored) observed through the `discriminate` suite; the
-  table flips are gate-expressed — no record.
+  splices (the connecting existence check, the Windows arm restored)
+  observed through the `discriminate` suite; the table flips are
+  gate-expressed — no record.
 - **8.4 → clause 1** (the flip and the gate scan, attended; the scanner's
   self-test is gate-expressed).
-- **8.5 → clause 1** (L3) + **clause 4** (the dedicated grant signing that
-  carries decision 11's records, its own `M8-fleet-ops.md`).
+- **8.5 → clause 1** (L3) + **clause 4** (the grant signing that carries
+  decision 11's records — W3's signing 2 or the dedicated one, Q6b — its
+  own `M8-fleet-ops.md`, which names W3's record when signing 2 carried
+  them).
 - A measured correction of a stated fact (the `IdentityAgent` form, the
   existence-check primitive, the busy-pipe behaviour, 0154) classifies every
   prose-sweep hit, dated in this PRD.
@@ -869,7 +883,8 @@ Warrant). The rest, with their defaults:
   the pipe's server (decision 4: measured; `SECURITY_IDENTIFICATION` is
   tokio's default, the inbox agent may need `SECURITY_IMPERSONATION`); who
   can hold the name `\\.\pipe\openssh-ssh-agent` when the service is down
-  (any local account) and what proxd does before its first frame (Q-1);
+  (any local account) and what proxd does before its first frame (P8-7a,
+  the server check — ruled);
   the busy-pipe retry bound; a pipe that answers but never completes a
   frame (the read deadline is the door's, as on Unix); pipe-path parsing
   (`\\.\pipe\` vs `\\?\pipe\`, case, trailing bytes); `refuse_upstream_if_door`'s
@@ -903,10 +918,10 @@ Warrant). The rest, with their defaults:
   Stopped/Disabled on mjolnir today) or `\\.\pipe\proxenos-agent` while
   proxd is down; the daemon's own binds refuse a squatted name (decision
   7), but as a CLIENT proxd would connect to a squatter of the upstream
-  name and hand it a token at the measured level (decision 4) — review
-  Q-1. Mitigations in hand: the service Automatic from boot (G2), the
-  first-instance bind, startup refusal; the owner check before the first
-  frame is the question.
+  name and hand it a token at the measured level (decision 4). Mitigations:
+  the service Automatic from boot (G2), the first-instance bind, startup
+  refusal, and the server check before the first frame (P8-7a; review Q-1,
+  ruled 2026-10-12).
 - **8.4 cuts the remote path** (`win-pwsh` is LAN `:22`); decision 10 flips
   the alias first and the console is the rollback. A failed flip strands
   nothing: the dead-man restores.
@@ -915,7 +930,8 @@ Warrant). The rest, with their defaults:
   it would push the first release to mid-December. Mitigation: the
   coordinator schedules the signing within one week of 8.2 + 8.4 landing
   (one file ceremony, ~20 minutes at the phone); the 8.5 kickoff names the
-  date as a HANDOFF SLOT; Q6b keeps the W3 fold-in open.
+  date as a HANDOFF SLOT; Q6b (ruled) takes the W3 fold-in when 8.0 has the
+  key by the manifest freeze.
 - **Defender on mjolnir** (no exclusions; tamper protection on): fresh test
   binaries pay saga's measured first-launch cost; 8.0 decides.
 - **`main.rs` overlap** with gortyn/phase-7 and T9: small; merges, never
@@ -963,7 +979,7 @@ estimate on production code and 3× on tests):
 
 | Milestone | `crates/` prod | `crates/` test | docs / tools |
 |---|---|---|---|
-| 8.1 | ~250–350 (the split, the enum, the retry, the parse) | ~300–450 (the rig, the tables) | ~60 |
+| 8.1 | ~250–350 (the split, the enum, the retry, the parse) + ~60–100 (the server check, P8-7a) | ~300–450 (the rig, the tables) | ~60 |
 | 8.2 | ~40–80 | ~100–150 (retargeted pins, a Windows daemon test) | ~40 |
 | 8.3 | ~250–400 (the twin, the bind, `enable`'s Windows path) | ~300–400 | ~80 |
 | 8.4 | ~80–120 (defaults, the known_hosts pair) | ~80–120 | runbook ~250, scanner ~100 |
@@ -974,8 +990,9 @@ each (Opus 5.5, saga the lane, one mjolnir check each, remote); 8.4
 attended (the flip); 8.5 attended (the records' signing, L3). Plus the Fable
 security review and this PRD's design review. Waves per the umbrella: 8.0
 → 8.1 (wave 2); 8.2 + 8.4's docs (wave 3); 8.3 → the review (wave 4); the
-dedicated signing within a week of 8.2 + 8.4; 8.5 right after it. The
-schedule is bounded by the build, never by the December renewal.
+dedicated signing within a week of 8.2 + 8.4 (or W3's signing 2, Q6b);
+8.5 right after it. The schedule is bounded by the build, never by the
+December renewal.
 
 ## Terminal artifacts
 
@@ -1170,6 +1187,85 @@ decision is the operator's; the `windows_hello` / H0 text is untouched.
 
 Verdict after the rulings: pending round 2 (the delta pass over the
 round-1 fixes and these edits).
+
+### Fable design review, round 2 — 2026-10-12 (the delta: the round-1 fixes and the operator's rulings, against HEAD)
+
+**Verdict: CLEAR.** Scope: (1) each round-1 fix F-1..F-15 against the
+text — all fifteen landed as the round-1 record describes and read
+consistently; (2) the rulings' application — decision 4, P8-7a, decision
+14, the thesis line, the two new invariants-delta bullets, P8-22 against
+P8-29's criterion (3), Q6b in §Open and the umbrella's §T6 — each present
+and consistent, and the delta's two targets exist (`mesh.md` §The HOST
+agent door's `enable --identity-agent` bullet; the `invariants.md` §grant
+plane key-holding bullet's upstream paragraph, "the key record gates the
+upstream"); (3) an end-to-end read. The round-1 fixes' anchors not in the
+round-1 read list were read at `d3fedc74`: `mesh_agent.rs:789-823`,
+`peer.rs:237-262` + `:266-270`, `listener.rs:114-120` + `:803` +
+`:808-823`, `agent/host_door.rs:474-480`, `tests/integration/host_door_e2e.rs:121-129`,
+`verify.rs:25-33`, `audit_events.proto:856-858`, `enable.rs:509`,
+`config.rs:376-379`, `main.rs:1870-1871` — all TRUE as cited (the two
+`host_door*` files sit under `agent/` and `tests/integration/`; the bare
+names are kept, as the round-1 record used them). What the rulings left
+behind were pre-ruling phrasings in places the rulings commit did not
+touch, one pin that could not be observed as written, and two umbrella
+lines outside §T6 — fixed in place:
+
+1. **D-1** — the Status header's Q6 line still read "none at W3" with no
+   fold-in; it now says "none REQUIRED" and names Q6b.
+2. **D-2** — the Warrant's chosen alternative still read "nothing for
+   mjolnir on W3's signing 2", contradicting Q6b; now: W3 never WAITS, the
+   records ride signing 2 iff the key exists by the freeze, else the
+   dedicated signing. Its runbook line reads "none required at W3".
+3. **D-3** — decision 7's "no new `unsafe` anywhere" contradicted decision
+   4/14 after Q-1; now "no new `unsafe` for the door".
+4. **D-4** — decision 11's headline ("ride the first grant signing after
+   8.2/8.4 — none at W3") and its tail ("Option for the operator (Q6b)")
+   predated the ruling; both now state Q6b as RULED, and the headline no
+   longer fixes the carrier after 8.2/8.4.
+5. **D-5** — §Additivity's `unsafe` row said "none" for this phase; now the
+   one `proxenos-ipc` block.
+6. **D-6** — the milestone table: 8.1's scope did not name the server
+   check (P8-7a sits inside its P8-6…P8-11 range); 8.3's live column still
+   said "stock `ssh` lists keys through the door", the pre-Q-4 P8-22; both
+   aligned.
+7. **D-7** — P8-7a's third pin was not observable as written: a counting
+   server the rig runs is the test's OWN SID, which the check ADMITS, so
+   "no frame reached the squatter" could never go red. The pin now says
+   how: the dial takes its admitted set as a value and the rig hands it one
+   that excludes its own SID; the splice that skips the check turns the
+   zero-frame assertion red.
+8. **D-8** — the evidence plan put 8.1's unbounded-retry splice under
+   8.2/8.3 and had no clause for the new P8-7a splice; 8.1 now carries
+   clause 3 for both. 8.5's clause 4 named only the dedicated signing; it
+   now names either carrier (Q6b).
+9. **D-9** — §Codex review focus cited "(Q-1)" as open; now P8-7a, ruled.
+10. **D-10** — §Risks: the pipe-namespace bullet ended "the owner check …
+    is the question" and the signing bullet said "Q6b keeps the fold-in
+    open"; both now state the rulings.
+11. **D-11** — §Size: 8.1's prod estimate gains Q-1's own ~60–100 lines;
+    the waves line names W3's signing 2 as the alternative carrier.
+12. **D-12** — the umbrella README, OUTSIDE §T6 (§The re-root, and the
+    W3 session's "Signing 2" line), still said signing 2 "carries the
+    gortyn/phase-8 key-holding allowance" — an allowance decision 11
+    rejects and a certainty Q6/Q6b make conditional; both lines now say
+    "standing records, iff 8.0 has the key by the manifest freeze".
+
+**Notes (no action):**
+- **N-1** — P8-7a offers `GetNamedPipeServerProcessId` → the process's
+  token user as one of two candidates; `peer.rs:264` records why the
+  daemon's OWN attribution avoids a PID → `OpenProcess` → token walk (PID
+  reuse). 8.1's measurement of "which NPFS answers for a client handle"
+  should weigh the handle-owner candidate for the same reason; the PRD
+  already leaves the choice to the measurement.
+- **N-2** — the Status header says "two standing records" (mjolnir's (a)
+  and (b)) while §Open's Q6b says "decision 11's three records" ((c) is a
+  requester added to a mac-dev record); not a contradiction — (c) rides
+  the same signing — left as is.
+- **N-3** — the round-1 record's "the thesis's 'no new `unsafe`' stands
+  pending Q-1" is the dated round-1 text and stays; the thesis itself is
+  amended.
+- **N-4** — the "Verdict after the rulings: pending round 2" line above is
+  the rulings' dated record; this section is the round it awaited.
 
 ## References
 

@@ -87,8 +87,10 @@ root (a fresh phone signs epoch 1 and refuses any request whose installed
 epoch is at or above it, `CeremonyEngine.swift:322-337`, so the composer
 needs a new-root path — R4), then a first grant set under the new root with
 new grant ids (a genesis epoch carries no grants). The grant signing
-re-issues the standing grants and carries the gortyn/phase-8 key-holding
-allowance. The gortyn/phase-7 YubiKey allowance waits for a later grant
+re-issues the standing grants and — only if gortyn/8.0 has produced
+mjolnir's key before the manifest freeze (Q6b, §T6) — gortyn/phase-8's
+STANDING records for mjolnir (never an allowance; otherwise they take a
+dedicated signing after 8.2 + 8.4). The gortyn/phase-7 YubiKey allowance waits for a later grant
 signing: W3's phone build cannot carry gortyn/phase-7's copy edit, which
 reaches `main` in wave 4, after W3, and without it the phone's
 human-in-the-loop row reads "today: Touch ID at this seat", which would
@@ -648,7 +650,8 @@ New root; its words and hash recorded. AGENT on the production box:
 composes the genesis epoch (R4's new-root path) for every running member,
 **mjolnir included**; the phone approves after the words are checked at each
 seat. **Signing 2:** the first grant set under the new root, new grant ids: the
-re-issued standing grants (K_U) and the gortyn/phase-8 key-holding allowance;
+re-issued standing grants (K_U) and, if gortyn/8.0 has mjolnir's key by
+the manifest freeze (§T6, Q6b), gortyn/phase-8's standing records;
 the gortyn/phase-7 YubiKey allowance waits for a later grant signing (§The
 re-root). Verify **both signed artifacts offline before installing either
 on an enforced seat**; the grant subjects and targets use the new ids.
