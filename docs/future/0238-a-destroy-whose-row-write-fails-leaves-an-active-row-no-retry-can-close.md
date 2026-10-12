@@ -62,3 +62,13 @@ The remaining defect even with Option A: a retried `destroy()` on an
 entry-less ACTIVE row still returns `Ok(())` with no `sandbox.destroyed`. A
 candidate fix: the no-entry arm reads the row and returns `Err` while it is
 ACTIVE, instead of assuming that "no entry" means "closed".
+
+## Pinned as it stands
+
+`native_linux::tests::a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it`
+and `firecracker::tests::a_failed_row_write_after_an_observed_vmm_death_says_so`
+inject the fault with a SQLite trigger that aborts every `UPDATE` of
+`sandboxes`. Each asserts the distinct error, one ERROR, and an ACTIVE row
+with no entry. Each also asserts the residual this item wants removed: a
+retried close reads "no entry" and closes nothing. Option A turns that
+residual assertion red, deliberately.

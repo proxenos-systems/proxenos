@@ -1023,6 +1023,11 @@ impl NativeLinuxBackend {
     ///   active entry, cgroup and state dir are retained, so a retry is
     ///   the ordinary call. Returns `Err(SandboxError::Backend)`.
     ///
+    /// A fourth `Err`: the close claimed the row and released everything but
+    /// the terminal-row write failed — the row stays ACTIVE with no entry, a
+    /// retried destroy reads "no entry" and returns `Ok(())` without closing
+    /// it, and the next start's reconcile orphans it (future/0238).
+    ///
     /// Coordinates with the supervisor via `gate.cleanup_in_progress`
     /// (held throughout) and claims `destroy_owns_cleanup` AFTER the
     /// observation, never before the kill.
@@ -1080,7 +1085,12 @@ impl NativeLinuxBackend {
     /// `ExitGate`, stop, OBSERVE, and only then claim the row, release the
     /// host-side state and write the terminal reason. `Ok(true)` = this call
     /// closed the row; `Ok(false)` = there was no entry (the supervisor or an
-    /// earlier call closed it); `Err` = Unconfirmed, nothing recorded.
+    /// earlier call closed it). `Err` is one of two shapes:
+    /// - **Unconfirmed** — nothing claimed or released, the row ACTIVE with
+    ///   its entry; a retry is the ordinary call;
+    /// - **claimed, released, row write failed** — the row stays ACTIVE with
+    ///   NO entry, so a retry reads "no entry" and cannot close it; the next
+    ///   start's reconcile does (future/0238).
     async fn close_with_stop<F, Fut>(
         &self,
         sandbox_id: SandboxId,
@@ -1186,27 +1196,13 @@ impl NativeLinuxBackend {
             "stopped"
         };
         let when = OffsetDateTime::now_utc();
-        if let Err(e) = self
-            .store
+        // The row is claimed and everything is released, so a retry finds no
+        // entry and cannot close it (future/0238): say so rather than invite
+        // one. The next start's reconcile orphans it.
+        self.store
             .mark_sandbox_terminated(sandbox_id, when, terminal)
             .await
-        {
-            // The row is claimed and everything is released, so a retry finds
-            // no entry and cannot close it (future/0238): say so rather than
-            // invite one. The next start's reconcile orphans it.
-            tracing::error!(
-                sandbox_id = %sandbox_id,
-                state,
-                error = %e,
-                "sandbox released, but its terminal row write failed; the row stays ACTIVE \
-                 until the next daemon start's reconcile orphans it — a retried destroy will \
-                 not close it (future/0238)"
-            );
-            return Err(SandboxError::Backend(format!(
-                "sandbox {sandbox_id} is {state} but its terminal row could not be written \
-                 ({e}); the next daemon start's reconcile closes it"
-            )));
-        }
+            .map_err(|e| super::row_write_failed(sandbox_id, state, e))?;
         Ok(true)
     }
 
@@ -3693,9 +3689,10 @@ mod tests {
     }
 
     /// The stop evidence shapes that do NOT observe the init dead, with the
-    /// reason the exit observed after them records (#607 R3): only an attempt
-    /// that DELIVERED a signal (the kill returned Ok) makes it the wall
-    /// clock's; one whose kill failed or addressed nothing leaves `Graceful`.
+    /// reason the exit observed after them records (#607 R3, delta D1): an
+    /// attempt whose kill call RAN (Ok, or an `Err` that may have signalled
+    /// part of the cgroup) makes it the wall clock's; only one that addressed
+    /// nothing leaves `Graceful`.
     fn unconfirmed_stops() -> [(&'static str, StopEvidence, TerminationReason); 4] {
         [
             (
@@ -3705,7 +3702,7 @@ mod tests {
                     kill: Some(Err("EPERM".into())),
                     init_dead: Ok(false),
                 },
-                TerminationReason::Graceful,
+                TerminationReason::WallClockExceeded,
             ),
             (
                 "a live init at the bound",
@@ -3728,7 +3725,7 @@ mod tests {
                     kill: Some(Err("Too many open files".into())),
                     init_dead: Err("Too many open files (os error 24)".into()),
                 },
-                TerminationReason::Graceful,
+                TerminationReason::WallClockExceeded,
             ),
         ]
     }
@@ -3737,8 +3734,9 @@ mod tests {
     /// releases nothing — the row stays ACTIVE and the entry, the listeners,
     /// the control dir, the egress policy and the pidfd observer all survive —
     /// and the exit the pidfd later observes closes the row ONCE: as
-    /// `WallClockExceeded` when the attempt delivered a signal, else
-    /// `Graceful` (#607 R3 — the mirror of the pin below).
+    /// `WallClockExceeded` when the attempt issued a signal (its kill call
+    /// ran, even with an `Err`), else `Graceful` (#607 R3 + delta D1 — the
+    /// mirror of the pin below).
     ///
     /// Pre-fix, `handle_wall_clock` ignored the kill's result and its second
     /// wait, deleted the state and recorded `WallClockExceeded` for an init
@@ -4154,6 +4152,64 @@ mod tests {
         );
     }
 
+    /// #607 delta D2 / future/0238: a terminal-row write that fails AFTER the
+    /// close observed the stop and claimed the row returns the distinct error
+    /// ("stopped but its terminal row could not be written", never
+    /// "unconfirmed"), logs one ERROR, and leaves the row ACTIVE with no entry
+    /// — and a retried destroy then returns `Ok(())` without closing it (the
+    /// 0238 residual, pinned as it stands). Also no `sandbox.destroyed`.
+    ///
+    /// Discrimination: with the `row_write_failed` mapping replaced by the
+    /// bare `?`, the error is the store's own text and no ERROR is logged.
+    #[tokio::test]
+    async fn a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it() {
+        let (backend, _tmp, store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        crate::test_support::refuse_sandbox_row_updates(backend.store.pool_for_test()).await;
+
+        use tracing::instrument::WithSubscriber as _;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let err = backend
+            .destroy_with_stop(pass, sandbox_id, "op".into(), |_, _, _| {
+                std::future::ready(container_kill_observed(true))
+            })
+            .with_subscriber(events.clone())
+            .await
+            .expect_err("the row write was refused");
+        let errors: Vec<String> = events
+            .fields_for(tracing::Level::ERROR, &sandbox_id.to_string())
+            .into_iter()
+            .filter_map(|f| f.get("message").cloned())
+            .collect();
+        assert!(
+            err.to_string()
+                .contains("is stopped but its terminal row could not be written"),
+            "{err}"
+        );
+        assert!(!err.to_string().contains("unconfirmed"), "{err}");
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|m| m.contains("terminal row write failed"))
+                .count(),
+            1,
+            "one ERROR: {errors:?}"
+        );
+        assert_eq!(row_reason(&backend, sandbox_id).await, None, "row ACTIVE");
+        assert!(!backend.active.read().await.contains_key(&sandbox_id));
+
+        let retry = second_pass(&store, backend.audit.clone(), session, cap).await;
+        backend
+            .destroy(retry, sandbox_id, "op".into())
+            .await
+            .expect("future/0238 residual: the no-entry arm returns Ok(())");
+        assert_eq!(row_reason(&backend, sandbox_id).await, None);
+        assert!(terminal_event_kinds(&backend).await.is_empty());
+    }
+
     /// #607 review: the SIGTERM grace runs only when a SIGTERM was sent. With
     /// the libcontainer state gone nothing is signalled, and an attempt holds
     /// the `ExitGate` — a state-absent sandbox retried at the cap must not
@@ -4177,7 +4233,7 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(evidence.target, KillTarget::Unprovable, "{evidence:?}");
-        assert!(!attempt.sigterm_sent, "no state, so no SIGTERM");
+        assert!(!attempt.sigterm_issued, "no state, so no SIGTERM");
         assert!(
             took < std::time::Duration::from_secs(2),
             "no SIGTERM was sent, so no grace: took {took:?}"

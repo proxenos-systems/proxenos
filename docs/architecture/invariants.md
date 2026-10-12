@@ -1257,7 +1257,9 @@ See also `docs/architecture/sandboxing.md`,
   is released, so the error says what the row was claimed on ("stopped", or
   "orphaned … no stop issued", "but its terminal row could not be written";
   one ERROR), the row stays ACTIVE until the next start's reconcile orphans it,
-  and a retry cannot close it (`future/0238`; native Linux and Firecracker). The
+  and a retry cannot close it (`future/0238`; native Linux and Firecracker;
+  pinned by `a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it`
+  and `a_failed_row_write_after_an_observed_vmm_death_says_so`). The
   other three backends consult their stop the same way (Windows `shutdown_uvm`,
   macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an error from
   the stop observation claims nothing and leaves the entry, the supervisor and
@@ -1296,11 +1298,11 @@ See also `docs/architecture/sandboxing.md`,
   logs one WARN (id, pid, attempt, next delay, evidence), releases the gate and
   retries after 10 s, doubling to a 300 s cap, without limit until a death is
   observed or `destroy()` claims; each attempt holds the gate for at most 10 s.
-  An exit the pidfd observes after an attempt that delivered a signal (a
-  SIGTERM, or a kill call that returned Ok — the destroy hint's own test)
-  records `WallClockExceeded` (OOM evidence still first; it outranks the destroy
-  hint); attempts that delivered nothing leave the reason to the destroy hint or
-  `Graceful`. The SIGTERM's 5 s grace runs only when one was attempted (the
+  An exit the pidfd observes after an attempt that issued a signal (a SIGTERM
+  or kill call that ran, even if it errored partway) records `WallClockExceeded`
+  (OOM evidence still first; it outranks the destroy hint, whose own test stays
+  "a kill call returned Ok"); attempts that issued nothing (nothing addressable)
+  leave the reason to the destroy hint or `Graceful`. The SIGTERM's 5 s grace runs only when one was attempted (the
   libcontainer state loaded). A `destroy()`
   between attempts owns the row as above and the supervisor's later observation
   is the silent loser: one terminal writer throughout. Two residuals stay Open in

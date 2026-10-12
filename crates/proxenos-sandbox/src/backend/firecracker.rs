@@ -1348,6 +1348,10 @@ impl FirecrackerBackend {
     ///   claim, entry intact — the retry is the ordinary call, and if
     ///   the VMM dies later the supervisor records `Killed { 9 }` from
     ///   the hint.
+    /// - dead, claimed and released, but the terminal-row write fails ⇒
+    ///   `Err` that says so; the row stays ACTIVE with no entry, a retried
+    ///   destroy returns `Ok(())` without closing it, and the next start's
+    ///   reconcile orphans it (future/0238).
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
@@ -1378,8 +1382,13 @@ impl FirecrackerBackend {
     /// The gated close [`Self::destroy`] runs before its audit, shared with
     /// `create`'s rollback (future/0155). `Ok(true)` = this call observed the
     /// VMM dead and closed the row; `Ok(false)` = no entry, or the VMM was
-    /// already reaped and the supervisor records the exit; `Err` =
-    /// Unconfirmed, nothing recorded.
+    /// already reaped and the supervisor records the exit. `Err` is one of
+    /// two shapes:
+    /// - **Unconfirmed** — nothing claimed or released, the entry and the
+    ///   supervisor intact; a retry is the ordinary call;
+    /// - **claimed, released, row write failed** — the row stays ACTIVE with
+    ///   NO entry, so a retry reads "no entry" and cannot close it; the next
+    ///   start's reconcile does (future/0238).
     async fn close_vm(&self, sandbox_id: SandboxId) -> Result<bool, SandboxError> {
         let gate = match self
             .active_vms
@@ -1496,25 +1505,12 @@ impl FirecrackerBackend {
         let _ = std::fs::remove_dir_all(&active.sandbox_dir);
 
         let when = OffsetDateTime::now_utc();
-        if let Err(e) = self
-            .store
+        // As on the container tier: observed, released, and a retry finds no
+        // entry (future/0238); reconcile closes the row at next start.
+        self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
             .await
-        {
-            // As on the container tier: observed, released, and a retry finds
-            // no entry (future/0238); reconcile closes the row at next start.
-            tracing::error!(
-                sandbox_id = %sandbox_id,
-                error = %e,
-                "sandbox stopped and released, but its terminal row write failed; the row \
-                 stays ACTIVE until the next daemon start's reconcile orphans it — a retried \
-                 destroy will not close it (future/0238)"
-            );
-            return Err(SandboxError::Backend(format!(
-                "sandbox {sandbox_id} is stopped but its terminal row could not be written \
-                 ({e}); the next daemon start's reconcile closes it"
-            )));
-        }
+            .map_err(|e| super::row_write_failed(sandbox_id, "stopped", e))?;
         Ok(true)
     }
 
@@ -2331,6 +2327,64 @@ mod tests {
                 .await
                 .contains_key(&fixture.id)
         );
+    }
+
+    /// #607 delta D2 / future/0238, Firecracker: a terminal-row write that
+    /// fails after the VMM was observed dead and the row claimed returns the
+    /// distinct error and one ERROR (the shared `row_write_failed`), and
+    /// leaves the row ACTIVE with no entry; the retry's close reads "no entry"
+    /// (`Ok(false)`, which `destroy()` returns as `Ok(())`) and closes nothing.
+    ///
+    /// Discrimination: with the mapping replaced by the bare `?`, the error is
+    /// the store's own text and no ERROR is logged.
+    #[tokio::test]
+    async fn a_failed_row_write_after_an_observed_vmm_death_says_so() {
+        use tracing::instrument::WithSubscriber as _;
+        let mut fixture = destroy_fixture(true).await;
+        crate::test_support::refuse_sandbox_row_updates(fixture.backend.store.pool_for_test())
+            .await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let err = fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .with_subscriber(events.clone())
+            .await
+            .expect_err("the row write was refused");
+        assert!(
+            err.to_string()
+                .contains("is stopped but its terminal row could not be written"),
+            "{err}"
+        );
+        let errors: Vec<String> = events
+            .fields_for(tracing::Level::ERROR, &fixture.id.to_string())
+            .into_iter()
+            .filter_map(|f| f.get("message").cloned())
+            .collect();
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|m| m.contains("terminal row write failed"))
+                .count(),
+            1,
+            "one ERROR: {errors:?}"
+        );
+        assert_eq!(fixture.reason().await, None, "row ACTIVE");
+        assert!(
+            !fixture
+                .backend
+                .active_vms
+                .read()
+                .await
+                .contains_key(&fixture.id)
+        );
+        assert!(
+            !fixture.backend.close_vm(fixture.id).await.unwrap(),
+            "future/0238 residual: the retry's close reads no entry"
+        );
+        assert_eq!(fixture.reason().await, None);
+        assert!(fixture.terminal_events().await.is_empty());
     }
 
     #[tokio::test]

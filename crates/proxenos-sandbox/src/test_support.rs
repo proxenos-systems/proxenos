@@ -177,3 +177,17 @@ pub(crate) fn fatal_listener() -> (tokio::net::UnixListener, std::os::unix::net:
     listener.set_nonblocking(true).unwrap();
     (tokio::net::UnixListener::from_std(listener).unwrap(), peer)
 }
+
+/// Make every UPDATE of a `sandboxes` row fail: the store fault under a
+/// gated close's terminal-row write (future/0238). A trigger, so the code
+/// under test runs unchanged.
+#[cfg(target_os = "linux")] // its users are the Linux close pins
+pub(crate) async fn refuse_sandbox_row_updates(pool: &sqlx::SqlitePool) {
+    sqlx::query(
+        "CREATE TRIGGER t7_refuse_terminate BEFORE UPDATE ON sandboxes \
+         BEGIN SELECT RAISE(ABORT, 'injected'); END",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}

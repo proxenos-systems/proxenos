@@ -83,6 +83,13 @@ impl SandboxStore {
         Self { pool }
     }
 
+    /// The pool, for the hermetic tests that inject a store fault (a SQLite
+    /// trigger) under a close (future/0238).
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn pool_for_test(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     // -------------------------------------------------------------
     // sandboxes
     // -------------------------------------------------------------

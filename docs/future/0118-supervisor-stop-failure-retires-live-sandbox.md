@@ -71,10 +71,11 @@ the egress policy, the cgroup, the state dir and the pidfd observer stay. The
 task logs one WARN and retries after 10 s, doubling to a 300 s cap, without
 limit, until a death is observed or `destroy()` claims. Each attempt holds the
 gate for at most 10 s; the SIGTERM grace runs only when a SIGTERM was
-attempted. A pidfd exit after an attempt that delivered a signal (the SIGTERM
-or kill call returned Ok) records `WallClockExceeded` (OOM first; it outranks
-the destroy hint); after attempts that delivered nothing, the destroy hint or
-`Graceful` applies (#607 R3). A `destroy()`
+attempted. A pidfd exit after an attempt that issued a signal (a SIGTERM or
+kill call that ran, even if it errored partway) records `WallClockExceeded`
+(OOM first; it outranks the destroy hint, whose own test stays "the kill
+returned Ok"); after attempts that issued nothing, the destroy hint or
+`Graceful` applies (#607 R3, delta D1). A `destroy()`
 between attempts owns the row. No new termination reason, audit kind or wire
 field. Rulings P2/P4 (arbiter, operator `away`) are listed for the operator's
 veto; the Unaddressable choice (record nothing, versus `Orphaned` as

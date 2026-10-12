@@ -19,15 +19,16 @@
 //!   text: the type is crate-private, so an intra-doc link would not
 //!   resolve in public docs).
 //! - **wall-clock sleep** — the sandbox lived past
-//!   `SandboxSpec.limits.wall_time`. The task sends `SIGTERM` to the
-//!   container, waits a 5-second grace, then runs `destroy()`'s own
+//!   `SandboxSpec.limits.wall_time`. When the libcontainer state loads,
+//!   the task calls `SIGTERM` on the container and waits a 5-second
+//!   grace; otherwise it goes straight on. Then it runs `destroy()`'s own
 //!   stop (`SIGKILL`, observed within its bound; `Container::delete(true)`
 //!   once the init is seen dead). Termination reason is
 //!   `WallClockExceeded` — recorded ONLY on that observation
 //!   (future/0118). An unconfirmed stop records and releases nothing; the
 //!   task logs a WARN and retries after a backoff (10 s doubling to a
 //!   300 s cap), still watching the pidfd, whose exit is then recorded as
-//!   `WallClockExceeded` if an attempt delivered a signal, else by the
+//!   `WallClockExceeded` if an attempt issued a signal, else by the
 //!   destroy hint or as `Graceful` (#607 R3).
 //!
 //! In all paths, if `gate.destroy_owns_cleanup` is true the task
@@ -229,8 +230,8 @@ where
     // throughout, so a death in between is recorded by the exit arm.
     let mut deadline = tokio::time::Instant::now() + wall_time;
     let mut failed_attempts: u32 = 0;
-    // A failed attempt that DELIVERED a signal: the hint the exit arm reads
-    // (the destroy hint's own test — a kill call that returned Ok).
+    // A failed attempt that ISSUED a signal (a SIGTERM or kill call that
+    // ran, even if it errored partway): the hint the exit arm reads.
     let mut wall_clock_signalled = false;
     loop {
         // `biased`: when the init has died AND the deadline has passed, the
@@ -282,7 +283,7 @@ where
                         init_pid,
                         attempt = failed_attempts,
                         retry_in_secs = retry_in.as_secs(),
-                        sigterm_sent = attempt.sigterm_sent,
+                        sigterm_issued = attempt.sigterm_issued,
                         evidence = ?attempt.evidence,
                         "supervisor: wall-clock stop unconfirmed; the sandbox stays ACTIVE with \
                          its entry, observer and egress policy — retrying (future/0118)"
@@ -304,30 +305,34 @@ enum Enforcement {
     Unconfirmed(WallClockAttempt),
 }
 
-/// What one wall-clock stop did: the shared [`StopEvidence`] plus whether its
-/// SIGTERM call returned Ok, which `StopEvidence` (destroy's type) does not
-/// carry. A bare `StopEvidence` (the tests' injected stops) sent no SIGTERM.
+/// What one wall-clock stop did: the shared [`StopEvidence`] plus whether a
+/// SIGTERM call ran, which `StopEvidence` (destroy's type) does not carry. A
+/// bare `StopEvidence` (the tests' injected stops) issued no SIGTERM.
 #[derive(Debug)]
 pub(super) struct WallClockAttempt {
-    pub(super) sigterm_sent: bool,
+    pub(super) sigterm_issued: bool,
     pub(super) evidence: StopEvidence,
 }
 
 impl From<StopEvidence> for WallClockAttempt {
     fn from(evidence: StopEvidence) -> Self {
         Self {
-            sigterm_sent: false,
+            sigterm_issued: false,
             evidence,
         }
     }
 }
 
 impl WallClockAttempt {
-    /// A signal reached the sandbox: the SIGTERM call or the kill returned
-    /// Ok (the `destroy_signalled` test). An attempt that addressed nothing,
-    /// or whose calls all failed, is not this exit's cause.
+    /// The attempt ISSUED a signal: a SIGTERM call ran, or a kill call ran
+    /// (Ok, or an `Err` — libcontainer's `kill(.., all)` stops at the first
+    /// non-ESRCH error AFTER signalling earlier pids, so an `Err` may still
+    /// have reached the init). Only an attempt that addressed nothing (no
+    /// state, the cgroup unprovable) is not this exit's cause. Deliberately
+    /// wider than the destroy hint's test, which stays "the kill returned Ok"
+    /// (future/0088, unchanged).
     fn signalled(&self) -> bool {
-        self.sigterm_sent || matches!(self.evidence.kill, Some(Ok(())))
+        self.sigterm_issued || self.evidence.kill.is_some()
     }
 }
 
@@ -478,9 +483,10 @@ where
     Enforcement::Closed
 }
 
-/// The production wall-clock stop: SIGTERM the whole cgroup and give the
-/// entrypoint's handler `WALL_CLOCK_GRACE` (it is the PID-namespace init,
-/// which otherwise ignores un-handled signals), then `destroy()`'s own stop —
+/// The production wall-clock stop: when the libcontainer state loads, SIGTERM
+/// the whole cgroup and give the entrypoint's handler `WALL_CLOCK_GRACE` (it is
+/// the PID-namespace init, which otherwise ignores un-handled signals); when it
+/// does not, no SIGTERM and no grace. Then `destroy()`'s own stop —
 /// SIGKILL through libcontainer, or the identity-checked `cgroup.kill` when
 /// the state is gone, then OBSERVE within `DESTROY_KILL_BOUND`. An init that
 /// died in the grace reads dead there at once, and that stop deletes the
@@ -490,30 +496,28 @@ pub(super) async fn wall_clock_stop(
     container_root: PathBuf,
     sandbox_id: SandboxId,
 ) -> WallClockAttempt {
-    // `None`: no state, so no SIGTERM was attempted. `Some(Err)`: attempted,
-    // and libcontainer's kill can fail after signalling some of the cgroup
-    // (it stops at the first non-ESRCH error), so the handler may still be
-    // running.
-    let sigterm = Container::load(container_root.clone())
-        .ok()
+    // The SIGTERM call runs whenever the state loads. Its result is not
+    // read: libcontainer's kill can fail after signalling part of the cgroup
+    // (it stops at the first non-ESRCH error), so an `Err` may still have
+    // reached the handler. A call that ran counts as issued.
+    let sigterm_issued = Container::load(container_root.clone())
         .map(|mut container| {
-            container
-                .kill(
-                    libcontainer::signal::Signal::try_from("SIGTERM")
-                        .expect("SIGTERM is a valid signal name"),
-                    true,
-                )
-                .is_ok()
-        });
+            let _ = container.kill(
+                libcontainer::signal::Signal::try_from("SIGTERM")
+                    .expect("SIGTERM is a valid signal name"),
+                true,
+            );
+        })
+        .is_ok();
     // The grace exists for the SIGTERM handler, so it runs whenever one was
-    // attempted: an attempt holds the gate, and a state-absent sandbox
-    // retried at the cap must not spend 5 s of it waiting for nothing. Its own
-    // result decides nothing either way: the observation below does.
-    if sigterm.is_some() {
+    // issued: an attempt holds the gate, and a state-absent sandbox retried
+    // at the cap must not spend 5 s of it waiting for nothing. Its own result
+    // decides nothing either way: the observation below does.
+    if sigterm_issued {
         let _ = wait_for_death(init_pid, WALL_CLOCK_GRACE).await;
     }
     WallClockAttempt {
-        sigterm_sent: sigterm == Some(true),
+        sigterm_issued,
         evidence: super::native_linux::NativeLinuxBackend::stop_container(
             init_pid,
             container_root,
@@ -598,7 +602,10 @@ pub(super) async fn handle_exited_for_test(
         host,
         evidence,
         NO_SUCH_PID,
-        PathBuf::new(),
+        // Absent by construction (a fresh sandbox id), never "": the arm's
+        // `Container::load` and `remove_dir_all` must not resolve against
+        // the test's working directory.
+        std::env::temp_dir().join(format!("proxenos-no-such-state-{sandbox_id}")),
     )
     .await;
 }
