@@ -79,7 +79,8 @@
   /** The row whose wildcard warning is expanded, if any. */
   let openNote: number | null = $state(null);
   /** Whether `editNotes` was read for the rows as they are now; a badge
-   * shows only then, so a stale note never sits on the wrong row. */
+   * (and its open text) shows only then, so a stale note never sits on the
+   * wrong row. */
   let notesFresh = $derived.by(() => {
     const e: RecipeView | null = editing;
     if (!e) return false;
@@ -485,6 +486,14 @@
     return JSON.stringify([dests, allowHttp]);
   }
 
+  // An open wildcard text closes once its row has no current note (typed
+  // away, re-read pending, or gone), so it never reopens on its own.
+  $effect(() => {
+    if (openNote !== null && !(notesFresh && editNotes[openNote])) {
+      openNote = null;
+    }
+  });
+
   // Hand edits to the rows re-read presence once typing pauses, not per
   // keystroke. Rows whose presence is already known (just opened, or just
   // returned by a group click) are not re-read.
@@ -571,6 +580,7 @@
         return;
       }
       presenceKey = draftKey(next.destinations, allowHttp);
+      openNote = null;
       target.allowed_destinations = next.destinations;
       editPresence = next.presence;
       editNotes = next.wildcard_notes;
@@ -1212,18 +1222,25 @@
           placeholder="api.example.com or *.example.com"
         />
         <span class="muted small-note">{describeDestination(d)}</span>
-        <!-- no-CLS: ALWAYS rendered, hidden (not removed) on a row with no
-             warning; the text expands only on the user's click. -->
-        <button
-          class="btn small wildcard"
-          class:invisible={!note}
-          disabled={!note}
-          title={note ?? ""}
-          aria-expanded={openNote === i}
-          onclick={() => (openNote = openNote === i ? null : i)}
-        >
-          ⚠ wildcard
-        </button>
+        <!-- no-CLS: the badge is ALWAYS rendered, hidden (not removed) on a
+             row with no warning; its text opens out of flow, anchored to
+             the badge, so nothing below moves when it opens, changes or
+             closes. The text is only ever the core's, for these rows. -->
+        <span class="wildcard-anchor">
+          <button
+            class="btn small wildcard"
+            class:invisible={!note}
+            disabled={!note}
+            title={note ?? ""}
+            aria-expanded={openNote === i && note !== null}
+            onclick={() => (openNote = openNote === i ? null : i)}
+          >
+            ⚠ wildcard
+          </button>
+          {#if openNote === i && note}
+            <span class="wildcard-pop" role="note">{note}</span>
+          {/if}
+        </span>
         <button
           class="btn small"
           onclick={() => {
@@ -1234,11 +1251,6 @@
           ✕
         </button>
       </div>
-      {#if openNote === i}
-        <p class="hint tight wildcard-note">
-          {editNotes[i] ?? "This row is no longer a wildcard."}
-        </p>
-      {/if}
     {/each}
     <button
       class="btn small"
@@ -1619,8 +1631,24 @@
     visibility: hidden;
   }
 
-  .wildcard-note {
+  .wildcard-anchor {
+    position: relative;
+  }
+
+  .wildcard-pop {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 10;
+    width: 420px;
+    padding: 8px 10px;
+    font-size: 12px;
+    white-space: normal;
     color: var(--warn);
+    background: var(--bg);
+    border: 1px solid var(--warn);
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   }
 
   .mount-pick {
