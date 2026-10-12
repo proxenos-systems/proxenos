@@ -59,8 +59,9 @@ the exposure scanner classifies it `n/a-windows`
 **The thesis: a Windows seat holding keys in the OpenSSH agent service
 serves `proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a
 host named-pipe door, and is loopback-only behind the mesh — gortyn/8.0–8.4,
-with no new wire tag, audit kind, grant format, config key, IPC error code or
-`unsafe`.** The verdict path, the tenant's wire, the grant classes and the
+with no new wire tag, audit kind, grant format, config key or IPC error
+code, and no new `unsafe` outside `proxenos-ipc` (one block: the upstream
+pipe's server check, review Q-1, ruled 2026-10-12).** The verdict path, the tenant's wire, the grant classes and the
 door driver are already platform-neutral; what this phase changes is the
 TRANSPORT the Windows seat lacks (a named pipe in place of a Unix socket, at
 two places) and the Windows half of the operator's carve-out. Parity here
@@ -192,8 +193,15 @@ kickoff's question number is in brackets.
    record the lowest `security_qos_flags` level at which `ssh-add -l`
    through proxd's open lists the key. If that level is
    `SECURITY_IMPERSONATION`, proxd hands its token to whoever holds the pipe
-   name — review Q-1 (the server check before the first frame). No new
-   dependency (tokio `net`, `Cargo.toml:89`). Reversible.
+   name — hence the server check. **RULED 2026-10-12 (review Q-1: "yes,
+   measure then build"):** 8.1 measures the level AND, regardless of the
+   result, verifies the pipe's SERVER before the first frame — the server
+   process's token user (or the pipe object's owner; measured which NPFS
+   answers) must be `LocalSystem` or this daemon's own SID, else the dial
+   answers `upstream_unavailable` and the daemon WARNs once naming the
+   owner it found (P8-7a). The check is one `// SAFETY:` block in
+   `proxenos-ipc`. No new dependency (tokio `net`, `Cargo.toml:89`).
+   Reversible.
 5. **The upstream is named by the SAME key [Q10].** `ssh_agent_socket`
    takes `\\.\pipe\openssh-ssh-agent` on Windows; `SSH_AUTH_SOCK` stays the
    env fallback as on Unix, but is normally UNSET there (HYPOTHESIS, G2
@@ -315,7 +323,8 @@ kickoff's question number is in brackets.
     appends wait for H0 and gortyn/phase-7's set. Named in §Deferred;
     numbered when planned.
 14. **Kinds stay 60; no new IPC tag, grant format, reason, error code or
-    config key through 8.5.** `future/0154`'s possible fix is answered in
+    config key through 8.5; `unsafe` only the one block of decision 4's
+    server check, in `proxenos-ipc`.** `future/0154`'s possible fix is answered in
     the Warrant (deferred by default, Q9); `future/0082` is a test clause,
     not mechanism.
 
@@ -491,6 +500,21 @@ append. Every "Pin" is an intent; its shape is the build session's.
   place both dials share. Pin: a tokio pipe-server rig round-trips an
   identities request through each dial; the level is a named constant a
   table reads.
+- **P8-7a the upstream server check (ruled 2026-10-12, review Q-1).**
+  After a successful `open` and before the first frame, both dials and the
+  probe verify the server: `GetNamedPipeServerProcessId` → that process's
+  token user, or the pipe object's owner from the client handle (8.1
+  measures which NPFS answers for a client handle), must be `LocalSystem`
+  or the daemon's own SID; otherwise the handle is closed unread, the
+  request answers `upstream_unavailable`, and the daemon WARNs once per
+  startup naming the SID it found. The check lives in `proxenos-ipc` as a
+  safe fn over one `// SAFETY:` block, pure where it can be (the
+  SID-comparison half takes the SIDs as values and is table-tested on every
+  lane). Pin: the rig's pipe server is the test's own SID → admitted; the
+  comparison fn with a foreign SID → refused; a splice that skips the check
+  before the first frame turns the rig's "no frame reached the squatter"
+  assertion red (a counting server under a different name stands in for
+  the squatter, since a rig cannot run as another account).
 - **P8-8 `ERROR_PIPE_BUSY` is bounded.** Retried with a short sleep only
   until `UPSTREAM_PROBE_DEADLINE`; past it the probe reports unreachable
   and a request answers `upstream_unavailable`. Pin: a rig with one busy
@@ -565,10 +589,13 @@ append. Every "Pin" is an intent; its shape is the build session's.
   `identity_agent_flip` and `stale_include_warning`'s `door && on_windows`
   exclusion go; the texts no longer say "the host agent door is Unix-only".
   Pin: the table.
-- **P8-22 the live check.** On mjolnir with `ssh_agent_forward_seat` set to
-  a serving peer, stock `ssh -G`/`ssh-add -l` against the door lists the
-  peer's covered keys; a request the owner's pair does not cover puts zero
-  frames on the wire. Pin: `M8.3`.
+- **P8-22 the live check (the LOCAL half; review Q-4's default, accepted
+  2026-10-12).** On mjolnir with `ssh_agent_forward_seat` set to a serving
+  peer, stock `ssh-add -l` against the door reaches the peer and shows the
+  peer's answer as it stands — `no_matching_grant` until decision 11 (c)
+  is installed; a request the owner's pair does not cover puts zero frames
+  on the wire (the peer's chain shows no row). Neither needs a record. The
+  covered-keys listing through the door is L3's criterion (3). Pin: `M8.3`.
 
 **8.4 — the :22 carve-out (the Windows TARGET)**
 
@@ -617,7 +644,8 @@ append. Every "Pin" is an intent; its shape is the build session's.
   and `enforcement_point = ssh_signing`; (2) an
   uncovered destination from the same sandbox → `grant.denied
   no_matching_grant` on mjolnir's chain, no upstream contact; (3) `ssh
-  <mac-dev or odin-dev uuid>.mesh` from mjolnir, the signature made at the
+  <mac-dev or odin-dev uuid>.mesh` from mjolnir, the door first listing
+  the peer's covered keys (decision 11 (c)), the signature made at the
   peer through mjolnir's host pipe door; (4) `ssh <mjolnir uuid>.mesh` from
   mac-dev to the loopback sshd, the scanner gate green; (5) every lane
   green on the accepted head, kinds 60, no new tag. Each criterion names its
@@ -747,6 +775,17 @@ Anchors cite bullets by their bold headline (line numbers drift).
   table rows:** dated amendment notes pointing here.
 - **`.claude/rules/vm-backends.md` §Windows native sandbox:** unchanged (the
   sandbox door is the successor's).
+- **`mesh.md` §The HOST agent door, the `enable --identity-agent` bullet**
+  (review Q-2, accepted 2026-10-12): "on Windows the check is existence
+  only (no non-connecting owner read exists); the daemon's first-instance
+  bind and its startup refusal on a failed twin bind are the compensators;
+  a squatter of the twin's name while proxd is down sees the owner's
+  `.mesh` sign requests and can answer nothing useful".
+- **`invariants.md` §grant plane, the key-holding seat's upstream** (review
+  Q-1, ruled 2026-10-12): "on Windows the upstream pipe's SERVER is
+  verified before the first frame — `LocalSystem` or the daemon's own SID —
+  else `upstream_unavailable`; the one `unsafe` block lives in
+  `proxenos-ipc`".
 
 ## Considered alternatives (recorded to avoid re-litigation)
 
@@ -793,12 +832,13 @@ Warrant). The rest, with their defaults:
   design and its seat runs in session 0).
 - **Q7** H0's branches → decision 13.
 - **Q8** the pipe door's name → decision 7.
-- **Q6b** (new, 2026-10-12, after the schedule concern): fold mjolnir's
-  records into W3's signing 2 IF 8.0 has produced the key before the
-  manifest freeze (cheaper than a dedicated signing; the "none at W3"
-  ruling says W3 does not wait, not that W3 may not carry them). Default:
-  the dedicated signing within a week of 8.2 + 8.4; the operator may take
-  the fold-in at W3 time.
+- **Q6b — RULED 2026-10-12 (the operator, in the coordinator's session:
+  "good with Q6b's cheaper option"):** if 8.0 has produced mjolnir's key
+  before W3's manifest freeze, decision 11's three records ride W3's
+  signing 2; otherwise the dedicated signing within a week of 8.2 + 8.4.
+  W3 never waits on this phase. 8.0's G2 is therefore the step that
+  unlocks the cheaper path, and the key's fingerprint goes to the
+  coordinator the day it exists.
 - **Q9** `future/0154` if measured blind → the Warrant: measurement recorded,
   fix deferred; building the safe wrapper in `proxenos-ipc` (S) is the
   question put to the operator beside the default.
@@ -808,11 +848,12 @@ Warrant). The rest, with their defaults:
 - **Q12** the dead-man on Windows → a Task Scheduler twin (P8-25); "no
   dead-man because the operator is at the console" is rejected as a rule
   change for one platform.
-- **Q-1…Q-4** (the Fable design review, round 1 — §Review below): the
-  upstream pipe's server check and the dial's impersonation level (Q-1,
-  needs the operator before the 8.1 kickoff), the exists-only `enable`
-  check (Q-2), the W3 runbook's location (Q-3), the records' signing
-  against 8.3's live check (Q-4).
+- **Q-1…Q-4** (the Fable design review, round 1 — §Review below), all
+  settled 2026-10-12: Q-1 RULED "yes, measure then build" (decision 4,
+  P8-7a); Q-2's default accepted (exists-only, stated in the invariants
+  delta); Q-3's default (quote the ruling; link R4's runbook after it
+  merges); Q-4's default (P8-22 is the local half; the listing is L3's
+  criterion 3).
 
 ## Codex review focus
 
@@ -1111,6 +1152,24 @@ matches `mesh.md` §The HOST agent door word for word.
 factors stay the successor's (Q1/Q6 are rulings; nothing here re-opens
 them); the thesis's "no new `unsafe`" stands pending Q-1; 8.0's Defender
 decision is the operator's; the `windows_hello` / H0 text is untouched.
+
+### The operator's rulings — 2026-10-12 (round 1)
+
+- **Q-1 RULED: "Yes, measure then build."** 8.1 measures the impersonation
+  level the inbox agent needs and ships the server check regardless
+  (decision 4 amended; P8-7a added; the thesis and decision 14 now read
+  "no new `unsafe` outside `proxenos-ipc`").
+- **Q-2 default accepted:** exists-only on Windows, stated with its
+  compensators in §The invariants delta.
+- **Q-3 default:** the ruling is quoted; R4's runbook is linked at the
+  first revision after it merges.
+- **Q-4 default accepted:** P8-22 is the local half; the covered-keys
+  listing is L3's criterion (3).
+- **Q6b RULED** (in the coordinator's session, ~03:35 PDT): the fold-in at
+  W3 if 8.0 has the key by the manifest freeze; else the dedicated signing.
+
+Verdict after the rulings: pending round 2 (the delta pass over the
+round-1 fixes and these edits).
 
 ## References
 

@@ -883,9 +883,11 @@ carries:
 - **gortyn/8.4** the :22 carve-out: Windows host-key and known_hosts defaults, a
   loopback-sshd runbook, the exposure scanner.
 - **gortyn/8.5** the close: the security review of 8.1–8.4, L3 on the real
-  fleet (mjolnir's records: none at W3, ruled 2026-10-12; a dedicated
-  small grant signing within a week of 8.2 + 8.4 landing — never the
-  December standing renewal, which would push REL-7), the minor bump.
+  fleet (mjolnir's records: none REQUIRED at W3, ruled 2026-10-12; Q6b
+  ruled the same day — they ride W3's signing 2 if gortyn/8.0 has produced
+  mjolnir's key before the manifest freeze, else a dedicated small grant
+  signing within a week of 8.2 + 8.4 landing — never the December standing
+  renewal, which would push REL-7), the minor bump.
 - **The successor phase, after the first release** (the original design's
   "8.5–8.7", now the unnumbered successor phase): the HCS agent door (HvSocket on the guest's port
   52007; fold 0090), lifting the `.mesh` refusal, and Windows factors (YubiKey
