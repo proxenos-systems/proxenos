@@ -223,7 +223,10 @@ links here rather than carrying the detail inline.
   a PR can carry fake ones. The PR's `.gitattributes` cannot hide a file's
   content: its `-diff` makes a plain diff print the header and `Binary
   files … differ`, so the writer diffs with an empty attribute source and
-  that stanza counts only for a file that is binary without it. Anything less
+  that stanza counts only for a file that is binary without it. A path
+  whose name is not valid UTF-8 never certifies (the run says which): two
+  such names can decode to the same text, and one file's diff would credit
+  both. Anything less
   is red and names the files never read. The default model is `claude-opus-5-5`, pinned
   rather than the `opus` alias: the alias resolves on the CLI the action pin
   bundles, so a pin bump would move it silently. The repo variable

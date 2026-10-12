@@ -168,9 +168,16 @@ def pinned_parts(workspace, base, sha):
     flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv")
     raw = [p for p in git_bytes(workspace, *flags, "--name-only", "-z", rng).split(b"\0") if p]
     shown = git_bytes(workspace, *flags, "--name-only", rng).decode(errors="replace").split("\n")[:-1]
-    sections = re.split(r"(?m)^(?=diff --git )", git_bytes(workspace, *flags, rng).decode(errors="replace"))
-    if sections and sections[0] == "":
-        sections.pop(0)
+    split = re.split(r"(?m)^(?=diff --git )", git_bytes(workspace, *flags, rng).decode(errors="replace"))
+    # Consecutive sections with the same header line are one path: only a type
+    # change (file to symlink or gitlink, or back) makes git print a path as a
+    # deletion and a creation. Every other path gets exactly one section.
+    sections = []
+    for s in split:
+        if s and sections and sections[-1].split("\n", 1)[0] == s.split("\n", 1)[0]:
+            sections[-1] += s
+        elif s:
+            sections.append(s)
     if not len(raw) == len(shown) == len(sections):
         raise RuntimeError(f"{rng}: {len(raw)} paths, {len(shown)} names and {len(sections)} diff sections")
     out = []
@@ -711,13 +718,21 @@ def main(argv=None, run=None):
     has_record = bool(messages)
     concluded = a.conclusion == "success"
 
+    # "\n" only: core.quotePath=false leaves U+2028, U+0085 and the like
+    # unquoted in a path, and splitlines() would cut it in two. It writes a
+    # path's non-UTF-8 bytes raw, too: such a name is listed (with U+FFFD) but
+    # never credited, since two of them can decode to the same text and a Read
+    # of one would credit both.
+    expected, uncreditable = [], set()
     try:
-        # "\n" only: core.quotePath=false leaves U+2028, U+0085 and the like
-        # unquoted in a path, and splitlines() would cut it in two.
-        # errors="replace", as pinned_parts decodes the same list: git writes a
-        # path's non-UTF-8 bytes raw under core.quotePath=false.
-        expected = [l for l in open(a.expected, encoding="utf-8", errors="replace").read().split("\n") if l] \
-            if a.expected else []
+        for line in (open(a.expected, "rb").read().split(b"\n") if a.expected else []):
+            if not line:
+                continue
+            try:
+                expected.append(line.decode("utf-8"))
+            except UnicodeDecodeError:
+                expected.append(line.decode("utf-8", errors="replace"))
+                uncreditable.add(expected[-1])
     except OSError:
         expected = []
     total = len(expected)
@@ -729,7 +744,7 @@ def main(argv=None, run=None):
             # Fails closed: no per-file diff credits, no binary stanza counts.
             print(f"::warning::Could not recompute the per-file diffs: {git_error(e)}")
     seen = credited_headers(messages, a.workspace, a.pr, parts)
-    unseen = [f for f in expected if f not in seen]
+    unseen = [f for f in expected if f not in seen or f in uncreditable]
     if total == 0:
         unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]
     ok = concluded and not unseen

@@ -56,7 +56,9 @@ metrics): `docs/build/review-process.md`.
   file (a PR can carry fake ones), never the model's prose. The PR's
   `.gitattributes` is out of it: the writer diffs with an empty attribute
   source, and a `Binary files … differ` stanza counts only for a file that
-  is binary without it. Only a certified whole-PR or
+  is binary without it. A path whose name is not valid UTF-8 never
+  certifies: two such names can decode to the same text, and one file's
+  diff would credit both. Only a certified whole-PR or
   `delta` review writes the `<!-- claude-review reviewed=<sha> -->` marker
   the next `delta` reads; a `delta` with no marker reviews the whole PR and
   says so. `tools/review/test_report.py` pins the rules (ci.yml

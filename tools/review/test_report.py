@@ -32,7 +32,9 @@
 #     splits ONE diff at line-start headers, mapped to the path list by order
 #     (the old per-path writer → a rename is a whole-file add; split anywhere
 #     → a planted header line splits a file; no order check → swapped
-#     sections are credited to the wrong paths);
+#     sections are credited to the wrong paths; no merge of a type change's
+#     two sections → the writer raises); a non-UTF-8 name is never credited
+#     (decode it with replacement → one file's diff credits two names);
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
 #     check → it would be posted and GitHub would 422 the whole review); an
 #     added `++ ` line keeps its file, a spaced name loses git's TAB;
@@ -585,6 +587,7 @@ class WriteDiffs(unittest.TestCase):
         self.write("doc.md", "a\nb\n")
         self.write("star.txt", "s\n")
         self.write("src.txt", "".join(f"{i}\n" for i in range(1, 301)))
+        self.write("link.txt", "plain\n")
         self.base = self.commit("base")
         # The PR: a `-diff` attribute, a file named `*`, a binary, a big file,
         # and its own `.review-diffs/` with a fake part in it.
@@ -603,6 +606,9 @@ class WriteDiffs(unittest.TestCase):
         self.write("moved.txt", "".join(("EDIT" if i == 150 else str(i)) + "\n" for i in range(1, 301)))
         self.write("planted.txt", "diff --git a/doc.md b/doc.md\n+fake\n")
         self.write("my café.md", "c\n")
+        # A type change: git prints it as a deletion and a creation.
+        os.remove(os.path.join(self.ws, "link.txt"))
+        os.symlink("elsewhere", os.path.join(self.ws, "link.txt"))
         self.sha = self.commit("pr")
 
     def tearDown(self):
@@ -730,9 +736,48 @@ class WriteDiffs(unittest.TestCase):
 
     def test_each_section_goes_to_its_own_path(self):
         for name, text in self.by_path().items():
-            self.assertEqual(text.count("\ndiff --git ") + text.startswith("diff --git "), 1, name)
+            if name != "link.txt":
+                self.assertEqual(text.count("\ndiff --git ") + text.startswith("diff --git "), 1, name)
         self.assertTrue(self.by_path()["my café.md"].startswith("diff --git a/my café.md b/my café.md\n"))
         self.assertIn("Binary files /dev/null and b/img.png differ", self.by_path()["img.png"])
+
+    def test_a_type_change_is_one_path_with_both_halves(self):
+        link = self.by_path()["link.txt"]
+        self.assertEqual(link.count("diff --git a/link.txt b/link.txt\n"), 2)
+        self.assertIn("deleted file mode 100644", link)
+        self.assertIn("new file mode 120000", link)
+        # A file that becomes a gitlink, built with plumbing (no submodule).
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@invalid", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@invalid")
+        run = lambda *a, i=None: subprocess.run(["git", *a], cwd=self.ws, env=env, input=i, capture_output=True,
+                                                check=True).stdout
+        tree = b"".join(l + b"\n" for l in run("ls-tree", self.sha).split(b"\n")
+                        if l and not l.endswith(b"\tstar.txt"))
+        tree += b"160000 commit " + self.base.encode() + b"\tstar.txt\n"
+        c = run("commit-tree", run("mktree", i=tree).strip(), "-p", self.sha, "-m", "gitlink").strip().decode()
+        parts = report.pinned_parts(self.ws, self.sha, c)
+        self.assertEqual([n for n, _ in parts], ["star.txt"])
+        star = "".join(t for _, t in parts[0][1])
+        self.assertIn("deleted file mode 100644", star)
+        self.assertIn("new file mode 160000", star)
+
+    def test_a_non_utf8_name_is_never_credited(self):
+        # Two names that decode to the same text: a diff of one must not
+        # credit both. A real U+FFFD (valid UTF-8) still credits.
+        def run(names, header):
+            expected = os.path.join(self.tmp.name, "expected.txt")
+            with open(expected, "wb") as f:
+                f.write(b"".join(n + b"\n" for n in names))
+            exec_file = os.path.join(self.tmp.name, "exec.json")
+            with open(exec_file, "w") as f:
+                json.dump(msg("Bash", {"command": "git diff a..b"}, f"diff --git a/{header} b/{header}\n+x\n"), f)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                report.main(["--exec-file", exec_file, "--expected", expected, "--kind", "full", "--pr", "5",
+                             "--status-out", os.path.join(self.tmp.name, "s.md")])
+            return buf.getvalue()
+        self.assertIn("changed files 2, unread: 2", run([b"x\xff.py", b"x\xfe.py"], "x\ufffd.py"))
+        self.assertIn("changed files 1, unread: 0", run(["y\ufffd.py".encode()], "y\ufffd.py"))
 
     def test_a_section_that_does_not_match_the_list_fails_closed(self):
         real = report.git_bytes
