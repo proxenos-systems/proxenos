@@ -1,6 +1,6 @@
 # future/0197 — the app keeps a dead daemon session after proxd restarts, and logs nothing
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** **Gate BETA** of the release-readiness PRD
@@ -13,6 +13,10 @@
 > is open.
 > **Related:** `docs/prds/gortyn/results/hermes-daily.md` §S1b ("the app keeps a dead daemon session")
 > and §S4 event 6.
+> **Resolved:** release-readiness F2, branch `release-readiness/f2-app-session`
+> (2026-10-12) — options 1 and 3: a dead connection drops the session at one
+> site, the sidebar flips to "disconnected", and the app logs a WARN; option 2
+> (auto-reconnect) not taken; see Resolution.
 
 ## What was observed
 
@@ -41,3 +45,34 @@
 3. **Log.** A tracing subscriber writing the app's own WARNs, so a failure like this leaves a line.
 
 (1) and (3) are each small and independent.
+
+## Resolution
+
+release-readiness F2 (2026-10-12), options 1 and 3.
+
+- **Option 1, the drop.** `DaemonState`'s slot is private; every command takes
+  it through `DaemonState::lock`, a `SessionSlot` guard. `round_trip` records a
+  transport failure (a send or read error, or the daemon closing the
+  connection), and releasing the guard drops that session and emits
+  `daemon-session-dropped` with its id. A protocol oddity (an undecodable or
+  empty frame, an unexpected body) or a wire error code keeps the session and
+  its cached capabilities. The frontend's one listener (`daemon.svelte.ts`)
+  sets the status to disconnected only if the shown session is the one that
+  died, so a reconnect that won the race stays connected; Grants'
+  session-value latch resets once and does not reload.
+- **Option 3, the log.** The app installs a `tracing-subscriber` writing WARN
+  and above to stderr, and the drop logs one WARN naming the socket and the
+  error. `tools/selfhost` captures stderr in `app.out.log` (the cite above at
+  `:1251` had drifted; it is `:1353` at this fix's base). A bundle opened
+  from Finder has no file behind stderr: [`0224`](0224-a-bundle-launched-app-writes-its-warnings-nowhere-you-can-read.md).
+- **Option 2, auto-reconnect, not taken:** a reconnect opens a new session
+  (fresh capabilities, audit rows) and a flapping daemon could loop it. The
+  sidebar flips and Connect is one click; it stays an option.
+
+Pinned by `daemon.rs`'s tests: a dead stub peer leaves the slot empty; a live
+peer answering an empty frame, or a wire error, keeps it; the drop logs exactly
+one WARN; the event name matches the frontend's. Splices: removing the failure
+mark fails the dead-peer test; marking every reply fails both keep tests;
+removing the `warn!` fails the log test. S4's "the CLI could reach it, the app
+could not" fits this mechanism (the CLI opens a fresh connection per run); it
+was not reproduced live.
