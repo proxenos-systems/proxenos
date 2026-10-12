@@ -221,6 +221,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   W2's cutover checks and distribution checks may run in separate sittings.
   W3 waits for the former; all distribution proofs remain owed before BETA.
   Preview/public release can wait for the operator's release decision.
+- **Team-cutover rollback:** best effort. The house devices are local and
+  rebuildable. If the bundle ids collide, deleting the old personal-team app
+  before the PBC install is accepted (H3's one-way path); a W3 that fails
+  after that recovers forward, rebuilding and re-pairing on the new root,
+  rather than restoring. Keep the rollback kits and anything else cheap to
+  retain; never delete the old app to work around any other failure.
 
 ### Defaults (stand unless the operator rules otherwise)
 
@@ -433,7 +439,16 @@ pinned its issuer.
   registers an App ID on whichever team a device build uses. So **W1
   registers both App IDs on the PBC team before any R1 device build**, and
   R1 itself sets `DEVELOPMENT_TEAM` to the PBC team on the configurations it
-  touches. No personal-team device build of either id, ever.
+  touches. Until then the committed project names the personal team
+  (`9ZFZ9363G2`) with the production id and automatic signing, which
+  registers an explicit App ID only when a capability needs one (In-App
+  Purchase, App Groups, push, keychain sharing); otherwise it signs with the
+  team's wildcard profile. The house app's builds so far are wildcard-signed:
+  on 2026-10-11 thor's only provisioning profile was the personal team's
+  `XC Wildcard` (`9ZFZ9363G2.*`). So add no such capability, and create
+  nothing for either id on the personal team, before the project moves to
+  the PBC team. A wildcard-signed rebuild of the current house app stays
+  allowed (the old-app fallback may need one); W1 step 2 is the check.
 - **Coexistence through the re-root** holds only if the installed house app's
   bundle id differs from the new production id. W1 reads the installed app's
   id (Xcode ▸ Devices) and records it. If it is
@@ -592,8 +607,13 @@ all remain owed before BETA. A failed cutover check still blocks W3.
 
 **W3 — the house re-root (~3 h in one sitting, ≤ D − 3 ≈ 2026-11-02).**
 Requires W2's recorded cutover-readiness PASS; its deferred distribution
-checks do not gate this private ceremony. The phone is development-signed
-under the PBC team; H2 makes no promise about a later TestFlight migration.
+checks do not gate this private ceremony. The house phone runs a
+development-signed build of the production app under the PBC team. Install
+no TestFlight or App Store build over it until that exact move (production
+app id, development-signed to TestFlight) keeps a scratch root on a spare
+device; W2's H2 measures the beta app id only. If the move loses the root,
+the house phone stays development-signed, and leaving it later is another
+W3-shaped root switch for every seat.
 R4 inventories every running seat and every reference to its identity:
 SSH aliases and host pins, daemon forwarding flags/env/config, recipes,
 grant bindings and seat-scoped capabilities. A fresh root allocates **new
@@ -663,9 +683,9 @@ merge after W3. **Fallback:** if W3 cannot start by D − 3, for any
 reason (for example W1 or W2 cutover readiness not done, where W2 needs
 R1–R4, or T3 pass 1 not merged into the beta branch), a same-root certs-only
 re-mint with the old app, and W3 moves to the next cycle. A W3 that fails
-mid-way rolls back (§Risks) and then takes the same re-mint, unless the old app
-was deleted
-(H3), in which case the re-mint cannot be relied on.
+mid-way rolls back (§Risks) and then takes the same re-mint, unless the old
+app was deleted (H3), in which case the re-mint cannot be relied on and
+recovery goes forward on the new root (the team-cutover rollback ruling).
 
 **W4 — cleanup (~30 min, after the recorded retirement horizon).** An
 active comp row can mint another seven-day voucher on every request;
@@ -1011,7 +1031,11 @@ NOT PROVEN.
   Noticed at W1. Bound: the re-root needs only the team and its App IDs
   (the house fleet rides a comp row); the purchase evidence waits; if W3
   cannot happen before D − 3, a same-root certs-only re-mint with the old app
-  keeps the fleet alive and W3 moves one cycle.
+  keeps the fleet alive and W3 moves one cycle. Status 2026-10-11: the PBC
+  enrollment awaits Apple's approval; the D-U-N-S number is held and the
+  company website, a prerequisite, launches that week. The coordinator
+  records the latest W1 date that still leaves W2 and W3 before D − 3 and,
+  once it passes, schedules the re-mint instead of waiting.
 - **The re-root fails mid-way.** Noticed at a seat's voucher or slot check.
   Bound: per-seat rollback kits; agora keeps the old root's configured slot
   until the last step; the old app stays installed if the bundle ids differ.
@@ -1031,8 +1055,12 @@ NOT PROVEN.
   needs the separate cutover-readiness PASS. No unconfirmed exemption or
   manual export answer bypasses H6.
 - **H2 is false** (a TestFlight install cannot read a development build's
-  keychain items). Noticed at W2 step 3. Bound: testers start fresh from
-  TestFlight; the tester notice says so.
+  keychain items). Noticed at W2 step 3 (W2b if deferred), on the beta app
+  id. Bound: testers start fresh from TestFlight; the tester notice says so.
+  The beta result does not clear the house phone: the production app id gets
+  the same scratch-root check on a spare device before any TestFlight install
+  over it. If that fails, the house phone stays on development-signed builds
+  and a move to TestFlight is a planned root switch.
 - **H5 is false** (the sandbox cannot refund). Bound: BETA-3's recorded
   variant; the real-money arm at T12.
 - **The integration branch reads permanently red on check 3.** Bound: the CI
@@ -1067,7 +1095,7 @@ None of these can be settled from the tree. Each names where it is measured.
 | Id | Hypothesis | Measured at |
 |---|---|---|
 | H1 | The personal team holds an App ID for `systems.proxenos.ProxenosRoot`. | Ruled false by the operator (never registered by hand); but Xcode's automatic signing registers an App ID implicitly on a device build, so W1 checks the personal team's Identifiers page. If the id is there, STOP: the production id is lost to the PBC team and the bundle-id ruling is re-taken (the planning design's `systems.proxenos.root[.beta]` is the fallback) |
-| H2 | Development-signed and TestFlight-signed builds of one team and bundle id share keychain items. | W2 step 3 |
+| H2 | Development-signed and TestFlight-signed builds of one team and bundle id share keychain items. | W2 step 3 (W2b if deferred), beta app id; the production id gets the same check on a spare device before any TestFlight install over the house phone |
 | H3 | Keychain items survive deleting the app. | W1 (only if the installed app's id equals the new production id) |
 | H4 | TestFlight's renewal cadence differs from the ~5-minute sandbox-tester cadence. | W2 step 5 (0061) |
 | H5 | Apple's sandbox can issue a refund for the refund-before-first-bind arm. | W2 step 6 |
