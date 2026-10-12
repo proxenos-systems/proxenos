@@ -34,4 +34,11 @@ full: boolean,
  * Own hosts the proxy admits only through an `http` row on 443 under the
  * draft's real `allow_http` (0 while it is off).
  */
-http_only: number, };
+http_only: number, 
+/**
+ * The proxy admits at least one of the group's own hosts on 443 under
+ * the real `allow_http` (`included + http_only > 0`): the recipes table
+ * shows a chip for exactly these groups, so it never hides one a launch
+ * can reach.
+ */
+reached: boolean, };

@@ -561,18 +561,22 @@
     }
   }
 
-  /** The table's compact read: every group the recipe reaches at all. */
-  function groupSummary(r: RecipeView): { label: string; full: boolean }[] {
+  /** The table's compact read: a chip for every group a launch can reach
+   * (the core's `reached`), plain-HTTP-only hosts marked, never hidden. */
+  function groupSummary(
+    r: RecipeView,
+  ): { label: string; full: boolean; http: boolean }[] {
     return groups.flatMap((g) => {
-      const c = groupCount(r.egress_presence, g);
-      return c.included === 0
-        ? []
-        : [
-            {
-              label: `${g.label.split(" (")[0]} ${c.included}/${c.total}`,
-              full: c.full,
-            },
-          ];
+      const p = r.egress_presence.find((x) => x.id === g.id);
+      if (!p?.reached) return [];
+      const http = p.http_only > 0 ? ` +${p.http_only} http` : "";
+      return [
+        {
+          label: `${g.label.split(" (")[0]} ${p.included}/${p.total}${http}`,
+          full: p.full,
+          http: p.http_only > 0,
+        },
+      ];
     });
   }
 
@@ -722,7 +726,14 @@
             <td class="mono">{r.endpoint_config.model_override ?? "—"}</td>
             <td class="egress-summary">
               {#each groupSummary(r) as s (s.label)}
-                <span class="eg-chip" class:full={s.full}>{s.label}</span>
+                <span
+                  class="eg-chip"
+                  class:full={s.full}
+                  class:eg-chip-http={s.http}
+                  title={s.http
+                    ? "Some hosts are reachable only through plain-HTTP rows"
+                    : undefined}>{s.label}</span
+                >
               {:else}
                 <span class="muted">—</span>
               {/each}
@@ -1527,6 +1538,10 @@
     border: 1px solid var(--brand-dim);
     border-radius: 3px;
     white-space: nowrap;
+  }
+
+  .eg-chip-http {
+    border-color: var(--warn);
   }
 
   .eg-chip.full {

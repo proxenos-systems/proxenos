@@ -925,12 +925,8 @@ fn presence_views(
 ) -> Vec<EgressGroupPresenceView> {
     counts
         .iter()
-        .map(|p| EgressGroupPresenceView {
-            id: p.group.as_str().to_string(),
-            included: p.included as u32,
-            total: p.total as u32,
-            full: is_full(counts, p.group),
-            http_only: p
+        .map(|p| {
+            let http_only = p
                 .group
                 .hosts()
                 .iter()
@@ -938,7 +934,15 @@ fn presence_views(
                     real.is_some_and(|r| reaches_443(r, h))
                         && !picker.is_some_and(|q| reaches_443(q, h))
                 })
-                .count() as u32,
+                .count();
+            EgressGroupPresenceView {
+                id: p.group.as_str().to_string(),
+                included: p.included as u32,
+                total: p.total as u32,
+                full: is_full(counts, p.group),
+                http_only: http_only as u32,
+                reached: p.included + http_only > 0,
+            }
         })
         .collect()
 }
@@ -1336,6 +1340,46 @@ mod tests {
         };
         assert_eq!(read(&removed.destinations, false), (0, 0));
         assert_eq!(read(&removed.destinations, true), (0, 1));
+    }
+
+    /// The recipes table shows a chip for every group a launch can reach: a
+    /// stored recipe with allow_http on whose Python hosts ride only `http`
+    /// rows reads `reached` (with `included` 0 and `http_only` 4), never as
+    /// absent.
+    #[test]
+    fn the_table_reads_a_group_reached_only_through_http_as_reached() {
+        let mut r = proxenos_recipes::claude_code_broker_recipe();
+        r.network_policy = NetworkPolicy::new(
+            EgressGroup::Python
+                .hosts()
+                .iter()
+                .map(|h| {
+                    AllowedDestination::new(
+                        DnsHostPattern::parse(h).unwrap(),
+                        vec![443],
+                        vec![Protocol::Http],
+                    )
+                    .unwrap()
+                })
+                .collect(),
+            true,
+            false,
+            None,
+        )
+        .unwrap();
+        let view = recipe_view(&r).unwrap();
+        let p = view
+            .egress_presence
+            .iter()
+            .find(|p| p.id == "python")
+            .unwrap();
+        assert_eq!((p.included, p.http_only, p.reached), (0, 4, true));
+        let node = view
+            .egress_presence
+            .iter()
+            .find(|p| p.id == "node")
+            .unwrap();
+        assert!(!node.reached, "a group nothing reaches has no chip");
     }
 
     /// A group whose own hosts are all there but whose requirement is missing
