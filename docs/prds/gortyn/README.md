@@ -290,8 +290,9 @@ scope are later phases.
   phone-signed allowance; phone approvals remain here, additive to phase-6;
   YubiKey-held factor keys moved to gortyn/phase-7, planned 2026-10-12, at
   endpoint scope — fleet scope for PIN + touch stays a later decision) — the
-  prompt-class / mint-on-demand round trip to the phone. Deliberately NOT in phases 1–3: Proxenos Root's bounded egress
-  and file-based ceremony I/O are load-bearing invariants, so a live channel
+  prompt-class / mint-on-demand round trip to the phone. Deliberately NOT
+  in phases 1–3: Proxenos Root's bounded egress and file-based ceremony
+  I/O are load-bearing invariants, so a live channel
   is its own designed phase with its own ADR. Entry gate: the standing-grant
   workflow demonstrably failing the operator, or scheduling the
   phone-resident-keys increment (retained in the phase-3 PRD, re-homed with

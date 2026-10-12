@@ -66,8 +66,8 @@ code-complete security review is the ship gate before any seat runs it.
 - The appended values are permanent. The plan review's BLOCKER 3 ordered:
   PRD → the 7.0 spike's GO → the first append (gortyn/7.1). Nothing is
   appended before GO, because `yubikey_piv`, `pin_touch`, the six failure
-  values and format 2's required attestation are exactly what G1, G5, G8
-  and G9 measure.
+  values and format 2's required attestation are exactly what G1 and G5
+  measure (G9 then gates the Mac leg; G8 calibrates).
 
 ## Locked decisions (defaults recorded 2026-10-12; LOCKED at the operator's rulings)
 
@@ -104,10 +104,12 @@ brackets; the new questions this session raised are in §Rulings.
      (`FACTOR_FAILURES` 8 → 14), every one under the existing
      `approval_failed` reason; no touch within the deadline is proxd's
      `approval_timeout`, as today.
-   - No new denial reason (45 stays), no audit kind (60 stays), no IPC
+   - No new denial reason (`AGENT_REQUEST_REASONS` stays 45; `DenyReason`
+     16), no audit kind (60 stays), no IPC
      oneof tag, no `SandboxControlFrame` tag, no grant format, no config
      key. The proto comments naming the value sets move with the append
-     (`proto/audit_events.proto:825-828`, `:872-875`, `:902`).
+     (`proto/audit_events.proto:825-828` and `:899-901`, the comment above
+     `factor_failure = 19` at `:902`; the fields at `:872-875` carry none).
    - **The two inverted pins FLIP in 7.1:**
      `crates/proxenos-grants/tests/integration/approval_table.rs:382-389`
      (`"yubikey_piv"` must now parse) and
@@ -222,9 +224,18 @@ brackets; the new questions this session raised are in §Rulings.
      always in context; the PIN, an authentication dimension (ADR 0034
      d2), sometimes is not.
    - **No prompt in reach (a headless Linux seat, or a desktop seat whose
-     session is logged out):** `pin_required` before `ready`, nothing
-     spent: the row is `approval_failed` / `pin_required` (NOT
-     `prompt_unavailable`, which stays the Mac helper's string); the
+     session is logged out or locked):** "in reach" means a prompt the
+     human can SEE, not a binary on disk — a prompt program resolves AND
+     a live graphical session the prompt can draw on (the display socket
+     named by `DISPLAY`/`WAYLAND_DISPLAY` connects, AND logind reports an
+     active session for the uid, read from `sd_login`/`loginctl`), checked
+     BEFORE `ready`: locked → `session_locked` (the existing value, as the
+     Mac helper's first check today); no session or no program →
+     `pin_required`. Nothing spent either way: the row is
+     `approval_failed` / `session_locked` or `pin_required` (NOT
+     `prompt_unavailable`, which is proxd's own `DenyReason` for "no helper
+     or no enrollment" at `ask.rs:848`, never a helper-emitted
+     `factor_failure`); the
      human-in-loop key is unusable at that seat exactly as under phase-6.
      There is no session PIN and no socket (decision 15).
    - **Rejected** (recorded in §Alternatives): the PIN in the enrollment
@@ -288,9 +299,10 @@ brackets; the new questions this session raised are in §Rulings.
 
 12. **The 7.5 legs [Q6, ruled 2026-10-12].** L1 runs on odin-dev at its
     desktop session (the KVM; askpass + `notify-send`; the dock attached
-    on demand) with the pass arm and five negative arms: the desktop
+    on demand) with the pass arm and six negative arms: the desktop
     session logged out, proxd reached only over SSH / `pin_required`,
-    nothing spent; unplugged / `token_absent`, nothing spent; no touch /
+    nothing spent; the screen locked / `session_locked`, nothing spent;
+    unplugged / `token_absent`, nothing spent; no touch /
     `approval_timeout`, spent; cancel at the prompt / `approval_declined`,
     spent; wrong PIN at the OS prompt / `pin_wrong`, spent. L2 on mac-dev
     with Touch ID
@@ -319,7 +331,7 @@ brackets; the new questions this session raised are in §Rulings.
     with no prompt program in proxd's reach reports `pin_required` before
     `ready` (the row `approval_failed` / `pin_required`, not
     `prompt_unavailable`), spends nothing, and the key stays unusable
-    there as under phase-6; the startup log line names it. No `future/` item: a headless
+    there as under phase-6; the row names it. No `future/` item: a headless
     seat gets no human-in-loop allowance by design, not by deferral.
 
 ## The normative surface
@@ -342,7 +354,9 @@ and `EnrolledFactor` (`:405`) are untouched.
   `Readiness`/`Answer` mapping; the helper's `sign` takes `--kind` only on
   macOS (the Swift binary serves two kinds; the Linux binary one).
 - `approval.rs` (the module gates, `:22-40`): `enrollment` and `runner`
-  reachable on every `unix`; `log_startup` (`:162`) widened from
+  reachable on every `unix`; `log_startup` (`:162`) stays unconditional
+  (`main.rs:233` calls it on every platform, Windows included) and its
+  enrollment-reading block (`:168` / the `:215` stub) widens from
   `target_os = "macos"` to `unix`, naming each resolved helper by kind.
 - `grants/signing/ask.rs`: the selection order; the fallback loop inside
   the one deadline and the one permit; the row's factor = the one that
@@ -361,8 +375,10 @@ before `ready`: pcscd reachable (`smartcard_unavailable`) → the enrolled
 serial present (`token_absent`) → not exclusively held by another process
 (`token_busy`: scdaemon, yubikey-agent) → the PIV applet selects
 (`helper_unavailable`) → GET METADATA's public key equals the enrolled one
-(`key_invalidated`) → PIN retries > 0 (`pin_blocked`) → a prompt program
-is reachable (`pin_required`); then `ready`; then the request;
+(`key_invalidated`) → PIN retries > 0 (`pin_blocked`) → a live graphical
+session the prompt can draw on (display socket connects + an active logind
+session; locked → `session_locked`) → a prompt program resolves
+(`pin_required`); then `ready`; then the request;
 then VERIFY (`pin_wrong`) and the sign loop until a signature, the deadline
 or the kill. No `unsafe` (the allow-list stays the four crates).
 
@@ -370,8 +386,12 @@ or the kill. No `unsafe` (the allow-list stays the four crates).
 <file>` and `enroll --kind yubikey_piv <dir> [--replace] --attestation
 <der>`: `SecItemCopyMatching` with `kSecAttrTokenID` for the slot's key,
 `SecKeyCreateSignature` (the system PIN dialog), the DER → r‖s conversion;
-the same readiness contract (token present via the keychain query; the key
-equals the enrolled one; retries if readable — G9); the banner (decision 9).
+the same readiness contract, with today's session-lock / no-GUI-session
+check FIRST (`main.swift:191-196`, `session_locked`, reused unchanged:
+the CryptoTokenKit dialog cannot draw on a locked or absent session, and
+the use would otherwise be spent with no prompt), then token present via
+the keychain query; the key equals the enrolled one; retries if readable —
+G9; the banner (decision 9).
 Signed as today (`scripts/codesign-proxd-macos.sh:98-106`, no entitlements
 — G9 says whether CryptoTokenKit access needs one).
 
@@ -444,12 +464,12 @@ moves (the Windows lane is the only instrument for a `cfg(unix)` leak from
 |---|---|---|---|
 | **7.0 the spike** | `spikes/piv-approval/` (Rust + shell, throwaway): G1–G11 on mac-dev + odin-dev, the operator present with the two keys; GO / NO-GO | S–M (OP) | `M7.0.jsonl` (clauses 1 + 2); dated amendments here |
 | **7.1 vocabulary, INERT** | The appends + the flipped pins; format-2 parse and rejections; `Helpers` by kind with `yubikey_piv` resolving to nothing yet; the phone copy + marker + proto comments in ONE PR (after T3) | S–M | P7-1…P7-5; `M7.1.jsonl` (clause 3) |
-| **7.2a helper core** | The crate, the APDU module, `sign`, `enroll`, the deps flagged + `cargo deny`, the CI image | M–L | P7-6…P7-10; `M7.2a.jsonl` (clause 1: the real enroll + sign on odin-dev) |
-| **7.2b prompts + packaging** | askpass/pinentry discovery, the `notify-send` banner, the no-prompt refusal; the Mac CryptoTokenKit mode + banner; the Linux bundle + selfhost shipping | M | P7-11…P7-15; `M7.2b.jsonl` |
+| **7.2a helper core** | The crate, the APDU module, `sign`, `enroll`, the deps flagged + `cargo deny`, the CI image; starts only with G3 passed (else the Linux shape returns to the operator) | M–L | P7-6…P7-10; `M7.2a.jsonl` (clause 1: the real enroll + sign on odin-dev) |
+| **7.2b prompts + packaging** | askpass/pinentry discovery, the live-session check, the `notify-send` banner, the no-prompt refusal; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux prompts proceed); the Linux bundle + selfhost shipping | M | P7-11…P7-15; `M7.2b.jsonl` |
 | **7.3 live (DARK until the review)** | kind → helper in the ask; `log_startup` on `unix`; the ordered fallback inside one deadline / one permit; fake-helper tests for two kinds and both orderings | M | P7-16…P7-19; `M7.3.jsonl` (clause 3) |
 | **Security review** | Code-complete, Fable, over 7.1–7.3; findings dispositioned; fix commits | — | the ship gate |
 | **7.4 docs** | The ADR 0034 amendment; the invariants delta; the runbook; `changelog.d` fragments | S | P7-20…P7-22 |
-| **7.5 legs + close** | L1 odin-dev ×2, L2 mac-dev; `M7.5.jsonl`; `0.30.0`; `tools/release/verify-close.sh 0.30.0` | M (OP) | P7-23…P7-25 |
+| **7.5 legs + close** | L1 odin-dev (desktop, seven arms), L2 mac-dev; `M7.5.jsonl`; `0.30.0`; `tools/release/verify-close.sh 0.30.0` | M (OP) | P7-23…P7-25 |
 
 Integration touch points: 7.1 and 7.3 meet in `ask.rs` (7.1 adds nothing
 there; 7.3 owns it); 7.2a and 7.2b meet in the crate (7.2b extends 7.2a's
@@ -611,11 +631,13 @@ the pinning test proved to discriminate). Numbering follows the milestones.
   text is the sheet line; no program → `pin_required` before `ready`.
 - **P7-12 The banner.** `notify-send` with the sheet line; failure to post
   is a WARN, never a refusal.
-- **P7-13 No prompt in reach.** A `systemctl --user` proxd with no
-  desktop session (no askpass/pinentry resolvable from its environment)
-  reports `pin_required` before `ready`, nothing spent; the row carries
-  it; the startup log line names the seat as prompt-less; a fake-helper
-  test pins the before-`ready` placement.
+- **P7-13 No prompt in reach.** The live-session check before `ready`:
+  a prompt binary PRESENT but no display socket or no active logind
+  session → `pin_required`; an active but locked session →
+  `session_locked`; nothing spent, the row carries it. Pinned by a test
+  with the binary on PATH and no session (the odin "logged out" arm's
+  shape), one with a locked session, and a fake-helper test for the
+  before-`ready` placement.
 - **P7-14 The Mac mode.** `--kind yubikey_piv` sign and enroll through
   CryptoTokenKit; the banner per G9; one binary, both kinds.
 - **P7-15 Packaging.** The Linux bundle and selfhost ship `proxenos-factor`;
@@ -760,8 +782,8 @@ with the operator: the 7.0 hardware day, 7.2a's real enroll, 7.5's legs.
 | 1 | Review (`.claude/kickoff-gortyn-7-review.md`) | The Fable design review of this PRD → the operator's rulings → Codex rounds (the operator's) until CLEAR | Fable; Codex | Before any append |
 | 1 | 7.0 (`kickoff-gortyn-7.0.md`) | The spike on mac-dev + odin-dev, the operator present; GO/NO-GO | Opus 5.5, operator | Hardware decides the vocabulary |
 | 2 | 7.1 (`kickoff-gortyn-7.1.md`) | Vocabulary, inert; the phone commit on top of T3 | Opus 5.5 | Needs GO; T3 is on `main` (`409e9003`) |
-| 3 | 7.2a (`kickoff-gortyn-7.2a.md`) | The helper core | Opus 5.5, high | Needs 7.1's parse |
-| 3 | 7.2b (`kickoff-gortyn-7.2b.md`) | Prompts, the Mac mode, packaging | Opus 5.5 | Extends 7.2a's binary |
+| 3 | 7.2a (`kickoff-gortyn-7.2a.md`) | The helper core | Opus 5.5, high | Needs 7.1's parse and G3 passed (else operator) |
+| 3 | 7.2b (`kickoff-gortyn-7.2b.md`) | Prompts, the Mac mode, packaging | Opus 5.5 | Extends 7.2a's binary; the Mac mode needs G9 passed (else operator; the Linux prompts proceed) |
 | 4 | 7.3 (`kickoff-gortyn-7.3.md`) | Live, dark; the verdict path | Opus 5.5, high | Needs 7.2a + 7.1 |
 | 4 | Security review (`kickoff-gortyn-7-security-review.md`) | Code-complete review of 7.1–7.3; fixes | Fable (review); Opus 5.5 (fixes) | The ship gate |
 | 5 | 7.4 (`kickoff-gortyn-7.4.md`) | Docs: amendment, invariants, runbook | Opus 5.5 | After the review's dispositions |
@@ -788,7 +810,7 @@ at the session's close.
   none).
 - `.claude/rules/mesh.md`: the one-line headline gains "(or a YubiKey PIN +
   touch at that seat)" and "fallback only before readiness".
-- The proto comments at `audit_events.proto:825-828`, `:872-875`, `:902`
+- The proto comments at `audit_events.proto:825-828` and `:899-901`
   list the new values.
 
 ## The ADR 0034 amendment (draft; ONE, at the close)
@@ -953,7 +975,7 @@ day and the 7.5 legs.
   (:43, :190, :226-242); `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:549-558`;
   `crates/proxenos-grants/tests/integration/approval_table.rs:349-371,
   :382-389`; `crates/proxenos-daemon/src/approval/enrollment_tests.rs:218-227`;
-  `proto/audit_events.proto:825-828, :872-875, :902`;
+  `proto/audit_events.proto:825-828, :899-902`;
   `ios/tools/assert-bounded-egress.sh:45-58, :206-210`;
   `scripts/build-app-dmg-macos.sh:142-154`; `scripts/codesign-proxd-macos.sh:98-106`;
   `.github/workflows/ci.yml:306-322, :1137, :1323`; `Cargo.toml:213`.
