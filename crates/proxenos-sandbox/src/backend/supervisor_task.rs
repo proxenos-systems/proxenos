@@ -27,7 +27,8 @@
 //!   (future/0118). An unconfirmed stop records and releases nothing; the
 //!   task logs a WARN and retries after a backoff (10 s doubling to a
 //!   300 s cap), still watching the pidfd, whose exit is then recorded as
-//!   `WallClockExceeded`.
+//!   `WallClockExceeded` if an attempt delivered a signal, else by the
+//!   destroy hint or as `Graceful` (#607 R3).
 //!
 //! In all paths, if `gate.destroy_owns_cleanup` is true the task
 //! exits silently — `destroy()` owns the row and audit emission.
@@ -281,7 +282,8 @@ where
                         init_pid,
                         attempt = failed_attempts,
                         retry_in_secs = retry_in.as_secs(),
-                        attempt = ?attempt,
+                        sigterm_sent = attempt.sigterm_sent,
+                        evidence = ?attempt.evidence,
                         "supervisor: wall-clock stop unconfirmed; the sandbox stays ACTIVE with \
                          its entry, observer and egress policy — retrying (future/0118)"
                     );

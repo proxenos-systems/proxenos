@@ -1178,24 +1178,32 @@ impl NativeLinuxBackend {
         self.attribution.unregister_pid(active.init_pid).await;
         let _ = std::fs::remove_dir_all(&active.bundle_path);
         let _ = std::fs::remove_dir_all(&active.container_root);
+        // An Unaddressable close stopped nothing: say what the row was
+        // claimed on, never "stopped".
+        let state = if terminal == TerminationReason::Orphaned {
+            "orphaned (nothing addressable, no stop issued)"
+        } else {
+            "stopped"
+        };
         let when = OffsetDateTime::now_utc();
         if let Err(e) = self
             .store
             .mark_sandbox_terminated(sandbox_id, when, terminal)
             .await
         {
-            // The stop is observed and everything is released, so a retry
-            // finds no entry and cannot close the row (future/0238): say so
-            // rather than invite one. The next start's reconcile orphans it.
+            // The row is claimed and everything is released, so a retry finds
+            // no entry and cannot close it (future/0238): say so rather than
+            // invite one. The next start's reconcile orphans it.
             tracing::error!(
                 sandbox_id = %sandbox_id,
+                state,
                 error = %e,
-                "sandbox stopped and released, but its terminal row write failed; the row \
-                 stays ACTIVE until the next daemon start's reconcile orphans it — a retried \
-                 destroy will not close it (future/0238)"
+                "sandbox released, but its terminal row write failed; the row stays ACTIVE \
+                 until the next daemon start's reconcile orphans it — a retried destroy will \
+                 not close it (future/0238)"
             );
             return Err(SandboxError::Backend(format!(
-                "sandbox {sandbox_id} is stopped but its terminal row could not be written \
+                "sandbox {sandbox_id} is {state} but its terminal row could not be written \
                  ({e}); the next daemon start's reconcile closes it"
             )));
         }

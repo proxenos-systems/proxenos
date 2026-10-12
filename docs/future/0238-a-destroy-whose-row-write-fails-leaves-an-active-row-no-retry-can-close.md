@@ -20,7 +20,9 @@ ACTIVE, with no `sandbox.destroyed`.
 
 A retried `destroy()` then finds no entry, takes the idempotent no-entry arm,
 and returns `Ok(())` with nothing written. The row stays ACTIVE until the next
-daemon start, whose `reconcile_at_startup` orphans it (`pid_dead`). The
+daemon start, whose `reconcile_at_startup` orphans it (native Linux records
+`pid_dead`, or `backend_unreachable` for a live or recycled pid; Firecracker's
+`orphan_active_rows` records `daemon_restart`). The
 create rollback of future/0155 runs the same close, so it has the same shape.
 
 Pre-existing on main `70f60f97`:
@@ -30,9 +32,10 @@ Pre-existing on main `70f60f97`:
 removed under the `active_vms` write lock, then
 `mark_sandbox_terminated(...).await?`). PR #607 moved that code into
 `close_with_stop` / `close_vm` without reordering it, then (#607 R1, Option B)
-made the failure say what it is. It now logs ERROR "stopped and released, but its
-terminal row write failed … a retried destroy will not close it" and returns
-`SandboxError::Backend("sandbox <id> is stopped but its terminal row could not
+made the failure say what it is. It now logs ERROR "released, but its terminal
+row write failed … a retried destroy will not close it" and returns
+`SandboxError::Backend("sandbox <id> is stopped [native Linux Unaddressable:
+orphaned (nothing addressable, no stop issued)] but its terminal row could not
 be written …; the next daemon start's reconcile closes it")`, which reaches the
 wire as `internal` (`proxenos-kernel/src/dispatch/sandbox.rs`
 `sandbox_error_wire_code`).

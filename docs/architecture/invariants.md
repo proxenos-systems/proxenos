@@ -1252,11 +1252,12 @@ See also `docs/architecture/sandboxing.md`,
   host teardown, no libcontainer delete; the row stays ACTIVE with its active
   entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
   `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). A
-  terminal-row write that fails AFTER an observed stop is not Unconfirmed: the
-  sandbox is stopped and released, so the error says so ("stopped but its
-  terminal row could not be written"; one ERROR), the row stays ACTIVE until
-  the next start's reconcile orphans it, and a retry cannot close it
-  (`future/0238`; native Linux and Firecracker). The
+  terminal-row write that fails AFTER the close claimed the row (an observed
+  stop, or an Unaddressable orphaning) is not Unconfirmed: the host-side state
+  is released, so the error says what the row was claimed on ("stopped", or
+  "orphaned … no stop issued", "but its terminal row could not be written";
+  one ERROR), the row stays ACTIVE until the next start's reconcile orphans it,
+  and a retry cannot close it (`future/0238`; native Linux and Firecracker). The
   other three backends consult their stop the same way (Windows `shutdown_uvm`,
   macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an error from
   the stop observation claims nothing and leaves the entry, the supervisor and
