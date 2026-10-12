@@ -37,8 +37,9 @@ pub(crate) fn warn_wildcard_egress(recipes: &[HarnessRecipe]) {
                 .collect::<Vec<_>>()
                 .join(", ");
             // The one known risk measured live (`defaults.rs`, the 0148
-            // close): the wildcard reaches GitHub's SSH-over-443 endpoint.
-            let known_risk = if apex == "github.com" && ports.contains(&443) {
+            // close): GitHub's SSH-over-443 endpoint. Asked of the pattern,
+            // not the apex, so a broader glob (`*.com`) names it too.
+            let known_risk = if d.host_pattern.matches("ssh.github.com") && ports.contains(&443) {
                 " This includes ssh.github.com:443, GitHub's SSH-over-443 endpoint: git over \
                  SSH from the sandbox without a declared SSH grant."
             } else {
@@ -150,6 +151,14 @@ mod tests {
     fn exact_rows_do_not_warn() {
         let got = warnings(&recipe_with(&["github.com", "api.github.com"]));
         assert!(got.is_empty(), "{got:?}");
+    }
+
+    /// A broader glob admits the same endpoint, so it names it too.
+    #[test]
+    fn a_broader_wildcard_also_names_the_ssh_endpoint() {
+        let got = warnings(&recipe_with(&["*.com"]));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].contains("ssh.github.com:443"), "{}", got[0]);
     }
 
     #[test]
