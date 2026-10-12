@@ -138,7 +138,6 @@ impl EgressGroup {
             EgressGroup::GithubDownloads => &[
                 "codeload.github.com",
                 "raw.githubusercontent.com",
-                "objects.githubusercontent.com",
                 "release-assets.githubusercontent.com",
             ],
             EgressGroup::Python => &[
@@ -162,10 +161,37 @@ impl EgressGroup {
         }
     }
 
-    /// The destinations selecting this group allows: its hosts, HTTPS on 443.
+    /// The groups this one needs for some of its uses — a release download
+    /// starts at `github.com` before it redirects to the downloads host —
+    /// shown as "required by" and allowed with it. Acyclic.
+    pub fn requires(self) -> &'static [EgressGroup] {
+        match self {
+            EgressGroup::GithubDownloads => &[EgressGroup::Github],
+            EgressGroup::Node
+            | EgressGroup::Github
+            | EgressGroup::GithubApi
+            | EgressGroup::Python
+            | EgressGroup::Rust
+            | EgressGroup::Go => &[],
+        }
+    }
+
+    /// The destinations selecting this group allows, HTTPS on 443: its own
+    /// hosts, then those of every group it requires, transitively, each once.
     pub fn destinations(self) -> Vec<AllowedDestination> {
-        self.hosts()
+        let mut groups = vec![self];
+        let mut i = 0;
+        while i < groups.len() {
+            for dep in groups[i].requires() {
+                if !groups.contains(dep) {
+                    groups.push(*dep);
+                }
+            }
+            i += 1;
+        }
+        groups
             .iter()
+            .flat_map(|g| g.hosts())
             .map(|host| {
                 AllowedDestination::new(
                     DnsHostPattern::parse(host).expect("group hosts are valid exact hosts"),

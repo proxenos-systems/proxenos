@@ -108,13 +108,51 @@ fn ids_are_distinct_lowercase_snake_case_and_all_is_complete() {
     }
 }
 
+/// The groups `g` requires, transitively, `g` excluded.
+fn required_closure(g: EgressGroup) -> Vec<EgressGroup> {
+    let mut out: Vec<EgressGroup> = Vec::new();
+    let mut stack = g.requires().to_vec();
+    while let Some(dep) = stack.pop() {
+        if !out.contains(&dep) {
+            out.push(dep);
+            stack.extend_from_slice(dep.requires());
+        }
+    }
+    out
+}
+
 #[test]
-fn destinations_are_the_group_hosts_as_https_on_443() {
+fn requires_is_acyclic() {
     for g in EgressGroup::ALL {
+        assert!(
+            !required_closure(g).contains(&g),
+            "{} requires itself, directly or transitively",
+            g.as_str()
+        );
+    }
+}
+
+/// Measured: a release download starts at `github.com` and redirects to
+/// `release-assets.githubusercontent.com`.
+#[test]
+fn github_downloads_requires_github() {
+    assert_eq!(
+        EgressGroup::GithubDownloads.requires(),
+        [EgressGroup::Github]
+    );
+}
+
+#[test]
+fn destinations_are_own_and_required_hosts_as_https_on_443() {
+    for g in EgressGroup::ALL {
+        let mut want: Vec<&str> = g.hosts().to_vec();
+        for dep in required_closure(g) {
+            want.extend_from_slice(dep.hosts());
+        }
         let dests = g.destinations();
-        assert_eq!(dests.len(), g.hosts().len());
+        assert_eq!(dests.len(), want.len(), "{}: each host once", g.as_str());
         let policy = NetworkPolicy::new(dests, false, false, None).unwrap();
-        for host in g.hosts() {
+        for host in &want {
             assert!(policy.permits(host, 443, Protocol::Https), "{host}:443");
             assert!(!policy.permits(host, 22, Protocol::Ssh), "{host}:22");
             assert!(!policy.permits(host, 80, Protocol::Http), "{host}:80");
@@ -203,7 +241,7 @@ fn presence_counts_what_the_policy_permits() {
     let glob = NetworkPolicy::new(vec![https("*.github.com")], false, false, None).unwrap();
     assert_eq!(presence_of(&glob, EgressGroup::GithubApi), (1, 1));
     assert_eq!(presence_of(&glob, EgressGroup::Github), (0, 1));
-    assert_eq!(presence_of(&glob, EgressGroup::GithubDownloads), (1, 4));
+    assert_eq!(presence_of(&glob, EgressGroup::GithubDownloads), (1, 3));
 
     let ssh_only = NetworkPolicy::new(
         vec![
