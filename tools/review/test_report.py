@@ -18,6 +18,18 @@
 #     (drop the reset → an agent's usual prefix turns the review red); a
 #     `gh pr diff` only of this PR (drop the check → another repo's or
 #     another PR's diff is credited);
+#   - per-file diffs: a Read of a part the workflow wrote credits its path only
+#     when the Reads of that exact path return every line recomputed for it
+#     (`any` for `all` → a partial cover is credited; skip the line compare →
+#     other content at that path is; drop the directory check → the same
+#     content elsewhere is; `any` over the parts → one part of a split file
+#     credits it); a `Binary files … differ` stanza counts only when the
+#     attribute-free diff is binary (drop it → a PR's `-diff` hides a file);
+#     the leading-diff rule is gone (restore it → `git diff … && cat
+#     planted.patch` is credited); the writer removes the PR's own copy
+#     without following a symlink, takes each path literally, ignores the
+#     PR's .gitattributes, splits big diffs and refuses an old git (each
+#     dropped → its test fails);
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
 #     check → it would be posted and GitHub would 422 the whole review); an
 #     added `++ ` line keeps its file, a spaced name loses git's TAB;
@@ -111,13 +123,12 @@ class Provenance(unittest.TestCase):
         self.assertEqual(self.credits("git log --oneline a..b && git diff --stat a..b && git diff a..b"), {"one.rs", "two.rs"})
         self.assertEqual(self.credits("git show --stat X && git diff a..b && echo ======WORKTREE"), {"one.rs", "two.rs"})
 
-    def test_leading_diff_still_credits_as_before(self):
-        # The previous rule, kept so no review that passed goes red (#519 rounds
-        # 4-6 and #551 round 1 chained an echo or a `git log --format=%B` on).
-        # It still credits a planted tail; the per-file diff channel retires it.
+    def test_a_chain_credits_only_when_every_segment_does(self):
+        # The leading-diff rule (any command starting with a diff) is gone with
+        # the per-file diffs: it credited a planted tail.
         self.assertEqual(self.credits("git diff a..b && echo ==== && git diff HEAD"), {"one.rs", "two.rs"})
-        self.assertEqual(self.credits("git diff a..b && git log -1 --format=%B d9ce38b"), {"one.rs", "two.rs"})
-        self.assertEqual(self.credits("git diff a..b && cat planted.patch"), {"one.rs", "two.rs"})
+        self.assertEqual(self.credits("git diff a..b && cat planted.patch"), set())
+        self.assertEqual(self.credits("git diff a..b && git log -1 --format=%B d9ce38b"), set())
 
     def test_planted_or_pr_text_segment_before_the_diff_credits_nothing(self):
         self.assertEqual(self.credits("cat planted.patch && git diff a..b"), set())
@@ -214,6 +225,71 @@ class Provenance(unittest.TestCase):
 
     def test_errored_result_does_not_count(self):
         self.assertEqual(report.credited_headers(msg("Bash", {"command": "git diff a..b"}, HEADERS, is_error=True)), set())
+
+
+class PerFileDiffs(unittest.TestCase):
+    """Credit through the Reads of the per-file diffs the workflow wrote."""
+    WS = "/home/runner/work/p/p"
+    DOC = "diff --git a/doc.md b/doc.md\nindex 1..2 100644\n--- a/doc.md\n+++ b/doc.md\n@@ -1,2 +1,2 @@\n a\n-b\n+c\r\n"
+    PARTS = [("doc.md", [("0001-1.diff", DOC)]),
+             ("big.rs", [("0002-1.diff", "diff --git a/big.rs b/big.rs\n+1\n"), ("0002-2.diff", "+2\n+3\n")])]
+
+    @staticmethod
+    def shown(text, start=1):
+        # As the Read tool returns it (CLI 2.1.293): `N\t`, the CR dropped, the
+        # empty line after the last newline numbered too.
+        return "\n".join(f"{n}\t{l.rstrip(chr(13))}" for n, l in enumerate(text.split("\n"), start))
+
+    def credited(self, reads, parts=PARTS, workspace=WS):
+        messages = []
+        for i, (path, body) in enumerate(reads):
+            messages += msg("Read", {"file_path": path}, body, f"r{i}")
+        return report.credited_headers(messages, workspace, "5", parts)
+
+    def test_a_read_of_the_written_file_credits(self):
+        for path in (f"{self.WS}/.review-diffs/0001-1.diff", ".review-diffs/0001-1.diff", "./.review-diffs/0001-1.diff"):
+            self.assertEqual(self.credited([(path, self.shown(self.DOC))]), {"doc.md"}, path)
+
+    def test_other_content_at_that_path_credits_nothing(self):
+        self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(self.DOC.replace("+c", "+x")))]), set())
+
+    def test_the_same_content_anywhere_else_credits_nothing(self):
+        for path in ("fake.patch", ".review-diffs/0002-1.diff", f"{self.WS}x/.review-diffs/0001-1.diff"):
+            self.assertEqual(self.credited([(path, self.shown(self.DOC))]), set(), path)
+        self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(self.DOC))], workspace=""), set())
+
+    def test_a_partial_cover_credits_nothing(self):
+        lines = self.DOC.split("\n")
+        head = "\n".join(lines[:4]) + "\n"
+        self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(head))]), set())
+        # Two Reads that together return every line do.
+        tail = "\n".join(lines[4:])
+        self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(head)),
+                                        (".review-diffs/0001-1.diff", self.shown(tail, 5))]), {"doc.md"})
+
+    def test_every_part_is_needed(self):
+        one = (".review-diffs/0002-1.diff", self.shown(self.PARTS[1][1][0][1]))
+        two = (".review-diffs/0002-2.diff", self.shown(self.PARTS[1][1][1][1]))
+        self.assertEqual(self.credited([one]), set())
+        self.assertEqual(self.credited([one, two]), {"big.rs"})
+
+    def test_without_the_recomputed_parts_nothing_credits(self):
+        self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(self.DOC))], parts=None), set())
+
+    def test_a_binary_stanza_counts_only_for_a_binary_diff(self):
+        # The PR's `*.md -diff`: a plain diff prints the header and the stanza.
+        out = "diff --git a/doc.md b/doc.md\nindex 1..2 100644\nBinary files a/doc.md and b/doc.md differ\n"
+        bash = msg("Bash", {"command": "git diff a..b"}, out)
+        self.assertEqual(report.credited_headers(bash, self.WS, "5", self.PARTS), set())
+        self.assertEqual(report.credited_headers(bash, self.WS, "5", None), set())
+        binary = [("doc.md", [("0001-1.diff", out)])]
+        self.assertEqual(report.credited_headers(bash, self.WS, "5", binary), {"doc.md"})
+        # The same through a Read of saved output.
+        saved = "/home/r/.claude/projects/x/tool-results/abc.txt"
+        messages = msg("Bash", {"command": "git diff a..b"}, f"Full output saved to: {saved}\n", "t1")
+        messages += msg("Read", {"file_path": saved}, self.shown(out), "t2")
+        self.assertEqual(report.credited_headers(messages, self.WS, "5", self.PARTS), set())
+        self.assertEqual(report.credited_headers(messages, self.WS, "5", binary), {"doc.md"})
 
 
 class Findings(unittest.TestCase):
@@ -585,6 +661,18 @@ class WriteDiffs(unittest.TestCase):
                          self.git("--literal-pathspecs", "diff", f"{self.base}..{self.sha}", "--", "big.txt") + "\n")
         i = [n for n, _ in report.pinned_parts(self.ws, self.base, self.sha)].index("big.txt") + 1
         self.assertEqual([n for n, _ in parts], [f"{i:04d}-{k}.diff" for k in range(1, len(parts) + 1)])
+
+    def test_reads_of_every_written_file_certify_every_path(self):
+        # Writer and check end to end: the Read tool's view of each file.
+        report.write_diffs(self.ws, self.base, self.sha)
+        d = os.path.join(self.ws, report.DIFF_DIR)
+        messages = []
+        for i, name in enumerate(sorted(os.listdir(d))):
+            text = open(os.path.join(d, name), encoding="utf-8").read()
+            body = "\n".join(f"{n}\t{l}" for n, l in enumerate(text.split("\n"), 1))
+            messages += msg("Read", {"file_path": os.path.join(d, name)}, body, f"r{i}")
+        parts = report.pinned_parts(self.ws, self.base, self.sha)
+        self.assertEqual(report.credited_headers(messages, self.ws, "5", parts), {n for n, _ in parts})
 
     def test_an_old_git_fails_closed(self):
         real = report.git_bytes
