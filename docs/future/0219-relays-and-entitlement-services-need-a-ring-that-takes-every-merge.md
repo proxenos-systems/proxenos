@@ -61,11 +61,13 @@ hosted services.
   outsiders depend on ring 1 it carries production duties: change control
   and the privacy items above.
 
-## Decided: the house fleet stays on PROD
+## The house fleet: PROD now, ring 1 later
 
-The operator ruled 2026-10-12 that the release-readiness PRD stands: the house
-fleet rides PROD (W3 re-roots it there), and the tester ring keeps its own
-test mesh. Ring 1 is for testers; ring 0 is for automation.
+The operator ruled 2026-10-12 that the release-readiness PRD stands for the
+beta: the house fleet rides PROD (W3 re-roots it there), and the tester ring
+keeps its own test mesh. Once ring 1 is real, the house fleet moves to it, so
+the operator runs what testers run. That move is a later re-root the operator
+is comfortable with; it gets its own ceremony plan and never rides W2 or W3.
 
 ## Close
 
