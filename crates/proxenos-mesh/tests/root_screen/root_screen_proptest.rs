@@ -29,17 +29,23 @@ proptest! {
         prop_assert_eq!(CachedVoucher::of(Some(&token), &pinned), expected);
     }
 
-    /// No string makes the judgment panic, and a non-empty one is
-    /// `Undecodable` exactly when the public decoders reject it — never kept.
+    /// No string makes the judgment panic. One that is empty after trimming
+    /// is `Absent`; any other is `Undecodable` exactly when the public
+    /// decoders reject its trimmed form — never kept.
     #[test]
     fn an_arbitrary_token_never_panics_and_is_undecodable_unless_it_decodes(
-        token in ".{1,400}",
+        token in "[ \t\n]{0,3}.{0,400}[ \t\n]{0,3}",
         pinned in proptest::collection::vec(any::<u8>(), 0..80),
     ) {
         let verdict = CachedVoucher::of(Some(&token), &pinned);
-        prop_assert_eq!(
-            verdict == CachedVoucher::Undecodable,
-            decoded_payload(&token).is_none()
-        );
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            prop_assert_eq!(verdict, CachedVoucher::Absent);
+        } else {
+            prop_assert_eq!(
+                verdict == CachedVoucher::Undecodable,
+                decoded_payload(trimmed).is_none()
+            );
+        }
     }
 }

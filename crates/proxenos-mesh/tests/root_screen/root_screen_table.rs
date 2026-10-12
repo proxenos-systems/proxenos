@@ -77,6 +77,12 @@ fn the_cached_voucher_verdict_is_byte_equality_over_the_decoded_payload() {
         ),
         (None, &root, Absent, "no cache"),
         (Some(""), &root, Absent, "an empty token is none"),
+        (
+            Some(" \n\t "),
+            &root,
+            Absent,
+            "a whitespace-only token is none",
+        ),
         (Some("not a voucher!"), &root, Undecodable, "not base64url"),
         (
             Some("AAAA"),

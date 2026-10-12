@@ -4376,8 +4376,8 @@ pub struct MeshSupervisor {
     local_id: MeshId,
     /// Configured coordinators — one client task each (spawned by `run`).
     coordinators: Vec<CoordinatorPeer>,
-    /// The start-time verdict on the cached relay voucher (R4b).
-    cached_voucher: crate::endpoint::CachedVoucher,
+    /// The start-time judgment of the cached relay voucher (R4b).
+    voucher_judgment: crate::endpoint::VoucherJudgment,
 }
 
 impl MeshSupervisor {
@@ -4443,17 +4443,41 @@ impl MeshSupervisor {
         // is still a member under the same key (R4's rehearsal step 8a; the
         // agora twin's `a_root_switch_never_presents_the_old_roots_cached_voucher`),
         // while this seat's coordinator fetch resolves the slot of the PINNED
-        // root. Judged ONCE, against the bytes just read, which ARE the fetch's
-        // authority claim and the install gate's anchor; the daemon acts on
-        // the verdict (`cached_voucher`) and never judges again. A dropped
-        // token is simply no credential: the managed relay denies, and H7
-        // plus the daemon's refresh bring this root's voucher.
-        let cached_voucher =
-            crate::endpoint::CachedVoucher::of(cfg.relay_auth_token.as_deref(), &root_pub);
-        let relay_auth_token = cfg
+        // root. Judged ONCE, from the token taken once, against the bytes just
+        // read, which ARE the fetch's authority claim and the install gate's
+        // anchor; this judgment logs the ONE WARN, so every embedder sees why a
+        // credential was withheld, before the bind. The daemon acts on it
+        // (`voucher_judgment`) and never judges again. A dropped token is
+        // simply no credential: the managed relay denies, and H7 plus the
+        // daemon's refresh bring this root's voucher.
+        let cached_token = cfg
             .relay_auth_token
             .take()
-            .filter(|_| cached_voucher == crate::endpoint::CachedVoucher::Kept);
+            .map(|token| token.trim().to_owned());
+        let verdict = crate::endpoint::CachedVoucher::of(cached_token.as_deref(), &root_pub);
+        let withheld = match verdict {
+            crate::endpoint::CachedVoucher::OtherRoot => Some("it names another mesh root"),
+            crate::endpoint::CachedVoucher::Undecodable => Some("it does not decode"),
+            crate::endpoint::CachedVoucher::Absent | crate::endpoint::CachedVoucher::Kept => None,
+        };
+        if let Some(reason) = withheld {
+            tracing::warn!(
+                target: "mesh",
+                reason,
+                "the cached relay voucher is not presented at the first bind"
+            );
+        }
+        let (relay_auth_token, judged_token) = match verdict {
+            crate::endpoint::CachedVoucher::Kept => (cached_token, None),
+            crate::endpoint::CachedVoucher::OtherRoot
+            | crate::endpoint::CachedVoucher::Undecodable => (None, cached_token),
+            crate::endpoint::CachedVoucher::Absent => (None, None),
+        };
+        let voucher_judgment = crate::endpoint::VoucherJudgment {
+            root_pub_sec1: root_pub.clone(),
+            verdict,
+            judged_token,
+        };
         if cfg.policy == VerifierPolicy::AllowDevSoftware {
             tracing::warn!(
                 target: "mesh",
@@ -4689,7 +4713,7 @@ impl MeshSupervisor {
             poll_interval: cfg.poll_interval,
             local_id: endpoint_id,
             coordinators: cfg.coordinators,
-            cached_voucher,
+            voucher_judgment,
         })
     }
 
@@ -4732,20 +4756,13 @@ impl MeshSupervisor {
         }
     }
 
-    /// The start-time verdict on the cached relay voucher (R4b,
-    /// `docs/future/0215`): the ONE judgment, made against the root this
-    /// supervisor pinned. The daemon removes the cache file and logs from it;
-    /// it never judges the token again.
-    pub fn cached_voucher(&self) -> crate::endpoint::CachedVoucher {
-        self.cached_voucher
-    }
-
-    /// The pinned root public key (SEC1) this supervisor read at start — the
-    /// bytes it verifies snapshots against and claims as its coordinator
-    /// authority. The daemon's voucher fetch names this root rather than
-    /// reading the file again, so one read decides which root is entitled.
-    pub fn root_pub(&self) -> &[u8] {
-        &self.core.root_pub
+    /// The start-time judgment of the cached relay voucher (R4b,
+    /// `docs/future/0215`): the verdict, the token it judged when that token
+    /// was withheld, and the pinned root it was judged against — ONE value,
+    /// so the daemon's refresh (which fetches for this root and settles the
+    /// cache file from this verdict) cannot mix two supervisors' answers.
+    pub fn voucher_judgment(&self) -> crate::endpoint::VoucherJudgment {
+        self.voucher_judgment.clone()
     }
 
     /// The relay-credential handle (byzantion/10.5a): the daemon's voucher
@@ -4820,7 +4837,7 @@ impl MeshSupervisor {
             poll_interval,
             local_id,
             coordinators,
-            cached_voucher: _,
+            voucher_judgment: _,
         } = self;
 
         // The ordered relay-op executor (byzantion/5.3): ONE task drains the
@@ -7621,6 +7638,12 @@ mod tests {
                 "an undecodable cache claims no root",
             ),
             (None, None, CachedVoucher::Absent, "no cache, no credential"),
+            (
+                Some("  \n".to_string()),
+                None,
+                CachedVoucher::Absent,
+                "a whitespace-only cache is no cache",
+            ),
         ];
         for (cached, kept, verdict, what) in cases {
             let dir = tempfile::tempdir().unwrap();
@@ -7631,13 +7654,30 @@ mod tests {
             };
             std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
             let mut cfg = config(&paths, inert_keepalive(), vec![]);
-            cfg.relay_auth_token = cached;
+            cfg.relay_auth_token = cached.clone();
             let sup = MeshSupervisor::start(cfg).await.unwrap();
             assert_eq!(sup.core.relay_auth, kept, "{what}");
             assert_eq!(sup.core.relay_auth_bound, kept, "{what} (bound)");
             // The verdict the daemon acts on IS the decision that seeded the
             // bind: one judgment, read back.
-            assert_eq!(sup.cached_voucher(), verdict, "{what} (verdict)");
+            let judgment = sup.voucher_judgment();
+            assert_eq!(judgment.verdict, verdict, "{what} (verdict)");
+            assert_eq!(
+                judgment.root_pub_sec1,
+                root.root_public_sec1(),
+                "{what} (root)"
+            );
+            // The token judged is kept only when it was withheld: the daemon
+            // removes the cache file by identity with it, never by re-judging.
+            let withheld = matches!(
+                verdict,
+                CachedVoucher::OtherRoot | CachedVoucher::Undecodable
+            );
+            assert_eq!(
+                judgment.judged_token,
+                cached.filter(|_| withheld),
+                "{what} (judged token)"
+            );
         }
 
         // The screen runs AFTER the root read: an unreadable pinned root still

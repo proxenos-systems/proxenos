@@ -1948,9 +1948,10 @@ async fn main() -> anyhow::Result<()> {
         //
         // R4b (`docs/future/0215`): the task POSTs the FULL SEC1 root key the
         // supervisor pinned (the hash preimage is the endpoint's auth bar) and
-        // settles the cache from the supervisor's verdict — never a second read
-        // of `root_pub_path`, so a root file swapped during boot cannot make
-        // the voucher fetched and the voucher screened name different roots.
+        // settles the cache from the supervisor's judgment — one value, never
+        // a second read of `root_pub_path`, so a root file swapped during boot
+        // cannot make the voucher fetched and the voucher judged name
+        // different roots.
         {
             let (bootstrap_urls, mesh_dir) = entitlement_inputs;
             let status = supervisor.mesh_status_client();
@@ -1959,8 +1960,7 @@ async fn main() -> anyhow::Result<()> {
             tasks.spawn(entitlement::refresh_task(
                 entitlement_settings,
                 mesh_dir,
-                supervisor.root_pub().to_vec(),
-                supervisor.cached_voucher(),
+                supervisor.voucher_judgment(),
                 relay_auth,
                 move || {
                     let status = status.clone();
