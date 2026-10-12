@@ -185,10 +185,12 @@ impl DaemonSession {
             }
             Err(e) => {
                 let message = format!("recv from daemon: {e}");
-                // An undecodable or oversized frame is a protocol oddity: the
-                // length-prefixed stream is still aligned and the session
-                // still holds its capabilities.
-                if !matches!(e, IpcError::Decode(_) | IpcError::FrameTooLarge { .. }) {
+                // An undecodable frame is a protocol oddity: the frame was
+                // read whole, the length-prefixed stream is still aligned and
+                // the session still holds its capabilities. An OVERSIZED one
+                // is not: the codec refuses its length prefix without
+                // consuming the body and ends the stream.
+                if !matches!(e, IpcError::Decode(_)) {
                     self.transport_failure = Some(message.clone());
                 }
                 return Err(AppError::local("io", message));
@@ -370,6 +372,16 @@ pub async fn daemon_connect(
 /// dead daemon reads as disconnected rather than stale-connected.
 #[tauri::command]
 pub async fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<DaemonStatus, AppError> {
+    status_of(&state).await
+}
+
+/// `daemon_status`'s body, over the state itself so a test can drive it.
+///
+/// A ping that finds the CONNECTION dead reports disconnected and leaves the
+/// drop (and its WARN and event) to the slot guard, like every other
+/// command. A ping a live daemon answers oddly is an error, and the session
+/// stays.
+async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
     let mut slot = state.lock().await;
     let Some(session) = slot.as_mut() else {
         return Ok(DaemonStatus::disconnected());
@@ -379,12 +391,8 @@ pub async fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<Daemo
         .await
     {
         Ok(_) => Ok(session.status()),
-        Err(_) => {
-            // The daemon went away under us: drop the dead session and
-            // report the truth.
-            *slot = None;
-            Ok(DaemonStatus::disconnected())
-        }
+        Err(_) if session.transport_failure.is_some() => Ok(DaemonStatus::disconnected()),
+        Err(e) => Err(e),
     }
 }
 
@@ -734,5 +742,80 @@ mod tests {
             warns[0].contains(&dead_home.path().join("stub.sock").display().to_string()),
             "the WARN names the socket: {text}"
         );
+    }
+
+    /// The status ping goes through the same guard: a dead connection reads
+    /// disconnected AND the slot drops it there (where the WARN and the event
+    /// live) — the ping no longer clears the slot behind the guard's back.
+    #[tokio::test]
+    async fn a_status_ping_to_a_dead_daemon_drops_through_the_guard() {
+        let out = Captured::default();
+        let writer = out.clone();
+        let _default = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_writer(move || writer.clone())
+                .with_max_level(tracing::Level::WARN)
+                .with_ansi(false)
+                .finish(),
+        );
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(live_session_stub(home.path(), "dead-session").await);
+
+        let status = status_of(&state).await.unwrap();
+        assert!(!status.connected);
+        assert!(state.lock().await.is_none());
+        assert_eq!(
+            out.text().matches("daemon connection lost").count(),
+            1,
+            "the ping's drop is logged like any other: {}",
+            out.text()
+        );
+    }
+
+    /// ...and a ping a live daemon answers oddly is an error, not a drop.
+    #[tokio::test]
+    async fn a_status_ping_answered_oddly_keeps_the_live_session() {
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(answering_stub(home.path(), "live-session", None).await);
+
+        let err = status_of(&state).await.unwrap_err();
+        assert_eq!(err.message, "empty server frame");
+        assert_eq!(
+            state.lock().await.as_ref().map(|s| s.session_id.as_str()),
+            Some("live-session"),
+        );
+    }
+
+    /// An oversized length prefix is NOT a recoverable oddity: the codec
+    /// refuses the header without consuming the body and ends the stream, so
+    /// the session is dead from that first error and drops then — not one
+    /// command later on a false "daemon closed the connection".
+    #[tokio::test]
+    async fn an_oversized_frame_drops_the_session() {
+        use tokio::io::AsyncWriteExt;
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("stub.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            // A length prefix past MAX_FRAME_BYTES; the peer stays up.
+            stream.write_all(&u32::MAX.to_be_bytes()).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            drop(stream);
+        });
+        let conn = Connection::connect(&socket).await.unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(DaemonSession::over_stub(
+            conn,
+            "oversized",
+            socket,
+            home.path().to_path_buf(),
+        ));
+
+        let err = ping(&state).await;
+        assert!(err.message.contains("frame too large"), "{}", err.message);
+        assert!(state.lock().await.is_none());
     }
 }
