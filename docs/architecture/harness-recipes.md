@@ -582,6 +582,12 @@ changes a group can never widen a stored recipe. Every group is opt-in
   SSH grant). It names the remedy: exact hosts or a group, or
   remove and re-register a seeded recipe. The row is still allowed (operator
   ruling, 2026-10-12).
+- **The editor shows the same warning.** In the recipe editor, every
+  wildcard row carries a **⚠ wildcard** badge; clicking it shows the WARN's
+  text for that row. Both come from one rule,
+  `proxenos_capabilities::wildcard_note`, which the app core reads per row
+  (on open, after an edit pauses, after a group click); the frontend holds
+  no copy of it.
 
 ## The recipe arc (v1.0/phase-5 → completed at phase-7)
 

@@ -514,15 +514,17 @@ export function egressGroups(): Promise<EgressGroupView[]> {
   return invoke<EgressGroupView[]>("egress_groups");
 }
 
-/** How much of each egress group a (draft) allow-list reaches, under the
- * picker's one reading (port 443, any declared protocol except plain HTTP),
- * plus the hosts only `http` rows add under the draft's real `allowHttp` —
- * see `EgressGroupPresenceView`. Rows that don't parse yet are skipped. */
+/** A hand-edited draft's read: how much of each egress group its allow-list
+ * reaches, under the picker's one reading (port 443, any declared protocol
+ * except plain HTTP), plus the hosts only `http` rows add under the draft's
+ * real `allowHttp` — see `EgressGroupPresenceView` — and each row's wildcard
+ * warning (`wildcard_notes`, the text proxd's startup WARN logs). Rows that
+ * don't parse yet are skipped; the rows come back as sent. */
 export function egressGroupPresence(
   destinations: AllowedDestinationView[],
   allowHttp: boolean,
-): Promise<EgressGroupPresenceView[]> {
-  return invoke<EgressGroupPresenceView[]>("egress_group_presence", {
+): Promise<EgressGroupToggleView> {
+  return invoke<EgressGroupToggleView>("egress_group_presence", {
     destinations,
     allowHttp,
   });

@@ -33,7 +33,7 @@ use crate::types::{
 use prost::Message;
 use proxenos_capabilities::{
     AgentApproval, AllowedDestination, DnsHostPattern, EgressGroup, GroupPresence, NetworkPolicy,
-    Protocol, group_presence,
+    Protocol, group_presence, wildcard_note,
 };
 use proxenos_credentials::store::{operation_from_str, operation_str};
 use proxenos_proto::audit as audit_proto;
@@ -1075,15 +1075,37 @@ pub fn egress_groups() -> Vec<EgressGroupView> {
         .collect()
 }
 
-/// How much of each group a (draft) allow-list reaches, under the picker's
-/// reading (see [`picker_policy`]), plus what only `http` rows add under the
-/// draft's real `allow_http`.
+/// Per row, the wildcard warning both proxd's startup WARN and the editor
+/// show: the row read by the save's own parser, under the draft's real
+/// `allow_http`.
+fn wildcard_notes_of(
+    destinations: &[AllowedDestinationView],
+    allow_http: bool,
+) -> Vec<Option<String>> {
+    destinations
+        .iter()
+        .map(|d| {
+            destination_from_view(d)
+                .ok()
+                .and_then(|dest| wildcard_note(&dest, allow_http))
+        })
+        .collect()
+}
+
+/// A hand-edited draft's read: how much of each group it reaches, under the
+/// picker's reading (see [`picker_policy`]) plus what only `http` rows add
+/// under the draft's real `allow_http`, and each row's wildcard warning. The
+/// rows come back as sent.
 #[tauri::command]
 pub fn egress_group_presence(
     destinations: Vec<AllowedDestinationView>,
     allow_http: bool,
-) -> Vec<EgressGroupPresenceView> {
-    presence_of(&destinations, allow_http)
+) -> EgressGroupToggleView {
+    EgressGroupToggleView {
+        presence: presence_of(&destinations, allow_http),
+        wildcard_notes: wildcard_notes_of(&destinations, allow_http),
+        destinations,
+    }
 }
 
 /// What clicking group `id` does to a draft, decided once, in the core, on
@@ -1105,6 +1127,7 @@ fn toggled(
     };
     Ok(EgressGroupToggleView {
         presence: presence_of(&next, allow_http),
+        wildcard_notes: wildcard_notes_of(&next, allow_http),
         destinations: next,
     })
 }
@@ -1547,6 +1570,74 @@ mod tests {
             .destinations;
         let err = toggled(&dests, false, "github").unwrap_err();
         assert!(format!("{err:?}").contains("required by"), "{err:?}");
+    }
+
+    /// The editor's per-row note is the daemon WARN's text for the same
+    /// stored row: the one `wildcard_note`, read through the editor's
+    /// projection and the save's parser.
+    #[test]
+    fn the_editor_note_is_the_daemon_warn_text_for_the_stored_row() {
+        let row = |host: &str, protocol: Protocol| {
+            AllowedDestination::new(
+                DnsHostPattern::parse(host).unwrap(),
+                vec![443],
+                vec![protocol],
+            )
+            .unwrap()
+        };
+        for allow_http in [false, true] {
+            let mut r = proxenos_recipes::claude_code_broker_recipe();
+            r.network_policy = NetworkPolicy::new(
+                vec![
+                    row("*.github.com", Protocol::Https),
+                    row("github.com", Protocol::Https),
+                    row("*.com", Protocol::Http),
+                ],
+                allow_http,
+                false,
+                None,
+            )
+            .unwrap();
+            let view = recipe_view(&r).unwrap();
+            let editor = egress_group_presence(view.allowed_destinations, allow_http);
+            let daemon: Vec<Option<String>> = r
+                .network_policy
+                .allowed_destinations
+                .iter()
+                .map(|d| wildcard_note(d, allow_http))
+                .collect();
+            assert_eq!(editor.wildcard_notes, daemon, "allow_http = {allow_http}");
+            let github = editor.wildcard_notes[0].as_deref().unwrap();
+            assert!(github.contains("ssh.github.com:443"), "{github}");
+            assert_eq!(editor.wildcard_notes[1], None, "an exact row has no note");
+            let http = editor.wildcard_notes[2].as_deref().unwrap();
+            assert_eq!(http.contains("ssh.github.com"), allow_http, "{http}");
+        }
+    }
+
+    /// A click's result carries the notes for its new rows; a row still being
+    /// typed has none.
+    #[test]
+    fn a_toggle_and_a_hand_edit_carry_per_row_notes() {
+        let typing = AllowedDestinationView {
+            pattern: "*.".into(),
+            ports: vec![443],
+            protocols: vec!["https".into()],
+        };
+        let dests = vec![https_443_row("*.example.com"), typing];
+        let read = egress_group_presence(dests.clone(), false);
+        assert_eq!(read.wildcard_notes.len(), 2);
+        let note = read.wildcard_notes[0].as_deref().unwrap();
+        assert!(
+            note.contains("admits every name under example.com"),
+            "{note}"
+        );
+        assert!(!note.contains("ssh.github.com"), "{note}");
+        assert_eq!(read.wildcard_notes[1], None);
+        let toggled = toggled(&dests, false, "python").unwrap();
+        assert_eq!(toggled.wildcard_notes.len(), toggled.destinations.len());
+        assert!(toggled.wildcard_notes[0].is_some());
+        assert!(toggled.wildcard_notes[2..].iter().all(Option::is_none));
     }
 
     /// The pane's list reads presence from the projection, not a per-recipe

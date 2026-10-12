@@ -11,14 +11,18 @@
 
 use std::collections::BTreeSet;
 
-use proxenos_capabilities::{DnsHostPattern, Protocol};
+use proxenos_capabilities::{DnsHostPattern, Protocol, wildcard_note};
 use proxenos_recipes::HarnessRecipe;
 
-/// One WARN per wildcard row of every recipe given, every call.
+/// One WARN per wildcard row of every recipe given, every call. The text is
+/// [`wildcard_note`], the same the app's recipe editor shows.
 pub(crate) fn warn_wildcard_egress(recipes: &[HarnessRecipe]) {
     for recipe in recipes {
         for d in &recipe.network_policy.allowed_destinations {
             let DnsHostPattern::SubdomainGlob(apex) = &d.host_pattern else {
+                continue;
+            };
+            let Some(note) = wildcard_note(d, recipe.network_policy.allow_http) else {
                 continue;
             };
             let ports: BTreeSet<u16> = [
@@ -36,39 +40,12 @@ pub(crate) fn warn_wildcard_egress(recipes: &[HarnessRecipe]) {
                 .map(u16::to_string)
                 .collect::<Vec<_>>()
                 .join(", ");
-            // The one known risk measured live (`defaults.rs`, the 0148
-            // close): GitHub's SSH-over-443 endpoint. Asked of this row the
-            // way the proxy decides it (`NetworkPolicy::permits`: `http`
-            // only under `allow_http`), so a broader glob (`*.com`) names it
-            // too and a refused `http` row never does.
-            let reaches_ssh_443 = [
-                Protocol::Https,
-                Protocol::Ssh,
-                Protocol::Http,
-                Protocol::Tcp,
-            ]
-            .into_iter()
-            .any(|p| {
-                (p != Protocol::Http || recipe.network_policy.allow_http)
-                    && d.admits("ssh.github.com", 443, p)
-            });
-            let known_risk = if reaches_ssh_443 {
-                " This includes ssh.github.com:443, GitHub's SSH-over-443 endpoint: git over \
-                 SSH from the sandbox without a declared SSH grant."
-            } else {
-                ""
-            };
             tracing::warn!(
                 recipe = %recipe.name,
                 recipe_id = %recipe.id.0,
                 host = %format!("*.{apex}"),
                 ports = %port_list,
-                "recipe `{}` allows egress to `*.{apex}` (ports {port_list}): a wildcard admits \
-                 every name under {apex}, including hosts this recipe was never meant to reach, \
-                 and anything served there can carry data into or out of the sandbox.{known_risk} \
-                 Proxenos still allows it. To narrow it, replace the row with the exact hosts \
-                 the harness uses, or pick an egress group in the app's recipe editor. For a \
-                 seeded recipe, remove it and register it again to get the current default.",
+                "recipe `{}` allows egress to `*.{apex}` (ports {port_list}). {note}",
                 recipe.name,
             );
         }

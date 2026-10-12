@@ -52,7 +52,7 @@ pub use codec::{
     binding_kind_str, cred_op_to_proto, decode_grant, encode_grant, grant_kind_str,
     network_policy_to_proto, proto_to_agent_approval, proto_to_cred_op, proto_to_network_policy,
 };
-pub use egress_group::{EgressGroup, GroupPresence, group_presence};
+pub use egress_group::{EgressGroup, GroupPresence, group_presence, wildcard_note};
 pub use error::CapabilityError;
 pub use grant::{
     AgentApproval, Attenuable, CapabilityGrant, CredentialOperation, HostPattern, HttpMethod,

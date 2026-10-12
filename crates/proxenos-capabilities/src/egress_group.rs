@@ -243,3 +243,41 @@ pub fn group_presence(policy: &NetworkPolicy) -> Vec<GroupPresence> {
         })
         .collect()
 }
+
+/// The warning for a wildcard (`*.<domain>`) row, or `None` for an exact one:
+/// what the wildcard admits, and the remedy. The ONE text both proxd's
+/// startup WARN and the app's recipe editor show (operator ruling,
+/// 2026-10-12: allowed, never refused, but explained).
+///
+/// It names GitHub's SSH-over-443 endpoint, the one risk measured live (the
+/// `future/0148` close), exactly when this row admits `ssh.github.com:443`
+/// the way the proxy decides it ([`NetworkPolicy::permits`]: an `http` row
+/// only under `allow_http`). So a broader glob (`*.com`) names it too, and a
+/// refused `http` row never does.
+pub fn wildcard_note(dest: &AllowedDestination, allow_http: bool) -> Option<String> {
+    let DnsHostPattern::SubdomainGlob(apex) = &dest.host_pattern else {
+        return None;
+    };
+    let reaches_ssh_443 = [
+        Protocol::Https,
+        Protocol::Ssh,
+        Protocol::Http,
+        Protocol::Tcp,
+    ]
+    .into_iter()
+    .any(|p| (p != Protocol::Http || allow_http) && dest.admits("ssh.github.com", 443, p));
+    let known_risk = if reaches_ssh_443 {
+        " This includes ssh.github.com:443, GitHub's SSH-over-443 endpoint: git over SSH \
+         from the sandbox without a declared SSH grant."
+    } else {
+        ""
+    };
+    Some(format!(
+        "`*.{apex}` admits every name under {apex}, including hosts this recipe was never \
+         meant to reach, and anything served there can carry data into or out of the \
+         sandbox.{known_risk} Proxenos still allows it. To narrow it, replace the row with \
+         the exact hosts the harness uses, or pick an egress group in the app's recipe \
+         editor. For a seeded recipe, remove it and register it again to get the current \
+         default."
+    ))
+}

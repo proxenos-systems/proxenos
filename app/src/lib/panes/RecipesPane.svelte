@@ -72,6 +72,25 @@
   /** The rows `editPresence` describes (JSON), so a known state is not
    * re-read. Plain variable: it gates the effect, never renders. */
   let presenceKey = "";
+  /** Per row, the wildcard warning from the app core (the text proxd's
+   * startup WARN logs), and the rows (JSON) it was read for. */
+  let editNotes: (string | null)[] = $state([]);
+  let notesKey = $state("");
+  /** The row whose wildcard warning is expanded, if any. */
+  let openNote: number | null = $state(null);
+  /** Whether `editNotes` was read for the rows as they are now; a badge
+   * shows only then, so a stale note never sits on the wrong row. */
+  let notesFresh = $derived.by(() => {
+    const e: RecipeView | null = editing;
+    if (!e) return false;
+    return (
+      notesKey ===
+      draftKey(
+        $state.snapshot(e.allowed_destinations) as AllowedDestinationView[],
+        e.allow_http,
+      )
+    );
+  });
   let groupToggling = $state(false);
   let busy = $state(false);
   /** The CPU dropdown's millicore choices: 1 core, then every even
@@ -277,14 +296,12 @@
     editingIsNew = r === null;
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
     editPresence = r ? r.egress_presence : [];
-    presenceKey = r
-      ? draftKey(
-          $state.snapshot(
-            editing.allowed_destinations,
-          ) as AllowedDestinationView[],
-          editing.allow_http,
-        )
-      : "";
+    // Read once on open even when presence is known: the per-row wildcard
+    // notes come only from the app core's read.
+    presenceKey = "";
+    editNotes = [];
+    notesKey = "";
+    openNote = null;
     entrypointText = editing.entrypoint.join(" ");
     setupText = editing.setup_command?.join(" ") ?? "";
     dialogError = null;
@@ -484,7 +501,9 @@
       egressGroupPresence(dests, allowHttp)
         .then((p) => {
           if (!stale) {
-            editPresence = p;
+            editPresence = p.presence;
+            editNotes = p.wildcard_notes;
+            notesKey = key;
             presenceKey = key;
           }
         })
@@ -554,6 +573,8 @@
       presenceKey = draftKey(next.destinations, allowHttp);
       target.allowed_destinations = next.destinations;
       editPresence = next.presence;
+      editNotes = next.wildcard_notes;
+      notesKey = presenceKey;
     } catch (e) {
       dialogError = describeError(e);
     } finally {
@@ -1178,8 +1199,12 @@
       Everything else is unreachable — DNS fails closed.
       <span class="mono">*.example.com</span> matches subdomains, never
       the apex; declare both if both are needed. HTTPS only in v1.0.
+      A <span class="mono">*.</span> row also admits names you never meant
+      to allow, so prefer exact hosts or a host group; click a row's
+      <strong>⚠ wildcard</strong> to see what it admits.
     </p>
     {#each editing.allowed_destinations as d, i (i)}
+      {@const note = notesFresh ? (editNotes[i] ?? null) : null}
       <div class="row-line">
         <input
           class="mono grow"
@@ -1187,13 +1212,33 @@
           placeholder="api.example.com or *.example.com"
         />
         <span class="muted small-note">{describeDestination(d)}</span>
+        <!-- no-CLS: ALWAYS rendered, hidden (not removed) on a row with no
+             warning; the text expands only on the user's click. -->
+        <button
+          class="btn small wildcard"
+          class:invisible={!note}
+          disabled={!note}
+          title={note ?? ""}
+          aria-expanded={openNote === i}
+          onclick={() => (openNote = openNote === i ? null : i)}
+        >
+          ⚠ wildcard
+        </button>
         <button
           class="btn small"
-          onclick={() => editing?.allowed_destinations.splice(i, 1)}
+          onclick={() => {
+            openNote = null;
+            editing?.allowed_destinations.splice(i, 1);
+          }}
         >
           ✕
         </button>
       </div>
+      {#if openNote === i}
+        <p class="hint tight wildcard-note">
+          {editNotes[i] ?? "This row is no longer a wildcard."}
+        </p>
+      {/if}
     {/each}
     <button
       class="btn small"
@@ -1564,6 +1609,18 @@
   .small-note {
     font-size: 11px;
     white-space: nowrap;
+  }
+
+  .wildcard {
+    white-space: nowrap;
+  }
+
+  .invisible {
+    visibility: hidden;
+  }
+
+  .wildcard-note {
+    color: var(--warn);
   }
 
   .mount-pick {

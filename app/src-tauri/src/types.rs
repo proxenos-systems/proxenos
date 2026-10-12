@@ -435,13 +435,19 @@ pub struct EgressGroupView {
     pub requires: Vec<String>,
 }
 
-/// The result of clicking an egress group in the editor: the draft's new
-/// rows, and the presence they read as.
+/// The editor's read of a draft's rows: after a group click, the new rows;
+/// after a hand edit, the rows as sent. With the presence they read as, and
+/// per row the wildcard warning.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct EgressGroupToggleView {
     pub destinations: Vec<AllowedDestinationView>,
     pub presence: Vec<EgressGroupPresenceView>,
+    /// One entry per row of `destinations`, in order:
+    /// `proxenos_capabilities::wildcard_note` for a `*.` row under the
+    /// draft's real `allow_http` (the text proxd's startup WARN logs for the
+    /// stored row), else `null` (an exact row, or one that does not parse).
+    pub wildcard_notes: Vec<Option<String>>,
 }
 
 /// How much of one egress group an allow-list reaches, under the picker's ONE
