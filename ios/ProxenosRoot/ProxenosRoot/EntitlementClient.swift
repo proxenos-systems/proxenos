@@ -28,7 +28,21 @@ struct EntitlementClient {
     /// The entitlement service origin. A build constant on purpose — see the
     /// type docs. HTTPS is not merely convention: App Transport Security
     /// refuses plaintext, and the app ships no ATS exception.
+    ///
+    /// One constant per RING, chosen at compile time (release-readiness R1):
+    /// the `Beta` build configuration — and only it — sets
+    /// `PROXENOS_RING_BETA`, so the beta app reaches the beta entitlement
+    /// service and a production build cannot. A ring is a separate BUILD,
+    /// never a toggle: an origin read from the app bundle, the environment or
+    /// defaults would be a runtime value, and a settable origin is a phishing
+    /// primitive (`docs/future/0057`). The bounded-egress script pins this
+    /// block's exact shape, both literals, and which configuration sets the
+    /// flag.
+#if PROXENOS_RING_BETA
+    static let defaultBaseURL = URL(string: "https://entitlement.beta.proxenos.systems")!
+#else
     static let defaultBaseURL = URL(string: "https://entitlement.proxenos.systems")!
+#endif
 
     /// IMMUTABLE (byzantion/10.4b). A `let` with a default is excluded from
     /// the memberwise initializer, so there is no way — in this app or a
@@ -36,11 +50,6 @@ struct EntitlementClient {
     /// previously a `var`, which satisfied "one network-bearing file" while
     /// leaving "one origin" a convention rather than a property; the
     /// bounded-egress script now asserts this declaration shape.
-    ///
-    /// Pointing the app at a sandbox deployment for the 10.5b rehearsal is a
-    /// LOCAL, UNCOMMITTED edit of the constant above — the same discipline as
-    /// the throwaway `PRODUCT_BUNDLE_IDENTIFIER`, and for the same reason: the
-    /// committed tree always describes production.
     let baseURL: URL = EntitlementClient.defaultBaseURL
 
     /// Injectable, deliberately: a session cannot change WHICH origin is
