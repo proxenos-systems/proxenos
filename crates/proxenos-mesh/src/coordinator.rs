@@ -142,8 +142,9 @@ async fn run(
             }
             None => None,
         };
-        // Bound the attempt (future/0157): an unbounded dial that never
-        // resolved parked this loop for good — no retry, no log line.
+        // Bound the attempt: unbounded, a dial that never resolves parks this
+        // loop for good — no retry, no log line (suspected in future/0157's
+        // stalled run, unconfirmed).
         let attempt_dial = tokio::time::timeout(
             dial_bound,
             dial(target.id, relay_hint, target.hints.clone()),

@@ -4241,8 +4241,8 @@ impl SupervisorCore {
 
 /// The bound on one outbound redial attempt, presence and coordinator alike.
 /// A dial that never resolves would park its loop for good — no retry, no log
-/// line (seen once after a network drop, future/0157; why the dial hung is
-/// still open). Past the bound the attempt counts as a failure and the
+/// line (suspected in future/0157's stalled run; unconfirmed, and why a dial
+/// would hang is still open). Past the bound the attempt counts as a failure and the
 /// caller's backoff re-dials.
 pub(crate) const DIAL_BOUND: Duration = Duration::from_secs(30);
 
