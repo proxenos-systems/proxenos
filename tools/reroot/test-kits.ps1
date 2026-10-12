@@ -53,6 +53,7 @@ $newA = '11111111-1111-4111-8111-111111111111'; $newB = '22222222-2222-4222-8222
 foreach ($d in 'seat\mesh', 'seat\ssh', 'seat\approval\factors', 'outside', 'new') { New-Item -ItemType Directory -Path $d -Force | Out-Null }
 Put 'seat\mesh\root-pub.sec1' 'old-root'; Put 'seat\mesh\snapshot.bin' 'old-snapshot'; Put 'seat\mesh\voucher.b64' 'old-voucher'
 Put 'outside\grants.bin' 'old-grants'; Put 'seat\approval\factors\u1.json' 'enrolled'
+Put 'seat\mesh\transport.key' 'SECRET-transport'; Put 'seat\mesh\capability.key' 'SECRET-capability'
 $grantsToml = (Join-Path $T 'outside\grants.bin').Replace('\', '\\')
 Put 'seat\config.toml' "[mesh]`nverifier_policy = `"production`"`n`n[grants]`nenforce = `"on`"`nset_path = `"$grantsToml`"  # off the default`n"
 Put 'seat\ssh\host-pins' "$oldA.mesh ssh-ed25519 AAAAPIN`n"
@@ -69,6 +70,8 @@ $oldFp = (Get-FileHash -Algorithm SHA256 -LiteralPath 'seat\mesh\root-pub.sec1')
 Check 'capture names the kit by the old root fingerprint' ($r.Code -eq 0 -and (Split-Path -Leaf $K).StartsWith("mesh.$oldFp-"))
 Check 'capture resolves the grant set outside state\mesh' ((Get-Content -LiteralPath "$K\MANIFEST.tsv" -Raw).Contains((Join-Path $T 'outside\grants.bin')))
 Check 'capture copies the voucher' ((Get-Content -LiteralPath "$K\files\voucher" -Raw) -eq 'old-voucher')
+Check 'capture leaves the private keys out of the kit' (-not (Get-ChildItem -LiteralPath $K -Recurse -File | Select-String -SimpleMatch 'SECRET' -List))
+Check 'capture keeps the rest of state\mesh' (Test-Path -LiteralPath "$K\mesh\snapshot.bin")
 Check 'capture records the approval enrollment as a directory' ((Get-Content -LiteralPath "$K\MANIFEST.tsv" -Raw) -match 'approval-factors.*DIR:')
 ExpectRefusal 'capture refuses a non-seat dir' 'not a seat state dir' -Mode Capture -StateDir (Join-Path $T 'outside') -KitRoot (Join-Path $T 'kits')
 
@@ -91,6 +94,14 @@ ExpectRefusal 'switch refuses a staged target the kit lacks' 'is not in the kit'
 Put 'outside\grants.bin' 'old-grantsx'
 ExpectRefusal 'switch refuses a kit older than the seat' 'changed since capture' @sw -GrantSet (Join-Path $T 'new\grant-set.bin')
 Put 'outside\grants.bin' 'old-grants'
+ExpectRefusal 'switch refuses -NoGrantSet on an enforcing seat' 'enforce = "on"' @sw -NoGrantSet
+# A pin written after the kit was captured, then staged: the switch must
+# refuse, or it overwrites bytes no rollback holds.
+$pins = Read 'seat\ssh\host-pins'
+Put 'seat\ssh\host-pins' ($pins + "$oldB.mesh ssh-ed25519 AAAANEWER`n")
+$null = Kit -Mode Stage -Map (Join-Path $T 'map.tsv') -StageDir (Join-Path $T 'drifted') -File (Join-Path $T 'seat\ssh\host-pins')
+ExpectRefusal 'switch refuses a staged target changed since capture' 'changed since capture; re-capture the kit, then re-stage' @sw -GrantSet (Join-Path $T 'new\grant-set.bin') -Staged (Join-Path $T 'drifted')
+Put 'seat\ssh\host-pins' $pins
 Check 'no refusal wrote anything' ((Read 'seat\mesh\root-pub.sec1') + (Read 'seat\mesh\voucher.b64') -eq 'old-rootold-voucher')
 
 # --- switch
@@ -105,6 +116,10 @@ Check 'switch applies the staged pin and alias' ((Read 'seat\ssh\host-pins').Con
 
 # --- restore
 Put 'seat\mesh\voucher.b64' 'new-voucher'; Put 'seat\approval\factors\u1.json' 'reenrolled'
+[IO.File]::AppendAllText("$K\files\grant-set", 'x') # the kit damaged in transit
+ExpectRefusal 'restore refuses a damaged kit' 'does not match its captured digest' -Mode Restore -StateDir $seat -Kit $K
+Check 'the refused restore wrote nothing' ((Read 'seat\mesh\root-pub.sec1') + (Read 'outside\grants.bin') -eq 'new-rootnew-grants')
+[IO.File]::WriteAllText("$K\files\grant-set", 'old-grants')
 $r = Kit -Mode Restore -StateDir $seat -Kit $K
 Check 'restore returns the old root and snapshot' ($r.Code -eq 0 -and (Read 'seat\mesh\root-pub.sec1') + (Read 'seat\mesh\snapshot.bin') -eq 'old-rootold-snapshot')
 Check 'restore returns the old grant set at its recorded path' ((Read 'outside\grants.bin') -eq 'old-grants')

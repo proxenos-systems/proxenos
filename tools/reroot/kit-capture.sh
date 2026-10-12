@@ -10,8 +10,11 @@
 #       [--ref <file>]... [--dry-run]
 #
 # Creates <kit-root>/mesh.<old-root-fingerprint>-<UTC timestamp>/ (0700):
-#   mesh/            a copy of <state_dir>/mesh (keys, root, snapshot,
-#                    voucher, default grant set) — reference only
+#   mesh/            a copy of <state_dir>/mesh WITHOUT its private keys
+#                    (`*.key`: transport.key, capability.key) — reference
+#                    only. No switch or restore touches the keys, so a
+#                    rollback never needs them, and the seat's secrets stay
+#                    where they are (the PRD's data inventory)
 #   files/<role>     each file a root switch or rollback touches, at the
 #                    path proxd resolves (config overrides included, even
 #                    outside <state_dir>/mesh): config, root-pub, snapshot,
@@ -49,7 +52,11 @@ say "seat $state_dir: root $fp → kit $kit"
 act mkdir -p "$kit_root"
 act mkdir -m 0700 "$kit"
 act mkdir -m 0700 "$kit/files"
-act cp -Rp "$MESH_DIR" "$kit/mesh"
+act mkdir -m 0700 "$kit/mesh"
+(cd "$MESH_DIR" && find . -type f ! -name '*.key') | while IFS= read -r f; do
+  act mkdir -p "$kit/mesh/$(dirname "$f")"
+  act cp -p "$MESH_DIR/$f" "$kit/mesh/$f"
+done
 
 manifest=""
 add() { # role, live path

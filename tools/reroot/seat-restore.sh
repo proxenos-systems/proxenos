@@ -38,6 +38,17 @@ state_dir=$(cd "$state_dir" && pwd)
 [ "$(cat "$kit/state-dir")" = "$state_dir" ] || die "$kit was captured for $(cat "$kit/state-dir"), not $state_dir"
 require_stopped "$state_dir"
 
+# Verify the WHOLE kit before the first write: a missing or damaged kit file
+# found halfway would leave the seat with some roles restored and others
+# displaced — a mixed old/new state.
+while IFS='	' read -r role _ dest digest; do
+  [ "$digest" = ABSENT ] && continue
+  case "$digest" in
+    DIR:*) [ -d "$kit/$dest" ] && [ "DIR:$(tree_sha256 "$kit/$dest")" = "$digest" ] ;;
+    *) [ -f "$kit/$dest" ] && [ "$(sha256_of "$kit/$dest")" = "$digest" ] ;;
+  esac || die "kit file $kit/$dest ($role) is missing or does not match its captured digest; nothing was restored"
+done < "$kit/MANIFEST.tsv"
+
 ts=$(timestamp)
 aside="$kit/displaced-restore-$ts"
 switch_voucher=$(find "$kit" -maxdepth 2 -path "$kit/displaced-switch-*/voucher" | LC_ALL=C sort | tail -1)

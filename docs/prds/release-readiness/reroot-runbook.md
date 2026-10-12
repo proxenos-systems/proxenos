@@ -101,7 +101,7 @@ voucher check, §10) apply only once the beta relay is in its ceiling.
       sitting (B4 §1).
 - [ ] The Bitwarden vault unlocked before any SSH.
 - [ ] Console access verified on Thor, Odin and Mjolnir, and each seat's kit
-      (§3) taken and copied off-box to the operator's archive.
+      (§3) taken on that seat.
 - [ ] If R4b's voucher guard (`future/0215`) is in the build: it does not
       replace the manual voucher clear — the kits still clear it.
 - [ ] Evidence dir: `mkdir -p ~/reroot-evidence` (0700). Every capture below
@@ -163,8 +163,10 @@ Per proxd seat:
    `state/mesh`, each switched or restored file at its resolved path
    (config, root-pub, snapshot, grant set, voucher, host pins, the approval
    enrollment directory, every `--ref`), and `MANIFEST.tsv` with each file's
-   sha256. Copy it off-box. It holds the seat's private keys: it stays on
-   the seat and in the operator's archive, never in the repository.
+   sha256. It holds no private key (the `*.key` files are left out: no
+   switch or restore touches them), but it does hold the seat's config and
+   cached voucher, so it stays on the seat — never off-box, never in the
+   repository (README §Data inventory: local secrets stay local).
    `seat-switch.sh` re-checks the captured digests, so a kit taken before a
    later change refuses (re-capture rather than force).
 6. **fsn1's restore script, staged now** (operator-run on fsn1, B4 §3's

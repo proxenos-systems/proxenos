@@ -49,6 +49,8 @@ mkdir -p seat/mesh seat/ssh seat/approval/factors outside new
 printf 'old-root' > seat/mesh/root-pub.sec1
 printf 'old-snapshot' > seat/mesh/snapshot.bin
 printf 'old-voucher' > seat/mesh/voucher.b64
+printf 'SECRET-transport' > seat/mesh/transport.key
+printf 'SECRET-capability' > seat/mesh/capability.key
 printf 'old-grants' > outside/grants.bin
 printf 'enrolled' > seat/approval/factors/u1.json
 printf '[mesh]\nverifier_policy = "production"\n\n[grants]\nenforce = "on"\nset_path = "%s/outside/grants.bin"  # off the default\n' "$T" > seat/config.toml
@@ -72,6 +74,8 @@ old_fp=$(cut -c1-16 <<<"$( (command -v shasum >/dev/null && shasum -a 256 seat/m
 check "capture names the kit by the old root's fingerprint" test "${K#kits/mesh.}" != "$K" -a "$(cut -d- -f1 <<<"${K#kits/mesh.}")" = "$old_fp"
 check "capture resolves the grant set outside state/mesh" grep -q -F "$T/outside/grants.bin" "$K/MANIFEST.tsv"
 check "capture copies the voucher" test "$(cat "$K/files/voucher")" = old-voucher
+check "capture leaves the private keys out of the kit" sh -c "! grep -r -q SECRET '$K'"
+check "capture keeps the rest of state/mesh" test -f "$K/mesh/snapshot.bin"
 check "capture records the approval enrollment as a directory" grep -q 'approval-factors.*DIR:' "$K/MANIFEST.tsv"
 check "capture left the seat untouched" test "$(cat seat/mesh/voucher.b64)" = old-voucher
 expect_refusal "capture refuses a non-seat dir" "not a seat state dir" "$R/kit-capture.sh" --state-dir outside --kit-root kits
@@ -112,6 +116,14 @@ expect_refusal "switch refuses a staged target the kit lacks" "is not in the kit
 printf 'x' >> outside/grants.bin
 expect_refusal "switch refuses a kit older than the seat" "changed since capture" switch --grant-set new/grant-set.bin
 cp "$K/files/grant-set" outside/grants.bin
+expect_refusal "switch refuses --no-grant-set on an enforcing seat" 'enforce = "on"' switch --no-grant-set
+# A pin written after the kit was captured, then staged: the switch must
+# refuse, or it overwrites bytes no rollback holds.
+printf '%s.mesh ssh-ed25519 AAAANEWER\n' "$OLD_B" >> seat/ssh/host-pins
+"$R/references.sh" --map map.tsv --stage drifted seat/ssh/host-pins > /dev/null
+expect_refusal "switch refuses a staged target changed since capture" "changed since capture; re-capture the kit, then re-stage" \
+  switch --grant-set new/grant-set.bin --staged drifted
+cp "$K/files/host-pins" seat/ssh/host-pins
 check "no refusal wrote anything" test "$(cat seat/mesh/root-pub.sec1)$(cat seat/mesh/voucher.b64)" = old-rootold-voucher
 
 # --- switch
@@ -129,6 +141,11 @@ check "switch leaves keys alone" test -d seat/approval/factors
 # --- restore (the new root's daemon minted a voucher meanwhile)
 printf 'new-voucher' > seat/mesh/voucher.b64
 printf 'reenrolled' > seat/approval/factors/u1.json
+printf 'x' >> "$K/files/grant-set" # the kit damaged in transit
+expect_refusal "restore refuses a damaged kit" "does not match its captured digest" \
+  "$R/seat-restore.sh" --state-dir seat --kit "$K"
+check "the refused restore wrote nothing" test "$(cat seat/mesh/root-pub.sec1)$(cat outside/grants.bin)" = new-rootnew-grants
+printf 'old-grants' > "$K/files/grant-set"
 "$R/seat-restore.sh" --state-dir seat --kit "$K" > /dev/null
 check "restore returns the old root and snapshot" test "$(cat seat/mesh/root-pub.sec1)$(cat seat/mesh/snapshot.bin)" = old-rootold-snapshot
 check "restore returns the old grant set at its recorded path" test "$(cat outside/grants.bin)" = old-grants

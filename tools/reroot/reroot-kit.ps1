@@ -145,9 +145,16 @@ switch ($Mode) {
         $kit = Join-Path (Abs $KitRoot) "mesh.$fp-$(Stamp)"
         if (Test-Path -LiteralPath $kit) { Fail "$kit exists" }
         Write-Output "seat $state`: root $fp -> kit $kit"
-        Act "create $kit and copy $($p.Mesh)" {
+        # The mesh copy leaves out the private keys (*.key): no switch or
+        # restore touches them, and the seat's secrets stay where they are.
+        Act "create $kit and copy $($p.Mesh) without *.key" {
             New-Item -ItemType Directory -Path (Join-Path $kit 'files') -Force | Out-Null
-            Copy-Item -LiteralPath $p.Mesh -Destination (Join-Path $kit 'mesh') -Recurse
+            $meshRoot = (Resolve-Path -LiteralPath $p.Mesh).Path
+            Get-ChildItem -LiteralPath $meshRoot -Recurse -File | Where-Object { $_.Name -notlike '*.key' } | ForEach-Object {
+                $dest = Join-Path (Join-Path $kit 'mesh') $_.FullName.Substring($meshRoot.Length).TrimStart('\', '/')
+                New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
+                Copy-Item -LiteralPath $_.FullName -Destination $dest
+            }
         }
         $rows = New-Object System.Collections.Generic.List[string]
         $roles = [ordered]@{
@@ -217,6 +224,11 @@ switch ($Mode) {
         $state = Abs $StateDir
         $p = SeatPaths $state
         RequireStopped $state
+        # No grantless window on an enforcing seat: under `enforce = "on"` a
+        # seat with no set refuses every admission.
+        if ($NoGrantSet -and (TomlString $p.Config 'grants' 'enforce') -eq 'on') {
+            Fail '-NoGrantSet on a seat with [grants] enforce = "on" would leave it with no grants; install the new root''s grant set'
+        }
         CheckKitSeat $Kit $state
         $manifest = @(ReadManifest $Kit)
         foreach ($row in $manifest | Where-Object { $_.Role -in 'config', 'root-pub', 'snapshot', 'grant-set' }) {
@@ -234,9 +246,14 @@ switch ($Mode) {
             $tsv = Join-Path $Staged 'targets.tsv'
             if (-not (Test-Path -LiteralPath $tsv)) { Fail "$Staged`: no targets.tsv (stage first)" }
             $stagedRows = @(Get-Content -LiteralPath $tsv | Where-Object { $_ } | ForEach-Object { , ($_ -split "`t") })
+            # Each target must be unchanged since CAPTURE (else the switch
+            # overwrites bytes no rollback can bring back) and since staging.
             foreach ($s in $stagedRows) {
-                if (-not ($manifest | Where-Object { $_.Live -eq $s[1] })) { Fail "staged target $($s[1]) is not in the kit; capture it with -Ref so a rollback restores it" }
-                if ((Sha256 $s[1]) -ne $s[2]) { Fail "staged target $($s[1]) changed since staging; re-stage" }
+                $captured = $manifest | Where-Object { $_.Live -eq $s[1] } | Select-Object -First 1
+                if (-not $captured) { Fail "staged target $($s[1]) is not in the kit; capture it with -Ref so a rollback restores it" }
+                $now = Sha256 $s[1]
+                if ($now -ne $captured.Digest) { Fail "staged target $($s[1]) changed since capture; re-capture the kit, then re-stage" }
+                if ($now -ne $s[2]) { Fail "staged target $($s[1]) changed since staging; re-stage" }
             }
         }
         $aside = Join-Path $Kit "displaced-switch-$(Stamp)"
@@ -255,6 +272,17 @@ switch ($Mode) {
         CheckKitSeat $Kit $state
         RequireStopped $state
         $manifest = @(ReadManifest $Kit)
+        # Verify the WHOLE kit before the first write: a missing or damaged
+        # kit file found halfway would leave a mixed old/new seat.
+        foreach ($row in $manifest | Where-Object { $_.Digest -ne 'ABSENT' }) {
+            $src = Join-Path $Kit $row.Dest
+            $ok = if ($row.Digest.StartsWith('DIR:')) {
+                (Test-Path -LiteralPath $src -PathType Container) -and "DIR:$(TreeSha256 $src)" -eq $row.Digest
+            } else {
+                (Test-Path -LiteralPath $src -PathType Leaf) -and (Sha256 $src) -eq $row.Digest
+            }
+            if (-not $ok) { Fail "kit file $src ($($row.Role)) is missing or does not match its captured digest; nothing was restored" }
+        }
         $aside = Join-Path $Kit "displaced-restore-$(Stamp)"
         $switchVoucher = Get-ChildItem -LiteralPath $Kit -Directory -Filter 'displaced-switch-*' |
             Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'voucher' } |

@@ -55,8 +55,14 @@ done
 state_dir=$(cd "$state_dir" && pwd)
 resolve_seat_paths "$state_dir"
 
-# 1. stopped.
+# 1. stopped, and no grantless window on an enforcing seat: under
+#    `[grants] enforce = "on"` a seat with no set refuses every admission.
 require_stopped "$state_dir"
+enforce=$(toml_string "$CONFIG" grants enforce)
+[ "$enforce" = UNPARSEABLE ] && die "$CONFIG: [grants] enforce is not a plain quoted string; read it by hand"
+if [ "$no_grants" = 1 ] && [ "$enforce" = on ]; then
+  die "--no-grant-set on a seat with [grants] enforce = \"on\" would leave it with no grants; install the new root's grant set"
+fi
 
 # 2. this seat's kit, unchanged since capture.
 [ -f "$kit/MANIFEST.tsv" ] || die "$kit: no MANIFEST.tsv (capture with kit-capture.sh)"
@@ -71,15 +77,20 @@ while IFS='	' read -r role live _ digest; do
   fi
 done < "$kit/MANIFEST.tsv"
 
-# 3. a real switch, and only captured, unchanged reference targets.
+# 3. a real switch, and only reference targets the kit holds AS THEY ARE
+#    NOW: unchanged since capture (else the switch would overwrite bytes no
+#    rollback can bring back — a pin written after capture) and since staging.
 new_fp=$(root_fp "$new_root")
 [ "$new_fp" != "$(cat "$kit/old-root.fp")" ] || die "--root-pub is the root this seat already pins ($new_fp)"
 if [ -n "$staged" ]; then
   [ -f "$staged/targets.tsv" ] || die "$staged: no targets.tsv (stage with references.sh)"
   while IFS='	' read -r n target digest; do
-    awk -F'\t' -v t="$target" '$2 == t { found = 1 } END { exit !found }' "$kit/MANIFEST.tsv" ||
+    captured=$(awk -F'\t' -v t="$target" '$2 == t { print $4; exit }' "$kit/MANIFEST.tsv")
+    [ -n "$captured" ] ||
       die "staged target $target is not in the kit; capture it with --ref so a rollback restores it"
-    [ "$(sha256_of "$target")" = "$digest" ] || die "staged target $target changed since staging; re-stage"
+    now=$(sha256_of "$target")
+    [ "$now" = "$captured" ] || die "staged target $target changed since capture; re-capture the kit, then re-stage"
+    [ "$now" = "$digest" ] || die "staged target $target changed since staging; re-stage"
     [ -f "$staged/$n.staged" ] || die "$staged/$n.staged missing"
   done < "$staged/targets.tsv"
 fi
