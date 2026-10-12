@@ -1226,14 +1226,19 @@ mod tests {
         assert!(load(dir.path()).is_err());
     }
 
-    /// The beta ring's seat snippet loads as a seat's `config.toml`: every
-    /// table denies unknown keys, so a typo in the snippet would otherwise be
-    /// a startup refusal on a tester's seat. Under the mesh feature it also
-    /// pins the snippet to the relay template it points at: the coordinator's
-    /// relay must be one the seat's voucher attaches to, and must be the
-    /// relay `docs/beta/agora-beta.toml` serves.
+    /// The beta ring's seat TEMPLATE parses as a seat's `config.toml`: every
+    /// table denies unknown keys, so a typo in it would otherwise be a startup
+    /// refusal on a tester's seat. Its coordinator `endpoint_id` is a
+    /// placeholder, replaced with agora-beta's at the runbook's B3 ceremony
+    /// (`docs/beta/operator-runbook.md`, which checks seats for it). This test
+    /// pins that the committed template still carries the placeholder, so a
+    /// real id is never committed by accident; it does not check a filled-in
+    /// seat config. Under the mesh feature it also pins the template to the
+    /// relay template it points at: the coordinator's relay must be one the
+    /// seat's voucher attaches to, and must be the relay
+    /// `docs/beta/agora-beta.toml` serves.
     #[test]
-    fn beta_ring_seat_snippet_loads() {
+    fn beta_ring_seat_template_parses() {
         let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/beta");
         let dir = tempfile::tempdir().unwrap();
         std::fs::copy(
@@ -1254,6 +1259,11 @@ mod tests {
         assert_eq!(suffixes, vec!["relay.beta.proxenos.systems".to_string()]);
         let coords = mesh.coordinators.expect("[[mesh.coordinators]]");
         assert_eq!(coords.len(), 1, "agora-beta is the one coordinator");
+        assert_eq!(
+            coords[0].endpoint_id,
+            "0".repeat(64),
+            "the committed template carries the placeholder, never a real endpoint id"
+        );
         let relay_url = coords[0].relay_url.as_deref().expect("relay_url");
 
         #[cfg(feature = "mesh")]

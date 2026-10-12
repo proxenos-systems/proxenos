@@ -181,11 +181,11 @@ after each Monday, and whenever you are on the host. The container must be
 younger than 7 days, and the journal must show `ok`, never `FAILED`:
 
 ```
-! ssh root@49.13.74.86 'docker inspect --format "{{.Created}}" $(docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q); journalctl -t entitlementd-beta-log --since "-8 days" --no-pager'
+! ssh root@49.13.74.86 'c=$(docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q); if [ -z "$c" ]; then echo "entitlementd-beta container NOT RUNNING"; else docker inspect --format "created {{.Created}}" $c; fi; journalctl -t entitlementd-beta-log --since "-8 days" --no-pager'
 ```
 
-If it failed, run the recreate by hand (the line above the check) and fix
-the cause before the next Monday.
+If it failed, or the container is NOT RUNNING, run the recreate by hand
+(the line above the check) and fix the cause before the next Monday.
 
 **Undo:** delete `/etc/cron.d/entitlementd-beta-log`.
 
@@ -275,6 +275,16 @@ validate, reload, check production, and delete the A7 copy:
 ! ssh root@49.13.74.86 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy && curl -fsS http://127.0.0.1:8650/healthz && rm /root/Caddyfile.pre-beta'
 ! curl -fsS https://entitlement.proxenos.systems/healthz
 ```
+
+Then remove Caddy's stored certificate for the beta name only. Caddy's
+ACME account is shared with production, so it stays. The Debian package
+keeps its data under `/var/lib/caddy`:
+
+```
+! ssh root@49.13.74.86 'find /var/lib/caddy -type d -path "*/certificates/*" -name entitlement.beta.proxenos.systems -print -prune -exec rm -r {} +; find /var/lib/caddy -name "*entitlement.beta.proxenos.systems*" | wc -l'
+```
+
+Expect the removed directory's path, then `0`.
 
 Finally delete the DNS record and revoke the beta ASC key in App Store
 Connect. There is no undo: the beta ring is gone, which is the point.
@@ -377,11 +387,26 @@ R4's runbook lays it out:
    most 90 days out). That way the relay admits the test mesh as soon as it
    starts.
 2. **Compose** against the INSTALLED test-mesh snapshot, with every current
-   member carried forward and agora-beta as a new member:
+   member carried forward and agora-beta as a new member. Membership is
+   revocation by omission: a member left off the request is removed from
+   the mesh. So read the members from the installed snapshot rather than
+   naming them by hand:
 
    ```
-   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/mesh-root compose-request --installed <installed test-mesh snapshot.bin> --existing <frigg uuid> --existing <fulla uuid> --existing <saga uuid> --new agora-beta --artifacts ~/rr-beta-artifacts --relay 'beta=https://fsn1.relay.beta.proxenos.systems|fsn1' --grants-none --out ~/rr-beta-artifacts/request.json
+   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/dump_members <installed test-mesh snapshot.bin> > ~/rr-beta-artifacts/installed.json && jq '{epoch, member_count, revoked_device_uuids}' ~/rr-beta-artifacts/installed.json
    ```
+
+   If `revoked_device_uuids` is not empty, stop: those carried certs need
+   the operator's decision before any compose. Otherwise compose with every
+   member:
+
+   ```
+   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/mesh-root compose-request --installed <installed test-mesh snapshot.bin> $(jq -r '.members[] | "--existing \(.device_uuid)"' ~/rr-beta-artifacts/installed.json) --new agora-beta --artifacts ~/rr-beta-artifacts --relay 'beta=https://fsn1.relay.beta.proxenos.systems|fsn1' --grants-none --out ~/rr-beta-artifacts/request.json
+   ! jq '{existing: (.existing | length), new: (.new | length)}' ~/rr-beta-artifacts/request.json; jq .member_count ~/rr-beta-artifacts/installed.json
+   ```
+
+   Before the iPad signs, `existing` must equal `member_count`, and `new`
+   must be `1`.
 
    This writes `agora-beta.secret` (the transport key, 0600) and
    `agora-beta.endpoint-id` into `~/rr-beta-artifacts`. Record the endpoint
@@ -392,12 +417,22 @@ R4's runbook lays it out:
    anywhere:
 
    ```
-   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/verify_snapshot <new snapshot.bin> <test-mesh root-pub.sec1>
+   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/verify_snapshot <new snapshot.bin> <test-mesh root-pub.sec1> && target/debug/examples/dump_members <new snapshot.bin> | jq .member_count
    ```
+
+   The new count must be the installed `member_count` plus one.
 
 Leaving LAN-only changes the test mesh's topology (`tools/fleet/test-mesh.md`
 §Topology). The seat-side config is `docs/beta/seat-config.toml`; W2 step 4
-installs it.
+installs it, with agora-beta's endpoint id in place of the all-zero
+placeholder. The seat parses the placeholder without complaint, but no
+coordinator answers to it, so check every seat's config before it starts:
+
+```
+! grep -c 'endpoint_id = "0000000000000000000000000000000000000000000000000000000000000000"' <seat state dir>/config.toml
+```
+
+Expect `0`.
 
 **Undo:** don't install the snapshot. The seats keep the installed one. If
 it is already installed, the next ceremony composes `--lan-only` again.
@@ -422,8 +457,20 @@ the config from the recorded sha and fill in the ACME contact:
 ! ssh -t root@<beta relay IP> 'editor /etc/proxenos-agora-beta/config.toml'
 ```
 
-On B0b, set the two binds to the second IPv4 here. **Undo:** delete
-`/etc/proxenos-agora-beta/`.
+On B0b, set the two binds to the second IPv4 here. Before B6 starts
+anything, check that no placeholder is left and, on B0b, that neither
+agora binds the wildcard address:
+
+```
+! ssh root@<beta relay IP> 'grep -c "<the " /etc/proxenos-agora-beta/config.toml; grep -nE "_bind" /etc/proxenos-agora-beta/config.toml'
+! ssh root@178.105.149.60 'grep -nE "_bind" /etc/proxenos-agora/config.toml /etc/proxenos-agora-beta/config.toml | grep -c 0.0.0.0'
+```
+
+Expect `0` from the first count. On B0b, expect `0` from the second line:
+production binds the primary IPv4 (B0b) and agora-beta the second one.
+(On B0a, skip the second line; the box is agora-beta's alone.)
+
+**Undo:** delete `/etc/proxenos-agora-beta/`.
 
 ### B5. Retention, before the first start
 
@@ -550,7 +597,10 @@ moves last:
 ! ssh root@<beta relay IP> 'systemctl disable --now proxenos-agora-beta && shred -u /etc/proxenos-agora-beta/transport.key && rm -r /etc/proxenos-agora-beta /var/lib/proxenos-agora-beta /etc/systemd/system/proxenos-agora-beta.service /etc/logrotate.d/proxenos-agora-beta && systemctl daemon-reload && systemctl status proxenos-agora-beta --no-pager 2>&1 | head -2'
 ```
 
-Expect "could not be found". Then the journald drop-in from B5:
+Expect "could not be found". agora-beta's own TLS material (its ACME
+account and certificate, `cache_dir`) lived in
+`/var/lib/proxenos-agora-beta/acme`, which the `rm -r` above removed.
+Then the journald drop-in from B5:
 - **B0a (the separate box):** nothing to do; it goes with the box.
 - **B0b (fsn1):** `/etc/systemd/journald.conf.d/50-retention.conf` is
   production's journal setting by then. Keeping it or removing it is the
@@ -578,7 +628,7 @@ notice's matching row first, so it says what is actually true.
 
 ```
 ! ssh root@<beta relay IP> 'systemd-analyze cat-config systemd/journald.conf | grep -E "^(Storage|MaxRetentionSec|MaxFileSec)="; journalctl --header | grep "File path" | grep -vc "/run/log/journal/"; systemctl is-active rsyslog syslog-ng; cat /etc/logrotate.d/proxenos-agora-beta'
-! ssh root@49.13.74.86 'systemctl is-active cron; cat /etc/cron.d/entitlementd-beta-log; journalctl -t entitlementd-beta-log --since "-8 days" --no-pager; docker inspect --format "{{.Created}}" $(docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q)'
+! ssh root@49.13.74.86 'systemctl is-active cron; cat /etc/cron.d/entitlementd-beta-log; journalctl -t entitlementd-beta-log --since "-8 days" --no-pager; c=$(docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q); if [ -z "$c" ]; then echo "entitlementd-beta container NOT RUNNING"; else docker inspect --format "created {{.Created}}" $c; fi'
 ```
 
 | The notice's row | The check |
