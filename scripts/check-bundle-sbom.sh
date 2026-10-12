@@ -13,7 +13,9 @@
 # so it also catches a bundle that left the script some other way. It checks
 # both what the manifest claims and what the shipped document says it is.
 #
-# Needs zstd, tar (GNU or bsd) and jq, which every producer runner has.
+# Needs zstd, tar (GNU or bsd) and jq, which every producer runner has. On
+# the Windows producer jq is the runner's native jq.exe under Git-Bash, which
+# writes CRLF; `$()` strips only the LF, so each value drops a trailing CR.
 #
 #   scripts/check-bundle-sbom.sh --test   self-test against fixture bundles
 
@@ -27,10 +29,12 @@ check() {
     name="$(basename "$bundle" .tar.zst)"
     kind="$(zstd -dc "$bundle" | tar -xOf - "${name}/manifest.json" | jq -r '.sbom')" \
         || die "${name}: no readable manifest.json"
+    kind="${kind%$'\r'}"
     [[ "$kind" == "spdx-2.3" ]] \
         || die "${name}: manifest sbom is \"${kind}\", not \"spdx-2.3\""
     version="$(zstd -dc "$bundle" | tar -xOf - "${name}/sbom.spdx.json" | jq -r '.spdxVersion')" \
         || die "${name}: manifest says spdx-2.3 but sbom.spdx.json is missing or not JSON"
+    version="${version%$'\r'}"
     [[ "$version" == "SPDX-2.3" ]] \
         || die "${name}: sbom.spdx.json spdxVersion is \"${version}\", not \"SPDX-2.3\""
     echo "${name}: sbom spdx-2.3 (spdxVersion ${version})"
@@ -70,6 +74,16 @@ self_test() {
     expect refuse claim-without-document
     expect refuse document-not-json
     expect refuse wrong-spdx-version
+    # A jq that ends its lines in CRLF, as jq.exe does under Git-Bash.
+    mkdir -p "${dir}/crlf-bin"
+    printf '#!/usr/bin/env bash\n%s "$@" | awk '"'"'{ printf "%%s\\r\\n", $0 }'"'"'\n' \
+        "$(command -v jq)" >"${dir}/crlf-bin/jq"
+    chmod +x "${dir}/crlf-bin/jq"
+    if (PATH="${dir}/crlf-bin:$PATH" check "${dir}/spdx.tar.zst") >/dev/null 2>&1; then
+        echo "PASS  spdx-under-crlf-jq: pass"
+    else
+        echo "FAIL  spdx-under-crlf-jq: want pass, got refuse"; failures=$((failures + 1))
+    fi
     if (check "${dir}/absent.tar.zst") >/dev/null 2>&1; then
         echo "FAIL  absent: want refuse, got pass"; failures=$((failures + 1))
     else

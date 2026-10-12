@@ -277,7 +277,9 @@ chmod +x "${PAYLOAD}/selfhost"
 # `relationships` in hash order. jq pins all of them (the namespace takes the
 # third-party document's shape, `created` the manifest's built_at), so the
 # same-host byte-identical claim below still holds. No jq means no
-# normalization, so the lockfile fallback applies.
+# normalization, so the lockfile fallback applies. `tr -d '\r'`: the Windows
+# producer's jq.exe writes CRLF, and every platform's bundle should carry the
+# same LF document.
 #
 # CI producers set PROXENOS_REQUIRE_SPDX_SBOM=1: there the fallback is a
 # failure, not a quieter bundle, and cargo-sbom's stderr is shown.
@@ -302,7 +304,7 @@ if command -v cargo-sbom >/dev/null 2>&1; then
                 | .packages |= sort_by(.SPDXID)
                 | .files |= sort_by(.SPDXID)
                 | .relationships |= sort_by(.spdxElementId, .relationshipType, .relatedSpdxElement)
-                ' "${STAGE}/sbom.raw.json" >"${STAGE}/sbom.spdx.json" \
+                ' "${STAGE}/sbom.raw.json" | tr -d '\r' >"${STAGE}/sbom.spdx.json" \
                 && mv "${STAGE}/sbom.spdx.json" "${PAYLOAD}/sbom.spdx.json" \
                 && SBOM_KIND="spdx-2.3"
         fi
