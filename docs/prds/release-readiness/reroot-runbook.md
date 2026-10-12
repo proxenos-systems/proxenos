@@ -353,13 +353,14 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    into the kit), and applies the staged references.
    **Why the clear is not optional:** proxd seeds its relay credential from
    `voucher.b64` unverified at boot (`crates/proxenos-daemon/src/mesh.rs`),
-   and agora seats a connection in the slot of the VOUCHER's root. On
-   loopback (§15 step 8) a seat with the new root and the old voucher was
-   seated in the OLD slot while the new root's mint was failing, and healed
-   into the new slot within one refresh pass once the mint succeeded (the
-   refresh task runs at boot, and a new credential cycles the managed
-   relays). So the stale cache bites exactly when the entitlement service is
-   unreachable or the new root is not yet comp'd — clear it anyway.
+   and agora seats a connection in the slot of the VOUCHER's root. A seat
+   whose first relay connection presents the old voucher is stranded in the
+   OLD slot — certain when the new root's mint fails (loopback, §15 step
+   8a) — and a new-root voucher minted after that connection was admitted
+   does not move it (R4b's agora twin, PR #585). On loopback with the new
+   root comp'd and the service reachable, the refresh task's first pass
+   minted the new voucher before the relay connected (step 8b): a race the
+   mint won, not a heal. Clear it anyway.
 4. **Start** with the same verb.
 5. **Validate this seat before the next one:**
    - its log: the new snapshot installed at `$E2` with N members (B4 §8.4's
@@ -508,7 +509,9 @@ kit reports B's epoch and its new uuid, the pin follows the new uuid, and
 the kit's restore brings back the A uuid and pin; 7. seat 1 switched (voucher
 cleared) opens B's slot from its voucher while agora's configured slot is
 still A; 8. seat 2 switched but keeping its A voucher is seated in slot A
-while B's mint fails, and heals into B once the mint succeeds; 9. seat 1
+while B's mint fails, and with B's mint succeeding it is seated in B with no
+slot-A admission — the first refresh pass won the race to the relay, not a
+heal after admission; 9. seat 1
 restored with its kit is seated in A, then moves forward again; 10. agora's
 swap to B's root and boot snapshot seats both as members of the boot slot B;
 11. `comp remove` A: A's voucher request answers 404, B's 200.

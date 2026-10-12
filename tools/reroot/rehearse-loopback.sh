@@ -30,7 +30,8 @@
 #    switched seat with its voucher cleared opens B's slot FROM ITS VOUCHER
 #    while agora's configured slot is still A; a switched seat that KEEPS
 #    the old voucher is seated in A's slot while B's mint fails (the trap),
-#    and heals into B once the mint succeeds; the kit's restore puts
+#    and, with the mint succeeding, reaches B only because the first refresh
+#    pass beat the relay connection (a race, not a heal); the kit's restore puts
 #    a seat back in A; agora's root + boot-snapshot swap LAST seats the
 #    switched seats as members of the boot slot B; removing A's comp row
 #    stops A's minting (W3's cutoff check).
@@ -285,13 +286,13 @@ agora_alive || die "agora restarted"
 ok "agora's configured slot is still A (the step-2 process, pid $AGORA_PID, never restarted)"
 
 step "8. the trap: seat2 switched but KEEPING its A voucher"
-# Measured here first (2026-10-11), against the kickoff's expectation: the
-# refresh task's first pass runs at boot, and a minted voucher CYCLES the
-# managed relays (crates/proxenos-mesh/src/supervisor.rs, "relay credential
-# updated"), so with B comp'd and the entitlement service reachable a stale
-# cache heals within one pass (8b). The trap bites when that mint FAILS at
-# boot — the service unreachable, or B not yet comp'd — and the seat keeps
-# presenting A's voucher (8a). The runbook clears the cache either way.
+# A seat whose first relay connection presents the old voucher is stranded
+# in A's slot: certain when B's mint fails at boot (8a), and a B voucher
+# minted after that connection was admitted does not move it (R4b's agora
+# twin, PR #585). With B comp'd and the entitlement service reachable, the
+# refresh task's first pass (it runs at boot) can mint B before the relay
+# connects (8b): a race the mint wins, not a heal. The runbook clears the
+# cache either way.
 stop_seat 2
 "$KITS/kit-capture.sh" --state-dir "$W/seat2" --kit-root "$W/kits2" > "$RUN/kit2-capture.log"
 KIT2=$(find "$W/kits2" -maxdepth 1 -name 'mesh.*')
@@ -310,11 +311,11 @@ stop_seat 2
 cp "$RUN/seat2-config.reachable" "$W/seat2/config.toml"
 from=$(mark)
 start_seat 2
-wait_for 60 "8b: the entitlement service reachable, the same stale cache heals into slot B" allowed_in "$EP2" "$HASH_B" "$from"
+wait_for 60 "8b: the entitlement service reachable, seat2 (A voucher cached) is seated in slot B" allowed_in "$EP2" "$HASH_B" "$from"
 if allowed_in "$EP2" "$HASH_A" "$from"; then
-  ok "8b: (seat2 rode slot A briefly before the first pass cycled it)"
+  ok "8b: NOTE seat2 was also admitted to slot A after this restart — read agora-events.jsonl for the order"
 else
-  ok "8b: the first refresh pass minted B before the relay connected"
+  ok "8b: no slot-A admission after the restart: the first refresh pass minted B before the relay connected (a race the mint won, not a heal)"
 fi
 
 step "9. rollback: seat1 restored with its kit is seated in A again; then forward again"
