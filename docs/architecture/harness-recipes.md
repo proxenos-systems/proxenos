@@ -521,8 +521,9 @@ registrations, never a stored row. Three reseed generations once flipped stock
 rows to the current builder (`default-recipes-vm-floor.seeded`, byzantion/8.3;
 `default-recipes-pi-enumerate.seeded`; `default-recipes-exact-github.seeded`,
 `future/0148`). They were removed on 2026-10-12 (release-readiness F3, operator
-ruling) because a reseed targets today's builder: once the default egress list
-widened, an upgrading install would have gained hosts it never chose. An install
+ruling) because a reseed targets today's builder: any later widening of the
+default (an egress host group made default, say) would reach upgrading installs
+as hosts they never chose. An install
 that ran any build from 0.27.1 through 0.29.x already holds today's seeded rows
 (exact GitHub hosts); only one that never did keeps its older rows, the
 `*.github.com` glob among them, until it upgrades through 0.29.x or removes and

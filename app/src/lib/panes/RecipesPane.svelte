@@ -278,10 +278,12 @@
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
     editPresence = r ? r.egress_presence : [];
     presenceKey = r
-      ? JSON.stringify([
-          $state.snapshot(editing.allowed_destinations),
+      ? draftKey(
+          $state.snapshot(
+            editing.allowed_destinations,
+          ) as AllowedDestinationView[],
           editing.allow_http,
-        ])
+        )
       : "";
     entrypointText = editing.entrypoint.join(" ");
     setupText = editing.setup_command?.join(" ") ?? "";
@@ -458,6 +460,14 @@
     }
   }
 
+  /** One draft's identity for presence: its rows and its allow_http. */
+  function draftKey(
+    dests: AllowedDestinationView[],
+    allowHttp: boolean,
+  ): string {
+    return JSON.stringify([dests, allowHttp]);
+  }
+
   // Hand edits to the rows re-read presence once typing pauses, not per
   // keystroke. Rows whose presence is already known (just opened, or just
   // returned by a group click) are not re-read.
@@ -467,7 +477,7 @@
       editing.allowed_destinations,
     ) as AllowedDestinationView[];
     const allowHttp = editing.allow_http;
-    const key = JSON.stringify([dests, allowHttp]);
+    const key = draftKey(dests, allowHttp);
     if (key === presenceKey) return;
     let stale = false;
     const t = setTimeout(() => {
@@ -521,7 +531,7 @@
       target.allowed_destinations,
     ) as AllowedDestinationView[];
     const allowHttp = target.allow_http;
-    const before = JSON.stringify([dests, allowHttp]);
+    const before = draftKey(dests, allowHttp);
     try {
       const next = await egressGroupToggle(dests, allowHttp, g.id);
       // Apply only to the draft this was computed from, unchanged since —
@@ -530,16 +540,18 @@
       // flight.
       if (editing !== target) return;
       if (
-        JSON.stringify([
-          $state.snapshot(target.allowed_destinations),
+        draftKey(
+          $state.snapshot(
+            target.allowed_destinations,
+          ) as AllowedDestinationView[],
           target.allow_http,
-        ]) !== before
+        ) !== before
       ) {
         dialogError =
           "The hosts changed while the group was applied; click it again.";
         return;
       }
-      presenceKey = JSON.stringify([next.destinations, allowHttp]);
+      presenceKey = draftKey(next.destinations, allowHttp);
       target.allowed_destinations = next.destinations;
       editPresence = next.presence;
     } catch (e) {
@@ -1099,10 +1111,11 @@
 
     <h4>Host groups</h4>
     <p class="hint tight">
-      Curated, measured sets of the hosts a toolchain needs. A filled bar
-      means every host in the group is allowed below. Click a group to add
-      its missing hosts (and any group it requires); click a full group to
-      remove its hosts. The recipe saves the hosts, never the group.
+      Curated, measured sets of the hosts a toolchain needs. The bar counts
+      the group's own hosts allowed below; a group shows dark once those and
+      any group it requires are all allowed. Click a group to add what is
+      missing; click a dark group to remove its hosts. The recipe saves the
+      hosts, never the group.
     </p>
     <div class="egress-groups">
       {#each groups as g (g.id)}
@@ -1116,7 +1129,9 @@
           disabled={groupToggling}
           title={full
             ? "Remove this group's hosts"
-            : "Add this group's missing hosts"}
+            : c.included === c.total
+              ? `Add what this group requires: ${g.requires.map(groupLabel).join(", ")}`
+              : "Add this group's missing hosts"}
           onclick={() => toggleGroup(g)}
         >
           <span class="eg-label">{g.label}</span>

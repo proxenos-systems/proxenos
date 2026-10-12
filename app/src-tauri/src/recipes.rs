@@ -965,36 +965,34 @@ fn https_443_row(host: &str) -> AllowedDestinationView {
 /// `destinations` with every host `group` brings (its own and its required
 /// groups') that `policy` (the picker's reading) does not count appended as
 /// an HTTPS:443 row. Existing rows are untouched. Refused while a row that
-/// does not parse names one of those hosts: appending would duplicate it,
-/// and the save would refuse the invalid row anyway.
+/// does not parse names a host about to be appended: appending would
+/// duplicate it, and the save would refuse the invalid row anyway.
 fn with_group_added(
     destinations: &[AllowedDestinationView],
     policy: Option<&NetworkPolicy>,
     group: EgressGroup,
 ) -> Result<Vec<AllowedDestinationView>, AppError> {
-    let brings: Vec<&str> = group
+    let missing: Vec<&str> = group
         .with_requirements()
         .into_iter()
         .flat_map(|g| g.hosts().iter().copied())
+        .filter(|host| !policy.is_some_and(|p| reaches_443(p, host)))
         .collect();
     for d in destinations {
-        if destination_from_view(d).is_err() {
-            let raw = d.pattern.trim().to_ascii_lowercase();
-            let raw = raw.strip_suffix('.').unwrap_or(&raw);
-            if brings.contains(&raw) {
-                return Err(bad(format!(
-                    "the row for {raw} is not valid; fix or remove it before adding {}",
-                    group.label()
-                )));
-            }
+        // The host as the save would read it (normalized by the one parser),
+        // when it is the row's ports or protocols that do not parse.
+        if destination_from_view(d).is_err()
+            && let Ok(DnsHostPattern::Exact(host)) = DnsHostPattern::parse(d.pattern.trim())
+            && missing.contains(&host.as_str())
+        {
+            return Err(bad(format!(
+                "the row for {host} is not valid; fix or remove it before adding {}",
+                group.label()
+            )));
         }
     }
     let mut out = destinations.to_vec();
-    for host in brings {
-        if !policy.is_some_and(|p| reaches_443(p, host)) {
-            out.push(https_443_row(host));
-        }
-    }
+    out.extend(missing.into_iter().map(https_443_row));
     Ok(out)
 }
 
@@ -1401,8 +1399,16 @@ mod tests {
             ports: vec![443],
             protocols: vec![],
         };
-        let err = toggled(&[invalid], false, "python").unwrap_err();
+        let err = toggled(std::slice::from_ref(&invalid), false, "python").unwrap_err();
         assert!(format!("{err:?}").contains("pypi.org"), "{err:?}");
+        // Nothing would be appended for a host a valid row already reaches:
+        // the invalid twin is left for the save to name.
+        let reached = vec![https_443_row("pypi.org"), invalid];
+        let after = toggled(&reached, false, "python").unwrap();
+        assert_eq!(
+            after.destinations.len(),
+            reached.len() + EgressGroup::Python.hosts().len() - 1
+        );
         // An invalid row naming nothing the group brings is still skipped.
         let blank = https_443_row("");
         let after = toggled(&[blank], false, "python").unwrap();

@@ -1267,9 +1267,8 @@ async fn main() -> anyhow::Result<()> {
 
     // Seeding is insert-only and sentinel-gated: a builder change reaches fresh
     // installs and new registrations, never a stored row. There is no reseed
-    // generation on purpose: one flipped stock rows to TODAY'S builder, so a
-    // widened default egress list would have reached upgrading installs
-    // silently.
+    // generation on purpose: one flipped stock rows to TODAY'S builder, so any
+    // later widening of the default would reach upgrading installs silently.
 
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
