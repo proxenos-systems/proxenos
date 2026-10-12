@@ -170,7 +170,8 @@ final class SubscriptionStore {
         }
     }
 
-    /// Bind one verified transaction to this phone's mesh root.
+    /// Bind one verified transaction to this phone's mesh root, unless a newer
+    /// transaction of the same subscription supersedes it.
     private func handle(_ result: VerificationResult<Transaction>) async {
         // StoreKit's own verification is a local check against the device's
         // trust store; the entitlement service re-verifies the same JWS
@@ -180,6 +181,16 @@ final class SubscriptionStore {
         // round trip on one Apple itself disowns.
         guard case .verified(let transaction) = result else {
             recordFailure("The App Store returned a transaction that failed verification.")
+            return
+        }
+        // future/0061: renewals that arrived while the app was closed are all
+        // re-delivered at the next launch, and binding each one cost a Face ID
+        // prompt for a row it could not change. Only the newest of a lineage
+        // can move the row, so an older one is finished unbound. This never
+        // finishes the NEWEST unbound: that one still binds first, so a failed
+        // bind is still re-delivered.
+        if await isSuperseded(transaction) {
+            await transaction.finish()
             return
         }
         do {
@@ -193,6 +204,23 @@ final class SubscriptionStore {
             status = nil
             recordFailure(presentableDescription(error))
         }
+    }
+
+    /// Whether a newer verified transaction of the same lineage exists, either
+    /// still queued or already bound. Both sources are needed: delivered
+    /// oldest-first, the newer siblings are still in `Transaction.unfinished`;
+    /// delivered newest-first, the newest is already bound and finished, and
+    /// only `Transaction.latest(for:)` still names it. An unverified sibling
+    /// supersedes nothing — it could never be bound in this one's place.
+    private func isSuperseded(_ transaction: Transaction) async -> Bool {
+        var others: [QueuedTransaction] = []
+        for await case .verified(let other) in Transaction.unfinished {
+            others.append(QueuedTransaction(other))
+        }
+        if case .verified(let latest)? = await Transaction.latest(for: transaction.productID) {
+            others.append(QueuedTransaction(latest))
+        }
+        return QueuedTransaction(transaction).isSuperseded(by: others)
     }
 
     /// Bind one verified transaction to this phone's mesh root — refusing, up
@@ -234,6 +262,41 @@ final class SubscriptionStore {
             rootPubSec1: proof.rootPubSec1,
             nonceHex: nonce.hex,
             proofRS64: proof.signatureRS64)
+    }
+}
+
+/// The fields that order one subscription's transactions (future/0061), as a
+/// value so the ordering is table-testable without StoreKit.
+///
+/// A lineage is an `originalID`: every renewal of one subscription shares it.
+/// Within a lineage the newest transaction carries the latest expiry, so it is
+/// the only one whose bind can move the service's row; an older one's bind is
+/// the same-root "period advance" to a period already passed.
+struct QueuedTransaction: Equatable {
+    let id: UInt64
+    let originalID: UInt64
+    let purchaseDate: Date
+
+    init(id: UInt64, originalID: UInt64, purchaseDate: Date) {
+        self.id = id
+        self.originalID = originalID
+        self.purchaseDate = purchaseDate
+    }
+
+    init(_ transaction: Transaction) {
+        self.init(
+            id: transaction.id,
+            originalID: transaction.originalID,
+            purchaseDate: transaction.purchaseDate)
+    }
+
+    /// Strictly newer only, so a transaction never supersedes itself; the id
+    /// breaks a purchase-date tie so exactly one of a lineage is newest.
+    func isSuperseded(by others: [QueuedTransaction]) -> Bool {
+        others.contains { other in
+            other.originalID == originalID
+                && (other.purchaseDate, other.id) > (purchaseDate, id)
+        }
     }
 }
 
