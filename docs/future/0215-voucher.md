@@ -12,7 +12,8 @@ for recovery with older binaries.
 
 ## Failure and scope
 
-After a root switch retaining endpoint keys, proxd reads the old
+After a root switch retaining endpoint keys, a proxd without this guard
+(the released 0.22.0–0.29.0 code; anchors at `6b54b1c0`) reads the old
 `<state_dir>/mesh/voucher.b64` before its first relay bind
 (`crates/proxenos-daemon/src/mesh.rs:128-133`). The cache reader screens only
 emptiness (`entitlement.rs:96-107`). If the seat's first relay connection
@@ -23,14 +24,17 @@ under the new root and no new slot is created (`coord.rs:155`,
 admitted relay actor; rebind is gated-only
 (`crates/proxenos-mesh/src/supervisor.rs:1883-1890`).
 
-That first connection carries the old voucher whenever the new root's mint
-fails (entitlement unreachable, or the new root not comp'd). With the new
-root comp'd and the service reachable, R4's loopback rehearsal (step 8)
+That first connection carries the old voucher for certain while the
+entitlement service is unreachable (R4's loopback rehearsal, step 8a). With
+the new root not yet comp'd, the first refresh pass's refusal clears the
+cache and drops the voucher from the relay map — the same race, not
+measured. With the new root comp'd and the service reachable, step 8
 measured the refresh task's first pass minting before the relay connected:
 the new voucher was born into the relay actor and the seat went straight to
 the new slot. A mint that lands after the old voucher was admitted does not
-move the seat (R4b's agora twin), so the failure is a race the seat loses
-for certain only when the mint fails.
+move the running seat (R4b's agora twin); the next restart binds the minted
+voucher. So the failure is a race the seat loses for certain only while the
+service is unreachable.
 
 Phone dead-key recovery (`future/0173`) changes the phone's root and signing
 records. It cannot clear a daemon's cache. Its subsequent re-pair can reach
@@ -39,11 +43,12 @@ this same failure.
 ## Warrant and implementation contract
 
 Released state: the 0.22.0 close (`8a56c747`, byzantion/10.6b's recorded
-fleet flip) includes the cache; current code still seeds it without a root
-check. R4b rechecks the released bytes and current producers before design.
-Consumers: seats changing root with retained endpoint keys after phone loss,
-restore/re-pair or team migration. Commitment: a startup cache check, no new
-wire field, config key, audit kind or identity compatibility layer.
+fleet flip) includes the cache; the released code (0.22.0–0.29.0) still
+seeds it without a root check. R4b rechecks the released bytes and current
+producers before design. Consumers: seats changing root with retained
+endpoint keys after phone loss, restore/re-pair or team migration.
+Commitment: a startup cache check, no new wire field, config key, audit
+kind or identity compatibility layer.
 The cheaper manual clear remains valid for the ceremony; automatic checking
 is chosen to cover future re-pairs that do not use this house runbook.
 

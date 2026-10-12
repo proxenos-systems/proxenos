@@ -284,7 +284,8 @@ no persistent old-to-new identity compatibility layer. T3 changes the
 existing approval display; T9a's pin check enforces the build-input policy.
 R4b adds a startup cache check for root switches with retained endpoint
 keys. Released state exists at the 0.22.0 close (`8a56c747`, the recorded
-byzantion/10.6b fleet flip); current code still seeds the cache unchecked.
+byzantion/10.6b fleet flip); the released code (0.22.0–0.29.0) still seeds
+the cache unchecked.
 R4b verifies that release record before design. The consumers are future
 re-pairs as well as this cutover. The commitment is a startup repair path,
 with no new signed format, config key or identity mapping. Manual clearing
@@ -630,16 +631,18 @@ The kit also keeps the seat's cached relay voucher
 without R4b's guard (`future/0215`) seeds its relay auth from that file
 unchecked at boot. If its first relay connection presents the old voucher,
 agora seats it in the slot of the voucher's root (the seat is a member of
-that snapshot too, same keys) and nothing re-presents a newer one, while the
-coordinator resolves the seat's new-root fetch against a slot only a
-new-root voucher can create — refused, so no new-root slot appears and the
-seat finds no peers. That happens when the new root's mint fails
-(entitlement unreachable, or `comp add` not yet run). With the new root
-comp'd and the service reachable, R4's loopback rehearsal (step 8) measured
-the refresh task's first pass minting before the relay connected, and the
-seat went straight to the new slot; a mint that lands after the old voucher
-was admitted does not move the seat (R4b's agora twin). The clear stays
-for older binaries and rollback.
+that snapshot too, same keys) and nothing re-presents a newer one until
+proxd restarts, while the coordinator resolves the seat's new-root fetch
+against a slot only a new-root voucher can create — refused, so no new-root
+slot appears and the seat finds no peers. That is certain while the
+entitlement service is unreachable (R4's loopback rehearsal, step 8a).
+Before `comp add`, the first pass's refusal clears the cache and drops the
+voucher from the relay map: the same race, not measured. With the new root
+comp'd and the service reachable, step 8 measured the refresh task's first
+pass minting before the relay connected, and the seat went straight to the
+new slot; a mint that lands after the old voucher was admitted does not move
+the running seat (R4b's agora twin). The clear stays for older binaries and
+rollback.
 Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green

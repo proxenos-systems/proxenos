@@ -1240,8 +1240,8 @@ fn switch_seat_config(
 /// not carry that voucher into its first bind.
 ///
 /// On the unguarded seat whose first relay connection carries the old voucher
-/// (certain when the new root's mint fails; see `refresh_first` below for the
-/// race a successful mint can win), the relay verifies it (it is genuine),
+/// (certain while the entitlement service is unreachable; see `refresh_first`
+/// below for the race a refresh can win), the relay verifies it (it is genuine),
 /// seats the connection in the slot of the VOUCHER's root, and admits it: the
 /// seat is still a member of that snapshot, under the same key. Nothing is
 /// gated, so neither H7 nor the gated-and-differing rebind ever fires, and the
