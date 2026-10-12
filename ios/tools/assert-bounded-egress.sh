@@ -44,7 +44,9 @@
 # honest client (one origin per ring, one request site, one session call that
 # refuses redirects, the flag in one place), and Swift can spell a deliberate evasion more ways than
 # a grep can list. Resisting a deliberate evasion is the reviewer's job on
-# any change to EntitlementClient.swift, Subscription.swift or the pbxproj.
+# any change to EntitlementClient.swift, Subscription.swift or the pbxproj —
+# including a runtime read routed through a helper in a file that never
+# names the client, which no grep here can see.
 #
 # Usage: ios/tools/assert-bounded-egress.sh [base-ref]     (default: main)
 #   The base ref is the FIRST ARGUMENT, never an environment variable: a
@@ -362,8 +364,31 @@ session_sites="$(printf '%s\n' "$client_code" | grep -E 'URLSession|\.shared|ses
 
 # The runtime-configuration ban covers every app file that names the
 # client: one that builds or configures it is as able to feed it an origin.
+# It reads CODE only — `//` and `///` lines, trailing `//` comments on lines
+# with no string literal before them, and `/* … */` blocks are stripped —
+# so a doc line saying "never read from Bundle.main" cannot trip it, and
+# nobody is tempted to loosen the pattern to quiet one.
+# LIMIT: a read through a helper in a file that never names the client is
+# out of a grep's reach (the client would only see the helper's value);
+# that is the reviewer's, per the header.
+swift_code() {
+  awk '{
+    line = $0
+    if (inblock) { i = index(line, "*/"); if (!i) next; line = substr(line, i + 2); inblock = 0 }
+    while ((i = index(line, "/*"))) {
+      rest = substr(line, i + 2); j = index(rest, "*/")
+      if (j) line = substr(line, 1, i - 1) substr(rest, j + 2)
+      else { line = substr(line, 1, i - 1); inblock = 1; break }
+    }
+    t = line; sub(/^[ \t]+/, "", t)
+    if (substr(t, 1, 2) == "//") next
+    k = index(line, "//")
+    if (k && !index(substr(line, 1, k), "\"")) line = substr(line, 1, k - 1)
+    print FNR ":" line
+  }' "$1"
+}
 runtime_reads="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' -exec grep -l 'EntitlementClient' {} + 2>/dev/null \
-  | while read -r f; do grep -nE "$RUNTIME_SOURCES" "$f" | sed "s|^|$(basename "$f"):|"; done || true)"
+  | while read -r f; do swift_code "$f" | grep -E "$RUNTIME_SOURCES" | sed "s|^|$(basename "$f"):|"; done || true)"
 [ -z "$runtime_reads" ] \
   || reason4 "a runtime configuration source in a file that names $EXPECTED_CLIENT: $(printf '%s' "$runtime_reads" | head -1)"
 

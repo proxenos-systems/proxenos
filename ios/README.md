@@ -34,8 +34,10 @@ runtime-settable entitlement origin is a phishing primitive
 Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
 one `#if` block in `EntitlementClient.swift` (the origin) and the one in
 `Subscription.swift` (the product id), names the app "Root Beta" on the home
-screen, and uses the `AppIconBeta` set. The test targets have Beta
-configurations too, with their usual bundle ids and no flag; the Beta
+screen, and selects the `AppIconBeta` set. Both icon sets (`AppIcon`,
+`AppIconBeta`) are empty placeholders today, so the two builds differ on the
+home screen only by name; the art is R2's, and a TestFlight upload needs the
+1024-pt icon. The test targets have Beta configurations too, with their usual bundle ids and no flag; the Beta
 scheme runs no tests (a Release-derived configuration cannot build
 `@testable` imports), so the suite runs through `ProxenosRoot`.
 
@@ -43,7 +45,10 @@ Product ids are yearly only: `systems.proxenos.relay.yearly` (production)
 and `systems.proxenos.beta.relay.yearly` (beta). The monthly plan is retired
 and its id is never registered. `Proxenos.storekit` is the production
 product for Xcode's local StoreKit testing; Beta runs against the App Store
-Connect sandbox. The ids must also match each ring's entitlementd
+Connect sandbox. The shared schemes carry no StoreKit configuration, by design:
+for a local run pick `Proxenos.storekit` in Edit Scheme ▸ Run ▸ Options, and
+keep that edit out of your commits. To switch rings, build the other scheme;
+never hand-edit the `#if` arms' literals (checks 4 and 5 fail). The ids must also match each ring's entitlementd
 (`ee/crates/proxenos-entitlementd/compose.yaml`, `compose.beta.yaml`); check
 5 of the egress script asserts that.
 
@@ -58,7 +63,7 @@ falling back to some other team. Build for the simulator only until then
 simulator slice). After W1 registers both App IDs on the PBC team:
 
 ```
-sed -i '' 's/__PBC_TEAM_ID__/<PBC team id>/' \
+perl -pi -e 's/__PBC_TEAM_ID__/<PBC team id>/g' \
   ios/ProxenosRoot/ProxenosRoot.xcodeproj/project.pbxproj
 ```
 

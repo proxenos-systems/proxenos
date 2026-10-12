@@ -21,11 +21,14 @@
 # this harness says nothing about check 3, which the real-tree run in each
 # commit body covers.
 #
-# Then M0, the instrument's own proof: the same cases run against a copy of the
-# script whose check 4 (then check 5) can only PASS, and each run must fail.
+# Then M0, the instrument's own proof: against a copy of the script whose
+# check 4 (then check 5) can only PASS, EVERY case targeting that check must
+# be reported missed.
 #
-# Usage: ios/tools/test-assert-bounded-egress.sh [--script PATH]
-#   --script runs the cases against PATH and skips M0 (M0 uses it).
+# Usage: ios/tools/test-assert-bounded-egress.sh [--script PATH [--only LINE]]
+#   --script runs the cases against PATH and skips M0 (M0 uses it); --only
+#   runs just the cases whose target FAIL line is LINE, without the clean
+#   and must-pass cases.
 
 set -euo pipefail
 
@@ -33,11 +36,20 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 SCRIPT="$HERE/assert-bounded-egress.sh"
 RUN_M0=true
-case "${1:-}" in
-  --script) SCRIPT="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; RUN_M0=false ;;
-  "") ;;
-  *) echo "usage: $0 [--script PATH]" >&2; exit 2 ;;
-esac
+ONLY=""
+usage() { echo "usage: $0 [--script PATH [--only FAIL-LINE]]" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --script)
+      [ -n "${2:-}" ] && [ -f "$2" ] || usage
+      SCRIPT="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; RUN_M0=false; shift 2 ;;
+    --only)
+      [ -n "${2:-}" ] || usage
+      ONLY="$2"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ -z "$ONLY" ] || [ "$RUN_M0" = false ] || usage
 
 APP="ios/ProxenosRoot/ProxenosRoot"
 EC="$APP/EntitlementClient.swift"
@@ -159,6 +171,16 @@ m34() { add_setting "$APP_RELEASE_ID" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = (\n
 m35() { edit "$EC" '{ print } /^[ \t]*var request = URLRequest\(/ { print "        request.url = EntitlementClient.defaultBaseURL" }'; }
 m36() { edit "$EC" '{ sub(/session\.data\(for: request, delegate: RefuseRedirects\(\)\)/, "session.data(for: request)"); print }'; }
 m37() { edit "$EC" '{ sub(/\{ completionHandler\(nil\) \}/, "{ completionHandler(request) }"); print }'; }
+p1() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    /// Never read from Bundle.main, UserDefaults or ProcessInfo: the ring is compiled in." }'; }
+p2() { edit "$SUB" '{ sub(/var client = EntitlementClient\(\)$/, "var client = EntitlementClient() // not from UserDefaults"); print }'; }
+p3() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    /* getenv and infoDictionary are"; print "       never consulted here */" }'; }
+
+# Edits the checks must PASS: id | edit | description
+PASS_CASES=(
+  "P1|p1|a doc comment naming Bundle.main, UserDefaults and ProcessInfo in Subscription.swift"
+  "P2|p2|a trailing comment naming UserDefaults"
+  "P3|p3|a block comment naming getenv and infoDictionary"
+)
 
 # id | mutation | target FAIL line | reason note (a substring) | description
 CASES=(
@@ -208,6 +230,7 @@ run_script() {
   return "$rc"
 }
 
+if [ -z "$ONLY" ]; then
 fx="$(make_fixture)"
 rc=0; run_script "$fx" || rc=$?
 if [ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q '^FAIL' \
@@ -220,8 +243,26 @@ else
   misses=$((misses + 1))
 fi
 
+# Must-PASS cases: edits the checks must NOT fire on (the other direction of
+# a clause that strips something, so stripping too much is caught too).
+for c in "${PASS_CASES[@]}"; do
+  IFS='|' read -r id fn desc <<<"$c"
+  fx="$(make_fixture)"
+  ( cd "$fx" && "$fn" ) || { echo "MISS  $id ($desc): harness error applying the edit"; misses=$((misses + 1)); continue; }
+  rc=0; run_script "$fx" || rc=$?
+  if [ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q '^FAIL'; then
+    echo "ok    $id $desc: exit 0, every check PASS"
+  else
+    echo "MISS  $id $desc: exit $rc; expected exit 0 and no FAIL"
+    printf '%s\n' "$out" | grep -E '^(FAIL|  )' | sed 's/^/        /'
+    misses=$((misses + 1))
+  fi
+done
+fi
+
 for c in "${CASES[@]}"; do
   IFS='|' read -r id fn want reason desc <<<"$c"
+  [ -z "$ONLY" ] || [ "$want" = "$ONLY" ] || continue
   fx="$(make_fixture)"
   ( cd "$fx" && "$fn" ) || { echo "MISS  $id ($desc): harness error applying the mutation"; misses=$((misses + 1)); continue; }
   rc=0; run_script "$fx" || rc=$?
@@ -236,8 +277,9 @@ for c in "${CASES[@]}"; do
 done
 
 if [ "$RUN_M0" = true ]; then
-  # M0: a check that can only PASS must make the cases above fail, once for
-  # each check. The neutering is an exact-text edit of that check's one FAIL
+  # M0: a check that can only PASS must make EVERY case targeting it fail,
+  # once for each check; only those cases run (--only), since no other case
+  # can change. The neutering is an exact-text edit of that check's one FAIL
   # call, and it must hit exactly once.
   for m0 in "4|the entitlement origin is not one immutable constant per ring" \
             "5|the product ids are not pinned per ring"; do
@@ -250,12 +292,18 @@ if [ "$RUN_M0" = true ]; then
       misses=$((misses + 1))
       continue
     fi
-    m0rc=0; m0out="$(bash "$0" --script "$neutered" 2>&1)" || m0rc=$?
+    targeted=0
+    for c in "${CASES[@]}"; do
+      IFS='|' read -r _ _ want _ _ <<<"$c"
+      [ "$want" = "FAIL  $text" ] && targeted=$((targeted + 1))
+    done
+    m0rc=0; m0out="$(bash "$0" --script "$neutered" --only "FAIL  $text" 2>&1)" || m0rc=$?
     m0miss="$(printf '%s\n' "$m0out" | grep -c '^MISS' || true)"
-    if [ "$m0rc" -ne 0 ] && [ "$m0miss" -gt 0 ]; then
-      echo "ok    M0 the harness against a neutered check $check: exit $m0rc, $m0miss case(s) reported MISS"
+    m0ok="$(printf '%s\n' "$m0out" | grep -c '^ok' || true)"
+    if [ "$m0rc" -ne 0 ] && [ "$targeted" -gt 0 ] && [ "$m0miss" -eq "$targeted" ] && [ "$m0ok" -eq 0 ]; then
+      echo "ok    M0 the harness against a neutered check $check: exit $m0rc, all $targeted targeted case(s) reported MISS"
     else
-      echo "MISS  M0 the harness against a neutered check $check exited $m0rc with $m0miss MISS line(s); the instrument does not fire"
+      echo "MISS  M0 the harness against a neutered check $check exited $m0rc: $m0miss of $targeted targeted case(s) MISS, $m0ok ok; the instrument does not fire for every case"
       misses=$((misses + 1))
     fi
   done

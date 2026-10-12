@@ -304,19 +304,28 @@ Two riders worth knowing:
   predicate, which is what those fixtures exist to prove, depends on the
   string.
 
-  The consequence to remember at rehearsal time: product ids live in THREE
-  places that must agree (`Subscription.swift`'s `productIDs`,
-  `Proxenos.storekit`, and entitlementd's `--app-store-product-id`), so the
-  first two need the same **local, uncommitted** treatment as the bundle id
-  below. The committed sources keep production.
+  The consequence to remember at rehearsal time *(AS-BUILT, release-readiness
+  R1, 2026-10-12 — this paragraph previously prescribed local, uncommitted
+  edits)*: product ids must agree across `Subscription.swift`'s `productIDs`,
+  `Proxenos.storekit` (production only) and each ring's entitlementd
+  (`PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS` in `compose.yaml` and
+  `compose.beta.yaml`). The app's ids are committed PER RING — one
+  `#if PROXENOS_RING_BETA … #else … #endif` block — and a ring is chosen by
+  BUILDING it: the `ProxenosRoot Beta` scheme compiles the sandbox ring
+  (`systems.proxenos.beta.relay.yearly`, `https://entitlement.beta.proxenos.systems`).
+  **Never hand-edit the literals**: checks 4 and 5 of
+  `ios/tools/assert-bounded-egress.sh` FAIL on an origin or product id outside
+  its pinned arm, and on ids that disagree with the compose files.
 
-The bundle-id switch is a **local, uncommitted** `PRODUCT_BUNDLE_IDENTIFIER`
-change in the Xcode project; the committed `pbxproj` keeps production. Because
-the bundle id is a different keychain access group
-(`$(AppIdentifierPrefix)$(CFBundleIdentifier)`), the rehearsal also uses a
-**scratch Secure-Enclave root** — which is correct: it binds a throwaway root to
-a throwaway transaction and never touches the fleet root's billing state. The
-house mesh rides a `comp` row by design.
+The bundle id is committed per ring the same way *(AS-BUILT, R1; the 10.5b
+rehearsal's throwaway id was a local, uncommitted `PRODUCT_BUNDLE_IDENTIFIER`
+edit)*: Debug and Release carry `systems.proxenos.ProxenosRoot`, Beta carries
+`systems.proxenos.ProxenosRoot.beta`, and switching is choosing the scheme —
+editing `PRODUCT_BUNDLE_IDENTIFIER` fails check 4. Because the bundle id is a
+different keychain access group (`$(AppIdentifierPrefix)$(CFBundleIdentifier)`),
+each ring's build also uses its own **Secure-Enclave root** — which is correct:
+a sandbox purchase binds a root that never touches the fleet root's billing
+state. The house mesh rides a `comp` row by design.
 
 ### 1. Apple Developer Program membership
 
@@ -423,17 +432,19 @@ signed by the **Xcode test chain**, which entitlementd accepts only in a
 production anchors in at all, so the two can never cross-accept (H6).
 
 **Wiring it up is a manual step, and the file is not referenced by the Xcode
-project** (byzantion/10.4b — recorded rather than papered over). To use it:
-Product → Scheme → Edit Scheme → Run → Options → StoreKit Configuration →
-`Proxenos.storekit`. That selection lives in a personal scheme, not a shared
-one, so it does not survive a fresh clone.
+project** (byzantion/10.4b — recorded rather than papered over). The shared
+schemes `ProxenosRoot` and `ProxenosRoot Beta` (committed by release-readiness
+R1) carry **no StoreKit configuration, by design**: `ProxenosRoot` mirrors the
+operator's own scheme, which had none, and Beta runs against the App Store
+Connect sandbox. For a local run: Product → Scheme → Edit Scheme → Run →
+Options → StoreKit Configuration → `Proxenos.storekit`, and keep that scheme
+edit out of your commits.
 
 There is deliberately **no `SKTestSession` automation**: purchase, refund and
 expiry are exercised manually here and for real against Apple's sandbox at the
 10.5b rehearsal, which is the arm that actually gates the phase. Automating the
 local loop is worth doing when the iOS test suite has a second reason to exist
-— today it would be the only consumer of a shared scheme, and a green
-`SKTestSession` run proves nothing about Apple's chain.
+— a green `SKTestSession` run proves nothing about Apple's chain.
 
 ---
 
