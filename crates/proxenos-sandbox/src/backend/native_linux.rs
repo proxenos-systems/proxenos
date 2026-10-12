@@ -903,12 +903,15 @@ impl NativeLinuxBackend {
                 egress.unregister_sandbox_policy(sandbox_id).await;
             }
             if let Err(close) = self.close_with_stop(sandbox_id, Self::stop_container).await {
+                // Two shapes reach here: an Unconfirmed stop (nothing claimed:
+                // the sandbox stays ACTIVE for its supervisor and wall clock)
+                // or a row write that failed after the stop was observed (the
+                // sandbox is stopped; its row stays ACTIVE until reconcile).
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %close,
-                    "create: the sandbox.created append failed and the rollback stop is \
-                     unconfirmed; the sandbox stays ACTIVE without egress — its supervisor \
-                     observes it and its wall clock enforces (future/0155)"
+                    "create: the sandbox.created append failed and the rollback did not close \
+                     the row; egress is unregistered (future/0155)"
                 );
             }
             return Err(SandboxError::Backend(format!("audit append: {e}")));
@@ -1166,17 +1169,19 @@ impl NativeLinuxBackend {
             .await
             .expect("active entry was rechecked while holding its cleanup gate");
 
-        // Persist termination + cleanup.
+        // The init is dead and the row is claimed: release the pid and the
+        // on-disk state BEFORE the fallible row write, so a store fault there
+        // leaves a stale ACTIVE row (reconcile orphans it at the next start),
+        // never a pid still attributed to this sandbox. The accept tasks,
+        // control-socket dir, three control-host maps and the egress
+        // registration were released by `teardown` above.
+        self.attribution.unregister_pid(active.init_pid).await;
+        let _ = std::fs::remove_dir_all(&active.bundle_path);
+        let _ = std::fs::remove_dir_all(&active.container_root);
         let when = OffsetDateTime::now_utc();
         self.store
             .mark_sandbox_terminated(sandbox_id, when, terminal)
             .await?;
-        self.attribution.unregister_pid(active.init_pid).await;
-        // The accept tasks, control-socket dir, three control-host maps
-        // and the egress registration were released by `teardown`
-        // above; only the on-disk bundle + container state remain.
-        let _ = std::fs::remove_dir_all(&active.bundle_path);
-        let _ = std::fs::remove_dir_all(&active.container_root);
         Ok(true)
     }
 

@@ -46,7 +46,10 @@ Each backend's gated close moved out of `destroy()` into one private method
 `destroy()` calls it and then appends `sandbox.destroyed` as before.
 `create`'s append-error arm unregisters the egress entry, runs that close with
 the production stop (Dead ⇒ `Killed { 9 }`, Unaddressable ⇒ `Orphaned`,
-Unconfirmed ⇒ the row stays ACTIVE with one WARN naming the id), appends no
+Unconfirmed ⇒ the row stays ACTIVE with one WARN naming the id; a row write
+that fails after the stop was observed leaves the sandbox stopped, its pid
+and state released, and the row ACTIVE until the next start's reconcile
+orphans it, with the same WARN), appends no
 audit event, and returns the original audit error, so `recipe_launch` still
 revokes its pre-issues. Firecracker keeps its identity check before claiming
 and its reap outside the gate. Ruling P3 (arbiter, operator `away`) is listed

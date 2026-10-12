@@ -1259,12 +1259,15 @@ impl FirecrackerBackend {
                 egress.unregister_sandbox_policy(sandbox_id).await;
             }
             if let Err(close) = self.close_vm(sandbox_id).await {
+                // An Unconfirmed stop (nothing claimed: the supervisor and the
+                // wall clock still own it) or a row write that failed after
+                // the VMM was observed dead (stopped; the row stays ACTIVE
+                // until reconcile).
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %close,
-                    "create: the sandbox.created append failed and the rollback stop is \
-                     unconfirmed; the sandbox stays ACTIVE without egress — its supervisor \
-                     observes it and its wall clock enforces (future/0155)"
+                    "create: the sandbox.created append failed and the rollback did not close \
+                     the row; egress is unregistered (future/0155)"
                 );
             }
             return Err(SandboxError::Backend(format!("audit append: {e}")));
