@@ -466,9 +466,11 @@ jobs:
       # holds the job token, and nothing the PR's checkout supplies may run in
       # it (the same rule the reviewer's tool posture states). The script
       # certifies coverage by PROVENANCE from the session's own record (its
-      # header comment says how: a header counts only in a real diff command's
-      # output or a Read of the file the CLI saved one to, never in another
-      # file — a PR can carry fake ones), anchors each finding against the
+      # header comment says how: Reads of the per-file diffs the step above
+      # wrote, each line matching what the script recomputes, or a header in
+      # a real diff command's output or a Read of the file the CLI saved one
+      # to, never in another file — a PR can carry fake ones), anchors each
+      # finding against the
       # pinned diff computed HERE (GitHub refuses a comment outside a hunk; such
       # a finding is listed in the status comment instead), and exits 1 unless
       # coverage is certified. Only a certified whole-PR or `delta` review
