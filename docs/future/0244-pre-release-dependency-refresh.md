@@ -1,0 +1,44 @@
+# future/0244 — Pre-release dependency refresh
+
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Blocking:** **Gate RELEASE** of the release-readiness PRD
+> (docs/prds/release-readiness/README.md). Every pinned, vendored and
+> lagging dependency below gets its bump before the public release (operator
+> direction 2026-10-12, relayed by the release-readiness coordinator), but
+> not in the T9 advisory wave unless an advisory forces it.
+> **Trigger:** the release-readiness RELEASE gate, or an advisory that forces
+> one of these bumps earlier.
+> **Related:** `deny.toml` `[advisories]` (the masks each bump would clear);
+> `docs/release-engineering-followups.md` (the advisory-posture item and its
+> per-entry table); `docs/architecture/invariants.md` (the libcontainer and
+> arcbox-vz pin reviews); `future/0121`, `future/0157` (iroh);
+> `future/0172` (vendored crates are invisible to cargo-deny).
+
+Filed by release-readiness T9 (2026-10-12). The T9 advisory re-disposition
+bumped nothing. It cleared what a lockfile update inside existing version
+reqs could clear (`wayland-scanner` 0.31.11 dropped quick-xml 0.37) and left
+the rest masked, each mask with a reason. This item lists what the
+pre-release refresh owes, and what each bump would clear.
+
+## Candidates
+
+Versions checked against crates.io on 2026-10-12. The "clears" column comes
+from `cargo deny check advisories` with an empty ignore list (cargo-deny
+0.19.8, advisory-db `57dcc0f2`) and from each upstream release's dependency
+list. Re-check both at the refresh.
+
+| Crate | Now | Target | Review it needs | Clears | Ties |
+|---|---|---|---|---|---|
+| `iroh` (vendored, patched) | `=1.2.0`, `third_party/iroh` | 1.3.0 | re-vendor + the part-A patch check both ways (`future/0121`); manual advisory check (`future/0172`) | nothing: 1.3.0 keeps `netwatch ^0.19.3`, so `paste` (RUSTSEC-2024-0436) stays | `future/0121` part A; `future/0157` (1.3.0 makes the per-peer send non-blocking, n0-computer/iroh#4512) |
+| `libcontainer` + `libcgroups` | `=0.6.0` | 0.7.0 | the security review in `invariants.md` §Sandboxing (the `=0.6.0` pin bullet); the Linux remote gate | RUSTSEC-2024-0437 (0.7.0 takes `rust-criu ^0.6.1`, which pins `protobuf =3.7.2`, the patched release). NOT RUSTSEC-2024-0436: 0.7.0 keeps `netlink-packet-core ^0.8.1` | the 2026-10-05 deferral (PRD §Decisions) |
+| `arcbox-vz` (vendored, patched) | `=0.1.6`, `third_party/arcbox-vz` | 0.9.0 | the security review in `invariants.md` (the `=0.1.6` pin bullet); whether upstream carries the queue-affinity and backlog fixes; manual advisory check | none masked | `third_party/arcbox-vz-queue-affinity.patch` |
+| `p9` (vendored, patched) | 0.3.2, `third_party/p9` | 0.3.2 is still the newest (2024-11-26) | re-check only | none masked | `third_party/p9-server-hardening.patch` |
+| Tauri family | `tauri` 2.11.2, `tauri-utils` 2.9.2 | 2.12.x / `tauri-utils` 2.10.1 | a reviewed `cargo update` (the windows-family edge rule in the follow-ups doc); the app lanes | RUSTSEC-2025-{0075,0080,0081,0098,0100}: `tauri-utils` 2.10.1 takes `urlpattern ^0.6`, which drops rust-unic. Inside the existing `^2` req, but ~30 packages move (syn 3, icu, html5ever; `ctor` 0.8 → 1.0), and `tauri-utils` 2.10 declares `rust-version` 1.90 | GTK3 (RUSTSEC-2024-0370 via `glib-macros`/`gtk3-macros` 0.18) clears only when wry leaves gtk-rs 0.18 |
+| `rsa` (via `ssh-key`) | `rsa` 0.9.10, `ssh-key` 0.6.7 | no patched release; `rsa` 0.10.0-rc, `ssh-key` 0.7.0-rc | the broker's verification path | RUSTSEC-2023-0071 once a patched `rsa` exists | the broker verifies host-key signatures only |
+| `netwatch` (via iroh) | 0.19.3 (newest) | a release on `netlink-packet-core` ≥ 0.9 | none of ours | RUSTSEC-2024-0436, once `libcontainer` also moves off `netlink-packet-core` 0.8 (0.9.0 drops `paste`) | `iroh` row |
+
+## What done means
+
+Each row is bumped or carries a new written reason, and `deny.toml`'s mask
+set and the follow-ups table are re-dispositioned on the bumped tree.

@@ -39,6 +39,18 @@ Only the vendored crate itself is invisible. Its dependencies still resolve
 from crates.io and stay in the lane's view (under #413: `iroh-relay`,
 `iroh-base`, `noq*`).
 
+## Manual check, 2026-10-12
+
+Release-readiness T9 ran the manual check against advisory-db `57dcc0f2`
+(2026-10-12), the commit cargo-deny 0.19.8 fetched that day. The path
+crates on the Linux graph are `iroh` 1.2.0 and `p9` 0.3.2 (`cargo metadata
+--all-features --filter-platform x86_64-unknown-linux-gnu`, every package
+with no source under `third_party/`); `arcbox-vz` 0.1.6 is the macOS one.
+The database has no `crates/` directory for `arcbox-vz`, `p9`, `iroh`,
+`iroh-base` or `iroh-relay`, so no advisory names any of them. This is a
+dated observation, not cover: it goes stale with the next advisory-db
+commit.
+
 ## Candidate fixes (not designed)
 
 - **A shadow manifest in the advisories lane.** Discover each vendored crate

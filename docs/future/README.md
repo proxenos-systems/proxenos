@@ -508,7 +508,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0239: unfiled -->
 
-<!-- future/0240: unfiled -->
+**[0240](./0240-the-advisories-lane-scans-two-of-nine-lockfiles.md)** The advisories lane scans two of nine lockfiles — Open · limitation. **Track release-engineering (T9)** of the release-readiness PRD (docs/prds/release-readiness/README.md). Not built in T9, whose warrant adds no lane or check.
 
 <!-- future/0241: unfiled -->
 
@@ -516,7 +516,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0243: unfiled -->
 
-<!-- future/0244: unfiled -->
+**[0244](./0244-pre-release-dependency-refresh.md)** Pre-release dependency refresh — Open · deferred-refinement. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md). Every pinned, vendored and lagging dependency below gets its bump before the public release (operator direction 2026-10-12, relayed by the release-readiness coordinator), but not in the T9 advisory wave unless an advisory forces it.
 
 <!-- future/0245: unfiled -->
 
