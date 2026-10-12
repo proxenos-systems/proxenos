@@ -16,16 +16,20 @@
 #   against the ring before anything builds, so a scheme edit that
 #   archives the wrong configuration refuses here rather than in App Store
 #   Connect.
-# - The team must be ONE real team id on every configuration, because
-#   automatic signing registers App IDs on whatever team a device build
-#   names and App IDs never move between teams. Every XCBuildConfiguration
-#   block must carry exactly one non-empty DEVELOPMENT_TEAM line, all with
-#   one value, and the value xcodebuild RESOLVES for the ring (what the
-#   archive would sign with; an SDK-conditional or other override shows
-#   only there) must equal it. A missing, empty, mixed or diverging team
-#   refuses even under --print. The project carries the `__PBC_TEAM_ID__`
-#   placeholder until W1 records the PBC team (ios/README.md, "Signing
-#   team"): an archive refuses on it, --print only reports it.
+# - The team must be ONE real team id, because automatic signing registers
+#   App IDs on whatever team a device build names and App IDs never move
+#   between teams. Every XCBuildConfiguration block carries exactly one
+#   plain DEVELOPMENT_TEAM, and EVERY DEVELOPMENT_TEAM assignment in the
+#   project (conditional variants and any DevelopmentTeam attribute
+#   included) names that one non-empty value; a line naming
+#   DEVELOPMENT_TEAM in a shape the parse does not know refuses. The value
+#   xcodebuild RESOLVES for the ring's archive must equal it too. A
+#   missing, empty, mixed or diverging team refuses even under --print.
+#   What this guards is THIS script's archive: an Xcode device build run
+#   any other way is not checked here, and until W1 records the PBC team
+#   the project's `__PBC_TEAM_ID__` placeholder is what makes such a build
+#   fail (ios/README.md, "Signing team"); an archive refuses on the
+#   placeholder, --print only reports it.
 # - The build number defaults to `git rev-list --count HEAD`: fixed per
 #   commit, and strictly larger on any descendant, so archives taken in
 #   order along one line upload in order. It is passed as
@@ -112,34 +116,55 @@ if [ -z "$BUILD" ]; then
 fi
 printf '%s' "$BUILD" | grep -qE '^[1-9][0-9]{0,8}$' || fail "build number '$BUILD' is not a positive integer"
 
-# One team on every configuration: per XCBuildConfiguration block (from its
-# `isa` line to its `name = …;` line), the count of DEVELOPMENT_TEAM lines
-# and the value. A deduplicated set of the values alone would pass a block
-# whose line is missing or empty beside blocks that name the team. A block
-# the parser cannot close (no `name` line before the next block or the end
-# of file, or a whole block on one line) is reported with count -1, so it
-# refuses rather than dropping out of the check.
-blocks="$(awk '
+# One team on every configuration. Every assignment whose key starts with
+# DEVELOPMENT_TEAM counts — plain, quoted, or with an SDK/arch condition
+# (`"DEVELOPMENT_TEAM[sdk=iphoneos*]" = X;`) — because -showBuildSettings
+# prints only the value resolved for the ONE configuration and SDK it is
+# asked about, never a conditional key (measured 2026-10-12, plain and
+# -json): for every other configuration this parse is the only guard.
+# Records: `B <line> <plain-count>` per block, `V <line> <value>` per
+# assignment, `U <line>` for a line naming DEVELOPMENT_TEAM in a shape this
+# parse does not recognise (refused, never skipped). A block the parser
+# cannot close (no `name` line before the next block or end of file, or a
+# whole block on one line) is `B <line> -1`. A `DevelopmentTeam` target
+# attribute anywhere in the file is a `V` record too.
+records="$(awk '
+    function flush_unclosed() { if (inb) print "B", start, -1; inb = 0 }
     /isa = XCBuildConfiguration;/ {
-        if (inb) print start, -1, "<unclosed>"
-        inb = 1; start = NR; n = 0; v = ""
-        if ($0 ~ /name = /) { print start, -1, "<one-line>"; inb = 0 }
+        flush_unclosed()
+        inb = 1; start = NR; n = 0
+        if ($0 ~ /name = /) { print "B", start, -1; inb = 0 }
         next
     }
-    inb && /^[[:space:]]*DEVELOPMENT_TEAM = / {
-        n++; v = $0
-        sub(/^[[:space:]]*DEVELOPMENT_TEAM = /, "", v); sub(/;[[:space:]]*$/, "", v); gsub(/"/, "", v)
+    /DevelopmentTeam = / {
+        v = $0; sub(/^.*DevelopmentTeam = /, "", v); sub(/;.*$/, "", v); gsub(/"/, "", v)
+        print "V", NR, (v == "" ? "<empty>" : v)
     }
-    inb && /^[[:space:]]*name = .*;[[:space:]]*$/ { print start, n, (v == "" ? "<empty>" : v); inb = 0 }
-    END { if (inb) print start, -1, "<unclosed>" }
+    inb && /DEVELOPMENT_TEAM/ {
+        if (match($0, /^[[:space:]]*"?DEVELOPMENT_TEAM(\[[^]"]*\])*"?[[:space:]]*=[[:space:]]*/)) {
+            key = substr($0, RSTART, RLENGTH); v = substr($0, RSTART + RLENGTH)
+            sub(/;[[:space:]]*$/, "", v); gsub(/"/, "", v)
+            if (key !~ /\[/) n++
+            print "V", NR, (v == "" ? "<empty>" : v)
+        } else print "U", NR
+        next
+    }
+    !inb && /DEVELOPMENT_TEAM/ { print "U", NR }
+    inb && /^[[:space:]]*name = .*;[[:space:]]*$/ { print "B", start, n; inb = 0 }
+    END { flush_unclosed() }
 ' "$PBXPROJ")"
-[ -n "$blocks" ] || fail "no XCBuildConfiguration block in $PBXPROJ"
-bad_blocks="$(printf '%s\n' "$blocks" | awk '$2 != 1 || $3 == "<empty>" { print "line " $1 ": " $2 " DEVELOPMENT_TEAM line(s), value " $3 }')"
+printf '%s\n' "$records" | grep -q '^B ' || fail "no XCBuildConfiguration block in $PBXPROJ"
+unrecognized="$(printf '%s\n' "$records" | awk '$1 == "U" { printf "line %s; ", $2 }')"
+[ -z "$unrecognized" ] \
+    || fail "a DEVELOPMENT_TEAM line in a shape this script does not parse (refused, never skipped): $unrecognized"
+bad_blocks="$(printf '%s\n' "$records" | awk '$1 == "B" && $3 != 1 { printf "line %s: %s plain DEVELOPMENT_TEAM line(s); ", $2, $3 }')"
 [ -z "$bad_blocks" ] \
-    || fail "every configuration must carry exactly one non-empty DEVELOPMENT_TEAM: $(printf '%s' "$bad_blocks" | tr '\n' ';')"
-teams="$(printf '%s\n' "$blocks" | awk '{ print $3 }' | sort -u)"
+    || fail "every configuration must carry exactly one plain DEVELOPMENT_TEAM: $bad_blocks"
+empty="$(printf '%s\n' "$records" | awk '$1 == "V" && $3 == "<empty>" { printf "line %s; ", $2 }')"
+[ -z "$empty" ] || fail "an empty DEVELOPMENT_TEAM: $empty"
+teams="$(printf '%s\n' "$records" | awk '$1 == "V" { print $3 }' | sort -u)"
 [ "$(printf '%s\n' "$teams" | grep -c .)" -eq 1 ] \
-    || fail "the configurations name more than one DEVELOPMENT_TEAM: $(printf '%s' "$teams" | tr '\n' ' ')"
+    || fail "the project names more than one team (every DEVELOPMENT_TEAM assignment, conditional ones included): $(printf '%s' "$teams" | tr '\n' ' ')"
 TEAM="$teams"
 team_problem=""
 printf '%s' "$TEAM" | grep -qE '^[A-Z0-9]{10}$' \
