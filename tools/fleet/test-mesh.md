@@ -149,10 +149,14 @@ keys:
      the device.
 2. **The app.** Reinstall from the recorded sha and Create root. Record the
    new fingerprint.
-3. **Genesis for the new root,** hand-built as in setup step 3, from each
-   seat's existing `endpoint-id` and `capability.pub` (the public halves are
-   all it needs). The phone allocates **new device uuids** for the same keys
-   (ADR 0030).
+3. **Genesis for the new root,** composed from the seats' installed snapshot:
+   `mesh-root compose-request --installed <snapshot.bin> --new-root
+   --lan-only --grants-none --out <file>`. It carries every member's keys
+   verbatim at `installed_epoch: 0` and prints the OLD root's fingerprint:
+   import it on the new root only. The phone allocates **new device uuids**
+   for the same keys (ADR 0030). (Until 2026-10-11 this genesis was
+   hand-built as in setup step 3; the house procedure is
+   [`docs/prds/release-readiness/reroot-runbook.md`](../../docs/prds/release-readiness/reroot-runbook.md).)
 4. **Sign, share, and verify** with `verify_snapshot`.
 5. **On each seat:**
    1. stop proxd;

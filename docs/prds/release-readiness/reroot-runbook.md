@@ -1,0 +1,528 @@
+# release-readiness — the re-root runbook (W2 rehearsal, W3 house)
+
+Moving Proxenos Root to the company team orphans the house root
+([README.md](README.md) §The re-root), so every seat moves to a **new phone
+root**: a new genesis, new seat uuids for the same keys, a first grant set
+under the new root, and the relay swapped last. This runbook is the
+procedure, shaped on the gortyn/1.1 B4 transition runbook
+([`../gortyn/phase-1-transition-ceremony-runbook.md`](../gortyn/phase-1-transition-ceremony-runbook.md),
+"B4" below). It is written before any fleet touch and is executed in ONE
+sitting with the operator present; every step captures evidence as it
+happens.
+
+It has two **profiles**. W2 runs it on the iPad test mesh as the dress
+rehearsal (README §W2 step 4); W3 runs it on the house fleet (README §W3).
+Both use the same tools:
+
+- the composer's new-root path, `mesh-root compose-request --new-root`
+  (`spikes/iroh-mesh`), and the offline verifiers `verify_snapshot`,
+  `dump_members` and `verify_grant_set` (build: `cd spikes/iroh-mesh &&
+  cargo build --bin mesh-root --examples`);
+- the per-seat kits in [`tools/reroot/`](../../../tools/reroot/):
+  `kit-capture.sh`, `identity-map.sh`, `references.sh`, `seat-switch.sh`,
+  `seat-restore.sh`, and `reroot-kit.ps1` (the same kit format for the
+  Windows seat). `test-kits.sh` / `test-kits.ps1` are their self-tests;
+- `tools/reroot/rehearse-loopback.sh`, the loopback rehearsal (§15).
+
+Anything below marked **(verify)** is a hypothesis this runbook could not
+execute before the sitting; check it live and record what you saw.
+
+## 0. Contract
+
+- **One sitting, whole fleet, seat by seat.** Old- and new-root seats run
+  side by side during the sitting. They keep the same transport and
+  capability keys, and admission is keyed by endpoint id, so a peer on the
+  other root is still admitted on a direct path **(verify)**. Their relay
+  slots on agora differ, though: a slot is per root, so an old-root seat
+  and a new-root seat cannot meet through the relay until both are on the
+  new root.
+- **Abort is clean until a seat moves.** Before any seat installs, nothing
+  has changed on the fleet: the new root is a second app, `comp add` for it
+  is harmless, and both signings are files on the Mac. After a seat moves,
+  §13 governs.
+- **What changes forever:** every member gets a new device uuid under the
+  new root (a fresh root allocates; ADR 0030), every standing grant is
+  re-issued under a new grant id, and the house slot on agora becomes the
+  new root's. Audit rows written before the switch keep the old uuids
+  (the B4 §13 seam; nothing renames the past).
+- **The genesis is an INVENTORY, not a diff.** A fresh phone has no
+  baseline, so the approver sees every member as a "New machine — keys
+  match no current member" row: no removals, no continuity marker. That is
+  acceptable only because N is small and **each row's endpoint is checked
+  at that member's seat before signing** (§5). Every later epoch is a diff
+  again.
+- **The old phone app must never import the genesis.** It would sign it as
+  the next old-root epoch (29 → 30, above the request's floor of 0): an
+  identity reset that removes every member. The phone does not refuse
+  this; only the fingerprint check in §4 does. (Pinned by the simulator test
+  `theOldPhoneWouldSignTheGenesisAsAnIdentityReset`.)
+- **No grantless window.** Signing 2 (epoch 2 + grant seq 1) is signed and
+  verified BEFORE any seat moves, and each seat installs epoch 2 and its
+  grant set in the same switch. A seat never runs the genesis epoch 1, so
+  under `[grants] enforce = "on"` (mac-dev) it never holds the new root with
+  no grants.
+
+## 1. Profiles
+
+| | **W2 — test mesh (rehearsal)** | **W3 — house** |
+|---|---|---|
+| Old root | the iPad's test root | the production phone root on the personal-team app, fingerprint `9ed016bec53df028` |
+| New root | a scratch root in the development-signed beta app on the iPad (README §W2 step 3) | the PBC production app on the house phone, built from the pinned `release-readiness/beta` head (§2) |
+| Seats | frigg (Linux), fulla (macOS), saga (Windows) — [`tools/fleet/test-mesh.md`](../../../tools/fleet/test-mesh.md) | mac-dev (macOS, selfhost), odin-dev (Linux, selfhost), mjolnir (Windows, task `proxenos-seat`) |
+| Non-daemon members | none | agora (fsn1's coordinator key), pub (`coord-publish`) |
+| Relay | the beta relay, named in the ceremony's relay set | fsn1 only — the installed ceiling (B4 §3). Name no other relay unless `dump_members`/tag 98 shows it live |
+| Entitlement box | the beta entitlementd | the production entitlementd (comp-only after W2 step 8) |
+| Grant enforcement | `off` | `on` at mac-dev, `off` elsewhere |
+| Signing 2 carries | the test mesh's grants, ids prefixed `test-` (test-mesh.md) | the standing grants re-issued (K_U among them) + the gortyn/phase-8 key-holding allowance; NOT the gortyn/phase-7 YubiKey allowance (README §The re-root) |
+| Console | LAN ssh by FQDN is enough (`serve_ssh = false` there) | physical consoles on Thor, Odin and Mjolnir, kits already local |
+
+The W2 profile needs a ceremony that names the beta relay; until W2 the
+test mesh is LAN-only (test-mesh.md §Topology), so its relay steps (§7
+voucher check, §10) apply only once the beta relay is in its ceiling.
+
+## 2. Preconditions (W3; W2 analogues in brackets)
+
+- [ ] W2's **cutover-readiness PASS** is recorded (README §W2). [W2: W1 done,
+      R1–R4 integrated and green on the beta branch.]
+- [ ] The PBC app build: a pushed, CI-green `release-readiness/beta` head,
+      taken after that branch merges `main` with T3 pass 1 in, so the phone
+      signs 0130's 90-day certs and the membership line shows `not_after`.
+      Record its SHA as `$PIN`. Install it beside the old app iff W1
+      recorded a different bundle id; if the ids collide, deleting the old
+      app first is the accepted one-way path (README §Rulings 2026-10-11,
+      H3), and §13's rollback then becomes recovery forward.
+- [ ] `D` read from tag 98 on two vantages (`proxenos-test-client fleet
+      status` → each member's `not_after`). W3 must start by D − 3; if it
+      cannot, take §14's fallback instead and stop here.
+- [ ] **Config freeze** for the sitting (B4 §1): no `config.toml` edit on any
+      seat except the reference edits §8 stages. `selfhost update` swaps AND
+      restarts, so it is not run during the sitting.
+- [ ] No active offload/a2a sessions; the offload tooling is down for the
+      sitting (B4 §1).
+- [ ] The Bitwarden vault unlocked before any SSH.
+- [ ] Console access verified on Thor, Odin and Mjolnir, and each seat's kit
+      (§3) taken and copied off-box to the operator's archive.
+- [ ] If R4b's voucher guard (`future/0215`) is in the build: it does not
+      replace the manual voucher clear — the kits still clear it.
+- [ ] Evidence dir: `mkdir -p ~/reroot-evidence` (0700). Every capture below
+      goes there; it holds the identity map and stays out of the repository.
+
+## 3. Inventory and kits (before anything signs)
+
+Fill live; the matrix columns are the expectation, corrected from the box,
+never from memory.
+
+| member | access | service, stop / start verbs | state dir (expected) |
+|---|---|---|---|
+| mac-dev | Thor console | selfhost launchd: `tools/selfhost/selfhost stop` / `start` | the selfhost state dir |
+| odin-dev | Odin console | selfhost systemd --user: `tools/selfhost/selfhost stop` / `start` | the selfhost state dir |
+| mjolnir | Mjolnir console | task `proxenos-seat`: `Stop-ScheduledTask proxenos-seat`, then end any surviving runner or `proxd.exe` (the `stop-m74.ps1` shape) / `Start-ScheduledTask proxenos-seat` | `C:\Users\dustin\proxenos-seat\state` **(verify)** |
+| agora | fsn1 | `systemctl restart proxenos-agora` — §10 only | `/etc/proxenos-agora/` |
+| pub | Thor | none (`coord-publish` CLI) — §11 only | `~/m24-artifacts/` |
+
+Per proxd seat:
+
+1. **Tag 98** from that seat: `proxenos-test-client fleet status >
+   ~/reroot-evidence/tag98-before-<seat>.json`. EXPECT the installed epoch
+   (29 at the time of writing), 5 members, the seat's own `device_uuid` and
+   `endpoint_id`.
+2. **The decode** of the installed snapshot, byte-compared to the archive
+   copy first: `dump_members snapshot.bin > ~/reroot-evidence/dump-old.json`
+   (once, from any seat). Record `revoked_device_uuids` (B4 §3's
+   disposition: a non-empty list means strip those rows from the genesis
+   request by hand).
+3. **The seat's resolved paths:** `config.toml` presence; `[mesh]`
+   `root_pub_path` / `snapshot_path` and `[grants]` `set_path` overrides
+   (the kits resolve these the way proxd does; an override OUTSIDE
+   `state/mesh` is captured and restored at its own path); `[grants]
+   enforce`; whether the seat sets `serve_coordinator` (none did at B4).
+4. **Identity references** — every local file or record that names a seat
+   uuid:
+   - `config.toml` (`ssh_agent_forward_seat`, `[[mesh.peers]]` comments);
+   - `<state_dir>/ssh/host-pins` (`<uuid>.mesh` pin keys);
+   - `~/.ssh/config` `Host <uuid>.mesh` blocks and `~/.ssh/known_hosts`;
+   - recipe files and any operator script naming a uuid;
+   - state held in `state.db`, which is NOT a file to edit: the issued
+     capabilities naming a seat (`proxenos-test-client cap list`, e.g. the
+     `AgentForward` pair `cap arm-agent-forward` issued) and registered
+     recipes (`proxenos-test-client recipe list`). Record each; §8 reissues
+     them through those owner-session RPCs.
+   `references.sh --map <map> FILE…` lists the file hits once the map exists
+   (§6); before that, `grep -n -i -F <each old uuid>` over the same files.
+5. **The kit**, with the daemon RUNNING (the copy is read-only):
+   ```sh
+   tools/reroot/kit-capture.sh --state-dir <state> --kit-root ~/reroot-kits \
+     --ref ~/.ssh/config --ref ~/.ssh/known_hosts [--ref <each file from 4>]
+   ```
+   Windows (mjolnir), in a console PowerShell **as the seat's user**:
+   ```powershell
+   .\tools\reroot\reroot-kit.ps1 -Mode Capture -StateDir <state> -KitRoot $HOME\reroot-kits `
+     -Ref $HOME\.ssh\config, <each file from 4>
+   ```
+   The kit lands in `mesh.<old-root-fingerprint>-<UTC ts>/` (0700): a copy of
+   `state/mesh`, each switched or restored file at its resolved path
+   (config, root-pub, snapshot, grant set, voucher, host pins, the approval
+   enrollment directory, every `--ref`), and `MANIFEST.tsv` with each file's
+   sha256. Copy it off-box. It holds the seat's private keys: it stays on
+   the seat and in the operator's archive, never in the repository.
+   `seat-switch.sh` re-checks the captured digests, so a kit taken before a
+   later change refuses (re-capture rather than force).
+6. **fsn1's restore script, staged now** (operator-run on fsn1, B4 §3's
+   shape): copy the current `root-pub.sec1` and boot snapshot to
+   `/root/reroot-old/` and write `/root/reroot-restore.sh`:
+   ```sh
+   install -o proxenos -g proxenos -m 0600 /root/reroot-old/root-pub.sec1 /etc/proxenos-agora/root-pub.sec1 && \
+   install -o proxenos -g proxenos -m 0600 /root/reroot-old/snapshot.bin /etc/proxenos-agora/snapshot.bin && \
+   systemctl restart proxenos-agora
+   ```
+   Read the live paths from `/etc/proxenos-agora/agora.toml` first
+   (`root_pub`, `boot_snapshot`) **(verify)**; the script uses whatever they
+   are. Also record `systemctl cat proxenos-agora` and the live
+   `[relay.entitlement]` voucher/grace settings (§12 needs them).
+
+## 4. The new root, and the phone gate
+
+1. Install the PBC app (§2) and **Create root**. Record its fingerprint
+   ("Show root key QR + fingerprint"), and AirDrop its `root-pub.sec1` to the
+   Mac once the first export exists; until then the phone's displayed
+   fingerprint is the record.
+2. `NEW_HASH` = the full SHA-256 of the new `root-pub.sec1` (`shasum -a 256`);
+   `NEW_FP` = its first 16 hex. Record both, and the old pair
+   (`9ed016bec53df028…` for W3).
+3. **Gate, before every import from here on:** the app you are about to
+   import on shows `NEW_FP`. The composer prints the OLD fingerprint on
+   every `--new-root` run; if the phone in your hand shows that one, STOP.
+
+## 5. `comp add` the new root, then signing 1 (the genesis)
+
+1. **On the entitlement box, BEFORE any seat moves** (W3: production; W2:
+   beta). Operator-run (`!` line):
+   ```sh
+   docker compose exec entitlementd proxenos-entitlementd comp add <NEW_HASH> --until never
+   ```
+   Check it mints: `curl -s https://<entitlement host>/v1/voucher -H
+   'content-type: application/json' -d '{"root_pub_sec1":"<130-hex of the
+   new root-pub.sec1>"}'` → 200. (Rehearsed on loopback, §15 step 5.)
+2. **Compose** from the installed snapshot (B4 §5's never-overwrite rule:
+   a fresh `--out` path):
+   ```sh
+   cd spikes/iroh-mesh
+   target/debug/mesh-root compose-request --installed <installed snapshot.bin> \
+     --new-root --relay 'fsn1=https://fsn1.relay.proxenos.systems|eu-fsn1' \
+     --grants-none --out ~/reroot-evidence/genesis-request.json
+   ```
+   (W2: `--relay` names the beta relay.) EXPECT on stdout the `NEW ROOT
+   ONLY` banner naming the OLD fingerprint, one `new-root:` line per
+   installed member, and `installed_epoch 0, 0 existing, N new`. The request
+   carries every member — mjolnir, agora and pub included — keys verbatim,
+   each with its retiring uuid as the proposed petname. Strip §3's revoked
+   rows by hand if there were any. `--transition` is NOT the tool here: its
+   request carries the installed epoch, and a fresh phone refuses it
+   (`epochBehindFleet`).
+3. **Import on the NEW app** (§4's gate). EXPECT: the fresh root's
+   baseline (nothing signed yet; the test mesh's 2026-09-30 genesis went
+   through this screen, test-mesh.md §Setup 4 **(verify)** — a fresh root
+   that asks for "last signed" numbers is answered 0 and 0, because it has
+   signed nothing), one "New machine — keys match no current member" row
+   per member, each with
+   "Will enroll as …<uuid> · <words>" and "endpoint <8 hex>…"; the relay set
+   as composed; the grant plane untouched.
+4. **The inventory check, at each member's seat, before signing.** For
+   each row, at that seat: `proxenos-test-client fleet status | jq -r
+   .endpoint_id` begins with the row's 8 hex. agora's row matches fsn1's
+   coordinator key (its `endpoint_id` in `dump-old.json` under agora's old
+   uuid), pub's matches `~/m24-artifacts/` (B4 §10). Record each row's
+   "Will enroll as" uuid fragment and words (photo is fine). Edit the
+   petnames to the names you use (they are phone-local).
+5. **Sign** (Touch ID / Face ID), **Share** the epoch-1 files back.
+   B4 §6's phantom class applies (a sign failure, then the retry refusing
+   as already signed → a fresh `--out`, the next epoch); set `$G` to the
+   epoch the phone signed (1 unless that happened).
+
+## 6. Offline check and the identity map (before ANY install)
+
+```sh
+cd spikes/iroh-mesh
+target/debug/examples/verify_snapshot ~/reroot-evidence/snapshot-$G.bin <new root-pub.sec1> production \
+  > ~/reroot-evidence/verify-genesis.json
+target/debug/examples/verify_snapshot ~/reroot-evidence/snapshot-$G.bin <old root-pub.sec1> production  # MUST fail
+target/debug/examples/dump_members ~/reroot-evidence/snapshot-$G.bin > ~/reroot-evidence/dump-new.json
+tools/reroot/identity-map.sh ~/reroot-evidence/dump-old.json ~/reroot-evidence/dump-new.json \
+  > ~/reroot-evidence/identity-map.tsv
+```
+
+EXPECT: `verified: true`, `epoch: $G`, `member_count` = §3's count, every
+uuid canonical; the second verify refuses ("authority claim does not match
+the pinned authority"). `identity-map.sh` refuses unless the join is total
+and one-to-one on `endpoint_id` with an identical `capability_pubkey` and a
+fresh uuid for every member; its rows are `old_uuid new_uuid endpoint_id`,
+built from the verified snapshots and the preserved keys, never from
+petnames. **Words cross-check:** for every member, `verify_snapshot`'s
+`confirmation_words` for its new uuid equal the words recorded at §5.4.
+
+## 7. Signing 2 (epoch 2, grant seq 1), verified before any seat moves
+
+1. **The manifest.** Start from the standing grant manifest the last
+   old-root grant ceremony used (seq 11 for W3), rewritten onto the new
+   uuids and given new ids:
+   ```sh
+   tools/reroot/references.sh --map ~/reroot-evidence/identity-map.tsv \
+     --stage ~/reroot-evidence/manifest-stage <old grants.json>
+   jq '.records |= map(.grant_id |= . + "-r1")' ~/reroot-evidence/manifest-stage/1.staged \
+     > ~/reroot-evidence/grants-new.json
+   ```
+   (Any id scheme works if every id is new: grant ids are never reused,
+   gortyn/6.3 R2-Q08 — the ledger is keyed by id. W2 keeps the `test-`
+   prefix.) Check no old uuid survives (`references.sh` on the result lists
+   none) and that the records you meant to retire are omitted (revocation is
+   by omission). Re-issue K_U's record under its new id with its window
+   unchanged (`not_before` / `expires_at` are carried verbatim by the jq
+   above; 2026-12-20 for K_U).
+2. **The gortyn/phase-8 key-holding allowance** joins the manifest with
+   `mesh-root allowance new --grants … --out …` and the parameters the
+   gortyn/phase-8 PRD gives (seat = mjolnir's NEW uuid). That PRD is not in
+   the tree as this is written: take the line from it, and check what the
+   card will say first — a `human_in_loop` record renders "(today: Touch ID
+   at this seat)" on this build (`GrantDiff.swift`), which misdescribes a
+   seat that has no Touch ID. The gortyn/phase-7 YubiKey allowance is NOT
+   added (README §The re-root).
+3. **Compose** against the genesis, every member `existing`, the bootstrap
+   floor:
+   ```sh
+   target/debug/mesh-root compose-request --installed ~/reroot-evidence/snapshot-$G.bin \
+     $(cut -f2 ~/reroot-evidence/identity-map.tsv | sed 's/^/--existing /') \
+     --relay 'fsn1=https://fsn1.relay.proxenos.systems|eu-fsn1' \
+     --grants ~/reroot-evidence/grants-new.json --no-installed-grants \
+     --out ~/reroot-evidence/grants-request.json
+   ```
+   EXPECT `installed_epoch $G`, N existing, 0 new, `grants replace(<n>
+   records)`, `installed_seq floor 0`.
+4. **Import and sign on the NEW app.** EXPECT: membership unchanged (N
+   unchanged, a re-mint), every grant card ADDED with its window, no
+   REVOKED/CHANGED/REISSUED (the new root has no grant history: an
+   inventory again), each subject and seat under the NEW uuids. Share back
+   `snapshot-<E2>.bin` and `grant-set-1.bin`.
+5. **Verify both offline:**
+   ```sh
+   target/debug/examples/verify_snapshot ~/reroot-evidence/snapshot-$E2.bin <new root-pub.sec1> production
+   for u in $(cut -f2 ~/reroot-evidence/identity-map.tsv); do
+     target/debug/examples/verify_grant_set ~/reroot-evidence/grant-set-1.bin <new root-pub.sec1> "$u"
+   done
+   ```
+   EXPECT the snapshot at `$E2` with N members, and the grant set at seq 1
+   verifying under the new root, each seat seeing exactly the records that
+   name its new uuid. Only now may an enforced seat move.
+
+## 8. Per-seat switch — order: mac-dev, odin-dev, mjolnir
+
+While mac-dev is down, watch from odin-dev. Per seat, at its console:
+
+1. **Stage the reference edits:**
+   ```sh
+   tools/reroot/references.sh --map ~/reroot-evidence/identity-map.tsv \
+     --stage ~/reroot-stage-<seat> <state>/config.toml <state>/ssh/host-pins \
+     ~/.ssh/config ~/.ssh/known_hosts <each §3.4 file>
+   ```
+   Read the diffs. The host-pin rewrite carries each pinned host key to its
+   seat's new uuid, so the first dial does not re-pin. Every staged file
+   must be in this seat's kit (`--ref`), or the switch refuses it.
+   Windows: `reroot-kit.ps1 -Mode Stage -Map … -StageDir … -File a, b, …`.
+2. **Stop with the service manager's verb** (§3's table). Never a bare
+   kill of a selfhost seat: the `KeepAlive` agent relaunches mid-switch,
+   boots the OLD cached voucher, and a later `selfhost start` answers
+   "already running". On mjolnir, end any surviving runner or `proxd.exe`
+   after the task stop — a leftover holds the state lock and the old root in
+   memory. The kits never find, stop or kill a process: they refuse until
+   `<state>/daemon.lock` is free, which is the evidence the daemon is gone.
+3. **Switch:**
+   ```sh
+   tools/reroot/seat-switch.sh --state-dir <state> --kit <kit> \
+     --root-pub <new root-pub.sec1> --snapshot ~/reroot-evidence/snapshot-$E2.bin \
+     --grant-set ~/reroot-evidence/grant-set-1.bin --staged ~/reroot-stage-<seat>
+   ```
+   Windows: `reroot-kit.ps1 -Mode Switch -StateDir … -Kit … -RootPub … -Snapshot …
+   -GrantSet … -Staged …`, then fix ownership if the files were copied in
+   by another account (`icacls <seat dir> /setowner <seat user> /T /C /Q`;
+   proxd refuses keys it does not own).
+   It refuses before its first write unless the lock is free, the kit is
+   this seat's and still matches it, the root differs, and every staged
+   target is captured and unchanged. Then it installs root, snapshot and
+   grant set at their resolved paths, **clears the cached voucher** (moved
+   into the kit), and applies the staged references.
+   **Why the clear is not optional:** proxd seeds its relay credential from
+   `voucher.b64` unverified at boot (`crates/proxenos-daemon/src/mesh.rs`),
+   and agora seats a connection in the slot of the VOUCHER's root. On
+   loopback (§15 step 8) a seat with the new root and the old voucher was
+   seated in the OLD slot while the new root's mint was failing, and healed
+   into the new slot within one refresh pass once the mint succeeded (the
+   refresh task runs at boot, and a new credential cycles the managed
+   relays). So the stale cache bites exactly when the entitlement service is
+   unreachable or the new root is not yet comp'd — clear it anyway.
+4. **Start** with the same verb.
+5. **Validate this seat before the next one:**
+   - its log: the new snapshot installed at `$E2` with N members (B4 §8.4's
+     failure signature `epoch=0 members=0` after `snapshot_rejected` = a
+     wrong file), and `grant_set_installed` at seq 1;
+   - `fleet status`: `installed_epoch: $E2`, `device_uuid` = its NEW uuid
+     (the map's), `members[]` = the new uuids, `coordinator.served_epoch`
+     = `$E2`, and fsn1 in `relays.effective[]` with `gated: false` and a
+     `tier`;
+   - `query-audit --kind mesh.snapshot_installed` newest row at `$E2`;
+   - the voucher: `<state>/mesh/voucher.b64` exists again (the refresh
+     task's first pass minted it under the new root) and `tier_expiry` is
+     about 7 days out. fsn1 creates the new root's slot from that voucher while its
+     configured slot is still the old root (rehearsed, §15 step 7).
+6. **Reissue the `state.db` references** through the owner-session RPCs
+   (they need the running daemon): re-arm agent forwarding for the
+   key-holding seat's NEW uuid (`proxenos-test-client cap arm-agent-forward
+   <new uuid>`), revoke the old-uuid pair (`cap revoke`), and re-register
+   recipes naming a seat (`recipe register`). Record each id.
+7. **Touch ID** (Mac seats): re-enroll only if W2 step 7 read
+   `key_invalidated`; the kit kept the old enrollment directory either way.
+
+Keep existing local secrets (keys, the seat's credentials) on the seat:
+nothing above moves them.
+
+## 9. Cross-seat paths (before the relay swap)
+
+As each seat's peers join the new root, and all before §10:
+
+- mesh SSH under the new aliases (`ssh <new uuid>.mesh`), the pins
+  verified (no re-pin prompt; `host-pins` names the new uuid);
+- agent forwarding through the re-armed door (a `ssh-add -l` through it);
+- a standing-grant sandbox use on mac-dev under `on` (the B4 §10 a2a
+  round trip's shape: `peer audit --device <new uuid>` echoes the new uuid);
+- mesh inference (B4 §10), once the serving engine is warm.
+
+Old-root and new-root seats share no relay slot (§0); a path that needs the
+relay passes only once both ends are on the new root.
+
+## 10. The relay swap — LAST (staged `!` lines, operator-run on fsn1)
+
+agora reads `root_pub` at start, so the swap is a restart, and it fails
+HARD on a boot snapshot that does not verify (B4 §9). Stage the new files,
+check their digests against the Mac's, then install both in one restart:
+
+```sh
+scp <new root-pub.sec1> ~/reroot-evidence/snapshot-$E2.bin root@<fsn1>:/root/reroot-new/
+ssh root@<fsn1> 'sha256sum /root/reroot-new/* && \
+  install -o proxenos -g proxenos -m 0600 /root/reroot-new/root-pub.sec1 /etc/proxenos-agora/root-pub.sec1 && \
+  install -o proxenos -g proxenos -m 0600 /root/reroot-new/snapshot-'$E2'.bin /etc/proxenos-agora/snapshot.bin && \
+  systemctl restart proxenos-agora'
+```
+
+EXPECT `boot-seeded slot loaded (hosted) members=N epoch=$E2
+policy=Production`, the relay and coordinator up, and every new-root seat
+re-admitted as a member of the boot slot (rehearsed, §15 step 10). The exit
+is `/root/reroot-restore.sh` (§3.6).
+
+## 11. Validation (B4 §10) and the phone backup
+
+- **pub:** `coord-publish` fetch-probe with pub's keys against fsn1 → `fetch
+  newer epoch=$E2 verified=true` under the new root.
+- Tag 98 on two vantages: N new uuids, `installed_epoch: $E2`, peers
+  converging; one live offload draft completes.
+- Selfhost `lkg` is untouched by this runbook (no binary changed).
+- **D+1:** tomorrow's tag 98 shows `tier_expiry` advanced about a day on
+  every seat (the new root's comp row renewing).
+- **Phone backup NOW**, on the new app's baseline at `$E2` (B4 §11: restore
+  only from a backup at the current epoch).
+
+## 12. W3's mint cutoff, then W4's measured retirement
+
+After §11 passes end to end:
+
+1. **Stop old-root minting** on the entitlement box: `comp remove <OLD_HASH>`
+   (`!` line), then confirm no other active entitlement mints for it — a
+   `/v1/voucher` request with the old root's SEC1 key answers 404
+   `unknown_root` or 403 `subscription_inactive`, never 200 (rehearsed on
+   loopback, §15 step 11: 404).
+2. **Record** the cutoff = the removal time plus the longest in-flight
+   request (the service's request timeout), the voucher horizon = cutoff +
+   the live voucher validity (7 days by default), and the relay's live
+   connection grace and sweep settings (`[relay.entitlement]`, 1 day of
+   grace by default) — read them from the live config (§3.6), not from
+   these defaults.
+3. **W4** waits past the horizon PLUS the grace and one completed sweep,
+   then confirms no old-root admission or connection survives. Only then:
+   delete the old personal-team app and retire superseded kits and identity
+   notes (keep the redacted ceremony record). The personal Developer ID
+   stays unrevoked until RELEASE.
+
+## 13. Rollback (any point after a seat moves, before W4)
+
+- **Retirement started?** Restore the old root's comp row FIRST and reset
+  the retirement clock; a later forward needs §12 again.
+- **Per seat, reverse order:** stop with the service verb →
+  `seat-restore.sh --state-dir <state> --kit <kit>` (Windows: `-Mode
+  Restore`) → start → verify the old-root paths (tag 98 at the old epoch,
+  the old uuids, the old pins). The restore returns every captured file to
+  its captured bytes and path — config, root, snapshot, the old signed grant
+  set at its recorded `set_path`, host pins, the enrollment directory, every
+  `--ref` — puts back the newest OLD-root voucher (the one the switch moved
+  aside), and moves the new root's files aside, never deleting them.
+  Rehearsed on loopback (§15 steps 6 and 9).
+- **Then the `state.db` references:** re-arm and re-register under the OLD
+  uuids, revoke the new-uuid ones.
+- **fsn1:** `/root/reroot-restore.sh` only if §10 ran.
+- **The new phone root never rolls back.** Its epochs stand; a later W3
+  retry composes from the new app's baseline (`--existing`, a normal diff).
+  The old app still holds the old root at its last epoch; its next ceremony
+  signs the epoch after.
+- **If the old app was deleted** (H3's one-way path), there is no restore:
+  recovery goes forward on the new root (README §Rulings 2026-10-11).
+
+## 14. Fallback — the same-root certs-only re-mint
+
+If W3 cannot start by D − 3, for any reason, re-mint on the OLD root with
+the old app (30-day certs: 0130's change bites only when a phone on the new
+build signs):
+
+```sh
+target/debug/mesh-root compose-request --installed <installed snapshot.bin> \
+  $(jq -r '.members[].device_uuid' ~/reroot-evidence/dump-old.json | sed 's/^/--existing /') \
+  --relay 'fsn1=https://fsn1.relay.proxenos.systems|eu-fsn1' --grants-none \
+  --out ~/reroot-evidence/remint-request.json
+```
+
+Import on the OLD app; EXPECT "Membership and relay ceiling unchanged — a
+re-mint refreshing validity windows". Distribute B4-style (copy beside +
+`mv`; fsn1's boot file by `systemctl reload`). W3 moves to the next cycle. A
+W3 that fails mid-way rolls back (§13) and then takes this re-mint.
+
+## 15. The rehearsals
+
+**Loopback** (`tools/reroot/rehearse-loopback.sh`, any Mac with the
+workspace built; no live seat, no network beyond 127.0.0.1). Two roots: A
+from `provision`, B signed from A's installed snapshot by `compose-request
+--new-root` and `provision --from-request` (the rig's fresh-phone stand-in:
+fresh uuids, same keys, epoch 1). Its steps, each asserted:
+
+1. root A; 2. entitlementd (A comp'd) and agora booted on A; 3. seats 1–2
+admitted to slot A, seat 3 on A's snapshot; 4. the genesis verifies under B
+only, `--transition` is refused at the floor, the identity map joins all
+members; 5. `comp add` B before any seat moves; 6. seat 3 switched with the
+kit reports B's epoch and its new uuid, the pin follows the new uuid, and
+the kit's restore brings back the A uuid and pin; 7. seat 1 switched (voucher
+cleared) opens B's slot from its voucher while agora's configured slot is
+still A; 8. seat 2 switched but keeping its A voucher is seated in slot A
+while B's mint fails, and heals into B once the mint succeeds; 9. seat 1
+restored with its kit is seated in A, then moves forward again; 10. agora's
+swap to B's root and boot snapshot seats both as members of the boot slot B;
+11. `comp remove` A: A's voucher request answers 404, B's 200.
+
+**Its limits, from the tree:** a plain-HTTP relay can never enter a signed
+relay ceiling (mint requires https), and at installed epoch > 0 an empty
+ceiling is LAN-only and keeps the voucher fetch dormant. So the relay half
+runs its seats in the bootstrap window (the rig moves the switched-in
+snapshot aside — a step the house never takes) and the identity half runs
+relay-less. It proves the agora and seat halves; the simulator suite's
+`ReRootGenesis` proves the phone half (a fresh phone signs the `--new-root`
+shape as epoch 1, refuses the `--transition` shape at installed epoch 29,
+then signs epoch 2 / grant seq 1 over the new uuids). Neither replaces W2.
+
+**W2 — the test mesh** (README §W2 step 4): this runbook's W2 profile, end
+to end, with the beta relay in the ceremony's relay set: the new-root
+composer path, both signings, the kits on frigg, fulla and saga, the
+rollback on one seat, and the beta relay's swap last. It answers
+`future/0067` (the rollback drill on a dedicated testing fleet).
