@@ -114,3 +114,17 @@ struct ErrorCodeDerivation {
         #expect(PresentedError(message: "x").code == nil)
     }
 }
+
+/// The engine's twin of the restore badge (W2): reached only if the UI gate
+/// and the engine ever disagree, so it states the refusal and the fix in
+/// full and leaves the long explanation to the badge's Details sheet.
+struct RestoreRefusalCopy {
+    @Test func theEngineTwinReadsAsRuled() {
+        #expect(
+            presentableDescription(CeremonyError.restoreUnreconciled)
+                == "Signing refused: this phone was likely restored from a backup (or its "
+                + "passcode was removed), so its records may be stale. Enter the fleet's "
+                + "installed epoch and grant-set sequence, read from a seat you trust (its "
+                + "Fleet and Grants panes). The app never guesses.")
+    }
+}

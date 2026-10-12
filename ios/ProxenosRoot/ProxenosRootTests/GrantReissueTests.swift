@@ -164,7 +164,7 @@ struct GrantReissuePairing {
         #expect(change.reissued.map(\.id) == ["adm-2"])
         #expect(
             GrantDiff.approveTitle(epoch: 12, diff: result)
-                == "Approve & sign epoch 12 · grant set seq 8 — 1 reissued, 1 changed")
+                == "Approve & sign epoch 12 · grant set sequence 8 — 1 reissued, 1 changed")
         let row = try #require(change.changed.first?.fieldChanges.first)
         #expect(row.field == "users")
         #expect(row.old == "\"caf\\u{E9}\"")
@@ -278,7 +278,7 @@ struct GrantReissuePairing {
                 ], "\(old.grantClass)")
             #expect(
                 GrantDiff.approveTitle(epoch: 12, diff: result)
-                    == "Approve & sign epoch 12 · grant set seq 8 — 1 reissued")
+                    == "Approve & sign epoch 12 · grant set sequence 8 — 1 reissued")
         }
         #expect(GrantDiff.reissuedHeader(2) == "Reissued by this ceremony (2)")
     }
@@ -467,7 +467,7 @@ struct GrantReissuePairing {
             card.rows.contains(
                 GrantCard.Row(
                     label: "history",
-                    value: "Previously revoked at set seq 5 — re-approving re-arms it",
+                    value: "Previously revoked at set sequence 5 — re-approving re-arms it",
                     emphasis: .warning)))
     }
 
@@ -510,7 +510,7 @@ struct GrantReissuePairing {
             ])
         #expect(
             GrantDiff.approveTitle(epoch: 12, diff: result)
-                == "Approve & sign epoch 12 · grant set seq 8 — 1 added, 1 REVOKED, 1 reissued")
+                == "Approve & sign epoch 12 · grant set sequence 8 — 1 added, 1 REVOKED, 1 reissued")
     }
 }
 
