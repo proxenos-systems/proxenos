@@ -1760,3 +1760,130 @@ struct RestoreReconciliation {
         #expect(artifacts.epoch == 1)
     }
 }
+
+/// The re-root's phone half (release-readiness R4): what a FRESH phone under
+/// a new root does with the two request shapes the composer can emit from
+/// the fleet's installed snapshot. The composer half (`compose-request
+/// --new-root`) and the agora/seat half (`tools/reroot/rehearse-loopback.sh`)
+/// are proved in the spike; this suite proves the signer's floor decides
+/// which one a new root can start from.
+struct ReRootGenesis {
+    /// The installed fleet the re-root leaves: two members at epoch 29.
+    private static let retiring = [
+        (uuid: fixtureUUID("seat-a"), endpoint: "11", cap: "c1"),
+        (uuid: fixtureUUID("seat-b"), endpoint: "22", cap: "c2"),
+    ]
+
+    /// The request as `compose-request` writes it: v5, no `existing`, every
+    /// installed member as `new` with its keys verbatim and its retiring
+    /// uuid as the proposed petname, `grants: none`, at `installedEpoch`
+    /// (0 for `--new-root`, the installed epoch for `--transition`).
+    private static func composed(installedEpoch: UInt64, id: String) throws -> CeremonyRequest {
+        let rows = retiring.map { member in
+            #"{"capability_pubkey": ""# + fixtureCapabilityHex(member.cap)
+                + #"", "endpoint_id": ""# + String(repeating: member.endpoint, count: 32)
+                + #"", "proposed_petname": ""# + member.uuid + #""}"#
+        }
+        let json =
+            #"{"ceremony_id": ""# + id + #"", "existing": [], "grants": {"op": "none"}, "#
+            + #""installed_epoch": "# + String(installedEpoch) + #", "new": ["#
+            + rows.joined(separator: ", ") + #"], "relays": [], "version": 5}"#
+        return try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
+    }
+
+    /// A phone that has never signed: the provision path's confirmed zeros.
+    private static func signFresh(
+        _ request: CeremonyRequest, store: AnchorBackedBaselineStore, signer: RootSigner
+    ) throws -> CeremonyEngine.Artifacts {
+        try CeremonyEngine.sign(
+            request: request, signer: signer, store: store,
+            confirmedLastSignedEpoch: 0, confirmedLastSignedGrantSeq: 0)
+    }
+
+    /// `--new-root`'s shape signs as the new root's epoch 1: every member
+    /// re-enrolled under a FRESH uuid, the retiring uuid kept only as the
+    /// phone-local petname.
+    @Test func theNewRootShapeSignsAsEpochOne() throws {
+        let store = AnchorBackedBaselineStore()
+        let artifacts = try Self.signFresh(
+            try Self.composed(installedEpoch: 0, id: "genesis"), store: store,
+            signer: SoftwareSigner())
+        #expect(artifacts.epoch == 1)
+        #expect(artifacts.certCount == 2)
+        #expect(artifacts.grantSet == nil, "a genesis leaves the grant plane untouched")
+        let retired = Set(Self.retiring.map(\.uuid))
+        #expect(artifacts.allocatedUUIDs.count == 2)
+        #expect(artifacts.allocatedUUIDs.allSatisfy(DeviceIdentity.isCanonicalDeviceUUID))
+        #expect(retired.isDisjoint(with: artifacts.allocatedUUIDs))
+        let petnames = try #require(try store.load()?.petnames)
+        #expect(Set(petnames.values) == retired)
+    }
+
+    /// `--transition`'s shape carries the installed epoch, and a fresh
+    /// phone's epoch 1 is not above it: the floor refuses, so a new root
+    /// cannot start from the transition request.
+    @Test func theTransitionShapeRefusesOnAFreshPhone() throws {
+        let store = AnchorBackedBaselineStore()
+        #expect(throws: CeremonyError.epochBehindFleet(signing: 1, installed: 29)) {
+            _ = try Self.signFresh(
+                try Self.composed(installedEpoch: 29, id: "transition"), store: store,
+                signer: SoftwareSigner())
+        }
+        #expect(try store.load() == nil, "the refusal recorded nothing")
+    }
+
+    /// The runbook's trap, pinned so nobody relies on the phone to catch it:
+    /// the OLD phone (baseline 29) signs the `--new-root` request as epoch
+    /// 30 — an all-new membership that drops every installed member. Only
+    /// the fingerprint check before import stands between the two.
+    @Test func theOldPhoneWouldSignTheGenesisAsAnIdentityReset() throws {
+        let members = Self.retiring.map { member in
+            CeremonyRequest.Member(
+                name: member.uuid, endpointIDHex: String(repeating: member.endpoint, count: 32),
+                capabilityPubkeyHex: fixtureCapabilityHex(member.cap))
+        }
+        let store = InMemoryBaselineStore(baseline: baseline(epoch: 29, members: members))
+        let artifacts = try CeremonyEngine.sign(
+            request: try Self.composed(installedEpoch: 0, id: "genesis"),
+            signer: SoftwareSigner(), store: store)
+        #expect(artifacts.epoch == 30)
+        let signed = Set(store.baseline?.members.map(\.name) ?? [])
+        #expect(signed.isDisjoint(with: Self.retiring.map(\.uuid)))
+    }
+
+    /// Signing 2: the first grant set under the new root, at epoch 2 with
+    /// every member `existing` under its NEW uuid and the standing grants
+    /// re-issued against those uuids — grant seq 1 from the bootstrap
+    /// floor.
+    @Test func theSecondSigningCarriesTheGrantsAtSeqOne() throws {
+        let signer = SoftwareSigner()
+        let store = AnchorBackedBaselineStore()
+        let t0: UInt64 = 1_800_000_000
+        let now = Date(timeIntervalSince1970: TimeInterval(t0))
+        let genesis = try CeremonyEngine.sign(
+            request: try Self.composed(installedEpoch: 0, id: "genesis"), signer: signer,
+            store: store, confirmedLastSignedEpoch: 0, confirmedLastSignedGrantSeq: 0, now: now)
+        let existing = zip(genesis.allocatedUUIDs, Self.retiring).map { uuid, member in
+            CeremonyRequest.Existing(
+                uuid: uuid, endpointIDHex: String(repeating: member.endpoint, count: 32),
+                capabilityPubkeyHex: fixtureCapabilityHex(member.cap))
+        }
+        let seat = genesis.allocatedUUIDs[0]
+        let record = CeremonyRequest.GrantRecord(
+            grantID: "adm-reroot-1", subjectUser: "123e4567-e89b-12d3-a456-426614174000",
+            seatDeviceUUID: seat, grantClass: .sshAdmission,
+            binding: .sshAdmission(
+                .init(dialerDeviceUUIDs: [genesis.allocatedUUIDs[1]], targetServices: ["ssh"])),
+            notBeforeUnix: t0, expiresAtUnix: t0 + 3_600, useCount: nil, humanInLoop: false)
+        let grants = CeremonyRequest(
+            version: 5, ceremonyID: "grants", installedEpoch: 1, existing: existing, new: [],
+            relays: [],
+            grants: .replace(
+                .init(installedSeq: 0, refreshIntervalSecs: 604_800, records: [record])))
+        let artifacts = try CeremonyEngine.sign(
+            request: grants, signer: signer, store: store, now: now)
+        #expect(artifacts.epoch == 2)
+        #expect(artifacts.grantSetSeq == 1)
+        #expect(artifacts.grantSet?.isEmpty == false)
+    }
+}
