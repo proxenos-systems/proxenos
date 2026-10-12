@@ -133,7 +133,9 @@ answered in full.
   integration branch — never the pre-2026-12-20 standing renewal, which
   would push the close and so the first release (REL-7) into mid-December
   (operator, 2026-10-12: "we need this sorted out within a week or two").
-  The re-root runbook's §7 step 2 therefore reads "none at W3".
+  The W3 re-root runbook's §7 step 2 therefore reads "none at W3" (that
+  runbook is release-readiness R4's, not on `main` at `d3fedc74` — the
+  phase-1 transition runbook's §7 is a different step; review Q-3).
 - **Mechanism serving no goal: `future/0154`'s sleep-excluding clock.** If
   8.0 measures `Instant` counting sleep on Windows, the fix is FFI
   (`QueryUnbiasedInterruptTime`), i.e. a safe wrapper in an allowed-`unsafe`
@@ -168,23 +170,38 @@ kickoff's question number is in brackets.
    stay `cfg(unix)`. Why: one verdict path is the gortyn/phase-3/4 invariant,
    and the Windows lane stops being blind to shared code. Reversible: a
    module move.
-4. **`Upstream { Unix(UnixStream), Pipe(NamedPipeClient) }`** in
-   `round_trip` and `probe_upstream`, dialled from the SAME path value. On
-   Windows the `tokio::net::windows::named_pipe::ClientOptions::open` call
-   that fails `ERROR_PIPE_BUSY` is retried, with a short sleep, only until
-   `UPSTREAM_PROBE_DEADLINE` (2 s) elapses — after that the probe reports
-   unreachable exactly as a Unix `connect` timeout does, and a per-request
-   dial that stays busy answers `upstream_unavailable` like a refused
-   `connect`. Why: the OpenSSH-for-Windows agent serves pipe instances one
-   client at a time and a busy pipe is transient; a missing pipe is not.
-   Measured in 8.1's rig (a tokio pipe server with one instance). No new
+4. **`Upstream { Unix(UnixStream), Pipe(NamedPipeClient) }`** at BOTH
+   upstream dials — the local door's `round_trip` (`agent.rs:819-841`) and
+   the key-holding seat's own `round_trip` (`mesh_agent.rs:789-823`, the
+   one 8.2 serves through; it takes its upstream slot BEFORE the dial and
+   keeps that order) — and in `probe_upstream`, dialled from the SAME path
+   value. On Windows the `tokio::net::windows::named_pipe::ClientOptions::open`
+   call that fails `ERROR_PIPE_BUSY` is retried, with a short sleep, only
+   until `UPSTREAM_PROBE_DEADLINE` (2 s) elapses — after that the probe
+   reports unreachable exactly as a Unix `connect` timeout does, and a
+   per-request dial that stays busy answers `upstream_unavailable` like a
+   refused `connect`. Why: the OpenSSH-for-Windows agent serves pipe
+   instances one client at a time and a busy pipe is transient; a missing
+   pipe is not. Measured in 8.1's rig (a tokio pipe server with one
+   instance). **The dial's impersonation level is a MEASUREMENT, not a
+   default:** tokio's `ClientOptions` opens with `SECURITY_IDENTIFICATION |
+   SECURITY_SQOS_PRESENT` (`peer.rs:266-270` pins why the daemon's own
+   clients get no more), but the inbox agent impersonates its client to
+   resolve that client's keys and to DPAPI-unprotect them, which an
+   identification-level token may not permit; 8.0 G2 and 8.1's live probe
+   record the lowest `security_qos_flags` level at which `ssh-add -l`
+   through proxd's open lists the key. If that level is
+   `SECURITY_IMPERSONATION`, proxd hands its token to whoever holds the pipe
+   name — review Q-1 (the server check before the first frame). No new
    dependency (tokio `net`, `Cargo.toml:89`). Reversible.
 5. **The upstream is named by the SAME key [Q10].** `ssh_agent_socket`
-   takes `\\.\pipe\openssh-ssh-agent` on Windows; `SSH_AUTH_SOCK`, which
-   OpenSSH-for-Windows sets to that pipe in a user's session, stays the env
-   fallback as on Unix; absent both, the existing startup refusal text
-   names the pipe as the remedy. No built-in Windows default: a seat
-   becomes key-holding only by an operator's line. Why: `<state_dir>/config.toml`
+   takes `\\.\pipe\openssh-ssh-agent` on Windows; `SSH_AUTH_SOCK` stays the
+   env fallback as on Unix, but is normally UNSET there (HYPOTHESIS, G2
+   reads it: OpenSSH-for-Windows's `ssh.exe` falls back to the pipe
+   internally and sets no variable), so the operator's line is the
+   expected path; absent both, the existing startup refusal text names the
+   pipe as the remedy. No built-in Windows default: a seat becomes
+   key-holding only by an operator's line. Why: `<state_dir>/config.toml`
    is the ONE sanctioned daemon-behaviour addition, and a second spelling
    would be a second key. Reversible: a value's shape.
 6. **`mesh_agent` → `cfg(feature = "mesh")`; the Windows arm of
@@ -202,19 +219,39 @@ kickoff's question number is in brackets.
    name; bound by `Listener::bind_pipe_scoped` with the daemon user's SID +
    `LocalSystem` (the R39 SDDL, `D:P(A;;FA;;;SY)(A;;FA;;;<own-sid>)`),
    attributed by `peer::read_named_pipe_client`; accepted through the
-   existing `Listener`, so no new `unsafe` anywhere. The N12 owner-authority
-   listener list gains its Windows twin. AUTHORITY IS UNCHANGED: the owner's
-   live User-bound pair (tag 28 + `AgentForward{[seat]}`) is checked per
-   request with no calling session; nothing mints; rows name the owner with
-   an empty `sandbox_id`. Why: the Unix door's reach never exceeds the IPC
-   listener's by construction (its runtime-dir rule); the pipe twin inherits
-   the host pipe's DACL for the same reason. Reversible.
+   existing `Listener`, so no new `unsafe` anywhere. The first instance is
+   created `FILE_FLAG_FIRST_PIPE_INSTANCE` already (`listener.rs:114-120`),
+   so a squatted name fails the bind; a failed twin bind REFUSES STARTUP
+   like the Unix door's `AddrInUse` (`host_door.rs:474-480`), never a seat
+   serving without its door. The daemon pipe's name is not SID-namespaced
+   (`listener.rs:808-823`, a recorded coexistence residual), so the twin
+   inherits it: a second user's daemon on one box refuses at that bind. The
+   N12 owner-authority list (`runtime_dir_listeners`) gains the twin for the
+   real-daemon enumeration test's Windows arm (`host_door_e2e.rs:121-129`,
+   enumerating `\\.\pipe\`); the N12 create-time hook itself has nothing to
+   warn on Windows — no sandbox bind can name a pipe. AUTHORITY IS
+   UNCHANGED: the owner's live User-bound pair (tag 28 +
+   `AgentForward{[seat]}`) is checked per request with no calling session;
+   nothing mints; rows name the owner with an empty `sandbox_id`. Why: the
+   Unix door's reach never exceeds the IPC listener's by construction (its
+   runtime-dir rule); the pipe twin inherits the host pipe's DACL for the
+   same reason. Reversible.
 8. **`enable --identity-agent` on Windows writes the pipe path [Q3];
    the form is MEASURED.** The existence check that replaces the Unix
    `lstat` must not connect (a connect would raise a request on the owner's
-   behalf): the candidates are `WaitNamedPipeW` with timeout 0 and a
-   `CreateFileW` with no access rights — 8.3 measures which one opens
-   nothing and still distinguishes "absent" from "busy". The exact
+   behalf). The default candidate is safe Rust: `std::fs::read_dir(r"\\.\pipe\")`
+   enumerates the pipe namespace (`FindFirstFileW` on `\\.\pipe\*`) and
+   opens no instance; the FFI candidates — `WaitNamedPipeW` with
+   `NMPWAIT_NOWAIT` (`1`; a timeout of `0` is `NMPWAIT_USE_DEFAULT_WAIT`,
+   the server's default, not "no wait") or a `CreateFileW` with no access
+   rights (which NPFS may still complete as a connect) — each need a safe
+   wrapper in `proxenos-ipc`, the one allowed-`unsafe` crate on this path,
+   and are taken only if the enumeration proves blind; 8.3 measures. **The
+   standard degrades on Windows and the PRD says so:** without a handle the
+   check cannot read the pipe's OWNER, so it establishes "a pipe of that
+   name exists", not "the daemon's pipe exists" — the Unix owner-and-mode
+   half has no non-connecting twin (review Q-2; the compensators are
+   decision 7's first-instance bind and startup refusal). The exact
    `IdentityAgent` quoting OpenSSH-for-Windows 9.5p2 accepts for a
    `\\.\pipe\` value is measured on mjolnir and pinned by the existing
    quoting-form tests; the `identity_agent_flip` Windows arm (`enable.rs:509`)
@@ -253,8 +290,9 @@ kickoff's question number is in brackets.
     record there answers `prompt_unavailable` to every peer — dead until the
     successor — and the phone's human-in-loop copy ("today: Touch ID at this
     seat") would misdescribe the seat. Standing records render the existing
-    ADDED card: no copy edit on any build. The re-root runbook §7 step 2
-    reads "none at W3"; W3 never waits on this phase. **The carrier is a
+    ADDED card: no copy edit on any build. The W3 re-root runbook's §7
+    step 2 (R4's document) reads "none at W3"; W3 never waits on this
+    phase. **The carrier is a
     dedicated signing within one week of 8.2 + 8.4** (the Warrant above);
     8.5 is scheduled against that signing, not against the December
     renewal. Option for the operator (Q6b): if 8.0 has produced the key
@@ -329,8 +367,10 @@ where phase-3 left it.
 
 A Linux seat, walked: nothing changes. A macOS seat: nothing changes. saga
 (the `windows` lane, a session-0 S4U test-mesh seat): compiles and tests
-every arm; serves nothing (no key, no `serve_agent`); its session-0 seat
-cannot see a user's agent pipe, which the runbook states as a limitation.
+every arm; serves nothing (no key, no `serve_agent`); the agent pipe is
+machine-wide, but an S4U session-0 seat may lack the DPAPI context the
+agent needs to serve that user's keys (G2 measures), which the runbook
+states as a limitation.
 
 ## Milestones and gates
 
@@ -352,7 +392,12 @@ cannot see a user's agent pipe, which the runbook states as a limitation.
   resolution (`main.rs:224-236`) and T9's daemon hygiene meet 8.1/8.2's
   module gates in `main.rs` — small textual merges; the hygiene lands last.
 - `main` moves ONCE, at 8.5 (the next minor).
-- Labels `gortyn/8.x`; evidence in `results/M8.x.jsonl`.
+- Labels `gortyn/8.x`; evidence in `results/M8.x.jsonl`, each record
+  collected ONLY on a head every lane has already accepted (push → green →
+  collect → commit the record → push; the template's second rule) — the
+  mjolnir live checks included, since a fix after them moves the head.
+- Every kickoff is written from the OLD session with a handoff slot
+  (`.claude/kickoff-gortyn-8.x.md`) and carries its items' Warrant lines.
 
 | Milestone | Size | Scope | Gates / items |
 |---|---|---|---|
@@ -436,11 +481,16 @@ append. Every "Pin" is an intent; its shape is the build session's.
   change on Unix. Pin: the `windows` lane compiles the shared module and
   runs its table tests (today they run on macOS and Linux only,
   `agent.rs:96-100`, `:1256`).
-- **P8-7 `Upstream::Pipe`.** `round_trip` and `probe_upstream` dial a
-  `NamedPipeClient` when the path is a pipe path (`\\.\pipe\` prefix,
-  case-insensitive on the `\\.\` and `\\?\` forms); the once-connected
-  stream is terminal on any broken exchange, as today (`agent.rs:835-838`).
-  Pin: a tokio pipe-server rig round-trips an identities request.
+- **P8-7 `Upstream::Pipe`.** Both `round_trip`s (`agent.rs:819`,
+  `mesh_agent.rs:789`) and `probe_upstream` dial a `NamedPipeClient` when
+  the path is a pipe path (`\\.\pipe\` prefix, case-insensitive on the
+  `\\.\` and `\\?\` forms); the once-connected stream is terminal on any
+  broken exchange, as today (`agent.rs:835-838`); the key-holding seat's
+  slot-before-dial order (`mesh_agent.rs:798-812`) is kept. The
+  `security_qos_flags` level is the measured one (decision 4), set at ONE
+  place both dials share. Pin: a tokio pipe-server rig round-trips an
+  identities request through each dial; the level is a named constant a
+  table reads.
 - **P8-8 `ERROR_PIPE_BUSY` is bounded.** Retried with a short sleep only
   until `UPSTREAM_PROBE_DEADLINE`; past it the probe reports unreachable
   and a request answers `upstream_unavailable`. Pin: a rig with one busy
@@ -463,16 +513,19 @@ append. Every "Pin" is an intent; its shape is the build session's.
   keeps `on_windows` and the no-upstream arm; the pin is retargeted by
   name. Pin: the table runs `[false, true]` and expects acceptance on both
   with an upstream, refusal on both without.
-- **P8-13 `mesh_agent` compiles on Windows.** `cfg(feature = "mesh")`; the
-  no-mesh lane unchanged. Pin: the lane.
+- **P8-13 `mesh_agent` compiles on Windows.** `cfg(feature = "mesh")`; its
+  `round_trip` dials through P8-7's `Upstream` (today a bare `UnixStream`,
+  `mesh_agent.rs:808-812`); the no-mesh lane unchanged. Pin: the lane, and
+  P8-7's rig driven through the handler's dial.
 - **P8-14 the serve site.** The handler is injected on Windows exactly as on
   Unix; `#[cfg(not(unix))] let _ = serve_agent;` removed. Pin: a Windows
   daemon test observes the ALPN offered when `serve_agent = true`.
 - **P8-15 the live check.** mjolnir with `serve_agent = true` and the pipe
   upstream offers the tenant; a peer whom no record names is refused
   `no_matching_grant` at open with no upstream contact, recorded on
-  mjolnir's chain with a `PeerSeat` requester (the kinds total 60). Pin:
-  `M8.2`.
+  mjolnir's chain as a `Requester::Peer` verdict (`grant.denied` with
+  `enforcement_point = ssh_signing` and `peer_device_uuid` set; the kinds
+  total 60). Pin: `M8.2`.
 - **P8-16 `warn_live_requester_rows` on Windows.** The startup WARN per
   installed `ssh-signing` record naming a peer requester, and the "no set
   installed" WARN, render on Windows. Pin: the log line in `M8.2`.
@@ -480,24 +533,34 @@ append. Every "Pin" is an intent; its shape is the build session's.
 **8.3 — the host pipe door and `enable --identity-agent`**
 
 - **P8-17 the twin's name.** ONE derivation from the daemon's pipe name
-  (`<daemon pipe>-agent`); the owner-authority listener list
-  (`listener.rs`, the N12 list) names it on Windows. Pin: the list's
-  real-daemon enumeration test, Windows arm.
+  (`\\.\pipe\proxenos` → `\\.\pipe\proxenos-agent`, `agent_door_socket_path`'s
+  rule, `listener.rs:781`); the owner-authority listener list
+  (`runtime_dir_listeners`, `listener.rs:803`) names it on Windows. Pin:
+  the list's real-daemon enumeration test, Windows arm (enumerating
+  `\\.\pipe\` for the `proxenos*` names a live `proxd` leaves).
 - **P8-18 the bind and the attribution.** `bind_pipe_scoped` with the R39
-  SDDL; `read_named_pipe_client` on accept; an unreadable credential drops
-  the client; the forwarding door's per-request check (tag 28 +
-  `AgentForward{[seat]}`) unchanged; rows name the owner, empty
-  `sandbox_id`, no slot. Pin: the DACL read back off the live pipe object
-  (the `windows_seam` precedent) and the door's existing authority tests on
-  the Windows lane.
+  SDDL and the first-instance flag; a failed bind (a squatted or
+  already-taken name) REFUSES STARTUP; `read_named_pipe_client` on accept;
+  an unreadable credential drops the client; the forwarding door's
+  per-request check (tag 28 + `AgentForward{[seat]}`) unchanged; rows name
+  the owner, empty `sandbox_id`, no slot. Pin: the DACL read back off the
+  live pipe object (the `windows_seam` precedent), a rig that pre-creates
+  the twin's name and sees the daemon refuse, and the door's existing
+  authority tests on the Windows lane.
 - **P8-19 the forward-seat refusal's Windows arm goes.** Table flip, both
   arms still run; the canonical-uuid, self-seat and `[mesh]`-required
-  refusals unchanged. Pin: the table.
+  refusals unchanged; `refuse_upstream_if_door` (`config.rs`, dead code on
+  Windows today) gains the pipe twin — an `ssh_agent_socket` naming the
+  door's own pipe refuses at startup, compared case-insensitively on the
+  `\\.\` and `\\?\` forms. Pin: the table, with the pipe-shaped rows.
 - **P8-20 `enable --identity-agent` on Windows.** The pipe must EXIST,
-  checked without connecting (measured candidate, decision 8); the written
-  form is the measured one; a self-targeted seat still refuses before any
-  write. Pin: the quoting-form tests gain the pipe form; a connect in the
-  existence check turns a rig test red (an agent that counts opens).
+  checked without connecting (decision 8's candidate, measured); the
+  written form is the measured one; a self-targeted seat still refuses
+  before any write. The check is exists-only (no owner half, decision 8);
+  the text `enable` prints names the pipe it will point ssh at. Pin: the
+  quoting-form tests gain the pipe form; a connect in the existence check
+  turns a rig test red (a pipe server that counts opens); the existence
+  check's absent/present table.
 - **P8-21 the flip text and the stale-include warning.** The Windows arm of
   `identity_agent_flip` and `stale_include_warning`'s `door && on_windows`
   exclusion go; the texts no longer say "the host agent door is Unix-only".
@@ -521,10 +584,15 @@ append. Every "Pin" is an intent; its shape is the build session's.
   the flip (the runbook's rule 2). Pin: `M8.4`.
 - **P8-25 the runbook's Windows section.** Preconditions, the bridge proof,
   the flip (`ListenAddress 127.0.0.1` + `::1`, the firewall rule), the
-  dead-man twin (a one-shot scheduled task that restores the recorded
-  `sshd_config` and restarts sshd at T+N unless disarmed; armed BEFORE the
-  flip, rule 3), the gate, rollback (§7's shape), and the session-0
-  limitation. Pin: the runbook text + the transcript of its first run.
+  dead-man twin — the runbook's §5 shape, not a single timer: a scheduled
+  task running as SYSTEM (the edit and the service restart need it) with
+  TWO triggers, time T+N and "at startup" (a reboot mid-flip cancels a
+  one-shot), both restoring the recorded `sshd_config` and the firewall
+  rule and restarting sshd, both consulting a per-generation decision file
+  so a verified flip survives a late callback; armed BEFORE the flip (rule
+  3) — the gate, rollback (§7's shape), and the session-0 limitation. Pin:
+  the runbook text + the transcript of its first run, including one
+  deliberate firing of each trigger on a throwaway generation.
 - **P8-26 the scanner's Windows leg.** An on-node command over `win-pwsh`
   returning the port's LISTEN rows; classified by the Linux rules; any
   inconclusive leg fails closed; `n/a-windows` retired. Pin: the scanner's
@@ -539,10 +607,14 @@ append. Every "Pin" is an intent; its shape is the build session's.
 - **P8-28 the security review.** Code-complete, 8.1–8.4's integrated diff,
   Fable; findings dispositioned in `phase-8-code-security-review.md`; no
   critical or major open before any peer is served under a real record.
+  Pin: the review file's disposition table names the reviewed head, and
+  `M8.5.jsonl`'s L3 head is that head or a descendant carrying only its
+  fixes.
 - **P8-29 L3 on the real fleet** (`M8.5.jsonl` + `M8.5-real-fleet.md`),
   with the records of decision 11 installed: (1) a mac-dev sandbox at `on`
   signs through `proxenos/agent/1` with the phase-8 key held on mjolnir →
-  `grant.allowed` on mjolnir's chain with a `PeerSeat` requester; (2) an
+  `grant.allowed` on mjolnir's chain with `peer_device_uuid` = mac-dev's
+  and `enforcement_point = ssh_signing`; (2) an
   uncovered destination from the same sandbox → `grant.denied
   no_matching_grant` on mjolnir's chain, no upstream contact; (3) `ssh
   <mac-dev or odin-dev uuid>.mesh` from mjolnir, the signature made at the
@@ -583,12 +655,13 @@ for a claim the gate already expresses is transcription):
 | Agent frames to the upstream | ssh-agent requests and answers (identities, sign requests, signatures) | proxd → `\\.\pipe\openssh-ssh-agent` | RAM, per request; never persisted | the request |
 | `proxenos/agent/1` streams | the gortyn/phase-4 wire, unchanged | peer ↔ mjolnir over the mesh | never | the stream |
 | Host pipe door traffic | ssh-agent messages from the owner's stock `ssh` | `ssh` → `\\.\pipe\<daemon>-agent` → the forwarding door → the peer | never | the connection |
-| Grant rows | `grant.allowed` / `grant.denied` with a `PeerSeat` requester; no new kind (60) | mjolnir's chain | `audit_entries` | permanent (hash chain) |
+| Grant rows | `grant.allowed` / `grant.denied`, `enforcement_point = ssh_signing`, `peer_device_uuid` set; no new kind (60) | mjolnir's chain | `audit_entries` | permanent (hash chain) |
 | `agent.*` rows | the two existing kinds, their reason sets | mjolnir's chain | `audit_entries` | permanent |
 | Startup WARNs | the live-requester rows; the door's seat and pipe name | proxd → `proxd.log` | the log | the log's rotation |
 | 8.4's edit | `ListenAddress` lines; the firewall rule's state | the operator → `C:\ProgramData\ssh\sshd_config`, the firewall | the file; the recorded before-state | until rollback |
 | The dead-man | the recorded before-state and the restore command | the operator → a scheduled task | the task definition | until disarmed |
-| The scanner's output | per-seat external probe + on-node LISTEN rows | thor → the stage dir | the evidence transcript | permanent in git |
+| The scanner's output | per-seat external probe + on-node LISTEN rows (the raw `ss`/`nmap`/`Get-NetTCPConnection` lines carry addresses) | thor → the stage dir | raw lines: the stage dir only, deleted on exit; names + class: the evidence transcript | raw: the run; names + class: permanent in git |
+| The `IdentityAgent` line | the twin's pipe path, for hosts named `*.mesh` | `enable` → the user's ssh config include | `%USERPROFILE%\.ssh\` (the existing include file) | until `enable --force` regenerates it or the operator removes it |
 | 8.0's measurements | 0082's refusal, 0154's sleep/wake lines, the before-state | mjolnir → transcript | `results/transcripts/M8.0-*` | permanent in git |
 | The grant records | decision 11's records | the phone → the grant set → every seat | the installed set | until omitted |
 
@@ -596,9 +669,10 @@ for a claim the gate already expresses is transcription):
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
-| The phase-8 SSH key: generation | mjolnir, `ssh-keygen` by the operator in the interactive session (8.0 G2) | ed25519 private key | the operator's account |
-| At rest | the OpenSSH `ssh-agent` service's per-user store (H: DPAPI-protected under the user's profile; MEASURED in 8.0 — where it persists across reboots and under which protection; the phase-7-era `win-custody-probe.ps1` is the instrument's shape) | agent-held | the user's logon session; the service runs as SYSTEM but keys are per-user |
-| Use | `\\.\pipe\openssh-ssh-agent`, per sign request | a signature out; the key never leaves | any process in the user's session that can open the pipe — the OpenSSH model; proxd is one such process and holds nothing |
+| The phase-8 SSH key: generation | mjolnir, `ssh-keygen` by the operator in the interactive session (8.0 G2) | ed25519 private key, a FILE under `%USERPROFILE%\.ssh\` until `ssh-add` | the operator's account |
+| The key file after `ssh-add` | deleted (default: the agent's store is the only copy; the fingerprint is the record) — G2 records the choice; a kept file is passphrase-protected | — | — |
+| At rest | the OpenSSH `ssh-agent` service's store (H: `HKLM\SOFTWARE\OpenSSH\Agent\Keys`, one subkey per key, DPAPI-protected under the IMPERSONATED client's identity and ACLed to its SID; MEASURED in 8.0 — where it persists across reboots and under which protection; the phase-7-era `win-custody-probe.ps1` is the instrument's shape) | agent-held, persists across reboots (unlike a Unix agent) | the service runs as SYSTEM; a key is reachable by any client whose SID AND DPAPI context match the adder's — an S4U logon of the same user has the SID but may lack the DPAPI master key (G2 measures) |
+| Use | `\\.\pipe\openssh-ssh-agent`, per sign request — ONE machine-wide pipe served by SYSTEM, not per session | a signature out; the key never leaves | any process running as the user's SID that can open the pipe, in ANY session — the OpenSSH model; proxd is one such process and holds nothing |
 | proxd | never holds the key; forwards frames; the verdict decides whether a request reaches the pipe | — | — |
 | The host pipe door | the daemon pipe's `-agent` twin, SDDL owner + SYSTEM | a listener | the owner's processes (R39's DACL; 0082's clause proves another account is refused) |
 | Host keys (8.4) | `C:\ProgramData\ssh\ssh_host_*_key.pub` | PUBLIC halves only, read as first-connect pin material | proxd (read); private halves stay sshd's, unread |
@@ -651,16 +725,24 @@ Anchors cite bullets by their bold headline (line numbers drift).
 - **`invariants.md` launch-defaults config bullets** for `serve_agent` and
   `ssh_agent_forward_seat`: "Windows ⇒ startup refusal" removed; `ssh_agent_socket`
   "a Unix socket path or a Windows named-pipe path".
-- **`invariants.md` §grant plane, the tenant:** "Windows seats neither dial
-  nor serve the tenant" → "every seat may serve and dial the tenant; the HCS
-  SANDBOX tier still refuses the agent directive and `.mesh` destinations
-  typed (the successor phase)".
+- **`invariants.md` ALPN registry, the `proxenos/agent/1` entry** ("set
+  only when `serve_agent` is configured AND the seat is Unix with a
+  resolvable upstream"): "the seat is Unix" goes; the HCS SANDBOX tier's
+  typed refusals stay as written in §Sandboxing (the successor phase). The
+  sentence "Windows seats neither dial nor serve the tenant" is the
+  gortyn/phase-4 PRD's decision 13, not an invariants bullet — it takes the
+  dated amendment note below.
 - **CLAUDE.md §Sandboxing, SSH-agent brokering:** unchanged (attribution is
   the listener's on every local tier; the pipe door is a listener).
-- **`main.rs:22-25`'s comment** "Windows has no agent transport (the HCS
-  tier refuses the directive typed)" → "the HCS SANDBOX tier has no agent
-  transport yet (the successor phase); the seat's upstream client and host
-  door exist on Windows since gortyn/8.1–8.3".
+- **`main.rs`'s three module comments** — `:22-25` "Windows has no agent
+  transport (the HCS tier refuses the directive typed)", `:28-31` "which is
+  also why a Windows seat never offers the tenant", `:35-39` "Unix because a
+  Windows seat never offers the tenant" — → "the HCS SANDBOX tier has no
+  agent transport yet (the successor phase); the seat's upstream client and
+  host door exist on Windows since gortyn/8.1–8.3"; the serve-site comment
+  `:1850-1853` likewise. The close runs `scripts/prose-grep.sh` for
+  `Unix-only`, `never offers`, `neither dial` and `cfg(unix)` across
+  `crates/` and `docs/` and classifies every hit (§Evidence plan).
 - **gortyn/phase-3 decision 8, gortyn/phase-4 decision 13 and its config
   table rows:** dated amendment notes pointing here.
 - **`.claude/rules/vm-backends.md` §Windows native sandbox:** unchanged (the
@@ -726,18 +808,31 @@ Warrant). The rest, with their defaults:
 - **Q12** the dead-man on Windows → a Task Scheduler twin (P8-25); "no
   dead-man because the operator is at the console" is rejected as a rule
   change for one platform.
+- **Q-1…Q-4** (the Fable design review, round 1 — §Review below): the
+  upstream pipe's server check and the dial's impersonation level (Q-1,
+  needs the operator before the 8.1 kickoff), the exists-only `enable`
+  check (Q-2), the W3 runbook's location (Q-3), the records' signing
+  against 8.3's live check (Q-4).
 
 ## Codex review focus
 
 - The pipe door's security: `FILE_FLAG_FIRST_PIPE_INSTANCE` on the bind
-  (squatting), the SDDL (owner + SYSTEM, never the default DACL), the
-  impersonation level the client can request (`SECURITY_IDENTIFICATION`
-  only — the daemon must not be impersonable at `SECURITY_IMPERSONATION`),
-  and whether `read_named_pipe_client`'s `ImpersonateNamedPipeClient` →
-  `RevertToSelf` window is bounded on every exit path.
-- The upstream client: the busy-pipe retry bound; a pipe that answers but
-  never completes a frame (the read deadline is the door's, as on Unix);
-  pipe-path parsing (`\\.\pipe\` vs `\\?\pipe\`, case, trailing bytes).
+  (already set, `listener.rs:114-120`; the review confirms the twin takes
+  the same path), `PIPE_REJECT_REMOTE_CLIENTS` (tokio's `ServerOptions`
+  default; assert it stays), the SDDL (owner + SYSTEM, never the default
+  DACL), and `read_named_pipe_client`'s `ImpersonateNamedPipeClient` →
+  `RevertToSelf` window — bounded by the `ImpersonationGuard` on every
+  exit path including panic (`peer.rs:237-262`, a synchronous fn with no
+  `await` inside); the review checks no 8.3 code inserts an `await` there.
+- The upstream client AS A CLIENT: the `security_qos_flags` level it grants
+  the pipe's server (decision 4: measured; `SECURITY_IDENTIFICATION` is
+  tokio's default, the inbox agent may need `SECURITY_IMPERSONATION`); who
+  can hold the name `\\.\pipe\openssh-ssh-agent` when the service is down
+  (any local account) and what proxd does before its first frame (Q-1);
+  the busy-pipe retry bound; a pipe that answers but never completes a
+  frame (the read deadline is the door's, as on Unix); pipe-path parsing
+  (`\\.\pipe\` vs `\\?\pipe\`, case, trailing bytes); `refuse_upstream_if_door`'s
+  pipe twin (P8-19).
 - Session 0 vs the interactive session: what a seat started as S4U sees;
   what `enable` writes when the pipe exists in another session.
 - The carve-out: the dead-man's failure modes (task not firing after a
@@ -755,9 +850,22 @@ Warrant). The rest, with their defaults:
   the per-request dial is serialized per connection already.
 - **OpenSSH-for-Windows quoting.** Measured (decision 8); the honest
   fallback is documented, not silent.
-- **Session 0.** A seat run as S4U or at session 0 cannot see a user's
-  agent pipe; mjolnir's seat is Interactive in session 1 (read); saga's is
-  S4U in session 0 (serves nothing). The runbook states it.
+- **Session 0.** The agent pipe is one machine-wide SYSTEM-served name; what
+  a seat sees is decided by its SID and its DPAPI context, not its session
+  — an S4U logon of the user (no password at logon) may hold the SID and
+  still fail DPAPI, so the agent lists nothing for it (HYPOTHESIS; G2
+  measures from the task-spawned process). mjolnir's seat is Interactive
+  in session 1 (read); saga's is S4U in session 0 (serves nothing). The
+  runbook states it.
+- **The pipe namespace is flat and world-creatable.** Any local account can
+  create `\\.\pipe\openssh-ssh-agent` while the service is down (it is
+  Stopped/Disabled on mjolnir today) or `\\.\pipe\proxenos-agent` while
+  proxd is down; the daemon's own binds refuse a squatted name (decision
+  7), but as a CLIENT proxd would connect to a squatter of the upstream
+  name and hand it a token at the measured level (decision 4) — review
+  Q-1. Mitigations in hand: the service Automatic from boot (G2), the
+  first-instance bind, startup refusal; the owner check before the first
+  frame is the question.
 - **8.4 cuts the remote path** (`win-pwsh` is LAN `:22`); decision 10 flips
   the alias first and the console is the rollback. A failed flip strands
   nothing: the dead-man restores.
@@ -846,9 +954,163 @@ schedule is bounded by the build, never by the December renewal.
 
 ## Review
 
-*Pending: the Fable design review (rounds to CLEAR), the operator's rulings
-on what it leaves open, and the operator's Codex rounds. Recorded here as
-they run, in the gortyn/phase-6 PRD's shape.*
+*The Fable design review (rounds to CLEAR), the operator's rulings on what
+it leaves open, and the operator's Codex rounds. Recorded here as they run,
+in the gortyn/phase-6 PRD's shape.*
+
+### Fable design review, round 1 — 2026-10-12 (against the uncommitted working tree after f69aa800+1)
+
+**Verdict: NOT CLEAR** — one item for the operator before the 8.1 kickoff
+(Q-1); 15 findings fixed in place; three further questions carry defaults.
+Every code anchor was read at `d3fedc74` (the working tree's code is byte-
+identical to it): `main.rs` `:22-45`, `:67-68`, `:157`, `:170`, `:224-236`,
+`:1764-1767`, `:1854-1871`, `:2430-2443`; `agent.rs` `:95-107`, `:819-841`,
+`:848`, `:859-872`, `:1256`; `config.rs` `:238-242`, `:376-405`, `:429-450`,
+`:1473`; `enable.rs` `:315-324`, `:499-513`; `proxenos-ssh/main.rs:195`;
+`listener.rs` `:528`, `:781`; `peer.rs:208`; `connection.rs:244`;
+`service.rs:21`; `hvsocket.rs:87`; `proxenos-sandbox/agent.rs:26`;
+`registry_impl.rs:192-226`; `codec.rs:520`; `scan-ssh-exposure.sh:285`;
+`Cargo.toml:89`; `self-hosted-ci-runner-windows.md:15-19`; the four
+`future/` notes; `results/M4.5.jsonl`; `compose-29.sh`;
+`win-custody-probe.ps1`; `GrantDiff.swift`; the runbook's §5/§7/§9; the
+README edits in both tracks. All TRUE as cited except where a finding
+below says otherwise. The template's seven blocks are present; every
+inventory row has a retention; the approval-surface reasoning (no signed
+format and no human authorization changes; the successor answers the four
+questions) is sound. No append-only set, wire tag, audit kind (60), IPC
+error code (8) or seccomp line moves; the host pipe door's authority claim
+matches `mesh.md` §The HOST agent door word for word.
+
+**Fixed in place (F-n):**
+
+1. **F-1, major** — the key-holding seat has its OWN upstream dial,
+   `mesh_agent.rs:789-823` (`UnixStream::connect(&inner.upstream)`), which
+   decision 4 and P8-7 never named; 8.2 cannot compile `mesh_agent` on
+   Windows without it. → Decision 4, P8-7, P8-13 name both `round_trip`s
+   and keep the slot-before-dial order.
+2. **F-2, major** — the Codex-focus bullet "`SECURITY_IDENTIFICATION` only
+   — the daemon must not be impersonable" described the daemon as a
+   SERVER, which `peer.rs:266-270` already bounds; the open question is the
+   daemon as a CLIENT: tokio's `ClientOptions` defaults to
+   `SECURITY_IDENTIFICATION`, and the inbox agent impersonates its client
+   to resolve per-SID keys and DPAPI, so the level is a MEASUREMENT. →
+   Decision 4, P8-7, §Codex review focus; the consequence is Q-1.
+3. **F-3, minor** — decision 5 said OpenSSH-for-Windows SETS `SSH_AUTH_SOCK`
+   to the pipe; `ssh.exe` falls back to it internally and sets nothing. →
+   Labelled a hypothesis G2 reads; the operator's line is the expected
+   path either way.
+4. **F-4, minor** — decision 7: the first-instance flag is already set
+   (`listener.rs:114-120`); a failed twin bind must REFUSE STARTUP (the
+   Unix `AddrInUse` rule, `host_door.rs:474-480`); the daemon pipe's name
+   is not SID-namespaced (`listener.rs:808-823`) so the twin inherits that
+   coexistence residual; the N12 create-time hook has nothing to warn on
+   Windows (no bind can name a pipe) — the list entry serves the
+   enumeration test. → Decision 7, P8-17, P8-18.
+5. **F-5, major** — decision 8's `WaitNamedPipeW` "timeout 0" is
+   `NMPWAIT_USE_DEFAULT_WAIT` (the server's default), not "no wait"
+   (`NMPWAIT_NOWAIT` = 1); both FFI candidates need `unsafe`, which
+   `proxenos-ssh` may not hold (CLAUDE.md: four crates), so they need a
+   `proxenos-ipc` wrapper; and the check can establish only EXISTENCE
+   without a handle — the Unix owner-and-mode half has no non-connecting
+   twin. → Decision 8 names `std::fs::read_dir(r"\\.\pipe\")` as the
+   safe default candidate, the FFI fallbacks' home, and the degradation;
+   P8-20; Q-2.
+6. **F-6, minor** — "a `PeerSeat` requester" names nothing in the tree:
+   the grant plane's type is `Requester::Peer` (`verify.rs:25-33`) and the
+   rows carry `peer_device_uuid` + `enforcement_point = ssh_signing`
+   (`audit_events.proto:856-858`). → P8-15, P8-29, the inventory.
+7. **F-7, minor** — the invariants delta attributed "Windows seats neither
+   dial nor serve the tenant" to `invariants.md` §grant plane; that
+   sentence is the gortyn/phase-4 PRD's decision 13. The invariants text is
+   the ALPN registry's `proxenos/agent/1` entry ("AND the seat is Unix")
+   plus the two launch-defaults bullets; `main.rs` carries the claim in
+   three module comments (`:22-25`, `:28-31`, `:35-39`) and the serve
+   site (`:1850-1853`), not one. → The delta; a committed
+   `prose-grep.sh` sweep at the close.
+8. **F-8, minor** — `refuse_upstream_if_door` (`config.rs`, dead code on
+   Windows) has no pipe twin: an `ssh_agent_socket` naming the door's own
+   pipe would loop. → P8-19.
+9. **F-9, major** — P8-25's dead-man was a single one-shot task; the
+   runbook's §5 arms TWO revert paths (a reboot mid-flip cancels a timer)
+   under a per-generation decision file, and the edit needs SYSTEM. → P8-25
+   (two triggers, SYSTEM, the decision file; the pin fires each trigger).
+10. **F-10, nit** — P8-28 had no pin. → The review head ↔ L3 head rule.
+11. **F-11, minor** — the scanner row stored raw address lines "permanent
+    in git"; the script deletes them on exit and keeps names + class. The
+    `IdentityAgent` line `enable` writes was no stream. → Two rows.
+12. **F-12, minor** — custody: the agent pipe is ONE machine-wide
+    SYSTEM-served name, so "who can reach" is the SID (any session), not
+    "the user's session"; the at-rest hypothesis is `HKLM\…\Agent\Keys`
+    DPAPI-protected under the impersonated client and persists across
+    reboots; the generated key FILE before/after `ssh-add` was no row. →
+    The custody table, §Additivity, §Risks (the session-0 mechanism is the
+    DPAPI context, G2 measures).
+13. **F-13, minor** — the branch model lacked the template's two hard
+    session rules (records only on a lane-accepted head; kickoffs from
+    the old session with handoff slots). → §Milestones.
+14. **F-14, nit** — "the re-root runbook's §7 step 2" has no path and is
+    not the phase-1 transition runbook's §7; it is R4's W3 document, not
+    on `main` at `d3fedc74`. → Named as such; Q-3.
+15. **F-15, minor** — the flat, world-creatable pipe namespace was no
+    risk. → §Risks.
+
+**For the operator (Q-n; the default stands unless ruled):**
+
+- **Q-1 (BLOCKING for the 8.1 kickoff) — the upstream pipe's server check.**
+  Any local account can create `\\.\pipe\openssh-ssh-agent` while the
+  service is down (it is Stopped/Disabled on mjolnir today); proxd, as the
+  client, would connect and grant that server its token at decision 4's
+  measured level — if the inbox agent needs `SECURITY_IMPERSONATION` to
+  serve keys, that is the operator's impersonation token. The Unix side
+  does no owner check on `ssh_agent_socket` either, but a
+  `$XDG_RUNTIME_DIR` socket sits behind a 0700 directory; the pipe
+  namespace has no floor. *Recommended default:* 8.1 verifies the server
+  before the first frame — after `open`, `GetNamedPipeServerProcessId` →
+  that process's token user (or the pipe object's owner via
+  `GetSecurityInfo` on the client handle; measured which NPFS answers) ∈
+  {`LocalSystem`, this daemon's SID}; anything else is
+  `upstream_unavailable` plus a WARN naming the owner — the same shape as
+  the Unix door's "live peer at this path" warning. *Trade:* ~60–100
+  lines and ONE `// SAFETY:` block in `proxenos-ipc` (an allowed crate),
+  which amends the thesis line to "no new `unsafe` outside `proxenos-ipc`";
+  against accepting the residual (service Automatic from boot, first-
+  instance semantics on the agent's own name, the WARN at startup) with
+  the stakes at DoS + destination disclosure if identification level
+  suffices, and at the operator's token if it does not. The measurement
+  comes first (G2/8.1); the ruling decides whether 8.1's scope carries the
+  check or 0154-style defers it with the measured fact.
+- **Q-2 — `enable --identity-agent` on Windows is exists-only.** Without
+  a handle the check cannot read the pipe's owner, so "the same standard"
+  (`lstat`'s owner + mode) has no non-connecting Windows twin.
+  *Recommended default:* accept and SAY so — the invariants delta carries
+  "on Windows the check is existence only; the daemon's first-instance
+  bind and startup refusal are the compensators; a squatter of the twin's
+  name while proxd is down sees the owner's `.mesh` sign requests and can
+  answer nothing useful". *Alternative:* `enable` asks the running daemon
+  over IPC — rejected by the Unix rule's own lesson (R1: a config or
+  daemon read fails open before a restart) unless the operator wants a
+  Windows-only exception.
+- **Q-3 — name the W3 re-root runbook.** The PRD cites its §7 step 2 but
+  the document is R4's and not on `main`; the docs PR that lands this PRD
+  should link the file once it merges, or the line should quote the
+  ruling without a section number. *Default:* quote the ruling; add the
+  link at the first revision after R4 merges.
+- **Q-4 — the records' signing against 8.3's live check.** P8-22 ("lists
+  the peer's covered keys") needs decision 11 (c) installed, but the
+  dedicated signing is scheduled "within a week of 8.2 + 8.4 landing" —
+  wave 3 — and 8.3 is wave 4, so the order is unpinned. *Recommended
+  default:* P8-22's live clause is the LOCAL half only (the door lists
+  through to the peer's `no_matching_grant`, an uncovered request puts
+  zero frames on the wire — neither needs a record) and the covered-keys
+  listing moves to L3's criterion (3), where the records exist by
+  construction; the signing's date stays a handoff slot in the 8.5
+  kickoff. *Alternative:* pin the signing before 8.3's live check (one
+  more date the coordinator owns).
+
+**Not changed, noted:** the `.mesh` lift, the HCS door and the Windows
+factors stay the successor's (Q1/Q6 are rulings; nothing here re-opens
+them); the thesis's "no new `unsafe`" stands pending Q-1; 8.0's Defender
+decision is the operator's; the `windows_hello` / H0 text is untouched.
 
 ## References
 
