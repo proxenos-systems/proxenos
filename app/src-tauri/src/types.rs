@@ -417,6 +417,36 @@ pub struct AllowedDestinationView {
     pub protocols: Vec<String>,
 }
 
+/// One named egress group (release-readiness F3): a curated, measured set of
+/// HTTPS:443 hosts the recipes editor can add to an allow-list in one step.
+/// Vocabulary only — a recipe stores plain destinations, never a group.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EgressGroupView {
+    /// The closed group id (`EgressGroup::as_str`), e.g. `"python"`.
+    pub id: String,
+    /// The name a developer recognizes, with the tools it serves.
+    pub label: String,
+    /// What the hosts are for and what reaching them exposes.
+    pub why: String,
+    /// The group's own hosts, exact.
+    pub hosts: Vec<String>,
+    /// Ids of the groups adding this one also adds.
+    pub requires: Vec<String>,
+}
+
+/// How much of one egress group an allow-list reaches: `included` of the
+/// group's `total` own hosts are permitted as HTTPS on 443. Below the total
+/// is a partial group — hosts never chosen, or added to the group since.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EgressGroupPresenceView {
+    /// The group id.
+    pub id: String,
+    pub included: u32,
+    pub total: u32,
+}
+
 /// One credential the launch issues a fresh handle for (the recipe
 /// names the credential, never bytes; v1.0/5.4).
 #[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]

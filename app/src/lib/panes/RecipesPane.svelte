@@ -17,6 +17,10 @@
   import {
     credentialsList,
     describeError,
+    egressGroupAdd,
+    egressGroupPresence,
+    egressGroupRemove,
+    egressGroups,
     hostOs,
     recipeCpuLadder,
     recipeLaunchMemoryCheck,
@@ -31,6 +35,8 @@
     sandboxesList,
     type AllowedDestinationView,
     type CredentialView,
+    type EgressGroupPresenceView,
+    type EgressGroupView,
     type LaunchMountArg,
     type MemoryOvercommit,
     type RecipeLaunchEvent,
@@ -43,6 +49,13 @@
   let sandboxes: SandboxView[] = $state([]);
   let launches: RecipeLaunchEvent[] = $state([]);
   let credentials: CredentialView[] = $state([]);
+  /** The egress-group catalog (static per app build) and, per recipe id,
+   * how much of each group its allow-list reaches — read-only vocabulary;
+   * a recipe stores hosts, never a group. */
+  let groups: EgressGroupView[] = $state([]);
+  let presenceByRecipe: Record<string, EgressGroupPresenceView[]> = $state(
+    {},
+  );
   let error: string | null = $state(null);
   let confirmRemove: string | null = $state(null);
   let confirmDestroy: string | null = $state(null);
@@ -57,6 +70,9 @@
   let entrypointText = $state("");
   let setupText = $state("");
   let dialogError: string | null = $state(null);
+  /** How much of each egress group the draft allow-list reaches, re-read
+   * from the app core on every edit of it. */
+  let editPresence: EgressGroupPresenceView[] = $state([]);
   let busy = $state(false);
   /** The CPU dropdown's millicore choices: 1 core, then every even
    * count up to this host's CPU count (built Rust-side, where its unit
@@ -109,6 +125,16 @@
       // The credential dropdown is editor-only; a failure there should
       // not blank the pane.
       credentials = await credentialsList().catch(() => []);
+      // Egress groups are a reading aid: a failure leaves the column empty.
+      if (groups.length === 0) groups = await egressGroups().catch(() => []);
+      presenceByRecipe = Object.fromEntries(
+        await Promise.all(
+          recipes.map(async (r) => [
+            r.id,
+            await egressGroupPresence(r.allowed_destinations).catch(() => []),
+          ]),
+        ),
+      );
     } catch (e) {
       error = describeError(e);
     }
@@ -256,6 +282,7 @@
   function openEditor(r: RecipeView | null) {
     editingIsNew = r === null;
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
+    editPresence = r ? (presenceByRecipe[r.id] ?? []) : [];
     entrypointText = editing.entrypoint.join(" ");
     setupText = editing.setup_command?.join(" ") ?? "";
     dialogError = null;
@@ -431,6 +458,89 @@
     }
   }
 
+  $effect(() => {
+    if (!editing) return;
+    const dests = $state.snapshot(
+      editing.allowed_destinations,
+    ) as AllowedDestinationView[];
+    let stale = false;
+    egressGroupPresence(dests)
+      .then((p) => {
+        if (!stale) editPresence = p;
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  });
+
+  function groupCount(
+    presence: EgressGroupPresenceView[] | undefined,
+    g: EgressGroupView,
+  ): { included: number; total: number } {
+    const p = presence?.find((x) => x.id === g.id);
+    return { included: p?.included ?? 0, total: p?.total ?? g.hosts.length };
+  }
+
+  function groupLabel(id: string): string {
+    return groups.find((g) => g.id === id)?.label ?? id;
+  }
+
+  /** The labels of the groups that require `id`. */
+  function requiredBy(id: string): string[] {
+    return groups.filter((g) => g.requires.includes(id)).map((g) => g.label);
+  }
+
+  /** A group whose removal the app core would refuse: another group that
+   * requires it is fully present in the draft. */
+  function removalBlockedBy(id: string): string | null {
+    const requirer = groups.find(
+      (g) =>
+        g.requires.includes(id) &&
+        (() => {
+          const c = groupCount(editPresence, g);
+          return c.included === c.total;
+        })(),
+    );
+    return requirer?.label ?? null;
+  }
+
+  /** Click a group: a partial or absent group is synced to full (its
+   * missing hosts, and those of what it requires, appended as HTTPS:443
+   * rows); a full group's own HTTPS:443 rows are removed. The rows below
+   * are what the recipe saves. */
+  async function toggleGroup(g: EgressGroupView) {
+    if (!editing) return;
+    dialogError = null;
+    const dests = $state.snapshot(
+      editing.allowed_destinations,
+    ) as AllowedDestinationView[];
+    const c = groupCount(editPresence, g);
+    try {
+      editing.allowed_destinations =
+        c.included === c.total
+          ? await egressGroupRemove(dests, g.id)
+          : await egressGroupAdd(dests, g.id);
+    } catch (e) {
+      dialogError = describeError(e);
+    }
+  }
+
+  /** The table's compact read: every group the recipe reaches at all. */
+  function groupSummary(r: RecipeView): { label: string; full: boolean }[] {
+    return groups.flatMap((g) => {
+      const c = groupCount(presenceByRecipe[r.id], g);
+      return c.included === 0
+        ? []
+        : [
+            {
+              label: `${g.label.split(" (")[0]} ${c.included}/${c.total}`,
+              full: c.included === c.total,
+            },
+          ];
+    });
+  }
+
   function endpointLabel(r: RecipeView): string {
     return r.endpoint_config.base_url === "proxenos://broker"
       ? "brokered"
@@ -561,6 +671,7 @@
           <th>Isolation</th>
           <th>Inference</th>
           <th>Model</th>
+          <th title="Named host groups the recipe's egress allow-list reaches (hosts included / in the group)">Egress</th>
           <th>Lifetime</th>
           <th>Enabled</th>
           <th></th>
@@ -574,6 +685,13 @@
             <td>{RECIPE_KIND_LABELS[r.kind_requested] ?? r.kind_requested}</td>
             <td class="mono">{endpointLabel(r)}</td>
             <td class="mono">{r.endpoint_config.model_override ?? "—"}</td>
+            <td class="egress-summary">
+              {#each groupSummary(r) as s (s.label)}
+                <span class="eg-chip" class:full={s.full}>{s.label}</span>
+              {:else}
+                <span class="muted">—</span>
+              {/each}
+            </td>
             <td>{r.lifetime === "one_shot" ? "one-shot" : "session"}</td>
             <td>
               <input
@@ -956,6 +1074,53 @@
       Add mount
     </button>
 
+    <h4>Host groups</h4>
+    <p class="hint tight">
+      Curated, measured sets of the hosts a toolchain needs. A filled bar
+      means every host in the group is allowed below. Click a group to add
+      its missing hosts (and any group it requires); click a full group to
+      remove its hosts. The recipe saves the hosts, never the group.
+    </p>
+    <div class="egress-groups">
+      {#each groups as g (g.id)}
+        {@const c = groupCount(editPresence, g)}
+        {@const full = c.included === c.total}
+        {@const blocked = full ? removalBlockedBy(g.id) : null}
+        {@const needs = requiredBy(g.id)}
+        <button
+          class="eg-toggle"
+          class:full
+          class:partial={c.included > 0 && !full}
+          disabled={blocked !== null}
+          title={blocked
+            ? `Required by ${blocked}; remove that group first`
+            : full
+              ? "Remove this group's hosts"
+              : "Add this group's missing hosts"}
+          onclick={() => toggleGroup(g)}
+        >
+          <span class="eg-label">{g.label}</span>
+          <span
+            class="eg-meter"
+            style:--fill={`${(100 * c.included) / Math.max(c.total, 1)}%`}
+          ></span>
+          <span class="eg-count mono">{c.included}/{c.total}</span>
+        </button>
+        <div class="eg-detail">
+          <span>{g.why}</span>
+          <span class="mono">{g.hosts.join(" · ")}</span>
+          {#if g.requires.length > 0}
+            <span class="muted"
+              >Also adds {g.requires.map(groupLabel).join(", ")}.</span
+            >
+          {/if}
+          {#if needs.length > 0}
+            <span class="muted">Required by {needs.join(", ")}.</span>
+          {/if}
+        </div>
+      {/each}
+    </div>
+
     <h4>Allowed hosts (egress)</h4>
     <p class="hint tight">
       Everything else is unreachable — DNS fails closed.
@@ -1232,6 +1397,93 @@
     border-radius: 6px;
     background: var(--bg);
     color: var(--fg);
+  }
+
+  .egress-groups {
+    display: grid;
+    grid-template-columns: 15rem 1fr;
+    gap: 6px 10px;
+    margin-bottom: 8px;
+    align-items: start;
+  }
+
+  .eg-toggle {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 3px 6px;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--fg);
+    text-align: left;
+    cursor: pointer;
+    font-size: 12px;
+  }
+
+  .eg-toggle.full {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: #fff;
+  }
+
+  .eg-toggle.partial {
+    border-color: var(--brand-dim);
+  }
+
+  .eg-toggle:disabled {
+    cursor: not-allowed;
+    opacity: 0.75;
+  }
+
+  .eg-label {
+    grid-column: 1 / -1;
+  }
+
+  .eg-meter {
+    align-self: center;
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(
+      to right,
+      var(--brand) var(--fill),
+      var(--border) var(--fill)
+    );
+  }
+
+  .eg-toggle.full .eg-meter {
+    background: #fff;
+  }
+
+  .eg-count {
+    font-size: 11px;
+  }
+
+  .eg-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+
+  .egress-summary {
+    font-size: 11px;
+  }
+
+  .eg-chip {
+    display: inline-block;
+    margin: 1px 4px 1px 0;
+    padding: 0 5px;
+    border: 1px solid var(--brand-dim);
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+
+  .eg-chip.full {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: #fff;
   }
 
   .row-line {

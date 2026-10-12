@@ -529,6 +529,47 @@ seeded recipes. **Registered copies keep the glob:** a recipe registered before
 `--interactive`) still allows `*.github.com` until it is removed and registered
 again.
 
+## Egress host groups (release-readiness F3, `future/0093`)
+
+The seeded allow-list stays `registry.npmjs.org` + `github.com`. A recipe
+that needs a toolchain adds a **host group**: a closed, compiled-in set of
+exact hosts (`proxenos_capabilities::EgressGroup`), each reached as HTTPS on
+443. Groups are vocabulary, never authority. A recipe stores plain
+destinations, and admission reads only the stored policy, so a release that
+changes a group can never widen a stored recipe. Every group is opt-in
+(operator ruling, 2026-10-12).
+
+| id | label | hosts |
+|---|---|---|
+| `node` | Node.js (npm, pnpm, Yarn, Bun) | `registry.npmjs.org`, `registry.yarnpkg.com`, `repo.yarnpkg.com` |
+| `github` | GitHub (git over HTTPS) | `github.com` |
+| `github_api` | GitHub API | `api.github.com` |
+| `github_downloads` | GitHub downloads and releases (requires `github`) | `codeload.github.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com` |
+| `python` | Python (pip, uv) | `astral.sh`, `releases.astral.sh`, `pypi.org`, `files.pythonhosted.org` |
+| `rust` | Rust (cargo, rustup) | `sh.rustup.rs`, `static.rust-lang.org`, `index.crates.io`, `static.crates.io` |
+| `go` | Go (modules) | `go.dev`, `dl.google.com`, `proxy.golang.org`, `sum.golang.org` |
+
+- **Adding one.** In the app's recipe editor, **Host groups** shows each
+  group as full, partial (`n/m` hosts already allowed) or absent. Clicking a
+  partial or absent group appends its missing hosts, and those of any group
+  it requires, as HTTPS:443 rows. Clicking a full group removes its own
+  HTTPS:443 rows, unless a group present in the recipe requires it. Save as
+  usual. The recipes table's **Egress** column shows the groups each recipe
+  reaches.
+- **Every host is measured.** `live_macos_egress_group_smoke` installs each
+  group's toolchain and a package inside an AVF sandbox whose policy is
+  exactly that group, and prints the hosts allowed, denied and never used
+  (`PROXENOS_LIVE_AVF_TESTS=1 PROXENOS_EGRESS_GROUP_SMOKE=all`). A group's
+  host list is what that run needed, nothing more.
+- **Go's proxy relays.** `proxy.golang.org` fetches an unknown module from
+  whatever site its path names, so a sandbox with the `go` group can make it
+  contact any website, with no token. The group's description says so.
+- **No group ever holds** a cloud inference host (brokered inference is not
+  egress), an SSH-over-443 endpoint (`ssh.github.com`, `altssh.gitlab.com`),
+  a `.mesh` name or a glob. A host belongs to exactly one group, which is the
+  closed key `future/0214`'s egress notice files a refusal under (or
+  `unlisted`).
+
 ## The recipe arc (v1.0/phase-5 → completed at phase-7)
 
 "Local + API" is not a recipe configuration — it is *routing*. The phase-5

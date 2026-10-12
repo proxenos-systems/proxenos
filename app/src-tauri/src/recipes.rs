@@ -25,13 +25,14 @@
 use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
 use crate::types::{
-    AllowedDestinationView, AppError, CredentialHandleRefView, EndpointConfigView, EnvVarView,
-    LaunchMountArg, MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView, RecipeMountView,
-    RecipeView, SandboxView,
+    AllowedDestinationView, AppError, CredentialHandleRefView, EgressGroupPresenceView,
+    EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg, MemoryOvercommit,
+    RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView, SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{
-    AgentApproval, AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol,
+    AgentApproval, AllowedDestination, DnsHostPattern, EgressGroup, NetworkPolicy, Protocol,
+    group_presence,
 };
 use proxenos_credentials::store::{operation_from_str, operation_str};
 use proxenos_proto::audit as audit_proto;
@@ -172,6 +173,24 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
     })
 }
 
+/// One allow-list row DTO → a validated domain destination.
+fn destination_from_view(d: &AllowedDestinationView) -> Result<AllowedDestination, AppError> {
+    let pattern = DnsHostPattern::parse(&d.pattern)
+        .map_err(|e| bad(format!("destination {:?}: {e}", d.pattern)))?;
+    let ports = d
+        .ports
+        .iter()
+        .map(|p| u16::try_from(*p).map_err(|_| bad(format!("port {p} out of range"))))
+        .collect::<Result<Vec<_>, _>>()?;
+    let protocols = d
+        .protocols
+        .iter()
+        .map(|s| protocol_from_label(s))
+        .collect::<Result<Vec<_>, _>>()?;
+    AllowedDestination::new(pattern, ports, protocols)
+        .map_err(|e| bad(format!("destination {:?}: {e}", d.pattern)))
+}
+
 /// DTO → validated domain recipe. Every error here happens BEFORE any
 /// daemon mutation (the save flow's pre-flight).
 fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
@@ -186,22 +205,7 @@ fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
     let destinations = v
         .allowed_destinations
         .iter()
-        .map(|d| {
-            let pattern = DnsHostPattern::parse(&d.pattern)
-                .map_err(|e| bad(format!("destination {:?}: {e}", d.pattern)))?;
-            let ports = d
-                .ports
-                .iter()
-                .map(|p| u16::try_from(*p).map_err(|_| bad(format!("port {p} out of range"))))
-                .collect::<Result<Vec<_>, _>>()?;
-            let protocols = d
-                .protocols
-                .iter()
-                .map(|s| protocol_from_label(s))
-                .collect::<Result<Vec<_>, _>>()?;
-            AllowedDestination::new(pattern, ports, protocols)
-                .map_err(|e| bad(format!("destination {:?}: {e}", d.pattern)))
-        })
+        .map(destination_from_view)
         .collect::<Result<Vec<_>, AppError>>()?;
     let network_policy = NetworkPolicy::new(destinations, v.allow_http, false, v.bandwidth_cap_bps)
         .map_err(|e| bad(format!("network policy: {e}")))?;
@@ -828,9 +832,302 @@ pub async fn recipe_launches_recent(
         .collect())
 }
 
+// ---- egress groups (release-readiness F3) ----------------------------------
+//
+// The editor's group picker. Groups are vocabulary: these commands read a
+// draft allow-list in group terms and return an edited copy of it; the saved
+// recipe still holds plain destinations, through the same validated save.
+
+fn group_from_id(id: &str) -> Result<EgressGroup, AppError> {
+    EgressGroup::ALL
+        .into_iter()
+        .find(|g| g.as_str() == id)
+        .ok_or_else(|| bad(format!("unknown egress group: {id}")))
+}
+
+/// The rows of a draft allow-list that parse, as a policy — `None` when none
+/// do. Rows still being typed are skipped, never an error: the picker reads
+/// the draft on every edit.
+fn draft_policy(destinations: &[AllowedDestinationView]) -> Option<NetworkPolicy> {
+    let parsed: Vec<_> = destinations
+        .iter()
+        .filter_map(|d| destination_from_view(d).ok())
+        .collect();
+    NetworkPolicy::new(parsed, false, false, None).ok()
+}
+
+/// How much of each group `destinations` reaches.
+fn presence_of(destinations: &[AllowedDestinationView]) -> Vec<EgressGroupPresenceView> {
+    match draft_policy(destinations) {
+        Some(policy) => group_presence(&policy)
+            .into_iter()
+            .map(|p| EgressGroupPresenceView {
+                id: p.group.as_str().to_string(),
+                included: p.included as u32,
+                total: p.total as u32,
+            })
+            .collect(),
+        None => EgressGroup::ALL
+            .into_iter()
+            .map(|g| EgressGroupPresenceView {
+                id: g.as_str().to_string(),
+                included: 0,
+                total: g.hosts().len() as u32,
+            })
+            .collect(),
+    }
+}
+
+fn https_443_row(host: &str) -> AllowedDestinationView {
+    AllowedDestinationView {
+        pattern: host.to_string(),
+        ports: vec![443],
+        protocols: vec!["https".into()],
+    }
+}
+
+/// `destinations` with every host `id` brings (its own and its required
+/// groups') that the list does not already permit appended as an HTTPS:443
+/// row. Existing rows are untouched.
+fn with_group_added(
+    destinations: &[AllowedDestinationView],
+    id: &str,
+) -> Result<Vec<AllowedDestinationView>, AppError> {
+    let group = group_from_id(id)?;
+    let policy = draft_policy(destinations);
+    let mut out = destinations.to_vec();
+    for d in group.destinations() {
+        let DnsHostPattern::Exact(host) = &d.host_pattern else {
+            continue;
+        };
+        let permitted = policy
+            .as_ref()
+            .is_some_and(|p| p.permits(host, 443, Protocol::Https));
+        if !permitted {
+            out.push(https_443_row(host));
+        }
+    }
+    Ok(out)
+}
+
+/// `destinations` without the plain HTTPS:443 rows for `id`'s own hosts.
+/// Rows with other ports or protocols for the same host stay (an SSH row for
+/// `github.com` is not the GitHub group's). Refused while another group fully
+/// present in the list requires this one.
+fn with_group_removed(
+    destinations: &[AllowedDestinationView],
+    id: &str,
+) -> Result<Vec<AllowedDestinationView>, AppError> {
+    let group = group_from_id(id)?;
+    let presence = presence_of(destinations);
+    if let Some(requirer) = EgressGroup::ALL.into_iter().find(|g| {
+        g.requires().contains(&group)
+            && presence
+                .iter()
+                .any(|p| p.id == g.as_str() && p.included == p.total)
+    }) {
+        return Err(bad(format!(
+            "{} is required by {}; remove that group first",
+            group.label(),
+            requirer.label()
+        )));
+    }
+    Ok(destinations
+        .iter()
+        .filter(|d| {
+            let own = group
+                .hosts()
+                .contains(&d.pattern.to_ascii_lowercase().as_str());
+            let plain_https = d.protocols == ["https"] && (d.ports.is_empty() || d.ports == [443]);
+            !(own && plain_https)
+        })
+        .cloned()
+        .collect())
+}
+
+/// The egress-group catalog, in display order.
+#[tauri::command]
+pub fn egress_groups() -> Vec<EgressGroupView> {
+    EgressGroup::ALL
+        .into_iter()
+        .map(|g| EgressGroupView {
+            id: g.as_str().to_string(),
+            label: g.label().to_string(),
+            why: g.why().to_string(),
+            hosts: g.hosts().iter().map(|h| h.to_string()).collect(),
+            requires: g
+                .requires()
+                .iter()
+                .map(|r| r.as_str().to_string())
+                .collect(),
+        })
+        .collect()
+}
+
+/// How much of each group a (draft) allow-list reaches.
+#[tauri::command]
+pub fn egress_group_presence(
+    destinations: Vec<AllowedDestinationView>,
+) -> Vec<EgressGroupPresenceView> {
+    presence_of(&destinations)
+}
+
+/// The draft allow-list with group `id` added (synced to the full group).
+#[tauri::command]
+pub fn egress_group_add(
+    destinations: Vec<AllowedDestinationView>,
+    id: String,
+) -> Result<Vec<AllowedDestinationView>, AppError> {
+    with_group_added(&destinations, &id)
+}
+
+/// The draft allow-list with group `id`'s own HTTPS:443 rows removed.
+#[tauri::command]
+pub fn egress_group_remove(
+    destinations: Vec<AllowedDestinationView>,
+    id: String,
+) -> Result<Vec<AllowedDestinationView>, AppError> {
+    with_group_removed(&destinations, &id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ---- egress groups (release-readiness F3) ----
+
+    fn presence(dests: &[AllowedDestinationView], id: &str) -> (u32, u32) {
+        let p = presence_of(dests).into_iter().find(|p| p.id == id).unwrap();
+        (p.included, p.total)
+    }
+
+    fn patterns(dests: &[AllowedDestinationView]) -> Vec<String> {
+        dests.iter().map(|d| d.pattern.clone()).collect()
+    }
+
+    fn seeded_destinations() -> Vec<AllowedDestinationView> {
+        recipe_view(&proxenos_recipes::claude_code_broker_recipe())
+            .unwrap()
+            .allowed_destinations
+    }
+
+    #[test]
+    fn the_catalog_is_the_group_table() {
+        let catalog = egress_groups();
+        assert_eq!(catalog.len(), EgressGroup::ALL.len());
+        for (view, g) in catalog.iter().zip(EgressGroup::ALL) {
+            assert_eq!(view.id, g.as_str());
+            assert_eq!(view.label, g.label());
+            assert_eq!(view.why, g.why());
+            assert_eq!(view.hosts, g.hosts());
+            let req: Vec<&str> = g.requires().iter().map(|r| r.as_str()).collect();
+            assert_eq!(view.requires, req);
+        }
+    }
+
+    #[test]
+    fn the_seeded_recipe_reads_as_part_of_node_and_all_of_github() {
+        let dests = seeded_destinations();
+        assert_eq!(presence(&dests, "node"), (1, 3));
+        assert_eq!(presence(&dests, "github"), (1, 1));
+        for id in ["github_api", "github_downloads", "python", "rust", "go"] {
+            assert_eq!(presence(&dests, id).0, 0, "{id}");
+        }
+    }
+
+    /// A row still being typed is skipped, never an error; an all-invalid
+    /// draft reads as empty.
+    #[test]
+    fn presence_skips_rows_that_do_not_parse() {
+        let mut dests = vec![https_443_row(""), https_443_row("not a host")];
+        assert_eq!(presence(&dests, "python"), (0, 4));
+        dests.push(https_443_row("pypi.org"));
+        assert_eq!(presence(&dests, "python"), (1, 4));
+    }
+
+    /// Adding a partial group syncs it to full: only the missing hosts are
+    /// appended, existing rows stay as they were, and a second add is a no-op.
+    #[test]
+    fn adding_a_partial_group_appends_only_its_missing_hosts() {
+        let before = seeded_destinations();
+        let after = with_group_added(&before, "node").unwrap();
+        let rows = |d: &[AllowedDestinationView]| {
+            d.iter()
+                .map(|r| (r.pattern.clone(), r.ports.clone(), r.protocols.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(&after[..before.len()]),
+            rows(&before),
+            "existing rows untouched"
+        );
+        assert_eq!(
+            patterns(&after[before.len()..]),
+            ["registry.yarnpkg.com", "repo.yarnpkg.com"]
+        );
+        assert_eq!(presence(&after, "node"), (3, 3));
+        let again = with_group_added(&after, "node").unwrap();
+        assert_eq!(patterns(&again), patterns(&after));
+    }
+
+    #[test]
+    fn adding_a_group_adds_the_groups_it_requires() {
+        let after = with_group_added(&[], "github_downloads").unwrap();
+        assert_eq!(presence(&after, "github_downloads"), (3, 3));
+        assert_eq!(presence(&after, "github"), (1, 1));
+        assert!(
+            after
+                .iter()
+                .all(|d| d.ports == [443] && d.protocols == ["https"])
+        );
+    }
+
+    /// A glob that already admits a host counts as having it: no duplicate row.
+    #[test]
+    fn adding_skips_hosts_a_glob_already_permits() {
+        let before = vec![https_443_row("*.github.com")];
+        let after = with_group_added(&before, "github_api").unwrap();
+        assert_eq!(patterns(&after), ["*.github.com"]);
+    }
+
+    /// Removing drops only the group's own plain HTTPS:443 rows: an SSH row
+    /// for the same host, and other groups' rows, stay.
+    #[test]
+    fn removing_a_group_keeps_rows_that_are_not_its_https_rows() {
+        let ssh = AllowedDestinationView {
+            pattern: "github.com".into(),
+            ports: vec![],
+            protocols: vec!["ssh".into()],
+        };
+        let before = vec![
+            https_443_row("github.com"),
+            ssh.clone(),
+            https_443_row("registry.npmjs.org"),
+        ];
+        let after = with_group_removed(&before, "github").unwrap();
+        assert_eq!(patterns(&after), ["github.com", "registry.npmjs.org"]);
+        assert_eq!(after[0].protocols, ["ssh"]);
+        assert_eq!(presence(&after, "github"), (0, 1));
+    }
+
+    #[test]
+    fn removing_a_required_group_is_refused_while_its_requirer_is_present() {
+        let dests = with_group_added(&[], "github_downloads").unwrap();
+        let err = with_group_removed(&dests, "github").unwrap_err();
+        assert!(
+            format!("{err:?}").contains("GitHub downloads"),
+            "the refusal names the requirer: {err:?}"
+        );
+        let without = with_group_removed(&dests, "github_downloads").unwrap();
+        assert_eq!(patterns(&without), ["github.com"]);
+        assert!(with_group_removed(&without, "github").unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_unknown_group_id_is_refused() {
+        assert!(with_group_added(&[], "llm_apis").is_err());
+        assert!(with_group_removed(&[], "").is_err());
+    }
 
     /// The strongest drift guard available: a REAL seeded descriptor
     /// (the phase-7 brokered flagship) survives domain → DTO → domain

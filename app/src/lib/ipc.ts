@@ -21,6 +21,8 @@ import type { CredentialView } from "./bindings/CredentialView";
 import type { CredentialUsageEvent } from "./bindings/CredentialUsageEvent";
 import type { RecipeView } from "./bindings/RecipeView";
 import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
+import type { EgressGroupView } from "./bindings/EgressGroupView";
+import type { EgressGroupPresenceView } from "./bindings/EgressGroupPresenceView";
 import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
@@ -68,6 +70,8 @@ export type {
   CredentialUsageEvent,
   RecipeView,
   AllowedDestinationView,
+  EgressGroupView,
+  EgressGroupPresenceView,
   SandboxView,
   RecipeLaunchEvent,
   LaunchMountArg,
@@ -501,6 +505,45 @@ export function recipeCpuLadder(): Promise<number[]> {
  * host where it can be read, else 64 GB. */
 export function recipeMemoryLadder(): Promise<number[]> {
   return invoke<number[]>("recipe_memory_ladder");
+}
+
+/** The named egress groups (release-readiness F3), in display order. */
+export function egressGroups(): Promise<EgressGroupView[]> {
+  return invoke<EgressGroupView[]>("egress_groups");
+}
+
+/** How much of each egress group a (draft) allow-list reaches. Rows that
+ * don't parse yet are skipped. */
+export function egressGroupPresence(
+  destinations: AllowedDestinationView[],
+): Promise<EgressGroupPresenceView[]> {
+  return invoke<EgressGroupPresenceView[]>("egress_group_presence", {
+    destinations,
+  });
+}
+
+/** The draft allow-list with group `id` (and what it requires) added: the
+ * missing hosts appended as HTTPS:443 rows, existing rows untouched. */
+export function egressGroupAdd(
+  destinations: AllowedDestinationView[],
+  id: string,
+): Promise<AllowedDestinationView[]> {
+  return invoke<AllowedDestinationView[]>("egress_group_add", {
+    destinations,
+    id,
+  });
+}
+
+/** The draft allow-list without group `id`'s own HTTPS:443 rows; refused
+ * while a group present in the list requires it. */
+export function egressGroupRemove(
+  destinations: AllowedDestinationView[],
+  id: string,
+): Promise<AllowedDestinationView[]> {
+  return invoke<AllowedDestinationView[]>("egress_group_remove", {
+    destinations,
+    id,
+  });
 }
 
 /** The pre-launch memory check: `null` to launch (the recipe fits this
