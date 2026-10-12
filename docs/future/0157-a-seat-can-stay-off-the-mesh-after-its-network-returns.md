@@ -129,3 +129,29 @@ This is a sleep, not the scripted Wi-Fi drop above, so it does not count
 toward "a run of drops recovers every time"; it is one more recovery of the
 shape that stalled. The `pmset` lines and proxd's `host_resumed` and relay
 lines are in `hermes-daily-s5-evidence.txt`.
+
+## 2026-10-12: the coordinator dial is bounded (next step 1)
+
+The coordinator loop now wraps each dial in the same 30 s bound as the
+presence redial (`DIAL_BOUND`, `crates/proxenos-mesh/src/supervisor.rs`); a
+timed-out attempt logs `coordinator dial timed out` at INFO and backs off into
+a redial. Pinned by `a_hung_coordinator_dial_is_bounded_and_redialed`
+(`crates/proxenos-mesh/src/coordinator.rs`). This meets the first closing
+condition only: the cause is still unknown, and the presence redials were
+already bounded during the stalled run yet never recovered, so the drop runs
+under debug logging (next steps 2–3) are still owed. The note stays Open.
+
+**Correction to next step 2:** proxd ignores `RUST_LOG`. Its filter comes only
+from `--log-level` or `log_level` in `<state_dir>/config.toml`
+(`crates/proxenos-daemon/src/config.rs`, "`log_level` and `backend` have no env
+var"), so the debug run sets
+`log_level = "info,mesh=debug,iroh=debug,noq_proto=info"` there and restarts.
+
+**A lead from reading iroh 1.2.0 (unconfirmed until a stall is traced):**
+once noq's handshake resolves, iroh's `Connecting` waits on
+`register_connection`'s reply from the socket actor without watching for a
+close, and that actor awaits each per-peer actor's inbox (capacity 16) inline.
+One per-peer actor parked in a datagram send would stall every dial and accept
+on the endpoint, and a restart would cure it — the stalled run's shape. iroh
+1.3.0 makes that per-peer send non-blocking (n0-computer/iroh#4512); the
+`Connecting` wait is unchanged there, which the dial bound covers.

@@ -4240,10 +4240,10 @@ impl SupervisorCore {
 }
 
 /// The bound on one outbound redial attempt, presence and coordinator alike.
-/// iroh's `connect()` can outlive the connection it is establishing: after the
-/// handshake it waits on its socket actor without watching for a close
-/// (future/0157), so an unbounded dial can park its loop for good. Past the
-/// bound the attempt counts as a failure and the caller's backoff re-dials.
+/// A dial that never resolves would park its loop for good — no retry, no log
+/// line (seen once after a network drop, future/0157; why the dial hung is
+/// still open). Past the bound the attempt counts as a failure and the
+/// caller's backoff re-dials.
 pub(crate) const DIAL_BOUND: Duration = Duration::from_secs(30);
 
 /// Exponential redial backoff: attempt 0 dials immediately; failures back off

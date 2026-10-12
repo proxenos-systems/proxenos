@@ -399,17 +399,33 @@ mod tests {
 
     const PATIENCE: Duration = Duration::from_secs(15);
 
+    /// Reports its own drop: a timed-out attempt must be DROPPED (its
+    /// connection with it), never detached and left running.
+    struct DropGuard(mpsc::UnboundedSender<()>);
+
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
     /// future/0157: a dial that never resolves must cost one bounded attempt,
     /// then the backoff re-dials. Unbounded, the first dial parks the loop and
-    /// the second never comes.
-    #[tokio::test]
+    /// the second never comes. Paused time: the bound and the backoff elapse
+    /// without wall-clock waits.
+    #[tokio::test(start_paused = true)]
     async fn a_hung_coordinator_dial_is_bounded_and_redialed() {
         let (calls_tx, mut calls_rx) = mpsc::unbounded_channel::<()>();
+        let (dropped_tx, mut dropped_rx) = mpsc::unbounded_channel::<()>();
         let dial: Dial = Box::new(move |_, _, _| {
             let _ = calls_tx.send(());
-            Box::pin(std::future::pending())
+            let guard = DropGuard(dropped_tx.clone());
+            Box::pin(async move {
+                let _guard = guard;
+                std::future::pending().await
+            })
         });
-        let (tx, _rx) = mpsc::channel(8);
+        let (tx, mut events) = mpsc::channel(8);
         let shutdown = CancellationToken::new();
         let task = tokio::spawn(run(
             dial,
@@ -437,11 +453,23 @@ mod tests {
             .await
             .expect("a hung dial must be bounded and re-dialed")
             .expect("dial closure alive");
+        assert!(
+            dropped_rx.try_recv().is_ok(),
+            "the timed-out attempt is dropped before the re-dial"
+        );
+        assert!(
+            events.try_recv().is_err(),
+            "a timed-out attempt emits no CoordinatorSession edge"
+        );
 
         shutdown.cancel();
         tokio::time::timeout(PATIENCE, task)
             .await
             .expect("the loop honours shutdown mid-dial")
             .unwrap();
+        assert!(
+            dropped_rx.try_recv().is_ok(),
+            "shutdown drops the in-flight attempt"
+        );
     }
 }
