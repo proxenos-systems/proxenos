@@ -1226,6 +1226,57 @@ mod tests {
         assert!(load(dir.path()).is_err());
     }
 
+    /// The beta ring's seat snippet loads as a seat's `config.toml`: every
+    /// table denies unknown keys, so a typo in the snippet would otherwise be
+    /// a startup refusal on a tester's seat. Under the mesh feature it also
+    /// pins the snippet to the relay template it points at: the coordinator's
+    /// relay must be one the seat's voucher attaches to, and must be the
+    /// relay `docs/beta/agora-beta.toml` serves.
+    #[test]
+    fn beta_ring_seat_snippet_loads() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/beta");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy(
+            docs.join("seat-config.toml"),
+            dir.path().join("config.toml"),
+        )
+        .unwrap();
+        let mesh = load(dir.path())
+            .unwrap()
+            .mesh
+            .expect("[mesh] tables present");
+        let ent = mesh.entitlement.expect("[mesh.entitlement]");
+        assert_eq!(
+            ent.url.as_deref(),
+            Some("https://entitlement.beta.proxenos.systems")
+        );
+        let suffixes = ent.managed_suffixes.expect("managed_suffixes set");
+        assert_eq!(suffixes, vec!["relay.beta.proxenos.systems".to_string()]);
+        let coords = mesh.coordinators.expect("[[mesh.coordinators]]");
+        assert_eq!(coords.len(), 1, "agora-beta is the one coordinator");
+        let relay_url = coords[0].relay_url.as_deref().expect("relay_url");
+
+        #[cfg(feature = "mesh")]
+        {
+            assert!(
+                proxenos_mesh::relay_url_is_managed(relay_url, &suffixes),
+                "the voucher must attach to the coordinator's relay"
+            );
+            let agora: toml::Value =
+                toml::from_str(&std::fs::read_to_string(docs.join("agora-beta.toml")).unwrap())
+                    .unwrap();
+            let domain = agora["relay"]["tls"]["domain"].as_str().unwrap();
+            let host = url::Url::parse(relay_url).unwrap();
+            assert_eq!(
+                host.host_str(),
+                Some(domain),
+                "the seat's coordinator relay is the beta relay template's domain"
+            );
+        }
+        #[cfg(not(feature = "mesh"))]
+        let _ = relay_url;
+    }
+
     // byzantion/1.3: the `[mesh]` table. These run in the DEFAULT gate — the
     // types are compiled unconditionally (pure serde), only the supervisor
     // wiring is feature-gated.

@@ -1,0 +1,24 @@
+# A beta-ring seat's config additions (release-readiness R3).
+#
+# Merge these tables into the seat's `<state_dir>/config.toml`, beside its
+# existing `[mesh]` table. Every table denies unknown keys, so a typo is a
+# startup refusal; `proxenos-daemon`'s config test loads this exact file.
+#
+# What is NOT here: the relay. `[mesh] relay_urls` is bootstrap-only. Once a
+# snapshot installs, the SIGNED relay ceiling governs, so a seat reaches the
+# beta relay only through a ceremony that names it in its relay set
+# (docs/beta/operator-runbook.md, step B3).
+
+# Where the seat fetches its relay voucher, and which relays it attaches it
+# to. The suffix is disjoint from production's `relay.proxenos.systems`, so a
+# beta voucher is never presented to a production relay.
+[mesh.entitlement]
+url = "https://entitlement.beta.proxenos.systems"
+managed_suffixes = ["relay.beta.proxenos.systems"]
+
+# agora-beta's coordinator. FILL IN endpoint_id from the B3 ceremony's
+# `agora-beta.endpoint-id`: the all-zero value below is a placeholder, and no
+# seat can reach a coordinator by it.
+[[mesh.coordinators]]
+endpoint_id = "0000000000000000000000000000000000000000000000000000000000000000"
+relay_url = "https://fsn1.relay.beta.proxenos.systems"
