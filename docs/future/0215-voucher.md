@@ -86,22 +86,24 @@ against the root bytes it pinned (`proxenos_mesh::CachedVoucher::of`:
 decode-only byte equality of the payload's root; Absent / Kept / OtherRoot /
 Undecodable). Only `Kept` rides the first bind and seeds `relay_auth`. The
 daemon acts on that verdict (`MeshSupervisor::cached_voucher`) in
-`entitlement::settle_cached_voucher`, removing a cache that was not presented
-with one WARN naming the reason, and its refresh task fetches for the root the
-supervisor pinned (`MeshSupervisor::root_pub`), never a second read.
+`entitlement::settle_cached_voucher`, removing a cached voucher it read and
+did not present, with one WARN naming the reason, and its refresh task fetches
+for the root the supervisor pinned (`MeshSupervisor::root_pub`), never a
+second read.
 
 **Policies.** A matching cache is presented and kept, and works with the
 issuer offline (the relay verifies offline). Another root's: not presented,
 removed. An undecodable one: not presented, removed — the operator's ruling
 (2026-10-11), reaffirmed the same night when the PR's review asked to keep it.
 A cache file that is empty or not UTF-8 reads as no voucher at all (the
-existing read screen): nothing is presented and the file is left in place
-until a mint overwrites it. A failed removal warns and presents nothing; every
-start judges again. An unreadable pinned root still fails startup with
-`MeshStartError::RootPub`. An overridden `root_pub_path` is the one path
-`start` reads. Expiry is not screened; the live `RelayAuthClient::set` path,
-reconnects and rebind triggers are unchanged. The root-switch runbooks keep
-their manual clear (W2/W3, rollback, older binaries).
+existing read screen): nothing is presented and settling leaves the file in
+place (a later mint overwrites it). A failed removal warns and presents
+nothing; every start judges again. An unreadable pinned root still fails
+startup with `MeshStartError::RootPub`. An overridden `root_pub_path` is the
+one path `start` reads. Expiry is not screened; the live
+`RelayAuthClient::set` path, reconnects and rebind triggers are unchanged. The
+root-switch runbooks keep their manual clear (W2/W3, rollback, older
+binaries).
 
 **Deviation.** The contract's "reuse existing decoding, cache removal and
 refresh" holds, but the judgment moved from a daemon-side read into `start`,
