@@ -128,3 +128,24 @@ struct RestoreRefusalCopy {
                 + "Fleet and Grants panes). The app never guesses.")
     }
 }
+
+/// The subscription screen's dismissal (the operator's rule of 2026-10-12:
+/// OK clears the error, and a later failure still shows): a dismissal clears
+/// only the failure it names, so one that arrives while the sheet is going
+/// away is shown, even with the same message.
+@MainActor
+struct SubscriptionErrorDismissal {
+    @Test func aStaleDismissalLeavesTheNewerFailure() {
+        let store = SubscriptionStore()
+        store.recordFailure("bind failed")
+        let shown = store.lastErrorID
+        store.recordFailure("bind failed")
+        #expect(store.lastErrorID != shown)
+
+        store.dismissError(id: shown)
+        #expect(store.lastError == "bind failed")
+
+        store.dismissError(id: store.lastErrorID)
+        #expect(store.lastError == nil)
+    }
+}

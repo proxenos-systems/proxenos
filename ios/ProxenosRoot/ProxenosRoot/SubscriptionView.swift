@@ -17,6 +17,9 @@ import SwiftUI
 struct SubscriptionView: View {
     let rootExists: Bool
     @State private var store = SubscriptionStore()
+    /// The failure the error sheet is showing: a swipe-dismissal clears
+    /// only that one, never a newer failure that arrived during it.
+    @State private var shownErrorID: UInt64?
 
     var body: some View {
         Form {
@@ -110,16 +113,17 @@ struct SubscriptionView: View {
             await store.loadProducts()
         }
         .sheet(
-            isPresented: Binding(
-                get: { store.lastError != nil },
-                set: { if !$0 { store.dismissError() } })
-        ) {
-            if let message = store.lastError {
-                // The store keeps only the message, so no code is derived.
-                ErrorSheet(error: PresentedError(message: message)) {
-                    store.dismissError()
-                }
+            item: Binding(
+                get: {
+                    store.lastError.map { SubscriptionFailure(id: store.lastErrorID, message: $0) }
+                },
+                set: { if $0 == nil, let id = shownErrorID { store.dismissError(id: id) } })
+        ) { failure in
+            // The store keeps only the message, so no code is derived.
+            ErrorSheet(error: PresentedError(message: failure.message)) {
+                store.dismissError(id: failure.id)
             }
+            .onAppear { shownErrorID = failure.id }
         }
     }
 
@@ -177,6 +181,13 @@ struct SubscriptionView: View {
         let count = offer.period.value
         return "\(count) \(unit)\(count == 1 ? "" : "s") free, then renews"
     }
+}
+
+/// One subscription failure as the error sheet shows it: a new id is a new
+/// presentation, even when the message repeats.
+private struct SubscriptionFailure: Identifiable {
+    let id: UInt64
+    let message: String
 }
 
 /// One path between two machines: a line through the relay (or straight
