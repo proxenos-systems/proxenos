@@ -154,6 +154,11 @@ pub use agent::{
 /// fetch one at all with it.
 #[cfg(feature = "mesh")]
 pub use endpoint::relay_url_is_managed;
+/// The ONE cached-voucher root screen (R4b): the supervisor decides whether a
+/// cached voucher rides the first bind with it, and the daemon decides whether
+/// to keep the cache file with it.
+#[cfg(feature = "mesh")]
+pub use endpoint::voucher_claims_root;
 #[cfg(feature = "mesh")]
 pub use inference::{
     InfHeader, InferenceClient, InferenceHandler, InferenceOutcome, RemoteInferenceReply,

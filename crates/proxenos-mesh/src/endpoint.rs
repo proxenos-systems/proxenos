@@ -158,6 +158,36 @@ pub fn relay_url_is_managed(raw: &str, suffixes: &[String]) -> bool {
         .unwrap_or(false)
 }
 
+/// A relay voucher's payload, decoded WITHOUT verification (byzantion/10.5a).
+/// The seat pins no issuer key, so it cannot verify one and does not pretend
+/// to: nothing read from this is authority. Its readers are the tier badge and
+/// [`voucher_claims_root`].
+pub(crate) fn decode_voucher_payload(
+    token: &str,
+) -> Option<proxenos_mesh_cert::RelayVoucherPayload> {
+    use prost::Message as _;
+    let voucher = proxenos_mesh_cert::decode_token(token).ok()?;
+    proxenos_mesh_cert::RelayVoucherPayload::decode(voucher.payload.as_slice()).ok()
+}
+
+/// Whether `token` decodes to a voucher whose payload names exactly
+/// `root_pub_sec1` — the screen a cached voucher passes before it may ride a
+/// seat's first bind (R4b, `docs/future/0215`).
+///
+/// Decode-only, NOT verification: a forged token can claim any root and this
+/// answers `true` for it. That is safe because the answer only ever NARROWS
+/// what a seat presents — it keeps a credential that cannot be for this mesh
+/// off the wire, and admits nothing; the relay stays the verifier.
+///
+/// Byte equality is the exact join. Agora seats a voucher in the slot keyed by
+/// `root_pub_hash` of the payload's root and resolves a seat's coordinator
+/// fetch by `root_pub_hash` of the seat's pinned root, so equal bytes are the
+/// one case in which the slot the voucher opens is the slot the fetch finds.
+/// An undecodable token claims nothing.
+pub fn voucher_claims_root(token: &str, root_pub_sec1: &[u8]) -> bool {
+    decode_voucher_payload(token).is_some_and(|payload| payload.root_pub_sec1 == root_pub_sec1)
+}
+
 /// Parse configured relay URLs into the iroh relay posture. Relay names are
 /// configuration, never compiled in. `auth`'s token attaches per-URL to
 /// managed relays only (byzantion/10.5a).
@@ -263,5 +293,146 @@ mod tests {
             relay_mode(&["not a url".to_string()], RelayAuth::NONE),
             Err(MeshStartError::RelayUrl(_))
         ));
+    }
+
+    /// A voucher token whose payload names `root`, signed by nobody: the
+    /// screen decodes and never verifies, so a signature would prove nothing
+    /// here — the relay is the verifier.
+    fn unsigned_token(root: &[u8]) -> String {
+        use prost::Message as _;
+        let payload = proxenos_mesh_cert::RelayVoucherPayload {
+            format_version: proxenos_mesh_cert::VOUCHER_FORMAT_VERSION,
+            root_pub_sec1: root.to_vec(),
+            tier: proxenos_mesh_cert::VOUCHER_TIER_PAID,
+            issued_at_unix: 1_000,
+            expires_at_unix: 2_000,
+            issuer_key_id: vec![0; 8],
+        };
+        proxenos_mesh_cert::encode_token(&proxenos_mesh_cert::RelayVoucher {
+            payload: payload.encode_to_vec(),
+            signature: vec![0; 64],
+        })
+    }
+
+    /// R4b (`docs/future/0215`): a token claims a root iff its decoded
+    /// payload names those exact bytes.
+    #[test]
+    fn the_root_screen_is_byte_equality_over_the_decoded_payload() {
+        use prost::Message as _;
+        let root = proxenos_mesh_cert::MeshRoot::generate().root_public_sec1();
+        let other = proxenos_mesh_cert::MeshRoot::generate().root_public_sec1();
+        let minted = proxenos_mesh_cert::encode_token(
+            &proxenos_mesh_cert::mint_voucher(
+                &proxenos_mesh_cert::VoucherIssuerKey::generate(),
+                proxenos_mesh_cert::RelayVoucherPayload {
+                    format_version: 0, // stamped by mint
+                    root_pub_sec1: root.clone(),
+                    tier: proxenos_mesh_cert::VOUCHER_TIER_PAID,
+                    issued_at_unix: 1_000,
+                    expires_at_unix: 2_000,
+                    issuer_key_id: vec![], // stamped by mint
+                },
+            )
+            .unwrap(),
+        );
+        // The same key in SEC1 COMPRESSED form: one point, other bytes — and
+        // another slot key, since agora hashes the bytes.
+        let mut compressed = vec![0x02 | (root[64] & 1)];
+        compressed.extend_from_slice(&root[1..33]);
+        let garbage_payload = proxenos_mesh_cert::encode_token(&proxenos_mesh_cert::RelayVoucher {
+            payload: vec![0xff; 4],
+            signature: vec![],
+        });
+        let cases: &[(&str, &[u8], bool, &str)] = &[
+            (&minted, &root, true, "a minted voucher for the pinned root"),
+            (
+                &minted,
+                &other,
+                false,
+                "another root: the root-switch cache",
+            ),
+            (&minted, &root[..64], false, "a truncated pinned root"),
+            (&minted, &[], false, "an empty pinned root"),
+            (
+                &unsigned_token(&root),
+                &root,
+                true,
+                "decode-only: an unsigned claim matches, and admits nothing",
+            ),
+            (
+                &unsigned_token(&compressed),
+                &root,
+                false,
+                "the compressed encoding",
+            ),
+            (
+                &unsigned_token(&[]),
+                &root,
+                false,
+                "a payload naming no root",
+            ),
+            ("", &root, false, "an empty token"),
+            ("not a voucher!", &root, false, "not base64url"),
+            ("AAAA", &root, false, "base64url, but no voucher container"),
+            (
+                &garbage_payload,
+                &root,
+                false,
+                "a container whose payload does not decode",
+            ),
+        ];
+        for (token, pinned, claims, what) in cases {
+            assert_eq!(voucher_claims_root(token, pinned), *claims, "{what}");
+        }
+        // The decoder is the tier badge's, so the badge and the screen can
+        // never read a different payload out of one token.
+        let decoded = decode_voucher_payload(&minted).expect("minted decodes");
+        assert_eq!(decoded.root_pub_sec1, root);
+        assert_eq!(
+            proxenos_mesh_cert::RelayVoucherPayload::decode(
+                proxenos_mesh_cert::decode_token(&minted)
+                    .unwrap()
+                    .payload
+                    .as_slice()
+            )
+            .unwrap(),
+            decoded
+        );
+    }
+
+    /// The table's property twin (in-module: the macOS test-binary budget).
+    mod root_screen_proptest {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(512))]
+
+            /// Over arbitrary byte strings — lengths around both SEC1 forms
+            /// included — a token claims exactly the root its payload names:
+            /// no prefix, length, hash or normalization slack either way.
+            #[test]
+            fn a_token_claims_exactly_its_payload_root(
+                named in proptest::collection::vec(any::<u8>(), 0..80),
+                pinned in proptest::collection::vec(any::<u8>(), 0..80),
+            ) {
+                let token = unsigned_token(&named);
+                prop_assert!(voucher_claims_root(&token, &named));
+                prop_assert_eq!(voucher_claims_root(&token, &pinned), named == pinned);
+            }
+
+            /// No string makes the screen panic, and none that fails to decode
+            /// claims anything.
+            #[test]
+            fn an_arbitrary_token_never_panics_and_claims_only_by_decoding(
+                token in ".{0,400}",
+                pinned in proptest::collection::vec(any::<u8>(), 0..80),
+            ) {
+                let claims = voucher_claims_root(&token, &pinned);
+                if decode_voucher_payload(&token).is_none() {
+                    prop_assert!(!claims);
+                }
+            }
+        }
     }
 }

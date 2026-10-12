@@ -130,6 +130,9 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // `MeshSupervisor::start`, and a seat that restarted with a valid
         // voucher must not spend a managed-relay deny waiting for the task's
         // first pass. An unreadable/absent cache is simply no credential.
+        // Read raw: `start` screens it against the pinned root it reads from
+        // `root_pub_path` above, override included, and drops one for another
+        // root (R4b, `docs/future/0215`).
         relay_auth_token: crate::entitlement::read_cached_voucher(&mesh_dir),
         managed_relay_suffixes: entitlement.managed_suffixes,
         // Wired by main beside the events sender: the channel's other half is
@@ -298,6 +301,24 @@ mod tests {
             fleet_view_poll_secs: None,
             entitlement: None,
         }
+    }
+
+    /// R4b (`docs/future/0215`): an overridden `root_pub_path` is the ONE
+    /// root path both screens read — `MeshSupervisor::start` reads it before
+    /// the first bind, and main hands the same `cfg.root_pub_path` to the
+    /// refresh task — while the cache is passed through raw for `start` to
+    /// judge.
+    #[test]
+    fn an_overridden_root_path_resolves_and_the_cache_passes_through_raw() {
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_dir = dir.path().join("mesh");
+        crate::entitlement::write_cached_voucher(&mesh_dir, "dG9rZW4").unwrap();
+        let elsewhere = dir.path().join("etc/root-pub.sec1");
+        let mut t = empty_table();
+        t.root_pub_path = Some(elsewhere.clone());
+        let cfg = config_from_file(t, dir.path()).unwrap();
+        assert_eq!(cfg.root_pub_path, elsewhere);
+        assert_eq!(cfg.relay_auth_token.as_deref(), Some("dG9rZW4"));
     }
 
     #[test]

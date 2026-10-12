@@ -228,7 +228,9 @@ pub struct MeshConfig {
     /// [`start`](MeshSupervisor::start) so the very first bind already
     /// carries it — otherwise every restart burns a managed-relay deny until
     /// the first refresh lands. `None` on every non-seat construction and on
-    /// a seat that has never fetched one.
+    /// a seat that has never fetched one. [`start`](MeshSupervisor::start)
+    /// drops it unless it names the pinned root
+    /// ([`voucher_claims_root`](crate::endpoint::voucher_claims_root)).
     pub relay_auth_token: Option<String>,
     /// Host suffixes naming Proxenos-managed relays
     /// (`[mesh.entitlement] managed_suffixes`). The voucher attaches to these
@@ -1756,10 +1758,7 @@ impl SupervisorCore {
     /// and deliberately does not pretend to: an unreadable token simply
     /// reports no tier. Nothing branches on this but the badge.
     fn decoded_voucher(&self) -> Option<proxenos_mesh_cert::RelayVoucherPayload> {
-        use prost::Message as _;
-        let token = self.relay_auth.as_deref()?;
-        let voucher = proxenos_mesh_cert::decode_token(token).ok()?;
-        proxenos_mesh_cert::RelayVoucherPayload::decode(voucher.payload.as_slice()).ok()
+        crate::endpoint::decode_voucher_payload(self.relay_auth.as_deref()?)
     }
 
     /// Whether `url` is a Proxenos-managed relay — SUFFIX membership alone,
@@ -4383,7 +4382,8 @@ impl MeshSupervisor {
     /// Bring the mesh endpoint up:
     ///
     /// 1. load/create the transport key (0600 custody — see `keyfile`);
-    /// 2. read the pinned root public key (REQUIRED);
+    /// 2. read the pinned root public key (REQUIRED), and keep the cached
+    ///    relay voucher only if it names that root;
     /// 3. attempt the initial snapshot install — BEFORE bind since
     ///    byzantion/5.3, so the bind posture derives from the installed
     ///    ceiling (absent/invalid file = the deny-all empty-set boot posture
@@ -4434,6 +4434,28 @@ impl MeshSupervisor {
             path: cfg.root_pub_path.display().to_string(),
             source: e,
         })?;
+        // R4b (`docs/future/0215`): the cached voucher rides the first bind
+        // only if it names THIS root. After a root switch that kept the
+        // endpoint key, the old root's voucher is still genuine: the relay
+        // would seat the connection in the OLD root's slot and admit it (the
+        // seat is a member there, same key), nothing would be gated, so no
+        // refresh could reach the live relay actor — and the new root's slot,
+        // the only one this seat's coordinator fetch resolves, would never be
+        // created. Screened against the bytes just read, which ARE the fetch's
+        // authority claim and the install gate's anchor; no second read. A
+        // dropped token is simply no credential: the managed relay denies,
+        // and H7 plus the daemon's refresh bring this root's voucher.
+        let relay_auth_token = cfg.relay_auth_token.take().filter(|token| {
+            let for_this_root = crate::endpoint::voucher_claims_root(token, &root_pub);
+            if !for_this_root {
+                tracing::warn!(
+                    target: "mesh",
+                    "the cached relay voucher is not for this mesh's root; \
+                     the first bind will not present it"
+                );
+            }
+            for_this_root
+        });
         if cfg.policy == VerifierPolicy::AllowDevSoftware {
             tracing::warn!(
                 target: "mesh",
@@ -4565,9 +4587,10 @@ impl MeshSupervisor {
                 cfg.lan_discovery,
                 // byzantion/10.5a: the cached voucher rides the FIRST bind, so
                 // a restart does not spend a managed-relay deny waiting for
-                // the refresh task's first pass.
+                // the refresh task's first pass — once screened to this root
+                // (R4b, above).
                 crate::endpoint::RelayAuth {
-                    token: cfg.relay_auth_token.as_deref(),
+                    token: relay_auth_token.as_deref(),
                     managed_suffixes: &cfg.managed_relay_suffixes,
                 },
             )
@@ -4597,8 +4620,8 @@ impl MeshSupervisor {
             relay_ops,
             relay_transport_bound,
             relay_map_belief,
-            relay_auth: cfg.relay_auth_token.clone(),
-            relay_auth_bound: cfg.relay_auth_token,
+            relay_auth: relay_auth_token.clone(),
+            relay_auth_bound: relay_auth_token,
             last_rebind_at: 0,
             managed_suffixes: cfg.managed_relay_suffixes,
             relay_health: HashMap::new(),
@@ -7533,6 +7556,81 @@ mod tests {
         let h = &sup.core.relay_health[&managed];
         assert_eq!(h.tier, 0);
         assert!(h.tier_expiry.is_empty());
+    }
+
+    /// R4b (`docs/future/0215`): `start` keeps the cached voucher only when it
+    /// names the pinned root. Another root's — the cache a root switch leaves
+    /// behind — and one that does not decode seed neither the live credential
+    /// nor `relay_auth_bound`, the record of what the first bind presented
+    /// (the same value feeds the bind; the agora twin pins the wire).
+    #[tokio::test]
+    async fn start_seeds_a_cached_voucher_only_for_the_pinned_root() {
+        let root = MeshRoot::generate();
+        let issuer = proxenos_mesh_cert::VoucherIssuerKey::generate();
+        let mint_for = |r: &MeshRoot| {
+            proxenos_mesh_cert::encode_token(
+                &proxenos_mesh_cert::mint_voucher(
+                    &issuer,
+                    proxenos_mesh_cert::RelayVoucherPayload {
+                        format_version: 0, // stamped by mint
+                        root_pub_sec1: r.root_public_sec1(),
+                        tier: proxenos_mesh_cert::VOUCHER_TIER_PAID,
+                        issued_at_unix: 1_000,
+                        expires_at_unix: 2_000,
+                        issuer_key_id: vec![], // stamped by mint
+                    },
+                )
+                .unwrap(),
+            )
+        };
+        let ours = mint_for(&root);
+        let cases = [
+            (
+                Some(ours.clone()),
+                Some(ours),
+                "the pinned root's voucher rides",
+            ),
+            (
+                Some(mint_for(&MeshRoot::generate())),
+                None,
+                "another root's voucher (a root switch) never rides",
+            ),
+            (
+                Some("not-a-voucher".to_string()),
+                None,
+                "an undecodable cache claims no root",
+            ),
+            (None, None, "no cache, no credential"),
+        ];
+        for (cached, kept, what) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let paths = Paths {
+                root_pub: dir.path().join("root-pub.sec1"),
+                snapshot: dir.path().join("absent.bin"),
+                key: dir.path().join("mesh/transport.key"),
+            };
+            std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+            let mut cfg = config(&paths, inert_keepalive(), vec![]);
+            cfg.relay_auth_token = cached;
+            let sup = MeshSupervisor::start(cfg).await.unwrap();
+            assert_eq!(sup.core.relay_auth, kept, "{what}");
+            assert_eq!(sup.core.relay_auth_bound, kept, "{what} (bound)");
+        }
+
+        // The screen runs AFTER the root read: an unreadable pinned root still
+        // fails startup with the ordinary error, cached voucher or not.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root_pub: dir.path().join("missing-root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_auth_token = Some(mint_for(&root));
+        assert!(matches!(
+            MeshSupervisor::start(cfg).await,
+            Err(MeshStartError::RootPub { .. })
+        ));
     }
 
     /// H7 (byzantion/10.5a): an entitlement deny forces ONE immediate refetch
