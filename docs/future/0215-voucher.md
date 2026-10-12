@@ -1,9 +1,12 @@
 # future/0215 — Stale relay voucher
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** R4b
+> **Resolved:** release-readiness/R4b (2026-10-11) — `MeshSupervisor::start` judges the cached
+> voucher once against the pinned root and presents it only if it names that root; the daemon
+> removes a cache it did not present. PR #585; see the close at the end.
 
 Owner: release-readiness R4b, a separate daemon fix alongside R4, authorized
 2026-10-11. This is a scheduled track item, not an additional cutover or
@@ -75,3 +78,58 @@ No token contents in logs; no daemon restart or root deletion as recovery.
 
 Reversible code change; no migration or root-key destruction. Until it
 ships, the operator must keep the documented cache clear on root switches.
+
+## release-readiness/R4b (2026-10-11): resolved
+
+**Shipped (PR #585).** `MeshSupervisor::start` judges the cached voucher ONCE,
+against the root bytes it pinned (`proxenos_mesh::CachedVoucher::of`:
+decode-only byte equality of the payload's root; Absent / Kept / OtherRoot /
+Undecodable). Only `Kept` rides the first bind and seeds `relay_auth`. The
+daemon acts on that verdict (`MeshSupervisor::cached_voucher`) in
+`entitlement::settle_cached_voucher`, removing a cache that was not presented
+with one WARN naming the reason, and its refresh task fetches for the root the
+supervisor pinned (`MeshSupervisor::root_pub`), never a second read.
+
+**Policies.** A matching cache is presented and kept, and works with the
+issuer offline (the relay verifies offline). Another root's: not presented,
+removed. An undecodable one: not presented, removed — the operator's ruling
+(2026-10-11), reaffirmed the same night when the PR's review asked to keep it.
+A failed removal warns and presents nothing; every start judges again. An
+unreadable pinned root still fails startup with `MeshStartError::RootPub`. An
+overridden `root_pub_path` is the one path `start` reads. Expiry is not
+screened; the live `RelayAuthClient::set` path, reconnects and rebind triggers
+are unchanged. The root-switch runbooks keep their manual clear (W2/W3,
+rollback, older binaries).
+
+**Deviation.** The contract's "reuse existing decoding, cache removal and
+refresh" holds, but the judgment moved from a daemon-side read into `start`,
+and the refresh task takes the supervisor's root instead of re-reading the
+file (the review's two-authorities finding). No wire field, config key or
+audit kind; the new public surface is `CachedVoucher` and
+`MeshSupervisor::{cached_voucher, root_pub}`.
+
+**Proofs.**
+- Repro on the unmodified code (`6b54b1c0`): the agora twin's discriminating
+  arm failed at its first assertion — the relay's first decision for the seat
+  was `allow` into the OLD root's slot.
+- CI on the accepted head `73eb312c` (every lane green): in the agora `coord`
+  binary, `a_root_switch_never_presents_the_old_roots_cached_voucher` (the
+  first bind is not admitted into the old slot; the new-root voucher admits
+  the seat into a new slot; the seat's coordinator fetch under the new root
+  binds it), `a_root_switch_with_an_immediate_refresh_reaches_the_new_slot`
+  and `a_matching_cached_voucher_rides_the_first_bind_with_the_issuer_offline`;
+  in proxenos-mesh, `start_seeds_a_cached_voucher_only_for_the_pinned_root`
+  (the root-read error included) and the `root_screen` table and proptests;
+  in proxd, `settling_follows_the_supervisors_verdict`,
+  `the_refresh_task_settles_the_cache_from_the_supervisors_verdict`,
+  `a_failed_removal_still_holds_nothing` and
+  `an_overridden_root_path_resolves_and_the_cache_passes_through_raw`.
+- Discrimination on `73eb312c` (panoptest `discriminate`, each `met` with
+  every selected test failing, files restored byte-identical): the guard
+  removed (`start` presents the cached token unfiltered) fails the twin's
+  discriminating arm and `start_seeds_…`; a verdict that is never `Kept` fails
+  the matching-cache twin, `start_seeds_…` and the `root_screen` table; a
+  daemon that never removes fails both settle tests; a supervisor that reports
+  a verdict other than the one it seeded with fails `start_seeds_…` and the
+  refresh-task settle test.
+
