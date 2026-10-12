@@ -107,9 +107,10 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
 
 ## Maintenance
 
-- **Re-sign within 30 days of the last ceremony, or the test mesh goes dark.**
-  Every ceremony re-mints every cert at +30 days, and a lapsed test mesh
-  harms nothing else. A certs-only ceremony looks like this:
+- **Re-sign before the certs lapse, or the test mesh goes dark.** Every
+  ceremony re-mints every cert: at +30 days from an iPad build before
+  `future/0130`'s 2026-10-11 change, +90 days from one after it. A lapsed
+  test mesh harms nothing else. A certs-only ceremony looks like this:
   ```sh
   mesh-root compose-request --installed <installed snapshot> \
     --existing <uuid> … --lan-only --grants-none --out request.json
@@ -122,8 +123,9 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
   `grant_set_installed` log line.
 - **Test grant ids carry a `test-` prefix.** `grant_use_ledger` is keyed by
   id, and a test id must never collide with a production one.
-- **The grant-set aging WARN fires on every fresh install.** It's by design:
-  the 30-day certs sit below half of the grant staleness ceiling.
+- **The grant-set aging WARN fires on every fresh install** while the certs
+  are 30-day ones: they sit below half of the grant staleness ceiling. With
+  90-day certs it fires from day 45 (`future/0116`).
 - **Don't open the Subscription pane on the iPad.** It binds to the device's
   root.
 

@@ -14,7 +14,7 @@ import Foundation
 /// Absorbs the M1.5 ProvisionFlow: epoch 1 is not a special path, just the
 /// fresh `{lastSignedEpoch: 0, members: []}` baseline.
 enum CeremonyEngine {
-    static let defaultValiditySeconds: UInt64 = 30 * 24 * 3600
+    static let defaultValiditySeconds: UInt64 = 90 * 24 * 3600
 
     struct Artifacts {
         /// The epoch this ceremony signed — `snapshot-<epoch>.bin` on export.
