@@ -17,10 +17,6 @@ import SwiftUI
 struct SubscriptionView: View {
     let rootExists: Bool
     @State private var store = SubscriptionStore()
-    /// The store clears its error only when the next action starts, so OK
-    /// hides the shown one here; a later failure is shown again because the
-    /// store passes through nil first.
-    @State private var dismissedError: String?
 
     var body: some View {
         Form {
@@ -115,18 +111,15 @@ struct SubscriptionView: View {
         }
         .sheet(
             isPresented: Binding(
-                get: { store.lastError != nil && store.lastError != dismissedError },
-                set: { if !$0 { dismissedError = store.lastError } })
+                get: { store.lastError != nil },
+                set: { if !$0 { store.dismissError() } })
         ) {
             if let message = store.lastError {
                 // The store keeps only the message, so no code is derived.
                 ErrorSheet(error: PresentedError(message: message)) {
-                    dismissedError = message
+                    store.dismissError()
                 }
             }
-        }
-        .onChange(of: store.lastError) { _, new in
-            if new == nil { dismissedError = nil }
         }
     }
 

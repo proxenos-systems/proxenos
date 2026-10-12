@@ -44,6 +44,12 @@ final class SubscriptionStore {
     private(set) var loadFailure: String?
     private(set) var status: String?
     private(set) var lastError: String?
+
+    /// The error sheet's OK: the shown error is cleared here, in the store,
+    /// so a later failure with the same message still shows.
+    func dismissError() {
+        lastError = nil
+    }
     private(set) var busy = false
 
     var client = EntitlementClient()
