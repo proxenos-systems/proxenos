@@ -120,33 +120,7 @@ ignore = [
     { id = "RUSTSEC-2025-0081", reason = "unic-char-property: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
     { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
     { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    # -- The gtk-rs GTK3 binding family is archived wholesale (one
-    #    announcement, ten advisories; unmaintained, no vulnerability).
-    #    Reached only through the app's `desktop` feature: Tauri v2's Linux
-    #    backend is structurally GTK3/webkit2gtk-4.1 (wry -> gtk 0.18), so no
-    #    version-req bump exists on our side. Entered the scanned graph at the
-    #    2026-08-07 [graph].all-features widening. Revisit: Tauri's Linux
-    #    backend moving off GTK3 (webkit2gtk-6/GTK4) — check at Tauri upgrades.
-    { id = "RUSTSEC-2024-0411", reason = "gdkwayland-sys: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0412", reason = "gdk: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0413", reason = "atk: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0414", reason = "gdkx11-sys: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0415", reason = "gtk: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0416", reason = "atk-sys: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0417", reason = "gdkx11: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0418", reason = "gdk-sys: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0419", reason = "gtk3-macros: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0420", reason = "gtk-sys: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained (no vulnerability); desktop-feature-only via gtk3-macros — rides the GTK3 family above. Revisit at Tauri upgrades (GTK4 move)." },
-    # -- quick-xml 0.37 in wayland-scanner: BUILD-dependency codegen parsing
-    #    the wayland-rs crates' own bundled protocol XML (trusted input, never
-    #    attacker-reachable); the fixed release (>=0.41) is outside
-    #    wayland-scanner's ^0.37 req, so no version-req bump exists on our
-    #    side. Desktop-feature-only (wayland-client <- gtk stack). Revisit:
-    #    wayland-rs releases moving to quick-xml >=0.41 (cargo-deny warns when
-    #    these ignores stop matching, so a fixed graph surfaces on its own).
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.37 quadratic dup-attr check; build-dep-only in wayland-scanner over trusted bundled protocol XML; fix (>=0.41) outside ^0.37. Revisit at wayland-rs/Tauri upgrades." },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.37 NsReader allocation DoS; build-dep-only in wayland-scanner over trusted bundled protocol XML; fix (>=0.41) outside ^0.37. Revisit at wayland-rs/Tauri upgrades." },
     # -- rsa 0.9 (Marvin) entered the shipped graph with gortyn/3.1's
     #    proxenos-ssh-agent-broker (ssh-key's `rsa` feature). The advisory is a
     #    timing side channel in PRIVATE-KEY operations (decryption, signing);
