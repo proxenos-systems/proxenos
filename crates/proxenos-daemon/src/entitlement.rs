@@ -380,13 +380,6 @@ pub async fn refresh_task<F, Fut>(
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Option<Posture>>,
 {
-    let client = match voucher_client() {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!(target: "mesh", error = %e, "entitlement client unavailable; no voucher refresh");
-            return;
-        }
-    };
     // Whether this seat is currently PRESENTING a voucher — seeded from the
     // cache, because a restart into a lapsed subscription is still a seat
     // holding a credential. Its only job is to make the held→refused edge
@@ -394,7 +387,16 @@ pub async fn refresh_task<F, Fut>(
     // must see, and the settled unpaid state after it must stay silent. A plain
     // `bool` rather than a named state type — two states, one reader. A cache
     // for another root is not held: the supervisor never presented it.
+    // Screened BEFORE the client build, so a seat whose client cannot be
+    // built still drops another root's cache.
     let mut voucher_held = screen_cached_voucher(&mesh_dir, &root_pub_sec1);
+    let client = match voucher_client() {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(target: "mesh", error = %e, "entitlement client unavailable; no voucher refresh");
+            return;
+        }
+    };
     // The immediate-first-pass idiom (reconcile_pools' shape): a seat that
     // just restarted with an expiring cached voucher should refresh now, not
     // in a day.
