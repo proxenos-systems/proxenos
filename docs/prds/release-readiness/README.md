@@ -848,8 +848,11 @@ verified at `106b22ac`:
   nothing" holds only for the headless `unlock` path; it does not survive
   the OS-prompt ruling, and the PRD states the trade explicitly.
   *Superseded 2026-10-12 by gortyn/phase-7 decision 15: the readiness
-  check is "a prompt program is reachable" (`pin_required`); there is no
-  `unlock` session, so no path verifies the PIN before `ready`.*
+  check is "a prompt the human can SEE" — a prompt program resolves AND a
+  live, unlocked, seat-bound graphical session (phase-7 decision 6:
+  `session_locked` when locked, else `pin_required`), checked before
+  `ready`; there is no `unlock` session, so no path verifies the PIN
+  before `ready`.*
 - **Helpers by kind,** beside the resolved proxd, never from `PATH`, an
   environment variable or a flag. On macOS the YubiKey rides the existing
   Swift `proxenos-approval` helper (no second Mac binary, per the ruling);

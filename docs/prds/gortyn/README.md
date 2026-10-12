@@ -272,7 +272,10 @@ PIV key in slot 9c (P-256, PIN ALWAYS + touch ALWAYS) signs the same
 approval request, spends the same phone-signed allowance and writes the same
 rows. No new audit kind (60), IPC tag, grant format or denial reason: the
 appends are a factor kind (`yubikey_piv`), a policy (`pin_touch`), six
-`factor_failure` strings and enrollment format 2 for non-Mac kinds. PIN
+`factor_failure` strings, two enrollment-rejection strings, enrollment
+format 2 for non-Mac kinds, and ONE launch-default config key
+`[approval].prefer_factor` (permanent; blocks a rollback below `0.30.0`).
+PIN
 entry is the OS prompt per platform (macOS: CryptoTokenKit's own dialog
 through the existing Swift helper; Linux desktops: askpass + a
 `notify-send` banner from the new `proxenos-factor` helper; headless Linux:

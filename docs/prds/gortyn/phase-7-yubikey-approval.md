@@ -11,7 +11,9 @@
 > The operator ruled on Q1-b, Q2 and Q4–Q14 on 2026-10-12 (§Rulings; the
 > defaults stand except Q10, rejected, and Q13, which replaced the draft's
 > token-first order); Q1 and Q3 were settled by the release-readiness PRD
-> on 2026-10-05.
+> on 2026-10-05. Order of events: rulings (done) → this PR's review rounds
+> (done) → merge → the Fable design review to CLEAR (§Session plan wave 1,
+> before any append) → 7.0.
 >
 > **Read with:** the gortyn/phase-6 PRD
 > ([phase-6-touch-approval.md](phase-6-touch-approval.md)) whose seams this
@@ -33,8 +35,10 @@ shipped: a YubiKey PIV key in slot 9c (P-256, PIN ALWAYS + touch ALWAYS)
 signs proxd's existing approval request, spends the same phone-signed
 allowance, and writes the same rows. No new wire format, audit kind, IPC
 tag, grant format or denial reason: the appended values are a factor kind,
-a factor policy and six factor-failure strings, plus a second enrollment
-file format for non-Mac kinds.
+a factor policy, six factor-failure strings and two enrollment-rejection
+strings, plus a second enrollment file format for non-Mac kinds and ONE
+launch-default config key, `[approval].prefer_factor` (permanent; it
+blocks a rollback below `0.30.0`, §Risks).
 
 What ships: a Linux helper binary `proxenos-factor` (PC/SC), a `yubikey_piv`
 mode in the Mac's Swift helper `proxenos-approval` (CryptoTokenKit, the
@@ -244,8 +248,23 @@ brackets; the new questions this session raised are in §Rulings.
      ACTIVE, SEAT-BOUND graphical session for the uid (`Type=x11|wayland`,
      `Remote=no`, `State=active`, read through the `loginctl` CLI; an SSH
      login is a seatless session and never satisfies this), that session's
-     `LockedHint` is `no`, AND the display socket named by
-     `DISPLAY`/`WAYLAND_DISPLAY` connects — checked BEFORE `ready`:
+     `LockedHint` is `no`, AND the display socket connects — the socket
+     name taken from THAT session, never from the helper's own
+     environment: proxd spawns the helper with its own environment frozen
+     at service start (`runner.rs:187`, no refresh), which under lingering
+     predates any login and after a re-login names a stale socket. The
+     helper reads the session's `Leader` pid from `loginctl` and takes
+     `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR` and
+     `DBUS_SESSION_BUS_ADDRESS` from `/proc/<leader>/environ` (same uid),
+     per ask, never cached; the inherited values of those four names are
+     ignored; askpass and the banner (decision 9) run with the same four.
+     Fallback for an X11 session with no readable leader environ: the
+     session's `Display` property. ASSUMED until G10 measures it: the
+     session leader's environment carries those variables under GDM and
+     SDDM, and the Wayland socket lives under that `XDG_RUNTIME_DIR`.
+     Same state elsewhere: macOS draws CryptoTokenKit's dialog with no
+     display variable (unaffected); Windows is not in this phase. Checked
+     BEFORE `ready`:
      `LockedHint=yes` → `session_locked` (the existing value, as the Mac
      helper's first check today); no such session, or no program →
      `pin_required`. (The Mac helper's reused first check
@@ -452,7 +471,9 @@ or the kill. No `unsafe` (the allow-list stays the four crates).
 **Swift, `macos/proxenos-approval/main.swift`:** `sign --kind yubikey_piv
 <file>` and `enroll --kind yubikey_piv <dir> [--replace] --attestation
 <der>`: `SecItemCopyMatching` with `kSecAttrTokenID` for the slot's key,
-`SecKeyCreateSignature` (the system PIN dialog), the DER → r‖s conversion;
+`SecKeyCreateSignature` (the system PIN dialog), the DER → LOW-S r‖s
+conversion (the same normalization as the Linux helper, decision 1: "the
+helper normalizes regardless"; P7-14 gains a high-S vector arm);
 the same readiness contract, with today's session-lock / no-GUI-session
 check FIRST (`main.swift:191-196`, `session_locked`, reused unchanged:
 the CryptoTokenKit dialog cannot draw on a locked or absent session, and
@@ -655,13 +676,17 @@ either way.
   proxd on odin's GUI session; which prompter shows a 2,048-byte line in
   full (`maxSheetBytes`). AND what logind reports to that user service
   (`loginctl list-sessions` / `show-session` for the uid: `Type`,
-  `Remote`, `State`, `LockedHint`) and whether the display socket
-  connects, measured in FIVE states: logged in and unlocked; locked;
-  logged out; the lingering user service before any login; and each of
-  those with an SSH session of the same uid open. The check in decision 6
-  is pinned to these readings, not assumed; a state logind cannot
-  distinguish returns the check's shape to the operator (gates 7.2b's
-  P7-13, not the vocabulary).
+  `Remote`, `State`, `LockedHint`, `Leader`), what the session leader's
+  `/proc/<pid>/environ` carries (`DISPLAY`, `WAYLAND_DISPLAY`,
+  `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`) versus what the user
+  service inherited, and whether the socket the LEADER names connects,
+  measured in FIVE states: logged in and unlocked; locked; logged out; the
+  lingering user service before any login; and each of those with an SSH
+  session of the same uid open; plus a logout → re-login with the service
+  left running (the stale-socket case). The check in decision 6 is pinned
+  to these readings, not assumed; a state logind cannot distinguish, or a
+  leader environ without the four names, returns the check's shape to the
+  operator (gates 7.2b's P7-13, not the vocabulary).
 - **G11 — Windows KSP** (Q4): `NCryptSignHash` ECDSA_P256 over
   a caller digest through the Microsoft Smart Card KSP; the successor
   phase, on mjolnir.
@@ -726,18 +751,22 @@ the pinning test proved to discriminate). Numbering follows the milestones.
 **7.2b — prompts, packaging**
 - **P7-11 askpass / pinentry discovery** in the stated order; the prompt
   text is the sheet line; no program → `pin_required` before `ready`.
-- **P7-12 The banner.** `notify-send` with the sheet line; failure to post
-  is a WARN, never a refusal.
+- **P7-12 The banner.** `notify-send` with the sheet line, on the session
+  leader's D-Bus address (decision 6); failure to post is a WARN, never a
+  refusal.
 - **P7-13 No prompt in reach.** The live-session check before `ready`:
   a prompt binary PRESENT but no active seat-bound graphical session
   (`Type=x11|wayland`, `Remote=no`) or no display socket →
   `pin_required`; such a session with `LockedHint=yes` →
-  `session_locked`; nothing spent, the row carries it. Pinned by a test
-  with the binary on PATH and no graphical session (the odin "logged out"
-  arm's shape), one with a locked graphical session, BOTH repeated with an
-  SSH session of the same uid present (seatless, must not count), and a
-  fake-helper test for the
-  before-`ready` placement.
+  `session_locked`; nothing spent, the row carries it. The display and
+  D-Bus names come from the session leader's environ (decision 6), never
+  from the helper's inherited environment. Pinned by a test with the
+  binary on PATH and no graphical session (the odin "logged out" arm's
+  shape), one with a locked graphical session, BOTH repeated with an SSH
+  session of the same uid present (seatless, must not count), one where
+  the helper's inherited `DISPLAY`/`WAYLAND_DISPLAY` name a dead socket
+  while the leader's name a live one (must pass), and a fake-helper test
+  for the before-`ready` placement.
 - **P7-14 The Mac mode.** `--kind yubikey_piv` sign and enroll through
   CryptoTokenKit; the banner per G9; one binary, both kinds.
 - **P7-15 Packaging.** The Linux bundle and selfhost ship `proxenos-factor`;
@@ -1082,10 +1111,17 @@ tests at ~3:1). Bottom-up: 7.1 ~250–400 prod / ~500–800 test; 7.2a
 ~450–750 (+ Swift ~150–250; the `unlock` session's ~150/~350 removed by
 the Q10 ruling); 7.3 ~250–400 / ~1,000–1,600 (+ `prefer_factor`,
 ~50/~100); review fixes
-~13 %. **The figure this PRD carries: Rust ~1.2–1.95k production and
-~3.2–5.2k test, Swift ~150–250, scripts/CI ~100–200, docs ~800–1,200;
-~8–9 sessions in 5 waves** (§Session plan), plus the operator's hardware
-day and the 7.5 legs.
+~13 %. Bottom-up sum: Rust ~1.25–2.0k production, ~3.25–5.25k test.
+**The figure this PRD carries applies the over-run phase-6 carried for
+itself (`phase-6-touch-approval.md:5010-5012`: 2–3× its bottom-up, tests
+at ~3:1 — the multiplier is phase-6's own, ASSUMED to hold here until the
+7.0 close measures the APDU module) and the ~13 % review share
+(`phase-6-touch-approval.md:5007`, #414): Rust ~2.8–6.8k production and
+~7–18k test, Swift ~300–750, scripts/CI ~100–200, docs ~800–1,200; ~8–9
+sessions in 5 waves** (§Session plan; the session count comes from the
+milestone cuts, not from the line figure), plus the operator's hardware
+day and the 7.5 legs. The 7.0 spike's close re-derives this figure from
+the APDU module's measured size.
 
 ## References
 
