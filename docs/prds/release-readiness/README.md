@@ -158,8 +158,10 @@ source-only, and the tester notice says so.
 - **REL-6** The free relay tier is built (T8 — operator ruling 2026-10-05:
   a public-release gate).
 - **REL-7** gortyn/phase-7 is closed, and gortyn/phase-8 is closed at
-  gortyn/8.4, the key-holding Windows seat (operator ruling 2026-10-05; the
-  later Windows work is a successor phase, §T6).
+  gortyn/8.5 — the key-holding Windows seat, its build milestones 8.0–8.4
+  and the close at 8.5 (operator ruling 2026-10-05; the close milestone's
+  number confirmed 2026-10-12; the later Windows work is a successor
+  phase, §T6).
 - **REL-8** Proxenos Root is on the production App Store, or the operator
   descopes the store from the first public release in writing (T12).
 - **REL-9** Every Gate-RELEASE future in Appendix B is Resolved or carries an
@@ -179,7 +181,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
 | T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142, 0213 (the key-centred view); one tier vocabulary |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
-| T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
+| T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
 | T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
 | T8 | free relay tier | ADR 0028 amendment → its own PRD | RELEASE | L | 0188, 0189, 0190; RT2-03 first |
 | T9 | release-engineering | the follow-ups doc + this PRD, §T9 | RELEASE | ~7 sessions + OP | 0172, 0183, 0184; the follow-ups items |
@@ -201,7 +203,8 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **YubiKeys:** the operator has several 5-series keys. PIN entry should be
   an OS prompt that is consistent and can raise a notification (§T5).
 - **First public release carries** gortyn/phase-7 and gortyn/phase-8
-  through gortyn/8.4. gortyn/phase-8's entry gate amends from "the
+  through gortyn/8.4 (the close milestone is gortyn/8.5, confirmed
+  2026-10-12). gortyn/phase-8's entry gate amends from "the
   source-only posture ends (OV signing)" to "fleet source builds; ships in
   a tagged release only once signing exists".
 - **mjolnir is up and ready.** Notes saying its proxd is not running are
@@ -861,9 +864,12 @@ verified at `106b22ac`:
 ## T6 — windows-parity → gortyn/phase-8
 
 Its PRD is written at S0 (kickoff `.claude/kickoff-rr-phase8-prd.md`).
-**gortyn/phase-8 is gortyn/8.0–8.4 and closes there** — a phase moves `main`
-once, so the work after the first public release is a named successor phase,
-numbered when it is planned. The first public release carries:
+**gortyn/phase-8 is gortyn/8.0–8.4, closed by gortyn/8.5** (the code-complete
+security review of 8.1–8.4, the real-fleet leg, the minor bump; confirmed
+2026-10-12, its [PRD](../gortyn/phase-8-windows-fleet-ssh.md)) — a phase
+moves `main` once, so the work after the first public release is a named
+successor phase, numbered when it is planned. The first public release
+carries:
 - **gortyn/8.0** mjolnir: `cargo-nextest`, an interactive-session launch, the
   OpenSSH agent service; fold 0082 (a second local account is refused) and
   0154 (does `Instant` count sleep). (0132 is resolved by #541; its rebind of
@@ -876,8 +882,11 @@ numbered when it is planned. The first public release carries:
   --identity-agent` on Windows.
 - **gortyn/8.4** the :22 carve-out: Windows host-key and known_hosts defaults, a
   loopback-sshd runbook, the exposure scanner.
-- **The successor phase, after the first release** (the planning
-  design's gortyn/8.5–8.7): the HCS agent door (HvSocket on the guest's port
+- **gortyn/8.5** the close: the security review of 8.1–8.4, L3 on the real
+  fleet (mjolnir's records ride the first grant signing after 8.2/8.4 —
+  none at W3, ruled 2026-10-12), the minor bump.
+- **The successor phase, after the first release** (the original design's
+  "8.5–8.7", now the unnumbered successor phase): the HCS agent door (HvSocket on the guest's port
   52007; fold 0090), lifting the `.mesh` refusal, and Windows factors (YubiKey
   through the Smart Card KSP; Windows Hello only after an H0 spike), each
   with its own security review.
@@ -1194,7 +1203,7 @@ check. It can follow W3; that does not release the beta gate early.
 | **1** (dispatch by prerequisites) | R1 ios-ring · R3 ring-kit · R4 reroot · T3 ux-phone pass 1 · F2 app session · T9a action pins · F1 investigation | W1; wording and 0093 default-set rulings; reserve hardware/network windows |
 | **2** | R2 ios-store · gortyn/7.0 spike → gortyn/7.1 vocabulary (its phone-copy commit after T3 merges) · gortyn/8.0 → gortyn/8.1 · T4 ux-desktop × 2 · T7 (a) + (b) · F1 repro · F3 · T9b tooling · T9 advisories | reserved hardware/network windows; W2 |
 | **3** | gortyn/7.2a → gortyn/7.2b · gortyn/8.2 + gortyn/8.4 · T7 (c) + (d) · T9 reproducibility · T9 RFC1918 lint · the T8 PRD session · T9 SMAppService | W3; R5 merges after it |
-| **4** | gortyn/7.3 → the gortyn/phase-7 security review → gortyn/7.4 → gortyn/7.5 · gortyn/8.3 → the gortyn/phase-8 review (gortyn/8.1–8.4) · R6 · T3 pass 2 + T4's symbolon vectors · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the gortyn/7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
+| **4** | gortyn/7.3 → the gortyn/phase-7 security review → gortyn/7.4 → gortyn/7.5 · gortyn/8.3 → the gortyn/phase-8 review (gortyn/8.1–8.4) → gortyn/8.5 (L3 + close, after the records' signing) · R6 · T3 pass 2 + T4's symbolon vectors · T9 daemon hygiene · T10 · T12 preparation · the T8 build begins (RT2-03 first; it gates the release, so it runs to completion before REL-6) | the gortyn/7.5 legs; mjolnir's live leg; the external-TestFlight decision once the patent and trademark are filed |
 | **5** (after the first release) | the gortyn/phase-8 successor: the HCS door · the `.mesh` lift · Windows YubiKey · the H0 spike → Windows Hello · their security review | mjolnir, attended, for the factor touches |
 
 **File-overlap watch.**
