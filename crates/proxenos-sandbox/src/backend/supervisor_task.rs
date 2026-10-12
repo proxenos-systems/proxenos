@@ -163,7 +163,7 @@ pub(super) fn spawn_with_stop<F, Fut>(
 ) -> tokio::task::JoinHandle<()>
 where
     F: FnMut(i32, PathBuf, SandboxId) -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = StopEvidence> + Send,
+    Fut: std::future::Future<Output: Into<WallClockAttempt>> + Send,
 {
     tokio::spawn(async move {
         run(ctx, stop, backoff).await;
@@ -173,7 +173,7 @@ where
 async fn run<F, Fut>(ctx: SupervisorContext, mut stop: F, backoff: fn(u32) -> Duration)
 where
     F: FnMut(i32, PathBuf, SandboxId) -> Fut,
-    Fut: std::future::Future<Output = StopEvidence>,
+    Fut: std::future::Future<Output: Into<WallClockAttempt>>,
 {
     // Destructure to move `pidfd` separately into AsyncFd; the
     // remaining fields rebuild a borrow-friendly cleanup context
@@ -228,6 +228,9 @@ where
     // throughout, so a death in between is recorded by the exit arm.
     let mut deadline = tokio::time::Instant::now() + wall_time;
     let mut failed_attempts: u32 = 0;
+    // A failed attempt that DELIVERED a signal: the hint the exit arm reads
+    // (the destroy hint's own test — a kill call that returned Ok).
+    let mut wall_clock_signalled = false;
     loop {
         // `biased`: when the init has died AND the deadline has passed, the
         // exit wins — its OOM sample is the evidence, and a stop would only
@@ -264,20 +267,21 @@ where
         tracing::info!(sandbox_id = %sandbox_id, init_pid, outcome = outcome_str, "supervisor: wait outcome");
         match outcome {
             WaitOutcome::Exited => {
-                handle_exited(&cleanup, evidence, failed_attempts > 0).await;
+                handle_exited(&cleanup, evidence, wall_clock_signalled).await;
                 return;
             }
             WaitOutcome::WallClock => match handle_wall_clock(&cleanup, &mut stop).await {
                 Enforcement::Closed => return,
-                Enforcement::Unconfirmed(stop_evidence) => {
+                Enforcement::Unconfirmed(attempt) => {
                     failed_attempts = failed_attempts.saturating_add(1);
+                    wall_clock_signalled |= attempt.signalled();
                     let retry_in = backoff(failed_attempts);
                     tracing::warn!(
                         sandbox_id = %sandbox_id,
                         init_pid,
                         attempt = failed_attempts,
                         retry_in_secs = retry_in.as_secs(),
-                        evidence = ?stop_evidence,
+                        attempt = ?attempt,
                         "supervisor: wall-clock stop unconfirmed; the sandbox stays ACTIVE with \
                          its entry, observer and egress policy — retrying (future/0118)"
                     );
@@ -294,8 +298,35 @@ enum Enforcement {
     /// `WallClockExceeded`, or `destroy()` already owned it.
     Closed,
     /// The stop was not observed: NOTHING was recorded or released. Carries
-    /// the evidence for the WARN.
-    Unconfirmed(StopEvidence),
+    /// the attempt for the WARN and the exit arm's hint.
+    Unconfirmed(WallClockAttempt),
+}
+
+/// What one wall-clock stop did: the shared [`StopEvidence`] plus whether its
+/// SIGTERM call returned Ok, which `StopEvidence` (destroy's type) does not
+/// carry. A bare `StopEvidence` (the tests' injected stops) sent no SIGTERM.
+#[derive(Debug)]
+pub(super) struct WallClockAttempt {
+    pub(super) sigterm_sent: bool,
+    pub(super) evidence: StopEvidence,
+}
+
+impl From<StopEvidence> for WallClockAttempt {
+    fn from(evidence: StopEvidence) -> Self {
+        Self {
+            sigterm_sent: false,
+            evidence,
+        }
+    }
+}
+
+impl WallClockAttempt {
+    /// A signal reached the sandbox: the SIGTERM call or the kill returned
+    /// Ok (the `destroy_signalled` test). An attempt that addressed nothing,
+    /// or whose calls all failed, is not this exit's cause.
+    fn signalled(&self) -> bool {
+        self.sigterm_sent || matches!(self.evidence.kill, Some(Ok(())))
+    }
 }
 
 /// The first retry after an unconfirmed wall-clock stop, and the cap the
@@ -339,10 +370,11 @@ struct CleanupCtx {
 /// from graceful via the cgroup `memory.events` sample the caller
 /// took BEFORE this arm waits on the gate (future/0085).
 ///
-/// `wall_clock_attempted`: this task already tried, unconfirmed, to stop the
-/// sandbox for its wall clock (future/0118) — the exit observed now is that
-/// enforcement's, so it is recorded as `WallClockExceeded`.
-async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence, wall_clock_attempted: bool) {
+/// `wall_clock_signalled`: an unconfirmed wall-clock attempt of this task
+/// DELIVERED a signal (future/0118, #607 R3) — the exit observed now is that
+/// enforcement's, so it is recorded as `WallClockExceeded`. Attempts that
+/// delivered nothing leave the reason to the destroy hint or `Graceful`.
+async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence, wall_clock_signalled: bool) {
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
         // destroy() owns the cleanup + audit.
@@ -357,7 +389,7 @@ async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence, wall_clock_attem
     // entrypoint's control channel.
     let reason = if matches!(evidence, OomEvidence::Observed(n) if n > 0) {
         TerminationReason::MemoryLimitExceeded
-    } else if wall_clock_attempted {
+    } else if wall_clock_signalled {
         TerminationReason::WallClockExceeded
     } else if ctx.gate.destroy_signalled.load(Ordering::Acquire) {
         TerminationReason::Killed { signal: 9 }
@@ -423,16 +455,18 @@ fn remove_container_state_once_dead(ctx: &CleanupCtx) {
 async fn handle_wall_clock<F, Fut>(ctx: &CleanupCtx, stop: &mut F) -> Enforcement
 where
     F: FnMut(i32, PathBuf, SandboxId) -> Fut,
-    Fut: std::future::Future<Output = StopEvidence>,
+    Fut: std::future::Future<Output: Into<WallClockAttempt>>,
 {
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
         return Enforcement::Closed;
     }
 
-    let evidence = stop(ctx.init_pid, ctx.container_root.clone(), ctx.sandbox_id).await;
-    if evidence.init_dead != Ok(true) {
-        return Enforcement::Unconfirmed(evidence);
+    let attempt: WallClockAttempt = stop(ctx.init_pid, ctx.container_root.clone(), ctx.sandbox_id)
+        .await
+        .into();
+    if attempt.evidence.init_dead != Ok(true) {
+        return Enforcement::Unconfirmed(attempt);
     }
 
     // The stop deleted the libcontainer state when it could load it; the
@@ -453,25 +487,38 @@ pub(super) async fn wall_clock_stop(
     init_pid: i32,
     container_root: PathBuf,
     sandbox_id: SandboxId,
-) -> StopEvidence {
-    let sigterm_sent = Container::load(container_root.clone()).is_ok_and(|mut container| {
-        container
-            .kill(
-                libcontainer::signal::Signal::try_from("SIGTERM")
-                    .expect("SIGTERM is a valid signal name"),
-                true,
-            )
-            .is_ok()
-    });
-    // The grace exists for the SIGTERM handler, so it runs only when one was
-    // sent: an attempt holds the gate, and a state-absent sandbox retried at
-    // the cap must not spend 5 s of it waiting for nothing. Its own result
-    // decides nothing either way: the observation below does.
-    if sigterm_sent {
+) -> WallClockAttempt {
+    // `None`: no state, so no SIGTERM was attempted. `Some(Err)`: attempted,
+    // and libcontainer's kill can fail after signalling some of the cgroup
+    // (it stops at the first non-ESRCH error), so the handler may still be
+    // running.
+    let sigterm = Container::load(container_root.clone())
+        .ok()
+        .map(|mut container| {
+            container
+                .kill(
+                    libcontainer::signal::Signal::try_from("SIGTERM")
+                        .expect("SIGTERM is a valid signal name"),
+                    true,
+                )
+                .is_ok()
+        });
+    // The grace exists for the SIGTERM handler, so it runs whenever one was
+    // attempted: an attempt holds the gate, and a state-absent sandbox
+    // retried at the cap must not spend 5 s of it waiting for nothing. Its own
+    // result decides nothing either way: the observation below does.
+    if sigterm.is_some() {
         let _ = wait_for_death(init_pid, WALL_CLOCK_GRACE).await;
     }
-    super::native_linux::NativeLinuxBackend::stop_container(init_pid, container_root, sandbox_id)
-        .await
+    WallClockAttempt {
+        sigterm_sent: sigterm == Some(true),
+        evidence: super::native_linux::NativeLinuxBackend::stop_container(
+            init_pid,
+            container_root,
+            sandbox_id,
+        )
+        .await,
+    }
 }
 
 /// Persist the termination reason, unregister the PID, emit the

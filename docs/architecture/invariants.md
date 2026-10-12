@@ -1251,7 +1251,12 @@ See also `docs/architecture/sandboxing.md`,
   it, so `kill: Err` + a dead init is Dead) ⇒ NOTHING recorded: no ownership stored, no
   host teardown, no libcontainer delete; the row stays ACTIVE with its active
   entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
-  `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). The
+  `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). A
+  terminal-row write that fails AFTER an observed stop is not Unconfirmed: the
+  sandbox is stopped and released, so the error says so ("stopped but its
+  terminal row could not be written"; one ERROR), the row stays ACTIVE until
+  the next start's reconcile orphans it, and a retry cannot close it
+  (`future/0238`; native Linux and Firecracker). The
   other three backends consult their stop the same way (Windows `shutdown_uvm`,
   macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an error from
   the stop observation claims nothing and leaves the entry, the supervisor and
@@ -1290,8 +1295,12 @@ See also `docs/architecture/sandboxing.md`,
   logs one WARN (id, pid, attempt, next delay, evidence), releases the gate and
   retries after 10 s, doubling to a 300 s cap, without limit until a death is
   observed or `destroy()` claims; each attempt holds the gate for at most 10 s.
-  An exit the pidfd observes after an attempt records `WallClockExceeded` (OOM
-  evidence still first; the attempt outranks the destroy hint). A `destroy()`
+  An exit the pidfd observes after an attempt that delivered a signal (a
+  SIGTERM, or a kill call that returned Ok — the destroy hint's own test)
+  records `WallClockExceeded` (OOM evidence still first; it outranks the destroy
+  hint); attempts that delivered nothing leave the reason to the destroy hint or
+  `Graceful`. The SIGTERM's 5 s grace runs only when one was attempted (the
+  libcontainer state loaded). A `destroy()`
   between attempts owns the row as above and the supervisor's later observation
   is the silent loser: one terminal writer throughout. Two residuals stay Open in
   `future/0118`: the pidfd arm treats an `AsyncFd::readable` error as an exit

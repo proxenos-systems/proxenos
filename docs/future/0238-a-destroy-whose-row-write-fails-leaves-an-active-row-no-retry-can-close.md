@@ -1,0 +1,61 @@
+# future/0238 — A destroy whose row write fails leaves an ACTIVE row no retry can close
+
+> **Status:** Open
+> **Kind:** defect
+> **Severity:** low
+> **Blocking:** Nothing — a pre-existing shape (main `70f60f97`), filed from PR #607's review
+> (R1, release-readiness T7a, 2026-10-12). The sandbox is stopped and every host-side
+> resource released; only the row stays ACTIVE, and the next daemon start's reconcile orphans
+> it. The coordinator schedules it.
+> **Owner:** founder
+
+## What happens
+
+`destroy()` observes the init (or the Firecracker VMM) dead, claims the row
+(`destroy_owns_cleanup`), removes the active entry and releases the host-side
+state, and only THEN writes the terminal row. If that
+`mark_sandbox_terminated` write fails (a transient SQLite `BUSY` or I/O
+error), the sandbox is stopped and everything is released, but the row stays
+ACTIVE, with no `sandbox.destroyed`.
+
+A retried `destroy()` then finds no entry, takes the idempotent no-entry arm,
+and returns `Ok(())` with nothing written. The row stays ACTIVE until the next
+daemon start, whose `reconcile_at_startup` orphans it (`pid_dead`). The
+create rollback of future/0155 runs the same close, so it has the same shape.
+
+Pre-existing on main `70f60f97`:
+`crates/proxenos-sandbox/src/backend/native_linux.rs:1098-1109` (claim, then
+`teardown` removes the entry, then `mark_sandbox_terminated(...).await?`) and
+`crates/proxenos-sandbox/src/backend/firecracker.rs:1412-1454` (the entry is
+removed under the `active_vms` write lock, then
+`mark_sandbox_terminated(...).await?`). PR #607 moved that code into
+`close_with_stop` / `close_vm` without reordering it, then (#607 R1, Option B)
+made the failure say what it is. It now logs ERROR "stopped and released, but its
+terminal row write failed … a retried destroy will not close it" and returns
+`SandboxError::Backend("sandbox <id> is stopped but its terminal row could not
+be written …; the next daemon start's reconcile closes it")`, which reaches the
+wire as `internal` (`proxenos-kernel/src/dispatch/sandbox.rs`
+`sandbox_error_wire_code`).
+
+## The fix it wants (Option A)
+
+Keep the entry until the write lands. Claim, write the row, and only then tear
+down, unregister the pid and remove the directories. On a write failure,
+un-claim (`destroy_owns_cleanup = false`) and return `Err`, so a retry re-runs
+the observed close.
+
+Consequences to rule on:
+- **Reason attribution.** Un-claiming re-opens the supervisor's path. If its
+  pidfd observation reaches the gate before the retry, it writes the row
+  itself, as `Killed { 9 }` from the destroy hint (or OOM, or a wall-clock
+  signal), and appends `sandbox.unexpected_termination`, not the operator's
+  `sandbox.destroyed`. That is the future/0087 shape.
+- **A window.** The row reads terminated while the host-side state (listeners,
+  egress registration) is still up for one SQLite `UPDATE`.
+- **Normative text.** It reorders `destroy()`'s documented outcomes
+  (invariants.md, the future/0088 D2 paragraph).
+
+The remaining defect even with Option A: a retried `destroy()` on an
+entry-less ACTIVE row still returns `Ok(())` with no `sandbox.destroyed`. A
+candidate fix: the no-entry arm reads the row and returns `Err` while it is
+ACTIVE, instead of assuming that "no entry" means "closed".

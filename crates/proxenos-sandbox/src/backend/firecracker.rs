@@ -1496,9 +1496,25 @@ impl FirecrackerBackend {
         let _ = std::fs::remove_dir_all(&active.sandbox_dir);
 
         let when = OffsetDateTime::now_utc();
-        self.store
+        if let Err(e) = self
+            .store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
-            .await?;
+            .await
+        {
+            // As on the container tier: observed, released, and a retry finds
+            // no entry (future/0238); reconcile closes the row at next start.
+            tracing::error!(
+                sandbox_id = %sandbox_id,
+                error = %e,
+                "sandbox stopped and released, but its terminal row write failed; the row \
+                 stays ACTIVE until the next daemon start's reconcile orphans it — a retried \
+                 destroy will not close it (future/0238)"
+            );
+            return Err(SandboxError::Backend(format!(
+                "sandbox {sandbox_id} is stopped but its terminal row could not be written \
+                 ({e}); the next daemon start's reconcile closes it"
+            )));
+        }
         Ok(true)
     }
 
