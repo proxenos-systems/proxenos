@@ -1,0 +1,97 @@
+# The BETA ring's entitlement service (release-readiness R3): a second compose
+# project beside production on the same host. Copy it, do not run it from the
+# checkout. `compose.yaml` beside this file explains every choice below that
+# the two share; this header covers only what differs. The ordered stand-up is
+# `docs/beta/operator-runbook.md`.
+#
+# EVERY command names the project AND this file:
+#
+#   docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml …
+#
+# Production's service is `entitlementd`; this one is `entitlementd-beta`. A
+# `comp add` typed from production's directory without these flags names a
+# service that does not exist there and fails, instead of writing a beta
+# tester into the PRODUCTION database.
+#
+# A ring is {issuer key, entitlementd, relay set, app build}: this service gets
+# its OWN issuer key, and only the beta relay pins its public half, so a beta
+# voucher cannot verify on a production relay (docs/future/0057).
+
+name: entitlementd-beta
+
+services:
+  entitlementd-beta:
+    # Built once on the host by docs/beta/operator-runbook.md A2 (BuildKit,
+    # tagged for this ring), so the file runs from any directory and never
+    # rebuilds production's image.
+    image: proxenos-entitlementd:beta
+    restart: unless-stopped
+
+    # The beta ring's keys live under /srv/proxenos-beta/, never beside
+    # production's /srv/proxenos/. Same custody as compose.yaml: bind mounts,
+    # never `secrets:` (0444 is refused), mode 0600, owned by uid 10001.
+    #
+    #   docker run --rm -v /srv/proxenos-beta:/work proxenos-entitlementd:beta \
+    #     keygen --out /work/issuer.key --pub-out /work/issuer.pub
+    #   sudo chown 10001:10001 /srv/proxenos-beta/issuer.key /srv/proxenos-beta/asc.p8
+    #   sudo chmod 0600        /srv/proxenos-beta/issuer.key /srv/proxenos-beta/asc.p8
+    #
+    # The .p8 arrives as AuthKey_<KEYID>.p8. Rename it to asc.p8 on arrival:
+    # the key id never appears in a filename.
+    volumes:
+      - /srv/proxenos-beta/issuer.key:/etc/proxenos/issuer.key:ro
+      - /srv/proxenos-beta/asc.p8:/etc/proxenos/asc.p8:ro
+      - entitlement-beta-data:/var/lib/proxenos
+
+    # Production holds 8650; the Caddy vhost for entitlement.beta.proxenos.systems
+    # proxies here.
+    ports:
+      - "127.0.0.1:8651:8650"
+
+    environment:
+      PROXENOS_ENTITLEMENT_LISTEN: "0.0.0.0:8650"
+      PROXENOS_ENTITLEMENT_DB: "/var/lib/proxenos/entitlement.db"
+      PROXENOS_ENTITLEMENT_ISSUER_KEY_FILE: "/etc/proxenos/issuer.key"
+
+      PROXENOS_ENTITLEMENT_RATE_LIMIT: "60"
+      PROXENOS_ENTITLEMENT_RATE_WINDOW_SECS: "3600"
+      PROXENOS_ENTITLEMENT_TRUST_FORWARDED_FOR: "true"
+
+      # --- the App Store rail: Apple's SANDBOX, the beta app -------------
+      # A sandbox transaction is refused by a production deployment and vice
+      # versa, so this rail can never bind a real purchase.
+      PROXENOS_ENTITLEMENT_APPSTORE_BUNDLE_ID: "systems.proxenos.ProxenosRoot.beta"
+      PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS: "systems.proxenos.beta.relay.yearly"
+      PROXENOS_ENTITLEMENT_APPSTORE_ENV: "sandbox"
+
+      # The beta ASC key (`entitlementd-beta`, App Store Connect ▸ Users and
+      # Access ▸ Keys). `serve` refuses to start without all three once the
+      # rail above is set. The values go in the on-box copy only.
+      PROXENOS_ENTITLEMENT_ASC_KEY_FILE: "/etc/proxenos/asc.p8"
+      PROXENOS_ENTITLEMENT_ASC_KEY_ID: "<the beta key's kid, from App Store Connect>"
+      PROXENOS_ENTITLEMENT_ASC_ISSUER_ID: "<the account issuer UUID>"
+
+      RUST_LOG: "info"
+
+    # The container log (each mesh's root hash per voucher mint and bind, and
+    # Apple's notifications; never a client IP) is capped at 10 MiB x 3, the
+    # caps production's on-box copy uses (byzantion/10.6a deploy transcript).
+    # Beta traffic never fills that, so the size cap is not its retention:
+    # the runbook's weekly recreate (A6b) deletes it, about 7 days.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+# Destroyed within 30 days of the beta's end (the runbook's decommission step).
+volumes:
+  entitlement-beta-data:

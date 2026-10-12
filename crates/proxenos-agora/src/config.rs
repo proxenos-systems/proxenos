@@ -394,4 +394,28 @@ verifier_policy = "production"
         .unwrap();
         assert_eq!(cfg.policy(), VerifierPolicy::Production);
     }
+
+    /// The beta ring's relay template loads through the real loader. Every
+    /// table denies unknown keys, so a typo in the template would otherwise
+    /// surface as a startup refusal on the beta relay host. Also pins the ring
+    /// boundary the template exists for: hosted mode, with the beta issuer as
+    /// its ONLY pin (`docs/future/0057`).
+    #[test]
+    fn beta_ring_template_loads() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/beta/agora-beta.toml");
+        let cfg = Config::load(&path).unwrap();
+        assert_eq!(cfg.policy(), VerifierPolicy::Production);
+        assert!(
+            cfg.coordinator.is_some(),
+            "hosted mode requires [coordinator]"
+        );
+        let relay = cfg.relay.expect("relay role on");
+        assert!(relay.tls.is_some(), "the beta relay serves ACME TLS");
+        let ent = relay.entitlement.expect("hosted mode");
+        assert_eq!(
+            ent.issuer_pubs,
+            vec![PathBuf::from("/etc/proxenos-agora-beta/issuer.pub")],
+            "the beta relay pins the beta issuer and nothing else"
+        );
+    }
 }

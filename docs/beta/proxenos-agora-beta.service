@@ -1,0 +1,36 @@
+# agora-beta: the BETA ring's relay + coordinator (release-readiness R3).
+#
+# A template for /etc/systemd/system/proxenos-agora-beta.service on the beta
+# relay host, installed by docs/beta/operator-runbook.md Part B. Diff it against
+# production's `systemctl cat proxenos-agora` before installing; the two units
+# should differ only in the names below.
+
+[Unit]
+Description=Proxenos agora-beta: the beta ring's relay + coordinator
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=proxenos
+Group=proxenos
+ExecStart=/home/proxenos/bin/proxenos-agora --config /etc/proxenos-agora-beta/config.toml
+# SIGHUP re-reads the boot snapshot only. A new root_pub or issuer pin needs a
+# restart.
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+Environment=RUST_LOG=info
+
+# ACME TLS-ALPN-01 binds :443 as a non-root user.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+# The ACME cache and the events file; created owned by User.
+StateDirectory=proxenos-agora-beta
+StateDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target
