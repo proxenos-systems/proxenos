@@ -16,11 +16,16 @@
 #   against the ring before anything builds, so a scheme edit that
 #   archives the wrong configuration refuses here rather than in App Store
 #   Connect.
-# - The team must be ONE real team id on every configuration. The project
-#   carries the `__PBC_TEAM_ID__` placeholder until W1 records the PBC team
-#   (ios/README.md, "Signing team"); an archive refuses on it, and on mixed
-#   teams, because automatic signing registers App IDs on whatever team a
-#   device build names and App IDs never move between teams.
+# - The team must be ONE real team id on every configuration, because
+#   automatic signing registers App IDs on whatever team a device build
+#   names and App IDs never move between teams. Every XCBuildConfiguration
+#   block must carry exactly one non-empty DEVELOPMENT_TEAM line, all with
+#   one value, and the value xcodebuild RESOLVES for the ring (what the
+#   archive would sign with; an SDK-conditional or other override shows
+#   only there) must equal it. A missing, empty, mixed or diverging team
+#   refuses even under --print. The project carries the `__PBC_TEAM_ID__`
+#   placeholder until W1 records the PBC team (ios/README.md, "Signing
+#   team"): an archive refuses on it, --print only reports it.
 # - The build number defaults to `git rev-list --count HEAD`: fixed per
 #   commit, and strictly larger on any descendant, so archives taken in
 #   order along one line upload in order. It is passed as
@@ -107,19 +112,41 @@ if [ -z "$BUILD" ]; then
 fi
 printf '%s' "$BUILD" | grep -qE '^[1-9][0-9]{0,8}$' || fail "build number '$BUILD' is not a positive integer"
 
-# One team on every configuration, and a real one.
-teams="$(sed -n 's/^[[:space:]]*DEVELOPMENT_TEAM = \([^;]*\);$/\1/p' "$PBXPROJ" | tr -d '"' | sort -u)"
-team_count="$(printf '%s\n' "$teams" | grep -c . || true)"
+# One team on every configuration: per XCBuildConfiguration block (from its
+# `isa` line to its `name = …;` line), the count of DEVELOPMENT_TEAM lines
+# and the value. A deduplicated set of the values alone would pass a block
+# whose line is missing or empty beside blocks that name the team. A block
+# the parser cannot close (no `name` line before the next block or the end
+# of file, or a whole block on one line) is reported with count -1, so it
+# refuses rather than dropping out of the check.
+blocks="$(awk '
+    /isa = XCBuildConfiguration;/ {
+        if (inb) print start, -1, "<unclosed>"
+        inb = 1; start = NR; n = 0; v = ""
+        if ($0 ~ /name = /) { print start, -1, "<one-line>"; inb = 0 }
+        next
+    }
+    inb && /^[[:space:]]*DEVELOPMENT_TEAM = / {
+        n++; v = $0
+        sub(/^[[:space:]]*DEVELOPMENT_TEAM = /, "", v); sub(/;[[:space:]]*$/, "", v); gsub(/"/, "", v)
+    }
+    inb && /^[[:space:]]*name = .*;[[:space:]]*$/ { print start, n, (v == "" ? "<empty>" : v); inb = 0 }
+    END { if (inb) print start, -1, "<unclosed>" }
+' "$PBXPROJ")"
+[ -n "$blocks" ] || fail "no XCBuildConfiguration block in $PBXPROJ"
+bad_blocks="$(printf '%s\n' "$blocks" | awk '$2 != 1 || $3 == "<empty>" { print "line " $1 ": " $2 " DEVELOPMENT_TEAM line(s), value " $3 }')"
+[ -z "$bad_blocks" ] \
+    || fail "every configuration must carry exactly one non-empty DEVELOPMENT_TEAM: $(printf '%s' "$bad_blocks" | tr '\n' ';')"
+teams="$(printf '%s\n' "$blocks" | awk '{ print $3 }' | sort -u)"
+[ "$(printf '%s\n' "$teams" | grep -c .)" -eq 1 ] \
+    || fail "the configurations name more than one DEVELOPMENT_TEAM: $(printf '%s' "$teams" | tr '\n' ' ')"
+TEAM="$teams"
 team_problem=""
-if [ "$team_count" -ne 1 ]; then
-    team_problem="expected one DEVELOPMENT_TEAM across the project, found: $(printf '%s' "$teams" | tr '\n' ' ')"
-elif ! printf '%s' "$teams" | grep -qE '^[A-Z0-9]{10}$'; then
-    team_problem="DEVELOPMENT_TEAM is '$teams', not a team id (W1 records the PBC team; ios/README.md \"Signing team\")"
-fi
+printf '%s' "$TEAM" | grep -qE '^[A-Z0-9]{10}$' \
+    || team_problem="DEVELOPMENT_TEAM is '$TEAM', not a team id (W1 records the PBC team; ios/README.md \"Signing team\")"
 if [ -n "$team_problem" ]; then
     $PRINT_ONLY || fail "$team_problem"
 fi
-TEAM="$teams"
 
 # stderr goes to a file, not the settings: a diagnostic line must not parse
 # as a setting, and must reach the failure message.
@@ -134,6 +161,7 @@ setting() { printf '%s\n' "$settings" | sed -n "s/^[[:space:]]*$1 = //p" | head 
 got_bid="$(setting PRODUCT_BUNDLE_IDENTIFIER)"
 got_conditions="$(setting SWIFT_ACTIVE_COMPILATION_CONDITIONS)"
 got_build="$(setting CURRENT_PROJECT_VERSION)"
+got_team="$(setting DEVELOPMENT_TEAM)"
 version="$(setting MARKETING_VERSION)"
 icon="$(setting ASSETCATALOG_COMPILER_APPICON_NAME)"
 
@@ -144,6 +172,8 @@ case " $got_conditions " in
     *) [ "$ring" = production ] || fail "the beta archive compiles without $RING_FLAG ($got_conditions)" ;;
 esac
 [ "$got_build" = "$BUILD" ] || fail "CURRENT_PROJECT_VERSION resolves to '$got_build', expected $BUILD"
+[ "$got_team" = "$TEAM" ] \
+    || fail "scheme '$SCHEME' ($CONFIG) resolves DEVELOPMENT_TEAM '$got_team', not the project's one team '$TEAM'"
 
 archive_name="ProxenosRoot-$ring-$version-$BUILD"
 cat <<EOF
