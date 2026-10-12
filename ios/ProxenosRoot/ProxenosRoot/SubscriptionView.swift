@@ -10,24 +10,49 @@ import SwiftUI
 /// The copy is deliberately honest about what is being sold and about the two
 /// ways to not buy it. A mesh that runs its own relay, or that stays on the
 /// LAN, is fully functional without a subscription; hiding that would make the
-/// paid tier look like a licence for the software, which it is not.
+/// paid tier look like a licence for the software, which it is not. The three
+/// paths are drawn side by side for that reason (T3, W5, the operator's words
+/// of 2026-10-12); a free Proxenos relay row joins them only when that tier
+/// exists.
 struct SubscriptionView: View {
     let rootExists: Bool
     @State private var store = SubscriptionStore()
+    /// The store clears its error only when the next action starts, so OK
+    /// hides the shown one here; a later failure is shown again because the
+    /// store passes through nil first.
+    @State private var dismissedError: String?
 
     var body: some View {
         Form {
             Section {
                 Text(
                     """
-                    Proxenos relays carry mesh traffic between machines that \
-                    cannot reach each other directly. A subscription entitles \
-                    the mesh this phone roots — not this phone, and not an \
-                    account.
+                    Chosen in a ceremony; you can authorize more than one. \
+                    Each seat can narrow the list in the desktop app.
                     """
                 )
-                .font(.callout)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
+                RelayPathRow(
+                    title: "Proxenos Relay Subscription",
+                    detail: "For the mesh this phone roots, not this phone or an account",
+                    hub: "antenna.radiowaves.left.and.right", tint: .blue)
+                RelayPathRow(
+                    title: "Personal Relay", detail: "Free · authorize it in a ceremony",
+                    hub: "server.rack", tint: .primary)
+                RelayPathRow(
+                    title: "LAN-only", detail: "Free · machines on the same network; no relays",
+                    hub: nil, tint: .primary)
+                Text(
+                    """
+                    All three are fully supported; none is degraded. A \
+                    subscription buys Proxenos-run relay transit, nothing else.
+                    """
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            } header: {
+                Text("Relay options")
             }
 
             if !rootExists {
@@ -70,19 +95,6 @@ struct SubscriptionView: View {
                 .disabled(store.busy || !rootExists)
             }
 
-            Section("Not buying this is a supported choice") {
-                Text(
-                    """
-                    Run your own relay and authorize it in a ceremony, or keep \
-                    the mesh LAN-only. Both are fully supported and neither is \
-                    degraded — the subscription buys Proxenos-operated relay \
-                    transit, nothing else.
-                    """
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
-
             Section {
                 Text(
                     """
@@ -101,15 +113,20 @@ struct SubscriptionView: View {
             store.startObservingTransactions()
             await store.loadProducts()
         }
-        .alert(
-            "Error",
+        .sheet(
             isPresented: Binding(
-                get: { store.lastError != nil },
-                set: { _ in })
+                get: { store.lastError != nil && store.lastError != dismissedError },
+                set: { if !$0 { dismissedError = store.lastError } })
         ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(store.lastError ?? "")
+            if let message = store.lastError {
+                // The store keeps only the message, so no code is derived.
+                ErrorSheet(error: PresentedError(message: message)) {
+                    dismissedError = message
+                }
+            }
+        }
+        .onChange(of: store.lastError) { _, new in
+            if new == nil { dismissedError = nil }
         }
     }
 
@@ -166,5 +183,49 @@ struct SubscriptionView: View {
         }
         let count = offer.period.value
         return "\(count) \(unit)\(count == 1 ? "" : "s") free, then renews"
+    }
+}
+
+/// One path between two machines: a line through the relay (or straight
+/// across, dashed, for the LAN), then its name and terms. The drawing is
+/// decorative; VoiceOver reads the words.
+struct RelayPathRow: View {
+    let title: String
+    let detail: String
+    let hub: String?
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 2) {
+                Image(systemName: "laptopcomputer")
+                if let hub {
+                    PathLine().stroke(lineWidth: 2)
+                    Image(systemName: hub).foregroundStyle(tint)
+                    PathLine().stroke(lineWidth: 2)
+                } else {
+                    PathLine().stroke(style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                }
+                Image(systemName: "desktopcomputer")
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(width: 112, height: 22)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.bold())
+                Text(detail).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PathLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        return path
     }
 }
