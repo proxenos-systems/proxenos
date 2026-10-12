@@ -886,11 +886,43 @@ def firecracker_embed_rows(text, all_jobs, root):
               f"exit {result.returncode}, exports {exported}\n{result.stdout}{result.stderr}")
 
 
+# Every proxd-bundle producer, in every workflow that packages one, and how
+# many package steps each holds. A producer that stops requiring SPDX ships the
+# lockfile fallback silently (scripts/check-bundle-sbom.sh says why).
+BUNDLE_PRODUCERS = {".github/workflows/ci.yml": 3, ".github/workflows/branch-bundles.yml": 3,
+                    ".github/workflows/release.yml": 1}
+SBOM_INSTALL = "cargo install --locked cargo-sbom --version 0.10.0\n"
+SBOM_PACKAGE = "PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \\\n"
+SBOM_CHECK = 'scripts/check-bundle-sbom.sh "$bundle"\n'
+
+
+def sbom_rows():
+    for path, count in BUNDLE_PRODUCERS.items():
+        text = Path(path).read_text()
+        calls = [m.start() for m in re.finditer(r"scripts/package-proxd-bundle\.sh", text)]
+        check(f"sbom-{Path(path).stem}-package-count", len(calls) == count,
+              f"{len(calls)} package-proxd-bundle.sh calls, table says {count}")
+        for n, at in enumerate(calls, 1):
+            start = text.rindex("        run: |\n", 0, at)
+            end = text.find("\n      - ", at)
+            block = text[start:end if end != -1 else len(text)]
+            lines = [line.strip() + "\n" for line in block.splitlines()]
+            order = [next((i for i, line in enumerate(lines) if line == want), -1)
+                     for want in (SBOM_INSTALL, SBOM_PACKAGE, SBOM_CHECK)]
+            check(f"sbom-{Path(path).stem}-{n}-install-require-check",
+                  -1 not in order and order == sorted(order), block[:600])
+    result = subprocess.run(["bash", "scripts/check-bundle-sbom.sh", "--test"],
+                            capture_output=True, text=True)
+    check("sbom-check-self-test", result.returncode == 0 and "FAIL" not in result.stdout,
+          result.stdout + result.stderr)
+
+
 def main():
     text = WORKFLOW.read_text()
     all_jobs = jobs(text)
     structure(text, all_jobs)
     verdict_rows(all_jobs["ci-gate"])
+    sbom_rows()
     with tempfile.TemporaryDirectory() as temp:
         preflight_rows(all_jobs, Path(temp))
         directive_rows(all_jobs, Path(temp))

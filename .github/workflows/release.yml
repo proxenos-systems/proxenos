@@ -407,15 +407,18 @@ jobs:
         # not be the one that ships the green-by-skip case.
         run: |
           cargo build --release -p proxenos-test-client
+          # SPDX or fail: scripts/check-bundle-sbom.sh says why.
+          cargo install --locked cargo-sbom --version 0.10.0
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
-          scripts/package-proxd-bundle.sh \
+          PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          scripts/check-bundle-sbom.sh "$bundle"
           echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
       - name: Attest the proxd bundle
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2

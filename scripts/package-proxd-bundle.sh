@@ -47,6 +47,9 @@
 #                `third_party` manifest entry, and sbom.third-party.spdx.json.
 #                Without it the manifest still carries `"third_party": []`.
 #
+# Environment: PROXENOS_REQUIRE_SPDX_SBOM=1 refuses to fall back to the
+# lockfile SBOM (every CI producer sets it; see the SBOM block).
+#
 # Output: <out>/proxd-<os>-<arch>-<sha>.tar.zst
 #         plus SHA256SUMS + manifest.json INSIDE the tarball, and a sidecar
 #         <bundle>.sha256 beside it for the CI attestation subject.
@@ -263,13 +266,53 @@ chmod +x "${PAYLOAD}/selfhost"
 # inventory even if it is not SPDX. A missing SBOM is not a reason to ship
 # nothing, but a SILENTLY missing one would be: the manifest records which
 # form this bundle carries so a consumer never has to guess.
+#
+# The SPDX document covers the whole workspace, a superset of the binaries
+# staged here (it lists the desktop app's graph too). Over-listing is the
+# honest direction for an inventory; per-binary documents would be exact and
+# are not worth the merge code yet.
+#
+# cargo-sbom 0.10.0's raw output differs on every run of one tree: a random
+# UUID in documentNamespace, the wall clock in `created`, and `packages` /
+# `relationships` in hash order. jq pins all of them (the namespace takes the
+# third-party document's shape, `created` the manifest's built_at), so the
+# same-host byte-identical claim below still holds. No jq means no
+# normalization, so the lockfile fallback applies.
+#
+# CI producers set PROXENOS_REQUIRE_SPDX_SBOM=1: there the fallback is a
+# failure, not a quieter bundle, and cargo-sbom's stderr is shown.
+SBOM_KIND=""
+SBOM_WHY="cargo-sbom not on PATH"
 if command -v cargo-sbom >/dev/null 2>&1; then
-    cargo sbom --output-format spdx_json_2_3 >"${PAYLOAD}/sbom.spdx.json" 2>/dev/null \
-        && SBOM_KIND="spdx-2.3" || SBOM_KIND=""
-else
-    SBOM_KIND=""
+    SBOM_WHY="jq not on PATH"
+    if command -v jq >/dev/null 2>&1; then
+        SBOM_WHY="cargo sbom failed"
+        # A subshell cd, not --project-directory: Git-Bash would hand a
+        # native cargo an MSYS path on the Windows producer.
+        if (cd "$REPO_ROOT" && cargo sbom --output-format spdx_json_2_3) \
+            >"${STAGE}/sbom.raw.json" 2>"${STAGE}/sbom.err"; then
+            SBOM_WHY="jq could not normalize cargo-sbom's output"
+            jq --sort-keys \
+                --arg name "$BUNDLE_NAME" \
+                --arg ns "https://github.com/proxenos-systems/proxenos/bundles/${GIT_SHA_FULL}/${BUNDLE_NAME}" \
+                --arg created "$BUILT_AT" '
+                .name = $name
+                | .documentNamespace = $ns
+                | .creationInfo.created = $created
+                | .packages |= sort_by(.SPDXID)
+                | .files |= sort_by(.SPDXID)
+                | .relationships |= sort_by(.spdxElementId, .relationshipType, .relatedSpdxElement)
+                ' "${STAGE}/sbom.raw.json" >"${STAGE}/sbom.spdx.json" \
+                && mv "${STAGE}/sbom.spdx.json" "${PAYLOAD}/sbom.spdx.json" \
+                && SBOM_KIND="spdx-2.3"
+        fi
+    fi
 fi
 if [[ -z "$SBOM_KIND" ]]; then
+    if [[ "${PROXENOS_REQUIRE_SPDX_SBOM:-}" == "1" ]]; then
+        [[ -s "${STAGE}/sbom.err" ]] && cat "${STAGE}/sbom.err" >&2
+        die "PROXENOS_REQUIRE_SPDX_SBOM=1 and no SPDX SBOM: ${SBOM_WHY}"
+    fi
     cp "${REPO_ROOT}/Cargo.lock" "${PAYLOAD}/sbom.Cargo.lock"
     SBOM_KIND="cargo-lock"
 fi
@@ -315,7 +358,9 @@ BUNDLE="${OUT}/${BUNDLE_NAME}.tar.zst"
 # it is as far as the guarantee goes. It is NOT cross-host reproducibility, and
 # three things would have to change first: the manifest records the host rust
 # triple; the SBOM is SPDX or a lockfile copy depending on whether cargo-sbom
-# happens to be installed; and tar/zstd output is not normalized across
+# and jq are installed (CI producers require SPDX, a local run may not have
+# it), and the SPDX bytes depend on the cargo-sbom and jq versions; and
+# tar/zstd output is not normalized across
 # implementations or versions. Runner identity was removed from the manifest
 # because it broke even the same-host case, not because the rest is solved.
 #

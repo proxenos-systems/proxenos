@@ -1687,9 +1687,11 @@ jobs:
         # multi-path value. The exact path is exported so every later step names
         # one file instead of globbing.
         run: |
+          # SPDX or fail: scripts/check-bundle-sbom.sh says why.
+          cargo install --locked cargo-sbom --version 0.10.0
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
-          scripts/package-proxd-bundle.sh \
+          PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh \
@@ -1697,6 +1699,7 @@ jobs:
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          scripts/check-bundle-sbom.sh "$bundle"
           echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
@@ -1875,15 +1878,18 @@ jobs:
         # check-approval-helper-macos.sh + proxd.entitlements into the bundle:
         # the SEAT signs at install, no CI runner holds an identity.
         run: |
+          # SPDX or fail: scripts/check-bundle-sbom.sh says why.
+          cargo install --locked cargo-sbom --version 0.10.0
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
-          scripts/package-proxd-bundle.sh \
+          PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --os macos --arch arm64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-approval \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          scripts/check-bundle-sbom.sh "$bundle"
           echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
@@ -2119,15 +2125,18 @@ jobs:
         # must record the names a Windows seat executes.
         shell: bash
         run: |
+          # SPDX or fail: scripts/check-bundle-sbom.sh says why.
+          cargo install --locked cargo-sbom --version 0.10.0
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
-          scripts/package-proxd-bundle.sh \
+          PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --os windows --arch x86_64 \
             --binary proxd.exe --binary proxenos-test-client.exe \
             --binary proxenos-ssh.exe --binary proxenos-hcs-helper.exe \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          scripts/check-bundle-sbom.sh "$bundle"
           echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
