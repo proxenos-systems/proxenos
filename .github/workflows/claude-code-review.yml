@@ -497,11 +497,12 @@ jobs:
         run: |
           set -uo pipefail
           # The changed files and the pinned diff, computed here, never by the session.
-          # The anchors come from the diff without the PR's .gitattributes (the
-          # empty tree as the attribute source, as the writer diffs): its `-diff`
-          # would leave a file no hunk to anchor a finding in. The writer step
-          # already failed the job on a git too old for --attr-source.
-          git -c core.quotePath=false diff --name-only "${BASE}..${SHA}" > "$RUNNER_TEMP/expected.txt" 2>/dev/null || : > "$RUNNER_TEMP/expected.txt"
+          # Both without the PR's .gitattributes (the empty tree as the attribute
+          # source, the writer's flags, so the list pairs renames as the writer
+          # does): its `-diff` would leave a file no hunk to anchor a finding in.
+          # The writer step already failed the job on a git too old for
+          # --attr-source.
+          git -c core.quotePath=false --attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904 diff --no-ext-diff --no-textconv --name-only "${BASE}..${SHA}" > "$RUNNER_TEMP/expected.txt" 2>/dev/null || : > "$RUNNER_TEMP/expected.txt"
           git -c core.quotePath=false --attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904 diff --no-ext-diff --no-textconv "${BASE}..${SHA}" > "$RUNNER_TEMP/pinned.diff" 2>/dev/null || : > "$RUNNER_TEMP/pinned.diff"
           if ! gh api -H "Accept: application/vnd.github.raw" \
                "repos/${REPO}/contents/tools/review/report.py?ref=${DEFAULT_BRANCH}" > "$RUNNER_TEMP/report.py"; then

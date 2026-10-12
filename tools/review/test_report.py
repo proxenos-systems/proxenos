@@ -27,9 +27,12 @@
 #     attribute-free diff is binary (drop it → a PR's `-diff` hides a file);
 #     the leading-diff rule is gone (restore it → `git diff … && cat
 #     planted.patch` is credited); the writer removes the PR's own copy
-#     without following a symlink, takes each path literally, ignores the
-#     PR's .gitattributes, splits big diffs and refuses an old git (each
-#     dropped → its test fails);
+#     without following a symlink, ignores the PR's .gitattributes, splits
+#     big diffs and refuses an old git (each dropped → its test fails); it
+#     splits ONE diff at line-start headers, mapped to the path list by order
+#     (the old per-path writer → a rename is a whole-file add; split anywhere
+#     → a planted header line splits a file; no order check → swapped
+#     sections are credited to the wrong paths);
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
 #     check → it would be posted and GitHub would 422 the whole review); an
 #     added `++ ` line keeps its file, a spaced name loses git's TAB;
@@ -581,6 +584,7 @@ class WriteDiffs(unittest.TestCase):
         self.git("init", "-q")
         self.write("doc.md", "a\nb\n")
         self.write("star.txt", "s\n")
+        self.write("src.txt", "".join(f"{i}\n" for i in range(1, 301)))
         self.base = self.commit("base")
         # The PR: a `-diff` attribute, a file named `*`, a binary, a big file,
         # and its own `.review-diffs/` with a fake part in it.
@@ -593,6 +597,12 @@ class WriteDiffs(unittest.TestCase):
         # git leaves U+2028 unquoted under core.quotePath=false.
         self.write("odd\u2028name.txt", "o\n")
         self.write(".review-diffs/0001-1.diff", "diff --git a/doc.md b/doc.md\n+fake\n")
+        # A rename with a one-line edit, a file whose content holds a header
+        # line, and a name with a space and a non-ASCII letter.
+        os.rename(os.path.join(self.ws, "src.txt"), os.path.join(self.ws, "moved.txt"))
+        self.write("moved.txt", "".join(("EDIT" if i == 150 else str(i)) + "\n" for i in range(1, 301)))
+        self.write("planted.txt", "diff --git a/doc.md b/doc.md\n+fake\n")
+        self.write("my café.md", "c\n")
         self.sha = self.commit("pr")
 
     def tearDown(self):
@@ -705,6 +715,43 @@ class WriteDiffs(unittest.TestCase):
                          "--sha", self.sha, "--kind", "full", "--status-out", os.path.join(self.tmp.name, "s.md")])
         line = next(l for l in buf.getvalue().splitlines() if "Could not recompute" in l)
         self.assertIn("fatal", line)
+
+    def test_a_rename_keeps_its_compact_form(self):
+        moved = self.by_path()["moved.txt"]
+        self.assertIn("rename from src.txt\nrename to moved.txt\n", moved)
+        self.assertEqual([l for l in moved.split("\n") if l.startswith(("+", "-")) and not l.startswith(("+++", "---"))],
+                         ["-150", "+EDIT"])
+        self.assertNotIn("src.txt", self.by_path())
+
+    def test_a_header_line_inside_a_file_does_not_split_it(self):
+        planted = self.by_path()["planted.txt"]
+        self.assertTrue(planted.startswith("diff --git a/planted.txt b/planted.txt\n"))
+        self.assertIn("\n+diff --git a/doc.md b/doc.md\n++fake\n", planted)
+
+    def test_each_section_goes_to_its_own_path(self):
+        for name, text in self.by_path().items():
+            self.assertEqual(text.count("\ndiff --git ") + text.startswith("diff --git "), 1, name)
+        self.assertTrue(self.by_path()["my café.md"].startswith("diff --git a/my café.md b/my café.md\n"))
+        self.assertIn("Binary files /dev/null and b/img.png differ", self.by_path()["img.png"])
+
+    def test_a_section_that_does_not_match_the_list_fails_closed(self):
+        real = report.git_bytes
+        def git(ws, *a):
+            out = real(ws, *a)
+            if "--name-only" in a:
+                return out
+            # Two sections swapped: the count still matches, the order does not.
+            s = out.split(b"diff --git ")
+            return b"diff --git ".join([s[0], s[2], s[1]] + s[3:])
+        report.git_bytes = git
+        try:
+            with self.assertRaisesRegex(RuntimeError, "diff section 1 is not"):
+                report.pinned_parts(self.ws, self.base, self.sha)
+            report.git_bytes = lambda ws, *a: real(ws, *a) if "--name-only" in a else real(ws, *a).split(b"diff --git ")[0]
+            with self.assertRaisesRegex(RuntimeError, "diff sections"):
+                report.pinned_parts(self.ws, self.base, self.sha)
+        finally:
+            report.git_bytes = real
 
     def test_big_diffs_split_into_whole_line_parts(self):
         parts = dict(report.pinned_parts(self.ws, self.base, self.sha))["big.txt"]

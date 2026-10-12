@@ -103,8 +103,10 @@ MAX_STATUS = 65000
 # a part only when it returned every line this script recomputes for it, so
 # the writer and the check are one function. The PR controls the checkout:
 # whatever it committed at that path is removed first (a symlink unlinked,
-# never followed), files are named by index, never by a PR path, each path is
-# a literal pathspec (a file named `*` would glob), and the PR's
+# never followed), files are named by index, never by a PR path, no PR path
+# is ever passed to git (ONE diff of the range, split at its `diff --git `
+# headers: a body line always starts `+`, `-`, ` `, `\` or a header keyword,
+# so the split is safe, and a rename keeps its compact form), and the PR's
 # .gitattributes is out of the diff: `-diff` would print the header and
 # "Binary files … differ" with no content (`--text` would dump real binaries;
 # an empty attribute source keeps git's own NUL test).
@@ -159,19 +161,27 @@ def split_parts(text):
 
 def pinned_parts(workspace, base, sha):
     """[(path as `git diff --name-only` shows it, [(file name, text), ...])],
-    in the order git lists the paths."""
+    in the order git lists the paths. One diff, split at its file headers and
+    mapped to the path list by order; the order is asserted (each section's
+    header names its path), so a mismatch fails closed."""
     rng = f"{base}..{sha}"
-    raw = [p for p in git_bytes(workspace, "diff", "--name-only", "-z", rng).split(b"\0") if p]
-    shown = git_bytes(workspace, "-c", "core.quotePath=false", "diff", "--name-only", rng).decode(
-        errors="replace").split("\n")[:-1]
-    if len(raw) != len(shown):
-        raise RuntimeError(f"the path lists of {rng} disagree ({len(raw)} vs {len(shown)})")
+    flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv")
+    raw = [p for p in git_bytes(workspace, *flags, "--name-only", "-z", rng).split(b"\0") if p]
+    shown = git_bytes(workspace, *flags, "--name-only", rng).decode(errors="replace").split("\n")[:-1]
+    sections = re.split(r"(?m)^(?=diff --git )", git_bytes(workspace, *flags, rng).decode(errors="replace"))
+    if sections and sections[0] == "":
+        sections.pop(0)
+    if not len(raw) == len(shown) == len(sections):
+        raise RuntimeError(f"{rng}: {len(raw)} paths, {len(shown)} names and {len(sections)} diff sections")
     out = []
-    for i, (path, name) in enumerate(zip(raw, shown), 1):
-        text = git_bytes(workspace, "--literal-pathspecs", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff",
-                         "--no-textconv", rng, "--", path).decode(errors="replace")
-        parts = split_parts(text)
-        out.append((name, [(f"{i:04d}-{k}.diff", t) for k, t in enumerate(parts, 1)]))
+    for i, (name, text) in enumerate(zip(shown, sections), 1):
+        # git quotes a name the same way in both places: `"odd\tname"` in the
+        # list is `"b/odd\tname"` at the end of the header.
+        head = text.split("\n", 1)[0]
+        tail = f' "b/{name[1:]}' if name.startswith('"') else f" b/{name}"
+        if not head.endswith(tail):
+            raise RuntimeError(f"{rng}: diff section {i} is not {name!r}: {head[:200]!r}")
+        out.append((name, [(f"{i:04d}-{k}.diff", t) for k, t in enumerate(split_parts(text), 1)]))
     return out
 
 
