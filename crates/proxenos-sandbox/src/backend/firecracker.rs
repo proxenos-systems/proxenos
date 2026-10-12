@@ -1249,10 +1249,26 @@ impl FirecrackerBackend {
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
-        self.audit
-            .append(event)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+        if let Err(e) = self.audit.append(event).await {
+            // future/0155: the caller never learns this id. Unregister the
+            // egress entry first, then `destroy()`'s own gated close; no
+            // terminal event (the store just refused one, and there is no
+            // `sandbox.created` for it to close). The supervisor still owns
+            // the reap, as on every destroy.
+            if let Some(egress) = &self.egress {
+                egress.unregister_sandbox_policy(sandbox_id).await;
+            }
+            if let Err(close) = self.close_vm(sandbox_id).await {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %close,
+                    "create: the sandbox.created append failed and the rollback stop is \
+                     unconfirmed; the sandbox stays ACTIVE without egress — its supervisor \
+                     observes it and its wall clock enforces (future/0155)"
+                );
+            }
+            return Err(SandboxError::Backend(format!("audit append: {e}")));
+        }
 
         Ok(sandbox)
     }
@@ -1335,6 +1351,33 @@ impl FirecrackerBackend {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
+        if !self.close_vm(sandbox_id).await? {
+            return Ok(());
+        }
+
+        let owner = self
+            .store
+            .get_sandbox(sandbox_id)
+            .await?
+            .map(|r| r.sandbox.owner_user)
+            .ok_or(SandboxError::NotFound)?;
+        let payload =
+            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
+        self.audit
+            .append(event)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+
+        Ok(())
+    }
+
+    /// The gated close [`Self::destroy`] runs before its audit, shared with
+    /// `create`'s rollback (future/0155). `Ok(true)` = this call observed the
+    /// VMM dead and closed the row; `Ok(false)` = no entry, or the VMM was
+    /// already reaped and the supervisor records the exit; `Err` =
+    /// Unconfirmed, nothing recorded.
+    async fn close_vm(&self, sandbox_id: SandboxId) -> Result<bool, SandboxError> {
         let gate = match self
             .active_vms
             .read()
@@ -1351,17 +1394,17 @@ impl FirecrackerBackend {
                 if let Some(egress) = &self.egress {
                     egress.unregister_sandbox_policy(sandbox_id).await;
                 }
-                return Ok(());
+                return Ok(false);
             }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
         let handle = {
             let active_vms = self.active_vms.read().await;
             let Some(current) = active_vms.get(&sandbox_id) else {
-                return Ok(());
+                return Ok(false);
             };
             if !Arc::ptr_eq(&current.gate, &gate) {
-                return Ok(());
+                return Ok(false);
             }
             if !current.handle.identity_matches_checked().map_err(|error| {
                 SandboxError::Backend(format!(
@@ -1374,7 +1417,7 @@ impl FirecrackerBackend {
                     "destroy: VMM already reaped (handle no longer identifies its process); \
                      the supervisor records the exit"
                 );
-                return Ok(());
+                return Ok(false);
             }
             current.handle
         };
@@ -1453,22 +1496,7 @@ impl FirecrackerBackend {
         self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
             .await?;
-
-        let owner = self
-            .store
-            .get_sandbox(sandbox_id)
-            .await?
-            .map(|r| r.sandbox.owner_user)
-            .ok_or(SandboxError::NotFound)?;
-        let payload =
-            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
-        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
-        self.audit
-            .append(event)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
-
-        Ok(())
+        Ok(true)
     }
 
     /// Reconcile Firecracker sandboxes at daemon startup — the ONE

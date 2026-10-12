@@ -161,14 +161,18 @@ async fn build_egress_harness() -> Option<Harness> {
 }
 
 async fn build_harness_inner(with_egress: bool) -> Option<Harness> {
-    build_harness_with(with_egress, None).await
+    build_harness_with(with_egress, None, false).await
 }
 
 /// [`build_harness_inner`] with an agent sink wired (gortyn/6.2's
 /// container-notice pin needs the `RefusalNotice` the backend hands it).
+///
+/// `refuse_created`: the BACKEND's audit log refuses the `sandbox.created`
+/// append (future/0155's fault); everything else shares the real log.
 async fn build_harness_with(
     with_egress: bool,
     agent: Option<Arc<dyn proxenos_sandbox::agent::AgentConnectionSink>>,
+    refuse_created: bool,
 ) -> Option<Harness> {
     let tarball = locate_rootfs_tarball()?;
     let tmp = TempDir::new().unwrap();
@@ -227,7 +231,11 @@ async fn build_harness_with(
         host_gid,
         sandbox_socket_dir: state_dir.join("sandbox-sockets"),
         store: sandbox_store,
-        audit: audit.clone(),
+        audit: if refuse_created {
+            Arc::new(crate::lifecycle_parity::RefusesCreated(audit.clone()))
+        } else {
+            audit.clone()
+        },
         attribution,
         broker: broker.clone(),
         egress: egress.clone(),
@@ -1745,6 +1753,146 @@ async fn an_ordinary_exit_leaves_no_container_state() {
     );
 }
 
+/// SIGKILLs `pid` on drop if it is still alive — test hygiene for a red run,
+/// never daemon behaviour (the daemon's kills are cgroup-scoped).
+struct KillOnDrop(i32);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if proc_alive(self.0)
+            && let Some(pid) = rustix::process::Pid::from_raw(self.0)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
+
+/// `/proc/<pid>/stat` reads a live (non-zombie) process.
+fn proc_alive(pid: i32) -> bool {
+    let Ok(stat) = std::fs::read(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let Some(end) = stat.iter().rposition(|b| *b == b')') else {
+        return true;
+    };
+    !matches!(stat.get(end + 2), Some(b'Z' | b'X'))
+}
+
+/// future/0155, live: a create whose `sandbox.created` append fails AFTER the
+/// container is running, the row inserted, the egress policy registered and
+/// the supervisor spawned tears the sandbox down. The caller gets `Err` and
+/// never learns the id; pre-fix the container kept running, the row stayed
+/// ACTIVE and the policy stayed registered.
+///
+/// The rollback is `destroy()`'s own gated close: the init is killed and
+/// observed dead, the row closes `Killed { 9 }`, the host-side state and the
+/// libcontainer state go, and no terminal event is appended.
+///
+/// Discrimination: with the rollback removed from `create`'s append arm, the
+/// row reads ACTIVE and the init is alive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_created_append_tears_the_container_down() {
+    let _serial = serial_guard().await;
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping a_failed_created_append_tears_the_container_down: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness_with(true, None, true).await else {
+        eprintln!("skipping a_failed_created_append_tears_the_container_down: no prebuilt rootfs");
+        return;
+    };
+    let egress = harness
+        .egress
+        .clone()
+        .expect("egress harness wires a proxy");
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+    let mut spec = fixture_spec();
+    spec.networking = NetworkingMode::DnsAllowList(dns_policy());
+    let np_cap = harness
+        .capabilities
+        .issue(
+            CapabilityGrant::NetworkPolicy(dns_policy()),
+            CapabilityBinding::Session(session_id),
+            user_id,
+            session_id,
+            Some(time::OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "test.network_policy".into(),
+        )
+        .await
+        .unwrap();
+
+    let result = harness
+        .backend
+        .create(
+            pass,
+            spec,
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap.id),
+                ssh_dial: None,
+            },
+        )
+        .await;
+    let rows = SandboxStore::new(harness.pool.clone())
+        .list_sandboxes(user_id, true)
+        .await
+        .unwrap();
+    let Some(record) = rows.first() else {
+        eprintln!(
+            "skipping a_failed_created_append_tears_the_container_down: create failed \
+             before the row existed (a kernel-feature mismatch here): {result:?}"
+        );
+        return;
+    };
+    let pid: i32 = record
+        .backend_handle
+        .as_deref()
+        .and_then(|h| h.parse().ok())
+        .expect("the row carries the init pid");
+    // A red run must not leave a parked container behind on the gate box.
+    let _reaper = KillOnDrop(pid);
+    let err = result.expect_err("the sandbox.created append was refused");
+    assert!(err.to_string().contains("audit append"), "{err}");
+    let id = record.sandbox.id;
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(proxenos_sandbox::sandbox::TerminationReason::Killed { signal: 9 }),
+        "the rollback closes the row on its observation"
+    );
+    assert!(!proc_alive(pid), "the init must be dead");
+    assert!(
+        !egress.is_registered(id).await,
+        "the egress policy must be released"
+    );
+    for dir in ["sandbox-state", "sandboxes"] {
+        let path = harness.state_dir.join(dir).join(id.to_string());
+        assert!(!path.exists(), "{} must be removed", path.display());
+    }
+    crate::lifecycle_parity::assert_torn_down(&*harness.backend, id).await;
+    for kind in [
+        "sandbox.created",
+        "sandbox.destroyed",
+        "sandbox.unexpected_termination",
+    ] {
+        let entries = harness
+            .audit
+            .query(AuditQuery {
+                since_sequence: None,
+                limit: None,
+                event_kind: Some(kind.into()),
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+            })
+            .await
+            .unwrap();
+        assert!(entries.is_empty(), "no {kind} for a rolled-back create");
+    }
+}
+
 // ============================================================
 // gortyn/6.2 P6-9: the container tier's refusal notice, in a REAL container
 // (the privileged tier false-passes on macOS; this runs on the Linux gate).
@@ -1842,6 +1990,7 @@ async fn the_container_notice_is_per_sandbox_readable_and_guest_unwritable() {
     let Some(harness) = build_harness_with(
         false,
         Some(sink.clone() as Arc<dyn proxenos_sandbox::agent::AgentConnectionSink>),
+        false,
     )
     .await
     else {

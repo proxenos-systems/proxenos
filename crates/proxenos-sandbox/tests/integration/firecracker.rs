@@ -727,6 +727,95 @@ async fn create_spawns_configures_and_destroy_reaps() {
     baseline.assert_returned("native_linux_vm").await;
 }
 
+/// future/0155: a create whose `sandbox.created` append fails AFTER the VMM is
+/// running, the row is inserted and the egress policy is registered tears the
+/// sandbox down — the caller gets `Err` and never learns the id, so a survivor
+/// would be unlisted to it. Pre-fix the append's `?` returned with the VMM
+/// alive, the row ACTIVE, the policy registered and every accept loop running.
+///
+/// The rollback is `destroy()`'s own gated close: the VMM is killed and
+/// observed dead, the row closes `Killed { 9 }`, every per-sandbox map entry
+/// and task is released, and no terminal event is appended (the store just
+/// refused one; there is no `sandbox.created` for it to close).
+///
+/// Discrimination: with the rollback removed from `create`'s append arm, the
+/// row reads ACTIVE and the VMM survives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_created_append_tears_the_sandbox_down() {
+    let mut deps = build_deps().await;
+    deps.audit = Arc::new(crate::lifecycle_parity::RefusesCreated(deps.audit.clone()));
+    let egress = Arc::new(EgressProxy::new(
+        deps.capabilities.clone(),
+        deps.audit.clone(),
+        deps.attribution.clone(),
+        deps.sandbox_store.clone(),
+    ));
+    let fx = build_fixture_with(
+        deps,
+        PathBuf::from(FAKE_VMM),
+        Some(egress),
+        None,
+        None,
+        probe_landlock_support(),
+    );
+    let policy = github_policy();
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    let baseline = crate::lifecycle_parity::TaskBaseline::capture().await;
+
+    let err = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            dns_spec(policy),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap),
+                ssh_dial: None,
+            },
+        )
+        .await
+        .expect_err("the sandbox.created append was refused");
+    assert!(err.to_string().contains("audit append"), "{err}");
+
+    let rows = fx.store.list_sandboxes(fx.user, true).await.unwrap();
+    assert_eq!(rows.len(), 1, "the create inserted exactly one row");
+    let record = &rows[0];
+    let id = record.sandbox.id;
+    let handle = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+    let vmm_gone = wait_pid_gone(handle.pid, Duration::from_secs(5)).await;
+    if !vmm_gone {
+        // A red run must not leave the fake VMM's group behind.
+        let _ = rustix::process::kill_process_group(
+            rustix::process::Pid::from_raw(handle.pid).unwrap(),
+            rustix::process::Signal::KILL,
+        );
+    }
+    assert!(vmm_gone, "the VMM must be dead and reaped");
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(TerminationReason::Killed { signal: 9 }),
+        "the rollback closes the row on its observation"
+    );
+    assert!(
+        !fx.state_dir.join("fc").join(id.to_string()).exists(),
+        "the sandbox dir must be removed"
+    );
+    crate::lifecycle_parity::assert_torn_down(&*fx.backend, id).await;
+    baseline.assert_returned("native_linux_vm rollback").await;
+    for kind in [
+        "sandbox.created",
+        "sandbox.destroyed",
+        "sandbox.unexpected_termination",
+    ] {
+        assert!(
+            entries_of_kind(&fx.audit, kind).await.is_empty(),
+            "no {kind} for a rolled-back create"
+        );
+    }
+}
+
 /// A VMM refusal happens after the files were queued but before the row
 /// exists. The fake records the exact ID outside the directory rollback
 /// removes, so the observation can detect a leaked pre-start map entry.

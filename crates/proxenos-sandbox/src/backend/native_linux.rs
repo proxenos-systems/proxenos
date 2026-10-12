@@ -892,10 +892,27 @@ impl NativeLinuxBackend {
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
-        self.audit
-            .append(event)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+        if let Err(e) = self.audit.append(event).await {
+            // future/0155: the caller never learns this id, so a sandbox left
+            // running here is unlisted to it. Unregister the egress entry
+            // first (a sandbox nobody holds must not keep its network), then
+            // `destroy()`'s own gated close. No terminal event is appended:
+            // the store just refused one, and there is no `sandbox.created`
+            // for it to close.
+            if let Some(egress) = &self.egress {
+                egress.unregister_sandbox_policy(sandbox_id).await;
+            }
+            if let Err(close) = self.close_with_stop(sandbox_id, Self::stop_container).await {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %close,
+                    "create: the sandbox.created append failed and the rollback stop is \
+                     unconfirmed; the sandbox stays ACTIVE without egress — its supervisor \
+                     observes it and its wall clock enforces (future/0155)"
+                );
+            }
+            return Err(SandboxError::Backend(format!("audit append: {e}")));
+        }
 
         Ok(record.sandbox)
     }
@@ -1033,6 +1050,43 @@ impl NativeLinuxBackend {
         F: FnOnce(i32, PathBuf, SandboxId) -> Fut,
         Fut: std::future::Future<Output = StopEvidence>,
     {
+        if !self.close_with_stop(sandbox_id, stop).await? {
+            return Ok(());
+        }
+
+        // sandbox.destroyed audit.
+        let owner = self
+            .store
+            .get_sandbox(sandbox_id)
+            .await?
+            .map(|r| r.sandbox.owner_user)
+            .ok_or(SandboxError::NotFound)?;
+        let payload =
+            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
+        self.audit
+            .append(event)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+
+        Ok(())
+    }
+
+    /// The gated close [`Self::destroy_with_stop`] runs before its audit,
+    /// shared with `create`'s rollback (future/0155): under the
+    /// `ExitGate`, stop, OBSERVE, and only then claim the row, release the
+    /// host-side state and write the terminal reason. `Ok(true)` = this call
+    /// closed the row; `Ok(false)` = there was no entry (the supervisor or an
+    /// earlier call closed it); `Err` = Unconfirmed, nothing recorded.
+    async fn close_with_stop<F, Fut>(
+        &self,
+        sandbox_id: SandboxId,
+        stop: F,
+    ) -> Result<bool, SandboxError>
+    where
+        F: FnOnce(i32, PathBuf, SandboxId) -> Fut,
+        Fut: std::future::Future<Output = StopEvidence>,
+    {
         let gate = match self
             .active
             .read()
@@ -1052,7 +1106,7 @@ impl NativeLinuxBackend {
                 if let Some(egress) = &self.egress {
                     egress.unregister_sandbox_policy(sandbox_id).await;
                 }
-                return Ok(());
+                return Ok(false);
             }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
@@ -1061,10 +1115,10 @@ impl NativeLinuxBackend {
         let (init_pid, container_root) = {
             let active = self.active.read().await;
             let Some(current) = active.get(&sandbox_id) else {
-                return Ok(());
+                return Ok(false);
             };
             if !Arc::ptr_eq(&current.gate, &gate) {
-                return Ok(());
+                return Ok(false);
             }
             (current.init_pid, current.container_root.clone())
         };
@@ -1123,23 +1177,7 @@ impl NativeLinuxBackend {
         // above; only the on-disk bundle + container state remain.
         let _ = std::fs::remove_dir_all(&active.bundle_path);
         let _ = std::fs::remove_dir_all(&active.container_root);
-
-        // sandbox.destroyed audit.
-        let owner = self
-            .store
-            .get_sandbox(sandbox_id)
-            .await?
-            .map(|r| r.sandbox.owner_user)
-            .ok_or(SandboxError::NotFound)?;
-        let payload =
-            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
-        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
-        self.audit
-            .append(event)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
-
-        Ok(())
+        Ok(true)
     }
 
     /// The production stop for [`Self::destroy_with_stop`]: SIGKILL the
