@@ -512,13 +512,16 @@ export function egressGroups(): Promise<EgressGroupView[]> {
   return invoke<EgressGroupView[]>("egress_groups");
 }
 
-/** How much of each egress group a (draft) allow-list reaches. Rows that
+/** How much of each egress group a (draft) allow-list reaches on port 443,
+ * under any declared protocol (`allowHttp` is the draft's own). Rows that
  * don't parse yet are skipped. */
 export function egressGroupPresence(
   destinations: AllowedDestinationView[],
+  allowHttp: boolean,
 ): Promise<EgressGroupPresenceView[]> {
   return invoke<EgressGroupPresenceView[]>("egress_group_presence", {
     destinations,
+    allowHttp,
   });
 }
 
@@ -526,22 +529,27 @@ export function egressGroupPresence(
  * missing hosts appended as HTTPS:443 rows, existing rows untouched. */
 export function egressGroupAdd(
   destinations: AllowedDestinationView[],
+  allowHttp: boolean,
   id: string,
 ): Promise<AllowedDestinationView[]> {
   return invoke<AllowedDestinationView[]>("egress_group_add", {
     destinations,
+    allowHttp,
     id,
   });
 }
 
 /** The draft allow-list without group `id`'s own HTTPS:443 rows; refused
- * while a group present in the list requires it. */
+ * while a group present in the list requires it, or while another row would
+ * still let the group's hosts through on 443. */
 export function egressGroupRemove(
   destinations: AllowedDestinationView[],
+  allowHttp: boolean,
   id: string,
 ): Promise<AllowedDestinationView[]> {
   return invoke<AllowedDestinationView[]>("egress_group_remove", {
     destinations,
+    allowHttp,
     id,
   });
 }

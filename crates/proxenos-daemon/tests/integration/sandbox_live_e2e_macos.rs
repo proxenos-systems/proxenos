@@ -1544,8 +1544,12 @@ async fn live_macos_egress_group_smoke() -> Result<()> {
 
     let mut runs = Vec::new();
     for case in &cases {
-        let mut dests: Vec<_> = case.groups.iter().flat_map(|g| g.destinations()).collect();
-        dests.dedup();
+        let mut dests = Vec::new();
+        for d in case.groups.iter().flat_map(|g| g.destinations()) {
+            if !dests.contains(&d) {
+                dests.push(d);
+            }
+        }
         let policy = NetworkPolicy::new(dests, false, false, None)?;
         let policy_proto = proxenos_capabilities::network_policy_to_proto(&policy);
         let np_cap = issue_network_policy(&mut d, policy.clone(), case.id).await?;
@@ -1572,13 +1576,16 @@ async fn live_macos_egress_group_smoke() -> Result<()> {
         .encode_to_vec();
         let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
             Ok(c) => c,
-            Err(e) => {
+            // Only the FIRST create can mean "this host cannot run AVF": once a
+            // case has run, a skip would discard its result unasserted.
+            Err(e) if runs.is_empty() => {
                 eprintln!(
                     "skipping live_macos_egress_group_smoke: SandboxCreate failed (proxd \
                      unsigned, empty embedded macOS guest image, or not Apple Silicon): {e}"
                 );
                 return Ok(());
             }
+            Err(e) => return Err(e.context(format!("SandboxCreate for case {}", case.id))),
         };
         let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
         let exec_grant = CapabilityGrant::SandboxExec {

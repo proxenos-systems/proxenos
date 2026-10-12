@@ -259,6 +259,42 @@ fn presence_counts_what_the_policy_permits() {
     .unwrap();
     assert_eq!(presence_of(&ssh_only, EgressGroup::Github), (0, 1));
 
+    // The proxy enforces host and port, never the protocol (ADR 0037): an
+    // `ssh` row on 443 lets the host through, and so does an `http` row on
+    // 443 once `allow_http` is on.
+    let on_443 = |protocol: Protocol, allow_http: bool| {
+        NetworkPolicy::new(
+            vec![
+                AllowedDestination::new(
+                    DnsHostPattern::parse("api.github.com").unwrap(),
+                    vec![443],
+                    vec![protocol],
+                )
+                .unwrap(),
+            ],
+            allow_http,
+            false,
+            None,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        presence_of(&on_443(Protocol::Ssh, false), EgressGroup::GithubApi),
+        (1, 1)
+    );
+    assert_eq!(
+        presence_of(&on_443(Protocol::Tcp, false), EgressGroup::GithubApi),
+        (1, 1)
+    );
+    assert_eq!(
+        presence_of(&on_443(Protocol::Http, true), EgressGroup::GithubApi),
+        (1, 1)
+    );
+    assert_eq!(
+        presence_of(&on_443(Protocol::Http, false), EgressGroup::GithubApi),
+        (0, 1)
+    );
+
     let full = NetworkPolicy::new(EgressGroup::Rust.destinations(), false, false, None).unwrap();
     assert_eq!(presence_of(&full, EgressGroup::Rust), (4, 4));
 }

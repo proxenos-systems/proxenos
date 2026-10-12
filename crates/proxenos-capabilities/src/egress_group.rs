@@ -223,17 +223,20 @@ impl EgressGroup {
 pub struct GroupPresence {
     /// The group.
     pub group: EgressGroup,
-    /// How many of the group's own hosts the policy permits as HTTPS on 443.
+    /// How many of the group's own hosts the policy admits on port 443.
     pub included: usize,
     /// How many hosts the group has in this build.
     pub total: usize,
 }
 
-/// Every group, with how many of its own hosts `policy` permits as HTTPS on
-/// 443 — the read-only view of an allow-list in group terms. "Permits" is
-/// the proxy's own predicate ([`NetworkPolicy::permits`]), so a glob row
-/// counts the group hosts it would really admit. A count below the total is
-/// a partial group: some hosts were never chosen, or were added to the group
+/// Every group, with how many of its own hosts `policy` admits on port 443,
+/// under any declared protocol — the read-only view of an allow-list in group
+/// terms. "Admits" is the egress proxy's own read
+/// ([`NetworkPolicy::admitting_protocol`]): the proxy enforces host and port,
+/// never the protocol inside the tunnel (ADR 0037), so a glob row, an `ssh`
+/// or `tcp` row on 443, or an `http` row on 443 under `allow_http` each count
+/// the group hosts it really lets through. A count below the total is a
+/// partial group: some hosts were never chosen, or were added to the group
 /// after the recipe was written.
 pub fn group_presence(policy: &NetworkPolicy) -> Vec<GroupPresence> {
     EgressGroup::ALL
@@ -243,7 +246,7 @@ pub fn group_presence(policy: &NetworkPolicy) -> Vec<GroupPresence> {
             included: group
                 .hosts()
                 .iter()
-                .filter(|h| policy.permits(h, 443, Protocol::Https))
+                .filter(|h| policy.admitting_protocol(h, 443).is_some())
                 .count(),
             total: group.hosts().len(),
         })

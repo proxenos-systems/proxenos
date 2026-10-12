@@ -73,6 +73,7 @@
   /** How much of each egress group the draft allow-list reaches, re-read
    * from the app core on every edit of it. */
   let editPresence: EgressGroupPresenceView[] = $state([]);
+  let groupToggling = $state(false);
   let busy = $state(false);
   /** The CPU dropdown's millicore choices: 1 core, then every even
    * count up to this host's CPU count (built Rust-side, where its unit
@@ -131,7 +132,9 @@
         await Promise.all(
           recipes.map(async (r) => [
             r.id,
-            await egressGroupPresence(r.allowed_destinations).catch(() => []),
+            await egressGroupPresence(r.allowed_destinations, r.allow_http).catch(
+              () => [],
+            ),
           ]),
         ),
       );
@@ -463,8 +466,9 @@
     const dests = $state.snapshot(
       editing.allowed_destinations,
     ) as AllowedDestinationView[];
+    const allowHttp = editing.allow_http;
     let stale = false;
-    egressGroupPresence(dests)
+    egressGroupPresence(dests, allowHttp)
       .then((p) => {
         if (!stale) editPresence = p;
       })
@@ -510,19 +514,28 @@
    * rows); a full group's own HTTPS:443 rows are removed. The rows below
    * are what the recipe saves. */
   async function toggleGroup(g: EgressGroupView) {
-    if (!editing) return;
+    // One toggle at a time: each edits a snapshot of the rows, so a second
+    // click resolving later would overwrite the first one's result.
+    if (!editing || groupToggling) return;
+    groupToggling = true;
     dialogError = null;
     const dests = $state.snapshot(
       editing.allowed_destinations,
     ) as AllowedDestinationView[];
-    const c = groupCount(editPresence, g);
     try {
-      editing.allowed_destinations =
+      // Decide add vs remove on THESE rows, not on `editPresence`, which the
+      // effect refreshes asynchronously and may still describe older rows.
+      const allowHttp = editing.allow_http;
+      const c = groupCount(await egressGroupPresence(dests, allowHttp), g);
+      const next =
         c.included === c.total
-          ? await egressGroupRemove(dests, g.id)
-          : await egressGroupAdd(dests, g.id);
+          ? await egressGroupRemove(dests, allowHttp, g.id)
+          : await egressGroupAdd(dests, allowHttp, g.id);
+      if (editing) editing.allowed_destinations = next;
     } catch (e) {
       dialogError = describeError(e);
+    } finally {
+      groupToggling = false;
     }
   }
 
@@ -1091,7 +1104,7 @@
           class="eg-toggle"
           class:full
           class:partial={c.included > 0 && !full}
-          disabled={blocked !== null}
+          disabled={blocked !== null || groupToggling}
           title={blocked
             ? `Required by ${blocked}; remove that group first`
             : full
