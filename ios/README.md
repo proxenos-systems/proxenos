@@ -34,10 +34,11 @@ runtime-settable entitlement origin is a phishing primitive
 Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
 one `#if` block in `EntitlementClient.swift` (the origin) and the one in
 `Subscription.swift` (the product id), names the app "Root Beta" on the home
-screen, and selects the `AppIconBeta` set. Both icon sets (`AppIcon`,
-`AppIconBeta`) are empty placeholders today, so the two builds differ on the
-home screen only by name; the art is R2's, and a TestFlight upload needs the
-1024-pt icon. The test targets have Beta configurations too, with their usual bundle ids and no flag; the Beta
+screen, selects the `AppIconBeta` set, and shows the beta ring banner above
+every screen (`RingBanner.swift`). Both icon sets (`AppIcon`,
+`AppIconBeta`) hold a solid brand-cerulean (`#007BA7`) 1024-pt placeholder
+until the operator supplies art, so the two builds differ on the home screen
+only by name. The test targets have Beta configurations too, with their usual bundle ids and no flag; the Beta
 scheme runs no tests (a Release-derived configuration cannot build
 `@testable` imports), so the suite runs through `ProxenosRoot`.
 
