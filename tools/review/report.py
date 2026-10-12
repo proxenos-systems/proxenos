@@ -36,7 +36,9 @@
 #      that command and every later one until a command starts with that
 #      prefix again, because the Bash tool keeps its directory between calls
 #      and a PR can commit a bare repository (`fake.git/HEAD`, `objects/`,
-#      `refs/` are ordinary files) whose diff prints any header it likes;
+#      `refs/` are ordinary files) whose diff prints any header it likes (a
+#      `cd` the CLI refused never ran, so it moves nothing: the refusals are
+#      the record's `permission_denials`);
 #      `git -C` is not credited for the same reason, nor a `gh pr diff` of any
 #      PR but this one (another PR, `-R`/`--repo` or a URL prints a diff its
 #      author chose; any fork can open one). The leading
@@ -182,11 +184,15 @@ def from_workspace(command, workspace):
 def credited_headers(messages, workspace="", pr=""):
     """The files whose `diff --git` header a credited command printed, walked in
     order. `moved` is set when a call that moves the directory is ISSUED (a
-    failed one may have moved before failing: `cd x && false`) and cleared only
-    by a successful call that starts from the workspace and moves nowhere
-    else."""
+    failed one may have moved before failing: `cd x && false`) unless the CLI
+    REFUSED it (it never ran), and cleared only by a successful call that
+    starts from the workspace and moves nowhere else."""
     seen, saved, uses, moved = set(), set(), {}, False
     reads = []
+    # The refusals arrive only in the final `result` event, so they are read
+    # before the walk. `is_error` alone is not a refusal: a call that ran and
+    # failed may have moved.
+    refused = {d.get("tool_use_id") for d in session_record(messages)[2] if isinstance(d, dict)}
     for m in messages:
         msg = m.get("message") if isinstance(m, dict) else None
         blocks = msg.get("content") if isinstance(msg, dict) else None
@@ -196,7 +202,7 @@ def credited_headers(messages, workspace="", pr=""):
             if b.get("type") == "tool_use":
                 uses[b.get("id")] = b
                 command = (b.get("input") or {}).get("command") if b.get("name") == "Bash" else None
-                if isinstance(command, str):
+                if isinstance(command, str) and b.get("id") not in refused:
                     rest = from_workspace(command, workspace)
                     if CWD_WORD.search(command if rest is None else rest):
                         moved = True

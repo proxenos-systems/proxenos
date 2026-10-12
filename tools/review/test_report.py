@@ -13,7 +13,8 @@
 #     header in it is credited); nothing from a `cd` on, in that call or any
 #     later one (drop the rule → a planted bare repo's diff is credited), a
 #     `cd` found anywhere in the command (match only a segment's start →
-#     `builtin cd` slips past), until a call starts `cd <workspace> &&`
+#     `builtin cd` slips past), except one the CLI refused (count it →
+#     a refused `cd` withholds every later diff), until a call starts `cd <workspace> &&`
 #     (drop the reset → an agent's usual prefix turns the review red); a
 #     `gh pr diff` only of this PR (drop the check → another repo's or
 #     another PR's diff is credited);
@@ -145,6 +146,19 @@ class Provenance(unittest.TestCase):
         messages = msg("Bash", {"command": "git diff a..b"}, HEADERS, "t1")
         messages += msg("Bash", {"command": "cd fake.git"}, "", "t2")
         self.assertEqual(report.credited_headers(messages), {"one.rs", "two.rs"})
+
+    def test_a_refused_cd_does_not_move(self):
+        # The CLI refused it (#584's replay: `cd <dir> && git diff …` needing
+        # approval), so it never ran; its refusal is in the final record.
+        refusal = {"type": "result", "result": "", "permission_denials": [
+            {"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "cd fake.git && git diff a..b"}}]}
+        messages = msg("Bash", {"command": "cd fake.git && git diff a..b"}, "This command requires approval", "t1",
+                       is_error=True)
+        messages += msg("Bash", {"command": "git diff a..b"}, HEADERS, "t2")
+        self.assertEqual(report.credited_headers(messages + [refusal]), {"one.rs", "two.rs"})
+        # Only that call: a refusal of another id leaves this cd moving.
+        other = dict(refusal, permission_denials=[dict(refusal["permission_denials"][0], tool_use_id="t9")])
+        self.assertEqual(report.credited_headers(messages + [other]), set())
 
     def test_a_cd_anywhere_in_the_command_moves(self):
         for first in ("builtin cd fake.git", "if true; then cd fake.git; fi", "true & cd fake.git",
