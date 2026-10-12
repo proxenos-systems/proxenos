@@ -948,18 +948,22 @@ fn with_group_removed(
     let out: Vec<_> = destinations
         .iter()
         .filter(|d| {
-            let own = group
-                .hosts()
-                .contains(&d.pattern.to_ascii_lowercase().as_str());
-            let plain_https = d.protocols == ["https"] && (d.ports.is_empty() || d.ports == [443]);
+            // Read the row as the proxy does (parsed, so `PyPI.org.` is
+            // `pypi.org`), the same normalization presence counted it under.
+            let Ok(dest) = destination_from_view(d) else {
+                return true;
+            };
+            let own = matches!(&dest.host_pattern,
+                DnsHostPattern::Exact(h) if group.hosts().contains(&h.as_str()));
+            let plain_https = dest.protocols == [Protocol::Https]
+                && (dest.ports.is_empty() || dest.ports == [443]);
             !(own && plain_https)
         })
         .cloned()
         .collect();
-    // A glob, a row with other ports or protocols on 443, or a trailing-dot
-    // spelling still lets the group through after its plain rows go:
-    // returning that list would show the group removed while the proxy still
-    // admits it.
+    // A glob, or a row with other ports or protocols on 443, still lets the
+    // group through after its plain rows go: returning that list would show
+    // the group removed while the proxy still admits it.
     if let Some(policy) = draft_policy(&out, allow_http)
         && let Some(host) = group.hosts().iter().find(|h| reaches_443(&policy, h))
     {
@@ -1121,6 +1125,21 @@ mod tests {
         let before = vec![https_443_row("*.github.com")];
         let after = with_group_added(&before, false, "github_api").unwrap();
         assert_eq!(patterns(&after), ["*.github.com"]);
+    }
+
+    /// A row presence counts under the proxy's normalization (case, one
+    /// trailing dot) is the same row remove drops — never a refusal.
+    #[test]
+    fn removing_a_group_drops_its_rows_in_any_spelling() {
+        let before = vec![
+            https_443_row("PyPI.org."),
+            https_443_row("files.pythonhosted.org"),
+            https_443_row("astral.sh"),
+            https_443_row("releases.astral.sh"),
+        ];
+        assert_eq!(presence(&before, "python"), (4, 4));
+        let after = with_group_removed(&before, false, "python").unwrap();
+        assert!(after.is_empty(), "{:?}", patterns(&after));
     }
 
     /// Removing drops only the group's own plain HTTPS:443 rows: an SSH row

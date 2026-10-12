@@ -519,9 +519,11 @@
     if (!editing || groupToggling) return;
     groupToggling = true;
     dialogError = null;
+    const target = editing;
     const dests = $state.snapshot(
       editing.allowed_destinations,
     ) as AllowedDestinationView[];
+    const before = JSON.stringify(dests);
     try {
       // Decide add vs remove on THESE rows, not on `editPresence`, which the
       // effect refreshes asynchronously and may still describe older rows.
@@ -531,7 +533,18 @@
         c.included === c.total
           ? await egressGroupRemove(dests, allowHttp, g.id)
           : await egressGroupAdd(dests, allowHttp, g.id);
-      if (editing) editing.allowed_destinations = next;
+      // Apply only to the draft this was computed from, unchanged since: the
+      // editor may have closed or moved to another recipe, or a row been
+      // typed into, while the calls were in flight.
+      if (editing !== target) return;
+      if (
+        JSON.stringify($state.snapshot(target.allowed_destinations)) !== before
+      ) {
+        dialogError =
+          "The hosts changed while the group was applied; click it again.";
+        return;
+      }
+      target.allowed_destinations = next;
     } catch (e) {
       dialogError = describeError(e);
     } finally {
