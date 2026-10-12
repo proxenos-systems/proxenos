@@ -17,6 +17,9 @@
   import {
     credentialsList,
     describeError,
+    egressGroupPresence,
+    egressGroupToggle,
+    egressGroups,
     hostOs,
     recipeCpuLadder,
     recipeLaunchMemoryCheck,
@@ -31,6 +34,8 @@
     sandboxesList,
     type AllowedDestinationView,
     type CredentialView,
+    type EgressGroupPresenceView,
+    type EgressGroupView,
     type LaunchMountArg,
     type MemoryOvercommit,
     type RecipeLaunchEvent,
@@ -43,6 +48,10 @@
   let sandboxes: SandboxView[] = $state([]);
   let launches: RecipeLaunchEvent[] = $state([]);
   let credentials: CredentialView[] = $state([]);
+  /** The egress-group catalog (static per app build) — read-only
+   * vocabulary; a recipe stores hosts, never a group. Each recipe's own
+   * presence arrives in its view (`egress_presence`). */
+  let groups: EgressGroupView[] = $state([]);
   let error: string | null = $state(null);
   let confirmRemove: string | null = $state(null);
   let confirmDestroy: string | null = $state(null);
@@ -57,6 +66,37 @@
   let entrypointText = $state("");
   let setupText = $state("");
   let dialogError: string | null = $state(null);
+  /** How much of each egress group the draft allow-list reaches, re-read
+   * from the app core on every edit of it. */
+  let editPresence: EgressGroupPresenceView[] = $state([]);
+  /** The rows `editPresence` describes (JSON), so a known state is not
+   * re-read. Plain variable: it gates the effect, never renders. */
+  let presenceKey = "";
+  /** The last re-read failed: the groups are shown stale, and the read is
+   * retried (`presenceRetry` ticks) until one succeeds or the rows change. */
+  let presenceFailed = $state(false);
+  let presenceRetry = $state(0);
+  /** Per row, the wildcard warning from the app core (the text proxd's
+   * startup WARN logs), and the rows (JSON) it was read for. */
+  let editNotes: (string | null)[] = $state([]);
+  let notesKey = $state("");
+  /** The row whose wildcard warning is expanded, if any. */
+  let openNote: number | null = $state(null);
+  /** Whether `editNotes` was read for the rows as they are now; a badge
+   * (and its open text) shows only then, so a stale note never sits on the
+   * wrong row. */
+  let notesFresh = $derived.by(() => {
+    const e: RecipeView | null = editing;
+    if (!e) return false;
+    return (
+      notesKey ===
+      draftKey(
+        $state.snapshot(e.allowed_destinations) as AllowedDestinationView[],
+        e.allow_http,
+      )
+    );
+  });
+  let groupToggling = $state(false);
   let busy = $state(false);
   /** The CPU dropdown's millicore choices: 1 core, then every even
    * count up to this host's CPU count (built Rust-side, where its unit
@@ -109,6 +149,8 @@
       // The credential dropdown is editor-only; a failure there should
       // not blank the pane.
       credentials = await credentialsList().catch(() => []);
+      // Egress groups are a reading aid: a failure leaves the column empty.
+      if (groups.length === 0) groups = await egressGroups().catch(() => []);
     } catch (e) {
       error = describeError(e);
     }
@@ -222,6 +264,8 @@
       // input for this; the field is here so an app-side save round-trips a
       // `prompt` set elsewhere instead of narrowing it.
       agent_approval: "deny",
+      // Output only (the core computes it); a save ignores it.
+      egress_presence: [],
       endpoint_config: {
         base_url: "proxenos://broker",
         api_flavor: "anthropic",
@@ -256,6 +300,14 @@
   function openEditor(r: RecipeView | null) {
     editingIsNew = r === null;
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
+    editPresence = r ? r.egress_presence : [];
+    // Read once on open even when presence is known: the per-row wildcard
+    // notes come only from the app core's read.
+    presenceKey = "";
+    editNotes = [];
+    notesKey = "";
+    openNote = null;
+    presenceFailed = false;
     entrypointText = editing.entrypoint.join(" ");
     setupText = editing.setup_command?.join(" ") ?? "";
     dialogError = null;
@@ -431,6 +483,155 @@
     }
   }
 
+  /** One draft's identity for presence: its rows and its allow_http. */
+  function draftKey(
+    dests: AllowedDestinationView[],
+    allowHttp: boolean,
+  ): string {
+    return JSON.stringify([dests, allowHttp]);
+  }
+
+  // An open wildcard text closes once its row has no current note (typed
+  // away, re-read pending, or gone), so it never reopens on its own.
+  $effect(() => {
+    if (openNote !== null && !(notesFresh && editNotes[openNote])) {
+      openNote = null;
+    }
+  });
+
+  // Hand edits to the rows re-read presence once typing pauses, not per
+  // keystroke. Rows whose presence is already known (just opened, or just
+  // returned by a group click) are not re-read.
+  // A failed read is never silent: the groups show stale and the read is
+  // retried every 2 s (or at the next edit) until it succeeds.
+  $effect(() => {
+    if (!editing) return;
+    void presenceRetry;
+    const dests = $state.snapshot(
+      editing.allowed_destinations,
+    ) as AllowedDestinationView[];
+    const allowHttp = editing.allow_http;
+    const key = draftKey(dests, allowHttp);
+    if (key === presenceKey) {
+      // Already read for these rows (a group click, or edited back).
+      presenceFailed = false;
+      return;
+    }
+    let stale = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const t = setTimeout(() => {
+      egressGroupPresence(dests, allowHttp)
+        .then((p) => {
+          if (!stale) {
+            editPresence = p.presence;
+            editNotes = p.wildcard_notes;
+            notesKey = key;
+            presenceKey = key;
+            presenceFailed = false;
+          }
+        })
+        .catch(() => {
+          if (!stale) {
+            presenceFailed = true;
+            retry = setTimeout(() => presenceRetry++, 2000);
+          }
+        });
+    }, 300);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+      clearTimeout(retry);
+    };
+  });
+
+  function groupCount(
+    presence: EgressGroupPresenceView[] | undefined,
+    g: EgressGroupView,
+  ): { included: number; total: number; full: boolean; httpOnly: number } {
+    const p = presence?.find((x) => x.id === g.id);
+    return {
+      included: p?.included ?? 0,
+      total: p?.total ?? g.hosts.length,
+      full: p?.full ?? false,
+      httpOnly: p?.http_only ?? 0,
+    };
+  }
+
+  function groupLabel(id: string): string {
+    return groups.find((g) => g.id === id)?.label ?? id;
+  }
+
+  /** The labels of the groups that require `id`. */
+  function requiredBy(id: string): string[] {
+    return groups.filter((g) => g.requires.includes(id)).map((g) => g.label);
+  }
+
+  /** Click a group: the app core decides on these rows — a group the draft
+   * does not fully reach is synced to full, a full one's own HTTPS:443 rows
+   * are removed, or its typed refusal shows below. The rows are what the
+   * recipe saves. */
+  async function toggleGroup(g: EgressGroupView) {
+    if (!editing || groupToggling) return;
+    groupToggling = true;
+    dialogError = null;
+    const target = editing;
+    const dests = $state.snapshot(
+      target.allowed_destinations,
+    ) as AllowedDestinationView[];
+    const allowHttp = target.allow_http;
+    const before = draftKey(dests, allowHttp);
+    try {
+      const next = await egressGroupToggle(dests, allowHttp, g.id);
+      // Apply only to the draft this was computed from, unchanged since —
+      // rows and allow_http alike: the editor may have closed or moved to
+      // another recipe, or the draft been edited, while the call was in
+      // flight.
+      if (editing !== target) return;
+      if (
+        draftKey(
+          $state.snapshot(
+            target.allowed_destinations,
+          ) as AllowedDestinationView[],
+          target.allow_http,
+        ) !== before
+      ) {
+        dialogError =
+          "The hosts changed while the group was applied; click it again.";
+        return;
+      }
+      presenceKey = draftKey(next.destinations, allowHttp);
+      openNote = null;
+      target.allowed_destinations = next.destinations;
+      editPresence = next.presence;
+      editNotes = next.wildcard_notes;
+      notesKey = presenceKey;
+      presenceFailed = false;
+    } catch (e) {
+      dialogError = describeError(e);
+    } finally {
+      groupToggling = false;
+    }
+  }
+
+  /** The table's compact read: a chip for every group a launch can reach
+   * (the core's `reached`), plain-HTTP-only hosts marked, never hidden. */
+  function groupSummary(
+    r: RecipeView,
+  ): { label: string; full: boolean; http: boolean }[] {
+    return groups.flatMap((g) => {
+      const p = r.egress_presence.find((x) => x.id === g.id);
+      if (!p?.reached) return [];
+      const http = p.http_only > 0 ? ` +${p.http_only} http` : "";
+      return [
+        {
+          label: `${g.label.split(" (")[0]} ${p.included}/${p.total}${http}`,
+          full: p.full,
+          http: p.http_only > 0,
+        },
+      ];
+    });
+  }
+
   function endpointLabel(r: RecipeView): string {
     return r.endpoint_config.base_url === "proxenos://broker"
       ? "brokered"
@@ -561,6 +762,7 @@
           <th>Isolation</th>
           <th>Inference</th>
           <th>Model</th>
+          <th title="Named host groups the recipe's egress allow-list reaches (hosts included / in the group)">Egress</th>
           <th>Lifetime</th>
           <th>Enabled</th>
           <th></th>
@@ -574,6 +776,20 @@
             <td>{RECIPE_KIND_LABELS[r.kind_requested] ?? r.kind_requested}</td>
             <td class="mono">{endpointLabel(r)}</td>
             <td class="mono">{r.endpoint_config.model_override ?? "—"}</td>
+            <td class="egress-summary">
+              {#each groupSummary(r) as s (s.label)}
+                <span
+                  class="eg-chip"
+                  class:full={s.full}
+                  class:eg-chip-http={s.http}
+                  title={s.http
+                    ? "Some hosts are reachable only through plain-HTTP rows"
+                    : undefined}>{s.label}</span
+                >
+              {:else}
+                <span class="muted">—</span>
+              {/each}
+            </td>
             <td>{r.lifetime === "one_shot" ? "one-shot" : "session"}</td>
             <td>
               <input
@@ -956,23 +1172,106 @@
       Add mount
     </button>
 
+    <h4>Host groups</h4>
+    <p class="hint tight">
+      Curated, measured sets of the hosts a toolchain needs. The bar counts
+      the group's own hosts allowed below; a group shows dark once those and
+      any group it requires are all allowed. Click a group to add what is
+      missing; click a dark group to remove its hosts. The recipe saves the
+      hosts, never the group.
+    </p>
+    <!-- no-CLS: the stale line is ALWAYS rendered, hidden while fresh. -->
+    <p class="hint tight stale-note" class:invisible={!presenceFailed}>
+      Couldn't re-read the groups for the hosts below; retrying. The bars
+      may be out of date.
+    </p>
+    <div class="egress-groups" class:stale={presenceFailed}>
+      {#each groups as g (g.id)}
+        {@const c = groupCount(editPresence, g)}
+        {@const full = c.full}
+        {@const needs = requiredBy(g.id)}
+        <button
+          class="eg-toggle"
+          class:full
+          class:partial={c.included > 0 && !full}
+          disabled={groupToggling}
+          title={full
+            ? "Remove this group's hosts"
+            : c.included === c.total
+              ? `Add what this group requires: ${g.requires.map(groupLabel).join(", ")}`
+              : "Add this group's missing hosts"}
+          onclick={() => toggleGroup(g)}
+        >
+          <span class="eg-label">{g.label}</span>
+          <span
+            class="eg-meter"
+            style:--fill={`${(100 * c.included) / Math.max(c.total, 1)}%`}
+          ></span>
+          <span class="eg-count mono">{c.included}/{c.total}</span>
+        </button>
+        <div class="eg-detail">
+          <span>{g.why}</span>
+          <span class="mono">{g.hosts.join(" · ")}</span>
+          <!-- Always rendered (no-CLS): hidden, not removed, at zero. -->
+          <span class="eg-http" class:eg-hidden={c.httpOnly === 0}
+            >{Math.max(c.httpOnly, 1)} more reachable through plain-HTTP rows
+            below (not counted; they stop working if plain HTTP is turned
+            off).</span
+          >
+          {#if g.requires.length > 0}
+            <span class="muted"
+              >Also adds {g.requires.map(groupLabel).join(", ")}.</span
+            >
+          {/if}
+          {#if needs.length > 0}
+            <span class="muted">Required by {needs.join(", ")}.</span>
+          {/if}
+        </div>
+      {/each}
+    </div>
+
     <h4>Allowed hosts (egress)</h4>
     <p class="hint tight">
       Everything else is unreachable — DNS fails closed.
       <span class="mono">*.example.com</span> matches subdomains, never
       the apex; declare both if both are needed. HTTPS only in v1.0.
+      A <span class="mono">*.</span> row also admits names you never meant
+      to allow, so prefer exact hosts or a host group; click a row's
+      <strong>⚠ wildcard</strong> to see what it admits.
     </p>
     {#each editing.allowed_destinations as d, i (i)}
-      <div class="row-line">
+      {@const note = notesFresh ? (editNotes[i] ?? null) : null}
+      <div class="row-line egress-row">
         <input
           class="mono grow"
           bind:value={d.pattern}
           placeholder="api.example.com or *.example.com"
         />
         <span class="muted small-note">{describeDestination(d)}</span>
+        <!-- no-CLS: the badge is ALWAYS rendered, hidden (not removed) on a
+             row with no warning; its text opens out of flow, anchored to
+             the badge, so nothing below moves when it opens, changes or
+             closes. The text is only ever the core's, for these rows. -->
+        <button
+          class="btn small wildcard"
+          class:invisible={!note}
+          disabled={!note}
+          title={note ?? ""}
+          aria-expanded={openNote === i && note !== null}
+          onclick={() => (openNote = openNote === i ? null : i)}
+        >
+          ⚠ wildcard
+        </button>
+        {#if openNote === i && note}
+          <!-- Spans the row, never wider than the dialog. -->
+          <span class="wildcard-pop" role="note">{note}</span>
+        {/if}
         <button
           class="btn small"
-          onclick={() => editing?.allowed_destinations.splice(i, 1)}
+          onclick={() => {
+            openNote = null;
+            editing?.allowed_destinations.splice(i, 1);
+          }}
         >
           ✕
         </button>
@@ -1234,6 +1533,105 @@
     color: var(--fg);
   }
 
+  .egress-groups {
+    display: grid;
+    grid-template-columns: 15rem 1fr;
+    gap: 6px 10px;
+    margin-bottom: 8px;
+    align-items: start;
+  }
+
+  .eg-toggle {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 3px 6px;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--fg);
+    text-align: left;
+    cursor: pointer;
+    font-size: 12px;
+  }
+
+  .eg-toggle.full {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: #fff;
+  }
+
+  .eg-toggle.partial {
+    border-color: var(--brand-dim);
+  }
+
+  .eg-toggle:disabled {
+    cursor: not-allowed;
+    opacity: 0.75;
+  }
+
+  .eg-label {
+    grid-column: 1 / -1;
+  }
+
+  .eg-meter {
+    align-self: center;
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(
+      to right,
+      var(--brand) var(--fill),
+      var(--border) var(--fill)
+    );
+  }
+
+  .eg-toggle.full .eg-meter {
+    background: #fff;
+  }
+
+  .eg-count {
+    font-size: 11px;
+  }
+
+  .eg-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 11px;
+    color: var(--fg-muted);
+  }
+
+  .eg-http {
+    color: var(--warn);
+  }
+
+  .eg-hidden {
+    visibility: hidden;
+  }
+
+  .egress-summary {
+    font-size: 11px;
+  }
+
+  .eg-chip {
+    display: inline-block;
+    margin: 1px 4px 1px 0;
+    padding: 0 5px;
+    border: 1px solid var(--brand-dim);
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+
+  .eg-chip-http {
+    border-color: var(--warn);
+  }
+
+  .eg-chip.full {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: #fff;
+  }
+
   .row-line {
     display: flex;
     gap: 8px;
@@ -1248,6 +1646,42 @@
   .small-note {
     font-size: 11px;
     white-space: nowrap;
+  }
+
+  .wildcard {
+    white-space: nowrap;
+  }
+
+  .invisible {
+    visibility: hidden;
+  }
+
+  .stale-note {
+    color: var(--warn);
+  }
+
+  .egress-groups.stale {
+    opacity: 0.45;
+  }
+
+  .egress-row {
+    position: relative;
+  }
+
+  .wildcard-pop {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 10;
+    padding: 8px 10px;
+    font-size: 12px;
+    white-space: normal;
+    color: var(--warn);
+    background: var(--bg);
+    border: 1px solid var(--warn);
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   }
 
   .mount-pick {

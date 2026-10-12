@@ -2106,6 +2106,21 @@ pub async fn drive_live_seeded_claude_code_install(
     anyhow::ensure!(!version.is_empty(), "`claude --version` printed nothing");
     eprintln!("{test_name}: in-guest claude {version}");
 
+    // The guest's kernel command line, printed whole: the source a VM
+    // backend's pinned seeded-shape line is refreshed from when the
+    // injected env changes (`the_macos_vm_line_is_the_one_a_live_guest_booted`).
+    let cmdline = sandbox_exec(
+        &mut d,
+        &launched.sandbox_id,
+        &recipe_sh("cat /proc/cmdline", 10_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    eprintln!(
+        "{test_name}: GUEST-CMDLINE {}",
+        String::from_utf8_lossy(&cmdline.stdout).trim_end()
+    );
+
     sandbox_destroy(
         &mut d,
         &launched.sandbox_id,

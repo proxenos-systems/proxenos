@@ -1180,7 +1180,7 @@ See also `docs/architecture/sandboxing.md`,
   so an admitted path can still reach a reserved directory through the image
   (Debian's `/etc/mtab` → `/proc/mounts`; `future/0186`).
   Recipes apply the same function through `HarnessRecipe::check_guest_mount_paths`
-  at the writer doors (`insert_recipe`, `reseed_if_unmodified`) and at
+  at the writer door (`insert_recipe`) and at
   `resolve_launch`. They do NOT apply it in `validate()`, because decode runs
   `validate()` and a pre-rule row must still list (the P5-1a pattern); the
   refusal there is `RecipeError::InvalidGuestPath`, mapped to `bad_request`.
@@ -1192,7 +1192,7 @@ See also `docs/architecture/sandboxing.md`,
   `create_refuses_a_guest_path_that_would_inject_before_any_backend_runs`,
   `create_refuses_a_guest_path_that_would_inject`,
   `avf_plan_refuses_a_guest_path_that_would_inject`,
-  `register_and_reseed_refuse_a_guest_path_that_would_inject` and
+  `register_refuses_a_guest_path_that_would_inject` and
   `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
   half still trusts the separator (`future/0180`).
 - **A literal env entry rides a VM guest's kernel command line only as ONE token to
@@ -2291,8 +2291,8 @@ See also `docs/architecture/sandboxing.md`,
   layer's guards and the backend's own; the pre-9.3 formulation ("the recipe path can never
   present a Bind to the FC backend", whose companion was a blanket raw-Bind refusal) is
   RETIRED — the backend's refusal narrowed to read-only when the share plane landed.
-- **The seeded brokered recipes request the VM floor; the flip generation is
-  update-only-if-unmodified (byzantion/8.3, ledger 12).** `claude-code`/`pi`/`opencode`
+- **The seeded brokered recipes request the VM floor (byzantion/8.3, ledger 12); a
+  builder change never reaches a stored row.** `claude-code`/`pi`/`opencode`
   builders set `kind_requested: NativeVm`; the interactive-broker variant and the
   `recipe register` shape pin `Native` explicitly (a clone of the flipped base must never
   silently inherit the floor; `--tier virtualized` is the explicit opt-in,
@@ -2301,17 +2301,18 @@ See also `docs/architecture/sandboxing.md`,
   operator widened the subscription runbook to the VM tier as its own decision
   (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the
   refusal had been a normative choice, not a capability limit; the widening is
-  pinned by `register_tier_lands_on_every_branch_including_interactive`). Existing installs flip via the `default-recipes-vm-floor.seeded`
-  generation calling `reseed_recipes` — the update-only companion to the insert-only
-  `seed_recipes`: a row is replaced IFF it still equals the prior default's exact shape
-  (by the seeds' stable UUIDs); operator-modified rows (disabling included) are skipped
-  loudly with the re-register remedy, removed rows are never resurrected, and a fresh
-  install's same-boot ordering converges (insert generations seed the flipped builders →
-  the reseed reports `AlreadyNew`). Silent like `seed_recipes` (a startup system action;
-  no audit kind — kinds stay 51). Later reseed generations keep this contract:
-  `default-recipes-pi-enumerate.seeded` and `default-recipes-exact-github.seeded`
-  (`future/0148`: the seeds' egress to exact hosts, its priors in
-  `exact_github_reseed_pairs()`, which the pinning tests drive).
+  pinned by `register_tier_lands_on_every_branch_including_interactive`). Seeding is
+  insert-only and sentinel-gated (`seed_recipes`, by the seeds' stable UUIDs): a changed
+  builder reaches fresh installs and new registrations only. The three reseed generations
+  that flipped stock rows to the current builder (`default-recipes-vm-floor`,
+  `-pi-enumerate`, `-exact-github`) and their reseed primitive were REMOVED by operator ruling
+  (2026-10-12, release-readiness F3): a reseed targets today's builder, so any later
+  widening of the default would reach upgrading installs silently. An install that
+  ran any build from 0.27.1 through 0.29.x already holds today's seeded rows. One that
+  never did keeps its older rows: from before 0.20.0 the seeds stay at the container
+  tier, from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
+  keep `*.github.com`; only the glob is named at startup (proxd's wildcard WARN). For
+  any of them, upgrade through 0.29.x first, or remove and re-register the seeds.
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
   `recipe_launch` issues the `NetworkPolicy` capability from the stored descriptor field and
   `get_network_policy_for_recipe` (tag 60) returns the same field — they can never diverge.
@@ -2689,7 +2690,13 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   guest-loopback targets through the relay as absolute-form plain HTTP into
   the CONNECT-only 400. Load-bearing for the brokered pump; pinned in
   `oci_spec` (live fixtures that *deliberately* proxy a host-side loopback
-  echo use curl `--noproxy ""` — a thing production guests never do).
+  echo use curl `--noproxy ""` — a thing production guests never do). Beside
+  them ride `NODE_USE_ENV_PROXY=1` (Node's built-in `fetch` — corepack —
+  honours the proxy vars, `NO_PROXY` included, only under it) and
+  `YARN_HTTPS_PROXY` (Yarn 4 reads only its own), both measured
+  (release-readiness F3): without them those clients dial directly and fail
+  as a DNS error. The loopback bypass under `NODE_USE_ENV_PROXY=1` is pinned
+  live by `live_macos_egress_group_smoke`'s node case.
 - **(Reaffirmed) the `/v1`-suffix convention: translate, never concatenate —
   now four sites** (the Anthropic + OpenAI-compatible adapter probes, the
   dispatch `inference_url`, and the launch-time `proxenos://broker`

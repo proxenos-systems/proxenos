@@ -66,6 +66,8 @@ mod node;
 // `SshHandler` seam lives in proxenos-mesh, which is an optional dep.
 #[cfg(feature = "mesh")]
 mod ssh;
+// release-readiness F3: the startup WARN for a stored wildcard egress row.
+mod wildcard_egress;
 
 use anyhow::Context;
 use clap::{CommandFactory, FromArgMatches};
@@ -1265,217 +1267,26 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    // byzantion/8.3 (ledger 12): the vm-floor generation FLIPS existing
-    // seeded rows to the NativeVm builders — a RESEED, not a seed:
-    // `seed_recipes` is insert-only, so a same-name generation no-ops on
-    // installs that already carry the rows. Update-only, per-row guarded:
-    // a row is replaced IFF it still matches the prior (Native) default
-    // exactly; operator-modified rows are skipped and removed rows never
-    // resurrected. On a fresh install the loop above already seeded the
-    // flipped builders, so every pair reports AlreadyNew. Runs AFTER the
-    // insert generations so the fresh-install ordering converges in one
-    // boot. Skipped pairs are logged loudly — the remedy is re-registering
-    // by hand (`recipe register`) if the flip is wanted on a modified row.
-    let vm_floor_sentinel = state_dir.join("default-recipes-vm-floor.seeded");
-    if !vm_floor_sentinel.exists() {
-        // Per recipe: every KNOWN shape a stock (never-touched) install may
-        // hold. Base = today's builder with the 8.3-flipped tier and the
-        // pre-0148 egress restored. claude-code additionally has the pre-v1.0/8.6 `/work`
-        // era: the 7672cc9 rename amended the builder IN PLACE under the
-        // already-tripped `default-recipes-v2` sentinel, so an install
-        // first seeded in the [v1.0/7.4, v1.0/8.6) window still carries
-        // `/work` in the harness mount's guest path and the env values —
-        // without that shape here, the flip would mislabel such a stock
-        // row "operator-modified" and permanently skip it. pi/opencode
-        // postdate the rename (v1.0/phase-11): exactly one prior shape.
-        // Every pre-8.3 row also carries the pre-`future/0148` glob egress:
-        // today's builders hold the exact hosts, so restoring the tier alone
-        // would reconstruct a shape no install ever stored.
-        let unflip = |new: &proxenos_recipes::HarnessRecipe| {
-            let mut old = new.clone();
-            old.kind_requested = proxenos_sandbox::SandboxKindRequest::Native;
-            old.network_policy = proxenos_recipes::harness_egress_policy_glob_v1();
-            old
-        };
-        let work_era = |base: &proxenos_recipes::HarnessRecipe| {
-            let mut r = base.clone();
-            for m in &mut r.mount_spec {
-                if m.guest_path == std::path::Path::new("/harness") {
-                    m.guest_path = "/work".into();
-                }
-            }
-            for e in &mut r.extra_env {
-                e.value = e.value.replace("/harness", "/work");
-            }
-            r
-        };
-        let cc = proxenos_recipes::claude_code_broker_recipe();
-        let pi = proxenos_recipes::pi_broker_recipe();
-        let oc = proxenos_recipes::opencode_broker_recipe();
-        let cc_old = unflip(&cc);
-        let cc_work_era = work_era(&cc_old);
-        // pi's prior comes from the PINNED v1 fixture, not from `unflip(&pi)`.
-        // `unflip` reconstructs history by transforming today's builder, which
-        // is only sound while every OTHER field is unchanged since the pre-8.3
-        // era — and the enumeration generation broke that for pi by rewriting
-        // `setup_command`. Deriving from the frozen fixture makes the prior a
-        // real historical shape instead of a function of the mutable builder;
-        // without it a stock pre-8.3 row (`{heredoc script, Native}`) matches
-        // NEITHER generation and is stranded at the container tier forever.
-        let pi_v1 = proxenos_recipes::pi_broker_recipe_pinned_v1();
-        let pairs: Vec<(
-            Vec<proxenos_recipes::HarnessRecipe>,
-            proxenos_recipes::HarnessRecipe,
-        )> = vec![
-            (vec![cc_old, cc_work_era], cc),
-            (vec![unflip(&pi_v1)], pi),
-            (vec![unflip(&oc)], oc),
-        ];
-        match recipe_registry_concrete.reseed_recipes(&pairs).await {
-            Ok(outcomes) => {
-                if let Err(e) = std::fs::write(&vm_floor_sentinel, "claude-code pi opencode\n") {
-                    tracing::warn!(
-                        error = %e,
-                        "failed to write the vm-floor reseed sentinel; the reseed will be \
-                         re-attempted next start (it is idempotent)"
-                    );
-                } else {
-                    tracing::info!(?outcomes, "vm-floor default-recipe reseed complete");
-                }
-                for (name, outcome) in &outcomes {
-                    if *outcome == proxenos_recipes::ReseedOutcome::Skipped {
-                        // The remedy names the remove step: the modified row
-                        // still holds the enabled name, so a bare re-register
-                        // would hit the unique-enabled-name conflict.
-                        tracing::warn!(
-                            recipe = %name,
-                            "vm-floor reseed skipped an operator-modified default recipe; \
-                             if the VM floor is wanted, `recipe remove <id>` the modified \
-                             row and re-register it with `recipe register --tier \
-                             virtualized` (or register the copy under a new name)"
-                        );
-                    }
-                }
-            }
-            Err(e) => tracing::warn!(
-                error = %e,
-                "vm-floor default-recipe reseed failed; will retry on next start"
-            ),
+    // Seeding is insert-only and sentinel-gated: a builder change reaches fresh
+    // installs and new registrations, never a stored row. There is no reseed
+    // generation on purpose: one flipped stock rows to TODAY'S builder, so any
+    // later widening of the default would reach upgrading installs silently.
+    // So a stored wildcard row stays until someone narrows it: name it on
+    // every start (allowed, never refused).
+    // Disabled recipes too: one can be re-enabled without registering again.
+    let all = proxenos_recipes::RecipeRegistry::list_recipes(&recipe_registry_concrete, true).await;
+    let enabled =
+        proxenos_recipes::RecipeRegistry::list_recipes(&recipe_registry_concrete, false).await;
+    match all.and_then(|all| Ok((all, enabled?))) {
+        Ok((all, enabled)) => {
+            let enabled: std::collections::HashSet<_> = enabled.iter().map(|r| r.id).collect();
+            wildcard_egress::warn_wildcard_egress(&all, &enabled);
         }
-    }
-
-    // The `pi` enumeration generation: flip the seeded Pi row from the
-    // v1.0/phase-11 single-pinned-model config to the one that ENUMERATES the
-    // broker's routable set (`GET $OPENAI_BASE_URL/models`), so Pi offers every
-    // model the operator can actually route to instead of just the
-    // `proxenos/default` alias.
-    //
-    // A reseed, not a seed — `seed_recipes` is insert-only, so a same-name
-    // generation no-ops on installs that already carry the row. Update-only and
-    // per-row guarded: replaced IFF the row still matches the prior shape
-    // exactly (`pi_broker_recipe_pinned_v1`), so an operator-modified Pi is
-    // skipped, never clobbered, and a removed one is never resurrected.
-    //
-    // Runs AFTER the vm-floor block, and carries BOTH pre-enumeration shapes:
-    // `NativeVm` (an install whose vm-floor generation already ran) and
-    // `Native` (one whose vm-floor sentinel was burned without the flip
-    // landing). The vm-floor block above should now convert the `Native` case
-    // itself, so that entry is defense in depth — a sentinel is written even on
-    // a Skipped outcome, so a generation gets exactly one attempt and a gap
-    // between the two prior sets would strand a row permanently. On a fresh
-    // install the insert loop above already seeded the enumerating builder, so
-    // this reports AlreadyNew.
-    let pi_enumerate_sentinel = state_dir.join("default-recipes-pi-enumerate.seeded");
-    if !pi_enumerate_sentinel.exists() {
-        let pinned_v1 = proxenos_recipes::pi_broker_recipe_pinned_v1();
-        let pinned_v1_native = proxenos_recipes::HarnessRecipe {
-            kind_requested: proxenos_sandbox::SandboxKindRequest::Native,
-            ..pinned_v1.clone()
-        };
-        let pairs: Vec<(
-            Vec<proxenos_recipes::HarnessRecipe>,
-            proxenos_recipes::HarnessRecipe,
-        )> = vec![(
-            vec![pinned_v1, pinned_v1_native],
-            proxenos_recipes::pi_broker_recipe(),
-        )];
-        match recipe_registry_concrete.reseed_recipes(&pairs).await {
-            Ok(outcomes) => {
-                if let Err(e) = std::fs::write(&pi_enumerate_sentinel, "pi\n") {
-                    tracing::warn!(
-                        error = %e,
-                        "failed to write the pi-enumerate reseed sentinel; the reseed will be \
-                         re-attempted next start (it is idempotent)"
-                    );
-                } else {
-                    tracing::info!(?outcomes, "pi-enumerate default-recipe reseed complete");
-                }
-                for (name, outcome) in &outcomes {
-                    if *outcome == proxenos_recipes::ReseedOutcome::Skipped {
-                        tracing::warn!(
-                            recipe = %name,
-                            "pi-enumerate reseed skipped an operator-modified default recipe; \
-                             if broker-enumerated models are wanted, `recipe remove <id>` the \
-                             modified row and re-register it (or register the copy under a new \
-                             name)"
-                        );
-                    }
-                }
-            }
-            Err(e) => tracing::warn!(
-                error = %e,
-                "pi-enumerate default-recipe reseed failed; will retry on next start"
-            ),
-        }
-    }
-
-    // The exact-github generation (`future/0148`): flip the seeded rows'
-    // egress from `*.github.com` to exact hosts. The glob admitted
-    // `ssh.github.com:443` (egress checks host and port, never the protocol —
-    // ADR 0037), so a brokered sandbox could reach GitHub SSH and sign in
-    // through a seat grant without declaring `github.com:22`.
-    //
-    // A reseed with the vm-floor contract: replaced IFF the row still matches
-    // a known stock shape, operator-modified rows skipped (loudly), removed
-    // rows never resurrected. The prior shapes live in
-    // `exact_github_reseed_pairs`, which the pinning tests drive directly.
-    // Runs AFTER the vm-floor and pi-enumerate blocks, so every prior is a
-    // shape an unmodified row can hold once those have run; on a fresh
-    // install the insert loop already seeded the exact-host builders and
-    // every pair reports AlreadyNew. Operator-REGISTERED recipes keep the
-    // glob until re-registered (the CHANGELOG says so).
-    let exact_github_sentinel = state_dir.join("default-recipes-exact-github.seeded");
-    if !exact_github_sentinel.exists() {
-        let pairs = proxenos_recipes::exact_github_reseed_pairs();
-        match recipe_registry_concrete.reseed_recipes(&pairs).await {
-            Ok(outcomes) => {
-                if let Err(e) = std::fs::write(&exact_github_sentinel, "claude-code pi opencode\n")
-                {
-                    tracing::warn!(
-                        error = %e,
-                        "failed to write the exact-github reseed sentinel; the reseed will be \
-                         re-attempted next start (it is idempotent)"
-                    );
-                } else {
-                    tracing::info!(?outcomes, "exact-github default-recipe reseed complete");
-                }
-                for (name, outcome) in &outcomes {
-                    if *outcome == proxenos_recipes::ReseedOutcome::Skipped {
-                        tracing::warn!(
-                            recipe = %name,
-                            "exact-github reseed skipped an operator-modified default recipe, \
-                             which may still allow *.github.com (and so ssh.github.com:443); \
-                             `recipe remove <id>` the modified row and re-register it, or \
-                             replace any `*.github.com` destination with exact hosts"
-                        );
-                    }
-                }
-            }
-            Err(e) => tracing::warn!(
-                error = %e,
-                "exact-github default-recipe reseed failed; will retry on next start"
-            ),
-        }
+        Err(e) => tracing::warn!(
+            error = %e,
+            "could not read the stored recipes to check them for wildcard egress hosts; \
+             startup continues"
+        ),
     }
 
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =

@@ -8,9 +8,13 @@
 > needs designing before it is seeded. The recipe pins a release tag compiled
 > into proxd (`HERMES_GIT_TAG`), and Hermes publishes dated releases every few
 > days — v0.21.5 (`v2026.9.24`) appeared during the demo, three days after
-> the pinned v0.21.4. A seeded row changes only through a reseed generation,
-> so under today's machinery every Hermes bump is a proxd release, a reseed
-> generation and a live re-validation.
+> the pinned v0.21.4. A seeded row never changes after it is stored (the
+> reseed generations were removed, release-readiness F3), so under today's
+> machinery a Hermes bump is a proxd release and a live re-validation that
+> reaches fresh installs and new registrations only. An existing install gets
+> it only through a targeted migration in that release, or a remove and
+> re-register. proxd's startup WARN names stored wildcard egress rows only,
+> never a stale pin.
 > **Trigger:** planning the first release that seeds `hermes`, or any second
 > seeded harness with a release cadence faster than proxd's.
 > **Related:** [future/0015](0015-recipe-base-image-layering.md) (a pre-baked

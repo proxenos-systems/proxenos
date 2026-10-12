@@ -31,27 +31,6 @@ pub struct RecipeStore {
     pool: SqlitePool,
 }
 
-/// What a reseed (`RecipeStore::reseed_if_unmodified`, surfaced as
-/// [`SqliteRecipeRegistry::reseed_recipes`]) found and did — reported (not
-/// audited) so the daemon can log what a seed-flip generation actually
-/// touched per recipe.
-///
-/// [`SqliteRecipeRegistry::reseed_recipes`]: crate::SqliteRecipeRegistry::reseed_recipes
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReseedOutcome {
-    /// The row matched the prior default exactly and was replaced in place.
-    Replaced,
-    /// The row already carries the new shape — nothing to do (the
-    /// fresh-install case: an earlier generation seeded the new builders).
-    AlreadyNew,
-    /// The row differs from the new shape AND every known prior shape:
-    /// operator-modified, left alone.
-    Skipped,
-    /// No row with that id: operator-removed (or never seeded) — a reseed
-    /// never resurrects.
-    Absent,
-}
-
 impl RecipeStore {
     /// Construct a store over `pool`, which must come from
     /// `proxenos_store::Store::open` (so migration `0005` has been applied).
@@ -119,65 +98,6 @@ impl RecipeStore {
         .await
         .map_err(|e| map_unique(e, "an enabled recipe with this name already exists"))?;
         Ok(())
-    }
-
-    /// Replace a seeded default IFF the stored row still matches one of the
-    /// prior default's KNOWN shapes exactly (byzantion/8.3 — the seed-flip
-    /// primitive). `expected_olds` carries one entry per historical builder
-    /// output a stock install may hold (an in-place builder amendment under
-    /// an existing sentinel — e.g. the v1.0/8.6 `/work`→`/harness` rename —
-    /// creates a second shape); addressed BY ID (the seeded defaults carry
-    /// stable hardcoded UUIDs); update-only, never an insert:
-    ///
-    /// - row == any of `expected_olds` → replaced with `new` (same id +
-    ///   `created_at`, `updated_at` bumped);
-    /// - row == `new` already → no-op (a fresh install whose earlier seed
-    ///   generation used the new builders);
-    /// - row differs from all shapes → operator-modified, left alone;
-    /// - row absent → operator-removed (or never seeded), never resurrected.
-    ///
-    /// The decoded-struct comparison covers the whole descriptor including
-    /// `enabled` — a disabled seed counts as operator-modified and is skipped.
-    pub async fn reseed_if_unmodified(
-        &self,
-        expected_olds: &[HarnessRecipe],
-        new: &HarnessRecipe,
-    ) -> Result<ReseedOutcome, RecipeError> {
-        // A hard check, not a debug_assert: comparing one row and updating
-        // another would corrupt a different recipe in a release build.
-        if expected_olds.iter().any(|old| old.id != new.id) {
-            return Err(RecipeError::InvalidDescriptor(
-                "a reseed pair must carry one recipe id across every shape",
-            ));
-        }
-        let Some(current) = self.get_recipe(&new.id).await? else {
-            return Ok(ReseedOutcome::Absent);
-        };
-        if current == *new {
-            return Ok(ReseedOutcome::AlreadyNew);
-        }
-        if !expected_olds.contains(&current) {
-            return Ok(ReseedOutcome::Skipped);
-        }
-        // The shape rule's other writer door (P5-1a): the new shape is
-        // checked before it replaces anything.
-        new.network_policy.check_mesh_shape()?;
-        new.check_guest_mount_paths()?;
-        let blob = encode_recipe(new)?;
-        let now = now_ts()?;
-        sqlx::query(
-            "UPDATE recipes SET name = ?, enabled = ?, descriptor_blob = ?, updated_at = ? \
-             WHERE id = ?",
-        )
-        .bind(&new.name)
-        .bind(new.enabled)
-        .bind(&blob)
-        .bind(&now)
-        .bind(new.id.0.to_string())
-        .execute(&self.pool)
-        .await
-        .map_err(|e| map_unique(e, "an enabled recipe with this name already exists"))?;
-        Ok(ReseedOutcome::Replaced)
     }
 
     /// Delete a recipe, returning its name for the `recipe.removed` audit

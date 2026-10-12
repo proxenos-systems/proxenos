@@ -515,29 +515,82 @@ is left untouched on existing state dirs so an already-seeded `...0001` row
 survives. The route-alias seeds follow the same pattern
 (`default-route-aliases{,-v2}.seeded`).
 
-**A generation that CHANGES a seeded default is a reseed**, since
-`seed_recipes` is insert-only: `reseed_recipes` replaces a row only while it
-still equals a known stock shape, skips an operator-modified row loudly (the
-log line names the remedy), and never resurrects a removed one. Its sentinel
-is written even when a row is skipped, so each reseed gets one attempt and its
-prior-shape list must hold every stock shape an install can carry. Three have
-run: `default-recipes-vm-floor.seeded` (byzantion/8.3, the VM floor),
-`default-recipes-pi-enumerate.seeded` (Pi's enumerated models, below), and
-`default-recipes-exact-github.seeded` (`future/0148`, 2026-09-24).
+**A seeded row never changes after it is written.** `seed_recipes` is
+insert-only, so a changed builder reaches fresh installs and new
+registrations, never a stored row. Three reseed generations once flipped stock
+rows to the current builder (`default-recipes-vm-floor.seeded`, byzantion/8.3;
+`default-recipes-pi-enumerate.seeded`; `default-recipes-exact-github.seeded`,
+`future/0148`). They were removed on 2026-10-12 (release-readiness F3, operator
+ruling) because a reseed targets today's builder: any later widening of the
+default (an egress host group made default, say) would reach upgrading installs
+as hosts they never chose. An install
+that ran any build from 0.27.1 through 0.29.x already holds today's seeded rows.
+One that never did keeps its older rows: from before 0.20.0 the seeded
+`claude-code`, `pi` and `opencode` stay at the container tier instead of the VM
+floor; from before 0.23.0 Pi keeps its one pinned model instead of listing the
+broker's models; from before 0.27.1 the seeded rows keep `*.github.com`. Only
+the glob is named at startup (the WARN below). For any of them, upgrade through
+0.29.x first, or remove and re-register the seeded recipes. **Registered copies keep the glob:** a recipe registered before
+2026-09-24 from the `claude-code` base (`recipe register`, including
+`--interactive`) still allows `*.github.com` until it is removed and registered
+again.
 
-The exact-github generation moves the three seeds' egress from
-`registry.npmjs.org` + `github.com` + `*.github.com` to the two exact hosts.
-Its priors, enumerated from the builders' git history, live in
-`exact_github_reseed_pairs()`: `claude-code` at `NativeVm`, pre-8.3 `Native`,
-and the `/work`-era `Native` row a vm-floor binary before `e8e2e586` skipped;
-`pi` enumerating at `NativeVm` and `pi_broker_recipe_pinned_v1()` at both
-tiers; `opencode` at both tiers — each with the frozen
-`harness_egress_policy_glob_v1()`. The tests drive that same function
-(`every_stock_shape_flips_to_exact_github`,
-`exact_github_pairs_cover_every_enumerated_stock_shape`). **Registered copies
-keep the glob:** a recipe registered before 2026-09-24 from the `claude-code`
-base (`recipe register`, including `--interactive`) still allows
-`*.github.com` until it is removed and registered again.
+## Egress host groups (release-readiness F3, `future/0093`)
+
+The seeded allow-list stays `registry.npmjs.org` + `github.com`. A recipe
+that needs a toolchain adds a **host group**: a closed, compiled-in set of
+exact hosts (`proxenos_capabilities::EgressGroup`), each reached as HTTPS on
+443. Groups are vocabulary, never authority. A recipe stores plain
+destinations, and admission reads only the stored policy, so a release that
+changes a group can never widen a stored recipe. Every group is opt-in
+(operator ruling, 2026-10-12).
+
+| id | label | hosts |
+|---|---|---|
+| `node` | Node.js (npm, pnpm, Yarn, Bun) | `registry.npmjs.org`, `registry.yarnpkg.com`, `repo.yarnpkg.com` |
+| `github` | GitHub (git over HTTPS) | `github.com` |
+| `github_api` | GitHub API | `api.github.com` |
+| `github_downloads` | GitHub downloads and releases (requires `github`) | `codeload.github.com`, `raw.githubusercontent.com`, `release-assets.githubusercontent.com` |
+| `python` | Python (pip, uv) | `astral.sh`, `releases.astral.sh`, `pypi.org`, `files.pythonhosted.org` |
+| `rust` | Rust (cargo, rustup) | `sh.rustup.rs`, `static.rust-lang.org`, `index.crates.io`, `static.crates.io` |
+| `go` | Go (modules) | `go.dev`, `dl.google.com`, `proxy.golang.org`, `sum.golang.org` |
+
+- **Adding one.** In the app's recipe editor, **Host groups** shows each
+  group as full, partial (`n/m` hosts already allowed) or absent. Clicking a
+  partial or absent group appends its missing hosts, and those of any group
+  it requires, as HTTPS:443 rows. Clicking a full group removes its own
+  HTTPS:443 rows, unless a group that requires it still has any of its
+  hosts in the recipe (the hint names it and its `n/m`). Save as usual. The recipes table's **Egress** column shows the groups each recipe
+  reaches.
+- **Every host is measured.** `live_macos_egress_group_smoke` installs each
+  group's toolchain and a package inside an AVF sandbox whose policy is
+  exactly that group, and prints the hosts allowed, denied and never used
+  (`PROXENOS_LIVE_AVF_TESTS=1 PROXENOS_EGRESS_GROUP_SMOKE=all`). A group's
+  host list is what that run needed, nothing more.
+- **Go's proxy relays.** `proxy.golang.org` fetches an unknown module from
+  whatever site its path names, so a sandbox with the `go` group can make it
+  contact any website, with no token. The group's description says so.
+- **No group ever holds** a cloud inference host (brokered inference is not
+  egress), an SSH-over-443 endpoint (`ssh.github.com`, `altssh.gitlab.com`),
+  a `.mesh` name or a glob. A host belongs to exactly one group, which is the
+  closed key `future/0214`'s egress notice files a refusal under (or
+  `unlisted`).
+- **A stored wildcard is named on every start.** A stored row never changes,
+  so a `*.<domain>` row (a pre-0.27.1 seeded `*.github.com`, or one an
+  operator registered) stays until someone narrows it. Each start, proxd
+  logs one WARN per wildcard row of every stored recipe, seeded or not,
+  enabled or not. The WARN says what the wildcard admits, and for a
+  wildcard that admits `ssh.github.com` on 443 (`*.github.com`, or broader)
+  that it reaches GitHub's SSH-over-443 endpoint (git over SSH without an
+  SSH grant). It names the remedy: exact hosts or a group, or
+  remove and re-register a seeded recipe. The row is still allowed (operator
+  ruling, 2026-10-12).
+- **The editor shows the same warning.** In the recipe editor, every
+  wildcard row carries a **⚠ wildcard** badge; clicking it shows the WARN's
+  text for that row. Both come from one rule,
+  `proxenos_capabilities::wildcard_note`, which the app core reads per row
+  (on open, after an edit pauses, after a group click); the frontend holds
+  no copy of it.
 
 ## The recipe arc (v1.0/phase-5 → completed at phase-7)
 
@@ -1003,28 +1056,9 @@ under provider `proxenos`.
 - Pi drives provider SDKs **directly** (not the Vercel AI SDK), which is why it
   is the lower-risk local harness and is seeded.
 
-**Reseed generation.** Installs seeded before enumeration flip once via
-`default-recipes-pi-enumerate.seeded`, guarded against
-`pi_broker_recipe_pinned_v1()` — the retained pre-enumeration fixture. A row
-that still matches a known stock shape exactly is replaced; an operator-modified
-row is skipped loudly (the remedy is in the log line).
-
-**Two stock eras must both be covered**, because a sentinel is written even on a
-`Skipped` outcome — a generation gets exactly one attempt, so a gap in the prior
-set strands a row permanently:
-
-- pre-byzantion/8.3 — heredoc script + `Native`;
-- post-8.3 — heredoc script + `NativeVm`.
-
-The vm-floor generation now derives pi's prior from
-`unflip(pi_broker_recipe_pinned_v1())` rather than from the live builder. That
-`unflip(&<today's builder>)` idiom reconstructs history by transforming the
-present, which holds only while every other field is unchanged since the earlier
-era — rewriting `setup_command` broke it, and a stock pre-8.3 row briefly matched
-*neither* generation (it would have been frozen at the container tier and the
-single-model config, with both blocks misreporting it as operator-modified).
-`every_stock_pi_era_is_covered_by_a_reseed_prior`
-(`crates/proxenos-recipes/tests/registry.rs`) pins both eras.
+**Existing rows.** A `pi` row seeded before enumeration keeps its single
+pinned model; the reseed that flipped it was removed with the others (see
+"A seeded row never changes after it is written" above).
 
 **Operator live-e2e runbook** (operator-run on GPU hardware — CI has no served
 model; the phase-10 operator-recorded precedent). Launch + drive Pi's
@@ -1376,8 +1410,7 @@ sshd declared with `--ssh localhost:2222`):
   - **This recipe** allows `github.com` and `api.github.com` exactly.
   - **The shared brokered base** behind `claude-code`, `pi` and `opencode`
     allowed `*.github.com` until `future/0148` (2026-09-24); it now allows
-    `registry.npmjs.org` and `github.com` exactly, and existing seeded rows
-    flip through the exact-github reseed. A copy registered before then keeps
+    `registry.npmjs.org` and `github.com` exactly. A copy registered before then keeps
     the glob, and with `--agent-brokering` the same reach, until it is
     re-registered.
 - **Allowed hosts stay reachable at runtime.** The allow-list covers the
@@ -1432,7 +1465,7 @@ reasons the validation surfaced rather than answered:
   which breaks the rule that a seeded recipe works out of box.
 - **The release cadence.** The recipe pins a tag compiled into proxd, Hermes
   releases every few days (v0.21.5 appeared during the demo), a seeded row
-  changes only through a reseed generation, and the setup never upgrades a
+  never changes once written, and the setup never upgrades a
   harness folder that already has Hermes.
 
 Hermes is expected to be a major integration, so how to seed it is designed

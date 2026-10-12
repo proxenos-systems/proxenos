@@ -314,7 +314,7 @@ impl NetworkPolicy {
     /// canonical, deduplicated, sorted — empty for a policy that declares none.
     ///
     /// Called at every door that writes a policy row or uses one: the recipe
-    /// store's insert and reseed, the app's replace, `IssueCapability` and
+    /// store's insert, the app's replace, `IssueCapability` and
     /// `AttenuateCapability`'s child, `recipe_launch` (through
     /// `resolve_launch`), and the egress proxy per `.mesh` CONNECT. Never at
     /// decode: a stored row that violates it still decodes, lists and

@@ -100,3 +100,26 @@ there. The remedy, in the CHANGELOG, is `recipe remove` + register again.
 
 Option 3 (a per-recipe grant scope, ADR 0031 decision 2) remains the fix for
 the class; this closes the instance.
+
+**Deviation (2026-10-12, release-readiness F3, operator ruling).** The
+`default-recipes-exact-github` reseed generation, its fixtures
+(`exact_github_reseed_pairs()`, `harness_egress_policy_glob_v1()`,
+`pi_broker_recipe_pinned_v1()`) and the four `exact_github_reseed_*` /
+`every_stock_shape_flips_*` tests above were removed with the other two
+reseed generations: a reseed flips a stock row to *today's* builder, so any
+later widening of the default would have reached upgrading installs
+silently. What replaced the guarantee:
+- **Fresh installs and new registrations** still get exact hosts, pinned by
+  `harness_egress_policy_is_a_closed_setup_only_allowlist` (unchanged:
+  `ssh.github.com` and the other `github.com` names refused).
+- **Opt-in host groups** cannot bring the hole back: no group holds a glob or
+  an SSH-over-443 endpoint, pinned by `no_group_holds_an_inference_or_ssh_over_443_host`
+  and `every_group_host_is_an_exact_normalized_name`
+  (`proxenos-capabilities` `egress_group_table.rs`).
+- **Existing stored rows** are no longer flipped by any binary. An install
+  that ran any build from 0.27.1 through 0.29.x already holds the exact hosts;
+  only one that never did keeps the glob on its seeded rows, until it upgrades
+  through 0.29.x or removes and re-registers them (CHANGELOG, which also names
+  the older container-tier and pinned-Pi rows such an install keeps). proxd
+  names every stored wildcard row in a startup WARN, and the recipe editor
+  shows the same text on the row (operator ruling, 2026-10-12).

@@ -160,6 +160,20 @@ pub(crate) fn guest_env_literals(
         for key in ["NO_PROXY", "no_proxy"] {
             literal_env.push(format!("{key}=localhost,127.0.0.1,::1"));
         }
+        // Clients that read none of the above (release-readiness F3,
+        // measured): Node's built-in `fetch` (corepack) honours the proxy
+        // vars, NO_PROXY included, only under NODE_USE_ENV_PROXY=1, and Yarn
+        // 4 reads only its own YARN_HTTPS_PROXY. Without them both dial
+        // directly and fail as a DNS error in a guest with no network. A
+        // recipe that sets either name keeps its own value: one token, theirs.
+        for (key, value) in [
+            ("NODE_USE_ENV_PROXY", "1".to_string()),
+            ("YARN_HTTPS_PROXY", proxy_url.clone()),
+        ] {
+            if !spec.env.iter().any(|e| e.name == key) {
+                literal_env.push(format!("{key}={value}"));
+            }
+        }
     }
     // `PROXENOS_INFERENCE_LISTEN` gates the entrypoint's pump and names its
     // bind (the `PROXENOS_EGRESS_PROXY` precedent).
@@ -646,30 +660,25 @@ mod tests {
     };
 
     /// The AVF line is byte-for-byte the one a live guest booted with: the
-    /// `/proc/cmdline` of a seeded-`claude-code`-shaped sandbox on mac-dev
-    /// (2026-09-24, 1,120 bytes), with its random sandbox id and nonce
-    /// swapped for the placeholders — and the run dir's tmpfs size swapped
-    /// for today's constant, which the security review's S8 raised by two
-    /// pages after that boot (the same eight digits, so the length holds).
+    /// `/proc/cmdline` of the seeded `claude-code` recipe on mac-dev
+    /// (2026-10-12, 1,227 bytes, printed by
+    /// `live_macos_recipe_launch_seeded_claude_code_install`), with its random
+    /// sandbox id and nonce swapped for the placeholders and the launch's
+    /// routing alias for the fixture's model.
     #[test]
     fn the_macos_vm_line_is_the_one_a_live_guest_booted() {
-        let observed = "proxenos.sandbox_id=38745f3c-7b3f-4c67-878e-a7a545405a77 proxenos.nonce=d5d4b76695fc1ef479ad8d712b2ac1646d559ea806a39b625ab81777b4fa9949 proxenos.transport=vsock console=hvc0 root=/dev/vda ro init=/sbin/proxenos-init proxenos.env.0=ANTHROPIC_BASE_URL=http://127.0.0.1:52002 proxenos.env.1=ANTHROPIC_API_KEY=proxenos-keyless-local proxenos.env.2=ANTHROPIC_MODEL=m proxenos.env.3=HOME=/harness proxenos.env.4=TMPDIR=/harness proxenos.env.5=npm_config_prefix=/harness/.npm-global proxenos.env.6=PATH=/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin proxenos.env.7=PROXENOS_EGRESS_PROXY=127.0.0.2:3128 proxenos.env.8=http_proxy=http://127.0.0.2:3128 proxenos.env.9=https_proxy=http://127.0.0.2:3128 proxenos.env.10=HTTP_PROXY=http://127.0.0.2:3128 proxenos.env.11=HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.12=NO_PROXY=localhost,127.0.0.1,::1 proxenos.env.13=no_proxy=localhost,127.0.0.1,::1 proxenos.env.14=PROXENOS_INFERENCE_LISTEN=127.0.0.1:52002 proxenos.mount.0=proxenos_mount_0:/workspace:rw proxenos.mount.1=proxenos_mount_1:/harness:rw proxenos.tmpfs.0=/run/proxenos:16785408"
+        let booted = "proxenos.sandbox_id=57333b27-62db-4cad-8d8c-4b595598904f proxenos.nonce=b006e5dd2c494eee4c2062ee424134df8133f32fa77e2f69f0df1021f3dbcb7b proxenos.transport=vsock console=hvc0 root=/dev/vda ro init=/sbin/proxenos-init proxenos.env.0=ANTHROPIC_BASE_URL=http://127.0.0.1:52002 proxenos.env.1=ANTHROPIC_API_KEY=proxenos-keyless-local proxenos.env.2=ANTHROPIC_MODEL=proxenos/default proxenos.env.3=HOME=/harness proxenos.env.4=TMPDIR=/harness proxenos.env.5=npm_config_prefix=/harness/.npm-global proxenos.env.6=PATH=/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin proxenos.env.7=PROXENOS_EGRESS_PROXY=127.0.0.2:3128 proxenos.env.8=http_proxy=http://127.0.0.2:3128 proxenos.env.9=https_proxy=http://127.0.0.2:3128 proxenos.env.10=HTTP_PROXY=http://127.0.0.2:3128 proxenos.env.11=HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.12=NO_PROXY=localhost,127.0.0.1,::1 proxenos.env.13=no_proxy=localhost,127.0.0.1,::1 proxenos.env.14=NODE_USE_ENV_PROXY=1 proxenos.env.15=YARN_HTTPS_PROXY=http://127.0.0.2:3128 proxenos.env.16=PROXENOS_INFERENCE_LISTEN=127.0.0.1:52002 proxenos.mount.0=proxenos_mount_0:/workspace:rw proxenos.mount.1=proxenos_mount_1:/harness:rw proxenos.tmpfs.0=/run/proxenos:16793600";
+        assert_eq!(booted.len(), 1227);
+        let observed = booted
             .replace(
-                "38745f3c-7b3f-4c67-878e-a7a545405a77",
+                "57333b27-62db-4cad-8d8c-4b595598904f",
                 &uuid::Uuid::max().to_string(),
             )
             .replace(
-                "d5d4b76695fc1ef479ad8d712b2ac1646d559ea806a39b625ab81777b4fa9949",
+                "b006e5dd2c494eee4c2062ee424134df8133f32fa77e2f69f0df1021f3dbcb7b",
                 &"ff".repeat(32),
             )
-            .replace(
-                "proxenos.tmpfs.0=/run/proxenos:16785408",
-                &format!(
-                    "proxenos.tmpfs.0=/run/proxenos:{}",
-                    super::super::GUEST_RUN_DIR_TMPFS_BYTES
-                ),
-            );
-        assert_eq!(observed.len(), 1120);
+            .replace("ANTHROPIC_MODEL=proxenos/default", "ANTHROPIC_MODEL=m");
         let built = guest_kernel_cmdline(
             GuestCmdlineShape::MacOsVm,
             &brokered_claude_code_spec(),
@@ -677,6 +686,38 @@ mod tests {
         )
         .expect("the seeded shape fits");
         assert_eq!(built, observed);
+    }
+
+    /// The two client proxy vars are the recipe's when it sets them: its
+    /// value, one token, never a second one appended.
+    #[test]
+    fn a_recipe_set_client_proxy_var_wins_with_one_token() {
+        let mut spec = brokered_claude_code_spec();
+        for (name, value) in [
+            ("NODE_USE_ENV_PROXY", "0"),
+            ("YARN_HTTPS_PROXY", "http://x:1"),
+        ] {
+            spec.env.push(EnvEntry {
+                name: name.into(),
+                value: EnvValue::Literal(value.into()),
+            });
+        }
+        let line =
+            guest_kernel_cmdline(GuestCmdlineShape::MacOsVm, &spec, EGRESS_AND_INFERENCE).unwrap();
+        for (name, value) in [
+            ("NODE_USE_ENV_PROXY", "0"),
+            ("YARN_HTTPS_PROXY", "http://x:1"),
+        ] {
+            let tokens: Vec<&str> = line
+                .split(' ')
+                .filter(|t| t.contains(&format!("={name}=")))
+                .collect();
+            assert_eq!(tokens.len(), 1, "{name}: {tokens:?}");
+            assert!(
+                tokens[0].ends_with(&format!("={name}={value}")),
+                "{tokens:?}"
+            );
+        }
     }
 
     /// The shapes differ where their backends differ, and the mount tokens are

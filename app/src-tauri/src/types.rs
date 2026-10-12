@@ -417,6 +417,71 @@ pub struct AllowedDestinationView {
     pub protocols: Vec<String>,
 }
 
+/// One named egress group (release-readiness F3): a curated, measured set of
+/// HTTPS:443 hosts the recipes editor can add to an allow-list in one step.
+/// Vocabulary only — a recipe stores plain destinations, never a group.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EgressGroupView {
+    /// The closed group id (`EgressGroup::as_str`), e.g. `"python"`.
+    pub id: String,
+    /// The name a developer recognizes, with the tools it serves.
+    pub label: String,
+    /// What the hosts are for and what reaching them exposes.
+    pub why: String,
+    /// The group's own hosts, exact.
+    pub hosts: Vec<String>,
+    /// Ids of the groups adding this one also adds.
+    pub requires: Vec<String>,
+}
+
+/// The editor's read of a draft's rows: after a group click, the new rows;
+/// after a hand edit, the rows as sent. With the presence they read as, and
+/// per row the wildcard warning.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EgressGroupToggleView {
+    pub destinations: Vec<AllowedDestinationView>,
+    pub presence: Vec<EgressGroupPresenceView>,
+    /// One entry per row of `destinations`, in order:
+    /// `proxenos_capabilities::wildcard_note` for a `*.` row under the
+    /// draft's real `allow_http` (the text proxd's startup WARN logs for the
+    /// stored row), else `null` (an exact row, or one that does not parse).
+    pub wildcard_notes: Vec<Option<String>>,
+}
+
+/// How much of one egress group an allow-list reaches, under the picker's ONE
+/// reading: the allow-list's rows with `allow_http` off. `included` counts the
+/// group's own hosts the egress proxy would admit on port 443 under any
+/// declared protocol except plain HTTP (a host only an `http` row reaches is
+/// missing, so the group survives `allow_http` being turned off); `total` is
+/// the group's own host count. `full` is what a click decides on: every own
+/// host counted AND every group this one requires full too. `http_only` is
+/// the display's second reading, under the draft's REAL `allow_http`: own hosts
+/// the proxy would still admit, but only through an `http` row on 443 — never
+/// in `included`, shown so a group the picker reads as missing a host is not
+/// mistaken for unreachable.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EgressGroupPresenceView {
+    /// The group id.
+    pub id: String,
+    /// The group's own hosts admitted on 443 (plain HTTP not counted).
+    pub included: u32,
+    /// The group's own host count.
+    pub total: u32,
+    /// `included == total` for this group and every group it requires.
+    pub full: bool,
+    /// Own hosts the proxy admits only through an `http` row on 443 under the
+    /// draft's real `allow_http` (0 while it is off).
+    pub http_only: u32,
+    /// The proxy admits at least one of the group's own hosts on 443 under
+    /// the real `allow_http` (`included + http_only > 0`): the recipes table
+    /// shows a chip for exactly these groups, so it never hides one a launch
+    /// can reach.
+    pub reached: bool,
+}
+
 /// One credential the launch issues a fresh handle for (the recipe
 /// names the credential, never bytes; v1.0/5.4).
 #[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
@@ -535,6 +600,11 @@ pub struct RecipeView {
     /// The operator kill-switch; a disabled recipe is not launchable
     /// and its name is reusable.
     pub enabled: bool,
+    /// How much of each egress group the allow-list reaches, computed by the
+    /// app core when it projects the recipe (release-readiness F3). Output
+    /// only: a save ignores it.
+    #[serde(default)]
+    pub egress_presence: Vec<EgressGroupPresenceView>,
 }
 
 /// One sandbox, projected for the recipes pane's status section.

@@ -154,6 +154,17 @@ pub fn build_spec(
         for key in ["NO_PROXY", "no_proxy"] {
             env_with_landlock.push(format!("{key}=localhost,127.0.0.1,::1"));
         }
+        // Clients that read none of the above — the VM tiers' twin in
+        // `cmdline.rs` says which and why. A recipe that sets either name
+        // keeps its own value.
+        for (key, value) in [
+            ("NODE_USE_ENV_PROXY", "1".to_string()),
+            ("YARN_HTTPS_PROXY", proxy_url.clone()),
+        ] {
+            if !spec.env.iter().any(|e| e.name == key) {
+                env_with_landlock.push(format!("{key}={value}"));
+            }
+        }
     }
 
     if spec.mounts.iter().any(|mount| {
@@ -1117,6 +1128,47 @@ mod tests {
         // loopback request dies as a non-CONNECT 400 at the egress proxy).
         assert!(env_has(&oci, "NO_PROXY=localhost,127.0.0.1,::1"));
         assert!(env_has(&oci, "no_proxy=localhost,127.0.0.1,::1"));
+        // Node's built-in fetch and Yarn 4 read neither spelling above.
+        assert!(env_has(&oci, "NODE_USE_ENV_PROXY=1"));
+        assert!(env_has(&oci, "YARN_HTTPS_PROXY=http://127.0.0.2:3128"));
+    }
+
+    /// The container tier's twin of the cmdline rule: a recipe-set client
+    /// proxy var keeps its value, with no second entry.
+    #[test]
+    fn a_recipe_set_client_proxy_var_wins_once() {
+        let mut spec = fixture_spec();
+        spec.networking = dns_allow_list_mode();
+        let set = [
+            ("NODE_USE_ENV_PROXY", "0"),
+            ("YARN_HTTPS_PROXY", "http://x:1"),
+        ];
+        for (name, value) in set {
+            spec.env.push(crate::spec::EnvEntry {
+                name: name.into(),
+                value: crate::spec::EnvValue::Literal(value.into()),
+            });
+        }
+        let resolved: Vec<String> = set.iter().map(|(n, v)| format!("{n}={v}")).collect();
+        let oci = build_spec(
+            &spec,
+            fixture_ctx_egress(
+                Path::new("/x"),
+                Path::new("/y"),
+                &"0".repeat(64),
+                Some(Path::new("/run/proxenos-host/egress.sock")),
+            ),
+            &resolved,
+        )
+        .unwrap();
+        let env = oci.process().as_ref().unwrap().env().as_ref().unwrap();
+        for (name, value) in set {
+            let hits: Vec<&String> = env
+                .iter()
+                .filter(|e| e.starts_with(&format!("{name}=")))
+                .collect();
+            assert_eq!(hits, [&format!("{name}={value}")], "{name}");
+        }
     }
 
     #[test]

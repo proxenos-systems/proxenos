@@ -1,7 +1,10 @@
 # future/0093 — The seeded harness egress allow-list is two destinations
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
+> **Resolved:** release-readiness F3 (2026-10-12) — named, measured, opt-in
+> egress host groups and a one-click picker in the recipe editor; the seeded
+> default is deliberately unchanged (operator ruling). Close text below.
 > **Blocking:** **Gate BETA** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
 > not blocking a release, but it blocks the first-run experience of every seeded
@@ -149,3 +152,42 @@ fetching protoc, make and cmake as PyPI wheels
 (`docs/prds/gortyn/results/hermes-daily.md` §S2 Egress, §S4 OpenVMM). That is
 one data point for a `package_registries`-style group: the crates.io pair
 plus rustup's host, with PyPI doubling as a general tool source.
+
+## Resolution (release-readiness F3, 2026-10-12)
+
+Each half and each open question, as built. Rulings are the operator's, in
+the F3 session (2026-10-12).
+
+- **The vocabulary — shipped.** `proxenos_capabilities::EgressGroup`: seven
+  closed groups (`node`, `github`, `github_api`, `github_downloads`, `python`,
+  `rust`, `go`), each a list of exact hosts reached as HTTPS:443, one group
+  per host. Pinned by `egress_group_table.rs` and its proptest twin
+  (`egress_group_proptest.rs`); hand splices of an SSH-over-443 host, a
+  suffix-matching lookup, a `requires`-blind expansion and a dependency cycle
+  each failed them.
+- **The data — shipped, measured.** Every host is one a live install needed:
+  `live_macos_egress_group_smoke` installs each group's toolchain and a
+  package in an AVF sandbox whose policy is exactly that group (6/6 pass,
+  every host used, none denied; `f23026cd`). Measurement dropped
+  `objects.githubusercontent.com` and found the one dependency
+  (`github_downloads` requires `github`). nono's `llm_apis` and cloud suffix
+  groups are refused, as above; the curation is attributed in `NOTICE`.
+- **Q1, where a group lives — a compiled-in table**, beside the policy types
+  (the egress proxy can classify a host with it, for `future/0214`).
+- **Q2, referenced or expanded — expanded.** A recipe stores plain
+  destinations and admission never reads a group, so a release that changes a
+  group cannot widen a stored recipe. The app reads an allow-list in group
+  terms (full, partial `n/m`, absent).
+- **Q3, should the default change — no (deviation from the PRD's "curated
+  default set").** The operator ruled every group opt-in: the seeded recipes
+  keep `registry.npmjs.org` + `github.com`. The first-run gap is closed by the
+  recipe editor's **Host groups** picker instead: one click adds a group's
+  missing hosts (and what it requires), one click removes a full group's
+  HTTPS:443 rows. Pinned by the app core's unit tests in `recipes.rs`
+  (splices of the already-permitted skip and the requirer refusal each
+  failed them). Not exercised: the rendered picker in a running app.
+- **Found on the way, fixed:** corepack (Node's built-in `fetch`) and Yarn 4
+  ignored `HTTPS_PROXY` inside a sandbox; every allow-listed sandbox now also
+  gets `NODE_USE_ENV_PROXY=1` and `YARN_HTTPS_PROXY` (`7c3519b3`, both live
+  splices caught). The seeded reseed generations were removed (`730502fe`).
+

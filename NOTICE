@@ -65,3 +65,16 @@ release AppImage redistribute them unmodified, each with its license texts:
             assets/firecracker-vmm/THIRD-PARTY
             (shipped as licenses/firecracker/ in a proxd bundle and as
             usr/share/licenses/firecracker/ in the AppImage)
+
+================================================================================
+Third-party data
+================================================================================
+
+- nono network-policy host groups
+  The host lists in crates/proxenos-capabilities/src/egress_group.rs started
+  from the `groups` block of nono's crates/nono-cli/data/network-policy.json
+  (commit 0fb59375), then were changed and measured for Proxenos: groups
+  regrouped, hosts added and removed, the LLM-provider groups dropped.
+  Upstream: https://github.com/nolabs-ai/nono
+  License:  Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+  Copyright 2026, Luke Hinds

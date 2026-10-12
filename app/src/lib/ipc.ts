@@ -21,6 +21,9 @@ import type { CredentialView } from "./bindings/CredentialView";
 import type { CredentialUsageEvent } from "./bindings/CredentialUsageEvent";
 import type { RecipeView } from "./bindings/RecipeView";
 import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
+import type { EgressGroupView } from "./bindings/EgressGroupView";
+import type { EgressGroupPresenceView } from "./bindings/EgressGroupPresenceView";
+import type { EgressGroupToggleView } from "./bindings/EgressGroupToggleView";
 import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
@@ -68,6 +71,9 @@ export type {
   CredentialUsageEvent,
   RecipeView,
   AllowedDestinationView,
+  EgressGroupView,
+  EgressGroupPresenceView,
+  EgressGroupToggleView,
   SandboxView,
   RecipeLaunchEvent,
   LaunchMountArg,
@@ -501,6 +507,45 @@ export function recipeCpuLadder(): Promise<number[]> {
  * host where it can be read, else 64 GB. */
 export function recipeMemoryLadder(): Promise<number[]> {
   return invoke<number[]>("recipe_memory_ladder");
+}
+
+/** The named egress groups (release-readiness F3), in display order. */
+export function egressGroups(): Promise<EgressGroupView[]> {
+  return invoke<EgressGroupView[]>("egress_groups");
+}
+
+/** A hand-edited draft's read: how much of each egress group its allow-list
+ * reaches, under the picker's one reading (port 443, any declared protocol
+ * except plain HTTP), plus the hosts only `http` rows add under the draft's
+ * real `allowHttp` — see `EgressGroupPresenceView` — and each row's wildcard
+ * warning (`wildcard_notes`, the text proxd's startup WARN logs). Rows that
+ * don't parse yet are skipped; the rows come back as sent. */
+export function egressGroupPresence(
+  destinations: AllowedDestinationView[],
+  allowHttp: boolean,
+): Promise<EgressGroupToggleView> {
+  return invoke<EgressGroupToggleView>("egress_group_presence", {
+    destinations,
+    allowHttp,
+  });
+}
+
+/** One click on group `id` in the editor, decided in the app core on these
+ * rows: a group the draft does not fully reach is synced to full (its
+ * missing hosts, and those of what it requires, appended as HTTPS:443 rows);
+ * a full group's own HTTPS:443 rows are removed, or the typed refusal while
+ * a present group requires it or another row still lets it through. Returns
+ * the new rows and the presence they read as. */
+export function egressGroupToggle(
+  destinations: AllowedDestinationView[],
+  allowHttp: boolean,
+  id: string,
+): Promise<EgressGroupToggleView> {
+  return invoke<EgressGroupToggleView>("egress_group_toggle", {
+    destinations,
+    allowHttp,
+    id,
+  });
 }
 
 /** The pre-launch memory check: `null` to launch (the recipe fits this
