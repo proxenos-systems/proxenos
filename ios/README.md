@@ -16,7 +16,7 @@ Three pieces, one build order:
   invoked before any change under `ios/` (CI does not run it on the real
   tree; its output belongs in the commit body).
 - `tools/test-assert-bounded-egress.sh` — the mutation harness proving that
-  tripwire's ring checks (4 and 5) still fire.
+  tripwire's ring checks (4 and 5) still fire; CI's `agent-hooks` job runs it.
 - `tools/simulator-tests.sh` — the app's unit tests on an iOS simulator with
   every environment-gated test armed. CI's `ios` lane runs it; so can you.
 

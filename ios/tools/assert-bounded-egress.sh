@@ -35,7 +35,8 @@
 # not trusted until it is shown to fire).
 #
 # HONEST LIMIT: CI does not run this script on the real tree (check 3 needs a
-# merge base, and a shallow checkout has none). It is runbook-invoked, and its
+# merge base, and a shallow checkout has none); CI's `agent-hooks` job runs the
+# harness above, on fixture repos. The real-tree run is runbook-invoked, and its
 # output belongs in the commit body of any change to ios/. It is a tripwire for
 # accidental widening, not a sandbox.
 #
