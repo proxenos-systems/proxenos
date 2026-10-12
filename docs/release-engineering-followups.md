@@ -766,7 +766,11 @@ links here rather than carrying the detail inline.
   2026-10-08) — so root
   remediation stays a reviewed `cargo update` with each flipped edge
   hand-rebound, guarded by proxenos-audit's
-  `cargo_lock_windows_family_edges_are_consistent` tripwire. That tripwire
+  `cargo_lock_windows_family_edges_are_consistent` tripwire. The lock
+  carries four such hand-rebinds since 2026-10-12 (T9's `tauri-utils`
+  update): `generator`, `iana-time-zone`, `winapi-util` and `wmi` point at
+  their pre-update windows-family targets, and the next `cargo update`
+  re-rolls them again. That tripwire
   reads the root `Cargo.lock` only. `ee/`'s lock has none of the
   `windows` / `windows-core` / `wmi` crates behind #187; it does carry
   `windows-sys`, whose edges can re-roll, but nothing builds `ee/` for
@@ -793,8 +797,8 @@ links here rather than carrying the detail inline.
   0.31.7 → 0.31.11 drops quick-xml 0.37.5 (RUSTSEC-2026-0194/0195), and,
   on the operator's ruling (2026-10-12: fix, not accept), `tauri-utils`
   2.9.2 → 2.10.1 drops urlpattern 0.3 and the five rust-unic crates
-  (RUSTSEC-2025-{0075,0080,0081,0098,0100}). Their `deny.toml` reasons keep
-  the advisory, its route, at most a one-clause exposure and the revisit
+  (RUSTSEC-2025-{0075,0080,0081,0098,0100}). The four accepted masks'
+  `deny.toml` reasons keep the advisory, its route, at most a one-clause exposure and the revisit
   trigger, and point here for the evidence; change a reason together with
   its row. The operator ruled every row on 2026-10-12 (the **Ruling**
   column). Three earlier reasons stated wrong facts and
