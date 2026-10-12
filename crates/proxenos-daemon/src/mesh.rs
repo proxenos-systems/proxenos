@@ -303,11 +303,12 @@ mod tests {
         }
     }
 
-    /// R4b (`docs/future/0215`): an overridden `root_pub_path` is the ONE
-    /// root path both screens read — `MeshSupervisor::start` reads it before
-    /// the first bind, and main hands the same `cfg.root_pub_path` to the
-    /// refresh task — while the cache is passed through raw for `start` to
-    /// judge.
+    /// R4b (`docs/future/0215`): an overridden `root_pub_path` resolves into
+    /// `cfg.root_pub_path`, the field both screens take their root from —
+    /// `MeshSupervisor::start` reads it before the first bind, and main reads
+    /// it for the refresh task — while the cache is passed through raw for
+    /// `start` to judge. This pins the resolution half; the field's two
+    /// readers are the wiring in `start` and `main`.
     #[test]
     fn an_overridden_root_path_resolves_and_the_cache_passes_through_raw() {
         let dir = tempfile::tempdir().unwrap();

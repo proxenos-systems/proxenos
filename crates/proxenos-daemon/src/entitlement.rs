@@ -135,7 +135,8 @@ pub fn clear_cached_voucher(mesh_dir: &Path) -> std::io::Result<()> {
 /// stays in the cache. The supervisor already refused to present it
 /// ([`proxenos_mesh::voucher_claims_root`], the same screen); this removes
 /// the file so the next start does not meet it again, and the caller's
-/// immediate first pass fetches this root's voucher. A token that does not
+/// immediate first pass fetches this root's voucher (when the posture is not
+/// dormant; a dormant seat presents nothing either way). A token that does not
 /// decode claims no root and goes the same way. A failed removal changes
 /// nothing about what is presented — every start re-screens — so it warns
 /// and moves on.
@@ -1041,6 +1042,52 @@ mod tests {
         // is no token in it to judge.
         std::fs::write(&cache, "  \n").unwrap();
         assert!(!screen_cached_voucher(&mesh_dir, &root), "empty: not held");
+    }
+
+    /// The refresh task runs that screen itself, before its first pass: once
+    /// the task has started, a cache for another root is gone — pinned at the
+    /// call site, not only at the helper. A task that went back to an
+    /// unscreened read would count the stale voucher as held (and warn "now
+    /// declines this mesh" on the new root's first refusal) and keep the file.
+    /// The supervisor is started from the production config path, so its own
+    /// screen runs over the same cache first.
+    #[tokio::test]
+    async fn the_refresh_task_removes_another_roots_cache_before_its_first_pass() {
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_dir = dir.path().join("mesh");
+        let root = proxenos_mesh_cert::MeshRoot::generate().root_public_sec1();
+        std::fs::create_dir_all(&mesh_dir).unwrap();
+        std::fs::write(mesh_dir.join("root-pub.sec1"), &root).unwrap();
+        let theirs = minted_for(&proxenos_mesh_cert::MeshRoot::generate().root_public_sec1());
+        write_cached_voucher(&mesh_dir, &theirs).unwrap();
+
+        let table: crate::config::MeshFileConfig =
+            toml::from_str("lan_discovery = false").expect("mesh table");
+        let mut cfg = crate::mesh::config_from_file(table, dir.path()).unwrap();
+        cfg.loopback_only = true;
+        let sup = proxenos_mesh::MeshSupervisor::start(cfg).await.unwrap();
+
+        // Pre-cancelled: the task screens, then leaves at its first `select!`
+        // without a fetch, so no entitlement service is needed.
+        let shutdown = CancellationToken::new();
+        shutdown.cancel();
+        let (_nudge, forced) = tokio::sync::mpsc::channel(1);
+        refresh_task(
+            Settings::resolve(None),
+            mesh_dir.clone(),
+            root,
+            sup.relay_auth_client(),
+            || async { None },
+            forced,
+            shutdown,
+        )
+        .await;
+
+        assert_eq!(
+            read_cached_voucher(&mesh_dir),
+            None,
+            "another root's cache is removed when the refresh task starts"
+        );
     }
 
     /// A removal that fails still holds nothing: what the first bind presents
