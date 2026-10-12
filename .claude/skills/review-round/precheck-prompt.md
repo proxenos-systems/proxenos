@@ -21,6 +21,11 @@ findings are not findings; an empty list is a valid result.
 could this change break? Name the rule and the concrete sequence. For this
 round, look hardest at: {LENS}
 
+**A fix round.** When the change answers review findings, also check each
+claim the fix ADDS beyond what its finding asked: is it cited or measured,
+or assumed and written as normative? And does a change to one platform's
+behaviour say what the other platforms do in the same state?
+
 **Answer** with either the single word `CLEAN`, or one block per finding:
 
     MAJOR|minor  <path>:<line>

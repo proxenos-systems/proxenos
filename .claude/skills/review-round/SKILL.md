@@ -105,6 +105,21 @@ own rules.
   (security, CI secrets, normative specs): it pads, so it runs only where a
   person triages its findings and nothing applies them. **Ask the operator before posting
   any `/review`.**
+- Before fixing a `/review` finding, classify it. A **patch** (a wrong cite,
+  count or anchor, a missing case of a settled rule) is fixed as usual. A
+  **design** finding is one whose right fix adds a check, a dependency, a
+  platform behaviour or a normative claim: write no text for it yet; send a
+  proposal (the change, and what it assumes) to whoever settles it (the
+  operator, or the coordinator that relayed it), then write the settled
+  form. A fix that designs in passing is unreviewed surface: the gortyn
+  phase-7 PRD's round-2 fix added a live-session check from an assumed
+  logind reading, and the delta found three MAJORs in it (2026-10-12).
+- Every fix commit's body ends with the claims the fix ADDS (not the
+  findings it answers), one line each, marked `cited <path:line or
+  measurement>` or `assumed`. An `assumed` claim never stands as normative
+  text: it becomes a named measurement gate or a question to the operator.
+- A fix that changes one platform's behaviour states the others' in the same
+  state (macOS, Linux, Windows; or why one does not apply).
 - After a `/review`, the fix round is this skill again, then the push, then a
   reply on EVERY finding, written against the pushed diff
   (`tools/review/threads.sh list <pr>` first: `~` marks an outdated anchor;
