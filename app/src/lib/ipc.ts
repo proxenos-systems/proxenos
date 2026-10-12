@@ -23,6 +23,7 @@ import type { RecipeView } from "./bindings/RecipeView";
 import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
 import type { EgressGroupView } from "./bindings/EgressGroupView";
 import type { EgressGroupPresenceView } from "./bindings/EgressGroupPresenceView";
+import type { EgressGroupToggleView } from "./bindings/EgressGroupToggleView";
 import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
@@ -72,6 +73,7 @@ export type {
   AllowedDestinationView,
   EgressGroupView,
   EgressGroupPresenceView,
+  EgressGroupToggleView,
   SandboxView,
   RecipeLaunchEvent,
   LaunchMountArg,
@@ -525,29 +527,18 @@ export function egressGroupPresence(
   });
 }
 
-/** The draft allow-list with group `id` (and what it requires) added: the
- * missing hosts appended as HTTPS:443 rows, existing rows untouched. */
-export function egressGroupAdd(
+/** One click on group `id` in the editor, decided in the app core on these
+ * rows: a group the draft does not fully reach is synced to full (its
+ * missing hosts, and those of what it requires, appended as HTTPS:443 rows);
+ * a full group's own HTTPS:443 rows are removed, or the typed refusal while
+ * a present group requires it or another row still lets it through. Returns
+ * the new rows and the presence they read as. */
+export function egressGroupToggle(
   destinations: AllowedDestinationView[],
   allowHttp: boolean,
   id: string,
-): Promise<AllowedDestinationView[]> {
-  return invoke<AllowedDestinationView[]>("egress_group_add", {
-    destinations,
-    allowHttp,
-    id,
-  });
-}
-
-/** The draft allow-list without group `id`'s own HTTPS:443 rows; refused
- * while a group present in the list requires it, or while another row would
- * still let the group's hosts through on 443. */
-export function egressGroupRemove(
-  destinations: AllowedDestinationView[],
-  allowHttp: boolean,
-  id: string,
-): Promise<AllowedDestinationView[]> {
-  return invoke<AllowedDestinationView[]>("egress_group_remove", {
+): Promise<EgressGroupToggleView> {
+  return invoke<EgressGroupToggleView>("egress_group_toggle", {
     destinations,
     allowHttp,
     id,

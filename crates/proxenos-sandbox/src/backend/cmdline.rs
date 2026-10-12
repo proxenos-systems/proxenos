@@ -164,9 +164,16 @@ pub(crate) fn guest_env_literals(
         // measured): Node's built-in `fetch` (corepack) honours the proxy
         // vars, NO_PROXY included, only under NODE_USE_ENV_PROXY=1, and Yarn
         // 4 reads only its own YARN_HTTPS_PROXY. Without them both dial
-        // directly and fail as a DNS error in a guest with no network.
-        literal_env.push("NODE_USE_ENV_PROXY=1".into());
-        literal_env.push(format!("YARN_HTTPS_PROXY={proxy_url}"));
+        // directly and fail as a DNS error in a guest with no network. A
+        // recipe that sets either name keeps its own value: one token, theirs.
+        for (key, value) in [
+            ("NODE_USE_ENV_PROXY", "1".to_string()),
+            ("YARN_HTTPS_PROXY", proxy_url.clone()),
+        ] {
+            if !spec.env.iter().any(|e| e.name == key) {
+                literal_env.push(format!("{key}={value}"));
+            }
+        }
     }
     // `PROXENOS_INFERENCE_LISTEN` gates the entrypoint's pump and names its
     // bind (the `PROXENOS_EGRESS_PROXY` precedent).
@@ -679,6 +686,38 @@ mod tests {
         )
         .expect("the seeded shape fits");
         assert_eq!(built, observed);
+    }
+
+    /// The two client proxy vars are the recipe's when it sets them: its
+    /// value, one token, never a second one appended.
+    #[test]
+    fn a_recipe_set_client_proxy_var_wins_with_one_token() {
+        let mut spec = brokered_claude_code_spec();
+        for (name, value) in [
+            ("NODE_USE_ENV_PROXY", "0"),
+            ("YARN_HTTPS_PROXY", "http://x:1"),
+        ] {
+            spec.env.push(EnvEntry {
+                name: name.into(),
+                value: EnvValue::Literal(value.into()),
+            });
+        }
+        let line =
+            guest_kernel_cmdline(GuestCmdlineShape::MacOsVm, &spec, EGRESS_AND_INFERENCE).unwrap();
+        for (name, value) in [
+            ("NODE_USE_ENV_PROXY", "0"),
+            ("YARN_HTTPS_PROXY", "http://x:1"),
+        ] {
+            let tokens: Vec<&str> = line
+                .split(' ')
+                .filter(|t| t.contains(&format!("={name}=")))
+                .collect();
+            assert_eq!(tokens.len(), 1, "{name}: {tokens:?}");
+            assert!(
+                tokens[0].ends_with(&format!("={name}={value}")),
+                "{tokens:?}"
+            );
+        }
     }
 
     /// The shapes differ where their backends differ, and the mount tokens are

@@ -435,10 +435,19 @@ pub struct EgressGroupView {
     pub requires: Vec<String>,
 }
 
+/// The result of clicking an egress group in the editor: the draft's new
+/// rows, and the presence they read as.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EgressGroupToggleView {
+    pub destinations: Vec<AllowedDestinationView>,
+    pub presence: Vec<EgressGroupPresenceView>,
+}
+
 /// How much of one egress group an allow-list reaches: `included` of the
 /// group's `total` own hosts are permitted as HTTPS on 443. Below the total
 /// is a partial group — hosts never chosen, or added to the group since.
-#[derive(Debug, Clone, Serialize, TS)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct EgressGroupPresenceView {
     /// The group id.
@@ -565,6 +574,11 @@ pub struct RecipeView {
     /// The operator kill-switch; a disabled recipe is not launchable
     /// and its name is reusable.
     pub enabled: bool,
+    /// How much of each egress group the allow-list reaches, computed by the
+    /// app core when it projects the recipe (release-readiness F3). Output
+    /// only: a save ignores it.
+    #[serde(default)]
+    pub egress_presence: Vec<EgressGroupPresenceView>,
 }
 
 /// One sandbox, projected for the recipes pane's status section.

@@ -26,8 +26,9 @@ use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
 use crate::types::{
     AllowedDestinationView, AppError, CredentialHandleRefView, EgressGroupPresenceView,
-    EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg, MemoryOvercommit,
-    RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView, SandboxView,
+    EgressGroupToggleView, EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg,
+    MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView,
+    SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{
@@ -170,6 +171,7 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
             })
             .collect(),
         enabled: r.enabled,
+        egress_presence: presence_views(&r.network_policy),
     })
 }
 
@@ -866,20 +868,25 @@ fn reaches_443(policy: &NetworkPolicy, host: &str) -> bool {
     policy.admitting_protocol(host, 443).is_some()
 }
 
+/// How much of each group `policy` reaches, as the pane's DTO.
+fn presence_views(policy: &NetworkPolicy) -> Vec<EgressGroupPresenceView> {
+    group_presence(policy)
+        .into_iter()
+        .map(|p| EgressGroupPresenceView {
+            id: p.group.as_str().to_string(),
+            included: p.included as u32,
+            total: p.total as u32,
+        })
+        .collect()
+}
+
 /// How much of each group `destinations` reaches.
 fn presence_of(
     destinations: &[AllowedDestinationView],
     allow_http: bool,
 ) -> Vec<EgressGroupPresenceView> {
     match draft_policy(destinations, allow_http) {
-        Some(policy) => group_presence(&policy)
-            .into_iter()
-            .map(|p| EgressGroupPresenceView {
-                id: p.group.as_str().to_string(),
-                included: p.included as u32,
-                total: p.total as u32,
-            })
-            .collect(),
+        Some(policy) => presence_views(&policy),
         None => EgressGroup::ALL
             .into_iter()
             .map(|g| EgressGroupPresenceView {
@@ -901,14 +908,15 @@ fn https_443_row(host: &str) -> AllowedDestinationView {
 
 /// `destinations` with every host `id` brings (its own and its required
 /// groups') that the list does not already let through on 443 appended as an
-/// HTTPS:443 row. Existing rows are untouched.
+/// HTTPS:443 row. Existing rows are untouched. A host reachable only through
+/// an `http` row counts as missing whatever `allow_http` is now: the added
+/// group must survive `allow_http` being turned off.
 fn with_group_added(
     destinations: &[AllowedDestinationView],
-    allow_http: bool,
     id: &str,
 ) -> Result<Vec<AllowedDestinationView>, AppError> {
     let group = group_from_id(id)?;
-    let policy = draft_policy(destinations, allow_http);
+    let policy = draft_policy(destinations, false);
     let mut out = destinations.to_vec();
     for d in group.destinations() {
         let DnsHostPattern::Exact(host) = &d.host_pattern else {
@@ -1004,24 +1012,39 @@ pub fn egress_group_presence(
     presence_of(&destinations, allow_http)
 }
 
-/// The draft allow-list with group `id` added (synced to the full group).
-#[tauri::command]
-pub fn egress_group_add(
-    destinations: Vec<AllowedDestinationView>,
+/// What clicking group `id` does to a draft: a group the draft does not
+/// fully reach is synced to full, a full one has its own HTTPS:443 rows
+/// removed (or the typed refusal, while a present group requires it or
+/// another row still lets it through). One decision, on these rows, in the
+/// core.
+fn toggled(
+    destinations: &[AllowedDestinationView],
     allow_http: bool,
-    id: String,
-) -> Result<Vec<AllowedDestinationView>, AppError> {
-    with_group_added(&destinations, allow_http, &id)
+    id: &str,
+) -> Result<EgressGroupToggleView, AppError> {
+    let group = group_from_id(id)?;
+    let full = presence_of(destinations, allow_http)
+        .iter()
+        .any(|p| p.id == group.as_str() && p.included == p.total);
+    let next = if full {
+        with_group_removed(destinations, allow_http, id)?
+    } else {
+        with_group_added(destinations, id)?
+    };
+    Ok(EgressGroupToggleView {
+        presence: presence_of(&next, allow_http),
+        destinations: next,
+    })
 }
 
-/// The draft allow-list with group `id`'s own HTTPS:443 rows removed.
+/// The editor's click on a group (see [`toggled`]).
 #[tauri::command]
-pub fn egress_group_remove(
+pub fn egress_group_toggle(
     destinations: Vec<AllowedDestinationView>,
     allow_http: bool,
     id: String,
-) -> Result<Vec<AllowedDestinationView>, AppError> {
-    with_group_removed(&destinations, allow_http, &id)
+) -> Result<EgressGroupToggleView, AppError> {
+    toggled(&destinations, allow_http, &id)
 }
 
 #[cfg(test)]
@@ -1087,7 +1110,7 @@ mod tests {
     #[test]
     fn adding_a_partial_group_appends_only_its_missing_hosts() {
         let before = seeded_destinations();
-        let after = with_group_added(&before, false, "node").unwrap();
+        let after = with_group_added(&before, "node").unwrap();
         let rows = |d: &[AllowedDestinationView]| {
             d.iter()
                 .map(|r| (r.pattern.clone(), r.ports.clone(), r.protocols.clone()))
@@ -1103,13 +1126,13 @@ mod tests {
             ["registry.yarnpkg.com", "repo.yarnpkg.com"]
         );
         assert_eq!(presence(&after, "node"), (3, 3));
-        let again = with_group_added(&after, false, "node").unwrap();
+        let again = with_group_added(&after, "node").unwrap();
         assert_eq!(patterns(&again), patterns(&after));
     }
 
     #[test]
     fn adding_a_group_adds_the_groups_it_requires() {
-        let after = with_group_added(&[], false, "github_downloads").unwrap();
+        let after = with_group_added(&[], "github_downloads").unwrap();
         assert_eq!(presence(&after, "github_downloads"), (3, 3));
         assert_eq!(presence(&after, "github"), (1, 1));
         assert!(
@@ -1123,7 +1146,7 @@ mod tests {
     #[test]
     fn adding_skips_hosts_a_glob_already_permits() {
         let before = vec![https_443_row("*.github.com")];
-        let after = with_group_added(&before, false, "github_api").unwrap();
+        let after = with_group_added(&before, "github_api").unwrap();
         assert_eq!(patterns(&after), ["*.github.com"]);
     }
 
@@ -1210,7 +1233,7 @@ mod tests {
 
     #[test]
     fn removing_a_required_group_is_refused_while_its_requirer_is_present() {
-        let dests = with_group_added(&[], false, "github_downloads").unwrap();
+        let dests = with_group_added(&[], "github_downloads").unwrap();
         let err = with_group_removed(&dests, false, "github").unwrap_err();
         assert!(
             format!("{err:?}").contains("GitHub downloads"),
@@ -1225,9 +1248,82 @@ mod tests {
         );
     }
 
+    /// A host reachable only through an `http` row on 443 is missing to an
+    /// add: the group must survive `allow_http` being turned off.
+    #[test]
+    fn adding_writes_https_for_a_host_only_an_http_row_reaches() {
+        let http_pypi = AllowedDestinationView {
+            pattern: "pypi.org".into(),
+            ports: vec![443],
+            protocols: vec!["http".into()],
+        };
+        let after = toggled(&[http_pypi], true, "python").unwrap();
+        assert!(
+            after
+                .destinations
+                .iter()
+                .any(|d| d.pattern == "pypi.org" && d.protocols == ["https"]),
+            "{:?}",
+            patterns(&after.destinations)
+        );
+        assert_eq!(presence(&after.destinations, "python"), (4, 4));
+        assert_eq!(
+            presence_of(&after.destinations, false)
+                .into_iter()
+                .find(|p| p.id == "python")
+                .map(|p| (p.included, p.total)),
+            Some((4, 4)),
+            "still full with allow_http off"
+        );
+    }
+
+    /// One click decides on the rows it is given: an absent or partial group
+    /// is synced to full, a full one is removed, and the presence returned
+    /// is the new rows'.
+    #[test]
+    fn toggle_adds_a_partial_group_and_removes_a_full_one() {
+        let seeded = seeded_destinations();
+        let added = toggled(&seeded, false, "node").unwrap();
+        assert_eq!(presence(&added.destinations, "node"), (3, 3));
+        let p = added.presence.iter().find(|p| p.id == "node").unwrap();
+        assert_eq!((p.included, p.total), (3, 3), "presence is the new rows'");
+        let removed = toggled(&added.destinations, false, "node").unwrap();
+        assert_eq!(presence(&removed.destinations, "node"), (0, 3));
+        assert_eq!(patterns(&removed.destinations), ["github.com"]);
+    }
+
+    /// The requirer rule is the core's: a click on a full group another full
+    /// group requires is the typed refusal, never a silent partial remove.
+    #[test]
+    fn toggle_refuses_removing_a_required_group() {
+        let dests = toggled(&[], false, "github_downloads")
+            .unwrap()
+            .destinations;
+        let err = toggled(&dests, false, "github").unwrap_err();
+        assert!(format!("{err:?}").contains("required by"), "{err:?}");
+    }
+
+    /// The pane's list reads presence from the projection, not a per-recipe
+    /// call: the seeded recipe's view carries it.
+    #[test]
+    fn the_recipe_view_carries_its_presence() {
+        let view = recipe_view(&proxenos_recipes::claude_code_broker_recipe()).unwrap();
+        let got: Vec<(String, u32, u32)> = view
+            .egress_presence
+            .iter()
+            .filter(|p| p.included > 0)
+            .map(|p| (p.id.clone(), p.included, p.total))
+            .collect();
+        assert_eq!(
+            got,
+            [("node".to_string(), 1, 3), ("github".to_string(), 1, 1)]
+        );
+    }
+
     #[test]
     fn an_unknown_group_id_is_refused() {
-        assert!(with_group_added(&[], false, "llm_apis").is_err());
+        assert!(with_group_added(&[], "llm_apis").is_err());
+        assert!(toggled(&[], false, "llm_apis").is_err());
         assert!(with_group_removed(&[], false, "").is_err());
     }
 

@@ -95,7 +95,7 @@ fn ids_are_distinct_lowercase_snake_case_and_all_is_complete() {
     for g in EgressGroup::ALL {
         assert!(!g.label().is_empty() && !g.why().is_empty());
         // `ALL` lists every variant: a variant missing from it would also be
-        // missing from `of_host` and `group_presence`.
+        // missing from `group_presence`.
         match g {
             EgressGroup::Node
             | EgressGroup::Github
@@ -160,36 +160,46 @@ fn destinations_are_own_and_required_hosts_as_https_on_443() {
     }
 }
 
+/// The groups that `host` (one HTTPS:443 row) counts toward.
+fn groups_reached_by(host: &str) -> Vec<EgressGroup> {
+    let policy = NetworkPolicy::new(vec![https(host)], false, false, None).unwrap();
+    group_presence(&policy)
+        .into_iter()
+        .filter(|p| p.included > 0)
+        .map(|p| p.group)
+        .collect()
+}
+
+/// A group host counts toward its own group, under the proxy's normalization
+/// (case, one trailing dot), and toward no other.
 #[test]
-fn of_host_names_the_owning_group_under_the_proxys_normalization() {
+fn a_group_host_counts_toward_its_own_group_in_any_spelling() {
     for g in EgressGroup::ALL {
         for host in g.hosts() {
-            assert_eq!(EgressGroup::of_host(host), Some(g));
-            assert_eq!(EgressGroup::of_host(&host.to_ascii_uppercase()), Some(g));
-            assert_eq!(EgressGroup::of_host(&format!("{host}.")), Some(g));
+            for spelling in [
+                host.to_string(),
+                host.to_ascii_uppercase(),
+                format!("{host}."),
+            ] {
+                assert_eq!(groups_reached_by(&spelling), [g], "{spelling:?}");
+            }
         }
     }
 }
 
+/// A name beside, under or around a group host reaches no group: membership
+/// is exact, never a suffix or a prefix.
 #[test]
-fn of_host_matches_exactly_never_a_neighbour() {
+fn a_neighbouring_name_counts_toward_no_group() {
     for host in [
         "ssh.github.com",
         "gist.github.com",
         "evil-github.com",
         "github.com.attacker.example",
         "x.registry.npmjs.org",
-        "pypi.org.",
-        "",
-        ".",
-        "github.com..",
         "unlisted.example",
     ] {
-        let expect = match host {
-            "pypi.org." => Some(EgressGroup::Python),
-            _ => None,
-        };
-        assert_eq!(EgressGroup::of_host(host), expect, "{host:?}");
+        assert!(groups_reached_by(host).is_empty(), "{host:?}");
     }
 }
 

@@ -1543,6 +1543,7 @@ async fn live_macos_egress_group_smoke() -> Result<()> {
     let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
 
     let mut runs = Vec::new();
+    let mut exec_failed = Vec::new();
     for case in &cases {
         let mut dests = Vec::new();
         for d in case.groups.iter().flat_map(|g| g.destinations()) {
@@ -1587,16 +1588,30 @@ async fn live_macos_egress_group_smoke() -> Result<()> {
             }
             Err(e) => return Err(e.context(format!("SandboxCreate for case {}", case.id))),
         };
-        let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
-        let exec_grant = CapabilityGrant::SandboxExec {
-            sandbox_patterns: vec![summary.name.clone()],
-        };
-        let exec_cap = issue_capability(&mut d, &encode_grant(&exec_grant), case.id).await?;
-        let mut cmd = sh_cmd(case.script);
-        cmd.wall_time_ms = 30 * 60 * 1000;
-        let report = sandbox_exec_when_ready(&mut d, &created.sandbox_id, &cmd, &exec_cap).await?;
-        sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
-        runs.push((*case, policy, created.sandbox_id, report));
+        // Every exit path destroys the VM: the exec half runs to its result,
+        // the destroy runs whatever that was, and an exec error is recorded
+        // for the case (the cases already run still report) instead of
+        // returning past the destroy.
+        let outcome: Result<sbx::ExecutionReportProto> = async {
+            let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
+            let exec_grant = CapabilityGrant::SandboxExec {
+                sandbox_patterns: vec![summary.name.clone()],
+            };
+            let exec_cap = issue_capability(&mut d, &encode_grant(&exec_grant), case.id).await?;
+            let mut cmd = sh_cmd(case.script);
+            cmd.wall_time_ms = 30 * 60 * 1000;
+            sandbox_exec_when_ready(&mut d, &created.sandbox_id, &cmd, &exec_cap).await
+        }
+        .await;
+        let destroyed = sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await;
+        match outcome {
+            Ok(report) => runs.push((*case, policy, created.sandbox_id, report)),
+            Err(e) => {
+                eprintln!("EGRESS-SMOKE case={} exec error: {e:#}", case.id);
+                exec_failed.push(case.id);
+            }
+        }
+        destroyed.with_context(|| format!("destroying case {}'s sandbox", case.id))?;
     }
 
     let (store, _audit) = d.shutdown_and_open_audit().await?;
@@ -1669,8 +1684,17 @@ async fn live_macos_egress_group_smoke() -> Result<()> {
             );
             failed.push(case.id);
         }
+        // The measurement the group's host list is held to: the install
+        // needed no host outside the group, and every group host was used.
+        if !denied.is_empty() || !unused.is_empty() {
+            failed.push(case.id);
+        }
     }
     store.close().await;
-    assert!(failed.is_empty(), "egress-group smoke failed: {failed:?}");
+    assert!(
+        failed.is_empty() && exec_failed.is_empty(),
+        "egress-group smoke failed: {failed:?} (install failed, a host denied or a group host \
+         unused); exec errors: {exec_failed:?}"
+    );
     Ok(())
 }

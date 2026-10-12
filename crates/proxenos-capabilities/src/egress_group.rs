@@ -11,15 +11,15 @@
 //! [`NetworkPolicy`], whose rows are plain destinations. A group never rides
 //! a recipe row or the wire, so a release that changes a group's hosts can
 //! never widen a stored recipe. Selecting groups is opt-in (operator ruling,
-//! 2026-10-12); until that surface exists, the groups are read against a
-//! policy ([`group_presence`]) and name where a host belongs
-//! ([`EgressGroup::of_host`]).
+//! 2026-10-12): the recipe editor adds a group's hosts as plain rows, and
+//! reads an allow-list in group terms through [`group_presence`].
 //!
 //! Every host is exact, HTTPS on 443 — never a `*.` glob, which would admit
 //! every name under it, `ssh.github.com:443` included (`future/0148`). Each
-//! host belongs to exactly one group, so [`EgressGroup::of_host`] is a
-//! function — the key `future/0214`'s refusal notice files under, alongside
-//! `unlisted`, because a sandbox-chosen hostname must never reach that file.
+//! host belongs to exactly one group, so "the group a host belongs to" is a
+//! function — the key `future/0214`'s refusal notice will file under,
+//! alongside `unlisted`, because a sandbox-chosen hostname must never reach
+//! that file. That lookup lands with its first caller (0214).
 //! The host lists started from nono's curation (Apache-2.0, `NOTICE`) and
 //! are measured: a smoke test installs each group's toolchain through egress
 //! limited to that group.
@@ -201,20 +201,6 @@ impl EgressGroup {
                 .expect("a one-port https destination is valid")
             })
             .collect()
-    }
-
-    /// The group `host` belongs to, or `None` (an `unlisted` host). `host` is
-    /// normalized as the egress proxy normalizes a CONNECT target
-    /// (ASCII-lowercased, one trailing `.` stripped) and matched EXACTLY: a
-    /// name under a group's host is not that host.
-    pub fn of_host(host: &str) -> Option<EgressGroup> {
-        let mut h = host.to_ascii_lowercase();
-        if h.ends_with('.') {
-            h.pop();
-        }
-        EgressGroup::ALL
-            .into_iter()
-            .find(|g| g.hosts().contains(&h.as_str()))
     }
 }
 

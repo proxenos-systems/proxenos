@@ -17,9 +17,8 @@
   import {
     credentialsList,
     describeError,
-    egressGroupAdd,
     egressGroupPresence,
-    egressGroupRemove,
+    egressGroupToggle,
     egressGroups,
     hostOs,
     recipeCpuLadder,
@@ -49,13 +48,10 @@
   let sandboxes: SandboxView[] = $state([]);
   let launches: RecipeLaunchEvent[] = $state([]);
   let credentials: CredentialView[] = $state([]);
-  /** The egress-group catalog (static per app build) and, per recipe id,
-   * how much of each group its allow-list reaches — read-only vocabulary;
-   * a recipe stores hosts, never a group. */
+  /** The egress-group catalog (static per app build) — read-only
+   * vocabulary; a recipe stores hosts, never a group. Each recipe's own
+   * presence arrives in its view (`egress_presence`). */
   let groups: EgressGroupView[] = $state([]);
-  let presenceByRecipe: Record<string, EgressGroupPresenceView[]> = $state(
-    {},
-  );
   let error: string | null = $state(null);
   let confirmRemove: string | null = $state(null);
   let confirmDestroy: string | null = $state(null);
@@ -128,16 +124,6 @@
       credentials = await credentialsList().catch(() => []);
       // Egress groups are a reading aid: a failure leaves the column empty.
       if (groups.length === 0) groups = await egressGroups().catch(() => []);
-      presenceByRecipe = Object.fromEntries(
-        await Promise.all(
-          recipes.map(async (r) => [
-            r.id,
-            await egressGroupPresence(r.allowed_destinations, r.allow_http).catch(
-              () => [],
-            ),
-          ]),
-        ),
-      );
     } catch (e) {
       error = describeError(e);
     }
@@ -251,6 +237,8 @@
       // input for this; the field is here so an app-side save round-trips a
       // `prompt` set elsewhere instead of narrowing it.
       agent_approval: "deny",
+      // Output only (the core computes it); a save ignores it.
+      egress_presence: [],
       endpoint_config: {
         base_url: "proxenos://broker",
         api_flavor: "anthropic",
@@ -285,7 +273,7 @@
   function openEditor(r: RecipeView | null) {
     editingIsNew = r === null;
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
-    editPresence = r ? (presenceByRecipe[r.id] ?? []) : [];
+    editPresence = r ? r.egress_presence : [];
     entrypointText = editing.entrypoint.join(" ");
     setupText = editing.setup_command?.join(" ") ?? "";
     dialogError = null;
@@ -461,6 +449,8 @@
     }
   }
 
+  // Hand edits to the rows re-read presence once typing pauses, not per
+  // keystroke; a group click gets its presence back with its rows.
   $effect(() => {
     if (!editing) return;
     const dests = $state.snapshot(
@@ -468,13 +458,16 @@
     ) as AllowedDestinationView[];
     const allowHttp = editing.allow_http;
     let stale = false;
-    egressGroupPresence(dests, allowHttp)
-      .then((p) => {
-        if (!stale) editPresence = p;
-      })
-      .catch(() => {});
+    const t = setTimeout(() => {
+      egressGroupPresence(dests, allowHttp)
+        .then((p) => {
+          if (!stale) editPresence = p;
+        })
+        .catch(() => {});
+    }, 300);
     return () => {
       stale = true;
+      clearTimeout(t);
     };
   });
 
@@ -495,56 +488,39 @@
     return groups.filter((g) => g.requires.includes(id)).map((g) => g.label);
   }
 
-  /** A group whose removal the app core would refuse: another group that
-   * requires it is fully present in the draft. */
-  function removalBlockedBy(id: string): string | null {
-    const requirer = groups.find(
-      (g) =>
-        g.requires.includes(id) &&
-        (() => {
-          const c = groupCount(editPresence, g);
-          return c.included === c.total;
-        })(),
-    );
-    return requirer?.label ?? null;
-  }
-
-  /** Click a group: a partial or absent group is synced to full (its
-   * missing hosts, and those of what it requires, appended as HTTPS:443
-   * rows); a full group's own HTTPS:443 rows are removed. The rows below
-   * are what the recipe saves. */
+  /** Click a group: the app core decides on these rows — a group the draft
+   * does not fully reach is synced to full, a full one's own HTTPS:443 rows
+   * are removed, or its typed refusal shows below. The rows are what the
+   * recipe saves. */
   async function toggleGroup(g: EgressGroupView) {
-    // One toggle at a time: each edits a snapshot of the rows, so a second
-    // click resolving later would overwrite the first one's result.
     if (!editing || groupToggling) return;
     groupToggling = true;
     dialogError = null;
     const target = editing;
     const dests = $state.snapshot(
-      editing.allowed_destinations,
+      target.allowed_destinations,
     ) as AllowedDestinationView[];
-    const before = JSON.stringify(dests);
+    const allowHttp = target.allow_http;
+    const before = JSON.stringify([dests, allowHttp]);
     try {
-      // Decide add vs remove on THESE rows, not on `editPresence`, which the
-      // effect refreshes asynchronously and may still describe older rows.
-      const allowHttp = editing.allow_http;
-      const c = groupCount(await egressGroupPresence(dests, allowHttp), g);
-      const next =
-        c.included === c.total
-          ? await egressGroupRemove(dests, allowHttp, g.id)
-          : await egressGroupAdd(dests, allowHttp, g.id);
-      // Apply only to the draft this was computed from, unchanged since: the
-      // editor may have closed or moved to another recipe, or a row been
-      // typed into, while the calls were in flight.
+      const next = await egressGroupToggle(dests, allowHttp, g.id);
+      // Apply only to the draft this was computed from, unchanged since —
+      // rows and allow_http alike: the editor may have closed or moved to
+      // another recipe, or the draft been edited, while the call was in
+      // flight.
       if (editing !== target) return;
       if (
-        JSON.stringify($state.snapshot(target.allowed_destinations)) !== before
+        JSON.stringify([
+          $state.snapshot(target.allowed_destinations),
+          target.allow_http,
+        ]) !== before
       ) {
         dialogError =
           "The hosts changed while the group was applied; click it again.";
         return;
       }
-      target.allowed_destinations = next;
+      target.allowed_destinations = next.destinations;
+      editPresence = next.presence;
     } catch (e) {
       dialogError = describeError(e);
     } finally {
@@ -555,7 +531,7 @@
   /** The table's compact read: every group the recipe reaches at all. */
   function groupSummary(r: RecipeView): { label: string; full: boolean }[] {
     return groups.flatMap((g) => {
-      const c = groupCount(presenceByRecipe[r.id], g);
+      const c = groupCount(r.egress_presence, g);
       return c.included === 0
         ? []
         : [
@@ -1111,18 +1087,15 @@
       {#each groups as g (g.id)}
         {@const c = groupCount(editPresence, g)}
         {@const full = c.included === c.total}
-        {@const blocked = full ? removalBlockedBy(g.id) : null}
         {@const needs = requiredBy(g.id)}
         <button
           class="eg-toggle"
           class:full
           class:partial={c.included > 0 && !full}
-          disabled={blocked !== null || groupToggling}
-          title={blocked
-            ? `Required by ${blocked}; remove that group first`
-            : full
-              ? "Remove this group's hosts"
-              : "Add this group's missing hosts"}
+          disabled={groupToggling}
+          title={full
+            ? "Remove this group's hosts"
+            : "Add this group's missing hosts"}
           onclick={() => toggleGroup(g)}
         >
           <span class="eg-label">{g.label}</span>

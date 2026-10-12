@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Property twin of `egress_group_table.rs` (release-readiness F3): the
-//! group lookup is exact over any spelling, and presence counts exactly the
+//! Property twin of `egress_group_table.rs` (release-readiness F3): group
+//! membership is exact over any spelling, and presence counts exactly the
 //! chosen hosts.
 
 use proptest::prelude::*;
@@ -74,18 +74,27 @@ fn host_strategy() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(cfg())]
 
-    /// `of_host` names a group iff the proxy-normalized host IS one of that
-    /// group's hosts — never a name under it, beside it or near it.
+    /// A row for a generated name counts toward a group iff that name,
+    /// normalized by the one host parser, IS one of the group's hosts —
+    /// never a name under it, beside it or near it.
     #[test]
-    fn of_host_is_exact_membership(host in host_strategy()) {
-        let mut norm = host.to_ascii_lowercase();
-        if norm.ends_with('.') {
-            norm.pop();
-        }
+    fn presence_is_exact_membership(host in host_strategy()) {
+        let Ok(pattern) = DnsHostPattern::parse(&host) else {
+            return Ok(());
+        };
+        let DnsHostPattern::Exact(norm) = &pattern else {
+            return Ok(());
+        };
         let owner = EgressGroup::ALL
             .into_iter()
             .find(|g| g.hosts().contains(&norm.as_str()));
-        prop_assert_eq!(EgressGroup::of_host(&host), owner);
+        let row = AllowedDestination::new(pattern.clone(), vec![443], vec![Protocol::Https])
+            .unwrap();
+        let policy = NetworkPolicy::new(vec![row], false, false, None).unwrap();
+        for p in group_presence(&policy) {
+            let want = usize::from(Some(p.group) == owner);
+            prop_assert_eq!(p.included, want, "{} for {:?}", p.group.as_str(), host);
+        }
     }
 
     /// A policy holding any subset of the group hosts (exact, HTTPS:443)
