@@ -10,7 +10,9 @@
 > error; proof needs mjolnir: a helper refusal and a transport/timeout failure), the macOS arm
 > (`vm_supervisor_task.rs` ignores `stop_vm_async`'s error; needs a deterministic stop seam),
 > and the native-Linux pidfd arm's residual: an `AsyncFd::readable` error is treated as an exit
-> without an observation.
+> without an observation. On an Unaddressable target the native-Linux wall-clock arm records
+> nothing and retries (operator ruling 2026-10-12, "Use a) for the orphan case"); killing
+> through the held pidfd is deferred to future/0239.
 > **First flagged:** PR #331 independent review, Q5 (2026-09-17); deferred explicitly during confirmation of the exit-path fixes.
 > **Owner:** founder
 
@@ -77,7 +79,10 @@ kill call that ran, even if it errored partway) records `WallClockExceeded`
 returned Ok"); after attempts that issued nothing, the destroy hint or
 `Graceful` applies (#607 R3, delta D1). A `destroy()`
 between attempts owns the row. No new termination reason, audit kind or wire
-field. Rulings P2/P4 (arbiter, operator `away`) are listed for the operator's
+field. On an Unaddressable target (nothing could be signalled) the attempt is
+Unconfirmed too: the operator ruled on 2026-10-12, "Use a) for the orphan
+case", to keep recording nothing, keep the pidfd watch and retry with a WARN,
+instead of `Orphaned`. A kill through the held pidfd is future/0239. Rulings P2/P4 (arbiter, operator `away`) are listed for the operator's
 veto; the Unaddressable choice (record nothing, versus `Orphaned` as
 `destroy()` does) is one of them.
 
