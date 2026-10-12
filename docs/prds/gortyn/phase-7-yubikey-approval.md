@@ -652,8 +652,10 @@ the pinning test proved to discriminate). Numbering follows the milestones.
 - **P7-6 The crate.** `proxenos-factor`, no `unsafe`, `pcsc` + `pcsc-sys`
   flagged and under `cargo deny`; `libpcsclite-dev` on the CI images; the
   Windows lane compiles the workspace with the crate `cfg`-ed to Linux.
-- **P7-7 `sign`.** The readiness order (§The normative surface's eight
-  readiness checks, each to its failure string), `ready`, the request + sheet on stdin, VERIFY, the
+- **P7-7 `sign`.** The readiness order (§The normative surface's checks
+  1–6 and the prompt-program check, each to its failure string; the
+  live-session check 7 is P7-13's, so a G10 re-ruling never lands in
+  7.2a), `ready`, the request + sheet on stdin, VERIFY, the
   sign loop, DER → low-S r‖s, `ok <128 hex>`; every exit one line. Tests
   replay recorded APDU exchanges for each failure.
 - **P7-8 `enroll`.** The refusals (firmware, imported key, policy, duplicate
