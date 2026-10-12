@@ -31,6 +31,7 @@
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+orig_args=("$@")
 
 state_dir="" kit="" new_root="" new_snapshot="" new_grants="" no_grants=0 staged=""
 while [ $# -gt 0 ]; do
@@ -61,7 +62,7 @@ resolve_seat_paths "$state_dir"
 
 # 1. stopped, and no grantless window on an enforcing seat: under
 #    `[grants] enforce = "on"` a seat with no set refuses every admission.
-require_stopped "$state_dir"
+hold_state_lock "$state_dir" "$0" ${orig_args[@]+"${orig_args[@]}"}
 enforce=$(toml_string "$CONFIG" grants enforce)
 [ "$enforce" = UNPARSEABLE ] && die "$CONFIG: [grants] enforce is not a plain quoted string; read it by hand"
 if [ "$no_grants" = 1 ] && [ "$enforce" = on ]; then
@@ -112,15 +113,16 @@ if [ -n "$staged" ]; then
 fi
 
 ts=$(timestamp)
+aside=$(fresh_dir "$kit/displaced-switch")
 say "seat $state_dir: root $(cat "$kit/old-root.fp") → $new_fp"
 install_atomic "$new_root" "$ROOT_PUB" 600
 install_atomic "$new_snapshot" "$SNAPSHOT" 600
 if [ -n "$new_grants" ]; then
   install_atomic "$new_grants" "$GRANT_SET" 600
 else
-  displace "$GRANT_SET" "$kit/displaced-switch-$ts" grant-set
+  displace "$GRANT_SET" "$aside" grant-set
 fi
-displace "$VOUCHER" "$kit/displaced-switch-$ts" voucher
+displace "$VOUCHER" "$aside" voucher
 if [ -n "$staged" ]; then
   while IFS='	' read -r n target _; do
     install_atomic "$staged/$n.staged" "$target"

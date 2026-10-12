@@ -366,9 +366,19 @@ pub fn rig_sign_genesis(
         "a genesis needs at least one member"
     );
 
+    let not_after_unix = now_unix.checked_add(validity_secs).ok_or_else(|| {
+        anyhow::anyhow!("now + validity ({now_unix} + {validity_secs}) overflows")
+    })?;
     let mut certs = Vec::new();
-    let mut allocations = Vec::new();
+    let mut allocations: Vec<Allocation> = Vec::new();
     for row in &request.new {
+        anyhow::ensure!(
+            !allocations
+                .iter()
+                .any(|(endpoint, _, _)| endpoint == &row.endpoint_id),
+            "endpoint {} appears twice in the request",
+            row.endpoint_id
+        );
         let endpoint = crate::snapshot::hex_decode32(&row.endpoint_id).ok_or_else(|| {
             anyhow::anyhow!("endpoint_id {:?} is not 32 hex bytes", row.endpoint_id)
         })?;
@@ -389,7 +399,7 @@ pub fn rig_sign_genesis(
             role: "member".to_string(),
             chain_depth: 1,
             allowed_routes: vec![],
-            not_after_unix: now_unix + validity_secs,
+            not_after_unix,
             format_version: 0,
             capability_pubkey: capability.to_vec(),
             transport_key_kind: 0,
@@ -917,5 +927,20 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("no grants"), "{err}");
+
+        // The validity arithmetic is checked: an overflow refuses, never wraps.
+        let genesis = ceremony_request_v5("id-o", &[], &none, 0, &roster, &[]);
+        let err = rig_sign_genesis(&root, &serde_json::to_vec(&genesis).unwrap(), u64::MAX, 60)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("overflows"), "{err}");
+
+        // One endpoint twice is one seat enrolled twice: refused.
+        let twice = vec![roster[0].clone(), roster[0].clone()];
+        let doubled = ceremony_request_v5("id-d", &[], &none, 0, &twice, &[]);
+        let err = rig_sign_genesis(&root, &serde_json::to_vec(&doubled).unwrap(), 0, 60)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("appears twice"), "{err}");
     }
 }

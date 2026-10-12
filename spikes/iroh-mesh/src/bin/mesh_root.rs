@@ -730,21 +730,31 @@ fn provision(args: Args) -> anyhow::Result<()> {
         let request = std::fs::read(request_path)
             .map_err(|e| anyhow::anyhow!("read {}: {e}", request_path.display()))?;
         let (snapshot, allocations) = rig_sign_genesis(&root, &request, now, args.validity_secs)?;
-        // Every artifact is created once: a re-run must not silently mix a
-        // second root's files into the first's directory.
+        // Every artifact is created once, and all three are checked BEFORE
+        // the first write: a re-run must not leave a second root's
+        // root-pub.sec1 beside the first root's snapshot.
+        let outputs = [
+            dir.root_pub_path(),
+            dir.snapshot_path(1),
+            dir.0.join("uuid-map.tsv"),
+        ];
+        if let Some(existing) = outputs.iter().find(|p| p.exists()) {
+            anyhow::bail!(
+                "{}: exists — provision never overwrites an artifact; nothing was written",
+                existing.display()
+            );
+        }
         let map = allocations
             .iter()
             .map(|(endpoint, uuid, petname)| {
                 format!("{endpoint}\t{uuid}\t{}\n", petname.as_deref().unwrap_or(""))
             })
             .collect::<String>();
+        let [root_pub_out, snapshot_out, map_out] = outputs;
         for (path, bytes) in [
-            (dir.root_pub_path(), root.root_public_sec1()),
-            (
-                dir.snapshot_path(1),
-                prost::Message::encode_to_vec(&snapshot),
-            ),
-            (dir.0.join("uuid-map.tsv"), map.into_bytes()),
+            (root_pub_out, root.root_public_sec1()),
+            (snapshot_out, prost::Message::encode_to_vec(&snapshot)),
+            (map_out, map.into_bytes()),
         ] {
             if !write_new_file(&path, &bytes)? {
                 anyhow::bail!(
@@ -859,7 +869,78 @@ fn provision_shape_ok(from_request: bool, devices: usize, device_extras: bool) -
 
 #[cfg(test)]
 mod tests {
-    use super::{provision_shape_ok, write_new_file};
+    use super::{Args, provision, provision_shape_ok, write_new_file};
+
+    /// A genesis request over one real key pair (the composer's shape).
+    fn genesis_request(dir: &std::path::Path) -> std::path::PathBuf {
+        let capability = proxenos_mesh_cert::CapabilityKey::from_seed(&[9u8; 32]);
+        let new = vec![(
+            "01".repeat(32),
+            iroh_mesh_spike::snapshot::hex_encode(&capability.public_bytes()),
+            None,
+        )];
+        let request = iroh_mesh_spike::ceremony::ceremony_request_v5(
+            "id-d2",
+            &[],
+            &iroh_mesh_spike::grants::GrantsBlock::None,
+            0,
+            &new,
+            &[],
+        );
+        let path = dir.join("genesis.json");
+        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+        path
+    }
+
+    fn from_request(out: &std::path::Path, request: &std::path::Path) -> Args {
+        Args {
+            out: out.to_path_buf(),
+            from_request: Some(request.to_path_buf()),
+            devices: vec![],
+            strangers: vec![],
+            revoke: None,
+            validity_secs: 3_600,
+        }
+    }
+
+    /// A re-run into a directory that already holds an earlier root's
+    /// snapshot refuses before writing anything — no second root's
+    /// root-pub.sec1 lands beside the first root's files.
+    #[test]
+    fn provision_from_request_refuses_before_any_write() {
+        let dir = tempfile_dir("d2");
+        let request = genesis_request(&dir);
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("snapshot-1.bin"), b"an earlier root's snapshot").unwrap();
+        let err = provision(from_request(&out, &request))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("nothing was written"), "{err}");
+        assert!(
+            !out.join("root-pub.sec1").exists(),
+            "no root-pub.sec1 was written"
+        );
+        assert!(!out.join("uuid-map.tsv").exists());
+        // And a clean directory provisions all three.
+        let fresh = dir.join("fresh");
+        provision(from_request(&fresh, &request)).unwrap();
+        for name in ["root-pub.sec1", "snapshot-1.bin", "uuid-map.tsv"] {
+            assert!(fresh.join(name).exists(), "{name}");
+        }
+    }
+
+    fn tempfile_dir(tag: &str) -> std::path::PathBuf {
+        let mut nonce = [0u8; 16];
+        OsRng.fill_bytes(&mut nonce);
+        let dir = std::env::temp_dir().join(format!(
+            "proxenos-mesh-root-{tag}-{}-{}",
+            std::process::id(),
+            nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn provision_refuses_a_memberless_ca() {

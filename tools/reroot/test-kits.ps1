@@ -2,7 +2,7 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # Self-test of reroot-kit.ps1 on a SYNTHETIC seat in a fresh temp directory
-# (never a real state dir; it starts, stops and inspects no process — the
+# (never a real state dir; it starts, stops and inspects no process -- the
 # lock is held by this test's own file handle). The Windows twin of
 # test-kits.sh; prints one line per check and exits 0 iff all pass:
 #
@@ -33,13 +33,26 @@ function Kit {
     $script:calls++
     $wrapper = Join-Path $T "call-$script:calls.ps1"
     # The child's PowerShell location is $T while its .NET process directory
-    # is elsewhere — the state an interactive `cd` leaves — so a relative
+    # is elsewhere -- the state an interactive `cd` leaves -- so a relative
     # path tests the kit's own resolution.
-    [IO.File]::WriteAllText($wrapper, "[Environment]::CurrentDirectory = [IO.Path]::GetTempPath()`nSet-Location -LiteralPath $(Quote $T)`n& $(Quote $kitScript) $($parts -join ' ')`nexit `$LASTEXITCODE`n")
+    [IO.File]::WriteAllText($wrapper, "[Environment]::CurrentDirectory = [IO.Path]::GetTempPath()`nSet-Location -LiteralPath $(Quote $T)`n$script:prelude`n& $(Quote $kitScript) $($parts -join ' ')`nexit `$LASTEXITCODE`n")
     $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $wrapper 2>&1 | ForEach-Object {
         if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
     }
     @{ Code = $LASTEXITCODE; Out = ($out -join "`n") }
+}
+# Code run in the kit's process before it starts (empty unless a test sets
+# it): the lock probe below defines a Copy-Item proxy there, which resolves
+# ahead of the cmdlet for every copy the kit makes.
+$script:prelude = ''
+function LockProbe([string]$probes) {
+    "function Copy-Item { [CmdletBinding()] param([string]`$LiteralPath, [string]`$Destination, [switch]`$Recurse, [switch]`$Force)`n" +
+    "  try { `$h = [IO.File]::Open($(Quote (Join-Path $T 'seat\daemon.lock')), 'Open', 'ReadWrite', 'None'); `$h.Dispose(); Add-Content -LiteralPath $(Quote $probes) 'free' }`n" +
+    "  catch [IO.IOException] { Add-Content -LiteralPath $(Quote $probes) 'held' }`n" +
+    "  Microsoft.PowerShell.Management\Copy-Item @PSBoundParameters }"
+}
+function AllHeld([string]$probes) {
+    (Test-Path -LiteralPath $probes) -and -not ((Get-Content -LiteralPath $probes) -contains 'free')
 }
 function Check($name, [bool]$ok) { if ($ok) { Pass $name } else { Bad $name } }
 function ExpectRefusal($name, $want) {
@@ -84,6 +97,10 @@ $r = Kit -Mode Capture -StateDir $seat -KitRoot (Join-Path $T 'kits') -Ref (Join
 $K = (Get-ChildItem -LiteralPath (Join-Path $T 'kits') -Directory | Select-Object -First 1).FullName
 $oldFp = (Get-FileHash -Algorithm SHA256 -LiteralPath 'seat\mesh\root-pub.sec1').Hash.ToLowerInvariant().Substring(0, 16)
 Check 'capture names the kit by the old root fingerprint' ($r.Code -eq 0 -and (Split-Path -Leaf $K).StartsWith("mesh.$oldFp-"))
+$kitAcl = Get-Acl -LiteralPath $K
+$kitSids = @($kitAcl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)
+$wantSids = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18') | Sort-Object -Unique
+Check 'capture makes the kit owner-only (no inheritance; the user and SYSTEM)' ($kitAcl.AreAccessRulesProtected -and (($kitSids -join ',') -eq ($wantSids -join ',')))
 Check 'capture resolves the grant set outside state\mesh' ((Get-Content -LiteralPath "$K\MANIFEST.tsv" -Raw).Contains((Join-Path $T 'outside\grants.bin')))
 Check 'capture copies the voucher' ((Get-Content -LiteralPath "$K\files\voucher" -Raw) -eq 'old-voucher')
 Check 'capture leaves the private keys out of the kit' (-not (Get-ChildItem -LiteralPath $K -Recurse -File | Select-String -SimpleMatch 'SECRET' -List))
@@ -100,6 +117,14 @@ Check 'stage never edits in place' ((Read 'seat\ssh\host-pins').Contains("$oldA.
 Put 'map1.tsv' "$oldA`t$newA`n"
 $r = Kit -Mode Stage -Map 'map1.tsv' -StageDir 'staged-one' -File 'seat\ssh\host-pins'
 Check 'stage with a one-row map rewrites the uuid and nothing else' ($r.Code -eq 0 -and (Read 'staged-one\1.staged') -eq "$newA.mesh ssh-ed25519 AAAAPIN`n")
+# Case: the rewrite is case-sensitive, so the match is too, and an
+# upper-case spelling is reported, never silently left behind.
+Put 'upper.conf' "Host $($oldA.ToUpperInvariant()).mesh`nHost $oldA.mesh`n"
+$r = Kit -Mode Stage -Map 'map1.tsv' -StageDir 'staged-upper' -File 'upper.conf'
+Check 'stage counts only the case it rewrites, and warns on an upper-case spelling' ($r.Code -eq 0 -and $r.Out.Contains('1 line(s)') -and $r.Out.Contains('WARNING') -and (Read 'staged-upper\1.staged') -eq "Host $($oldA.ToUpperInvariant()).mesh`nHost $newA.mesh`n")
+# A chained map (a new uuid that is also an old one) would rewrite twice.
+Put 'chained.tsv' "$oldA`t$newA`n$newA`t$newB`n"
+ExpectRefusal 'stage refuses a map whose old and new sets overlap' 'must be disjoint' -Mode Stage -Map 'chained.tsv' -StageDir 'staged-chained' -File 'ssh_config'
 # Relative paths resolve against the PowerShell location, not the process's.
 $r = Kit -Mode Capture -StateDir 'seat' -KitRoot 'kits-rel' -DryRun
 Check 'capture resolves relative paths against the PowerShell location' ($r.Code -eq 0 -and $r.Out.Contains((Join-Path $T 'seat')))
@@ -149,7 +174,21 @@ Check 'no refusal wrote anything' ((Read 'seat\mesh\root-pub.sec1') + (Read 'sea
 # --- switch
 $r = Kit @sw -GrantSet (Join-Path $T 'new\grant-set.bin') -Staged (Join-Path $T 'staged') -DryRun
 Check 'dry run writes nothing' ($r.Code -eq 0 -and (Read 'seat\mesh\root-pub.sec1') -eq 'old-root')
+# A same-second earlier run's displaced dirs (this second and the next
+# nine): the switch must take a fresh name and leave theirs untouched.
+$t0 = [DateTime]::UtcNow
+foreach ($i in 0..9) {
+    $d = Join-Path $K ('displaced-switch-{0}-001' -f $t0.AddSeconds($i).ToString("yyyyMMdd'T'HHmmss'Z'"))
+    New-Item -ItemType Directory -Path $d -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $d 'voucher'), 'sentinel')
+}
+$script:prelude = LockProbe (Join-Path $T 'lock-probes')
 $r = Kit @sw -GrantSet (Join-Path $T 'new\grant-set.bin') -Staged (Join-Path $T 'staged')
+$script:prelude = ''
+Check 'the switch held the state lock through every copy' (AllHeld (Join-Path $T 'lock-probes'))
+Check 'earlier same-second displaced dirs are untouched' (-not (Get-ChildItem -Path "$K\displaced-switch-*-001\voucher" | Where-Object { [IO.File]::ReadAllText($_.FullName) -ne 'sentinel' }))
+New-Item -ItemType Directory -Path (Join-Path $T 'sentinels') | Out-Null
+Get-ChildItem -Path "$K\displaced-switch-*-001" -Directory | Where-Object { [IO.File]::ReadAllText((Join-Path $_.FullName 'voucher')) -eq 'sentinel' } | Move-Item -Destination (Join-Path $T 'sentinels')
 Check 'switch installs the new root and snapshot' ($r.Code -eq 0 -and (Same 'seat\mesh\root-pub.sec1' 'new\root-pub.sec1') -and (Same 'seat\mesh\snapshot.bin' 'new\snapshot.bin'))
 Check 'switch installs the grant set at its resolved path' (Same 'outside\grants.bin' 'new\grant-set.bin')
 Check 'switch clears the cached voucher' (-not (Test-Path -LiteralPath 'seat\mesh\voucher.b64'))
@@ -165,7 +204,10 @@ Check 'the refused restore wrote nothing' ((Same 'seat\mesh\root-pub.sec1' 'new\
 # A captured voucher that no longer matches (the daemon rewrote it during
 # capture) does not block a rollback that takes the switch's newer one.
 [IO.File]::WriteAllText("$K\files\voucher", 'torn')
+$script:prelude = LockProbe (Join-Path $T 'lock-probes-restore')
 $r = Kit -Mode Restore -StateDir $seat -Kit $K
+$script:prelude = ''
+Check 'the restore held the state lock through every copy' (AllHeld (Join-Path $T 'lock-probes-restore'))
 Check 'restore returns the old root and snapshot' ($r.Code -eq 0 -and (Read 'seat\mesh\root-pub.sec1') + (Read 'seat\mesh\snapshot.bin') -eq 'old-rootold-snapshot')
 Check 'restore returns the old grant set at its recorded path' ((Read 'outside\grants.bin') -eq 'old-grants')
 Check 'restore returns the old-root voucher' ((Read 'seat\mesh\voucher.b64') -eq 'old-voucher')

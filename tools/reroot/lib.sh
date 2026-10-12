@@ -137,6 +137,41 @@ require_stopped() { # $1 state dir
     die "$1 is held by a running proxd (daemon.lock is locked): stop it with the service manager's verb first"
 }
 
+# Hold proxd's state lock for the REST of this script, so a service manager
+# that relaunches proxd mid-run cannot boot it on half-switched files: the
+# script re-execs itself under a python3 parent that takes daemon.lock's
+# exclusive flock (creating the file if absent, so a proxd started now
+# cannot take it either) and hands the locked descriptor down; the lock
+# lives until this process exits. (flock(1) is absent on macOS.) A dry run
+# only checks: it writes nothing, not even the lock file.
+hold_state_lock() { # $1 state dir, then the script path and its original arguments
+  local state=$1
+  shift
+  if [ "$DRY_RUN" = 1 ]; then
+    require_stopped "$state"
+    return 0
+  fi
+  if [ -n "${REROOT_STATE_LOCK:-}" ]; then
+    [ "$REROOT_STATE_LOCK" = "$state/daemon.lock" ] ||
+      die "this run holds $REROOT_STATE_LOCK, not $state/daemon.lock"
+    return 0
+  fi
+  REROOT_STATE_LOCK="$state/daemon.lock" exec python3 -I -c '
+import fcntl, os, sys
+lock = os.environ["REROOT_STATE_LOCK"]
+fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.stderr.write("%s: %s is held by a running proxd (daemon.lock is locked): "
+                     "stop it with the service manager'"'"'s verb first\n"
+                     % (os.path.basename(sys.argv[2]), os.path.dirname(lock)))
+    sys.exit(1)
+os.set_inheritable(fd, True)
+os.execv(sys.argv[1], sys.argv[1:])
+' "$BASH" "$@"
+}
+
 # The root a signed artifact CLAIMS (hex): field 3 (`authority_key_sec1`)
 # of the payload carried in field 1 of a `SignedSnapshot` or a signed
 # `GrantSet` — the same claim proxd matches byte-equal against its pinned
@@ -209,8 +244,22 @@ install_atomic() { # $1 src, $2 dst, [$3 mode]
 # or a forensic look may need it).
 displace() { # $1 live path, $2 displaced dir, $3 name
   [ -e "$1" ] || return 0
+  [ -e "$2/$3" ] && die "$2/$3 exists; refusing to overwrite a displaced file"
   act mkdir -p "$2"
   act mv "$1" "$2/$3"
+}
+
+# A displaced-* directory name no earlier run used: `<prefix>-<UTC ts>-NNN`,
+# the first free NNN. A second run in the same second gets its own directory
+# (`mv` onto a used name would overwrite the earlier run's files), and the
+# zero-padded suffix keeps `sort` newest-last for restore's voucher pick.
+fresh_dir() { # $1 prefix (a path)
+  local ts n=1
+  ts=$(timestamp)
+  while [ -e "$(printf '%s-%s-%03d' "$1" "$ts" "$n")" ]; do
+    n=$((n + 1))
+  done
+  printf '%s-%s-%03d\n' "$1" "$ts" "$n"
 }
 
 # A file's absolute path in ONE spelling (`//` and `./` collapsed through the

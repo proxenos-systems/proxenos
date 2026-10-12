@@ -23,6 +23,7 @@
 set -euo pipefail
 # shellcheck source=lib.sh source-path=SCRIPTDIR
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+orig_args=("$@")
 
 state_dir="" kit=""
 while [ $# -gt 0 ]; do
@@ -40,7 +41,7 @@ done
 kit=$(abs_path "$kit")
 state_dir=$(cd "$state_dir" && pwd)
 [ "$(cat "$kit/state-dir")" = "$state_dir" ] || die "$kit was captured for $(cat "$kit/state-dir"), not $state_dir"
-require_stopped "$state_dir"
+hold_state_lock "$state_dir" "$0" ${orig_args[@]+"${orig_args[@]}"}
 
 # Verify the WHOLE kit before the first write: a missing or damaged kit file
 # found halfway would leave the seat with some roles restored and others
@@ -57,7 +58,7 @@ while IFS='	' read -r role _ dest digest; do
 done < "$kit/MANIFEST.tsv"
 
 ts=$(timestamp)
-aside="$kit/displaced-restore-$ts"
+aside=$(fresh_dir "$kit/displaced-restore")
 say "seat $state_dir: restoring root $(cat "$kit/old-root.fp") from $kit"
 while IFS='	' read -r role live dest digest; do
   if [ "$role" = voucher ] && [ -n "$switch_voucher" ]; then

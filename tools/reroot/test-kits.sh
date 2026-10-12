@@ -79,6 +79,11 @@ dump() { # <uuid a> <uuid b> <cap b>
     "$1" "$EP_A" "$2" "$EP_B" "$3"
 }
 
+# Windows PowerShell 5.1 reads a BOM-less script as Windows-1252, where the
+# last byte of a UTF-8 em dash is a closing double quote: the .ps1 kit and
+# its test must stay pure ASCII.
+check "the PowerShell kit and its test are pure ASCII" sh -c "! LC_ALL=C grep -q '[^[:print:][:space:]]' '$R/reroot-kit.ps1' '$R/test-kits.ps1'"
+
 # --- capture
 "$R/kit-capture.sh" --state-dir seat --kit-root kits --ref ssh_config >/dev/null
 K=$(find kits -maxdepth 1 -name 'mesh.*' | head -1)
@@ -119,6 +124,10 @@ check "references find both old uuids" grep -q '2 line(s) name an old uuid; stag
 check "references stage the new uuid in the pin" grep -q -F "$NEW_A.mesh ssh-ed25519 AAAAPIN" staged/1.staged
 check "references never edit in place" grep -q -F "$OLD_A.mesh" seat/ssh/host-pins
 expect_refusal "references refuse an existing stage dir" "exists" "$R/references.sh" --map map.tsv --stage staged ssh_config
+# A chained map (a new uuid that is also an old one) would rewrite twice.
+printf '%s\t%s\n%s\t%s\n' "$OLD_A" "$NEW_A" "$NEW_A" "$NEW_B" > chained.tsv
+expect_refusal "references refuse a map whose old and new sets overlap" "must be disjoint" \
+  "$R/references.sh" --map chained.tsv --stage chained-stage ssh_config
 
 # --- switch refusals (each before any write)
 switch() { "$R/seat-switch.sh" --state-dir seat --kit "$K" --root-pub new/root-pub.sec1 --snapshot new/snapshot.bin "$@"; }
@@ -168,7 +177,34 @@ check "no refusal wrote anything" test "$(cat seat/mesh/root-pub.sec1)$(cat seat
 # --- switch
 switch --grant-set new/grant-set.bin --staged staged --dry-run > dry.out
 check "dry run writes nothing" test "$(cat seat/mesh/root-pub.sec1)" = old-root
-switch --grant-set new/grant-set.bin --staged staged > /dev/null
+# The state lock must be HELD through every write: a `cp` shim earlier on
+# PATH probes daemon.lock (a separate open, so a held flock answers "held")
+# before each copy the switch makes.
+mkdir -p shim
+real_cp=$(command -v cp)
+cat > shim/cp <<SHIM
+#!/usr/bin/env bash
+python3 -I -c 'import fcntl, sys
+f = open(sys.argv[1], "rb")
+try:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print("free")
+except BlockingIOError:
+    print("held")' "$T/seat/daemon.lock" >> "\${PROBES:-$T/lock-probes}"
+exec "$real_cp" "\$@"
+SHIM
+chmod +x shim/cp
+# A same-second earlier run's displaced dirs (this second and the next nine):
+# the switch must take a fresh name and leave theirs untouched.
+for ts in $(python3 -I -c 'import time; t = int(time.time()); print(*(time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(t + i)) for i in range(10)))'); do
+  mkdir -p "$K/displaced-switch-$ts-001"
+  printf 'sentinel' > "$K/displaced-switch-$ts-001/voucher"
+done
+PATH="$T/shim:$PATH" switch --grant-set new/grant-set.bin --staged staged > /dev/null
+check "the switch held the state lock through every copy" sh -c "test -s lock-probes && ! grep -q free lock-probes"
+check "earlier same-second displaced dirs are untouched" test "$(cat "$K"/displaced-switch-*-001/voucher | tr -d '\n' | sed 's/sentinel//g')" = ""
+mkdir -p sentinels
+for d in "$K"/displaced-switch-*-001; do mv "$d" sentinels/; done
 check "switch installs the new root and snapshot" sh -c 'cmp -s seat/mesh/root-pub.sec1 new/root-pub.sec1 && cmp -s seat/mesh/snapshot.bin new/snapshot.bin'
 check "switch installs the grant set at its resolved path" cmp -s outside/grants.bin new/grant-set.bin
 check "switch clears the cached voucher" test ! -e seat/mesh/voucher.b64
@@ -190,7 +226,8 @@ printf 'old-grants' > "$K/files/grant-set"
 printf 'torn' > "$K/files/voucher"
 # The kit named with a trailing slash (tab completion): the switch's newer
 # voucher must still be found, or the torn capture would refuse this.
-"$R/seat-restore.sh" --state-dir seat --kit "$K/" > /dev/null
+PROBES="$T/lock-probes-restore" PATH="$T/shim:$PATH" "$R/seat-restore.sh" --state-dir seat --kit "$K/" > /dev/null
+check "the restore held the state lock through every copy" sh -c "test -s lock-probes-restore && ! grep -q free lock-probes-restore"
 check "restore returns the old root and snapshot" test "$(cat seat/mesh/root-pub.sec1)$(cat seat/mesh/snapshot.bin)" = old-rootold-snapshot
 check "restore returns the old grant set at its recorded path" test "$(cat outside/grants.bin)" = old-grants
 check "restore returns the old-root voucher" test "$(cat seat/mesh/voucher.b64)" = old-voucher

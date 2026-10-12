@@ -165,7 +165,9 @@ Per proxd seat:
    & "$REPO\tools\reroot\reroot-kit.ps1" -Mode Capture -StateDir <state> -KitRoot $HOME\reroot-kits `
      -Ref $HOME\.ssh\config, <each file from 4>
    ```
-   The kit lands in `mesh.<old-root-fingerprint>-<UTC ts>/` (0700): a copy of
+   The kit lands in `mesh.<old-root-fingerprint>-<UTC ts>/` (0700; on
+   Windows an owner-only ACL — the seat's user and SYSTEM, inheritance
+   off): a copy of
    `state/mesh`, each switched or restored file at its resolved path
    (config, root-pub, snapshot, grant set, voucher, host pins, the approval
    enrollment directory, every `--ref`), and `MANIFEST.tsv` with each file's
@@ -343,7 +345,10 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    "already running". On mjolnir, end any surviving runner or `proxd.exe`
    after the task stop — a leftover holds the state lock and the old root in
    memory. The kits never find, stop or kill a process: they refuse until
-   `<state>/daemon.lock` is free, which is the evidence the daemon is gone.
+   `<state>/daemon.lock` is free, which is the evidence the daemon is gone,
+   and then HOLD that lock until they exit, so a service manager that
+   relaunches proxd mid-switch or mid-restore finds it taken and cannot
+   boot on half-switched files.
 3. **Switch:**
    ```sh
    "$REPO/tools/reroot/seat-switch.sh" --state-dir <state> --kit <kit> \

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# The re-root kit for a Windows seat (mjolnir) — the PowerShell twin of
+# The re-root kit for a Windows seat (mjolnir) -- the PowerShell twin of
 # kit-capture.sh / references.sh / seat-switch.sh / seat-restore.sh, with
 # the SAME kit format (MANIFEST.tsv, files/<role>, displaced-*), so the
 # runbook reads one procedure. Windows PowerShell 5.1 or pwsh 7.
@@ -90,10 +90,10 @@ function ProtoFields([byte[]]$b) {
 }
 
 # The root a signed snapshot or grant set CLAIMS: field 3
-# (`authority_key_sec1`) of the payload in field 1 — the claim proxd matches
+# (`authority_key_sec1`) of the payload in field 1 -- the claim proxd matches
 # byte-equal against its pinned root before any signature check. A
 # structural ROOT-BINDING read, not a verification (the signatures are
-# checked offline in the runbook's §6/§7 and by proxd at install).
+# checked offline in the runbook's sections 6/7 and by proxd at install).
 function AuthorityClaim([string]$file) {
     $outer = ProtoFields ([IO.File]::ReadAllBytes($file))
     if (-not $outer -or -not $outer.ContainsKey(1)) { return $null }
@@ -149,6 +149,20 @@ function SeatPaths([string]$state) {
     return $p
 }
 
+# Hold proxd's state lock for the REST of this run: an exclusive
+# (share-mode-0) handle on daemon.lock, created if absent, kept open until
+# the process exits -- so a task that relaunches proxd mid-run cannot boot it
+# on half-switched files (its own open fails with a sharing violation). A
+# dry run only checks and writes nothing.
+function HoldStateLock([string]$state) {
+    if ($DryRun) { RequireStopped $state; return }
+    $lock = Join-Path $state 'daemon.lock'
+    try {
+        $script:stateLock = [IO.File]::Open($lock, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    } catch [IO.IOException] {
+        Fail "$state is held by a running proxd (daemon.lock is open): stop the seat (task stop, then any surviving runner or proxd.exe) first"
+    }
+}
 function RequireStopped([string]$state) {
     $lock = Join-Path $state 'daemon.lock'
     if (-not (Test-Path -LiteralPath $lock)) { return }
@@ -170,10 +184,19 @@ function InstallAtomic([string]$src, [string]$dst) {
 }
 function Displace([string]$live, [string]$aside, [string]$name) {
     if (-not (Test-Path -LiteralPath $live)) { return }
+    if (Test-Path -LiteralPath (Join-Path $aside $name)) { Fail "$aside\$name exists; refusing to overwrite a displaced file" }
     Act "move $live -> $aside\$name" {
         if (-not (Test-Path -LiteralPath $aside)) { New-Item -ItemType Directory -Path $aside | Out-Null }
         Move-Item -LiteralPath $live -Destination (Join-Path $aside $name)
     }
+}
+# A displaced-* directory name no earlier run used: `<prefix>-<UTC ts>-NNN`,
+# the first free NNN (a same-second second run gets its own directory; the
+# zero padding keeps name order newest-last for restore's voucher pick).
+function FreshDir([string]$prefix) {
+    $ts = Stamp; $n = 1
+    while (Test-Path -LiteralPath ('{0}-{1}-{2:D3}' -f $prefix, $ts, $n)) { $n++ }
+    '{0}-{1}-{2:D3}' -f $prefix, $ts, $n
 }
 function ReadManifest([string]$kit) {
     $m = Join-Path $kit 'MANIFEST.tsv'
@@ -211,7 +234,20 @@ switch ($Mode) {
         Write-Output "seat $state`: root $fp -> kit $kit"
         # The mesh copy leaves out the private keys (*.key): no switch or
         # restore touches them, and the seat's secrets stay where they are.
-        Act "create $kit and copy $($p.Mesh) without *.key" {
+        # The kit holds the voucher, config, pins and enrollments: owner-only
+        # like the bash kit's 0700 -- inheritance off, full control for the
+        # user running the capture (the seat's user) and SYSTEM, nobody else.
+        # Administrators are not listed; one can still take ownership, as root
+        # can on unix. Set before any file lands, so every file inherits it.
+        Act "create $kit (owner-only ACL) and copy $($p.Mesh) without *.key" {
+            New-Item -ItemType Directory -Path $kit -Force | Out-Null
+            $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            $acl = New-Object Security.AccessControl.DirectorySecurity
+            $acl.SetAccessRuleProtection($true, $false)
+            foreach ($sid in @($me, (New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'))) {
+                $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+            }
+            Set-Acl -LiteralPath $kit -AclObject $acl
             New-Item -ItemType Directory -Path (Join-Path $kit 'files') -Force | Out-Null
             $meshRoot = (Resolve-Path -LiteralPath $p.Mesh).Path
             Get-ChildItem -LiteralPath $meshRoot -Recurse -File | Where-Object { $_.Name -notlike '*.key' } | ForEach-Object {
@@ -266,13 +302,23 @@ switch ($Mode) {
             }
             , @($f[0], $f[1])
         })
+        # Chained replacements would rewrite a new uuid that is also an old
+        # one (old_i -> new_i -> new_j): the two sets must be disjoint.
+        $olds = @($pairs | ForEach-Object { $_[0] })
+        $overlap = @($pairs | ForEach-Object { $_[1] } | Where-Object { $olds -ccontains $_ })
+        if ($overlap.Count -gt 0) { Fail "$Map`: $($overlap[0]) is both an old and a new uuid; the old and new sets must be disjoint" }
         New-Item -ItemType Directory -Path $StageDir | Out-Null
         $targets = New-Object System.Collections.Generic.List[string]
         $n = 0; $total = 0
         foreach ($f in $File) {
             $abs = Abs $f
             $text = [IO.File]::ReadAllText($abs)
-            $hits = @(Select-String -LiteralPath $abs -SimpleMatch -Pattern ($pairs | ForEach-Object { $_[0] }))
+            # Case-sensitive, like the rewrite below (String.Replace); an
+            # upper-case spelling is reported, not rewritten (the bash twin).
+            $hits = @(Select-String -LiteralPath $abs -SimpleMatch -CaseSensitive -Pattern $olds)
+            if (Select-String -LiteralPath $abs -SimpleMatch -CaseSensitive -Pattern ($olds | ForEach-Object { $_.ToUpperInvariant() }) -Quiet) {
+                Write-Output "    WARNING: $abs has an upper-case old uuid; it is not rewritten -- edit it by hand"
+            }
             if ($hits.Count -eq 0) { Write-Output "$abs`: no old uuid"; continue }
             $total += $hits.Count
             Write-Output "$abs`: $($hits.Count) line(s)"
@@ -293,7 +339,7 @@ switch ($Mode) {
         }
         $state = Abs $StateDir
         $p = SeatPaths $state
-        RequireStopped $state
+        HoldStateLock $state
         # No grantless window on an enforcing seat: under `enforce = "on"` a
         # seat with no set refuses every admission.
         if ($NoGrantSet -and (TomlString $p.Config 'grants' 'enforce') -eq 'on') {
@@ -335,7 +381,7 @@ switch ($Mode) {
                 if (-not (Test-Path -LiteralPath (Join-Path $Staged "$($s[0]).staged") -PathType Leaf)) { Fail "$Staged\$($s[0]).staged missing" }
             }
         }
-        $aside = Join-Path $Kit "displaced-switch-$(Stamp)"
+        $aside = FreshDir (Join-Path $Kit 'displaced-switch')
         Write-Output "seat $state`: root $oldFp -> $newFp"
         InstallAtomic $RootPub $p.RootPub
         InstallAtomic $Snapshot $p.Snapshot
@@ -349,7 +395,7 @@ switch ($Mode) {
         if (-not $StateDir -or -not $Kit) { Fail '-StateDir and -Kit are required' }
         $state = Abs $StateDir
         CheckKitSeat $Kit $state
-        RequireStopped $state
+        HoldStateLock $state
         $manifest = @(ReadManifest $Kit)
         $switchVoucher = Get-ChildItem -LiteralPath $Kit -Directory -Filter 'displaced-switch-*' |
             Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'voucher' } |
@@ -367,7 +413,7 @@ switch ($Mode) {
             }
             if (-not $ok) { Fail "kit file $src ($($row.Role)) is missing or does not match its captured digest; nothing was restored" }
         }
-        $aside = Join-Path $Kit "displaced-restore-$(Stamp)"
+        $aside = FreshDir (Join-Path $Kit 'displaced-restore')
         Write-Output "seat $state`: restoring root $(Get-Content -LiteralPath (Join-Path $Kit 'old-root.fp') -TotalCount 1)"
         foreach ($row in $manifest) {
             if ($row.Role -eq 'voucher' -and $switchVoucher) {

@@ -40,6 +40,11 @@ while IFS='	' read -r old new _; do
   printf '%s\n' "$old" | grep -Eq "$uuid_re" || die "$map: $old is not a canonical uuid"
   printf '%s\n' "$new" | grep -Eq "$uuid_re" || die "$map: $new is not a canonical uuid"
 done < "$map"
+# The rewrite chains one substitution per row, so a new uuid that is also an
+# old one would be rewritten again (old_i → new_i → new_j). A re-root map
+# never needs that: refuse unless the two sets are disjoint.
+overlap=$(awk -F'\t' 'NR == FNR { old[$1] = 1; next } ($2 in old) { print $2 }' "$map" "$map")
+[ -z "$overlap" ] || die "$map: $overlap is both an old and a new uuid; the old and new sets must be disjoint"
 
 # One sed program for every pair (uuids are [0-9a-f-]: no escaping needed);
 # the I flag is not portable, so upper-case spellings are listed, not staged.
