@@ -149,16 +149,15 @@ pub use agent::{
     AgentOpenVerdict, AgentOutcome, AgentSession, AgentStreamEnd, AttestedPrincipal,
     agent_stream_end_str,
 };
+/// The ONE cached-voucher verdict (R4b): `MeshSupervisor::start` judges it
+/// against the root it pinned, and the daemon acts on it for the cache file.
+#[cfg(feature = "mesh")]
+pub use endpoint::CachedVoucher;
 /// The ONE managed-relay matching rule (byzantion/10.5a): the supervisor
 /// decides where a voucher attaches with it, and the daemon decides whether to
 /// fetch one at all with it.
 #[cfg(feature = "mesh")]
 pub use endpoint::relay_url_is_managed;
-/// The ONE cached-voucher root screen (R4b): the supervisor decides whether a
-/// cached voucher rides the first bind with it, and the daemon decides whether
-/// to keep the cache file with it.
-#[cfg(feature = "mesh")]
-pub use endpoint::voucher_claims_root;
 #[cfg(feature = "mesh")]
 pub use inference::{
     InfHeader, InferenceClient, InferenceHandler, InferenceOutcome, RemoteInferenceReply,

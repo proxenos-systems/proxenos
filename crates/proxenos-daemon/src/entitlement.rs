@@ -99,9 +99,10 @@ impl Settings {
 /// verify one, and a token the relay rejects is not the seat's mistake to
 /// diagnose. This read screens only emptiness — an empty file would attach an
 /// empty bearer credential, which reads to the relay as a malformed voucher
-/// rather than as none. Whether the token names THIS mesh's root is screened
-/// downstream, decode-only, by the supervisor before the first bind and by
-/// [`screen_cached_voucher`] for the file (R4b, `docs/future/0215`).
+/// rather than as none. Whether the token names THIS mesh's root is judged
+/// downstream, ONCE, decode-only, by the supervisor before the first bind
+/// (`MeshSupervisor::cached_voucher`); [`settle_cached_voucher`] acts on that
+/// verdict for the file (R4b, `docs/future/0215`).
 pub fn read_cached_voucher(mesh_dir: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(mesh_dir.join(VOUCHER_CACHE_FILE)).ok()?;
     let token = raw.trim().to_string();
@@ -128,35 +129,38 @@ pub fn clear_cached_voucher(mesh_dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Remove a cached voucher that is not for `root_pub_sec1`, and report whether
-/// the cache holds one that is (R4b, `docs/future/0215`).
+/// Act on the supervisor's verdict on the cached voucher, and report whether
+/// this seat holds one it presented (R4b, `docs/future/0215`). Extracted from
+/// [`refresh_task`], its one production caller, for its unit tests.
 ///
-/// After a root switch that kept the endpoint key, the old root's voucher
-/// stays in the cache. The supervisor already refused to present it
-/// ([`proxenos_mesh::voucher_claims_root`], the same screen); this removes
-/// the file so the next start does not meet it again, and the caller's
-/// immediate first pass fetches this root's voucher (when the posture is not
-/// dormant; a dormant seat presents nothing either way). A token that does not
-/// decode claims no root and goes the same way. A failed removal changes
-/// nothing about what is presented — every start re-screens — so it warns
-/// and moves on.
-fn screen_cached_voucher(mesh_dir: &Path, root_pub_sec1: &[u8]) -> bool {
-    let Some(token) = read_cached_voucher(mesh_dir) else {
-        return false;
+/// The judgment is the supervisor's (`MeshSupervisor::cached_voucher`, made
+/// at start against the root bytes it pinned); this reads neither the root nor
+/// the token, so what was presented and what is removed cannot disagree. A
+/// cache that is not presented is removed so the next start does not meet it
+/// again — another root's, which a root switch that kept the endpoint key
+/// leaves behind, and an undecodable one, which claims no root (the
+/// operator's ruling). The refresh task's first pass can then fetch this
+/// root's voucher. ONE log line per stale cache, naming the reason and the
+/// removal's outcome; a failed removal changes nothing about what is
+/// presented, since every start judges again.
+fn settle_cached_voucher(mesh_dir: &Path, verdict: proxenos_mesh::CachedVoucher) -> bool {
+    let reason = match verdict {
+        proxenos_mesh::CachedVoucher::Absent => return false,
+        proxenos_mesh::CachedVoucher::Kept => return true,
+        proxenos_mesh::CachedVoucher::OtherRoot => "it names another mesh root",
+        proxenos_mesh::CachedVoucher::Undecodable => "it does not decode",
     };
-    if proxenos_mesh::voucher_claims_root(&token, root_pub_sec1) {
-        return true;
-    }
     match clear_cached_voucher(mesh_dir) {
-        Ok(()) => tracing::info!(
+        Ok(()) => tracing::warn!(
             target: "mesh",
-            "removed a cached relay voucher that is not for this mesh's root"
+            reason,
+            "the cached relay voucher was not presented, and is removed"
         ),
         Err(e) => tracing::warn!(
             target: "mesh",
+            reason,
             error = %e,
-            "could not remove a cached relay voucher that is not for this \
-             mesh's root; it stays unused"
+            "the cached relay voucher was not presented; removing it failed"
         ),
     }
     false
@@ -367,11 +371,17 @@ async fn fetch_once(client: &reqwest::Client, url: &str, root_pub_sec1: &[u8]) -
 /// must track a ceiling that changes under it, so it is re-evaluated per pass
 /// rather than decided once at startup. `forced` is H7's wake channel: an
 /// `entitlement:` deny observed by the supervisor lands here and skips the
-/// remaining backoff exactly once per relay per 10 minutes.
+/// remaining backoff exactly once per relay per 10 minutes. `root_pub_sec1` and
+/// `cached` are the supervisor's: the root it pinned at start
+/// (`MeshSupervisor::root_pub`) and its verdict on the cached voucher
+/// (`MeshSupervisor::cached_voucher`), so the root this task fetches for is the
+/// root the first bind was screened against (R4b).
+#[allow(clippy::too_many_arguments)]
 pub async fn refresh_task<F, Fut>(
     settings: Settings,
     mesh_dir: PathBuf,
     root_pub_sec1: Vec<u8>,
+    cached: proxenos_mesh::CachedVoucher,
     relay_auth: RelayAuthClient,
     posture: F,
     mut forced: tokio::sync::mpsc::Receiver<()>,
@@ -385,11 +395,10 @@ pub async fn refresh_task<F, Fut>(
     // holding a credential. Its only job is to make the held→refused edge
     // visible exactly once: that edge is the un-vouchering event an operator
     // must see, and the settled unpaid state after it must stay silent. A plain
-    // `bool` rather than a named state type — two states, one reader. A cache
-    // for another root is not held: the supervisor never presented it.
-    // Screened BEFORE the client build, so a seat whose client cannot be
-    // built still drops another root's cache.
-    let mut voucher_held = screen_cached_voucher(&mesh_dir, &root_pub_sec1);
+    // `bool` rather than a named state type — two states, one reader. Held
+    // means the supervisor presented it (`cached`). Settled BEFORE the client
+    // build, so a seat whose client cannot be built still drops a stale cache.
+    let mut voucher_held = settle_cached_voucher(&mesh_dir, cached);
     let client = match voucher_client() {
         Ok(c) => c,
         Err(e) => {
@@ -1003,121 +1012,118 @@ mod tests {
         )
     }
 
-    /// R4b (`docs/future/0215`): the refresh task's screen holds a cache for
-    /// this root and removes one that cannot serve it — another root's (what a
-    /// root switch leaves behind) or one that does not decode — so its
-    /// immediate first pass fetches this root's voucher.
+    /// R4b (`docs/future/0215`): settling acts on the supervisor's verdict and
+    /// on nothing else — it never reads the token or the root. Held iff the
+    /// verdict is `Kept`; a cache that was not presented is removed (another
+    /// root's; an undecodable one, the operator's ruling); an absent one is
+    /// left alone.
     #[test]
-    fn the_cache_screen_keeps_this_roots_voucher_and_removes_any_other() {
-        let root = proxenos_mesh_cert::MeshRoot::generate().root_public_sec1();
-        let dir = tempfile::tempdir().unwrap();
-        let mesh_dir = dir.path().join("mesh");
-        let cache = mesh_dir.join(VOUCHER_CACHE_FILE);
-
-        assert!(
-            !screen_cached_voucher(&mesh_dir, &root),
-            "absent: nothing held"
-        );
-
-        // Kept whatever the entitlement service is doing: the screen never
-        // asks it, and the relay verifies the voucher offline.
-        let ours = minted_for(&root);
-        write_cached_voucher(&mesh_dir, &ours).unwrap();
-        assert!(screen_cached_voucher(&mesh_dir, &root), "this root's: held");
-        assert_eq!(
-            read_cached_voucher(&mesh_dir).as_deref(),
-            Some(ours.as_str()),
-            "this root's: kept"
-        );
-
-        let theirs = minted_for(&proxenos_mesh_cert::MeshRoot::generate().root_public_sec1());
-        for (stale, what) in [
-            (theirs.as_str(), "another root's"),
-            ("not-a-voucher", "an undecodable"),
+    fn settling_follows_the_supervisors_verdict() {
+        use proxenos_mesh::CachedVoucher;
+        for (verdict, held, kept, what) in [
+            (CachedVoucher::Kept, true, true, "this root's: held, kept"),
+            (
+                CachedVoucher::OtherRoot,
+                false,
+                false,
+                "another root's: removed",
+            ),
+            (
+                CachedVoucher::Undecodable,
+                false,
+                false,
+                "undecodable: removed",
+            ),
+            (
+                CachedVoucher::Absent,
+                false,
+                true,
+                "absent: nothing to act on",
+            ),
         ] {
-            std::fs::write(&cache, stale).unwrap();
-            assert!(!screen_cached_voucher(&mesh_dir, &root), "{what}: not held");
-            assert!(!cache.exists(), "{what}: removed");
+            let dir = tempfile::tempdir().unwrap();
+            let mesh_dir = dir.path().join("mesh");
+            // The same bytes under every verdict: the outcome follows the
+            // verdict alone, never a second look at the token.
+            write_cached_voucher(&mesh_dir, "dG9rZW4").unwrap();
+            assert_eq!(settle_cached_voucher(&mesh_dir, verdict), held, "{what}");
+            assert_eq!(
+                read_cached_voucher(&mesh_dir).is_some(),
+                kept,
+                "{what} (file)"
+            );
         }
-
-        // Empty is no credential (`read_cached_voucher`'s screen), and there
-        // is no token in it to judge.
-        std::fs::write(&cache, "  \n").unwrap();
-        assert!(!screen_cached_voucher(&mesh_dir, &root), "empty: not held");
     }
 
-    /// The refresh task runs that screen itself, before its first pass: once
-    /// the task has started, a cache for another root is gone — pinned at the
-    /// call site, not only at the helper. A task that went back to an
-    /// unscreened read would count the stale voucher as held (and warn "now
-    /// declines this mesh" on the new root's first refusal) and keep the file.
-    /// The supervisor is started from the production config path, so its own
-    /// screen runs over the same cache first.
+    /// The verdict and the removal cannot disagree: a REAL supervisor started
+    /// from the production config path judges the cache, and the refresh task
+    /// — the settle's call site, pre-cancelled so it leaves at its first
+    /// `select!` with no fetch — acts on exactly that verdict.
     #[tokio::test]
-    async fn the_refresh_task_removes_another_roots_cache_before_its_first_pass() {
-        let dir = tempfile::tempdir().unwrap();
-        let mesh_dir = dir.path().join("mesh");
+    async fn the_refresh_task_settles_the_cache_from_the_supervisors_verdict() {
+        use proxenos_mesh::CachedVoucher;
         let root = proxenos_mesh_cert::MeshRoot::generate().root_public_sec1();
-        std::fs::create_dir_all(&mesh_dir).unwrap();
-        std::fs::write(mesh_dir.join("root-pub.sec1"), &root).unwrap();
+        let ours = minted_for(&root);
         let theirs = minted_for(&proxenos_mesh_cert::MeshRoot::generate().root_public_sec1());
-        write_cached_voucher(&mesh_dir, &theirs).unwrap();
+        for (cache, verdict, kept) in [
+            (ours.as_str(), CachedVoucher::Kept, true),
+            (theirs.as_str(), CachedVoucher::OtherRoot, false),
+            ("not-a-voucher", CachedVoucher::Undecodable, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mesh_dir = dir.path().join("mesh");
+            std::fs::create_dir_all(&mesh_dir).unwrap();
+            std::fs::write(mesh_dir.join("root-pub.sec1"), &root).unwrap();
+            write_cached_voucher(&mesh_dir, cache).unwrap();
 
-        let table: crate::config::MeshFileConfig =
-            toml::from_str("lan_discovery = false").expect("mesh table");
-        let mut cfg = crate::mesh::config_from_file(table, dir.path()).unwrap();
-        cfg.loopback_only = true;
-        let sup = proxenos_mesh::MeshSupervisor::start(cfg).await.unwrap();
+            let table: crate::config::MeshFileConfig =
+                toml::from_str("lan_discovery = false").expect("mesh table");
+            let mut cfg = crate::mesh::config_from_file(table, dir.path()).unwrap();
+            cfg.loopback_only = true;
+            let sup = proxenos_mesh::MeshSupervisor::start(cfg).await.unwrap();
+            assert_eq!(sup.cached_voucher(), verdict, "the supervisor's verdict");
+            assert_eq!(sup.root_pub(), root.as_slice(), "the pinned root");
 
-        // Pre-cancelled: the task screens, then leaves at its first `select!`
-        // without a fetch, so no entitlement service is needed.
-        let shutdown = CancellationToken::new();
-        shutdown.cancel();
-        let (_nudge, forced) = tokio::sync::mpsc::channel(1);
-        refresh_task(
-            Settings::resolve(None),
-            mesh_dir.clone(),
-            root,
-            sup.relay_auth_client(),
-            || async { None },
-            forced,
-            shutdown,
-        )
-        .await;
+            let shutdown = CancellationToken::new();
+            shutdown.cancel();
+            let (_nudge, forced) = tokio::sync::mpsc::channel(1);
+            refresh_task(
+                Settings::resolve(None),
+                mesh_dir.clone(),
+                sup.root_pub().to_vec(),
+                sup.cached_voucher(),
+                sup.relay_auth_client(),
+                || async { None },
+                forced,
+                shutdown,
+            )
+            .await;
 
-        assert_eq!(
-            read_cached_voucher(&mesh_dir),
-            None,
-            "another root's cache is removed when the refresh task starts"
-        );
+            assert_eq!(
+                read_cached_voucher(&mesh_dir).is_some(),
+                kept,
+                "{verdict:?}: the file follows the verdict"
+            );
+        }
     }
 
     /// A removal that fails still holds nothing: what the first bind presents
-    /// was settled by the supervisor's own screen, and every start re-screens.
-    #[cfg(unix)]
+    /// was settled by the supervisor's verdict, and every start judges again.
+    /// The failure needs no permissions, so it runs as root and on Windows
+    /// too: a DIRECTORY at the cache path cannot be removed as a file.
     #[test]
     fn a_failed_removal_still_holds_nothing() {
-        use std::os::unix::fs::PermissionsExt;
-        if rustix::process::geteuid().as_raw() == 0 {
-            // Root ignores the directory mode, so the failure cannot be made
-            // here (the `fc_shares` precedent).
-            eprintln!("skipped: running as root, the removal cannot be made to fail");
-            return;
-        }
-        let root = proxenos_mesh_cert::MeshRoot::generate().root_public_sec1();
         let dir = tempfile::tempdir().unwrap();
         let mesh_dir = dir.path().join("mesh");
-        let theirs = minted_for(&proxenos_mesh_cert::MeshRoot::generate().root_public_sec1());
-        write_cached_voucher(&mesh_dir, &theirs).unwrap();
+        let cache = mesh_dir.join(VOUCHER_CACHE_FILE);
+        std::fs::create_dir_all(&cache).unwrap();
 
-        std::fs::set_permissions(&mesh_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let held = screen_cached_voucher(&mesh_dir, &root);
-        std::fs::set_permissions(&mesh_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-
-        assert!(!held, "a cache for another root is never held");
-        assert_eq!(
-            read_cached_voucher(&mesh_dir).as_deref(),
-            Some(theirs.as_str()),
+        assert!(
+            !settle_cached_voucher(&mesh_dir, proxenos_mesh::CachedVoucher::OtherRoot),
+            "a cache that was not presented is never held"
+        );
+        assert!(
+            cache.is_dir(),
             "the removal really failed, so this leg measured what it claims"
         );
     }

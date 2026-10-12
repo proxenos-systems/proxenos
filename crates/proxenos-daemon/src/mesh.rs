@@ -130,9 +130,9 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // `MeshSupervisor::start`, and a seat that restarted with a valid
         // voucher must not spend a managed-relay deny waiting for the task's
         // first pass. An unreadable/absent cache is simply no credential.
-        // Read raw: `start` screens it against the pinned root it reads from
-        // `root_pub_path` above, override included, and drops one for another
-        // root (R4b, `docs/future/0215`).
+        // Read raw: `start` judges it ONCE against the pinned root it reads
+        // from `root_pub_path` above, override included, and presents it only
+        // if it names that root (R4b, `docs/future/0215`).
         relay_auth_token: crate::entitlement::read_cached_voucher(&mesh_dir),
         managed_relay_suffixes: entitlement.managed_suffixes,
         // Wired by main beside the events sender: the channel's other half is
@@ -304,11 +304,10 @@ mod tests {
     }
 
     /// R4b (`docs/future/0215`): an overridden `root_pub_path` resolves into
-    /// `cfg.root_pub_path`, the field both screens take their root from —
-    /// `MeshSupervisor::start` reads it before the first bind, and main reads
-    /// it for the refresh task — while the cache is passed through raw for
-    /// `start` to judge. This pins the resolution half; the field's two
-    /// readers are the wiring in `start` and `main`.
+    /// `cfg.root_pub_path`, the field `MeshSupervisor::start` reads the pinned
+    /// root from — the ONE read; the refresh task names the root `start`
+    /// pinned — while the cache is passed through raw for `start` to judge.
+    /// This pins the resolution half.
     #[test]
     fn an_overridden_root_path_resolves_and_the_cache_passes_through_raw() {
         let dir = tempfile::tempdir().unwrap();
