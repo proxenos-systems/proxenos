@@ -58,9 +58,21 @@ printf '%s.mesh ssh-ed25519 AAAAPIN\n' "$OLD_A" > seat/ssh/host-pins
 printf 'Host %s.mesh\n  User op\n' "$OLD_B" > ssh_config
 printf 'unrelated\n' > unrelated.conf
 : > seat/daemon.lock
-printf 'new-root' > new/root-pub.sec1
-printf 'new-snapshot' > new/snapshot.bin
-printf 'new-grants' > new/grant-set.bin
+# The new root's artifacts are REAL signed fixtures (the mesh-cert
+# conformance vectors: one root, its snapshot, its grant set), because the
+# switch's root-binding check decodes them.
+V="$R/../../crates/proxenos-mesh-cert/tests/vectors"
+cp "$V/root-pub.sec1" new/root-pub.sec1
+cp "$V/snapshot-v3-1.bin" new/snapshot.bin
+cp "$V/grant-set-v1.bin" new/grant-set.bin
+# Another root (65 SEC1-shaped bytes) and a grant set claiming it: the
+# swapped-root pair the binding check must refuse.
+python3 -I -c 'import sys; open(sys.argv[1], "wb").write(b"\x04" + bytes(range(1, 65)))' other-root.sec1
+python3 -I -c '
+import sys
+claim = open(sys.argv[1], "rb").read()
+payload = b"\x08\x01\x10\x01\x1a" + bytes([len(claim)]) + claim
+open(sys.argv[2], "wb").write(b"\x0a" + bytes([len(payload)]) + payload)' other-root.sec1 other-grants.bin
 
 dump() { # <uuid a> <uuid b> <cap b>
   printf '{"members":[{"device_uuid":"%s","endpoint_id":"%s","capability_pubkey":"c1"},{"device_uuid":"%s","endpoint_id":"%s","capability_pubkey":"%s"}]}\n' \
@@ -92,6 +104,13 @@ dump "$OLD_A" "$NEW_B" c2 > kept.json
 expect_refusal "identity map refuses a kept uuid" "must allocate fresh uuids" "$R/identity-map.sh" old.json kept.json
 printf '{"members":[{"device_uuid":"%s","endpoint_id":"%s","capability_pubkey":"c1"}]}\n' "$NEW_A" "$EP_A" > short.json
 expect_refusal "identity map refuses a dropped member" "member counts differ" "$R/identity-map.sh" old.json short.json
+# A member on the old snapshot's revocation list is not carried: the
+# new-root genesis leaves it out, and the map must neither count it as a
+# mismatch nor map it.
+jq --arg u "$OLD_B" '.revoked_device_uuids = [$u]' old.json > old-revoked.json
+"$R/identity-map.sh" old-revoked.json short.json > map-revoked.tsv 2> map-revoked.err
+check "identity map leaves a revoked member out and maps the rest" test "$(cut -f1,2 map-revoked.tsv)" = "$OLD_A	$NEW_A"
+check "identity map reports the revoked member" grep -q -F "not carried: $OLD_B" map-revoked.err
 
 # --- references
 # The pin is named with a doubled slash: the kit must still recognise it.
@@ -116,6 +135,12 @@ expect_refusal "switch refuses a staged target the kit lacks" "is not in the kit
 printf 'x' >> outside/grants.bin
 expect_refusal "switch refuses a kit older than the seat" "changed since capture" switch --grant-set new/grant-set.bin
 cp "$K/files/grant-set" outside/grants.bin
+expect_refusal "switch refuses a snapshot of another root" "root-binding check: new/snapshot.bin claims root" \
+  "$R/seat-switch.sh" --state-dir seat --kit "$K" --root-pub other-root.sec1 --snapshot new/snapshot.bin --grant-set new/grant-set.bin
+expect_refusal "switch refuses a grant set of another root" "root-binding check: other-grants.bin claims root" \
+  switch --grant-set other-grants.bin
+expect_refusal "switch refuses an artifact that does not decode" "does not decode as a signed snapshot" \
+  "$R/seat-switch.sh" --state-dir seat --kit "$K" --root-pub new/root-pub.sec1 --snapshot unrelated.conf --grant-set new/grant-set.bin
 expect_refusal "switch refuses --no-grant-set on an enforcing seat" 'enforce = "on"' switch --no-grant-set
 # Valid TOML spellings the kits' reader does not parse must refuse, never
 # read as "off": a dotted key, an inline table, a quoted key.
@@ -144,8 +169,8 @@ check "no refusal wrote anything" test "$(cat seat/mesh/root-pub.sec1)$(cat seat
 switch --grant-set new/grant-set.bin --staged staged --dry-run > dry.out
 check "dry run writes nothing" test "$(cat seat/mesh/root-pub.sec1)" = old-root
 switch --grant-set new/grant-set.bin --staged staged > /dev/null
-check "switch installs the new root and snapshot" test "$(cat seat/mesh/root-pub.sec1)$(cat seat/mesh/snapshot.bin)" = new-rootnew-snapshot
-check "switch installs the grant set at its resolved path" test "$(cat outside/grants.bin)" = new-grants
+check "switch installs the new root and snapshot" sh -c 'cmp -s seat/mesh/root-pub.sec1 new/root-pub.sec1 && cmp -s seat/mesh/snapshot.bin new/snapshot.bin'
+check "switch installs the grant set at its resolved path" cmp -s outside/grants.bin new/grant-set.bin
 check "switch clears the cached voucher" test ! -e seat/mesh/voucher.b64
 check "switch keeps the cleared voucher in the kit" test "$(cat "$K"/displaced-switch-*/voucher)" = old-voucher
 check "switch applies the staged pin" grep -q -F "$NEW_A.mesh" seat/ssh/host-pins
@@ -158,18 +183,20 @@ printf 'reenrolled' > seat/approval/factors/u1.json
 printf 'x' >> "$K/files/grant-set" # the kit damaged in transit
 expect_refusal "restore refuses a damaged kit" "does not match its captured digest" \
   "$R/seat-restore.sh" --state-dir seat --kit "$K"
-check "the refused restore wrote nothing" test "$(cat seat/mesh/root-pub.sec1)$(cat outside/grants.bin)" = new-rootnew-grants
+check "the refused restore wrote nothing" sh -c 'cmp -s seat/mesh/root-pub.sec1 new/root-pub.sec1 && cmp -s outside/grants.bin new/grant-set.bin'
 printf 'old-grants' > "$K/files/grant-set"
 # A captured voucher that no longer matches (the daemon rewrote it during
 # capture) does not block a rollback that takes the switch's newer one.
 printf 'torn' > "$K/files/voucher"
-"$R/seat-restore.sh" --state-dir seat --kit "$K" > /dev/null
+# The kit named with a trailing slash (tab completion): the switch's newer
+# voucher must still be found, or the torn capture would refuse this.
+"$R/seat-restore.sh" --state-dir seat --kit "$K/" > /dev/null
 check "restore returns the old root and snapshot" test "$(cat seat/mesh/root-pub.sec1)$(cat seat/mesh/snapshot.bin)" = old-rootold-snapshot
 check "restore returns the old grant set at its recorded path" test "$(cat outside/grants.bin)" = old-grants
 check "restore returns the old-root voucher" test "$(cat seat/mesh/voucher.b64)" = old-voucher
 check "restore returns the old pin and alias" test "$(grep -c -F "$OLD_A.mesh" seat/ssh/host-pins)$(grep -c -F "$OLD_B.mesh" ssh_config)" = 11
 check "restore returns the old enrollment" test "$(cat seat/approval/factors/u1.json)" = enrolled
-check "restore keeps what it displaced" test "$(cat "$K"/displaced-restore-*/voucher)$(cat "$K"/displaced-restore-*/root-pub)" = new-vouchernew-root
+check "restore keeps what it displaced" sh -c "test \"\$(cat '$K'/displaced-restore-*/voucher)\" = new-voucher && cmp -s '$K'/displaced-restore-*/root-pub new/root-pub.sec1"
 check "the kit logged both moves" test "$(cut -f2 "$K/LOG.tsv" | tr '\n' ' ')" = "switch restore "
 
 printf '%s check(s) failed; scratch: %s\n' "$fails" "$T"

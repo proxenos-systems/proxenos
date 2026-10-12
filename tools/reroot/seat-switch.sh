@@ -14,9 +14,12 @@
 #  2. the kit is this seat's and still matches it: root-pub, snapshot,
 #     grant set and config hash as captured (the voucher is exempt — the
 #     refresh task rewrites it);
-#  3. the new root differs from the captured one, and every staged
-#     reference target was captured in the kit and is unchanged since
-#     staging;
+#  3. the new root differs from the captured one; the snapshot and the
+#     grant set each CLAIM --root-pub as their authority (a root-BINDING
+#     check of the payload's `authority_key_sec1`, not verification — the
+#     runbook's offline §6/§7 and proxd at install check the signatures);
+#     and every staged reference target was captured in the kit and is
+#     unchanged since capture and since staging;
 # then installs the new root-pub, snapshot and grant set at the paths proxd
 # resolves (copy beside + rename), CLEARS the cached relay voucher (moved
 # into the kit as displaced-switch-<ts>/voucher — a voucher names its root,
@@ -26,6 +29,7 @@
 # aside instead (a seat between signing 1 and signing 2 — never under `on`).
 # Starting the daemon is the operator's, with the service manager's verb.
 set -euo pipefail
+# shellcheck source=lib.sh source-path=SCRIPTDIR
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
 state_dir="" kit="" new_root="" new_snapshot="" new_grants="" no_grants=0 staged=""
@@ -66,6 +70,7 @@ fi
 
 # 2. this seat's kit, unchanged since capture.
 [ -f "$kit/MANIFEST.tsv" ] || die "$kit: no MANIFEST.tsv (capture with kit-capture.sh)"
+kit=$(abs_path "$kit")
 [ "$(cat "$kit/state-dir")" = "$state_dir" ] || die "$kit was captured for $(cat "$kit/state-dir"), not $state_dir"
 while IFS='	' read -r role live _ digest; do
   case "$role" in config | root-pub | snapshot | grant-set) ;; *) continue ;; esac
@@ -82,6 +87,17 @@ done < "$kit/MANIFEST.tsv"
 #    rollback can bring back — a pin written after capture) and since staging.
 new_fp=$(root_fp "$new_root")
 [ "$new_fp" != "$(cat "$kit/old-root.fp")" ] || die "--root-pub is the root this seat already pins ($new_fp)"
+# Root BINDING (not verification — the signatures are checked offline in the
+# runbook's §6/§7 and by proxd at install): the snapshot and the grant set
+# must each claim --root-pub as their authority, or the seat would pin one
+# root beside artifacts of another.
+want=$(hex_of "$new_root")
+for art in "$new_snapshot" ${new_grants:+"$new_grants"}; do
+  claim=$(authority_claim_hex "$art") ||
+    die "root-binding check: $art does not decode as a signed snapshot or grant set; nothing was installed"
+  [ "${claim% *}" = "$want" ] ||
+    die "root-binding check: $art claims root ${claim#* }, --root-pub is $new_fp; nothing was installed"
+done
 if [ -n "$staged" ]; then
   [ -f "$staged/targets.tsv" ] || die "$staged: no targets.tsv (stage with references.sh)"
   while IFS='	' read -r n target digest; do

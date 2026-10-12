@@ -9,19 +9,26 @@
 #   tools/reroot/identity-map.sh <old dump_members.json> <new dump_members.json>
 #
 # Prints `old_uuid<TAB>new_uuid<TAB>endpoint_id` per member. Refuses unless
-# the join is total and one-to-one: every old member's endpoint_id appears
-# exactly once in the new snapshot WITH the same capability_pubkey, and the
-# new snapshot holds no member the old one did not. Run verify_snapshot on
-# both files first; dump_members alone does not verify a signature.
+# the join is total and one-to-one: every old LIVE member's endpoint_id
+# appears exactly once in the new snapshot WITH the same capability_pubkey,
+# and the new snapshot holds no member the old one did not. Old members on
+# the old snapshot's revocation list are not carried (the composer leaves
+# them out of a new-root genesis) and are reported on stderr, not counted.
+# Run verify_snapshot on both files first; dump_members alone does not
+# verify a signature.
 set -euo pipefail
+# shellcheck source=lib.sh source-path=SCRIPTDIR
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
 [ $# = 2 ] || die "usage: identity-map.sh <old dump.json> <new dump.json>"
 command -v jq >/dev/null 2>&1 || die "jq is required"
 
+jq -r '.revoked_device_uuids[]? | "revoked in the old snapshot, not carried: \(.)"' "$1" >&2
 jq -r -n --slurpfile old "$1" --slurpfile new "$2" '
   def keyed(m): m | map({key: .endpoint_id, value: .}) | from_entries;
-  ($old[0].members) as $o | ($new[0].members) as $n |
+  ($old[0].revoked_device_uuids // []) as $rv |
+  ($old[0].members | map(select(.device_uuid as $u | $rv | index($u) | not))) as $o |
+  ($new[0].members) as $n |
   if ($o | length) != ($n | length) then
     error("member counts differ: old \($o | length), new \($n | length)")
   elif (keyed($n) | length) != ($n | length) or (keyed($o) | length) != ($o | length) then

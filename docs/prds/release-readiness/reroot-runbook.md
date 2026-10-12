@@ -16,13 +16,18 @@ Both use the same tools:
 
 - the composer's new-root path, `mesh-root compose-request --new-root`
   (`spikes/iroh-mesh`), and the offline verifiers `verify_snapshot`,
-  `dump_members` and `verify_grant_set` (build: `cd spikes/iroh-mesh &&
-  cargo build --bin mesh-root --examples`);
+  `dump_members` and `verify_grant_set` (build: `(cd "$REPO/spikes/iroh-mesh"
+  && cargo build --bin mesh-root --examples)`);
 - the per-seat kits in [`tools/reroot/`](../../../tools/reroot/):
   `kit-capture.sh`, `identity-map.sh`, `references.sh`, `seat-switch.sh`,
   `seat-restore.sh`, and `reroot-kit.ps1` (the same kit format for the
   Windows seat). `test-kits.sh` / `test-kits.ps1` are their self-tests;
 - `tools/reroot/rehearse-loopback.sh`, the loopback rehearsal (§15).
+
+Every command below runs from any directory: set `REPO` to the checkout
+(at `$PIN` on the Mac; the seat's own checkout on a seat) and
+`SPIKE="$REPO/spikes/iroh-mesh/target/debug"` once per shell. Nothing
+`cd`s, so no later step inherits a changed directory.
 
 Anything below marked **(verify)** is a hypothesis this runbook could not
 execute before the sitting; check it live and record what you saw.
@@ -128,9 +133,10 @@ Per proxd seat:
    `endpoint_id`.
 2. **The decode** of the installed snapshot, byte-compared to the archive
    copy first: `dump_members snapshot.bin > ~/reroot-evidence/dump-old.json`
-   (once, from any seat). Record `revoked_device_uuids` (B4 §3's
-   disposition: a non-empty list means strip those rows from the genesis
-   request by hand).
+   (once, from any seat). Record `revoked_device_uuids`: those members are
+   still in `members[]` (the unfiltered view), but the new-root genesis
+   leaves them out by construction (§5.2) and `identity-map.sh` reports
+   them as not carried (§6). Nothing is stripped by hand.
 3. **The seat's resolved paths:** `config.toml` presence; `[mesh]`
    `root_pub_path` / `snapshot_path` and `[grants]` `set_path` overrides
    (the kits resolve these the way proxd does; an override OUTSIDE
@@ -151,12 +157,12 @@ Per proxd seat:
    (§6); before that, `grep -n -i -F <each old uuid>` over the same files.
 5. **The kit**, with the daemon RUNNING (the copy is read-only):
    ```sh
-   tools/reroot/kit-capture.sh --state-dir <state> --kit-root ~/reroot-kits \
+   "$REPO/tools/reroot/kit-capture.sh" --state-dir <state> --kit-root ~/reroot-kits \
      --ref ~/.ssh/config --ref ~/.ssh/known_hosts [--ref <each file from 4>]
    ```
    Windows (mjolnir), in a console PowerShell **as the seat's user**:
    ```powershell
-   .\tools\reroot\reroot-kit.ps1 -Mode Capture -StateDir <state> -KitRoot $HOME\reroot-kits `
+   & "$REPO\tools\reroot\reroot-kit.ps1" -Mode Capture -StateDir <state> -KitRoot $HOME\reroot-kits `
      -Ref $HOME\.ssh\config, <each file from 4>
    ```
    The kit lands in `mesh.<old-root-fingerprint>-<UTC ts>/` (0700): a copy of
@@ -208,17 +214,19 @@ Per proxd seat:
 2. **Compose** from the installed snapshot (B4 §5's never-overwrite rule:
    a fresh `--out` path):
    ```sh
-   cd spikes/iroh-mesh
-   target/debug/mesh-root compose-request --installed <installed snapshot.bin> \
+   "$SPIKE/mesh-root" compose-request --installed <installed snapshot.bin> \
      --new-root --relay 'fsn1=https://fsn1.relay.proxenos.systems|eu-fsn1' \
      --grants-none --out ~/reroot-evidence/genesis-request.json
    ```
    (W2: `--relay` names the beta relay.) EXPECT on stdout the `NEW ROOT
    ONLY` banner naming the OLD fingerprint, one `new-root:` line per
-   installed member, and `installed_epoch 0, 0 existing, N new`. The request
-   carries every member — mjolnir, agora and pub included — keys verbatim,
-   each with its retiring uuid as the proposed petname. Strip §3's revoked
-   rows by hand if there were any. `--transition` is NOT the tool here: its
+   live installed member, and `installed_epoch 0, 0 existing, N new`. The
+   request carries every live member — mjolnir, agora and pub included —
+   keys verbatim, each with its retiring uuid as the proposed petname. A
+   member on the installed revocation list is left OUT and named on stdout
+   ("REVOKED in the installed snapshot — left out of the genesis"), so a
+   revoked device is never re-enrolled under the new root; check that line
+   against §3's record. `--transition` is NOT the tool here: its
    request carries the installed epoch, and a fresh phone refuses it
    (`epochBehindFleet`).
 3. **Import on the NEW app** (§4's gate). EXPECT: the fresh root's
@@ -244,18 +252,18 @@ Per proxd seat:
 ## 6. Offline check and the identity map (before ANY install)
 
 ```sh
-cd spikes/iroh-mesh
-target/debug/examples/verify_snapshot ~/reroot-evidence/snapshot-$G.bin <new root-pub.sec1> production \
+"$SPIKE/examples/verify_snapshot" ~/reroot-evidence/snapshot-$G.bin <new root-pub.sec1> production \
   > ~/reroot-evidence/verify-genesis.json
-target/debug/examples/verify_snapshot ~/reroot-evidence/snapshot-$G.bin <old root-pub.sec1> production  # MUST fail
-target/debug/examples/dump_members ~/reroot-evidence/snapshot-$G.bin > ~/reroot-evidence/dump-new.json
-tools/reroot/identity-map.sh ~/reroot-evidence/dump-old.json ~/reroot-evidence/dump-new.json \
+"$SPIKE/examples/verify_snapshot" ~/reroot-evidence/snapshot-$G.bin <old root-pub.sec1> production  # MUST fail
+"$SPIKE/examples/dump_members" ~/reroot-evidence/snapshot-$G.bin > ~/reroot-evidence/dump-new.json
+"$REPO/tools/reroot/identity-map.sh" ~/reroot-evidence/dump-old.json ~/reroot-evidence/dump-new.json \
   > ~/reroot-evidence/identity-map.tsv
 ```
 
-EXPECT: `verified: true`, `epoch: $G`, `member_count` = §3's count, every
-uuid canonical; the second verify refuses ("authority claim does not match
-the pinned authority"). `identity-map.sh` refuses unless the join is total
+EXPECT: `verified: true`, `epoch: $G`, `member_count` = §3's count less its
+revoked members, every uuid canonical; the second verify refuses
+("authority claim does not match the pinned authority"). `identity-map.sh`
+reports the revoked members as not carried and refuses unless the join is total
 and one-to-one on `endpoint_id` with an identical `capability_pubkey` and a
 fresh uuid for every member; its rows are `old_uuid new_uuid endpoint_id`,
 built from the verified snapshots and the preserved keys, never from
@@ -268,7 +276,7 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
    old-root grant ceremony used (seq 11 for W3), rewritten onto the new
    uuids and given new ids:
    ```sh
-   tools/reroot/references.sh --map ~/reroot-evidence/identity-map.tsv \
+   "$REPO/tools/reroot/references.sh" --map ~/reroot-evidence/identity-map.tsv \
      --stage ~/reroot-evidence/manifest-stage <old grants.json>
    jq '.records |= map(.grant_id |= . + "-r1")' ~/reroot-evidence/manifest-stage/1.staged \
      > ~/reroot-evidence/grants-new.json
@@ -291,7 +299,7 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
 3. **Compose** against the genesis, every member `existing`, the bootstrap
    floor:
    ```sh
-   target/debug/mesh-root compose-request --installed ~/reroot-evidence/snapshot-$G.bin \
+   "$SPIKE/mesh-root" compose-request --installed ~/reroot-evidence/snapshot-$G.bin \
      $(cut -f2 ~/reroot-evidence/identity-map.tsv | sed 's/^/--existing /') \
      --relay 'fsn1=https://fsn1.relay.proxenos.systems|eu-fsn1' \
      --grants ~/reroot-evidence/grants-new.json --no-installed-grants \
@@ -306,9 +314,9 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
    `snapshot-<E2>.bin` and `grant-set-1.bin`.
 5. **Verify both offline:**
    ```sh
-   target/debug/examples/verify_snapshot ~/reroot-evidence/snapshot-$E2.bin <new root-pub.sec1> production
+   "$SPIKE/examples/verify_snapshot" ~/reroot-evidence/snapshot-$E2.bin <new root-pub.sec1> production
    for u in $(cut -f2 ~/reroot-evidence/identity-map.tsv); do
-     target/debug/examples/verify_grant_set ~/reroot-evidence/grant-set-1.bin <new root-pub.sec1> "$u"
+     "$SPIKE/examples/verify_grant_set" ~/reroot-evidence/grant-set-1.bin <new root-pub.sec1> "$u"
    done
    ```
    EXPECT the snapshot at `$E2` with N members, and the grant set at seq 1
@@ -321,7 +329,7 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
 
 1. **Stage the reference edits:**
    ```sh
-   tools/reroot/references.sh --map ~/reroot-evidence/identity-map.tsv \
+   "$REPO/tools/reroot/references.sh" --map ~/reroot-evidence/identity-map.tsv \
      --stage ~/reroot-stage-<seat> <state>/config.toml <state>/ssh/host-pins \
      ~/.ssh/config ~/.ssh/known_hosts <each §3.4 file>
    ```
@@ -338,7 +346,7 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    `<state>/daemon.lock` is free, which is the evidence the daemon is gone.
 3. **Switch:**
    ```sh
-   tools/reroot/seat-switch.sh --state-dir <state> --kit <kit> \
+   "$REPO/tools/reroot/seat-switch.sh" --state-dir <state> --kit <kit> \
      --root-pub <new root-pub.sec1> --snapshot ~/reroot-evidence/snapshot-$E2.bin \
      --grant-set ~/reroot-evidence/grant-set-1.bin --staged ~/reroot-stage-<seat>
    ```
@@ -347,20 +355,27 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    by another account (`icacls <seat dir> /setowner <seat user> /T /C /Q`;
    proxd refuses keys it does not own).
    It refuses before its first write unless the lock is free, the kit is
-   this seat's and still matches it, the root differs, and every staged
-   target is captured and unchanged. Then it installs root, snapshot and
+   this seat's and still matches it, the root differs, the snapshot and the
+   grant set each CLAIM `--root-pub` as their authority (a root-binding
+   check of the signed payload's `authority_key_sec1`, not verification:
+   §6/§7 above and proxd at install check the signatures; it does not catch
+   a same-root file of the wrong epoch, which step 5's `installed_epoch`
+   check does), and every
+   staged target is captured and unchanged. Then it installs root, snapshot and
    grant set at their resolved paths, **clears the cached voucher** (moved
    into the kit), and applies the staged references.
-   **Why the clear is not optional:** proxd seeds its relay credential from
-   `voucher.b64` unverified at boot (`crates/proxenos-daemon/src/mesh.rs`),
-   and agora seats a connection in the slot of the VOUCHER's root. A seat
-   whose first relay connection presents the old voucher is stranded in the
-   OLD slot — certain when the new root's mint fails (loopback, §15 step
-   8a) — and a new-root voucher minted after that connection was admitted
-   does not move it (R4b's agora twin, PR #585). On loopback with the new
-   root comp'd and the service reachable, the refresh task's first pass
-   minted the new voucher before the relay connected (step 8b): a race the
-   mint won, not a heal. Clear it anyway.
+   **Why the clear is not optional:** The root switch clears the cached
+   voucher (`<state_dir>/mesh/voucher.b64`). proxd seeds its relay auth from
+   that file unverified at boot, and agora seats a connection in the slot of
+   the voucher's root. Measured on loopback (§15 step 8): with the entitlement
+   service unreachable, a seat restarted on the new root with the old voucher
+   was admitted in the old root's slot (8a). With the new root comp'd and the
+   service reachable, the boot refresh minted the new voucher before the relay
+   connected, and the seat was admitted in the new root's slot (8b). R4b's
+   agora twin: once a seat was admitted on the old voucher, a successful
+   new-root voucher did not move it within 20 s. Not measured: what such a
+   seat can reach while another seat has already opened the new root's slot,
+   and the gated rebind after the old voucher expires. Clear it anyway.
 4. **Start** with the same verb.
 5. **Validate this seat before the next one:**
    - its log: the new snapshot installed at `$E2` with N members (B4 §8.4's
@@ -482,7 +497,7 @@ the old app (30-day certs: 0130's change bites only when a phone on the new
 build signs):
 
 ```sh
-target/debug/mesh-root compose-request --installed <installed snapshot.bin> \
+"$SPIKE/mesh-root" compose-request --installed <installed snapshot.bin> \
   $(jq -r '.members[].device_uuid' ~/reroot-evidence/dump-old.json | sed 's/^/--existing /') \
   --relay 'fsn1=https://fsn1.relay.proxenos.systems|eu-fsn1' --grants-none \
   --out ~/reroot-evidence/remint-request.json
@@ -508,10 +523,11 @@ members; 5. `comp add` B before any seat moves; 6. seat 3 switched with the
 kit reports B's epoch and its new uuid, the pin follows the new uuid, and
 the kit's restore brings back the A uuid and pin; 7. seat 1 switched (voucher
 cleared) opens B's slot from its voucher while agora's configured slot is
-still A; 8. seat 2 switched but keeping its A voucher is seated in slot A
-while B's mint fails, and with B's mint succeeding it is seated in B with no
-slot-A admission — the first refresh pass won the race to the relay, not a
-heal after admission; 9. seat 1
+still A; 8. seat 2 switched but keeping its A voucher: with the
+entitlement service unreachable it was admitted in slot A (8a); with B
+comp'd and the service reachable, the boot refresh minted B's voucher before
+the relay connected and it was admitted in slot B (8b) — see §8.3 for what
+is not measured; 9. seat 1
 restored with its kit is seated in A, then moves forward again; 10. agora's
 swap to B's root and boot snapshot seats both as members of the boot slot B;
 11. `comp remove` A: A's voucher request answers 404, B's 200.

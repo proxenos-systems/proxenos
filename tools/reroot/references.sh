@@ -21,6 +21,7 @@
 # state.db (recipes, issued capabilities) is NOT a file: reissue it through
 # the owner-session RPCs after the seat starts (the runbook lists them).
 set -euo pipefail
+# shellcheck source=lib.sh source-path=SCRIPTDIR
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
 map="" stage="" files=()

@@ -120,10 +120,10 @@ resolve_seat_paths() { # $1 state dir
 # flock on <state_dir>/daemon.lock for its whole life (proxenos-store
 # StateLock), so a free lock is the evidence the daemon is stopped: no
 # process lookup by name, which could match another seat's daemon.
-require_stopped() { # $1 state dir
+state_lock_free() { # $1 state dir; true iff no process holds its flock
   local lock="$1/daemon.lock"
   [ -e "$lock" ] || return 0
-  python3 -I - "$lock" <<'PY' || die "$1 is held by a running proxd (daemon.lock is locked): stop it with the service manager's verb first"
+  python3 -I - "$lock" <<'PY'
 import fcntl, sys
 with open(sys.argv[1], "rb") as f:
     try:
@@ -132,6 +132,66 @@ with open(sys.argv[1], "rb") as f:
         sys.exit(1)
 PY
 }
+require_stopped() { # $1 state dir
+  state_lock_free "$1" ||
+    die "$1 is held by a running proxd (daemon.lock is locked): stop it with the service manager's verb first"
+}
+
+# The root a signed artifact CLAIMS (hex): field 3 (`authority_key_sec1`)
+# of the payload carried in field 1 of a `SignedSnapshot` or a signed
+# `GrantSet` — the same claim proxd matches byte-equal against its pinned
+# root before it checks any signature. A structural ROOT-BINDING read, not a
+# verification: the signature is checked offline (the runbook's §6/§7) and
+# by proxd at install. Prints `<claim hex> <claim fingerprint>`; fails
+# (non-zero) on anything that does not decode.
+authority_claim_hex() { # $1 artifact file
+  python3 -I - "$1" <<'PY'
+import hashlib
+import sys
+
+def fields(b):
+    out, i = {}, 0
+    def varint():
+        nonlocal i
+        n = shift = 0
+        while True:
+            c = b[i]
+            i += 1
+            n |= (c & 0x7F) << shift
+            shift += 7
+            if c < 0x80:
+                return n
+    while i < len(b):
+        key = varint()
+        tag, wire = key >> 3, key & 7
+        if wire == 0:
+            varint()
+        elif wire == 2:
+            n = varint()
+            if i + n > len(b):
+                raise ValueError("truncated")
+            out[tag] = b[i:i + n]  # a repeated singular field: the last wins
+            i += n
+        elif wire == 1:
+            i += 8
+        elif wire == 5:
+            i += 4
+        else:
+            raise ValueError("bad wire type")
+    if i != len(b):
+        raise ValueError("truncated")
+    return out
+
+try:
+    with open(sys.argv[1], "rb") as f:
+        claim = fields(fields(f.read())[1])[3]
+except Exception:
+    sys.exit(1)
+print(claim.hex(), hashlib.sha256(claim).hexdigest()[:16])
+PY
+}
+
+hex_of() { od -An -v -tx1 "$1" | tr -d ' \n'; }
 
 # Copy beside, then rename into place: proxd never reads a half-written file.
 # The source's mode is kept unless a mode is given (new-root artifacts

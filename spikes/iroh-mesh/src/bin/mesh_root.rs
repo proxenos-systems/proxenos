@@ -65,8 +65,8 @@ use iroh_mesh_spike::allowance::{
     AllowanceCommand, manifest_json, new_allowance, parse_allowance_args, reissue,
 };
 use iroh_mesh_spike::ceremony::{
-    ceremony_request_v5, installed_authority, installed_members, petname_error, resolve_existing,
-    rig_sign_genesis, root_fingerprint, transition_new_entries,
+    ceremony_request_v5, installed_members, petname_error, resolve_existing, rig_sign_genesis,
+    root_fingerprint, transition_new_entries,
 };
 use iroh_mesh_spike::grants::{
     GrantsBlock, GrantsManifest, check_seats_in_existing, enforce_narrow_only,
@@ -404,7 +404,8 @@ fn read_or_generate_keys(dir: &ArtifactsDir, name: &str) -> anyhow::Result<(Stri
 fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
     let snapshot_bytes = std::fs::read(&args.installed)
         .map_err(|e| anyhow::anyhow!("read {}: {e}", args.installed.display()))?;
-    let (installed_epoch, installed) = installed_members(&snapshot_bytes)?;
+    let snapshot = installed_members(&snapshot_bytes)?;
+    let (installed_epoch, installed) = (snapshot.epoch, &snapshot.members);
     println!(
         "{}: epoch {installed_epoch}, {} installed member(s) (structural decode — \
          the phone's baseline diff is the gate)",
@@ -416,13 +417,13 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
     // new-root genesis, whose fresh phone has signed nothing (epoch 1 must be
     // above it; `--transition`'s installed epoch would refuse there).
     let request_floor = if args.new_root {
-        let old_root = installed_authority(&snapshot_bytes)?;
+        let old_root = &snapshot.authority_sec1;
         println!(
             "NEW ROOT ONLY: this genesis is for a FRESH phone's epoch 1. The root being LEFT is \
              fingerprint {} (sha256 {}); if the phone you are about to import on shows that \
              fingerprint, STOP: the old phone would sign epoch {} and remove every member.",
-            root_fingerprint(&old_root),
-            hex_encode(&proxenos_mesh_cert::root_pub_hash(&old_root)),
+            root_fingerprint(old_root),
+            hex_encode(&proxenos_mesh_cert::root_pub_hash(old_root)),
             installed_epoch + 1,
         );
         0
@@ -436,7 +437,20 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         } else {
             "transition"
         };
-        let new = transition_new_entries(&installed)?;
+        // A new root never re-enrolls a revoked device: its genesis leaves
+        // the installed revocation list's members out by construction.
+        // --transition keeps B4's recorded hand-strip disposition.
+        let revoked: &[String] = if args.new_root {
+            &snapshot.revoked
+        } else {
+            &[]
+        };
+        for uuid in revoked {
+            println!(
+                "{mode}: {uuid} is REVOKED in the installed snapshot — left out of the genesis"
+            );
+        }
+        let new = transition_new_entries(installed, revoked)?;
         for (endpoint_hex, _, petname) in &new {
             println!(
                 "{mode}: endpoint {}… re-enrolls as NEW (proposed petname \
@@ -447,7 +461,7 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         }
         (Vec::new(), new)
     } else {
-        let existing = resolve_existing(&installed, &args.existing)?;
+        let existing = resolve_existing(installed, &args.existing)?;
         for (uuid, ..) in &existing {
             println!("existing: {uuid} (keys verbatim from the installed cert)");
         }
@@ -593,8 +607,11 @@ fn parse_provision_args(mut args: std::env::Args) -> Args {
         }
     }
     let Some(out) = out else { usage() };
-    // Members come from devices OR a request, never both, never neither.
-    if from_request.is_some() != (devices.is_empty() && strangers.is_empty() && revoke.is_none()) {
+    if !provision_shape_ok(
+        from_request.is_some(),
+        devices.len(),
+        !strangers.is_empty() || revoke.is_some(),
+    ) {
         usage();
     }
     if let Some(r) = &revoke
@@ -829,9 +846,39 @@ fn provision(args: Args) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `provision`'s member source: a request XOR at least one `--device`.
+/// `--stranger` / `--revoke` qualify the device path and are refused beside a
+/// request; a CA with no member (strangers only, or nothing) is never minted.
+fn provision_shape_ok(from_request: bool, devices: usize, device_extras: bool) -> bool {
+    if from_request {
+        devices == 0 && !device_extras
+    } else {
+        devices > 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::write_new_file;
+    use super::{provision_shape_ok, write_new_file};
+
+    #[test]
+    fn provision_refuses_a_memberless_ca() {
+        assert!(
+            !provision_shape_ok(false, 0, false),
+            "neither devices nor a request"
+        );
+        assert!(!provision_shape_ok(false, 0, true), "strangers only");
+        assert!(provision_shape_ok(false, 2, true));
+        assert!(provision_shape_ok(true, 0, false));
+        assert!(
+            !provision_shape_ok(true, 1, false),
+            "a request beside --device"
+        );
+        assert!(
+            !provision_shape_ok(true, 0, true),
+            "a request beside --stranger"
+        );
+    }
     use rand_core::{OsRng, RngCore as _};
 
     #[test]

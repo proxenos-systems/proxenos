@@ -58,8 +58,55 @@ function TreeSha256([string]$dir) {
     (($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '')
 }
 function RootFp([string]$path) { (Sha256 $path).Substring(0, 16) }
+function Hex([byte[]]$bytes) { ($bytes | ForEach-Object { $_.ToString('x2') }) -join '' }
+
+# One protobuf message's length-delimited fields by tag (a repeated
+# singular field: the last wins); $null when the bytes do not decode.
+function ProtoFields([byte[]]$b) {
+    $out = @{}; $i = 0
+    while ($i -lt $b.Length) {
+        $key = [long]0; $shift = 0
+        do {
+            if ($i -ge $b.Length) { return $null }
+            $c = $b[$i]; $i++; $key = $key -bor ([long]($c -band 0x7F) -shl $shift); $shift += 7
+        } while ($c -ge 0x80)
+        $tag = [int]($key -shr 3); $wire = [int]($key -band 7)
+        if ($wire -eq 0) {
+            do { if ($i -ge $b.Length) { return $null }; $c = $b[$i]; $i++ } while ($c -ge 0x80)
+        } elseif ($wire -eq 2) {
+            $n = [long]0; $shift = 0
+            do {
+                if ($i -ge $b.Length) { return $null }
+                $c = $b[$i]; $i++; $n = $n -bor ([long]($c -band 0x7F) -shl $shift); $shift += 7
+            } while ($c -ge 0x80)
+            if ($i + $n -gt $b.Length) { return $null }
+            $seg = New-Object byte[] $n
+            [Array]::Copy($b, $i, $seg, 0, $n)
+            $out[$tag] = $seg; $i += $n
+        } elseif ($wire -eq 1) { $i += 8 } elseif ($wire -eq 5) { $i += 4 } else { return $null }
+    }
+    if ($i -ne $b.Length) { return $null }
+    return $out
+}
+
+# The root a signed snapshot or grant set CLAIMS: field 3
+# (`authority_key_sec1`) of the payload in field 1 — the claim proxd matches
+# byte-equal against its pinned root before any signature check. A
+# structural ROOT-BINDING read, not a verification (the signatures are
+# checked offline in the runbook's §6/§7 and by proxd at install).
+function AuthorityClaim([string]$file) {
+    $outer = ProtoFields ([IO.File]::ReadAllBytes($file))
+    if (-not $outer -or -not $outer.ContainsKey(1)) { return $null }
+    $inner = ProtoFields $outer[1]
+    if (-not $inner -or -not $inner.ContainsKey(3)) { return $null }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    [pscustomobject]@{ Hex = (Hex $inner[3]); Fp = (Hex $sha.ComputeHash($inner[3])).Substring(0, 16) }
+}
 function Stamp { (Get-Date).ToUniversalTime().ToString("yyyyMMdd'T'HHmmss'Z'") }
-function Abs([string]$path) { [IO.Path]::GetFullPath($path) }
+# Resolve against the PowerShell location, never the .NET process directory:
+# Set-Location does not move the latter, so GetFullPath on a relative path
+# would name a different file than Test-Path and Join-Path do.
+function Abs([string]$path) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path) }
 
 # One `key = "..."` / `key = '...'` from a TOML table. Basic strings may use
 # `\\` for a backslash (the Windows path spelling); any other escape refuses.
@@ -141,6 +188,16 @@ function CheckKitSeat([string]$kit, [string]$state) {
     if ($recorded -ne $state) { Fail "$kit was captured for $recorded, not $state" }
 }
 
+# Every path parameter resolved ONCE against the PowerShell location: the
+# .NET file APIs below would otherwise resolve a relative path against the
+# process directory, which `cd` does not move.
+foreach ($name in 'StateDir', 'KitRoot', 'Kit', 'RootPub', 'Snapshot', 'GrantSet', 'Staged', 'Map', 'StageDir') {
+    $v = Get-Variable -Name $name -ValueOnly
+    if ($v) { Set-Variable -Name $name -Value (Abs $v) }
+}
+$Ref = @($Ref | ForEach-Object { Abs $_ })
+$File = @($File | ForEach-Object { Abs $_ })
+
 switch ($Mode) {
     'Capture' {
         if (-not $StateDir -or -not $KitRoot) { Fail '-StateDir and -KitRoot are required' }
@@ -200,13 +257,15 @@ switch ($Mode) {
     'Stage' {
         if (-not $Map -or -not $StageDir -or $File.Count -eq 0) { Fail '-Map, -StageDir and -File are required' }
         if (Test-Path -LiteralPath $StageDir) { Fail "$StageDir exists; stage into a fresh directory" }
-        $pairs = Get-Content -LiteralPath $Map | Where-Object { $_ } | ForEach-Object {
+        # @(): with a one-row map the pipeline's single array would unwrap
+        # into two strings, and the rewrite would replace characters.
+        $pairs = @(Get-Content -LiteralPath $Map | Where-Object { $_ } | ForEach-Object {
             $f = $_ -split "`t"
             foreach ($u in $f[0], $f[1]) {
                 if ($u -cnotmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { Fail "$Map`: $u is not a canonical uuid" }
             }
             , @($f[0], $f[1])
-        }
+        })
         New-Item -ItemType Directory -Path $StageDir | Out-Null
         $targets = New-Object System.Collections.Generic.List[string]
         $n = 0; $total = 0
@@ -252,6 +311,14 @@ switch ($Mode) {
         $oldFp = (Get-Content -LiteralPath (Join-Path $Kit 'old-root.fp') -TotalCount 1)
         $newFp = RootFp $RootPub
         if ($newFp -eq $oldFp) { Fail "-RootPub is the root this seat already pins ($newFp)" }
+        # Root BINDING, not verification: the snapshot and the grant set must
+        # each claim -RootPub as their authority.
+        $want = Hex ([IO.File]::ReadAllBytes((Abs $RootPub)))
+        foreach ($art in @($Snapshot) + @($GrantSet | Where-Object { $_ })) {
+            $claim = AuthorityClaim (Abs $art)
+            if (-not $claim) { Fail "root-binding check: $art does not decode as a signed snapshot or grant set; nothing was installed" }
+            if ($claim.Hex -ne $want) { Fail "root-binding check: $art claims root $($claim.Fp), -RootPub is $newFp; nothing was installed" }
+        }
         $stagedRows = @()
         if ($Staged) {
             $tsv = Join-Path $Staged 'targets.tsv'
@@ -265,6 +332,7 @@ switch ($Mode) {
                 $now = Sha256 $s[1]
                 if ($now -ne $captured.Digest) { Fail "staged target $($s[1]) changed since capture; re-capture the kit, then re-stage" }
                 if ($now -ne $s[2]) { Fail "staged target $($s[1]) changed since staging; re-stage" }
+                if (-not (Test-Path -LiteralPath (Join-Path $Staged "$($s[0]).staged") -PathType Leaf)) { Fail "$Staged\$($s[0]).staged missing" }
             }
         }
         $aside = Join-Path $Kit "displaced-switch-$(Stamp)"

@@ -26,6 +26,7 @@
 # A running seat may be captured (the copy is read-only); seat-switch.sh
 # re-checks the captured digests, so a kit taken before a change refuses.
 set -euo pipefail
+# shellcheck source=lib.sh source-path=SCRIPTDIR
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
 state_dir="" kit_root="" refs=()

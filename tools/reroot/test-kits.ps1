@@ -32,7 +32,10 @@ function Kit {
     }
     $script:calls++
     $wrapper = Join-Path $T "call-$script:calls.ps1"
-    [IO.File]::WriteAllText($wrapper, "& $(Quote $kitScript) $($parts -join ' ')`nexit `$LASTEXITCODE`n")
+    # The child's PowerShell location is $T while its .NET process directory
+    # is elsewhere — the state an interactive `cd` leaves — so a relative
+    # path tests the kit's own resolution.
+    [IO.File]::WriteAllText($wrapper, "[Environment]::CurrentDirectory = [IO.Path]::GetTempPath()`nSet-Location -LiteralPath $(Quote $T)`n& $(Quote $kitScript) $($parts -join ' ')`nexit `$LASTEXITCODE`n")
     $out = & $ps -NoProfile -ExecutionPolicy Bypass -File $wrapper 2>&1 | ForEach-Object {
         if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
     }
@@ -59,7 +62,20 @@ Put 'seat\config.toml' "[mesh]`nverifier_policy = `"production`"`n`n[grants]`nen
 Put 'seat\ssh\host-pins' "$oldA.mesh ssh-ed25519 AAAAPIN`n"
 Put 'ssh_config' "Host $oldB.mesh`n  User op`n"
 Put 'seat\daemon.lock' ''
-Put 'new\root-pub.sec1' 'new-root'; Put 'new\snapshot.bin' 'new-snapshot'; Put 'new\grant-set.bin' 'new-grants'
+# The new root's artifacts are REAL signed fixtures (the mesh-cert vectors:
+# one root, its snapshot, its grant set): the switch's root-binding check
+# decodes them. From the repo, or a `vectors\` dir beside this script.
+$V = Join-Path $PSScriptRoot '..\..\crates\proxenos-mesh-cert\tests\vectors'
+if (-not (Test-Path -LiteralPath $V)) { $V = Join-Path $PSScriptRoot 'vectors' }
+Copy-Item -LiteralPath (Join-Path $V 'root-pub.sec1') -Destination 'new\root-pub.sec1'
+Copy-Item -LiteralPath (Join-Path $V 'snapshot-v3-1.bin') -Destination 'new\snapshot.bin'
+Copy-Item -LiteralPath (Join-Path $V 'grant-set-v1.bin') -Destination 'new\grant-set.bin'
+function Same($a, $b) { (Get-FileHash -LiteralPath (Join-Path $T $a)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $T $b)).Hash }
+# Another root and a grant set claiming it: the swapped-root pair.
+$other = [byte[]](@(4) + (1..64))
+[IO.File]::WriteAllBytes((Join-Path $T 'other-root.sec1'), $other)
+$payload = [byte[]](@(0x08, 0x01, 0x10, 0x01, 0x1a, $other.Length) + $other)
+[IO.File]::WriteAllBytes((Join-Path $T 'other-grants.bin'), [byte[]](@(0x0a, $payload.Length) + $payload))
 Put 'map.tsv' "$oldA`t$newA`n$oldB`t$newB`n"
 $seat = Join-Path $T 'seat'
 
@@ -80,8 +96,20 @@ $r = Kit -Mode Stage -Map (Join-Path $T 'map.tsv') -StageDir (Join-Path $T 'stag
 Check 'stage finds both old uuids' ($r.Out.Contains('2 line(s) name an old uuid; staged 2 file(s)'))
 Check 'stage writes the new uuid into the pin' ((Read 'staged\1.staged').Contains("$newA.mesh ssh-ed25519 AAAAPIN"))
 Check 'stage never edits in place' ((Read 'seat\ssh\host-pins').Contains("$oldA.mesh"))
+# A one-row map must stay one pair (no character-level replacement).
+Put 'map1.tsv' "$oldA`t$newA`n"
+$r = Kit -Mode Stage -Map 'map1.tsv' -StageDir 'staged-one' -File 'seat\ssh\host-pins'
+Check 'stage with a one-row map rewrites the uuid and nothing else' ($r.Code -eq 0 -and (Read 'staged-one\1.staged') -eq "$newA.mesh ssh-ed25519 AAAAPIN`n")
+# Relative paths resolve against the PowerShell location, not the process's.
+$r = Kit -Mode Capture -StateDir 'seat' -KitRoot 'kits-rel' -DryRun
+Check 'capture resolves relative paths against the PowerShell location' ($r.Code -eq 0 -and $r.Out.Contains((Join-Path $T 'seat')))
 
 # --- switch refusals
+# A staged file gone missing must refuse before the first write.
+$null = Kit -Mode Stage -Map (Join-Path $T 'map.tsv') -StageDir (Join-Path $T 'staged-gap') -File (Join-Path $T 'seat\ssh\host-pins')
+Remove-Item -LiteralPath (Join-Path $T 'staged-gap\1.staged')
+ExpectRefusal 'switch refuses a missing staged file' '1.staged missing' -Mode Switch -StateDir $seat -Kit $K -RootPub (Join-Path $T 'new\root-pub.sec1') -Snapshot (Join-Path $T 'new\snapshot.bin') -GrantSet (Join-Path $T 'new\grant-set.bin') -Staged (Join-Path $T 'staged-gap')
+Check 'the refused switch wrote nothing' ((Read 'seat\mesh\root-pub.sec1') -eq 'old-root')
 $sw = @('-Mode', 'Switch', '-StateDir', $seat, '-Kit', $K, '-RootPub', (Join-Path $T 'new\root-pub.sec1'), '-Snapshot', (Join-Path $T 'new\snapshot.bin'))
 ExpectRefusal 'switch demands a stated grant plane' 'exactly one of -GrantSet' @sw
 $held = [IO.File]::Open((Join-Path $T 'seat\daemon.lock'), 'Open', 'ReadWrite', 'None')
@@ -94,6 +122,9 @@ ExpectRefusal 'switch refuses a staged target the kit lacks' 'is not in the kit'
 Put 'outside\grants.bin' 'old-grantsx'
 ExpectRefusal 'switch refuses a kit older than the seat' 'changed since capture' @sw -GrantSet (Join-Path $T 'new\grant-set.bin')
 Put 'outside\grants.bin' 'old-grants'
+ExpectRefusal 'switch refuses a snapshot of another root' 'claims root' -Mode Switch -StateDir $seat -Kit $K -RootPub (Join-Path $T 'other-root.sec1') -Snapshot (Join-Path $T 'new\snapshot.bin') -GrantSet (Join-Path $T 'new\grant-set.bin')
+ExpectRefusal 'switch refuses a grant set of another root' 'other-grants.bin claims root' @sw -GrantSet (Join-Path $T 'other-grants.bin')
+ExpectRefusal 'switch refuses an artifact that does not decode' 'does not decode as a signed snapshot' -Mode Switch -StateDir $seat -Kit $K -RootPub (Join-Path $T 'new\root-pub.sec1') -Snapshot (Join-Path $T 'ssh_config') -GrantSet (Join-Path $T 'new\grant-set.bin')
 ExpectRefusal 'switch refuses -NoGrantSet on an enforcing seat' 'enforce = "on"' @sw -NoGrantSet
 # Valid TOML spellings the kit's reader does not parse must refuse, never
 # read as "off": a dotted key, an inline table, a quoted key.
@@ -119,8 +150,8 @@ Check 'no refusal wrote anything' ((Read 'seat\mesh\root-pub.sec1') + (Read 'sea
 $r = Kit @sw -GrantSet (Join-Path $T 'new\grant-set.bin') -Staged (Join-Path $T 'staged') -DryRun
 Check 'dry run writes nothing' ($r.Code -eq 0 -and (Read 'seat\mesh\root-pub.sec1') -eq 'old-root')
 $r = Kit @sw -GrantSet (Join-Path $T 'new\grant-set.bin') -Staged (Join-Path $T 'staged')
-Check 'switch installs the new root and snapshot' ($r.Code -eq 0 -and (Read 'seat\mesh\root-pub.sec1') + (Read 'seat\mesh\snapshot.bin') -eq 'new-rootnew-snapshot')
-Check 'switch installs the grant set at its resolved path' ((Read 'outside\grants.bin') -eq 'new-grants')
+Check 'switch installs the new root and snapshot' ($r.Code -eq 0 -and (Same 'seat\mesh\root-pub.sec1' 'new\root-pub.sec1') -and (Same 'seat\mesh\snapshot.bin' 'new\snapshot.bin'))
+Check 'switch installs the grant set at its resolved path' (Same 'outside\grants.bin' 'new\grant-set.bin')
 Check 'switch clears the cached voucher' (-not (Test-Path -LiteralPath 'seat\mesh\voucher.b64'))
 Check 'switch keeps the cleared voucher in the kit' ((Get-Content -Raw -Path "$K\displaced-switch-*\voucher") -eq 'old-voucher')
 Check 'switch applies the staged pin and alias' ((Read 'seat\ssh\host-pins').Contains("$newA.mesh") -and (Read 'ssh_config').Contains("$newB.mesh"))
@@ -129,7 +160,7 @@ Check 'switch applies the staged pin and alias' ((Read 'seat\ssh\host-pins').Con
 Put 'seat\mesh\voucher.b64' 'new-voucher'; Put 'seat\approval\factors\u1.json' 'reenrolled'
 [IO.File]::AppendAllText("$K\files\grant-set", 'x') # the kit damaged in transit
 ExpectRefusal 'restore refuses a damaged kit' 'does not match its captured digest' -Mode Restore -StateDir $seat -Kit $K
-Check 'the refused restore wrote nothing' ((Read 'seat\mesh\root-pub.sec1') + (Read 'outside\grants.bin') -eq 'new-rootnew-grants')
+Check 'the refused restore wrote nothing' ((Same 'seat\mesh\root-pub.sec1' 'new\root-pub.sec1') -and (Same 'outside\grants.bin' 'new\grant-set.bin'))
 [IO.File]::WriteAllText("$K\files\grant-set", 'old-grants')
 # A captured voucher that no longer matches (the daemon rewrote it during
 # capture) does not block a rollback that takes the switch's newer one.

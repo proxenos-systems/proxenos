@@ -29,9 +29,9 @@
 #  - the relay half (seats 1 and 2): `comp add B` BEFORE any seat moves; a
 #    switched seat with its voucher cleared opens B's slot FROM ITS VOUCHER
 #    while agora's configured slot is still A; a switched seat that KEEPS
-#    the old voucher is seated in A's slot while B's mint fails (the trap),
-#    and, with the mint succeeding, reaches B only because the first refresh
-#    pass beat the relay connection (a race, not a heal); the kit's restore puts
+#    the old voucher is admitted in A's slot with the entitlement service
+#    unreachable, and in B's slot with B comp'd and the service reachable
+#    (the boot refresh minted B before the relay connected); the kit's restore puts
 #    a seat back in A; agora's root + boot-snapshot swap LAST seats the
 #    switched seats as members of the boot slot B; removing A's comp row
 #    stops A's minting (W3's cutoff check).
@@ -46,6 +46,10 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# The kits' helpers (sha256_of, state_lock_free); the rig's own die/ok/step
+# below replace lib.sh's output helpers.
+# shellcheck source=lib.sh source-path=SCRIPTDIR
+. "$REPO/tools/reroot/lib.sh"
 KITS="$REPO/tools/reroot"
 BIN="$REPO/target/debug"
 EE_BIN="$REPO/ee/target/debug"
@@ -79,7 +83,6 @@ RELAY_PORT=$(free_port)
 ENT_PORT=$(free_port)
 RELAY="http://127.0.0.1:$RELAY_PORT"
 EVENTS="$RUN/agora-events.jsonl"
-hash_of() { shasum -a 256 "$1" | awk '{print $1}'; }
 
 # wait_for <seconds> <description> <command...>: poll until the command
 # succeeds; every wait is bounded.
@@ -118,12 +121,7 @@ stop_seat() { # n — the rig's own process, then the state lock must be free
   eval "pid=\$SEAT$1_PID"
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
-  wait_for 20 "seat$1 released its state lock" lock_free "$W/seat$1"
-}
-lock_free() {
-  python3 -I -c 'import fcntl, sys
-f = open(sys.argv[1], "rb")
-fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)' "$1/daemon.lock"
+  wait_for 20 "seat$1 released its state lock" state_lock_free "$W/seat$1"
 }
 fleet_status() { TMPDIR="$SOCK/$1" "$BIN/proxenos-test-client" --state-dir "$W/seat$1" fleet status; }
 # seat3 at epoch 1 listing a uuid among its members.
@@ -136,7 +134,7 @@ SEAT2=00000000-0000-4000-8000-0073656174a2
 SEAT3=00000000-0000-4000-8000-0073656174a3
 AGORA=00000000-0000-4000-8000-0061676f7261
 "$SPIKE_BIN/mesh-root" provision --out "$W/A" --device "$SEAT1" --device "$SEAT2" --device "$SEAT3" --device "$AGORA" > "$RUN/provision-A.log"
-HASH_A=$(hash_of "$W/A/root-pub.sec1")
+HASH_A=$(sha256_of "$W/A/root-pub.sec1")
 endpoint() { cat "$W/A/$1.endpoint-id"; }
 EP1=$(endpoint "$SEAT1") EP2=$(endpoint "$SEAT2")
 ok "root A $(echo "$HASH_A" | cut -c1-16)"
@@ -221,7 +219,7 @@ jq -e '.installed_epoch == 0 and .existing == [] and (.new | length) == 4 and .g
   die "the genesis request is not the new-root shape"
 ok "genesis request: installed_epoch 0, 4 new, grants none"
 "$SPIKE_BIN/mesh-root" provision --out "$W/B" --from-request "$W/genesis.json" > "$RUN/provision-B.log"
-HASH_B=$(hash_of "$W/B/root-pub.sec1")
+HASH_B=$(sha256_of "$W/B/root-pub.sec1")
 "$SPIKE_BIN/examples/verify_snapshot" "$W/B/snapshot-1.bin" "$W/B/root-pub.sec1" allow-dev-software > "$RUN/verify-B.json" ||
   die "the genesis does not verify under B"
 if "$SPIKE_BIN/examples/verify_snapshot" "$W/B/snapshot-1.bin" "$W/A/root-pub.sec1" allow-dev-software > /dev/null; then
@@ -286,13 +284,19 @@ agora_alive || die "agora restarted"
 ok "agora's configured slot is still A (the step-2 process, pid $AGORA_PID, never restarted)"
 
 step "8. the trap: seat2 switched but KEEPING its A voucher"
-# A seat whose first relay connection presents the old voucher is stranded
-# in A's slot: certain when B's mint fails at boot (8a), and a B voucher
-# minted after that connection was admitted does not move it (R4b's agora
-# twin, PR #585). With B comp'd and the entitlement service reachable, the
-# refresh task's first pass (it runs at boot) can mint B before the relay
-# connects (8b): a race the mint wins, not a heal. The runbook clears the
-# cache either way.
+# The root switch clears the cached voucher
+# (`<state_dir>/mesh/voucher.b64`). proxd seeds its relay auth from that
+# file unverified at boot, and agora seats a connection in the slot of the
+# voucher's root. Measured on loopback (this step; the runbook §8.3 / §15
+# step 8): with the entitlement service unreachable, a seat restarted on the
+# new root with the old voucher was admitted in the old root's slot (8a).
+# With the new root comp'd and the service reachable, the boot refresh
+# minted the new voucher before the relay connected, and the seat was
+# admitted in the new root's slot (8b). R4b's agora twin: once a seat was
+# admitted on the old voucher, a successful new-root voucher did not move it
+# within 20 s. Not measured: what such a seat can reach while another seat
+# has already opened the new root's slot, and the gated rebind after the old
+# voucher expires. Clear it anyway.
 stop_seat 2
 "$KITS/kit-capture.sh" --state-dir "$W/seat2" --kit-root "$W/kits2" > "$RUN/kit2-capture.log"
 KIT2=$(find "$W/kits2" -maxdepth 1 -name 'mesh.*')
@@ -304,25 +308,25 @@ cp "$W/seat2/config.toml" "$RUN/seat2-config.reachable"
 sed "s|http://127.0.0.1:$ENT_PORT|http://127.0.0.1:9|" "$RUN/seat2-config.reachable" > "$W/seat2/config.toml"
 from=$(mark)
 start_seat 2
-wait_for 60 "8a: B's mint failing, seat2 (root B on disk, A voucher cached) is seated in slot A" allowed_in "$EP2" "$HASH_A" "$from"
+wait_for 60 "8a: entitlement service unreachable, seat2 (root B on disk, A voucher cached): admitted in slot A" allowed_in "$EP2" "$HASH_A" "$from"
 if allowed_in "$EP2" "$HASH_B" "$from"; then die "seat2 reached slot B with no B voucher"; fi
-ok "8a: the trap — the cached voucher, not the pinned root, picked the slot"
+ok "8a: no slot-B admission after the restart"
 stop_seat 2
 cp "$RUN/seat2-config.reachable" "$W/seat2/config.toml"
 from=$(mark)
 start_seat 2
-wait_for 60 "8b: the entitlement service reachable, seat2 (A voucher cached) is seated in slot B" allowed_in "$EP2" "$HASH_B" "$from"
+wait_for 60 "8b: B comp'd and the service reachable, seat2 (A voucher cached): admitted in slot B" allowed_in "$EP2" "$HASH_B" "$from"
 if allowed_in "$EP2" "$HASH_A" "$from"; then
-  ok "8b: NOTE seat2 was also admitted to slot A after this restart — read agora-events.jsonl for the order"
+  ok "8b: seat2 was also admitted in slot A after this restart (order: agora-events.jsonl)"
 else
-  ok "8b: no slot-A admission after the restart: the first refresh pass minted B before the relay connected (a race the mint won, not a heal)"
+  ok "8b: no slot-A admission after the restart"
 fi
 
 step "9. rollback: seat1 restored with its kit is seated in A again; then forward again"
 stop_seat 1
 mv "$W/seat1/mesh/snapshot.bin.rig-bootstrap" "$KIT1/rig-bootstrap-snapshot"
 "$KITS/seat-restore.sh" --state-dir "$W/seat1" --kit "$KIT1" > "$RUN/kit1-restore.log"
-[ "$(hash_of "$W/seat1/mesh/root-pub.sec1")" = "$HASH_A" ] || die "restore did not return root A"
+[ "$(sha256_of "$W/seat1/mesh/root-pub.sec1")" = "$HASH_A" ] || die "restore did not return root A"
 from=$(mark)
 start_seat 1
 wait_for 60 "seat1 (restored) admitted to slot A" allowed_in "$EP1" "$HASH_A" "$from"
@@ -341,7 +345,8 @@ agora_config "$W/B"
 from=$(mark)
 start_agora
 wait_for 30 "agora boot-seeded B (slot_filled for B's hash after the restart)" filled_slot "$HASH_B" "$from"
-grep 'boot-seeded slot loaded' "$RUN/agora.log" | tail -1 | sed 's/^/      /'
+boot_line=$(grep 'boot-seeded slot loaded' "$RUN/agora.log" | tail -1) || die "agora.log has no boot-seeded line after the swap"
+printf '      %s\n' "$boot_line"
 wait_for 90 "seat1 admitted to the boot slot B" allowed_in "$EP1" "$HASH_B" "$from"
 wait_for 90 "seat2 admitted to the boot slot B" allowed_in "$EP2" "$HASH_B" "$from"
 

@@ -21,6 +21,7 @@
 # active (a rollback after retirement started restores comp FIRST).
 # Starting the daemon is the operator's, with the service manager's verb.
 set -euo pipefail
+# shellcheck source=lib.sh source-path=SCRIPTDIR
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
 state_dir="" kit=""
@@ -34,6 +35,9 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$state_dir" ] && [ -n "$kit" ] || die "--state-dir and --kit are required"
 [ -f "$kit/MANIFEST.tsv" ] || die "$kit: no MANIFEST.tsv"
+# One spelling of the kit path: a trailing slash (tab completion) would make
+# the displaced-switch voucher's `find -path` pattern carry `//` and never match.
+kit=$(abs_path "$kit")
 state_dir=$(cd "$state_dir" && pwd)
 [ "$(cat "$kit/state-dir")" = "$state_dir" ] || die "$kit was captured for $(cat "$kit/state-dir"), not $state_dir"
 require_stopped "$state_dir"
