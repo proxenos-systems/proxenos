@@ -8,9 +8,10 @@
 > gortyn/7.0 measures it; every measured number replaces its hypothesis
 > here as a dated amendment.
 >
-> The operator ruled on Q1-b, Q2 and Q4–Q12 on 2026-10-12 (every recorded
-> default stands; §Rulings); Q1 and Q3 were settled by the release-readiness
-> PRD on 2026-10-05.
+> The operator ruled on Q1-b, Q2 and Q4–Q14 on 2026-10-12 (§Rulings; the
+> defaults stand except Q10, rejected, and Q13, which replaced the draft's
+> token-first order); Q1 and Q3 were settled by the release-readiness PRD
+> on 2026-10-05.
 >
 > **Read with:** the gortyn/phase-6 PRD
 > ([phase-6-touch-approval.md](phase-6-touch-approval.md)) whose seams this
@@ -106,8 +107,9 @@ brackets; the new questions this session raised are in §Rulings.
      `approval_timeout`, as today.
    - No new denial reason (`AGENT_REQUEST_REASONS` stays 45; `DenyReason`
      16), no audit kind (60 stays), no IPC
-     oneof tag, no `SandboxControlFrame` tag, no grant format, no config
-     key. The proto comments naming the value sets move with the append
+     oneof tag, no `SandboxControlFrame` tag, no grant format; ONE config
+     key, `[approval].prefer_factor` (decision 16), which changes no
+     vocabulary. The proto comments naming the value sets move with the append
      (`proto/audit_events.proto:825-828` and `:899-901`, the comment above
      `factor_failure = 19` at `:902`; the fields at `:872-875` carry none).
    - **The two inverted pins FLIP in 7.1:**
@@ -136,8 +138,9 @@ brackets; the new questions this session raised are in §Rulings.
      consistent and can raise a notification. On macOS that prompt belongs
      to CryptoTokenKit, reachable only from the Mac helper's stack. A
      second Mac binary would duplicate the framing (the Swift helper is 333
-     lines, ~40 % generic) for no gain. No config key: the plan's "no
-     `[approval]` key in phase-7" default.
+     lines, ~40 % generic) for no gain. One config key, `[approval]
+     .prefer_factor` (decision 16, Q13); the plan's "no `[approval]` key"
+     default was overruled for it and for nothing else.
    - **Mac enroll's attestation read** (Q1-b, ruled 2026-10-12): the
      helper takes the attestation DER as an input
      (`--attestation <file>` from `ykman piv keys attest 9c`), reads the
@@ -185,8 +188,10 @@ brackets; the new questions this session raised are in §Rulings.
      use. Refuse-by-format is the fail-closed shape.
 
 5. **Selection — the verdict-path change.**
-   - **The ruling.** A fixed const order in `ask.rs`: `yubikey_piv` →
-     `macos_secure_enclave` → file-name order within a kind. Fallback to the
+   - **The ruling (Q13, 2026-10-12).** The default order in `ask.rs` is
+     NATIVE-FIRST: `macos_secure_enclave` → `yubikey_piv` → file-name
+     order within a kind; `[approval].prefer_factor = "<kind>"` moves one
+     kind to the front (decision 16). Fallback to the
      next factor happens ONLY on a failure BEFORE `ready` (nothing shown,
      nothing spent — ADR 0034 d4's spend-after-readiness); ONE deadline
      (from enqueue) and ONE sheet permit across every try; the row's
@@ -197,10 +202,16 @@ brackets; the new questions this session raised are in §Rulings.
      factor's `factor_failure`. A pre-`ready` failure of an earlier-tried factor is a
      tracing WARN naming the kind and failure, never a row field (Q8,
      ruled 2026-10-12).
-   - **Why YubiKey first.** The operator chose a token; when it is plugged
-     in it is the factor they reached for; when it is absent (`token_absent`
-     before `ready`) Touch ID answers with nothing spent. No config key, by
-     the recorded default.
+   - **Why native first.** A native factor cannot be present by accident;
+     a plugged-in token can, and a token-first constant would turn a Mac
+     operator's everyday Touch ID approvals into PIN + touch whenever the
+     key happens to be in the laptop (the side agent's 2026-10-12 note).
+     Native-first also gives a clamshell Mac on a dock the right answer
+     for free: the Touch ID sensor is unreachable, readiness fails
+     `biometry_unavailable` before `ready`, and the key answers with
+     nothing spent. A seat whose operator wants the token to win sets
+     `prefer_factor` (mac-dev for the demo); when the preferred kind is
+     absent (`token_absent` before `ready`) the native factor answers.
    - **Why only before `ready`.** After `ready` the use is spent and the
      human may be mid-answer; a second factor's sheet after a first's
      failure would be a second ask the row cannot describe.
@@ -350,6 +361,36 @@ brackets; the new questions this session raised are in §Rulings.
     there as under phase-6; the row names it. No `future/` item: a headless
     seat gets no human-in-loop allowance by design, not by deferral.
 
+16. **`[approval].prefer_factor` [NEW, Q13; ruled 2026-10-12].** ONE
+    launch-default key in `<state_dir>/config.toml`, the sanctioned
+    daemon-behaviour addition (CLAUDE.md §Audit & identity), beside
+    `timeout_secs`: a single kind name (`yubikey_piv` |
+    `macos_secure_enclave`), precedence flag ▸ env ▸ file ▸ default like
+    its sibling, read at startup (`log_startup` names it); absent → the
+    native-first order; an unknown kind refuses STARTUP like a
+    `timeout_secs` outside the set (a typo cannot silently reorder
+    factors). It is NOT on the app's key-scoped config write surface
+    (that stays `http_listen` + `[mesh].relay_selection`). Effect: the
+    named kind is tried first; everything else in the default order; the
+    fallback rules of decision 5 unchanged. Reversibility: a config key
+    is permanent once released; its default is the behaviour without it,
+    so removing a value is always safe.
+
+17. **One token, many seats [NEW, Q14; ruled 2026-10-12].** A YubiKey is
+    the one factor kind that travels: the same slot-9c key MAY be
+    enrolled at any number of seats. Enrollment is per seat (one file per
+    state dir, each holding the same public key, attestation and
+    fingerprint); nothing links the seats, each seat still approves only
+    its own sandboxes, so this is still ENDPOINT scope, not fleet scope
+    (ADR 0034 d6 untouched). The rule that makes it safe: GENERATE ONCE,
+    then `enroll` at each seat, which only READS the slot (metadata,
+    attestation, one proving signature). Re-running `ykman piv keys
+    generate` at a second seat regenerates the slot and invalidates every
+    other seat's enrollment as `key_invalidated` — the runbook says so in
+    its first paragraph, and `enroll` never generates. The keyring key
+    enrolled at odin-dev beside the resident key is G6's two-keys arm, so
+    the spike measures the multi-seat case without a new gate.
+
 ## The normative surface
 
 **Rust, `proxenos-grants`** (`src/approval.rs`): the three appended enum
@@ -448,11 +489,15 @@ present", stated in the runbook. `pcsc` and `pcsc-sys` (MIT), absent from
 `Cargo.lock` today. `zeroize` is a workspace dep already (`Cargo.toml:213`);
 `rpassword` is NOT needed (it served the rejected `unlock` session).
 
-**Config:** no new key. `[approval].timeout_secs` applies unchanged.
+**Config:** ONE new key, `[approval].prefer_factor = "<kind>"` (decision
+16): optional string, exact kind name, startup-refused when unknown,
+flag ▸ env (`PROXENOS_APPROVAL_PREFER_FACTOR`) ▸ file ▸ default (absent).
+`[approval].timeout_secs` applies unchanged.
 
 **Operator surface:** `docs/user/yubikey-approval.md` (the runbook: ykman
-generation, pcscd + the polkit rule, `enroll`, two keys,
-recovery), beside `docs/user/touch-id-approval.md`.
+generation ONCE per key, pcscd + the polkit rule, `enroll` at each seat,
+`prefer_factor`, two keys at a seat, one key at many seats, recovery),
+beside `docs/user/touch-id-approval.md`.
 
 ## Additivity: the paper walk (re-walked from phase-6's table)
 
@@ -574,9 +619,12 @@ either way.
   reads the policies and public key; F9 attests a generated key and is
   absent for an imported one; the serial reads. Decides format 2's
   required fields and the firmware floor (NO-GO on failure).
-- **G6 — two keys at one seat.** File-name order; the row names the one
-  that answered `ready`; the first key absent → the second answers,
-  nothing spent. Plus the foreign-token arm, on odin with the operator's
+- **G6 — two keys at one seat, one key at two seats.** File-name order
+  within the kind; the row names the one that answered `ready`; the first
+  key absent → the second answers, nothing spent. The second key at odin
+  is the operator's keyring key, already enrolled at mac-dev: the same
+  public key in two seats' files (decision 17), each seat approving only
+  its own asks. Plus the foreign-token arm, on odin with the operator's
   dock plugged in: a PIV token whose serial matches NO enrollment file is
   skipped at readiness (it is `token_absent` for the enrolled serial, not
   a candidate), never selected, never VERIFYed, so a wrong-key PIN prompt
@@ -688,7 +736,9 @@ the pinning test proved to discriminate). Numbering follows the milestones.
   still passes.
 
 **7.3 — live (dark until the review)**
-- **P7-16 Selection.** The const order; file-name order within a kind.
+- **P7-16 Selection.** Native-first default order; `prefer_factor` moves
+  one kind to the front; file-name order within a kind; an unknown
+  `prefer_factor` refuses startup (tested beside `timeout_secs`'s).
 - **P7-17 Fallback inside one ask.** Only before `ready`; one deadline, one
   permit; the row's factor; the WARN for a skipped factor. Both orderings
   tested (the first factor fails before `ready`, the second answers; the
@@ -732,10 +782,12 @@ Order, always: push → every lane green → collect → commit the record → p
 | The thesis goal — a screenless factor on Linux and a token on macOS: `yubikey_piv`, `pin_touch`, the six failure strings, format 2, the second helper, the selection order | Not a fix: a new capability. Today `0.29.0` refuses every human-in-loop record on Linux (`prompt_unavailable`) | Every Linux seat's operator at `on` (today: odin-dev; released users on the RELEASE gate), and Mac operators who prefer a token | Three append-only value sets grown (permanent); a second enrollment format every later daemon must parse; a second helper binary in every Linux bundle; the `pcsc` dependency and a build-image package | Touch ID only (Linux has no Touch ID: refuses forever — loses); FIDO2 (a new op kind + verify path: MORE permanent mechanism — loses, §Alternatives) |
 | The `pcsc` / `pcsc-sys` dependency | — | The Linux helper | A vendored-advisory surface; `libpcsclite` on build images and seats | The `yubikey` crate (pulls the same `pcsc` plus more — loses); PKCS#11 via OpenSC/ykcs11 (a module PATH = a config key, and a third library — loses) |
 
+| `[approval].prefer_factor` | — | A seat whose operator wants the token to win over the native factor (mac-dev for the demo) | One permanent launch-default key under the existing table; its default is the behaviour without it | A fixed token-first order (loses: changes a Mac operator's everyday approvals whenever the key is plugged in); a fixed native-first order with no key (loses: the token can never be preferred on a Mac with Touch ID except in clamshell) |
+
 **Warrant:** the thesis goal → not a fix; consumers = Linux seats at `on`
 and token-preferring Mac operators; commits to the three appends, format
-2, the second helper and one dependency; the cheapest alternative (Touch
-ID only) refuses Linux forever and loses. A headless `unlock` session was
+2, the second helper, one dependency and one config key (decision 16);
+the cheapest alternative (Touch ID only) refuses Linux forever and loses. A headless `unlock` session was
 drafted, warranted on a false premise (odin-dev as headless), and rejected
 by the operator on principle (decision 15). No other permanent mechanism (no kind, tag,
 field, key, migration or repair path).
@@ -799,8 +851,9 @@ that touch into authority the phone had not already granted.
 **Disclosure:** `changelog.d/<slug>.md` fragments in the commits that make
 each change (section `Added`: the YubiKey factor on Linux and macOS, the
 `proxenos-factor` helper in the Linux bundle;
-`Changed`: a Mac with both factors enrolled tries the YubiKey first, the
-phone's human-in-loop copy; a wrong PIN after the prompt spends a use); the
+`[approval].prefer_factor`; `Changed`: a Mac with both factors enrolled
+tries Touch ID first unless `prefer_factor` says otherwise, the phone's
+human-in-loop copy; a wrong PIN after the prompt spends a use); the
 `0.30.0` release notes; the runbook `docs/user/yubikey-approval.md`; the
 ADR 0034 amendment; the invariants delta. Build-side: Linux builds of the
 workspace need `libpcsclite-dev`.
@@ -827,7 +880,7 @@ with the operator: the 7.0 hardware day, 7.2a's real enroll, 7.5's legs.
 | 2 | 7.1 (`kickoff-gortyn-7.1.md`) | Vocabulary, inert; the phone commit on top of T3 | Opus 5.5 | Needs GO; T3 is on `main` (`409e9003`) |
 | 3 | 7.2a (`kickoff-gortyn-7.2a.md`) | The helper core | Opus 5.5, high | Needs 7.1's parse and G3 passed (else operator) |
 | 3 | 7.2b (`kickoff-gortyn-7.2b.md`) | Prompts, the Mac mode, packaging | Opus 5.5 | Extends 7.2a's binary; the Mac mode needs G9 passed (else operator; the Linux prompts proceed) |
-| 4 | 7.3 (`kickoff-gortyn-7.3.md`) | Live, dark; the verdict path | Opus 5.5, high | Needs 7.2a + 7.1 |
+| 4 | 7.3 (`kickoff-gortyn-7.3.md`) | Live, dark; the verdict path; `prefer_factor` | Opus 5.5, high | Needs 7.2a + 7.1 |
 | 4 | Security review (`kickoff-gortyn-7-security-review.md`) | Code-complete review of 7.1–7.3; fixes | Fable (review); Opus 5.5 (fixes) | The ship gate |
 | 5 | 7.4 (`kickoff-gortyn-7.4.md`) | Docs: amendment, invariants, runbook | Opus 5.5 | After the review's dispositions |
 | 5 | 7.5 + close (`kickoff-gortyn-7.5.md`) | The legs, `M7.5`, `0.30.0` | Opus 5.5, operator | Push → green → collect → record |
@@ -840,9 +893,10 @@ at the session's close.
 ## The invariants delta (drafted 2026-10-12; lands at 7.4, final at the close)
 
 - **§Factor-signed grant plane**, the "Runtime approval consumes" paragraph
-  gains: the enrolled set may hold more than one factor; selection is a
-  fixed order by kind (`yubikey_piv`, then `macos_secure_enclave`, then
-  file-name order) and fallback happens ONLY before readiness, under ONE
+  gains: the enrolled set may hold more than one factor; selection is
+  native-first by kind (`macos_secure_enclave`, then `yubikey_piv`, then
+  file-name order), `[approval].prefer_factor` moving one kind to the
+  front, and fallback happens ONLY before readiness, under ONE
   deadline and ONE sheet permit, the row naming the factor that answered
   `ready`; a factor's PIN never reaches proxd and never touches disk;
   helpers are resolved by kind beside proxd, never from `PATH`, the
@@ -946,6 +1000,14 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   dropping the `ykman` step is 7.2a's kickoff-level choice, not a re-ruling.
 - **Q4, Q5, Q6, Q7, Q8** — the kickoff's defaults (decisions 13, 14, 12, 9, 5).
 - **Q3** — settled by the release-readiness PRD: a wrong Mac PIN spends.
+- **Q13 — factor preference** (raised by a side agent after the PR
+  opened). The draft's token-first constant would have changed a Mac
+  operator's everyday Touch ID approvals whenever the key was plugged in.
+  Ruled: native-first default + `[approval].prefer_factor` (decision 16).
+  Alternatives: the token-first constant; native-first with no key.
+- **Q14 — one token, many seats** (the operator's point: the YubiKey is
+  the one factor that travels). Ruled: stated as decision 17 with the
+  generate-once rule; still endpoint scope.
 
 ## Risks
 
@@ -1001,7 +1063,8 @@ Re-derived from phase-6's measured over-run (2–3× the bottom-up estimate;
 tests at ~3:1). Bottom-up: 7.1 ~250–400 prod / ~500–800 test; 7.2a
 ~500–800 / ~1,200–2,000 (the APDU module and its replays); 7.2b ~200–350 /
 ~450–750 (+ Swift ~150–250; the `unlock` session's ~150/~350 removed by
-the Q10 ruling); 7.3 ~200–350 / ~900–1,500; review fixes
+the Q10 ruling); 7.3 ~250–400 / ~1,000–1,600 (+ `prefer_factor`,
+~50/~100); review fixes
 ~13 %. **The figure this PRD carries: Rust ~1.15–1.9k production and
 ~3.2–5.2k test, Swift ~150–250, scripts/CI ~100–200, docs ~800–1,200;
 ~8–9 sessions in 5 waves** (§Session plan), plus the operator's hardware
