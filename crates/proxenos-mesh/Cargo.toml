@@ -89,5 +89,11 @@ required-features = ["mesh"]
 name = "coord_serving"
 required-features = ["mesh"]
 
+# R4b's cached-voucher verdict (`CachedVoucher::of`): the table + proptest
+# twins as modules of ONE binary, the agora matrix's consolidation.
+[[test]]
+name = "root_screen"
+required-features = ["mesh"]
+
 [lints]
 workspace = true

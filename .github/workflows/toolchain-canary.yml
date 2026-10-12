@@ -57,7 +57,7 @@ jobs:
   beta-linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install the beta toolchain
         # Named explicitly and driven via `+beta` below, so rust-toolchain.toml
         # keeps pinning every other lane rather than being edited for this one.
@@ -89,11 +89,11 @@ jobs:
   beta-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install the beta toolchain
         run: rustup toolchain install beta --profile minimal --component clippy
       - name: Install protoc
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
         with:
           tool: protoc
       - name: clippy (workspace, beta)

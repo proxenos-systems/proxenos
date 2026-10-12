@@ -158,6 +158,97 @@ pub fn relay_url_is_managed(raw: &str, suffixes: &[String]) -> bool {
         .unwrap_or(false)
 }
 
+/// A relay voucher's payload, decoded WITHOUT verification (byzantion/10.5a).
+/// The seat pins no issuer key, so it cannot verify one and does not pretend
+/// to: nothing read from this is authority. Its readers are the tier badge and
+/// [`CachedVoucher::of`].
+pub(crate) fn decode_voucher_payload(
+    token: &str,
+) -> Option<proxenos_mesh_cert::RelayVoucherPayload> {
+    use prost::Message as _;
+    let voucher = proxenos_mesh_cert::decode_token(token).ok()?;
+    proxenos_mesh_cert::RelayVoucherPayload::decode(voucher.payload.as_slice()).ok()
+}
+
+/// What a seat's cached relay voucher is to this mesh (R4b,
+/// `docs/future/0215`) — judged ONCE, by `MeshSupervisor::start` against the
+/// root bytes it pinned. Only [`Kept`](Self::Kept) rides the first bind; the
+/// daemon acts on the verdict ([`VoucherJudgment`]) and never judges again, so
+/// the credential presented and the cache file kept cannot disagree.
+///
+/// Decode-only, NOT verification: a forged token can claim any root and is
+/// judged `Kept`. That is safe because the verdict only ever NARROWS what a
+/// seat presents — it keeps a credential that cannot be for this mesh off the
+/// wire, and admits nothing; the relay stays the verifier.
+///
+/// The root match is byte equality, the exact join: agora seats a voucher in
+/// the slot keyed by `root_pub_hash` of the payload's root and resolves a
+/// seat's coordinator fetch by `root_pub_hash` of the seat's pinned root, so
+/// equal bytes are the one case in which the slot the voucher opens is the
+/// slot the fetch finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CachedVoucher {
+    /// No voucher is cached (an empty or whitespace-only token is none, as the
+    /// daemon's cache read and the attach treat it).
+    Absent,
+    /// It names the pinned root, and rides the first bind.
+    Kept,
+    /// It decodes and names another root (or none) — what a root switch that
+    /// kept the endpoint key leaves behind. Never presented.
+    OtherRoot,
+    /// It does not decode, so it claims no root. Never presented.
+    Undecodable,
+}
+
+impl CachedVoucher {
+    /// Judge the cached `token` against the pinned `root_pub_sec1`.
+    pub fn of(token: Option<&str>, root_pub_sec1: &[u8]) -> Self {
+        let Some(token) = token.map(str::trim).filter(|t| !t.is_empty()) else {
+            return Self::Absent;
+        };
+        match decode_voucher_payload(token) {
+            None => Self::Undecodable,
+            Some(payload) if payload.root_pub_sec1 == root_pub_sec1 => Self::Kept,
+            Some(_) => Self::OtherRoot,
+        }
+    }
+}
+
+/// What `MeshSupervisor::start` settled about the cached relay voucher, for the
+/// daemon's voucher refresh (R4b, `docs/future/0215`): ONE value from ONE
+/// supervisor (`MeshSupervisor::voucher_judgment`), so the root the refresh
+/// fetches for, the verdict and the token it judged never come from two
+/// places.
+#[derive(Clone, PartialEq, Eq)]
+pub struct VoucherJudgment {
+    /// The pinned root (SEC1) `start` read: the bytes the verdict was judged
+    /// against, and the root the refresh task fetches a voucher for.
+    pub root_pub_sec1: Vec<u8>,
+    /// The verdict on the cached voucher.
+    pub verdict: CachedVoucher,
+    /// The token judged, trimmed, kept ONLY for a verdict that is not
+    /// presented ([`OtherRoot`](CachedVoucher::OtherRoot),
+    /// [`Undecodable`](CachedVoucher::Undecodable)). The daemon removes the
+    /// cache file only while it still holds exactly this token — removal by
+    /// identity, not by a second judgment — so a cache rewritten since start
+    /// is never deleted on another file's verdict.
+    pub judged_token: Option<String>,
+}
+
+impl std::fmt::Debug for VoucherJudgment {
+    /// Redacts the token: it is a bearer credential, never log material.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoucherJudgment")
+            .field("root_pub_sec1", &proxenos_types::hex(&self.root_pub_sec1))
+            .field("verdict", &self.verdict)
+            .field(
+                "judged_token",
+                &self.judged_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
+}
+
 /// Parse configured relay URLs into the iroh relay posture. Relay names are
 /// configuration, never compiled in. `auth`'s token attaches per-URL to
 /// managed relays only (byzantion/10.5a).
@@ -263,5 +354,41 @@ mod tests {
             relay_mode(&["not a url".to_string()], RelayAuth::NONE),
             Err(MeshStartError::RelayUrl(_))
         ));
+    }
+
+    /// The verdict and the tier badge read one payload out of a token: both go
+    /// through `decode_voucher_payload`, which is exactly the public mesh-cert
+    /// decode (the `root_screen` binary judges through the public API).
+    #[test]
+    fn the_verdict_and_the_tier_badge_share_one_decoder() {
+        use prost::Message as _;
+        let root = proxenos_mesh_cert::MeshRoot::generate().root_public_sec1();
+        let minted = proxenos_mesh_cert::encode_token(
+            &proxenos_mesh_cert::mint_voucher(
+                &proxenos_mesh_cert::VoucherIssuerKey::generate(),
+                proxenos_mesh_cert::RelayVoucherPayload {
+                    format_version: 0, // stamped by mint
+                    root_pub_sec1: root.clone(),
+                    tier: proxenos_mesh_cert::VOUCHER_TIER_PAID,
+                    issued_at_unix: 1_000,
+                    expires_at_unix: 2_000,
+                    issuer_key_id: vec![], // stamped by mint
+                },
+            )
+            .unwrap(),
+        );
+        let decoded = decode_voucher_payload(&minted).expect("minted decodes");
+        assert_eq!(decoded.root_pub_sec1, root);
+        assert_eq!(
+            proxenos_mesh_cert::RelayVoucherPayload::decode(
+                proxenos_mesh_cert::decode_token(&minted)
+                    .unwrap()
+                    .payload
+                    .as_slice()
+            )
+            .unwrap(),
+            decoded
+        );
+        assert_eq!(CachedVoucher::of(Some(&minted), &root), CachedVoucher::Kept);
     }
 }

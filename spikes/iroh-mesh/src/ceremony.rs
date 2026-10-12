@@ -185,19 +185,42 @@ pub fn petname_error(petname: &str) -> Option<&'static str> {
 /// capability_hex)`; the same triple an `existing` compose row carries.
 pub type MemberRow = (String, String, String);
 
-/// Structural decode of an installed `SignedSnapshot` artifact for COMPOSE:
-/// `(epoch, members)`, members as [`MemberRow`]s in snapshot order.
+/// An installed snapshot, structurally decoded ([`installed_members`]).
+pub struct Installed {
+    pub epoch: u64,
+    /// Every cert, in snapshot order — revoked members INCLUDED (the
+    /// unfiltered view `dump_members` prints).
+    pub members: Vec<MemberRow>,
+    /// The snapshot's revocation list (empty when it carries none).
+    pub revoked: Vec<String>,
+    /// The root the snapshot CLAIMS to be signed by (`authority_key_sec1`) —
+    /// a claim for display, never a key source: `compose-request --new-root`
+    /// prints it as the root being LEFT.
+    pub authority_sec1: Vec<u8>,
+    pub format_version: u32,
+}
+
+/// Structural decode of an installed `SignedSnapshot` artifact for COMPOSE,
+/// members as [`MemberRow`]s in snapshot order.
 /// Deliberately VERIFICATION-FREE — the composer is untrusted by design
 /// (the phone's baseline diff is the gate; ADR 0030 approval surface), and
 /// a structural read handles both the v2 artifact the transition starts
 /// from (the strict v3 verifiers refuse it by name, correctly) and v3
 /// artifacts for every ceremony after.
-pub fn installed_members(snapshot_bytes: &[u8]) -> anyhow::Result<(u64, Vec<MemberRow>)> {
+pub fn installed_members(snapshot_bytes: &[u8]) -> anyhow::Result<Installed> {
     use prost::Message as _;
     let snap = proxenos_mesh_cert::SignedSnapshot::decode(snapshot_bytes)
         .map_err(|e| anyhow::anyhow!("installed snapshot does not decode: {e}"))?;
     let payload = proxenos_mesh_cert::SnapshotPayload::decode(snap.payload.as_slice())
         .map_err(|e| anyhow::anyhow!("installed snapshot payload does not decode: {e}"))?;
+    let revoked = match &payload.revocation {
+        Some(list) => {
+            proxenos_mesh_cert::RevocationPayload::decode(list.payload.as_slice())
+                .map_err(|e| anyhow::anyhow!("revocation payload does not decode: {e}"))?
+                .revoked_device_uuids
+        }
+        None => Vec::new(),
+    };
     let members = payload
         .certs
         .iter()
@@ -211,7 +234,13 @@ pub fn installed_members(snapshot_bytes: &[u8]) -> anyhow::Result<(u64, Vec<Memb
             ))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    Ok((payload.epoch, members))
+    Ok(Installed {
+        epoch: payload.epoch,
+        members,
+        revoked,
+        authority_sec1: payload.authority_key_sec1,
+        format_version: payload.format_version,
+    })
 }
 
 /// Resolve `--existing` selections against the installed set: every uuid
@@ -248,11 +277,18 @@ pub fn resolve_existing(
 /// re-enrollment; the phone's key-continuity rendering depends on exactly
 /// this), `proposed_petname` prefilled with its retiring `device_uuid` (the
 /// operator's muscle-memory name), bounded by [`petname_error`].
+///
+/// Members named in `revoked` are left OUT. The new-root genesis passes the
+/// snapshot's revocation list, so a revoked device is never re-enrolled
+/// under a new root by construction; `--transition` passes none (B4 §3's
+/// recorded disposition: its operator strips revoked rows by hand).
 pub fn transition_new_entries(
     installed: &[(String, String, String)],
+    revoked: &[String],
 ) -> anyhow::Result<Vec<(String, String, Option<String>)>> {
     installed
         .iter()
+        .filter(|(uuid, _, _)| !revoked.contains(uuid))
         .map(|(uuid, endpoint_hex, capability_hex)| {
             if let Some(reason) = petname_error(uuid) {
                 anyhow::bail!("retiring name {uuid:?} fails the petname bound: {reason}");
@@ -264,6 +300,127 @@ pub fn transition_new_entries(
             ))
         })
         .collect()
+}
+
+/// The phone's 16-hex root fingerprint: the first 8 bytes of SHA-256 over
+/// the SEC1 root public key (B4 runbook §2; the `shasum -a 256
+/// root-pub.sec1 | cut -c1-16` seat-side value). The full digest is the
+/// `root_pub_hash` a voucher slot and `comp add` key on.
+pub fn root_fingerprint(root_pub_sec1: &[u8]) -> String {
+    crate::snapshot::hex_encode(&proxenos_mesh_cert::root_pub_hash(root_pub_sec1)[..8])
+}
+
+/// One genesis member the rig signer allocated: `(endpoint_hex, new
+/// device_uuid, proposed_petname)` — the old→new join the re-root runbook
+/// builds from verified snapshots, keyed by endpoint id, never by petname.
+pub type Allocation = (String, String, Option<String>);
+
+/// The re-root rehearsal's stand-in for a FRESH phone signing a genesis
+/// request (`tools/reroot/rehearse-loopback.sh`): every `new` row becomes a
+/// member cert under `root` with a freshly allocated uuid, signed as epoch 1.
+/// It mirrors only the fresh-baseline refusals that decide the re-root's
+/// shape — `existing` must be empty (a fresh phone has no baseline) and
+/// `installed_epoch` must be below 1 (the `epochBehindFleet` floor, which is
+/// why `--transition` cannot start a new root) — plus `grants: none` (a
+/// grant names an existing seat). It is NOT the phone: no diff, no
+/// petname map, no replay ledger; the simulator suite proves the phone half.
+/// Dev-software custody only — the root key dies with the caller's process.
+pub fn rig_sign_genesis(
+    root: &proxenos_mesh_cert::MeshRoot,
+    request_bytes: &[u8],
+    now_unix: u64,
+    validity_secs: u64,
+) -> anyhow::Result<(proxenos_mesh_cert::SignedSnapshot, Vec<Allocation>)> {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        version: u64,
+        installed_epoch: u64,
+        existing: Vec<crate::m55::V4Existing>,
+        new: Vec<crate::m55::V4New>,
+        relays: Vec<crate::m55::V3Relay>,
+        grants: serde_json::Value,
+    }
+    let request: Request = serde_json::from_slice(request_bytes)?;
+    anyhow::ensure!(
+        request.version == 5,
+        "request version {} is not v5",
+        request.version
+    );
+    anyhow::ensure!(
+        request.existing.is_empty(),
+        "a fresh root has no baseline: {} existing member(s) cannot be carried",
+        request.existing.len()
+    );
+    anyhow::ensure!(
+        request.installed_epoch < 1,
+        "a fresh root signs epoch 1, which is not above installed_epoch {} \
+         (the phone's epochBehindFleet floor: compose with --new-root, not --transition)",
+        request.installed_epoch
+    );
+    anyhow::ensure!(
+        request.grants == serde_json::json!({"op": "none"}),
+        "a genesis carries no grants (a grant names an existing seat)"
+    );
+    anyhow::ensure!(
+        !request.new.is_empty(),
+        "a genesis needs at least one member"
+    );
+
+    let not_after_unix = now_unix.checked_add(validity_secs).ok_or_else(|| {
+        anyhow::anyhow!("now + validity ({now_unix} + {validity_secs}) overflows")
+    })?;
+    let mut certs = Vec::new();
+    let mut allocations: Vec<Allocation> = Vec::new();
+    for row in &request.new {
+        anyhow::ensure!(
+            !allocations
+                .iter()
+                .any(|(endpoint, _, _)| endpoint == &row.endpoint_id),
+            "endpoint {} appears twice in the request",
+            row.endpoint_id
+        );
+        let endpoint = crate::snapshot::hex_decode32(&row.endpoint_id).ok_or_else(|| {
+            anyhow::anyhow!("endpoint_id {:?} is not 32 hex bytes", row.endpoint_id)
+        })?;
+        let capability =
+            crate::snapshot::hex_decode32(&row.capability_pubkey).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "capability_pubkey {:?} is not 32 hex bytes",
+                    row.capability_pubkey
+                )
+            })?;
+        let mut uuid_bytes = [0u8; 16];
+        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut uuid_bytes);
+        let uuid = crate::m24::uuid_v4(uuid_bytes);
+        certs.push(root.mint(proxenos_mesh_cert::CertPayload {
+            endpoint_id: endpoint.to_vec(),
+            device_uuid: uuid.clone(),
+            user_id: "operator".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix,
+            format_version: 0,
+            capability_pubkey: capability.to_vec(),
+            transport_key_kind: 0,
+            not_before_unix: 0,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        })?);
+        allocations.push((row.endpoint_id.clone(), uuid, row.proposed_petname.clone()));
+    }
+    let relays = request
+        .relays
+        .iter()
+        .map(|r| proxenos_mesh_cert::RelayEntry {
+            name: r.name.clone(),
+            url: r.url.clone(),
+            roles: 0, // force-stamped by the builder
+            region: r.region.clone().unwrap_or_default(),
+        })
+        .collect::<Vec<_>>();
+    let snapshot = root.sign_snapshot_with_relays(1, &certs, &[], &relays)?;
+    Ok((snapshot, allocations))
 }
 
 #[cfg(test)]
@@ -518,10 +675,12 @@ mod tests {
             })
             .expect("mint");
         let snap = root.sign_snapshot(7, &[cert], &[]).expect("sign snapshot");
-        let (epoch, members) = installed_members(&snap.encode_to_vec()).unwrap();
-        assert_eq!(epoch, 7);
+        let installed = installed_members(&snap.encode_to_vec()).unwrap();
+        assert_eq!(installed.epoch, 7);
+        assert!(installed.revoked.is_empty());
+        assert_eq!(installed.authority_sec1, root.root_public_sec1());
         assert_eq!(
-            members,
+            installed.members,
             vec![(UUID_MAC.to_string(), "01".repeat(32), capability_hex)],
         );
     }
@@ -552,7 +711,7 @@ mod tests {
             ("mac".to_string(), "aa".repeat(32), "c1".repeat(32)),
             ("odin".to_string(), "bb".repeat(32), "c2".repeat(32)),
         ];
-        let new = transition_new_entries(&installed).unwrap();
+        let new = transition_new_entries(&installed, &[]).unwrap();
         assert_eq!(
             new,
             vec![
@@ -562,7 +721,7 @@ mod tests {
         );
         // A retiring name that fails the petname bound refuses the compose.
         let bad = vec![("od\u{200b}in".to_string(), "aa".repeat(32), "c1".repeat(32))];
-        assert!(transition_new_entries(&bad).is_err());
+        assert!(transition_new_entries(&bad, &[]).is_err());
     }
 
     // --- the petname bound (each arm its own test — splice targets) ---
@@ -596,5 +755,192 @@ mod tests {
         // default-ignorable (ZWSP) — the frozen rule's business, delegated.
         assert!(petname_error("odin\u{0007}").is_some());
         assert!(petname_error("od\u{200b}in").is_some());
+    }
+
+    // --- the re-root genesis (release-readiness R4) ---
+
+    /// A real installed snapshot of `n` members under `root` (prime-order
+    /// capability keys; distinct endpoints), at `epoch`.
+    fn installed_under(
+        root: &proxenos_mesh_cert::MeshRoot,
+        epoch: u64,
+        n: u8,
+        revoked: Option<&str>,
+    ) -> Vec<u8> {
+        use prost::Message as _;
+        let certs = (1..=n)
+            .map(|i| {
+                let capability = proxenos_mesh_cert::CapabilityKey::from_seed(&[i + 100; 32]);
+                root.mint(proxenos_mesh_cert::CertPayload {
+                    endpoint_id: [i; 32].to_vec(),
+                    device_uuid: format!("00000000-0000-4000-8000-0000000000{i:02x}"),
+                    user_id: "operator".to_string(),
+                    role: "member".to_string(),
+                    chain_depth: 1,
+                    allowed_routes: vec![],
+                    not_after_unix: 2_000_000_000,
+                    format_version: 0,
+                    capability_pubkey: capability.public_bytes().to_vec(),
+                    transport_key_kind: 0,
+                    not_before_unix: 0,
+                    key_provenance: 0,
+                    issuer_key_sec1: vec![],
+                })
+                .expect("mint")
+            })
+            .collect::<Vec<_>>();
+        root.sign_snapshot(epoch, &certs, revoked.as_slice())
+            .expect("sign snapshot")
+            .encode_to_vec()
+    }
+
+    #[test]
+    fn root_fingerprint_is_the_first_eight_sha256_bytes() {
+        // SHA-256("abc") = ba7816bf8f01cfea414140de5dae2223… — the
+        // `shasum -a 256 root-pub.sec1 | cut -c1-16` value, pinned.
+        assert_eq!(root_fingerprint(b"abc"), "ba7816bf8f01cfea");
+    }
+
+    #[test]
+    fn installed_snapshot_names_the_signing_root() {
+        let old = proxenos_mesh_cert::MeshRoot::generate();
+        let bytes = installed_under(&old, 29, 2, None);
+        assert_eq!(
+            installed_members(&bytes).unwrap().authority_sec1,
+            old.root_public_sec1()
+        );
+        assert!(installed_members(b"not a snapshot").is_err());
+    }
+
+    /// A revoked member is in the snapshot's certs (the unfiltered view) and
+    /// on its revocation list; the new-root roster leaves it out, so a
+    /// revoked device is never re-enrolled under a new root.
+    #[test]
+    fn the_new_root_roster_leaves_revoked_members_out() {
+        let old = proxenos_mesh_cert::MeshRoot::generate();
+        let revoked = "00000000-0000-4000-8000-000000000002".to_string();
+        let bytes = installed_under(&old, 29, 3, Some(revoked.as_str()));
+        let installed = installed_members(&bytes).unwrap();
+        assert_eq!(installed.members.len(), 3, "the certs still carry it");
+        assert_eq!(installed.revoked, vec![revoked.clone()]);
+        let roster = transition_new_entries(&installed.members, &installed.revoked).unwrap();
+        assert_eq!(roster.len(), 2);
+        assert!(
+            roster
+                .iter()
+                .all(|(_, _, petname)| petname.as_deref() != Some(revoked.as_str()))
+        );
+        // --transition keeps B4's recorded disposition: nothing filtered.
+        assert_eq!(
+            transition_new_entries(&installed.members, &[])
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+
+    /// The re-root's two halves on the software side: the `--new-root`
+    /// shape (the transition roster at installed_epoch 0) signs as a fresh
+    /// root's epoch 1 that the production verifier admits under the NEW
+    /// root only, with every key verbatim and every uuid fresh; the
+    /// `--transition` shape (installed_epoch 29) refuses at the floor.
+    #[test]
+    fn rig_genesis_re_roots_the_same_keys_under_fresh_uuids() {
+        use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
+        let old = proxenos_mesh_cert::MeshRoot::generate();
+        let installed_bytes = installed_under(&old, 29, 3, None);
+        let installed = installed_members(&installed_bytes).unwrap().members;
+        let roster = transition_new_entries(&installed, &[]).unwrap();
+        let none = crate::grants::GrantsBlock::None;
+        let genesis = ceremony_request_v5("id-g", &[], &none, 0, &roster, &[]);
+
+        let new = proxenos_mesh_cert::MeshRoot::generate();
+        let now = 1_900_000_000;
+        let (snapshot, allocations) =
+            rig_sign_genesis(&new, &serde_json::to_vec(&genesis).unwrap(), now, 86_400).unwrap();
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &new.root_public_sec1(),
+            now,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        assert_eq!(set.epoch(), 1);
+        assert_eq!(set.len(), 3);
+        assert!(
+            AuthorizedSet::from_snapshot(
+                &snapshot,
+                &old.root_public_sec1(),
+                now,
+                VerifierPolicy::AllowDevSoftware
+            )
+            .is_err(),
+            "the genesis must not verify under the root being left"
+        );
+        let members = installed_members(&prost::Message::encode_to_vec(&snapshot))
+            .unwrap()
+            .members;
+        for (old_uuid, endpoint, capability) in &installed {
+            let (new_uuid, _, new_cap) = members
+                .iter()
+                .find(|(_, e, _)| e == endpoint)
+                .expect("every endpoint carried");
+            assert_eq!(new_cap, capability, "capability key verbatim");
+            assert_ne!(new_uuid, old_uuid, "a fresh root allocates a fresh uuid");
+            assert!(allocations.iter().any(|(e, u, p)| e == endpoint
+                && u == new_uuid
+                && p.as_deref() == Some(old_uuid.as_str())));
+        }
+
+        let transition = ceremony_request_v5("id-t", &[], &none, 29, &roster, &[]);
+        let err = rig_sign_genesis(&new, &serde_json::to_vec(&transition).unwrap(), now, 86_400)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("installed_epoch 29"), "{err}");
+    }
+
+    #[test]
+    fn rig_genesis_refuses_existing_members_and_grants() {
+        let root = proxenos_mesh_cert::MeshRoot::generate();
+        let roster = vec![(
+            "01".repeat(32),
+            crate::snapshot::hex_encode(
+                &proxenos_mesh_cert::CapabilityKey::from_seed(&[7; 32]).public_bytes(),
+            ),
+            None,
+        )];
+        let carried = vec![(UUID_MAC.to_string(), "02".repeat(32), "c2".repeat(32))];
+        let none = crate::grants::GrantsBlock::None;
+        let with_existing = ceremony_request_v5("id-e", &carried, &none, 0, &roster, &[]);
+        let err = rig_sign_genesis(&root, &serde_json::to_vec(&with_existing).unwrap(), 0, 60)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no baseline"), "{err}");
+
+        let replace = crate::grants::GrantsBlock::Replace {
+            installed_seq: 0,
+            refresh_interval_secs: None,
+            records: vec![],
+        };
+        let with_grants = ceremony_request_v5("id-r", &[], &replace, 0, &roster, &[]);
+        let err = rig_sign_genesis(&root, &serde_json::to_vec(&with_grants).unwrap(), 0, 60)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no grants"), "{err}");
+
+        // The validity arithmetic is checked: an overflow refuses, never wraps.
+        let genesis = ceremony_request_v5("id-o", &[], &none, 0, &roster, &[]);
+        let err = rig_sign_genesis(&root, &serde_json::to_vec(&genesis).unwrap(), u64::MAX, 60)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("overflows"), "{err}");
+
+        // One endpoint twice is one seat enrolled twice: refused.
+        let twice = vec![roster[0].clone(), roster[0].clone()];
+        let doubled = ceremony_request_v5("id-d", &[], &none, 0, &twice, &[]);
+        let err = rig_sign_genesis(&root, &serde_json::to_vec(&doubled).unwrap(), 0, 60)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("appears twice"), "{err}");
     }
 }

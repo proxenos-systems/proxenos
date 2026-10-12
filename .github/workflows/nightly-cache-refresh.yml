@@ -105,7 +105,7 @@ jobs:
       # Same trap as ci.yml's checkouts: the runner's _work checkout is shared
       # with the linux job, whose warm in-tree target/ a default clean's -x
       # would delete.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           clean: ${{ runner.environment == 'github-hosted' }}
       - name: Reset tree, preserving ignored build caches (self-hosted)
@@ -155,7 +155,7 @@ jobs:
     # Cold gate ~25 min + mesh lanes + the real base-image build; ~2x headroom.
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           clean: ${{ runner.environment == 'github-hosted' }}
       - name: Wipe the build caches (deliberate full clean)

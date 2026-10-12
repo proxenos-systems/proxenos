@@ -547,7 +547,9 @@ ends it.
   - the root's custody class (`key_provenance`);
   - the device's keys (its endpoint id and capability key);
   - the device ID (UUID);
-  - `not_after`, which shows when the cert was last signed (plus 30 days).
+  - `not_after`, which shows when the cert was last signed (plus the signer's
+    validity: 30 days, 90 from a phone build carrying `future/0130`'s
+    2026-10-11 change).
 
   The token carries the WHOLE cert, so a future multi-seat `user_id` or a
   non-empty `allowed_routes` would reach free relays too. Rule 12 and the
@@ -794,7 +796,7 @@ The base is S2's round-1 copy (M8), corrected by rounds 2 and 3.
   used to be in your mesh, can see when it connects to and leaves a free
   relay."
 - **Revocation:** "A device you remove keeps using free relays until its
-  certificate expires (currently 30 days), and meanwhile it can use your
+  certificate expires (currently 90 days), and meanwhile it can use your
   mesh's free allowance. It could also get your mesh blocked."
 - **Delete:** "After you delete this mesh's free registration, this phone can't
   register a free mesh again until <cooldown> has passed."
@@ -995,8 +997,9 @@ S2's proposed fix.
     pruning is done by the on-box authoring CLI.
 - **#19, a relay-side cap on `not_after`** (`future/0130`).
   - Fix: the free relay refuses a cert with `not_after > now + 31d`, which
-    makes today's 30-day validity a structural bound rather than Root's
-    habit; or resolve 0130 first.
+    makes today's validity a structural bound rather than Root's habit; or
+    resolve 0130 first. (Since 2026-10-11 the signer mints 90-day certs, so
+    a 31-day cap would refuse every new cert: the cap must be re-sized.)
 
 **The residual risks**
 - **a. No cross-mesh isolation at the relay.**
@@ -1036,7 +1039,8 @@ S2's proposed fix.
   - Who keeps access: a removed device, an older cert of a current device, or
     a thief of a seat's transport key.
   - For how long: until that cert's `not_after`. Today's ceremony mints certs
-    for 30 days, and no verifier caps it (`future/0130`; open finding #19).
+    for 90 days (30 before 2026-10-11), and no verifier caps it
+    (`future/0130`; open finding #19).
   - What they can do meanwhile: use the mesh's free allowance, and possibly
     get the mesh blocked.
   - Confidentiality stays at the seats.

@@ -69,7 +69,7 @@ jobs:
         # dispatch naming one target runs that one.
         target: ${{ fromJSON((github.event_name == 'schedule' || inputs.target == 'all') && '["framing","tbs","session_bind"]' || format('["{0}"]', inputs.target)) }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
         # So rust-cache's toolchain fingerprint is deterministic; the fuzz
         # build itself runs under the nightly below.
@@ -87,7 +87,7 @@ jobs:
           rustup run "$nightly" rustc -vV
           echo "nightly=$nightly" >>"$GITHUB_OUTPUT"
           echo "cargo_fuzz=$cargo_fuzz" >>"$GITHUB_OUTPUT"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         # Keyed on both pins (ci.yml's `fuzz` job reasoning): a cargo-fuzz
         # bump misses the cache, and the install checks the version.
         with:
@@ -104,7 +104,7 @@ jobs:
         # Uploaded whenever the directory is non-empty, red run or not (a
         # -timeout hang lands here too); ignored when libFuzzer wrote nothing.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fuzz-artifacts-${{ matrix.target }}-${{ github.run_id }}
           path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
