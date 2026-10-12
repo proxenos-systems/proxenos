@@ -22,13 +22,36 @@
 #      were not touched" proven by diff rather than asserted in a commit
 #      message. (The count is interpolated from the array at run time; it has
 #      drifted in prose three times, so it is never written out here.)
+#   4. the entitlement origin is ONE immutable constant PER RING: a single
+#      `#if PROXENOS_RING_BETA / #else / #endif` block holding one declaration
+#      per arm, each arm's literal equal to a pinned origin, `baseURL` exactly
+#      their immutable alias, no other URL construction in the file, no
+#      runtime configuration source in any file that names the client, and
+#      the flag set by the app target's Beta configuration alone (which
+#      carries the beta bundle id);
+#   5. the product ids are pinned per ring the same way, and agree with each
+#      ring's compose file and with Proxenos.storekit.
 #
-# HONEST LIMIT: CI does not run this (CI's `ios` lane runs the app's tests, not
-# this tripwire). It is runbook-invoked, and its output belongs in the commit
-# body of any change to ios/. It is a tripwire for accidental widening, not a
-# sandbox.
+# Checks 4 and 5 are proven to still FAIL on injected violations by
+# ios/tools/test-assert-bounded-egress.sh (the P23 rule: an edit to a check is
+# not trusted until it is shown to fire).
+#
+# HONEST LIMIT: CI does not run this script on the real tree (check 3 needs a
+# merge base, and a shallow checkout has none); CI's `agent-hooks` job runs the
+# harness above, on fixture repos. The real-tree run is runbook-invoked, and its
+# output belongs in the commit body of any change to ios/. It is a tripwire for
+# accidental widening, not a sandbox: checks 4 and 5 grep for the SHAPE of an
+# honest client (one origin per ring, one request site, one session call that
+# refuses redirects, the flag in one place), and Swift can spell a deliberate evasion more ways than
+# a grep can list. Resisting a deliberate evasion is the reviewer's job on
+# any change to EntitlementClient.swift, Subscription.swift or the pbxproj —
+# including a runtime read routed through a helper in a file that never
+# names the client, which no grep here can see.
 #
 # Usage: ios/tools/assert-bounded-egress.sh [base-ref]     (default: main)
+#   The base ref is the FIRST ARGUMENT, never an environment variable: a
+#   sub-PR into an integration branch passes that branch (for example
+#   origin/release-readiness/beta), or check 3 compares against main.
 
 set -euo pipefail
 
@@ -211,27 +234,301 @@ else
   fi
 fi
 
-# --- 4. the origin is a single IMMUTABLE constant ---------------------------
+# --- 4. the origin: one IMMUTABLE constant per ring ------------------------
 # Checks 1-3 leave "one origin" a convention: a `var` holding it satisfies
 # "one network-bearing file" while still letting any caller point the client
 # elsewhere. Assert the declaration SHAPE, not just the file count.
-origin_decls="$(grep -cE '^[[:space:]]*static let defaultBaseURL' "$APP_DIR/$EXPECTED_CLIENT" || true)"
-mutable_origin="$(grep -nE '^[[:space:]]*var[[:space:]]+baseURL' "$APP_DIR/$EXPECTED_CLIENT" || true)"
-https_literals="$(grep -oE '"https://[^"]+"' "$APP_DIR/$EXPECTED_CLIENT" | sort -u | grep -c . || true)"
+#
+# Rings are separate BUILDS, never a toggle (release-readiness R1,
+# docs/future/0057): the `Beta` configuration sets PROXENOS_RING_BETA, and
+# the one network-bearing file holds both literals in ONE
+# `#if PROXENOS_RING_BETA / #else / #endif` block. This check was widened
+# from "exactly one literal" to that shape, which is the change class that
+# produced audit finding P23 (an assert adjusted until it could no longer
+# fire) — so every clause below is proven to still FAIL on an injected
+# violation by ios/tools/test-assert-bounded-egress.sh, which CI runs.
+# Pinned here, not read from the tree: a check that learned its expected
+# origins from the file it checks would accept any origin.
+ORIGIN_PROD="https://entitlement.proxenos.systems"
+ORIGIN_BETA="https://entitlement.beta.proxenos.systems"
+RING_FLAG="PROXENOS_RING_BETA"
+RING_DIRECTIVES="#if $RING_FLAG|#else|#endif"
+# The one pbxproj line allowed to name the ring, in the app target's Beta
+# configuration only.
+BETA_FLAG_LINE="SWIFT_ACTIVE_COMPILATION_CONDITIONS = \"$RING_FLAG \$(inherited)\";"
+# Every way a Swift file reads runtime configuration. Any of them in the
+# network-bearing file would let an origin arrive from outside the build.
+RUNTIME_SOURCES='Bundle|[Ii]nfoDictionary|ProcessInfo|UserDefaults|getenv'
 
-if [ "$origin_decls" -eq 1 ] && [ -z "$mutable_origin" ] && [ "$https_literals" -eq 1 ]; then
-  pass "the entitlement origin is one immutable build constant"
-else
-  bad "the entitlement origin is not a single immutable constant"
-  [ "$origin_decls" -eq 1 ] || note "expected one 'static let defaultBaseURL', found $origin_decls"
-  [ -z "$mutable_origin" ] || note "origin is mutable: $mutable_origin"
-  [ "$https_literals" -eq 1 ] || note "expected one https:// literal, found $https_literals"
+# One record per line: `D <directive>` for every compilation directive in
+# $1, and `<region> <line>` for every line matching the awk pattern $2, where
+# region is 0 before the ring block, 1 in its #if arm, 2 in its #else arm and
+# 3 after it. The regions mean something only when the directives are
+# exactly RING_DIRECTIVES, which each caller asserts first.
+ring_scan() {
+  awk -v pat="$2" -v ifline="#if $RING_FLAG" '
+    { t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t) }
+    t ~ /^#(if|elseif|else|endif)([^A-Za-z0-9_]|$)/ {
+      print "D " t
+      if (t == ifline && r == 0) r = 1
+      else if (t == "#else" && r == 1) r = 2
+      else if (t == "#endif" && r == 2) r = 3
+      next
+    }
+    $0 ~ pat { print r + 0, $0 }
+  ' "$1"
+}
+
+# The directive sequence as one `|`-joined string, for comparing against
+# RING_DIRECTIVES.
+directives_of() { printf '%s\n' "$1" | sed -n 's/^D //p' | paste -sd'|' -; }
+
+# A whitespace/comma list as one sorted, space-joined line.
+as_set() { printf '%s\n' "$1" | tr ', ' '\n\n' | sed '/^$/d' | sort -u | paste -sd' ' -; }
+
+client="$APP_DIR/$EXPECTED_CLIENT"
+why4=""
+reason4() { why4="${why4}$*"$'\n'; }
+
+origin_scan="$(ring_scan "$client" '(let|var)[ \t]+defaultBaseURL' 2>/dev/null || true)"
+origin_directives="$(directives_of "$origin_scan")"
+[ "$origin_directives" = "$RING_DIRECTIVES" ] \
+  || reason4 "compilation directives in $EXPECTED_CLIENT are not exactly '#if $RING_FLAG / #else / #endif' (found: ${origin_directives:-none})"
+
+origin_decls="$(printf '%s\n' "$origin_scan" | grep -v '^D ' | grep . || true)"
+decl_shape='^[0-3] [[:space:]]*static let defaultBaseURL = URL\(string: "[^"]*"\)!$'
+bad_shape="$(printf '%s\n' "$origin_decls" | grep . | grep -vE "$decl_shape" || true)"
+[ -z "$bad_shape" ] \
+  || reason4 "a defaultBaseURL declaration is not of the shape 'static let defaultBaseURL = URL(string: \"…\")!': $(printf '%s' "$bad_shape" | head -1 | cut -c3-)"
+arm_if="$(printf '%s\n' "$origin_decls" | grep -c '^1 ' || true)"
+arm_else="$(printf '%s\n' "$origin_decls" | grep -c '^2 ' || true)"
+outside="$(printf '%s\n' "$origin_decls" | grep -cE '^[03] ' || true)"
+[ "$outside" -eq 0 ] || reason4 "$outside defaultBaseURL declaration(s) outside the ring block"
+[ "$arm_if" -eq 1 ] && [ "$arm_else" -eq 1 ] \
+  || reason4 "expected one defaultBaseURL declaration per arm; the #if arm has $arm_if, the #else arm $arm_else"
+
+arm_origin() { printf '%s\n' "$origin_decls" | grep "^$1 " | head -1 | grep -oE '"[^"]*"' | head -1 | tr -d '"' || true; }
+beta_origin="$(arm_origin 1)"
+prod_origin="$(arm_origin 2)"
+[ "$beta_origin" = "$ORIGIN_BETA" ] \
+  || reason4 "the $RING_FLAG arm's origin is '${beta_origin:-none}', expected the pinned beta origin $ORIGIN_BETA"
+[ "$prod_origin" = "$ORIGIN_PROD" ] \
+  || reason4 "the #else arm's origin is '${prod_origin:-none}', expected the pinned production origin $ORIGIN_PROD"
+
+# Every quoted literal carrying a scheme, comments included: the two arms'
+# declarations are the only places a URL may be spelled in this file.
+url_literals="$(grep -oE '"[^"]*://[^"]*"' "$client" 2>/dev/null | grep -c . || true)"
+[ "$url_literals" -eq 2 ] \
+  || reason4 "expected exactly 2 quoted URL literals in $EXPECTED_CLIENT (one per arm), found $url_literals"
+
+# The constants above are only half the property: requests are sent to
+# `baseURL`, so it must be exactly the immutable alias of them. Any other
+# spelling — a default from another type, no default (a caller supplies
+# it), `var` under any modifier — would let the origin come from outside
+# the ring block while every clause above still holds.
+base_decls="$(grep -nE '(^|[^A-Za-z0-9_])(let|var)[[:space:]]+baseURL([^A-Za-z0-9_]|$)' "$client" || true)"
+if [ "$(printf '%s\n' "$base_decls" | grep -c . || true)" -ne 1 ] \
+  || ! printf '%s\n' "$base_decls" | grep -qE '^[0-9]+:[[:space:]]*let baseURL: URL = EntitlementClient\.defaultBaseURL$'; then
+  reason4 "baseURL is not exactly 'let baseURL: URL = EntitlementClient.defaultBaseURL' (found: $(printf '%s' "$base_decls" | paste -sd';' - | cut -c1-160))"
 fi
 
-# Informational: the ONE origin the app may reach, echoed so a reviewer sees
-# the constant rather than trusting that it is still a constant.
-origin="$(grep -oE 'https://[a-zA-Z0-9.-]+' "$APP_DIR/$EXPECTED_CLIENT" | head -1 || true)"
-printf '\nentitlement origin: %s\n' "${origin:-<none found>}"
+# A URL can be assembled without a literal holding "://" ("https:" +
+# "//…", URLComponents), so the file may construct a URL only on the two
+# declaration lines.
+url_builds="$(grep -nE 'URL\(|URL\.init|\.init\(|URLComponents|NSURL|\.url[[:space:]]*=' "$client" | grep -vE '^[0-9]+:[[:space:]]*static let defaultBaseURL = URL\(string: "[^"]*"\)!$' || true)"
+[ -z "$url_builds" ] \
+  || reason4 "URL construction outside the ring block's declarations: $(printf '%s' "$url_builds" | head -1)"
+
+# And where the request GOES: the client builds exactly one request, from
+# baseURL, and hands it to exactly one session call. Without this, line
+# `URLRequest(url: Mirror.url…)` with a third origin in a file that never
+# names the client satisfies every clause above. Comment lines are skipped;
+# a comment cannot carry code.
+client_code="$(grep -nvE '^[[:space:]]*//' "$client" || true)"
+request_sites="$(printf '%s\n' "$client_code" | grep -E 'URLRequest\(' || true)"
+[ "$(printf '%s\n' "$request_sites" | grep -c . || true)" -eq 1 ] \
+  && printf '%s\n' "$request_sites" | grep -qE '^[0-9]+:[[:space:]]*var request = URLRequest\(url: baseURL\.appendingPathComponent\(path\)\)$' \
+  || reason4 "the request is not built exactly once as 'URLRequest(url: baseURL.appendingPathComponent(path))' (found: $(printf '%s' "$request_sites" | paste -sd';' - | cut -c1-160))"
+# The session is a seam for the tests' stubs; what makes it harmless is that
+# the one call carries RefuseRedirects as its task delegate, and that
+# delegate refuses every redirect. URLSession otherwise follows a 3xx to any
+# host, and a 307/308 re-sends the subscribe body there. So the lines naming
+# the session are pinned as a SET, exactly these four, each once.
+SESSION_LINES='var session: URLSession = .shared
+return try await session.data(for: request, delegate: RefuseRedirects())
+nonisolated final class RefuseRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }'
+session_sites="$(printf '%s\n' "$client_code" | grep -E 'URLSession|\.shared|session' | sed -E 's/^[0-9]+:[[:space:]]*//; s/[[:space:]]+$//' | sort || true)"
+[ "$session_sites" = "$(printf '%s\n' "$SESSION_LINES" | sort)" ] \
+  || reason4 "the session is not used exactly as pinned (the shared-session seam, one call carrying RefuseRedirects, the delegate refusing every redirect); found: $(printf '%s' "$session_sites" | paste -sd';' - | cut -c1-200)"
+
+# The runtime-configuration ban covers every app file that names the
+# client: one that builds or configures it is as able to feed it an origin.
+# It reads CODE only — `//` and `///` lines, trailing `//` comments on lines
+# with no string literal before them, and `/* … */` blocks are stripped —
+# so a doc line saying "never read from Bundle.main" cannot trip it, and
+# nobody is tempted to loosen the pattern to quiet one.
+# LIMIT: a read through a helper in a file that never names the client is
+# out of a grep's reach (the client would only see the helper's value);
+# that is the reviewer's, per the header.
+swift_code() {
+  awk '{
+    line = $0
+    if (inblock) { i = index(line, "*/"); if (!i) next; line = substr(line, i + 2); inblock = 0 }
+    while ((i = index(line, "/*"))) {
+      rest = substr(line, i + 2); j = index(rest, "*/")
+      if (j) line = substr(line, 1, i - 1) substr(rest, j + 2)
+      else { line = substr(line, 1, i - 1); inblock = 1; break }
+    }
+    t = line; sub(/^[ \t]+/, "", t)
+    if (substr(t, 1, 2) == "//") next
+    k = index(line, "//")
+    if (k && !index(substr(line, 1, k), "\"")) line = substr(line, 1, k - 1)
+    print FNR ":" line
+  }' "$1"
+}
+runtime_reads="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' -exec grep -l 'EntitlementClient' {} + 2>/dev/null \
+  | while read -r f; do swift_code "$f" | grep -E "$RUNTIME_SOURCES" | sed "s|^|$(basename "$f"):|"; done || true)"
+[ -z "$runtime_reads" ] \
+  || reason4 "a runtime configuration source in a file that names $EXPECTED_CLIENT: $(printf '%s' "$runtime_reads" | head -1)"
+
+# The build side. The flag must be set by the app target's Beta
+# configuration and nowhere else, and that configuration must carry the beta
+# bundle id while Debug and Release carry production's. One awk pass over
+# the pbxproj: the app target's configuration ids come from its
+# XCConfigurationList, and every flag or bundle-id line is attributed to the
+# XCBuildConfiguration block it sits in.
+pbx_scan="$(awk -v exact="$BETA_FLAG_LINE" '
+  /\/\* Build configuration list for PBXNativeTarget "ProxenosRoot" \*\/ = \{/ { inlist = 1; next }
+  inlist && /^[ \t]*\};/ { inlist = 0; next }
+  inlist && /^[ \t]*[0-9A-F]+ \/\* [A-Za-z]+ \*\/,/ { print "APP", $1, $3; next }
+  /^[ \t]*[0-9A-F]+ \/\* [A-Za-z]+ \*\/ = \{$/ { cur = $1; next }
+  /^[ \t]*\};/ { cur = ""; next }
+  # A compilation-condition value, one line or an array over continuation
+  # lines: any `$` but `$(inherited)` is a reference that could spell the
+  # flag (`$(RING)`, `${RING}`).
+  /^[ \t]*"?(SWIFT_ACTIVE_COMPILATION_CONDITIONS|OTHER_SWIFT_FLAGS)/ { cc = 1 }
+  cc {
+    v = $0; gsub(/\$\(inherited\)/, "", v)
+    if (index(v, "$")) print "INDIRECT", NR ":" $0
+    if ($0 ~ /;[ \t]*$/) cc = 0
+  }
+  # Every line naming the ring family. Only the exact BETA_FLAG_LINE SETS
+  # it: GCC_PREPROCESSOR_DEFINITIONS, an [sdk=…] variant, an array element
+  # or a misspelling mentions it without setting it for the device build.
+  index($0, "PROXENOS_RING_") {
+    t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+    print "FLAG", (cur == "" ? "-" : cur), (t == exact ? 1 : 0)
+  }
+  /PRODUCT_BUNDLE_IDENTIFIER = / { v = $0; sub(/.*= /, "", v); sub(/;.*/, "", v); print "BID", cur, v }
+' "$PBXPROJ" 2>/dev/null || true)"
+app_config() { printf '%s\n' "$pbx_scan" | awk -v n="$1" '$1 == "APP" && $3 == n { print $2 }'; }
+config_bid() { printf '%s\n' "$pbx_scan" | awk -v id="$1" '$1 == "BID" && $2 == id { print $3 }'; }
+app_beta="$(app_config Beta)"
+app_release="$(app_config Release)"
+app_debug="$(app_config Debug)"
+if [ -z "$app_beta" ] || [ -z "$app_release" ] || [ -z "$app_debug" ]; then
+  reason4 "the app target's Debug, Release and Beta configurations were not all found in $PBXPROJ"
+fi
+flag_sets="$(printf '%s\n' "$pbx_scan" | awk '$1 == "FLAG" && $3 == 1 { print $2 }')"
+flag_mentions="$(printf '%s\n' "$pbx_scan" | awk '$1 == "FLAG" && $3 == 0 { print $2 }')"
+if [ -n "$app_beta" ] && [ "$(printf '%s\n' "$flag_sets" | grep -cx "$app_beta" || true)" -ne 1 ]; then
+  reason4 "the app target's Beta configuration does not set $RING_FLAG (exactly: $BETA_FLAG_LINE)"
+fi
+stray_flags="$(printf '%s\n' "$flag_sets" | grep . | grep -vx "${app_beta:-none}" || true)"
+[ -z "$stray_flags$flag_mentions" ] \
+  || reason4 "$RING_FLAG appears outside the app target's Beta configuration, or there on a line that does not set it (pbxproj block(s): $(printf '%s %s' "$stray_flags" "$flag_mentions" | tr '\n' ' '))"
+# Settings the scan above cannot see through: a per-SDK variant of the
+# key (a device build can drop the flag the simulator build keeps), a
+# build-setting reference that spells the flag indirectly, and an
+# xcconfig layered under a configuration from anywhere on disk.
+conditional_keys="$(grep -nE '"?SWIFT_ACTIVE_COMPILATION_CONDITIONS\[' "$PBXPROJ" || true)"
+[ -z "$conditional_keys" ] \
+  || reason4 "a conditional SWIFT_ACTIVE_COMPILATION_CONDITIONS[…] variant: $(printf '%s' "$conditional_keys" | head -1)"
+indirect_flags="$(printf '%s\n' "$pbx_scan" | sed -n 's/^INDIRECT //p')"
+[ -z "$indirect_flags" ] \
+  || reason4 "a build-setting reference in a compilation-condition value (only \$(inherited) is allowed): $(printf '%s' "$indirect_flags" | head -1)"
+base_configs="$(grep -n 'baseConfigurationReference' "$PBXPROJ" || true)"
+[ -z "$base_configs" ] \
+  || reason4 "a baseConfigurationReference (an xcconfig the flag scan does not read): $(printf '%s' "$base_configs" | head -1)"
+[ -z "$app_beta" ] || [ "$(config_bid "$app_beta")" = "systems.proxenos.ProxenosRoot.beta" ] \
+  || reason4 "the Beta configuration's bundle id is '$(config_bid "$app_beta")', expected systems.proxenos.ProxenosRoot.beta"
+for c in "$app_release" "$app_debug"; do
+  [ -z "$c" ] || [ "$(config_bid "$c")" = "systems.proxenos.ProxenosRoot" ] \
+    || reason4 "configuration $c's bundle id is '$(config_bid "$c")', expected systems.proxenos.ProxenosRoot"
+done
+
+if [ -z "$why4" ]; then
+  pass "the entitlement origin is one immutable constant per ring; $RING_FLAG is set only by the app target's Beta configuration"
+else
+  bad "the entitlement origin is not one immutable constant per ring"
+  printf '%s' "$why4" | while read -r m; do [ -n "$m" ] && note "$m"; done
+fi
+
+# --- 5. the product ids are pinned per ring --------------------------------
+# A product id is matched exactly by entitlementd, so the app's ids, the
+# local StoreKit configuration and each ring's compose file must agree; a
+# beta id compiled into a production build (or the reverse) binds purchases
+# to the wrong ring. Same ring block as check 4, in Subscription.swift.
+# compose.beta.yaml is the beta ring's own deployment (R3): absent is a
+# FAIL, never a skip.
+PRODUCTS_PROD="systems.proxenos.relay.yearly"
+PRODUCTS_BETA="systems.proxenos.beta.relay.yearly"
+SUBSCRIPTION="$APP_DIR/Subscription.swift"
+STOREKIT="$APP_DIR/Proxenos.storekit"
+COMPOSE_PROD="ee/crates/proxenos-entitlementd/compose.yaml"
+COMPOSE_BETA="ee/crates/proxenos-entitlementd/compose.beta.yaml"
+why5=""
+reason5() { why5="${why5}$*"$'\n'; }
+
+product_scan="$(ring_scan "$SUBSCRIPTION" '(let|var)[ \t]+productIDs|"systems[.]proxenos[.]' 2>/dev/null || true)"
+product_directives="$(directives_of "$product_scan")"
+[ "$product_directives" = "$RING_DIRECTIVES" ] \
+  || reason5 "compilation directives in Subscription.swift are not exactly '#if $RING_FLAG / #else / #endif' (found: ${product_directives:-none})"
+product_decls="$(printf '%s\n' "$product_scan" | grep -E '^[0-3] .*(let|var)[[:space:]]+productIDs' || true)"
+[ "$(printf '%s\n' "$product_decls" | grep -cE '^[12] [[:space:]]*static let productIDs = \[' || true)" -eq 2 ] \
+  && [ "$(printf '%s\n' "$product_decls" | grep -c . || true)" -eq 2 ] \
+  && [ "$(printf '%s\n' "$product_decls" | cut -c1 | sort -u | paste -sd' ' -)" = "1 2" ] \
+  || reason5 "expected one 'static let productIDs = [' per arm and none elsewhere"
+arm_products() { as_set "$(printf '%s\n' "$product_scan" | grep "^$1 " | grep -oE '"systems[.]proxenos[.][^"]*"' | tr -d '"' || true)"; }
+[ -z "$(arm_products 0)$(arm_products 3)" ] \
+  || reason5 "a product id literal outside the ring block: $(arm_products 0) $(arm_products 3)"
+[ "$(arm_products 1)" = "$PRODUCTS_BETA" ] \
+  || reason5 "the $RING_FLAG arm's product ids are '$(arm_products 1)', expected the pinned beta list '$PRODUCTS_BETA'"
+[ "$(arm_products 2)" = "$PRODUCTS_PROD" ] \
+  || reason5 "the #else arm's product ids are '$(arm_products 2)', expected the pinned production list '$PRODUCTS_PROD'"
+
+# A product id compiled anywhere else (a SwiftUI ProductView(id:), a second
+# Product.products(for:)) escapes the ring block. The one other
+# `systems.proxenos.` literal the app holds is the keychain service name.
+stray_ids="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' ! -name Subscription.swift -exec grep -noE '"systems[.]proxenos[.][^"]*"' {} + 2>/dev/null \
+  | grep -v ':"systems.proxenos.ProxenosRoot"$' || true)"
+[ -z "$stray_ids" ] \
+  || reason5 "a systems.proxenos. literal outside Subscription.swift that is not the keychain service name: $(printf '%s' "$stray_ids" | head -1)"
+
+compose_products() {
+  [ -f "$1" ] || { printf '<absent>'; return; }
+  as_set "$(grep -E '^[[:space:]]*PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS:' "$1" | sed 's/^[^:]*:[[:space:]]*//' | tr -d '"' || true)"
+}
+[ "$(compose_products "$COMPOSE_PROD")" = "$PRODUCTS_PROD" ] \
+  || reason5 "compose.yaml's product ids are '$(compose_products "$COMPOSE_PROD")', expected '$PRODUCTS_PROD'"
+[ "$(compose_products "$COMPOSE_BETA")" = "$PRODUCTS_BETA" ] \
+  || reason5 "compose.beta.yaml's product ids are '$(compose_products "$COMPOSE_BETA")', expected '$PRODUCTS_BETA'"
+storekit_products="$(as_set "$(grep -oE '"productID"[[:space:]]*:[[:space:]]*"[^"]*"' "$STOREKIT" 2>/dev/null | sed 's/.*:[[:space:]]*//' | tr -d '"' || true)")"
+[ "$storekit_products" = "$PRODUCTS_PROD" ] \
+  || reason5 "Proxenos.storekit's product ids are '$storekit_products', expected '$PRODUCTS_PROD'"
+
+if [ -z "$why5" ]; then
+  pass "the product ids are pinned per ring and match both compose files and Proxenos.storekit"
+else
+  bad "the product ids are not pinned per ring"
+  printf '%s' "$why5" | while read -r m; do [ -n "$m" ] && note "$m"; done
+fi
+
+# Informational: the ONE origin each build may reach, echoed so a reviewer
+# sees the constants rather than trusting that they are still constants.
+printf '\nentitlement origin, production build: %s\n' "${prod_origin:-<none found>}"
+printf 'entitlement origin, Beta build:       %s\n' "${beta_origin:-<none found>}"
 printf 'StoreKit is the second origin — OS-mediated, no app-level socket.\n'
 
 exit "$fail"

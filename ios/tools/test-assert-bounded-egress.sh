@@ -1,0 +1,317 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# The mutation harness for ios/tools/assert-bounded-egress.sh checks 4 and 5
+# (release-readiness R1).
+#
+# Check 4 was widened from "exactly one origin literal" to "one literal per
+# ring, chosen at compile time", which is the change class behind audit
+# finding P23: an assert adjusted until it quietly stopped being able to fire
+# (docs/future/0057). The script's PASS lines are quoted in commit bodies as
+# evidence, so this harness proves the other direction on every run: each
+# injected violation must make the script exit non-zero AND print the target
+# check's FAIL line AND the reason note naming that violation. A mutation that
+# fails for some other reason proves nothing about the clause it targets.
+#
+# Each case is a throwaway git repository (the tracked files the checks read,
+# taken from the working tree, committed as `main`) in which the FULL script
+# runs against `main`. Check 3 then passes trivially, so no check selector or
+# root override exists to be abused against the real tree; the cost is that
+# this harness says nothing about check 3, which the real-tree run in each
+# commit body covers.
+#
+# Then M0, the instrument's own proof: against a copy of the script whose
+# check 4 (then check 5) can only PASS, EVERY case targeting that check must
+# be reported missed.
+#
+# Usage: ios/tools/test-assert-bounded-egress.sh [--script PATH [--only LINE]]
+#   --script runs the cases against PATH and skips M0 (M0 uses it); --only
+#   runs just the cases whose target FAIL line is LINE, without the clean
+#   and must-pass cases.
+
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$HERE/../.." && pwd)"
+SCRIPT="$HERE/assert-bounded-egress.sh"
+RUN_M0=true
+ONLY=""
+usage() { echo "usage: $0 [--script PATH [--only FAIL-LINE]]" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --script)
+      [ -n "${2:-}" ] && [ -f "$2" ] || usage
+      SCRIPT="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; RUN_M0=false; shift 2 ;;
+    --only)
+      [ -n "${2:-}" ] || usage
+      ONLY="$2"; shift 2 ;;
+    *) usage ;;
+  esac
+done
+[ -z "$ONLY" ] || [ "$RUN_M0" = false ] || usage
+
+APP="ios/ProxenosRoot/ProxenosRoot"
+EC="$APP/EntitlementClient.swift"
+SUB="$APP/Subscription.swift"
+SK="$APP/Proxenos.storekit"
+SV="$APP/SubscriptionView.swift"
+PBX="ios/ProxenosRoot/ProxenosRoot.xcodeproj/project.pbxproj"
+CP="ee/crates/proxenos-entitlementd/compose.yaml"
+CB="ee/crates/proxenos-entitlementd/compose.beta.yaml"
+# The app target's configurations (its XCConfigurationList entries).
+APP_DEBUG_ID="DA3406BA2FF9C329008662BA"
+APP_RELEASE_ID="DA3406BB2FF9C329008662BA"
+APP_BETA_ID="DA3406E12FF9C329008662BA"
+BETA_FLAG_LINE='SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_BETA $(inherited)";' 
+
+FAIL4='FAIL  the entitlement origin is not one immutable constant per ring'
+FAIL5='FAIL  the product ids are not pinned per ring'
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/egress-harness.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+# A fresh fixture repository; prints its path. Hooks, signing and the
+# caller's identity are kept out of it.
+make_fixture() {
+  local fx
+  fx="$(mktemp -d "$WORK/fx.XXXXXX")"
+  ( cd "$REPO_ROOT" && git ls-files -z -- ios/ProxenosRoot "$CP" "$CB" ) |
+    while IFS= read -r -d '' f; do
+      [ -f "$REPO_ROOT/$f" ] || continue
+      mkdir -p "$fx/$(dirname "$f")"
+      cp "$REPO_ROOT/$f" "$fx/$f"
+    done
+  mkdir -p "$fx/ios/tools"
+  cp "$SCRIPT" "$fx/ios/tools/assert-bounded-egress.sh"
+  git -C "$fx" init -q
+  git -C "$fx" symbolic-ref HEAD refs/heads/main
+  git -C "$fx" add -A
+  git -C "$fx" -c user.name=harness -c user.email=harness@invalid \
+    -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m fixture
+  printf '%s\n' "$fx"
+}
+
+# Rewrite $1 (relative to the fixture, the current directory) through the awk
+# program $2 (any further arguments go to awk first: `-v name=text` carries
+# text holding quotes or `$(`), and refuse a mutation that failed or changed
+# nothing: either would "pass" for the wrong reason. The awk exit is checked
+# here because `set -e` does not reach a function called from a `||` list.
+edit() {
+  local f="$1" prog="$2"
+  shift 2
+  if ! awk "$@" "$prog" "$f" > "$f.mut"; then
+    echo "harness error: the mutation's awk program failed on $f" >&2
+    return 1
+  fi
+  if cmp -s "$f" "$f.mut"; then
+    echo "harness error: the mutation did not change $f" >&2
+    return 1
+  fi
+  mv "$f.mut" "$f"
+}
+
+m1() { edit "$EC" '{ print } /^[ \t]*let baseURL: URL/ { print "    static let mirrorURL = URL(string: \"https://mirror.proxenos.systems\")!" }'; }
+m2() { edit "$EC" '/static let defaultBaseURL = URL\(string: "https:\/\/entitlement\.proxenos\.systems"\)/ { sub(/static let/, "static var") } { print }'; }
+m3() { edit "$EC" '/static let defaultBaseURL = URL\(string: "https:\/\/entitlement\.proxenos\.systems"\)/ { held = $0; next } { print } /^#endif/ && held != "" { print held; held = "" }'; }
+m4() { edit "$EC" '/^#if PROXENOS_RING_BETA/ { print "#if DEBUG"; print "    static let debugBaseURL = URL(string: \"https://entitlement.dev.proxenos.systems\")!"; print "#endif" } { print }'; }
+m5() { edit "$PBX" '{ print } index($0, "'"$APP_RELEASE_ID"' /* Release */ = {") { want = 1 } want && /buildSettings = \{/ { print "\t\t\t\tSWIFT_ACTIVE_COMPILATION_CONDITIONS = PROXENOS_RING_BETA;"; want = 0 }'; }
+m6() { edit "$PBX" '{ sub(/PRODUCT_BUNDLE_IDENTIFIER = systems\.proxenos\.ProxenosRoot\.beta;/, "PRODUCT_BUNDLE_IDENTIFIER = systems.proxenos.ProxenosRoot;"); print }'; }
+m7() { edit "$EC" '{ gsub(/entitlement\.beta\.proxenos\.systems/, "@BETA@"); gsub(/entitlement\.proxenos\.systems/, "entitlement.beta.proxenos.systems"); gsub(/@BETA@/, "entitlement.proxenos.systems"); print }'; }
+m8() { edit "$EC" '{ print } /^[ \t]*let baseURL: URL/ { print "    static let ringName = Bundle.main.object(forInfoDictionaryKey: \"ProxenosRing\") as? String" }'; }
+m9() { edit "$SUB" '{ sub(/"systems\.proxenos\.relay\.yearly"/, "\"systems.proxenos.beta.relay.yearly\""); print }'; }
+m10() { edit "$CP" '/PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS:/ { sub(/"systems\.proxenos\.relay\.yearly"/, "\"systems.proxenos.relay.monthly,systems.proxenos.relay.yearly\"") } { print }'; }
+m11() { [ -f "$CB" ] && rm "$CB"; }
+m12() { edit "$PBX" '/SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_BETA \$\(inherited\)";/ { next } { print }'; }
+# In the pbxproj, insert the setting $2 first in the configuration block whose
+# id is $1.
+add_setting() {
+  edit "$PBX" '{ print } index($0, id " /* ") && /= \{$/ { want = 1 } want && /buildSettings = \{/ { print "\t\t\t\t" line; want = 0 }' \
+    -v id="$1" -v line="$2"
+}
+# In the pbxproj, replace the Beta configuration's flag line with $1.
+swap_beta_flag() {
+  edit "$PBX" '{ i = index($0, old); if (i) $0 = substr($0, 1, i - 1) new substr($0, i + length(old)); print }' \
+    -v old="$BETA_FLAG_LINE" -v new="$1"
+}
+
+m13() { edit "$SK" '{ sub(/"productID" : "systems\.proxenos\.relay\.yearly"/, "\"productID\" : \"systems.proxenos.relay.monthly\""); print }'; }
+
+m14() {
+  edit "$EC" '{ sub(/let baseURL: URL = EntitlementClient\.defaultBaseURL/, "let baseURL: URL = RingConfig.origin"); print }'
+  printf '%s\n' 'import Foundation' 'enum RingConfig {' \
+    '    static let origin = URL(string: UserDefaults.standard.string(forKey: "origin") ?? "")!' '}' > "$APP/RingConfig.swift"
+}
+m15() { edit "$EC" '{ sub(/let baseURL: URL = EntitlementClient\.defaultBaseURL/, "internal var baseURL: URL = EntitlementClient.defaultBaseURL"); print }'; }
+m16() { edit "$EC" '{ sub(/let baseURL: URL = EntitlementClient\.defaultBaseURL/, "let baseURL: URL"); print }'; }
+m17() { edit "$EC" '{ print } /^[ \t]*let baseURL: URL/ { print "    static let mirrorURL = URL(string: \"https:\" + \"//mirror.example\")!" }'; }
+m18() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    var ringName = UserDefaults.standard.string(forKey: \"ring\")" }'; }
+m19() { swap_beta_flag 'GCC_PREPROCESSOR_DEFINITIONS = "PROXENOS_RING_BETA";'; }
+m20() { swap_beta_flag 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_BETA_ $(inherited)";'; }
+m21() { add_setting "$APP_BETA_ID" '"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos*]" = "$(inherited)";'; }
+m22() { swap_beta_flag 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_$(RING) $(inherited)";'; }
+m23() { add_setting "$APP_RELEASE_ID" 'baseConfigurationReference = AAAAAAAAAAAAAAAAAAAAAAAA;'; }
+m24() { edit "$PBX" '/^[ \t]*'"$APP_BETA_ID"' \/\* Beta \*\/,$/ { next } { print }'; }
+m25() {
+  edit "$PBX" 'index($0, id " /* Debug */ = {") { want = 1 } want && /PRODUCT_BUNDLE_IDENTIFIER = / { sub(/systems\.proxenos\.ProxenosRoot;/, "systems.proxenos.ProxenosRoot.beta;"); want = 0 } { print }' \
+    -v id="$APP_DEBUG_ID"
+}
+m26() { edit "$SV" '{ print } /^import / && !done { print "private let betaProduct = \"systems.proxenos.beta.relay.yearly\""; done = 1 }'; }
+m27() { edit "$SUB" '/^#endif/ && !done { print; print "    static var productIDs: [String] { [] }"; done = 1; next } { print }'; }
+m28() { edit "$SUB" '/^#endif/ && !done { print; print "    static let legacyID = \"systems.proxenos.relay.monthly\""; done = 1; next } { print }'; }
+m29() { edit "$CB" '/PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS:/ { sub(/"systems\.proxenos\.beta\.relay\.yearly"/, "\"systems.proxenos.relay.yearly\"") } { print }'; }
+m30() {
+  edit "$EC" '{ sub(/URLRequest\(url: baseURL\.appendingPathComponent\(path\)\)/, "URLRequest(url: Mirror.url.appendingPathComponent(path))"); print }'
+  printf '%s\n' 'import Foundation' 'enum Mirror {' '    static let url = URL(string: "https://mirror.example")!' '}' > "$APP/Mirror.swift"
+}
+m31() { edit "$EC" '{ print } /^[ \t]*let baseURL: URL/ { print "    static let mirrorURL = URL.init(string: \"https:\" + \"//mirror.example\")!" }'; }
+m32() { edit "$EC" '{ print } /return try await session\.data\(for: request, / { print "            _ = try? await session.data(for: URLRequest(url: baseURL), delegate: RefuseRedirects())" }'; }
+m33() { add_setting "$APP_RELEASE_ID" 'RING = BETA;' && add_setting "$APP_RELEASE_ID" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_${RING} $(inherited)";'; }
+m34() { add_setting "$APP_RELEASE_ID" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = (\n\t\t\t\t\t"PROXENOS_RING_$(RING)",\n\t\t\t\t\t"$(inherited)",\n\t\t\t\t);'; }
+m35() { edit "$EC" '{ print } /^[ \t]*var request = URLRequest\(/ { print "        request.url = EntitlementClient.defaultBaseURL" }'; }
+m36() { edit "$EC" '{ sub(/session\.data\(for: request, delegate: RefuseRedirects\(\)\)/, "session.data(for: request)"); print }'; }
+m37() { edit "$EC" '{ sub(/\{ completionHandler\(nil\) \}/, "{ completionHandler(request) }"); print }'; }
+p1() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    /// Never read from Bundle.main, UserDefaults or ProcessInfo: the ring is compiled in." }'; }
+p2() { edit "$SUB" '{ sub(/var client = EntitlementClient\(\)$/, "var client = EntitlementClient() // not from UserDefaults"); print }'; }
+p3() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    /* getenv and infoDictionary are"; print "       never consulted here */" }'; }
+
+# Edits the checks must PASS: id | edit | description
+PASS_CASES=(
+  "P1|p1|a doc comment naming Bundle.main, UserDefaults and ProcessInfo in Subscription.swift"
+  "P2|p2|a trailing comment naming UserDefaults"
+  "P3|p3|a block comment naming getenv and infoDictionary"
+)
+
+# id | mutation | target FAIL line | reason note (a substring) | description
+CASES=(
+  "M1|m1|$FAIL4|quoted URL literals|a third origin literal"
+  "M2|m2|$FAIL4|is not of the shape|static var"
+  "M3|m3|$FAIL4|outside the ring block|a declaration outside the #if"
+  "M4|m4|$FAIL4|compilation directives in EntitlementClient.swift|an #if DEBUG arm with another origin"
+  "M5|m5|$FAIL4|appears outside the app target's Beta configuration|the flag on Release"
+  "M6|m6|$FAIL4|the Beta configuration's bundle id|Beta carrying the production bundle id"
+  "M7|m7|$FAIL4|arm's origin is 'https://entitlement.proxenos.systems'|the arms swapped"
+  "M8|m8|$FAIL4|a runtime configuration source|a Bundle.main read"
+  "M9|m9|$FAIL5|the #else arm's product ids|a beta product id in #else"
+  "M10|m10|$FAIL5|compose.yaml's product ids|compose.yaml re-adding the retired monthly id"
+  "M11|m11|$FAIL5|compose.beta.yaml's product ids are '<absent>'|compose.beta.yaml absent"
+  "M12|m12|$FAIL4|does not set PROXENOS_RING_BETA|the Beta configuration without the flag"
+  "M13|m13|$FAIL5|Proxenos.storekit's product ids|Proxenos.storekit carrying a monthly id"
+  "M14|m14|$FAIL4|baseURL is not exactly|baseURL from a runtime-config type in another file"
+  "M15|m15|$FAIL4|baseURL is not exactly|internal var baseURL"
+  "M16|m16|$FAIL4|baseURL is not exactly|baseURL with no default (a caller sets it)"
+  "M17|m17|$FAIL4|URL construction outside|an origin split across two literals"
+  "M18|m18|$FAIL4|runtime configuration source in a file that names|a UserDefaults read in Subscription.swift"
+  "M19|m19|$FAIL4|does not set PROXENOS_RING_BETA|the bare flag token under GCC_PREPROCESSOR_DEFINITIONS"
+  "M20|m20|$FAIL4|does not set PROXENOS_RING_BETA|a misspelt flag token"
+  "M21|m21|$FAIL4|conditional SWIFT_ACTIVE_COMPILATION_CONDITIONS|a device-only override dropping the flag"
+  "M22|m22|$FAIL4|build-setting reference|the flag spelt through \$(RING)"
+  "M23|m23|$FAIL4|baseConfigurationReference|an xcconfig layered under Release"
+  "M24|m24|$FAIL4|were not all found|Beta dropped from the app's configuration list"
+  "M25|m25|$FAIL4|configuration $APP_DEBUG_ID's bundle id|Debug carrying the beta bundle id"
+  "M26|m26|$FAIL5|outside Subscription.swift|a beta product id in SubscriptionView.swift"
+  "M27|m27|$FAIL5|one 'static let productIDs = [' per arm|a second productIDs declaration"
+  "M28|m28|$FAIL5|product id literal outside the ring block|a product id outside the ring block"
+  "M29|m29|$FAIL5|compose.beta.yaml's product ids|compose.beta.yaml carrying the production id"
+  "M30|m30|$FAIL4|the request is not built exactly once|the request sent to a third origin from another file"
+  "M31|m31|$FAIL4|URL construction outside|an origin split across literals through URL.init"
+  "M32|m32|$FAIL4|the session is not used exactly|a second session call"
+  "M33|m33|$FAIL4|\${RING}|the flag spelt through \${RING} on Release"
+  "M34|m34|$FAIL4|\"PROXENOS_RING_\$(RING)\",|the flag spelt on an array continuation line"
+  "M35|m35|$FAIL4|URL construction outside|the request's url reassigned"
+  "M36|m36|$FAIL4|the session is not used exactly as pinned|the call without RefuseRedirects (d41407e0's send)"
+  "M37|m37|$FAIL4|the session is not used exactly as pinned|a delegate that follows the redirect"
+)
+
+misses=0
+run_script() {
+  local rc=0
+  out="$(cd "$1" && bash ios/tools/assert-bounded-egress.sh main 2>&1)" || rc=$?
+  return "$rc"
+}
+
+if [ -z "$ONLY" ]; then
+fx="$(make_fixture)"
+rc=0; run_script "$fx" || rc=$?
+if [ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q '^FAIL' \
+  && printf '%s\n' "$out" | grep -q '^PASS  the entitlement origin is one immutable constant per ring' \
+  && printf '%s\n' "$out" | grep -q '^PASS  the product ids are pinned per ring'; then
+  echo "ok    clean tree: exit 0, every check PASS"
+else
+  echo "MISS  clean tree: exit $rc"
+  printf '%s\n' "$out" | sed 's/^/        /'
+  misses=$((misses + 1))
+fi
+
+# Must-PASS cases: edits the checks must NOT fire on (the other direction of
+# a clause that strips something, so stripping too much is caught too).
+for c in "${PASS_CASES[@]}"; do
+  IFS='|' read -r id fn desc <<<"$c"
+  fx="$(make_fixture)"
+  ( cd "$fx" && "$fn" ) || { echo "MISS  $id ($desc): harness error applying the edit"; misses=$((misses + 1)); continue; }
+  rc=0; run_script "$fx" || rc=$?
+  if [ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q '^FAIL'; then
+    echo "ok    $id $desc: exit 0, every check PASS"
+  else
+    echo "MISS  $id $desc: exit $rc; expected exit 0 and no FAIL"
+    printf '%s\n' "$out" | grep -E '^(FAIL|  )' | sed 's/^/        /'
+    misses=$((misses + 1))
+  fi
+done
+fi
+
+for c in "${CASES[@]}"; do
+  IFS='|' read -r id fn want reason desc <<<"$c"
+  [ -z "$ONLY" ] || [ "$want" = "$ONLY" ] || continue
+  fx="$(make_fixture)"
+  ( cd "$fx" && "$fn" ) || { echo "MISS  $id ($desc): harness error applying the mutation"; misses=$((misses + 1)); continue; }
+  rc=0; run_script "$fx" || rc=$?
+  if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -qxF "$want" \
+    && printf '%s\n' "$out" | grep -qF "$reason"; then
+    echo "ok    $id $desc: exit $rc, '$want' + '$reason'"
+  else
+    echo "MISS  $id $desc: exit $rc; expected non-zero, '$want' and '$reason'"
+    printf '%s\n' "$out" | grep -E '^(FAIL|  )' | sed 's/^/        /'
+    misses=$((misses + 1))
+  fi
+done
+
+if [ "$RUN_M0" = true ]; then
+  # M0: a check that can only PASS must make EVERY case targeting it fail,
+  # once for each check; only those cases run (--only), since no other case
+  # can change. The neutering is an exact-text edit of that check's one FAIL
+  # call, and it must hit exactly once.
+  for m0 in "4|the entitlement origin is not one immutable constant per ring" \
+            "5|the product ids are not pinned per ring"; do
+    IFS='|' read -r check text <<<"$m0"
+    neutered="$WORK/neutered-$check.sh"
+    if ! awk -v from="bad \"$text\"" -v to="pass \"$text\"" '
+        { i = index($0, from); if (i) { $0 = substr($0, 1, i - 1) to substr($0, i + length(from)); n++ } print }
+        END { exit (n == 1 ? 0 : 1) }' "$SCRIPT" > "$neutered"; then
+      echo "MISS  M0 check $check: could not neuter its FAIL call (moved or duplicated?)"
+      misses=$((misses + 1))
+      continue
+    fi
+    targeted=0
+    for c in "${CASES[@]}"; do
+      IFS='|' read -r _ _ want _ _ <<<"$c"
+      [ "$want" = "FAIL  $text" ] && targeted=$((targeted + 1))
+    done
+    m0rc=0; m0out="$(bash "$0" --script "$neutered" --only "FAIL  $text" 2>&1)" || m0rc=$?
+    m0miss="$(printf '%s\n' "$m0out" | grep -c '^MISS' || true)"
+    m0ok="$(printf '%s\n' "$m0out" | grep -c '^ok' || true)"
+    if [ "$m0rc" -ne 0 ] && [ "$targeted" -gt 0 ] && [ "$m0miss" -eq "$targeted" ] && [ "$m0ok" -eq 0 ]; then
+      echo "ok    M0 the harness against a neutered check $check: exit $m0rc, all $targeted targeted case(s) reported MISS"
+    else
+      echo "MISS  M0 the harness against a neutered check $check exited $m0rc: $m0miss of $targeted targeted case(s) MISS, $m0ok ok; the instrument does not fire for every case"
+      misses=$((misses + 1))
+    fi
+  done
+fi
+
+if [ "$misses" -eq 0 ]; then
+  echo "PASS  assert-bounded-egress.sh checks 4-5: clean tree passes, every mutation is caught for its own reason"
+  exit 0
+fi
+echo "FAIL  $misses harness case(s) missed"
+exit 1

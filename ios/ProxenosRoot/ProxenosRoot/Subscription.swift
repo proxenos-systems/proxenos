@@ -27,14 +27,24 @@ import StoreKit
 @Observable
 @MainActor
 final class SubscriptionStore {
-    /// The subscription group's two products. Ids are configuration in the
-    /// service too (it matches `productId` exactly), so these three places —
-    /// App Store Connect, `Proxenos.storekit`, and entitlementd's
-    /// `--app-store-product-id` — must agree.
+    /// The subscription group's product: yearly only (the monthly plan is
+    /// retired, and a product id is never reusable, so it is never
+    /// registered). Ids are configuration in the service too (it matches
+    /// `productId` exactly), so these places — App Store Connect,
+    /// `Proxenos.storekit` (production only), and each ring's entitlementd
+    /// `PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS` (`compose.yaml`,
+    /// `compose.beta.yaml`) — must agree; check 5 of
+    /// `ios/tools/assert-bounded-egress.sh` asserts the tree's side. The ring
+    /// is chosen at compile time, as `EntitlementClient.defaultBaseURL` is.
+#if PROXENOS_RING_BETA
     static let productIDs = [
-        "systems.proxenos.relay.monthly",
+        "systems.proxenos.beta.relay.yearly",
+    ]
+#else
+    static let productIDs = [
         "systems.proxenos.relay.yearly",
     ]
+#endif
 
     /// Loaded products, cheapest first. Empty after a failed load — see
     /// `loadFailure`, and note that an EMPTY array with no error is the

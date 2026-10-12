@@ -23,34 +23,7 @@
           ],
           "codeOffers" : [
           ],
-          "displayPrice" : "2.99",
-          "familyShareable" : false,
-          "groupNumber" : 1,
-          "internalID" : "5A1C7E92",
-          "introductoryOffer" : {
-            "internalID" : "9D2B4F60",
-            "paymentMode" : "free",
-            "subscriptionPeriod" : "P2W"
-          },
-          "localizations" : [
-            {
-              "description" : "Relay transit for the rooted mesh, billed monthly.",
-              "displayName" : "Relay — monthly",
-              "locale" : "en_US"
-            }
-          ],
-          "productID" : "systems.proxenos.relay.monthly",
-          "recurringSubscriptionPeriod" : "P1M",
-          "referenceName" : "Relay monthly",
-          "subscriptionGroupID" : "21C4D8E0",
-          "type" : "RecurringSubscription"
-        },
-        {
-          "adHocOffers" : [
-          ],
-          "codeOffers" : [
-          ],
-          "displayPrice" : "29.99",
+          "displayPrice" : "9.99",
           "familyShareable" : false,
           "groupNumber" : 1,
           "internalID" : "7F8A3C14",

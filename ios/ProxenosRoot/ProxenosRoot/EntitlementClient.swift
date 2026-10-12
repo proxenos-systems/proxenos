@@ -11,10 +11,13 @@ import Foundation
 /// That bounded egress is a security property, not an accident, so the
 /// subscription pane is admitted as a SCOPED exception rather than an opening:
 ///
-/// - exactly two origins exist app-wide — this one (the entitlement service)
-///   and StoreKit, which is OS-mediated and opens no app-level socket;
-/// - the host is a single build constant, not a field, not a discovered value,
-///   and not something a ceremony request can influence;
+/// - exactly two origins exist in each build — this one (the entitlement
+///   service of the build's RING) and StoreKit, which is OS-mediated and opens
+///   no app-level socket. The production and Beta builds each compile ONE
+///   entitlement origin; across the two builds there are two;
+/// - the host is a build constant, not a field, not a discovered value, not
+///   something a ceremony request can influence, and not something a server
+///   can move: the client never follows a redirect (`RefuseRedirects`);
 /// - nothing signed by the root ever leaves through here except the
 ///   subscribe-bind proof, which is scoped to one server nonce and one Apple
 ///   transaction and is worthless outside that pair;
@@ -28,7 +31,21 @@ struct EntitlementClient {
     /// The entitlement service origin. A build constant on purpose — see the
     /// type docs. HTTPS is not merely convention: App Transport Security
     /// refuses plaintext, and the app ships no ATS exception.
+    ///
+    /// One constant per RING, chosen at compile time (release-readiness R1):
+    /// the `Beta` build configuration — and only it — sets
+    /// `PROXENOS_RING_BETA`, so the beta app reaches the beta entitlement
+    /// service and a production build cannot. A ring is a separate BUILD,
+    /// never a toggle: an origin read from the app bundle, the environment or
+    /// defaults would be a runtime value, and a settable origin is a phishing
+    /// primitive (`docs/future/0057`). The bounded-egress script pins this
+    /// block's exact shape, both literals, and which configuration sets the
+    /// flag.
+#if PROXENOS_RING_BETA
+    static let defaultBaseURL = URL(string: "https://entitlement.beta.proxenos.systems")!
+#else
     static let defaultBaseURL = URL(string: "https://entitlement.proxenos.systems")!
+#endif
 
     /// IMMUTABLE (byzantion/10.4b). A `let` with a default is excluded from
     /// the memberwise initializer, so there is no way — in this app or a
@@ -36,16 +53,14 @@ struct EntitlementClient {
     /// previously a `var`, which satisfied "one network-bearing file" while
     /// leaving "one origin" a convention rather than a property; the
     /// bounded-egress script now asserts this declaration shape.
-    ///
-    /// Pointing the app at a sandbox deployment for the 10.5b rehearsal is a
-    /// LOCAL, UNCOMMITTED edit of the constant above — the same discipline as
-    /// the throwaway `PRODUCT_BUNDLE_IDENTIFIER`, and for the same reason: the
-    /// committed tree always describes production.
     let baseURL: URL = EntitlementClient.defaultBaseURL
 
-    /// Injectable, deliberately: a session cannot change WHICH origin is
-    /// contacted — that is `baseURL`'s job — so this stays a seam without
-    /// weakening the egress property.
+    /// Injectable, deliberately, for the tests' URLProtocol stubs. The session
+    /// does not choose WHICH origin is contacted — `baseURL` does, and every
+    /// call carries `RefuseRedirects` as its task delegate, so no session,
+    /// default or injected, can follow a 3xx somewhere else. (A session whose
+    /// own URLProtocol rewrites requests is outside that line: the seam is for
+    /// tests, and nothing in the app assigns it.)
     var session: URLSession = .shared
 
     enum Failure: Error, LocalizedError {
@@ -53,6 +68,10 @@ struct EntitlementClient {
         case malformedResponse
         /// The service refused, with its own typed reason string.
         case refused(status: Int, reason: String?)
+        /// The origin answered with a redirect, which this client never
+        /// follows: a 307/308 would re-send the subscribe body (the JWS, the
+        /// root key, the nonce and the root-signed proof) to another host.
+        case redirectRefused(status: Int)
 
         var errorDescription: String? {
             switch self {
@@ -60,6 +79,9 @@ struct EntitlementClient {
                 return "Could not reach the entitlement service: \(detail)"
             case .malformedResponse:
                 return "The entitlement service returned an unexpected response."
+            case .redirectRefused(let status):
+                return "The entitlement service answered with a redirect (HTTP \(status)), "
+                    + "which this app never follows."
             case .refused(let status, let reason):
                 // A refusal the customer can act on gets copy that says what to
                 // do; everything else keeps the verbatim rendering, because the
@@ -193,7 +215,7 @@ struct EntitlementClient {
 
     private func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do {
-            return try await session.data(for: request)
+            return try await session.data(for: request, delegate: RefuseRedirects())
         } catch {
             throw Failure.transport(error.localizedDescription)
         }
@@ -203,9 +225,24 @@ struct EntitlementClient {
         guard let http = response as? HTTPURLResponse else {
             throw Failure.malformedResponse
         }
+        // A refused redirect arrives as the 3xx response itself.
+        if (300..<400).contains(http.statusCode) {
+            throw Failure.redirectRefused(status: http.statusCode)
+        }
         guard (200..<300).contains(http.statusCode) else {
             let reason = try? JSONDecoder().decode(ErrorResponse.self, from: data).error
             throw Failure.refused(status: http.statusCode, reason: reason)
         }
     }
+}
+
+/// Refuses every HTTP redirect, so a server can never move the client off its
+/// build's origin. `URLSession` would otherwise follow a 3xx to any host, and a
+/// 307/308 re-sends the method and the body. Passed as the TASK delegate of
+/// each call, so it applies to whatever session is injected; the refused 3xx
+/// is then delivered as the response, and `check` turns it into
+/// `Failure.redirectRefused`. The bounded-egress script pins both this
+/// declaration and its use.
+nonisolated final class RefuseRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
 }

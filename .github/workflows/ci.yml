@@ -2401,6 +2401,10 @@ jobs:
     # movable `@v5` back into every lane, so its fixtures run before the tree.
     # It needs PyYAML on the system python3; the runner image's yamllint
     # carries its own copy in a pipx venv, so the step below checks first.
+    # And ios/tools/test-assert-bounded-egress.sh: the phone's egress tripwire
+    # prints the same PASS whether or not its ring checks can still fire
+    # (audit finding P23), so their mutation harness runs here, on fixture
+    # repos — never the real tree, whose check 3 needs a merge base.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -2437,6 +2441,8 @@ jobs:
         run: python3 -I scripts/check-action-pins.py --test
       - name: action pins (every uses under .github/ is SHA-pinned)
         run: python3 -I scripts/check-action-pins.py
+      - name: bounded-egress mutation harness (ios/tools/test-assert-bounded-egress.sh)
+        run: bash ios/tools/test-assert-bounded-egress.sh
 
   fuzz:
     # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):
