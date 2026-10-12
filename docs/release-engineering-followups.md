@@ -788,16 +788,16 @@ links here rather than carrying the detail inline.
   were DROPPED (upstream withdrew the gtk-rs GTK3 advisories,
   `withdrawn = "2026-08-14"`, advisory-db commit `b266fb89`, after the
   gtk-rs repository was unarchived; gtk 0.18.2 is still locked), seven
-  were FIXED by in-req lockfile updates, and four survive as **proposed**
-  accepted risks, one row each below. The fixes: `wayland-scanner`
+  were FIXED by in-req lockfile updates, and four survive as **accepted**
+  risks, one row each below. The fixes: `wayland-scanner`
   0.31.7 → 0.31.11 drops quick-xml 0.37.5 (RUSTSEC-2026-0194/0195), and,
   on the operator's ruling (2026-10-12: fix, not accept), `tauri-utils`
   2.9.2 → 2.10.1 drops urlpattern 0.3 and the five rust-unic crates
   (RUSTSEC-2025-{0075,0080,0081,0098,0100}). Their `deny.toml` reasons keep
   the advisory, its route, at most a one-clause exposure and the revisit
   trigger, and point here for the evidence; change a reason together with
-  its row. The **Ruling** column is the operator's; until it is filled,
-  nothing here is accepted. Three earlier reasons stated wrong facts and
+  its row. The operator ruled every row on 2026-10-12 (the **Ruling**
+  column). Three earlier reasons stated wrong facts and
   were corrected: `paste` also enters through iroh, so the youki bump does
   not clear it; rust-unic was a RUNTIME dependency of the app, not
   build-only; and `proc-macro-error` enters through `glib-macros` and
@@ -805,17 +805,18 @@ links here rather than carrying the detail inline.
   [`future/0244`](future/0244-pre-release-dependency-refresh.md), and the
   lockfiles no lane scans are
   [`future/0240`](future/0240-the-advisories-lane-scans-two-of-nine-lockfiles.md).
-  The advisories lane itself has been off since 2026-10-01 (workflow
-  state `disabled_manually`; nothing recorded why). Its stale-mask warning,
-  which this posture relies on, fires only when it runs.
+  The advisories lane was off from 2026-10-01 to 2026-10-12 (workflow
+  state `disabled_manually`; nothing recorded why). The operator re-enabled
+  it on 2026-10-12 (T9 Q5; state `active`). Its stale-mask warning, which
+  this posture relies on, fires only when it runs.
 
   | ID | Crate | How it enters (`cargo tree -i <crate> --all-features --target all -e normal,build`) | Lands in | Exposure, and the check behind it | Fix path | Revisit | Ruling |
   |---|---|---|---|---|---|---|---|
-  | RUSTSEC-2024-0437 (vulnerability) | protobuf 3.2.0 | `libcontainer =0.6.0` (direct, and via `rust-criu 0.4.0`) ← `proxenos-sandbox` | every shipped Linux binary whose package reaches `proxenos-sandbox`: proxd, `proxenos-test-client` (in the release proxd bundle, via `proxenos-recipes`) and the desktop app (the AppImage: its `desktop` feature takes `proxenos-sandbox` and `proxenos-recipes`); Linux only (`proxenos-sandbox/Cargo.toml`, `cfg(target_os = "linux")`) | Recursion in `CodedInputStream::skip_group`. Only libcontainer's `container_checkpoint.rs` parses protobuf (grep `protobuf\|rust_criu` in libcontainer-0.6.0/src: that file only), and no workspace crate calls `checkpoint` (grep `\.checkpoint\(\|CheckpointOptions\|rust_criu` in crates/ app/ ee/: 0 hits) | libcontainer 0.7.0 (rust-criu ^0.6.1 → protobuf =3.7.2, the patched release) | the youki bump review (0244) | pending |
-  | RUSTSEC-2024-0436 (unmaintained) | paste 1.0.15 | `netlink-packet-core 0.8.1` ← `libcontainer =0.6.0` AND ← iroh's `netwatch 0.19.3` | proc-macro: compile time only; Linux graph | No vulnerability; nothing of paste reaches a binary | none today: libcontainer 0.7.0 and iroh 1.3.0 both keep netlink-packet-core 0.8; 0.9.0 drops paste | both routes on netlink-packet-core ≥ 0.9 (0244) | pending |
+  | RUSTSEC-2024-0437 (vulnerability) | protobuf 3.2.0 | `libcontainer =0.6.0` (direct, and via `rust-criu 0.4.0`) ← `proxenos-sandbox` | every shipped Linux binary whose package reaches `proxenos-sandbox`: proxd, `proxenos-test-client` (in the release proxd bundle, via `proxenos-recipes`) and the desktop app (the AppImage: its `desktop` feature takes `proxenos-sandbox` and `proxenos-recipes`); Linux only (`proxenos-sandbox/Cargo.toml`, `cfg(target_os = "linux")`) | Recursion in `CodedInputStream::skip_group`. Only libcontainer's `container_checkpoint.rs` parses protobuf (grep `protobuf\|rust_criu` in libcontainer-0.6.0/src: that file only), and no workspace crate calls `checkpoint` (grep `\.checkpoint\(\|CheckpointOptions\|rust_criu` in crates/ app/ ee/: 0 hits) | libcontainer 0.7.0 (rust-criu ^0.6.1 → protobuf =3.7.2, the patched release) | the youki bump review (0244) | accepted, operator 2026-10-12; the youki bump stays deferred (0244) |
+  | RUSTSEC-2024-0436 (unmaintained) | paste 1.0.15 | `netlink-packet-core 0.8.1` ← `libcontainer =0.6.0` AND ← iroh's `netwatch 0.19.3` | proc-macro: compile time only; Linux graph | No vulnerability; nothing of paste reaches a binary | none today: libcontainer 0.7.0 and iroh 1.3.0 both keep netlink-packet-core 0.8; 0.9.0 drops paste | both routes on netlink-packet-core ≥ 0.9 (0244) | accepted, operator 2026-10-12 |
   | RUSTSEC-2025-0075, -0080, -0081, -0098, -0100 (unmaintained) | unic-char-range, unic-common, unic-char-property, unic-ucd-version, unic-ucd-ident 0.9.0 | was `urlpattern 0.3.0` ← `tauri-utils 2.9.2` | — (no longer in the graph) | — | **FIXED**: `cargo update -p tauri-utils` → 2.10.1 (urlpattern ^0.6); masks removed | — | operator 2026-10-12: fix, not accept |
-  | RUSTSEC-2024-0370 (unmaintained) | proc-macro-error 1.0.4 | `glib-macros 0.18.5` and `gtk3-macros 0.18.2` ← gtk-rs 0.18 ← wry/tauri | proc-macro: compile time only; Linux desktop app | No vulnerability; nothing of it reaches a binary | wry leaving gtk-rs 0.18 (glib-macros 0.19+ drops it) | Tauri upgrades (0244) | pending |
-  | RUSTSEC-2023-0071 (vulnerability) | rsa 0.9.10 | `ssh-key 0.6.7` (`rsa` feature) ← `proxenos-ssh-agent-broker` ← `proxenos-kernel` | proxd, every platform | Marvin is a timing channel in private-key operations. The broker only verifies (`hostkey.rs` `verify`); its `generators` feature (dev and fuzz only; `proxenos-kernel` takes the broker without it) makes Ed25519/ECDSA keys only; no RSA private key exists in proxd | none: no patched rsa (advisory-db `57dcc0f2`, 2026-10-12, `patched = []`; the entry was last edited by `f246ae1a`, 2026-09-14; crates.io's newest is 0.10.0-rc.19) | the first patched rsa / ssh-key 0.7 (0244) | pending |
+  | RUSTSEC-2024-0370 (unmaintained) | proc-macro-error 1.0.4 | `glib-macros 0.18.5` and `gtk3-macros 0.18.2` ← gtk-rs 0.18 ← wry/tauri | proc-macro: compile time only; Linux desktop app | No vulnerability; nothing of it reaches a binary | wry leaving gtk-rs 0.18 (glib-macros 0.19+ drops it) | Tauri upgrades (0244) | accepted, operator 2026-10-12 |
+  | RUSTSEC-2023-0071 (vulnerability) | rsa 0.9.10 | `ssh-key 0.6.7` (`rsa` feature) ← `proxenos-ssh-agent-broker` ← `proxenos-kernel` | proxd, every platform | Marvin is a timing channel in private-key operations. The broker only verifies (`hostkey.rs` `verify`); its `generators` feature (dev and fuzz only; `proxenos-kernel` takes the broker without it) makes Ed25519/ECDSA keys only; no RSA private key exists in proxd | none: no patched rsa (advisory-db `57dcc0f2`, 2026-10-12, `patched = []`; the entry was last edited by `f246ae1a`, 2026-09-14; crates.io's newest is 0.10.0-rc.19) | the first patched rsa / ssh-key 0.7 (0244) | accepted, operator 2026-10-12 |
 - **Entitlement deployment rings: decide the pre-release / beta story before
   the granting lever gets automated.** Today there is one entitlement
   deployment, one house `comp` row, and no pipeline, so nothing is wrong. Going

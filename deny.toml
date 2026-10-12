@@ -94,24 +94,23 @@ unknown-git = "deny"
 
 [advisories]
 # Advisories are deliberately NOT a PR gate. The scheduled advisories lane
-# (.github/workflows/advisories.yml) is designed to run `cargo deny check
-# advisories` daily, loud but non-blocking (posture:
-# docs/release-engineering-followups.md), but it has been OFF since
-# 2026-10-01 (workflow state `disabled_manually`; turning it back on is the
-# operator's call, release-readiness T9 Q5). House rule: every ignore entry
-# carries a written reason and a revisit trigger — zero unexplained entries.
+# (.github/workflows/advisories.yml) runs `cargo deny check advisories`
+# daily, loud but non-blocking (posture:
+# docs/release-engineering-followups.md). It was off from 2026-10-01 to
+# 2026-10-12 (`disabled_manually`); the operator re-enabled it on 2026-10-12
+# (release-readiness T9 Q5). House rule: every ignore entry carries a
+# written reason and a revisit trigger — zero unexplained entries.
 # cargo-deny warns when an ignored advisory stops matching the graph, so
-# stale entries surface on their own, but only when the check runs: while
-# the lane is off, neither a new advisory nor a stale entry surfaces unless
-# someone runs the check by hand.
+# stale entries surface on their own, but only when the check runs: a
+# disabled lane surfaces neither a new advisory nor a stale entry.
 #
 # A yanked release is upstream pulling a version, often for cause; "deny" is
 # free here (this section never gates a PR) and makes the lane loud on it.
 yanked = "deny"
 ignore = [
-    # Every entry below is a PROPOSED accepted risk, operator ruling pending
-    # (release-readiness T9, 2026-10-12). The facts live ONCE, in the
-    # per-entry table of docs/release-engineering-followups.md (the
+    # Every entry below is an ACCEPTED risk, ruled one by one by the
+    # operator on 2026-10-12 (release-readiness T9). The facts live ONCE, in
+    # the per-entry table of docs/release-engineering-followups.md (the
     # advisory-posture item): route, the binaries it lands in, the exposure
     # with the command behind it, the fix path. Each reason here keeps the
     # advisory, its route, at most a one-clause exposure, and its revisit
@@ -123,8 +122,8 @@ ignore = [
     # docs/architecture/invariants.md §Sandboxing) MUST re-run this
     # disposition, whenever it happens: it clears RUSTSEC-2024-0437 but not
     # RUSTSEC-2024-0436.
-    { id = "RUSTSEC-2024-0437", reason = "Proposed accepted risk, ruling pending (T9). protobuf 3.2.0 vulnerability, pinned by libcontainer =0.6.0 (Linux); parsed only on the CRIU checkpoint path, which Proxenos never calls. Revisit: the libcontainer/youki bump (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
-    { id = "RUSTSEC-2024-0436", reason = "Proposed accepted risk, ruling pending (T9). paste unmaintained (proc-macro); via netlink-packet-core 0.8 from libcontainer =0.6.0 and iroh's netwatch (Linux). Revisit: both routes on netlink-packet-core >=0.9 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
-    { id = "RUSTSEC-2024-0370", reason = "Proposed accepted risk, ruling pending (T9). proc-macro-error unmaintained (proc-macro); via glib-macros / gtk3-macros 0.18 <- wry (Linux desktop). Revisit: wry leaving gtk-rs 0.18 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
-    { id = "RUSTSEC-2023-0071", reason = "Proposed accepted risk, ruling pending (T9). rsa 0.9.10 Marvin (private-key timing); via ssh-key <- proxenos-ssh-agent-broker, which only verifies and holds no RSA private key; no patched release exists. Revisit: the first patched rsa / ssh-key 0.7 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2024-0437", reason = "Accepted risk (operator, 2026-10-12; T9). protobuf 3.2.0 vulnerability, pinned by libcontainer =0.6.0 (Linux); parsed only on the CRIU checkpoint path, which Proxenos never calls. Revisit: the libcontainer/youki bump (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2024-0436", reason = "Accepted risk (operator, 2026-10-12; T9). paste unmaintained (proc-macro); via netlink-packet-core 0.8 from libcontainer =0.6.0 and iroh's netwatch (Linux). Revisit: both routes on netlink-packet-core >=0.9 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2024-0370", reason = "Accepted risk (operator, 2026-10-12; T9). proc-macro-error unmaintained (proc-macro); via glib-macros / gtk3-macros 0.18 <- wry (Linux desktop). Revisit: wry leaving gtk-rs 0.18 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2023-0071", reason = "Accepted risk (operator, 2026-10-12; T9). rsa 0.9.10 Marvin (private-key timing); via ssh-key <- proxenos-ssh-agent-broker, which only verifies and holds no RSA private key; no patched release exists. Revisit: the first patched rsa / ssh-key 0.7 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
 ]

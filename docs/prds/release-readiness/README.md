@@ -965,9 +965,10 @@ Batches; each one builder session unless marked:
   RUSTSEC-2023-0071 through `proxenos-ssh-agent-broker`, plus the
   documented 7). Each gets a per-entry accepted-risk line or a fix.
   Built 2026-10-12 (#606): 10 dropped (the gtk-rs advisories were
-  withdrawn upstream), 2 fixed (`wayland-scanner` 0.31.11 drops quick-xml
-  0.37), 9 left as proposed accepted risks awaiting the operator's
-  per-row rulings (the table in the follow-ups doc's advisory item).
+  withdrawn upstream), 7 fixed (`wayland-scanner` 0.31.11 drops quick-xml
+  0.37; on the operator's ruling, `tauri-utils` 2.10.1 drops the five
+  rust-unic) and 4 accepted, each ruled by the operator on 2026-10-12
+  (the table in the follow-ups doc's advisory item).
 - **Reproducibility** (M–L): 0183 (the Firecracker rootdisk differs on
   every build because the entrypoint binary does) and the AVF `--no-cache`
   same-host control; amend `docs/build/base-image.md` either way.

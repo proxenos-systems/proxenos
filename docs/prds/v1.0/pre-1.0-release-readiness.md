@@ -113,9 +113,10 @@ construction (see §3).
    `urlpattern ^0.3`. Any mask that survives the cut needs an explicit
    per-entry accepted-risk decision, not a silent carry. Current posture +
    backlog: `docs/release-engineering-followups.md`. Re-dispositioned
-   2026-10-12 (release-readiness T9): the per-entry table, the nine
-   surviving masks and their pending rulings live in that doc's
-   advisory-posture item; the list above is the 2026-08-07 set.
+   2026-10-12 (release-readiness T9): the per-entry table, the four
+   surviving masks and their rulings (accepted, operator 2026-10-12) live
+   in that doc's advisory-posture item; the list above is the 2026-08-07
+   set.
 
 ---
 
