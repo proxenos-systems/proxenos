@@ -113,7 +113,10 @@ DIFF_DIR = ".review-diffs"
 INDEX = "index.txt"
 # The Read tool (CLI 2.1.293) returned files of 42 KB (short lines) and 25 KB
 # (dense base64) whole, and cut 115 KB and 40 KB files short at its token cap
-# (52 KB and 22 KB returned): 20 KB parts come back whole.
+# (52 KB and 22 KB returned): 20 KB parts come back whole. It has no line cap
+# (10,002 two-byte lines, whole) and no long-line cut (a 30,001-character line,
+# whole). Measured on that CLI only: a pin bump re-checks them, as it re-runs
+# probe-permissions.py.
 PART_BYTES = 20 * 1024
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MIN_GIT = (2, 42)  # --attr-source
@@ -121,6 +124,12 @@ MIN_GIT = (2, 42)  # --attr-source
 
 def git_bytes(workspace, *args):
     return subprocess.run(["git", *args], cwd=workspace or None, capture_output=True, check=True).stdout
+
+
+def git_error(e):
+    """git's own stderr for a failed git call, else the exception's text."""
+    err = getattr(e, "stderr", None)
+    return err.decode(errors="replace").strip()[-300:] if err else str(e)
 
 
 def check_git(workspace):
@@ -526,7 +535,9 @@ def parse_hunks(diff_text):
     line that starts `++ `), and git ends it with a TAB when the name has a
     space."""
     hunks, path, line = {}, None, None
-    for raw in diff_text.splitlines():
+    # "\n" only: splitlines() also cuts at a form feed or U+2028 inside an
+    # added line, and every later line of the hunk would shift.
+    for raw in diff_text.removesuffix("\n").split("\n"):
         if raw.startswith("diff --git "):
             path, line = None, None
         elif raw.startswith("+++ ") and line is None:
@@ -681,8 +692,7 @@ def main(argv=None, run=None):
         try:
             write_diffs(a.workspace, a.base, a.sha)
         except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
-            err = getattr(e, "stderr", None)
-            print(f"::error::Could not write the per-file diffs: {err.decode(errors='replace').strip()[-300:] if err else e}")
+            print(f"::error::Could not write the per-file diffs: {git_error(e)}")
             return 1
         return 0
 
@@ -694,7 +704,10 @@ def main(argv=None, run=None):
     try:
         # "\n" only: core.quotePath=false leaves U+2028, U+0085 and the like
         # unquoted in a path, and splitlines() would cut it in two.
-        expected = [l for l in open(a.expected, encoding="utf-8").read().split("\n") if l] if a.expected else []
+        # errors="replace", as pinned_parts decodes the same list: git writes a
+        # path's non-UTF-8 bytes raw under core.quotePath=false.
+        expected = [l for l in open(a.expected, encoding="utf-8", errors="replace").read().split("\n") if l] \
+            if a.expected else []
     except OSError:
         expected = []
     total = len(expected)
@@ -704,7 +717,7 @@ def main(argv=None, run=None):
             parts = pinned_parts(a.workspace, a.base, a.sha)
         except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
             # Fails closed: no per-file diff credits, no binary stanza counts.
-            print(f"::warning::Could not recompute the per-file diffs: {e}")
+            print(f"::warning::Could not recompute the per-file diffs: {git_error(e)}")
     seen = credited_headers(messages, a.workspace, a.pr, parts)
     unseen = [f for f in expected if f not in seen]
     if total == 0:

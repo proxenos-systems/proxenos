@@ -405,6 +405,10 @@ class Anchors(unittest.TestCase):
         diff = "diff --git a/c.md b/c.md\n--- a/c.md\n+++ b/c.md\n@@ -1,1 +1,3 @@\n a\n+++ counter\n+b\n"
         self.assertEqual(report.parse_hunks(diff), {"c.md": {1, 2, 3}})
 
+    def test_a_form_feed_or_line_separator_in_a_line_does_not_shift_the_hunk(self):
+        diff = "diff --git a/p.py b/p.py\n--- a/p.py\n+++ b/p.py\n@@ -1,1 +1,4 @@\n a\n+\x0c\n+b\u2028c\n+d\n"
+        self.assertEqual(report.parse_hunks(diff), {"p.py": {1, 2, 3, 4}})
+
     def test_spaced_name_drops_gits_tab(self):
         diff = "diff --git a/my file.md b/my file.md\n--- /dev/null\n+++ b/my file.md\t\n@@ -0,0 +1 @@\n+x\n"
         self.assertEqual(report.parse_hunks(diff), {"my file.md": {1}})
@@ -567,6 +571,10 @@ class WriteDiffs(unittest.TestCase):
     repository shaped like a hostile PR's checkout."""
 
     def setUp(self):
+        # The code under test runs git too: keep a developer's global config
+        # (`diff.noprefix`, say) out of it, as on a fresh runner.
+        self.env = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
+        os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         self.tmp = tempfile.TemporaryDirectory()
         self.ws = os.path.join(self.tmp.name, "ws")
         os.makedirs(self.ws)
@@ -589,11 +597,15 @@ class WriteDiffs(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+        for k, v in self.env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
     def git(self, *args):
-        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false",
-                               *args], cwd=self.ws, env=env, capture_output=True, text=True, check=True).stdout.strip()
+                               *args], cwd=self.ws, capture_output=True, text=True, check=True).stdout.strip()
 
     def write(self, path, text):
         os.makedirs(os.path.dirname(os.path.join(self.ws, path)) or self.ws, exist_ok=True)
@@ -671,6 +683,28 @@ class WriteDiffs(unittest.TestCase):
                          "--sha", self.sha, "--kind", "full", "--status-out", out])
         # One expected entry per path, the same count the writer lists.
         self.assertIn(f"changed files {len(names)}, unread: {len(names)}", buf.getvalue())
+
+    def test_a_non_utf8_path_byte_does_not_crash_the_report(self):
+        # git writes the byte raw under core.quotePath=false (as the Report
+        # step lists the files); macOS refuses such a name on disk, so the
+        # list is written directly.
+        expected = os.path.join(self.tmp.name, "expected.txt")
+        with open(expected, "wb") as f:
+            f.write(b"doc.md\nlat\xe9n.txt\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = report.main(["--exec-file", "", "--expected", expected, "--kind", "full",
+                                "--status-out", os.path.join(self.tmp.name, "s.md")])
+        self.assertEqual(code, 1)
+        self.assertIn("changed files 2, unread: 2", buf.getvalue())
+
+    def test_a_failed_recompute_names_gits_reason(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            report.main(["--exec-file", "", "--expected", "", "--workspace", self.ws, "--base", "0" * 40,
+                         "--sha", self.sha, "--kind", "full", "--status-out", os.path.join(self.tmp.name, "s.md")])
+        line = next(l for l in buf.getvalue().splitlines() if "Could not recompute" in l)
+        self.assertIn("fatal", line)
 
     def test_big_diffs_split_into_whole_line_parts(self):
         parts = dict(report.pinned_parts(self.ws, self.base, self.sha))["big.txt"]
