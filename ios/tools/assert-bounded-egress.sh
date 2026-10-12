@@ -41,8 +41,8 @@
 # harness above, on fixture repos. The real-tree run is runbook-invoked, and its
 # output belongs in the commit body of any change to ios/. It is a tripwire for
 # accidental widening, not a sandbox: checks 4 and 5 grep for the SHAPE of an
-# honest client (one origin per ring, one request site, one session call, the
-# flag in one place), and Swift can spell a deliberate evasion more ways than
+# honest client (one origin per ring, one request site, one session call that
+# refuses redirects, the flag in one place), and Swift can spell a deliberate evasion more ways than
 # a grep can list. Resisting a deliberate evasion is the reviewer's job on
 # any change to EntitlementClient.swift, Subscription.swift or the pbxproj.
 #
@@ -347,11 +347,18 @@ request_sites="$(printf '%s\n' "$client_code" | grep -E 'URLRequest\(' || true)"
 [ "$(printf '%s\n' "$request_sites" | grep -c . || true)" -eq 1 ] \
   && printf '%s\n' "$request_sites" | grep -qE '^[0-9]+:[[:space:]]*var request = URLRequest\(url: baseURL\.appendingPathComponent\(path\)\)$' \
   || reason4 "the request is not built exactly once as 'URLRequest(url: baseURL.appendingPathComponent(path))' (found: $(printf '%s' "$request_sites" | paste -sd';' - | cut -c1-160))"
-session_sites="$(printf '%s\n' "$client_code" | grep -E 'URLSession|\.shared|session' || true)"
-[ "$(printf '%s\n' "$session_sites" | grep -c . || true)" -eq 2 ] \
-  && printf '%s\n' "$session_sites" | grep -qE '^[0-9]+:[[:space:]]*var session: URLSession = \.shared$' \
-  && printf '%s\n' "$session_sites" | grep -qE '^[0-9]+:[[:space:]]*return try await session\.data\(for: request\)$' \
-  || reason4 "the session is not used exactly as 'var session: URLSession = .shared' + 'session.data(for: request)' (found: $(printf '%s' "$session_sites" | paste -sd';' - | cut -c1-160))"
+# The session is a seam for the tests' stubs; what makes it harmless is that
+# the one call carries RefuseRedirects as its task delegate, and that
+# delegate refuses every redirect. URLSession otherwise follows a 3xx to any
+# host, and a 307/308 re-sends the subscribe body there. So the lines naming
+# the session are pinned as a SET, exactly these four, each once.
+SESSION_LINES='var session: URLSession = .shared
+return try await session.data(for: request, delegate: RefuseRedirects())
+nonisolated final class RefuseRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }'
+session_sites="$(printf '%s\n' "$client_code" | grep -E 'URLSession|\.shared|session' | sed -E 's/^[0-9]+:[[:space:]]*//; s/[[:space:]]+$//' | sort || true)"
+[ "$session_sites" = "$(printf '%s\n' "$SESSION_LINES" | sort)" ] \
+  || reason4 "the session is not used exactly as pinned (the shared-session seam, one call carrying RefuseRedirects, the delegate refusing every redirect); found: $(printf '%s' "$session_sites" | paste -sd';' - | cut -c1-200)"
 
 # The runtime-configuration ban covers every app file that names the
 # client: one that builds or configures it is as able to feed it an origin.

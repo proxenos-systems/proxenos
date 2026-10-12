@@ -153,10 +153,12 @@ m30() {
   printf '%s\n' 'import Foundation' 'enum Mirror {' '    static let url = URL(string: "https://mirror.example")!' '}' > "$APP/Mirror.swift"
 }
 m31() { edit "$EC" '{ print } /^[ \t]*let baseURL: URL/ { print "    static let mirrorURL = URL.init(string: \"https:\" + \"//mirror.example\")!" }'; }
-m32() { edit "$EC" '{ print } /return try await session\.data\(for: request\)/ { print "            _ = try? await session.data(for: URLRequest(url: baseURL))" }'; }
+m32() { edit "$EC" '{ print } /return try await session\.data\(for: request, / { print "            _ = try? await session.data(for: URLRequest(url: baseURL), delegate: RefuseRedirects())" }'; }
 m33() { add_setting "$APP_RELEASE_ID" 'RING = BETA;' && add_setting "$APP_RELEASE_ID" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_${RING} $(inherited)";'; }
 m34() { add_setting "$APP_RELEASE_ID" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = (\n\t\t\t\t\t"PROXENOS_RING_$(RING)",\n\t\t\t\t\t"$(inherited)",\n\t\t\t\t);'; }
 m35() { edit "$EC" '{ print } /^[ \t]*var request = URLRequest\(/ { print "        request.url = EntitlementClient.defaultBaseURL" }'; }
+m36() { edit "$EC" '{ sub(/session\.data\(for: request, delegate: RefuseRedirects\(\)\)/, "session.data(for: request)"); print }'; }
+m37() { edit "$EC" '{ sub(/\{ completionHandler\(nil\) \}/, "{ completionHandler(request) }"); print }'; }
 
 # id | mutation | target FAIL line | reason note (a substring) | description
 CASES=(
@@ -195,6 +197,8 @@ CASES=(
   "M33|m33|$FAIL4|\${RING}|the flag spelt through \${RING} on Release"
   "M34|m34|$FAIL4|\"PROXENOS_RING_\$(RING)\",|the flag spelt on an array continuation line"
   "M35|m35|$FAIL4|URL construction outside|the request's url reassigned"
+  "M36|m36|$FAIL4|the session is not used exactly as pinned|the call without RefuseRedirects (d41407e0's send)"
+  "M37|m37|$FAIL4|the session is not used exactly as pinned|a delegate that follows the redirect"
 )
 
 misses=0
