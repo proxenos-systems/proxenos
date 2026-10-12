@@ -24,6 +24,9 @@ struct ContentView: View {
     @State private var showImporter = false
     @State private var showRootQR = false
     @State private var details: BaselineDetails?
+    /// The error the sheet is showing: a swipe-dismissal clears only that
+    /// one, never a newer error that arrived during it.
+    @State private var shownErrorID: UUID?
 
     var body: some View {
         NavigationStack {
@@ -149,13 +152,14 @@ struct ContentView: View {
                 BaselineDetailsSheet(details: details)
             }
             .sheet(
-                isPresented: Binding(
-                    get: { model.lastError != nil },
-                    set: { if !$0 { model.lastError = nil } })
-            ) {
-                if let error = model.lastError {
-                    ErrorSheet(error: error) { model.lastError = nil }
-                }
+                item: Binding(
+                    get: { model.lastError },
+                    set: { if $0 == nil, let id = shownErrorID { model.dismissError(id: id) } })
+            ) { error in
+                // The presented error itself, not the model's current one:
+                // the sheet keeps its text while it slides away.
+                ErrorSheet(error: error) { model.dismissError(id: error.id) }
+                    .onAppear { shownErrorID = error.id }
             }
         }
     }
@@ -176,10 +180,12 @@ struct ContentView: View {
         // The engine refuses to sign until the typed epoch is supplied;
         // this surface mirrors the loss path's field + explicit toggle.
         if model.restoreReconciliationNeeded {
-            statusRow(
+            StatusRow(
                 symbol: RestoreBadge.symbol, tint: .red, title: RestoreBadge.title,
                 line: RestoreBadge.line,
-                details: BaselineDetails(title: RestoreBadge.title, text: RestoreBadge.details))
+                showDetails: {
+                    details = BaselineDetails(title: RestoreBadge.title, text: RestoreBadge.details)
+                })
 
             numberField(
                 hint: "Fleet's installed epoch, from a seat you trust", placeholder: "epoch",
@@ -197,11 +203,11 @@ struct ContentView: View {
             }
         }
         if let baseline = model.baseline {
-            healthRow(
+            StatusRow(
                 .intact(
                     lastSignedEpoch: baseline.lastSignedEpoch,
                     memberCount: baseline.members.count),
-                details: nil)
+                showDetails: nil)
         } else if let recovered = model.recoveredBaseline {
             // Typed as String outside `Text(...)`: inside the initializer's
             // overload set, Swift 6.4 (Xcode 27) gives up type-checking this
@@ -221,7 +227,9 @@ struct ContentView: View {
                 + "only an all-new request (an identity reset) can sign "
                 + "on this path."
             let health = BaselineHealth.recovered(lastSignedEpoch: recovered.lastSignedEpoch)
-            healthRow(health, details: BaselineDetails(title: health.title, text: recoveredSummary))
+            StatusRow(health) {
+                details = BaselineDetails(title: health.title, text: recoveredSummary)
+            }
 
             Toggle(isOn: $model.lossConfirmed) {
                 Text(
@@ -232,9 +240,8 @@ struct ContentView: View {
             }
         } else {
             let health: BaselineHealth = model.baselineCorrupt ? .unreadable : .lost
-            healthRow(
-                health,
-                details: BaselineDetails(
+            StatusRow(health) {
+                details = BaselineDetails(
                     title: health.title,
                     text: model.baselineCorrupt
                         ? """
@@ -247,14 +254,16 @@ struct ContentView: View {
                         This phone has no record of what it last signed. The diff \
                         below cannot show removals or changes. Only an all-new \
                         request (an identity reset) can sign on this path.
-                        """))
+                        """)
+            }
 
             numberField(
                 hint: "Last-signed epoch, from your records", placeholder: "epoch",
                 text: $model.confirmedEpochText)
 
             numberField(
-                hint: "Last-signed grant-set sequence (0 only if none was ever signed)", placeholder: "sequence",
+                hint: "Last-signed grant-set sequence (0 only if none was ever signed)",
+                placeholder: "sequence",
                 text: $model.confirmedLastGrantSeqText)
 
             Toggle(isOn: $model.lossConfirmed) {
@@ -264,20 +273,6 @@ struct ContentView: View {
                 .font(.footnote)
             }
         }
-    }
-
-    private func healthRow(_ health: BaselineHealth, details: BaselineDetails?) -> some View {
-        statusRow(
-            symbol: health.symbol, tint: health.tint, title: health.title, line: health.line,
-            details: details)
-    }
-
-    private func statusRow(
-        symbol: String, tint: Color, title: String, line: String, details: BaselineDetails?
-    ) -> some View {
-        StatusRow(
-            symbol: symbol, tint: tint, title: title, line: line,
-            showDetails: details.map { details in { self.details = details } })
     }
 
     /// A numeric refusal input: its hint on its own line, a short
@@ -323,10 +318,14 @@ struct ContentView: View {
             }
         }
         if let diff = model.diff {
-            Text(
-                memberCertValidityLine(
-                    validitySeconds: CeremonyEngine.defaultValiditySeconds, now: Date())
-            )
+            // Re-rendered every minute, so the date tracks the sign time
+            // while the screen stays open (across midnight UTC too).
+            TimelineView(.everyMinute) { context in
+                Text(
+                    memberCertValidityLine(
+                        validitySeconds: CeremonyEngine.defaultValiditySeconds,
+                        now: context.date))
+            }
             .font(.footnote)
             if !diff.hasChanges {
                 Text(
@@ -442,9 +441,9 @@ struct ContentView: View {
                 }
             }
             if !change.revoked.isEmpty {
-                sectionHeader(
-                    GrantDiff.revokedHeader(change.revoked.count), symbol: "xmark.octagon.fill",
-                    tint: .red)
+                GrantSectionHeader(
+                    text: GrantDiff.revokedHeader(change.revoked.count),
+                    symbol: "xmark.octagon.fill", tint: .red)
                 ForEach(change.revoked) { record in
                     grantCard(
                         record, marker: "−", color: .red,
@@ -454,8 +453,8 @@ struct ContentView: View {
             if !change.reissued.isEmpty {
                 // One card per pair (decision 11): the new record in full,
                 // then the old → new id, window and budget.
-                sectionHeader(
-                    GrantDiff.reissuedHeader(change.reissued.count),
+                GrantSectionHeader(
+                    text: GrantDiff.reissuedHeader(change.reissued.count),
                     symbol: "arrow.triangle.2.circlepath", tint: .blue)
                 ForEach(change.reissued) { row in
                     ReissuedCardView(
@@ -466,8 +465,8 @@ struct ContentView: View {
                 }
             }
             if !change.added.isEmpty {
-                sectionHeader(
-                    GrantDiff.addedHeader(change.added.count), symbol: "plus.circle.fill",
+                GrantSectionHeader(
+                    text: GrantDiff.addedHeader(change.added.count), symbol: "plus.circle.fill",
                     tint: .green)
                 ForEach(change.added) { row in
                     grantCard(
@@ -477,9 +476,9 @@ struct ContentView: View {
                 }
             }
             if !change.changed.isEmpty {
-                sectionHeader(
-                    GrantDiff.changedHeader(change.changed.count), symbol: "pencil.circle.fill",
-                    tint: .orange)
+                GrantSectionHeader(
+                    text: GrantDiff.changedHeader(change.changed.count),
+                    symbol: "pencil.circle.fill", tint: .orange)
                 ForEach(change.changed) { row in
                     VStack(alignment: .leading, spacing: 4) {
                         grantCard(
@@ -506,10 +505,6 @@ struct ContentView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
-    }
-
-    private func sectionHeader(_ text: String, symbol: String, tint: Color) -> some View {
-        GrantSectionHeader(text: text, symbol: symbol, tint: tint)
     }
 
     /// One grant card: the canonical rows from the view-model, styled by
@@ -877,6 +872,13 @@ final class CeremonyModel {
     var status: String?
     var lastError: PresentedError?
     var busy = false
+
+    /// The error sheet's OK or swipe: clears the error only if it is still
+    /// the one that sheet showed — a newer error that arrived meanwhile
+    /// stays, and is shown.
+    func dismissError(id: UUID) {
+        if lastError?.id == id { lastError = nil }
+    }
 
     private let store: BaselineStore = KeychainBaselineStore()
 

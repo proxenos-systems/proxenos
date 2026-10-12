@@ -88,19 +88,27 @@ enum RestoreBadge {
 /// ceremony. Rendered from the signer's own constant, never the request;
 /// the date is computed at render, minutes before the sign-time value.
 func memberCertValidityLine(validitySeconds: UInt64, now: Date) -> String {
+    let until = now.addingTimeInterval(TimeInterval(validitySeconds))
+    return "Member certificates: valid \(GrantCard.durationText(validitySeconds)), "
+        + "until \(utcDateFormatter.string(from: until)) (UTC)."
+}
+
+/// Built once, not per render (the line re-renders every minute).
+private let utcDateFormatter: DateFormatter = {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.timeZone = TimeZone(identifier: "UTC")
     formatter.dateFormat = "yyyy-MM-dd"
-    let until = now.addingTimeInterval(TimeInterval(validitySeconds))
-    return "Member certificates: valid \(GrantCard.durationText(validitySeconds)), "
-        + "until \(formatter.string(from: until)) (UTC)."
-}
+    return formatter
+}()
 
 /// What the error sheet shows (W6): a code derived from the error's type
 /// and case — no error enum carries an explicit code — and the designed
 /// message. A message with no typed error behind it has no code.
-struct PresentedError: Equatable {
+struct PresentedError: Equatable, Identifiable {
+    /// Each failure is its own presentation, even when the message repeats,
+    /// and a dismissal names the one it showed.
+    let id = UUID()
     let code: String?
     let message: String
 
@@ -118,7 +126,10 @@ struct PresentedError: Equatable {
 /// `CeremonyError.restoreUnreconciled`, `EntitlementClient.Failure.refused`:
 /// the type name without this app's module prefix (bare case names collide
 /// across the two nested `Failure` enums), then the enum case without its
-/// payload. A foreign error keeps its fully qualified type name.
+/// payload. A foreign enum keeps its fully qualified type name. Anything
+/// else — an NSError, or a struct bridged to one (LAError, CocoaError, a
+/// Keychain OSStatus) — is its domain and number, which is what tells those
+/// failures apart.
 func errorCode(_ error: Error) -> String {
     let reflected = String(reflecting: type(of: error))
     let module = String(reflecting: PresentedError.self)
@@ -126,7 +137,10 @@ func errorCode(_ error: Error) -> String {
     let typeName =
         reflected.hasPrefix(module) ? String(reflected.dropFirst(module.count)) : reflected
     let mirror = Mirror(reflecting: error)
-    guard mirror.displayStyle == .enum else { return typeName }
+    guard mirror.displayStyle == .enum else {
+        let bridged = error as NSError
+        return "\(bridged.domain) \(bridged.code)"
+    }
     let caseName =
         mirror.children.first?.label
         ?? String(String(describing: error).prefix(while: { $0 != "(" }))
@@ -134,24 +148,56 @@ func errorCode(_ error: Error) -> String {
 }
 
 /// A baseline or restore state: glyph, title and one line, with one
-/// reserved height for every state (no layout shift). The line always
-/// occupies at least three footnote lines — a hidden three-line template
-/// under it, so it grows at large text sizes and is never truncated — and
-/// the Details slot is held even where there is nothing to show.
+/// reserved height for every state (no layout shift). The title and the
+/// line each sit over hidden copies of every state's title and line (the
+/// line at a five-digit epoch), so each takes the height of the tallest at
+/// this width and text size, and grows past it rather than truncating; the
+/// Details slot is held even where there is nothing to show.
 struct StatusRow: View {
     let symbol: String
     let tint: Color
     let title: String
     let line: String
     let showDetails: (() -> Void)?
+    /// One icon column for every state: the glyphs differ in width, and a
+    /// wider one would narrow the text and wrap it differently.
+    @ScaledMetric(relativeTo: .callout) private var iconWidth: CGFloat = 26
+
+    init(
+        symbol: String, tint: Color, title: String, line: String,
+        showDetails: (() -> Void)?
+    ) {
+        self.symbol = symbol
+        self.tint = tint
+        self.title = title
+        self.line = line
+        self.showDetails = showDetails
+    }
+
+    init(_ health: BaselineHealth, showDetails: (() -> Void)?) {
+        self.init(
+            symbol: health.symbol, tint: health.tint, title: health.title, line: health.line,
+            showDetails: showDetails)
+    }
+
+    private static let states: [BaselineHealth] = [
+        .intact(lastSignedEpoch: 99_999, memberCount: 999),
+        .recovered(lastSignedEpoch: 99_999), .lost, .unreadable,
+    ]
+    private static let titles = states.map(\.title) + [RestoreBadge.title]
+    private static let lines = states.map(\.line) + [RestoreBadge.line]
 
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 4) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.callout.bold())
                     ZStack(alignment: .topLeading) {
-                        Text("\n\n").hidden()
+                        ForEach(Self.titles, id: \.self) { Text($0).hidden() }
+                        Text(title)
+                    }
+                    .font(.callout.bold())
+                    ZStack(alignment: .topLeading) {
+                        ForEach(Self.lines, id: \.self) { Text($0).hidden() }
                         Text(line)
                     }
                     .font(.footnote)
@@ -167,6 +213,7 @@ struct StatusRow: View {
         } icon: {
             Image(systemName: symbol)
                 .foregroundStyle(tint)
+                .frame(width: iconWidth)
                 .accessibilityHidden(true)
         }
     }

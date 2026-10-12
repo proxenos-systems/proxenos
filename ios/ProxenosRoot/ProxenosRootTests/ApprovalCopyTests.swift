@@ -103,8 +103,20 @@ struct ErrorCodeDerivation {
 
     @Test func aForeignErrorKeepsItsQualifiedTypeName() {
         struct Opaque: Error {}
-        #expect(errorCode(Opaque()).hasSuffix("Opaque"))
+        #expect(errorCode(Opaque()).contains("Opaque"))
         #expect(errorCode(Opaque()).contains("ProxenosRootTests"))
+    }
+
+    /// Keychain, Security and LocalAuthentication failures arrive as
+    /// NSError-bridged values; their domain and number are the code
+    /// (review #594 /4: the bare type name made them all read alike).
+    @Test func aBridgedNSErrorShowsItsDomainAndNumber() {
+        #expect(
+            errorCode(NSError(domain: NSOSStatusErrorDomain, code: -25300))
+                == "NSOSStatusErrorDomain -25300")
+        #expect(
+            errorCode(NSError(domain: "com.apple.LocalAuthentication", code: -2))
+                == "com.apple.LocalAuthentication -2")
     }
 
     @Test func thePresentedErrorCarriesTheDesignedMessage() {
@@ -147,5 +159,25 @@ struct SubscriptionErrorDismissal {
 
         store.dismissError(id: store.lastErrorID)
         #expect(store.lastError == nil)
+    }
+}
+
+/// The approval screen's dismissal, the same rule as the subscription
+/// screen's (review #594 /1): a dismissal clears only the error it names,
+/// so one that arrives while the sheet is going away is shown — even with
+/// the same message.
+@MainActor
+struct CeremonyErrorDismissal {
+    @Test func aStaleDismissalLeavesTheNewerError() throws {
+        let model = CeremonyModel()
+        model.lastError = PresentedError(message: "import failed")
+        let shown = try #require(model.lastError).id
+        model.lastError = PresentedError(message: "import failed")
+
+        model.dismissError(id: shown)
+        #expect(model.lastError?.message == "import failed")
+
+        model.dismissError(id: try #require(model.lastError).id)
+        #expect(model.lastError == nil)
     }
 }

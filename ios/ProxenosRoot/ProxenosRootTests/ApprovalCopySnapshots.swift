@@ -59,12 +59,24 @@ private func rendered(_ view: some View, width: CGFloat) -> UIImage? {
 }
 
 struct ApprovalCopyLayout {
+    /// The phone widths the app runs on (iPhone SE 1st gen through Pro Max)
+    /// and a large accessibility text size: the claim holds at each (review
+    /// #594 /5 — at 320 pt the recovered and lost lines wrap past three).
     @MainActor
-    @Test func everyBaselineStateReservesTheSameHeight() throws {
-        let heights = try statusRows().map { name, row in
-            try #require(rendered(row, width: rowWidth), "\(name) rendered nothing").size.height
+    @Test(arguments: [320, 375, 393, 440] as [CGFloat])
+    func everyBaselineStateReservesTheSameHeight(screenWidth: CGFloat) throws {
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            let heights = try statusRows().map { name, row in
+                try #require(
+                    rendered(
+                        row.environment(\.dynamicTypeSize, size), width: screenWidth - 64),
+                    "\(name) rendered nothing"
+                ).size.height
+            }
+            #expect(
+                Set(heights).count == 1,
+                "at \(screenWidth) pt, \(size): heights differ: \(heights)")
         }
-        #expect(Set(heights).count == 1, "heights differ: \(heights)")
     }
 }
 
