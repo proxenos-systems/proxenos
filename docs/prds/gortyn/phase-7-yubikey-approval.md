@@ -332,10 +332,12 @@ brackets; the new questions this session raised are in §Rulings.
     unplugged / `token_absent`, nothing spent; no touch /
     `approval_timeout`, spent; cancel at the prompt / `approval_declined`,
     spent; wrong PIN at the OS prompt / `pin_wrong`, spent. L2 on mac-dev
-    with Touch ID
-    also enrolled: plugged in → the YubiKey row; unplugged → the Touch ID
-    row with a `token_absent` WARN; the spend count against the chain in
-    both. Enforcement `on` at odin-dev is an operator step (today `on` at
+    with Touch ID also enrolled and `[approval].prefer_factor =
+    "yubikey_piv"` set (decision 16; the demo seat): plugged in → the
+    YubiKey row; unplugged → the Touch ID row with a `token_absent` WARN;
+    plus one arm with the key absent from the config: plugged in → the
+    Touch ID row, nothing tried on the token; the spend count against
+    the chain in all three. Enforcement `on` at odin-dev is an operator step (today `on` at
     mac-dev only).
 
 13. **G11 (Windows KSP) [Q4, ruled 2026-10-12]:** listed in 7.0's table,
@@ -365,9 +367,14 @@ brackets; the new questions this session raised are in §Rulings.
     launch-default key in `<state_dir>/config.toml`, the sanctioned
     daemon-behaviour addition (CLAUDE.md §Audit & identity), beside
     `timeout_secs`: a single kind name (`yubikey_piv` |
-    `macos_secure_enclave`), precedence flag ▸ env ▸ file ▸ default like
-    its sibling, read at startup (`log_startup` names it); absent → the
-    native-first order; an unknown kind refuses STARTUP like a
+    `macos_secure_enclave`), FILE-ONLY like its sibling (`[approval]` is
+    one of the three file-only tables; no flag, no env), read at startup
+    (`log_startup` names it); absent → the
+    native-first order; an unknown kind — judged against the FULL
+    `FactorKind` vocabulary on every platform, never against the helpers
+    resolved on this one (review F12: a config shared across seats must
+    not brick a Linux seat; `"macos_secure_enclave"` parses on odin and
+    simply never leads) — refuses STARTUP like a
     `timeout_secs` outside the set (a typo cannot silently reorder
     factors). It is NOT on the app's key-scoped config write surface
     (that stays `http_listen` + `[mesh].relay_selection`). Effect: the
@@ -491,7 +498,7 @@ present", stated in the runbook. `pcsc` and `pcsc-sys` (MIT), absent from
 
 **Config:** ONE new key, `[approval].prefer_factor = "<kind>"` (decision
 16): optional string, exact kind name, startup-refused when unknown,
-flag ▸ env (`PROXENOS_APPROVAL_PREFER_FACTOR`) ▸ file ▸ default (absent).
+file-only like `timeout_secs` (no flag, no env), default absent.
 `[approval].timeout_secs` applies unchanged.
 
 **Operator surface:** `docs/user/yubikey-approval.md` (the runbook: ykman
@@ -536,7 +543,7 @@ moves (the Windows lane is the only instrument for a `cfg(unix)` leak from
 | **7.1 vocabulary, INERT** | The appends + the flipped pins; format-2 parse and rejections; `Helpers` by kind with `yubikey_piv` resolving to nothing yet; the phone copy + marker + proto comments in ONE PR (after T3) | S–M | P7-1…P7-5; `M7.1.jsonl` (clause 3) |
 | **7.2a helper core** | The crate, the APDU module, `sign`, `enroll`, the deps flagged + `cargo deny`, the CI image; starts only with G3 passed (else the Linux shape returns to the operator) | M–L | P7-6…P7-10; `M7.2a.jsonl` (clause 1: the real enroll + sign on odin-dev) |
 | **7.2b prompts + packaging** | askpass/pinentry discovery, the live-session check, the `notify-send` banner, the no-prompt refusal; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux prompts proceed); the Linux bundle + selfhost shipping | M | P7-11…P7-15; `M7.2b.jsonl` |
-| **7.3 live (DARK until the review)** | kind → helper in the ask; `log_startup` on `unix`; the ordered fallback inside one deadline / one permit; fake-helper tests for two kinds and both orderings | M | P7-16…P7-19; `M7.3.jsonl` (clause 3) |
+| **7.3 live (DARK until the review)** | kind → helper in the ask; `log_startup` on `unix`; `[approval].prefer_factor`; the ordered fallback inside one deadline / one permit; fake-helper tests for two kinds and both orderings | M | P7-16…P7-19; `M7.3.jsonl` (clause 3) |
 | **Security review** | Code-complete, Fable, over 7.1–7.3; findings dispositioned; fix commits | — | the ship gate |
 | **7.4 docs** | The ADR 0034 amendment; the invariants delta; the runbook; `changelog.d` fragments | S | P7-20…P7-22 |
 | **7.5 legs + close** | L1 odin-dev (desktop, seven arms), L2 mac-dev; `M7.5.jsonl`; `0.30.0`; `tools/release/verify-close.sh 0.30.0` | M (OP) | P7-23…P7-25 |
@@ -622,9 +629,11 @@ either way.
 - **G6 — two keys at one seat, one key at two seats.** File-name order
   within the kind; the row names the one that answered `ready`; the first
   key absent → the second answers, nothing spent. The second key at odin
-  is the operator's keyring key, already enrolled at mac-dev: the same
-  public key in two seats' files (decision 17), each seat approving only
-  its own asks. Plus the foreign-token arm, on odin with the operator's
+  is the operator's keyring key, its slot generated ONCE by the operator
+  with `ykman` before G5/G6; the spike's enrollment READ runs at mac-dev
+  and at odin against that one slot: the same public key in two seats'
+  files (decision 17), each seat approving only its own asks. (The real
+  Mac enroll is 7.2b's; the spike only reads.) Plus the foreign-token arm, on odin with the operator's
   dock plugged in: a PIV token whose serial matches NO enrollment file is
   skipped at readiness (it is `token_absent` for the enrolled serial, not
   a candidate), never selected, never VERIFYed, so a wrong-key PIN prompt
@@ -738,7 +747,9 @@ the pinning test proved to discriminate). Numbering follows the milestones.
 **7.3 — live (dark until the review)**
 - **P7-16 Selection.** Native-first default order; `prefer_factor` moves
   one kind to the front; file-name order within a kind; an unknown
-  `prefer_factor` refuses startup (tested beside `timeout_secs`'s).
+  `prefer_factor` refuses startup (tested beside `timeout_secs`'s), and a
+  KNOWN kind with no helper on this platform parses and is simply never
+  first (a test on each platform's lane).
 - **P7-17 Fallback inside one ask.** Only before `ready`; one deadline, one
   permit; the row's factor; the WARN for a skipped factor. Both orderings
   tested (the first factor fails before `ready`, the second answers; the
@@ -781,7 +792,6 @@ Order, always: push → every lane green → collect → commit the record → p
 |---|---|---|---|---|
 | The thesis goal — a screenless factor on Linux and a token on macOS: `yubikey_piv`, `pin_touch`, the six failure strings, format 2, the second helper, the selection order | Not a fix: a new capability. Today `0.29.0` refuses every human-in-loop record on Linux (`prompt_unavailable`) | Every Linux seat's operator at `on` (today: odin-dev; released users on the RELEASE gate), and Mac operators who prefer a token | Three append-only value sets grown (permanent); a second enrollment format every later daemon must parse; a second helper binary in every Linux bundle; the `pcsc` dependency and a build-image package | Touch ID only (Linux has no Touch ID: refuses forever — loses); FIDO2 (a new op kind + verify path: MORE permanent mechanism — loses, §Alternatives) |
 | The `pcsc` / `pcsc-sys` dependency | — | The Linux helper | A vendored-advisory surface; `libpcsclite` on build images and seats | The `yubikey` crate (pulls the same `pcsc` plus more — loses); PKCS#11 via OpenSC/ykcs11 (a module PATH = a config key, and a third library — loses) |
-
 | `[approval].prefer_factor` | — | A seat whose operator wants the token to win over the native factor (mac-dev for the demo) | One permanent launch-default key under the existing table; its default is the behaviour without it | A fixed token-first order (loses: changes a Mac operator's everyday approvals whenever the key is plugged in); a fixed native-first order with no key (loses: the token can never be preferred on a Mac with Touch ID except in clamshell) |
 
 **Warrant:** the thesis goal → not a fix; consumers = Linux seats at `on`
@@ -790,7 +800,7 @@ and token-preferring Mac operators; commits to the three appends, format
 the cheapest alternative (Touch ID only) refuses Linux forever and loses. A headless `unlock` session was
 drafted, warranted on a false premise (odin-dev as headless), and rejected
 by the operator on principle (decision 15). No other permanent mechanism (no kind, tag,
-field, key, migration or repair path).
+field, second key, migration or repair path).
 
 ## Data inventory
 
@@ -905,6 +915,9 @@ at the session's close.
   Mac-only and format 2 is every other kind; the four factor value sets'
   new values; the `unsafe` allow-list is unchanged (`proxenos-factor` has
   none).
+- **§The daemon launch-defaults config file**, the `[approval]` entry of
+  the as-built `FileConfig` list gains `prefer_factor` (gortyn/phase-7:
+  one kind name, file-only, unknown refuses startup, absent = native-first).
 - `.claude/rules/mesh.md`: the one-line headline gains "(or a YubiKey PIN +
   touch at that seat)" and "fallback only before readiness".
 - The proto comments at `audit_events.proto:825-828` and `:899-901`
@@ -975,7 +988,7 @@ at the session's close.
 - **A serial field on the rows** (Q11). Permanent, no named consumer; the
   file carries it. Rejected 2026-10-12.
 
-## Rulings (2026-10-12; every recorded default stands)
+## Rulings (2026-10-12; the defaults stand except Q10, rejected, and Q13, replaced)
 
 The session's report (a `.claude/` scratch file, git-ignored, not in the
 tree) carried each with its trade-offs in prose; the prose that survives is
@@ -1042,7 +1055,11 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   is the instrument; `gate.sh win` locally before every push.
 - **Rollback.** Every append is inert without a helper beside proxd; a
   seat rolls back by removing `proxenos-factor` (Linux) or the format-2
-  file; a `0.29.0` daemon refuses format 2 and keeps Touch ID.
+  file; a `0.29.0` daemon refuses format 2 and keeps Touch ID. A
+  `prefer_factor` line BLOCKS a rollback below `0.30.0`: `[approval]` is
+  `deny_unknown_fields`, so a `0.29.x` daemon refuses to start on it —
+  remove the line before downgrading (the runbook's `prefer_factor`
+  section says so, as the Touch ID runbook does for the whole table).
 
 ## Deferred (named)
 
@@ -1065,7 +1082,7 @@ tests at ~3:1). Bottom-up: 7.1 ~250–400 prod / ~500–800 test; 7.2a
 ~450–750 (+ Swift ~150–250; the `unlock` session's ~150/~350 removed by
 the Q10 ruling); 7.3 ~250–400 / ~1,000–1,600 (+ `prefer_factor`,
 ~50/~100); review fixes
-~13 %. **The figure this PRD carries: Rust ~1.15–1.9k production and
+~13 %. **The figure this PRD carries: Rust ~1.2–1.95k production and
 ~3.2–5.2k test, Swift ~150–250, scripts/CI ~100–200, docs ~800–1,200;
 ~8–9 sessions in 5 waves** (§Session plan), plus the operator's hardware
 day and the 7.5 legs.
