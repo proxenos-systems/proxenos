@@ -818,6 +818,10 @@ verified at `106b22ac`:
   (`ssh-askpass` / `ksshaskpass` / the GNOME prompter, then GnuPG pinentry).
   Headless Linux seats only: a foreground `unlock` terminal session that
   holds the PIN in RAM. The PIN never reaches proxd and never touches disk.
+  *Superseded 2026-10-12 by gortyn/phase-7 decision 15: no headless
+  `unlock` session and no headless mode — human-in-the-loop is a person at
+  the seat; a seat with no prompt in reach refuses `pin_required` before
+  `ready`, nothing spent.*
 - **When the PIN is asked, and what a wrong one costs — for the gortyn/phase-7
   PRD to settle.** The helper protocol answers `ready` BEFORE proxd sends the
   request and the sheet text (`crates/proxenos-daemon/src/approval/
@@ -832,6 +836,9 @@ verified at `106b22ac`:
   The planning design's "verify the PIN before `ready` so a wrong PIN spends
   nothing" holds only for the headless `unlock` path; it does not survive
   the OS-prompt ruling, and the PRD states the trade explicitly.
+  *Superseded 2026-10-12 by gortyn/phase-7 decision 15: the readiness
+  check is "a prompt program is reachable" (`pin_required`); there is no
+  `unlock` session, so no path verifies the PIN before `ready`.*
 - **Helpers by kind,** beside the resolved proxd, never from `PATH`, an
   environment variable or a flag. On macOS the YubiKey rides the existing
   Swift `proxenos-approval` helper (no second Mac binary, per the ruling);
@@ -1020,6 +1027,9 @@ NOT PROVEN.
 - **The `unlock` terminal session on every platform.** The planning design's
   first answer; the operator asked for a consistent OS prompt that can raise
   a notification, so `unlock` is the headless-Linux fallback only.
+  *Superseded 2026-10-12 by gortyn/phase-7 decision 15: not even there —
+  rejected on principle (one person at the seat); a headless seat is a
+  non-approving seat.*
 - **A fixed six- or twelve-builder wave.** Replaced by prerequisite-driven
   dispatch across Thor, Odin and Mjolnir. A count alone neither protects
   shared state nor uses the available machines well; host locks, measured

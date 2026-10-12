@@ -272,12 +272,13 @@ appends are a factor kind (`yubikey_piv`), a policy (`pin_touch`), six
 entry is the OS prompt per platform (macOS: CryptoTokenKit's own dialog
 through the existing Swift helper; Linux desktops: askpass + a
 `notify-send` banner from the new `proxenos-factor` helper; headless Linux:
-a foreground `unlock` session), never proxd, never disk. LOCAL scope only;
+no prompt in reach → `pin_required` before `ready`, nothing spent — no
+headless mode), never proxd, never disk. LOCAL scope only;
 installed allowances are not re-presented. Scoped 2026-10-05/06 by the
 release-readiness PRD (§T5, on the RELEASE gate); the PRD drafted
 2026-10-12 and reviewed to CLEAR before any append: PRD → the 7.0 spike's
 GO on mac-dev + odin-dev → 7.1 vocabulary (inert) → 7.2a helper core → 7.2b
-prompts + unlock + packaging → 7.3 live, dark behind a code-complete
+prompts + packaging → 7.3 live, dark behind a code-complete
 security review → 7.4 docs (ADR 0034's one amendment) → 7.5 legs on
 odin-dev and mac-dev → the close (`0.30.0`). Windows factors and fleet
 scope are later phases.
