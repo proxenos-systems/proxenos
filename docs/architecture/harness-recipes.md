@@ -523,8 +523,10 @@ rows to the current builder (`default-recipes-vm-floor.seeded`, byzantion/8.3;
 `future/0148`). They were removed on 2026-10-12 (release-readiness F3, operator
 ruling) because a reseed targets today's builder: once the default egress list
 widened, an upgrading install would have gained hosts it never chose. An install
-older than 0.29.0 upgrades through 0.29.x first, or removes and re-registers its
-seeded recipes. **Registered copies keep the glob:** a recipe registered before
+that ran any build from 0.27.1 through 0.29.x already holds today's seeded rows
+(exact GitHub hosts); only one that never did keeps its older rows, the
+`*.github.com` glob among them, until it upgrades through 0.29.x or removes and
+re-registers its seeded recipes. **Registered copies keep the glob:** a recipe registered before
 2026-09-24 from the `claude-code` base (`recipe register`, including
 `--interactive`) still allows `*.github.com` until it is removed and registered
 again.

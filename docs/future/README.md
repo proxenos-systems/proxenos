@@ -472,7 +472,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0221: unfiled -->
 
-<!-- future/0222: unfiled -->
+**[0222](./0222-client-proxy-env-rides-the-kernel-cmdline-budget.md)** Client proxy env rides the kernel cmdline budget — Open · hardening. Not blocking a release. Every VM-tier sandbox with an egress allow-list carries `NODE_USE_ENV_PROXY=1` and `YARN_HTTPS_PROXY` on its guest kernel command line (release-readiness F3), which costs 92 bytes of a budget the recipe's own env literals share (`future/0144`). A recipe that already sits within 92 bytes of its tier's ceiling is now refused at create.
 
 <!-- future/0223: unfiled -->
 

@@ -117,7 +117,7 @@ silently. What replaced the guarantee:
   and `every_group_host_is_an_exact_normalized_name`
   (`proxenos-capabilities` `egress_group_table.rs`).
 - **Existing stored rows** are no longer flipped by any binary. An install
-  that has run 0.27.1–0.29.x already holds the exact hosts; one older than
-  0.27.1 that upgrades straight past 0.29.x keeps the glob on its seeded rows
-  until it removes and re-registers them (CHANGELOG). Whether a startup WARN
+  that ran any build from 0.27.1 through 0.29.x already holds the exact hosts;
+  only one that never did keeps the glob on its seeded rows, until it upgrades
+  through 0.29.x or removes and re-registers them (CHANGELOG). Whether a startup WARN
   should name such a row is with the operator.

@@ -69,6 +69,9 @@
   /** How much of each egress group the draft allow-list reaches, re-read
    * from the app core on every edit of it. */
   let editPresence: EgressGroupPresenceView[] = $state([]);
+  /** The rows `editPresence` describes (JSON), so a known state is not
+   * re-read. Plain variable: it gates the effect, never renders. */
+  let presenceKey = "";
   let groupToggling = $state(false);
   let busy = $state(false);
   /** The CPU dropdown's millicore choices: 1 core, then every even
@@ -274,6 +277,12 @@
     editingIsNew = r === null;
     editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
     editPresence = r ? r.egress_presence : [];
+    presenceKey = r
+      ? JSON.stringify([
+          $state.snapshot(editing.allowed_destinations),
+          editing.allow_http,
+        ])
+      : "";
     entrypointText = editing.entrypoint.join(" ");
     setupText = editing.setup_command?.join(" ") ?? "";
     dialogError = null;
@@ -450,18 +459,24 @@
   }
 
   // Hand edits to the rows re-read presence once typing pauses, not per
-  // keystroke; a group click gets its presence back with its rows.
+  // keystroke. Rows whose presence is already known (just opened, or just
+  // returned by a group click) are not re-read.
   $effect(() => {
     if (!editing) return;
     const dests = $state.snapshot(
       editing.allowed_destinations,
     ) as AllowedDestinationView[];
     const allowHttp = editing.allow_http;
+    const key = JSON.stringify([dests, allowHttp]);
+    if (key === presenceKey) return;
     let stale = false;
     const t = setTimeout(() => {
       egressGroupPresence(dests, allowHttp)
         .then((p) => {
-          if (!stale) editPresence = p;
+          if (!stale) {
+            editPresence = p;
+            presenceKey = key;
+          }
         })
         .catch(() => {});
     }, 300);
@@ -474,9 +489,14 @@
   function groupCount(
     presence: EgressGroupPresenceView[] | undefined,
     g: EgressGroupView,
-  ): { included: number; total: number } {
+  ): { included: number; total: number; full: boolean; httpOnly: number } {
     const p = presence?.find((x) => x.id === g.id);
-    return { included: p?.included ?? 0, total: p?.total ?? g.hosts.length };
+    return {
+      included: p?.included ?? 0,
+      total: p?.total ?? g.hosts.length,
+      full: p?.full ?? false,
+      httpOnly: p?.http_only ?? 0,
+    };
   }
 
   function groupLabel(id: string): string {
@@ -519,6 +539,7 @@
           "The hosts changed while the group was applied; click it again.";
         return;
       }
+      presenceKey = JSON.stringify([next.destinations, allowHttp]);
       target.allowed_destinations = next.destinations;
       editPresence = next.presence;
     } catch (e) {
@@ -537,7 +558,7 @@
         : [
             {
               label: `${g.label.split(" (")[0]} ${c.included}/${c.total}`,
-              full: c.included === c.total,
+              full: c.full,
             },
           ];
     });
@@ -1086,7 +1107,7 @@
     <div class="egress-groups">
       {#each groups as g (g.id)}
         {@const c = groupCount(editPresence, g)}
-        {@const full = c.included === c.total}
+        {@const full = c.full}
         {@const needs = requiredBy(g.id)}
         <button
           class="eg-toggle"
@@ -1108,6 +1129,12 @@
         <div class="eg-detail">
           <span>{g.why}</span>
           <span class="mono">{g.hosts.join(" · ")}</span>
+          <!-- Always rendered (no-CLS): hidden, not removed, at zero. -->
+          <span class="eg-http" class:eg-hidden={c.httpOnly === 0}
+            >{Math.max(c.httpOnly, 1)} more reachable through plain-HTTP rows
+            below (not counted; they stop working if plain HTTP is turned
+            off).</span
+          >
           {#if g.requires.length > 0}
             <span class="muted"
               >Also adds {g.requires.map(groupLabel).join(", ")}.</span
@@ -1464,6 +1491,14 @@
     gap: 2px;
     font-size: 11px;
     color: var(--fg-muted);
+  }
+
+  .eg-http {
+    color: var(--warn);
+  }
+
+  .eg-hidden {
+    visibility: hidden;
   }
 
   .egress-summary {

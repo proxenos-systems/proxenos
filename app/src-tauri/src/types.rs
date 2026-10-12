@@ -444,16 +444,31 @@ pub struct EgressGroupToggleView {
     pub presence: Vec<EgressGroupPresenceView>,
 }
 
-/// How much of one egress group an allow-list reaches: `included` of the
-/// group's `total` own hosts are permitted as HTTPS on 443. Below the total
-/// is a partial group — hosts never chosen, or added to the group since.
+/// How much of one egress group an allow-list reaches, under the picker's ONE
+/// reading: the allow-list's rows with `allow_http` off. `included` counts the
+/// group's own hosts the egress proxy would admit on port 443 under any
+/// declared protocol except plain HTTP (a host only an `http` row reaches is
+/// missing, so the group survives `allow_http` being turned off); `total` is
+/// the group's own host count. `full` is what a click decides on: every own
+/// host counted AND every group this one requires full too. `http_only` is
+/// the display's second reading, under the draft's REAL `allow_http`: own hosts
+/// the proxy would still admit, but only through an `http` row on 443 — never
+/// in `included`, shown so a group the picker reads as missing a host is not
+/// mistaken for unreachable.
 #[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct EgressGroupPresenceView {
     /// The group id.
     pub id: String,
+    /// The group's own hosts admitted on 443 (plain HTTP not counted).
     pub included: u32,
+    /// The group's own host count.
     pub total: u32,
+    /// `included == total` for this group and every group it requires.
+    pub full: bool,
+    /// Own hosts the proxy admits only through an `http` row on 443 under the
+    /// draft's real `allow_http` (0 while it is off).
+    pub http_only: u32,
 }
 
 /// One credential the launch issues a fresh handle for (the recipe

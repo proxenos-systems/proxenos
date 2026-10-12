@@ -176,9 +176,8 @@ impl EgressGroup {
         }
     }
 
-    /// The destinations selecting this group allows, HTTPS on 443: its own
-    /// hosts, then those of every group it requires, transitively, each once.
-    pub fn destinations(self) -> Vec<AllowedDestination> {
+    /// This group, then every group it requires, transitively, each once.
+    pub fn with_requirements(self) -> Vec<EgressGroup> {
         let mut groups = vec![self];
         let mut i = 0;
         while i < groups.len() {
@@ -190,6 +189,12 @@ impl EgressGroup {
             i += 1;
         }
         groups
+    }
+
+    /// The destinations selecting this group allows, HTTPS on 443: its own
+    /// hosts, then those of every group it requires, transitively, each once.
+    pub fn destinations(self) -> Vec<AllowedDestination> {
+        self.with_requirements()
             .iter()
             .flat_map(|g| g.hosts())
             .map(|host| {

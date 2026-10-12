@@ -2307,8 +2307,10 @@ See also `docs/architecture/sandboxing.md`,
   that flipped stock rows to the current builder (`default-recipes-vm-floor`,
   `-pi-enumerate`, `-exact-github`) and their reseed primitive were REMOVED by operator ruling
   (2026-10-12, release-readiness F3): a reseed targets today's builder, so a widened
-  default egress list would have reached upgrading installs silently. An install older
-  than 0.29.0 upgrades through 0.29.x first, or removes and re-registers its seeded
+  default egress list would have reached upgrading installs silently. An install that
+  ran any build from 0.27.1 through 0.29.x already holds today's seeded rows (exact
+  GitHub hosts); only one that never did keeps its older rows, the `*.github.com` glob
+  among them, until it upgrades through 0.29.x or removes and re-registers its seeded
   recipes.
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
   `recipe_launch` issues the `NetworkPolicy` capability from the stored descriptor field and

@@ -514,9 +514,10 @@ export function egressGroups(): Promise<EgressGroupView[]> {
   return invoke<EgressGroupView[]>("egress_groups");
 }
 
-/** How much of each egress group a (draft) allow-list reaches on port 443,
- * under any declared protocol (`allowHttp` is the draft's own). Rows that
- * don't parse yet are skipped. */
+/** How much of each egress group a (draft) allow-list reaches, under the
+ * picker's one reading (port 443, any declared protocol except plain HTTP),
+ * plus the hosts only `http` rows add under the draft's real `allowHttp` —
+ * see `EgressGroupPresenceView`. Rows that don't parse yet are skipped. */
 export function egressGroupPresence(
   destinations: AllowedDestinationView[],
   allowHttp: boolean,
