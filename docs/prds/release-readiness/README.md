@@ -284,7 +284,8 @@ no persistent old-to-new identity compatibility layer. T3 changes the
 existing approval display; T9a's pin check enforces the build-input policy.
 R4b adds a startup cache check for root switches with retained endpoint
 keys. Released state exists at the 0.22.0 close (`8a56c747`, the recorded
-byzantion/10.6b fleet flip); current code still seeds the cache unchecked.
+byzantion/10.6b fleet flip); the released code (0.22.0–0.29.0) still seeds
+the cache unchecked.
 R4b verifies that release record before design. The consumers are future
 re-pairs as well as this cutover. The commitment is a startup repair path,
 with no new signed format, config key or identity mapping. Manual clearing
@@ -629,13 +630,17 @@ and affected local references). Preserve the old grant-set bytes and their
 resolved `[grants].set_path`, including an override outside `state/mesh`;
 restore that set with the old root artifacts before restarting on rollback.
 The kit also keeps the seat's cached relay voucher
-(`<state_dir>/mesh/voucher.b64`), and the root switch CLEARS it: proxd seeds
-its relay auth from that file unverified at boot, agora seats the connection
-in the slot of the voucher's root (the seat is a member of that snapshot
-too, same keys), and the coordinator resolves the seat's new-root fetch
-against a slot only a new-root voucher can create — refused, so no new-root
-slot appears and the seat finds no peers. The refresh task's first pass
-mints the new root's voucher once `comp add` has run.
+(`<state_dir>/mesh/voucher.b64`), and the root switch CLEARS it. A proxd
+without R4b's guard (`future/0215`) seeds its relay auth from that file
+unchecked at boot, and agora seats a relay connection in the slot of the
+voucher's root. Measured on loopback (R4's rehearsal, step 8): with the
+entitlement service unreachable, a seat restarted on the new root with the
+old voucher was admitted in the old root's slot (8a); with the new root
+comp'd and the service reachable, the boot refresh minted the new voucher
+before the relay connected, and the seat was admitted in the new root's slot
+(8b). Not measured: what such a seat can reach while another seat has
+already opened the new root's slot, and the gated rebind after the old
+voucher expires. The clear stays for older binaries and rollback.
 Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green

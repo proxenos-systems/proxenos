@@ -154,6 +154,10 @@ pub use agent::{
 /// fetch one at all with it.
 #[cfg(feature = "mesh")]
 pub use endpoint::relay_url_is_managed;
+/// The ONE cached-voucher verdict (R4b): `MeshSupervisor::start` judges it
+/// against the root it pinned, and the daemon acts on it for the cache file.
+#[cfg(feature = "mesh")]
+pub use endpoint::{CachedVoucher, VoucherJudgment};
 #[cfg(feature = "mesh")]
 pub use inference::{
     InfHeader, InferenceClient, InferenceHandler, InferenceOutcome, RemoteInferenceReply,

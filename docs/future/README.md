@@ -458,9 +458,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0214](./0214-an-agent-learns-why-it-was-refused-only-when-its-repository-says-where-to-look.md)** An agent learns why it was refused only when its repository says where to look — Open · deferred-feature. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-08). A sandboxed agent can read the typed reason for a refused SSH sign in `/run/proxenos/agent-refusal`, but nothing it meets at the moment of failure tells it the file exists. An egress refusal has no reason at all on the agent's side: a bodiless 403 and no notice. In the gortyn/6.5 demo takes the agents found the reason because the staged repository's `AGENTS.md` and `CLAUDE.md` said where to look and not to retry. A released user's repository says neither. Internal beta testers can be told, so this gates RELEASE, not BETA.
 
-**[0215](./0215-voucher.md)** Stale relay voucher — Open · defect · minor. R4b
+**[0215](./0215-voucher.md)** Stale relay voucher — Resolved · defect · minor. R4b
 
-<!-- future/0216: unfiled -->
+**[0216](./0216-the-voucher-caches-failed-removal-warn-has-no-privilege-free-test.md)** The voucher cache's failed-removal WARN has no privilege-free test — Open · hardening. Not blocking. `settle_cached_voucher` (`crates/proxenos-daemon/src/entitlement.rs`, R4b / `future/0215`) WARNs when it cannot remove a cached relay voucher it withheld, and returns the same "not held" as a successful removal. No test reaches that arm: removal is by identity, so the file must still read as the judged token, and a readable file that cannot be removed needs a permission fault, which Linux root ignores. A change that drops or downgrades that WARN passes every test.
 
 **[0217](./0217-the-re-root-kits-need-python3.md)** The re-root kits need python3 — Open · deferred-refinement. Not blocking. The bash re-root kits (`tools/reroot/`) need a python3 that runs on every Mac and Linux seat they touch. On a Mac an unagreed Xcode licence stops `/usr/bin/python3`. The kits now refuse that case up front, and the runbook checks it before the ceremony. Removing the dependency spares the operator that step.
 
