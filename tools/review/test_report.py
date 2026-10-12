@@ -34,6 +34,8 @@
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -480,6 +482,120 @@ class Main(unittest.TestCase):
             open(expected, "a").write("unread.rs\n")
             self.assertEqual(report.main(args, run=run), 1)
             self.assertIn("- `unread.rs`", open(status).read())
+
+
+class WriteDiffs(unittest.TestCase):
+    """The per-file diffs the workflow writes before the session, in a real
+    repository shaped like a hostile PR's checkout."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ws = os.path.join(self.tmp.name, "ws")
+        os.makedirs(self.ws)
+        self.git("init", "-q")
+        self.write("doc.md", "a\nb\n")
+        self.write("star.txt", "s\n")
+        self.base = self.commit("base")
+        # The PR: a `-diff` attribute, a file named `*`, a binary, a big file,
+        # and its own `.review-diffs/` with a fake part in it.
+        self.write(".gitattributes", "*.md -diff\n")
+        self.write("doc.md", "a\nEVIL\n")
+        self.write("*", "glob\n")
+        with open(os.path.join(self.ws, "img.png"), "wb") as f:
+            f.write(b"\x89PNG\0\0bin")
+        self.write("big.txt", "".join(f"+line {i} " + "x" * 60 + "\n" for i in range(700)))
+        self.write(".review-diffs/0001-1.diff", "diff --git a/doc.md b/doc.md\n+fake\n")
+        self.sha = self.commit("pr")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false",
+                               *args], cwd=self.ws, env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(os.path.join(self.ws, path)) or self.ws, exist_ok=True)
+        with open(os.path.join(self.ws, path), "w") as f:
+            f.write(text)
+
+    def commit(self, m):
+        self.git("add", "-A")
+        self.git("commit", "-qm", m)
+        return self.git("rev-parse", "HEAD")
+
+    def written(self):
+        d = os.path.join(self.ws, report.DIFF_DIR)
+        return {n: open(os.path.join(d, n), encoding="utf-8").read() for n in sorted(os.listdir(d))}
+
+    def by_path(self):
+        return {name: "".join(t for _, t in parts) for name, parts in report.pinned_parts(self.ws, self.base, self.sha)}
+
+    def test_writes_what_pinned_parts_recomputes_and_an_index(self):
+        # The PR's own `.review-diffs/0001-1.diff` is replaced: that name now
+        # holds the diff of `*`, the first path.
+        report.write_diffs(self.ws, self.base, self.sha)
+        files = self.written()
+        parts = report.pinned_parts(self.ws, self.base, self.sha)
+        self.assertEqual([n for n, _ in parts], self.git("diff", "--name-only", f"{self.base}..{self.sha}").split("\n"))
+        for _, ps in parts:
+            for fname, text in ps:
+                self.assertEqual(files[fname], text)
+        self.assertEqual(set(files), {f for _, ps in parts for f, _ in ps} | {report.INDEX})
+        self.assertIn("0001-1.diff\t*\n", files[report.INDEX])
+
+    def test_a_symlink_or_file_at_the_path_is_unlinked_not_followed(self):
+        outside = os.path.join(self.tmp.name, "outside")
+        os.makedirs(outside)
+        with open(os.path.join(outside, "keep"), "w") as f:
+            f.write("k")
+        target = os.path.join(self.ws, report.DIFF_DIR)
+        for make in (lambda: os.symlink(outside, target), lambda: open(target, "w").close()):
+            if os.path.islink(target) or os.path.isfile(target):
+                os.unlink(target)
+            else:
+                shutil.rmtree(target)
+            make()
+            report.write_diffs(self.ws, self.base, self.sha)
+            self.assertFalse(os.path.islink(target))
+            self.assertTrue(os.path.isdir(target))
+            self.assertEqual(os.listdir(outside), ["keep"])
+
+    def test_the_prs_gitattributes_cannot_hide_a_diff(self):
+        # `*.md -diff` makes a plain `git diff` print the header and "Binary
+        # files … differ" with no content.
+        self.assertIn("Binary files", self.git("diff", f"{self.base}..{self.sha}", "--", "doc.md"))
+        doc = self.by_path()["doc.md"]
+        self.assertIn("+EVIL\n", doc)
+        self.assertNotIn("Binary files", doc)
+        # A real binary stays a binary stanza, not raw bytes.
+        self.assertIn("Binary files /dev/null and b/img.png differ", self.by_path()["img.png"])
+
+    def test_a_path_named_star_is_literal(self):
+        star = self.by_path()["*"]
+        self.assertEqual(star.count("diff --git"), 1)
+        self.assertIn("+glob\n", star)
+
+    def test_big_diffs_split_into_whole_line_parts(self):
+        parts = dict(report.pinned_parts(self.ws, self.base, self.sha))["big.txt"]
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(t.encode()) <= report.PART_BYTES and t.endswith("\n") for _, t in parts))
+        self.assertEqual("".join(t for _, t in parts),
+                         self.git("--literal-pathspecs", "diff", f"{self.base}..{self.sha}", "--", "big.txt") + "\n")
+        i = [n for n, _ in report.pinned_parts(self.ws, self.base, self.sha)].index("big.txt") + 1
+        self.assertEqual([n for n, _ in parts], [f"{i:04d}-{k}.diff" for k in range(1, len(parts) + 1)])
+
+    def test_an_old_git_fails_closed(self):
+        real = report.git_bytes
+        report.git_bytes = lambda ws, *a: b"git version 2.41.0\n" if a == ("version",) else real(ws, *a)
+        try:
+            self.assertEqual(report.main(["--write-diffs", "--workspace", self.ws, "--base", self.base,
+                                          "--sha", self.sha]), 1)
+        finally:
+            report.git_bytes = real
+        # Nothing was removed or written: the check runs first.
+        self.assertIn("+fake", open(os.path.join(self.ws, report.DIFF_DIR, "0001-1.diff")).read())
 
 
 if __name__ == "__main__":

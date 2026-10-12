@@ -354,6 +354,31 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
 
+      # The pinned diff, written for the session to Read: one file per changed
+      # path in `.review-diffs/` (big ones in parts small enough that one Read
+      # returns each whole), plus `index.txt`. The request below names the
+      # directory, and the Report step credits a Read of a part only when it
+      # returned every line of what it recomputes for that part, so a PR's own
+      # headers never count. The workspace, not $RUNNER_TEMP: `Read(./**)`
+      # already reaches it, so the allow-list stays as it is. The writer is
+      # report.py from the DEFAULT BRANCH (the same copy the Report step runs,
+      # never the PR's): it first removes whatever the PR committed at that
+      # path, names files by index, and keeps the PR's .gitattributes out of
+      # the diff (its header says how). The action restores only its config
+      # paths, so the directory survives into the session.
+      - name: Write the per-file diffs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE: ${{ needs.parse.outputs.base }}
+          SHA: ${{ needs.parse.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/${REPO}/contents/tools/review/report.py?ref=${DEFAULT_BRANCH}" > "$RUNNER_TEMP/report.py"
+          python3 -I "$RUNNER_TEMP/report.py" --write-diffs --base "$BASE" --sha "$SHA"
+
       # Claude Code's built-in /code-review skill, not the code-review plugin:
       # it has no "already commented" or draft gate, so a second /review
       # re-reviews, and it ships inside the CLI this pin bundles.
@@ -417,7 +442,11 @@ jobs:
           github_token: ${{ github.token }}
           # Always a commit range, pinned by the parse job: the whole PR is
           # <merge-base>..<head>, a `delta` or `<sha>..` its own range.
-          prompt: "/code-review ${{ needs.parse.outputs.effort }} ${{ needs.parse.outputs.base }}..${{ needs.parse.outputs.sha }}"
+          # The sentence after it is for the skill's forked review agent,
+          # which sees this request but not the appended system prompt (the
+          # 2026-10-12 replay: it used the exact range, which only the
+          # request carries, and none of the system prompt's rules).
+          prompt: "/code-review ${{ needs.parse.outputs.effort }} ${{ needs.parse.outputs.base }}..${{ needs.parse.outputs.sha }} The workflow wrote this range's diff to ./.review-diffs/, one or more files per changed path (index.txt maps them): Read every file in that directory, docs and configuration included, because coverage is certified only from those Reads."
           # Full transcripts in the run log while the repository is private;
           # off by itself once it is public, where logs are world-readable.
           show_full_output: ${{ github.event.repository.private }}

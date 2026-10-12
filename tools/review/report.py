@@ -70,6 +70,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 
@@ -83,6 +85,103 @@ STRIP_PASSES = 8
 # GitHub refuses a comment body over 65536 characters, and then the head has
 # no status record at all.
 MAX_STATUS = 65000
+
+# ---------------------------------------------------------------------------
+# 0. The per-file diffs: written before the session, recomputed for credit
+#
+# A step before the session runs this file with --write-diffs (the same
+# default-branch copy, never the PR's): one file per changed path of the
+# pinned range, in parts small enough that ONE Read returns each whole, plus
+# an index. The request names the directory, and coverage credits a Read of
+# a part only when it returned every line this script recomputes for it, so
+# the writer and the check are one function. The PR controls the checkout:
+# whatever it committed at that path is removed first (a symlink unlinked,
+# never followed), files are named by index, never by a PR path, each path is
+# a literal pathspec (a file named `*` would glob), and the PR's
+# .gitattributes is out of the diff: `-diff` would print the header and
+# "Binary files … differ" with no content (`--text` would dump real binaries;
+# an empty attribute source keeps git's own NUL test).
+
+DIFF_DIR = ".review-diffs"
+INDEX = "index.txt"
+# The Read tool (CLI 2.1.293) returned files of 42 KB (short lines) and 25 KB
+# (dense base64) whole, and cut 115 KB and 40 KB files short at its token cap
+# (52 KB and 22 KB returned): 20 KB parts come back whole.
+PART_BYTES = 20 * 1024
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+MIN_GIT = (2, 42)  # --attr-source
+
+
+def git_bytes(workspace, *args):
+    return subprocess.run(["git", *args], cwd=workspace or None, capture_output=True, check=True).stdout
+
+
+def check_git(workspace):
+    out = git_bytes(workspace, "version").decode(errors="replace")
+    m = re.search(r"(\d+)\.(\d+)", out)
+    if not m or (int(m.group(1)), int(m.group(2))) < MIN_GIT:
+        raise RuntimeError(f"git {'.'.join(map(str, MIN_GIT))}+ is needed for --attr-source; found {out.strip()!r}")
+
+
+def split_parts(text):
+    """Whole lines, each part at most PART_BYTES (a longer line is a part of
+    its own)."""
+    parts, cur, size = [], [], 0
+    # Lines end at "\n" only, git's line ending (not splitlines()'s \x0c,
+    # \u2028 and the rest).
+    for line in re.findall(r"[^\n]*\n|[^\n]+\Z", text):
+        n = len(line.encode())
+        if cur and size + n > PART_BYTES:
+            parts.append("".join(cur))
+            cur, size = [], 0
+        cur.append(line)
+        size += n
+    if cur or not parts:
+        parts.append("".join(cur))
+    return parts
+
+
+def pinned_parts(workspace, base, sha):
+    """[(path as `git diff --name-only` shows it, [(file name, text), ...])],
+    in the order git lists the paths."""
+    rng = f"{base}..{sha}"
+    raw = [p for p in git_bytes(workspace, "diff", "--name-only", "-z", rng).split(b"\0") if p]
+    shown = git_bytes(workspace, "-c", "core.quotePath=false", "diff", "--name-only", rng).decode(
+        errors="replace").splitlines()
+    if len(raw) != len(shown):
+        raise RuntimeError(f"the path lists of {rng} disagree ({len(raw)} vs {len(shown)})")
+    out = []
+    for i, (path, name) in enumerate(zip(raw, shown), 1):
+        text = git_bytes(workspace, "--literal-pathspecs", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff",
+                         "--no-textconv", rng, "--", path).decode(errors="replace")
+        parts = split_parts(text)
+        out.append((name, [(f"{i:04d}-{k}.diff", t) for k, t in enumerate(parts, 1)]))
+    return out
+
+
+def write_diffs(workspace, base, sha):
+    check_git(workspace)
+    target = os.path.join(workspace, DIFF_DIR)
+    try:
+        st = os.lstat(target)
+    except FileNotFoundError:
+        st = None
+    if st is not None and stat.S_ISDIR(st.st_mode):
+        shutil.rmtree(target)
+    elif st is not None:
+        os.unlink(target)
+    os.mkdir(target)
+    files, total, index = 0, 0, []
+    for name, parts in pinned_parts(workspace, base, sha):
+        for k, (fname, text) in enumerate(parts, 1):
+            with open(os.path.join(target, fname), "x", encoding="utf-8", newline="") as f:
+                f.write(text)
+            files, total = files + 1, total + len(text.encode())
+            index.append(f"{fname}\t{name}" + (f"\t(part {k} of {len(parts)})" if len(parts) > 1 else ""))
+    with open(os.path.join(target, INDEX), "x", encoding="utf-8") as f:
+        f.write("\n".join(index) + "\n")
+    print(f"Wrote {files} file(s), {total} bytes, for {base[:7]}..{sha[:7]} to {DIFF_DIR}/")
+
 
 # ---------------------------------------------------------------------------
 # 1. The session's record
@@ -532,7 +631,17 @@ def main(argv=None, run=None):
     ap.add_argument("--workspace", default=os.environ.get("GITHUB_WORKSPACE", ""))
     ap.add_argument("--fallback", default="0")
     ap.add_argument("--post", action="store_true", help="post the review and the status comment (else print them)")
+    ap.add_argument("--write-diffs", action="store_true",
+                    help=f"before the session: write the per-file diffs to <workspace>/{DIFF_DIR} and exit")
     a = ap.parse_args(argv)
+    if a.write_diffs:
+        try:
+            write_diffs(a.workspace, a.base, a.sha)
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
+            err = getattr(e, "stderr", None)
+            print(f"::error::Could not write the per-file diffs: {err.decode(errors='replace').strip()[-300:] if err else e}")
+            return 1
+        return 0
 
     messages = load_messages(a.exec_file)
     result, used, _denials = session_record(messages)
