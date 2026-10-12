@@ -189,9 +189,12 @@ brackets; the new questions this session raised are in §Rulings.
      `macos_secure_enclave` → file-name order within a kind. Fallback to the
      next factor happens ONLY on a failure BEFORE `ready` (nothing shown,
      nothing spent — ADR 0034 d4's spend-after-readiness); ONE deadline
-     (from enqueue) and ONE sheet permit across every try; the row names the
-     factor that answered `ready`, else the last factor tried, with its
-     `factor_failure`. A pre-`ready` failure of an earlier-tried factor is a
+     (from enqueue) and ONE sheet permit across every try; the row's
+     factor fields (kind, policy, fingerprint) name the factor that
+     answered `ready` and are ABSENT before it, as today (ADR 0034 d9:
+     engagement from readiness; `ask.rs:903-904` returns factor `None` on
+     a readiness failure); a pre-`ready` exit carries only the last-tried
+     factor's `factor_failure`. A pre-`ready` failure of an earlier-tried factor is a
      tracing WARN naming the kind and failure, never a row field (Q8,
      ruled 2026-10-12).
    - **Why YubiKey first.** The operator chose a token; when it is plugged
@@ -226,12 +229,24 @@ brackets; the new questions this session raised are in §Rulings.
    - **No prompt in reach (a headless Linux seat, or a desktop seat whose
      session is logged out or locked):** "in reach" means a prompt the
      human can SEE, not a binary on disk — a prompt program resolves AND
-     a live graphical session the prompt can draw on (the display socket
-     named by `DISPLAY`/`WAYLAND_DISPLAY` connects, AND logind reports an
-     active session for the uid, read from `sd_login`/`loginctl`), checked
-     BEFORE `ready`: locked → `session_locked` (the existing value, as the
-     Mac helper's first check today); no session or no program →
-     `pin_required`. Nothing spent either way: the row is
+     a live graphical session the prompt can draw on — logind reports an
+     ACTIVE, SEAT-BOUND graphical session for the uid (`Type=x11|wayland`,
+     `Remote=no`, `State=active`, read from `sd_login`/`loginctl`; an SSH
+     login is a seatless session and never satisfies this), that session's
+     `LockedHint` is `no`, AND the display socket named by
+     `DISPLAY`/`WAYLAND_DISPLAY` connects — checked BEFORE `ready`:
+     `LockedHint=yes` → `session_locked` (the existing value, as the Mac
+     helper's first check today); no such session, or no program →
+     `pin_required`. (The Mac helper's reused first check
+     (`main.swift:191-196`) reports BOTH a locked and an absent GUI session
+     as `session_locked`, so a logged-out Mac rows `session_locked` where a
+     logged-out Linux seat rows `pin_required`. On macOS `pin_required` may
+     be emitted ONLY from a pre-`ready` check G9 finds — the CryptoTokenKit
+     dialog opens inside `SecKeyCreateSignature`, after `ready` and the
+     spend, so a dialog that cannot appear there is a POST-`ready` fault:
+     spent, written `approval_failed` with the helper's post-`ready`
+     failure, `counted = true`, never `pin_required`.) Before `ready`,
+     nothing is spent: the row is
      `approval_failed` / `session_locked` or `pin_required` (NOT
      `prompt_unavailable`, which is proxd's own `DenyReason` for "no helper
      or no enrollment" at `ask.rs:848`, never a helper-emitted
@@ -376,9 +391,10 @@ serial present (`token_absent`) → not exclusively held by another process
 (`token_busy`: scdaemon, yubikey-agent) → the PIV applet selects
 (`helper_unavailable`) → GET METADATA's public key equals the enrolled one
 (`key_invalidated`) → PIN retries > 0 (`pin_blocked`) → a live graphical
-session the prompt can draw on (display socket connects + an active logind
-session; locked → `session_locked`) → a prompt program resolves
-(`pin_required`); then `ready`; then the request;
+session the prompt can draw on (an active seat-bound `x11|wayland` logind
+session for the uid, `Remote=no`, its `LockedHint=no` — else
+`session_locked` — and the display socket connects) → a prompt program
+resolves (`pin_required`); then `ready`; then the request;
 then VERIFY (`pin_wrong`) and the sign loop until a signature, the deadline
 or the kill. No `unsafe` (the allow-list stays the four crates).
 
@@ -399,7 +415,8 @@ Signed as today (`scripts/codesign-proxd-macos.sh:98-106`, no entitlements
 the copy gains the YubiKey (framing: "(today: Touch ID, or a YubiKey PIN +
 touch, at this seat)"; the operator re-voices) and the marker
 `// FACTOR-COPY-REVIEWED: yubikey_piv`, in the SAME commit as the kind
-append (the tripwire `factor_copy_tripwire.rs:15`). `GrantDiff.swift` is a
+append (the tripwire
+`crates/proxenos-grants/tests/integration/factor_copy_tripwire.rs:15`). `GrantDiff.swift` is a
 SIGNING_FILE (`ios/tools/assert-bounded-egress.sh:45-58`): check 3
 (`:206-210`) reads FAIL on the edit and the commit body carries that line.
 `GrantRenderingTests` pins the new string. T3 (ux-phone pass 1, PR #594)
@@ -419,7 +436,12 @@ The Linux fleet box contract gains `pcscd` + `libpcsclite1` at runtime and
 the polkit rule the runbook states; the docs state the box contract and
 its in-repo assertion, never the provisioning detail.
 
-**Dependencies to FLAG:** `pcsc` and `pcsc-sys` (MIT), absent from
+**Dependencies to FLAG:** the live-session check reads logind through
+the `loginctl` CLI (a subprocess, no `libsystemd` link, no crate); a seat
+without systemd-logind (a container, a non-systemd distribution) reads as
+"no graphical session" and refuses `pin_required` before `ready`, nothing
+spent — the box contract for a Linux YubiKey seat is "systemd-logind
+present", stated in the runbook. `pcsc` and `pcsc-sys` (MIT), absent from
 `Cargo.lock` today. `zeroize` is a workspace dep already (`Cargo.toml:213`);
 `rpassword` is NOT needed (it served the rejected `unlock` session).
 
@@ -493,7 +515,8 @@ free; PIN 3/3 and PUK 3/3; PIN, PUK and management key all factory
 defaults; management key AES192, the 5.7+ default; no CHUID). The PIV
 applet on the keyring key is untouched, so its other identities are not in
 PIV and the spike cannot reach them. The dock nano and the backup key stay
-out of the phase. `ykman` is installed on mac-dev (brew, 2026-10-12) and
+out of the phase (never enrolled, never VERIFYed; the dock nano's mere
+presence is G6's foreign-token arm, nothing more). `ykman` is installed on mac-dev (brew, 2026-10-12) and
 on odin-dev (Aurora DX ships `yubikey-manager` 5.9.2 with pcsc-lite, the
 CCID driver and `pcscd.socket` enabled; verified 2026-10-12).
 
@@ -566,10 +589,19 @@ either way.
   or `_failed`); the banner from a bare binary (decision 9). NO-GO on the
   dialog never appearing → the Mac mode returns to the operator with raw
   PC/SC beside it.
-- **G10 — Linux desktop.** askpass discovery order (`ssh-askpass`,
-  `ksshaskpass`, the GNOME prompter; then `pinentry-gnome3` / `-qt`) and
-  `notify-send` from a `systemctl --user` proxd on odin's GUI session;
-  which prompter shows a 2,048-byte line in full (`maxSheetBytes`).
+- **G10 — Linux desktop, and the live-session check.** askpass discovery
+  order (`ssh-askpass`, `ksshaskpass`, the GNOME prompter; then
+  `pinentry-gnome3` / `-qt`) and `notify-send` from a `systemctl --user`
+  proxd on odin's GUI session; which prompter shows a 2,048-byte line in
+  full (`maxSheetBytes`). AND what logind reports to that user service
+  (`loginctl list-sessions` / `show-session` for the uid: `Type`,
+  `Remote`, `State`, `LockedHint`) and whether the display socket
+  connects, measured in FIVE states: logged in and unlocked; locked;
+  logged out; the lingering user service before any login; and each of
+  those with an SSH session of the same uid open. The check in decision 6
+  is pinned to these readings, not assumed; a state logind cannot
+  distinguish returns the check's shape to the operator (gates 7.2b's
+  P7-13, not the vocabulary).
 - **G11 — Windows KSP** (Q4): `NCryptSignHash` ECDSA_P256 over
   a caller digest through the Microsoft Smart Card KSP; the successor
   phase, on mjolnir.
@@ -599,7 +631,8 @@ the pinning test proved to discriminate). Numbering follows the milestones.
   rejects `UnknownFormat`, not `Malformed`. Table +
   proptest twins over the field matrix.
 - **P7-3 `Helpers` by kind.** `resolve_helpers()` beside proxd; `enrolled()`
-  drops a kind with no helper; `log_startup` names each. On Linux, with no
+  drops a kind with no helper; `log_startup` names each on macOS (its
+  `unix` widening is P7-18's). On Linux, with no
   `proxenos-factor` beside proxd, a format-2 file asks nothing
   (`prompt_unavailable`, as today).
 - **P7-4 The phone copy.** The ruled string + the marker in one commit with
@@ -614,7 +647,7 @@ the pinning test proved to discriminate). Numbering follows the milestones.
 - **P7-6 The crate.** `proxenos-factor`, no `unsafe`, `pcsc` + `pcsc-sys`
   flagged and under `cargo deny`; `libpcsclite-dev` on the CI images; the
   Windows lane compiles the workspace with the crate `cfg`-ed to Linux.
-- **P7-7 `sign`.** The readiness order (§The normative surface's seven
+- **P7-7 `sign`.** The readiness order (§The normative surface's eight
   readiness checks, each to its failure string), `ready`, the request + sheet on stdin, VERIFY, the
   sign loop, DER → low-S r‖s, `ok <128 hex>`; every exit one line. Tests
   replay recorded APDU exchanges for each failure.
@@ -632,11 +665,14 @@ the pinning test proved to discriminate). Numbering follows the milestones.
 - **P7-12 The banner.** `notify-send` with the sheet line; failure to post
   is a WARN, never a refusal.
 - **P7-13 No prompt in reach.** The live-session check before `ready`:
-  a prompt binary PRESENT but no display socket or no active logind
-  session → `pin_required`; an active but locked session →
+  a prompt binary PRESENT but no active seat-bound graphical session
+  (`Type=x11|wayland`, `Remote=no`) or no display socket →
+  `pin_required`; such a session with `LockedHint=yes` →
   `session_locked`; nothing spent, the row carries it. Pinned by a test
-  with the binary on PATH and no session (the odin "logged out" arm's
-  shape), one with a locked session, and a fake-helper test for the
+  with the binary on PATH and no graphical session (the odin "logged out"
+  arm's shape), one with a locked graphical session, BOTH repeated with an
+  SSH session of the same uid present (seatless, must not count), and a
+  fake-helper test for the
   before-`ready` placement.
 - **P7-14 The Mac mode.** `--kind yubikey_piv` sign and enroll through
   CryptoTokenKit; the banner per G9; one binary, both kinds.
@@ -906,6 +942,12 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
 
 ## Risks
 
+- **logind absent or answering "no session" with a person present** (a
+  container seat, a non-systemd distribution, a user service that cannot
+  see the session). Safe (every ask refuses `pin_required` before `ready`,
+  nothing spent) but silent: the runbook's "why does the YubiKey never
+  ask" entry starts with `loginctl show-session`; G10 measures odin's
+  five states so the check is pinned to readings.
 - **pcscd absent or polkit refusing on servers.** Noticed by G3 and
   `smartcard_unavailable` before `ready` (nothing spent, the row
   `approval_failed`). Bounded by the runbook's rule file.
@@ -924,9 +966,9 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
 - **The macOS banner from a bare binary** (decision 9).
 - **Operator hardware time.** The spike, 7.2a's real enroll and 7.5 need
   the operator at two machines with two keys.
-- **A late-arriving dedicated key** (ordered 2026-10-12, due the next
-  morning): G1–G5 and G7–G10 run on the keyring key; G6 and the
-  `pin_blocked` arm wait.
+- **The dedicated key** (serial 39070350) is IN HAND since 2026-10-12
+  (both keys' `ykman piv info` read that day, §7.0), so no spike arm
+  waits on hardware; the destructive arms name 39070350 and no other.
 - **A `cfg(unix)` leak** from the widened module gates: the Windows lane
   is the instrument; `gate.sh win` locally before every push.
 - **Rollback.** Every append is inert without a helper beside proxd; a
