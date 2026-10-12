@@ -1239,16 +1239,16 @@ fn switch_seat_config(
 /// root, its endpoint key RETAINED, the OLD root's voucher still cached — must
 /// not carry that voucher into its first bind.
 ///
-/// On the unguarded seat whose first relay connection carries the old voucher
-/// (certain while the entitlement service is unreachable; see `refresh_first`
-/// below for the race a refresh can win), the relay verifies it (it is genuine),
-/// seats the connection in the slot of the VOUCHER's root, and admits it: the
-/// seat is still a member of that snapshot, under the same key. Nothing is
-/// gated, so neither H7 nor the gated-and-differing rebind ever fires, and the
-/// refreshed new-root voucher never reaches the live relay actor (see
-/// `a_live_relay_auth_swap_never_re_authenticates`). No new-root slot is ever
-/// created, and the coordinator — which resolves the seat's NEW authority and
-/// never creates a slot — refuses its fetch: the seat finds no peers.
+/// On an unguarded seat whose first relay connection carries the old voucher
+/// (see `refresh_first` below for the race a refresh can win; R4's rehearsal
+/// step 8a measured it with the entitlement service unreachable), the relay
+/// verifies it (it is genuine), seats the connection in the slot of the
+/// VOUCHER's root, and admits it: the seat is still a member of that snapshot,
+/// under the same key. A live relay actor never re-presents a swapped
+/// credential (`a_live_relay_auth_swap_never_re_authenticates`), and the
+/// coordinator resolves the seat's NEW authority without ever creating a
+/// slot, so in this single-seat rig only a new-root voucher can open the slot
+/// the seat's fetch needs.
 ///
 /// The arm walks the repaired path end to end over ONE registry:
 /// 1. the first bind does not present the old token (the relay's first

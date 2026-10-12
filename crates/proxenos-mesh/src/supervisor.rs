@@ -4436,15 +4436,12 @@ impl MeshSupervisor {
         })?;
         // R4b (`docs/future/0215`): the cached voucher rides the first bind
         // only if it names THIS root. After a root switch that kept the
-        // endpoint key, the old root's voucher is still genuine: if the relay
-        // actor connects with it before this root's voucher is installed
-        // (certain while the entitlement service is unreachable), the relay
-        // seats the connection in the OLD root's slot and admits it (the seat
-        // is a member there, same key), nothing is gated, so no later refresh
-        // can reach the live relay actor — and the new root's slot, the only
-        // one this seat's coordinator fetch resolves, is never created while
-        // this process runs. Screened
-        // against the bytes just read, which ARE the fetch's
+        // endpoint key, the old root's voucher is still genuine, and the relay
+        // seats a connection in the slot of the VOUCHER's root, where the seat
+        // is still a member under the same key (R4's rehearsal step 8a; the
+        // agora twin's `a_root_switch_never_presents_the_old_roots_cached_voucher`),
+        // while this seat's coordinator fetch resolves the slot of the PINNED
+        // root. Screened against the bytes just read, which ARE the fetch's
         // authority claim and the install gate's anchor; no second read. A
         // dropped token is simply no credential: the managed relay denies,
         // and H7 plus the daemon's refresh bring this root's voucher.

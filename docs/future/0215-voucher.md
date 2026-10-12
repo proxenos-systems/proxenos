@@ -16,25 +16,26 @@ After a root switch retaining endpoint keys, a proxd without this guard
 (the released 0.22.0–0.29.0 code; anchors at `6b54b1c0`) reads the old
 `<state_dir>/mesh/voucher.b64` before its first relay bind
 (`crates/proxenos-daemon/src/mesh.rs:128-133`). The cache reader screens only
-emptiness (`entitlement.rs:96-107`). If the seat's first relay connection
-presents that voucher, agora admits the member into the voucher's old-root
-slot (`crates/proxenos-agora/src/access.rs:294-297`), but the seat fetches
-under the new root and no new slot is created (`coord.rs:155`,
-`slots.rs:520-532`). A refreshed credential does not evict an already
-admitted relay actor; rebind is gated-only
-(`crates/proxenos-mesh/src/supervisor.rs:1883-1890`).
+emptiness (`entitlement.rs:96-107`). Agora seats a relay connection in the
+slot of the voucher's root and admits a member of that snapshot
+(`crates/proxenos-agora/src/access.rs:294-297`); the coordinator resolves
+the seat's fetch by its pinned root and never creates a slot
+(`coord.rs:155`, `slots.rs:520-532`). A live relay actor never re-presents
+a swapped credential (the agora twin's tripwire
+`a_live_relay_auth_swap_never_re_authenticates`); the endpoint rebind is
+gated-only (`crates/proxenos-mesh/src/supervisor.rs:1883-1890`).
 
-That first connection carries the old voucher for certain while the
-entitlement service is unreachable (R4's loopback rehearsal, step 8a). With
-the new root not yet comp'd, the first refresh pass's refusal clears the
-cache and drops the voucher from the relay map — the same race, not
-measured. With the new root comp'd and the service reachable, step 8
-measured the refresh task's first pass minting before the relay connected:
-the new voucher was born into the relay actor and the seat went straight to
-the new slot. A mint that lands after the old voucher was admitted does not
-move the running seat (R4b's agora twin); the next restart binds the minted
-voucher. So the failure is a race the seat loses for certain only while the
-service is unreachable.
+Measured on loopback (R4's rehearsal, step 8): with the entitlement service
+unreachable, a seat restarted on the new root with the old voucher was
+admitted in the old root's slot (8a); with the new root comp'd and the
+service reachable, the boot refresh minted the new voucher before the relay
+connected, and the seat was admitted in the new root's slot (8b). R4b's
+repro on the unmodified code (a scratch run, not committed): once a seat was
+admitted on the old voucher, a new-root voucher installed through
+`RelayAuthClient::set` opened no new-root slot within 20 s, and the old
+root's slot kept the connection. Not measured: the new root not yet comp'd;
+what such a seat can reach while another seat has already opened the new
+root's slot; and the gated rebind after the old voucher expires.
 
 Phone dead-key recovery (`future/0173`) changes the phone's root and signing
 records. It cannot clear a daemon's cache. Its subsequent re-pair can reach
