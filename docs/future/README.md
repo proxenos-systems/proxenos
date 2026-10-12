@@ -464,7 +464,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0217: unfiled -->
 
-<!-- future/0218: unfiled -->
+**[0218](./0218-the-pr-review-certifies-coverage-only-when-the-reviewer-guesses-the-credited-diff-form.md)** The PR review certifies coverage only when the reviewer guesses the credited diff form — Open · defect · minor. none. An uncertified run says so in its status comment and names the unread files, so nothing passes as reviewed that was not; the cost is files that go unreviewed and a manual triage per round.
 
 <!-- future/0219: unfiled -->
 
