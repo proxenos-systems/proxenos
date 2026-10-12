@@ -24,9 +24,11 @@
 #      drifted in prose three times, so it is never written out here.)
 #   4. the entitlement origin is ONE immutable constant PER RING: a single
 #      `#if PROXENOS_RING_BETA / #else / #endif` block holding one declaration
-#      per arm, each arm's literal equal to a pinned origin, no runtime
-#      configuration source in the file, and the flag set by the app target's
-#      Beta configuration alone (which carries the beta bundle id);
+#      per arm, each arm's literal equal to a pinned origin, `baseURL` exactly
+#      their immutable alias, no other URL construction in the file, no
+#      runtime configuration source in any file that names the client, and
+#      the flag set by the app target's Beta configuration alone (which
+#      carries the beta bundle id);
 #   5. the product ids are pinned per ring the same way, and agree with each
 #      ring's compose file and with Proxenos.storekit.
 #
@@ -310,12 +312,30 @@ url_literals="$(grep -oE '"[^"]*://[^"]*"' "$client" 2>/dev/null | grep -c . || 
 [ "$url_literals" -eq 2 ] \
   || reason4 "expected exactly 2 quoted URL literals in $EXPECTED_CLIENT (one per arm), found $url_literals"
 
-mutable_origin="$(grep -nE '^[[:space:]]*var[[:space:]]+baseURL' "$client" || true)"
-[ -z "$mutable_origin" ] || reason4 "origin is mutable: $mutable_origin"
+# The constants above are only half the property: requests are sent to
+# `baseURL`, so it must be exactly the immutable alias of them. Any other
+# spelling — a default from another type, no default (a caller supplies
+# it), `var` under any modifier — would let the origin come from outside
+# the ring block while every clause above still holds.
+base_decls="$(grep -nE '(^|[^A-Za-z0-9_])(let|var)[[:space:]]+baseURL([^A-Za-z0-9_]|$)' "$client" || true)"
+if [ "$(printf '%s\n' "$base_decls" | grep -c . || true)" -ne 1 ] \
+  || ! printf '%s\n' "$base_decls" | grep -qE '^[0-9]+:[[:space:]]*let baseURL: URL = EntitlementClient\.defaultBaseURL$'; then
+  reason4 "baseURL is not exactly 'let baseURL: URL = EntitlementClient.defaultBaseURL' (found: $(printf '%s' "$base_decls" | paste -sd';' - | cut -c1-160))"
+fi
 
-runtime_reads="$(grep -nE "$RUNTIME_SOURCES" "$client" || true)"
+# A URL can be assembled without a literal holding "://" ("https:" +
+# "//…", URLComponents), so the file may construct a URL only on the two
+# declaration lines.
+url_builds="$(grep -nE 'URL\(|URLComponents|NSURL' "$client" | grep -vE '^[0-9]+:[[:space:]]*static let defaultBaseURL = URL\(string: "[^"]*"\)!$' || true)"
+[ -z "$url_builds" ] \
+  || reason4 "URL construction outside the ring block's declarations: $(printf '%s' "$url_builds" | head -1)"
+
+# The runtime-configuration ban covers every app file that names the
+# client: one that builds or configures it is as able to feed it an origin.
+runtime_reads="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' -exec grep -l 'EntitlementClient' {} + 2>/dev/null \
+  | while read -r f; do grep -nE "$RUNTIME_SOURCES" "$f" | sed "s|^|$(basename "$f"):|"; done || true)"
 [ -z "$runtime_reads" ] \
-  || reason4 "a runtime configuration source in $EXPECTED_CLIENT: $(printf '%s' "$runtime_reads" | head -1)"
+  || reason4 "a runtime configuration source in a file that names $EXPECTED_CLIENT: $(printf '%s' "$runtime_reads" | head -1)"
 
 # The build side. The flag must be set by the app target's Beta
 # configuration and nowhere else, and that configuration must carry the beta
@@ -329,7 +349,18 @@ pbx_scan="$(awk -v flag="$RING_FLAG" '
   inlist && /^[ \t]*[0-9A-F]+ \/\* [A-Za-z]+ \*\/,/ { print "APP", $1, $3; next }
   /^[ \t]*[0-9A-F]+ \/\* [A-Za-z]+ \*\/ = \{$/ { cur = $1; next }
   /^[ \t]*\};/ { cur = ""; next }
-  index($0, flag) { print "FLAG", (cur == "" ? "-" : cur) }
+  index($0, flag) {
+    # SET only on the unconditional key with the flag as a whole token:
+    # GCC_PREPROCESSOR_DEFINITIONS, an [sdk=…] variant or a misspelling
+    # mentions the flag without setting it for the device build.
+    set = 0
+    if ($0 ~ /^[ \t]*SWIFT_ACTIVE_COMPILATION_CONDITIONS = /) {
+      v = $0; sub(/^[^=]*= /, "", v); sub(/;[ \t]*$/, "", v); gsub(/"/, "", v)
+      n = split(v, tok, /[ \t]+/)
+      for (i = 1; i <= n; i++) if (tok[i] == flag) set = 1
+    }
+    print "FLAG", (cur == "" ? "-" : cur), set
+  }
   /PRODUCT_BUNDLE_IDENTIFIER = / { v = $0; sub(/.*= /, "", v); sub(/;.*/, "", v); print "BID", cur, v }
 ' "$PBXPROJ" 2>/dev/null || true)"
 app_config() { printf '%s\n' "$pbx_scan" | awk -v n="$1" '$1 == "APP" && $3 == n { print $2 }'; }
@@ -340,14 +371,27 @@ app_debug="$(app_config Debug)"
 if [ -z "$app_beta" ] || [ -z "$app_release" ] || [ -z "$app_debug" ]; then
   reason4 "the app target's Debug, Release and Beta configurations were not all found in $PBXPROJ"
 fi
-flag_sites="$(printf '%s\n' "$pbx_scan" | awk '$1 == "FLAG" { print $2 }')"
-xcconfig_flags="$(find ios/ProxenosRoot -name '*.xcconfig' -not -path '*/build/*' -exec grep -l "$RING_FLAG" {} + 2>/dev/null || true)"
-if [ -n "$app_beta" ] && ! printf '%s\n' "$flag_sites" | grep -qx "$app_beta"; then
-  reason4 "the app target's Beta configuration does not set $RING_FLAG"
+flag_sets="$(printf '%s\n' "$pbx_scan" | awk '$1 == "FLAG" && $3 == 1 { print $2 }')"
+flag_mentions="$(printf '%s\n' "$pbx_scan" | awk '$1 == "FLAG" && $3 == 0 { print $2 }')"
+if [ -n "$app_beta" ] && [ "$(printf '%s\n' "$flag_sets" | grep -cx "$app_beta" || true)" -ne 1 ]; then
+  reason4 "the app target's Beta configuration does not set $RING_FLAG (an unconditional SWIFT_ACTIVE_COMPILATION_CONDITIONS holding it as a whole token)"
 fi
-stray_flags="$(printf '%s\n' "$flag_sites" | grep . | grep -vx "${app_beta:-none}" || true)"
-[ -z "$stray_flags$xcconfig_flags" ] \
-  || reason4 "$RING_FLAG appears outside the app target's Beta configuration (pbxproj block(s): ${stray_flags:-none}; xcconfig: ${xcconfig_flags:-none})"
+stray_flags="$(printf '%s\n' "$flag_sets" | grep . | grep -vx "${app_beta:-none}" || true)"
+[ -z "$stray_flags$flag_mentions" ] \
+  || reason4 "$RING_FLAG appears outside the app target's Beta configuration, or there on a line that does not set it (pbxproj block(s): $(printf '%s %s' "$stray_flags" "$flag_mentions" | tr '\n' ' '))"
+# Settings the scan above cannot see through: a per-SDK variant of the
+# key (a device build can drop the flag the simulator build keeps), a
+# build-setting reference that spells the flag indirectly, and an
+# xcconfig layered under a configuration from anywhere on disk.
+conditional_keys="$(grep -nE '"?SWIFT_ACTIVE_COMPILATION_CONDITIONS\[' "$PBXPROJ" || true)"
+[ -z "$conditional_keys" ] \
+  || reason4 "a conditional SWIFT_ACTIVE_COMPILATION_CONDITIONS[…] variant: $(printf '%s' "$conditional_keys" | head -1)"
+indirect_flags="$(grep -nE '^[[:space:]]*"?(SWIFT_ACTIVE_COMPILATION_CONDITIONS|OTHER_SWIFT_FLAGS)' "$PBXPROJ" | sed 's/\$(inherited)//g' | grep -F '$(' || true)"
+[ -z "$indirect_flags" ] \
+  || reason4 "a build-setting reference in a compilation-condition value (only \$(inherited) is allowed): $(printf '%s' "$indirect_flags" | head -1)"
+base_configs="$(grep -n 'baseConfigurationReference' "$PBXPROJ" || true)"
+[ -z "$base_configs" ] \
+  || reason4 "a baseConfigurationReference (an xcconfig the flag scan does not read): $(printf '%s' "$base_configs" | head -1)"
 [ -z "$app_beta" ] || [ "$(config_bid "$app_beta")" = "systems.proxenos.ProxenosRoot.beta" ] \
   || reason4 "the Beta configuration's bundle id is '$(config_bid "$app_beta")', expected systems.proxenos.ProxenosRoot.beta"
 for c in "$app_release" "$app_debug"; do
@@ -394,6 +438,14 @@ arm_products() { as_set "$(printf '%s\n' "$product_scan" | grep "^$1 " | grep -o
   || reason5 "the $RING_FLAG arm's product ids are '$(arm_products 1)', expected the pinned beta list '$PRODUCTS_BETA'"
 [ "$(arm_products 2)" = "$PRODUCTS_PROD" ] \
   || reason5 "the #else arm's product ids are '$(arm_products 2)', expected the pinned production list '$PRODUCTS_PROD'"
+
+# A product id compiled anywhere else (a SwiftUI ProductView(id:), a second
+# Product.products(for:)) escapes the ring block. The one other
+# `systems.proxenos.` literal the app holds is the keychain service name.
+stray_ids="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' ! -name Subscription.swift -exec grep -noE '"systems[.]proxenos[.][^"]*"' {} + 2>/dev/null \
+  | grep -v ':"systems.proxenos.ProxenosRoot"$' || true)"
+[ -z "$stray_ids" ] \
+  || reason5 "a systems.proxenos. literal outside Subscription.swift that is not the keychain service name: $(printf '%s' "$stray_ids" | head -1)"
 
 compose_products() {
   [ -f "$1" ] || { printf '<absent>'; return; }

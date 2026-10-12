@@ -43,11 +43,15 @@ APP="ios/ProxenosRoot/ProxenosRoot"
 EC="$APP/EntitlementClient.swift"
 SUB="$APP/Subscription.swift"
 SK="$APP/Proxenos.storekit"
+SV="$APP/SubscriptionView.swift"
 PBX="ios/ProxenosRoot/ProxenosRoot.xcodeproj/project.pbxproj"
 CP="ee/crates/proxenos-entitlementd/compose.yaml"
 CB="ee/crates/proxenos-entitlementd/compose.beta.yaml"
-# The app target's Release configuration (its XCConfigurationList entry).
+# The app target's configurations (its XCConfigurationList entries).
+APP_DEBUG_ID="DA3406BA2FF9C329008662BA"
 APP_RELEASE_ID="DA3406BB2FF9C329008662BA"
+APP_BETA_ID="DA3406E12FF9C329008662BA"
+BETA_FLAG_LINE='SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_BETA $(inherited)";' 
 
 FAIL4='FAIL  the entitlement origin is not one immutable constant per ring'
 FAIL5='FAIL  the product ids are not pinned per ring'
@@ -77,11 +81,17 @@ make_fixture() {
 }
 
 # Rewrite $1 (relative to the fixture, the current directory) through the awk
-# program $2, and refuse a mutation that changed nothing: a no-op edit would
-# "pass" for the wrong reason.
+# program $2 (any further arguments go to awk first: `-v name=text` carries
+# text holding quotes or `$(`), and refuse a mutation that failed or changed
+# nothing: either would "pass" for the wrong reason. The awk exit is checked
+# here because `set -e` does not reach a function called from a `||` list.
 edit() {
   local f="$1" prog="$2"
-  awk "$prog" "$f" > "$f.mut"
+  shift 2
+  if ! awk "$@" "$prog" "$f" > "$f.mut"; then
+    echo "harness error: the mutation's awk program failed on $f" >&2
+    return 1
+  fi
   if cmp -s "$f" "$f.mut"; then
     echo "harness error: the mutation did not change $f" >&2
     return 1
@@ -101,7 +111,43 @@ m9() { edit "$SUB" '{ sub(/"systems\.proxenos\.relay\.yearly"/, "\"systems.proxe
 m10() { edit "$CP" '/PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS:/ { sub(/"systems\.proxenos\.relay\.yearly"/, "\"systems.proxenos.relay.monthly,systems.proxenos.relay.yearly\"") } { print }'; }
 m11() { [ -f "$CB" ] && rm "$CB"; }
 m12() { edit "$PBX" '/SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_BETA \$\(inherited\)";/ { next } { print }'; }
+# In the pbxproj, insert the setting $2 first in the configuration block whose
+# id is $1.
+add_setting() {
+  edit "$PBX" '{ print } index($0, id " /* ") && /= \{$/ { want = 1 } want && /buildSettings = \{/ { print "\t\t\t\t" line; want = 0 }' \
+    -v id="$1" -v line="$2"
+}
+# In the pbxproj, replace the Beta configuration's flag line with $1.
+swap_beta_flag() {
+  edit "$PBX" '{ i = index($0, old); if (i) $0 = substr($0, 1, i - 1) new substr($0, i + length(old)); print }' \
+    -v old="$BETA_FLAG_LINE" -v new="$1"
+}
+
 m13() { edit "$SK" '{ sub(/"productID" : "systems\.proxenos\.relay\.yearly"/, "\"productID\" : \"systems.proxenos.relay.monthly\""); print }'; }
+
+m14() {
+  edit "$EC" '{ sub(/let baseURL: URL = EntitlementClient\.defaultBaseURL/, "let baseURL: URL = RingConfig.origin"); print }'
+  printf '%s\n' 'import Foundation' 'enum RingConfig {' \
+    '    static let origin = URL(string: UserDefaults.standard.string(forKey: "origin") ?? "")!' '}' > "$APP/RingConfig.swift"
+}
+m15() { edit "$EC" '{ sub(/let baseURL: URL = EntitlementClient\.defaultBaseURL/, "internal var baseURL: URL = EntitlementClient.defaultBaseURL"); print }'; }
+m16() { edit "$EC" '{ sub(/let baseURL: URL = EntitlementClient\.defaultBaseURL/, "let baseURL: URL"); print }'; }
+m17() { edit "$EC" '{ print } /^[ \t]*let baseURL: URL/ { print "    static let mirrorURL = URL(string: \"https:\" + \"//mirror.example\")!" }'; }
+m18() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    var ringName = UserDefaults.standard.string(forKey: \"ring\")" }'; }
+m19() { swap_beta_flag 'GCC_PREPROCESSOR_DEFINITIONS = "PROXENOS_RING_BETA=1";'; }
+m20() { swap_beta_flag 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_BETA_ $(inherited)";'; }
+m21() { add_setting "$APP_BETA_ID" '"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos*]" = "$(inherited)";'; }
+m22() { swap_beta_flag 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_$(RING) $(inherited)";'; }
+m23() { add_setting "$APP_RELEASE_ID" 'baseConfigurationReference = AAAAAAAAAAAAAAAAAAAAAAAA;'; }
+m24() { edit "$PBX" '/^[ \t]*'"$APP_BETA_ID"' \/\* Beta \*\/,$/ { next } { print }'; }
+m25() {
+  edit "$PBX" 'index($0, id " /* Debug */ = {") { want = 1 } want && /PRODUCT_BUNDLE_IDENTIFIER = / { sub(/systems\.proxenos\.ProxenosRoot;/, "systems.proxenos.ProxenosRoot.beta;"); want = 0 } { print }' \
+    -v id="$APP_DEBUG_ID"
+}
+m26() { edit "$SV" '{ print } /^import / && !done { print "private let betaProduct = \"systems.proxenos.beta.relay.yearly\""; done = 1 }'; }
+m27() { edit "$SUB" '/^#endif/ && !done { print; print "    static var productIDs: [String] { [] }"; done = 1; next } { print }'; }
+m28() { edit "$SUB" '/^#endif/ && !done { print; print "    static let legacyID = \"systems.proxenos.relay.monthly\""; done = 1; next } { print }'; }
+m29() { edit "$CB" '/PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS:/ { sub(/"systems\.proxenos\.beta\.relay\.yearly"/, "\"systems.proxenos.relay.yearly\"") } { print }'; }
 
 # id | mutation | target FAIL line | reason note (a substring) | description
 CASES=(
@@ -118,6 +164,22 @@ CASES=(
   "M11|m11|$FAIL5|compose.beta.yaml's product ids are '<absent>'|compose.beta.yaml absent"
   "M12|m12|$FAIL4|does not set PROXENOS_RING_BETA|the Beta configuration without the flag"
   "M13|m13|$FAIL5|Proxenos.storekit's product ids|Proxenos.storekit carrying a monthly id"
+  "M14|m14|$FAIL4|baseURL is not exactly|baseURL from a runtime-config type in another file"
+  "M15|m15|$FAIL4|baseURL is not exactly|internal var baseURL"
+  "M16|m16|$FAIL4|baseURL is not exactly|baseURL with no default (a caller sets it)"
+  "M17|m17|$FAIL4|URL construction outside|an origin split across two literals"
+  "M18|m18|$FAIL4|runtime configuration source in a file that names|a UserDefaults read in Subscription.swift"
+  "M19|m19|$FAIL4|does not set PROXENOS_RING_BETA|the flag in GCC_PREPROCESSOR_DEFINITIONS"
+  "M20|m20|$FAIL4|does not set PROXENOS_RING_BETA|a misspelt flag token"
+  "M21|m21|$FAIL4|conditional SWIFT_ACTIVE_COMPILATION_CONDITIONS|a device-only override dropping the flag"
+  "M22|m22|$FAIL4|build-setting reference|the flag spelt through \$(RING)"
+  "M23|m23|$FAIL4|baseConfigurationReference|an xcconfig layered under Release"
+  "M24|m24|$FAIL4|were not all found|Beta dropped from the app's configuration list"
+  "M25|m25|$FAIL4|configuration $APP_DEBUG_ID's bundle id|Debug carrying the beta bundle id"
+  "M26|m26|$FAIL5|outside Subscription.swift|a beta product id in SubscriptionView.swift"
+  "M27|m27|$FAIL5|one 'static let productIDs = [' per arm|a second productIDs declaration"
+  "M28|m28|$FAIL5|product id literal outside the ring block|a product id outside the ring block"
+  "M29|m29|$FAIL5|compose.beta.yaml's product ids|compose.beta.yaml carrying the production id"
 )
 
 misses=0
