@@ -71,6 +71,17 @@ use systemd as daemon_lifecycle;
 /// half so the webkit2gtk-less `--workspace` gate stays green.
 #[cfg(feature = "desktop")]
 pub fn run() {
+    // The app's own diagnostics: WARN and above to stderr unless RUST_LOG
+    // says otherwise. stderr reaches a file only when a launcher captures it
+    // (`tools/selfhost`'s `app.out.log`); a Finder-launched bundle's does not
+    // (future/0224).
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
+        )
+        .try_init();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         // v1.0/8.6: in-app updates (download + verify in the Rust core)

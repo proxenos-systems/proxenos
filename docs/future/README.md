@@ -476,7 +476,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0223: unfiled -->
 
-<!-- future/0224: unfiled -->
+**[0224](./0224-a-bundle-launched-app-writes-its-warnings-nowhere-you-can-read.md)** A bundle-launched app writes its warnings nowhere you can read — Open · limitation. Not blocking. The desktop app logs its own WARNs to stderr (future/0197's fix). `tools/selfhost` captures that stream in `app.out.log`, but an app opened from Finder, the Dock or a desktop launcher has no file behind its stderr, so a tester's report of "the app went blank" arrives with no line to read.
 
 <!-- future/0225: unfiled -->
 

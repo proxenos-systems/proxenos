@@ -48,11 +48,12 @@ pub(crate) struct DaemonSession {
     /// test-client's per-call discovery, cached for the session's
     /// lifetime — session-bound caps live exactly as long as we do).
     cap_cache: HashMap<String, String>,
-    /// Set by `round_trip` when the CONNECTION failed (a send error, a read
-    /// error, or the daemon closing it) — never for a protocol oddity or a
-    /// wire error code, which leave a live session usable. A session with
-    /// this set is dropped when the [`SessionSlot`] holding it is released.
-    transport_dead: bool,
+    /// Set by `round_trip` (to the error's text) when the CONNECTION failed —
+    /// a send error, a read error, or the daemon closing it — never for a
+    /// protocol oddity or a wire error code, which leave a live session
+    /// usable. A session with this set is dropped (and the drop logged) when
+    /// the [`SessionSlot`] holding it is released.
+    transport_failure: Option<String>,
 }
 
 /// Tauri-managed state: the (at most one) open daemon session.
@@ -107,12 +108,24 @@ impl DerefMut for SessionSlot<'_> {
 
 impl Drop for SessionSlot<'_> {
     fn drop(&mut self) {
-        if !self.slot.as_ref().is_some_and(|s| s.transport_dead) {
+        if !self
+            .slot
+            .as_ref()
+            .is_some_and(|s| s.transport_failure.is_some())
+        {
             return;
         }
         let Some(dead) = self.slot.take() else {
             return;
         };
+        // The app's own record of the drop (future/0197 option 3): the
+        // socket and the transport error's text — an i/o error string, no
+        // request or credential bytes.
+        tracing::warn!(
+            socket = %dead.socket_path.display(),
+            error = dead.transport_failure.as_deref().unwrap_or_default(),
+            "daemon connection lost; dropping the session (Connect opens a new one)"
+        );
         // Emitted while the lock is still held, so the event precedes any
         // later connect's reply. The payload names the session that died:
         // the frontend ignores it unless that is still the session it shows.
@@ -156,26 +169,29 @@ impl DaemonSession {
             body: Some(body),
         };
         if let Err(e) = self.conn.send(&frame).await {
+            let message = format!("send to daemon: {e}");
             // A frame the codec refuses to encode never reached the wire.
             if !matches!(e, IpcError::Encode(_) | IpcError::FrameTooLarge { .. }) {
-                self.transport_dead = true;
+                self.transport_failure = Some(message.clone());
             }
-            return Err(AppError::local("io", format!("send to daemon: {e}")));
+            return Err(AppError::local("io", message));
         }
         let resp: proto::ServerFrame = match self.conn.recv().await {
             Ok(Some(resp)) => resp,
             Ok(None) => {
-                self.transport_dead = true;
-                return Err(AppError::local("io", "daemon closed the connection"));
+                let message = "daemon closed the connection";
+                self.transport_failure = Some(message.into());
+                return Err(AppError::local("io", message));
             }
             Err(e) => {
+                let message = format!("recv from daemon: {e}");
                 // An undecodable or oversized frame is a protocol oddity: the
                 // length-prefixed stream is still aligned and the session
                 // still holds its capabilities.
                 if !matches!(e, IpcError::Decode(_) | IpcError::FrameTooLarge { .. }) {
-                    self.transport_dead = true;
+                    self.transport_failure = Some(message.clone());
                 }
-                return Err(AppError::local("io", format!("recv from daemon: {e}")));
+                return Err(AppError::local("io", message));
             }
         };
         match resp.body {
@@ -296,7 +312,7 @@ async fn connect_into(
         state_dir: resolved_state_dir,
         daemon_version: String::new(),
         cap_cache: HashMap::new(),
-        transport_dead: false,
+        transport_failure: None,
     };
 
     let open = session
@@ -447,7 +463,7 @@ impl DaemonSession {
             state_dir,
             daemon_version: "0.0.0-stub".into(),
             cap_cache: HashMap::new(),
-            transport_dead: false,
+            transport_failure: None,
         }
     }
 }
@@ -658,6 +674,65 @@ mod tests {
                 "const SESSION_DROPPED_EVENT = \"{SESSION_DROPPED_EVENT}\";"
             )),
             "daemon.svelte.ts must name the event daemon.rs emits"
+        );
+    }
+
+    /// A `MakeWriter` into a shared buffer, so a test can read what the
+    /// subscriber wrote.
+    #[derive(Clone, Default)]
+    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Captured {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    /// future/0197 option 3: the drop leaves exactly one WARN naming the
+    /// socket — and a session kept alive by a protocol oddity leaves none.
+    /// (`tokio::test` is current-thread, so the thread-local default
+    /// subscriber covers every await.)
+    #[tokio::test]
+    async fn dropping_a_dead_session_logs_one_warn() {
+        let out = Captured::default();
+        let writer = out.clone();
+        let _default = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_writer(move || writer.clone())
+                .with_max_level(tracing::Level::WARN)
+                .with_ansi(false)
+                .finish(),
+        );
+
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(answering_stub(home.path(), "live-session", None).await);
+        ping(&state).await;
+        drop(state.lock().await);
+        assert_eq!(out.text(), "", "a kept session logs nothing");
+
+        let dead_home = tempfile::tempdir().unwrap();
+        *state.lock().await = Some(live_session_stub(dead_home.path(), "dead-session").await);
+        ping(&state).await;
+        drop(state.lock().await);
+
+        let text = out.text();
+        let warns: Vec<&str> = text.lines().filter(|l| l.contains("WARN")).collect();
+        assert_eq!(warns.len(), 1, "exactly one WARN per drop: {text}");
+        assert!(warns[0].contains("daemon connection lost"), "{text}");
+        assert!(
+            warns[0].contains(&dead_home.path().join("stub.sock").display().to_string()),
+            "the WARN names the socket: {text}"
         );
     }
 }
