@@ -20,9 +20,14 @@
 //!   resolve in public docs).
 //! - **wall-clock sleep** — the sandbox lived past
 //!   `SandboxSpec.limits.wall_time`. The task sends `SIGTERM` to the
-//!   container, races a 5-second grace period against pidfd, sends
-//!   `SIGKILL` if still alive, then `Container::delete(true)`.
-//!   Termination reason is `WallClockExceeded`.
+//!   container, waits a 5-second grace, then runs `destroy()`'s own
+//!   stop (`SIGKILL`, observed within its bound; `Container::delete(true)`
+//!   once the init is seen dead). Termination reason is
+//!   `WallClockExceeded` — recorded ONLY on that observation
+//!   (future/0118). An unconfirmed stop records and releases nothing; the
+//!   task logs a WARN and retries after a backoff (10 s doubling to a
+//!   300 s cap), still watching the pidfd, whose exit is then recorded as
+//!   `WallClockExceeded`.
 //!
 //! In all paths, if `gate.destroy_owns_cleanup` is true the task
 //! exits silently — `destroy()` owns the row and audit emission.
@@ -47,6 +52,7 @@
 
 use crate::attribution::Attribution;
 use crate::backend::gate::ExitGate;
+use crate::backend::native_linux::StopEvidence;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use libcontainer::container::Container;
@@ -137,15 +143,38 @@ enum WaitOutcome {
 }
 
 /// Spawn the per-sandbox supervisor task. Returns immediately;
-/// the task lives until the container's init process exits or
-/// the wall-clock timer expires.
+/// the task lives until the container's init process is observed dead
+/// (by the pidfd, by its own wall-clock stop, or by `destroy()`).
 pub fn spawn(ctx: SupervisorContext) {
     tokio::spawn(async move {
-        run(ctx).await;
+        run(ctx, wall_clock_stop, wall_clock_retry_backoff).await;
     });
 }
 
-async fn run(ctx: SupervisorContext) {
+/// [`spawn`] over an injected wall-clock stop and retry schedule — the
+/// `destroy_with_stop` pattern: the hermetic tests hand in EVIDENCE (and a
+/// short schedule), and the loop, the gate and the recording stay the
+/// production code.
+#[cfg(test)]
+pub(super) fn spawn_with_stop<F, Fut>(
+    ctx: SupervisorContext,
+    stop: F,
+    backoff: fn(u32) -> Duration,
+) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut(i32, PathBuf, SandboxId) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = StopEvidence> + Send,
+{
+    tokio::spawn(async move {
+        run(ctx, stop, backoff).await;
+    })
+}
+
+async fn run<F, Fut>(ctx: SupervisorContext, mut stop: F, backoff: fn(u32) -> Duration)
+where
+    F: FnMut(i32, PathBuf, SandboxId) -> Fut,
+    Fut: std::future::Future<Output = StopEvidence>,
+{
     // Destructure to move `pidfd` separately into AsyncFd; the
     // remaining fields rebuild a borrow-friendly cleanup context
     // for the handlers.
@@ -179,30 +208,6 @@ async fn run(ctx: SupervisorContext) {
         }
     };
 
-    let outcome = tokio::select! {
-        readable = async_fd.readable() => {
-            match readable {
-                Ok(_guard) => WaitOutcome::Exited,
-                Err(e) => {
-                    tracing::error!(
-                        sandbox_id = %sandbox_id,
-                        error = %e,
-                        "supervisor: AsyncFd::readable error; treating as exited"
-                    );
-                    WaitOutcome::Exited
-                }
-            }
-        }
-        _ = sleep(wall_time) => WaitOutcome::WallClock,
-    };
-
-    // future/0085: sample the cgroup's `memory.events` NOW, before any
-    // other await — in particular before `handle_exited` waits on the
-    // `ExitGate`. The wall-clock arm does not use the sample (the
-    // timer is the reason); reading it unconditionally keeps the one
-    // sample point ahead of every await.
-    let evidence = exit_evidence(Some(read_oom_kill_count(&cgroup_path)));
-
     let cleanup = CleanupCtx {
         sandbox_id,
         init_pid,
@@ -217,15 +222,96 @@ async fn run(ctx: SupervisorContext) {
         host,
     };
 
-    let outcome_str = match outcome {
-        WaitOutcome::Exited => "exited",
-        WaitOutcome::WallClock => "wall_clock",
-    };
-    tracing::info!(sandbox_id = %sandbox_id, init_pid, outcome = outcome_str, "supervisor: wait outcome");
-    match outcome {
-        WaitOutcome::Exited => handle_exited(&cleanup, evidence).await,
-        WaitOutcome::WallClock => handle_wall_clock(&cleanup).await,
+    // future/0118: the wall clock is ENFORCED until a stop is observed, not
+    // fired once. An attempt that cannot observe the init dead records
+    // nothing and is retried after a backoff; the pidfd stays the observer
+    // throughout, so a death in between is recorded by the exit arm.
+    let mut deadline = tokio::time::Instant::now() + wall_time;
+    let mut failed_attempts: u32 = 0;
+    loop {
+        let outcome = tokio::select! {
+            readable = async_fd.readable() => {
+                match readable {
+                    Ok(_guard) => WaitOutcome::Exited,
+                    Err(e) => {
+                        tracing::error!(
+                            sandbox_id = %sandbox_id,
+                            error = %e,
+                            "supervisor: AsyncFd::readable error; treating as exited"
+                        );
+                        WaitOutcome::Exited
+                    }
+                }
+            }
+            _ = tokio::time::sleep_until(deadline) => WaitOutcome::WallClock,
+        };
+
+        // future/0085: sample the cgroup's `memory.events` NOW, before any
+        // other await — in particular before `handle_exited` waits on the
+        // `ExitGate`. The wall-clock arm does not use the sample (the
+        // timer is the reason); reading it unconditionally keeps the one
+        // sample point ahead of every await.
+        let evidence = exit_evidence(Some(read_oom_kill_count(&cleanup.cgroup_path)));
+
+        let outcome_str = match outcome {
+            WaitOutcome::Exited => "exited",
+            WaitOutcome::WallClock => "wall_clock",
+        };
+        tracing::info!(sandbox_id = %sandbox_id, init_pid, outcome = outcome_str, "supervisor: wait outcome");
+        match outcome {
+            WaitOutcome::Exited => {
+                handle_exited(&cleanup, evidence, failed_attempts > 0).await;
+                return;
+            }
+            WaitOutcome::WallClock => match handle_wall_clock(&cleanup, &mut stop).await {
+                Enforcement::Closed => return,
+                Enforcement::Unconfirmed(stop_evidence) => {
+                    failed_attempts = failed_attempts.saturating_add(1);
+                    let retry_in = backoff(failed_attempts);
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        init_pid,
+                        attempt = failed_attempts,
+                        retry_in_secs = retry_in.as_secs(),
+                        evidence = ?stop_evidence,
+                        "supervisor: wall-clock stop unconfirmed; the sandbox stays ACTIVE with \
+                         its entry, observer and egress policy — retrying (future/0118)"
+                    );
+                    deadline = tokio::time::Instant::now() + retry_in;
+                }
+            },
+        }
     }
+}
+
+/// What one wall-clock enforcement attempt established (future/0118).
+enum Enforcement {
+    /// The row is closed: this attempt observed the init dead and recorded
+    /// `WallClockExceeded`, or `destroy()` already owned it.
+    Closed,
+    /// The stop was not observed: NOTHING was recorded or released. Carries
+    /// the evidence for the WARN.
+    Unconfirmed(StopEvidence),
+}
+
+/// The first retry after an unconfirmed wall-clock stop, and the cap the
+/// doubling stops at. Chosen, not measured: what bounds the cost is each
+/// attempt's gate hold (`WALL_CLOCK_GRACE` + `DESTROY_KILL_BOUND`), and at the
+/// cap an attempt holds the gate for at most 10 s in every 300 s.
+const WALL_CLOCK_RETRY_FIRST: Duration = Duration::from_secs(10);
+const WALL_CLOCK_RETRY_CAP: Duration = Duration::from_secs(300);
+
+/// How long the SIGTERM may take before the stop escalates to SIGKILL.
+const WALL_CLOCK_GRACE: Duration = Duration::from_secs(5);
+
+/// The wait before retry number `failed_attempts + 1`: 10 s, doubling, capped
+/// at 300 s; unlimited attempts — the sandbox stays enforced until a stop is
+/// observed or `destroy()` claims it.
+pub(super) fn wall_clock_retry_backoff(failed_attempts: u32) -> Duration {
+    let doublings = failed_attempts.saturating_sub(1).min(31);
+    WALL_CLOCK_RETRY_FIRST
+        .saturating_mul(1u32 << doublings)
+        .min(WALL_CLOCK_RETRY_CAP)
 }
 
 /// Subset of [`SupervisorContext`] used by the cleanup handlers
@@ -248,7 +334,11 @@ struct CleanupCtx {
 /// Pidfd-readable arm: init exited on its own. Distinguish OOM
 /// from graceful via the cgroup `memory.events` sample the caller
 /// took BEFORE this arm waits on the gate (future/0085).
-async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence) {
+///
+/// `wall_clock_attempted`: this task already tried, unconfirmed, to stop the
+/// sandbox for its wall clock (future/0118) — the exit observed now is that
+/// enforcement's, so it is recorded as `WallClockExceeded`.
+async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence, wall_clock_attempted: bool) {
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
         // destroy() owns the cleanup + audit.
@@ -263,6 +353,8 @@ async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence) {
     // entrypoint's control channel.
     let reason = if matches!(evidence, OomEvidence::Observed(n) if n > 0) {
         TerminationReason::MemoryLimitExceeded
+    } else if wall_clock_attempted {
+        TerminationReason::WallClockExceeded
     } else if ctx.gate.destroy_signalled.load(Ordering::Acquire) {
         TerminationReason::Killed { signal: 9 }
     } else {
@@ -317,52 +409,58 @@ fn remove_container_state_once_dead(ctx: &CleanupCtx) {
     let _ = std::fs::remove_dir_all(&ctx.container_root);
 }
 
-/// Wall-clock arm: the timer expired. Send SIGTERM, race the
-/// grace period against pidfd-readable, escalate to SIGKILL if
-/// the container is still alive, force-delete via libcontainer.
-async fn handle_wall_clock(ctx: &CleanupCtx) {
+/// Wall-clock arm: the timer expired. Stop the sandbox and record
+/// `WallClockExceeded` ONLY once the init is observed dead (future/0118, the
+/// rule future/0088 set for `destroy()`): an unconfirmed stop — the kill
+/// failed, the init outlived the bounds, or `/proc` could not be read —
+/// records nothing and releases nothing, so the active entry, the observer
+/// and the egress policy all survive for the retry, and a `destroy()` in
+/// between is the ordinary call.
+async fn handle_wall_clock<F, Fut>(ctx: &CleanupCtx, stop: &mut F) -> Enforcement
+where
+    F: FnMut(i32, PathBuf, SandboxId) -> Fut,
+    Fut: std::future::Future<Output = StopEvidence>,
+{
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
     if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
-        return;
+        return Enforcement::Closed;
     }
 
-    // SIGTERM the whole cgroup. Container::load can fail if the
-    // libcontainer state is partially gone; treat as best-effort. The
-    // entrypoint installs a SIGTERM handler (it is the PID-namespace
-    // init, which otherwise ignores un-handled signals) and exits.
-    if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
+    let evidence = stop(ctx.init_pid, ctx.container_root.clone(), ctx.sandbox_id).await;
+    if evidence.init_dead != Ok(true) {
+        return Enforcement::Unconfirmed(evidence);
+    }
+
+    // The stop deleted the libcontainer state when it could load it; the
+    // directory goes either way.
+    let _ = std::fs::remove_dir_all(&ctx.container_root);
+    finalize_termination(ctx, TerminationReason::WallClockExceeded).await;
+    Enforcement::Closed
+}
+
+/// The production wall-clock stop: SIGTERM the whole cgroup and give the
+/// entrypoint's handler `WALL_CLOCK_GRACE` (it is the PID-namespace init,
+/// which otherwise ignores un-handled signals), then `destroy()`'s own stop —
+/// SIGKILL through libcontainer, or the identity-checked `cgroup.kill` when
+/// the state is gone, then OBSERVE within `DESTROY_KILL_BOUND`. An init that
+/// died in the grace reads dead there at once, and that stop deletes the
+/// libcontainer state once death is observed. Kills stay cgroup-scoped.
+pub(super) async fn wall_clock_stop(
+    init_pid: i32,
+    container_root: PathBuf,
+    sandbox_id: SandboxId,
+) -> StopEvidence {
+    if let Ok(mut container) = Container::load(container_root.clone()) {
         let _ = container.kill(
             libcontainer::signal::Signal::try_from("SIGTERM")
                 .expect("SIGTERM is a valid signal name"),
             true,
         );
     }
-
-    // Grace race: 5s for the process to exit cleanly. (We can't re-use
-    // the pidfd — it was moved into the AsyncFd select! above.)
-    // Escalate to SIGKILL if init is still alive (not merely zombied).
-    if !matches!(
-        wait_for_death(ctx.init_pid, Duration::from_secs(5)).await,
-        Ok(true)
-    ) {
-        if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
-            let _ = container.kill(
-                libcontainer::signal::Signal::try_from("SIGKILL")
-                    .expect("SIGKILL is a valid signal name"),
-                true,
-            );
-        }
-        // Second wait, equally bounded.
-        let _ = wait_for_death(ctx.init_pid, Duration::from_secs(5)).await;
-    }
-
-    // Tear down cgroups + libcontainer state.
-    if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
-        let _ = container.delete(true);
-    }
-    let _ = std::fs::remove_dir_all(&ctx.container_root);
-
-    finalize_termination(ctx, TerminationReason::WallClockExceeded).await;
+    // The grace's own result decides nothing: the observation below does.
+    let _ = wait_for_death(init_pid, WALL_CLOCK_GRACE).await;
+    super::native_linux::NativeLinuxBackend::stop_container(init_pid, container_root, sandbox_id)
+        .await
 }
 
 /// Persist the termination reason, unregister the PID, emit the
@@ -475,7 +573,7 @@ pub(super) async fn handle_exited_with_state_for_test(
         actor_user,
         host,
     };
-    handle_exited(&ctx, evidence).await;
+    handle_exited(&ctx, evidence, false).await;
 }
 
 /// Test-only door onto [`finalize_termination`], so the sibling

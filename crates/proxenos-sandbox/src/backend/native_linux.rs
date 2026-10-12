@@ -1077,7 +1077,17 @@ impl NativeLinuxBackend {
         }
         let terminal = match classify_destroy(init_pid, &evidence) {
             DestroyOutcome::Dead => TerminationReason::Killed { signal: 9 },
-            DestroyOutcome::Unaddressable => TerminationReason::Orphaned,
+            DestroyOutcome::Unaddressable => {
+                // The wall-clock arm reads the same evidence and keeps the row
+                // ACTIVE; a destroy is the operator's handle, and orphans it.
+                // INFO: the stop's WARN is the one WARN this outcome carries.
+                tracing::info!(
+                    sandbox_id = %sandbox_id,
+                    init_pid,
+                    "destroy: nothing addressable; orphaning the row"
+                );
+                TerminationReason::Orphaned
+            }
             DestroyOutcome::Unconfirmed { detail } => {
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
@@ -1146,7 +1156,7 @@ impl NativeLinuxBackend {
     /// `Container::delete(true)` runs ONLY once the init is observed
     /// dead: on an Unconfirmed stop the state dir and the cgroup are
     /// precisely what the retry addresses.
-    async fn stop_container(
+    pub(super) async fn stop_container(
         init_pid: i32,
         container_root: PathBuf,
         sandbox_id: SandboxId,
@@ -1189,9 +1199,8 @@ impl NativeLinuxBackend {
                         sandbox_id = %sandbox_id,
                         init_pid,
                         error = %e,
-                        "destroy: libcontainer state absent and the pid's cgroup is not this \
-                         sandbox's; NO kill issued (identity unprovable, PID may be recycled); \
-                         orphaning the row"
+                        "stop: libcontainer state absent and the pid's cgroup is not this \
+                         sandbox's; NO kill issued (identity unprovable, PID may be recycled)"
                     );
                     StopEvidence {
                         target: KillTarget::Unprovable,
@@ -1629,7 +1638,7 @@ pub(super) const DESTROY_KILL_BOUND: Duration = Duration::from_secs(5);
 /// reached only when `Container::load` fails, and a refused target means
 /// no kill at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KillTarget {
+pub(super) enum KillTarget {
     /// libcontainer state loaded: `Container::kill(SIGKILL, all)`.
     Container,
     /// State absent, but the pid's cgroup is provably this sandbox's:
@@ -1642,14 +1651,14 @@ enum KillTarget {
 
 /// What a stop OBSERVED — the classifier's only input besides the pid.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct StopEvidence {
-    target: KillTarget,
+pub(super) struct StopEvidence {
+    pub(super) target: KillTarget,
     /// The kill call's result, `None` when no kill was issued. Shapes the
     /// Unconfirmed message only: the observation dominates it.
-    kill: Option<Result<(), String>>,
+    pub(super) kill: Option<Result<(), String>>,
     /// `wait_for_death(init_pid, DESTROY_KILL_BOUND)` — the init was
     /// dead (or a zombie) within the bound, still alive, or unreadable.
-    init_dead: Result<bool, String>,
+    pub(super) init_dead: Result<bool, String>,
 }
 
 /// The lifecycle ruling (future/0088, D2): what `destroy()` may record.
@@ -3544,6 +3553,451 @@ mod tests {
             TerminationReason::MemoryLimitExceeded,
             "the exit arm must sample memory.events before waiting on the gate"
         );
+    }
+
+    /// A live stand-in init and its pidfd — the supervisor's observer.
+    fn live_init() -> (std::process::Child, i32, OwnedFd) {
+        let child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn the stand-in init");
+        let pid = i32::try_from(child.id()).unwrap();
+        let pidfd = pidfd_open(Pid::from_raw(pid).unwrap(), PidfdFlags::NONBLOCK).unwrap();
+        (child, pid, pidfd)
+    }
+
+    /// The supervisor context for a fixture sandbox whose init is `pid`; the
+    /// wall clock fires after 50 ms.
+    fn wall_clock_ctx(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+        user: UserId,
+        gate: Arc<ExitGate>,
+        pid: i32,
+        pidfd: OwnedFd,
+    ) -> SupervisorContext {
+        SupervisorContext {
+            sandbox_id,
+            init_pid: pid,
+            pidfd,
+            cgroup_path: backend.state_dir.join("no-cgroup"),
+            wall_time: std::time::Duration::from_millis(50),
+            container_root: backend.container_root(sandbox_id),
+            bundle_path: backend.bundle_path(sandbox_id),
+            gate,
+            store: backend.store.clone(),
+            audit: backend.audit.clone(),
+            attribution: backend.attribution.clone(),
+            actor_user: user,
+            host: backend.host_state(),
+        }
+    }
+
+    /// No retry inside a test's window: the observation under test is the
+    /// first attempt's.
+    fn no_retry(_: u32) -> std::time::Duration {
+        std::time::Duration::from_secs(3600)
+    }
+
+    /// Yield until `count` reaches `want`, or panic.
+    async fn await_count(count: &Arc<std::sync::atomic::AtomicU32>, want: u32, what: &str) {
+        for _ in 0..5000 {
+            if count.load(Ordering::SeqCst) >= want {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    /// Poll the row until it closes, or panic.
+    async fn await_row_closed(
+        backend: &Arc<NativeLinuxBackend>,
+        sandbox_id: SandboxId,
+    ) -> TerminationReason {
+        for _ in 0..5000 {
+            if let Some(reason) = row_reason(backend, sandbox_id).await {
+                return reason;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        panic!("the row did not close");
+    }
+
+    /// The stop evidence shapes that do NOT observe the init dead.
+    fn unconfirmed_stops() -> [(&'static str, StopEvidence); 4] {
+        [
+            (
+                "the kill failed",
+                StopEvidence {
+                    target: KillTarget::Container,
+                    kill: Some(Err("EPERM".into())),
+                    init_dead: Ok(false),
+                },
+            ),
+            ("a live init at the bound", container_kill_observed(false)),
+            (
+                "nothing addressable",
+                StopEvidence {
+                    target: KillTarget::Unprovable,
+                    kill: None,
+                    init_dead: Ok(false),
+                },
+            ),
+            (
+                "/proc unreadable",
+                StopEvidence {
+                    target: KillTarget::CgroupKill,
+                    kill: Some(Err("Too many open files".into())),
+                    init_dead: Err("Too many open files (os error 24)".into()),
+                },
+            ),
+        ]
+    }
+
+    /// future/0118: a wall-clock stop that is not OBSERVED records nothing and
+    /// releases nothing — the row stays ACTIVE and the entry, the listeners,
+    /// the control dir, the egress policy and the pidfd observer all survive —
+    /// and the exit the pidfd later observes closes the row ONCE, as
+    /// `WallClockExceeded` (the enforcement's exit).
+    ///
+    /// Pre-fix, `handle_wall_clock` ignored the kill's result and its second
+    /// wait, deleted the state and recorded `WallClockExceeded` for an init
+    /// that could still be running, leaving no lifecycle handle to retry.
+    ///
+    /// Discrimination: with `handle_wall_clock` finalizing on an unconfirmed
+    /// stop (the old fall-through), every arm's first block is red.
+    #[tokio::test]
+    async fn an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active() {
+        for (shape, evidence) in unconfirmed_stops() {
+            let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+            let sandbox_id = SandboxId(Uuid::new_v4());
+            let (listener_dropped, inference_dropped, control_dir) =
+                register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+            let gate = active_gate(&backend, sandbox_id).await;
+            let (mut child, pid, pidfd) = live_init();
+
+            let attempts = Arc::new(std::sync::atomic::AtomicU32::new(0));
+            let counted = Arc::clone(&attempts);
+            let supervisor = supervisor_task::spawn_with_stop(
+                wall_clock_ctx(&backend, sandbox_id, user, Arc::clone(&gate), pid, pidfd),
+                move |_, _, _| {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    std::future::ready(evidence.clone())
+                },
+                no_retry,
+            );
+            await_count(&attempts, 1, "the wall-clock attempt").await;
+            // The attempt has released the gate once this lock is ours.
+            drop(gate.cleanup_in_progress.lock().await);
+
+            assert_eq!(row_reason(&backend, sandbox_id).await, None, "{shape}");
+            assert!(
+                backend.active.read().await.contains_key(&sandbox_id),
+                "{shape}: the entry is the retry's (and destroy's) addressing"
+            );
+            assert!(
+                backend
+                    .egress
+                    .as_ref()
+                    .unwrap()
+                    .is_registered(sandbox_id)
+                    .await,
+                "{shape}: a possibly-live sandbox keeps its egress policy"
+            );
+            assert!(
+                !listener_dropped.load(Ordering::SeqCst)
+                    && !inference_dropped.load(Ordering::SeqCst),
+                "{shape}: the accept loops stay"
+            );
+            assert!(control_dir.exists(), "{shape}: the control dir stays");
+            assert!(
+                terminal_event_kinds(&backend).await.is_empty(),
+                "{shape}: no terminal event without an observation"
+            );
+            assert!(!supervisor.is_finished(), "{shape}: the observer stays");
+
+            // The init dies; the pidfd observes it.
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert_eq!(
+                await_row_closed(&backend, sandbox_id).await,
+                TerminationReason::WallClockExceeded,
+                "{shape}: the observed exit is the enforcement's"
+            );
+            supervisor.await.unwrap();
+            assert_host_state_released(
+                &backend,
+                sandbox_id,
+                &listener_dropped,
+                &inference_dropped,
+                &control_dir,
+                shape,
+            )
+            .await;
+            assert_eq!(
+                terminal_event_kinds(&backend).await,
+                vec!["sandbox.unexpected_termination".to_string()],
+                "{shape}"
+            );
+            assert_eq!(attempts.load(Ordering::SeqCst), 1, "{shape}");
+        }
+    }
+
+    /// future/0118, repeated enforcement: two unconfirmed attempts leave the
+    /// sandbox ACTIVE (checked from inside each later attempt), and the third,
+    /// which observes the init dead, closes the row exactly once.
+    ///
+    /// Discrimination: with the old fall-through the row closes at attempt 1
+    /// and the in-attempt checks of attempt 2 are red.
+    #[tokio::test]
+    async fn repeated_wall_clock_attempts_close_the_row_once_on_the_first_observation() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (listener_dropped, inference_dropped, control_dir) =
+            register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = active_gate(&backend, sandbox_id).await;
+        let (mut child, pid, pidfd) = live_init();
+
+        let attempts = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = Arc::clone(&attempts);
+        let seen = Arc::clone(&backend);
+        let supervisor = supervisor_task::spawn_with_stop(
+            wall_clock_ctx(&backend, sandbox_id, user, gate, pid, pidfd),
+            move |_, _, _| {
+                let n = counted.fetch_add(1, Ordering::SeqCst) + 1;
+                let backend = Arc::clone(&seen);
+                async move {
+                    if n > 1 {
+                        assert!(
+                            row_reason(&backend, sandbox_id).await.is_none()
+                                && backend.active.read().await.contains_key(&sandbox_id),
+                            "attempt {n}: the earlier unconfirmed attempt retired the sandbox"
+                        );
+                    }
+                    container_kill_observed(n == 3)
+                }
+            },
+            |_| std::time::Duration::from_millis(20),
+        );
+        assert_eq!(
+            await_row_closed(&backend, sandbox_id).await,
+            TerminationReason::WallClockExceeded
+        );
+        supervisor.await.unwrap();
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+        assert_host_state_released(
+            &backend,
+            sandbox_id,
+            &listener_dropped,
+            &inference_dropped,
+            &control_dir,
+            "the observed third attempt",
+        )
+        .await;
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.unexpected_termination".to_string()]
+        );
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    /// future/0118 ordering A: after an unconfirmed wall-clock stop, an
+    /// operator `destroy()` is the ordinary call — it observes, claims and
+    /// records `Killed { 9 }` + `sandbox.destroyed` — and the supervisor's
+    /// later observation of the exit is the silent loser. One terminal event.
+    ///
+    /// Discrimination: with the old fall-through the supervisor has already
+    /// retired the entry and the destroy is the no-entry no-op (no
+    /// `sandbox.destroyed`).
+    #[tokio::test]
+    async fn destroy_after_an_unconfirmed_wall_clock_stop_owns_the_row() {
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = active_gate(&backend, sandbox_id).await;
+        let (mut child, pid, pidfd) = live_init();
+
+        let attempts = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = Arc::clone(&attempts);
+        let supervisor = supervisor_task::spawn_with_stop(
+            wall_clock_ctx(&backend, sandbox_id, user, Arc::clone(&gate), pid, pidfd),
+            move |_, _, _| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(container_kill_observed(false))
+            },
+            no_retry,
+        );
+        await_count(&attempts, 1, "the wall-clock attempt").await;
+        drop(gate.cleanup_in_progress.lock().await);
+
+        backend
+            .destroy_with_stop(pass, sandbox_id, "operator".into(), |_, _, _| {
+                std::future::ready(container_kill_observed(true))
+            })
+            .await
+            .expect("the sandbox the wall clock could not stop is still destroyable");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        supervisor.await.unwrap();
+
+        assert_eq!(
+            row_reason(&backend, sandbox_id).await,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.destroyed".to_string()],
+            "the supervisor's later observation must be the silent loser"
+        );
+    }
+
+    /// future/0118, nothing addressable: a wall-clock attempt that could signal
+    /// nothing (state gone, the pid's cgroup not provably this sandbox's)
+    /// records nothing and keeps the row ACTIVE — it saw no death — and the
+    /// operator's `destroy()` (the PRODUCTION stop, which reads the same
+    /// evidence here: the fixture's entry names pid 1 and no state) closes it
+    /// `Orphaned` exactly once; the supervisor's later observation is silent.
+    ///
+    /// Discrimination: with the old fall-through the attempt itself records
+    /// `WallClockExceeded` and the destroy is the no-entry no-op.
+    #[tokio::test]
+    async fn an_unaddressable_wall_clock_stop_leaves_the_row_to_destroy() {
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = active_gate(&backend, sandbox_id).await;
+        let (mut child, pid, pidfd) = live_init();
+
+        let attempts = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counted = Arc::clone(&attempts);
+        let supervisor = supervisor_task::spawn_with_stop(
+            wall_clock_ctx(&backend, sandbox_id, user, Arc::clone(&gate), pid, pidfd),
+            move |_, _, _| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(StopEvidence {
+                    target: KillTarget::Unprovable,
+                    kill: None,
+                    init_dead: Ok(false),
+                })
+            },
+            no_retry,
+        );
+        await_count(&attempts, 1, "the wall-clock attempt").await;
+        drop(gate.cleanup_in_progress.lock().await);
+        assert_eq!(row_reason(&backend, sandbox_id).await, None);
+        assert!(backend.active.read().await.contains_key(&sandbox_id));
+        assert!(terminal_event_kinds(&backend).await.is_empty());
+
+        backend
+            .destroy(pass, sandbox_id, "operator".into())
+            .await
+            .expect("an unaddressable sandbox is orphaned by destroy");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        supervisor.await.unwrap();
+        assert_eq!(
+            row_reason(&backend, sandbox_id).await,
+            Some(TerminationReason::Orphaned)
+        );
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.destroyed".to_string()]
+        );
+    }
+
+    /// future/0118 ordering B: an unconfirmed `destroy()` first, then the
+    /// wall-clock attempt observes the init dead and owns the row
+    /// (`WallClockExceeded`); the operator's retry is the no-entry no-op.
+    #[tokio::test]
+    async fn a_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row() {
+        let (backend, _tmp, store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = active_gate(&backend, sandbox_id).await;
+        let (mut child, pid, pidfd) = live_init();
+
+        backend
+            .destroy_with_stop(pass, sandbox_id, "operator".into(), |_, _, _| {
+                std::future::ready(container_kill_observed(false))
+            })
+            .await
+            .expect_err("unconfirmed");
+        let supervisor = supervisor_task::spawn_with_stop(
+            wall_clock_ctx(&backend, sandbox_id, user, gate, pid, pidfd),
+            |_, _, _| std::future::ready(container_kill_observed(true)),
+            no_retry,
+        );
+        supervisor.await.unwrap();
+        assert_eq!(
+            row_reason(&backend, sandbox_id).await,
+            Some(TerminationReason::WallClockExceeded)
+        );
+
+        let retry = second_pass(&store, backend.audit.clone(), session, cap).await;
+        backend
+            .destroy(retry, sandbox_id, "operator".into())
+            .await
+            .expect("no entry: idempotent Ok");
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.unexpected_termination".to_string()]
+        );
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    /// future/0118: the PRODUCTION wall-clock stop reads unavailable `/proc`
+    /// as unavailable — never as death — so the loop's unconfirmed arm (pinned
+    /// above with this evidence shape) is what it reaches. The stand-in init
+    /// is not a container and its cgroup is not this sandbox's, so nothing is
+    /// signalled; it is alive afterwards.
+    #[tokio::test]
+    async fn the_production_wall_clock_stop_reads_unavailable_proc_as_unconfirmed() {
+        if std::env::var_os("NEXTEST").is_none() {
+            eprintln!("skipping descriptor exhaustion: needs nextest process isolation");
+            return;
+        }
+        let tmp = tempfile::TempDir::new().unwrap();
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (mut child, pid, _pidfd) = live_init();
+        let (hogs, restore) = crate::test_support::exhaust_descriptors();
+        let evidence =
+            supervisor_task::wall_clock_stop(pid, tmp.path().join("absent"), sandbox_id).await;
+        drop(hogs);
+        drop(restore);
+        assert!(
+            evidence.init_dead.is_err(),
+            "unavailable evidence is not death: {evidence:?}"
+        );
+        assert!(supervisor_task::pid_alive(pid).unwrap());
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    /// future/0118: the retry schedule — 10 s, doubling, capped at 300 s,
+    /// never zero and never overflowing.
+    #[test]
+    fn wall_clock_retry_backoff_table() {
+        use std::time::Duration;
+        for (failed, want) in [
+            (0, 10),
+            (1, 10),
+            (2, 20),
+            (3, 40),
+            (4, 80),
+            (5, 160),
+            (6, 300),
+            (40, 300),
+            (u32::MAX, 300),
+        ] {
+            assert_eq!(
+                supervisor_task::wall_clock_retry_backoff(failed),
+                Duration::from_secs(want),
+                "after {failed} failed attempts"
+            );
+        }
     }
 
     /// ADR 0007 security property: the per-sandbox control listener
