@@ -168,8 +168,12 @@ def pinned_parts(workspace, base, sha):
     mapped to the path list by order; the order is asserted (each section's
     header names its path), so a mismatch fails closed."""
     rng = f"{base}..{sha}"
-    flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv")
-    raw = [p for p in git_bytes(workspace, *flags, "--name-only", "-z", rng).split(b"\0") if p]
+    # The header format is pinned in the flags, not left to the host's git
+    # config (`diff.noprefix`, `diff.mnemonicPrefix`, `color.ui=always`).
+    flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv",
+             "--no-color", "--src-prefix=a/", "--dst-prefix=b/")
+    # One name per line: core.quotePath=false still C-quotes a name holding a
+    # newline, tab, quote or backslash, so "\n" never splits one.
     shown = git_bytes(workspace, *flags, "--name-only", rng).decode(errors="replace").split("\n")[:-1]
     # A type change (file to symlink or gitlink, or back) is the one case where
     # git prints a listed path as two sections: a deletion, then a creation,
@@ -184,8 +188,8 @@ def pinned_parts(workspace, base, sha):
         elif s:
             merged.append(s)
     sections = [s.decode(errors="replace") for s in merged]
-    if not len(raw) == len(shown) == len(sections):
-        raise RuntimeError(f"{rng}: {len(raw)} paths, {len(shown)} names and {len(sections)} diff sections")
+    if len(shown) != len(sections):
+        raise RuntimeError(f"{rng}: {len(shown)} names and {len(sections)} diff sections")
     out = []
     for i, (name, text) in enumerate(zip(shown, sections), 1):
         # git quotes a name the same way in both places: `"odd\tname"` in the
@@ -647,7 +651,7 @@ def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
 # 6. The status comment
 
 def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, fallback, posted, unanchorable,
-                  prose, findings, conclusion):
+                  prose, findings, conclusion, uncreditable=frozenset()):
     out = []
     if ok:
         out += [f"**Claude review** of {what}", "",
@@ -660,7 +664,8 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
         out += [f"**Claude review incomplete** for {what}", "",
                 f"The session concluded but never read the diff of {len(unseen)} of {total} changed file(s), "
                 "so this review certifies nothing and a later `/review delta` will not skip these commits:"]
-        out += [f"- `{f}`" for f in unseen[:20]]
+        out += [f"- `{f}`" + (" (its name is not valid UTF-8, so it can never certify)" if f in uncreditable else "")
+                for f in unseen[:20]]
         if len(unseen) > 20:
             out.append(f"- … and {len(unseen) - 20} more")
     else:
@@ -751,13 +756,17 @@ def main(argv=None, run=None):
             print(f"::warning::Could not recompute the per-file diffs: {git_error(e)}")
     seen = credited_headers(messages, a.workspace, a.pr, parts)
     unseen = [f for f in expected if f not in seen or f in uncreditable]
+    for f in sorted(uncreditable):
+        print(f"::notice::{f!r}: the name is not valid UTF-8, so this file can never certify.")
     if total == 0:
         unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]
     ok = concluded and not unseen
 
     findings, prose = extract_findings(result)
     try:
-        diff_text = open(a.diff, encoding="utf-8", errors="replace").read() if a.diff else ""
+        # newline="": a lone CR inside an added line stays in its line, as
+        # parse_hunks counts lines (universal newlines would add one).
+        diff_text = open(a.diff, encoding="utf-8", errors="replace", newline="").read() if a.diff else ""
     except OSError:
         diff_text = ""
     anchorable, unanchorable = split_anchorable(findings, parse_hunks(diff_text))
@@ -783,7 +792,8 @@ def main(argv=None, run=None):
 
     status = render_status(ok=ok, concluded=concluded, has_record=has_record, what=what, total=total, unseen=unseen,
                            sha=a.sha, kind=a.kind, fallback=a.fallback == "1", posted=posted,
-                           unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion)
+                           unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion,
+                           uncreditable=uncreditable)
     if a.status_out:
         with open(a.status_out, "w", encoding="utf-8") as f:
             f.write(status)

@@ -34,7 +34,11 @@
 #     → a planted header line splits a file; no order check → swapped
 #     sections are credited to the wrong paths; no merge of a type change's
 #     two sections → the writer raises); a non-UTF-8 name is never credited
-#     (decode it with replacement → one file's diff credits two names);
+#     (decode it with replacement → one file's diff credits two names) and
+#     the status says why (drop the reason → it reads as merely unread); the
+#     header format is pinned in the flags (drop them → a host's
+#     `diff.noprefix` breaks every header check); the pinned diff is read
+#     with newline="" (universal newlines → a lone CR shifts later anchors);
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
 #     check → it would be posted and GitHub would 422 the whole review); an
 #     added `++ ` line keeps its file, a spaced name loses git's TAB;
@@ -414,6 +418,27 @@ class Anchors(unittest.TestCase):
         diff = "diff --git a/p.py b/p.py\n--- a/p.py\n+++ b/p.py\n@@ -1,1 +1,4 @@\n a\n+\x0c\n+b\u2028c\n+d\n"
         self.assertEqual(report.parse_hunks(diff), {"p.py": {1, 2, 3, 4}})
 
+    def test_a_lone_cr_in_the_pinned_diff_file_keeps_later_anchors(self):
+        # Read from the file as the Report step does: universal newlines would
+        # make " b" a context line of its own and anchor the new side's line 4,
+        # which the hunk does not have.
+        diff = "diff --git a/m.txt b/m.txt\n--- a/m.txt\n+++ b/m.txt\n@@ -0,0 +1,3 @@\n+a\r b\n+c\n+d\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "pinned.diff")
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(diff)
+            block = json.dumps([{"file": "m.txt", "line": 3, "summary": "s", "failure_scenario": "f"},
+                                {"file": "m.txt", "line": 4, "summary": "s", "failure_scenario": "f"}])
+            exec_file = os.path.join(tmp, "exec.json")
+            with open(exec_file, "w") as f:
+                json.dump([{"type": "result", "result": f"x\n```json\n{block}\n```"}], f)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                report.main(["--exec-file", exec_file, "--diff", path, "--kind", "full", "--sha", "a" * 40,
+                             "--status-out", os.path.join(tmp, "s.md")])
+        payload = json.loads(buf.getvalue()[:buf.getvalue().index("\n}\n") + 2])
+        self.assertEqual([c["line"] for c in payload["comments"]], [3])
+
     def test_spaced_name_drops_gits_tab(self):
         diff = "diff --git a/my file.md b/my file.md\n--- /dev/null\n+++ b/my file.md\t\n@@ -0,0 +1 @@\n+x\n"
         self.assertEqual(report.parse_hunks(diff), {"my file.md": {1}})
@@ -578,9 +603,18 @@ class WriteDiffs(unittest.TestCase):
     def setUp(self):
         # The code under test runs git too: keep a developer's global config
         # (`diff.noprefix`, say) out of it, as on a fresh runner.
-        self.env = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
+        # Restored by addCleanup, which runs even when setUp raises later.
+        saved = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
+        def restore():
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.addCleanup(restore)
         os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.ws = os.path.join(self.tmp.name, "ws")
         os.makedirs(self.ws)
         self.git("init", "-q")
@@ -611,17 +645,15 @@ class WriteDiffs(unittest.TestCase):
         os.symlink("elsewhere", os.path.join(self.ws, "link.txt"))
         self.sha = self.commit("pr")
 
-    def tearDown(self):
-        self.tmp.cleanup()
-        for k, v in self.env.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
-
     def git(self, *args):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false",
                                *args], cwd=self.ws, capture_output=True, text=True, check=True).stdout.strip()
+
+    def plumbing(self, *args, i=None):
+        """git with a fixed identity, for commits built without the work tree."""
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@invalid", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@invalid")
+        return subprocess.run(["git", *args], cwd=self.ws, env=env, input=i, capture_output=True, check=True).stdout
 
     def write(self, path, text):
         os.makedirs(os.path.dirname(os.path.join(self.ws, path)) or self.ws, exist_ok=True)
@@ -747,10 +779,7 @@ class WriteDiffs(unittest.TestCase):
         self.assertIn("deleted file mode 100644", link)
         self.assertIn("new file mode 120000", link)
         # A file that becomes a gitlink, built with plumbing (no submodule).
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@invalid", GIT_COMMITTER_NAME="t",
-                   GIT_COMMITTER_EMAIL="t@invalid")
-        run = lambda *a, i=None: subprocess.run(["git", *a], cwd=self.ws, env=env, input=i, capture_output=True,
-                                                check=True).stdout
+        run = self.plumbing
         tree = b"".join(l + b"\n" for l in run("ls-tree", self.sha).split(b"\n")
                         if l and not l.endswith(b"\tstar.txt"))
         tree += b"160000 commit " + self.base.encode() + b"\tstar.txt\n"
@@ -765,10 +794,7 @@ class WriteDiffs(unittest.TestCase):
         # Two different paths whose header lines match: two non-UTF-8 names
         # (the same text once decoded) and `a b/a b/a` renamed to `a` next to
         # an edited `a b/a` (the same bytes). Each stays its own path.
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@invalid", GIT_COMMITTER_NAME="t",
-                   GIT_COMMITTER_EMAIL="t@invalid")
-        run = lambda *a, i=None: subprocess.run(["git", *a], cwd=self.ws, env=env, input=i, capture_output=True,
-                                                check=True).stdout
+        run = self.plumbing
         blob = lambda text: run("hash-object", "-w", "--stdin", i=text).strip()
         def commit(entries, parent):
             tree = b"".join(b"100644 blob " + blob(t) + b"\t" + n + b"\n" for n, t in entries)
@@ -802,10 +828,30 @@ class WriteDiffs(unittest.TestCase):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 report.main(["--exec-file", exec_file, "--expected", expected, "--kind", "full", "--pr", "5",
-                             "--status-out", os.path.join(self.tmp.name, "s.md")])
+                             "--conclusion", "success", "--status-out", os.path.join(self.tmp.name, "s.md")])
             return buf.getvalue()
-        self.assertIn("changed files 2, unread: 2", run([b"x\xff.py", b"x\xfe.py"], "x\ufffd.py"))
-        self.assertIn("changed files 1, unread: 0", run(["y\ufffd.py".encode()], "y\ufffd.py"))
+        out = run([b"x\xff.py", b"x\xfe.py"], "x\ufffd.py")
+        self.assertIn("changed files 2, unread: 2", out)
+        self.assertIn("is not valid UTF-8, so this file can never certify", out)
+        self.assertIn("(its name is not valid UTF-8, so it can never certify)",
+                      open(os.path.join(self.tmp.name, "s.md"), encoding="utf-8").read())
+        run(["y\ufffd.py".encode()], "y\ufffd.py")
+        self.assertIn("Coverage certified", open(os.path.join(self.tmp.name, "s.md"), encoding="utf-8").read())
+
+    def test_the_hosts_git_config_does_not_change_the_headers(self):
+        cfg = os.path.join(self.tmp.name, "hostile.gitconfig")
+        with open(cfg, "w") as f:
+            f.write("[diff]\n\tnoprefix = true\n\tmnemonicPrefix = true\n\tcolorMoved = zebra\n"
+                    "[color]\n\tui = always\n\tdiff = always\n")
+        want = report.pinned_parts(self.ws, self.base, self.sha)
+        os.environ["GIT_CONFIG_GLOBAL"] = cfg
+        self.assertEqual(report.pinned_parts(self.ws, self.base, self.sha), want)
+
+    def test_a_newline_in_a_name_is_one_quoted_name(self):
+        self.write("nl\nname.txt", "n\n")
+        sha = self.commit("newline")
+        names = [n for n, _ in report.pinned_parts(self.ws, self.sha, sha)]
+        self.assertEqual(names, ['"nl\\nname.txt"'])
 
     def test_a_section_that_does_not_match_the_list_fails_closed(self):
         real = report.git_bytes
@@ -813,14 +859,16 @@ class WriteDiffs(unittest.TestCase):
             out = real(ws, *a)
             if "--name-only" in a:
                 return out
-            # Two sections swapped: the count still matches, the order does not.
-            s = out.split(b"diff --git ")
-            return b"diff --git ".join([s[0], s[2], s[1]] + s[3:])
+            # Two sections swapped, split as pinned_parts splits (at line-start
+            # headers only): the count still matches, the order does not.
+            s = re.split(rb"(?m)^(?=diff --git )", out)
+            return b"".join([s[0], s[2], s[1]] + s[3:])
         report.git_bytes = git
         try:
             with self.assertRaisesRegex(RuntimeError, "diff section 1 is not"):
                 report.pinned_parts(self.ws, self.base, self.sha)
-            report.git_bytes = lambda ws, *a: real(ws, *a) if "--name-only" in a else real(ws, *a).split(b"diff --git ")[0]
+            report.git_bytes = lambda ws, *a: real(ws, *a) if "--name-only" in a else \
+                b"".join(re.split(rb"(?m)^(?=diff --git )", real(ws, *a))[:-1])
             with self.assertRaisesRegex(RuntimeError, "diff sections"):
                 report.pinned_parts(self.ws, self.base, self.sha)
         finally:
