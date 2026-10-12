@@ -26,8 +26,12 @@ pub(crate) fn warn_wildcard_egress(recipes: &[HarnessRecipe], enabled: &HashSet<
             let Some(note) = wildcard_note(d, recipe.network_policy.allow_http) else {
                 continue;
             };
-            let ports = if note.ports.is_empty() {
+            let http_off = !recipe.network_policy.allow_http
+                && d.protocols.contains(&proxenos_capabilities::Protocol::Http);
+            let ports = if note.ports.is_empty() && http_off {
                 "no port while plain HTTP is off".to_string()
+            } else if note.ports.is_empty() {
+                "no port".to_string()
             } else {
                 let list: Vec<String> = note.ports.iter().map(u16::to_string).collect();
                 format!("ports {}", list.join(", "))
@@ -199,6 +203,31 @@ mod tests {
             let got = warnings(&recipe);
             assert_eq!(got.len(), 1, "{got:?}");
             assert!(got[0].contains(want), "allow_http {allow_http}: {}", got[0]);
+        }
+    }
+
+    /// A row the proxy admits on no port says why only when the reason is
+    /// plain HTTP being off.
+    #[test]
+    fn a_row_admitting_no_port_says_why_only_when_it_is_plain_http() {
+        let row = |protocol| {
+            AllowedDestination::new(
+                DnsHostPattern::parse("*.example.com").unwrap(),
+                vec![],
+                vec![protocol],
+            )
+            .unwrap()
+        };
+        let mut recipe = recipe_with(&["*.example.com"]);
+        for (protocol, allow_http, want) in [
+            (Protocol::Http, false, "(no port while plain HTTP is off)"),
+            (Protocol::Tcp, true, "(no port)"),
+        ] {
+            recipe.network_policy =
+                NetworkPolicy::new(vec![row(protocol)], allow_http, false, None).unwrap();
+            let got = warnings(&recipe);
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert!(got[0].contains(want), "{protocol:?}: {}", got[0]);
         }
     }
 

@@ -512,7 +512,11 @@
     ) as AllowedDestinationView[];
     const allowHttp = editing.allow_http;
     const key = draftKey(dests, allowHttp);
-    if (key === presenceKey) return;
+    if (key === presenceKey) {
+      // Already read for these rows (a group click, or edited back).
+      presenceFailed = false;
+      return;
+    }
     let stale = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const t = setTimeout(() => {
@@ -601,6 +605,7 @@
       editPresence = next.presence;
       editNotes = next.wildcard_notes;
       notesKey = presenceKey;
+      presenceFailed = false;
     } catch (e) {
       dialogError = describeError(e);
     } finally {
