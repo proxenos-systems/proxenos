@@ -154,7 +154,7 @@ def pinned_parts(workspace, base, sha):
     rng = f"{base}..{sha}"
     raw = [p for p in git_bytes(workspace, "diff", "--name-only", "-z", rng).split(b"\0") if p]
     shown = git_bytes(workspace, "-c", "core.quotePath=false", "diff", "--name-only", rng).decode(
-        errors="replace").splitlines()
+        errors="replace").split("\n")[:-1]
     if len(raw) != len(shown):
         raise RuntimeError(f"the path lists of {rng} disagree ({len(raw)} vs {len(shown)})")
     out = []
@@ -692,7 +692,9 @@ def main(argv=None, run=None):
     concluded = a.conclusion == "success"
 
     try:
-        expected = [l for l in open(a.expected, encoding="utf-8").read().splitlines() if l] if a.expected else []
+        # "\n" only: core.quotePath=false leaves U+2028, U+0085 and the like
+        # unquoted in a path, and splitlines() would cut it in two.
+        expected = [l for l in open(a.expected, encoding="utf-8").read().split("\n") if l] if a.expected else []
     except OSError:
         expected = []
     total = len(expected)

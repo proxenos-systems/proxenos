@@ -43,6 +43,8 @@
 #     in it, from any field, `file` included (strip once instead of to a fixed
 #     point → the nested form rebuilds the marker; drop the escape → the
 #     entity form does; leave `file` unsanitized → it carries one verbatim).
+import contextlib
+import io
 import json
 import os
 import re
@@ -580,6 +582,8 @@ class WriteDiffs(unittest.TestCase):
         with open(os.path.join(self.ws, "img.png"), "wb") as f:
             f.write(b"\x89PNG\0\0bin")
         self.write("big.txt", "".join(f"+line {i} " + "x" * 60 + "\n" for i in range(700)))
+        # git leaves U+2028 unquoted under core.quotePath=false.
+        self.write("odd\u2028name.txt", "o\n")
         self.write(".review-diffs/0001-1.diff", "diff --git a/doc.md b/doc.md\n+fake\n")
         self.sha = self.commit("pr")
 
@@ -614,7 +618,8 @@ class WriteDiffs(unittest.TestCase):
         report.write_diffs(self.ws, self.base, self.sha)
         files = self.written()
         parts = report.pinned_parts(self.ws, self.base, self.sha)
-        self.assertEqual([n for n, _ in parts], self.git("diff", "--name-only", f"{self.base}..{self.sha}").split("\n"))
+        self.assertEqual([n for n, _ in parts], self.git("-c", "core.quotePath=false", "diff", "--name-only",
+                                                         f"{self.base}..{self.sha}").split("\n"))
         for _, ps in parts:
             for fname, text in ps:
                 self.assertEqual(files[fname], text)
@@ -652,6 +657,20 @@ class WriteDiffs(unittest.TestCase):
         star = self.by_path()["*"]
         self.assertEqual(star.count("diff --git"), 1)
         self.assertIn("+glob\n", star)
+
+    def test_a_path_with_a_unicode_line_separator_is_one_path(self):
+        names = [n for n, _ in report.pinned_parts(self.ws, self.base, self.sha)]
+        self.assertIn("odd\u2028name.txt", names)
+        expected = os.path.join(self.tmp.name, "expected.txt")
+        with open(expected, "wb") as f:
+            f.write(subprocess.run(["git", "-c", "core.quotePath=false", "diff", "--name-only", f"{self.base}..{self.sha}"],
+                                   cwd=self.ws, capture_output=True, check=True).stdout)
+        out, buf = os.path.join(self.tmp.name, "status.md"), io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            report.main(["--exec-file", "", "--expected", expected, "--workspace", self.ws, "--base", self.base,
+                         "--sha", self.sha, "--kind", "full", "--status-out", out])
+        # One expected entry per path, the same count the writer lists.
+        self.assertIn(f"changed files {len(names)}, unread: {len(names)}", buf.getvalue())
 
     def test_big_diffs_split_into_whole_line_parts(self):
         parts = dict(report.pinned_parts(self.ws, self.base, self.sha))["big.txt"]
