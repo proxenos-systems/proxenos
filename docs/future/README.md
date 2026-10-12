@@ -514,7 +514,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0242: unfiled -->
 
-<!-- future/0243: unfiled -->
+**[0243](./0243-the-pr-review-posts-no-findings-when-the-session-leaves-the-json-unfenced.md)** The PR review posts no findings when the session leaves the JSON unfenced — Open · defect · minor. none. The findings are not lost: the status comment carries the session's final message as prose, array included. They are just not posted inline, so no finding has a thread or a marker to reply to.
 
 <!-- future/0244: unfiled -->
 
