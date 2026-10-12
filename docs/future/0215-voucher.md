@@ -6,7 +6,7 @@
 > **Blocking:** R4b
 > **Resolved:** release-readiness/R4b (2026-10-11) — `MeshSupervisor::start` judges the cached
 > voucher once against the pinned root and presents it only if it names that root; the daemon
-> removes a cache it did not present. PR #585; see the close at the end.
+> removes a cached voucher it read and did not present. PR #585; see the close at the end.
 
 Owner: release-readiness R4b, a separate daemon fix alongside R4, authorized
 2026-10-11. This is a scheduled track item, not an additional cutover or
@@ -94,12 +94,14 @@ supervisor pinned (`MeshSupervisor::root_pub`), never a second read.
 issuer offline (the relay verifies offline). Another root's: not presented,
 removed. An undecodable one: not presented, removed — the operator's ruling
 (2026-10-11), reaffirmed the same night when the PR's review asked to keep it.
-A failed removal warns and presents nothing; every start judges again. An
-unreadable pinned root still fails startup with `MeshStartError::RootPub`. An
-overridden `root_pub_path` is the one path `start` reads. Expiry is not
-screened; the live `RelayAuthClient::set` path, reconnects and rebind triggers
-are unchanged. The root-switch runbooks keep their manual clear (W2/W3,
-rollback, older binaries).
+A cache file that is empty or not UTF-8 reads as no voucher at all (the
+existing read screen): nothing is presented and the file is left in place
+until a mint overwrites it. A failed removal warns and presents nothing; every
+start judges again. An unreadable pinned root still fails startup with
+`MeshStartError::RootPub`. An overridden `root_pub_path` is the one path
+`start` reads. Expiry is not screened; the live `RelayAuthClient::set` path,
+reconnects and rebind triggers are unchanged. The root-switch runbooks keep
+their manual clear (W2/W3, rollback, older binaries).
 
 **Deviation.** The contract's "reuse existing decoding, cache removal and
 refresh" holds, but the judgment moved from a daemon-side read into `start`,
