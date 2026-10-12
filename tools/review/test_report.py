@@ -761,6 +761,34 @@ class WriteDiffs(unittest.TestCase):
         self.assertIn("deleted file mode 100644", star)
         self.assertIn("new file mode 160000", star)
 
+    def test_only_a_type_change_merges(self):
+        # Two different paths whose header lines match: two non-UTF-8 names
+        # (the same text once decoded) and `a b/a b/a` renamed to `a` next to
+        # an edited `a b/a` (the same bytes). Each stays its own path.
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@invalid", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@invalid")
+        run = lambda *a, i=None: subprocess.run(["git", *a], cwd=self.ws, env=env, input=i, capture_output=True,
+                                                check=True).stdout
+        blob = lambda text: run("hash-object", "-w", "--stdin", i=text).strip()
+        def commit(entries, parent):
+            tree = b"".join(b"100644 blob " + blob(t) + b"\t" + n + b"\n" for n, t in entries)
+            return run("commit-tree", run("mktree", i=tree).strip(), "-p", parent, "-m", "c").strip().decode()
+        a = commit([], self.sha)
+        b = commit([(b"\xe8.txt", b"one\n"), (b"\xe9.txt", b"two\n")], a)
+        self.assertEqual(len(report.pinned_parts(self.ws, a, b)), 2)
+        body = "".join(f"line {i}\n" for i in range(40)).encode()
+        self.write("a b/a b/a", body.decode())
+        self.write("a b/a", "old\n")
+        c = self.commit("nested")
+        os.remove(os.path.join(self.ws, "a b/a b/a"))
+        self.write("a", body.decode())
+        self.write("a b/a", "new\n")
+        d = self.commit("rename")
+        parts = report.pinned_parts(self.ws, c, d)
+        self.assertEqual([n for n, _ in parts], ["a", "a b/a"])
+        self.assertIn("rename to a\n", parts[0][1][0][1])
+        self.assertIn("+new\n", parts[1][1][0][1])
+
     def test_a_non_utf8_name_is_never_credited(self):
         # Two names that decode to the same text: a diff of one must not
         # credit both. A real U+FFFD (valid UTF-8) still credits.

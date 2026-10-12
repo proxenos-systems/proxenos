@@ -122,6 +122,9 @@ INDEX = "index.txt"
 PART_BYTES = 20 * 1024
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 MIN_GIT = (2, 42)  # --attr-source
+# Extended header lines: a body line always starts `+`, `-`, ` ` or `\`.
+DELETED = re.compile(rb"(?m)^deleted file mode ")
+CREATED = re.compile(rb"(?m)^new file mode ")
 
 
 def git_bytes(workspace, *args):
@@ -168,16 +171,19 @@ def pinned_parts(workspace, base, sha):
     flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv")
     raw = [p for p in git_bytes(workspace, *flags, "--name-only", "-z", rng).split(b"\0") if p]
     shown = git_bytes(workspace, *flags, "--name-only", rng).decode(errors="replace").split("\n")[:-1]
-    split = re.split(r"(?m)^(?=diff --git )", git_bytes(workspace, *flags, rng).decode(errors="replace"))
-    # Consecutive sections with the same header line are one path: only a type
-    # change (file to symlink or gitlink, or back) makes git print a path as a
-    # deletion and a creation. Every other path gets exactly one section.
-    sections = []
-    for s in split:
-        if s and sections and sections[-1].split("\n", 1)[0] == s.split("\n", 1)[0]:
-            sections[-1] += s
+    # A type change (file to symlink or gitlink, or back) is the one case where
+    # git prints a listed path as two sections: a deletion, then a creation,
+    # under the same header. Only that pair is merged, compared as bytes (two
+    # non-UTF-8 names can decode to the same header text, and two different
+    # paths can share one: `a b/a b/a` renamed to `a`, next to `a b/a`).
+    merged = []
+    for s in re.split(rb"(?m)^(?=diff --git )", git_bytes(workspace, *flags, rng)):
+        if (s and merged and merged[-1].split(b"\n", 1)[0] == s.split(b"\n", 1)[0]
+                and DELETED.search(merged[-1]) and CREATED.search(s)):
+            merged[-1] += s
         elif s:
-            sections.append(s)
+            merged.append(s)
+    sections = [s.decode(errors="replace") for s in merged]
     if not len(raw) == len(shown) == len(sections):
         raise RuntimeError(f"{rng}: {len(raw)} paths, {len(shown)} names and {len(sections)} diff sections")
     out = []
