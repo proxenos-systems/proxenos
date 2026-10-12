@@ -460,7 +460,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0215](./0215-voucher.md)** Stale relay voucher — Resolved · defect · minor. R4b
 
-<!-- future/0216: unfiled -->
+**[0216](./0216-the-voucher-caches-failed-removal-warn-has-no-privilege-free-test.md)** The voucher cache's failed-removal WARN has no privilege-free test — Open · hardening. Not blocking. `settle_cached_voucher` (`crates/proxenos-daemon/src/entitlement.rs`, R4b / `future/0215`) WARNs when it cannot remove a cached relay voucher it withheld, and returns the same "not held" as a successful removal. No test reaches that arm: removal is by identity, so the file must still read as the judged token, and a readable file that cannot be removed needs a permission fault, which Linux root ignores. A change that drops or downgrades that WARN passes every test.
 
 <!-- future/0217: unfiled -->
 

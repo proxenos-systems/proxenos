@@ -101,12 +101,13 @@ Removal is by identity with the token judged: a cache rewritten since start is
 left in place for the next start to judge. A cache file that is empty,
 whitespace-only or not UTF-8 reads as no voucher at all: nothing is presented
 and settling leaves the file in place (a later mint overwrites it). A failed
-removal warns and presents nothing; every start judges again. An unreadable
-pinned root still fails startup with `MeshStartError::RootPub`. An overridden
-`root_pub_path` is the one path `start` reads. Expiry is not screened; the
-live `RelayAuthClient::set` path, reconnects and rebind triggers are
-unchanged. The root-switch runbooks keep their manual clear (W2/W3, rollback,
-older binaries).
+removal warns and presents nothing (that WARN has no privilege-free test:
+[`0216`](0216-the-voucher-caches-failed-removal-warn-has-no-privilege-free-test.md));
+every start judges again. An unreadable pinned root still fails startup with
+`MeshStartError::RootPub`. An overridden `root_pub_path` is the one path
+`start` reads. Expiry is not screened; the live `RelayAuthClient::set` path,
+reconnects and rebind triggers are unchanged. The root-switch runbooks keep
+their manual clear (W2/W3, rollback, older binaries).
 
 **Deviation.** The contract's "reuse existing decoding, cache removal and
 refresh" holds, but the judgment moved from a daemon-side read into `start`,
@@ -119,8 +120,7 @@ config key or audit kind; the new public surface is `CachedVoucher`,
 - Repro on the unmodified code (`6b54b1c0`): the agora twin's discriminating
   arm failed at its first assertion — the relay's first decision for the seat
   was `allow` into the OLD root's slot.
-- The tests (CI-accepted at `73eb312c` under their earlier names; the review's
-  last round added the identity and empty-cache cases): in the agora `coord`
+- CI on the accepted head `ab546e2e` (every lane green): in the agora `coord`
   binary, `a_root_switch_never_presents_the_old_roots_cached_voucher` (the
   first bind is not admitted into the old slot; the new-root voucher admits
   the seat into a new slot; the seat's coordinator fetch under the new root
@@ -135,12 +135,16 @@ config key or audit kind; the new public surface is `CachedVoucher`,
   empty and non-UTF-8 caches included),
   `an_unreadable_cache_path_is_left_in_place_and_holds_nothing` and
   `an_overridden_root_path_resolves_and_the_cache_passes_through_raw`.
-- Discrimination on `73eb312c` (panoptest `discriminate`, each `met` with
-  every selected test failing, files restored byte-identical): the guard
-  removed (`start` presents the cached token unfiltered) fails the twin's
-  discriminating arm and `start_seeds_…`; a verdict that is never `Kept` fails
-  the matching-cache twin, `start_seeds_…` and the `root_screen` table; a
-  daemon that never removes fails both settle tests; a supervisor that reports
-  a verdict other than the one it seeded with fails `start_seeds_…` and the
-  refresh-task settle test.
-
+- Discrimination on `ab546e2e`, collected after every lane accepted it
+  (panoptest `discriminate`, each `met` with evidence strong and every
+  selected test failing, files restored byte-identical): the guard removed
+  (`start` presents a withheld token) fails the twin's discriminating arm
+  and `start_seeds_…`; a verdict that is never `Kept` fails the
+  matching-cache twin, `start_seeds_…` and the `root_screen` table; a daemon
+  that never removes fails both settle tests; a judgment whose verdict is
+  not the one that seeded the bind fails `start_seeds_…` and the
+  refresh-task settle test; removal without the identity check fails
+  `a_cache_rewritten_since_start_is_left_in_place`; a judgment that does not
+  trim fails the `root_screen` table and its arbitrary-string property. (The
+  first four were first collected on `73eb312c`, before the review's last
+  round reshaped the judgment.)
