@@ -466,7 +466,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0218](./0218-the-pr-review-certifies-coverage-only-when-the-reviewer-guesses-the-credited-diff-form.md)** The PR review certifies coverage only when the reviewer guesses the credited diff form — Open · defect · minor. none. An uncertified run says so in its status comment and names the unread files, so nothing passes as reviewed that was not; the cost is files that go unreviewed and a manual triage per round.
 
-<!-- future/0219: unfiled -->
+**[0219](./0219-relays-and-entitlement-services-need-a-ring-that-takes-every-merge.md)** Relays and entitlement services need a ring that takes every merge — Open · deferred-feature. none. It shapes the T8 free-tier PRD and every later relay deployment; the beta ring (release-readiness R3, one separate relay box, the operator's Q1 ruling B0a of 2026-10-12) ships without it.
 
 <!-- future/0220: unfiled -->
 
