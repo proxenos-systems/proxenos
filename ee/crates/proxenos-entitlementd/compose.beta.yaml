@@ -72,10 +72,11 @@ services:
 
       RUST_LOG: "info"
 
-    # The container log (client IPs via the proxy, routes, JWS lifecycle
-    # events) rotates at 10 MiB and keeps three files: at most 30 MiB, and
-    # rotation is its retention end. Production's on-box copy uses the same
-    # caps (byzantion/10.6a deploy transcript).
+    # The container log (each mesh's root hash per voucher mint and bind, and
+    # Apple's notifications; never a client IP) is capped at 10 MiB x 3, the
+    # caps production's on-box copy uses (byzantion/10.6a deploy transcript).
+    # Beta traffic never fills that, so the size cap is not its retention:
+    # the runbook's weekly recreate (A6b) deletes it, about 7 days.
     logging:
       driver: json-file
       options:

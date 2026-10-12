@@ -31,7 +31,10 @@ are the contract. This runbook must match them.
 ## Part A — entitlementd-beta (the entitlement host)
 
 The host is `proxenos-entitlement-1` (`49.13.74.86`), where production
-already runs. Production's files and project are not touched in Part A.
+already runs. Part A leaves production's compose project, database and keys
+alone. One step touches production: A7 edits and reloads the host's shared
+Caddy, which fronts production too, so it keeps a backup and checks
+production's `/healthz` after the reload.
 
 **The rule that keeps a beta command off production:** every compose command
 names the project and the file, as an absolute path:
@@ -146,6 +149,30 @@ Then confirm production is unchanged:
 /root/entitlementd-beta/compose.beta.yaml down`. That keeps the volume;
 add `-v` only at decommission (A10).
 
+### A6b. A time bound on the container log
+
+The container log records each mesh's root fingerprint every time its
+machines fetch their daily voucher (`voucher minted`, at `info`;
+`docs/future/0189`), plus subscribe binds and Apple's notifications. The
+service never logs a client IP address. The size caps (10 MB × 3) are
+far more than a handful of testers write, so size rotation alone keeps
+these lines for the whole beta. Recreating the container deletes its log,
+so a weekly recreate bounds it at about 7 days (the operator's ruling,
+2026-10-11). Each recreate refuses vouchers for a few seconds; seats retry.
+
+```
+! ssh root@49.13.74.86 'printf "%s\n" "# entitlementd-beta: recreating the container deletes its log (retention <= 7 days)" "0 4 * * 1 root docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d --force-recreate >/dev/null 2>&1" > /etc/cron.d/entitlementd-beta-log && chmod 0644 /etc/cron.d/entitlementd-beta-log && cat /etc/cron.d/entitlementd-beta-log'
+```
+
+Check once by hand that a recreate empties the log. Expect a new container
+id, `/healthz` answering `ok`, and only the startup lines in the log:
+
+```
+! ssh root@49.13.74.86 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q; docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d --force-recreate && sleep 5 && docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q && curl -fsS http://127.0.0.1:8651/healthz && echo && docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml logs --no-color | wc -l'
+```
+
+**Undo:** delete `/etc/cron.d/entitlementd-beta-log`.
+
 ### A7. The Caddy vhost
 
 Add this block to `/etc/caddy/Caddyfile`, below production's block. Leave
@@ -213,7 +240,7 @@ with it, and so does the tester map in your notes.
 
 ```
 ! ssh root@49.13.74.86 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml down -v && docker volume ls | grep -c entitlement-beta-data'
-! ssh root@49.13.74.86 'shred -u /srv/proxenos-beta/issuer.key /srv/proxenos-beta/asc.p8 && rm /srv/proxenos-beta/issuer.pub /root/entitlementd-beta/compose.beta.yaml && rmdir /srv/proxenos-beta /root/entitlementd-beta'
+! ssh root@49.13.74.86 'shred -u /srv/proxenos-beta/issuer.key /srv/proxenos-beta/asc.p8 && rm /srv/proxenos-beta/issuer.pub /root/entitlementd-beta/compose.beta.yaml /etc/cron.d/entitlementd-beta-log && rmdir /srv/proxenos-beta /root/entitlementd-beta'
 ```
 
 Expect `0` from the first line. Then remove the Caddy block (A7's undo) and
@@ -266,8 +293,12 @@ port>`, and its unit runs beside production's. **Undo:** `install -o root
 -m 0644 /root/agora-config.pre-beta-ip.toml /etc/proxenos-agora/config.toml
 && systemctl restart proxenos-agora`, then detach the IP.
 
-The rest of Part B is the same for both options, except that on fsn1 user
-`proxenos` and its `bin/` already exist.
+The rest of Part B is the same for both options. On fsn1, user `proxenos`
+and its `bin/` already exist; create only the config directory:
+
+```
+! ssh root@178.105.149.60 'install -d -m 0750 -o root -g proxenos /etc/proxenos-agora-beta'
+```
 
 ### B1. DNS
 
@@ -384,11 +415,21 @@ MaxFileSec=1day
 ```
 
 ```
-! ssh -t root@<beta relay IP> 'install -d /etc/systemd/journald.conf.d && editor /etc/systemd/journald.conf.d/50-retention.conf && systemctl restart systemd-journald && journalctl --header | grep -m1 "File path"'
+! ssh -t root@<beta relay IP> 'install -d /etc/systemd/journald.conf.d && editor /etc/systemd/journald.conf.d/50-retention.conf'
+! ssh root@<beta relay IP> 'rm -r /var/log/journal'
+! ssh root@<beta relay IP> 'systemctl restart systemd-journald && journalctl --header | grep "File path" | grep -vc "/run/log/journal/"; systemctl is-active rsyslog syslog-ng'
 ```
 
-Expect a file path under `/run/log/journal/`. On a fresh box (B0a), nothing
-was written to `/var/log/journal` before this step.
+**Run the `rm -r` line on a separate box (B0a) only.** On fsn1 it would
+delete production's journal.
+
+Expect `0` (every journal file is under `/run`; on fsn1, where the old
+persistent files stay, expect their count instead), then `inactive` (or
+"could not be found") for both syslog daemons. A syslog daemon would copy
+agora's lines to `/var/log` whatever the journal's storage; if one is
+active, `systemctl disable --now` it. On a fresh box, the files under
+`/var/log/journal` that the `rm -r` line removes predate agora: boot and ssh
+lines only.
 
 **On fsn1 (B0b), this file changes PRODUCTION's journal too.** It is then
 production's retention decision as well as the beta's. If you don't set it

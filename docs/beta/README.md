@@ -27,7 +27,7 @@ renew.
 | What | What's in it | Where it's kept | For how long |
 |---|---|---|---|
 | Your subscription or grant | your root's fingerprint (a hash of its public key), the grant's end date, and for a sandbox purchase Apple's transaction id and its status | the beta entitlement service's database | until the beta ends; the database is destroyed within 30 days after that |
-| The entitlement service's log | the IP address your request came from (as the web proxy saw it), the address it called, and Apple's notifications about your purchase | the service's container log | rotated at 10 MB, three files kept: the oldest is overwritten |
+| The entitlement service's log | your root's fingerprint each time your machines fetch their daily pass, and Apple's notifications about your purchase; never your IP address, and the web proxy keeps no access log | the service's container log | at most about 7 days: the log is deleted weekly |
 | Who you are ↔ your root's fingerprint | your name or email beside your fingerprint | the operator's private notes, never the repository | until the beta ends |
 | The relay's memory | which meshes and machines are connected | memory only | while the relay runs |
 | The relay's event file | your machines' mesh ids and your root's fingerprint, each time one connects or is refused | a file on the relay host | rotated daily, seven old files kept: at most about 8 days |

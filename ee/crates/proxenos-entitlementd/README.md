@@ -466,69 +466,109 @@ Production (`entitlement.proxenos.systems`) runs Apple's sandbox today, with
 the byzantion/10.6a rehearsal's throwaway bundle and product ids. It becomes
 **comp-only** at the beta stand-up (W2 step 8), and its App Store rail comes
 back with the real ids at the public release. The issuer key stays, so relay
-pins don't move and no relay restarts. The house root's `--until never` comp
-row keeps minting throughout.
+pins don't move and no relay restarts.
 
-The operator runs this on the host (`49.13.74.86`). `<prod>` is the
-production compose file's directory, found in step 1. The commands below run
-from it, so `docker compose` resolves production's project. `compose.yaml` below
-means the file step 1 prints, if it is named differently.
+The live database starts over **empty**, holding only the house root's
+`--until never` comp row. The old database, with the rehearsal rows, leaves
+the host as the **archive** (kept until the release, then deleted). From then
+on every **backup** holds only the house row. Production is down for the few
+minutes of steps 2–5: vouchers refuse, seats retry, and every seat keeps its
+cached seven-day voucher meanwhile.
 
-1. **Find the compose file.**
+The operator runs this on the host (`49.13.74.86`). Every compose command
+names production's project and file, as Runbook 4 asks: `<P>` and `<F>` are
+the two values step 1 prints, and `<V>` is the data volume.
 
-   ```
-   ! ssh root@49.13.74.86 'docker inspect --format "{{index .Config.Labels \"com.docker.compose.project.working_dir\"}} {{index .Config.Labels \"com.docker.compose.project.config_files\"}}" $(docker ps -q --filter label=com.docker.compose.service=entitlementd)'
-   ```
-
-2. **Archive and back up the database.** Stop the service so the copy is
-   consistent (vouchers refuse for under a minute; seats retry), then copy
-   the data directory out of the stopped container and restart.
+1. **Find the project, the file and the volume.**
 
    ```
-   ! ssh root@49.13.74.86 'cd <prod> && D=/root/prod-db-$(date -u +%F) && install -d -m 0700 $D && docker compose stop entitlementd && docker cp $(docker compose ps -aq entitlementd):/var/lib/proxenos/. $D/ && docker compose start entitlementd && ls -l $D'
-   ! scp -r root@49.13.74.86:/root/prod-db-<date> ~/<your archive>/
+   ! ssh root@49.13.74.86 'docker inspect --format "{{index .Config.Labels \"com.docker.compose.project\"}} {{index .Config.Labels \"com.docker.compose.project.config_files\"}} {{range .Mounts}}{{if eq .Destination \"/var/lib/proxenos\"}}{{.Name}}{{end}}{{end}}" $(docker ps -q --filter label=com.docker.compose.service=entitlementd)'
    ```
 
-   That copy is the **archive**: the rehearsal rows and the house comp row,
-   kept until the release and then deleted. Copy it once more to your
-   **backup** location. The backup is replaced at each later backup and
-   deleted at decommission.
+   It prints `<P> <F> <V>`.
 
-3. **Keep a rollback copy, then drop the rail.** In `<prod>`'s compose file,
-   delete (or comment out) the three `PROXENOS_ENTITLEMENT_APPSTORE_*` lines,
-   the three `PROXENOS_ENTITLEMENT_ASC_*` lines and the `asc.p8` mount line.
-   Keep everything else, the issuer mount above all.
+2. **Stop, and take the archive.** The copy preserves ownership (`-a`), so
+   the undo can put it back as it was.
 
    ```
-   ! ssh root@49.13.74.86 'cd <prod> && cp -a compose.yaml compose.yaml.pre-comp-only'
-   ! ssh -t root@49.13.74.86 'editor <prod>/compose.yaml'
-   ! ssh root@49.13.74.86 'cd <prod> && diff compose.yaml.pre-comp-only compose.yaml; grep -cE "APPSTORE_|ASC_|asc\.p8" compose.yaml'
+   ! ssh root@49.13.74.86 'D=/root/prod-db-$(date -u +%F) && install -d -m 0700 $D && docker compose -p <P> -f <F> stop entitlementd && docker cp -a $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/. $D/ && ls -ln $D && sha256sum $D/*'
+   ! scp -rp root@49.13.74.86:/root/prod-db-<date> ~/<your archive>/ && shasum -a 256 ~/<your archive>/prod-db-<date>/*
    ```
 
-   The diff shows only the removed lines. If you deleted rather than
-   commented them, expect `0`.
+   The two lists of hashes must match. That copy on your Mac is the archive.
 
-4. **Recreate and check.**
+3. **Keep a rollback copy of the compose file, then drop the rail.** In
+   `<F>`, delete (or comment out) the three `PROXENOS_ENTITLEMENT_APPSTORE_*`
+   lines, the three `PROXENOS_ENTITLEMENT_ASC_*` lines and the `asc.p8`
+   mount line. Keep everything else, the issuer mount above all.
 
    ```
-   ! ssh root@49.13.74.86 'cd <prod> && docker compose up -d && sleep 5 && curl -fsS http://127.0.0.1:8650/healthz && echo && docker compose logs --no-color --since 2m | grep -E "serving|app store rail"'
+   ! ssh root@49.13.74.86 'cp -a <F> <F>.pre-comp-only'
+   ! ssh -t root@49.13.74.86 'editor <F>'
+   ! ssh root@49.13.74.86 'diff <F>.pre-comp-only <F>; grep -vE "^\s*#" <F> | grep -cE "APPSTORE_|ASC_|asc\.p8"'
+   ```
+
+   The diff shows only those lines; the count is `0`.
+
+4. **Empty the live database.** The archive from step 2 is the only copy of
+   the old rows now on the host, besides the volume itself.
+
+   ```
+   ! ssh root@49.13.74.86 'docker compose -p <P> -f <F> run --rm --no-deps --entrypoint sh entitlementd -c "rm -f /var/lib/proxenos/entitlement.db /var/lib/proxenos/entitlement.db-wal /var/lib/proxenos/entitlement.db-shm && ls -la /var/lib/proxenos"'
+   ```
+
+5. **Start empty, comp the house root, check.** The house root's hash is the
+   SHA-256 of its 65-byte public key.
+
+   ```
+   ! shasum -a 256 ~/.proxenos/selfhost/state/mesh/root-pub.sec1
+   ! ssh root@49.13.74.86 'docker compose -p <P> -f <F> up -d && sleep 5 && curl -fsS http://127.0.0.1:8650/healthz && echo && docker compose -p <P> -f <F> exec entitlementd proxenos-entitlementd comp add <house hash> --until never && docker compose -p <P> -f <F> exec entitlementd proxenos-entitlementd comp list && docker compose -p <P> -f <F> logs --no-color --since 2m | grep -E "serving|app store rail"'
    ! curl -s -o /dev/null -w '%{http_code}\n' https://entitlement.proxenos.systems/v1/voucher -H 'content-type: application/json' -d "{\"root_pub_sec1\":\"$(xxd -p -c 65 ~/.proxenos/selfhost/state/mesh/root-pub.sec1)\"}"
    ! curl -s -o /dev/null -w '%{http_code}\n' -X POST https://entitlement.proxenos.systems/v1/subscribe/nonce
    ```
 
-   Expect a `serving` line with the SAME `issuer_pub` as before and no
-   `app store rail enabled` line. The house voucher answers `200`; the body
-   goes to `/dev/null`, so the bearer token never reaches the screen. The
-   subscribe route answers `404`, because without a bundle id the route is
-   not mounted at all.
+   Expect all of these:
+   - `comp list` shows exactly one row: the house hash, `rail=comp`,
+     `until=never`;
+   - a `serving` line with the SAME `issuer_pub` as before, and no
+     `app store rail enabled` line;
+   - the house voucher answers `200`. The body goes to `/dev/null`, so the
+     bearer token never reaches the screen;
+   - the subscribe route answers `404`: without a bundle id it is not
+     mounted at all.
 
-   **Undo (until step 5):** `cp -a compose.yaml.pre-comp-only compose.yaml
-   && docker compose up -d`.
+   **Undo:** stop production, remove the new database (its `-wal` must not
+   meet the old file), put the archive back, restore the compose file and
+   start. After step 7, copy the archive back from your Mac first.
 
-5. **Retire the rehearsal key.** Only after step 4 passes:
-   delete the host's copy, then ⚠ revoke the key `GGX4Z26KZB` in App Store
-   Connect and delete its copy on your Mac. Revocation is irreversible, so
-   the rail can't come back with that key; the release brings its own.
+   ```
+   ! ssh root@49.13.74.86 'docker compose -p <P> -f <F> stop entitlementd && docker compose -p <P> -f <F> run --rm --no-deps --entrypoint sh entitlementd -c "rm -f /var/lib/proxenos/entitlement.db /var/lib/proxenos/entitlement.db-wal /var/lib/proxenos/entitlement.db-shm" && docker cp -a /root/prod-db-<date>/. $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/ && cp -a <F>.pre-comp-only <F> && docker compose -p <P> -f <F> up -d'
+   ```
+
+6. **The first backup.** It holds only the house row. Later backups repeat
+   this step and step 7's `prod-backup` deletion, replacing the previous
+   backup. `start` runs however the copy
+   ends, so production never stays stopped.
+
+   ```
+   ! ssh root@49.13.74.86 'B=/root/prod-backup && install -d -m 0700 $B && docker compose -p <P> -f <F> stop entitlementd; docker cp -a $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/. $B/; rc=$?; docker compose -p <P> -f <F> start entitlementd; exit $rc'
+   ! scp -rp root@49.13.74.86:/root/prod-backup ~/<your backup>/
+   ```
+
+7. **Clear the host's old copies.** Only after step 5 passes and the Mac's
+   archive hashes matched in step 2:
+
+   ```
+   ! ssh root@49.13.74.86 'shred -u /root/prod-db-<date>/* /root/prod-backup/* && rmdir /root/prod-db-<date> /root/prod-backup'
+   ```
+
+   After this, the old rows' only home is your archive, as the PRD's data
+   inventory says.
+
+8. **Retire the rehearsal key.** Delete the host's copy, then ⚠ revoke the
+   key `GGX4Z26KZB` in App Store Connect and delete its copy on your Mac.
+   Revocation is irreversible, so the rail can't come back with that key;
+   the release brings its own.
 
    ```
    ! ssh root@49.13.74.86 'shred -u /srv/proxenos/asc.p8 && ls /srv/proxenos/'
@@ -536,5 +576,5 @@ means the file step 1 prints, if it is named differently.
    ```
 
    The PRD's custody table expects that key to have no homes afterwards.
-   Keep `compose.yaml.pre-comp-only` with the archive until the release; its
-   ASC values name a revoked key.
+   Move `<F>.pre-comp-only` into your archive too and delete it from the
+   host; its ASC values name a revoked key.
