@@ -4455,23 +4455,22 @@ impl MeshSupervisor {
             .take()
             .map(|token| token.trim().to_owned());
         let verdict = crate::endpoint::CachedVoucher::of(cached_token.as_deref(), &root_pub);
-        let withheld = match verdict {
-            crate::endpoint::CachedVoucher::OtherRoot => Some("it names another mesh root"),
-            crate::endpoint::CachedVoucher::Undecodable => Some("it does not decode"),
-            crate::endpoint::CachedVoucher::Absent | crate::endpoint::CachedVoucher::Kept => None,
-        };
-        if let Some(reason) = withheld {
-            tracing::warn!(
-                target: "mesh",
-                reason,
-                "the cached relay voucher is not presented at the first bind"
-            );
-        }
         let (relay_auth_token, judged_token) = match verdict {
             crate::endpoint::CachedVoucher::Kept => (cached_token, None),
-            crate::endpoint::CachedVoucher::OtherRoot
-            | crate::endpoint::CachedVoucher::Undecodable => (None, cached_token),
             crate::endpoint::CachedVoucher::Absent => (None, None),
+            crate::endpoint::CachedVoucher::OtherRoot
+            | crate::endpoint::CachedVoucher::Undecodable => {
+                tracing::warn!(
+                    target: "mesh",
+                    reason = if verdict == crate::endpoint::CachedVoucher::OtherRoot {
+                        "it names another mesh root"
+                    } else {
+                        "it does not decode"
+                    },
+                    "the cached relay voucher is not presented at the first bind"
+                );
+                (None, cached_token)
+            }
         };
         let voucher_judgment = crate::endpoint::VoucherJudgment {
             root_pub_sec1: root_pub.clone(),

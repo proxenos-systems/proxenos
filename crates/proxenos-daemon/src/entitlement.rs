@@ -154,7 +154,7 @@ fn settle_cached_voucher(mesh_dir: &Path, judgment: &proxenos_mesh::VoucherJudgm
     match read_cached_voucher(mesh_dir) {
         None => tracing::debug!(
             target: "mesh",
-            "the withheld cached relay voucher is already gone"
+            "the withheld cached relay voucher is gone or no longer reads as a voucher; left as is"
         ),
         current if current != judgment.judged_token => tracing::info!(
             target: "mesh",
