@@ -487,8 +487,9 @@ the two values step 1 prints, and `<V>` is the data volume.
 
    It prints `<P> <F> <V>`.
 
-2. **Stop, and take the archive.** The copy preserves ownership (`-a`), so
-   the undo can put it back as it was.
+2. **Stop, and take the archive.** The copied files may land owned by root
+   (and `scp` makes them root's too); the undo puts their owner back to the
+   service's uid before restoring them.
 
    ```
    ! ssh root@49.13.74.86 'D=/root/prod-db-$(date -u +%F) && install -d -m 0700 $D && docker compose -p <P> -f <F> stop entitlementd && docker cp -a $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/. $D/ && ls -ln $D && sha256sum $D/*'
@@ -539,11 +540,15 @@ the two values step 1 prints, and `<V>` is the data volume.
 
    **Undo:** stop production, remove the new database (its `-wal` must not
    meet the old file), put the archive back, restore the compose file and
-   start. After step 7, copy the archive back from your Mac first.
+   start. After step 7, copy the archive back from your Mac first. The
+   service runs as uid 10001 in a 0700 directory, so the restored files
+   must be 10001's, or it cannot write its database.
 
    ```
-   ! ssh root@49.13.74.86 'docker compose -p <P> -f <F> stop entitlementd && docker compose -p <P> -f <F> run --rm --no-deps --entrypoint sh entitlementd -c "rm -f /var/lib/proxenos/entitlement.db /var/lib/proxenos/entitlement.db-wal /var/lib/proxenos/entitlement.db-shm" && docker cp -a /root/prod-db-<date>/. $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/ && cp -a <F>.pre-comp-only <F> && docker compose -p <P> -f <F> up -d'
+   ! ssh root@49.13.74.86 'docker compose -p <P> -f <F> stop entitlementd && docker compose -p <P> -f <F> run --rm --no-deps --entrypoint sh entitlementd -c "rm -f /var/lib/proxenos/entitlement.db /var/lib/proxenos/entitlement.db-wal /var/lib/proxenos/entitlement.db-shm" && chown -R 10001:10001 /root/prod-db-<date> && docker cp -a /root/prod-db-<date>/. $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/ && cp -a <F>.pre-comp-only <F> && docker compose -p <P> -f <F> up -d && docker compose -p <P> -f <F> exec entitlementd proxenos-entitlementd comp list'
    ```
+
+   Expect the old rows back in `comp list`.
 
 6. **The first backup.** It holds only the house row. Later backups repeat
    this step and step 7's `prod-backup` deletion, replacing the previous

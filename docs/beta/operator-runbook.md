@@ -264,8 +264,9 @@ the alternative is a second IP on fsn1 (B0b). The operator rules before W2.
 
 ### B0a. A separate box (the default)
 
-A Hetzner cx22-class Debian 13 box in fsn1 (`proxenos-relay-beta-1`), with a
-firewall admitting tcp/22, tcp/443 and the `http_bind` port. Create user
+A Hetzner cx22-class Debian 13 box in fsn1, named (and so with hostname)
+`proxenos-relay-beta-1`: B5 checks that name before it deletes anything.
+Its firewall admits tcp/22, tcp/443 and the `http_bind` port. Create user
 `proxenos`, with no login shell:
 
 ```
@@ -416,12 +417,13 @@ MaxFileSec=1day
 
 ```
 ! ssh -t root@<beta relay IP> 'install -d /etc/systemd/journald.conf.d && editor /etc/systemd/journald.conf.d/50-retention.conf'
-! ssh root@<beta relay IP> 'rm -r /var/log/journal'
+! ssh root@<beta relay IP> 'test "$(hostname)" = proxenos-relay-beta-1 && rm -r /var/log/journal || echo "not the beta box: journal kept"'
 ! ssh root@<beta relay IP> 'systemctl restart systemd-journald && journalctl --header | grep "File path" | grep -vc "/run/log/journal/"; systemctl is-active rsyslog syslog-ng'
 ```
 
-**Run the `rm -r` line on a separate box (B0a) only.** On fsn1 it would
-delete production's journal.
+The `rm -r` line acts only on the separate box (B0a names it
+`proxenos-relay-beta-1`); on fsn1 it would delete production's journal, so
+there it prints "journal kept" and does nothing.
 
 Expect `0` (every journal file is under `/run`; on fsn1, where the old
 persistent files stay, expect their count instead), then `inactive` (or
