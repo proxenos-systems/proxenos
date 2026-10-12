@@ -1306,6 +1306,32 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   (restart → one pane click → the sidebar reads "disconnected", one WARN;
   2026-10-12, operator screenshots).
 
+*Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
+item below is indexed by a record in `results/`, built with `tools/evidence`
+and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`
+items above keep their own shape.)*
+
+- **REL-4 — the `deny.toml` mask set is re-dispositioned (the mask
+  clause)** Of the root's 21 masks, 10 were dropped: upstream withdrew the
+  gtk-rs GTK3 advisories RUSTSEC-2024-0411…0420 (advisory-db `b266fb89`). 7
+  were fixed by lockfile updates inside existing version reqs:
+  `wayland-scanner` 0.31.11 drops quick-xml 0.37 (RUSTSEC-2026-0194/0195),
+  and, on the operator's ruling, `tauri-utils` 2.10.1 drops the five
+  rust-unic crates (RUSTSEC-2025-{0075,0080,0081,0098,0100}). 4 are
+  accepted risks, each ruled by the operator on 2026-10-12
+  (RUSTSEC-2024-0437, RUSTSEC-2024-0436, RUSTSEC-2024-0370,
+  RUSTSEC-2023-0071), with the per-entry table in
+  `docs/release-engineering-followups.md`. `ee/` carries no mask.
+  Deviation: no pin or version-req bump (operator direction; the
+  pre-release refresh is `future/0244`). Proof, dated because CI does not
+  replay it (the advisories lane is not a PR check, and its verdict
+  depends on the advisory-db commit): on the accepted head, `cargo deny
+  check advisories` passes at the root and in `ee/` with no
+  `advisory-not-detected` warning, so no mask is stale. With the ignore
+  list emptied, the root check fails on exactly the four accepted IDs, so
+  each surviving mask is live. Record: `results/T9.jsonl`. REL-4 itself
+  stays open: its patent, trademark and CLA clauses are not closed here.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

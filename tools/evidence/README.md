@@ -125,7 +125,12 @@ record cannot edit about itself:
   `require_registered` covers both prefixes.
 
 A new results directory joins by carrying a registry and being added to
-`SCOPES` in `evidence.mjs`.
+`SCOPES` in `evidence.mjs`. `docs/prds/release-readiness/results/` joined
+that way (T9, 2026-10-12): a later collector there opens its own
+`*Close texts (<date>, release-readiness/<item> — ` block in that PRD's
+§Close texts, before the appendices, and registers that opener as its
+record's `anchor`. Its ids are the PRD's gate ids or a hoisted future's
+number (`REL-4`, `BETA-2`, `0157`).
 
 ## What `validate` refuses
 

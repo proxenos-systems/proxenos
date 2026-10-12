@@ -1,0 +1,6 @@
+{
+  "file": "docs/prds/release-readiness/README.md",
+  "id_pattern": "(?:REL|BETA)-\\d+[a-z]?|\\d{4}",
+  "require_registered": "^[A-Z]\\d+[a-z]?\\.jsonl$",
+  "records": {}
+}
