@@ -572,6 +572,15 @@ changes a group can never widen a stored recipe. Every group is opt-in
   a `.mesh` name or a glob. A host belongs to exactly one group, which is the
   closed key `future/0214`'s egress notice files a refusal under (or
   `unlisted`).
+- **A stored wildcard is named on every start.** A stored row never changes,
+  so a `*.<domain>` row (a pre-0.27.1 seeded `*.github.com`, or one an
+  operator registered) stays until someone narrows it. Each start, proxd
+  logs one WARN per wildcard row of every stored recipe, seeded or not,
+  enabled or not. The WARN says what the wildcard admits, and for
+  `*.github.com` on 443 that it reaches `ssh.github.com:443` (git over SSH
+  without an SSH grant). It names the remedy: exact hosts or a group, or
+  remove and re-register a seeded recipe. The row is still allowed (operator
+  ruling, 2026-10-12).
 
 ## The recipe arc (v1.0/phase-5 → completed at phase-7)
 

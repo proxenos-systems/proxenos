@@ -66,6 +66,8 @@ mod node;
 // `SshHandler` seam lives in proxenos-mesh, which is an optional dep.
 #[cfg(feature = "mesh")]
 mod ssh;
+// release-readiness F3: the startup WARN for a stored wildcard egress row.
+mod wildcard_egress;
 
 use anyhow::Context;
 use clap::{CommandFactory, FromArgMatches};
@@ -1269,6 +1271,16 @@ async fn main() -> anyhow::Result<()> {
     // installs and new registrations, never a stored row. There is no reseed
     // generation on purpose: one flipped stock rows to TODAY'S builder, so any
     // later widening of the default would reach upgrading installs silently.
+    // So a stored wildcard row stays until someone narrows it: name it on
+    // every start (allowed, never refused).
+    match proxenos_recipes::RecipeRegistry::list_recipes(&recipe_registry_concrete, true).await {
+        Ok(recipes) => wildcard_egress::warn_wildcard_egress(&recipes),
+        Err(e) => tracing::warn!(
+            error = %e,
+            "could not read the stored recipes to check them for wildcard egress hosts; \
+             startup continues"
+        ),
+    }
 
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
