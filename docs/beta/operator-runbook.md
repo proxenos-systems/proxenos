@@ -219,3 +219,260 @@ with it, and so does the tester map in your notes.
 Expect `0` from the first line. Then remove the Caddy block (A7's undo) and
 the DNS record, and revoke the beta ASC key in App Store Connect. There is
 no undo: the beta ring is gone, which is the point.
+
+---
+
+## Part B — agora-beta (the beta relay host)
+
+agora-beta is the beta ring's relay and coordinator: the production agora
+binary, with its own config (`docs/beta/agora-beta.toml`) and unit
+(`docs/beta/proxenos-agora-beta.service`). It pins the BETA issuer only, so a
+production voucher can't verify on it and a beta voucher can't verify on
+fsn1.
+
+**It needs its own public IP (Q1).** agora's only TLS mode is ACME
+TLS-ALPN-01, which validates on `:443` of the address the domain resolves to,
+and fsn1's `:443` is production's. The default is a small separate box (B0a);
+the alternative is a second IP on fsn1 (B0b). The operator rules before W2.
+
+### B0a. A separate box (the default)
+
+A Hetzner cx22-class Debian 13 box in fsn1 (`proxenos-relay-beta-1`), with a
+firewall admitting tcp/22, tcp/443 and the `http_bind` port. Create user
+`proxenos`, with no login shell:
+
+```
+! ssh root@<beta relay IP> 'useradd --system --create-home --shell /usr/sbin/nologin proxenos && install -d -m 0755 -o proxenos -g proxenos /home/proxenos/bin && install -d -m 0750 -o root -g proxenos /etc/proxenos-agora-beta'
+```
+
+**Undo:** delete the box.
+
+### B0b. A second IP on fsn1 (the alternative)
+
+Attach a second public IPv4 to fsn1 and configure it on the interface. Then
+narrow PRODUCTION's binds to the primary address. That is a production edit
+and restart, so stage its rollback first:
+
+```
+! ssh root@178.105.149.60 'cp -a /etc/proxenos-agora/config.toml /root/agora-config.pre-beta-ip.toml'
+```
+
+In `/etc/proxenos-agora/config.toml`, change `https_bind` and `http_bind`
+from `0.0.0.0:…` to `<primary IPv4>:…`, then `systemctl restart
+proxenos-agora`. Expect the B4 boot line (`boot-seeded slot loaded (hosted)
+members=… policy=Production`) and house seats rejoining within a minute.
+agora-beta's config then binds `<second IPv4>:443` and `<second IPv4>:<http
+port>`, and its unit runs beside production's. **Undo:** `install -o root
+-m 0644 /root/agora-config.pre-beta-ip.toml /etc/proxenos-agora/config.toml
+&& systemctl restart proxenos-agora`, then detach the IP.
+
+The rest of Part B is the same for both options, except that on fsn1 user
+`proxenos` and its `bin/` already exist.
+
+### B1. DNS
+
+`fsn1.relay.beta.proxenos.systems` A `<beta relay IP>`, DNS only. Its suffix
+`relay.beta.proxenos.systems` is the beta seats' `managed_suffixes`, which
+is disjoint from production's `relay.proxenos.systems`.
+
+```
+! dig +short fsn1.relay.beta.proxenos.systems @1.1.1.1
+```
+
+**Undo:** delete the record.
+
+### B2. The binary
+
+Build `proxenos-agora` (release, x86_64 Linux) at the recorded beta sha on a
+Linux build box, then install it:
+
+```
+! scp <path to the release proxenos-agora> root@<beta relay IP>:/root/proxenos-agora-beta-<sha>
+! ssh root@<beta relay IP> 'install -o proxenos -g proxenos -m 0755 /root/proxenos-agora-beta-<sha> /home/proxenos/bin/proxenos-agora && /home/proxenos/bin/proxenos-agora --help | head -1'
+```
+
+On fsn1 (B0b), the binary is production's own; don't replace it. **Undo:**
+delete the file.
+
+### B3. The ceremony that names the relay (with R4's runbook)
+
+This is the Q2 default. agora-beta boots from the test mesh's root (the
+iPad), not a new one. The snapshot it boots from must do two things:
+
+- **name this relay in its signed relay set.** `[mesh] relay_urls` on a
+  seat is bootstrap-only: once a snapshot installs, the signed ceiling
+  governs, so a seat reaches this relay only through a ceremony that names
+  it;
+- **enroll agora-beta as a member.** Seats refuse to dial a coordinator
+  that is not in their membership.
+
+The order matters. W2's re-root dress rehearsal replays W3's order, as
+R4's runbook lays it out:
+
+1. **Comp the iPad root first** on the beta entitlementd (A9, `--until` at
+   most 90 days out). That way the relay admits the test mesh as soon as it
+   starts.
+2. **Compose** against the INSTALLED test-mesh snapshot, with every current
+   member carried forward and agora-beta as a new member:
+
+   ```
+   ! cd spikes/iroh-mesh && target/debug/mesh-root compose-request --installed <installed test-mesh snapshot.bin> --existing <frigg uuid> --existing <fulla uuid> --existing <saga uuid> --new agora-beta --artifacts ~/rr-beta-artifacts --relay 'beta=https://fsn1.relay.beta.proxenos.systems|fsn1' --grants-none --out ~/rr-beta-artifacts/request.json
+   ```
+
+   This writes `agora-beta.secret` (the transport key, 0600) and
+   `agora-beta.endpoint-id` into `~/rr-beta-artifacts`. Record the endpoint
+   id: it fills the seat snippet's `[[mesh.coordinators]] endpoint_id`.
+3. **Sign on the iPad.** The review shows one "New machine" row
+   (agora-beta), the relay set changing from empty to `beta`, and the grant
+   plane untouched. Verify the snapshot offline before installing it
+   anywhere:
+
+   ```
+   ! cd spikes/iroh-mesh && target/debug/examples/verify_snapshot <new snapshot.bin> <test-mesh root-pub.sec1>
+   ```
+
+Leaving LAN-only changes the test mesh's topology (`tools/fleet/test-mesh.md`
+§Topology). The seat-side config is `docs/beta/seat-config.toml`; W2 step 4
+installs it.
+
+**Undo:** don't install the snapshot. The seats keep the installed one. If
+it is already installed, the next ceremony composes `--lan-only` again.
+
+### B4. Place the files
+
+```
+! scp ~/rr-beta-artifacts/agora-beta.secret root@<beta relay IP>:/etc/proxenos-agora-beta/transport.key
+! scp <test-mesh root-pub.sec1> root@<beta relay IP>:/etc/proxenos-agora-beta/root-pub.sec1
+! scp <new snapshot.bin> root@<beta relay IP>:/etc/proxenos-agora-beta/snapshot.bin
+! ssh root@49.13.74.86 'cat /srv/proxenos-beta/issuer.pub' | ssh root@<beta relay IP> 'cat > /etc/proxenos-agora-beta/issuer.pub'
+! ssh root@<beta relay IP> 'cd /etc/proxenos-agora-beta && chown proxenos:proxenos transport.key && chmod 0600 transport.key && chmod 0644 root-pub.sec1 snapshot.bin issuer.pub && wc -c root-pub.sec1 issuer.pub && ls -l'
+! shred -u ~/rr-beta-artifacts/agora-beta.secret
+```
+
+Expect `65` bytes for both public keys. The transport secret now has exactly
+one home, the relay. Delete the artifacts copy as the last line does. Copy
+the config from the recorded sha and fill in the ACME contact:
+
+```
+! git -C ~/workspace/proxenos show <sha>:docs/beta/agora-beta.toml | ssh root@<beta relay IP> 'cat > /etc/proxenos-agora-beta/config.toml && chgrp proxenos /etc/proxenos-agora-beta/config.toml && chmod 0640 /etc/proxenos-agora-beta/config.toml'
+! ssh -t root@<beta relay IP> 'editor /etc/proxenos-agora-beta/config.toml'
+```
+
+On B0b, set the two binds to the second IPv4 here. **Undo:** delete
+`/etc/proxenos-agora-beta/`.
+
+### B5. Retention, before the first start
+
+Set both of these before agora-beta starts for the first time, so no tester's
+address is ever written to disk. Both bounds are the operator's ruling
+(2026-10-11), not measurements; neither is observable at stand-up, and W2
+checks only the storage location.
+
+**The journal: memory only, at most about 8 days.** agora's journal lines
+carry client IP addresses beside endpoint ids at `info`, whatever
+`events_jsonl` says (`docs/future/0188`). `Storage=volatile` keeps the journal
+in `/run`, so it is gone at every reboot. A relay can run for months between
+reboots, so a time limit bounds it too. journald deletes only whole files, and
+by default starts a new one monthly; `MaxFileSec=1day` starts one daily, so
+`MaxRetentionSec=7day` removes a line within about 8 days.
+
+```
+[Journal]
+Storage=volatile
+MaxRetentionSec=7day
+MaxFileSec=1day
+```
+
+```
+! ssh -t root@<beta relay IP> 'install -d /etc/systemd/journald.conf.d && editor /etc/systemd/journald.conf.d/50-retention.conf && systemctl restart systemd-journald && journalctl --header | grep -m1 "File path"'
+```
+
+Expect a file path under `/run/log/journal/`. On a fresh box (B0a), nothing
+was written to `/var/log/journal` before this step.
+
+**On fsn1 (B0b), this file changes PRODUCTION's journal too.** It is then
+production's retention decision as well as the beta's. If you don't set it
+there, change the notice's "relay's system log" row to fsn1's actual
+retention **before any tester sees the notice**.
+
+**The events file: on disk, at most about 8 days.** It records endpoint ids
+and root hashes. agora never trims it, but it opens, appends and closes the
+file once per event, so rotating it by renaming needs no signal. Rotated
+daily with seven old files kept, a line is deleted within about 8 days.
+Whether this matches production's own rotation (H14) is still to be read on
+fsn1; the beta's value does not depend on it.
+
+```
+/var/lib/proxenos-agora-beta/events.jsonl {
+    daily
+    rotate 7
+    missingok
+    notifempty
+    compress
+    create 0640 proxenos proxenos
+}
+```
+
+```
+! ssh -t root@<beta relay IP> 'editor /etc/logrotate.d/proxenos-agora-beta && logrotate --debug /etc/logrotate.d/proxenos-agora-beta'
+```
+
+**Undo:** delete both files and restart journald.
+
+### B6. The unit, and start
+
+```
+! git -C ~/workspace/proxenos show <sha>:docs/beta/proxenos-agora-beta.service | ssh root@<beta relay IP> 'cat > /etc/systemd/system/proxenos-agora-beta.service'
+! ssh root@178.105.149.60 'systemctl cat proxenos-agora' | diff - <(ssh root@<beta relay IP> 'systemctl cat proxenos-agora-beta')
+! ssh root@<beta relay IP> 'systemctl daemon-reload && systemctl enable --now proxenos-agora-beta && sleep 15 && journalctl -u proxenos-agora-beta -n 40 --no-pager | grep -E "issuer pin loaded|boot-seeded slot|ZERO|certificate|error|WARN"'
+```
+
+The diff should show only names and paths. Expect all of these:
+- `issuer pin loaded issuer_key_id=<the BETA id from A3>`, and exactly one
+  such line;
+- `boot-seeded slot loaded (hosted) members=<N> epoch=<the B3 epoch>
+  policy=Production`, where N is the test mesh's seats plus agora-beta;
+- no `ZERO authorized endpoints` warning;
+- the ACME certificate for `fsn1.relay.beta.proxenos.systems`.
+
+Then, from the Mac:
+
+```
+! curl -sI https://fsn1.relay.beta.proxenos.systems/ | head -1
+```
+
+**Undo:** `systemctl disable --now proxenos-agora-beta`.
+
+### B7. Swapping `root_pub` (the re-root rehearsal, LAST)
+
+When the test mesh moves to a new root (W2 step 4, replaying W3), the relay
+moves last:
+1. comp the NEW root on the beta entitlementd (A9);
+2. let every seat move over; agora gives the new root a slot from its
+   voucher, so seats keep working while the configured root is still the
+   old one;
+3. finally, install the new `root-pub.sec1` and its snapshot together, and
+   **restart**. SIGHUP re-reads the snapshot only, and a snapshot under a
+   root the relay doesn't pin fails verification.
+
+```
+! ssh root@<beta relay IP> 'cd /etc/proxenos-agora-beta && cp -a root-pub.sec1 root-pub.sec1.pre-reroot && cp -a snapshot.bin snapshot.bin.pre-reroot'
+! scp <new root-pub.sec1> root@<beta relay IP>:/etc/proxenos-agora-beta/root-pub.sec1.new
+! scp <new-root snapshot.bin> root@<beta relay IP>:/etc/proxenos-agora-beta/snapshot.bin.new
+! ssh root@<beta relay IP> 'cd /etc/proxenos-agora-beta && mv root-pub.sec1.new root-pub.sec1 && mv snapshot.bin.new snapshot.bin && systemctl restart proxenos-agora-beta && sleep 10 && journalctl -u proxenos-agora-beta -n 20 --no-pager | grep -E "boot-seeded|failed|error"'
+```
+
+**Undo:** restore both `.pre-reroot` files and restart.
+
+---
+
+## Part C — decommission the relay (when the beta ends)
+
+```
+! ssh root@<beta relay IP> 'systemctl disable --now proxenos-agora-beta && shred -u /etc/proxenos-agora-beta/transport.key && rm -r /etc/proxenos-agora-beta /var/lib/proxenos-agora-beta /etc/systemd/system/proxenos-agora-beta.service /etc/logrotate.d/proxenos-agora-beta'
+```
+
+Then delete the DNS record and either the box (B0a) or the second IP (B0b,
+after restoring production's binds). Comp grants and the entitlementd side
+end with Part A's A10. Every beta mesh loses this relay; each mesh's next
+ceremony names a relay set without it.

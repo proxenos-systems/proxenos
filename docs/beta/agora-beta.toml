@@ -1,0 +1,49 @@
+# agora-beta: the BETA ring's relay + coordinator (release-readiness R3).
+#
+# A template, copied to /etc/proxenos-agora-beta/config.toml on the beta relay
+# host by docs/beta/operator-runbook.md Part B. Every table denies unknown
+# keys, so a typo here is a startup refusal, not a silently ignored line;
+# `proxenos-agora`'s config test loads this exact file to keep it parseable.
+#
+# verifier_policy is absent: Production (the iPad root is a Secure Enclave
+# key).
+
+# The test mesh's CURRENT iPad root and its installed snapshot (the Q2
+# default). The snapshot must be the ceremony that names this relay in its
+# relay set and enrolls agora-beta as a member (Part B, step B3), or no seat
+# routes here and the seats refuse to dial this coordinator. Startup refuses
+# without both, and a SIGHUP re-reads only the snapshot: changing root_pub is
+# a restart.
+root_pub = "/etc/proxenos-agora-beta/root-pub.sec1"
+boot_snapshot = "/etc/proxenos-agora-beta/snapshot.bin"
+
+# The operational event stream: endpoint ids and root hashes, appended one
+# open-write-close per event, so a rename-based logrotate needs no signal.
+# Its retention is the runbook's rotation stanza (Part B, step B5).
+events_jsonl = "/var/lib/proxenos-agora-beta/events.jsonl"
+
+[relay]
+http_bind = "0.0.0.0:3340"
+
+# ACME TLS-ALPN-01 is agora's only TLS mode: it validates on :443 of the
+# address `domain` resolves to, so this relay needs a public IP whose :443
+# nothing else holds (Q1).
+[relay.tls]
+https_bind = "0.0.0.0:443"
+domain = "fsn1.relay.beta.proxenos.systems"
+contact = "<the ACME contact email, as on production>"
+prod_acme = true
+cache_dir = "/var/lib/proxenos-agora-beta/acme"
+
+# The BETA issuer ONLY (docs/future/0057): a production voucher can't verify
+# here, and a beta voucher can't verify on a production relay. The startup
+# log prints this pin's issuer_key_id; it must equal the beta keygen's.
+[relay.entitlement]
+issuer_pubs = ["/etc/proxenos-agora-beta/issuer.pub"]
+
+# Hosted mode requires the coordinator (the only way a slot fills). Its key is
+# agora-beta's member transport secret from the B3 ceremony, 0600.
+[coordinator]
+transport_key = "/etc/proxenos-agora-beta/transport.key"
+relay_urls = ["https://fsn1.relay.beta.proxenos.systems"]
+lan_discovery = false
