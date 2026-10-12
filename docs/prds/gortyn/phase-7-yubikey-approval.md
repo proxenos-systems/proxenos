@@ -292,7 +292,13 @@ brackets; the new questions this session raised are in §Rulings.
      allowance — but nothing is ever approved without a PIN and a touch,
      which is the security. A later finding on this passage is answered
      "G10 decides" unless it shows an approval without a person present,
-     or a wrong spend or count; those are fixed. ASSUMED until G10
+     or a wrong spend or count; those are fixed. "A wrong spend or count"
+     means (i) a spend without `ready`, (ii) more than one spend inside
+     one ask, or (iii) a wrong `counted` value (coordinator ruling
+     2026-10-12, the operator's deferral): a false "present" that costs
+     exactly one use after a legitimate `ready` is NOT it — the reading
+     was wrong, the spend rule held, G10 decides — the same way today's
+     Touch ID timeout is counted. ASSUMED until G10
      measures it: KDE Plasma and GNOME import those names into the user
      manager at session start (`dbus-update-activation-environment
      --systemd`), and one seat-bound session is the normal desktop shape.
