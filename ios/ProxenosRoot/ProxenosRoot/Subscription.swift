@@ -54,6 +54,21 @@ final class SubscriptionStore {
     private(set) var loadFailure: String?
     private(set) var status: String?
     private(set) var lastError: String?
+    /// Bumped by every failure, so a later failure with the same message is
+    /// a new one to show, and a dismissal names the one it saw.
+    private(set) var lastErrorID: UInt64 = 0
+
+    func recordFailure(_ message: String) {
+        lastErrorID &+= 1
+        lastError = message
+    }
+
+    /// The error sheet's OK or swipe: clears the error only if it is still
+    /// the one that sheet showed — a newer failure that arrived meanwhile
+    /// stays, and is shown.
+    func dismissError(id: UInt64) {
+        if id == lastErrorID { lastError = nil }
+    }
     private(set) var busy = false
 
     var client = EntitlementClient()
@@ -133,7 +148,7 @@ final class SubscriptionStore {
                 status = nil
             }
         } catch {
-            lastError = error.localizedDescription
+            recordFailure(error.localizedDescription)
         }
     }
 
@@ -164,7 +179,7 @@ final class SubscriptionStore {
         // worth doing — there is no reason to spend a Face ID prompt and a
         // round trip on one Apple itself disowns.
         guard case .verified(let transaction) = result else {
-            lastError = "The App Store returned a transaction that failed verification."
+            recordFailure("The App Store returned a transaction that failed verification.")
             return
         }
         do {
@@ -176,7 +191,7 @@ final class SubscriptionStore {
             status = "This mesh is entitled to Proxenos relays."
         } catch {
             status = nil
-            lastError = presentableDescription(error)
+            recordFailure(presentableDescription(error))
         }
     }
 

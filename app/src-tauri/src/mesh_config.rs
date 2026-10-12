@@ -193,7 +193,7 @@ fn status_for(state_dir: &Path) -> Result<FleetSelectionStatus, AppError> {
 pub(crate) async fn connected_state_dir(
     state: &tauri::State<'_, DaemonState>,
 ) -> Result<PathBuf, AppError> {
-    let slot = state.session.lock().await;
+    let slot = state.lock().await;
     let Some(session) = slot.as_ref() else {
         return Err(AppError::local("disconnected", "not connected to a daemon"));
     };

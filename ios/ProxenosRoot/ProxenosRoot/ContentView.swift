@@ -23,6 +23,10 @@ struct ContentView: View {
     @State private var model = CeremonyModel()
     @State private var showImporter = false
     @State private var showRootQR = false
+    @State private var details: BaselineDetails?
+    /// The error the sheet is showing: a swipe-dismissal clears only that
+    /// one, never a newer error that arrived during it.
+    @State private var shownErrorID: UUID?
 
     var body: some View {
         NavigationStack {
@@ -30,11 +34,11 @@ struct ContentView: View {
                 Section {
                     Text(
                         """
-                        This iPhone's Secure Enclave is the mesh's root of \
-                        trust. It signs device certificates and membership \
-                        snapshots at exactly the next epoch after the one it \
-                        last signed; device secrets are generated on the Mac \
-                        and never reach this phone.
+                        This iPhone's Secure Enclave is your mesh's root of \
+                        trust. It signs members, relays and grants, always at \
+                        the next epoch after the one it last signed. Each \
+                        machine generates its own secret keys; they never \
+                        reach this phone.
                         """
                     )
                     .font(.callout)
@@ -144,66 +148,52 @@ struct ContentView: View {
                     RootQRView(publicKeyX963: key)
                 }
             }
-            .alert(
-                "Error",
-                isPresented: Binding(
-                    get: { model.lastError != nil },
-                    set: { if !$0 { model.lastError = nil } })
-            ) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(model.lastError ?? "")
+            .sheet(item: $details) { details in
+                BaselineDetailsSheet(details: details)
+            }
+            .sheet(
+                item: Binding(
+                    get: { model.lastError },
+                    set: { if $0 == nil, let id = shownErrorID { model.dismissError(id: id) } })
+            ) { error in
+                // The presented error itself, not the model's current one:
+                // the sheet keeps its text while it slides away.
+                ErrorSheet(error: error) { model.dismissError(id: error.id) }
+                    .onAppear { shownErrorID = error.id }
             }
         }
     }
 
     /// The baseline the diff was computed against — or the LOUD loss path:
-    /// warning, manual last-signed entry, explicit confirmation. The app
+    /// a red state, manual last-signed entry, explicit confirmation. The app
     /// never guesses an epoch. Between the two sits recovery: the blob is
     /// lost but the tamper-guard anchor survived, so the records were
     /// rebuilt from it — the epoch needs no manual entry (the anchor is
-    /// authoritative from below), only an explicit acknowledgment.
+    /// authoritative from below), only an explicit acknowledgment. Each
+    /// state is one glyph, a title and one line (`BaselineHealth`); the
+    /// longer explanation is a Details sheet away (T3, W2/W3).
     @ViewBuilder
     private var baselineStatus: some View {
-        // The restore-reconciliation banner (session H) renders ABOVE the
-        // baseline branches — it is orthogonal to them: an intact-looking
+        // The restore-reconciliation badge (session H) renders ABOVE the
+        // baseline state — it is orthogonal to it: an intact-looking
         // baseline is exactly what a same-device restore leaves behind.
         // The engine refuses to sign until the typed epoch is supplied;
         // this surface mirrors the loss path's field + explicit toggle.
         if model.restoreReconciliationNeeded {
-            Label {
-                Text(
-                    """
-                    This phone's ceremony records exist, but their restore \
-                    witness is missing — the phone was likely RESTORED from a \
-                    backup (or its passcode was removed). Restored records can \
-                    be stale, and a stale baseline also means stale tombstones \
-                    and a stale grant record. Read the fleet's \
-                    currently-installed epoch from the Fleet pane of a seat \
-                    you trust — and its installed grant-set seq from the \
-                    Grants pane (0 if no set is installed) — and enter both \
-                    below — the app never guesses.
-                    """
-                )
-            } icon: {
-                Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90")
-                    .foregroundStyle(.red)
-            }
-            .font(.callout.bold())
+            StatusRow(
+                symbol: RestoreBadge.symbol, tint: .red, title: RestoreBadge.title,
+                line: RestoreBadge.line,
+                showDetails: {
+                    details = BaselineDetails(title: RestoreBadge.title, text: RestoreBadge.details)
+                })
 
-            TextField(
-                "Fleet's installed epoch (from a seat you trust)",
-                text: $model.confirmedInstalledText
-            )
-            .keyboardType(.numberPad)
-            .font(.body.monospaced())
+            numberField(
+                hint: "Fleet's installed epoch, from a seat you trust", placeholder: "epoch",
+                text: $model.confirmedInstalledText)
 
-            TextField(
-                "Fleet's installed grant-set seq (0 if none)",
-                text: $model.confirmedGrantSeqText
-            )
-            .keyboardType(.numberPad)
-            .font(.body.monospaced())
+            numberField(
+                hint: "Fleet's installed grant-set sequence (0 if none)", placeholder: "sequence",
+                text: $model.confirmedGrantSeqText)
 
             Toggle(isOn: $model.restoreConfirmed) {
                 Text(
@@ -213,17 +203,15 @@ struct ContentView: View {
             }
         }
         if let baseline = model.baseline {
-            Text(
-                "Baseline: epoch \(baseline.lastSignedEpoch), "
-                    + "\(baseline.members.count) members — will sign epoch "
-                    + "\(baseline.lastSignedEpoch + 1)"
-            )
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+            StatusRow(
+                .intact(
+                    lastSignedEpoch: baseline.lastSignedEpoch,
+                    memberCount: baseline.members.count),
+                showDetails: nil)
         } else if let recovered = model.recoveredBaseline {
             // Typed as String outside `Text(...)`: inside the initializer's
             // overload set, Swift 6.4 (Xcode 27) gives up type-checking this
-            // concatenation. The String init keeps it verbatim, as before.
+            // concatenation. The Details sheet keeps the earlier inline text.
             let recoveredSummary: String =
                 (model.baselineCorrupt
                     ? "The stored baseline exists but cannot be read. "
@@ -238,13 +226,10 @@ struct ContentView: View {
                 + "the diff below cannot show removals or changes, and "
                 + "only an all-new request (an identity reset) can sign "
                 + "on this path."
-            Label {
-                Text(recoveredSummary)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+            let health = BaselineHealth.recovered(lastSignedEpoch: recovered.lastSignedEpoch)
+            StatusRow(health) {
+                details = BaselineDetails(title: health.title, text: recoveredSummary)
             }
-            .font(.callout.bold())
 
             Toggle(isOn: $model.lossConfirmed) {
                 Text(
@@ -254,9 +239,11 @@ struct ContentView: View {
                 .font(.footnote)
             }
         } else {
-            Label {
-                Text(
-                    model.baselineCorrupt
+            let health: BaselineHealth = model.baselineCorrupt ? .unreadable : .lost
+            StatusRow(health) {
+                details = BaselineDetails(
+                    title: health.title,
+                    text: model.baselineCorrupt
                         ? """
                         The stored baseline exists but cannot be read. This phone \
                         cannot verify what it last signed — the diff below cannot \
@@ -267,34 +254,39 @@ struct ContentView: View {
                         This phone has no record of what it last signed. The diff \
                         below cannot show removals or changes. Only an all-new \
                         request (an identity reset) can sign on this path.
-                        """
-                )
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                        """)
             }
-            .font(.callout.bold())
 
-            TextField(
-                "Last-signed epoch (from your records)",
-                text: $model.confirmedEpochText
-            )
-            .keyboardType(.numberPad)
-            .font(.body.monospaced())
+            numberField(
+                hint: "Last-signed epoch, from your records", placeholder: "epoch",
+                text: $model.confirmedEpochText)
 
-            TextField(
-                "Last-signed grant-set seq (0 only if none was ever signed)",
-                text: $model.confirmedLastGrantSeqText
-            )
-            .keyboardType(.numberPad)
-            .font(.body.monospaced())
+            numberField(
+                hint: "Last-signed grant-set sequence (0 only if none was ever signed)",
+                placeholder: "sequence",
+                text: $model.confirmedLastGrantSeqText)
 
             Toggle(isOn: $model.lossConfirmed) {
                 Text(
-                    "I verified the last-signed epoch and grant-set seq independently"
+                    "I verified the last-signed epoch and grant-set sequence independently"
                 )
                 .font(.footnote)
             }
+        }
+    }
+
+    /// A numeric refusal input: its hint on its own line, a short
+    /// placeholder in the field. The hints ran 389–662 pt in the field's
+    /// monospaced 17 pt, wider than the field, so they were cut off.
+    private func numberField(hint: String, placeholder: String, text: Binding<String>)
+        -> some View
+    {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(hint).font(.footnote).foregroundStyle(.secondary)
+            TextField(placeholder, text: text)
+                .keyboardType(.numberPad)
+                .font(.body.monospaced())
+                .accessibilityLabel(hint)
         }
     }
 
@@ -326,6 +318,15 @@ struct ContentView: View {
             }
         }
         if let diff = model.diff {
+            // Re-rendered every minute, so the date tracks the sign time
+            // while the screen stays open (across midnight UTC too).
+            TimelineView(.everyMinute) { context in
+                Text(
+                    memberCertValidityLine(
+                        validitySeconds: CeremonyEngine.defaultValiditySeconds,
+                        now: context.date))
+            }
+            .font(.footnote)
             if !diff.hasChanges {
                 Text(
                     "Membership and relay ceiling unchanged — a re-mint refreshing "
@@ -440,12 +441,9 @@ struct ContentView: View {
                 }
             }
             if !change.revoked.isEmpty {
-                Label {
-                    Text(GrantDiff.revokedHeader(change.revoked.count))
-                        .font(.callout.bold())
-                } icon: {
-                    Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
-                }
+                GrantSectionHeader(
+                    text: GrantDiff.revokedHeader(change.revoked.count),
+                    symbol: "xmark.octagon.fill", tint: .red)
                 ForEach(change.revoked) { record in
                     grantCard(
                         record, marker: "−", color: .red,
@@ -455,7 +453,9 @@ struct ContentView: View {
             if !change.reissued.isEmpty {
                 // One card per pair (decision 11): the new record in full,
                 // then the old → new id, window and budget.
-                Text(GrantDiff.reissuedHeader(change.reissued.count)).font(.callout.bold())
+                GrantSectionHeader(
+                    text: GrantDiff.reissuedHeader(change.reissued.count),
+                    symbol: "arrow.triangle.2.circlepath", tint: .blue)
                 ForEach(change.reissued) { row in
                     ReissuedCardView(
                         card: card(
@@ -465,7 +465,9 @@ struct ContentView: View {
                 }
             }
             if !change.added.isEmpty {
-                Text(GrantDiff.addedHeader(change.added.count)).font(.callout.bold())
+                GrantSectionHeader(
+                    text: GrantDiff.addedHeader(change.added.count), symbol: "plus.circle.fill",
+                    tint: .green)
                 ForEach(change.added) { row in
                     grantCard(
                         row.record, marker: "+", color: .green,
@@ -474,7 +476,9 @@ struct ContentView: View {
                 }
             }
             if !change.changed.isEmpty {
-                Text(GrantDiff.changedHeader(change.changed.count)).font(.callout.bold())
+                GrantSectionHeader(
+                    text: GrantDiff.changedHeader(change.changed.count),
+                    symbol: "pencil.circle.fill", tint: .orange)
                 ForEach(change.changed) { row in
                     VStack(alignment: .leading, spacing: 4) {
                         grantCard(
@@ -712,6 +716,37 @@ func presentableDescription(_ error: Error) -> String {
     (error as? LocalizedError)?.errorDescription ?? String(describing: error)
 }
 
+/// A baseline or restore state's full explanation, shown out-of-flow.
+struct BaselineDetails: Identifiable {
+    let title: String
+    let text: String
+    var id: String { title }
+}
+
+struct BaselineDetailsSheet: View {
+    let details: BaselineDetails
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(details.text)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle(details.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 /// One signed epoch's persisted, always-exportable artifacts (the
 /// `future/0044` fix): PUBLIC material only (root pub + signed snapshot).
 struct SignedExport: Identifiable, Equatable {
@@ -828,15 +863,22 @@ final class CeremonyModel {
     var witnessIntact = true
     var confirmedInstalledText = ""
     /// The grant plane's reconciliation twin (Chunk E): the fleet's
-    /// installed grant-set seq, read from a trusted seat's Grants pane —
+    /// installed grant-set sequence, read from a trusted seat's Grants pane —
     /// 0 when no set is installed. The engine demands BOTH numbers in
     /// the witness-absent state.
     var confirmedGrantSeqText = ""
     var restoreConfirmed = false
     var signedExports: [SignedExport] = SignedExport.loadAll()
     var status: String?
-    var lastError: String?
+    var lastError: PresentedError?
     var busy = false
+
+    /// The error sheet's OK or swipe: clears the error only if it is still
+    /// the one that sheet showed — a newer error that arrived meanwhile
+    /// stays, and is shown.
+    func dismissError(id: UUID) {
+        if lastError?.id == id { lastError = nil }
+    }
 
     private let store: BaselineStore = KeychainBaselineStore()
 
@@ -902,7 +944,7 @@ final class CeremonyModel {
                     Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:]))
             }
         } catch {
-            lastError = presentableDescription(error)
+            lastError = PresentedError(error)
         }
     }
 
@@ -975,7 +1017,7 @@ final class CeremonyModel {
             request = nil
             diff = nil
             recoveredBaseline = nil
-            lastError = presentableDescription(error)
+            lastError = PresentedError(error)
         }
     }
 
@@ -1031,7 +1073,7 @@ final class CeremonyModel {
             }
             signedExports = SignedExport.loadAll()
             let elapsed = Date().timeIntervalSince(started)
-            let grantSuffix = artifacts.grantSetSeq.map { " + grant set seq \($0)" } ?? ""
+            let grantSuffix = artifacts.grantSetSeq.map { " + grant set sequence \($0)" } ?? ""
             status = String(
                 format: "Signed epoch %llu: %d certs + the snapshot%@ in %.1f s",
                 artifacts.epoch, artifacts.certCount, grantSuffix, elapsed)
@@ -1064,7 +1106,7 @@ final class CeremonyModel {
             confirmedGrantSeqText = ""
             restoreConfirmed = false
         } catch {
-            lastError = presentableDescription(error)
+            lastError = PresentedError(error)
         }
     }
 }

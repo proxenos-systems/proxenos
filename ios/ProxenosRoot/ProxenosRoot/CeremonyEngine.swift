@@ -738,14 +738,12 @@ enum CeremonyError: Error, LocalizedError, Equatable {
             return "An allocated identity (\(uuid)) is not canonical — allocator bug; "
                 + "refusing."
         case .restoreUnreconciled:
-            return "This phone's ceremony records exist but their restore witness is "
-                + "missing — this phone was likely RESTORED from a backup (or its "
-                + "passcode was removed), so the records may be stale: a stale "
-                + "baseline also means stale tombstones and a stale grant record. "
-                + "Read the fleet's currently-installed epoch from the Fleet pane "
-                + "of a seat you trust — and its installed grant-set seq from the "
-                + "Grants pane (0 if no set is installed) — and enter both to "
-                + "continue — the app never guesses."
+            // The restore badge's twin, shortened (T3, W2); the badge's
+            // Details sheet keeps the full explanation.
+            return "Signing refused: this phone was likely restored from a backup (or "
+                + "its passcode was removed), so its records may be stale. Enter the "
+                + "fleet's installed epoch and grant-set sequence, read from a seat "
+                + "you trust (its Fleet and Grants panes). The app never guesses."
         case .grantSeqConfirmationMissing:
             return "This phone has no record of the last grant-set sequence it signed. "
                 + "Read that sequence from independent records (0 only if no set has ever "

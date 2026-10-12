@@ -76,7 +76,7 @@ fn pool_view(domain: Pool, class: Option<CapabilityClass>, class_overridden: boo
 pub async fn backends_list(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<Vec<BackendView>, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -97,7 +97,7 @@ pub async fn backends_list(
 /// override table.
 #[tauri::command]
 pub async fn pools_list(state: tauri::State<'_, DaemonState>) -> Result<Vec<PoolView>, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -172,7 +172,7 @@ pub async fn pool_set_enablement(
     pool_id: String,
     enabled: bool,
 ) -> Result<(), AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -222,7 +222,7 @@ pub async fn class_override_set(
             (false, c as i32)
         }
     };
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;

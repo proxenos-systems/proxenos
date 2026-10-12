@@ -63,7 +63,17 @@ links here rather than carrying the detail inline.
   `cargo install cargo-semver-checks`, capture a baseline against the Phase 3 close
   commit, and add a CI lane on PRs touching `proxenos-credentials`. The
   compile_fail doctests stay as the primary defense; semver-checks is the
-  belt-and-suspenders.
+  belt-and-suspenders. **As built (release-readiness T9b, 2026-10-12):** an
+  advisory `.github/workflows/semver.yml` (not in ci-gate, not required: pre-1.0
+  a patch may break the API) runs cargo-semver-checks 0.51.0 on PRs touching
+  the crate or the workspace crates in its signatures. Its baseline is the PR's
+  MERGE BASE, not the Phase 3 close: a fixed old baseline reports every break
+  since then on every PR, so it cannot say which PR made one. Measured locally
+  on toolchain 1.98.0: the unchanged crate passes 202 checks; dropping the
+  `ResolveConsumer` re-export fails `enum_missing` (exit 100). It cannot see
+  `Secret`'s invariants at all: an ADDED `Display` impl is a minor,
+  non-breaking change to it, so the doctests and `assert_not_impl_any` guards
+  remain the only defense there. Making it a gate is the operator's call.
 - **Rootless-by-default operationalization (ADR 0008)**: 4.9 made the native-Linux
   backend run rootless and ADR 0008 made rootless the default posture (root = the
   auto-detected fallback). The runtime already does the right thing — auto-detect
@@ -483,7 +493,14 @@ links here rather than carrying the detail inline.
   The product mesh code (`proxenos-mesh`/`-endpoint`/`-daemon`/`-agora`/`-mesh-cert`) is
   already graduated + gated by the mesh lane; the trigger to graduate a further spike
   component stays what it's always been — *it needs to ship as a product crate* (the
-  `proxenos-agora` precedent at byzantion/2.1).
+  `proxenos-agora` precedent at byzantion/2.1). **Disposition (release-readiness
+  T9b, 2026-10-12): superseded by the `spike check` step, `check` kept, no clippy.**
+  The rot this item names is now caught: the `linux` job's spike step and
+  `scripts/gate.sh` run `cargo check` on the spike's lib plus the four targets the
+  ceremonies run (`mesh-root`, `verify_snapshot`, `verify_grant_set`,
+  `dump_members`). Clippy adds nothing as a gate: without `-D warnings` it only
+  prints, and with it a dead experiment bin would red unrelated PRs, which the
+  quarantine exists to prevent.
 - **Self-hosted CI fleet — remove public-PR reachability before the repository
   goes public (HARD FLIP BLOCKER)**: the private-repository speed lanes
   currently use persistent repo-scoped runners and warm writable state. Before
@@ -592,8 +609,13 @@ links here rather than carrying the detail inline.
   lints are structurally invisible to a mac- or linux-side sweep — the
   `windows` and `beta-windows` lanes are the instrument there. **This is NOT
   the MSRV.** `rust-version = "1.91"` is the separate "oldest we support"
-  promise; note it is currently **unenforced by CI** (no job builds at 1.91),
-  which is its own gap worth closing before a tagged release.
+  promise. **CI enforces it since release-readiness T9b (2026-10-12):** the
+  required `msrv` job (ci-gate) runs `cargo +1.91.0 check --workspace
+  --locked` at the root and in `ee/`. It proves compilation only, on Linux:
+  not the tests, the `desktop` feature, macOS or Windows. Because of
+  `--locked`, only a PR that edits a lockfile can break it, and that PR goes
+  red itself. The two ways out are to hold the dependency back or to raise
+  `rust-version` in that PR, and raising it is the operator's ruling.
   **The canary was RED on both lanes the first time it ran (2026-08-20)**, and
   this is the open item it found: beta 1.99.0-beta.1 raises
   `clippy::double_must_use` in both workspaces, originating inside the
@@ -977,7 +999,11 @@ links here rather than carrying the detail inline.
      fixtures, then the tree, in the `agent-hooks` job. PyYAML is the
      check's one dependency: the step installs `python3-yaml` only when the
      runner's system `python3` lacks it. Consequences of the pins:
-     - **Pins only move by hand.** No automation bumps them. A bump to
+     - **Pins only move by hand.** No automation bumps them for freshness,
+       and there is no cadence (operator ruling, T9b, 2026-10-12).
+       Dependabot's `github-actions` entry turns an advisory against a
+       pinned action into a grouped security PR, which is the one
+       automated path. It ignores `anthropics/claude-code-action`. A bump to
        `anthropics/claude-code-action` in `claude-code-review.yml` must
        first pass `tools/review/probe-permissions.py` (the Claude Code PR
        review item above).
@@ -989,7 +1015,40 @@ links here rather than carrying the detail inline.
        `cargo-nextest`, `protoc` and `cargo-deny` versions it installs.
        Those tools stay at the pinned manifest's versions until the pin is
        bumped.
-  2. **Install `cargo-sbom` in the bundle jobs.**
+  2. **Install `cargo-sbom` in the bundle jobs — DONE (release-readiness
+     T9b, 2026-10-12).** A `bundle-sbom` job in each of ci.yml,
+     branch-bundles.yml and release.yml installs cargo-sbom 0.10.0
+     (`cargo install --locked`) and uploads the raw document. That job holds
+     `contents: read` only. Every producer (ci.yml ×3, branch-bundles.yml ×3,
+     release.yml ×1) downloads the document and packages with
+     `PROXENOS_REQUIRE_SPDX_SBOM=1 … --sbom <file>`. Under that flag the script
+     refuses both the lockfile fallback and running cargo-sbom itself. The split
+     is an operator ruling (2026-10-12): `cargo install` builds and runs a
+     crates.io tree outside the workspace's locked, cargo-deny'd graph, and a
+     compromised crate there could sign provenance as this repository. What
+     holds now, and only this: no cargo tool outside Cargo.lock is installed
+     or run in any job holding `id-token: write`, in all three workflows, and
+     `ci-gate-table.py` refuses `cargo install`/`cargo sbom`/binstall there.
+     The attesting jobs still run other third-party code with the token,
+     unchanged by this item: `cargo build` of the Cargo.lock graph (its build
+     scripts; the attested artifact), unpinned system packages (apt on Linux,
+     brew on macOS, choco on Windows when zstd is absent), `rustup`, the
+     Linux jobs' Firecracker fetch, and on release.yml's `appimage-linux` also
+     `bun install` and `bun tauri build` (the npm tree, the prebuilt tauri
+     CLI, and the linuxdeploy tools tauri downloads). Splitting build from
+     attest in all four jobs is
+     [future/0226](future/0226-attesting-jobs-also-build-what-they-attest.md).
+     cargo-sbom reads unfiltered `cargo metadata`, so one document per commit
+     covers all three platforms. `scripts/check-bundle-sbom.sh` then
+     reads the archive: the manifest must say `spdx-2.3` and
+     `sbom.spdx.json` must say `SPDX-2.3`. `ci-gate-table.py` holds all seven
+     producers to that. cargo-sbom's raw output differed on every run (a
+     random-UUID namespace, the wall clock, hash-ordered arrays), so the
+     script normalizes it with jq, and two pinned-epoch runs of one commit
+     still give one sha256. The document covers the whole workspace, a
+     superset of the staged binaries (operator ruling). Local packaging keeps
+     the fallback. Producers run on main pushes only, so the first real SPDX
+     bundle is observed after merge. The original item, for the record:
      `scripts/package-proxd-bundle.sh:168-183` writes an SPDX SBOM only when
      `cargo-sbom` is on `PATH`, and falls back to shipping `Cargo.lock`
      otherwise. No workflow installs it, so every CI bundle's "SBOM" today is

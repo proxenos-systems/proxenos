@@ -8,6 +8,8 @@
 
 mod attenuation_proptest;
 mod attenuation_table;
+mod egress_group_proptest;
+mod egress_group_table;
 mod engine;
 mod mesh_shape_proptest;
 mod mesh_shape_table;

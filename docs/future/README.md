@@ -170,7 +170,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0070](./0070-voucher-canonical-wire-language.md)** the canonical wire language does not cover the voucher plane — Open · hardening. Not blocking. The hazards are real but unreachable while voucher verification has exactly ONE implementation; encoding latitude only becomes divergence when a second reader exists. Becomes blocking at the FIRST of: a non-Rust relay gate, an independent conformance derivation for the voucher family, or a third party issuing or validating vouchers.
 
-**[0071](./0071-refresh-ladder-default-is-off.md)** the auto-refresh ladder defaults to Off, not 10 s — Open · defect · low. **Gate BETA** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). `loadRefreshMs` (`app/src/lib/settings.svelte.ts`) reads the persisted cadence with `Number(localStorage.getItem(REFRESH_MS_KEY))` and accepts any value present in `REFRESH_OPTIONS`. `Number(null)` is `0`, and `0` IS a ladder entry — the "Off" option — so an ABSENT key resolves to Off rather than falling through to `DEFAULT_REFRESH_MS`. The comment directly above the return says the opposite ("anything else (absent, stale, garbage) falls back to the default"), which is how it survived: the intent is stated, just not implemented. Effect: on a fresh profile the Pools, Credentials and Recipes panes never auto-refresh until the operator visits Settings and picks a cadence, and the picker shows "Off" as though they had chosen it. Fix is one line — check for the key's presence before coercing, e.g. read the raw string first and fall back when it is `null` — plus deciding whether existing profiles that legitimately chose Off should be preserved (they should: only an absent key is ambiguous). Found while planning the Grants pane (gortyn/1.1), which deliberately does not poll at all and so is unaffected; fixing it inside an app-pane commit would have been a drive-by change to three other panes' runtime behaviour.
+**[0071](./0071-refresh-ladder-default-is-off.md)** the auto-refresh ladder defaults to Off, not 10 s — Resolved · defect · low. **Gate BETA** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). `loadRefreshMs` (`app/src/lib/settings.svelte.ts`) reads the persisted cadence with `Number(localStorage.getItem(REFRESH_MS_KEY))` and accepts any value present in `REFRESH_OPTIONS`. `Number(null)` is `0`, and `0` IS a ladder entry — the "Off" option — so an ABSENT key resolves to Off rather than falling through to `DEFAULT_REFRESH_MS`. The comment directly above the return says the opposite ("anything else (absent, stale, garbage) falls back to the default"), which is how it survived: the intent is stated, just not implemented. Effect: on a fresh profile the Pools, Credentials and Recipes panes never auto-refresh until the operator visits Settings and picks a cadence, and the picker shows "Off" as though they had chosen it. Fix is one line — check for the key's presence before coercing, e.g. read the raw string first and fall back when it is `null` — plus deciding whether existing profiles that legitimately chose Off should be preserved (they should: only an absent key is ambiguous). Found while planning the Grants pane (gortyn/1.1), which deliberately does not poll at all and so is unaffected; fixing it inside an app-pane commit would have been a drive-by change to three other panes' runtime behaviour.
 
 **[0072](./0072-mutation-testing-for-discriminate-proof.md)** adopt `cargo-mutants` for the discriminate-proof, scoped per milestone — Resolved · hardening. Not blocking anything shipped. It hardens the evidence the repo's own close-text rule rests on: CLAUDE.md requires a numbered normative item to close only with a test *proved to discriminate* — spliced onto the pre-fix code and observed failing. That splice is an instrument, it is hand-rolled per effort, and it has now failed silently twice, once in each of its two halves.
 
@@ -214,7 +214,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0092](./0092-fleet-merge-refusals-count-events-not-identities.md)** the fleet-merge refusal surface counts events and names nobody — Open · deferred-refinement · low. Nothing. Every refusal IS surfaced and nothing recorded is wrong. What is weak is how much the surfaced form tells an operator, and a working recovery path exists today (below).
 
-**[0093](./0093-seeded-egress-allowlist.md)** The seeded harness egress allow-list is two destinations — Open · hardening. **Gate BETA** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as not blocking a release, but it blocks the first-run experience of every seeded recipe. `harness_egress_destinations()` returns exactly two `AllowedDestination`s — `registry.npmjs.org` and `github.com`, HTTPS:443 (the third, `*.github.com`, went in `future/0148`) — and a test fixes that number at 2. Any harness that installs a Python, Rust, Go, Ruby, Java, or container dependency fails on first use inside a seeded sandbox, and the failure surfaces as a bodiless 403 (`future/0096`). Two halves: the missing **vocabulary** (named composable host groups) and the missing **data** (a curated default set).
+**[0093](./0093-seeded-egress-allowlist.md)** The seeded harness egress allow-list is two destinations — Resolved · hardening. **Gate BETA** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as not blocking a release, but it blocks the first-run experience of every seeded recipe. `harness_egress_destinations()` returns exactly two `AllowedDestination`s — `registry.npmjs.org` and `github.com`, HTTPS:443 (the third, `*.github.com`, went in `future/0148`) — and a test fixes that number at 2. Any harness that installs a Python, Rust, Go, Ruby, Java, or container dependency fails on first use inside a seeded sandbox, and the failure surfaces as a bodiless 403 (`future/0096`). Two halves: the missing **vocabulary** (named composable host groups) and the missing **data** (a curated default set).
 
 **[0094](./0094-portable-capability-manifest.md)** A portable capability manifest: emit ours, consume theirs narrowly — Open · deferred-feature. Not blocking. A recipe today has no export form: it is rows in a local store, seeded from compiled-in Rust. There is no file to review, diff in a pull request, or hand to a teammate — the only way to reproduce someone else's recipe is to rebuild their daemon. The proposal is a **resolved manifest**: a flat, composition-free document stating what a sandbox actually enforces. Emitting one is the valuable half and is largely independent of nono; consuming theirs is a narrow, lossy, explicitly-refusing import.
 
@@ -332,7 +332,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0151](./0151-the-avf-guest-has-no-writable-tmpfs-for-sockets.md)** The AVF guest has no writable tmpfs for sockets and scratch — Open · limitation. Not blocking; each harness works around it in its own recipe. In the macOS AVF guest `/` and `/tmp` are read-only, the seeds set `TMPDIR=/harness`, and `/harness` and `/workspace` are virtio-fs — where `link()` of a Unix socket fails `EBADF`. So anything that creates a socket under a temporary name and links it into place fails: OpenSSH's ControlMaster (Hermes's SSH backend, until `81fc5ef9`), and tmux, which wants a writable `/tmp`. The only guest tmpfs is `/run` and the 16 MiB platform `/run/proxenos`, which is reserved.
 
-**[0152](./0152-seeding-a-harness-that-releases-faster-than-proxd.md)** Seeding a harness that releases faster than proxd (Hermes) — Open · design-input. Not blocking; `hermes` is registerable and not seeded (the decision recorded in `harness-recipes.md` §Hermes Agent, 2026-09-24). Hermes is likely to be a major integration once Proxenos ships, so how it is seeded needs designing before it is seeded. The recipe pins a release tag compiled into proxd (`HERMES_GIT_TAG`), and Hermes publishes dated releases every few days — v0.21.5 (`v2026.9.24`) appeared during the demo, three days after the pinned v0.21.4. A seeded row changes only through a reseed generation, so under today's machinery every Hermes bump is a proxd release, a reseed generation and a live re-validation.
+**[0152](./0152-seeding-a-harness-that-releases-faster-than-proxd.md)** Seeding a harness that releases faster than proxd (Hermes) — Open · design-input. Not blocking; `hermes` is registerable and not seeded (the decision recorded in `harness-recipes.md` §Hermes Agent, 2026-09-24). Hermes is likely to be a major integration once Proxenos ships, so how it is seeded needs designing before it is seeded. The recipe pins a release tag compiled into proxd (`HERMES_GIT_TAG`), and Hermes publishes dated releases every few days — v0.21.5 (`v2026.9.24`) appeared during the demo, three days after the pinned v0.21.4. A seeded row never changes after it is stored (the reseed generations were removed, release-readiness F3), so under today's machinery a Hermes bump is a proxd release and a live re-validation that reaches fresh installs and new registrations only. An existing install gets it only through a targeted migration in that release, or a remove and re-register. proxd's startup WARN names stored wildcard egress rows only, never a stale pin.
 
 **[0153](./0153-a-harness-spends-the-brokered-ssh-agent-unprompted.md)** A harness spends the brokered SSH agent unprompted — Resolved · design-input. Not blocking; the grant bounds every signature and each one is audited. With `--agent-brokering`, any process in the guest may ask the brokered agent for a signature, and the broker cannot tell an operator's `git push` from a harness's background job: attribution is the listener's, never the process's (invariants.md §Sandboxing). Observed 2026-09-25 in the subscription dev sandbox: right after `/login`, Claude Code 2.1.282 cloned its plugin marketplace (`anthropics/claude-plugins-official`, 3.3 MB) over `git@github.com`, and the broker served two `userauth` signatures under `ssh-signing-mac-dev-github-2` at posture `on` with no operator action.
 
@@ -422,7 +422,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0196](./0196-an-exec-after-a-stop-reads-internal-error.md)** an exec cut by a `wall_time` stop or a destroy replies `internal error`, and `--exec` carries on — Open · defect · minor. Not blocking. The audit log has the real cause; the client does not. Every exec in flight when its sandbox is force-stopped or destroyed gets `code=internal message=internal error`, and a multi-step `recipe launch --exec` runs its remaining steps against the dead sandbox.
 
-**[0197](./0197-the-app-does-not-reconnect-after-a-proxd-restart.md)** the app keeps a dead daemon session after proxd restarts, and logs nothing — Open · defect · minor. **Gate BETA** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). After a proxd restart the app's panes fail with "Broken pipe (os error 32)" and render empty ("No recipes", "Nothing running") while the sidebar reads "connected", until the operator reconnects in Settings or restarts the app. Nothing records it: the app's log file is empty.
+**[0197](./0197-the-app-does-not-reconnect-after-a-proxd-restart.md)** the app keeps a dead daemon session after proxd restarts, and logs nothing — Resolved · defect · minor. **Gate BETA** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). After a proxd restart the app's panes fail with "Broken pipe (os error 32)" and render empty ("No recipes", "Nothing running") while the sidebar reads "connected", until the operator reconnects in Settings or restarts the app. Nothing records it: the app's log file is empty.
 
 **[0198](./0198-the-guest-clock-is-not-resynced-after-a-host-sleep.md)** a VM guest's clock falls behind across a host sleep and is never resynced — Open · defect · low. Not blocking. Nothing in the guest corrects its clock after the host sleeps, so it stays behind for the sandbox's life. Measured once at 285 s. It skews every timestamp the guest takes from its own clock (logs, build times) and every guest comparison of that clock with a file's mtime, which on the shared mounts the host stamps; it would break anything time-checked in the guest: TLS validity at the margin, signed tokens with short lifetimes, `make`-style staleness.
 
@@ -466,21 +466,21 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0218](./0218-the-pr-review-certifies-coverage-only-when-the-reviewer-guesses-the-credited-diff-form.md)** The PR review certifies coverage only when the reviewer guesses the credited diff form — Open · defect · minor. none. An uncertified run says so in its status comment and names the unread files, so nothing passes as reviewed that was not; the cost is files that go unreviewed and a manual triage per round.
 
-<!-- future/0219: unfiled -->
+**[0219](./0219-relays-and-entitlement-services-need-a-ring-that-takes-every-merge.md)** Relays and entitlement services need a ring that takes every merge — Open · deferred-feature. none. It shapes the T8 free-tier PRD and every later relay deployment; the beta ring (release-readiness R3, one separate relay box, the operator's Q1 ruling B0a of 2026-10-12) ships without it.
 
 <!-- future/0220: unfiled -->
 
 <!-- future/0221: unfiled -->
 
-<!-- future/0222: unfiled -->
+**[0222](./0222-client-proxy-env-rides-the-kernel-cmdline-budget.md)** Client proxy env rides the kernel cmdline budget — Open · hardening. Not blocking a release. Every VM-tier sandbox with an egress allow-list carries `NODE_USE_ENV_PROXY=1` and `YARN_HTTPS_PROXY` on its guest kernel command line (release-readiness F3), which costs 92 bytes of a budget the recipe's own env literals share (`future/0144`). A recipe that already sits within 92 bytes of its tier's ceiling is now refused at create.
 
 <!-- future/0223: unfiled -->
 
-<!-- future/0224: unfiled -->
+**[0224](./0224-a-bundle-launched-app-writes-its-warnings-nowhere-you-can-read.md)** A bundle-launched app writes its warnings nowhere you can read — Open · limitation. Not blocking. The desktop app logs its own WARNs to stderr (future/0197's fix). `tools/selfhost` captures that stream in `app.out.log`, but an app opened from Finder, the Dock or a desktop launcher has no file behind its stderr, so a tester's report of "the app went blank" arrives with no line to read.
 
-<!-- future/0225: unfiled -->
+**[0225](./0225-a-hung-daemon-wedges-every-app-command.md)** A hung daemon wedges every app command — Open · defect · minor. Not blocking. The desktop app's `round_trip` (`app/src-tauri/src/daemon.rs`) has no deadline. A daemon that stops answering with its socket still open (`SIGSTOP`, a deadlock, a stalled dispatch) leaves the command that sent the request waiting forever while it holds the session mutex, so every later command waits behind it. The panes spin, Refresh never answers and Connect never runs: `daemon_connect` takes the same lock.
 
-<!-- future/0226: unfiled -->
+**[0226](./0226-attesting-jobs-also-build-what-they-attest.md)** Attesting jobs also build what they attest — Open · hardening. nothing; a T9 release-engineering item (release.yml tranche first, ci.yml after R1's lane lands)
 
 <!-- future/0227: unfiled -->
 
@@ -529,6 +529,106 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 <!-- future/0249: unfiled -->
 
 <!-- future/0250: unfiled -->
+
+<!-- future/0251: unfiled -->
+
+<!-- future/0252: unfiled -->
+
+<!-- future/0253: unfiled -->
+
+<!-- future/0254: unfiled -->
+
+<!-- future/0255: unfiled -->
+
+<!-- future/0256: unfiled -->
+
+<!-- future/0257: unfiled -->
+
+<!-- future/0258: unfiled -->
+
+<!-- future/0259: unfiled -->
+
+<!-- future/0260: unfiled -->
+
+<!-- future/0261: unfiled -->
+
+<!-- future/0262: unfiled -->
+
+<!-- future/0263: unfiled -->
+
+<!-- future/0264: unfiled -->
+
+<!-- future/0265: unfiled -->
+
+<!-- future/0266: unfiled -->
+
+<!-- future/0267: unfiled -->
+
+<!-- future/0268: unfiled -->
+
+<!-- future/0269: unfiled -->
+
+<!-- future/0270: unfiled -->
+
+<!-- future/0271: unfiled -->
+
+<!-- future/0272: unfiled -->
+
+<!-- future/0273: unfiled -->
+
+<!-- future/0274: unfiled -->
+
+<!-- future/0275: unfiled -->
+
+<!-- future/0276: unfiled -->
+
+<!-- future/0277: unfiled -->
+
+<!-- future/0278: unfiled -->
+
+<!-- future/0279: unfiled -->
+
+<!-- future/0280: unfiled -->
+
+<!-- future/0281: unfiled -->
+
+<!-- future/0282: unfiled -->
+
+<!-- future/0283: unfiled -->
+
+<!-- future/0284: unfiled -->
+
+<!-- future/0285: unfiled -->
+
+<!-- future/0286: unfiled -->
+
+<!-- future/0287: unfiled -->
+
+<!-- future/0288: unfiled -->
+
+<!-- future/0289: unfiled -->
+
+<!-- future/0290: unfiled -->
+
+<!-- future/0291: unfiled -->
+
+<!-- future/0292: unfiled -->
+
+<!-- future/0293: unfiled -->
+
+<!-- future/0294: unfiled -->
+
+<!-- future/0295: unfiled -->
+
+<!-- future/0296: unfiled -->
+
+<!-- future/0297: unfiled -->
+
+<!-- future/0298: unfiled -->
+
+<!-- future/0299: unfiled -->
+
+<!-- future/0300: unfiled -->
 
 <!-- tracker:index:end -->
 

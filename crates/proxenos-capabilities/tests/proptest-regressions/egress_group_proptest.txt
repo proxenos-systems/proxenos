@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc cb24243f1654083b1c8e0690704fa5f2773e3658ce7e9d6ee3733834a7697c33 # shrinks to host = "a.registry.npmjs.org"

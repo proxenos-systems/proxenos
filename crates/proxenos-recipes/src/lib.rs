@@ -31,8 +31,7 @@ pub mod types;
 
 pub use defaults::{
     claude_code_broker_recipe, claude_code_interactive_broker_variant, claude_code_variant,
-    exact_github_reseed_pairs, harness_egress_policy_glob_v1, hermes_broker_recipe,
-    opencode_broker_recipe, pi_broker_recipe, pi_broker_recipe_pinned_v1,
+    hermes_broker_recipe, opencode_broker_recipe, pi_broker_recipe,
 };
 pub use error::RecipeError;
 pub use launch::{
@@ -41,7 +40,6 @@ pub use launch::{
 };
 pub use registry::RecipeRegistry;
 pub use registry_impl::SqliteRecipeRegistry;
-pub use store::ReseedOutcome;
 pub use types::{
     ApiFlavor, BROKER_BASE_URL, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime,
     MountRole, RecipeEnvEntry, RecipeMount,

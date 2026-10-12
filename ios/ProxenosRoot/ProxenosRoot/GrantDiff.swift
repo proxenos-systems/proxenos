@@ -575,7 +575,7 @@ struct GrantCard: Equatable {
             rows.append(
                 Row(
                     label: "history",
-                    value: "Previously revoked at set seq \(seq) — re-approving "
+                    value: "Previously revoked at set sequence \(seq) — re-approving "
                         + "re-arms it",
                     emphasis: .warning))
         }
@@ -813,23 +813,34 @@ struct GrantCard: Equatable {
         return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(unix)))
     }
 
+    /// The two largest units, rounded down — `87 days 22 hours`,
+    /// `4 hours 50 min` — prefixed `about` when the rounding dropped a
+    /// remainder, so a window of 75 days and 293 s never reads as a
+    /// whole-day `75 days` (T3, W9; it used to print `(6480293 s)`). The
+    /// window's endpoints beside it are exact to the minute.
     static func durationText(_ seconds: UInt64) -> String {
-        if seconds % 86_400 == 0, seconds > 0 {
-            let days = seconds / 86_400
-            return days == 1 ? "1 day" : "\(days) days"
+        let units: [(size: UInt64, one: String, many: String)] = [
+            (86_400, "day", "days"), (3_600, "hour", "hours"), (60, "min", "min"),
+            (1, "s", "s"),
+        ]
+        guard let first = units.firstIndex(where: { seconds >= $0.size }) else {
+            return "0 s"
         }
-        if seconds % 3_600 == 0, seconds > 0 {
-            let hours = seconds / 3_600
-            return hours == 1 ? "1 hour" : "\(hours) hours"
+        var parts: [String] = []
+        var rest = seconds
+        for unit in units[first..<min(first + 2, units.count)] {
+            let count = rest / unit.size
+            rest %= unit.size
+            if count > 0 { parts.append("\(count) \(count == 1 ? unit.one : unit.many)") }
         }
-        return "\(seconds) s"
+        return (rest > 0 ? "about " : "") + parts.joined(separator: " ")
     }
 }
 
 extension GrantDiff {
-    /// `Grant set: seq 7 → 8` — both seqs from the phone's baseline.
+    /// `Grant set: sequence 7 → 8` — both from the phone's baseline.
     static func seqRow(oldSeq: UInt64, newSeq: UInt64) -> String {
-        "Grant set: seq \(oldSeq) → \(newSeq)"
+        "Grant set: sequence \(oldSeq) → \(newSeq)"
     }
 
     /// The cadence duty (PRD, the resolved refresh-cadence decision):
@@ -857,9 +868,11 @@ extension GrantDiff {
         + "Every requested grant reads as an addition; compare against the "
         + "fleet's installed set before approving."
 
-    /// The REVOKED section header — first, always expanded.
+    /// The REVOKED section header — first, always expanded. All four
+    /// headers share "… by this ceremony (N)" (T3, W4: the operator's
+    /// option C), which keeps W6b's ruled REISSUED name verbatim.
     static func revokedHeader(_ count: Int) -> String {
-        "No longer authorized — revoked by this ceremony (\(count))"
+        "Revoked by this ceremony (\(count))"
     }
 
     /// The REISSUED section header (the operator's words, 2026-10-05: W6b),
@@ -869,11 +882,11 @@ extension GrantDiff {
     }
 
     static func addedHeader(_ count: Int) -> String {
-        "Newly authorized (\(count))"
+        "Added by this ceremony (\(count))"
     }
 
     static func changedHeader(_ count: Int) -> String {
-        "Changed (\(count))"
+        "Changed by this ceremony (\(count))"
     }
 
     /// The approve button's title carries the counts — the second leg of
@@ -892,6 +905,6 @@ extension GrantDiff {
         if !change.reissued.isEmpty { counts.append("\(change.reissued.count) reissued") }
         if !change.changed.isEmpty { counts.append("\(change.changed.count) changed") }
         let summary = counts.isEmpty ? "inventory unchanged" : counts.joined(separator: ", ")
-        return "\(base) · grant set seq \(change.newSeq) — \(summary)"
+        return "\(base) · grant set sequence \(change.newSeq) — \(summary)"
     }
 }

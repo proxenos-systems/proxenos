@@ -1242,6 +1242,8 @@ async fn create_injects_data_plane_env_iff_wired_and_gated() {
         "PROXENOS_EGRESS_PROXY=127.0.0.2:3128",
         "HTTPS_PROXY=http://127.0.0.2:3128",
         "NO_PROXY=localhost,127.0.0.1,::1",
+        "NODE_USE_ENV_PROXY=1",
+        "YARN_HTTPS_PROXY=http://127.0.0.2:3128",
         "PROXENOS_INFERENCE_LISTEN=127.0.0.1:52002",
     ] {
         assert!(

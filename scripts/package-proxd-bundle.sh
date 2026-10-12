@@ -23,7 +23,7 @@
 #   scripts/package-proxd-bundle.sh --os linux --arch x86_64 \
 #       --binary proxd --binary proxenos-test-client \
 #       [--from <dir>] [--out <dir>] [--extra <path>] [--signed <json>] \
-#       [--firecracker <dir>]
+#       [--firecracker <dir>] [--sbom <cargo-sbom spdx json>]
 #
 #   --os/--arch  REQUIRED. Bundle identity; `selfhost` refuses a bundle whose
 #                manifest does not match the running host. That check happens
@@ -47,6 +47,13 @@
 #                `third_party` manifest entry, and sbom.third-party.spdx.json.
 #                Without it the manifest still carries `"third_party": []`.
 #
+#   --sbom       cargo-sbom's raw SPDX 2.3 JSON for this commit, normalized
+#                and shipped as sbom.spdx.json instead of running cargo-sbom
+#                here (CI's `bundle-sbom` job makes it; see the SBOM block).
+#
+# Environment: PROXENOS_REQUIRE_SPDX_SBOM=1 requires --sbom and refuses to
+# fall back to the lockfile SBOM (every CI producer sets it).
+#
 # Output: <out>/proxd-<os>-<arch>-<sha>.tar.zst
 #         plus SHA256SUMS + manifest.json INSIDE the tarball, and a sidecar
 #         <bundle>.sha256 beside it for the CI attestation subject.
@@ -55,7 +62,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-OS="" ARCH="" FROM="" OUT="" SIGNED="null" FC_DIR=""
+OS="" ARCH="" FROM="" OUT="" SIGNED="null" FC_DIR="" SBOM_IN=""
 BINARIES=() EXTRAS=()
 
 die() { echo "package-proxd-bundle.sh: $*" >&2; exit 1; }
@@ -84,6 +91,7 @@ while [[ $# -gt 0 ]]; do
         --binary) BINARIES+=("${2:?--binary needs a value}"); shift 2 ;;
         --extra)  EXTRAS+=("${2:?--extra needs a value}"); shift 2 ;;
         --firecracker) FC_DIR="${2:?--firecracker needs a value}"; shift 2 ;;
+        --sbom)   SBOM_IN="${2:?--sbom needs a value}"; shift 2 ;;
         *) die "unknown argument: $1" ;;
     esac
 done
@@ -263,13 +271,70 @@ chmod +x "${PAYLOAD}/selfhost"
 # inventory even if it is not SPDX. A missing SBOM is not a reason to ship
 # nothing, but a SILENTLY missing one would be: the manifest records which
 # form this bundle carries so a consumer never has to guess.
-if command -v cargo-sbom >/dev/null 2>&1; then
-    cargo sbom --output-format spdx_json_2_3 >"${PAYLOAD}/sbom.spdx.json" 2>/dev/null \
-        && SBOM_KIND="spdx-2.3" || SBOM_KIND=""
+#
+# The SPDX document covers the whole workspace, a superset of the binaries
+# staged here (it lists the desktop app's graph too). Over-listing is the
+# honest direction for an inventory; per-binary documents would be exact and
+# are not worth the merge code yet.
+#
+# cargo-sbom 0.10.0's raw output differs on every run of one tree: a random
+# UUID in documentNamespace, the wall clock in `created`, and `packages` /
+# `relationships` in hash order. jq pins all of them (the namespace takes the
+# third-party document's shape, `created` the manifest's built_at), so the
+# same-host byte-identical claim below still holds. No jq means no
+# normalization, so the lockfile fallback applies. `tr -d '\r'`: the Windows
+# producer's jq.exe writes CRLF, and every platform's bundle should carry the
+# same LF document.
+#
+# CI producers set PROXENOS_REQUIRE_SPDX_SBOM=1 and pass --sbom: the raw
+# document comes from a `bundle-sbom` job that holds no id-token, because
+# `cargo install cargo-sbom` builds and runs crates.io code, and a producer
+# that attests its bundle must run none. Under the flag the script refuses to
+# run cargo-sbom itself, and the fallback is a failure, not a quieter bundle.
+# cargo-sbom reads `cargo metadata` without a platform filter, so one
+# document, generated once per commit, serves every platform's bundle.
+SBOM_KIND=""
+SBOM_RAW=""
+if [[ -n "$SBOM_IN" ]]; then
+    [[ -s "$SBOM_IN" ]] || die "--sbom ${SBOM_IN}: missing or empty"
+    SBOM_RAW="$SBOM_IN"
+elif [[ "${PROXENOS_REQUIRE_SPDX_SBOM:-}" == "1" ]]; then
+    SBOM_WHY="no --sbom given (a CI producer never runs cargo-sbom itself)"
+elif command -v cargo-sbom >/dev/null 2>&1; then
+    SBOM_WHY="cargo sbom failed"
+    # A subshell cd, not --project-directory: Git-Bash would hand a native
+    # cargo an MSYS path.
+    if (cd "$REPO_ROOT" && cargo sbom --output-format spdx_json_2_3) \
+        >"${STAGE}/sbom.raw.json" 2>"${STAGE}/sbom.err"; then
+        SBOM_RAW="${STAGE}/sbom.raw.json"
+    fi
 else
-    SBOM_KIND=""
+    SBOM_WHY="cargo-sbom not on PATH"
+fi
+if [[ -n "$SBOM_RAW" ]]; then
+    SBOM_WHY="jq not on PATH"
+    if command -v jq >/dev/null 2>&1; then
+        SBOM_WHY="jq could not normalize the SPDX document"
+        jq --sort-keys \
+            --arg name "$BUNDLE_NAME" \
+            --arg ns "https://github.com/proxenos-systems/proxenos/bundles/${GIT_SHA_FULL}/${BUNDLE_NAME}" \
+            --arg created "$BUILT_AT" '
+            .name = $name
+            | .documentNamespace = $ns
+            | .creationInfo.created = $created
+            | .packages |= sort_by(.SPDXID)
+            | .files |= sort_by(.SPDXID)
+            | .relationships |= sort_by(.spdxElementId, .relationshipType, .relatedSpdxElement)
+            ' "$SBOM_RAW" | tr -d '\r' >"${STAGE}/sbom.spdx.json" \
+            && mv "${STAGE}/sbom.spdx.json" "${PAYLOAD}/sbom.spdx.json" \
+            && SBOM_KIND="spdx-2.3"
+    fi
 fi
 if [[ -z "$SBOM_KIND" ]]; then
+    if [[ "${PROXENOS_REQUIRE_SPDX_SBOM:-}" == "1" ]]; then
+        [[ -s "${STAGE}/sbom.err" ]] && cat "${STAGE}/sbom.err" >&2
+        die "PROXENOS_REQUIRE_SPDX_SBOM=1 and no SPDX SBOM: ${SBOM_WHY}"
+    fi
     cp "${REPO_ROOT}/Cargo.lock" "${PAYLOAD}/sbom.Cargo.lock"
     SBOM_KIND="cargo-lock"
 fi
@@ -315,7 +380,9 @@ BUNDLE="${OUT}/${BUNDLE_NAME}.tar.zst"
 # it is as far as the guarantee goes. It is NOT cross-host reproducibility, and
 # three things would have to change first: the manifest records the host rust
 # triple; the SBOM is SPDX or a lockfile copy depending on whether cargo-sbom
-# happens to be installed; and tar/zstd output is not normalized across
+# and jq are installed (CI producers require SPDX, a local run may not have
+# it), and the SPDX bytes depend on the cargo-sbom and jq versions; and
+# tar/zstd output is not normalized across
 # implementations or versions. Runner identity was removed from the manifest
 # because it broke even the same-host case, not because the rest is solved.
 #

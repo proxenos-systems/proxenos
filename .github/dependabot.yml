@@ -99,3 +99,25 @@ updates:
         applies-to: security-updates
         patterns:
           - "*"
+
+  # GitHub Actions, security PRs ON (version PRs off and security fixes
+  # grouped, as above). Every `uses:` is SHA-pinned with its tag kept as a
+  # `# vN` comment (scripts/check-action-pins.py refuses anything else), and
+  # pins otherwise move only by hand: this entry is what turns an advisory
+  # against a pinned action into a reviewed PR. Version bumps stay a person's
+  # decision, with no cadence (operator ruling, 2026-10-12).
+  # anthropics/claude-code-action is ignored: its pin may move only after
+  # tools/review/probe-permissions.py passes against the new commit, and never
+  # inside a PR the review action reviews.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "anthropics/claude-code-action"
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"

@@ -174,6 +174,9 @@ not merely that it passes.
 - A real customer comp beyond the house row: at that point `comp list`'s
   signal-to-noise matters, and whether grants want a recipient/reason field
   becomes live rather than hypothetical.
+- The deploy-on-merge ring (the "pre-release" ring above, run as ring 0 of the
+  operator's three-ring direction of 2026-10-12): see
+  [`future/0219`](0219-relays-and-entitlement-services-need-a-ring-that-takes-every-merge.md).
 - Any proposal to add an admin HTTP surface to the comp rail. This note is the
   standing counter-argument: whatever wanted it is probably a fixture, and
   fixtures do not belong in the store.

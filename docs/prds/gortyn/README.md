@@ -70,13 +70,17 @@ phase-1  capability grant model  (producer: record family, verifier, ledger, reg
                         │
                         ├──► phase-4  mesh agent forwarding + the joint demo
                         │             (the shared phase-2/3 capstone artifact)
-                        └──► phase-5  sandbox → mesh SSH (phase-2's dialer and
-                                      pins behind the egress proxy; phase-3's
-                                      brokered signature)
-                                 │
-                                 └──► phase-6  Touch ID runtime approval on a
-                                               local Mac (phase-1's human-in-loop
-                                               record, spent at phase-3's door)
+                        ├──► phase-5  sandbox → mesh SSH (phase-2's dialer and
+                        │             pins behind the egress proxy; phase-3's
+                        │             brokered signature)
+                        │        │
+                        │        └──► phase-6  Touch ID runtime approval on a
+                        │                      local Mac (phase-1's human-in-loop
+                        │                      record, spent at phase-3's door)
+                        └──► phase-8  Windows fleet-SSH parity — PLANNED
+                                      (phase-3's upstream client and phase-4's
+                                      tenant + host door on a named pipe;
+                                      phase-2's Windows TARGET)
 ```
 
 Phase-1's increment-0 spike (gates G1–G6) proves one shared verify path across
@@ -261,6 +265,24 @@ and the touch happens at the seat — and the full channel must stay additive to
 it (the PRD's §Additivity walks a YubiKey factor and the phone against every
 seam this phase ships).
 
+### gortyn/phase-8 — Windows fleet-SSH parity (the key-holding Windows seat) — **PLANNED (2026-10-12)** ([PRD](phase-8-windows-fleet-ssh.md))
+
+A Windows seat holding keys in the OpenSSH agent service serves
+`proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a host
+named-pipe door, and is loopback-only behind the mesh — gortyn/8.0–8.4, with
+no new wire tag, audit kind, grant format, config key or `unsafe`;
+gortyn/8.5 is the close (a code-complete security review of 8.1–8.4, the
+real-fleet leg, the minor bump). **Entry gate (RULED 2026-10-05, amending
+phase-3 decision 8's "the source-only posture ends (OV signing)"): fleet
+source builds; ships in a tagged release only once signing exists.** The
+first public release carries it (release-readiness
+[REL-7](../release-readiness/README.md)). The HCS sandbox agent door, the
+`.mesh` lift for the HCS tier and the Windows factors (YubiKey through the
+Smart Card KSP; Windows Hello only after an H0 spike) are a named successor
+phase after the first release, each with its own security review.
+Candidate recorded 2026-09-17 at the phase-4 planning; mjolnir is the live
+seat, saga the `windows` lane.
+
 ## Candidate later phases (unnumbered — candidates, not commitments)
 
 - **Live factor channel** (the next candidate after gortyn/phase-6, which
@@ -289,22 +311,12 @@ seam this phase ships).
   ahead of the standing-egress channel rather than with it.
 - **`privileged-command` class** — sudo approval-phase enforcement; designed
   first-class in the phase-1 registry, demand-triggered.
-- **Windows fleet-SSH parity** (recorded 2026-09-17 at the phase-4 planning) —
-  Windows is behind on all three SSH phases, and the gaps are feature work,
-  not validation, so they are a phase rather than a phase-4 milestone:
-  phase 2's Windows-TARGET carve-out (the Windows seats still answer on :22);
-  phase 3's decision 8 (no named-pipe upstream client for
-  `\\.\pipe\openssh-ssh-agent`, and the HCS tier refuses the agent directive
-  typed); phase 4, where a Windows seat neither serves nor dials
-  `proxenos/agent/1`; and phase 5, where the HCS tier refuses a `.mesh`
-  destination typed at create. Smallest first step: a Windows KEY-HOLDING seat
-  needs
-  only the named-pipe upstream client — the door's driver is already generic
-  over its socket. A Windows dialing seat needs the HCS agent door, a
-  host-side named-pipe door, and `proxenos-ssh enable` writing a pipe-path
-  `IdentityAgent`. Entry gate, as phase 3's decision 8 wrote it: the
-  source-only posture ends (OV signing). Phase 4 meanwhile proves on mjolnir
-  that currently supported Windows behaviour is unchanged (gortyn/4.5).
+- **Windows fleet-SSH parity** — PLANNED as gortyn/phase-8 (2026-10-12; the
+  entry above). The candidate text recorded 2026-09-17 at the phase-4
+  planning — phase 2's Windows-TARGET carve-out, phase 3's decision 8 (no
+  named-pipe upstream client), phase 4's keyless Windows seat, phase 5's
+  `.mesh` refusal on HCS — is carried in the PRD's §Thesis; its entry gate
+  was amended 2026-10-05 (above). The HCS-tier items are the successor phase.
 - **Ceremony transport** — the rail is file-based today and AirDrop is only the
   convenient Mac delivery, so emailing an attachment already works from a Linux
   or Windows seat; this phase would be about *ergonomics*, not capability. The

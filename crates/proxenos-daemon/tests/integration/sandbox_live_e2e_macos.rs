@@ -23,7 +23,10 @@ use crate::common::*;
 use anyhow::{Context, Result, anyhow};
 use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery};
-use proxenos_capabilities::{CapabilityGrant, CredentialOperation, encode_grant};
+use proxenos_capabilities::{
+    CapabilityGrant, CredentialOperation, DnsHostPattern, EgressGroup, NetworkPolicy, Protocol,
+    encode_grant,
+};
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::capabilities as cap_proto;
 use proxenos_proto::ipc as proto;
@@ -1395,5 +1398,303 @@ async fn live_macos_real_internet_git_clone_denies() -> Result<()> {
     );
 
     store.close().await;
+    Ok(())
+}
+
+// =============================================================================
+// Egress-group smoke tests (release-readiness F3, `future/0093`)
+// =============================================================================
+
+/// One smoke case: the groups whose union is the sandbox's whole policy, and
+/// a script that installs a toolchain and a package through it.
+struct GroupSmoke {
+    id: &'static str,
+    groups: &'static [EgressGroup],
+    script: &'static str,
+}
+
+/// Every script works in `/scratch` (a tmpfs: the guest rootfs is read-only)
+/// and prints its steps (`set -x`), so a failure names the command.
+const GROUP_SMOKES: &[GroupSmoke] = &[
+    GroupSmoke {
+        id: "node",
+        groups: &[EgressGroup::Node],
+        script: r#"set -eux
+export PATH=/usr/local/bin:$PATH HOME=/scratch TMPDIR=/scratch npm_config_cache=/scratch/.npm COREPACK_HOME=/scratch/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+mkdir -p /scratch/npm /scratch/pnpm /scratch/yarn1 /scratch/yarn4 /scratch/bun
+cd /scratch/npm && npm init -y >/dev/null && npm install --no-audit --no-fund is-number
+cd /scratch/pnpm && npm init -y >/dev/null && npm exec --yes -- pnpm@9 add is-odd
+cd /scratch/yarn1 && npm init -y >/dev/null && npm exec --yes -- yarn@1 add is-even
+cd /scratch/yarn4 && printf '{"name":"y4","packageManager":"yarn@4.5.3"}\n' > package.json && corepack yarn add is-number
+cd /scratch/bun && npm init -y >/dev/null && bun add is-arrayish
+# The sandbox's NODE_USE_ENV_PROXY=1 must still leave loopback direct (the
+# brokered inference pump is 127.0.0.1:52002): proxied, the egress proxy
+# would refuse this target and the fetch would fail.
+node -e 'require("http").createServer((q,r)=>r.end("loopback-direct")).listen(18080,"127.0.0.1")' </dev/null >/dev/null 2>&1 &
+srv=$!
+sleep 1
+got=$(timeout 20 node -e 'fetch("http://127.0.0.1:18080/").then(r=>r.text()).then(t=>process.stdout.write(t))') || true
+kill "$srv"
+test "$got" = loopback-direct
+"#,
+    },
+    GroupSmoke {
+        id: "python",
+        groups: &[EgressGroup::Python],
+        script: r#"set -eux
+export HOME=/scratch TMPDIR=/scratch XDG_CACHE_HOME=/scratch/.cache XDG_DATA_HOME=/scratch/.local/share
+curl -LsSf https://astral.sh/uv/install.sh -o /scratch/uv-install.sh
+env UV_INSTALL_DIR=/scratch/bin UV_NO_MODIFY_PATH=1 sh /scratch/uv-install.sh
+/scratch/bin/uv python install 3.12
+/scratch/bin/uv venv --seed --python 3.12 /scratch/venv
+/scratch/bin/uv pip install --python /scratch/venv/bin/python requests
+/scratch/venv/bin/pip install six
+/scratch/venv/bin/python -c 'import requests, six'
+"#,
+    },
+    GroupSmoke {
+        id: "rust",
+        groups: &[EgressGroup::Rust],
+        script: r#"set -eux
+export HOME=/scratch TMPDIR=/scratch CARGO_HOME=/scratch/cargo RUSTUP_HOME=/scratch/rustup
+curl --proto '=https' -sSf https://sh.rustup.rs -o /scratch/rustup-init.sh
+sh /scratch/rustup-init.sh -y --profile minimal --no-modify-path
+export PATH=/scratch/cargo/bin:$PATH
+cargo new --vcs none /scratch/r
+cd /scratch/r && cargo add itoa && cargo fetch
+"#,
+    },
+    GroupSmoke {
+        id: "go",
+        groups: &[EgressGroup::Go],
+        script: r#"set -eux
+export HOME=/scratch TMPDIR=/scratch GOPATH=/scratch/gopath GOCACHE=/scratch/gocache GOTOOLCHAIN=local
+case "$(uname -m)" in aarch64) a=arm64 ;; x86_64) a=amd64 ;; *) exit 2 ;; esac
+v=$(curl -sSf 'https://go.dev/VERSION?m=text' | head -n 1)
+curl -sSfL "https://go.dev/dl/$v.linux-$a.tar.gz" -o /scratch/go.tgz
+tar -C /scratch -xzf /scratch/go.tgz
+export PATH=/scratch/go/bin:$PATH
+mkdir -p /scratch/g && cd /scratch/g && go mod init example.com/g && go get golang.org/x/text@latest
+"#,
+    },
+    GroupSmoke {
+        id: "github_api",
+        groups: &[EgressGroup::GithubApi],
+        script: r#"set -eux
+curl -sSf https://api.github.com/repos/octocat/Hello-World -o /scratch/repo.json
+"#,
+    },
+    GroupSmoke {
+        id: "github_downloads",
+        groups: &[EgressGroup::GithubDownloads],
+        script: r#"set -eux
+curl -sSfL https://codeload.github.com/octocat/Hello-World/tar.gz/refs/heads/master -o /scratch/a.tgz
+curl -sSfL https://raw.githubusercontent.com/octocat/Hello-World/master/README -o /scratch/README
+curl -sSfL https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz.sha256 -o /scratch/rg.sha256
+"#,
+    },
+];
+
+/// The smoke cases `PROXENOS_EGRESS_GROUP_SMOKE` selects: a comma-separated
+/// list of case ids, or `all`. Unset or empty: none.
+fn selected_group_smokes() -> Vec<&'static GroupSmoke> {
+    let Ok(sel) = std::env::var("PROXENOS_EGRESS_GROUP_SMOKE") else {
+        return vec![];
+    };
+    let ids: Vec<&str> = sel
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    GROUP_SMOKES
+        .iter()
+        .filter(|c| ids.contains(&"all") || ids.contains(&c.id))
+        .collect()
+}
+
+/// The egress-group smoke tests: per selected case, an AVF sandbox whose
+/// policy is exactly the case's groups installs a toolchain and a package from
+/// the real internet. It asserts the install succeeded and nothing outside
+/// the policy was admitted, and prints one `EGRESS-SMOKE` line per case with
+/// the hosts allowed, denied, and never contacted — the measurement each
+/// group's host list is held to. Opt-in twice over: the live AVF gate and
+/// `PROXENOS_EGRESS_GROUP_SMOKE` (it downloads hundreds of MB). Run:
+///   PROXENOS_LIVE_AVF_TESTS=1 PROXENOS_EGRESS_GROUP_SMOKE=all cargo nextest run \
+///     -p proxenos-daemon -E 'test(live_macos_egress_group_smoke)' --no-capture
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_egress_group_smoke() -> Result<()> {
+    let _serial = serial_guard().await;
+    let cases = selected_group_smokes();
+    if cases.is_empty() {
+        eprintln!(
+            "skipping live_macos_egress_group_smoke: set PROXENOS_EGRESS_GROUP_SMOKE to case \
+             ids or `all`"
+        );
+        return Ok(());
+    }
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping live_macos_egress_group_smoke: {reason}");
+        return Ok(());
+    }
+
+    let mut d = LiveDaemon::spawn().await?;
+    open_session(&mut d).await?;
+    let caps = list_capabilities(&mut d, "session").await?;
+    let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
+
+    let mut runs = Vec::new();
+    let mut exec_failed = Vec::new();
+    for case in &cases {
+        let mut dests = Vec::new();
+        for d in case.groups.iter().flat_map(|g| g.destinations()) {
+            if !dests.contains(&d) {
+                dests.push(d);
+            }
+        }
+        let policy = NetworkPolicy::new(dests, false, false, None)?;
+        let policy_proto = proxenos_capabilities::network_policy_to_proto(&policy);
+        let np_cap = issue_network_policy(&mut d, policy.clone(), case.id).await?;
+        let spec = sbx::SandboxSpecProto {
+            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+            limits: Some(sbx::ResourceLimitsProto {
+                memory_bytes: 6 << 30,
+                cpu_millicores: 2000,
+                pids_max: 512,
+                wall_time_ms: 40 * 60 * 1000,
+                wasm_fuel: 0,
+                wasm_epoch_deadline_ms: 0,
+            }),
+            mounts: vec![tmpfs_mount("/scratch", 4 << 30)],
+            env: vec![],
+            networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
+            wasm_module_id: String::new(),
+            wasi_features: None,
+            label: format!("egress-group smoke {}", case.id),
+            recipe_content_hash: String::new(),
+            name_hint: format!("egress-smoke-{}", case.id.replace('_', "-")),
+            policy: Some(policy_proto),
+        }
+        .encode_to_vec();
+        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
+            Ok(c) => c,
+            // Only the FIRST create can mean "this host cannot run AVF": once a
+            // case has run, a skip would discard its result unasserted.
+            Err(e) if runs.is_empty() => {
+                eprintln!(
+                    "skipping live_macos_egress_group_smoke: SandboxCreate failed (proxd \
+                     unsigned, empty embedded macOS guest image, or not Apple Silicon): {e}"
+                );
+                return Ok(());
+            }
+            Err(e) => return Err(e.context(format!("SandboxCreate for case {}", case.id))),
+        };
+        // Every exit path destroys the VM: the exec half runs to its result,
+        // the destroy runs whatever that was, and an exec error is recorded
+        // for the case (the cases already run still report) instead of
+        // returning past the destroy.
+        let outcome: Result<sbx::ExecutionReportProto> = async {
+            let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
+            let exec_grant = CapabilityGrant::SandboxExec {
+                sandbox_patterns: vec![summary.name.clone()],
+            };
+            let exec_cap = issue_capability(&mut d, &encode_grant(&exec_grant), case.id).await?;
+            let mut cmd = sh_cmd(case.script);
+            cmd.wall_time_ms = 30 * 60 * 1000;
+            sandbox_exec_when_ready(&mut d, &created.sandbox_id, &cmd, &exec_cap).await
+        }
+        .await;
+        let destroyed = sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await;
+        match outcome {
+            Ok(report) => runs.push((*case, policy, created.sandbox_id, report)),
+            Err(e) => {
+                eprintln!("EGRESS-SMOKE case={} exec error: {e:#}", case.id);
+                exec_failed.push(case.id);
+            }
+        }
+        destroyed.with_context(|| format!("destroying case {}'s sandbox", case.id))?;
+    }
+
+    let (store, _audit) = d.shutdown_and_open_audit().await?;
+    let mut failed = Vec::new();
+    for (case, policy, sandbox_id, report) in &runs {
+        let rows = sqlx::query(
+            "SELECT DISTINCT destination_host, destination_port, decision \
+             FROM network_connections WHERE sandbox_id = ?",
+        )
+        .bind(sandbox_id)
+        .fetch_all(store.pool())
+        .await?;
+        let mut allowed = std::collections::BTreeSet::new();
+        let mut denied = std::collections::BTreeSet::new();
+        for r in &rows {
+            let host: String = sqlx::Row::get(r, "destination_host");
+            let port: i64 = sqlx::Row::get(r, "destination_port");
+            let decision: String = sqlx::Row::get(r, "decision");
+            let port = u16::try_from(port)?;
+            if decision == "allowed" {
+                assert!(
+                    policy.permits(&host, port, Protocol::Https),
+                    "{}: {host}:{port} was admitted outside the policy",
+                    case.id
+                );
+                allowed.insert(host);
+            } else {
+                denied.insert(format!("{host}:{port}"));
+            }
+        }
+        let unused: Vec<String> = policy
+            .allowed_destinations
+            .iter()
+            .filter_map(|d| match &d.host_pattern {
+                DnsHostPattern::Exact(h) if !allowed.contains(h) => Some(h.clone()),
+                _ => None,
+            })
+            .collect();
+        eprintln!(
+            "EGRESS-SMOKE case={} exit={} allowed={allowed:?} denied={denied:?} unused={unused:?}",
+            case.id, report.exit_code
+        );
+        if report.exit_code != 0 {
+            eprintln!(
+                "EGRESS-SMOKE case={} stdout={}B stderr tail:\n{}",
+                case.id,
+                report.stdout.len(),
+                String::from_utf8_lossy(&report.stderr)
+                    .lines()
+                    .rev()
+                    .take(40)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            eprintln!(
+                "EGRESS-SMOKE case={} stdout tail:\n{}",
+                case.id,
+                String::from_utf8_lossy(&report.stdout)
+                    .lines()
+                    .rev()
+                    .take(20)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+            failed.push(case.id);
+        }
+        // The measurement the group's host list is held to: the install
+        // needed no host outside the group, and every group host was used.
+        if !denied.is_empty() || !unused.is_empty() {
+            failed.push(case.id);
+        }
+    }
+    store.close().await;
+    assert!(
+        failed.is_empty() && exec_failed.is_empty(),
+        "egress-group smoke failed: {failed:?} (install failed, a host denied or a group host \
+         unused); exec errors: {exec_failed:?}"
+    );
     Ok(())
 }
