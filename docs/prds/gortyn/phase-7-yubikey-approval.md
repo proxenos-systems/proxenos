@@ -252,19 +252,29 @@ brackets; the new questions this session raised are in §Rulings.
      name taken from THAT session, never from the helper's own
      environment: proxd spawns the helper with its own environment frozen
      at service start (`runner.rs:187`, no refresh), which under lingering
-     predates any login and after a re-login names a stale socket. The
-     helper reads the session's `Leader` pid from `loginctl` and takes
-     `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR` and
-     `DBUS_SESSION_BUS_ADDRESS` from `/proc/<leader>/environ` (same uid),
-     per ask, never cached; the inherited values of those four names are
-     ignored; askpass and the banner (decision 9) run with the same four.
-     Fallback for an X11 session with no readable leader environ: the
-     session's `Display` property. ASSUMED until G10 measures it: the
-     session leader's environment carries those variables under GDM and
-     SDDM, and the Wayland socket lives under that `XDG_RUNTIME_DIR`.
-     Same state elsewhere: macOS draws CryptoTokenKit's dialog with no
-     display variable (unaffected); Windows is not in this phase. Checked
-     BEFORE `ready`:
+     predates any login and after a re-login names a stale socket. NOT
+     the logind session's `Leader` either (ruled out 2026-10-12, the
+     delta review: under SDDM and GDM the leader is the display manager's
+     root-owned PAM helper, started before the compositor, unreadable and
+     without `WAYLAND_DISPLAY`). The helper resolves `DISPLAY`,
+     `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`
+     per ask, never cached, ignoring its inherited values, in this order,
+     and whichever source wins must still pass "the socket connects":
+     (1) `systemctl --user show-environment` — the names the desktop
+     imported into the user manager at login; (2) if absent or dead, a
+     uid-owned process in the active session's scope cgroup
+     (`session-<id>.scope`, `cgroup.procs`) whose `/proc/<pid>/environ`
+     carries `WAYLAND_DISPLAY` or `DISPLAY` (the compositor or a child,
+     same uid, readable); (3) if still none, the X11 session's `Display`
+     property, or for Wayland the `wayland-*` sockets under
+     `/run/user/<uid>`. Askpass and the banner (decision 9) run with the
+     winning four; no D-Bus address → the banner is skipped with a WARN.
+     ASSUMED until G10 measures it: KDE Plasma and GNOME import those
+     names into the user manager at session start (`dbus-update-
+     activation-environment --systemd`), and the compositor's environ is
+     readable in the session scope. Same state elsewhere: macOS draws
+     CryptoTokenKit's dialog with no display variable (unaffected);
+     Windows is not in this phase. Checked BEFORE `ready`:
      `LockedHint=yes` → `session_locked` (the existing value, as the Mac
      helper's first check today); no such session, or no program →
      `pin_required`. (The Mac helper's reused first check
@@ -471,7 +481,10 @@ or the kill. No `unsafe` (the allow-list stays the four crates).
 **Swift, `macos/proxenos-approval/main.swift`:** `sign --kind yubikey_piv
 <file>` and `enroll --kind yubikey_piv <dir> [--replace] --attestation
 <der>`: `SecItemCopyMatching` with `kSecAttrTokenID` for the slot's key,
-`SecKeyCreateSignature` (the system PIN dialog), the DER → LOW-S r‖s
+`SecKeyCreateSignature` (the system PIN dialog); the Swift enrollment
+reader gains format 2 (today's `readEnrollment`, `main.swift:198-202`,
+requires `blob_hex` and `domain_state_hash_hex` and finishes
+`helper_unavailable` without them — a `yubikey_piv` file has neither); the DER → LOW-S r‖s
 conversion (the same normalization as the Linux helper, decision 1: "the
 helper normalizes regardless"; P7-14 gains a high-S vector arm);
 the same readiness contract, with today's session-lock / no-GUI-session
@@ -562,8 +575,8 @@ moves (the Windows lane is the only instrument for a `cfg(unix)` leak from
 |---|---|---|---|
 | **7.0 the spike** | `spikes/piv-approval/` (Rust + shell, throwaway): G1–G11 on mac-dev + odin-dev, the operator present with the two keys; GO / NO-GO | S–M (OP) | `M7.0.jsonl` (clauses 1 + 2); dated amendments here |
 | **7.1 vocabulary, INERT** | The appends + the flipped pins; format-2 parse and rejections; `Helpers` by kind with `yubikey_piv` resolving to nothing yet; the phone copy + marker + proto comments in ONE PR (after T3) | S–M | P7-1…P7-5; `M7.1.jsonl` (clause 3) |
-| **7.2a helper core** | The crate, the APDU module, `sign`, `enroll`, the deps flagged + `cargo deny`, the CI image; starts only with G3 passed (else the Linux shape returns to the operator) | M–L | P7-6…P7-10; `M7.2a.jsonl` (clause 1: the real enroll + sign on odin-dev) |
-| **7.2b prompts + packaging** | askpass/pinentry discovery, the live-session check, the `notify-send` banner, the no-prompt refusal; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux prompts proceed); the Linux bundle + selfhost shipping | M | P7-11…P7-15; `M7.2b.jsonl` |
+| **7.2a helper core + prompts** | The crate, the APDU module, `sign`, `enroll`, the deps flagged + `cargo deny`, the CI image; askpass/pinentry discovery, the live-session check and the no-prompt refusal (the real enroll + sign need a PIN through the shipped path, so the prompt is 7.2a's); starts only with G3 passed (else the Linux shape returns to the operator); closes only with G10 passed (else P7-13 + P7-10 wait) | L | P7-6…P7-11, P7-13; `M7.2a.jsonl` (clause 1: the real enroll + sign on odin-dev through askpass) |
+| **7.2b banner, Mac mode, packaging** | the `notify-send` banner; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux side proceeds); the Linux bundle + selfhost shipping | M | P7-12, P7-14, P7-15; `M7.2b.jsonl` |
 | **7.3 live (DARK until the review)** | kind → helper in the ask; `log_startup` on `unix`; `[approval].prefer_factor`; the ordered fallback inside one deadline / one permit; fake-helper tests for two kinds and both orderings | M | P7-16…P7-19; `M7.3.jsonl` (clause 3) |
 | **Security review** | Code-complete, Fable, over 7.1–7.3; findings dispositioned; fix commits | — | the ship gate |
 | **7.4 docs** | The ADR 0034 amendment; the invariants delta; the runbook; `changelog.d` fragments | S | P7-20…P7-22 |
@@ -676,17 +689,25 @@ either way.
   proxd on odin's GUI session; which prompter shows a 2,048-byte line in
   full (`maxSheetBytes`). AND what logind reports to that user service
   (`loginctl list-sessions` / `show-session` for the uid: `Type`,
-  `Remote`, `State`, `LockedHint`, `Leader`), what the session leader's
-  `/proc/<pid>/environ` carries (`DISPLAY`, `WAYLAND_DISPLAY`,
-  `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`) versus what the user
-  service inherited, and whether the socket the LEADER names connects,
-  measured in FIVE states: logged in and unlocked; locked; logged out; the
-  lingering user service before any login; and each of those with an SSH
-  session of the same uid open; plus a logout → re-login with the service
-  left running (the stale-socket case). The check in decision 6 is pinned
-  to these readings, not assumed; a state logind cannot distinguish, or a
-  leader environ without the four names, returns the check's shape to the
-  operator (gates 7.2b's P7-13, not the vocabulary).
+  `Remote`, `State`, `LockedHint`, `Leader` and its owner), what
+  `systemctl --user show-environment` carries (`DISPLAY`,
+  `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`) versus
+  what the user service inherited, which session-scope processes expose a
+  readable environ with those names, what `/run/user/<uid>` holds, and
+  whether the socket each resolution step names connects,
+  measured in FIVE states — (1) logged in and unlocked; (2) locked; (3)
+  logged out; (4) the lingering user service before any login; (5) logout
+  → re-login with the service left running (the stale-socket case) — each
+  read twice, with and without an SSH session of the same uid open (ten
+  readings). The check in decision 6 is pinned
+  to these readings, not assumed; a state logind cannot distinguish, or
+  none of the three resolution steps yielding a live socket in state (1),
+  returns the check's shape to the operator: a G10 failure HOLDS P7-13
+  and P7-10 (the real enroll + sign needs the check), so 7.2a's close and
+  `M7.2a` wait, and HOLDS `M7.2b`'s banner arm (P7-12 posts on the address
+  the same resolution finds; the code may proceed, its clause-1 evidence
+  waits); P7-6…P7-9, P7-11, P7-14 and P7-15 proceed; the vocabulary is
+  untouched.
 - **G11 — Windows KSP** (Q4): `NCryptSignHash` ECDSA_P256 over
   a caller digest through the Microsoft Smart Card KSP; the successor
   phase, on mjolnir.
@@ -697,14 +718,18 @@ PLATFORM legs, not the vocabulary, so a one-platform finding never blocks
 the other platform's work (operator ruling 2026-10-12, for parallelism):
 G3 failing returns the Linux shape (pcscd from a user service, the polkit
 rule) to the operator before 7.2a; G9 failing returns the Mac mode to the
-operator before 7.2b; G10 likewise gates 7.2b's P7-13 (the live-session
-check's shape) when logind cannot distinguish the five states.
+operator before 7.2b; G10 failing (logind cannot distinguish the five
+states, or no resolution step finds the display) holds 7.2a's P7-13 AND
+P7-10, so 7.2a cannot close until the operator re-rules the check, and
+holds `M7.2b`'s banner evidence (P7-12 uses the same resolution); the
+other items of both proceed.
 G2/G6/G7/G8 calibrate, they do not gate.
 
 ### Numbered normative items
 
 Each closes with a per-item close-text line (what shipped, the deviation,
-the pinning test proved to discriminate). Numbering follows the milestones.
+the pinning test proved to discriminate). Numbering follows the milestones,
+with one exception: P7-13 moved to 7.2a on 2026-10-12 and keeps its number.
 
 **7.1 — vocabulary, INERT**
 - **P7-1 The appends.** `yubikey_piv`, `pin_touch`, the six failures;
@@ -735,9 +760,11 @@ the pinning test proved to discriminate). Numbering follows the milestones.
   flagged and under `cargo deny`; `libpcsclite-dev` on the CI images; the
   Windows lane compiles the workspace with the crate `cfg`-ed to Linux.
 - **P7-7 `sign`.** The readiness order (§The normative surface's checks
-  1–6 and the prompt-program check, each to its failure string; the
-  live-session check 7 is P7-13's, so a G10 re-ruling never lands in
-  7.2a), `ready`, the request + sheet on stdin, VERIFY, the
+  1–6, each to its failure string; the prompt-program check is P7-11's
+  and the live-session check 7 is P7-13's, both 7.2a items since
+  2026-10-12 — a G10 re-ruling lands on P7-13, and on P7-12's banner
+  evidence, nowhere else), `ready`, the
+  request + sheet on stdin, VERIFY, the
   sign loop, DER → low-S r‖s, `ok <128 hex>`; every exit one line. Tests
   replay recorded APDU exchanges for each failure.
 - **P7-8 `enroll`.** The refusals (firmware, imported key, policy, duplicate
@@ -746,29 +773,40 @@ the pinning test proved to discriminate). Numbering follows the milestones.
 - **P7-9 The APDU module.** SELECT, VERIFY, GENERAL AUTHENTICATE, GET DATA,
   GET METADATA, ATTEST, serial; pure functions over bytes; recorded
   vectors from the spike.
-- **P7-10 The real enroll + sign** on odin-dev (clause 1, `M7.2a`).
+- **P7-10 The real enroll + sign** on odin-dev through askpass at the
+  desktop (clause 1, `M7.2a`; needs P7-11 and P7-13).
 
-**7.2b — prompts, packaging**
+**7.2a, continued — the prompts** (moved from 7.2b on 2026-10-12: the
+real enroll + sign need a PIN through the shipped path)
 - **P7-11 askpass / pinentry discovery** in the stated order; the prompt
   text is the sheet line; no program → `pin_required` before `ready`.
-- **P7-12 The banner.** `notify-send` with the sheet line, on the session
-  leader's D-Bus address (decision 6); failure to post is a WARN, never a
-  refusal.
 - **P7-13 No prompt in reach.** The live-session check before `ready`:
   a prompt binary PRESENT but no active seat-bound graphical session
   (`Type=x11|wayland`, `Remote=no`) or no display socket →
   `pin_required`; such a session with `LockedHint=yes` →
   `session_locked`; nothing spent, the row carries it. The display and
-  D-Bus names come from the session leader's environ (decision 6), never
-  from the helper's inherited environment. Pinned by a test with the
-  binary on PATH and no graphical session (the odin "logged out" arm's
-  shape), one with a locked graphical session, BOTH repeated with an SSH
-  session of the same uid present (seatless, must not count), one where
-  the helper's inherited `DISPLAY`/`WAYLAND_DISPLAY` name a dead socket
-  while the leader's name a live one (must pass), and a fake-helper test
-  for the before-`ready` placement.
-- **P7-14 The Mac mode.** `--kind yubikey_piv` sign and enroll through
-  CryptoTokenKit; the banner per G9; one binary, both kinds.
+  D-Bus names come from decision 6's three-step resolution (user-manager
+  environment → a session-scope process's environ → the session's
+  `Display` / the `wayland-*` sockets), never from the helper's inherited
+  environment. Pinned by a test with the binary on PATH and no graphical
+  session (the odin "logged out" arm's shape), one with a locked
+  graphical session, BOTH repeated with an SSH session of the same uid
+  present (seatless, must not count), one where the helper's inherited
+  `DISPLAY`/`WAYLAND_DISPLAY` name a dead socket while the resolution
+  finds a live one (must pass), one per resolution step with the earlier
+  steps empty, one per step with the earlier steps naming a DEAD socket
+  (must fall through, never refuse — G10's state 5), and a fake-helper
+  test for the before-`ready` placement.
+
+**7.2b — banner, Mac mode, packaging**
+- **P7-12 The banner.** `notify-send` with the sheet line, on the D-Bus
+  address decision 6's display resolution found; none → skipped with a
+  WARN; failure to post is a WARN, never a refusal.
+- **P7-14 The Mac mode.** The Swift format-2 reader (kind-named object,
+  no `blob_hex`); `--kind yubikey_piv` sign and enroll through
+  CryptoTokenKit; low-S with a high-S vector arm; the banner per G9; one
+  binary, both kinds; the `ykman`-vs-`TKSmartCard` attestation choice
+  (Q1-b) is this item's.
 - **P7-15 Packaging.** The Linux bundle and selfhost ship `proxenos-factor`;
   the DMG is byte-identical in its file list; `scripts/check-approval-helper-macos.sh`
   still passes.
@@ -802,8 +840,9 @@ the pinning test proved to discriminate). Numbering follows the milestones.
 - 7.1 and 7.3 → clause 3 (`M7.1`, `M7.3`): discriminating splices on a
   pinned head (`panoptest check integrity-file`; hand-spliced semantic
   mutations through the `discriminate` suite).
-- 7.2a's real enroll + sign → clause 1 (`M7.2a`); 7.2b's prompts on a GUI
-  session → clause 1 (`M7.2b`).
+- 7.2a's real enroll + sign through askpass on odin's desktop → clause 1
+  (`M7.2a`); 7.2b's banner on a GUI session and the Mac-mode sign + enroll
+  through CryptoTokenKit on mac-dev → clause 1 (`M7.2b`).
 - 7.5 → clause 1 (`M7.5`).
 - After close, `piv-live` on odin-dev (serial-pinned, hand-invoked, its own
   panoptest gate) is the re-runnable Linux instrument; a run id in a
@@ -915,16 +954,16 @@ with the operator: the 7.0 hardware day, 7.2a's real enroll, 7.5's legs.
 | Wave | Session (kickoff) | Scope | Model | Why the cut |
 |---|---|---|---|---|
 | 1 | Review (`.claude/kickoff-gortyn-7-review.md`) | The Fable design review of this PRD → the operator's rulings → Codex rounds (the operator's) until CLEAR | Fable; Codex | Before any append |
-| 1 | 7.0 (`kickoff-gortyn-7.0.md`) | The spike on mac-dev + odin-dev, the operator present; GO/NO-GO | Opus 5.5, operator | Hardware decides the vocabulary |
-| 2 | 7.1 (`kickoff-gortyn-7.1.md`) | Vocabulary, inert; the phone commit on top of T3 | Opus 5.5 | Needs GO; T3 is on `main` (`409e9003`) |
-| 3 | 7.2a (`kickoff-gortyn-7.2a.md`) | The helper core | Opus 5.5, high | Needs 7.1's parse and G3 passed (else operator) |
-| 3 | 7.2b (`kickoff-gortyn-7.2b.md`) | Prompts, the Mac mode, packaging | Opus 5.5 | Extends 7.2a's binary; the Mac mode needs G9 passed (else operator; the Linux prompts proceed) |
-| 4 | 7.3 (`kickoff-gortyn-7.3.md`) | Live, dark; the verdict path; `prefer_factor` | Opus 5.5, high | Needs 7.2a + 7.1 |
-| 4 | Security review (`kickoff-gortyn-7-security-review.md`) | Code-complete review of 7.1–7.3; fixes | Fable (review); Opus 5.5 (fixes) | The ship gate |
-| 5 | 7.4 (`kickoff-gortyn-7.4.md`) | Docs: amendment, invariants, runbook | Opus 5.5 | After the review's dispositions |
-| 5 | 7.5 + close (`kickoff-gortyn-7.5.md`) | The legs, `M7.5`, `0.30.0` | Opus 5.5, operator | Push → green → collect → record |
+| 2 | 7.0 (`kickoff-gortyn-7.0.md`) | The spike on mac-dev + odin-dev, the operator present; GO/NO-GO | Opus 5.5, operator | After CLEAR (the header's order); hardware decides the vocabulary |
+| 3 | 7.1 (`kickoff-gortyn-7.1.md`) | Vocabulary, inert; the phone commit on top of T3 | Opus 5.5 | Needs GO; T3 is on `main` (`409e9003`) |
+| 4 | 7.2a (`kickoff-gortyn-7.2a.md`) | The helper core + the Linux prompts | Opus 5.5, high | Needs 7.1's parse and G3 passed (else operator); closes only with G10 passed |
+| 4 | 7.2b (`kickoff-gortyn-7.2b.md`) | The banner, the Mac mode, packaging | Opus 5.5 | Extends 7.2a's binary; the Mac mode needs G9 passed (else operator; the banner and packaging proceed) |
+| 5 | 7.3 (`kickoff-gortyn-7.3.md`) | Live, dark; the verdict path; `prefer_factor` | Opus 5.5, high | Needs 7.2a + 7.1 |
+| 5 | Security review (`kickoff-gortyn-7-security-review.md`) | Code-complete review of 7.1–7.3; fixes | Fable (review); Opus 5.5 (fixes) | The ship gate |
+| 6 | 7.4 (`kickoff-gortyn-7.4.md`) | Docs: amendment, invariants, runbook | Opus 5.5 | After the review's dispositions |
+| 6 | 7.5 + close (`kickoff-gortyn-7.5.md`) | The legs, `M7.5`, `0.30.0` | Opus 5.5, operator | Push → green → collect → record |
 
-~8–9 sessions in 5 waves. The first session that pushes (7.0's sub-PR, or
+~8–9 sessions in 6 waves. The first session that pushes (7.0's sub-PR, or
 the coordinator's branch cut) opens the DRAFT integration PR. Every
 background loop has a deadline or a stop command and is confirmed stopped
 at the session's close.
@@ -1039,7 +1078,8 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
 - **Q1-b — Mac enroll's attestation input.** Default: `ykman piv keys
   attest` output passed in. Conditional by design: G4 decides whether raw
   APDUs through `TKSmartCard` are possible beside CryptoTokenKit; if so,
-  dropping the `ykman` step is 7.2a's kickoff-level choice, not a re-ruling.
+  dropping the `ykman` step is 7.2b's kickoff-level choice (the Mac enroll is
+  P7-14's), not a re-ruling.
 - **Q4, Q5, Q6, Q7, Q8** — the kickoff's defaults (decisions 13, 14, 12, 9, 5).
 - **Q3** — settled by the release-readiness PRD: a wrong Mac PIN spends.
 - **Q13 — factor preference** (raised by a side agent after the PR
@@ -1107,18 +1147,20 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
 
 Re-derived from phase-6's measured over-run (2–3× the bottom-up estimate;
 tests at ~3:1). Bottom-up: 7.1 ~250–400 prod / ~500–800 test; 7.2a
-~500–800 / ~1,200–2,000 (the APDU module and its replays); 7.2b ~200–350 /
-~450–750 (+ Swift ~150–250; the `unlock` session's ~150/~350 removed by
-the Q10 ruling); 7.3 ~250–400 / ~1,000–1,600 (+ `prefer_factor`,
+~620–1,000 / ~1,500–2,500 (the APDU module and its replays; the prompt
+discovery and the live-session check with its ten-reading matrix, moved
+from 7.2b); 7.2b ~80–150 / ~150–250 (+ Swift ~150–250; the `unlock`
+session's ~150/~350 removed by the Q10 ruling); 7.3 ~250–400 / ~1,000–1,600 (+ `prefer_factor`,
 ~50/~100); review fixes
 ~13 %. Bottom-up sum: Rust ~1.25–2.0k production, ~3.25–5.25k test.
-**The figure this PRD carries applies the over-run phase-6 carried for
-itself (`phase-6-touch-approval.md:5010-5012`: 2–3× its bottom-up, tests
-at ~3:1 — the multiplier is phase-6's own, ASSUMED to hold here until the
-7.0 close measures the APDU module) and the ~13 % review share
-(`phase-6-touch-approval.md:5007`, #414): Rust ~2.8–6.8k production and
-~7–18k test, Swift ~300–750, scripts/CI ~100–200, docs ~800–1,200; ~8–9
-sessions in 5 waves** (§Session plan; the session count comes from the
+**The figure this PRD carries applies the multiplier phase-6 carried for
+itself (`phase-6-touch-approval.md:5010-5012`, "phase-5's over-run
+applied": ~1.5–1.7× its bottom-up for production, ~2.3–2.7× for tests —
+ASSUMED to hold here until the 7.0 close measures the APDU module) and
+the ~13 % review share (`phase-6-touch-approval.md:5008`, #414): Rust
+~2.1–3.8k production and ~8–16k test, Swift ~250–450, scripts/CI
+~100–200, docs ~800–1,200; ~8–9 sessions in 6 waves** (§Session plan; the
+session count comes from the
 milestone cuts, not from the line figure), plus the operator's hardware
 day and the 7.5 legs. The 7.0 spike's close re-derives this figure from
 the APDU module's measured size.
