@@ -554,7 +554,11 @@ Expect "could not be found". Then the journald drop-in from B5:
 - **B0a (the separate box):** nothing to do; it goes with the box.
 - **B0b (fsn1):** `/etc/systemd/journald.conf.d/50-retention.conf` is
   production's journal setting by then. Keeping it or removing it is the
-  operator's decision, made with Q1. To remove it: `rm
+  operator's decision, made with Q1. Don't remove it while agora-beta's
+  lines (tester IPs) are still in memory: without it the 7-day limit is
+  gone, and a flush would write them to fsn1's persistent journal. Wait at
+  least 8 days after the `disable --now` above, until `journalctl -u
+  proxenos-agora-beta` prints nothing. Then: `rm
   /etc/systemd/journald.conf.d/50-retention.conf && systemctl restart
   systemd-journald`.
 
@@ -574,14 +578,14 @@ notice's matching row first, so it says what is actually true.
 
 ```
 ! ssh root@<beta relay IP> 'systemd-analyze cat-config systemd/journald.conf | grep -E "^(Storage|MaxRetentionSec|MaxFileSec)="; journalctl --header | grep "File path" | grep -vc "/run/log/journal/"; systemctl is-active rsyslog syslog-ng; cat /etc/logrotate.d/proxenos-agora-beta'
-! ssh root@49.13.74.86 'cat /etc/cron.d/entitlementd-beta-log; journalctl -t entitlementd-beta-log --since "-8 days" --no-pager'
+! ssh root@49.13.74.86 'systemctl is-active cron; cat /etc/cron.d/entitlementd-beta-log; journalctl -t entitlementd-beta-log --since "-8 days" --no-pager; docker inspect --format "{{.Created}}" $(docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q)'
 ```
 
 | The notice's row | The check |
 |---|---|
 | The relay's system log: memory only, about 8 days | `Storage=volatile`, `MaxRetentionSec=7day` and `MaxFileSec=1day` are printed; the file count outside `/run` is `0` (on fsn1, only files that predate agora-beta); both syslog daemons are inactive |
 | The relay's event file: about 8 days | the logrotate stanza is printed |
-| The entitlement service's log: about 7 days | the cron line is printed; no `FAILED` in its journal |
+| The entitlement service's log: about 7 days | `cron` is `active`; the cron line is printed; no `FAILED` in its journal; after the first Monday, a `weekly recreate ok` line and a container `Created` under 7 days old |
 
 On B0b (fsn1), without the B5 drop-in the first row is false. Keeping the
 drop-in on fsn1 is the operator's decision (Q1); without it, change the
