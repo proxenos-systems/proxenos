@@ -2308,10 +2308,11 @@ See also `docs/architecture/sandboxing.md`,
   `-pi-enumerate`, `-exact-github`) and their reseed primitive were REMOVED by operator ruling
   (2026-10-12, release-readiness F3): a reseed targets today's builder, so any later
   widening of the default would reach upgrading installs silently. An install that
-  ran any build from 0.27.1 through 0.29.x already holds today's seeded rows (exact
-  GitHub hosts); only one that never did keeps its older rows, the `*.github.com` glob
-  among them, until it upgrades through 0.29.x or removes and re-registers its seeded
-  recipes.
+  ran any build from 0.27.1 through 0.29.x already holds today's seeded rows. One that
+  never did keeps its older rows: from before 0.20.0 the seeds stay at the container
+  tier, from before 0.23.0 Pi keeps its one pinned model, from before 0.27.1 the rows
+  keep `*.github.com`; only the glob is named at startup (proxd's wildcard WARN). For
+  any of them, upgrade through 0.29.x first, or remove and re-register the seeds.
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
   `recipe_launch` issues the `NetworkPolicy` capability from the stored descriptor field and
   `get_network_policy_for_recipe` (tag 60) returns the same field — they can never diverge.

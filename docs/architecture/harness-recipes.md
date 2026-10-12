@@ -524,10 +524,13 @@ rows to the current builder (`default-recipes-vm-floor.seeded`, byzantion/8.3;
 ruling) because a reseed targets today's builder: any later widening of the
 default (an egress host group made default, say) would reach upgrading installs
 as hosts they never chose. An install
-that ran any build from 0.27.1 through 0.29.x already holds today's seeded rows
-(exact GitHub hosts); only one that never did keeps its older rows, the
-`*.github.com` glob among them, until it upgrades through 0.29.x or removes and
-re-registers its seeded recipes. **Registered copies keep the glob:** a recipe registered before
+that ran any build from 0.27.1 through 0.29.x already holds today's seeded rows.
+One that never did keeps its older rows: from before 0.20.0 the seeded
+`claude-code`, `pi` and `opencode` stay at the container tier instead of the VM
+floor; from before 0.23.0 Pi keeps its one pinned model instead of listing the
+broker's models; from before 0.27.1 the seeded rows keep `*.github.com`. Only
+the glob is named at startup (the WARN below). For any of them, upgrade through
+0.29.x first, or remove and re-register the seeded recipes. **Registered copies keep the glob:** a recipe registered before
 2026-09-24 from the `claude-code` base (`recipe register`, including
 `--interactive`) still allows `*.github.com` until it is removed and registered
 again.

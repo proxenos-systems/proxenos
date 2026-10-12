@@ -244,40 +244,64 @@ pub fn group_presence(policy: &NetworkPolicy) -> Vec<GroupPresence> {
         .collect()
 }
 
-/// The warning for a wildcard (`*.<domain>`) row, or `None` for an exact one:
-/// what the wildcard admits, and the remedy. The ONE text both proxd's
-/// startup WARN and the app's recipe editor show (operator ruling,
-/// 2026-10-12: allowed, never refused, but explained).
+/// What a wildcard (`*.<domain>`) row admits, worded once for both proxd's
+/// startup WARN and the app's recipe editor (operator ruling, 2026-10-12:
+/// allowed, never refused, but explained).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WildcardNote {
+    /// The row as written, `*.<domain>`.
+    pub pattern: String,
+    /// The ports the proxy admits through this row under the policy's
+    /// `allow_http`, ascending: an `http` entry's ports only while it is on.
+    pub ports: Vec<u16>,
+    /// What the wildcard admits, and the remedy.
+    pub text: String,
+}
+
+/// The note for `dest` under its policy's `allow_http`, or `None` for an
+/// exact row.
 ///
-/// It names GitHub's SSH-over-443 endpoint, the one risk measured live (the
-/// `future/0148` close), exactly when this row admits `ssh.github.com:443`
-/// the way the proxy decides it ([`NetworkPolicy::permits`]: an `http` row
-/// only under `allow_http`). So a broader glob (`*.com`) names it too, and a
-/// refused `http` row never does.
-pub fn wildcard_note(dest: &AllowedDestination, allow_http: bool) -> Option<String> {
+/// Every question goes to the egress proxy's own reader,
+/// [`NetworkPolicy::admitting_protocol`], on a policy holding only this row,
+/// so the note follows the proxy rather than a copy of its rules: the ports
+/// are the ones it admits for a name under the wildcard, and the text names
+/// GitHub's SSH-over-443 endpoint, the one risk measured live (the
+/// `future/0148` close), exactly when this row lets `ssh.github.com:443`
+/// through. So a broader glob (`*.com`) names it too, and a refused `http`
+/// row never does.
+pub fn wildcard_note(dest: &AllowedDestination, allow_http: bool) -> Option<WildcardNote> {
     let DnsHostPattern::SubdomainGlob(apex) = &dest.host_pattern else {
         return None;
     };
-    let reaches_ssh_443 = [
-        Protocol::Https,
-        Protocol::Ssh,
-        Protocol::Http,
-        Protocol::Tcp,
-    ]
-    .into_iter()
-    .any(|p| (p != Protocol::Http || allow_http) && dest.admits("ssh.github.com", 443, p));
-    let known_risk = if reaches_ssh_443 {
+    let only = NetworkPolicy::new(vec![dest.clone()], allow_http, false, None)
+        .expect("a one-row policy is valid");
+    // Any name under the wildcard reads the same through this one row.
+    let under = format!("x.{apex}");
+    let declared: std::collections::BTreeSet<u16> = dest
+        .protocols
+        .iter()
+        .flat_map(|p| dest.effective_ports(*p))
+        .collect();
+    let ports = declared
+        .into_iter()
+        .filter(|port| only.admitting_protocol(&under, *port).is_some())
+        .collect();
+    let known_risk = if only.admitting_protocol("ssh.github.com", 443).is_some() {
         " This includes ssh.github.com:443, GitHub's SSH-over-443 endpoint: git over SSH \
          from the sandbox without a declared SSH grant."
     } else {
         ""
     };
-    Some(format!(
-        "`*.{apex}` admits every name under {apex}, including hosts this recipe was never \
-         meant to reach, and anything served there can carry data into or out of the \
-         sandbox.{known_risk} Proxenos still allows it. To narrow it, replace the row with \
-         the exact hosts the harness uses, or pick an egress group in the app's recipe \
-         editor. For a seeded recipe, remove it and register it again to get the current \
-         default."
-    ))
+    Some(WildcardNote {
+        pattern: format!("*.{apex}"),
+        ports,
+        text: format!(
+            "`*.{apex}` admits every name under {apex}, including hosts this recipe was never \
+             meant to reach, and anything served there can carry data into or out of the \
+             sandbox.{known_risk} Proxenos still allows it. To narrow it, replace the row with \
+             the exact hosts the harness uses, or pick an egress group in the app's recipe \
+             editor. For a seeded recipe, remove it and register it again to get the current \
+             default."
+        ),
+    })
 }

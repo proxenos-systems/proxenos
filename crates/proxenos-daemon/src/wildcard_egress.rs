@@ -9,45 +9,50 @@
 //! still allows it (operator ruling, release-readiness F3); this line is the
 //! signal that names what the wildcard admits and how to narrow it.
 
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
-use proxenos_capabilities::{DnsHostPattern, Protocol, wildcard_note};
+use proxenos_capabilities::wildcard_note;
 use proxenos_recipes::HarnessRecipe;
+use proxenos_types::RecipeId;
 
-/// One WARN per wildcard row of every recipe given, every call. The text is
-/// [`wildcard_note`], the same the app's recipe editor shows.
-pub(crate) fn warn_wildcard_egress(recipes: &[HarnessRecipe]) {
+/// One WARN per wildcard row of every recipe given, every call; `enabled`
+/// holds the ids of the enabled ones. A disabled recipe warns too, worded as
+/// what it would allow: it can be re-enabled without registering again. The
+/// pattern, ports and text are [`wildcard_note`]'s, the same the app's recipe
+/// editor shows.
+pub(crate) fn warn_wildcard_egress(recipes: &[HarnessRecipe], enabled: &HashSet<RecipeId>) {
     for recipe in recipes {
         for d in &recipe.network_policy.allowed_destinations {
-            let DnsHostPattern::SubdomainGlob(apex) = &d.host_pattern else {
-                continue;
-            };
             let Some(note) = wildcard_note(d, recipe.network_policy.allow_http) else {
                 continue;
             };
-            let ports: BTreeSet<u16> = [
-                Protocol::Https,
-                Protocol::Ssh,
-                Protocol::Http,
-                Protocol::Tcp,
-            ]
-            .into_iter()
-            .filter(|p| d.protocols.contains(p))
-            .flat_map(|p| d.effective_ports(p))
-            .collect();
-            let port_list = ports
-                .iter()
-                .map(u16::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
-            tracing::warn!(
-                recipe = %recipe.name,
-                recipe_id = %recipe.id.0,
-                host = %format!("*.{apex}"),
-                ports = %port_list,
-                "recipe `{}` allows egress to `*.{apex}` (ports {port_list}). {note}",
-                recipe.name,
-            );
+            let ports = if note.ports.is_empty() {
+                "no port while plain HTTP is off".to_string()
+            } else {
+                let list: Vec<String> = note.ports.iter().map(u16::to_string).collect();
+                format!("ports {}", list.join(", "))
+            };
+            let (pattern, text) = (&note.pattern, &note.text);
+            if enabled.contains(&recipe.id) {
+                tracing::warn!(
+                    recipe = %recipe.name,
+                    recipe_id = %recipe.id.0,
+                    host = %pattern,
+                    ports = %ports,
+                    "recipe `{}` allows egress to `{pattern}` ({ports}). {text}",
+                    recipe.name,
+                );
+            } else {
+                tracing::warn!(
+                    recipe = %recipe.name,
+                    recipe_id = %recipe.id.0,
+                    host = %pattern,
+                    ports = %ports,
+                    "recipe `{}` (disabled) would allow egress to `{pattern}` ({ports}) if \
+                     re-enabled. {text}",
+                    recipe.name,
+                );
+            }
         }
     }
 }
@@ -56,7 +61,7 @@ pub(crate) fn warn_wildcard_egress(recipes: &[HarnessRecipe]) {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use proxenos_capabilities::{AllowedDestination, NetworkPolicy};
+    use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
     use tracing_subscriber::layer::SubscriberExt;
 
     use super::*;
@@ -106,10 +111,19 @@ mod tests {
     }
 
     fn warnings(recipe: &HarnessRecipe) -> Vec<String> {
+        warnings_as(recipe, true)
+    }
+
+    fn warnings_as(recipe: &HarnessRecipe, is_enabled: bool) -> Vec<String> {
+        let enabled: HashSet<RecipeId> = if is_enabled {
+            HashSet::from([recipe.id])
+        } else {
+            HashSet::new()
+        };
         let events = Arc::new(Mutex::new(Vec::new()));
         let subscriber = tracing_subscriber::registry().with(Capture(events.clone()));
         tracing::subscriber::with_default(subscriber, || {
-            warn_wildcard_egress(std::slice::from_ref(recipe))
+            warn_wildcard_egress(std::slice::from_ref(recipe), &enabled)
         });
         let events = events.lock().unwrap();
         events
@@ -166,6 +180,43 @@ mod tests {
         let got = warnings(&recipe);
         assert_eq!(got.len(), 1, "{got:?}");
         assert!(!got[0].contains("ssh.github.com"), "{}", got[0]);
+    }
+
+    /// The ports listed are the ones the proxy admits: an `http` entry's
+    /// only while allow_http is on.
+    #[test]
+    fn the_ports_are_the_ones_the_proxy_admits() {
+        let row = AllowedDestination::new(
+            DnsHostPattern::parse("*.example.com").unwrap(),
+            vec![],
+            vec![Protocol::Https, Protocol::Http],
+        )
+        .unwrap();
+        let mut recipe = recipe_with(&["*.example.com"]);
+        for (allow_http, want) in [(false, "(ports 443)"), (true, "(ports 80, 443)")] {
+            recipe.network_policy =
+                NetworkPolicy::new(vec![row.clone()], allow_http, false, None).unwrap();
+            let got = warnings(&recipe);
+            assert_eq!(got.len(), 1, "{got:?}");
+            assert!(got[0].contains(want), "allow_http {allow_http}: {}", got[0]);
+        }
+    }
+
+    /// A disabled recipe still warns, as what it would allow once re-enabled.
+    #[test]
+    fn a_disabled_recipe_warns_as_what_it_would_allow() {
+        let recipe = recipe_with(&["*.github.com"]);
+        let got = warnings_as(&recipe, false);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(
+            got[0].contains(
+                "(disabled) would allow egress to `*.github.com` (ports 443) if re-enabled"
+            ),
+            "{}",
+            got[0]
+        );
+        let enabled = warnings_as(&recipe, true);
+        assert!(!enabled[0].contains("disabled"), "{}", enabled[0]);
     }
 
     #[test]

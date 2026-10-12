@@ -72,6 +72,10 @@
   /** The rows `editPresence` describes (JSON), so a known state is not
    * re-read. Plain variable: it gates the effect, never renders. */
   let presenceKey = "";
+  /** The last re-read failed: the groups are shown stale, and the read is
+   * retried (`presenceRetry` ticks) until one succeeds or the rows change. */
+  let presenceFailed = $state(false);
+  let presenceRetry = $state(0);
   /** Per row, the wildcard warning from the app core (the text proxd's
    * startup WARN logs), and the rows (JSON) it was read for. */
   let editNotes: (string | null)[] = $state([]);
@@ -303,6 +307,7 @@
     editNotes = [];
     notesKey = "";
     openNote = null;
+    presenceFailed = false;
     entrypointText = editing.entrypoint.join(" ");
     setupText = editing.setup_command?.join(" ") ?? "";
     dialogError = null;
@@ -497,8 +502,11 @@
   // Hand edits to the rows re-read presence once typing pauses, not per
   // keystroke. Rows whose presence is already known (just opened, or just
   // returned by a group click) are not re-read.
+  // A failed read is never silent: the groups show stale and the read is
+  // retried every 2 s (or at the next edit) until it succeeds.
   $effect(() => {
     if (!editing) return;
+    void presenceRetry;
     const dests = $state.snapshot(
       editing.allowed_destinations,
     ) as AllowedDestinationView[];
@@ -506,6 +514,7 @@
     const key = draftKey(dests, allowHttp);
     if (key === presenceKey) return;
     let stale = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const t = setTimeout(() => {
       egressGroupPresence(dests, allowHttp)
         .then((p) => {
@@ -514,13 +523,20 @@
             editNotes = p.wildcard_notes;
             notesKey = key;
             presenceKey = key;
+            presenceFailed = false;
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!stale) {
+            presenceFailed = true;
+            retry = setTimeout(() => presenceRetry++, 2000);
+          }
+        });
     }, 300);
     return () => {
       stale = true;
       clearTimeout(t);
+      clearTimeout(retry);
     };
   });
 
@@ -1159,7 +1175,12 @@
       missing; click a dark group to remove its hosts. The recipe saves the
       hosts, never the group.
     </p>
-    <div class="egress-groups">
+    <!-- no-CLS: the stale line is ALWAYS rendered, hidden while fresh. -->
+    <p class="hint tight stale-note" class:invisible={!presenceFailed}>
+      Couldn't re-read the groups for the hosts below; retrying. The bars
+      may be out of date.
+    </p>
+    <div class="egress-groups" class:stale={presenceFailed}>
       {#each groups as g (g.id)}
         {@const c = groupCount(editPresence, g)}
         {@const full = c.full}
@@ -1628,6 +1649,14 @@
 
   .invisible {
     visibility: hidden;
+  }
+
+  .stale-note {
+    color: var(--warn);
+  }
+
+  .egress-groups.stale {
+    opacity: 0.45;
   }
 
   .egress-row {

@@ -119,5 +119,7 @@ silently. What replaced the guarantee:
 - **Existing stored rows** are no longer flipped by any binary. An install
   that ran any build from 0.27.1 through 0.29.x already holds the exact hosts;
   only one that never did keeps the glob on its seeded rows, until it upgrades
-  through 0.29.x or removes and re-registers them (CHANGELOG). Whether a startup WARN
-  should name such a row is with the operator.
+  through 0.29.x or removes and re-registers them (CHANGELOG, which also names
+  the older container-tier and pinned-Pi rows such an install keeps). proxd
+  names every stored wildcard row in a startup WARN, and the recipe editor
+  shows the same text on the row (operator ruling, 2026-10-12).

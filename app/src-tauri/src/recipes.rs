@@ -1000,44 +1000,89 @@ fn with_group_added(
     Ok(out)
 }
 
+/// Whether `dest` is one of the rows a click on a full `group` removes: an
+/// exact row for one of its own hosts, plain HTTPS on 443.
+fn is_plain_row_of(dest: &AllowedDestination, group: EgressGroup) -> bool {
+    let own = matches!(&dest.host_pattern,
+        DnsHostPattern::Exact(h) if group.hosts().contains(&h.as_str()));
+    let plain_https =
+        dest.protocols == [Protocol::Https] && (dest.ports.is_empty() || dest.ports == [443]);
+    own && plain_https
+}
+
+/// Refused while a group that requires `group`, at any depth (the closure
+/// `full` and the add path use), still has a host the proxy admits under the
+/// draft's real `allow_http`: its downloads still need the group, whether
+/// they ride its own rows, a glob or an `http` row. The refusal names what
+/// to edit: a row that is not one of the requirer's own plain rows (a click
+/// on the requirer would never remove it), else the requirer and its `n/m`.
+fn refuse_while_required(
+    destinations: &[AllowedDestinationView],
+    allow_http: bool,
+    group: EgressGroup,
+) -> Result<(), AppError> {
+    let Some(real) = draft_policy(destinations, allow_http) else {
+        return Ok(());
+    };
+    for requirer in EgressGroup::ALL
+        .into_iter()
+        .filter(|g| *g != group && g.with_requirements().contains(&group))
+    {
+        let reached: Vec<&str> = requirer
+            .hosts()
+            .iter()
+            .copied()
+            .filter(|h| reaches_443(&real, h))
+            .collect();
+        if reached.is_empty() {
+            continue;
+        }
+        let other_row = destinations.iter().find(|d| {
+            destination_from_view(d).is_ok_and(|dest| {
+                !is_plain_row_of(&dest, requirer)
+                    && NetworkPolicy::new(vec![dest], allow_http, false, None)
+                        .is_ok_and(|one| reached.iter().any(|h| reaches_443(&one, h)))
+            })
+        });
+        return Err(bad(match other_row {
+            Some(row) => format!(
+                "{} is required by {}, which is still reached through `{}`; edit that row \
+                 first",
+                group.label(),
+                requirer.label(),
+                row.pattern.trim()
+            ),
+            None => format!(
+                "{} is required by {}, which still has {}/{} hosts; remove that group's rows \
+                 first",
+                group.label(),
+                requirer.label(),
+                reached.len(),
+                requirer.hosts().len()
+            ),
+        }));
+    }
+    Ok(())
+}
+
 /// `destinations` without the plain HTTPS:443 rows for `group`'s own hosts.
 /// Rows with other ports or protocols for the same host stay (an SSH row for
 /// `github.com` is not the GitHub group's). Refused while a group that
-/// requires this one has any of its hosts in the draft (partial counts: its
-/// downloads still need the group), or while another row would still let one
-/// of its hosts through the proxy (under the draft's real `allow_http`).
+/// requires this one is still reached ([`refuse_while_required`]), or while
+/// another row would still let one of its hosts through the proxy (under the
+/// draft's real `allow_http`).
 fn with_group_removed(
     destinations: &[AllowedDestinationView],
-    counts: &[GroupPresence],
     allow_http: bool,
     group: EgressGroup,
 ) -> Result<Vec<AllowedDestinationView>, AppError> {
-    if let Some(requirer) = counts
-        .iter()
-        .find(|p| p.group.requires().contains(&group) && p.included > 0)
-    {
-        return Err(bad(format!(
-            "{} is required by {}, which still has {}/{} hosts; remove that group's \
-             rows first",
-            group.label(),
-            requirer.group.label(),
-            requirer.included,
-            requirer.total
-        )));
-    }
+    refuse_while_required(destinations, allow_http, group)?;
     let out: Vec<_> = destinations
         .iter()
         .filter(|d| {
             // Read the row as the proxy does (parsed, so `PyPI.org.` is
             // `pypi.org`), the same normalization presence counted it under.
-            let Ok(dest) = destination_from_view(d) else {
-                return true;
-            };
-            let own = matches!(&dest.host_pattern,
-                DnsHostPattern::Exact(h) if group.hosts().contains(&h.as_str()));
-            let plain_https = dest.protocols == [Protocol::Https]
-                && (dest.ports.is_empty() || dest.ports == [443]);
-            !(own && plain_https)
+            destination_from_view(d).map_or(true, |dest| !is_plain_row_of(&dest, group))
         })
         .cloned()
         .collect();
@@ -1088,6 +1133,7 @@ fn wildcard_notes_of(
             destination_from_view(d)
                 .ok()
                 .and_then(|dest| wildcard_note(&dest, allow_http))
+                .map(|note| note.text)
         })
         .collect()
 }
@@ -1121,7 +1167,7 @@ fn toggled(
     let policy = picker_policy(destinations);
     let counts = counts_of(policy.as_ref());
     let next = if is_full(&counts, group) {
-        with_group_removed(destinations, &counts, allow_http, group)?
+        with_group_removed(destinations, allow_http, group)?
     } else {
         with_group_added(destinations, policy.as_ref(), group)?
     };
@@ -1168,8 +1214,7 @@ mod tests {
         allow_http: bool,
         id: &str,
     ) -> Result<Vec<AllowedDestinationView>, AppError> {
-        let counts = counts_of(picker_policy(dests).as_ref());
-        with_group_removed(dests, &counts, allow_http, group_from_id(id)?)
+        with_group_removed(dests, allow_http, group_from_id(id)?)
     }
 
     fn patterns(dests: &[AllowedDestinationView]) -> Vec<String> {
@@ -1524,6 +1569,41 @@ mod tests {
         );
     }
 
+    /// A requirer the proxy reaches only through an `http` row on 443 (under
+    /// the draft's real `allow_http`) still needs its requirement, and the
+    /// refusal names that row: a click on the requirer would never remove it.
+    #[test]
+    fn a_requirer_reached_only_over_http_blocks_removal_and_names_the_row() {
+        let http_codeload = AllowedDestinationView {
+            pattern: "codeload.github.com".into(),
+            ports: vec![443],
+            protocols: vec!["http".into()],
+        };
+        let dests = vec![https_443_row("github.com"), http_codeload];
+        let msg = format!("{:?}", toggled(&dests, true, "github").unwrap_err());
+        assert!(
+            msg.contains("required by GitHub downloads")
+                && msg.contains("still reached through `codeload.github.com`"),
+            "{msg}"
+        );
+        // With allow_http off the proxy refuses that row: nothing needs GitHub.
+        let removed = toggled(&dests, false, "github").unwrap();
+        assert_eq!(patterns(&removed.destinations), ["codeload.github.com"]);
+    }
+
+    /// A requirer reached through a glob names the glob, never "remove that
+    /// group's rows" (its own rows are not what keeps it).
+    #[test]
+    fn a_requirer_reached_through_a_glob_names_the_glob() {
+        let dests = vec![https_443_row("github.com"), https_443_row("*.github.com")];
+        let msg = format!("{:?}", toggled(&dests, false, "github").unwrap_err());
+        assert!(
+            msg.contains("required by GitHub downloads")
+                && msg.contains("still reached through `*.github.com`; edit that row first"),
+            "{msg}"
+        );
+    }
+
     /// A host reachable only through an `http` row on 443 is missing to an
     /// add: the group must survive `allow_http` being turned off.
     #[test]
@@ -1604,7 +1684,7 @@ mod tests {
                 .network_policy
                 .allowed_destinations
                 .iter()
-                .map(|d| wildcard_note(d, allow_http))
+                .map(|d| wildcard_note(d, allow_http).map(|n| n.text))
                 .collect();
             assert_eq!(editor.wildcard_notes, daemon, "allow_http = {allow_http}");
             let github = editor.wildcard_notes[0].as_deref().unwrap();

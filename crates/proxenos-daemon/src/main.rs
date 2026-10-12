@@ -1273,8 +1273,15 @@ async fn main() -> anyhow::Result<()> {
     // later widening of the default would reach upgrading installs silently.
     // So a stored wildcard row stays until someone narrows it: name it on
     // every start (allowed, never refused).
-    match proxenos_recipes::RecipeRegistry::list_recipes(&recipe_registry_concrete, true).await {
-        Ok(recipes) => wildcard_egress::warn_wildcard_egress(&recipes),
+    // Disabled recipes too: one can be re-enabled without registering again.
+    let all = proxenos_recipes::RecipeRegistry::list_recipes(&recipe_registry_concrete, true).await;
+    let enabled =
+        proxenos_recipes::RecipeRegistry::list_recipes(&recipe_registry_concrete, false).await;
+    match all.and_then(|all| Ok((all, enabled?))) {
+        Ok((all, enabled)) => {
+            let enabled: std::collections::HashSet<_> = enabled.iter().map(|r| r.id).collect();
+            wildcard_egress::warn_wildcard_egress(&all, &enabled);
+        }
         Err(e) => tracing::warn!(
             error = %e,
             "could not read the stored recipes to check them for wildcard egress hosts; \
