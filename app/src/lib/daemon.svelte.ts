@@ -89,13 +89,22 @@ let listening = false;
  * with a broken pipe — without each pane calling `refresh()` itself.
  * Idempotent; called once from the shell. */
 export async function initDaemonEvents(): Promise<void> {
+  // Claimed before the await so two concurrent calls install one listener;
+  // released on failure so the next call can try again.
   if (listening) return;
   listening = true;
-  await listen<string>(SESSION_DROPPED_EVENT, (e) => {
-    // Only the session that died: a reconnect that already replaced it
-    // must not be flipped back to disconnected by a late event.
-    if (daemon.status.session_id !== e.payload) return;
-    daemon.status = DISCONNECTED;
-    daemon.capabilities = [];
-  });
+  try {
+    await listen<string>(SESSION_DROPPED_EVENT, (e) => {
+      // Only the session that died: a reconnect that already replaced it
+      // must not be flipped back to disconnected by a late event.
+      if (daemon.status.session_id !== e.payload) return;
+      daemon.status = DISCONNECTED;
+      daemon.capabilities = [];
+    });
+  } catch (e) {
+    listening = false;
+    // The shell calls this with `void`, so a rejection would vanish: without
+    // the listener a dead session again reads "connected" until a Refresh.
+    console.error(`could not listen for ${SESSION_DROPPED_EVENT}:`, e);
+  }
 }

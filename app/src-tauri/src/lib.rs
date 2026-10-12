@@ -66,21 +66,40 @@ mod systemd;
 #[cfg(all(feature = "desktop", target_os = "linux"))]
 use systemd as daemon_lifecycle;
 
+/// The app's own diagnostics (`run` passes WARN and above unless `RUST_LOG`
+/// says otherwise): plain text with no ANSI colour codes — stderr is read from a
+/// file (`tools/selfhost`'s `app.out.log`), not a terminal. A Finder-launched
+/// bundle's stderr reaches no file (future/0224). The tests log through this
+/// same builder, so what they assert is the line the app writes.
+#[cfg(feature = "desktop")]
+pub(crate) fn log_subscriber<W>(
+    writer: W,
+    filter: tracing_subscriber::EnvFilter,
+) -> impl tracing::Subscriber + Send + Sync
+where
+    W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
+{
+    tracing_subscriber::fmt()
+        .with_writer(writer)
+        .with_ansi(false)
+        .with_env_filter(filter)
+        .finish()
+}
+
 /// Build and run the Tauri app. Behind the `desktop` feature (macOS + Linux as
 /// of v1.0/10.2) — a no-feature build compiles only the cross-platform `types`
 /// half so the webkit2gtk-less `--workspace` gate stays green.
 #[cfg(feature = "desktop")]
 pub fn run() {
-    // The app's own diagnostics: WARN and above to stderr unless RUST_LOG
-    // says otherwise. stderr reaches a file only when a launcher captures it
-    // (`tools/selfhost`'s `app.out.log`); a Finder-launched bundle's does not
-    // (future/0224).
-    let _ = tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
-        )
-        .try_init();
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into());
+    // `try_init`, not `set_global_default`: it also bridges the `log` crate
+    // (tracing-subscriber's default `tracing-log` feature), so Tauri's and
+    // the plugins' own `log::warn!`s reach the same stderr.
+    let _ = tracing_subscriber::util::SubscriberInitExt::try_init(log_subscriber(
+        std::io::stderr,
+        filter,
+    ));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

@@ -48,7 +48,8 @@ pub(crate) struct DaemonSession {
     /// test-client's per-call discovery, cached for the session's
     /// lifetime — session-bound caps live exactly as long as we do).
     cap_cache: HashMap<String, String>,
-    /// Set by `round_trip` (to the error's text) when the CONNECTION failed —
+    /// Set by `round_trip` (to the FIRST such error's text — the cause, not a
+    /// later echo of it) when the CONNECTION failed —
     /// a send error, a read error, or the daemon closing it — never for a
     /// protocol oddity or a wire error code, which leave a live session
     /// usable. A session with this set is dropped (and the drop logged) when
@@ -108,14 +109,7 @@ impl DerefMut for SessionSlot<'_> {
 
 impl Drop for SessionSlot<'_> {
     fn drop(&mut self) {
-        if !self
-            .slot
-            .as_ref()
-            .is_some_and(|s| s.transport_failure.is_some())
-        {
-            return;
-        }
-        let Some(dead) = self.slot.take() else {
+        let Some(dead) = self.slot.take_if(|s| s.transport_failure.is_some()) else {
             return;
         };
         // The app's own record of the drop (future/0197 option 3): the
@@ -172,7 +166,8 @@ impl DaemonSession {
             let message = format!("send to daemon: {e}");
             // A frame the codec refuses to encode never reached the wire.
             if !matches!(e, IpcError::Encode(_) | IpcError::FrameTooLarge { .. }) {
-                self.transport_failure = Some(message.clone());
+                self.transport_failure
+                    .get_or_insert_with(|| message.clone());
             }
             return Err(AppError::local("io", message));
         }
@@ -180,7 +175,7 @@ impl DaemonSession {
             Ok(Some(resp)) => resp,
             Ok(None) => {
                 let message = "daemon closed the connection";
-                self.transport_failure = Some(message.into());
+                self.transport_failure.get_or_insert_with(|| message.into());
                 return Err(AppError::local("io", message));
             }
             Err(e) => {
@@ -191,11 +186,23 @@ impl DaemonSession {
                 // is not: the codec refuses its length prefix without
                 // consuming the body and ends the stream.
                 if !matches!(e, IpcError::Decode(_)) {
-                    self.transport_failure = Some(message.clone());
+                    self.transport_failure
+                        .get_or_insert_with(|| message.clone());
                 }
                 return Err(AppError::local("io", message));
             }
         };
+        // The daemon's shutdown notice: a server-initiated frame
+        // (request_id 0) carrying `unavailable`, after which it closes this
+        // session and the connection. The request it answers instead of is
+        // lost, and so is the session — transport death, not a refusal.
+        if let Some(proto::server_frame::Body::Error(e)) = &resp.body
+            && resp.request_id == 0
+            && e.code == "unavailable"
+        {
+            self.transport_failure
+                .get_or_insert_with(|| format!("daemon shut down: {}", e.message));
+        }
         match resp.body {
             Some(proto::server_frame::Body::Error(e)) => Err(AppError {
                 code: e.code,
@@ -379,8 +386,11 @@ pub async fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<Daemo
 ///
 /// A ping that finds the CONNECTION dead reports disconnected and leaves the
 /// drop (and its WARN and event) to the slot guard, like every other
-/// command. A ping a live daemon answers oddly is an error, and the session
-/// stays.
+/// command. A ping a live daemon answers oddly (a wire error, an odd frame)
+/// reports CONNECTED, with a WARN: the session stays in the slot, so the
+/// frontend must keep showing it — an error here would read as disconnected
+/// there (`transition`'s catch) and clear the jobs list while the job
+/// watchers keep polling the kept session.
 async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
     let mut slot = state.lock().await;
     let Some(session) = slot.as_mut() else {
@@ -392,7 +402,14 @@ async fn status_of(state: &DaemonState) -> Result<DaemonStatus, AppError> {
     {
         Ok(_) => Ok(session.status()),
         Err(_) if session.transport_failure.is_some() => Ok(DaemonStatus::disconnected()),
-        Err(e) => Err(e),
+        Err(e) => {
+            tracing::warn!(
+                code = %e.code,
+                error = %e.message,
+                "daemon answered the status ping oddly; keeping the session"
+            );
+            Ok(session.status())
+        }
     }
 }
 
@@ -706,21 +723,25 @@ mod tests {
         }
     }
 
-    /// future/0197 option 3: the drop leaves exactly one WARN naming the
-    /// socket — and a session kept alive by a protocol oddity leaves none.
-    /// (`tokio::test` is current-thread, so the thread-local default
-    /// subscriber covers every await.)
-    #[tokio::test]
-    async fn dropping_a_dead_session_logs_one_warn() {
+    /// Route this thread's WARNs through the app's own subscriber
+    /// (`crate::log_subscriber`, the one `run` installs) into a buffer.
+    /// `tokio::test` is current-thread, so the thread-local default covers
+    /// every await; hold the guard for the test's length.
+    fn capture_warns() -> (Captured, tracing::subscriber::DefaultGuard) {
         let out = Captured::default();
         let writer = out.clone();
-        let _default = tracing::subscriber::set_default(
-            tracing_subscriber::fmt()
-                .with_writer(move || writer.clone())
-                .with_max_level(tracing::Level::WARN)
-                .with_ansi(false)
-                .finish(),
-        );
+        let guard = tracing::subscriber::set_default(crate::log_subscriber(
+            move || writer.clone(),
+            tracing_subscriber::EnvFilter::new("warn"),
+        ));
+        (out, guard)
+    }
+
+    /// future/0197 option 3: the drop leaves exactly one WARN naming the
+    /// socket — and a session kept alive by a protocol oddity leaves none.
+    #[tokio::test]
+    async fn dropping_a_dead_session_logs_one_warn() {
+        let (out, _default) = capture_warns();
 
         let home = tempfile::tempdir().unwrap();
         let state = DaemonState::default();
@@ -749,15 +770,7 @@ mod tests {
     /// live) — the ping no longer clears the slot behind the guard's back.
     #[tokio::test]
     async fn a_status_ping_to_a_dead_daemon_drops_through_the_guard() {
-        let out = Captured::default();
-        let writer = out.clone();
-        let _default = tracing::subscriber::set_default(
-            tracing_subscriber::fmt()
-                .with_writer(move || writer.clone())
-                .with_max_level(tracing::Level::WARN)
-                .with_ansi(false)
-                .finish(),
-        );
+        let (out, _default) = capture_warns();
         let home = tempfile::tempdir().unwrap();
         let state = DaemonState::default();
         *state.lock().await = Some(live_session_stub(home.path(), "dead-session").await);
@@ -773,18 +786,111 @@ mod tests {
         );
     }
 
-    /// ...and a ping a live daemon answers oddly is an error, not a drop.
+    /// ...and a ping a live daemon answers oddly keeps the session AND reports
+    /// it connected. An error here would read as disconnected in the
+    /// frontend (`transition`'s catch clears the jobs list) while the slot
+    /// kept the session and its job watchers kept polling it.
     #[tokio::test]
     async fn a_status_ping_answered_oddly_keeps_the_live_session() {
+        let (out, _default) = capture_warns();
         let home = tempfile::tempdir().unwrap();
         let state = DaemonState::default();
         *state.lock().await = Some(answering_stub(home.path(), "live-session", None).await);
 
-        let err = status_of(&state).await.unwrap_err();
-        assert_eq!(err.message, "empty server frame");
+        let status = status_of(&state)
+            .await
+            .expect("an odd answer from a live daemon is not a failed status read");
+        assert!(
+            status.connected,
+            "the frontend must keep showing the kept session"
+        );
+        assert_eq!(status.session_id.as_deref(), Some("live-session"));
         assert_eq!(
             state.lock().await.as_ref().map(|s| s.session_id.as_str()),
             Some("live-session"),
+        );
+        assert!(
+            out.text().contains("daemon answered the status ping oddly"),
+            "{}",
+            out.text()
+        );
+    }
+
+    /// The WARN names the FIRST transport error of a hold — the cause — not a
+    /// later echo of it: a peer that reads one request and closes fails the
+    /// first round trip on the close and the second on a broken pipe.
+    #[tokio::test]
+    async fn the_drop_names_the_first_transport_error() {
+        let (out, _default) = capture_warns();
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("stub.sock");
+        let listener =
+            proxenos_ipc::Listener::bind(socket.clone(), home.path().join("socket-path"))
+                .await
+                .unwrap();
+        let (closed_tx, closed_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (_peer, mut conn) = listener.accept().await.unwrap();
+            let _ = conn.recv::<proto::ClientFrame>().await;
+            drop(conn);
+            let _ = closed_tx.send(());
+        });
+        let conn = Connection::connect(&socket).await.unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(DaemonSession::over_stub(
+            conn,
+            "closing",
+            socket,
+            home.path().to_path_buf(),
+        ));
+
+        {
+            let mut slot = state.lock().await;
+            let session = slot.as_mut().unwrap();
+            let first = session
+                .round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}))
+                .await
+                .unwrap_err();
+            assert_eq!(first.message, "daemon closed the connection");
+            closed_rx.await.unwrap();
+            let second = session
+                .round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}))
+                .await
+                .unwrap_err();
+            assert_ne!(
+                second.message, first.message,
+                "the test needs two distinct errors"
+            );
+        }
+
+        let text = out.text();
+        assert_eq!(text.matches("daemon connection lost").count(), 1, "{text}");
+        assert!(
+            text.contains(r#"error="daemon closed the connection""#),
+            "the WARN names the first error: {text}"
+        );
+    }
+
+    /// The production subscriber writes plain text — no ANSI escapes in a
+    /// redirected stderr — and the line reads exactly as future/0197's
+    /// Resolution quotes it.
+    #[tokio::test]
+    async fn the_app_log_line_is_plain_text() {
+        let (out, _default) = capture_warns();
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(live_session_stub(home.path(), "dead-session").await);
+        ping(&state).await;
+        drop(state.lock().await);
+
+        let text = out.text();
+        assert!(!text.contains('\x1b'), "no ANSI escapes: {text:?}");
+        assert!(
+            text.contains(
+                " WARN proxenos_app::daemon: daemon connection lost; dropping the session \
+                 (Connect opens a new one) socket="
+            ),
+            "{text}"
         );
     }
 
@@ -816,6 +922,48 @@ mod tests {
 
         let err = ping(&state).await;
         assert!(err.message.contains("frame too large"), "{}", err.message);
+        assert!(state.lock().await.is_none());
+    }
+
+    /// proxd's shutdown notice (request_id 0, `unavailable`, then the session
+    /// and the connection close) is transport death even though it arrives
+    /// as a wire error: the status ping reads disconnected and the session
+    /// drops, instead of a transient "connected" over a closed session.
+    #[tokio::test]
+    async fn the_daemons_shutdown_notice_drops_the_session() {
+        let home = tempfile::tempdir().unwrap();
+        let socket = home.path().join("stub.sock");
+        let listener =
+            proxenos_ipc::Listener::bind(socket.clone(), home.path().join("socket-path"))
+                .await
+                .unwrap();
+        tokio::spawn(async move {
+            let (_peer, mut conn) = listener.accept().await.unwrap();
+            let _ = conn.recv::<proto::ClientFrame>().await;
+            let _ = conn
+                .send(&proto::ServerFrame {
+                    request_id: 0,
+                    body: Some(proto::server_frame::Body::Error(proto::Error {
+                        code: "unavailable".into(),
+                        message: "daemon shutting down".into(),
+                    })),
+                })
+                .await;
+            // Hold the connection open: the notice alone must decide.
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            drop(conn);
+        });
+        let conn = Connection::connect(&socket).await.unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(DaemonSession::over_stub(
+            conn,
+            "shutting-down",
+            socket,
+            home.path().to_path_buf(),
+        ));
+
+        let status = status_of(&state).await.unwrap();
+        assert!(!status.connected);
         assert!(state.lock().await.is_none());
     }
 }

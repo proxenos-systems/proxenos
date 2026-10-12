@@ -1264,8 +1264,15 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   `a_wire_error_keeps_the_live_session` (both fail when every reply marks the
   session dead), `an_oversized_frame_drops_the_session` (fails with the
   oversized frame re-exempted), the two `a_status_ping_*` tests (both fail
-  with the ping's own slot clear restored) and
-  `dropping_a_dead_session_logs_one_warn` (fails with the `warn!` removed).
+  with the ping's own slot clear restored; the odd-answer one also fails when
+  the odd ping is returned as an error, which the frontend read as
+  disconnected over a kept session), `the_drop_names_the_first_transport_error`
+  (fails when a later error overwrites the first), `the_app_log_line_is_plain_text`
+  (fails with ANSI on, through the app's own subscriber),
+  `the_daemons_shutdown_notice_drops_the_session` (fails without the
+  request_id-0 `unavailable` check) and
+  `dropping_a_dead_session_logs_one_warn` (fails with the `warn!` removed). A
+  daemon that hangs with its socket open is out of scope: `future/0225`.
   The frontend half is not in CI: reproduced live on a throwaway proxd
   (restart → one pane click → the sidebar reads "disconnected", one WARN;
   2026-10-12, operator screenshots).

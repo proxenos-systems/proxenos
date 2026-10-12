@@ -69,15 +69,34 @@ release-readiness F2 (2026-10-12), options 1 and 3.
   (fresh capabilities, audit rows) and a flapping daemon could loop it. The
   sidebar flips and Connect is one click; it stays an option.
 
+The Status pane's ping follows the same rule: a dead connection reads
+disconnected and drops through the guard; a live daemon that answers the ping
+oddly keeps its session AND reads connected, with a WARN, so the sidebar
+never says disconnected over a session the slot (and its job watchers) still
+hold. proxd's shutdown notice (a request_id-0 `unavailable` frame, after which
+it closes the session) is not "odd": any command that reads it marks the
+transport dead, so the session drops at once. The WARN names the first transport error of a hold, and the log is
+plain text (no ANSI codes in a redirected stderr).
+
 Pinned by `daemon.rs`'s tests: a dead stub peer leaves the slot empty; a live
 peer answering an empty frame, or a wire error, keeps it; an oversized frame
 drops it at once (the codec ends the stream); the Status pane's ping drops a
-dead session through the same guard and keeps one a live daemon answered
-oddly; the drop logs exactly one WARN; the event name matches the frontend's.
+dead session through the same guard and reports a live one answered oddly as
+connected; the drop logs exactly one WARN, naming the first error, through the
+app's own subscriber, in plain text; the event name matches the frontend's.
 Splices: removing the failure mark fails the dead-peer test; marking every
 reply fails both keep tests; re-exempting an oversized frame fails its test;
-restoring the ping's own `*slot = None` fails both ping tests; removing the
-`warn!` fails the log test.
+restoring the ping's own `*slot = None` fails both ping tests; returning the
+odd ping as an error fails `a_status_ping_answered_oddly_keeps_the_live_session`;
+letting a later error overwrite the first fails
+`the_drop_names_the_first_transport_error`; ANSI on fails
+`the_app_log_line_is_plain_text`; dropping the shutdown-notice check fails
+`the_daemons_shutdown_notice_drops_the_session`; removing the `warn!` fails
+the log test.
+
+A daemon that HANGS with its socket open is a different failure — nothing
+fails, so nothing drops — filed as
+[`0225`](0225-a-hung-daemon-wedges-every-app-command.md).
 
 **Reproduced live (2026-10-12)**, on a throwaway proxd (scratch state dir, its
 own runtime dir and socket, the memory credential backend; the dogfood proxd
