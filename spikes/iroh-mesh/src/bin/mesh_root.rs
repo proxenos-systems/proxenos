@@ -47,12 +47,26 @@
 //! is expressed as omit + new id, never an edit. `--transition` composes
 //! only with `--grants-none`: grants name seats, and a transition
 //! ceremony's seats are all `new`.
+//!
+//! `--new-root` (release-readiness R4) is the re-root genesis: the
+//! `--transition` roster (every installed member as `new`, keys verbatim,
+//! the retiring uuid as the proposed petname) with `installed_epoch: 0`, so
+//! a FRESH phone can sign it as its epoch 1. It refuses `--grants` for the
+//! same reason (a grant names an existing seat; the standing grants ride a
+//! second ceremony at epoch 2), and it prints the root being LEFT so that
+//! an import on the old phone (29 → 30, an identity reset) is caught by eye.
+//!
+//! `provision --from-request` is the re-root REHEARSAL's stand-in for that
+//! fresh phone (`tools/reroot/rehearse-loopback.sh`): it signs a genesis
+//! request's `new` rows under a fresh in-process root, allocating fresh
+//! uuids for the same keys. Dev-software custody, never a ceremony tool.
 
 use iroh_mesh_spike::allowance::{
     AllowanceCommand, manifest_json, new_allowance, parse_allowance_args, reissue,
 };
 use iroh_mesh_spike::ceremony::{
-    ceremony_request_v5, installed_members, petname_error, resolve_existing, transition_new_entries,
+    ceremony_request_v5, installed_authority, installed_members, petname_error, resolve_existing,
+    rig_sign_genesis, root_fingerprint, transition_new_entries,
 };
 use iroh_mesh_spike::grants::{
     GrantsBlock, GrantsManifest, check_seats_in_existing, enforce_narrow_only,
@@ -72,9 +86,11 @@ fn usage() -> ! {
     eprintln!(
         "usage: mesh-root provision --out <dir> --device <uuid>... \
          [--stranger <name>] [--revoke <uuid>] [--validity-secs <n>]\n\
+       mesh-root provision --out <dir> --from-request <request.json> [--validity-secs <n>]\n\
        mesh-root compose-request --installed <snapshot.bin> --out <file>\n\
          (--relay 'name=url[|region]'... | --lan-only)\n\
-         (--transition | [--existing <uuid>]... [--new <petname>]... [--artifacts <dir>])\n\
+         (--transition | --new-root\n\
+          | [--existing <uuid>]... [--new <petname>]... [--artifacts <dir>])\n\
          (--grants <grants.json> (--installed-grants <grant-set.bin> | --no-installed-grants)\n\
           | --grants-none)\n\
        mesh-root allowance new --grants <grants.json> --out <file>\n\
@@ -97,6 +113,12 @@ fn usage() -> ! {
          private key is never written anywhere. Since format v3 (ADR 0030)\n\
          --device values must be canonical device UUIDs — mint refuses anything\n\
          else at runtime.\n\
+         provision --from-request is the re-root rehearsal's stand-in for a\n\
+         FRESH phone: it signs a --new-root request's members as epoch 1 under a\n\
+         new in-process root with fresh uuids (keys unchanged), writing\n\
+         root-pub.sec1, snapshot-1.bin and uuid-map.tsv (endpoint, new uuid,\n\
+         proposed petname). It refuses existing members, grants, and an\n\
+         installed_epoch of 1 or more (the phone's floor). Rig use only.\n\
          \n\
          compose-request writes a VERSION-5 ceremony request (fresh ceremony_id;\n\
          installed_epoch read from --installed, the anti-rollback floor) against\n\
@@ -107,7 +129,10 @@ fn usage() -> ! {
          phone allocates the UUID). --transition is the one-time flag-day mode:\n\
          every installed member re-enrolls as new, keys verbatim, its retiring\n\
          name as the proposed petname (grants compose only with --grants-none\n\
-         there — a transition's seats are all new). The ceiling must be\n\
+         there — a transition's seats are all new). --new-root is the same\n\
+         roster with installed_epoch 0: the genesis a NEW root's fresh phone\n\
+         signs as epoch 1 (--grants-none only; it prints the old root's\n\
+         fingerprint — import it on the NEW phone only). The ceiling must be\n\
          explicit: repeat --relay per entry, or pass --lan-only for the\n\
          deliberate empty set — neither refuses. The grant plane must be\n\
          stated the same way: --grants <grants.json> (the COMPLETE desired\n\
@@ -143,6 +168,9 @@ fn usage() -> ! {
 
 struct Args {
     out: std::path::PathBuf,
+    /// A genesis request to sign instead of `--device` keys (the rig's
+    /// fresh-phone stand-in); exclusive with `--device`/`--stranger`/`--revoke`.
+    from_request: Option<std::path::PathBuf>,
     devices: Vec<String>,
     strangers: Vec<String>,
     revoke: Option<String>,
@@ -160,6 +188,9 @@ struct ComposeArgs {
     /// The one-time flag-day mode: every installed member re-enrolls as
     /// `new` (mutually exclusive with `--existing`/`--new`).
     transition: bool,
+    /// The re-root genesis: the transition roster at `installed_epoch` 0
+    /// (mutually exclusive with `--transition`/`--existing`/`--new`).
+    new_root: bool,
     out: std::path::PathBuf,
     /// The stated relay ceiling: `(name, url, region)` per `--relay`.
     relays: Vec<(String, String, Option<String>)>,
@@ -201,6 +232,7 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     let mut existing = Vec::new();
     let mut new = Vec::new();
     let mut transition = false;
+    let mut new_root = false;
     let mut out = None;
     let mut relays = Vec::new();
     let mut lan_only = false;
@@ -216,6 +248,7 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
             "--existing" => existing.push(value()),
             "--new" => new.push(value()),
             "--transition" => transition = true,
+            "--new-root" => new_root = true,
             "--out" => out = Some(value().into()),
             "--relay" => relays.push(parse_relay(&value())),
             "--lan-only" => lan_only = true,
@@ -229,13 +262,17 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     let (Some(installed), Some(out)) = (installed, out) else {
         usage()
     };
-    // Membership must be STATED one way: the transition mode (which derives
-    // it whole from the installed snapshot), or explicit rows — never both,
-    // never neither.
-    if transition && (!existing.is_empty() || !new.is_empty()) {
+    // Membership must be STATED one way: a whole-roster mode (transition or
+    // new-root, each deriving it from the installed snapshot), or explicit
+    // rows — never two, never none.
+    let whole_roster = transition || new_root;
+    if transition && new_root {
         usage();
     }
-    if !transition && existing.is_empty() && new.is_empty() {
+    if whole_roster && (!existing.is_empty() || !new.is_empty()) {
+        usage();
+    }
+    if !whole_roster && existing.is_empty() && new.is_empty() {
         usage();
     }
     // A --new seat's keys live in --artifacts; nothing else needs the dir.
@@ -261,9 +298,10 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     } else if installed_grants.is_some() || no_installed_grants {
         usage();
     }
-    // A transition ceremony's seats are all `new`, and a grant on a new
-    // member is inexpressible — so grants compose only with --grants-none.
-    if transition && grants.is_some() {
+    // A transition or genesis ceremony's seats are all `new`, and a grant on
+    // a new member is inexpressible — so grants compose only with
+    // --grants-none.
+    if whole_roster && grants.is_some() {
         usage();
     }
     ComposeArgs {
@@ -272,6 +310,7 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
         existing,
         new,
         transition,
+        new_root,
         out,
         relays,
         lan_only,
@@ -373,11 +412,34 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         installed.len()
     );
 
-    let (existing, new) = if args.transition {
+    // The floor the request carries: the installed epoch, except for a
+    // new-root genesis, whose fresh phone has signed nothing (epoch 1 must be
+    // above it; `--transition`'s installed epoch would refuse there).
+    let request_floor = if args.new_root {
+        let old_root = installed_authority(&snapshot_bytes)?;
+        println!(
+            "NEW ROOT ONLY: this genesis is for a FRESH phone's epoch 1. The root being LEFT is \
+             fingerprint {} (sha256 {}); if the phone you are about to import on shows that \
+             fingerprint, STOP: the old phone would sign epoch {} and remove every member.",
+            root_fingerprint(&old_root),
+            hex_encode(&proxenos_mesh_cert::root_pub_hash(&old_root)),
+            installed_epoch + 1,
+        );
+        0
+    } else {
+        installed_epoch
+    };
+
+    let (existing, new) = if args.transition || args.new_root {
+        let mode = if args.new_root {
+            "new-root"
+        } else {
+            "transition"
+        };
         let new = transition_new_entries(&installed)?;
         for (endpoint_hex, _, petname) in &new {
             println!(
-                "transition: endpoint {}… re-enrolls as NEW (proposed petname \
+                "{mode}: endpoint {}… re-enrolls as NEW (proposed petname \
                  {:?}, keys verbatim from the installed cert)",
                 &endpoint_hex[..8],
                 petname.as_deref().unwrap_or(""),
@@ -466,7 +528,7 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         &uuid_v4(id_bytes),
         &existing,
         &grants_block,
-        installed_epoch,
+        request_floor,
         &new,
         &args.relays,
     );
@@ -480,7 +542,7 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         return Ok(());
     }
     println!(
-        "wrote {} (version 5, installed_epoch {installed_epoch}, {} existing, \
+        "wrote {} (version 5, installed_epoch {request_floor}, {} existing, \
          {} new, {} relays{}, grants {}, fresh ceremony_id)",
         args.out.display(),
         existing.len(),
@@ -511,6 +573,7 @@ fn write_new_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<bool>
 
 fn parse_provision_args(mut args: std::env::Args) -> Args {
     let mut out = None;
+    let mut from_request = None;
     let mut devices = Vec::new();
     let mut strangers = Vec::new();
     let mut revoke = None;
@@ -519,6 +582,7 @@ fn parse_provision_args(mut args: std::env::Args) -> Args {
         let mut value = || args.next().unwrap_or_else(|| usage());
         match flag.as_str() {
             "--out" => out = Some(value().into()),
+            "--from-request" => from_request = Some(value().into()),
             "--device" => devices.push(value()),
             "--stranger" => strangers.push(value()),
             "--revoke" => revoke = Some(value()),
@@ -529,7 +593,8 @@ fn parse_provision_args(mut args: std::env::Args) -> Args {
         }
     }
     let Some(out) = out else { usage() };
-    if devices.is_empty() {
+    // Members come from devices OR a request, never both, never neither.
+    if from_request.is_some() != (devices.is_empty() && strangers.is_empty() && revoke.is_none()) {
         usage();
     }
     if let Some(r) = &revoke
@@ -540,6 +605,7 @@ fn parse_provision_args(mut args: std::env::Args) -> Args {
     }
     Args {
         out,
+        from_request,
         devices,
         strangers,
         revoke,
@@ -642,6 +708,50 @@ fn provision(args: Args) -> anyhow::Result<()> {
         .unwrap_or(0);
 
     let root = MeshRoot::generate();
+
+    if let Some(request_path) = &args.from_request {
+        let request = std::fs::read(request_path)
+            .map_err(|e| anyhow::anyhow!("read {}: {e}", request_path.display()))?;
+        let (snapshot, allocations) = rig_sign_genesis(&root, &request, now, args.validity_secs)?;
+        // Every artifact is created once: a re-run must not silently mix a
+        // second root's files into the first's directory.
+        let map = allocations
+            .iter()
+            .map(|(endpoint, uuid, petname)| {
+                format!("{endpoint}\t{uuid}\t{}\n", petname.as_deref().unwrap_or(""))
+            })
+            .collect::<String>();
+        for (path, bytes) in [
+            (dir.root_pub_path(), root.root_public_sec1()),
+            (
+                dir.snapshot_path(1),
+                prost::Message::encode_to_vec(&snapshot),
+            ),
+            (dir.0.join("uuid-map.tsv"), map.into_bytes()),
+        ] {
+            if !write_new_file(&path, &bytes)? {
+                anyhow::bail!(
+                    "{}: exists — provision never overwrites an artifact",
+                    path.display()
+                );
+            }
+        }
+        for (endpoint, uuid, petname) in &allocations {
+            println!(
+                "{uuid}: endpoint {}… (was {:?}) — keys unchanged, uuid fresh",
+                &endpoint[..8],
+                petname.as_deref().unwrap_or(""),
+            );
+        }
+        println!(
+            "snapshot-1.bin: epoch 1 under the new root {} — {} member(s); uuid-map.tsv \
+             written; the root PRIVATE key was never persisted",
+            root_fingerprint(&root.root_public_sec1()),
+            allocations.len(),
+        );
+        return Ok(());
+    }
+
     std::fs::write(dir.root_pub_path(), root.root_public_sec1())?;
 
     let mut certs = Vec::new();
