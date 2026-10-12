@@ -2396,7 +2396,11 @@ jobs:
     # turns its lane green without running it. And tools/review/test_report.py:
     # the review's Report step certifies coverage and posts findings with the
     # job token, and a rule that credits a planted header, or posts a finding
-    # the PR's text shaped, is silent until a review relies on it.
+    # the PR's text shaped, is silent until a review relies on it. And
+    # scripts/check-action-pins.py: a pin check that wrongly passes lets a
+    # movable `@v5` back into every lane, so its fixtures run before the tree.
+    # It needs PyYAML on the system python3; the runner image's yamllint
+    # carries its own copy in a pipx venv, so the step below checks first.
     needs: preflight
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -2422,6 +2426,17 @@ jobs:
         run: python3 scripts/ci-change-filter-table.py
       - name: report-step table (tools/review/test_report.py)
         run: python3 -I tools/review/test_report.py
+      - name: PyYAML for the action-pin check (system python3; apt only if absent)
+        run: |
+          python3 -I -c 'import yaml' 2>/dev/null || {
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          }
+          python3 -I -c 'import yaml; print("PyYAML", yaml.__version__)'
+      - name: action-pin check self-test (scripts/check-action-pins.py)
+        run: python3 -I scripts/check-action-pins.py --test
+      - name: action pins (every uses under .github/ is SHA-pinned)
+        run: python3 -I scripts/check-action-pins.py
 
   fuzz:
     # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):
