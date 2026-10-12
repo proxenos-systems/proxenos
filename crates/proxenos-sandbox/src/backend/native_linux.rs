@@ -4019,6 +4019,77 @@ mod tests {
         child.wait().unwrap();
     }
 
+    /// future/0155's documented residual (#607 review R5): when the supervisor
+    /// has already observed the exit and closed the row, the create
+    /// rollback's close reads no entry (`Ok(false)`) and appends nothing — the
+    /// audit log's only terminal event is the supervisor's
+    /// `sandbox.unexpected_termination`, for a sandbox whose
+    /// `sandbox.created` was refused. Pins the residual 0155 states, through
+    /// the same close the rollback runs (`create` itself needs a live
+    /// container; its live pin covers the Dead path).
+    #[tokio::test]
+    async fn a_rollback_after_the_supervisor_won_appends_only_the_supervisors_event() {
+        let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        let gate = active_gate(&backend, sandbox_id).await;
+        supervisor_task::handle_exited_for_test(
+            sandbox_id,
+            backend.bundle_path(sandbox_id),
+            gate,
+            backend.store.clone(),
+            backend.audit.clone(),
+            backend.attribution.clone(),
+            user,
+            backend.host_state(),
+            supervisor_task::OomEvidence::NoCgroup,
+        )
+        .await;
+
+        let closed = backend
+            .close_with_stop(sandbox_id, |_, _, _| {
+                std::future::ready(container_kill_observed(true))
+            })
+            .await
+            .unwrap();
+        assert!(
+            !closed,
+            "the supervisor owned the row; the rollback reads no entry"
+        );
+        assert_eq!(
+            terminal_event_kinds(&backend).await,
+            vec!["sandbox.unexpected_termination".to_string()]
+        );
+    }
+
+    /// #607 review: the SIGTERM grace runs only when a SIGTERM was sent. With
+    /// the libcontainer state gone nothing is signalled, and an attempt holds
+    /// the `ExitGate` — a state-absent sandbox retried at the cap must not
+    /// spend `WALL_CLOCK_GRACE` of it waiting for nothing. The stand-in init's
+    /// cgroup is not this sandbox's, so the stop is Unaddressable at once.
+    ///
+    /// Discrimination: with the grace unconditional the stop takes 5 s.
+    #[tokio::test]
+    async fn the_wall_clock_grace_waits_only_after_a_sigterm() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (mut child, pid, _pidfd) = live_init();
+        let started = std::time::Instant::now();
+        let evidence = supervisor_task::wall_clock_stop(
+            pid,
+            tmp.path().join("absent"),
+            SandboxId(Uuid::new_v4()),
+        )
+        .await;
+        let took = started.elapsed();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(evidence.target, KillTarget::Unprovable, "{evidence:?}");
+        assert!(
+            took < std::time::Duration::from_secs(2),
+            "no SIGTERM was sent, so no grace: took {took:?}"
+        );
+    }
+
     /// future/0118: the retry schedule — 10 s, doubling, capped at 300 s,
     /// never zero and never overflowing.
     #[test]

@@ -8,8 +8,10 @@
 > arms are fixed (T7a, 2026-10-12; see the as-built at the end). Still open, owner the
 > release-readiness coordinator: the AVF (`native_macos_vm.rs`) and HCS
 > (`native_windows_vm.rs`) arms, which append `sandbox.created` with `?` after spawning the
-> supervisor and registering egress. Residuals of the fixed arms: a rollback leaves no audit
-> trace (no terminal event is appended; adding one is an audit-surface ruling), and an
+> supervisor and registering egress. Residuals of the fixed arms: a rollback that closes the
+> row itself leaves no audit trace (adding one is an audit-surface ruling), while one the
+> supervisor wins, or an Unconfirmed one it later observes, leaves a
+> `sandbox.unexpected_termination` with no `sandbox.created`; and an
 > Unconfirmed rollback stop leaves a live sandbox with an ACTIVE row, no `sandbox.created` and
 > no egress policy until its supervisor observes or its wall clock stops it.
 > **Trigger:** a create-path atomicity pass, or a report of an unlisted
@@ -50,11 +52,16 @@ Unconfirmed ⇒ the row stays ACTIVE with one WARN naming the id; a row write
 that fails after the stop was observed leaves the sandbox stopped, its pid
 and state released, and the row ACTIVE until the next start's reconcile
 orphans it, with the same WARN), appends no
-audit event, and returns the original audit error, so `recipe_launch` still
+audit event itself, and returns the original audit error, so `recipe_launch` still
 revokes its pre-issues. Firecracker keeps its identity check before claiming
 and its reap outside the gate. Ruling P3 (arbiter, operator `away`) is listed
 for the operator's veto, including whether a rollback should leave an audit
-trace.
+trace. Two paths do leave one, from the supervisor rather than the rollback:
+a sandbox whose init exits between the supervisor's spawn and the refused
+append (the supervisor wins the gate; the close reads no entry), and an
+Unconfirmed rollback whose sandbox the supervisor later observes die (or
+Firecracker's "VMM already reaped" arm). Each appends
+`sandbox.unexpected_termination` for a sandbox with no `sandbox.created`.
 
 Pinned by `firecracker::a_failed_created_append_tears_the_sandbox_down`
 (hermetic fake VMM: `Err`, VMM dead and reaped, row closed,

@@ -229,7 +229,11 @@ where
     let mut deadline = tokio::time::Instant::now() + wall_time;
     let mut failed_attempts: u32 = 0;
     loop {
+        // `biased`: when the init has died AND the deadline has passed, the
+        // exit wins — its OOM sample is the evidence, and a stop would only
+        // observe a corpse and record `WallClockExceeded` over it.
         let outcome = tokio::select! {
+            biased;
             readable = async_fd.readable() => {
                 match readable {
                     Ok(_guard) => WaitOutcome::Exited,
@@ -450,15 +454,22 @@ pub(super) async fn wall_clock_stop(
     container_root: PathBuf,
     sandbox_id: SandboxId,
 ) -> StopEvidence {
-    if let Ok(mut container) = Container::load(container_root.clone()) {
-        let _ = container.kill(
-            libcontainer::signal::Signal::try_from("SIGTERM")
-                .expect("SIGTERM is a valid signal name"),
-            true,
-        );
+    let sigterm_sent = Container::load(container_root.clone()).is_ok_and(|mut container| {
+        container
+            .kill(
+                libcontainer::signal::Signal::try_from("SIGTERM")
+                    .expect("SIGTERM is a valid signal name"),
+                true,
+            )
+            .is_ok()
+    });
+    // The grace exists for the SIGTERM handler, so it runs only when one was
+    // sent: an attempt holds the gate, and a state-absent sandbox retried at
+    // the cap must not spend 5 s of it waiting for nothing. Its own result
+    // decides nothing either way: the observation below does.
+    if sigterm_sent {
+        let _ = wait_for_death(init_pid, WALL_CLOCK_GRACE).await;
     }
-    // The grace's own result decides nothing: the observation below does.
-    let _ = wait_for_death(init_pid, WALL_CLOCK_GRACE).await;
     super::native_linux::NativeLinuxBackend::stop_container(init_pid, container_root, sandbox_id)
         .await
 }
@@ -512,7 +523,8 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
 /// `evidence` is what the real arm sampled before parking on the gate;
 /// the R20 gate tests pass [`OomEvidence::NoCgroup`] and the arm
 /// classifies `Graceful` — the ordinary unobserved-exit reason.
-/// `cgroup_path` is left empty (this door reads nothing itself).
+/// `cgroup_path` is left empty (this door reads nothing itself); the init
+/// pid is [`NO_SUCH_PID`], so the arm takes its ordinary dead-init branch.
 #[cfg(test)]
 #[expect(clippy::too_many_arguments, reason = "a test door onto a private ctx")]
 pub(super) async fn handle_exited_for_test(
@@ -536,11 +548,17 @@ pub(super) async fn handle_exited_for_test(
         actor_user,
         host,
         evidence,
-        1,
+        NO_SUCH_PID,
         PathBuf::new(),
     )
     .await;
 }
+
+/// The init pid [`handle_exited_for_test`] hands the arm: above any
+/// `pid_max`, so `/proc/<pid>` is absent and the arm takes the ORDINARY
+/// dead-init branch (an exit the pidfd observed), not the keep-state WARN.
+#[cfg(test)]
+const NO_SUCH_PID: i32 = i32::MAX;
 
 /// [`handle_exited_for_test`] with the init pid and the libcontainer state
 /// dir supplied, for the future/0086 pins: the arm removes `container_root`
