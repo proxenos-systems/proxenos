@@ -1258,12 +1258,17 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   one way to the slot), the frontend flips to "disconnected" on the
   `daemon-session-dropped` event for that session only, and the app logs one
   WARN to stderr. Deviations: no auto-reconnect (Q1); a bundle-launched app's
-  stderr reaches no file (`future/0224`); S4 not reproduced live. Pinned by
+  stderr reaches no file (`future/0224`). Pinned by
   `a_dead_daemon_connection_leaves_the_slot_empty` (fails with the failure mark
   spliced out), `a_protocol_oddity_keeps_the_live_session` and
   `a_wire_error_keeps_the_live_session` (both fail when every reply marks the
-  session dead), and `dropping_a_dead_session_logs_one_warn` (fails with the
-  `warn!` removed).
+  session dead), `an_oversized_frame_drops_the_session` (fails with the
+  oversized frame re-exempted), the two `a_status_ping_*` tests (both fail
+  with the ping's own slot clear restored) and
+  `dropping_a_dead_session_logs_one_warn` (fails with the `warn!` removed).
+  The frontend half is not in CI: reproduced live on a throwaway proxd
+  (restart → one pane click → the sidebar reads "disconnected", one WARN;
+  2026-10-12, operator screenshots).
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

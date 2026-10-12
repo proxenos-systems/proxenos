@@ -70,9 +70,23 @@ release-readiness F2 (2026-10-12), options 1 and 3.
   sidebar flips and Connect is one click; it stays an option.
 
 Pinned by `daemon.rs`'s tests: a dead stub peer leaves the slot empty; a live
-peer answering an empty frame, or a wire error, keeps it; the drop logs exactly
-one WARN; the event name matches the frontend's. Splices: removing the failure
-mark fails the dead-peer test; marking every reply fails both keep tests;
-removing the `warn!` fails the log test. S4's "the CLI could reach it, the app
-could not" fits this mechanism (the CLI opens a fresh connection per run); it
-was not reproduced live.
+peer answering an empty frame, or a wire error, keeps it; an oversized frame
+drops it at once (the codec ends the stream); the Status pane's ping drops a
+dead session through the same guard and keeps one a live daemon answered
+oddly; the drop logs exactly one WARN; the event name matches the frontend's.
+Splices: removing the failure mark fails the dead-peer test; marking every
+reply fails both keep tests; re-exempting an oversized frame fails its test;
+restoring the ping's own `*slot = None` fails both ping tests; removing the
+`warn!` fails the log test.
+
+**Reproduced live (2026-10-12)**, on a throwaway proxd (scratch state dir, its
+own runtime dir and socket, the memory credential backend; the dogfood proxd
+untouched) and the debug app pointed at it: connected on the Status pane,
+the scratch proxd restarted, the sidebar still read "connected" (no command
+had run); one click on Sandbox Recipes and the sidebar read "disconnected"
+with the pane's Connect offer, and the app's stderr held
+`WARN proxenos_app::daemon: daemon connection lost; dropping the session
+(Connect opens a new one) socket=… error="send to daemon: i/o error: Broken
+pipe (os error 32)"` — S1b's error, now a drop. Connect opened a new session.
+S4's "the CLI could reach it, the app could not" fits the same mechanism (the
+CLI opens a fresh connection per run).
