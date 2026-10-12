@@ -4,8 +4,9 @@
 > **Kind:** deferred-refinement
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md). Every pinned, vendored and
-> lagging dependency below gets its bump before the public release (operator
-> direction 2026-10-12, relayed by the release-readiness coordinator), but
+> lagging dependency this note lists gets its bump before the public
+> release (operator direction 2026-10-12, relayed by the release-readiness
+> coordinator), but
 > not in the T9 advisory wave unless an advisory forces it.
 > **Trigger:** the release-readiness RELEASE gate, or an advisory that forces
 > one of these bumps earlier.

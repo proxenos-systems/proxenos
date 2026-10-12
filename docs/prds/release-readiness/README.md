@@ -259,8 +259,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **gortyn/phase-7:** PIV slot 9c; the YubiKey is tried before Touch ID with no
   config key; LOCAL scope only; installed allowances are not re-presented.
 - **T4 adds a dark scheme** (the desktop app has none today).
-- **The youki / libcontainer bump** (it clears two real advisories) is
-  deferred with an accepted-risk line.
+- **The youki / libcontainer bump** is deferred with an accepted-risk
+  line. It clears one real advisory, RUSTSEC-2024-0437 (protobuf;
+  libcontainer 0.7.0 takes protobuf 3.7.2). The pair's other mask,
+  RUSTSEC-2024-0436 (paste), is unmaintained-only and survives the bump:
+  libcontainer 0.7.0 and iroh's netwatch both stay on netlink-packet-core
+  0.8 (T9, 2026-10-12; `future/0244`).
 - **0214's egress default is a separate egress file**, because curl
   already drops the in-band reason (observed). It names no host: one line
   per (host group, reason), keyed by 0093's closed vocabulary or

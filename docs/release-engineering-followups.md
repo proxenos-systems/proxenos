@@ -790,9 +790,10 @@ links here rather than carrying the detail inline.
   gtk-rs repository was unarchived; gtk 0.18.2 is still locked), two were
   FIXED by an in-req lockfile update (`wayland-scanner` 0.31.7 → 0.31.11
   drops quick-xml 0.37.5), and nine survive as **proposed** accepted risks,
-  one row each below. Their `deny.toml` reasons match this table; change
-  both together. The **Ruling** column is the operator's; until it is
-  filled, nothing here is accepted. Three earlier reasons stated wrong
+  one row each below. Their `deny.toml` reasons keep the advisory, its
+  route, at most a one-clause exposure and the revisit trigger, and point
+  here for the evidence; change a reason together with its row. The **Ruling** column is the operator's; until it is filled,
+  nothing here is accepted. Three earlier reasons stated wrong
   facts and were corrected: `paste` also enters through iroh, so the youki
   bump does not clear it; rust-unic is a RUNTIME dependency of the app, not
   build-only; and `proc-macro-error` enters through `glib-macros` and
@@ -810,11 +811,12 @@ links here rather than carrying the detail inline.
   | RUSTSEC-2024-0436 (unmaintained) | paste 1.0.15 | `netlink-packet-core 0.8.1` ← `libcontainer =0.6.0` AND ← iroh's `netwatch 0.19.3` | proc-macro: compile time only; Linux graph | No vulnerability; nothing of paste reaches a binary | none today: libcontainer 0.7.0 and iroh 1.3.0 both keep netlink-packet-core 0.8; 0.9.0 drops paste | both routes on netlink-packet-core ≥ 0.9 (0244) | pending |
   | RUSTSEC-2025-0075, -0080, -0081, -0098, -0100 (unmaintained) | unic-char-range, unic-common, unic-char-property, unic-ucd-version, unic-ucd-ident 0.9.0 | `urlpattern 0.3.0` ← `tauri-utils 2.9.2` (a non-optional normal dep) ← `tauri` | the desktop app, every platform (`desktop` feature) | No vulnerability. Runtime, not build-only: tauri-utils' ACL (`src/acl/mod.rs`, `RemoteUrlPattern`) compiles the app's own capability remote-URL patterns and matches webview URLs | in-req: `cargo update -p tauri-utils` → 2.10.1 (urlpattern ^0.6); moves ~30 packages, so not taken in T9 | the Tauri refresh (0244) | pending (one answer may cover all five) |
   | RUSTSEC-2024-0370 (unmaintained) | proc-macro-error 1.0.4 | `glib-macros 0.18.5` and `gtk3-macros 0.18.2` ← gtk-rs 0.18 ← wry/tauri | proc-macro: compile time only; Linux desktop app | No vulnerability; nothing of it reaches a binary | wry leaving gtk-rs 0.18 (glib-macros 0.19+ drops it) | Tauri upgrades (0244) | pending |
-  | RUSTSEC-2023-0071 (vulnerability) | rsa 0.9.10 | `ssh-key 0.6.7` (`rsa` feature) ← `proxenos-ssh-agent-broker` ← `proxenos-kernel` | proxd, every platform | Marvin is a timing channel in private-key operations. The broker only verifies (`hostkey.rs` `verify`); its `generators` feature (dev and fuzz only; `proxenos-kernel` takes the broker without it) makes Ed25519/ECDSA keys only; no RSA private key exists in proxd | none: no patched rsa (advisory-db `f246ae1a`, 2026-09-14) | the first patched rsa / ssh-key 0.7 (0244) | pending |
+  | RUSTSEC-2023-0071 (vulnerability) | rsa 0.9.10 | `ssh-key 0.6.7` (`rsa` feature) ← `proxenos-ssh-agent-broker` ← `proxenos-kernel` | proxd, every platform | Marvin is a timing channel in private-key operations. The broker only verifies (`hostkey.rs` `verify`); its `generators` feature (dev and fuzz only; `proxenos-kernel` takes the broker without it) makes Ed25519/ECDSA keys only; no RSA private key exists in proxd | none: no patched rsa (advisory-db `57dcc0f2`, 2026-10-12, `patched = []`; the entry was last edited by `f246ae1a`, 2026-09-14; crates.io's newest is 0.10.0-rc.19) | the first patched rsa / ssh-key 0.7 (0244) | pending |
 
-  The PRD's "two real advisories" for the youki pair (release-readiness
-  §Decisions) is loose: RUSTSEC-2024-0437 is the vulnerability and
-  RUSTSEC-2024-0436 is unmaintained-only.
+  The youki pair is one vulnerability (RUSTSEC-2024-0437) and one
+  unmaintained-only advisory (RUSTSEC-2024-0436), and the youki bump clears
+  only the first. The release-readiness PRD's §Decisions line says so since
+  T9's review round 1; it had read "clears two real advisories".
 - **Entitlement deployment rings: decide the pre-release / beta story before
   the granting lever gets automated.** Today there is one entitlement
   deployment, one house `comp` row, and no pipeline, so nothing is wrong. Going
