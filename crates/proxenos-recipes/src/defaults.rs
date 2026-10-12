@@ -223,9 +223,7 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
 /// inside the tunnel (ADR 0037), so that glob also admitted
 /// `ssh.github.com:443`, GitHub's SSH-over-443 endpoint, which presents
 /// github.com's host keys: a sandbox with `--agent-brokering` could sign in to
-/// GitHub through a seat grant without declaring `github.com:22`. The old
-/// three-host shape survives only as [`harness_egress_policy_glob_v1`], the
-/// reseed fixture.
+/// GitHub through a seat grant without declaring `github.com:22`.
 ///
 /// This is the seeded recipes' whole policy ([`harness_egress_policy`]); a
 /// direct [`claude_code_variant`] adds its backend's host on top (derived from
@@ -252,37 +250,6 @@ fn harness_egress_destinations() -> Vec<AllowedDestination> {
 fn harness_egress_policy() -> NetworkPolicy {
     NetworkPolicy::new(harness_egress_destinations(), false, false, None)
         .expect("valid default policy")
-}
-
-/// The **pre-`future/0148`** base policy: `registry.npmjs.org`, `github.com`
-/// and `*.github.com`, all HTTPS:443, as every seeded recipe carried it from
-/// v1.0/7.4 until the exact-host fix.
-///
-/// Retained for exactly one purpose — the prior-shape fixture the
-/// `default-recipes-exact-github` reseed generation matches a stock row
-/// against, so a stock seed flips once and an operator-modified one is skipped
-/// instead of clobbered. It is frozen: never derive it from
-/// `harness_egress_destinations`, never seed or register it.
-pub fn harness_egress_policy_glob_v1() -> NetworkPolicy {
-    let dest = |host: &str| {
-        AllowedDestination::new(
-            DnsHostPattern::parse(host).expect("valid host"),
-            vec![443],
-            vec![Protocol::Https],
-        )
-        .expect("valid destination")
-    };
-    NetworkPolicy::new(
-        vec![
-            dest("registry.npmjs.org"),
-            dest("github.com"),
-            dest("*.github.com"),
-        ],
-        false,
-        false,
-        None,
-    )
-    .expect("valid prior policy")
 }
 
 /// An operator variant cloned from the seeded `claude-code` recipe — the
@@ -685,8 +652,7 @@ fn config_write_then_install(
 /// the operator's whole routable set — local pools, route aliases, and (with
 /// `use_fleet_inference` on) other seats' models — and `--model <id>` selects
 /// among them. A pinned single model was the v1.0/phase-11 shape; it survives
-/// as the fetch-failure fallback and as [`pi_broker_recipe_pinned_v1`], the
-/// reseed guard's prior-shape fixture. The generator is `PI_MODELS_JS`.
+/// as the fetch-failure fallback. The generator is `PI_MODELS_JS`.
 ///
 /// Non-interactive operator use (the entrypoint stays the interactive `pi`):
 /// `pi --provider proxenos --model proxenos/default -p '<prompt>'` — `-p`
@@ -714,106 +680,6 @@ pub fn pi_broker_recipe() -> HarnessRecipe {
         vec!["sh".into(), "-c".into(), setup],
         vec!["pi".into()],
     )
-}
-
-/// The **pre-enumeration** `pi` shape (v1.0/phase-11): one pinned model,
-/// written through the unquoted heredoc.
-///
-/// Retained for exactly one purpose — the prior-shape fixture the
-/// `default-recipes-pi-enumerate` reseed generation matches a stock row
-/// against, so an install seeded before enumeration flips exactly once and an
-/// operator-modified row is skipped instead of clobbered. It is NOT seeded and
-/// NOT registerable; nothing else may call it.
-///
-/// Its egress is the frozen [`harness_egress_policy_glob_v1`], not today's
-/// base: every stored row of this era carries the glob, and a fixture derived
-/// from the live base would stop matching them the moment the base changed
-/// (`future/0148`).
-pub fn pi_broker_recipe_pinned_v1() -> HarnessRecipe {
-    let setup = config_write_then_install(
-        "$HOME/.pi/agent",
-        "$HOME/.pi/agent/models.json",
-        "{\"providers\":{\"proxenos\":{\"baseUrl\":\"$OPENAI_BASE_URL\",\
-         \"api\":\"openai-completions\",\"apiKey\":\"$OPENAI_API_KEY\",\
-         \"models\":[{\"id\":\"$OPENAI_MODEL\"}]}}}",
-        &format!("npm install -g --ignore-scripts {PI_NPM_PACKAGE}"),
-    );
-    HarnessRecipe {
-        network_policy: harness_egress_policy_glob_v1(),
-        ..openai_broker_recipe(PI_BROKER_RECIPE_ID, "pi", setup, vec!["pi".into()])
-    }
-}
-
-/// The `default-recipes-exact-github` reseed generation (`future/0148`): per
-/// seeded recipe, `(every prior stock shape, today's builder)`, for
-/// [`SqliteRecipeRegistry::reseed_recipes`]. The daemon runs it AFTER the
-/// vm-floor and pi-enumerate generations; the pinning tests call this same
-/// function, so the list the daemon uses is the list that is tested.
-///
-/// Every prior carries the frozen [`harness_egress_policy_glob_v1`], and each
-/// is a shape an unmodified install can still hold once those earlier
-/// generations have run, enumerated from the builders' git history. Their
-/// sentinels are written even when a row is Skipped, so a gap here strands a
-/// stock row permanently:
-///
-/// - `claude-code`: the `NativeVm` row (the normal case); the pre-byzantion/8.3
-///   `Native` row; and the pre-v1.0/8.6 `/work`-era `Native` row, which a
-///   vm-floor binary built before its `/work` prior was added (`e8e2e586`)
-///   skipped and then burned its sentinel on.
-/// - `pi`: the enumerating `NativeVm` row; the single-model
-///   [`pi_broker_recipe_pinned_v1`] row at both tiers, in case pi-enumerate or
-///   vm-floor left one behind.
-/// - `opencode`: the `NativeVm` row and the pre-8.3 `Native` row.
-///
-/// No other builder change since v1.0/7.4 creates a new stored shape:
-/// `agent_brokering` / `agent_forward_target` decode to their defaults, the
-/// mount-role rename kept its wire tags, and the npm pins never moved.
-///
-/// [`SqliteRecipeRegistry::reseed_recipes`]: crate::SqliteRecipeRegistry::reseed_recipes
-pub fn exact_github_reseed_pairs() -> Vec<(Vec<HarnessRecipe>, HarnessRecipe)> {
-    let glob = |r: &HarnessRecipe, kind: SandboxKindRequest| HarnessRecipe {
-        kind_requested: kind,
-        network_policy: harness_egress_policy_glob_v1(),
-        ..r.clone()
-    };
-    let cc = claude_code_broker_recipe();
-    let mut cc_work_era = glob(&cc, SandboxKindRequest::Native);
-    for m in &mut cc_work_era.mount_spec {
-        if m.guest_path == std::path::Path::new("/harness") {
-            m.guest_path = "/work".into();
-        }
-    }
-    for e in &mut cc_work_era.extra_env {
-        e.value = e.value.replace("/harness", "/work");
-    }
-    let pi = pi_broker_recipe();
-    let pi_v1 = pi_broker_recipe_pinned_v1();
-    let oc = opencode_broker_recipe();
-    vec![
-        (
-            vec![
-                glob(&cc, SandboxKindRequest::NativeVm),
-                glob(&cc, SandboxKindRequest::Native),
-                cc_work_era,
-            ],
-            cc,
-        ),
-        (
-            vec![
-                glob(&pi, SandboxKindRequest::NativeVm),
-                glob(&pi_v1, SandboxKindRequest::NativeVm),
-                glob(&pi_v1, SandboxKindRequest::Native),
-            ],
-            pi,
-        ),
-        (
-            vec![
-                glob(&oc, SandboxKindRequest::NativeVm),
-                glob(&oc, SandboxKindRequest::Native),
-            ],
-            oc,
-        ),
-    ]
 }
 
 /// The stable id of the **brokered** `opencode` recipe (v1.0/phase-11). NOT
@@ -1674,39 +1540,6 @@ mod tests {
         // And the embedding really is single-quoted, so the rule stays relevant.
         let setup = pi_broker_recipe().setup_command.expect("setup");
         assert!(setup[2].contains(&format!("node -e '{PI_MODELS_JS}'")));
-    }
-
-    /// The retained pre-enumeration fixture must reproduce the OLD shape
-    /// exactly — it is the reseed guard's prior-shape match, so if it drifts,
-    /// every stock `pi` row silently reads as "operator-modified" and the
-    /// enumeration flip never lands on existing installs.
-    #[test]
-    fn pinned_v1_fixture_is_the_old_single_model_shape() {
-        let v1 = pi_broker_recipe_pinned_v1();
-        let script = &v1.setup_command.clone().expect("setup")[2];
-        assert!(
-            script.contains("\"models\":[{\"id\":\"$OPENAI_MODEL\"}]"),
-            "v1 pinned exactly one model: {script}"
-        );
-        assert!(
-            script.contains("<<EOF") && script.contains("\nEOF\n"),
-            "v1 wrote the config through the unquoted heredoc: {script}"
-        );
-        // Same identity and same everything-else as today's recipe except the
-        // script and the frozen pre-0148 egress.
-        assert_eq!(v1.network_policy, harness_egress_policy_glob_v1());
-        let now = pi_broker_recipe();
-        assert_eq!(v1.id, now.id);
-        assert_eq!(v1.name, now.name);
-        assert_eq!(v1.kind_requested, now.kind_requested);
-        assert_eq!(v1.entrypoint, now.entrypoint);
-        assert_eq!(v1.extra_env, now.extra_env);
-        assert_eq!(v1.mount_spec, now.mount_spec);
-        assert_eq!(v1.endpoint_config, now.endpoint_config);
-        assert_ne!(
-            v1.setup_command, now.setup_command,
-            "the fixture must differ from the live builder, else the reseed is a no-op"
-        );
     }
 
     /// (v1.0/phase-11) The real `pi_broker_recipe` resolves to the OpenAI env

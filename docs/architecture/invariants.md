@@ -1180,7 +1180,7 @@ See also `docs/architecture/sandboxing.md`,
   so an admitted path can still reach a reserved directory through the image
   (Debian's `/etc/mtab` → `/proc/mounts`; `future/0186`).
   Recipes apply the same function through `HarnessRecipe::check_guest_mount_paths`
-  at the writer doors (`insert_recipe`, `reseed_if_unmodified`) and at
+  at the writer door (`insert_recipe`) and at
   `resolve_launch`. They do NOT apply it in `validate()`, because decode runs
   `validate()` and a pre-rule row must still list (the P5-1a pattern); the
   refusal there is `RecipeError::InvalidGuestPath`, mapped to `bad_request`.
@@ -1192,7 +1192,7 @@ See also `docs/architecture/sandboxing.md`,
   `create_refuses_a_guest_path_that_would_inject_before_any_backend_runs`,
   `create_refuses_a_guest_path_that_would_inject`,
   `avf_plan_refuses_a_guest_path_that_would_inject`,
-  `register_and_reseed_refuse_a_guest_path_that_would_inject` and
+  `register_refuses_a_guest_path_that_would_inject` and
   `a_stored_pre_rule_guest_path_still_lists_and_is_refused_at_launch`. The guest
   half still trusts the separator (`future/0180`).
 - **A literal env entry rides a VM guest's kernel command line only as ONE token to
@@ -2291,8 +2291,8 @@ See also `docs/architecture/sandboxing.md`,
   layer's guards and the backend's own; the pre-9.3 formulation ("the recipe path can never
   present a Bind to the FC backend", whose companion was a blanket raw-Bind refusal) is
   RETIRED — the backend's refusal narrowed to read-only when the share plane landed.
-- **The seeded brokered recipes request the VM floor; the flip generation is
-  update-only-if-unmodified (byzantion/8.3, ledger 12).** `claude-code`/`pi`/`opencode`
+- **The seeded brokered recipes request the VM floor (byzantion/8.3, ledger 12); a
+  builder change never reaches a stored row.** `claude-code`/`pi`/`opencode`
   builders set `kind_requested: NativeVm`; the interactive-broker variant and the
   `recipe register` shape pin `Native` explicitly (a clone of the flipped base must never
   silently inherit the floor; `--tier virtualized` is the explicit opt-in,
@@ -2301,17 +2301,15 @@ See also `docs/architecture/sandboxing.md`,
   operator widened the subscription runbook to the VM tier as its own decision
   (`harness-recipes.md` §`claude-code-subscription`) — since byzantion/9.3 the
   refusal had been a normative choice, not a capability limit; the widening is
-  pinned by `register_tier_lands_on_every_branch_including_interactive`). Existing installs flip via the `default-recipes-vm-floor.seeded`
-  generation calling `reseed_recipes` — the update-only companion to the insert-only
-  `seed_recipes`: a row is replaced IFF it still equals the prior default's exact shape
-  (by the seeds' stable UUIDs); operator-modified rows (disabling included) are skipped
-  loudly with the re-register remedy, removed rows are never resurrected, and a fresh
-  install's same-boot ordering converges (insert generations seed the flipped builders →
-  the reseed reports `AlreadyNew`). Silent like `seed_recipes` (a startup system action;
-  no audit kind — kinds stay 51). Later reseed generations keep this contract:
-  `default-recipes-pi-enumerate.seeded` and `default-recipes-exact-github.seeded`
-  (`future/0148`: the seeds' egress to exact hosts, its priors in
-  `exact_github_reseed_pairs()`, which the pinning tests drive).
+  pinned by `register_tier_lands_on_every_branch_including_interactive`). Seeding is
+  insert-only and sentinel-gated (`seed_recipes`, by the seeds' stable UUIDs): a changed
+  builder reaches fresh installs and new registrations only. The three reseed generations
+  that flipped stock rows to the current builder (`default-recipes-vm-floor`,
+  `-pi-enumerate`, `-exact-github`) and their reseed primitive were REMOVED by operator ruling
+  (2026-10-12, release-readiness F3): a reseed targets today's builder, so a widened
+  default egress list would have reached upgrading installs silently. An install older
+  than 0.29.0 upgrades through 0.29.x first, or removes and re-registers its seeded
+  recipes.
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
   `recipe_launch` issues the `NetworkPolicy` capability from the stored descriptor field and
   `get_network_policy_for_recipe` (tag 60) returns the same field — they can never diverge.

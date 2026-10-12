@@ -223,8 +223,8 @@ impl HarnessRecipe {
     ///
     /// Deliberately NOT part of [`Self::validate`], which decode runs too (the
     /// gortyn/5.1 P5-1a pattern): a stored row that predates the rules must
-    /// keep decoding and listing. It runs at the writer doors
-    /// (`insert_recipe`, `reseed_if_unmodified`) and at the use door
+    /// keep decoding and listing. It runs at the writer door
+    /// (`insert_recipe`) and at the use door
     /// ([`crate::launch::resolve_launch`]).
     pub fn check_guest_mount_paths(&self) -> Result<(), RecipeError> {
         for m in &self.mount_spec {

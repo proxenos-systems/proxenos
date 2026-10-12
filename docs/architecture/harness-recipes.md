@@ -515,29 +515,19 @@ is left untouched on existing state dirs so an already-seeded `...0001` row
 survives. The route-alias seeds follow the same pattern
 (`default-route-aliases{,-v2}.seeded`).
 
-**A generation that CHANGES a seeded default is a reseed**, since
-`seed_recipes` is insert-only: `reseed_recipes` replaces a row only while it
-still equals a known stock shape, skips an operator-modified row loudly (the
-log line names the remedy), and never resurrects a removed one. Its sentinel
-is written even when a row is skipped, so each reseed gets one attempt and its
-prior-shape list must hold every stock shape an install can carry. Three have
-run: `default-recipes-vm-floor.seeded` (byzantion/8.3, the VM floor),
-`default-recipes-pi-enumerate.seeded` (Pi's enumerated models, below), and
-`default-recipes-exact-github.seeded` (`future/0148`, 2026-09-24).
-
-The exact-github generation moves the three seeds' egress from
-`registry.npmjs.org` + `github.com` + `*.github.com` to the two exact hosts.
-Its priors, enumerated from the builders' git history, live in
-`exact_github_reseed_pairs()`: `claude-code` at `NativeVm`, pre-8.3 `Native`,
-and the `/work`-era `Native` row a vm-floor binary before `e8e2e586` skipped;
-`pi` enumerating at `NativeVm` and `pi_broker_recipe_pinned_v1()` at both
-tiers; `opencode` at both tiers — each with the frozen
-`harness_egress_policy_glob_v1()`. The tests drive that same function
-(`every_stock_shape_flips_to_exact_github`,
-`exact_github_pairs_cover_every_enumerated_stock_shape`). **Registered copies
-keep the glob:** a recipe registered before 2026-09-24 from the `claude-code`
-base (`recipe register`, including `--interactive`) still allows
-`*.github.com` until it is removed and registered again.
+**A seeded row never changes after it is written.** `seed_recipes` is
+insert-only, so a changed builder reaches fresh installs and new
+registrations, never a stored row. Three reseed generations once flipped stock
+rows to the current builder (`default-recipes-vm-floor.seeded`, byzantion/8.3;
+`default-recipes-pi-enumerate.seeded`; `default-recipes-exact-github.seeded`,
+`future/0148`). They were removed on 2026-10-12 (release-readiness F3, operator
+ruling) because a reseed targets today's builder: once the default egress list
+widened, an upgrading install would have gained hosts it never chose. An install
+older than 0.29.0 upgrades through 0.29.x first, or removes and re-registers its
+seeded recipes. **Registered copies keep the glob:** a recipe registered before
+2026-09-24 from the `claude-code` base (`recipe register`, including
+`--interactive`) still allows `*.github.com` until it is removed and registered
+again.
 
 ## The recipe arc (v1.0/phase-5 → completed at phase-7)
 
@@ -1003,28 +993,9 @@ under provider `proxenos`.
 - Pi drives provider SDKs **directly** (not the Vercel AI SDK), which is why it
   is the lower-risk local harness and is seeded.
 
-**Reseed generation.** Installs seeded before enumeration flip once via
-`default-recipes-pi-enumerate.seeded`, guarded against
-`pi_broker_recipe_pinned_v1()` — the retained pre-enumeration fixture. A row
-that still matches a known stock shape exactly is replaced; an operator-modified
-row is skipped loudly (the remedy is in the log line).
-
-**Two stock eras must both be covered**, because a sentinel is written even on a
-`Skipped` outcome — a generation gets exactly one attempt, so a gap in the prior
-set strands a row permanently:
-
-- pre-byzantion/8.3 — heredoc script + `Native`;
-- post-8.3 — heredoc script + `NativeVm`.
-
-The vm-floor generation now derives pi's prior from
-`unflip(pi_broker_recipe_pinned_v1())` rather than from the live builder. That
-`unflip(&<today's builder>)` idiom reconstructs history by transforming the
-present, which holds only while every other field is unchanged since the earlier
-era — rewriting `setup_command` broke it, and a stock pre-8.3 row briefly matched
-*neither* generation (it would have been frozen at the container tier and the
-single-model config, with both blocks misreporting it as operator-modified).
-`every_stock_pi_era_is_covered_by_a_reseed_prior`
-(`crates/proxenos-recipes/tests/registry.rs`) pins both eras.
+**Existing rows.** A `pi` row seeded before enumeration keeps its single
+pinned model; the reseed that flipped it was removed with the others (see
+"A seeded row never changes after it is written" above).
 
 **Operator live-e2e runbook** (operator-run on GPU hardware — CI has no served
 model; the phase-10 operator-recorded precedent). Launch + drive Pi's
@@ -1376,8 +1347,7 @@ sshd declared with `--ssh localhost:2222`):
   - **This recipe** allows `github.com` and `api.github.com` exactly.
   - **The shared brokered base** behind `claude-code`, `pi` and `opencode`
     allowed `*.github.com` until `future/0148` (2026-09-24); it now allows
-    `registry.npmjs.org` and `github.com` exactly, and existing seeded rows
-    flip through the exact-github reseed. A copy registered before then keeps
+    `registry.npmjs.org` and `github.com` exactly. A copy registered before then keeps
     the glob, and with `--agent-brokering` the same reach, until it is
     re-registered.
 - **Allowed hosts stay reachable at runtime.** The allow-list covers the
@@ -1432,7 +1402,7 @@ reasons the validation surfaced rather than answered:
   which breaks the rule that a seeded recipe works out of box.
 - **The release cadence.** The recipe pins a tag compiled into proxd, Hermes
   releases every few days (v0.21.5 appeared during the demo), a seeded row
-  changes only through a reseed generation, and the setup never upgrades a
+  never changes once written, and the setup never upgrades a
   harness folder that already has Hermes.
 
 Hermes is expected to be a major integration, so how to seed it is designed
