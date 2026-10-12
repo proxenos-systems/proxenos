@@ -23,6 +23,9 @@
 #  - proxd refuses keys it does not own; files written here are owned by the
 #    user running the kit. Run it AS the seat's user at the console, or fix
 #    ownership afterwards (the test mesh's `icacls ... /setowner` line).
+#    Capture restricts the kit to that user, SYSTEM and Administrators.
+#  - the state-lock handle is released when the kit returns or fails, so
+#    running it in a console never leaves daemon.lock held afterwards.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][ValidateSet('Capture', 'Stage', 'Switch', 'Restore')][string]$Mode,
@@ -43,7 +46,13 @@ param(
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
-function Fail([string]$msg) { [Console]::Error.WriteLine("reroot-kit: $msg"); exit 1 }
+# The state-lock handle (Switch, Restore). The kit usually runs IN the
+# operator's console, so "until the process exits" would be the console's
+# life: every exit path disposes it (Fail here, the rest in the finally
+# around the mode switch), or proxd could not start afterwards.
+$script:stateLock = $null
+function ReleaseStateLock { if ($script:stateLock) { $script:stateLock.Dispose(); $script:stateLock = $null } }
+function Fail([string]$msg) { ReleaseStateLock; [Console]::Error.WriteLine("reroot-kit: $msg"); exit 1 }
 function Act([string]$what, [scriptblock]$do) {
     if ($DryRun) { Write-Output "dry-run: $what" } else { & $do }
 }
@@ -151,9 +160,9 @@ function SeatPaths([string]$state) {
 
 # Hold proxd's state lock for the REST of this run: an exclusive
 # (share-mode-0) handle on daemon.lock, created if absent, kept open until
-# the process exits -- so a task that relaunches proxd mid-run cannot boot it
-# on half-switched files (its own open fails with a sharing violation). A
-# dry run only checks and writes nothing.
+# the kit returns or fails (ReleaseStateLock) -- so a task that relaunches
+# proxd mid-run cannot boot it on half-switched files (its own open fails
+# with a sharing violation). A dry run only checks and writes nothing.
 function HoldStateLock([string]$state) {
     if ($DryRun) { RequireStopped $state; return }
     $lock = Join-Path $state 'daemon.lock'
@@ -221,6 +230,7 @@ foreach ($name in 'StateDir', 'KitRoot', 'Kit', 'RootPub', 'Snapshot', 'GrantSet
 $Ref = @($Ref | ForEach-Object { Abs $_ })
 $File = @($File | ForEach-Object { Abs $_ })
 
+try {
 switch ($Mode) {
     'Capture' {
         if (-not $StateDir -or -not $KitRoot) { Fail '-StateDir and -KitRoot are required' }
@@ -234,17 +244,18 @@ switch ($Mode) {
         Write-Output "seat $state`: root $fp -> kit $kit"
         # The mesh copy leaves out the private keys (*.key): no switch or
         # restore touches them, and the seat's secrets stay where they are.
-        # The kit holds the voucher, config, pins and enrollments: owner-only
+        # The kit holds the voucher, config, pins and enrollments: restricted
         # like the bash kit's 0700 -- inheritance off, full control for the
-        # user running the capture (the seat's user) and SYSTEM, nobody else.
-        # Administrators are not listed; one can still take ownership, as root
-        # can on unix. Set before any file lands, so every file inherits it.
-        Act "create $kit (owner-only ACL) and copy $($p.Mesh) without *.key" {
+        # user running the capture (run it AS the seat's user), SYSTEM and
+        # BUILTIN\Administrators (as root reads a 0700 dir on unix; an admin
+        # account running a later Switch or Restore can then read the kit),
+        # nobody else. Set before any file lands, so every file inherits it.
+        Act "create $kit (restricted ACL) and copy $($p.Mesh) without *.key" {
             New-Item -ItemType Directory -Path $kit -Force | Out-Null
             $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
             $acl = New-Object Security.AccessControl.DirectorySecurity
             $acl.SetAccessRuleProtection($true, $false)
-            foreach ($sid in @($me, (New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'))) {
+            foreach ($sid in @($me, (New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'), (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))) {
                 $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
             }
             Set-Acl -LiteralPath $kit -AclObject $acl
@@ -441,4 +452,7 @@ switch ($Mode) {
         Act 'log' { Add-Content -LiteralPath (Join-Path $Kit 'LOG.tsv') -Value "$(Stamp)`trestore`t$(Get-Content -LiteralPath (Join-Path $Kit 'old-root.fp') -TotalCount 1)" }
         Write-Output 'restored; start the seat (Start-ScheduledTask) yourself, then verify the old-root paths.'
     }
+}
+} finally {
+    ReleaseStateLock
 }

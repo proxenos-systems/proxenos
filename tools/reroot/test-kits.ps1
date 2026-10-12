@@ -99,8 +99,8 @@ $oldFp = (Get-FileHash -Algorithm SHA256 -LiteralPath 'seat\mesh\root-pub.sec1')
 Check 'capture names the kit by the old root fingerprint' ($r.Code -eq 0 -and (Split-Path -Leaf $K).StartsWith("mesh.$oldFp-"))
 $kitAcl = Get-Acl -LiteralPath $K
 $kitSids = @($kitAcl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)
-$wantSids = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18') | Sort-Object -Unique
-Check 'capture makes the kit owner-only (no inheritance; the user and SYSTEM)' ($kitAcl.AreAccessRulesProtected -and (($kitSids -join ',') -eq ($wantSids -join ',')))
+$wantSids = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544') | Sort-Object -Unique
+Check 'capture restricts the kit (no inheritance; the user, SYSTEM, Administrators)' ($kitAcl.AreAccessRulesProtected -and (($kitSids -join ',') -eq ($wantSids -join ',')))
 Check 'capture resolves the grant set outside state\mesh' ((Get-Content -LiteralPath "$K\MANIFEST.tsv" -Raw).Contains((Join-Path $T 'outside\grants.bin')))
 Check 'capture copies the voucher' ((Get-Content -LiteralPath "$K\files\voucher" -Raw) -eq 'old-voucher')
 Check 'capture leaves the private keys out of the kit' (-not (Get-ChildItem -LiteralPath $K -Recurse -File | Select-String -SimpleMatch 'SECRET' -List))
@@ -215,6 +215,18 @@ Check 'restore returns the old pin and alias' ((Read 'seat\ssh\host-pins').Conta
 Check 'restore returns the old enrollment' ((Read 'seat\approval\factors\u1.json') -eq 'enrolled')
 Check 'restore keeps what it displaced' ((Get-Content -Raw -Path "$K\displaced-restore-*\voucher") -eq 'new-voucher')
 Check 'the kit logged both moves' (((Get-Content -LiteralPath "$K\LOG.tsv") | ForEach-Object { ($_ -split "`t")[1] }) -join ' ' -eq 'switch restore')
+
+# IN-PROCESS, as the runbook runs it in a console: the lock handle must be
+# released when the kit returns AND when it fails, or proxd (and a retry in
+# the same console) would find daemon.lock held.
+function LockFree {
+    try { $h = [IO.File]::Open((Join-Path $T 'seat\daemon.lock'), 'OpenOrCreate', 'ReadWrite', 'None'); $h.Dispose(); $true }
+    catch [IO.IOException] { $false }
+}
+$null = & $kitScript -Mode Restore -StateDir $seat -Kit $K 2>&1
+Check 'an in-console restore releases the state lock when it returns' ($LASTEXITCODE -eq 0 -and (LockFree))
+$null = & $kitScript -Mode Switch -StateDir $seat -Kit $K -RootPub (Join-Path $T 'new\root-pub.sec1') -Snapshot (Join-Path $T 'new\snapshot.bin') -NoGrantSet 2>&1
+Check 'an in-console switch that fails releases the state lock' ($LASTEXITCODE -eq 1 -and (LockFree))
 
 Write-Output "$script:fails check(s) failed; scratch: $T"
 if ($script:fails -ne 0) { exit 1 }

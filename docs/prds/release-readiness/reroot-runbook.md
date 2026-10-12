@@ -166,8 +166,8 @@ Per proxd seat:
      -Ref $HOME\.ssh\config, <each file from 4>
    ```
    The kit lands in `mesh.<old-root-fingerprint>-<UTC ts>/` (0700; on
-   Windows an owner-only ACL — the seat's user and SYSTEM, inheritance
-   off): a copy of
+   Windows a restricted ACL, inheritance off — the capturing user, SYSTEM
+   and Administrators, so run Capture as the seat's user): a copy of
    `state/mesh`, each switched or restored file at its resolved path
    (config, root-pub, snapshot, grant set, voucher, host pins, the approval
    enrollment directory, every `--ref`), and `MANIFEST.tsv` with each file's
