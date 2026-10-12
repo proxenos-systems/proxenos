@@ -331,14 +331,18 @@ require it.
 
 ### 3. The subscription group and products
 
-One subscription group; two products:
+One subscription group; one product:
 
 | product | price |
 |---|---|
-| `…relay.monthly` | $2.99 / month |
-| `…relay.yearly` | $29.99 / year |
+| `…relay.yearly` | $9.99 / year |
 
-Add the **14-day introductory offer** to the group.
+Add the **14-day introductory offer** to the group. The price is the licensing
+ruling's; App Store Connect is the source of truth for it, and this table
+follows. The monthly plan is retired: never register a `…relay.monthly` id,
+because a product id can never be reused once claimed. (The 2026-08 rehearsal
+registered two products, `dustin.douglas.relay.monthly` and `.yearly`, at the
+old prices.)
 
 ### 4. Paid Applications agreement + tax and banking — ACTIVE
 
@@ -429,3 +433,108 @@ expiry are exercised manually here and for real against Apple's sandbox at the
 local loop is worth doing when the iOS test suite has a second reason to exist
 — today it would be the only consumer of a shared scheme, and a green
 `SKTestSession` run proves nothing about Apple's chain.
+
+---
+
+# Runbook 4 — a second ring on the same host
+
+A deployment ring is `{issuer keypair, entitlementd, relay set, app build}`
+(`docs/future/0057`). A second ring on this host is a second compose project
+with its own issuer key, port, volume and App Store rail. The beta ring's file
+is [`compose.beta.yaml`](compose.beta.yaml): project and service
+`entitlementd-beta`, `127.0.0.1:8651`, volume `entitlement-beta-data`, keys
+under `/srv/proxenos-beta/`, Apple's sandbox, and the beta bundle and product
+ids.
+
+The ordered stand-up, with an undo for each step and the decommission, is
+[`docs/beta/operator-runbook.md`](../../../docs/beta/operator-runbook.md)
+Part A. Two rules carry over to any later ring:
+
+- **Every command names the project and the file**, so a stray command can't
+  reach the other ring's database. The service names differ (`entitlementd`
+  and `entitlementd-beta`), so a beta `comp add` run against production's
+  project fails with "no such service" and writes nothing.
+- **Only that ring's relays pin its issuer key.** A beta voucher then cannot
+  verify on a production relay, and a production voucher cannot verify on a
+  beta relay.
+
+---
+
+# Runbook 5 — production to comp-only
+
+Production (`entitlement.proxenos.systems`) runs Apple's sandbox today, with
+the byzantion/10.6a rehearsal's throwaway bundle and product ids. It becomes
+**comp-only** at the beta stand-up (W2 step 8), and its App Store rail comes
+back with the real ids at the public release. The issuer key stays, so relay
+pins don't move and no relay restarts. The house root's `--until never` comp
+row keeps minting throughout.
+
+The operator runs this on the host (`49.13.74.86`). `<prod>` is the
+production compose file's directory, found in step 1. The commands below run
+from it, so `docker compose` resolves production's project. `compose.yaml` below
+means the file step 1 prints, if it is named differently.
+
+1. **Find the compose file.**
+
+   ```
+   ! ssh root@49.13.74.86 'docker inspect --format "{{index .Config.Labels \"com.docker.compose.project.working_dir\"}} {{index .Config.Labels \"com.docker.compose.project.config_files\"}}" $(docker ps -q --filter label=com.docker.compose.service=entitlementd)'
+   ```
+
+2. **Archive and back up the database.** Stop the service so the copy is
+   consistent (vouchers refuse for under a minute; seats retry), then copy
+   the data directory out of the stopped container and restart.
+
+   ```
+   ! ssh root@49.13.74.86 'cd <prod> && D=/root/prod-db-$(date -u +%F) && install -d -m 0700 $D && docker compose stop entitlementd && docker cp $(docker compose ps -aq entitlementd):/var/lib/proxenos/. $D/ && docker compose start entitlementd && ls -l $D'
+   ! scp -r root@49.13.74.86:/root/prod-db-<date> ~/<your archive>/
+   ```
+
+   That copy is the **archive**: the rehearsal rows and the house comp row,
+   kept until the release and then deleted. Copy it once more to your
+   **backup** location. The backup is replaced at each later backup and
+   deleted at decommission.
+
+3. **Keep a rollback copy, then drop the rail.** In `<prod>`'s compose file,
+   delete (or comment out) the three `PROXENOS_ENTITLEMENT_APPSTORE_*` lines,
+   the three `PROXENOS_ENTITLEMENT_ASC_*` lines and the `asc.p8` mount line.
+   Keep everything else, the issuer mount above all.
+
+   ```
+   ! ssh root@49.13.74.86 'cd <prod> && cp -a compose.yaml compose.yaml.pre-comp-only'
+   ! ssh -t root@49.13.74.86 'editor <prod>/compose.yaml'
+   ! ssh root@49.13.74.86 'cd <prod> && diff compose.yaml.pre-comp-only compose.yaml; grep -cE "APPSTORE_|ASC_|asc\.p8" compose.yaml'
+   ```
+
+   The diff shows only the removed lines. If you deleted rather than
+   commented them, expect `0`.
+
+4. **Recreate and check.**
+
+   ```
+   ! ssh root@49.13.74.86 'cd <prod> && docker compose up -d && sleep 5 && curl -fsS http://127.0.0.1:8650/healthz && echo && docker compose logs --no-color --since 2m | grep -E "serving|app store rail"'
+   ! curl -s -o /dev/null -w '%{http_code}\n' https://entitlement.proxenos.systems/v1/voucher -H 'content-type: application/json' -d "{\"root_pub_sec1\":\"$(xxd -p -c 65 ~/.proxenos/selfhost/state/mesh/root-pub.sec1)\"}"
+   ! curl -s -o /dev/null -w '%{http_code}\n' -X POST https://entitlement.proxenos.systems/v1/subscribe/nonce
+   ```
+
+   Expect a `serving` line with the SAME `issuer_pub` as before and no
+   `app store rail enabled` line. The house voucher answers `200`; the body
+   goes to `/dev/null`, so the bearer token never reaches the screen. The
+   subscribe route answers `404`, because without a bundle id the route is
+   not mounted at all.
+
+   **Undo (until step 5):** `cp -a compose.yaml.pre-comp-only compose.yaml
+   && docker compose up -d`.
+
+5. **Retire the rehearsal key.** Only after step 4 passes:
+   delete the host's copy, then ⚠ revoke the key `GGX4Z26KZB` in App Store
+   Connect and delete its copy on your Mac. Revocation is irreversible, so
+   the rail can't come back with that key; the release brings its own.
+
+   ```
+   ! ssh root@49.13.74.86 'shred -u /srv/proxenos/asc.p8 && ls /srv/proxenos/'
+   ! shred -u ~/.proxenos/secrets/AuthKey_GGX4Z26KZB.p8
+   ```
+
+   The PRD's custody table expects that key to have no homes afterwards.
+   Keep `compose.yaml.pre-comp-only` with the archive until the release; its
+   ASC values name a revoked key.
