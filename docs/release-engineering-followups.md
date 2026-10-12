@@ -959,13 +959,36 @@ links here rather than carrying the detail inline.
   name, and one Landlock comment (recorded 2026-09-28).** Four small items
   from the security review that filed `future/0158`–`0161`. None needs design
   work.
-  1. **SHA-pin the remaining GitHub Actions.** 60 of the 114 third-party
-     `uses:` references in `.github/workflows/` are pinned to a tag, not a
-     commit. The largest groups are `actions/checkout@v5` (×24) and
-     `Swatinem/rust-cache@v2` (×10). A tag can move. The self-hosted-runner
-     item above already makes workflow integrity part of the go-public flip.
-     Fix: one pinning pass, then a CI check that refuses any `uses:` not
-     pinned to a SHA.
+  1. **SHA-pin the GitHub Actions — DONE (release-readiness T9a,
+     2026-10-11).** A tag can move, so every `uses:` under `.github/` is
+     now pinned to a 40-hex commit with its tag kept as a `# vN` comment.
+     The pass pinned the 67 of 139 that named a tag, each to the commit its
+     tag named on 2026-10-11 (annotated tags peeled); the 72 existing pins
+     were left as they were. `scripts/check-action-pins.py` refuses an
+     unpinned one, with no exemption. It reads each file twice and the two
+     readings must agree on which lines hold a `uses` key. A YAML parse
+     (PyYAML) catches every spelling the runner honours (explicit key,
+     anchor, tag, escape) and refuses one whose value is not a SHA. A line
+     scan, the only reading that sees the `# vN` comment, refuses any other
+     shape. A local action must sit under `./.github/`, where the check
+     reads it. A remote ref to this repository, a symlink there, and a
+     `.YML`-style extension (a case-insensitive runner still finds it) are
+     refused. CI runs its `--test`
+     fixtures, then the tree, in the `agent-hooks` job. PyYAML is the
+     check's one dependency: the step installs `python3-yaml` only when the
+     runner's system `python3` lacks it. Consequences of the pins:
+     - **Pins only move by hand.** No automation bumps them. A bump to
+       `anthropics/claude-code-action` in `claude-code-review.yml` must
+       first pass `tools/review/probe-permissions.py` (the Claude Code PR
+       review item above).
+     - **One action has three pins.** `taiki-e/install-action@v2` resolves
+       to `ab689535` in the lanes this pass pinned. The two older pins,
+       `a2a5f6e9` and `ba47c86a`, are unchanged.
+     - **The pin freezes the tools that action installs.** The action
+       carries its own tool manifest, so each pin also freezes the
+       `cargo-nextest`, `protoc` and `cargo-deny` versions it installs.
+       Those tools stay at the pinned manifest's versions until the pin is
+       bumped.
   2. **Install `cargo-sbom` in the bundle jobs.**
      `scripts/package-proxd-bundle.sh:168-183` writes an SPDX SBOM only when
      `cargo-sbom` is on `PATH`, and falls back to shipping `Cargo.lock`
