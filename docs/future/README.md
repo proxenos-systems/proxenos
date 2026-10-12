@@ -462,7 +462,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0216: unfiled -->
 
-<!-- future/0217: unfiled -->
+**[0217](./0217-the-re-root-kits-need-python3.md)** The re-root kits need python3 — Open · deferred-refinement. Not blocking. The bash re-root kits (`tools/reroot/`) need a python3 that runs on every Mac and Linux seat they touch. On a Mac an unagreed Xcode licence stops `/usr/bin/python3`. The kits now refuse that case up front, and the runbook checks it before the ceremony. Removing the dependency spares the operator that step.
 
 <!-- future/0218: unfiled -->
 

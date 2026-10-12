@@ -5,7 +5,8 @@
 # Shared by the re-root kit scripts (kit-capture.sh, seat-switch.sh,
 # seat-restore.sh, references.sh). Sourced, never run. Portable across the
 # macOS and Linux seats: no GNU-only flags, `shasum` or `sha256sum`, and
-# python3 only for the one flock probe bash cannot do on macOS.
+# python3 for what bash cannot do there: the flock probe and holder (flock(1)
+# is absent on macOS) and the authority-claim decode (future/0217 removes it).
 
 die() {
   printf '%s: %s\n' "${0##*/}" "$*" >&2
@@ -276,3 +277,12 @@ abs_path() { # $1 an existing file or directory
 timestamp() {
   date -u +%Y%m%dT%H%M%SZ
 }
+
+# Every kit sources this file first, so this preflight runs before its first
+# lock check or decode. Those read a failed python3 as their own answer: a
+# dead python3 would surface as "held by a running proxd" or "does not
+# decode", not as itself.
+command -v python3 >/dev/null 2>&1 ||
+  die "python3 is not on PATH; the kits need it (the state lock and the root-binding read)"
+python3 -I -c 1 >/dev/null 2>&1 ||
+  die "python3 does not run — on a Mac an unagreed Xcode licence does this (sudo xcodebuild -license)"

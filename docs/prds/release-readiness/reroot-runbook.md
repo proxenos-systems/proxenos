@@ -107,6 +107,11 @@ voucher check, §10) apply only once the beta relay is in its ceiling.
 - [ ] The Bitwarden vault unlocked before any SSH.
 - [ ] Console access verified on Thor, Odin and Mjolnir, and each seat's kit
       (§3) taken on that seat.
+- [ ] `python3 -c 1` exits 0 on each Mac and Linux seat: mac-dev and
+      odin-dev [W2: fulla and frigg]. The bash kits need python3 and refuse
+      without it. On a Mac, an unagreed Xcode licence (after an Xcode or
+      macOS update) stops it: `sudo xcodebuild -license`. The Windows kit
+      does not use python3.
 - [ ] If R4b's voucher guard (`future/0215`) is in the build: it does not
       replace the manual voucher clear — the kits still clear it.
 - [ ] Evidence dir: `mkdir -p ~/reroot-evidence` (0700). Every capture below

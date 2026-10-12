@@ -8,8 +8,9 @@
 #
 #   tools/reroot/test-kits.sh            # prints one line per check, exits 0 iff all pass
 #
-# Needs bash, python3 (the flock probe) and jq (identity-map.sh). Runs the
-# same on macOS and Linux; the scratch directory is left for inspection.
+# Needs bash, python3 (the flock probe and decode) and jq (identity-map.sh).
+# Runs the same on macOS and Linux; the scratch directory is left for
+# inspection.
 set -euo pipefail
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 T=$(mktemp -d "${TMPDIR:-/tmp}/reroot-kits.XXXXXX")
@@ -172,6 +173,32 @@ printf '%s.mesh ssh-ed25519 AAAANEWER\n' "$OLD_B" >> seat/ssh/host-pins
 expect_refusal "switch refuses a staged target changed since capture" "changed since capture; re-capture the kit, then re-stage" \
   switch --grant-set new/grant-set.bin --staged drifted
 cp "$K/files/host-pins" seat/ssh/host-pins
+# A python3 that does not run (on a Mac, an unagreed Xcode licence) must
+# refuse as itself, never as a held lock or an undecodable artifact. The
+# REROOT_STATE_LOCK run is the switch as the lock holder re-execs it.
+mkdir -p deadpy
+printf '#!/bin/sh\necho "You have not agreed to the Xcode license agreements." >&2\nexit 69\n' > deadpy/python3
+chmod +x deadpy/python3
+expect_dead_python3() { # <name> <command...>
+  local name=$1 out
+  shift
+  if out=$(PATH="$T/deadpy:$PATH" "$@" 2>&1); then
+    fail "$name (exited 0)"
+  elif ! printf '%s' "$out" | grep -q -F 'python3 does not run — on a Mac an unagreed Xcode licence does this (sudo xcodebuild -license)'; then
+    fail "$name (wrong refusal: $out)"
+  elif printf '%s' "$out" | grep -q -e 'held by a running proxd' -e 'does not decode'; then
+    fail "$name (also misreported: $out)"
+  else
+    pass "$name"
+  fi
+}
+expect_dead_python3 "capture refuses a python3 that does not run" "$R/kit-capture.sh" --state-dir seat --kit-root deadpy-kits
+expect_dead_python3 "a dry-run switch refuses a python3 that does not run" switch --grant-set new/grant-set.bin --dry-run
+expect_dead_python3 "the switch refuses a python3 that does not run" switch --grant-set new/grant-set.bin
+expect_dead_python3 "the lock holder's switch refuses a python3 that does not run" \
+  env REROOT_STATE_LOCK="$T/seat/daemon.lock" "$R/seat-switch.sh" --state-dir seat --kit "$K" --root-pub new/root-pub.sec1 --snapshot new/snapshot.bin --grant-set new/grant-set.bin
+expect_dead_python3 "restore refuses a python3 that does not run" "$R/seat-restore.sh" --state-dir seat --kit "$K"
+check "the python3 refusals wrote nothing" test ! -e deadpy-kits
 check "no refusal wrote anything" test "$(cat seat/mesh/root-pub.sec1)$(cat seat/mesh/voucher.b64)" = old-rootold-voucher
 
 # --- switch
