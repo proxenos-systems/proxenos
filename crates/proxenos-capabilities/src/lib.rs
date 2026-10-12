@@ -19,6 +19,9 @@
 //!   (`DnsHostPattern`, `Protocol`, `AllowedDestination`). Lives
 //!   alongside the grant module so the lattice impl can compose its
 //!   subset helpers without crossing crate boundaries.
+//! - [`egress_group`] — [`EgressGroup`], the closed vocabulary of curated
+//!   egress destinations, and [`group_presence`], an allow-list read in
+//!   group terms. Vocabulary only: admission never consults it.
 //! - [`pass`] — [`CapabilityCheckPass`], the opaque proof token returned
 //!   by `CapabilityEngine::check`. Its construction is private to this
 //!   crate; reviewers must reject any PR adding a public constructor.
@@ -32,6 +35,7 @@
 #![deny(missing_docs)]
 
 pub mod codec;
+pub mod egress_group;
 pub mod engine;
 pub mod error;
 pub mod grant;
@@ -48,6 +52,7 @@ pub use codec::{
     binding_kind_str, cred_op_to_proto, decode_grant, encode_grant, grant_kind_str,
     network_policy_to_proto, proto_to_agent_approval, proto_to_cred_op, proto_to_network_policy,
 };
+pub use egress_group::{EgressGroup, GroupPresence, group_presence};
 pub use error::CapabilityError;
 pub use grant::{
     AgentApproval, Attenuable, CapabilityGrant, CredentialOperation, HostPattern, HttpMethod,
