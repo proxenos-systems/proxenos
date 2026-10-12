@@ -16,6 +16,12 @@ where the accelerated clock (a "month" every 5 minutes) compressed a year of
 renewals into an hour and made the effect obvious: opening the app produced
 **11 Face ID prompts in a 24-second burst**, one every ~2.7 seconds.
 
+**Progress (2026-10-12):** the cheaper partial below is implemented in
+release-readiness R2 (PR #609): `SubscriptionStore.handle` binds only the newest
+verified transaction of a lineage and finishes the older ones unbound. CI pins
+the ordering only; the StoreKit reads are hand-proved. Stays Open until the
+device renewal check at W2 step 5 (H4).
+
 ## The mechanism
 
 `Subscription.swift::handle` binds a transaction and only then finishes it:

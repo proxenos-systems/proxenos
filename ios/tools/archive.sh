@@ -38,7 +38,8 @@
 #   never a certificate, profile, key or account.
 #
 # Usage: ios/tools/archive.sh <production|beta> [--build-number N] [--out DIR] [--print]
-#   --out DIR   must be absent or empty (default: a fresh temp directory)
+#   --out DIR   must be absent or empty; relative to the caller's directory
+#               (default: a fresh temp directory)
 #   --print     resolve and check the settings, print the commands, build
 #               nothing; works before W1 (the placeholder team is reported,
 #               not refused) and on a dirty tree
@@ -70,7 +71,11 @@ PRINT_ONLY=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --build-number) [ $# -ge 2 ] || usage; BUILD="$2"; shift 2 ;;
-        --out) [ $# -ge 2 ] || usage; OUT="$2"; shift 2 ;;
+        --out) [ $# -ge 2 ] || usage
+            # Against the caller's directory: the script cd's to the repo
+            # root below, where a relative path would land in the checkout.
+            case "$2" in /*) OUT="$2" ;; *) OUT="$PWD/$2" ;; esac
+            shift 2 ;;
         --print) PRINT_ONLY=true; shift ;;
         *) usage ;;
     esac
@@ -94,9 +99,11 @@ else
 fi
 
 if [ -z "$BUILD" ]; then
-    BUILD="$(git rev-list --count HEAD)" || fail "git rev-list --count HEAD failed (a shallow clone cannot count; fetch the history or pass --build-number)"
+    # Shallow first: `rev-list --count` succeeds there, counting only the
+    # commits the clone has.
     [ "$(git rev-parse --is-shallow-repository)" = "false" ] \
         || fail "a shallow clone's commit count is not the commit's; fetch the history or pass --build-number"
+    BUILD="$(git rev-list --count HEAD)" || fail "git rev-list --count HEAD failed"
 fi
 printf '%s' "$BUILD" | grep -qE '^[1-9][0-9]{0,8}$' || fail "build number '$BUILD' is not a positive integer"
 
@@ -114,10 +121,14 @@ if [ -n "$team_problem" ]; then
 fi
 TEAM="$teams"
 
+# stderr goes to a file, not the settings: a diagnostic line must not parse
+# as a setting, and must reach the failure message.
+settings_err="$(mktemp "${TMPDIR:-/tmp}/proxenos-archive-settings.XXXXXX")"
+trap 'rm -f "$settings_err"' EXIT
 settings="$(xcodebuild -showBuildSettings -project "$PROJECT" -scheme "$SCHEME" \
     -configuration "$CONFIG" -destination generic/platform=iOS \
-    CURRENT_PROJECT_VERSION="$BUILD" 2>/dev/null)" \
-    || fail "xcodebuild -showBuildSettings failed for scheme '$SCHEME' ($CONFIG)"
+    CURRENT_PROJECT_VERSION="$BUILD" 2>"$settings_err")" \
+    || fail "xcodebuild -showBuildSettings failed for scheme '$SCHEME' ($CONFIG): $(tail -n 5 "$settings_err")"
 # The first target block is the app: a scheme's archive builds only it.
 setting() { printf '%s\n' "$settings" | sed -n "s/^[[:space:]]*$1 = //p" | head -1; }
 got_bid="$(setting PRODUCT_BUNDLE_IDENTIFIER)"
@@ -147,11 +158,24 @@ team:           ${TEAM:-<none>}${team_problem:+  <- $team_problem}
 commit:         $head_sha ($tree)
 EOF
 
+if $PRINT_ONLY; then
+    # Nothing is created; without --out the temp directory does not exist yet.
+    OUT="${OUT:-<a fresh temp directory>}"
+elif [ -z "$OUT" ]; then
+    OUT="$(mktemp -d "${TMPDIR:-/tmp}/proxenos-archive.XXXXXX")"
+else
+    mkdir -p "$OUT"
+    [ -z "$(ls -A "$OUT")" ] || fail "--out $OUT is not empty: a previous archive or record would pass for this one"
+fi
+echo "out:            $OUT"
+
+# The commands --print shows are the ones that run.
+archive="$OUT/$archive_name.xcarchive"
 archive_cmd=(xcodebuild archive -project "$PROJECT" -scheme "$SCHEME" -configuration "$CONFIG"
-    -destination generic/platform=iOS -archivePath "<out>/$archive_name.xcarchive"
+    -destination generic/platform=iOS -archivePath "$archive"
     CURRENT_PROJECT_VERSION="$BUILD" -allowProvisioningUpdates)
-export_cmd=(xcodebuild -exportArchive -archivePath "<out>/$archive_name.xcarchive"
-    -exportPath "<out>/export" -exportOptionsPlist "<out>/ExportOptions.plist"
+export_cmd=(xcodebuild -exportArchive -archivePath "$archive"
+    -exportPath "$OUT/export" -exportOptionsPlist "$OUT/ExportOptions.plist"
     -allowProvisioningUpdates)
 
 if $PRINT_ONLY; then
@@ -162,15 +186,6 @@ if $PRINT_ONLY; then
     exit 0
 fi
 
-if [ -z "$OUT" ]; then
-    OUT="$(mktemp -d "${TMPDIR:-/tmp}/proxenos-archive.XXXXXX")"
-else
-    mkdir -p "$OUT"
-    [ -z "$(ls -A "$OUT")" ] || fail "--out $OUT is not empty: a previous archive or record would pass for this one"
-    OUT="$(cd "$OUT" && pwd)"
-fi
-echo "out:            $OUT"
-
 "$REPO_ROOT/ios/mesh-cert-ffi/build-ios.sh" || fail "ios/mesh-cert-ffi/build-ios.sh failed"
 
 /usr/libexec/PlistBuddy -c "Add :method string app-store-connect" \
@@ -180,14 +195,8 @@ echo "out:            $OUT"
     -c "Add :manageAppVersionAndBuildNumber bool false" \
     "$OUT/ExportOptions.plist" >/dev/null || fail "could not write $OUT/ExportOptions.plist"
 
-archive="$OUT/$archive_name.xcarchive"
-xcodebuild archive -project "$PROJECT" -scheme "$SCHEME" -configuration "$CONFIG" \
-    -destination generic/platform=iOS -archivePath "$archive" \
-    CURRENT_PROJECT_VERSION="$BUILD" -allowProvisioningUpdates \
-    || fail "xcodebuild archive failed"
-xcodebuild -exportArchive -archivePath "$archive" -exportPath "$OUT/export" \
-    -exportOptionsPlist "$OUT/ExportOptions.plist" -allowProvisioningUpdates \
-    || fail "xcodebuild -exportArchive failed"
+"${archive_cmd[@]}" || fail "xcodebuild archive failed"
+"${export_cmd[@]}" || fail "xcodebuild -exportArchive failed"
 
 ipa="$(find "$OUT/export" -maxdepth 1 -name '*.ipa' | head -1)"
 [ -n "$ipa" ] || fail "the export wrote no .ipa under $OUT/export"

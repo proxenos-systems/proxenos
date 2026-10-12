@@ -19,7 +19,9 @@ import StoreKit
 /// anything customer-derived. The two identities meet exactly once, at
 /// `POST /v1/subscribe`, behind a proof that this phone holds the root key.
 ///
-/// **A transaction is finished only after it is bound.** An unfinished
+/// **A transaction is finished only after it is bound,** unless a newer
+/// verified transaction of its lineage supersedes it, which is finished
+/// unbound (future/0061; the newest itself still binds first). An unfinished
 /// transaction is re-delivered by `Transaction.updates` on the next launch, so
 /// a bind that fails because the network was down, or because the phone had no
 /// root yet, is retried rather than lost. Finishing first would trade a
@@ -137,8 +139,11 @@ final class SubscriptionStore {
         do {
             switch try await product.purchase() {
             case .success(let verification):
-                status = "Purchased. Binding to this mesh…"
+                let binding = "Purchased. Binding to this mesh…"
+                status = binding
                 await handle(verification)
+                // A superseded purchase leaves its line: clear it, and only it.
+                if status == binding { status = nil }
             case .pending:
                 status =
                     "Waiting for approval. This mesh is entitled once the purchase completes."
@@ -159,7 +164,8 @@ final class SubscriptionStore {
         busy = true
         defer { busy = false }
         lastError = nil
-        status = "Restoring…"
+        let restoring = "Restoring…"
+        status = restoring
         var found = false
         for await entitlement in Transaction.currentEntitlements {
             found = true
@@ -167,6 +173,9 @@ final class SubscriptionStore {
         }
         if !found {
             status = "The App Store has no active subscription for this Apple ID."
+        } else if status == restoring {
+            // Every entitlement was superseded: no handling replaced the line.
+            status = nil
         }
     }
 
@@ -190,6 +199,9 @@ final class SubscriptionStore {
         // finishes the NEWEST unbound: that one still binds first, so a failed
         // bind is still re-delivered.
         if await isSuperseded(transaction) {
+            // `status` is left alone: it may be another handling's line (a
+            // newer sibling's success, or a purchase still binding). The
+            // callers that set an in-progress line clear their own.
             await transaction.finish()
             return
         }
@@ -212,6 +224,16 @@ final class SubscriptionStore {
     /// delivered newest-first, the newest is already bound and finished, and
     /// only `Transaction.latest(for:)` still names it. An unverified sibling
     /// supersedes nothing — it could never be bound in this one's place.
+    ///
+    /// Why the sweep stays beside `latest(for:)`: Apple documents `latest`
+    /// per PRODUCT and does not say whether it includes unfinished
+    /// transactions. It did in StoreKitTest (measured 2026-10-12); on a
+    /// device that is assumed, and a device that excluded them would make a
+    /// latest-only check bind every queued renewal again, which is the 0061
+    /// bug. A newer transaction under another product id of the group (an
+    /// upgrade) is unreachable today, with one product per ring (check 5 of
+    /// `assert-bounded-egress.sh`). The sweep costs O(N²) reads in the queue
+    /// length N, which is about one renewal a year for a yearly product.
     private func isSuperseded(_ transaction: Transaction) async -> Bool {
         var others: [QueuedTransaction] = []
         for await case .verified(let other) in Transaction.unfinished {
@@ -277,19 +299,6 @@ struct QueuedTransaction: Equatable {
     let originalID: UInt64
     let purchaseDate: Date
 
-    init(id: UInt64, originalID: UInt64, purchaseDate: Date) {
-        self.id = id
-        self.originalID = originalID
-        self.purchaseDate = purchaseDate
-    }
-
-    init(_ transaction: Transaction) {
-        self.init(
-            id: transaction.id,
-            originalID: transaction.originalID,
-            purchaseDate: transaction.purchaseDate)
-    }
-
     /// Strictly newer only, so a transaction never supersedes itself; the id
     /// breaks a purchase-date tie so exactly one of a lineage is newest.
     func isSuperseded(by others: [QueuedTransaction]) -> Bool {
@@ -297,6 +306,15 @@ struct QueuedTransaction: Equatable {
             other.originalID == originalID
                 && (other.purchaseDate, other.id) > (purchaseDate, id)
         }
+    }
+}
+
+extension QueuedTransaction {
+    init(_ transaction: Transaction) {
+        self.init(
+            id: transaction.id,
+            originalID: transaction.originalID,
+            purchaseDate: transaction.purchaseDate)
     }
 }
 
