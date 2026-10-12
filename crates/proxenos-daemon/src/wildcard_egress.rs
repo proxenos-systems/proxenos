@@ -37,9 +37,22 @@ pub(crate) fn warn_wildcard_egress(recipes: &[HarnessRecipe]) {
                 .collect::<Vec<_>>()
                 .join(", ");
             // The one known risk measured live (`defaults.rs`, the 0148
-            // close): GitHub's SSH-over-443 endpoint. Asked of the pattern,
-            // not the apex, so a broader glob (`*.com`) names it too.
-            let known_risk = if d.host_pattern.matches("ssh.github.com") && ports.contains(&443) {
+            // close): GitHub's SSH-over-443 endpoint. Asked of this row the
+            // way the proxy decides it (`NetworkPolicy::permits`: `http`
+            // only under `allow_http`), so a broader glob (`*.com`) names it
+            // too and a refused `http` row never does.
+            let reaches_ssh_443 = [
+                Protocol::Https,
+                Protocol::Ssh,
+                Protocol::Http,
+                Protocol::Tcp,
+            ]
+            .into_iter()
+            .any(|p| {
+                (p != Protocol::Http || recipe.network_policy.allow_http)
+                    && d.admits("ssh.github.com", 443, p)
+            });
+            let known_risk = if reaches_ssh_443 {
                 " This includes ssh.github.com:443, GitHub's SSH-over-443 endpoint: git over \
                  SSH from the sandbox without a declared SSH grant."
             } else {
@@ -159,6 +172,23 @@ mod tests {
         let got = warnings(&recipe_with(&["*.com"]));
         assert_eq!(got.len(), 1, "{got:?}");
         assert!(got[0].contains("ssh.github.com:443"), "{}", got[0]);
+    }
+
+    /// An `http` row the proxy refuses (`allow_http` off) does not reach the
+    /// endpoint, so the WARN does not claim it.
+    #[test]
+    fn a_refused_http_wildcard_does_not_name_the_ssh_endpoint() {
+        let row = AllowedDestination::new(
+            DnsHostPattern::parse("*.github.com").unwrap(),
+            vec![443],
+            vec![Protocol::Http],
+        )
+        .unwrap();
+        let mut recipe = recipe_with(&["*.github.com"]);
+        recipe.network_policy = NetworkPolicy::new(vec![row], false, false, None).unwrap();
+        let got = warnings(&recipe);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(!got[0].contains("ssh.github.com"), "{}", got[0]);
     }
 
     #[test]
