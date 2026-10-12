@@ -351,7 +351,7 @@ struct GrantCardVocabulary {
             $0.label == "history"
         }
         #expect(
-            history?.value == "Previously revoked at set seq 4 — re-approving re-arms it")
+            history?.value == "Previously revoked at set sequence 4 — re-approving re-arms it")
         #expect(history?.emphasis == .warning)
     }
 }
@@ -426,12 +426,12 @@ struct GrantFreeFormRendering {
 
 struct GrantSetLevelRows {
     @Test func theSetLevelRowsRenderTheContract() {
-        #expect(GrantDiff.seqRow(oldSeq: 7, newSeq: 8) == "Grant set: seq 7 → 8")
+        #expect(GrantDiff.seqRow(oldSeq: 7, newSeq: 8) == "Grant set: sequence 7 → 8")
         #expect(GrantDiff.scopeRow == "Complete for: the whole fleet (every seat)")
         #expect(GrantDiff.untouchedRow == "Grant plane: not touched by this ceremony")
         #expect(
             GrantDiff.revokedHeader(3)
-                == "No longer authorized — revoked by this ceremony (3)")
+                == "Revoked by this ceremony (3)")
     }
 
     /// The approve button carries the counts (the triple-loudness's
@@ -458,7 +458,7 @@ struct GrantSetLevelRows {
             baseline: baseline, knownUserIDs: nil, grants: replace)
         #expect(
             GrantDiff.approveTitle(epoch: 12, diff: diff)
-                == "Approve & sign epoch 12 · grant set seq 8 — 1 added, 3 REVOKED")
+                == "Approve & sign epoch 12 · grant set sequence 8 — 1 added, 3 REVOKED")
 
         let untouched = GrantDiff.compute(
             baseline: baseline, knownUserIDs: nil, grants: .none)
@@ -475,7 +475,7 @@ struct GrantSetLevelRows {
                 .init(installedSeq: 7, refreshIntervalSecs: nil, records: [])))
         #expect(
             GrantDiff.approveTitle(epoch: 12, diff: rebuiltRevoke)
-                == "Approve & sign epoch 12 · grant set seq 8 — "
+                == "Approve & sign epoch 12 · grant set sequence 8 — "
                 + "ALL grants REVOKED (prior count unknown)")
     }
 }
@@ -502,5 +502,31 @@ struct WordFamilyPolicy {
                 endpointID: Data(repeating: 0x11, count: 32),
                 capabilityPubkey: Data(repeating: 0x22, count: 32)))
         #expect(keyWords.split(separator: "-").count == 8)
+    }
+}
+
+/// Window durations (T3, W9): the two largest units, rounded down, with
+/// `about` when the rounding dropped a remainder. The three raw-seconds
+/// windows are the ones future/0131 recorded on the phone.
+struct GrantDurationText {
+    @Test func wholeValuesAreUnchanged() {
+        #expect(GrantCard.durationText(90 * 86_400) == "90 days")
+        #expect(GrantCard.durationText(86_400) == "1 day")
+        #expect(GrantCard.durationText(3_600) == "1 hour")
+        #expect(GrantCard.durationText(45) == "45 s")
+        #expect(GrantCard.durationText(0) == "0 s")
+    }
+
+    @Test func theRecordedRawSecondsWindowsReadAsDuration() {
+        #expect(GrantCard.durationText(7_596_786) == "about 87 days 22 hours")
+        #expect(GrantCard.durationText(7_159_986) == "about 82 days 20 hours")
+        #expect(GrantCard.durationText(17_428) == "about 4 hours 50 min")
+    }
+
+    /// 75 days and 293 s must not read as a whole-day window.
+    @Test func aDroppedRemainderIsNeverSilent() {
+        #expect(GrantCard.durationText(6_480_293) == "about 75 days")
+        #expect(GrantCard.durationText(26 * 3_600) == "1 day 2 hours")
+        #expect(GrantCard.durationText(90) == "1 min 30 s")
     }
 }

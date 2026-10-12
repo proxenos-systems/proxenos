@@ -8,7 +8,7 @@
     "cadence_absent": "No declared refresh cadence",
     "scope_row": "Complete for: the whole fleet (every seat)",
     "untouched_row": "Grant plane: not touched by this ceremony",
-    "seq_row": { "old_seq": 7, "new_seq": 8, "row": "Grant set: seq 7 → 8" }
+    "seq_row": { "old_seq": 7, "new_seq": 8, "row": "Grant set: sequence 7 → 8" }
   },
   "cards": [
     {
@@ -145,7 +145,7 @@
         },
         {
           "label": "history",
-          "value": "Previously revoked at set seq 4 — re-approving re-arms it",
+          "value": "Previously revoked at set sequence 4 — re-approving re-arms it",
           "emphasis": "warning"
         },
         {
