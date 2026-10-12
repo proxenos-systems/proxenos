@@ -289,9 +289,47 @@ jobs:
             ${{ runner.temp }}/Proxenos.app.tar.gz.sig
           if-no-files-found: error
 
+  bundle-sbom:
+    # The SPDX document every proxd bundle carries, made HERE and nowhere else.
+    # `cargo install` builds cargo-sbom and its whole dependency tree from
+    # crates.io and runs their build scripts; a job that holds `id-token:
+    # write` (the producers attest their bundles) must run none of that, or a
+    # compromised crate could sign provenance under this repository's
+    # identity. So this job holds contents:read and nothing else, and the
+    # producers only download its output and package it
+    # (scripts/package-proxd-bundle.sh --sbom). cargo-sbom reads `cargo
+    # metadata` without a platform filter, so one document per commit serves
+    # all three platforms.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # cargo-sbom's build scripts run below: leave no token in .git/config.
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: cargo-sbom (raw SPDX 2.3; package-proxd-bundle.sh normalizes it)
+        run: |
+          cargo install --locked cargo-sbom --version 0.10.0
+          mkdir -p "${RUNNER_TEMP}/bundle-sbom"
+          cargo sbom --output-format spdx_json_2_3 >"${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
+          jq -e '.spdxVersion == "SPDX-2.3"' "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bundle-sbom
+          path: ${{ runner.temp }}/bundle-sbom/cargo-sbom.spdx.json
+          if-no-files-found: error
+          # Consumed by this run's producers only.
+          retention-days: 1
+
   appimage-linux:
     name: Build + sign AppImage (Linux)
-    needs: guest-image-firecracker
+    needs: [guest-image-firecracker, bundle-sbom]
     runs-on: ubuntu-22.04
     # Job-scoped: the workflow default is contents:write for the Release
     # upload, and attesting the proxd bundle needs the two OIDC/attestation
@@ -386,6 +424,11 @@ jobs:
           # to 0 explicitly (PR #41 review — a dev pane must not ship in a tag).
           VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-appimage-linux.sh
+      - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: bundle-sbom
+          path: ${{ runner.temp }}/bundle-sbom
       - name: Package the standalone proxd bundle
         # The AppImage build already produced a release-profile proxd with the
         # REAL level-22 base image embedded, at target/release/proxd, and then
@@ -409,13 +452,15 @@ jobs:
           cargo build --release -p proxenos-test-client
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
-          scripts/package-proxd-bundle.sh \
+          PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
+            --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --firecracker "${RUNNER_TEMP}/fc-vmm" \
             --out "$out"
           bundle="$(find "$out" -name '*.tar.zst' -type f)"
           [ "$(printf '%s\n' "$bundle" | wc -l)" -eq 1 ] || { echo "expected exactly one bundle, got:"; echo "$bundle"; exit 1; }
+          scripts/check-bundle-sbom.sh "$bundle"
           echo "PROXD_BUNDLE=$bundle" >>"$GITHUB_ENV"
       - name: Attest the proxd bundle
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2

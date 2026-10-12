@@ -1,0 +1,82 @@
+# API-compatibility advisory for proxenos-credentials (cargo-semver-checks).
+#
+# WHAT IT IS FOR. Belt-and-suspenders under `Secret`'s guards. The four
+# compile_fail doctests and the assert_not_impl_any guards stay the primary
+# defense: semver-checks rates an ADDED trait impl (`Display for Secret`) as a
+# minor, non-breaking change, so it cannot see that invariant at all. What it
+# adds is a report of every removed or reshaped public item in the crate the
+# broker's consumers link against.
+#
+# ADVISORY, deliberately: not in ci.yml's ci-gate and not a required check.
+# Pre-1.0 a patch may break the API (docs/versioning.md), so a red here is a
+# question for the PR's author and reviewer, never a merge block. Turning it
+# into a gate is the operator's call (release-readiness T9b).
+#
+# BASELINE = the PR's merge base, not a release tag. A fixed old baseline (the
+# 0.0.2 close) reports every break since then on every PR, so it cannot say
+# which PR introduced one. The job checks out the PR HEAD, not the merge
+# commit, so main's own changes since the merge base are never charged to it.
+#
+# Paths: the crate plus the workspace crates it re-exports from or whose
+# types appear in its signatures, and the inputs that change every build.
+#
+# HOSTED, like toolchain-canary.yml: one crate's rustdoc JSON twice, a few
+# minutes cold, no reason to take a pool guest from the linux lane.
+
+name: semver (advisory)
+
+on:
+  pull_request:
+    paths:
+      - 'crates/proxenos-credentials/**'
+      - 'crates/proxenos-types/**'
+      - 'crates/proxenos-proto/**'
+      - 'crates/proxenos-audit/**'
+      - 'crates/proxenos-capabilities/**'
+      - 'crates/proxenos-store/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/semver.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: semver-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  proxenos-credentials:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # The baseline is a commit semver-checks checks out itself; a
+          # shallow clone has no merge base to find.
+          fetch-depth: 0
+      - name: Rust toolchain (rust-toolchain.toml)
+        # semver-checks builds rustdoc JSON with the active toolchain, so the
+        # pinned compiler must be one its rustdoc-format support covers.
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Install protoc + libdbus-1-dev
+        # proxenos-proto's build script runs protoc; keyring's Linux backend
+        # pulls libdbus-sys.
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libdbus-1-dev pkg-config
+      - name: Install cargo-semver-checks
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
+        with:
+          tool: cargo-semver-checks@0.51.0
+      - name: cargo semver-checks against the merge base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          baseline="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          echo "baseline (merge base): $baseline"
+          cargo semver-checks -p proxenos-credentials --baseline-rev "$baseline"

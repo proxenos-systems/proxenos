@@ -480,7 +480,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0225](./0225-a-hung-daemon-wedges-every-app-command.md)** A hung daemon wedges every app command — Open · defect · minor. Not blocking. The desktop app's `round_trip` (`app/src-tauri/src/daemon.rs`) has no deadline. A daemon that stops answering with its socket still open (`SIGSTOP`, a deadlock, a stalled dispatch) leaves the command that sent the request waiting forever while it holds the session mutex, so every later command waits behind it. The panes spin, Refresh never answers and Connect never runs: `daemon_connect` takes the same lock.
 
-<!-- future/0226: unfiled -->
+**[0226](./0226-attesting-jobs-also-build-what-they-attest.md)** Attesting jobs also build what they attest — Open · hardening. nothing; a T9 release-engineering item (release.yml tranche first, ci.yml after R1's lane lands)
 
 <!-- future/0227: unfiled -->
 
