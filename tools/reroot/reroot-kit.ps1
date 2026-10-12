@@ -65,8 +65,14 @@ function Abs([string]$path) { [IO.Path]::GetFullPath($path) }
 # `\\` for a backslash (the Windows path spelling); any other escape refuses.
 function TomlString([string]$file, [string]$table, [string]$key) {
     if (-not (Test-Path -LiteralPath $file)) { return $null }
+    # Any other valid TOML spelling of the key (dotted, inline table, quoted
+    # key or header) is refused rather than read as absent: an enforcing
+    # seat must never read as off, nor a path override as the default.
     $current = ''
+    $mentioned = $false
+    $named = "(^|[^A-Za-z0-9_-])[`"']?$([regex]::Escape($key))[`"']?\s*="
     foreach ($line in Get-Content -LiteralPath $file) {
+        if (($line -replace '#.*$', '') -match $named) { $mentioned = $true }
         if ($line -match '^\s*\[') { $current = ($line -replace '\s*#.*$', '') -replace '\s', ''; continue }
         if ($current -ne "[$table]") { continue }
         if ($line -match "^\s*$([regex]::Escape($key))\s*=\s*(.*?)\s*(#.*)?$") {
@@ -76,6 +82,7 @@ function TomlString([string]$file, [string]$table, [string]$key) {
             Fail "$file`: [$table] $key is not a plain quoted string; resolve it by hand"
         }
     }
+    if ($mentioned) { Fail "$file`: [$table] $key is not a plain quoted string; resolve it by hand" }
     return $null
 }
 
@@ -169,12 +176,16 @@ switch ($Mode) {
         }
         foreach ($role in $roles.Keys) {
             $live = $roles[$role]; $dest = "files/$role"
+            # The digest is taken from the kit's COPY: a running daemon can
+            # rewrite a file between a read and the copy, and the manifest
+            # must describe the bytes the kit holds.
+            $held = if ($DryRun) { $live } else { Join-Path $kit $dest }
             if (Test-Path -LiteralPath $live -PathType Container) {
-                $digest = "DIR:$(TreeSha256 $live)"
                 Act "copy $live" { Copy-Item -LiteralPath $live -Destination (Join-Path $kit $dest) -Recurse }
+                $digest = "DIR:$(TreeSha256 $held)"
             } elseif (Test-Path -LiteralPath $live -PathType Leaf) {
-                $digest = Sha256 $live
                 Act "copy $live" { Copy-Item -LiteralPath $live -Destination (Join-Path $kit $dest) }
+                $digest = Sha256 $held
             } else { $digest = 'ABSENT'; $dest = '-' }
             Write-Output "  $role  $live  $digest"
             $rows.Add("$role`t$live`t$dest`t$digest")
@@ -272,9 +283,14 @@ switch ($Mode) {
         CheckKitSeat $Kit $state
         RequireStopped $state
         $manifest = @(ReadManifest $Kit)
+        $switchVoucher = Get-ChildItem -LiteralPath $Kit -Directory -Filter 'displaced-switch-*' |
+            Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'voucher' } |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -Last 1
         # Verify the WHOLE kit before the first write: a missing or damaged
-        # kit file found halfway would leave a mixed old/new seat.
-        foreach ($row in $manifest | Where-Object { $_.Digest -ne 'ABSENT' }) {
+        # kit file found halfway would leave a mixed old/new seat. The
+        # captured voucher is not read when the switch moved a newer one
+        # aside, so it is not required then.
+        foreach ($row in $manifest | Where-Object { $_.Digest -ne 'ABSENT' -and -not ($_.Role -eq 'voucher' -and $switchVoucher) }) {
             $src = Join-Path $Kit $row.Dest
             $ok = if ($row.Digest.StartsWith('DIR:')) {
                 (Test-Path -LiteralPath $src -PathType Container) -and "DIR:$(TreeSha256 $src)" -eq $row.Digest
@@ -284,9 +300,6 @@ switch ($Mode) {
             if (-not $ok) { Fail "kit file $src ($($row.Role)) is missing or does not match its captured digest; nothing was restored" }
         }
         $aside = Join-Path $Kit "displaced-restore-$(Stamp)"
-        $switchVoucher = Get-ChildItem -LiteralPath $Kit -Directory -Filter 'displaced-switch-*' |
-            Sort-Object Name | ForEach-Object { Join-Path $_.FullName 'voucher' } |
-            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -Last 1
         Write-Output "seat $state`: restoring root $(Get-Content -LiteralPath (Join-Path $Kit 'old-root.fp') -TotalCount 1)"
         foreach ($row in $manifest) {
             if ($row.Role -eq 'voucher' -and $switchVoucher) {

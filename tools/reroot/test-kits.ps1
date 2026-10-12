@@ -95,6 +95,17 @@ Put 'outside\grants.bin' 'old-grantsx'
 ExpectRefusal 'switch refuses a kit older than the seat' 'changed since capture' @sw -GrantSet (Join-Path $T 'new\grant-set.bin')
 Put 'outside\grants.bin' 'old-grants'
 ExpectRefusal 'switch refuses -NoGrantSet on an enforcing seat' 'enforce = "on"' @sw -NoGrantSet
+# Valid TOML spellings the kit's reader does not parse must refuse, never
+# read as "off": a dotted key, an inline table, a quoted key.
+New-Item -ItemType Directory -Path 'oddseat\mesh' -Force | Out-Null
+$i = 0
+foreach ($spelling in @('grants.enforce = "on"', 'grants = { enforce = "on" }', "[grants]`n`"enforce`" = `"on`"")) {
+    $i++
+    Put 'oddseat\config.toml' "$spelling`n"
+    ExpectRefusal "switch refuses an enforce spelling it cannot read ($i)" 'not a plain quoted string' -Mode Switch -StateDir (Join-Path $T 'oddseat') -Kit $K -RootPub (Join-Path $T 'new\root-pub.sec1') -Snapshot (Join-Path $T 'new\snapshot.bin') -NoGrantSet
+}
+Put 'oddseat\config.toml' "[grants]`n# enforce = `"on`" is the default elsewhere`nenforce = `"off`"`n"
+ExpectRefusal 'a commented mention of enforce still reads the real value' 'was captured for' -Mode Switch -StateDir (Join-Path $T 'oddseat') -Kit $K -RootPub (Join-Path $T 'new\root-pub.sec1') -Snapshot (Join-Path $T 'new\snapshot.bin') -NoGrantSet
 # A pin written after the kit was captured, then staged: the switch must
 # refuse, or it overwrites bytes no rollback holds.
 $pins = Read 'seat\ssh\host-pins'
@@ -120,6 +131,9 @@ Put 'seat\mesh\voucher.b64' 'new-voucher'; Put 'seat\approval\factors\u1.json' '
 ExpectRefusal 'restore refuses a damaged kit' 'does not match its captured digest' -Mode Restore -StateDir $seat -Kit $K
 Check 'the refused restore wrote nothing' ((Read 'seat\mesh\root-pub.sec1') + (Read 'outside\grants.bin') -eq 'new-rootnew-grants')
 [IO.File]::WriteAllText("$K\files\grant-set", 'old-grants')
+# A captured voucher that no longer matches (the daemon rewrote it during
+# capture) does not block a rollback that takes the switch's newer one.
+[IO.File]::WriteAllText("$K\files\voucher", 'torn')
 $r = Kit -Mode Restore -StateDir $seat -Kit $K
 Check 'restore returns the old root and snapshot' ($r.Code -eq 0 -and (Read 'seat\mesh\root-pub.sec1') + (Read 'seat\mesh\snapshot.bin') -eq 'old-rootold-snapshot')
 Check 'restore returns the old grant set at its recorded path' ((Read 'outside\grants.bin') -eq 'old-grants')

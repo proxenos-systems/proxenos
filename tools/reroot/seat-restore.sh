@@ -40,9 +40,12 @@ require_stopped "$state_dir"
 
 # Verify the WHOLE kit before the first write: a missing or damaged kit file
 # found halfway would leave the seat with some roles restored and others
-# displaced — a mixed old/new state.
+# displaced — a mixed old/new state. The captured voucher is not read when
+# the switch moved a newer one aside, so it is not required then.
+switch_voucher=$(find "$kit" -maxdepth 2 -path "$kit/displaced-switch-*/voucher" | LC_ALL=C sort | tail -1)
 while IFS='	' read -r role _ dest digest; do
   [ "$digest" = ABSENT ] && continue
+  [ "$role" = voucher ] && [ -n "$switch_voucher" ] && continue
   case "$digest" in
     DIR:*) [ -d "$kit/$dest" ] && [ "DIR:$(tree_sha256 "$kit/$dest")" = "$digest" ] ;;
     *) [ -f "$kit/$dest" ] && [ "$(sha256_of "$kit/$dest")" = "$digest" ] ;;
@@ -51,7 +54,6 @@ done < "$kit/MANIFEST.tsv"
 
 ts=$(timestamp)
 aside="$kit/displaced-restore-$ts"
-switch_voucher=$(find "$kit" -maxdepth 2 -path "$kit/displaced-switch-*/voucher" | LC_ALL=C sort | tail -1)
 say "seat $state_dir: restoring root $(cat "$kit/old-root.fp") from $kit"
 while IFS='	' read -r role live dest digest; do
   if [ "$role" = voucher ] && [ -n "$switch_voucher" ]; then

@@ -117,6 +117,20 @@ printf 'x' >> outside/grants.bin
 expect_refusal "switch refuses a kit older than the seat" "changed since capture" switch --grant-set new/grant-set.bin
 cp "$K/files/grant-set" outside/grants.bin
 expect_refusal "switch refuses --no-grant-set on an enforcing seat" 'enforce = "on"' switch --no-grant-set
+# Valid TOML spellings the kits' reader does not parse must refuse, never
+# read as "off": a dotted key, an inline table, a quoted key.
+mkdir -p oddseat/mesh
+i=0
+for spelling in 'grants.enforce = "on"' 'grants = { enforce = "on" }' '[grants]
+"enforce" = "on"'; do
+  i=$((i + 1))
+  printf '%s\n' "$spelling" > oddseat/config.toml
+  expect_refusal "switch refuses an enforce spelling it cannot read ($i)" "not a plain quoted string" \
+    "$R/seat-switch.sh" --state-dir oddseat --kit "$K" --root-pub new/root-pub.sec1 --snapshot new/snapshot.bin --no-grant-set
+done
+printf '[grants]\n# enforce = "on" is the default elsewhere\nenforce = "off"\n' > oddseat/config.toml
+expect_refusal "a commented mention of enforce still reads the real value" "was captured for" \
+  "$R/seat-switch.sh" --state-dir oddseat --kit "$K" --root-pub new/root-pub.sec1 --snapshot new/snapshot.bin --no-grant-set
 # A pin written after the kit was captured, then staged: the switch must
 # refuse, or it overwrites bytes no rollback holds.
 printf '%s.mesh ssh-ed25519 AAAANEWER\n' "$OLD_B" >> seat/ssh/host-pins
@@ -146,6 +160,9 @@ expect_refusal "restore refuses a damaged kit" "does not match its captured dige
   "$R/seat-restore.sh" --state-dir seat --kit "$K"
 check "the refused restore wrote nothing" test "$(cat seat/mesh/root-pub.sec1)$(cat outside/grants.bin)" = new-rootnew-grants
 printf 'old-grants' > "$K/files/grant-set"
+# A captured voucher that no longer matches (the daemon rewrote it during
+# capture) does not block a rollback that takes the switch's newer one.
+printf 'torn' > "$K/files/voucher"
 "$R/seat-restore.sh" --state-dir seat --kit "$K" > /dev/null
 check "restore returns the old root and snapshot" test "$(cat seat/mesh/root-pub.sec1)$(cat seat/mesh/snapshot.bin)" = old-rootold-snapshot
 check "restore returns the old grant set at its recorded path" test "$(cat outside/grants.bin)" = old-grants

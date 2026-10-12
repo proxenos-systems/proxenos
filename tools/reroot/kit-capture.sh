@@ -62,12 +62,19 @@ manifest=""
 add() { # role, live path
   local role=$1 live=$2 digest dest="files/$1"
   [ -e "$live" ] && live=$(abs_path "$live")
+  # The digest is taken from the kit's COPY, not the live file: a running
+  # daemon can rewrite a file (the voucher refresh, a first-connect pin)
+  # between a read and the copy, and the manifest must describe the bytes
+  # the kit actually holds. The switch compares live files to these
+  # digests, so a capture that raced a write refuses there (re-capture).
+  local held="$kit/$dest"
+  [ "$DRY_RUN" = 1 ] && held=$live
   if [ -d "$live" ]; then
-    digest="DIR:$(tree_sha256 "$live")"
     act cp -Rp "$live" "$kit/$dest"
+    digest="DIR:$(tree_sha256 "$held")"
   elif [ -f "$live" ]; then
-    digest=$(sha256_of "$live")
     act cp -p "$live" "$kit/$dest"
+    digest=$(sha256_of "$held")
   else
     digest=ABSENT dest=-
   fi

@@ -55,15 +55,25 @@ root_fp() {
 
 # Read one basic-string value `key = "…"` (or a literal `'…'`) from a TOML
 # table. Prints nothing when the key is absent. A key present in any other
-# shape refuses: the kits resolve paths from config, and a guess would put
-# the new root's files where proxd does not read them.
+# shape refuses (UNPARSEABLE): the kits resolve paths and the enforce posture
+# from config, and a guess would put the new root's files where proxd does
+# not read them, or read an enforcing seat as off. That includes every valid
+# TOML spelling this reader does not parse — a dotted key (`grants.enforce`),
+# an inline table, a quoted key or header — caught as "the key is named
+# somewhere outside a recognised line".
 toml_string() { # $1 file, $2 table, $3 key
   [ -f "$1" ] || return 0
   awk -v want="[$2]" -v key="$3" -v q="'" '
+    {
+      bare = $0
+      sub(/#.*/, "", bare)
+      if (bare ~ ("(^|[^A-Za-z0-9_-])[\"" q "]?" key "[\"" q "]?[[:space:]]*=")) mentioned = 1
+    }
     /^[[:space:]]*\[/ { t = $0; sub(/[[:space:]]*#.*/, "", t); gsub(/[[:space:]]/, "", t); table = t; next }
     table == want {
       line = $0
       if (line ~ "^[[:space:]]*" key "[[:space:]]*=") {
+        found = 1
         sub("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*", "", line)
         sub(/[[:space:]]*(#.*)?$/, "", line)
         if (line ~ /^"[^"\\]*"$/ || line ~ ("^" q "[^" q "]*" q "$")) {
@@ -72,6 +82,7 @@ toml_string() { # $1 file, $2 table, $3 key
         print "UNPARSEABLE"; exit
       }
     }
+    END { if (!found && mentioned) print "UNPARSEABLE" }
   ' "$1"
 }
 
