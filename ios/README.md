@@ -82,6 +82,36 @@ personal-team app outside the cutover windows (W2/W3): iOS refuses a
 same-id upgrade across teams, and the fix it invites (deleting the old app)
 is a one-way step.
 
+## Archive and export
+
+```
+ios/tools/archive.sh <production|beta> [--build-number N] [--out DIR] [--print]
+```
+
+One ring per run: `production` archives the `ProxenosRoot` scheme's Release
+configuration, `beta` the `ProxenosRoot Beta` scheme's Beta configuration.
+The script reads the resolved bundle id and compilation conditions back from
+`xcodebuild` and refuses a mismatch with the ring, a dirty tree, and any team
+other than one real team id on every configuration (so it refuses on
+`__PBC_TEAM_ID__` until W1). It builds the xcframework, archives, and exports
+an `.ipa` for App Store Connect (`destination export`: it never uploads),
+then writes `archive-record.txt` beside it (ring, scheme, configuration,
+commit, version and build number, bundle id, Xcode, the `.ipa`'s SHA-256; no
+signing material). `--print` resolves and checks everything and prints the
+commands without building; it reports the placeholder team instead of
+refusing, so it runs before W1.
+
+The build number defaults to `git rev-list --count HEAD`, passed on the
+command line as `CURRENT_PROJECT_VERSION` (no file is rewritten). It only
+grows along descendants of a commit: archive one line of history in order,
+and pass `--build-number` for anything else (a commit off that line, or a
+rebuild App Store Connect already holds a number for). A shallow clone
+refuses, because its count is not the commit's.
+
+Uploading waits for H6: `ITSAppUsesNonExemptEncryption` stays out of the
+project until counsel confirms it (release-readiness PRD, RR-Q02), and the
+upload is W2's.
+
 ## Build the xcframework BEFORE opening the Xcode project
 
 ```
