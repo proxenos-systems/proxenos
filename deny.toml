@@ -125,15 +125,6 @@ ignore = [
     # RUSTSEC-2024-0436.
     { id = "RUSTSEC-2024-0437", reason = "Proposed accepted risk, ruling pending (T9). protobuf 3.2.0 vulnerability, pinned by libcontainer =0.6.0 (Linux); parsed only on the CRIU checkpoint path, which Proxenos never calls. Revisit: the libcontainer/youki bump (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
     { id = "RUSTSEC-2024-0436", reason = "Proposed accepted risk, ruling pending (T9). paste unmaintained (proc-macro); via netlink-packet-core 0.8 from libcontainer =0.6.0 and iroh's netwatch (Linux). Revisit: both routes on netlink-packet-core >=0.9 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
-    # -- rust-unic (one announcement, five advisories; unmaintained): via
-    #    urlpattern 0.3 <- tauri-utils 2.9.2. Build-time in every proxenos-app
-    #    build (tauri-build is an unconditional build-dependency); runtime in
-    #    the desktop app (`desktop` feature). One table row covers all five.
-    { id = "RUSTSEC-2025-0075", reason = "Proposed accepted risk, ruling pending (T9). unic-char-range, rust-unic family. Revisit: the Tauri refresh (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
-    { id = "RUSTSEC-2025-0080", reason = "Proposed accepted risk, ruling pending (T9). unic-common, rust-unic family. Revisit: the Tauri refresh (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
-    { id = "RUSTSEC-2025-0081", reason = "Proposed accepted risk, ruling pending (T9). unic-char-property, rust-unic family. Revisit: the Tauri refresh (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
-    { id = "RUSTSEC-2025-0098", reason = "Proposed accepted risk, ruling pending (T9). unic-ucd-version, rust-unic family. Revisit: the Tauri refresh (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
-    { id = "RUSTSEC-2025-0100", reason = "Proposed accepted risk, ruling pending (T9). unic-ucd-ident, rust-unic family. Revisit: the Tauri refresh (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
     { id = "RUSTSEC-2024-0370", reason = "Proposed accepted risk, ruling pending (T9). proc-macro-error unmaintained (proc-macro); via glib-macros / gtk3-macros 0.18 <- wry (Linux desktop). Revisit: wry leaving gtk-rs 0.18 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
     { id = "RUSTSEC-2023-0071", reason = "Proposed accepted risk, ruling pending (T9). rsa 0.9.10 Marvin (private-key timing); via ssh-key <- proxenos-ssh-agent-broker, which only verifies and holds no RSA private key; no patched release exists. Revisit: the first patched rsa / ssh-key 0.7 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
 ]

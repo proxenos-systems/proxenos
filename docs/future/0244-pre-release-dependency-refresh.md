@@ -17,10 +17,12 @@
 > `future/0172` (vendored crates are invisible to cargo-deny).
 
 Filed by release-readiness T9 (2026-10-12). The T9 advisory re-disposition
-bumped nothing. It cleared what a lockfile update inside existing version
-reqs could clear (`wayland-scanner` 0.31.11 dropped quick-xml 0.37) and left
-the rest masked, each mask with a reason. This item lists what the
-pre-release refresh owes, and what each bump would clear.
+bumped no pin or version req. It cleared two advisories by a lockfile
+update inside existing version reqs (`wayland-scanner` 0.31.11 dropped
+quick-xml 0.37), and, on the operator's ruling, five more by `tauri-utils`
+2.10.1 (urlpattern ^0.6 dropped rust-unic). The rest stay masked, each mask
+with a reason. This item lists what the pre-release refresh owes, and what
+each bump would clear.
 
 ## Candidates
 
@@ -35,7 +37,7 @@ list. Re-check both at the refresh.
 | `libcontainer` + `libcgroups` | `=0.6.0` | 0.7.0 | the security review in `invariants.md` §Sandboxing (the `=0.6.0` pin bullet); the Linux remote gate | RUSTSEC-2024-0437 (0.7.0 takes `rust-criu ^0.6.1`, which pins `protobuf =3.7.2`, the patched release). NOT RUSTSEC-2024-0436: 0.7.0 keeps `netlink-packet-core ^0.8.1` | the 2026-10-05 deferral (PRD §Decisions) |
 | `arcbox-vz` (vendored, patched) | `=0.1.6`, `third_party/arcbox-vz` | 0.9.0 | the security review in `invariants.md` (the `=0.1.6` pin bullet); whether upstream carries the queue-affinity and backlog fixes; manual advisory check | none masked | `third_party/arcbox-vz-queue-affinity.patch` |
 | `p9` (vendored, patched) | 0.3.2, `third_party/p9` | 0.3.2 is still the newest (2024-11-26) | re-check only | none masked | `third_party/p9-server-hardening.patch` |
-| Tauri family | `tauri` 2.11.2, `tauri-utils` 2.9.2 | 2.12.x / `tauri-utils` 2.10.1 | a reviewed `cargo update` (the windows-family edge rule in the follow-ups doc); the app lanes | RUSTSEC-2025-{0075,0080,0081,0098,0100}: `tauri-utils` 2.10.1 takes `urlpattern ^0.6`, which drops rust-unic. Inside the existing `^2` req, but ~30 packages move (syn 3, icu, html5ever; `ctor` 0.8 → 1.0), and `tauri-utils` 2.10 declares `rust-version` 1.90 | GTK3 (RUSTSEC-2024-0370 via `glib-macros`/`gtk3-macros` 0.18) clears only when wry leaves gtk-rs 0.18 |
+| Tauri family | `tauri` 2.11.2 (`tauri-utils` 2.10.1 since T9) | 2.12.x | a reviewed `cargo update` (the windows-family edge rule in the follow-ups doc); the app lanes | nothing masked: `tauri-utils` 2.10.1 already cleared RUSTSEC-2025-{0075,0080,0081,0098,0100} in T9 (operator ruling 2026-10-12) | GTK3 (RUSTSEC-2024-0370 via `glib-macros`/`gtk3-macros` 0.18) clears only when wry leaves gtk-rs 0.18 |
 | `rsa` (via `ssh-key`) | `rsa` 0.9.10, `ssh-key` 0.6.7 | no patched release; `rsa` 0.10.0-rc, `ssh-key` 0.7.0-rc | the broker's verification path | RUSTSEC-2023-0071 once a patched `rsa` exists | the broker verifies host-key signatures only |
 | `netwatch` (via iroh) | 0.19.3 (newest) | a release on `netlink-packet-core` ≥ 0.9 | none of ours | RUSTSEC-2024-0436, once `libcontainer` also moves off `netlink-packet-core` 0.8 (0.9.0 drops `paste`) | `iroh` row |
 
