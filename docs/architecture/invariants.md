@@ -2687,7 +2687,13 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   guest-loopback targets through the relay as absolute-form plain HTTP into
   the CONNECT-only 400. Load-bearing for the brokered pump; pinned in
   `oci_spec` (live fixtures that *deliberately* proxy a host-side loopback
-  echo use curl `--noproxy ""` — a thing production guests never do).
+  echo use curl `--noproxy ""` — a thing production guests never do). Beside
+  them ride `NODE_USE_ENV_PROXY=1` (Node's built-in `fetch` — corepack —
+  honours the proxy vars, `NO_PROXY` included, only under it) and
+  `YARN_HTTPS_PROXY` (Yarn 4 reads only its own), both measured
+  (release-readiness F3): without them those clients dial directly and fail
+  as a DNS error. The loopback bypass under `NODE_USE_ENV_PROXY=1` is pinned
+  live by `live_macos_egress_group_smoke`'s node case.
 - **(Reaffirmed) the `/v1`-suffix convention: translate, never concatenate —
   now four sites** (the Anthropic + OpenAI-compatible adapter probes, the
   dispatch `inference_url`, and the launch-time `proxenos://broker`

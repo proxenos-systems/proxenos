@@ -1425,8 +1425,17 @@ mkdir -p /scratch/npm /scratch/pnpm /scratch/yarn1 /scratch/yarn4 /scratch/bun
 cd /scratch/npm && npm init -y >/dev/null && npm install --no-audit --no-fund is-number
 cd /scratch/pnpm && npm init -y >/dev/null && npm exec --yes -- pnpm@9 add is-odd
 cd /scratch/yarn1 && npm init -y >/dev/null && npm exec --yes -- yarn@1 add is-even
-cd /scratch/yarn4 && printf '{"name":"y4","packageManager":"yarn@4.5.3"}\n' > package.json && NODE_USE_ENV_PROXY=1 YARN_HTTPS_PROXY="$HTTPS_PROXY" corepack yarn add is-number
+cd /scratch/yarn4 && printf '{"name":"y4","packageManager":"yarn@4.5.3"}\n' > package.json && corepack yarn add is-number
 cd /scratch/bun && npm init -y >/dev/null && bun add is-arrayish
+# The sandbox's NODE_USE_ENV_PROXY=1 must still leave loopback direct (the
+# brokered inference pump is 127.0.0.1:52002): proxied, the egress proxy
+# would refuse this target and the fetch would fail.
+node -e 'require("http").createServer((q,r)=>r.end("loopback-direct")).listen(18080,"127.0.0.1")' </dev/null >/dev/null 2>&1 &
+srv=$!
+sleep 1
+got=$(timeout 20 node -e 'fetch("http://127.0.0.1:18080/").then(r=>r.text()).then(t=>process.stdout.write(t))') || true
+kill "$srv"
+test "$got" = loopback-direct
 "#,
     },
     GroupSmoke {

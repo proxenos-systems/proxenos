@@ -154,6 +154,10 @@ pub fn build_spec(
         for key in ["NO_PROXY", "no_proxy"] {
             env_with_landlock.push(format!("{key}=localhost,127.0.0.1,::1"));
         }
+        // Clients that read none of the above — the VM tiers' twin in
+        // `cmdline.rs` says which and why.
+        env_with_landlock.push("NODE_USE_ENV_PROXY=1".into());
+        env_with_landlock.push(format!("YARN_HTTPS_PROXY={proxy_url}"));
     }
 
     if spec.mounts.iter().any(|mount| {
@@ -1117,6 +1121,9 @@ mod tests {
         // loopback request dies as a non-CONNECT 400 at the egress proxy).
         assert!(env_has(&oci, "NO_PROXY=localhost,127.0.0.1,::1"));
         assert!(env_has(&oci, "no_proxy=localhost,127.0.0.1,::1"));
+        // Node's built-in fetch and Yarn 4 read neither spelling above.
+        assert!(env_has(&oci, "NODE_USE_ENV_PROXY=1"));
+        assert!(env_has(&oci, "YARN_HTTPS_PROXY=http://127.0.0.2:3128"));
     }
 
     #[test]

@@ -127,7 +127,9 @@ proxy-aware clients — Claude Code included — honor `http_proxy` even for
 absolute-form plain HTTP into the CONNECT-only proxy's bodyless 400. Whenever
 the egress proxy vars are injected, `NO_PROXY`/`no_proxy=localhost,127.0.0.1,::1`
 ride beside them, so guest-loopback targets (the pump) always bypass the
-relay.
+relay. `NODE_USE_ENV_PROXY=1` rides there too (Node's built-in `fetch` reads
+the proxy vars only under it, and honours `NO_PROXY` when it does), so a Node
+client's loopback request still reaches the pump directly.
 
 ## Dispatch
 
