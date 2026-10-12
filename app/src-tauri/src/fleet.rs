@@ -234,7 +234,7 @@ fn mesh_status_view(s: &proto::QueryMeshStatusResponse) -> MeshStatusView {
 pub(crate) async fn fetch(
     state: &tauri::State<'_, DaemonState>,
 ) -> Result<MeshStatusView, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -275,7 +275,7 @@ fn merge_refusals_view(r: Option<&proto::FleetMergeRefusalsProto>) -> FleetMerge
 pub async fn fleet_merge_refusals(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<FleetMergeRefusalsView, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;

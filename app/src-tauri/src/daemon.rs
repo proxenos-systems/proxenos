@@ -12,11 +12,19 @@
 //! is a pane state, not an app error.
 
 use crate::types::{AppError, DaemonStatus, SessionCapability};
-use proxenos_ipc::Connection;
+use proxenos_ipc::{Connection, IpcError};
 use proxenos_proto::ipc as proto;
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
-use tokio::sync::Mutex;
+use std::sync::OnceLock;
+use tauri::Emitter;
+use tokio::sync::{Mutex, MutexGuard};
+
+/// Emitted (payload: the dropped session's id) when a command finds the
+/// daemon connection dead and the slot drops the session. Keep in lockstep
+/// with SESSION_DROPPED_EVENT in app/src/lib/daemon.svelte.ts.
+pub(crate) const SESSION_DROPPED_EVENT: &str = "daemon-session-dropped";
 
 /// One open daemon session and the identity facts the status pane
 /// shows. Owned by [`DaemonState`]; dropped on disconnect (the daemon
@@ -40,12 +48,78 @@ pub(crate) struct DaemonSession {
     /// test-client's per-call discovery, cached for the session's
     /// lifetime — session-bound caps live exactly as long as we do).
     cap_cache: HashMap<String, String>,
+    /// Set by `round_trip` when the CONNECTION failed (a send error, a read
+    /// error, or the daemon closing it) — never for a protocol oddity or a
+    /// wire error code, which leave a live session usable. A session with
+    /// this set is dropped when the [`SessionSlot`] holding it is released.
+    transport_dead: bool,
 }
 
 /// Tauri-managed state: the (at most one) open daemon session.
+///
+/// The slot is private: every command reaches it through [`Self::lock`], so
+/// no path can hold the session without the [`SessionSlot`] that drops it
+/// when its connection has died (future/0197).
 #[derive(Default)]
 pub struct DaemonState {
-    pub(crate) session: Mutex<Option<DaemonSession>>,
+    session: Mutex<Option<DaemonSession>>,
+    /// The handle `SessionSlot` emits [`SESSION_DROPPED_EVENT`] through;
+    /// installed once at app setup, absent in tests.
+    app: OnceLock<tauri::AppHandle>,
+}
+
+impl DaemonState {
+    /// Lock the session slot.
+    pub(crate) async fn lock(&self) -> SessionSlot<'_> {
+        SessionSlot {
+            slot: self.session.lock().await,
+            app: self.app.get(),
+        }
+    }
+
+    /// Install the event handle (app setup; a second call is a no-op).
+    pub(crate) fn set_app_handle(&self, app: tauri::AppHandle) {
+        let _ = self.app.set(app);
+    }
+}
+
+/// The locked session slot. Releasing it drops a session whose connection
+/// died during the hold and tells the frontend, so the sidebar stops
+/// reading "connected" over panes that fail with a broken pipe. One site for
+/// every command, instead of each one handling transport death itself.
+pub(crate) struct SessionSlot<'a> {
+    slot: MutexGuard<'a, Option<DaemonSession>>,
+    app: Option<&'a tauri::AppHandle>,
+}
+
+impl Deref for SessionSlot<'_> {
+    type Target = Option<DaemonSession>;
+    fn deref(&self) -> &Self::Target {
+        &self.slot
+    }
+}
+
+impl DerefMut for SessionSlot<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.slot
+    }
+}
+
+impl Drop for SessionSlot<'_> {
+    fn drop(&mut self) {
+        if !self.slot.as_ref().is_some_and(|s| s.transport_dead) {
+            return;
+        }
+        let Some(dead) = self.slot.take() else {
+            return;
+        };
+        // Emitted while the lock is still held, so the event precedes any
+        // later connect's reply. The payload names the session that died:
+        // the frontend ignores it unless that is still the session it shows.
+        if let Some(app) = self.app {
+            let _ = app.emit(SESSION_DROPPED_EVENT, &dead.session_id);
+        }
+    }
 }
 
 impl DaemonSession {
@@ -81,16 +155,29 @@ impl DaemonSession {
             request_id: self.next_request_id,
             body: Some(body),
         };
-        self.conn
-            .send(&frame)
-            .await
-            .map_err(|e| AppError::local("io", format!("send to daemon: {e}")))?;
-        let resp: proto::ServerFrame = self
-            .conn
-            .recv()
-            .await
-            .map_err(|e| AppError::local("io", format!("recv from daemon: {e}")))?
-            .ok_or_else(|| AppError::local("io", "daemon closed the connection"))?;
+        if let Err(e) = self.conn.send(&frame).await {
+            // A frame the codec refuses to encode never reached the wire.
+            if !matches!(e, IpcError::Encode(_) | IpcError::FrameTooLarge { .. }) {
+                self.transport_dead = true;
+            }
+            return Err(AppError::local("io", format!("send to daemon: {e}")));
+        }
+        let resp: proto::ServerFrame = match self.conn.recv().await {
+            Ok(Some(resp)) => resp,
+            Ok(None) => {
+                self.transport_dead = true;
+                return Err(AppError::local("io", "daemon closed the connection"));
+            }
+            Err(e) => {
+                // An undecodable or oversized frame is a protocol oddity: the
+                // length-prefixed stream is still aligned and the session
+                // still holds its capabilities.
+                if !matches!(e, IpcError::Decode(_) | IpcError::FrameTooLarge { .. }) {
+                    self.transport_dead = true;
+                }
+                return Err(AppError::local("io", format!("recv from daemon: {e}")));
+            }
+        };
         match resp.body {
             Some(proto::server_frame::Body::Error(e)) => Err(AppError {
                 code: e.code,
@@ -209,6 +296,7 @@ async fn connect_into(
         state_dir: resolved_state_dir,
         daemon_version: String::new(),
         cap_cache: HashMap::new(),
+        transport_dead: false,
     };
 
     let open = session
@@ -258,7 +346,7 @@ pub async fn daemon_connect(
     state: tauri::State<'_, DaemonState>,
     state_dir: Option<String>,
 ) -> Result<DaemonStatus, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     connect_into(&mut slot, state_dir).await
 }
 
@@ -266,7 +354,7 @@ pub async fn daemon_connect(
 /// dead daemon reads as disconnected rather than stale-connected.
 #[tauri::command]
 pub async fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<DaemonStatus, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let Some(session) = slot.as_mut() else {
         return Ok(DaemonStatus::disconnected());
     };
@@ -291,7 +379,7 @@ pub async fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<Daemo
 pub async fn daemon_capabilities(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<Vec<SessionCapability>, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let Some(session) = slot.as_mut() else {
         return Err(AppError::local("disconnected", "not connected to a daemon"));
     };
@@ -328,7 +416,7 @@ pub async fn daemon_capabilities(
 pub async fn daemon_disconnect(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<DaemonStatus, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     if let Some(mut session) = slot.take() {
         let _ = session
             .round_trip(proto::client_frame::Body::CloseSession(
@@ -359,6 +447,7 @@ impl DaemonSession {
             state_dir,
             daemon_version: "0.0.0-stub".into(),
             cap_cache: HashMap::new(),
+            transport_dead: false,
         }
     }
 }
@@ -457,6 +546,118 @@ mod tests {
             slot.as_ref().map(|s| s.session_id.as_str()),
             Some("live-session"),
             "a failed dial must not destroy the session it was replacing"
+        );
+    }
+
+    /// A stub peer that answers every request with `body` and stays up: the
+    /// daemon is alive, only its answer is odd (or a refusal).
+    async fn answering_stub(
+        dir: &std::path::Path,
+        id: &str,
+        body: Option<proto::server_frame::Body>,
+    ) -> DaemonSession {
+        let socket = dir.join("stub.sock");
+        let listener = proxenos_ipc::Listener::bind(socket.clone(), dir.join("socket-path"))
+            .await
+            .unwrap();
+        tokio::spawn(async move {
+            let (_peer, mut conn) = listener.accept().await.unwrap();
+            while let Ok(Some(frame)) = conn.recv::<proto::ClientFrame>().await {
+                let _ = conn
+                    .send(&proto::ServerFrame {
+                        request_id: frame.request_id,
+                        body: body.clone(),
+                    })
+                    .await;
+            }
+        });
+        let conn = Connection::connect(&socket).await.unwrap();
+        DaemonSession::over_stub(conn, id, socket, dir.to_path_buf())
+    }
+
+    async fn ping(state: &DaemonState) -> AppError {
+        let mut slot = state.lock().await;
+        let session = slot.as_mut().expect("a session in the slot");
+        session
+            .round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}))
+            .await
+            .unwrap_err()
+    }
+
+    /// future/0197's cause: a command whose round trip finds the daemon gone
+    /// used to return the error and keep the dead session, so every later
+    /// command failed with a broken pipe while the sidebar read "connected".
+    /// Releasing the slot now drops it.
+    #[tokio::test]
+    async fn a_dead_daemon_connection_leaves_the_slot_empty() {
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(live_session_stub(home.path(), "dead-session").await);
+
+        let err = ping(&state).await;
+        assert_eq!(err.code, "io");
+
+        assert!(
+            state.lock().await.is_none(),
+            "a session whose connection died must not outlive the slot hold"
+        );
+    }
+
+    /// The trap the fix must not fall into: a daemon that is alive but sends
+    /// an odd frame keeps its session (and its cached capabilities).
+    #[tokio::test]
+    async fn a_protocol_oddity_keeps_the_live_session() {
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::default();
+        *state.lock().await = Some(answering_stub(home.path(), "live-session", None).await);
+
+        let err = ping(&state).await;
+        assert_eq!(err.message, "empty server frame");
+
+        assert_eq!(
+            state.lock().await.as_ref().map(|s| s.session_id.as_str()),
+            Some("live-session"),
+            "an empty frame is not transport death"
+        );
+        // And the session still works: the next round trip reaches the peer.
+        assert_eq!(ping(&state).await.message, "empty server frame");
+    }
+
+    /// Likewise a wire error code: the daemon answered, so the session lives.
+    #[tokio::test]
+    async fn a_wire_error_keeps_the_live_session() {
+        let home = tempfile::tempdir().unwrap();
+        let state = DaemonState::default();
+        let refusal = proto::server_frame::Body::Error(proto::Error {
+            code: "permission_denied".into(),
+            message: "no".into(),
+        });
+        *state.lock().await =
+            Some(answering_stub(home.path(), "live-session", Some(refusal)).await);
+
+        assert_eq!(ping(&state).await.code, "permission_denied");
+
+        assert_eq!(
+            state.lock().await.as_ref().map(|s| s.session_id.as_str()),
+            Some("live-session"),
+            "a wire error code is not transport death"
+        );
+    }
+
+    /// The event name is the one string the two halves share by hand (the
+    /// payload is a bare session id); a drift would silently leave the
+    /// sidebar reading "connected" again.
+    #[test]
+    fn the_frontend_listens_for_the_session_dropped_event() {
+        let ts = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/lib/daemon.svelte.ts"),
+        )
+        .unwrap();
+        assert!(
+            ts.contains(&format!(
+                "const SESSION_DROPPED_EVENT = \"{SESSION_DROPPED_EVENT}\";"
+            )),
+            "daemon.svelte.ts must name the event daemon.rs emits"
         );
     }
 }

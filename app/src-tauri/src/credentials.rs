@@ -50,7 +50,7 @@ fn credential_view(m: &proto::CredentialMetadata) -> CredentialView {
 pub async fn credentials_list(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<Vec<CredentialView>, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -84,7 +84,7 @@ pub async fn credential_enroll(
     // Into Zeroizing before anything else; `to_vec` below hands prost
     // its own copy and this one zeroizes at function exit.
     let secret = Zeroizing::new(secret.into_bytes());
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -121,7 +121,7 @@ pub async fn credential_rotate(
     new_secret: String,
 ) -> Result<(), AppError> {
     let new_secret = Zeroizing::new(new_secret.into_bytes());
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -152,7 +152,7 @@ pub async fn credential_revoke(
     credential_id: String,
     reason: String,
 ) -> Result<(), AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -262,7 +262,7 @@ fn usage_from_entries(
 pub async fn credential_usage(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<Vec<CredentialUsageEvent>, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;

@@ -5,6 +5,7 @@
 // "no stores" rule: one exported $state object, mutated by the
 // transition actions below, read reactively by every pane).
 
+import { listen } from "@tauri-apps/api/event";
 import {
   daemonCapabilities,
   daemonConnect,
@@ -15,6 +16,9 @@ import {
   type SessionCapability,
 } from "./ipc";
 import { settings } from "./settings.svelte";
+
+// Keep in lockstep with SESSION_DROPPED_EVENT in app/src-tauri/src/daemon.rs.
+const SESSION_DROPPED_EVENT = "daemon-session-dropped";
 
 const DISCONNECTED: DaemonStatus = {
   connected: false,
@@ -75,4 +79,23 @@ export function disconnect(): Promise<void> {
 
 export function refresh(): Promise<void> {
   return transition(daemonStatus);
+}
+
+let listening = false;
+
+/** Install the app-level listener for the Rust side dropping a session
+ * whose connection died (future/0197): every pane's command shares that
+ * one site, so the sidebar stops reading "connected" over panes failing
+ * with a broken pipe — without each pane calling `refresh()` itself.
+ * Idempotent; called once from the shell. */
+export async function initDaemonEvents(): Promise<void> {
+  if (listening) return;
+  listening = true;
+  await listen<string>(SESSION_DROPPED_EVENT, (e) => {
+    // Only the session that died: a reconnect that already replaced it
+    // must not be flipped back to disconnected by a late event.
+    if (daemon.status.session_id !== e.payload) return;
+    daemon.status = DISCONNECTED;
+    daemon.capabilities = [];
+  });
 }

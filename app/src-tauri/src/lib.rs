@@ -83,6 +83,14 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(daemon::DaemonState::default())
         .manage(attach::AttachRegistry::default())
+        .setup(|app| {
+            use tauri::Manager;
+            // The session slot tells the frontend when it drops a session
+            // whose connection died (future/0197).
+            app.state::<daemon::DaemonState>()
+                .set_app_handle(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             daemon::daemon_connect,
             daemon::daemon_status,

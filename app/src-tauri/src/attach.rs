@@ -106,7 +106,7 @@ pub async fn attach_open(
     // The socket comes from the main session's discovery — a terminal
     // without a connected control plane has no context to live in.
     let socket_path = {
-        let slot = daemon.session.lock().await;
+        let slot = daemon.lock().await;
         slot.as_ref()
             .map(|s| s.socket_path().to_path_buf())
             .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?
