@@ -40,7 +40,11 @@
 # merge base, and a shallow checkout has none); CI's `agent-hooks` job runs the
 # harness above, on fixture repos. The real-tree run is runbook-invoked, and its
 # output belongs in the commit body of any change to ios/. It is a tripwire for
-# accidental widening, not a sandbox.
+# accidental widening, not a sandbox: checks 4 and 5 grep for the SHAPE of an
+# honest client (one origin per ring, one request site, one session call, the
+# flag in one place), and Swift can spell a deliberate evasion more ways than
+# a grep can list. Resisting a deliberate evasion is the reviewer's job on
+# any change to EntitlementClient.swift, Subscription.swift or the pbxproj.
 #
 # Usage: ios/tools/assert-bounded-egress.sh [base-ref]     (default: main)
 #   The base ref is the FIRST ARGUMENT, never an environment variable: a
@@ -247,6 +251,9 @@ ORIGIN_PROD="https://entitlement.proxenos.systems"
 ORIGIN_BETA="https://entitlement.beta.proxenos.systems"
 RING_FLAG="PROXENOS_RING_BETA"
 RING_DIRECTIVES="#if $RING_FLAG|#else|#endif"
+# The one pbxproj line allowed to name the ring, in the app target's Beta
+# configuration only.
+BETA_FLAG_LINE="SWIFT_ACTIVE_COMPILATION_CONDITIONS = \"$RING_FLAG \$(inherited)\";"
 # Every way a Swift file reads runtime configuration. Any of them in the
 # network-bearing file would let an origin arrive from outside the build.
 RUNTIME_SOURCES='Bundle|[Ii]nfoDictionary|ProcessInfo|UserDefaults|getenv'
@@ -326,9 +333,25 @@ fi
 # A URL can be assembled without a literal holding "://" ("https:" +
 # "//…", URLComponents), so the file may construct a URL only on the two
 # declaration lines.
-url_builds="$(grep -nE 'URL\(|URLComponents|NSURL' "$client" | grep -vE '^[0-9]+:[[:space:]]*static let defaultBaseURL = URL\(string: "[^"]*"\)!$' || true)"
+url_builds="$(grep -nE 'URL\(|URL\.init|\.init\(|URLComponents|NSURL|\.url[[:space:]]*=' "$client" | grep -vE '^[0-9]+:[[:space:]]*static let defaultBaseURL = URL\(string: "[^"]*"\)!$' || true)"
 [ -z "$url_builds" ] \
   || reason4 "URL construction outside the ring block's declarations: $(printf '%s' "$url_builds" | head -1)"
+
+# And where the request GOES: the client builds exactly one request, from
+# baseURL, and hands it to exactly one session call. Without this, line
+# `URLRequest(url: Mirror.url…)` with a third origin in a file that never
+# names the client satisfies every clause above. Comment lines are skipped;
+# a comment cannot carry code.
+client_code="$(grep -nvE '^[[:space:]]*//' "$client" || true)"
+request_sites="$(printf '%s\n' "$client_code" | grep -E 'URLRequest\(' || true)"
+[ "$(printf '%s\n' "$request_sites" | grep -c . || true)" -eq 1 ] \
+  && printf '%s\n' "$request_sites" | grep -qE '^[0-9]+:[[:space:]]*var request = URLRequest\(url: baseURL\.appendingPathComponent\(path\)\)$' \
+  || reason4 "the request is not built exactly once as 'URLRequest(url: baseURL.appendingPathComponent(path))' (found: $(printf '%s' "$request_sites" | paste -sd';' - | cut -c1-160))"
+session_sites="$(printf '%s\n' "$client_code" | grep -E 'URLSession|\.shared|session' || true)"
+[ "$(printf '%s\n' "$session_sites" | grep -c . || true)" -eq 2 ] \
+  && printf '%s\n' "$session_sites" | grep -qE '^[0-9]+:[[:space:]]*var session: URLSession = \.shared$' \
+  && printf '%s\n' "$session_sites" | grep -qE '^[0-9]+:[[:space:]]*return try await session\.data\(for: request\)$' \
+  || reason4 "the session is not used exactly as 'var session: URLSession = .shared' + 'session.data(for: request)' (found: $(printf '%s' "$session_sites" | paste -sd';' - | cut -c1-160))"
 
 # The runtime-configuration ban covers every app file that names the
 # client: one that builds or configures it is as able to feed it an origin.
@@ -343,23 +366,27 @@ runtime_reads="$(find "$APP_DIR" -name '*.swift' -not -path '*/build/*' -exec gr
 # the pbxproj: the app target's configuration ids come from its
 # XCConfigurationList, and every flag or bundle-id line is attributed to the
 # XCBuildConfiguration block it sits in.
-pbx_scan="$(awk -v flag="$RING_FLAG" '
+pbx_scan="$(awk -v exact="$BETA_FLAG_LINE" '
   /\/\* Build configuration list for PBXNativeTarget "ProxenosRoot" \*\/ = \{/ { inlist = 1; next }
   inlist && /^[ \t]*\};/ { inlist = 0; next }
   inlist && /^[ \t]*[0-9A-F]+ \/\* [A-Za-z]+ \*\/,/ { print "APP", $1, $3; next }
   /^[ \t]*[0-9A-F]+ \/\* [A-Za-z]+ \*\/ = \{$/ { cur = $1; next }
   /^[ \t]*\};/ { cur = ""; next }
-  index($0, flag) {
-    # SET only on the unconditional key with the flag as a whole token:
-    # GCC_PREPROCESSOR_DEFINITIONS, an [sdk=…] variant or a misspelling
-    # mentions the flag without setting it for the device build.
-    set = 0
-    if ($0 ~ /^[ \t]*SWIFT_ACTIVE_COMPILATION_CONDITIONS = /) {
-      v = $0; sub(/^[^=]*= /, "", v); sub(/;[ \t]*$/, "", v); gsub(/"/, "", v)
-      n = split(v, tok, /[ \t]+/)
-      for (i = 1; i <= n; i++) if (tok[i] == flag) set = 1
-    }
-    print "FLAG", (cur == "" ? "-" : cur), set
+  # A compilation-condition value, one line or an array over continuation
+  # lines: any `$` but `$(inherited)` is a reference that could spell the
+  # flag (`$(RING)`, `${RING}`).
+  /^[ \t]*"?(SWIFT_ACTIVE_COMPILATION_CONDITIONS|OTHER_SWIFT_FLAGS)/ { cc = 1 }
+  cc {
+    v = $0; gsub(/\$\(inherited\)/, "", v)
+    if (index(v, "$")) print "INDIRECT", NR ":" $0
+    if ($0 ~ /;[ \t]*$/) cc = 0
+  }
+  # Every line naming the ring family. Only the exact BETA_FLAG_LINE SETS
+  # it: GCC_PREPROCESSOR_DEFINITIONS, an [sdk=…] variant, an array element
+  # or a misspelling mentions it without setting it for the device build.
+  index($0, "PROXENOS_RING_") {
+    t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+    print "FLAG", (cur == "" ? "-" : cur), (t == exact ? 1 : 0)
   }
   /PRODUCT_BUNDLE_IDENTIFIER = / { v = $0; sub(/.*= /, "", v); sub(/;.*/, "", v); print "BID", cur, v }
 ' "$PBXPROJ" 2>/dev/null || true)"
@@ -374,7 +401,7 @@ fi
 flag_sets="$(printf '%s\n' "$pbx_scan" | awk '$1 == "FLAG" && $3 == 1 { print $2 }')"
 flag_mentions="$(printf '%s\n' "$pbx_scan" | awk '$1 == "FLAG" && $3 == 0 { print $2 }')"
 if [ -n "$app_beta" ] && [ "$(printf '%s\n' "$flag_sets" | grep -cx "$app_beta" || true)" -ne 1 ]; then
-  reason4 "the app target's Beta configuration does not set $RING_FLAG (an unconditional SWIFT_ACTIVE_COMPILATION_CONDITIONS holding it as a whole token)"
+  reason4 "the app target's Beta configuration does not set $RING_FLAG (exactly: $BETA_FLAG_LINE)"
 fi
 stray_flags="$(printf '%s\n' "$flag_sets" | grep . | grep -vx "${app_beta:-none}" || true)"
 [ -z "$stray_flags$flag_mentions" ] \
@@ -386,7 +413,7 @@ stray_flags="$(printf '%s\n' "$flag_sets" | grep . | grep -vx "${app_beta:-none}
 conditional_keys="$(grep -nE '"?SWIFT_ACTIVE_COMPILATION_CONDITIONS\[' "$PBXPROJ" || true)"
 [ -z "$conditional_keys" ] \
   || reason4 "a conditional SWIFT_ACTIVE_COMPILATION_CONDITIONS[…] variant: $(printf '%s' "$conditional_keys" | head -1)"
-indirect_flags="$(grep -nE '^[[:space:]]*"?(SWIFT_ACTIVE_COMPILATION_CONDITIONS|OTHER_SWIFT_FLAGS)' "$PBXPROJ" | sed 's/\$(inherited)//g' | grep -F '$(' || true)"
+indirect_flags="$(printf '%s\n' "$pbx_scan" | sed -n 's/^INDIRECT //p')"
 [ -z "$indirect_flags" ] \
   || reason4 "a build-setting reference in a compilation-condition value (only \$(inherited) is allowed): $(printf '%s' "$indirect_flags" | head -1)"
 base_configs="$(grep -n 'baseConfigurationReference' "$PBXPROJ" || true)"

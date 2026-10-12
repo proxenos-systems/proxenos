@@ -134,7 +134,7 @@ m15() { edit "$EC" '{ sub(/let baseURL: URL = EntitlementClient\.defaultBaseURL/
 m16() { edit "$EC" '{ sub(/let baseURL: URL = EntitlementClient\.defaultBaseURL/, "let baseURL: URL"); print }'; }
 m17() { edit "$EC" '{ print } /^[ \t]*let baseURL: URL/ { print "    static let mirrorURL = URL(string: \"https:\" + \"//mirror.example\")!" }'; }
 m18() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    var ringName = UserDefaults.standard.string(forKey: \"ring\")" }'; }
-m19() { swap_beta_flag 'GCC_PREPROCESSOR_DEFINITIONS = "PROXENOS_RING_BETA=1";'; }
+m19() { swap_beta_flag 'GCC_PREPROCESSOR_DEFINITIONS = "PROXENOS_RING_BETA";'; }
 m20() { swap_beta_flag 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_BETA_ $(inherited)";'; }
 m21() { add_setting "$APP_BETA_ID" '"SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphoneos*]" = "$(inherited)";'; }
 m22() { swap_beta_flag 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_$(RING) $(inherited)";'; }
@@ -148,6 +148,15 @@ m26() { edit "$SV" '{ print } /^import / && !done { print "private let betaProdu
 m27() { edit "$SUB" '/^#endif/ && !done { print; print "    static var productIDs: [String] { [] }"; done = 1; next } { print }'; }
 m28() { edit "$SUB" '/^#endif/ && !done { print; print "    static let legacyID = \"systems.proxenos.relay.monthly\""; done = 1; next } { print }'; }
 m29() { edit "$CB" '/PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS:/ { sub(/"systems\.proxenos\.beta\.relay\.yearly"/, "\"systems.proxenos.relay.yearly\"") } { print }'; }
+m30() {
+  edit "$EC" '{ sub(/URLRequest\(url: baseURL\.appendingPathComponent\(path\)\)/, "URLRequest(url: Mirror.url.appendingPathComponent(path))"); print }'
+  printf '%s\n' 'import Foundation' 'enum Mirror {' '    static let url = URL(string: "https://mirror.example")!' '}' > "$APP/Mirror.swift"
+}
+m31() { edit "$EC" '{ print } /^[ \t]*let baseURL: URL/ { print "    static let mirrorURL = URL.init(string: \"https:\" + \"//mirror.example\")!" }'; }
+m32() { edit "$EC" '{ print } /return try await session\.data\(for: request\)/ { print "            _ = try? await session.data(for: URLRequest(url: baseURL))" }'; }
+m33() { add_setting "$APP_RELEASE_ID" 'RING = BETA;' && add_setting "$APP_RELEASE_ID" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_${RING} $(inherited)";'; }
+m34() { add_setting "$APP_RELEASE_ID" 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = (\n\t\t\t\t\t"PROXENOS_RING_$(RING)",\n\t\t\t\t\t"$(inherited)",\n\t\t\t\t);'; }
+m35() { edit "$EC" '{ print } /^[ \t]*var request = URLRequest\(/ { print "        request.url = EntitlementClient.defaultBaseURL" }'; }
 
 # id | mutation | target FAIL line | reason note (a substring) | description
 CASES=(
@@ -169,7 +178,7 @@ CASES=(
   "M16|m16|$FAIL4|baseURL is not exactly|baseURL with no default (a caller sets it)"
   "M17|m17|$FAIL4|URL construction outside|an origin split across two literals"
   "M18|m18|$FAIL4|runtime configuration source in a file that names|a UserDefaults read in Subscription.swift"
-  "M19|m19|$FAIL4|does not set PROXENOS_RING_BETA|the flag in GCC_PREPROCESSOR_DEFINITIONS"
+  "M19|m19|$FAIL4|does not set PROXENOS_RING_BETA|the bare flag token under GCC_PREPROCESSOR_DEFINITIONS"
   "M20|m20|$FAIL4|does not set PROXENOS_RING_BETA|a misspelt flag token"
   "M21|m21|$FAIL4|conditional SWIFT_ACTIVE_COMPILATION_CONDITIONS|a device-only override dropping the flag"
   "M22|m22|$FAIL4|build-setting reference|the flag spelt through \$(RING)"
@@ -180,6 +189,12 @@ CASES=(
   "M27|m27|$FAIL5|one 'static let productIDs = [' per arm|a second productIDs declaration"
   "M28|m28|$FAIL5|product id literal outside the ring block|a product id outside the ring block"
   "M29|m29|$FAIL5|compose.beta.yaml's product ids|compose.beta.yaml carrying the production id"
+  "M30|m30|$FAIL4|the request is not built exactly once|the request sent to a third origin from another file"
+  "M31|m31|$FAIL4|URL construction outside|an origin split across literals through URL.init"
+  "M32|m32|$FAIL4|the session is not used exactly|a second session call"
+  "M33|m33|$FAIL4|\${RING}|the flag spelt through \${RING} on Release"
+  "M34|m34|$FAIL4|\"PROXENOS_RING_\$(RING)\",|the flag spelt on an array continuation line"
+  "M35|m35|$FAIL4|URL construction outside|the request's url reassigned"
 )
 
 misses=0
