@@ -5,17 +5,19 @@
 # exact-name contract the ci.yml producers carry for `latest`).
 name: Branch bundles
 
-# DRIFT CONTRACT (mirror in ci.yml, above guest-image-firecracker): the six
-# jobs below are COPIES of ci.yml's producer chains — guest-image-firecracker,
-# proxd-artifact-linux, guest-image-macos, proxd-artifact-macos,
-# guest-image-windows, proxd-artifact-windows — same order, same job ids, same
-# artifact names, same hosted runners. Deliberate deltas, and ONLY these:
+# DRIFT CONTRACT (mirror in ci.yml, above bundle-sbom): the seven jobs below
+# are COPIES of ci.yml's producer chains — bundle-sbom,
+# guest-image-firecracker, proxd-artifact-linux, guest-image-macos,
+# proxd-artifact-macos, guest-image-windows, proxd-artifact-windows — same
+# order, same job ids, same artifact names, same hosted runners. Deliberate
+# deltas, and ONLY these:
 #   1. no `if: github.ref == 'refs/heads/main'` gates — the dispatch picks the
 #      ref (`gh workflow run branch-bundles.yml --ref <branch>`);
 #   2. NO attest steps and NO id-token/attestations permissions ANYWHERE in
 #      this file — branch bundles are UNATTESTED by operator decision, enforced
 #      structurally (the workflow-level contents:read below is this file's only
-#      permissions block). Attestations are a permanent public provenance
+#      permissions block, so bundle-sbom drops ci.yml's job-level
+#      contents:read, which says the same). Attestations are a permanent public provenance
 #      record; unmerged branch heads do not belong in it. Nothing unattested
 #      can reach a seat through `latest`/release — those verify fail-closed
 #      exactly as before; installing from here requires selfhost's explicit
@@ -55,6 +57,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  bundle-sbom:
+    # The SPDX document every proxd bundle carries, made HERE and nowhere else.
+    # `cargo install` builds cargo-sbom and its whole dependency tree from
+    # crates.io and runs their build scripts; a job that holds `id-token:
+    # write` (the producers attest their bundles) must run none of that, or a
+    # compromised crate could sign provenance under this repository's
+    # identity. So this job holds contents:read and nothing else, and the
+    # producers only download its output and package it
+    # (scripts/package-proxd-bundle.sh --sbom). cargo-sbom reads `cargo
+    # metadata` without a platform filter, so one document per commit serves
+    # all three platforms.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # cargo-sbom's build scripts run below: leave no token in .git/config.
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: cargo-sbom (raw SPDX 2.3; package-proxd-bundle.sh normalizes it)
+        run: |
+          cargo install --locked cargo-sbom --version 0.10.0
+          mkdir -p "${RUNNER_TEMP}/bundle-sbom"
+          cargo sbom --output-format spdx_json_2_3 >"${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
+          jq -e '.spdxVersion == "SPDX-2.3"' "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bundle-sbom
+          path: ${{ runner.temp }}/bundle-sbom/cargo-sbom.spdx.json
+          if-no-files-found: error
+          # Consumed by this run's producers only.
+          retention-days: 1
+
   guest-image-firecracker:
     # Copy of ci.yml's guest-image-firecracker (see its header for the two
     # consumers and the kernel-cache design). Branch-lane deltas are in the
@@ -126,7 +164,7 @@ jobs:
     # Copy of ci.yml's proxd-artifact-linux (see its header for the full WHY:
     # trust tier, hosted-runner security call, bundle contract). Branch-lane
     # deltas are enumerated in the DRIFT CONTRACT at the top of this file.
-    needs: guest-image-firecracker
+    needs: [guest-image-firecracker, bundle-sbom]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -191,6 +229,11 @@ jobs:
         # it unless the tarball and binary match the sha256 pins in the
         # script, and never extracts the jailer.
         run: assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
+      - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: bundle-sbom
+          path: ${{ runner.temp }}/bundle-sbom
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
         # gitignored, and an ignored directory survives `git clean -ffd` — so on
@@ -199,11 +242,10 @@ jobs:
         # multi-path value. The exact path is exported so every later step names
         # one file instead of globbing.
         run: |
-          # SPDX or fail: scripts/check-bundle-sbom.sh says why.
-          cargo install --locked cargo-sbom --version 0.10.0
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
+            --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh \
@@ -294,7 +336,7 @@ jobs:
     # Copy of ci.yml's proxd-artifact-macos (see its header for the full WHY:
     # hosted macos-15 never the self-hosted mac, the seat-signs contract).
     # Branch-lane deltas are in the DRIFT CONTRACT at the top of this file.
-    needs: guest-image-macos
+    needs: [guest-image-macos, bundle-sbom]
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -345,17 +387,21 @@ jobs:
         # the seat re-signs it with its own identity at install, as it does
         # proxd. package-proxd-bundle.sh refuses a macOS bundle without it.
         run: scripts/build-approval-helper-macos.sh
+      - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: bundle-sbom
+          path: ${{ runner.temp }}/bundle-sbom
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout (see the linux
         # twin). --os macos also stages codesign-proxd-macos.sh +
         # check-approval-helper-macos.sh + proxd.entitlements into the bundle:
         # the SEAT signs at install, no CI runner holds an identity.
         run: |
-          # SPDX or fail: scripts/check-bundle-sbom.sh says why.
-          cargo install --locked cargo-sbom --version 0.10.0
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
+            --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --os macos --arch arm64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-approval \
@@ -473,7 +519,7 @@ jobs:
     # WHY: hosted windows-latest, never a self-hosted gate runner; the hcs-helper seat
     # contract). Branch-lane deltas are in the DRIFT CONTRACT at the top of
     # this file.
-    needs: guest-image-windows
+    needs: [guest-image-windows, bundle-sbom]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -521,6 +567,11 @@ jobs:
       - name: Build proxd + test client + proxenos-ssh + hcs helper (release, real guest image)
         shell: bash
         run: cargo build --release -p proxenos-daemon -p proxenos-test-client -p proxenos-ssh -p proxenos-hcs-helper
+      - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: bundle-sbom
+          path: ${{ runner.temp }}/bundle-sbom
       - name: Package the bundle
         # Git-Bash supplies GNU tar + sha256sum, so the packaging script's
         # deterministic-tar contract holds unchanged. Into RUNNER_TEMP,
@@ -529,11 +580,10 @@ jobs:
         # must record the names a Windows seat executes.
         shell: bash
         run: |
-          # SPDX or fail: scripts/check-bundle-sbom.sh says why.
-          cargo install --locked cargo-sbom --version 0.10.0
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
+            --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
             --os windows --arch x86_64 \
             --binary proxd.exe --binary proxenos-test-client.exe \
             --binary proxenos-ssh.exe --binary proxenos-hcs-helper.exe \

@@ -1016,10 +1016,30 @@ links here rather than carrying the detail inline.
        Those tools stay at the pinned manifest's versions until the pin is
        bumped.
   2. **Install `cargo-sbom` in the bundle jobs — DONE (release-readiness
-     T9b, 2026-10-12).** Every CI producer (ci.yml ×3, branch-bundles.yml ×3,
-     release.yml ×1) installs cargo-sbom 0.10.0 with `cargo install --locked`
-     and packages with `PROXENOS_REQUIRE_SPDX_SBOM=1`, which turns the
-     lockfile fallback into a failure. `scripts/check-bundle-sbom.sh` then
+     T9b, 2026-10-12).** A `bundle-sbom` job in each of ci.yml,
+     branch-bundles.yml and release.yml installs cargo-sbom 0.10.0
+     (`cargo install --locked`) and uploads the raw document. That job holds
+     `contents: read` only. Every producer (ci.yml ×3, branch-bundles.yml ×3,
+     release.yml ×1) downloads the document and packages with
+     `PROXENOS_REQUIRE_SPDX_SBOM=1 … --sbom <file>`. Under that flag the script
+     refuses both the lockfile fallback and running cargo-sbom itself. The split
+     is an operator ruling (2026-10-12): `cargo install` builds and runs a
+     crates.io tree outside the workspace's locked, cargo-deny'd graph, and a
+     compromised crate there could sign provenance as this repository. What
+     holds now, and only this: no cargo tool outside Cargo.lock is installed
+     or run in any job holding `id-token: write`, in all three workflows, and
+     `ci-gate-table.py` refuses `cargo install`/`cargo sbom`/binstall there.
+     The attesting jobs still run other third-party code with the token,
+     unchanged by this item: `cargo build` of the Cargo.lock graph (its build
+     scripts; the attested artifact), unpinned system packages (apt on Linux,
+     brew on macOS, choco on Windows when zstd is absent), `rustup`, the
+     Linux jobs' Firecracker fetch, and on release.yml's `appimage-linux` also
+     `bun install` and `bun tauri build` (the npm tree, the prebuilt tauri
+     CLI, and the linuxdeploy tools tauri downloads). Splitting build from
+     attest in all four jobs is
+     [future/0226](future/0226-attesting-jobs-also-build-what-they-attest.md).
+     cargo-sbom reads unfiltered `cargo metadata`, so one document per commit
+     covers all three platforms. `scripts/check-bundle-sbom.sh` then
      reads the archive: the manifest must say `spdx-2.3` and
      `sbom.spdx.json` must say `SPDX-2.3`. `ci-gate-table.py` holds all seven
      producers to that. cargo-sbom's raw output differed on every run (a

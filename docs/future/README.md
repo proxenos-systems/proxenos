@@ -480,7 +480,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0225: unfiled -->
 
-<!-- future/0226: unfiled -->
+**[0226](./0226-attesting-jobs-also-build-what-they-attest.md)** Attesting jobs also build what they attest — Open · hardening. nothing; a T9 release-engineering item (release.yml tranche first, ci.yml after R1's lane lands)
 
 <!-- future/0227: unfiled -->
 
@@ -529,6 +529,106 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 <!-- future/0249: unfiled -->
 
 <!-- future/0250: unfiled -->
+
+<!-- future/0251: unfiled -->
+
+<!-- future/0252: unfiled -->
+
+<!-- future/0253: unfiled -->
+
+<!-- future/0254: unfiled -->
+
+<!-- future/0255: unfiled -->
+
+<!-- future/0256: unfiled -->
+
+<!-- future/0257: unfiled -->
+
+<!-- future/0258: unfiled -->
+
+<!-- future/0259: unfiled -->
+
+<!-- future/0260: unfiled -->
+
+<!-- future/0261: unfiled -->
+
+<!-- future/0262: unfiled -->
+
+<!-- future/0263: unfiled -->
+
+<!-- future/0264: unfiled -->
+
+<!-- future/0265: unfiled -->
+
+<!-- future/0266: unfiled -->
+
+<!-- future/0267: unfiled -->
+
+<!-- future/0268: unfiled -->
+
+<!-- future/0269: unfiled -->
+
+<!-- future/0270: unfiled -->
+
+<!-- future/0271: unfiled -->
+
+<!-- future/0272: unfiled -->
+
+<!-- future/0273: unfiled -->
+
+<!-- future/0274: unfiled -->
+
+<!-- future/0275: unfiled -->
+
+<!-- future/0276: unfiled -->
+
+<!-- future/0277: unfiled -->
+
+<!-- future/0278: unfiled -->
+
+<!-- future/0279: unfiled -->
+
+<!-- future/0280: unfiled -->
+
+<!-- future/0281: unfiled -->
+
+<!-- future/0282: unfiled -->
+
+<!-- future/0283: unfiled -->
+
+<!-- future/0284: unfiled -->
+
+<!-- future/0285: unfiled -->
+
+<!-- future/0286: unfiled -->
+
+<!-- future/0287: unfiled -->
+
+<!-- future/0288: unfiled -->
+
+<!-- future/0289: unfiled -->
+
+<!-- future/0290: unfiled -->
+
+<!-- future/0291: unfiled -->
+
+<!-- future/0292: unfiled -->
+
+<!-- future/0293: unfiled -->
+
+<!-- future/0294: unfiled -->
+
+<!-- future/0295: unfiled -->
+
+<!-- future/0296: unfiled -->
+
+<!-- future/0297: unfiled -->
+
+<!-- future/0298: unfiled -->
+
+<!-- future/0299: unfiled -->
+
+<!-- future/0300: unfiled -->
 
 <!-- tracker:index:end -->
 

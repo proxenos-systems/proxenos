@@ -26,7 +26,7 @@ import textwrap
 
 WORKFLOW = Path(".github/workflows/ci.yml")
 # Main-only and slow (60-90 min); verify-close.sh judges them on the push run.
-PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-windows",
+PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-windows", "bundle-sbom",
              "guest-image-macos", "guest-image-windows"}
 # Run on every push to main (Q8: they refresh main's caches; linux-app-build's
 # push run is also the optimized AppImage build, PRs building it unoptimized),
@@ -891,16 +891,42 @@ def firecracker_embed_rows(text, all_jobs, root):
 # lockfile fallback silently (scripts/check-bundle-sbom.sh says why).
 BUNDLE_PRODUCERS = {".github/workflows/ci.yml": 3, ".github/workflows/branch-bundles.yml": 3,
                     ".github/workflows/release.yml": 1}
+SBOM_JOB = "bundle-sbom"
 SBOM_INSTALL = "cargo install --locked cargo-sbom --version 0.10.0\n"
+SBOM_FETCH = "- name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)\n"
 SBOM_PACKAGE = "PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \\\n"
+SBOM_INPUT = '--sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \\\n'
 SBOM_CHECK = 'scripts/check-bundle-sbom.sh "$bundle"\n'
+# A cargo TOOL built from crates.io outside the workspace's own locked,
+# cargo-deny'd graph. None may be installed or run where an OIDC token can be
+# requested: a compromised crate could sign provenance as this repo. This row
+# sees cargo tools only. The attesting jobs still compile the workspace's
+# Cargo.lock graph (the attested artifact), and release.yml's appimage-linux
+# also runs bun/tauri tooling; both are future/0226.
+ID_TOKEN = re.compile(r"^\s*id-token:\s*write\b", re.M)
+CRATES_IO_TOOL = re.compile(r"cargo install|cargo sbom|cargo binstall|cargo-binstall")
 
 
 def sbom_rows():
     for path, count in BUNDLE_PRODUCERS.items():
         text = Path(path).read_text()
-        calls = [m.start() for m in re.finditer(r"scripts/package-proxd-bundle\.sh", text)]
-        check(f"sbom-{Path(path).stem}-package-count", len(calls) == count,
+        stem = Path(path).stem
+        workflow_jobs = jobs(text)
+        top = text.split("\njobs:\n", 1)[0]
+        check(f"sbom-{stem}-no-workflow-id-token", not ID_TOKEN.search(code(top)))
+        for name, block in workflow_jobs.items():
+            if ID_TOKEN.search(code(block)):
+                hit = CRATES_IO_TOOL.search(code(block))
+                check(f"sbom-{stem}-{name}-id-token-no-cargo-tool-install", hit is None,
+                      f"`{hit.group(0) if hit else ''}` in a job that holds id-token")
+        sbom = workflow_jobs.get(SBOM_JOB, "")
+        check(f"sbom-{stem}-sbom-job-read-only", sbom != "" and not ID_TOKEN.search(code(sbom))
+              and "write" not in job_permissions(sbom)
+              and SBOM_INSTALL in [line.strip() + "\n" for line in sbom.splitlines()],
+              sbom[:600])
+        calls = [m.start() for m in re.finditer(r"scripts/package-proxd-bundle\.sh", text)
+                 if not text[text.rindex("\n", 0, m.start()) + 1:m.start()].lstrip().startswith("#")]
+        check(f"sbom-{stem}-package-count", len(calls) == count,
               f"{len(calls)} package-proxd-bundle.sh calls, table says {count}")
         for n, at in enumerate(calls, 1):
             start = text.rindex("        run: |\n", 0, at)
@@ -908,13 +934,24 @@ def sbom_rows():
             block = text[start:end if end != -1 else len(text)]
             lines = [line.strip() + "\n" for line in block.splitlines()]
             order = [next((i for i, line in enumerate(lines) if line == want), -1)
-                     for want in (SBOM_INSTALL, SBOM_PACKAGE, SBOM_CHECK)]
-            check(f"sbom-{Path(path).stem}-{n}-install-require-check",
-                  -1 not in order and order == sorted(order), block[:600])
+                     for want in (SBOM_PACKAGE, SBOM_INPUT, SBOM_CHECK)]
+            owner = next(name for name, job in workflow_jobs.items() if block in job)
+            owner_block = workflow_jobs[owner]
+            check(f"sbom-{stem}-{n}-fetch-require-input-check",
+                  -1 not in order and order == sorted(order)
+                  and SBOM_JOB in needs_of(owner_block)
+                  and SBOM_FETCH in [line.strip() + "\n" for line in owner_block.splitlines()]
+                  and owner_block.index(SBOM_FETCH.strip()) < owner_block.index(SBOM_PACKAGE.strip()),
+                  f"{owner}: needs {needs_of(owner_block)}\n{block[:600]}")
     result = subprocess.run(["bash", "scripts/check-bundle-sbom.sh", "--test"],
                             capture_output=True, text=True)
     check("sbom-check-self-test", result.returncode == 0 and "FAIL" not in result.stdout,
           result.stdout + result.stderr)
+
+
+def job_permissions(block):
+    match = re.search(r"^    permissions:\n((?:      .*\n)*)", block, flags=re.M)
+    return match.group(1) if match else ""
 
 
 def main():
