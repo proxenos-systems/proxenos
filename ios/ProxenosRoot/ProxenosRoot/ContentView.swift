@@ -125,9 +125,8 @@ struct ContentView: View {
                 Section {
                     Text(
                         """
-                        Personal-team build: migrating the app to another \
-                        team makes this root unreachable by design — \
-                        re-root and re-pair.
+                        Moving the app to another Apple team makes this \
+                        root unreachable by design — re-root and re-pair.
                         """
                     )
                     .font(.footnote)

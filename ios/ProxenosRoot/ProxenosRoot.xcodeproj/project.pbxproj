@@ -35,9 +35,22 @@
 		DA3406CF2FF9CA76008662BA /* ProxenosMeshCertFFI.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = ProxenosMeshCertFFI.xcframework; path = "../mesh-cert-ffi/target/ProxenosMeshCertFFI.xcframework"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		DA3406E42FF9C329008662BA /* Exceptions for "ProxenosRoot" folder in "ProxenosRoot" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Proxenos.storekit,
+			);
+			target = DA3406972FF9C329008662BA /* ProxenosRoot */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		DA34069A2FF9C329008662BA /* ProxenosRoot */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				DA3406E42FF9C329008662BA /* Exceptions for "ProxenosRoot" folder in "ProxenosRoot" target */,
+			);
 			path = ProxenosRoot;
 			sourceTree = "<group>";
 		};

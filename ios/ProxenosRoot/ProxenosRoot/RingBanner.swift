@@ -23,12 +23,12 @@ extension View {
 }
 
 #if PROXENOS_RING_BETA
-/// Says which ring this is and the one consequence a tester would otherwise
-/// learn the hard way: beta purchases are App Store sandbox purchases, and
-/// none of them carries over to the production app.
+/// Says which build this is and the one thing a tester would otherwise
+/// wonder about: beta purchases are App Store sandbox purchases, so nothing
+/// is charged. The wording is the operator's (2026-10-12).
 private struct BetaRingBanner: View {
     var body: some View {
-        Text("BETA · test ring — purchases use the App Store sandbox and don't carry over")
+        Text("Beta build — purchases here are tests and aren't charged")
             .font(.footnote.weight(.semibold))
             .multilineTextAlignment(.center)
             .foregroundStyle(.black)
