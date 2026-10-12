@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# Self-test of the re-root kit scripts on a SYNTHETIC seat in a fresh temp
+# directory (never a real state dir; no daemon, no network). Each refusal
+# is asserted by its message, and the happy path by the bytes it leaves:
+#
+#   tools/reroot/test-kits.sh            # prints one line per check, exits 0 iff all pass
+#
+# Needs bash, python3 (the flock probe) and jq (identity-map.sh). Runs the
+# same on macOS and Linux; the scratch directory is left for inspection.
+set -euo pipefail
+R="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+T=$(mktemp -d "${TMPDIR:-/tmp}/reroot-kits.XXXXXX")
+cd "$T"
+T=$(pwd) # one spelling: macOS's TMPDIR ends in `/`, which leaves a `//`
+fails=0
+pass() { printf 'PASS  %s\n' "$1"; }
+fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails + 1)); }
+# expect_refusal <name> <message fragment> <command...>
+expect_refusal() {
+  local name=$1 want=$2 out
+  shift 2
+  if out=$("$@" 2>&1); then
+    fail "$name (exited 0)"
+  elif printf '%s' "$out" | grep -q -F -- "$want"; then
+    pass "$name"
+  else
+    fail "$name (wrong refusal: $out)"
+  fi
+}
+check() { # <name> <test...>
+  local name=$1
+  shift
+  if "$@"; then pass "$name"; else fail "$name"; fi
+}
+
+OLD_A=00000000-0000-4000-8000-736561742d61
+OLD_B=00000000-0000-4000-8000-736561742d62
+NEW_A=11111111-1111-4111-8111-111111111111
+NEW_B=22222222-2222-4222-8222-222222222222
+EP_A=$(printf 'a%.0s' $(seq 64))
+EP_B=$(printf 'b%.0s' $(seq 64))
+
+# The synthetic seat: a grant-set override OUTSIDE <state_dir>/mesh, a
+# cached voucher, a host pin and an SSH alias naming the old uuid.
+mkdir -p seat/mesh seat/ssh seat/approval/factors outside new
+printf 'old-root' > seat/mesh/root-pub.sec1
+printf 'old-snapshot' > seat/mesh/snapshot.bin
+printf 'old-voucher' > seat/mesh/voucher.b64
+printf 'old-grants' > outside/grants.bin
+printf 'enrolled' > seat/approval/factors/u1.json
+printf '[mesh]\nverifier_policy = "production"\n\n[grants]\nenforce = "on"\nset_path = "%s/outside/grants.bin"  # off the default\n' "$T" > seat/config.toml
+printf '%s.mesh ssh-ed25519 AAAAPIN\n' "$OLD_A" > seat/ssh/host-pins
+printf 'Host %s.mesh\n  User op\n' "$OLD_B" > ssh_config
+printf 'unrelated\n' > unrelated.conf
+: > seat/daemon.lock
+printf 'new-root' > new/root-pub.sec1
+printf 'new-snapshot' > new/snapshot.bin
+printf 'new-grants' > new/grant-set.bin
+
+dump() { # <uuid a> <uuid b> <cap b>
+  printf '{"members":[{"device_uuid":"%s","endpoint_id":"%s","capability_pubkey":"c1"},{"device_uuid":"%s","endpoint_id":"%s","capability_pubkey":"%s"}]}\n' \
+    "$1" "$EP_A" "$2" "$EP_B" "$3"
+}
+
+# --- capture
+"$R/kit-capture.sh" --state-dir seat --kit-root kits --ref ssh_config >/dev/null
+K=$(find kits -maxdepth 1 -name 'mesh.*' | head -1)
+old_fp=$(cut -c1-16 <<<"$( (command -v shasum >/dev/null && shasum -a 256 seat/mesh/root-pub.sec1) || sha256sum seat/mesh/root-pub.sec1)")
+check "capture names the kit by the old root's fingerprint" test "${K#kits/mesh.}" != "$K" -a "$(cut -d- -f1 <<<"${K#kits/mesh.}")" = "$old_fp"
+check "capture resolves the grant set outside state/mesh" grep -q -F "$T/outside/grants.bin" "$K/MANIFEST.tsv"
+check "capture copies the voucher" test "$(cat "$K/files/voucher")" = old-voucher
+check "capture records the approval enrollment as a directory" grep -q 'approval-factors.*DIR:' "$K/MANIFEST.tsv"
+check "capture left the seat untouched" test "$(cat seat/mesh/voucher.b64)" = old-voucher
+expect_refusal "capture refuses a non-seat dir" "not a seat state dir" "$R/kit-capture.sh" --state-dir outside --kit-root kits
+
+# --- identity map
+dump "$OLD_A" "$OLD_B" c2 > old.json
+dump "$NEW_A" "$NEW_B" c2 > new.json
+"$R/identity-map.sh" old.json new.json | cut -f1,2 > map.tsv
+check "identity map joins on endpoint id" test "$(cat map.tsv)" = "$OLD_A	$NEW_A
+$OLD_B	$NEW_B"
+dump "$NEW_A" "$NEW_B" c9 > rekeyed.json
+expect_refusal "identity map refuses a changed capability key" "changed capability key" "$R/identity-map.sh" old.json rekeyed.json
+dump "$OLD_A" "$NEW_B" c2 > kept.json
+expect_refusal "identity map refuses a kept uuid" "must allocate fresh uuids" "$R/identity-map.sh" old.json kept.json
+printf '{"members":[{"device_uuid":"%s","endpoint_id":"%s","capability_pubkey":"c1"}]}\n' "$NEW_A" "$EP_A" > short.json
+expect_refusal "identity map refuses a dropped member" "member counts differ" "$R/identity-map.sh" old.json short.json
+
+# --- references
+# The pin is named with a doubled slash: the kit must still recognise it.
+"$R/references.sh" --map map.tsv --stage staged "$T//seat/./ssh/host-pins" ssh_config unrelated.conf > refs.out
+check "references find both old uuids" grep -q '2 line(s) name an old uuid; staged 2 file(s)' refs.out
+check "references stage the new uuid in the pin" grep -q -F "$NEW_A.mesh ssh-ed25519 AAAAPIN" staged/1.staged
+check "references never edit in place" grep -q -F "$OLD_A.mesh" seat/ssh/host-pins
+expect_refusal "references refuse an existing stage dir" "exists" "$R/references.sh" --map map.tsv --stage staged ssh_config
+
+# --- switch refusals (each before any write)
+switch() { "$R/seat-switch.sh" --state-dir seat --kit "$K" --root-pub new/root-pub.sec1 --snapshot new/snapshot.bin "$@"; }
+expect_refusal "switch demands a stated grant plane" "exactly one of --grant-set" switch
+python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"rb"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2],"w").close(); time.sleep(5)' seat/daemon.lock locked &
+holder=$!
+while [ ! -e locked ]; do sleep 0.1; done
+expect_refusal "switch refuses a held state lock" "held by a running proxd" switch --grant-set new/grant-set.bin
+wait "$holder"
+expect_refusal "switch refuses the same root" "already pins" "$R/seat-switch.sh" --state-dir seat --kit "$K" --root-pub seat/mesh/root-pub.sec1 --snapshot new/snapshot.bin --grant-set new/grant-set.bin
+printf 'Host %s.mesh\n' "$OLD_A" > uncaptured.conf
+"$R/references.sh" --map map.tsv --stage uncaptured uncaptured.conf > /dev/null
+expect_refusal "switch refuses a staged target the kit lacks" "is not in the kit" switch --grant-set new/grant-set.bin --staged uncaptured
+printf 'x' >> outside/grants.bin
+expect_refusal "switch refuses a kit older than the seat" "changed since capture" switch --grant-set new/grant-set.bin
+cp "$K/files/grant-set" outside/grants.bin
+check "no refusal wrote anything" test "$(cat seat/mesh/root-pub.sec1)$(cat seat/mesh/voucher.b64)" = old-rootold-voucher
+
+# --- switch
+switch --grant-set new/grant-set.bin --staged staged --dry-run > dry.out
+check "dry run writes nothing" test "$(cat seat/mesh/root-pub.sec1)" = old-root
+switch --grant-set new/grant-set.bin --staged staged > /dev/null
+check "switch installs the new root and snapshot" test "$(cat seat/mesh/root-pub.sec1)$(cat seat/mesh/snapshot.bin)" = new-rootnew-snapshot
+check "switch installs the grant set at its resolved path" test "$(cat outside/grants.bin)" = new-grants
+check "switch clears the cached voucher" test ! -e seat/mesh/voucher.b64
+check "switch keeps the cleared voucher in the kit" test "$(cat "$K"/displaced-switch-*/voucher)" = old-voucher
+check "switch applies the staged pin" grep -q -F "$NEW_A.mesh" seat/ssh/host-pins
+check "switch applies the staged SSH alias" grep -q -F "$NEW_B.mesh" ssh_config
+check "switch leaves keys alone" test -d seat/approval/factors
+
+# --- restore (the new root's daemon minted a voucher meanwhile)
+printf 'new-voucher' > seat/mesh/voucher.b64
+printf 'reenrolled' > seat/approval/factors/u1.json
+"$R/seat-restore.sh" --state-dir seat --kit "$K" > /dev/null
+check "restore returns the old root and snapshot" test "$(cat seat/mesh/root-pub.sec1)$(cat seat/mesh/snapshot.bin)" = old-rootold-snapshot
+check "restore returns the old grant set at its recorded path" test "$(cat outside/grants.bin)" = old-grants
+check "restore returns the old-root voucher" test "$(cat seat/mesh/voucher.b64)" = old-voucher
+check "restore returns the old pin and alias" test "$(grep -c -F "$OLD_A.mesh" seat/ssh/host-pins)$(grep -c -F "$OLD_B.mesh" ssh_config)" = 11
+check "restore returns the old enrollment" test "$(cat seat/approval/factors/u1.json)" = enrolled
+check "restore keeps what it displaced" test "$(cat "$K"/displaced-restore-*/voucher)$(cat "$K"/displaced-restore-*/root-pub)" = new-vouchernew-root
+check "the kit logged both moves" test "$(cut -f2 "$K/LOG.tsv" | tr '\n' ' ')" = "switch restore "
+
+printf '%s check(s) failed; scratch: %s\n' "$fails" "$T"
+[ "$fails" = 0 ]
