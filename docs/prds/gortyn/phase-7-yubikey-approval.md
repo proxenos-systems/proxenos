@@ -256,25 +256,49 @@ brackets; the new questions this session raised are in §Rulings.
      the logind session's `Leader` either (ruled out 2026-10-12, the
      delta review: under SDDM and GDM the leader is the display manager's
      root-owned PAM helper, started before the compositor, unreadable and
-     without `WAYLAND_DISPLAY`). The helper resolves `DISPLAY`,
-     `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`
-     per ask, never cached, ignoring its inherited values, in this order,
-     and whichever source wins must still pass "the socket connects":
-     (1) `systemctl --user show-environment` — the names the desktop
-     imported into the user manager at login; (2) if absent or dead, a
-     uid-owned process in the active session's scope cgroup
-     (`session-<id>.scope`, `cgroup.procs`) whose `/proc/<pid>/environ`
-     carries `WAYLAND_DISPLAY` or `DISPLAY` (the compositor or a child,
-     same uid, readable); (3) if still none, the X11 session's `Display`
+     without `WAYLAND_DISPLAY`). Nor a scan of the session scope's
+     cgroup (ruled out 2026-10-12, the ranged review: on current GNOME
+     and Plasma 6 the compositor runs under `user@<uid>.service`, not in
+     `session-<id>.scope`). The rule that makes any per-USER source safe
+     is the ONE-SESSION RULE: counting every seat-bound graphical session
+     of the uid whose `State` is not `closing` (`active` OR `online` — a
+     switched-away session is `online` and its compositor is alive), the
+     uid must have EXACTLY ONE, and it must be the `State=active` one;
+     anything else → `pin_required` before `ready`, nothing spent —
+     ambiguity refuses, never guesses, because only then do "per user"
+     and "per session" coincide (the switch-user case: session B's login
+     imports `wayland-1` into the user manager, the user switches back to
+     A, A alone is `active` but B is `online` and its socket connects —
+     counting `active` only would pass the check and draw the prompt on
+     B). Then the helper resolves `DISPLAY`, `WAYLAND_DISPLAY`,
+     `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` per ask, never
+     cached, ignoring its inherited values, and whichever source wins must
+     still pass "the socket connects": (1) `systemctl --user
+     show-environment` — the names the desktop imported into the user
+     manager at login; (2) if absent or dead, the X11 session's `Display`
      property, or for Wayland the `wayland-*` sockets under
-     `/run/user/<uid>`. Askpass and the banner (decision 9) run with the
-     winning four; no D-Bus address → the banner is skipped with a WARN.
-     ASSUMED until G10 measures it: KDE Plasma and GNOME import those
-     names into the user manager at session start (`dbus-update-
-     activation-environment --systemd`), and the compositor's environ is
-     readable in the session scope. Same state elsewhere: macOS draws
-     CryptoTokenKit's dialog with no display variable (unaffected);
-     Windows is not in this phase. Checked BEFORE `ready`:
+     `/run/user/<uid>` — exactly one of which may connect; two live
+     sockets at this step → `pin_required`. Askpass and the banner
+     (decision 9) run with the winning four; no D-Bus address → the banner
+     is skipped with a WARN.
+     **Status of this passage (operator ruling 2026-10-12, with the
+     coordinator):** it is a CANDIDATE chain, not a settled design. G10's
+     readings choose among the candidates and may replace a step; the
+     fail-closed fallback is fixed: no session found, or any ambiguity →
+     `pin_required` before `ready`, nothing spent. Both error directions,
+     stated: a false "absent" refuses before `ready` and spends nothing;
+     a false "present" opens the prompt where nobody sees it, the ask
+     times out (`approval_timeout`) and that use IS spent on a finite
+     allowance — but nothing is ever approved without a PIN and a touch,
+     which is the security. A later finding on this passage is answered
+     "G10 decides" unless it shows an approval without a person present,
+     or a wrong spend or count; those are fixed. ASSUMED until G10
+     measures it: KDE Plasma and GNOME import those names into the user
+     manager at session start (`dbus-update-activation-environment
+     --systemd`), and one seat-bound session is the normal desktop shape.
+     Same state elsewhere: macOS draws CryptoTokenKit's dialog with no
+     display variable (unaffected); Windows is not in this phase. Checked
+     BEFORE `ready`:
      `LockedHint=yes` → `session_locked` (the existing value, as the Mac
      helper's first check today); no such session, or no program →
      `pin_required`. (The Mac helper's reused first check
@@ -436,6 +460,12 @@ and the two flipped pins. The request bytes (`:43-74`), the verify (`:380`)
 and `EnrolledFactor` (`:405`) are untouched.
 
 **Rust, `proxenos-daemon`:**
+- `config.rs`: `ApprovalFileConfig` (`deny_unknown_fields`, `:105-106`) gains
+  `prefer_factor: Option<String>`; `approval.rs` `Settings::resolve`
+  (`:65`) validates it against the full `FactorKind` vocabulary on every
+  platform at STARTUP, refusing an unknown value exactly where an
+  out-of-set `timeout_secs` is refused; `log_startup` names it; the
+  file-only guard test extends to it (P7-16).
 - `approval/enrollment.rs`: format 2 (`ENROLLMENT_FORMAT_V2`), the
   kind-named object, `Rejected += BadToken, KindDataMismatch`
   (append-only, string-mapped like the eighteen today); format 1 keeps its
@@ -692,16 +722,21 @@ either way.
   `Remote`, `State`, `LockedHint`, `Leader` and its owner), what
   `systemctl --user show-environment` carries (`DISPLAY`,
   `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`) versus
-  what the user service inherited, which session-scope processes expose a
-  readable environ with those names, what `/run/user/<uid>` holds, and
-  whether the socket each resolution step names connects,
-  measured in FIVE states — (1) logged in and unlocked; (2) locked; (3)
-  logged out; (4) the lingering user service before any login; (5) logout
-  → re-login with the service left running (the stale-socket case) — each
-  read twice, with and without an SSH session of the same uid open (ten
-  readings). The check in decision 6 is pinned
+  what the user service inherited, what `/run/user/<uid>` holds (how many
+  `wayland-*` sockets, which connect), and whether the socket each
+  resolution step names connects, measured in FIVE states — (1) logged in
+  and unlocked; (2) locked; (3) logged out; (4) the lingering user service
+  before any login; (5) logout → re-login with the service left running
+  (the stale-socket case) — each read twice, with and without an SSH
+  session of the same uid open (ten readings), PLUS a two-session reading
+  — a SECOND logind graphical login for the same uid (switch-user or a
+  second seat; a nested compositor creates no logind session and does
+  not count), with `loginctl` showing one `active` and one `online` — to
+  prove the one-session rule refuses; that reading NOT refusing is a G10
+  failure. The check in decision 6 is pinned
   to these readings, not assumed; a state logind cannot distinguish, or
-  none of the three resolution steps yielding a live socket in state (1),
+  neither resolution step yielding a live socket in state (1), or the
+  two-session reading not refusing,
   returns the check's shape to the operator: a G10 failure HOLDS P7-13
   and P7-10 (the real enroll + sign needs the check), so 7.2a's close and
   `M7.2a` wait, and HOLDS `M7.2b`'s banner arm (P7-12 posts on the address
@@ -784,19 +819,24 @@ real enroll + sign need a PIN through the shipped path)
   a prompt binary PRESENT but no active seat-bound graphical session
   (`Type=x11|wayland`, `Remote=no`) or no display socket →
   `pin_required`; such a session with `LockedHint=yes` →
-  `session_locked`; nothing spent, the row carries it. The display and
-  D-Bus names come from decision 6's three-step resolution (user-manager
-  environment → a session-scope process's environ → the session's
-  `Display` / the `wayland-*` sockets), never from the helper's inherited
-  environment. Pinned by a test with the binary on PATH and no graphical
-  session (the odin "logged out" arm's shape), one with a locked
-  graphical session, BOTH repeated with an SSH session of the same uid
-  present (seatless, must not count), one where the helper's inherited
+  `session_locked`; any seat-bound graphical session of the uid other
+  than the one `active` one whose `State` is not `closing` (`online`
+  counts) → `pin_required` (the one-session rule); nothing spent, the row
+  carries it. The display and D-Bus names come from decision 6's two-step
+  resolution (user-manager environment → the session's `Display` / the
+  `wayland-*` sockets, exactly one live), never from the helper's
+  inherited environment. Pinned by a test with the binary on PATH and no
+  graphical session (the odin "logged out" arm's shape), one with a
+  locked graphical session, BOTH repeated with an SSH session of the same
+  uid present (seatless, must not count), one with a second logind graphical
+  session of the uid in `State=online` (switch-user; must refuse
+  `pin_required`), one where the helper's inherited
   `DISPLAY`/`WAYLAND_DISPLAY` name a dead socket while the resolution
   finds a live one (must pass), one per resolution step with the earlier
-  steps empty, one per step with the earlier steps naming a DEAD socket
-  (must fall through, never refuse — G10's state 5), and a fake-helper
-  test for the before-`ready` placement.
+  step empty, one with step (1) naming a DEAD socket (must fall through to
+  step (2), never refuse — G10's state 5), one with step (1) empty or
+  dead and two live `wayland-*` sockets (must refuse `pin_required`), and
+  a fake-helper test for the before-`ready` placement.
 
 **7.2b — banner, Mac mode, packaging**
 - **P7-12 The banner.** `notify-send` with the sheet line, on the D-Bus
@@ -814,9 +854,12 @@ real enroll + sign need a PIN through the shipped path)
 **7.3 — live (dark until the review)**
 - **P7-16 Selection.** Native-first default order; `prefer_factor` moves
   one kind to the front; file-name order within a kind; an unknown
-  `prefer_factor` refuses startup (tested beside `timeout_secs`'s), and a
+  `prefer_factor` refuses startup (tested beside `timeout_secs`'s), a
   KNOWN kind with no helper on this platform parses and is simply never
-  first (a test on each platform's lane).
+  first (a test on each platform's lane), and the file-only guard
+  (`no_flag_or_env_var_sets_the_approval_keys`, `approval.rs:285`, which
+  today rejects CLI names containing "approval" or "timeout_secs") extends
+  to "prefer_factor" so no later flag or env var can reorder factors.
 - **P7-17 Fallback inside one ask.** Only before `ready`; one deadline, one
   permit; the row's factor; the WARN for a skipped factor. Both orderings
   tested (the first factor fails before `ready`, the second answers; the
@@ -953,7 +996,7 @@ with the operator: the 7.0 hardware day, 7.2a's real enroll, 7.5's legs.
 
 | Wave | Session (kickoff) | Scope | Model | Why the cut |
 |---|---|---|---|---|
-| 1 | Review (`.claude/kickoff-gortyn-7-review.md`) | The Fable design review of this PRD → the operator's rulings → Codex rounds (the operator's) until CLEAR | Fable; Codex | Before any append |
+| 1 | Review (`.claude/kickoff-gortyn-7-review.md`) | After merge: the Fable design review of this PRD → the operator's rulings on the NEW questions it raises (Q1–Q14 are settled) → Codex rounds (the operator's) until CLEAR | Fable; Codex | Before any append; the header's order |
 | 2 | 7.0 (`kickoff-gortyn-7.0.md`) | The spike on mac-dev + odin-dev, the operator present; GO/NO-GO | Opus 5.5, operator | After CLEAR (the header's order); hardware decides the vocabulary |
 | 3 | 7.1 (`kickoff-gortyn-7.1.md`) | Vocabulary, inert; the phone commit on top of T3 | Opus 5.5 | Needs GO; T3 is on `main` (`409e9003`) |
 | 4 | 7.2a (`kickoff-gortyn-7.2a.md`) | The helper core + the Linux prompts | Opus 5.5, high | Needs 7.1's parse and G3 passed (else operator); closes only with G10 passed |
@@ -1051,8 +1094,11 @@ at the session's close.
 - **Raw PC/SC on macOS with a helper-drawn prompt** (Q9, rejected 2026-10-12):
   per-ask PIN guaranteed; against the OS-prompt ruling; needs G4. Rejected
   by default.
-- **PKCS#11 (OpenSC / ykcs11).** A module path is a config key and a third
-  library. Rejected.
+- **PKCS#11 (OpenSC / ykcs11).** A third library on every Linux seat,
+  with its own module-path configuration and its own update cadence,
+  between proxd and the card; six replayed APDUs are smaller and
+  reviewable. Rejected on the library alone (the "a config key" argument
+  is withdrawn since Q13 accepted one).
 - **A serial field on the rows** (Q11). Permanent, no named consumer; the
   file carries it. Rejected 2026-10-12.
 
@@ -1150,15 +1196,15 @@ tests at ~3:1). Bottom-up: 7.1 ~250–400 prod / ~500–800 test; 7.2a
 ~620–1,000 / ~1,500–2,500 (the APDU module and its replays; the prompt
 discovery and the live-session check with its ten-reading matrix, moved
 from 7.2b); 7.2b ~80–150 / ~150–250 (+ Swift ~150–250; the `unlock`
-session's ~150/~350 removed by the Q10 ruling); 7.3 ~250–400 / ~1,000–1,600 (+ `prefer_factor`,
-~50/~100); review fixes
-~13 %. Bottom-up sum: Rust ~1.25–2.0k production, ~3.25–5.25k test.
+session's ~150/~350 removed by the Q10 ruling); 7.3 ~250–400 / ~1,000–1,600 (`prefer_factor`'s ~50/~100 included);
+review fixes ~13 %. Bottom-up sum: Rust ~1.2–1.95k production,
+~3.15–5.15k test.
 **The figure this PRD carries applies the multiplier phase-6 carried for
 itself (`phase-6-touch-approval.md:5010-5012`, "phase-5's over-run
 applied": ~1.5–1.7× its bottom-up for production, ~2.3–2.7× for tests —
 ASSUMED to hold here until the 7.0 close measures the APDU module) and
 the ~13 % review share (`phase-6-touch-approval.md:5008`, #414): Rust
-~2.1–3.8k production and ~8–16k test, Swift ~250–450, scripts/CI
+~2.0–3.7k production and ~8–16k test, Swift ~250–450, scripts/CI
 ~100–200, docs ~800–1,200; ~8–9 sessions in 6 waves** (§Session plan; the
 session count comes from the
 milestone cuts, not from the line figure), plus the operator's hardware

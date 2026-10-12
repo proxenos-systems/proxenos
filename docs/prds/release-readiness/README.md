@@ -256,8 +256,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **The personal Apple team and Developer ID** stay active and unrevoked
   until RELEASE. Revocation is irreversible, and older last-known-good
   `selfhost` builds are signed with it.
-- **gortyn/phase-7:** PIV slot 9c; the YubiKey is tried before Touch ID with no
-  config key; LOCAL scope only; installed allowances are not re-presented.
+- **gortyn/phase-7:** PIV slot 9c; LOCAL scope only; installed allowances
+  are not re-presented. *Superseded 2026-10-12 by the phase-7 PRD's Q13
+  ruling (decisions 5 and 16): the default order is native-first (Touch
+  ID, then the YubiKey) and ONE file-only key, `[approval].prefer_factor`,
+  moves a kind to the front; it is permanent and blocks a rollback below
+  `0.30.0`.*
 - **T4 adds a dark scheme** (the desktop app has none today).
 - **The youki / libcontainer bump** (it clears two real advisories) is
   deferred with an accepted-risk line.
@@ -865,6 +869,10 @@ verified at `106b22ac`:
   older daemon refuses format 2 and keeps Touch ID working.
 - **Selection:** YubiKey, then Touch ID, then file-name order; fallback only
   before `ready`; one deadline and one sheet permit across tries.
+  *Superseded 2026-10-12 by phase-7 decisions 5 and 16: native-first
+  (`macos_secure_enclave`, then `yubikey_piv`, then file-name order), with
+  `[approval].prefer_factor` moving one kind to the front; the fallback,
+  deadline and permit rules stand.*
 - **LOCAL scope only.** Fleet scope needs `phone_signed` registration and
   re-presenting peer-bound records; it is a later decision.
 - **ADR 0034** went Accepted as-built at the gortyn/phase-6 close (ratified

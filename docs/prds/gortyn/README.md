@@ -284,8 +284,9 @@ headless mode), never proxd, never disk. LOCAL scope only;
 installed allowances are not re-presented. Scoped 2026-10-05/06 by the
 release-readiness PRD (§T5, on the RELEASE gate); the PRD drafted
 2026-10-12 and reviewed to CLEAR before any append: PRD → the 7.0 spike's
-GO on mac-dev + odin-dev → 7.1 vocabulary (inert) → 7.2a helper core → 7.2b
-prompts + packaging → 7.3 live, dark behind a code-complete
+GO on mac-dev + odin-dev → 7.1 vocabulary (inert) → 7.2a helper core +
+the Linux prompts → 7.2b banner, Mac mode, packaging → 7.3 live, dark
+behind a code-complete
 security review → 7.4 docs (ADR 0034's one amendment) → 7.5 legs on
 odin-dev and mac-dev → the close (`0.30.0`). Windows factors and fleet
 scope are later phases.
