@@ -127,9 +127,13 @@ answered in full.
   OpenSSH agent service is Stopped/Disabled, no key). Commitment: ceremony
   cost only (records are revoked by omission; ids are never reused).
   Cheapest alternative, **chosen**: nothing for mjolnir on W3's signing 2;
-  the standing records ride the first grant signing after 8.2/8.4 — the
-  pre-2026-12-20 standing renewal is already owed and is the carrier. The
-  re-root runbook's §7 step 2 therefore reads "none at W3".
+  the standing records get a DEDICATED small grant signing (one file
+  ceremony on the phone, the gortyn/6.5 `compose-29.sh` shape) scheduled
+  by the coordinator within ONE WEEK of 8.2 and 8.4 landing on the
+  integration branch — never the pre-2026-12-20 standing renewal, which
+  would push the close and so the first release (REL-7) into mid-December
+  (operator, 2026-10-12: "we need this sorted out within a week or two").
+  The re-root runbook's §7 step 2 therefore reads "none at W3".
 - **Mechanism serving no goal: `future/0154`'s sleep-excluding clock.** If
   8.0 measures `Instant` counting sleep on Windows, the fix is FFI
   (`QueryUnbiasedInterruptTime`), i.e. a safe wrapper in an allowed-`unsafe`
@@ -238,7 +242,9 @@ kickoff's question number is in brackets.
     2026-10-12 as a Warrant].** The records: (a) `ssh-signing`, seat =
     mjolnir, key = the phase-8 key's fingerprint, peer requester = mac-dev
     (odin-dev if the operator wants a second dialer), user `git`, GitHub's
-    three host keys, kind `userauth`, no budget, the standing window; (b)
+    three host keys, kind `userauth`, no budget, a window ending with the
+    standing set's (2026-12-20, so the December renewal re-issues it with
+    everything else); (b)
     `ssh-admission`, target = mjolnir, dialer = mac-dev's seat, user
     `dustin`; (c) for the 8.3 dial leg, mjolnir's uuid added as a requester
     on a mac-dev `ssh-signing` record (the `ssh-signing-mac-dev-odin-dev-1`
@@ -248,7 +254,13 @@ kickoff's question number is in brackets.
     successor — and the phone's human-in-loop copy ("today: Touch ID at this
     seat") would misdescribe the seat. Standing records render the existing
     ADDED card: no copy edit on any build. The re-root runbook §7 step 2
-    reads "none at W3"; W3 never waits on this phase.
+    reads "none at W3"; W3 never waits on this phase. **The carrier is a
+    dedicated signing within one week of 8.2 + 8.4** (the Warrant above);
+    8.5 is scheduled against that signing, not against the December
+    renewal. Option for the operator (Q6b): if 8.0 has produced the key
+    before W3's manifest freeze, folding the records into signing 2 is
+    cheaper still and the ruling does not forbid it — it says W3 does not
+    WAIT for them.
 12. **The ship gate is a code-complete Fable security review of 8.1–8.4
     before 8.5 serves a real key to a peer** (gortyn/phase-6's 6.4b/6.4c
     precedent): a new platform serving signatures and a new named-pipe trust
@@ -558,9 +570,8 @@ for a claim the gate already expresses is transcription):
   table flips are gate-expressed — no record.
 - **8.4 → clause 1** (the flip and the gate scan, attended; the scanner's
   self-test is gate-expressed).
-- **8.5 → clause 1** (L3) + **clause 4** (the grant signing that carries
-  decision 11's records, in the fleet-ops record of whichever ceremony
-  carries them).
+- **8.5 → clause 1** (L3) + **clause 4** (the dedicated grant signing that
+  carries decision 11's records, its own `M8-fleet-ops.md`).
 - A measured correction of a stated fact (the `IdentityAgent` form, the
   existence-check primitive, the busy-pipe behaviour, 0154) classifies every
   prose-sweep hit, dated in this PRD.
@@ -700,6 +711,12 @@ Warrant). The rest, with their defaults:
   design and its seat runs in session 0).
 - **Q7** H0's branches → decision 13.
 - **Q8** the pipe door's name → decision 7.
+- **Q6b** (new, 2026-10-12, after the schedule concern): fold mjolnir's
+  records into W3's signing 2 IF 8.0 has produced the key before the
+  manifest freeze (cheaper than a dedicated signing; the "none at W3"
+  ruling says W3 does not wait, not that W3 may not carry them). Default:
+  the dedicated signing within a week of 8.2 + 8.4; the operator may take
+  the fold-in at W3 time.
 - **Q9** `future/0154` if measured blind → the Warrant: measurement recorded,
   fix deferred; building the safe wrapper in `proxenos-ipc` (S) is the
   question put to the operator beside the default.
@@ -744,9 +761,12 @@ Warrant). The rest, with their defaults:
 - **8.4 cuts the remote path** (`win-pwsh` is LAN `:22`); decision 10 flips
   the alias first and the console is the rollback. A failed flip strands
   nothing: the dead-man restores.
-- **The records ride a later signing** (decision 11): L3 waits for the
-  first grant signing after 8.2/8.4 — the pre-2026-12-20 renewal. If that
-  renewal is delayed, one extra file ceremony. Accepted.
+- **The records' signing is a release dependency.** 8.5 (and so REL-7)
+  waits for decision 11's dedicated signing; tied to the December renewal
+  it would push the first release to mid-December. Mitigation: the
+  coordinator schedules the signing within one week of 8.2 + 8.4 landing
+  (one file ceremony, ~20 minutes at the phone); the 8.5 kickoff names the
+  date as a HANDOFF SLOT; Q6b keeps the W3 fold-in open.
 - **Defender on mjolnir** (no exclusions; tamper protection on): fresh test
   binaries pay saga's measured first-launch cost; 8.0 decides.
 - **`main.rs` overlap** with gortyn/phase-7 and T9: small; merges, never
@@ -804,8 +824,9 @@ estimate on production code and 3× on tests):
 each (Opus 5.5, saga the lane, one mjolnir check each, remote); 8.4
 attended (the flip); 8.5 attended (the records' signing, L3). Plus the Fable
 security review and this PRD's design review. Waves per the umbrella: 8.0
-→ 8.1 (wave 2); 8.2 + 8.4's docs (wave 3); 8.3 → the review (wave 4); 8.5
-after the records are signed.
+→ 8.1 (wave 2); 8.2 + 8.4's docs (wave 3); 8.3 → the review (wave 4); the
+dedicated signing within a week of 8.2 + 8.4; 8.5 right after it. The
+schedule is bounded by the build, never by the December renewal.
 
 ## Terminal artifacts
 
