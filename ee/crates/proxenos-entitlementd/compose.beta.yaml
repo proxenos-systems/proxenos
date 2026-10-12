@@ -21,8 +21,9 @@ name: entitlementd-beta
 
 services:
   entitlementd-beta:
-    # Built once with Runbook 1's `docker build` line, tagged for this ring, so
-    # the file runs from any directory and never rebuilds production's image.
+    # Built once on the host by docs/beta/operator-runbook.md A2 (BuildKit,
+    # tagged for this ring), so the file runs from any directory and never
+    # rebuilds production's image.
     image: proxenos-entitlementd:beta
     restart: unless-stopped
 

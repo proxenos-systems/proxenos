@@ -145,9 +145,14 @@ Then confirm production is unchanged:
 ! ssh root@49.13.74.86 'curl -fsS http://127.0.0.1:8650/healthz; echo; docker ps --format "{{.Names}} {{.Image}} {{.Ports}}"'
 ```
 
-**Undo:** `docker compose -p entitlementd-beta -f
-/root/entitlementd-beta/compose.beta.yaml down`. That keeps the volume;
-add `-v` only at decommission (A10).
+**Undo:** remove A6b's weekly recreate FIRST (if it exists), or its next
+run starts the ring again, then take the project down:
+
+```
+! ssh root@49.13.74.86 'rm -f /etc/cron.d/entitlementd-beta-log; docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml down'
+```
+
+That keeps the volume; `-v` is only for decommission (A10).
 
 ### A6b. A time bound on the container log
 
@@ -161,7 +166,7 @@ so a weekly recreate bounds it at about 7 days (the operator's ruling,
 2026-10-11). Each recreate refuses vouchers for a few seconds; seats retry.
 
 ```
-! ssh root@49.13.74.86 'printf "%s\n" "# entitlementd-beta: recreating the container deletes its log (retention <= 7 days)" "0 4 * * 1 root docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d --force-recreate >/dev/null 2>&1" > /etc/cron.d/entitlementd-beta-log && chmod 0644 /etc/cron.d/entitlementd-beta-log && cat /etc/cron.d/entitlementd-beta-log'
+! ssh root@49.13.74.86 'printf "%s\n" "# entitlementd-beta: recreating the container deletes its log (retention <= 7 days)" "0 4 * * 1 root docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d --force-recreate >/dev/null 2>&1 && logger -t entitlementd-beta-log \"weekly recreate ok\" || logger -p user.err -t entitlementd-beta-log \"weekly recreate FAILED: the log retention bound is not enforced\"" > /etc/cron.d/entitlementd-beta-log && chmod 0644 /etc/cron.d/entitlementd-beta-log && cat /etc/cron.d/entitlementd-beta-log'
 ```
 
 Check once by hand that a recreate empties the log. Expect a new container
@@ -170,6 +175,17 @@ id, `/healthz` answering `ok`, and only the startup lines in the log:
 ```
 ! ssh root@49.13.74.86 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q; docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml up -d --force-recreate && sleep 5 && docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q && curl -fsS http://127.0.0.1:8651/healthz && echo && docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml logs --no-color | wc -l'
 ```
+
+This recreate is the only thing enforcing the 7-day bound, so check it
+after each Monday, and whenever you are on the host. The container must be
+younger than 7 days, and the journal must show `ok`, never `FAILED`:
+
+```
+! ssh root@49.13.74.86 'docker inspect --format "{{.Created}}" $(docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q); journalctl -t entitlementd-beta-log --since "-8 days" --no-pager'
+```
+
+If it failed, run the recreate by hand (the line above the check) and fix
+the cause before the next Monday.
 
 **Undo:** delete `/etc/cron.d/entitlementd-beta-log`.
 
@@ -239,13 +255,29 @@ Destroy the volume **within 30 days of the beta's end**. The issuer key goes
 with it, and so does the tester map in your notes.
 
 ```
+! ssh root@49.13.74.86 'rm -f /etc/cron.d/entitlementd-beta-log && ls /etc/cron.d/'
 ! ssh root@49.13.74.86 'docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml down -v && docker volume ls | grep -c entitlement-beta-data'
-! ssh root@49.13.74.86 'shred -u /srv/proxenos-beta/issuer.key /srv/proxenos-beta/asc.p8 && rm /srv/proxenos-beta/issuer.pub /root/entitlementd-beta/compose.beta.yaml /etc/cron.d/entitlementd-beta-log && rmdir /srv/proxenos-beta /root/entitlementd-beta'
+! ssh root@49.13.74.86 'shred -u /srv/proxenos-beta/issuer.key /srv/proxenos-beta/asc.p8 && rm /srv/proxenos-beta/issuer.pub /root/entitlementd-beta/compose.beta.yaml && rmdir /srv/proxenos-beta /root/entitlementd-beta'
+! ssh root@49.13.74.86 'docker image rm proxenos-entitlementd:beta $(docker image ls --format "{{.Repository}}:{{.Tag}}" proxenos-entitlementd | grep ":beta-"); rm -r /srv/build/proxenos-beta; docker image ls proxenos-entitlementd'
 ```
 
-Expect `0` from the first line. Then remove the Caddy block (A7's undo) and
-the DNS record, and revoke the beta ASC key in App Store Connect. There is
-no undo: the beta ring is gone, which is the point.
+The weekly recreate goes first: left in place, its next run would start
+the ring again, and Docker would create the missing key paths as empty
+directories. Expect `0` from the second line, and the last line to list
+only production's image tags.
+
+Then take the beta block out of `/etc/caddy/Caddyfile` by hand. Production
+may have changed since A7, so don't restore the A7 copy over it. Then
+validate, reload, check production, and delete the A7 copy:
+
+```
+! ssh -t root@49.13.74.86 'editor /etc/caddy/Caddyfile'
+! ssh root@49.13.74.86 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy && curl -fsS http://127.0.0.1:8650/healthz && rm /root/Caddyfile.pre-beta'
+! curl -fsS https://entitlement.proxenos.systems/healthz
+```
+
+Finally delete the DNS record and revoke the beta ASC key in App Store
+Connect. There is no undo: the beta ring is gone, which is the point.
 
 ---
 
@@ -348,7 +380,7 @@ R4's runbook lays it out:
    member carried forward and agora-beta as a new member:
 
    ```
-   ! cd spikes/iroh-mesh && target/debug/mesh-root compose-request --installed <installed test-mesh snapshot.bin> --existing <frigg uuid> --existing <fulla uuid> --existing <saga uuid> --new agora-beta --artifacts ~/rr-beta-artifacts --relay 'beta=https://fsn1.relay.beta.proxenos.systems|fsn1' --grants-none --out ~/rr-beta-artifacts/request.json
+   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/mesh-root compose-request --installed <installed test-mesh snapshot.bin> --existing <frigg uuid> --existing <fulla uuid> --existing <saga uuid> --new agora-beta --artifacts ~/rr-beta-artifacts --relay 'beta=https://fsn1.relay.beta.proxenos.systems|fsn1' --grants-none --out ~/rr-beta-artifacts/request.json
    ```
 
    This writes `agora-beta.secret` (the transport key, 0600) and
@@ -360,7 +392,7 @@ R4's runbook lays it out:
    anywhere:
 
    ```
-   ! cd spikes/iroh-mesh && target/debug/examples/verify_snapshot <new snapshot.bin> <test-mesh root-pub.sec1>
+   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/examples/verify_snapshot <new snapshot.bin> <test-mesh root-pub.sec1>
    ```
 
 Leaving LAN-only changes the test mesh's topology (`tools/fleet/test-mesh.md`
@@ -417,13 +449,16 @@ MaxFileSec=1day
 
 ```
 ! ssh -t root@<beta relay IP> 'install -d /etc/systemd/journald.conf.d && editor /etc/systemd/journald.conf.d/50-retention.conf'
-! ssh root@<beta relay IP> 'test "$(hostname)" = proxenos-relay-beta-1 && rm -r /var/log/journal || echo "not the beta box: journal kept"'
+! ssh root@<beta relay IP> 'h=$(hostname); if [ "$h" != proxenos-relay-beta-1 ]; then echo "hostname is $h, not proxenos-relay-beta-1: journal KEPT"; elif [ ! -e /var/log/journal ]; then echo "no /var/log/journal: nothing to remove"; elif rm -r /var/log/journal; then echo "removed /var/log/journal"; else echo "FAILED to remove /var/log/journal" >&2; exit 1; fi'
 ! ssh root@<beta relay IP> 'systemctl restart systemd-journald && journalctl --header | grep "File path" | grep -vc "/run/log/journal/"; systemctl is-active rsyslog syslog-ng'
 ```
 
-The `rm -r` line acts only on the separate box (B0a names it
-`proxenos-relay-beta-1`); on fsn1 it would delete production's journal, so
-there it prints "journal kept" and does nothing.
+The removal line acts only on the separate box, whose hostname B0a sets
+to `proxenos-relay-beta-1`; on fsn1 it would delete production's journal.
+It says which branch it took. On B0b, "journal KEPT" is expected. On the
+separate box, "journal KEPT" means the hostname is wrong: set it with
+`hostnamectl set-hostname proxenos-relay-beta-1` and rerun. "FAILED"
+exits non-zero; don't start agora-beta until it is fixed.
 
 Expect `0` (every journal file is under `/run`; on fsn1, where the old
 persistent files stay, expect their count instead), then `inactive` (or
@@ -512,10 +547,42 @@ moves last:
 ## Part C — decommission the relay (when the beta ends)
 
 ```
-! ssh root@<beta relay IP> 'systemctl disable --now proxenos-agora-beta && shred -u /etc/proxenos-agora-beta/transport.key && rm -r /etc/proxenos-agora-beta /var/lib/proxenos-agora-beta /etc/systemd/system/proxenos-agora-beta.service /etc/logrotate.d/proxenos-agora-beta'
+! ssh root@<beta relay IP> 'systemctl disable --now proxenos-agora-beta && shred -u /etc/proxenos-agora-beta/transport.key && rm -r /etc/proxenos-agora-beta /var/lib/proxenos-agora-beta /etc/systemd/system/proxenos-agora-beta.service /etc/logrotate.d/proxenos-agora-beta && systemctl daemon-reload && systemctl status proxenos-agora-beta --no-pager 2>&1 | head -2'
 ```
+
+Expect "could not be found". Then the journald drop-in from B5:
+- **B0a (the separate box):** nothing to do; it goes with the box.
+- **B0b (fsn1):** `/etc/systemd/journald.conf.d/50-retention.conf` is
+  production's journal setting by then. Keeping it or removing it is the
+  operator's decision, made with Q1. To remove it: `rm
+  /etc/systemd/journald.conf.d/50-retention.conf && systemctl restart
+  systemd-journald`.
 
 Then delete the DNS record and either the box (B0a) or the second IP (B0b,
 after restoring production's binds). Comp grants and the entitlementd side
 end with Part A's A10. Every beta mesh loses this relay; each mesh's next
 ceremony names a relay set without it.
+
+---
+
+## Part D — before any tester sees the notice
+
+`docs/beta/README.md` makes retention promises. They hold only if the
+steps that enforce them are live. **Don't send the notice to a tester until
+every check below passes.** If one fails and you can't fix it, edit the
+notice's matching row first, so it says what is actually true.
+
+```
+! ssh root@<beta relay IP> 'systemd-analyze cat-config systemd/journald.conf | grep -E "^(Storage|MaxRetentionSec|MaxFileSec)="; journalctl --header | grep "File path" | grep -vc "/run/log/journal/"; systemctl is-active rsyslog syslog-ng; cat /etc/logrotate.d/proxenos-agora-beta'
+! ssh root@49.13.74.86 'cat /etc/cron.d/entitlementd-beta-log; journalctl -t entitlementd-beta-log --since "-8 days" --no-pager'
+```
+
+| The notice's row | The check |
+|---|---|
+| The relay's system log: memory only, about 8 days | `Storage=volatile`, `MaxRetentionSec=7day` and `MaxFileSec=1day` are printed; the file count outside `/run` is `0` (on fsn1, only files that predate agora-beta); both syslog daemons are inactive |
+| The relay's event file: about 8 days | the logrotate stanza is printed |
+| The entitlement service's log: about 7 days | the cron line is printed; no `FAILED` in its journal |
+
+On B0b (fsn1), without the B5 drop-in the first row is false. Keeping the
+drop-in on fsn1 is the operator's decision (Q1); without it, change the
+notice's journal row to fsn1's retention before sending it.

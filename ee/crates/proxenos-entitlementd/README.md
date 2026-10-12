@@ -283,7 +283,8 @@ Two riders worth knowing:
 - **The sandbox product ids are NAMESPACED, not identical to production.**
   *(AS-BUILT, 2026-07-27 — this rider previously asked for identical ids.)* The
   rehearsal registers `dustin.douglas.relay.monthly` / `.yearly`; production
-  keeps `systems.proxenos.relay.monthly` / `.yearly`.
+  keeps `systems.proxenos.relay.yearly` only (the monthly plan is retired,
+  §3).
 
   The original reasoning stands as far as it goes — product ids are unique per
   *account*, so a personal-team claim should not block the PBC team — but the
@@ -551,12 +552,13 @@ the two values step 1 prints, and `<V>` is the data volume.
    Expect the old rows back in `comp list`.
 
 6. **The first backup.** It holds only the house row. Later backups repeat
-   this step and step 7's `prod-backup` deletion, replacing the previous
-   backup. `start` runs however the copy
-   ends, so production never stays stopped.
+   this step and step 7's second line, replacing the previous backup. The
+   copy runs only once the stop succeeded, so it never reads a live
+   database; `start` runs however the stop or copy ends, so production
+   never stays stopped.
 
    ```
-   ! ssh root@49.13.74.86 'B=/root/prod-backup && install -d -m 0700 $B && docker compose -p <P> -f <F> stop entitlementd; docker cp -a $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/. $B/; rc=$?; docker compose -p <P> -f <F> start entitlementd; exit $rc'
+   ! ssh root@49.13.74.86 'B=/root/prod-backup && install -d -m 0700 $B && docker compose -p <P> -f <F> stop entitlementd && docker cp -a $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/. $B/; rc=$?; docker compose -p <P> -f <F> start entitlementd; exit $rc'
    ! scp -rp root@49.13.74.86:/root/prod-backup ~/<your backup>/
    ```
 
@@ -564,11 +566,14 @@ the two values step 1 prints, and `<V>` is the data volume.
    archive hashes matched in step 2:
 
    ```
-   ! ssh root@49.13.74.86 'shred -u /root/prod-db-<date>/* /root/prod-backup/* && rmdir /root/prod-db-<date> /root/prod-backup'
+   ! ssh root@49.13.74.86 'find /root/prod-db-<date> -type f -exec shred -u {} + && rmdir /root/prod-db-<date>'
+   ! ssh root@49.13.74.86 'find /root/prod-backup -type f -exec shred -u {} + && rmdir /root/prod-backup'
    ```
 
-   After this, the old rows' only home is your archive, as the PRD's data
-   inventory says.
+   The first line runs once, here. After it, the old rows' only home is
+   your archive, as the PRD's data inventory says. The second line clears
+   the host's backup copy; every later backup cycle repeats it after its
+   `scp`.
 
 8. **Retire the rehearsal key.** Delete the host's copy, then ⚠ revoke the
    key `GGX4Z26KZB` in App Store Connect and delete its copy on your Mac.
