@@ -1215,7 +1215,7 @@
     </p>
     {#each editing.allowed_destinations as d, i (i)}
       {@const note = notesFresh ? (editNotes[i] ?? null) : null}
-      <div class="row-line">
+      <div class="row-line egress-row">
         <input
           class="mono grow"
           bind:value={d.pattern}
@@ -1226,21 +1226,20 @@
              row with no warning; its text opens out of flow, anchored to
              the badge, so nothing below moves when it opens, changes or
              closes. The text is only ever the core's, for these rows. -->
-        <span class="wildcard-anchor">
-          <button
-            class="btn small wildcard"
-            class:invisible={!note}
-            disabled={!note}
-            title={note ?? ""}
-            aria-expanded={openNote === i && note !== null}
-            onclick={() => (openNote = openNote === i ? null : i)}
-          >
-            ⚠ wildcard
-          </button>
-          {#if openNote === i && note}
-            <span class="wildcard-pop" role="note">{note}</span>
-          {/if}
-        </span>
+        <button
+          class="btn small wildcard"
+          class:invisible={!note}
+          disabled={!note}
+          title={note ?? ""}
+          aria-expanded={openNote === i && note !== null}
+          onclick={() => (openNote = openNote === i ? null : i)}
+        >
+          ⚠ wildcard
+        </button>
+        {#if openNote === i && note}
+          <!-- Spans the row, never wider than the dialog. -->
+          <span class="wildcard-pop" role="note">{note}</span>
+        {/if}
         <button
           class="btn small"
           onclick={() => {
@@ -1631,16 +1630,16 @@
     visibility: hidden;
   }
 
-  .wildcard-anchor {
+  .egress-row {
     position: relative;
   }
 
   .wildcard-pop {
     position: absolute;
     top: calc(100% + 4px);
+    left: 0;
     right: 0;
     z-index: 10;
-    width: 420px;
     padding: 8px 10px;
     font-size: 12px;
     white-space: normal;
