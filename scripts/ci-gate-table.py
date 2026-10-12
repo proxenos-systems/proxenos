@@ -34,7 +34,7 @@ PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-win
 PUSH_LANES = ("app", "license", "ee", "linux-app-check", "linux-app-build")
 MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
 # May be skipped on that push, never failed or cancelled.
-MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "docs-tracker", "agent-hooks", "fuzz",
+MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "msrv", "docs-tracker", "agent-hooks", "fuzz",
                     "review-probe", "ios")
 PREFLIGHT_RUN = "needs.preflight.outputs.run == 'true'"
 SAVE_IF = "save-if: ${{ github.event_name != 'merge_group' }}"

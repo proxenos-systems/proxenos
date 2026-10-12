@@ -2353,6 +2353,43 @@ jobs:
           cargo install cargo-deny --locked
           cargo deny --manifest-path ee/Cargo.toml check licenses sources
 
+  msrv:
+    # `rust-version = "1.91"` (Cargo.toml, ee/Cargo.toml) is the oldest
+    # compiler we promise, and until this job nothing built at it. COMPILE
+    # ONLY: `check` proves neither the tests, the desktop app (the `desktop`
+    # feature stays off) nor macOS or Windows. `--locked` means only a PR that
+    # edits a lockfile can break it, and that PR goes red itself: hold the
+    # dependency back, or raise rust-version in that PR by the operator's
+    # ruling (docs/release-engineering-followups.md, the toolchain item).
+    # Hosted, not the self-hosted pool: the pool's two guests already carry
+    # the linux lane on every PR, and a second persistent toolchain there is
+    # state nothing reaps. No rust-cache either: a cold check is minutes, and
+    # the repo sits near its cache budget.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Rust 1.91.0 (the MSRV, not rust-toolchain.toml's pin)
+        run: |
+          rustup toolchain install 1.91.0 --profile minimal
+          rustc +1.91.0 -vV
+      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
+        # The linux lane's hosted set, for the same build scripts.
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
+      - name: Provide empty prebuilt base image
+        # proxenos-sandbox's build.rs would build the real base image (podman
+        # and a musl std the minimal 1.91 toolchain lacks); a check needs
+        # neither, so point the documented hatch at an empty file.
+        run: |
+          img="$RUNNER_TEMP/empty-base-image.tar.zst"
+          touch "$img"
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: check at 1.91 (root workspace)
+        run: cargo +1.91.0 check --workspace --locked
+      - name: check at 1.91 (ee/)
+        run: cargo +1.91.0 check --manifest-path ee/Cargo.toml --workspace --locked
+
   docs-tracker:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in
     # tools/tracker/README.md). The sync half runs from tracker.yml on main,
@@ -2754,7 +2791,7 @@ jobs:
     # The bundle producers stay out (main-only, 60-90 min timeouts): a PR or
     # queue entry never runs them, and verify-close.sh judges them on the push
     # run instead.
-    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, docs-tracker, agent-hooks, fuzz, review-probe, ios]
+    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, msrv, docs-tracker, agent-hooks, fuzz, review-probe, ios]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -2774,7 +2811,7 @@ jobs:
           set -euo pipefail
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
-            ["linux", "macos", "windows", "docs-tracker", "agent-hooks", "fuzz",
+            ["linux", "macos", "windows", "msrv", "docs-tracker", "agent-hooks", "fuzz",
              "review-probe", "ios"] as $may_skip
             | .preflight.outputs.run as $run
             | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
