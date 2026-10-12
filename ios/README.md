@@ -52,6 +52,15 @@ never hand-edit the `#if` arms' literals (checks 4 and 5 fail). The ids must als
 (`ee/crates/proxenos-entitlementd/compose.yaml`, `compose.beta.yaml`); check
 5 of the egress script asserts that.
 
+**Entitlement hosts are permanent.** Never move or rename an entitlement
+host (production `entitlement.proxenos.systems` or beta
+`entitlement.beta.proxenos.systems`) without keeping the old address serving
+real responses for as long as builds that call it are installed. The app
+refuses redirects by design (`RefuseRedirects` in `EntitlementClient.swift`),
+so a redirect cannot move an installed build: the call fails with
+`Failure.redirectRefused`. Moving the server behind a name through DNS is
+fine; changing the name is not.
+
 **Signing team.** App IDs never move between Apple teams, and automatic
 signing registers one on whatever team a device build uses. So every
 configuration names the Proxenos Systems PBC team, never the personal one.

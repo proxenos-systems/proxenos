@@ -460,7 +460,7 @@ ids.
 
 The ordered stand-up, with an undo for each step and the decommission, is
 [`docs/beta/operator-runbook.md`](../../../docs/beta/operator-runbook.md)
-Part A. Two rules carry over to any later ring:
+Part A. Three rules carry over to any later ring:
 
 - **Every command names the project and the file**, so a stray command can't
   reach the other ring's database. The service names differ (`entitlementd`
@@ -469,6 +469,14 @@ Part A. Two rules carry over to any later ring:
 - **Only that ring's relays pin its issuer key.** A beta voucher then cannot
   verify on a production relay, and a production voucher cannot verify on a
   beta relay.
+- **An entitlement host is permanent for every build that calls it.** Never
+  move or rename an entitlement host (production
+  `entitlement.proxenos.systems` or beta `entitlement.beta.proxenos.systems`)
+  without keeping the old address serving real responses for as long as
+  builds that call it are installed. The app refuses redirects by design
+  (`RefuseRedirects` in `ios/ProxenosRoot/ProxenosRoot/EntitlementClient.swift`),
+  so a redirect cannot move an installed build: it fails the call. DNS is
+  unaffected, so the server behind a name may move; the name itself may not.
 
 ---
 
