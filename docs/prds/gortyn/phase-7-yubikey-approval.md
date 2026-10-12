@@ -231,7 +231,7 @@ brackets; the new questions this session raised are in §Rulings.
      human can SEE, not a binary on disk — a prompt program resolves AND
      a live graphical session the prompt can draw on — logind reports an
      ACTIVE, SEAT-BOUND graphical session for the uid (`Type=x11|wayland`,
-     `Remote=no`, `State=active`, read from `sd_login`/`loginctl`; an SSH
+     `Remote=no`, `State=active`, read through the `loginctl` CLI; an SSH
      login is a seatless session and never satisfies this), that session's
      `LockedHint` is `no`, AND the display socket named by
      `DISPLAY`/`WAYLAND_DISPLAY` connects — checked BEFORE `ready`:
@@ -245,7 +245,8 @@ brackets; the new questions this session raised are in §Rulings.
      dialog opens inside `SecKeyCreateSignature`, after `ready` and the
      spend, so a dialog that cannot appear there is a POST-`ready` fault:
      spent, written `approval_failed` with the helper's post-`ready`
-     failure, `counted = true`, never `pin_required`.) Before `ready`,
+     failure, `counted = true` on a finite allowance, never
+     `pin_required`.) Before `ready`,
      nothing is spent: the row is
      `approval_failed` / `session_locked` or `pin_required` (NOT
      `prompt_unavailable`, which is proxd's own `DenyReason` for "no helper
@@ -375,7 +376,8 @@ and `EnrolledFactor` (`:405`) are untouched.
   `target_os = "macos"` to `unix`, naming each resolved helper by kind.
 - `grants/signing/ask.rs`: the selection order; the fallback loop inside
   the one deadline and the one permit; the row's factor = the one that
-  answered `ready`, else the last tried; the WARN for a skipped factor.
+  answered `ready`, else ABSENT (only the last-tried factor's
+  `factor_failure`, as today); the WARN for a skipped factor.
 - `main.rs:224-236`: the resolution call becomes `resolve_helpers()`.
   (gortyn/phase-8's 8.1/8.2 edit `main.rs:20-45` and `:1854-1871`: a small
   textual merge.)
@@ -392,8 +394,9 @@ serial present (`token_absent`) → not exclusively held by another process
 (`helper_unavailable`) → GET METADATA's public key equals the enrolled one
 (`key_invalidated`) → PIN retries > 0 (`pin_blocked`) → a live graphical
 session the prompt can draw on (an active seat-bound `x11|wayland` logind
-session for the uid, `Remote=no`, its `LockedHint=no` — else
-`session_locked` — and the display socket connects) → a prompt program
+session for the uid, `Remote=no`, and the display socket connects:
+`LockedHint=yes` → `session_locked`; no such session or no socket →
+`pin_required`) → a prompt program
 resolves (`pin_required`); then `ready`; then the request;
 then VERIFY (`pin_wrong`) and the sign loop until a signature, the deadline
 or the kill. No `unsafe` (the allow-list stays the four crates).
@@ -612,7 +615,9 @@ PLATFORM legs, not the vocabulary, so a one-platform finding never blocks
 the other platform's work (operator ruling 2026-10-12, for parallelism):
 G3 failing returns the Linux shape (pcscd from a user service, the polkit
 rule) to the operator before 7.2a; G9 failing returns the Mac mode to the
-operator before 7.2b. G2/G6/G7/G8/G10 calibrate, they do not gate.
+operator before 7.2b; G10 likewise gates 7.2b's P7-13 (the live-session
+check's shape) when logind cannot distinguish the five states.
+G2/G6/G7/G8 calibrate, they do not gate.
 
 ### Numbered normative items
 
