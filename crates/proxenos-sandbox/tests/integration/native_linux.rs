@@ -1657,6 +1657,94 @@ async fn wall_clock_terminates() {
     );
 }
 
+/// Poll the row until it closes, or `None` at the bound.
+async fn await_termination(
+    harness: &Harness,
+    id: SandboxId,
+    bound: Duration,
+) -> Option<proxenos_sandbox::sandbox::TerminationReason> {
+    let store = SandboxStore::new(harness.pool.clone());
+    let deadline = tokio::time::Instant::now() + bound;
+    while tokio::time::Instant::now() < deadline {
+        let record = store.get_sandbox(id).await.unwrap().expect("row present");
+        if record.sandbox.terminated_at.is_some() {
+            return record.sandbox.termination_reason;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    None
+}
+
+/// future/0086, live: an ORDINARY exit (the entrypoint leaves on a SIGTERM
+/// it was sent; the supervisor's pidfd arm observes it) removes the
+/// libcontainer state dir, as `destroy()` and the wall-clock arm do. Before
+/// the fix the pidfd arm only finalized and `<state_dir>/sandbox-state/<id>`
+/// stayed on disk for the daemon's lifetime and across restarts.
+///
+/// Discrimination: with the state removal dropped from `handle_exited`, the
+/// last assertion is red.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ordinary_exit_leaves_no_container_state() {
+    let _serial = serial_guard().await;
+    use proxenos_sandbox::Signal;
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping an_ordinary_exit_leaves_no_container_state: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!("skipping an_ordinary_exit_leaves_no_container_state: no prebuilt rootfs");
+        return;
+    };
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+    let sandbox = match harness
+        .backend
+        .create(
+            pass,
+            fixture_spec(),
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("skipping an_ordinary_exit_leaves_no_container_state: create failed: {e}");
+            return;
+        }
+    };
+    let state = harness
+        .state_dir
+        .join("sandbox-state")
+        .join(sandbox.id.to_string());
+    assert!(
+        state.exists(),
+        "positive control: libcontainer state exists"
+    );
+
+    // The entrypoint signals its own process group and its SIGTERM handler
+    // exits: an ordinary exit, not a destroy and not the wall clock.
+    let (_u, _s, sig_pass) = issue_sandbox_lifecycle(&harness).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    harness
+        .backend
+        .signal(sig_pass, sandbox.id, Signal::Term)
+        .await
+        .expect("the handshaked entrypoint takes the signal");
+
+    assert_eq!(
+        await_termination(&harness, sandbox.id, Duration::from_secs(10)).await,
+        Some(proxenos_sandbox::sandbox::TerminationReason::Graceful),
+        "the supervisor's pidfd arm records the ordinary exit"
+    );
+    assert!(
+        !state.exists(),
+        "the ordinary exit must remove {} (future/0086)",
+        state.display()
+    );
+}
+
 // ============================================================
 // gortyn/6.2 P6-9: the container tier's refusal notice, in a REAL container
 // (the privileged tier false-passes on macOS; this runs on the Linux gate).

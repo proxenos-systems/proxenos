@@ -3206,6 +3206,76 @@ mod tests {
         );
     }
 
+    /// future/0086: the ordinary (pidfd) exit removes the container's
+    /// libcontainer state dir once the init is OBSERVED dead, and keeps it
+    /// while the init still reads alive (the `AsyncFd::readable` error arm,
+    /// or a recycled pid) — the arm never stops what it did not see die. The
+    /// row closes either way: what the arm owns is the row.
+    ///
+    /// The state dir holds no libcontainer state here, so `Container::load`
+    /// fails and only the directory removal runs — the non-fatal shape
+    /// `destroy()` copes with (R17).
+    ///
+    /// Discrimination: with `remove_container_state_once_dead` dropped from
+    /// `handle_exited`, the dead-init arm keeps its directory; with the
+    /// liveness guard dropped, the live-init arm loses it.
+    #[tokio::test]
+    async fn an_ordinary_exit_removes_container_state_once_the_init_is_dead() {
+        for alive in [false, true] {
+            let who = if alive { "live init" } else { "dead init" };
+            let (backend, _tmp, _store, _pass, user, session, cap) = teardown_fixture().await;
+            let sandbox_id = SandboxId(Uuid::new_v4());
+            let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+            let gate = active_gate(&backend, sandbox_id).await;
+            let container_root = backend.container_root(sandbox_id);
+            std::fs::create_dir_all(&container_root).unwrap();
+            std::fs::write(container_root.join("leftover"), b"x").unwrap();
+
+            let mut child = if alive {
+                std::process::Command::new("sleep").arg("30").spawn()
+            } else {
+                std::process::Command::new("true").spawn()
+            }
+            .expect("spawn the stand-in init");
+            let pid = i32::try_from(child.id()).unwrap();
+            if !alive {
+                // Reaped: `/proc/<pid>` is gone, the ENOENT observation.
+                child.wait().unwrap();
+            }
+
+            supervisor_task::handle_exited_with_state_for_test(
+                sandbox_id,
+                backend.bundle_path(sandbox_id),
+                gate,
+                backend.store.clone(),
+                backend.audit.clone(),
+                backend.attribution.clone(),
+                user,
+                backend.host_state(),
+                supervisor_task::OomEvidence::NoCgroup,
+                pid,
+                container_root.clone(),
+            )
+            .await;
+            if alive {
+                child.kill().unwrap();
+            }
+            // A second `wait` on the reaped child returns its cached status.
+            child.wait().unwrap();
+
+            assert_eq!(
+                row_reason(&backend, sandbox_id).await,
+                Some(TerminationReason::Graceful),
+                "{who}: the row closes either way"
+            );
+            assert_eq!(
+                container_root.exists(),
+                alive,
+                "{who}: the state dir goes iff the init was observed dead"
+            );
+        }
+    }
+
     /// R20 (repo-correctness hardening): an UNOBSERVED container exit
     /// must release the same host-side state `destroy()` releases.
     ///

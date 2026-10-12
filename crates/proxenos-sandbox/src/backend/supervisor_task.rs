@@ -281,7 +281,40 @@ async fn handle_exited(ctx: &CleanupCtx, evidence: OomEvidence) {
         );
     }
 
+    remove_container_state_once_dead(ctx);
     finalize_termination(ctx, reason).await;
+}
+
+/// future/0086: the ordinary exit deletes the libcontainer state and its
+/// cgroup, as the wall-clock arm and `destroy()` always have — but only once
+/// the init is OBSERVED dead. The pidfd firing is that observation in the
+/// common case; the `AsyncFd::readable` error arm and a recycled PID are
+/// not, and `delete(true)` on a live container would stop something this
+/// arm never saw die. A failed delete leaks state, never a process.
+fn remove_container_state_once_dead(ctx: &CleanupCtx) {
+    match pid_alive(ctx.init_pid) {
+        Ok(false) => {}
+        observation => {
+            tracing::warn!(
+                sandbox_id = %ctx.sandbox_id,
+                init_pid = ctx.init_pid,
+                ?observation,
+                "supervisor: init not observed dead; keeping its container state \
+                 (future/0086 leak shape)"
+            );
+            return;
+        }
+    }
+    if let Ok(mut container) = Container::load(ctx.container_root.clone())
+        && let Err(e) = container.delete(true)
+    {
+        tracing::warn!(
+            sandbox_id = %ctx.sandbox_id,
+            error = %e,
+            "supervisor: libcontainer delete failed after the init died; state dir may leak"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&ctx.container_root);
 }
 
 /// Wall-clock arm: the timer expired. Send SIGTERM, race the
@@ -395,11 +428,45 @@ pub(super) async fn handle_exited_for_test(
     host: super::native_linux::HostState,
     evidence: OomEvidence,
 ) {
+    handle_exited_with_state_for_test(
+        sandbox_id,
+        bundle_path,
+        gate,
+        store,
+        audit,
+        attribution,
+        actor_user,
+        host,
+        evidence,
+        1,
+        PathBuf::new(),
+    )
+    .await;
+}
+
+/// [`handle_exited_for_test`] with the init pid and the libcontainer state
+/// dir supplied, for the future/0086 pins: the arm removes `container_root`
+/// only once `init_pid` is observed dead.
+#[cfg(test)]
+#[expect(clippy::too_many_arguments, reason = "a test door onto a private ctx")]
+pub(super) async fn handle_exited_with_state_for_test(
+    sandbox_id: SandboxId,
+    bundle_path: PathBuf,
+    gate: Arc<ExitGate>,
+    store: Arc<SandboxStore>,
+    audit: Arc<dyn AuditLog>,
+    attribution: Arc<Attribution>,
+    actor_user: proxenos_types::UserId,
+    host: super::native_linux::HostState,
+    evidence: OomEvidence,
+    init_pid: i32,
+    container_root: PathBuf,
+) {
     let ctx = CleanupCtx {
         sandbox_id,
-        init_pid: 1,
+        init_pid,
         cgroup_path: PathBuf::new(),
-        container_root: PathBuf::new(),
+        container_root,
         bundle_path,
         gate,
         store,
