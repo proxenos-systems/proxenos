@@ -1002,8 +1002,9 @@ fn with_group_added(
 
 /// `destinations` without the plain HTTPS:443 rows for `group`'s own hosts.
 /// Rows with other ports or protocols for the same host stay (an SSH row for
-/// `github.com` is not the GitHub group's). Refused while another group full
-/// in the draft requires this one, or while another row would still let one
+/// `github.com` is not the GitHub group's). Refused while a group that
+/// requires this one has any of its hosts in the draft (partial counts: its
+/// downloads still need the group), or while another row would still let one
 /// of its hosts through the proxy (under the draft's real `allow_http`).
 fn with_group_removed(
     destinations: &[AllowedDestinationView],
@@ -1011,14 +1012,17 @@ fn with_group_removed(
     allow_http: bool,
     group: EgressGroup,
 ) -> Result<Vec<AllowedDestinationView>, AppError> {
-    if let Some(requirer) = EgressGroup::ALL
-        .into_iter()
-        .find(|g| g.requires().contains(&group) && is_full(counts, *g))
+    if let Some(requirer) = counts
+        .iter()
+        .find(|p| p.group.requires().contains(&group) && p.included > 0)
     {
         return Err(bad(format!(
-            "{} is required by {}; remove that group first",
+            "{} is required by {}, which still has {}/{} hosts; remove that group's \
+             rows first",
             group.label(),
-            requirer.label()
+            requirer.group.label(),
+            requirer.included,
+            requirer.total
         )));
     }
     let out: Vec<_> = destinations
@@ -1475,6 +1479,28 @@ mod tests {
         assert!(remove(&without, false, "github").unwrap().is_empty());
     }
 
+    /// A requirer only partly present still needs its requirement: GitHub
+    /// downloads at 2/3 keeps GitHub, and the hint names it and its n/m
+    /// (operator ruling, 2026-10-12).
+    #[test]
+    fn removing_a_required_group_is_refused_while_its_requirer_is_partial() {
+        let mut dests = add(&[], "github_downloads").unwrap();
+        dests.retain(|d| d.pattern != "codeload.github.com");
+        assert_eq!(presence(&dests, "github_downloads"), (2, 3));
+        let err = toggled(&dests, false, "github").unwrap_err();
+        let msg = format!("{err:?}");
+        assert!(msg.contains("required by GitHub downloads"), "{msg}");
+        assert!(msg.contains("2/3"), "{msg}");
+        // With the requirer's hosts gone, GitHub removes as usual.
+        dests.retain(|d| d.pattern == "github.com");
+        assert!(
+            toggled(&dests, false, "github")
+                .unwrap()
+                .destinations
+                .is_empty()
+        );
+    }
+
     /// A host reachable only through an `http` row on 443 is missing to an
     /// add: the group must survive `allow_http` being turned off.
     #[test]
@@ -1511,8 +1537,9 @@ mod tests {
         assert_eq!(patterns(&removed.destinations), ["github.com"]);
     }
 
-    /// The requirer rule is the core's: a click on a full group another full
-    /// group requires is the typed refusal, never a silent partial remove.
+    /// The requirer rule is the core's: a click on a full group another
+    /// present group requires is the typed refusal, never a silent partial
+    /// remove.
     #[test]
     fn toggle_refuses_removing_a_required_group() {
         let dests = toggled(&[], false, "github_downloads")

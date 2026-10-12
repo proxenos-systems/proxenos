@@ -556,8 +556,8 @@ changes a group can never widen a stored recipe. Every group is opt-in
   group as full, partial (`n/m` hosts already allowed) or absent. Clicking a
   partial or absent group appends its missing hosts, and those of any group
   it requires, as HTTPS:443 rows. Clicking a full group removes its own
-  HTTPS:443 rows, unless a group present in the recipe requires it. Save as
-  usual. The recipes table's **Egress** column shows the groups each recipe
+  HTTPS:443 rows, unless a group that requires it still has any of its
+  hosts in the recipe (the hint names it and its `n/m`). Save as usual. The recipes table's **Egress** column shows the groups each recipe
   reaches.
 - **Every host is measured.** `live_macos_egress_group_smoke` installs each
   group's toolchain and a package inside an AVF sandbox whose policy is
