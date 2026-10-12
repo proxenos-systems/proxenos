@@ -1297,6 +1297,17 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   (restart → one pane click → the sidebar reads "disconnected", one WARN;
   2026-10-12, operator screenshots).
 
+- **0086 (T7a, 2026-10-12):** option 1 — the native-Linux pidfd exit arm
+  deletes the libcontainer state and `container_root` under the `ExitGate`
+  once the init is observed dead (`pid_alive == Ok(false)`); a live or
+  unreadable observation keeps the state with a WARN. Deviation: no reconcile
+  sweep (option 2), so pre-fix directories stay until removed by hand (the
+  fragment says so). Pinned by
+  `an_ordinary_exit_removes_container_state_once_the_init_is_dead` (fails with
+  the removal dropped, and its live-init arm with the guard dropped) and the
+  live `an_ordinary_exit_leaves_no_container_state` (fails with the removal
+  dropped), spliced on odin.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

@@ -4,11 +4,13 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). It did not block
-> the sandbox exit-path batch: this is pre-existing supervisor behavior. A
-> failed wall-clock stop can retire the active entry and record terminal state
-> while the sandbox is still running, leaving no ordinary lifecycle handle for a
-> retry.
+> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The native-Linux arm is fixed
+> (T7a, 2026-10-12; see the as-built at the end). Still open, owner the release-readiness
+> coordinator: the Windows arm (`windows_uvm_supervisor_task.rs` ignores `shutdown_uvm`'s
+> error; proof needs mjolnir: a helper refusal and a transport/timeout failure), the macOS arm
+> (`vm_supervisor_task.rs` ignores `stop_vm_async`'s error; needs a deterministic stop seam),
+> and the native-Linux pidfd arm's residual: an `AsyncFd::readable` error is treated as an exit
+> without an observation.
 > **First flagged:** PR #331 independent review, Q5 (2026-09-17); deferred explicitly during confirmation of the exit-path fixes.
 > **Owner:** founder
 
@@ -56,3 +58,31 @@ error seam before claiming equivalent proof.
 
 No supervisor stop policy is changed by the PR #331 follow-up. The maintainer
 explicitly chose this separate note while confirming the destroy-path fixes.
+
+## As-built: the native-Linux arm (release-readiness T7a, 2026-10-12)
+
+`supervisor_task::run` is a loop over the pidfd and a wall-clock deadline.
+`handle_wall_clock` SIGTERMs, waits a 5 s grace, then runs `destroy()`'s own
+`stop_container` (SIGKILL, or the identity-checked `cgroup.kill` when the
+state is gone; death observed within 5 s). Only an observed death records
+`WallClockExceeded`. Otherwise (kill failed, init alive at the bound, nothing
+addressable, `/proc` unreadable) nothing is recorded or released: the entry,
+the egress policy, the cgroup, the state dir and the pidfd observer stay. The
+task logs one WARN and retries after 10 s, doubling to a 300 s cap, without
+limit, until a death is observed or `destroy()` claims. Each attempt holds the
+gate for at most 10 s. A pidfd exit after an attempt records
+`WallClockExceeded` (OOM first; it outranks the destroy hint). A `destroy()`
+between attempts owns the row. No new termination reason, audit kind or wire
+field. Rulings P2/P4 (arbiter, operator `away`) are listed for the operator's
+veto; the Unaddressable choice (record nothing, versus `Orphaned` as
+`destroy()` does) is one of them.
+
+Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active` (four
+evidence shapes), `repeated_wall_clock_attempts_close_the_row_once_on_the_first_observation`,
+`destroy_after_an_unconfirmed_wall_clock_stop_owns_the_row`,
+`a_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row`,
+`an_unaddressable_wall_clock_stop_leaves_the_row_to_destroy`,
+`the_production_wall_clock_stop_reads_unavailable_proc_as_unconfirmed` and
+`wall_clock_retry_backoff_table`; the live `wall_clock_terminates` covers the
+confirming path. Proved to discriminate on odin by hand splice: the
+finalize-on-unconfirmed fall-through restored ⇒ the first three red.
