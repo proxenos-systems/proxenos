@@ -15,12 +15,22 @@ for recovery with older binaries.
 After a root switch retaining endpoint keys, proxd reads the old
 `<state_dir>/mesh/voucher.b64` before its first relay bind
 (`crates/proxenos-daemon/src/mesh.rs:128-133`). The cache reader screens only
-emptiness (`entitlement.rs:96-107`). Agora admits that member into the
-voucher's old-root slot (`crates/proxenos-agora/src/access.rs:294-297`),
-but the seat fetches under the new root and no new slot is created
-(`coord.rs:155`, `slots.rs:520-532`). A refreshed credential does not evict
-an already admitted relay actor; rebind is gated-only
+emptiness (`entitlement.rs:96-107`). If the seat's first relay connection
+presents that voucher, agora admits the member into the voucher's old-root
+slot (`crates/proxenos-agora/src/access.rs:294-297`), but the seat fetches
+under the new root and no new slot is created (`coord.rs:155`,
+`slots.rs:520-532`). A refreshed credential does not evict an already
+admitted relay actor; rebind is gated-only
 (`crates/proxenos-mesh/src/supervisor.rs:1883-1890`).
+
+That first connection carries the old voucher whenever the new root's mint
+fails (entitlement unreachable, or the new root not comp'd). With the new
+root comp'd and the service reachable, R4's loopback rehearsal (step 8)
+measured the refresh task's first pass minting before the relay connected:
+the new voucher was born into the relay actor and the seat went straight to
+the new slot. A mint that lands after the old voucher was admitted does not
+move the seat (R4b's agora twin), so the failure is a race the seat loses
+for certain only when the mint fails.
 
 Phone dead-key recovery (`future/0173`) changes the phone's root and signing
 records. It cannot clear a daemon's cache. Its subsequent re-pair can reach

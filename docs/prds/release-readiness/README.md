@@ -626,13 +626,20 @@ and affected local references). Preserve the old grant-set bytes and their
 resolved `[grants].set_path`, including an override outside `state/mesh`;
 restore that set with the old root artifacts before restarting on rollback.
 The kit also keeps the seat's cached relay voucher
-(`<state_dir>/mesh/voucher.b64`), and the root switch CLEARS it: proxd seeds
-its relay auth from that file unverified at boot, agora seats the connection
-in the slot of the voucher's root (the seat is a member of that snapshot
-too, same keys), and the coordinator resolves the seat's new-root fetch
-against a slot only a new-root voucher can create — refused, so no new-root
-slot appears and the seat finds no peers. The refresh task's first pass
-mints the new root's voucher once `comp add` has run.
+(`<state_dir>/mesh/voucher.b64`), and the root switch CLEARS it. A proxd
+without R4b's guard (`future/0215`) seeds its relay auth from that file
+unchecked at boot. If its first relay connection presents the old voucher,
+agora seats it in the slot of the voucher's root (the seat is a member of
+that snapshot too, same keys) and nothing re-presents a newer one, while the
+coordinator resolves the seat's new-root fetch against a slot only a
+new-root voucher can create — refused, so no new-root slot appears and the
+seat finds no peers. That happens when the new root's mint fails
+(entitlement unreachable, or `comp add` not yet run). With the new root
+comp'd and the service reachable, R4's loopback rehearsal (step 8) measured
+the refresh task's first pass minting before the relay connected, and the
+seat went straight to the new slot; a mint that lands after the old voucher
+was admitted does not move the seat (R4b's agora twin). The clear stays
+for older binaries and rollback.
 Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green
