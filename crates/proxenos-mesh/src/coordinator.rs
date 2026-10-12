@@ -27,10 +27,13 @@
 //! standard backoff. Steady-state fleet operation does not depend on the
 //! coordinator at all (members keep installed sets and keep meshing).
 
+use std::future::Future;
+use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshTransport};
+use proxenos_ipc::{IrohTransport, MeshConn, MeshError, MeshId, MeshTransport};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -40,7 +43,15 @@ use crate::coord::{
     PublishRequest, coord_request, coord_response, read_frame, write_frame,
 };
 use crate::relays::RelayCeiling;
-use crate::supervisor::{CoordinatorPeer, Event, InstalledSnapshot, backoff_delay, hex, now_unix};
+use crate::supervisor::{
+    CoordinatorPeer, DIAL_BOUND, Event, InstalledSnapshot, backoff_delay, hex, now_unix,
+};
+
+type DialFuture = Pin<Box<dyn Future<Output = Result<Box<dyn MeshConn>, MeshError>> + Send>>;
+
+/// One coordinator dial attempt: target id, the ceiling-filtered relay hint,
+/// the direct hints. A seam only so the bound can be tested without iroh.
+type Dial = Box<dyn Fn(MeshId, Option<String>, Vec<SocketAddr>) -> DialFuture + Send + Sync>;
 
 /// The long-running client for one configured coordinator. Dial → session →
 /// (on loss) backoff → redial, until shutdown.
@@ -55,6 +66,39 @@ use crate::supervisor::{CoordinatorPeer, Event, InstalledSnapshot, backoff_delay
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn client(
     transport: Arc<IrohTransport>,
+    target: CoordinatorPeer,
+    authority: Vec<u8>,
+    self_addr: NodeAddr,
+    installed: Arc<RwLock<InstalledSnapshot>>,
+    ceiling: Arc<RwLock<RelayCeiling>>,
+    poll: Duration,
+    tx: mpsc::Sender<Event>,
+    shutdown: CancellationToken,
+) {
+    let dial: Dial = Box::new(move |id, relay_hint, hints| {
+        let transport = transport.clone();
+        Box::pin(async move {
+            match relay_hint {
+                Some(url) => {
+                    transport
+                        .dial_with_relay(id, &url, &hints, COORD_ALPN)
+                        .await
+                }
+                None => transport.dial(id, &hints, COORD_ALPN).await,
+            }
+        })
+    });
+    run(
+        dial, DIAL_BOUND, target, authority, self_addr, installed, ceiling, poll, tx, shutdown,
+    )
+    .await;
+}
+
+/// The client loop behind [`client`], with the dial and its bound injected.
+#[allow(clippy::too_many_arguments)]
+async fn run(
+    dial: Dial,
+    dial_bound: Duration,
     target: CoordinatorPeer,
     authority: Vec<u8>,
     self_addr: NodeAddr,
@@ -80,14 +124,14 @@ pub(crate) async fn client(
                 _ = tokio::time::sleep(delay) => {}
             }
         }
-        let relay_hint: Option<&str> = match &target.relay_url {
+        let relay_hint: Option<String> = match &target.relay_url {
             Some(url) => {
                 let (permitted, epoch) = {
                     let c = ceiling.read().unwrap_or_else(PoisonError::into_inner);
                     (c.permits(url), c.epoch)
                 };
                 if permitted {
-                    Some(url)
+                    Some(url.clone())
                 } else {
                     if stripped_at_epoch != Some(epoch) {
                         stripped_at_epoch = Some(epoch);
@@ -98,23 +142,27 @@ pub(crate) async fn client(
             }
             None => None,
         };
-        let dial = async {
-            match relay_hint {
-                Some(url) => {
-                    transport
-                        .dial_with_relay(target.id, url, &target.hints, COORD_ALPN)
-                        .await
-                }
-                None => transport.dial(target.id, &target.hints, COORD_ALPN).await,
-            }
-        };
+        // Bound the attempt (future/0157): an unbounded dial that never
+        // resolved parked this loop for good — no retry, no log line.
+        let attempt_dial = tokio::time::timeout(
+            dial_bound,
+            dial(target.id, relay_hint, target.hints.clone()),
+        );
         let conn = tokio::select! {
             biased;
             _ = shutdown.cancelled() => return,
-            res = dial => match res {
-                Ok(c) => Arc::<dyn MeshConn>::from(c),
-                Err(e) => {
+            res = attempt_dial => match res {
+                Ok(Ok(c)) => Arc::<dyn MeshConn>::from(c),
+                Ok(Err(e)) => {
                     tracing::debug!(target: "mesh", coordinator = %hex(&target.id), error = %e, "coordinator dial failed");
+                    attempt = attempt.saturating_add(1).min(16);
+                    continue;
+                }
+                // INFO, unlike an ordinary failure: a dial that hangs to the
+                // bound is the 0157 signature, and it must show at the
+                // default log level.
+                Err(_) => {
+                    tracing::info!(target: "mesh", coordinator = %hex(&target.id), bound_secs = dial_bound.as_secs(), "coordinator dial timed out");
                     attempt = attempt.saturating_add(1).min(16);
                     continue;
                 }
@@ -343,4 +391,57 @@ async fn request(conn: &Arc<dyn MeshConn>, req: CoordRequest) -> Result<CoordRes
     let mut stream = conn.open_stream().await.map_err(|_| ())?;
     write_frame(&mut stream, &req).await.map_err(|_| ())?;
     read_frame(&mut stream).await.map_err(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PATIENCE: Duration = Duration::from_secs(15);
+
+    /// future/0157: a dial that never resolves must cost one bounded attempt,
+    /// then the backoff re-dials. Unbounded, the first dial parks the loop and
+    /// the second never comes.
+    #[tokio::test]
+    async fn a_hung_coordinator_dial_is_bounded_and_redialed() {
+        let (calls_tx, mut calls_rx) = mpsc::unbounded_channel::<()>();
+        let dial: Dial = Box::new(move |_, _, _| {
+            let _ = calls_tx.send(());
+            Box::pin(std::future::pending())
+        });
+        let (tx, _rx) = mpsc::channel(8);
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(run(
+            dial,
+            Duration::from_millis(50),
+            CoordinatorPeer {
+                id: [7; 32],
+                relay_url: None,
+                hints: vec![],
+            },
+            vec![],
+            NodeAddr::default(),
+            Arc::default(),
+            Arc::default(),
+            Duration::from_secs(60),
+            tx,
+            shutdown.clone(),
+        ));
+
+        tokio::time::timeout(PATIENCE, calls_rx.recv())
+            .await
+            .expect("the first dial is immediate")
+            .expect("dial closure alive");
+        // The bound (50 ms) plus attempt 1's backoff (1–1.25 s).
+        tokio::time::timeout(PATIENCE, calls_rx.recv())
+            .await
+            .expect("a hung dial must be bounded and re-dialed")
+            .expect("dial closure alive");
+
+        shutdown.cancel();
+        tokio::time::timeout(PATIENCE, task)
+            .await
+            .expect("the loop honours shutdown mid-dial")
+            .unwrap();
+    }
 }

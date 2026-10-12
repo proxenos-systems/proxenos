@@ -2564,7 +2564,7 @@ impl SupervisorCore {
                 };
                 // Bound the attempt: a wedged dial must not park the redial
                 // machinery forever (inflight stays true until we report).
-                let res = match tokio::time::timeout(Duration::from_secs(30), dial).await {
+                let res = match tokio::time::timeout(DIAL_BOUND, dial).await {
                     Ok(r) => r,
                     Err(_) => Err(MeshError::Dial("dial timed out".into())),
                 };
@@ -4238,6 +4238,13 @@ impl SupervisorCore {
         record.gone_reason = (now == PeerPresence::Gone).then(|| reason.to_string());
     }
 }
+
+/// The bound on one outbound redial attempt, presence and coordinator alike.
+/// iroh's `connect()` can outlive the connection it is establishing: after the
+/// handshake it waits on its socket actor without watching for a close
+/// (future/0157), so an unbounded dial can park its loop for good. Past the
+/// bound the attempt counts as a failure and the caller's backoff re-dials.
+pub(crate) const DIAL_BOUND: Duration = Duration::from_secs(30);
 
 /// Exponential redial backoff: attempt 0 dials immediately; failures back off
 /// 1 s → 60 s (capped), jittered by up to +25% so a fleet of dialers does not
