@@ -186,7 +186,7 @@ pub async fn local_engine_register(
         .filter(|e| !e.is_empty())
         .unwrap_or_else(|| default_endpoint.to_string());
 
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -297,7 +297,7 @@ pub async fn hosted_register(
         .filter(|m| !m.is_empty())
         .collect();
 
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;

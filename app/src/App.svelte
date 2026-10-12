@@ -8,7 +8,7 @@
 <script lang="ts">
   import Symbolon from "./lib/Symbolon.svelte";
   import { initAttachEvents } from "./lib/attach.svelte";
-  import { daemon, refresh } from "./lib/daemon.svelte";
+  import { daemon, initDaemonEvents, refresh } from "./lib/daemon.svelte";
   import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
   import CredentialsPane from "./lib/panes/CredentialsPane.svelte";
   import FleetPane from "./lib/panes/FleetPane.svelte";
@@ -27,6 +27,7 @@
     void refresh();
     void initJobEvents();
     void initAttachEvents();
+    void initDaemonEvents();
   });
 
   // Jobs are session-scoped daemon-side: when the session ends, every

@@ -77,7 +77,7 @@ pub(crate) fn spawn_watch(app: tauri::AppHandle, job_id: String) {
         loop {
             tokio::time::sleep(POLL_INTERVAL).await;
             let state = app.state::<DaemonState>();
-            let mut slot = state.session.lock().await;
+            let mut slot = state.lock().await;
             let Some(session) = slot.as_mut() else {
                 return;
             };
@@ -116,7 +116,7 @@ pub async fn calibrate_submit(
     state: tauri::State<'_, DaemonState>,
     pool_id: String,
 ) -> Result<String, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -145,7 +145,7 @@ pub async fn calibrate_submit(
 /// This session's jobs, submission-ordered (tag 95).
 #[tauri::command]
 pub async fn jobs_list(state: tauri::State<'_, DaemonState>) -> Result<Vec<JobView>, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;

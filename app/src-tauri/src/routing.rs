@@ -132,7 +132,7 @@ fn outcome_view(resp: &proto::RouteDryRunResponse) -> DryRunOutcome {
 pub async fn route_aliases_list(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<Vec<RouteAlias>, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -159,7 +159,7 @@ pub async fn route_alias_set(
     alias: RouteAlias,
 ) -> Result<(), AppError> {
     let policy = preset_opt_i32(alias.policy.as_deref())?;
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -194,7 +194,7 @@ pub async fn route_alias_remove(
     state: tauri::State<'_, DaemonState>,
     name: String,
 ) -> Result<bool, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -241,7 +241,7 @@ pub async fn route_dry_run(
         }
     };
     let policy_override = preset_opt_i32(policy_override.as_deref())?;
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;

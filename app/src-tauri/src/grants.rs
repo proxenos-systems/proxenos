@@ -379,7 +379,7 @@ pub async fn installed_grants(
     // 1024 bindings, and holding the session mutex through that would block
     // every other app command for the duration.
     let resp = {
-        let mut slot = state.session.lock().await;
+        let mut slot = state.lock().await;
         let session = slot
             .as_mut()
             .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;

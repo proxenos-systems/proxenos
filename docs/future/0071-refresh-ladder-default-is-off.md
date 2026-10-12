@@ -1,6 +1,6 @@
 # future/0071 — the auto-refresh ladder defaults to Off, not 10 s
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** low
 > **Blocking:** **Gate BETA** of the release-readiness PRD
@@ -21,3 +21,19 @@
 > while planning the Grants pane (gortyn/1.1), which deliberately does not poll
 > at all and so is unaffected; fixing it inside an app-pane commit would have
 > been a drive-by change to three other panes' runtime behaviour.
+> **Resolved:** release-readiness F2, branch `release-readiness/f2-app-session`
+> (2026-10-12) — an absent or empty key now reads the 10 s default; a stored
+> `"0"` stays Off; see Resolution.
+
+## Resolution
+
+release-readiness F2 (2026-10-12). The parse moved into the rune-free
+`app/src/lib/refresh.ts` (`parseRefreshMs`), which checks for a `null` or blank
+value BEFORE coercing, so `Number(null)`/`Number("")` can no longer land on the
+Off step. A stored ladder value is kept as stored — `"0"` included, since only
+an absent key is ambiguous; anything off the ladder reads the default.
+`settings.svelte.ts` re-exports `REFRESH_OPTIONS`, so no importer moved. Proof:
+the app has no gate-wired JS unit tier (adding one is a gate change), so the
+parser was proven by a hand-run `node --test` (5/5), and a splice restoring the
+pre-fix coercion fails the absent and empty cases (they read 0). The commands
+and output are in the F2 session report.

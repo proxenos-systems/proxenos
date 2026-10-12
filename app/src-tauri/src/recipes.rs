@@ -422,7 +422,7 @@ fn refuse_malformed_seat(recipe: &HarnessRecipe, fix: &str) -> Result<(), AppErr
 pub async fn recipes_list(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<Vec<RecipeView>, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -457,7 +457,7 @@ pub async fn recipe_save(
     recipe: RecipeView,
 ) -> Result<String, AppError> {
     let domain = view_to_recipe(&recipe)?;
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -477,7 +477,7 @@ pub async fn recipe_set_enabled(
     recipe_id: String,
     enabled: bool,
 ) -> Result<String, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -497,7 +497,7 @@ pub async fn recipe_remove(
     state: tauri::State<'_, DaemonState>,
     recipe_id: String,
 ) -> Result<(), AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -526,7 +526,7 @@ pub async fn recipe_launch_submit(
             })
         })
         .collect::<Result<Vec<_>, AppError>>()?;
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -742,7 +742,7 @@ pub async fn sandboxes_list(
     state: tauri::State<'_, DaemonState>,
     include_terminated: bool,
 ) -> Result<Vec<SandboxView>, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -778,7 +778,7 @@ pub async fn sandbox_destroy(
     sandbox_id: String,
     reason: String,
 ) -> Result<(), AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
@@ -808,7 +808,7 @@ pub async fn sandbox_destroy(
 pub async fn recipe_launches_recent(
     state: tauri::State<'_, DaemonState>,
 ) -> Result<Vec<RecipeLaunchEvent>, AppError> {
-    let mut slot = state.session.lock().await;
+    let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
