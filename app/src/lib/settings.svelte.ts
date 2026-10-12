@@ -7,20 +7,12 @@
 // state-dir override at connect) and by the live-data panes (the
 // background auto-refresh cadence).
 
+import { DEFAULT_REFRESH_MS, parseRefreshMs } from "./refresh";
+
+export { REFRESH_OPTIONS } from "./refresh";
+
 const STATE_DIR_KEY = "proxenos.stateDir";
 const REFRESH_MS_KEY = "proxenos.refreshMs";
-
-const DEFAULT_REFRESH_MS = 10_000;
-
-/** The friendly cadence ladder the Settings dropdown offers; `0` = Off
- * (no background refresh — the operator reloads by hand). */
-export const REFRESH_OPTIONS = [
-  { label: "Off", ms: 0 },
-  { label: "Every 5s", ms: 5_000 },
-  { label: "Every 10s", ms: 10_000 },
-  { label: "Every 30s", ms: 30_000 },
-  { label: "Every 60s", ms: 60_000 },
-] as const;
 
 function loadStateDir(): string {
   try {
@@ -32,10 +24,7 @@ function loadStateDir(): string {
 
 function loadRefreshMs(): number {
   try {
-    const v = Number(localStorage.getItem(REFRESH_MS_KEY));
-    // A known ladder value only; anything else (absent, stale, garbage)
-    // falls back to the default.
-    return REFRESH_OPTIONS.some((o) => o.ms === v) ? v : DEFAULT_REFRESH_MS;
+    return parseRefreshMs(localStorage.getItem(REFRESH_MS_KEY));
   } catch {
     return DEFAULT_REFRESH_MS;
   }

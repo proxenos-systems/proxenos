@@ -9,8 +9,8 @@
 > on mac-dev, in 2 Wi-Fi drops on 0.27.2 (the 1 drop on 0.27.1 recovered). The
 > seat stays off the mesh until proxd restarts, at ~0 % CPU. That is far cheaper
 > than the future/0121 spin 0.27.2 removes, and a restart cures both. Cause
-> unknown. The coordinator dial has no time bound, which is our own gap whatever
-> the cause.
+> unknown. The coordinator dial is bounded since 2026-10-12 (our own gap,
+> closed whatever the cause); the bound alone does not cure the stall.
 > **First flagged:** the 0.27.2 rollout's drop test on mac-dev, 2026-09-28.
 > **Owner:** founder.
 
@@ -65,12 +65,13 @@ rather than cause it.
 - **The relay recovered and the dials did not.** fsn1 re-admitted the relay
   session 17 s after the network returned. Every later attempt to reach a peer
   or the coordinator failed without a log line.
-- **Presence redials are bounded; the coordinator dial is not.** The redial
+- **Presence redials were bounded; the coordinator dial was not** (it is since
+  2026-10-12, below). The redial
   task wraps its dial in a 30 s `tokio::time::timeout`
   (`crates/proxenos-mesh/src/supervisor.rs`, "Bound the attempt"), and logs a
   failure at `debug` only, so 20 minutes of failing redials would print
   nothing at `info`. The coordinator loop (`crates/proxenos-mesh/src/coordinator.rs`)
-  awaits `transport.dial_with_relay(…)` with no bound. A dial that never
+  awaited `transport.dial_with_relay(…)` with no bound. A dial that never
   resolves parks that loop for good: no retry, no log. That fits the single
   `coord_conn_opened` at fsn1, closed 30 s later, and nothing after. Why the
   dial never resolved is the open question.
@@ -83,8 +84,8 @@ rather than cause it.
 
 ## Next steps
 
-1. Bound the coordinator dial the way the presence redial is bounded (a
-   timeout, then the existing backoff). This is our own hardening whatever
+1. **Done 2026-10-12** (below). Bound the coordinator dial the way the presence
+   redial is bounded (a timeout, then the existing backoff). This is our own hardening whatever
    the cause, and it makes a hung dial retry instead of parking.
 2. Reproduce with iroh at `debug` on mac-dev (`RUST_LOG=info,iroh=debug`,
    `noq_proto=info`) and repeat the drop until it stalls. The
@@ -129,3 +130,29 @@ This is a sleep, not the scripted Wi-Fi drop above, so it does not count
 toward "a run of drops recovers every time"; it is one more recovery of the
 shape that stalled. The `pmset` lines and proxd's `host_resumed` and relay
 lines are in `hermes-daily-s5-evidence.txt`.
+
+## 2026-10-12: the coordinator dial is bounded (next step 1)
+
+The coordinator loop now wraps each dial in the same 30 s bound as the
+presence redial (`DIAL_BOUND`, `crates/proxenos-mesh/src/supervisor.rs`); a
+timed-out attempt logs `coordinator dial timed out` at INFO and backs off into
+a redial. Pinned by `a_hung_coordinator_dial_is_bounded_and_redialed`
+(`crates/proxenos-mesh/src/coordinator.rs`). This meets the first closing
+condition only: the cause is still unknown, and the presence redials were
+already bounded during the stalled run yet never recovered, so the drop runs
+under debug logging (next steps 2–3) are still owed. The note stays Open.
+
+**Correction to next step 2:** proxd ignores `RUST_LOG`. Its filter comes only
+from `--log-level` or `log_level` in `<state_dir>/config.toml`
+(`crates/proxenos-daemon/src/config.rs`, "`log_level` and `backend` have no env
+var"), so the debug run sets
+`log_level = "info,mesh=debug,iroh=debug,noq_proto=info"` there and restarts.
+
+**A lead from reading iroh 1.2.0 (unconfirmed until a stall is traced):**
+once noq's handshake resolves, iroh's `Connecting` waits on
+`register_connection`'s reply from the socket actor without watching for a
+close, and that actor awaits each per-peer actor's inbox (capacity 16) inline.
+One per-peer actor parked in a datagram send would stall every dial and accept
+on the endpoint, and a restart would cure it — the stalled run's shape. iroh
+1.3.0 makes that per-peer send non-blocking (n0-computer/iroh#4512); the
+`Connecting` wait is unchanged there, which the dial bound covers.

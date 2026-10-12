@@ -1080,3 +1080,359 @@ async fn bootstrap_gate_reaches_the_wire_live() {
     token.cancel();
     let _ = run.await;
 }
+
+/// How long a root-switch arm waits for the seat's static coordinator client
+/// to get through. The seat cannot complete a coordinator handshake until it
+/// holds a snapshot naming the coordinator (symmetric admission), and every
+/// refused dial before that backs off on `backoff_delay`'s 1 s → 60 s ladder
+/// (+25% jitter). Bounded above that cap so a slow runner is a slow pass, not
+/// a flake; the success path is seconds.
+const COORDINATOR_DIAL_PATIENCE: Duration = Duration::from_secs(90);
+
+/// The hosted coordinator serving the SAME [`SlotRegistry`] as a
+/// [`GatedTwin`]'s relay — the fsn1 shape (byzantion/10.2): the relay plane
+/// creates a slot from a verified voucher, and the coordinator resolves a
+/// fetch's authority claim against those same slots, never creating one.
+struct TwinCoordinator {
+    id: [u8; 32],
+    hints: Vec<std::net::SocketAddr>,
+    token: tokio_util::sync::CancellationToken,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl TwinCoordinator {
+    async fn stop(self) {
+        self.token.cancel();
+        let _ = self.task.await;
+    }
+}
+
+impl GatedTwin {
+    /// Serve the coordinator under the identity the gate already names as its
+    /// colocated coordinator (the `0xC0` seed `start` passes as H2's id), on
+    /// direct loopback paths only.
+    async fn serve_coordinator(&self, dir: &Path) -> TwinCoordinator {
+        let key_path = dir.join("coordinator/transport.key");
+        std::fs::create_dir_all(key_path.parent().expect("has a parent")).expect("coord dir");
+        // Provision (inject) the fixed identity with the custody
+        // load_transport_key demands (0600 / owner-only DACL).
+        std::fs::write(&key_path, "c0".repeat(32)).expect("coord key");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
+                .expect("coord key mode");
+        }
+        #[cfg(windows)]
+        proxenos_ipc::set_owner_only_acl(&key_path).expect("coord key acl");
+        let key = proxenos_mesh::load_transport_key(&key_path).expect("coord key loads");
+        let view: Arc<dyn proxenos_ipc::MembershipView> = self.registry.clone();
+        let transport = Arc::new(
+            proxenos_mesh::endpoint::bind_endpoint_view(
+                &key,
+                vec![proxenos_mesh::COORD_ALPN.to_vec()],
+                &[],
+                view,
+                true,
+                false,
+            )
+            .await
+            .expect("coordinator binds"),
+        );
+        let hints = transport.bound_sockets();
+        let token = tokio_util::sync::CancellationToken::new();
+        let task = tokio::spawn(proxenos_agora::coord::serve_hosted(
+            self.registry.clone(),
+            transport,
+            token.child_token(),
+        ));
+        TwinCoordinator {
+            id: key.endpoint_id(),
+            hints,
+            token,
+            task,
+        }
+    }
+
+    /// The relay's FIRST admission decision about `id`, once one is recorded:
+    /// `(event, slot)`, where `slot` is the admitting slot's `root_pub_hash`
+    /// (hex) on the slot-attributed kinds.
+    async fn first_decision(&self, id: &[u8; 32]) -> (String, Option<String>) {
+        let id = proxenos_types::hex(id);
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                if let Some(e) = self.events().into_iter().find(|e| {
+                    e["endpoint_id"] == id.as_str()
+                        && matches!(
+                            e["event"].as_str(),
+                            Some("allow" | "deny" | "entitlement_deny")
+                        )
+                }) {
+                    return (
+                        e["event"].as_str().unwrap_or_default().to_string(),
+                        e["slot"].as_str().map(str::to_string),
+                    );
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the relay should decide about the seat's first bind")
+    }
+}
+
+/// A real supervised seat for the root-switch arms: bootstrap window (no
+/// snapshot on file yet — see the module doc for why a hermetic relay forces
+/// it), the twin's relay, and the colocated coordinator as its one static
+/// coordinator.
+fn switch_seat_config(
+    dir: &Path,
+    name: &str,
+    root_pub_sec1: &[u8],
+    cached_voucher: Option<String>,
+    relay_url: &str,
+    coordinator: &TwinCoordinator,
+    refresh: tokio::sync::mpsc::Sender<()>,
+) -> proxenos_mesh::MeshConfig {
+    let root_pub_path = dir.join(name).join("root-pub.sec1");
+    std::fs::write(&root_pub_path, root_pub_sec1).expect("pinned root");
+    proxenos_mesh::MeshConfig {
+        root_pub_path,
+        snapshot_path: dir.join(name).join("snapshot.bin"),
+        transport_key_path: dir.join(name).join("transport.key"),
+        capability_key_path: dir.join(name).join("capability.key"),
+        policy: VerifierPolicy::AllowDevSoftware,
+        relay_urls: vec![relay_url.to_string()],
+        relay_selection: None,
+        // What the daemon reads from `<state_dir>/mesh/voucher.b64`.
+        relay_auth_token: cached_voucher,
+        managed_relay_suffixes: managed_suffixes(),
+        entitlement_refresh: Some(refresh),
+        keepalive: proxenos_mesh::KeepaliveConfig {
+            interval: Duration::from_secs(600),
+            degraded_misses: 2,
+            gone_misses: 4,
+        },
+        poll_interval: Duration::from_millis(200),
+        static_peers: vec![],
+        coordinators: vec![proxenos_mesh::CoordinatorPeer {
+            id: coordinator.id,
+            relay_url: None,
+            hints: coordinator.hints.clone(),
+        }],
+        lan_discovery: false,
+        loopback_only: true,
+        events: None,
+        a2a_handler: None,
+        inference_handler: None,
+        ssh_handler: None,
+        // gortyn/4.1: `None` IS the inertness claim — no daemon
+        // handler exists, so no configuration here can serve.
+        agent_handler: None,
+        advertise_inference: false,
+        serve_coordinator: false,
+        authorized: None,
+    }
+}
+
+/// R4b (`docs/future/0215`): a seat whose mesh root switched — a new pinned
+/// root, its endpoint key RETAINED, the OLD root's voucher still cached — must
+/// not carry that voucher into its first bind.
+///
+/// On an unguarded seat whose first relay connection carries the old voucher
+/// (see `refresh_first` below for the race a refresh can win; R4's rehearsal
+/// step 8a measured it with the entitlement service unreachable), the relay
+/// verifies it (it is genuine), seats the connection in the slot of the
+/// VOUCHER's root, and admits it: the seat is still a member of that snapshot,
+/// under the same key. A live relay actor never re-presents a swapped
+/// credential (`a_live_relay_auth_swap_never_re_authenticates`), and the
+/// coordinator resolves the seat's NEW authority without ever creating a
+/// slot, so in this single-seat rig only a new-root voucher can open the slot
+/// the seat's fetch needs.
+///
+/// The arm walks the repaired path end to end over ONE registry:
+/// 1. the first bind does not present the old token (the relay's first
+///    decision is not an admission into the old root's slot);
+/// 2. the refresh lands the new root's voucher (`RelayAuthClient::set`, the
+///    daemon's call) and the seat is admitted into a NEW slot it creates;
+/// 3. with the new snapshot on file, the seat's coordinator fetch under the
+///    new root binds that slot — answered send-me-yours, so the seat publishes
+///    and fills it with its own membership.
+///
+/// `refresh_first` takes the daemon's two real orderings. `false` waits for
+/// the relay's verdict on the first bind and then for H7's nudge before the
+/// new voucher lands — the discriminating arm: the first bind always carries
+/// the bind-time credential, so the unguarded seat is admitted into the old
+/// slot every time. `true` lands it at once, as the refresh task's delay-0
+/// first pass can; a refresh that beats the relay actor's creation is born
+/// into it, so this arm can pass on an unguarded seat too and pins only that
+/// neither path ends anywhere but the new slot.
+async fn root_switch_reaches_the_new_slot(refresh_first: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let id = seat_id(dir.path(), "switch");
+    // Root A: the seat's OLD mesh, boot-seeded on the relay with the seat as a
+    // member.
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-00000000a5e1")]).await;
+    let coordinator = twin.serve_coordinator(dir.path()).await;
+    let old_slot = proxenos_types::hex(&twin.slot().root_pub_hash());
+
+    // Root B: the NEW mesh. A fresh root allocates new seat uuids; the
+    // coordinator is an ordinary member (the seat's own hook must admit it).
+    let root_b = MeshRoot::generate();
+    let auth_b = root_b.root_public_sec1();
+    let snapshot_b = snapshot_bytes(
+        &root_b,
+        1,
+        &[
+            (id, "00000000-0000-4000-8000-00000000b5e1"),
+            (coordinator.id, "00000000-0000-4000-8000-00000000c00d"),
+        ],
+        &[],
+    );
+
+    let old_voucher = token_between(&twin.issuer, &twin.root, twin.now - 60, twin.now + 3_600);
+    let new_voucher = token_between(&twin.issuer, &root_b, twin.now - 60, twin.now + 3_600);
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let cfg = switch_seat_config(
+        dir.path(),
+        "switch",
+        &auth_b,
+        Some(old_voucher),
+        &twin.url,
+        &coordinator,
+        tx,
+    );
+    let snapshot_path = cfg.snapshot_path.clone();
+    let sup = proxenos_mesh::MeshSupervisor::start(cfg)
+        .await
+        .expect("the seat starts on its new root");
+    let relay_auth = sup.relay_auth_client();
+    let token = tokio_util::sync::CancellationToken::new();
+    let run = tokio::spawn(sup.run(token.clone()));
+
+    if refresh_first {
+        relay_auth.set(Some(new_voucher.clone())).await;
+    }
+
+    // 1. The first bind cannot use the old root's voucher.
+    let (event, slot) = twin.first_decision(&id).await;
+    assert!(
+        !(event == "allow" && slot.as_deref() == Some(old_slot.as_str())),
+        "the first bind presented the OLD root's cached voucher and the relay \
+         admitted it into the old root's slot. Events: {:?}",
+        twin.events()
+    );
+
+    if !refresh_first {
+        tokio::time::timeout(PATIENCE, rx.recv())
+            .await
+            .expect("H7 must nudge the refresh")
+            .expect("the refresh channel stays open");
+        relay_auth.set(Some(new_voucher)).await;
+    }
+
+    // 2. The new root's voucher admits the seat into a NEW slot.
+    let new_slot = tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(slot) = twin.registry.resolve_by_authority(&auth_b)
+                && slot.live_conn_count() > 0
+            {
+                return slot;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "the new root's voucher never admitted the seat into a new-root \
+             slot. Events: {:?}",
+            twin.events()
+        )
+    });
+    assert_eq!(
+        twin.slot().live_conn_count(),
+        0,
+        "nothing of this seat may ride the old root's slot"
+    );
+
+    // 3. The coordinator fetch under the new root succeeds. Staged only now:
+    //    an installed snapshot activates the relay ceiling, which strips the
+    //    twin's plain-HTTP relay (module doc).
+    std::fs::write(&snapshot_path, &snapshot_b).unwrap();
+    tokio::time::timeout(COORDINATOR_DIAL_PATIENCE, async {
+        loop {
+            if new_slot.is_member(&id) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect(
+        "the seat's coordinator fetch under the new root must bind the new \
+         slot (a refused fetch never publishes, so the slot stays empty)",
+    );
+
+    token.cancel();
+    let _ = run.await;
+    coordinator.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_root_switch_with_an_immediate_refresh_reaches_the_new_slot() {
+    root_switch_reaches_the_new_slot(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_root_switch_never_presents_the_old_roots_cached_voucher() {
+    root_switch_reaches_the_new_slot(false).await;
+}
+
+/// R4b's other half: a cached voucher that IS for the pinned root still rides
+/// the first bind — and needs no entitlement service at all, because the relay
+/// verifies it offline against its pinned issuers. A screen that dropped a
+/// matching token (a hash-vs-raw or compressed-key slip) would turn every
+/// restart during an issuer outage into a deny; this arm fails on that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_matching_cached_voucher_rides_the_first_bind_with_the_issuer_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = seat_id(dir.path(), "steady");
+    let twin = GatedTwin::start(dir.path(), &[(id, "00000000-0000-4000-8000-0000005ead11")]).await;
+    let coordinator = twin.serve_coordinator(dir.path()).await;
+    let slot = proxenos_types::hex(&twin.slot().root_pub_hash());
+    let cached = token_between(&twin.issuer, &twin.root, twin.now - 60, twin.now + 3_600);
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let sup = proxenos_mesh::MeshSupervisor::start(switch_seat_config(
+        dir.path(),
+        "steady",
+        &twin.root.root_public_sec1(),
+        Some(cached),
+        &twin.url,
+        &coordinator,
+        tx,
+    ))
+    .await
+    .expect("the seat starts");
+    let token = tokio_util::sync::CancellationToken::new();
+    let run = tokio::spawn(sup.run(token.clone()));
+
+    let (event, admitted_into) = twin.first_decision(&id).await;
+    assert_eq!(
+        (event.as_str(), admitted_into.as_deref()),
+        ("allow", Some(slot.as_str())),
+        "the matching cached voucher must be presented at the first bind. \
+         Events: {:?}",
+        twin.events()
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "an admitted seat has nothing to refetch: no H7 nudge"
+    );
+
+    token.cancel();
+    let _ = run.await;
+    coordinator.stop().await;
+}

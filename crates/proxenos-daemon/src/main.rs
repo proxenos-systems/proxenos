@@ -1870,15 +1870,11 @@ async fn main() -> anyhow::Result<()> {
         #[cfg(not(unix))]
         let _ = serve_agent;
         let capability_key_path = cfg.capability_key_path.clone();
-        // byzantion/10.5a: the refresh task POSTs the FULL SEC1 root key (the
-        // hash preimage is the endpoint's auth bar), and `start` consumes the
-        // config — so capture the inputs first. `relay_urls` is the bootstrap
-        // half of the dormancy gate (contract resolution 1).
-        let entitlement_inputs = (
-            cfg.root_pub_path.clone(),
-            cfg.relay_urls.clone(),
-            state_dir.join("mesh"),
-        );
+        // byzantion/10.5a: `start` consumes the config — so capture the
+        // refresh task's inputs first. `relay_urls` is the bootstrap half of
+        // the dormancy gate (contract resolution 1). The root it POSTs comes
+        // from the started supervisor instead (R4b, below).
+        let entitlement_inputs = (cfg.relay_urls.clone(), state_dir.join("mesh"));
         // gortyn/1.1: the grant-set poller's inputs, captured for the same
         // reason — `start` consumes the config. `poll_interval` is ONE knob for
         // the snapshot and the grant set alike: a seat's two signed artifacts
@@ -1949,48 +1945,38 @@ async fn main() -> anyhow::Result<()> {
         // decides whether it does anything is the seat's relay POSTURE, not a
         // config opt-in, so a ceremony that adds a managed relay starts the
         // fetches without a config edit.
+        //
+        // R4b (`docs/future/0215`): the task POSTs the FULL SEC1 root key the
+        // supervisor pinned (the hash preimage is the endpoint's auth bar) and
+        // settles the cache from the supervisor's judgment — one value, never
+        // a second read of `root_pub_path`, so a root file swapped during boot
+        // cannot make the voucher fetched and the voucher judged name
+        // different roots.
         {
-            let (root_pub_path, bootstrap_urls, mesh_dir) = entitlement_inputs;
-            match std::fs::read(&root_pub_path) {
-                Ok(root_pub_sec1) => {
-                    let status = supervisor.mesh_status_client();
-                    let relay_auth = supervisor.relay_auth_client();
-                    let token = shutdown.clone();
-                    tasks.spawn(entitlement::refresh_task(
-                        entitlement_settings,
-                        mesh_dir,
-                        root_pub_sec1,
-                        relay_auth,
-                        move || {
-                            let status = status.clone();
-                            let bootstrap_urls = bootstrap_urls.clone();
-                            async move {
-                                let relays = status.status().await.ok()?.relays?;
-                                Some(entitlement::Posture {
-                                    bootstrap_active: relays.bootstrap_active,
-                                    effective: relays
-                                        .effective
-                                        .into_iter()
-                                        .map(|r| r.url)
-                                        .collect(),
-                                    bootstrap_urls,
-                                })
-                            }
-                        },
-                        forced_rx,
-                        token,
-                    ));
-                }
-                // Unreachable in practice: `start` already hard-failed on an
-                // unreadable pinned root. Handled rather than unwrapped so a
-                // future reordering degrades to "no voucher" instead of a
-                // panic.
-                Err(e) => tracing::warn!(
-                    target: "mesh",
-                    error = %e,
-                    "pinned root unreadable; no voucher refresh"
-                ),
-            }
+            let (bootstrap_urls, mesh_dir) = entitlement_inputs;
+            let status = supervisor.mesh_status_client();
+            let relay_auth = supervisor.relay_auth_client();
+            let token = shutdown.clone();
+            tasks.spawn(entitlement::refresh_task(
+                entitlement_settings,
+                mesh_dir,
+                supervisor.voucher_judgment(),
+                relay_auth,
+                move || {
+                    let status = status.clone();
+                    let bootstrap_urls = bootstrap_urls.clone();
+                    async move {
+                        let relays = status.status().await.ok()?.relays?;
+                        Some(entitlement::Posture {
+                            bootstrap_active: relays.bootstrap_active,
+                            effective: relays.effective.into_iter().map(|r| r.url).collect(),
+                            bootstrap_urls,
+                        })
+                    }
+                },
+                forced_rx,
+                token,
+            ));
         }
         // byzantion/4.2: the fleet-view puller — a kernel periodic task on
         // the reconcile_pools idiom (immediate first tick), gated on the

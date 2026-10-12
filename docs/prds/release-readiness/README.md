@@ -284,7 +284,8 @@ no persistent old-to-new identity compatibility layer. T3 changes the
 existing approval display; T9a's pin check enforces the build-input policy.
 R4b adds a startup cache check for root switches with retained endpoint
 keys. Released state exists at the 0.22.0 close (`8a56c747`, the recorded
-byzantion/10.6b fleet flip); current code still seeds the cache unchecked.
+byzantion/10.6b fleet flip); the released code (0.22.0–0.29.0) still seeds
+the cache unchecked.
 R4b verifies that release record before design. The consumers are future
 re-pairs as well as this cutover. The commitment is a startup repair path,
 with no new signed format, config key or identity mapping. Manual clearing
@@ -626,13 +627,17 @@ and affected local references). Preserve the old grant-set bytes and their
 resolved `[grants].set_path`, including an override outside `state/mesh`;
 restore that set with the old root artifacts before restarting on rollback.
 The kit also keeps the seat's cached relay voucher
-(`<state_dir>/mesh/voucher.b64`), and the root switch CLEARS it: proxd seeds
-its relay auth from that file unverified at boot, agora seats the connection
-in the slot of the voucher's root (the seat is a member of that snapshot
-too, same keys), and the coordinator resolves the seat's new-root fetch
-against a slot only a new-root voucher can create — refused, so no new-root
-slot appears and the seat finds no peers. The refresh task's first pass
-mints the new root's voucher once `comp add` has run.
+(`<state_dir>/mesh/voucher.b64`), and the root switch CLEARS it. A proxd
+without R4b's guard (`future/0215`) seeds its relay auth from that file
+unchecked at boot, and agora seats a relay connection in the slot of the
+voucher's root. Measured on loopback (R4's rehearsal, step 8): with the
+entitlement service unreachable, a seat restarted on the new root with the
+old voucher was admitted in the old root's slot (8a); with the new root
+comp'd and the service reachable, the boot refresh minted the new voucher
+before the relay connected, and the seat was admitted in the new root's slot
+(8b). Not measured: what such a seat can reach while another seat has
+already opened the new root's slot, and the gated rebind after the old
+voucher expires. The clear stays for older binaries and rollback.
 Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green
@@ -1255,7 +1260,37 @@ batches and supplies their kickoffs before dispatch.
 Each numbered item (BETA-n, REL-n) and each hoisted `future/` item closes
 with a per-item line here: what shipped, the deviation, and the pinning test
 *proved to discriminate* (CLAUDE.md). A hoisted future then flips to
-`Status: Resolved` with its `Resolved:` field. None yet.
+`Status: Resolved` with its `Resolved:` field.
+
+- **0071 (F2, 2026-10-12):** an absent or empty `proxenos.refreshMs` now reads
+  the 10 s default (`app/src/lib/refresh.ts`'s `parseRefreshMs` checks the raw
+  value before coercing); a stored `"0"` stays Off. Deviation: no gate-wired
+  test — the app has no JS unit tier, so the proof is a hand-run `node --test`
+  (5/5) that fails 2/5 (absent, empty → Off) against a splice restoring the
+  pre-fix coercion.
+- **0197 (F2, 2026-10-12):** options 1 and 3 — a transport failure in
+  `round_trip` drops the session when its `SessionSlot` guard is released (the
+  one way to the slot), the frontend flips to "disconnected" on the
+  `daemon-session-dropped` event for that session only, and the app logs one
+  WARN to stderr. Deviations: no auto-reconnect (Q1); a bundle-launched app's
+  stderr reaches no file (`future/0224`). Pinned by
+  `a_dead_daemon_connection_leaves_the_slot_empty` (fails with the failure mark
+  spliced out), `a_protocol_oddity_keeps_the_live_session` and
+  `a_wire_error_keeps_the_live_session` (both fail when every reply marks the
+  session dead), `an_oversized_frame_drops_the_session` (fails with the
+  oversized frame re-exempted), the two `a_status_ping_*` tests (both fail
+  with the ping's own slot clear restored; the odd-answer one also fails when
+  the odd ping is returned as an error, which the frontend read as
+  disconnected over a kept session), `the_drop_names_the_first_transport_error`
+  (fails when a later error overwrites the first), `the_app_log_line_is_plain_text`
+  (fails with ANSI on, through the app's own subscriber),
+  `the_daemons_shutdown_notice_drops_the_session` (fails without the
+  request_id-0 `unavailable` check) and
+  `dropping_a_dead_session_logs_one_warn` (fails with the `warn!` removed). A
+  daemon that hangs with its socket open is out of scope: `future/0225`.
+  The frontend half is not in CI: reproduced live on a throwaway proxd
+  (restart → one pane click → the sidebar reads "disconnected", one WARN;
+  2026-10-12, operator screenshots).
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

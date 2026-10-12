@@ -97,9 +97,12 @@ impl Settings {
 ///
 /// Deliberately not verified: the seat pins no issuer key, so it could not
 /// verify one, and a token the relay rejects is not the seat's mistake to
-/// diagnose. The only screening is emptiness — an empty file would attach an
+/// diagnose. This read screens only emptiness — an empty file would attach an
 /// empty bearer credential, which reads to the relay as a malformed voucher
-/// rather than as none.
+/// rather than as none. Whether the token names THIS mesh's root is judged
+/// downstream, ONCE, decode-only, by the supervisor before the first bind
+/// (`MeshSupervisor::voucher_judgment`); [`settle_cached_voucher`] acts on
+/// that judgment for the file (R4b, `docs/future/0215`).
 pub fn read_cached_voucher(mesh_dir: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(mesh_dir.join(VOUCHER_CACHE_FILE)).ok()?;
     let token = raw.trim().to_string();
@@ -124,6 +127,49 @@ pub fn clear_cached_voucher(mesh_dir: &Path) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         other => other,
     }
+}
+
+/// Act on the supervisor's judgment of the cached voucher, and report whether
+/// this seat holds one it presented (R4b, `docs/future/0215`). Extracted from
+/// [`refresh_task`], its one production caller, for its unit tests.
+///
+/// The judgment is the supervisor's (`MeshSupervisor::voucher_judgment`, made
+/// at start against the root bytes it pinned, which also logged the one WARN
+/// naming why a voucher was withheld). This never decodes the token or reads
+/// the root. A cache that was not presented — another root's, which a root
+/// switch that kept the endpoint key leaves behind, or an undecodable one,
+/// which claims no root (the operator's ruling) — is removed so the next start
+/// does not meet it again, and the refresh task's first pass can then fetch
+/// this root's voucher. Removal is by IDENTITY: only while the file still holds
+/// exactly the token judged, so a cache rewritten since start is left for the
+/// next start to judge (the remaining window is this read and the remove).
+/// The outcome logs at debug, a failed removal at WARN; neither changes what
+/// was presented, and every start judges again.
+fn settle_cached_voucher(mesh_dir: &Path, judgment: &proxenos_mesh::VoucherJudgment) -> bool {
+    match judgment.verdict {
+        proxenos_mesh::CachedVoucher::Absent => return false,
+        proxenos_mesh::CachedVoucher::Kept => return true,
+        proxenos_mesh::CachedVoucher::OtherRoot | proxenos_mesh::CachedVoucher::Undecodable => {}
+    }
+    match read_cached_voucher(mesh_dir) {
+        None => tracing::debug!(
+            target: "mesh",
+            "the withheld cached relay voucher is gone or no longer reads as a voucher; left as is"
+        ),
+        current if current != judgment.judged_token => tracing::info!(
+            target: "mesh",
+            "the cached relay voucher changed since start; left in place for the next start to judge"
+        ),
+        Some(_) => match clear_cached_voucher(mesh_dir) {
+            Ok(()) => tracing::debug!(target: "mesh", "removed the withheld cached relay voucher"),
+            Err(e) => tracing::warn!(
+                target: "mesh",
+                error = %e,
+                "could not remove the withheld cached relay voucher; it stays unused"
+            ),
+        },
+    }
+    false
 }
 
 /// The seat's relay posture, as far as the dormancy gate cares.
@@ -331,11 +377,15 @@ async fn fetch_once(client: &reqwest::Client, url: &str, root_pub_sec1: &[u8]) -
 /// must track a ceiling that changes under it, so it is re-evaluated per pass
 /// rather than decided once at startup. `forced` is H7's wake channel: an
 /// `entitlement:` deny observed by the supervisor lands here and skips the
-/// remaining backoff exactly once per relay per 10 minutes.
+/// remaining backoff exactly once per relay per 10 minutes. `judgment` is the
+/// supervisor's (`MeshSupervisor::voucher_judgment`): the root it pinned at
+/// start, which this task fetches for, and its verdict on the cached voucher,
+/// from which it settles the cache file — one value, so the root fetched for
+/// is the root the first bind was judged against (R4b).
 pub async fn refresh_task<F, Fut>(
     settings: Settings,
     mesh_dir: PathBuf,
-    root_pub_sec1: Vec<u8>,
+    judgment: proxenos_mesh::VoucherJudgment,
     relay_auth: RelayAuthClient,
     posture: F,
     mut forced: tokio::sync::mpsc::Receiver<()>,
@@ -344,6 +394,16 @@ pub async fn refresh_task<F, Fut>(
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Option<Posture>>,
 {
+    // Whether this seat is currently PRESENTING a voucher — seeded from the
+    // cache, because a restart into a lapsed subscription is still a seat
+    // holding a credential. Its only job is to make the held→refused edge
+    // visible exactly once: that edge is the un-vouchering event an operator
+    // must see, and the settled unpaid state after it must stay silent. A plain
+    // `bool` rather than a named state type — two states, one reader. Held
+    // means the supervisor presented it (`judgment`). Settled BEFORE the
+    // client build, so a seat whose client cannot be built still drops a
+    // stale cache.
+    let mut voucher_held = settle_cached_voucher(&mesh_dir, &judgment);
     let client = match voucher_client() {
         Ok(c) => c,
         Err(e) => {
@@ -351,13 +411,6 @@ pub async fn refresh_task<F, Fut>(
             return;
         }
     };
-    // Whether this seat is currently PRESENTING a voucher — seeded from the
-    // cache, because a restart into a lapsed subscription is still a seat
-    // holding a credential. Its only job is to make the held→refused edge
-    // visible exactly once: that edge is the un-vouchering event an operator
-    // must see, and the settled unpaid state after it must stay silent. A plain
-    // `bool` rather than a named state type — two states, one reader.
-    let mut voucher_held = read_cached_voucher(&mesh_dir).is_some();
     // The immediate-first-pass idiom (reconcile_pools' shape): a seat that
     // just restarted with an expiring cached voucher should refresh now, not
     // in a day.
@@ -395,7 +448,7 @@ pub async fn refresh_task<F, Fut>(
             continue;
         }
 
-        match fetch_once(&client, &settings.url, &root_pub_sec1).await {
+        match fetch_once(&client, &settings.url, &judgment.root_pub_sec1).await {
             FetchOutcome::Minted(token) => {
                 if let Err(e) = write_cached_voucher(&mesh_dir, &token) {
                     // The live install still happens: a seat that cannot
@@ -943,5 +996,185 @@ mod tests {
         // Idempotent: a second refusal on the same settled state is not an
         // error worth logging.
         clear_cached_voucher(&mesh_dir).unwrap();
+    }
+
+    /// A minted `tier=paid` token for `root_pub_sec1` — the shape the refresh
+    /// task caches.
+    fn minted_for(root_pub_sec1: &[u8]) -> String {
+        proxenos_mesh_cert::encode_token(
+            &proxenos_mesh_cert::mint_voucher(
+                &proxenos_mesh_cert::VoucherIssuerKey::generate(),
+                proxenos_mesh_cert::RelayVoucherPayload {
+                    format_version: 0, // stamped by mint
+                    root_pub_sec1: root_pub_sec1.to_vec(),
+                    tier: proxenos_mesh_cert::VOUCHER_TIER_PAID,
+                    issued_at_unix: 1_000,
+                    expires_at_unix: 2_000,
+                    issuer_key_id: vec![], // stamped by mint
+                },
+            )
+            .unwrap(),
+        )
+    }
+
+    /// A judgment as `MeshSupervisor::start` would form it for `verdict`: the
+    /// judged token kept only when it was withheld.
+    fn judgment(
+        verdict: proxenos_mesh::CachedVoucher,
+        judged: &str,
+    ) -> proxenos_mesh::VoucherJudgment {
+        use proxenos_mesh::CachedVoucher;
+        proxenos_mesh::VoucherJudgment {
+            root_pub_sec1: vec![0x04; 65],
+            verdict,
+            judged_token: matches!(
+                verdict,
+                CachedVoucher::OtherRoot | CachedVoucher::Undecodable
+            )
+            .then(|| judged.to_string()),
+        }
+    }
+
+    /// R4b (`docs/future/0215`): settling acts on the supervisor's judgment and
+    /// never decodes. Held iff the verdict is `Kept`; a cache that was not
+    /// presented is removed (another root's; an undecodable one, the
+    /// operator's ruling). `Absent` is not tabled here: no file the daemon can
+    /// read yields it — the end-to-end test below drives the real ones.
+    #[test]
+    fn settling_follows_the_supervisors_verdict() {
+        use proxenos_mesh::CachedVoucher;
+        for (verdict, held, kept, what) in [
+            (CachedVoucher::Kept, true, true, "this root's: held, kept"),
+            (
+                CachedVoucher::OtherRoot,
+                false,
+                false,
+                "another root's: removed",
+            ),
+            (
+                CachedVoucher::Undecodable,
+                false,
+                false,
+                "undecodable: removed",
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mesh_dir = dir.path().join("mesh");
+            // The same bytes under every verdict: the outcome follows the
+            // verdict alone, never a second look at the token.
+            write_cached_voucher(&mesh_dir, "dG9rZW4").unwrap();
+            assert_eq!(
+                settle_cached_voucher(&mesh_dir, &judgment(verdict, "dG9rZW4")),
+                held,
+                "{what}"
+            );
+            assert_eq!(
+                read_cached_voucher(&mesh_dir).is_some(),
+                kept,
+                "{what} (file)"
+            );
+        }
+    }
+
+    /// Removal is by IDENTITY with the token judged at start: a cache
+    /// rewritten since then (an operator restoring a kit, a second writer) is
+    /// not the judged file, and is left for the next start to judge.
+    #[test]
+    fn a_cache_rewritten_since_start_is_left_in_place() {
+        use proxenos_mesh::CachedVoucher;
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_dir = dir.path().join("mesh");
+        write_cached_voucher(&mesh_dir, "the-new-root-voucher").unwrap();
+        for verdict in [CachedVoucher::OtherRoot, CachedVoucher::Undecodable] {
+            assert!(
+                !settle_cached_voucher(&mesh_dir, &judgment(verdict, "the-judged-voucher")),
+                "{verdict:?}: never held"
+            );
+            assert_eq!(
+                read_cached_voucher(&mesh_dir).as_deref(),
+                Some("the-new-root-voucher"),
+                "{verdict:?}: the rewritten cache stays"
+            );
+        }
+    }
+
+    /// The judgment and the removal cannot disagree: a REAL supervisor started
+    /// from the production config path judges the cache the daemon read, and
+    /// the refresh task — the settle's call site, pre-cancelled so it leaves at
+    /// its first `select!` with no fetch — acts on exactly that judgment. The
+    /// `Absent` cases are the real ones: an empty file and one that is not
+    /// UTF-8 both read as no voucher, and are left in place.
+    #[tokio::test]
+    async fn the_refresh_task_settles_the_cache_from_the_supervisors_verdict() {
+        use proxenos_mesh::CachedVoucher;
+        let root = proxenos_mesh_cert::MeshRoot::generate().root_public_sec1();
+        let ours = minted_for(&root);
+        let theirs = minted_for(&proxenos_mesh_cert::MeshRoot::generate().root_public_sec1());
+        for (cache, verdict, kept) in [
+            (ours.as_bytes(), CachedVoucher::Kept, true),
+            (theirs.as_bytes(), CachedVoucher::OtherRoot, false),
+            (&b"not-a-voucher"[..], CachedVoucher::Undecodable, false),
+            (&b""[..], CachedVoucher::Absent, true),
+            (&b"\xff\xfe\x00voucher"[..], CachedVoucher::Absent, true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mesh_dir = dir.path().join("mesh");
+            std::fs::create_dir_all(&mesh_dir).unwrap();
+            std::fs::write(mesh_dir.join("root-pub.sec1"), &root).unwrap();
+            std::fs::write(mesh_dir.join(VOUCHER_CACHE_FILE), cache).unwrap();
+
+            let table: crate::config::MeshFileConfig =
+                toml::from_str("lan_discovery = false").expect("mesh table");
+            let mut cfg = crate::mesh::config_from_file(table, dir.path()).unwrap();
+            cfg.loopback_only = true;
+            let sup = proxenos_mesh::MeshSupervisor::start(cfg).await.unwrap();
+            let judged = sup.voucher_judgment();
+            assert_eq!(judged.verdict, verdict, "the supervisor's verdict");
+            assert_eq!(judged.root_pub_sec1, root, "the pinned root");
+
+            let shutdown = CancellationToken::new();
+            shutdown.cancel();
+            let (_nudge, forced) = tokio::sync::mpsc::channel(1);
+            refresh_task(
+                Settings::resolve(None),
+                mesh_dir.clone(),
+                judged,
+                sup.relay_auth_client(),
+                || async { None },
+                forced,
+                shutdown,
+            )
+            .await;
+
+            assert_eq!(
+                mesh_dir.join(VOUCHER_CACHE_FILE).exists(),
+                kept,
+                "{verdict:?}: the file follows the verdict"
+            );
+        }
+    }
+
+    /// Something at the cache path that cannot be read as a voucher (here a
+    /// DIRECTORY) is never removed and never held: the identity check reads
+    /// nothing to match, so the settle leaves it for the next start. Needs no
+    /// permissions, so it runs as root and on Windows too.
+    #[test]
+    fn an_unreadable_cache_path_is_left_in_place_and_holds_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mesh_dir = dir.path().join("mesh");
+        let cache = mesh_dir.join(VOUCHER_CACHE_FILE);
+        std::fs::create_dir_all(&cache).unwrap();
+
+        assert!(
+            !settle_cached_voucher(
+                &mesh_dir,
+                &judgment(
+                    proxenos_mesh::CachedVoucher::OtherRoot,
+                    "the-judged-voucher"
+                )
+            ),
+            "a cache that was not presented is never held"
+        );
+        assert!(cache.is_dir(), "nothing was removed");
     }
 }

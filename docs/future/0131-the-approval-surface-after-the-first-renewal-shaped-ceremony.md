@@ -92,3 +92,16 @@ dash. Still open here: the `not_after` in the membership summary, the relay line
 truncation, and a non-whole-day window as raw seconds, which recurred: `(6480293 s)` and
 `(17428 s)` (`transcripts/M6-ops/ceremony/phone/request-29-{3,4}.png`). Two new card findings
 from that window are [`0209`](0209-a-mixed-kind-grant-card-reads-as-if-signing-had-destinations.md).
+
+## release-readiness T3 pass 1 (2026-10-12): two more remedies shipped
+
+Two of the four items still open above shipped in T3 pass 1, in the operator's
+words of 2026-10-12. **The membership line's date:** every ceremony now shows
+"Member certificates: valid N days, until YYYY-MM-DD (UTC).", rendered from
+the signer's own `CeremonyEngine.defaultValiditySeconds` (so 0130's 90 days
+moves it with no copy edit); the date is computed at render, minutes before
+the sign-time `not_after`. **Raw-seconds windows:** `GrantCard.durationText`
+prints the two largest units, rounded down, with `about` when the rounding
+dropped a remainder (`(6480293 s)` reads "about 75 days"). Pinned by
+`ApprovalCopyTests` and `GrantDurationText`. Still open here: the petname
+truncation and the missing relay line on a membership change.
