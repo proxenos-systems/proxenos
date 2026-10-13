@@ -1698,3 +1698,213 @@ async fn live_macos_egress_group_smoke() -> Result<()> {
     );
     Ok(())
 }
+
+// =============================================================================
+// Guest init (T7 batch b): PID 1 reaps adopted orphans (future/0192) and
+// applies the spec's pids_max around every exec (future/0195).
+// =============================================================================
+
+/// An exec of `argv` with no shell, so the probe itself forks nothing: it is
+/// what must still start while a process tree holds the pids limit.
+fn argv_cmd(argv: &[&str]) -> sbx::ExecCommandProto {
+    sbx::ExecCommandProto {
+        argv: argv.iter().map(|a| (*a).into()).collect(),
+        ..sh_cmd("")
+    }
+}
+
+/// One AVF guest, three facts:
+/// - an orphan (a background child whose parent exited) is collected by
+///   PID 1, so its `/proc` entry goes away instead of staying a zombie;
+/// - the spec's `pids_max` reaches the guest: an exec's fork past it fails
+///   (the pids controller's `max` event counts the refusals), and a new
+///   exec still starts while the tree holds the limit;
+/// - once the tree is killed and reaped, the slots come back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_guest_init_reaps_orphans_and_bounds_exec_pids() -> Result<()> {
+    const TEST: &str = "live_macos_guest_init_reaps_orphans_and_bounds_exec_pids";
+    const PIDS_MAX: u32 = 32;
+    let _serial = serial_guard().await;
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping {TEST}: {reason}");
+        return Ok(());
+    }
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![],
+        vec![],
+        sbx::ResourceLimitsProto {
+            pids_max: PIDS_MAX,
+            ..minimal_limits()
+        },
+        "live-macos-guest-init",
+        TEST,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    // future/0192: the orphan outlives its parent by a second, then exits.
+    let spawn = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &sh_cmd("sleep 1 </dev/null >/dev/null 2>&1 & echo $!"),
+        &exec_cap,
+    )
+    .await?;
+    let orphan = String::from_utf8_lossy(&spawn.stdout).trim().to_string();
+    assert!(
+        orphan.parse::<u32>().is_ok(),
+        "the orphan's pid: {orphan:?}"
+    );
+    let probe = sandbox_exec(
+        &mut d,
+        &sandbox_id,
+        &sh_cmd(&format!(
+            "sleep 4; if [ -e /proc/{orphan} ]; then echo \"PRESENT $(cut -d' ' -f3 /proc/{orphan}/stat)\"; else echo GONE; fi"
+        )),
+        &exec_cap,
+    )
+    .await?;
+    assert_eq!(
+        String::from_utf8_lossy(&probe.stdout).trim(),
+        "GONE",
+        "orphan {orphan} must be reaped by PID 1 (a zombie keeps /proc/<pid> in state Z)"
+    );
+
+    // future/0195: the cgroup exists with the spec's limit, and this exec
+    // is in it.
+    let cg = sandbox_exec(
+        &mut d,
+        &sandbox_id,
+        &sh_cmd("cat /sys/fs/cgroup/proxenos-exec/pids.max; cat /proc/self/cgroup"),
+        &exec_cap,
+    )
+    .await?;
+    let cg_out = String::from_utf8_lossy(&cg.stdout).into_owned();
+    assert!(
+        cg_out.starts_with(&format!("{PIDS_MAX}\n")) && cg_out.contains("0::/proxenos-exec"),
+        "want pids.max = {PIDS_MAX} and the exec in /proxenos-exec: {cg_out:?}; stderr: {}",
+        String::from_utf8_lossy(&cg.stderr)
+    );
+
+    // The memory ceiling rides the same cgroup: guest RAM less the reserve
+    // the kernel and PID 1 keep (256 MiB, or an eighth under 2 GiB), so a
+    // runaway is OOM-killed inside it instead of freezing the guest. The
+    // kernel keeps memory.max in whole pages.
+    let mem = sandbox_exec(
+        &mut d,
+        &sandbox_id,
+        &sh_cmd(
+            "read m < /sys/fs/cgroup/proxenos-exec/memory.max; \
+             t=$(sed -n 's/^MemTotal: *\\([0-9]*\\) kB$/\\1/p' /proc/meminfo); \
+             r=268435456; [ $(( t * 128 )) -lt $r ] && r=$(( t * 128 )); \
+             echo \"$m $(( (t * 1024 - r) / 4096 * 4096 ))\"",
+        ),
+        &exec_cap,
+    )
+    .await?;
+    let mem_out = String::from_utf8_lossy(&mem.stdout).trim().to_string();
+    let mut pair = mem_out.split_whitespace();
+    assert!(
+        matches!((pair.next(), pair.next()), (Some(a), Some(b)) if a == b),
+        "want memory.max = MemTotal - reserve, got {mem_out:?}; stderr {}",
+        String::from_utf8_lossy(&mem.stderr)
+    );
+
+    // Fork past the limit: dash gives up at the first refused fork. The
+    // held sleeps keep the tree at the limit after this exec returns.
+    let bomb = sandbox_exec(
+        &mut d,
+        &sandbox_id,
+        &sh_cmd(
+            "i=0; while [ $i -lt 200 ]; do i=$((i+1)); sleep 60 </dev/null >/dev/null 2>&1 & done",
+        ),
+        &exec_cap,
+    )
+    .await?;
+    let bomb_err = String::from_utf8_lossy(&bomb.stderr).into_owned();
+    assert!(
+        bomb.exit_code != 0 && bomb_err.contains("fork"),
+        "a fork past pids.max must fail; exit {} stderr {bomb_err:?}",
+        bomb.exit_code
+    );
+
+    // A new exec still starts while the tree holds the limit (PID 1 forks
+    // outside the cgroup; joining it may exceed the limit, forking inside
+    // may not), and the controller recorded the refusals.
+    let held = sandbox_exec(
+        &mut d,
+        &sandbox_id,
+        &argv_cmd(&[
+            "/bin/cat",
+            "/sys/fs/cgroup/proxenos-exec/pids.events",
+            "/sys/fs/cgroup/proxenos-exec/pids.current",
+        ]),
+        &exec_cap,
+    )
+    .await?;
+    let held_out = String::from_utf8_lossy(&held.stdout).into_owned();
+    eprintln!("{TEST}: while held: {held_out:?}");
+    assert_eq!(
+        held.exit_code, 0,
+        "an exec must start while the limit is held: {held:?}"
+    );
+    let refusals: u64 = held_out
+        .lines()
+        .find_map(|l| l.strip_prefix("max "))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(0);
+    assert!(
+        refusals > 0,
+        "pids.events must count the refused forks: {held_out:?}"
+    );
+
+    // Kill the tree (a shell builtin: no fork) and let PID 1 reap it; the
+    // slots come back.
+    let kill = sandbox_exec(&mut d, &sandbox_id, &sh_cmd("kill -9 -1"), &exec_cap).await?;
+    assert_eq!(kill.exit_code, 0, "kill -9 -1: {kill:?}");
+    // The killed tasks exit and PID 1 collects them; until then their
+    // slots are still charged. Poll with a fork-free exec: back to 1 (the
+    // poll itself) within the bound.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut current = String::new();
+    while tokio::time::Instant::now() < deadline {
+        let r = sandbox_exec(
+            &mut d,
+            &sandbox_id,
+            &argv_cmd(&["/bin/cat", "/sys/fs/cgroup/proxenos-exec/pids.current"]),
+            &exec_cap,
+        )
+        .await?;
+        current = String::from_utf8_lossy(&r.stdout).trim().to_string();
+        if current == "1" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(
+        current, "1",
+        "the killed tree must be reaped and its slots released"
+    );
+    let after = sandbox_exec(
+        &mut d,
+        &sandbox_id,
+        &sh_cmd("for i in 1 2 3 4 5 6 7 8; do sleep 0 & done; wait; echo forked-ok"),
+        &exec_cap,
+    )
+    .await?;
+    assert_eq!(
+        String::from_utf8_lossy(&after.stdout).trim(),
+        "forked-ok",
+        "forks succeed again once the tree is reaped; stderr {}",
+        String::from_utf8_lossy(&after.stderr)
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
+    Ok(())
+}
