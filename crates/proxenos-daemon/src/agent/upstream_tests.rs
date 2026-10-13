@@ -334,3 +334,53 @@ mod pipe {
         );
     }
 }
+
+/// P8-9: the startup line renders the upstream like the operator typed it, per
+/// kind — a socket path exactly as before, a pipe path with its backslashes
+/// literal — and escapes everything else the same way on both.
+#[test]
+fn the_probe_line_renders_each_path_kind_table() {
+    let long_socket = format!("/run/{}", "s".repeat(300));
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "a socket path",
+            "/run/user/501/agent.sock",
+            "/run/user/501/agent.sock",
+        ),
+        (
+            "a socket path's backslash stays escaped",
+            "/tmp/a\\b",
+            "/tmp/a\\\\b",
+        ),
+        (
+            "a socket path's control byte",
+            "/tmp/a\x1bb",
+            "/tmp/a\\x1bb",
+        ),
+        (
+            "the agent service's pipe",
+            crate::config::WINDOWS_AGENT_PIPE,
+            r"\\.\pipe\openssh-ssh-agent",
+        ),
+        (
+            "the \\\\?\\ form",
+            r"\\?\pipe\openssh-ssh-agent",
+            r"\\?\pipe\openssh-ssh-agent",
+        ),
+        (
+            "a pipe name's non-ASCII",
+            "\\\\.\\pipe\\agént",
+            "\\\\.\\pipe\\ag\\xc3\\xa9nt",
+        ),
+    ];
+    for (case, path, expected) in cases {
+        assert_eq!(
+            crate::agent::upstream_path_for_log(Path::new(path)),
+            *expected,
+            "{case}"
+        );
+    }
+    let rendered = crate::agent::upstream_path_for_log(Path::new(&long_socket));
+    assert!(rendered.ends_with("...[truncated]"), "{rendered}");
+    assert_eq!(rendered.len(), 256 + "...[truncated]".len());
+}

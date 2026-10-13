@@ -399,8 +399,83 @@ pub fn refuse_serve_agent_if_unsatisfiable(
              every forwarded request would answer upstream_unavailable. Set \
              ssh_agent_socket in config.toml (or --ssh-agent-socket / \
              PROXENOS_SSH_AGENT_SOCKET, or export SSH_AUTH_SOCK for the daemon on a \
-             seat without ssh_agent_forward_seat), or remove serve_agent."
+             seat without ssh_agent_forward_seat; on Windows the OpenSSH agent's pipe, \
+             \\\\.\\pipe\\openssh-ssh-agent), or remove serve_agent."
         );
+    }
+    Ok(())
+}
+
+/// The OpenSSH-for-Windows agent service's pipe: the value a Windows seat
+/// names as its upstream (gortyn/8.1; the service sets no `SSH_AUTH_SOCK`,
+/// measured on mjolnir at gortyn/8.0).
+pub const WINDOWS_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
+/// A local named-pipe path (gortyn/8.1, P8-11; kickoff Q1): the `\\.\pipe\` or
+/// `\\?\pipe\` prefix, either case, then a non-empty name with no further `\`
+/// or NUL, at most 256 UTF-16 units in all (the Win32 limit on a pipe name).
+/// Byte-level and platform-independent, so its table runs on every lane; the
+/// remote form (`\\server\pipe\…`) is not local and is not accepted.
+pub fn is_pipe_path(path: &Path) -> bool {
+    const PREFIX_LEN: usize = 9;
+    let Some(text) = path.to_str() else {
+        return false;
+    };
+    let bytes = text.as_bytes();
+    let Some(prefix) = bytes.get(..PREFIX_LEN) else {
+        return false;
+    };
+    let local =
+        prefix.eq_ignore_ascii_case(br"\\.\pipe\") || prefix.eq_ignore_ascii_case(br"\\?\pipe\");
+    let name = &bytes[PREFIX_LEN..];
+    local
+        && !name.is_empty()
+        && !name.contains(&b'\\')
+        && !name.contains(&0)
+        && text.encode_utf16().count() <= 256
+}
+
+/// `ssh_agent_socket`'s SHAPE refuses startup when this platform cannot dial
+/// it (gortyn/8.1, P8-11) — whatever the source, inheritance included on Unix
+/// (an inherited non-pipe value on Windows never gets here:
+/// [`resolve_agent_socket`] drops it).
+///
+/// - **Unix:** an absolute path, the text unchanged since the check lived in
+///   `main.rs`. A Windows pipe path is relative here, so it refuses with it.
+/// - **Windows:** a named-pipe path ([`is_pipe_path`]); anything else — a
+///   drive path, an AF_UNIX socket file, a remote pipe — refuses naming the
+///   source and the agent service's pipe, rather than failing every request.
+///
+/// `on_windows` is passed IN (the `refuse_serve_agent_if_unsatisfiable` idiom)
+/// and the Unix test is byte-level (`/`, exactly Unix's `is_absolute`), so the
+/// table exercises both arms on every lane.
+pub fn refuse_agent_socket_if_unusable(
+    path: Option<&Path>,
+    source: AgentSocketSource,
+    on_windows: bool,
+) -> anyhow::Result<()> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    if on_windows {
+        if !is_pipe_path(path) {
+            // Echo at most 96 characters, controls masked: the value reaches a
+            // startup line and may have come from the environment.
+            let shown: String = path
+                .to_string_lossy()
+                .chars()
+                .take(96)
+                .map(|c| if c.is_control() { '?' } else { c })
+                .collect();
+            anyhow::bail!(
+                "ssh_agent_socket is not a named-pipe path: \"{shown}\" — {}. A Windows \
+                 daemon dials its upstream agent as a local pipe (\\\\.\\pipe\\<name>); \
+                 for the OpenSSH ssh-agent service that is {WINDOWS_AGENT_PIPE}.",
+                source.describe()
+            );
+        }
+    } else if !path.as_os_str().as_encoded_bytes().starts_with(b"/") {
+        anyhow::bail!("ssh_agent_socket must be an absolute upstream socket path");
     }
     Ok(())
 }
@@ -705,11 +780,15 @@ pub enum AgentSocketSource {
     /// runs a host agent door, and on such a seat only a CONFIGURED socket
     /// is an upstream (see [`resolve_agent_socket`]).
     InheritedIgnored,
+    /// No socket, although the daemon inherited an `SSH_AUTH_SOCK`: on Windows
+    /// the upstream is a named pipe, and the inherited value is not one — Git
+    /// for Windows' `ssh-agent` exports an MSYS path (`/tmp/ssh-…/agent.N`)
+    /// no Windows process can dial (gortyn/8.1).
+    InheritedNotAPipe,
 }
 
 impl AgentSocketSource {
     /// The startup line's `source` field, verbatim.
-    #[cfg_attr(windows, allow(dead_code))]
     pub fn describe(self) -> &'static str {
         match self {
             Self::Explicit => "configured (--ssh-agent-socket / PROXENOS_SSH_AGENT_SOCKET)",
@@ -719,6 +798,11 @@ impl AgentSocketSource {
             Self::InheritedIgnored => {
                 "unset: the inherited SSH_AUTH_SOCK is ignored on a seat with a host \
                  agent door (set ssh_agent_socket to give this seat an upstream)"
+            }
+            Self::InheritedNotAPipe => {
+                "unset: the inherited SSH_AUTH_SOCK is not a named-pipe path, which a \
+                 Windows daemon cannot dial (set ssh_agent_socket to \
+                 \\\\.\\pipe\\openssh-ssh-agent to give this seat an upstream)"
             }
         }
     }
@@ -898,14 +982,22 @@ pub fn clear_leftover_door_socket(path: &Path) {
 /// against the door ([`refuse_upstream_if_door`]), and the door refuses this
 /// process at accept whatever the source.
 ///
-/// Pure over its inputs (the environment is read by the caller), so the
-/// table runs every combination without touching the process environment.
-#[cfg_attr(windows, allow(dead_code))]
+/// On Windows (gortyn/8.1) an inherited value that is not a named-pipe path
+/// is ignored the same way, and for the same reason the door seat's is: it is
+/// the environment's, not the operator's choice — Git for Windows' bash
+/// exports an MSYS socket path no Windows process can dial — so it never
+/// becomes an upstream, and never refuses startup the way a CONFIGURED
+/// non-pipe value does ([`refuse_agent_socket_if_unusable`]).
+///
+/// Pure over its inputs (the environment is read by the caller; `on_windows`
+/// is passed in), so the table runs every combination on every lane without
+/// touching the process environment.
 pub fn resolve_agent_socket(
     explicit: Option<PathBuf>,
     file: Option<PathBuf>,
     inherited: Option<std::ffi::OsString>,
     door_seat: bool,
+    on_windows: bool,
 ) -> (Option<PathBuf>, AgentSocketSource) {
     if let Some(path) = explicit {
         (Some(path), AgentSocketSource::Explicit)
@@ -914,6 +1006,8 @@ pub fn resolve_agent_socket(
     } else if let Some(path) = inherited {
         if door_seat {
             (None, AgentSocketSource::InheritedIgnored)
+        } else if on_windows && !is_pipe_path(Path::new(&path)) {
+            (None, AgentSocketSource::InheritedNotAPipe)
         } else {
             (Some(PathBuf::from(path)), AgentSocketSource::SshAuthSock)
         }
@@ -996,6 +1090,7 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
         file.ssh_agent_socket,
         std::env::var_os("SSH_AUTH_SOCK"),
         ssh_agent_forward_seat.is_some(),
+        cfg!(target_os = "windows"),
     );
 
     ResolvedLaunchDefaults {
@@ -1501,6 +1596,8 @@ mod tests {
         let text = format!("{err}");
         assert!(text.contains("serve_agent"), "{text}");
         assert!(text.contains("ssh_agent_socket"), "{text}");
+        // gortyn/8.1 (P8-11): the remedy names the Windows pipe too.
+        assert!(text.contains(WINDOWS_AGENT_PIPE), "{text}");
 
         // Windows: refused even WITH an upstream, and the upstream arm must
         // not be the one that fires — the platform is the reason.
@@ -2004,6 +2101,7 @@ mod tests {
                 file.map(PathBuf::from),
                 env.clone(),
                 *door_seat,
+                false,
             );
             assert_eq!(got, (want_path.clone(), *want_source), "{case}");
         }
@@ -2013,6 +2111,205 @@ mod tests {
                 .contains("set ssh_agent_socket"),
             "the startup line names the fix"
         );
+    }
+
+    /// gortyn/8.1: on Windows an INHERITED value that is not a pipe path is
+    /// dropped (the Git-Bash MSYS socket), never an upstream and never a
+    /// startup refusal; an inherited pipe is the fallback as on Unix; a
+    /// CONFIGURED non-pipe value is kept for the shape check to refuse; and
+    /// Unix is unchanged (`on_windows = false` keeps the fallback whatever
+    /// its shape, the absolute-path refusal judging it later).
+    #[test]
+    fn an_inherited_non_pipe_is_never_an_upstream_on_windows() {
+        let os = |p: &str| Some(std::ffi::OsString::from(p));
+        let git_bash = "/tmp/ssh-XXXXXXa1b2c3/agent.1234";
+        // (case, explicit, inherited, on_windows) → (socket, source)
+        type Row = (
+            &'static str,
+            Option<&'static str>,
+            Option<std::ffi::OsString>,
+            bool,
+            Option<&'static str>,
+            AgentSocketSource,
+        );
+        let rows: &[Row] = &[
+            (
+                "Git Bash's MSYS socket is dropped on Windows",
+                None,
+                os(git_bash),
+                true,
+                None,
+                AgentSocketSource::InheritedNotAPipe,
+            ),
+            (
+                "a drive path is dropped on Windows",
+                None,
+                os(r"C:\Users\x\agent.sock"),
+                true,
+                None,
+                AgentSocketSource::InheritedNotAPipe,
+            ),
+            (
+                "an inherited pipe is the fallback on Windows",
+                None,
+                os(WINDOWS_AGENT_PIPE),
+                true,
+                Some(WINDOWS_AGENT_PIPE),
+                AgentSocketSource::SshAuthSock,
+            ),
+            (
+                "a configured non-pipe value is kept, for the shape check",
+                Some(git_bash),
+                None,
+                true,
+                Some(git_bash),
+                AgentSocketSource::Explicit,
+            ),
+            (
+                "Unix keeps the fallback, whatever its shape",
+                None,
+                os(git_bash),
+                false,
+                Some(git_bash),
+                AgentSocketSource::SshAuthSock,
+            ),
+        ];
+        for (case, explicit, env, on_windows, want_path, want_source) in rows {
+            let got = resolve_agent_socket(
+                explicit.map(PathBuf::from),
+                None,
+                env.clone(),
+                false,
+                *on_windows,
+            );
+            assert_eq!(got, (want_path.map(PathBuf::from), *want_source), "{case}");
+            // Whatever survives resolution on Windows passes the shape check
+            // or was configured: an inherited value never refuses startup.
+            if *on_windows && *want_source == AgentSocketSource::SshAuthSock {
+                refuse_agent_socket_if_unusable(got.0.as_deref(), got.1, true)
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+            }
+        }
+        let line = AgentSocketSource::InheritedNotAPipe.describe();
+        assert!(line.contains("SSH_AUTH_SOCK"), "{line}");
+        assert!(
+            line.contains(r"\\.\pipe\openssh-ssh-agent"),
+            "the startup line names the fix: {line}"
+        );
+    }
+
+    /// P8-11 / kickoff Q1: what counts as a local named-pipe path. Byte-level,
+    /// so this table runs identically on every lane.
+    #[test]
+    fn pipe_paths_are_the_two_local_prefixes_and_a_plain_name_table() {
+        let long_name = format!(r"\\.\pipe\{}", "a".repeat(256 - 9));
+        let too_long = format!(r"\\.\pipe\{}", "a".repeat(256 - 9 + 1));
+        let cases: &[(&str, &str, bool)] = &[
+            ("the agent service's pipe", WINDOWS_AGENT_PIPE, true),
+            ("the \\\\?\\ form", r"\\?\pipe\openssh-ssh-agent", true),
+            (
+                "the prefix in any case",
+                r"\\.\PIPE\openssh-ssh-agent",
+                true,
+            ),
+            ("a name in any case", r"\\.\pipe\OpenSSH-SSH-Agent", true),
+            ("the 256-unit limit", &long_name, true),
+            ("one past the limit", &too_long, false),
+            ("an empty name", r"\\.\pipe\", false),
+            ("a further backslash", r"\\.\pipe\a\b", false),
+            ("a NUL in the name", "\\\\.\\pipe\\a\0b", false),
+            ("a remote pipe", r"\\server\pipe\openssh-ssh-agent", false),
+            ("a device that is not a pipe", r"\\.\COM1", false),
+            ("forward slashes", "//./pipe/openssh-ssh-agent", false),
+            ("a drive path", r"C:\Users\x\agent.sock", false),
+            ("a Unix socket", "/run/user/501/agent.sock", false),
+            (
+                "Git Bash's MSYS socket",
+                "/tmp/ssh-XXXXXXa1b2c3/agent.1234",
+                false,
+            ),
+            ("a leading space", r" \\.\pipe\openssh-ssh-agent", false),
+            ("empty", "", false),
+        ];
+        for (case, path, expected) in cases {
+            assert_eq!(is_pipe_path(Path::new(path)), *expected, "{case}: {path:?}");
+        }
+    }
+
+    /// P8-11: the key's shape refuses STARTUP per platform, both arms on every
+    /// lane. Unix keeps its text verbatim (a pipe value is relative there);
+    /// Windows names the value, the source and the agent service's pipe.
+    #[test]
+    fn the_agent_socket_shape_refuses_startup_per_platform_table() {
+        let src = AgentSocketSource::File;
+        // (case, value, on_windows, accepted)
+        let cases: &[(&str, &str, bool, bool)] = &[
+            (
+                "Unix: an absolute socket",
+                "/run/user/501/agent.sock",
+                false,
+                true,
+            ),
+            ("Unix: a relative path", "agent.sock", false, false),
+            (
+                "Unix: a pipe path is relative there",
+                WINDOWS_AGENT_PIPE,
+                false,
+                false,
+            ),
+            (
+                "Windows: the agent service's pipe",
+                WINDOWS_AGENT_PIPE,
+                true,
+                true,
+            ),
+            ("Windows: the \\\\?\\ form", r"\\?\pipe\x", true, true),
+            (
+                "Windows: a drive path",
+                r"C:\Users\x\agent.sock",
+                true,
+                false,
+            ),
+            (
+                "Windows: a Unix-shaped path",
+                "/tmp/ssh-x/agent.1",
+                true,
+                false,
+            ),
+            ("Windows: a remote pipe", r"\\server\pipe\x", true, false),
+        ];
+        for (case, value, on_windows, accepted) in cases {
+            let verdict = refuse_agent_socket_if_unusable(Some(Path::new(value)), src, *on_windows);
+            assert_eq!(verdict.is_ok(), *accepted, "{case}: {verdict:?}");
+            if let Err(error) = verdict {
+                let text = error.to_string();
+                if *on_windows {
+                    assert!(text.contains("not a named-pipe path"), "{case}: {text}");
+                    assert!(
+                        text.contains(src.describe()),
+                        "{case}: names the source: {text}"
+                    );
+                    assert!(
+                        text.contains(WINDOWS_AGENT_PIPE),
+                        "{case}: names the remedy: {text}"
+                    );
+                } else {
+                    assert_eq!(
+                        text, "ssh_agent_socket must be an absolute upstream socket path",
+                        "{case}: the Unix text is unchanged"
+                    );
+                }
+            }
+        }
+        refuse_agent_socket_if_unusable(None, AgentSocketSource::Unset, true)
+            .expect("no upstream is not a shape fault");
+        refuse_agent_socket_if_unusable(None, AgentSocketSource::Unset, false)
+            .expect("no upstream is not a shape fault");
+        // A control byte in an echoed value is masked, never printed raw.
+        let text = refuse_agent_socket_if_unusable(Some(Path::new("C:\\a\x1b[31mb")), src, true)
+            .expect_err("not a pipe")
+            .to_string();
+        assert!(!text.contains('\x1b'), "{text:?}");
     }
 
     /// The upstream agent socket may not be this daemon's own host door, by

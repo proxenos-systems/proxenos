@@ -124,13 +124,13 @@ async fn main() -> anyhow::Result<()> {
     // the anyhow error surfaces on stderr — fail loud, never silently drop
     // operator config.
     let launch = config::resolve(&matches, &args, config::load(&state_dir)?);
-    if launch
-        .ssh_agent_socket
-        .as_ref()
-        .is_some_and(|path| !path.is_absolute())
-    {
-        anyhow::bail!("ssh_agent_socket must be an absolute upstream socket path");
-    }
+    // gortyn/8.1 (P8-11): an absolute socket path on Unix, a named pipe on
+    // Windows — refused here, before tracing, like the rest of the file layer.
+    config::refuse_agent_socket_if_unusable(
+        launch.ssh_agent_socket.as_deref(),
+        launch.ssh_agent_socket_source,
+        cfg!(target_os = "windows"),
+    )?;
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -765,8 +765,8 @@ async fn main() -> anyhow::Result<()> {
     // fault (a stale `SSH_AUTH_SOCK`, a macOS privacy denial that returns
     // with every re-signed build) would otherwise show up only as an
     // undetailed `upstream_unavailable` on the first sandbox sign, long
-    // after the operator has walked away from the restart.
-    #[cfg(unix)]
+    // after the operator has walked away from the restart. gortyn/8.1: on
+    // Windows too, through the same pipe dial the doors will use (P8-9).
     agent::report_upstream_probe(
         launch.ssh_agent_socket.as_deref(),
         launch.ssh_agent_socket_source.describe(),

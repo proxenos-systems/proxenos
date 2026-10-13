@@ -920,12 +920,23 @@ pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source
 
 /// Escape controls and non-ASCII bytes without allocating an unbounded copy of
 /// an environment/config path. The actual connect still uses the original path.
+///
+/// gortyn/8.1 (P8-9): a named-pipe path keeps its backslashes literal, so it
+/// reads as the operator typed it (`\\.\pipe\openssh-ssh-agent`, not
+/// `\\\\.\\pipe\\…`); every other byte is escaped exactly as for a
+/// socket path, whose rendering is unchanged.
 fn upstream_path_for_log(path: &std::path::Path) -> String {
     const MAX_PATH_BYTES: usize = 256;
+    let pipe = crate::config::is_pipe_path(path);
     let bytes = path.as_os_str().as_encoded_bytes();
-    let mut rendered = bytes[..bytes.len().min(MAX_PATH_BYTES)]
-        .escape_ascii()
-        .to_string();
+    let mut rendered = String::new();
+    for &byte in &bytes[..bytes.len().min(MAX_PATH_BYTES)] {
+        if pipe && byte == b'\\' {
+            rendered.push('\\');
+        } else {
+            rendered.extend(byte.escape_ascii().map(char::from));
+        }
+    }
     if bytes.len() > MAX_PATH_BYTES {
         rendered.push_str("...[truncated]");
     }
