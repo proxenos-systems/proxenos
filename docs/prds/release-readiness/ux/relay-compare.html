@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>E · relay selection — the three options side by side</title>
+<!-- app/src/app.css inlined at e0aaeea6 -->
+<style>
+/* SPDX-License-Identifier: AGPL-3.0-only
+   Copyright 2026 Proxenos Systems PBC */
+
+:root {
+  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. */
+  --brand: #007ba7;
+  --brand-dim: #4a7c91;
+  --bg: #ffffff;
+  --bg-sidebar: #f4f6f8;
+  --fg: #1c2730;
+  --fg-muted: #5d6b76;
+  --border: #dde3e8;
+  --ok: #2e7d32;
+  --warn: #9a6700;
+  --err: #b3261e;
+
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  /* The webview IS the window chrome; never scroll the shell itself. */
+  overflow: hidden;
+}
+
+#app {
+  height: 100vh;
+}
+
+/* ---- Shared pane primitives (used by every pane component; pane
+   layout stays component-scoped). ---- */
+
+.pane h1 {
+  font-size: 19px;
+  margin: 0 0 16px;
+}
+
+.pane h2 {
+  font-size: 15px;
+  margin: 26px 0 10px;
+}
+
+.btn {
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+table.data {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 5px 14px 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+table.data th {
+  color: var(--fg-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+/* Status badges: the class name carries the append-only wire
+   discriminant; unknown discriminants fall back to the neutral base
+   (forward-compatible by construction). */
+.badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.reachable,
+.badge.resident {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.unreachable {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.badge.evictable {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.paged_out {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.not_served {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.decided {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.no_eligible {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Mesh peer presence (byzantion/6.2): `gone` deliberately stays the
+   neutral base — a powered-off peer is an ordinary state; the Reason
+   column carries the story. */
+.badge.up {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.degraded {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Grant plane (gortyn/1.1). `off` and the four grant classes stay the
+   neutral base: a disarmed plane is the DEFAULT posture, not a warning,
+   and a class name is an identity rather than a status. An unknown
+   posture or class therefore renders exactly like a known-but-neutral
+   one, which is the intended fallback for an append-only vocabulary. */
+.badge.audit {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.on {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+/* A grant record's window, and the states that make one inert. */
+.badge.in_window {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.scheduled {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.expired,
+.badge.stale {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+/* Faults, in ascending order of "someone must look at this": a binding
+   this build cannot read, one that will never be honoured, and one the
+   response contradicted itself about. */
+.badge.unsupported,
+.badge.no_codec,
+.badge.hil {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.over-ceiling,
+.badge.malformed,
+.badge.inconsistent,
+.badge.impossible {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px;
+}
+
+.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--fg-muted);
+}
+
+.error {
+  color: var(--err);
+  max-width: 640px;
+}
+
+</style>
+<!-- mockup scaffolding (mock.css) -->
+<style>
+/* Mockup scaffolding: the pane primitives the real panes define
+   component-scoped (copied shapes, not the code) + a DRAFT dark token set
+   (D3, not ruled). app.css is the real file, linked unchanged. */
+.dark {
+  --brand: #3aa3cc; --brand-dim: #6f9fb3; --bg: #121a20; --bg-sidebar: #1a242c;
+  --fg: #e6ecf0; --fg-muted: #9aa8b3; --border: #2b3842;
+  --ok: #6fcf7a; --warn: #e0b25a; --err: #ef7a74;
+  color: var(--fg); background: var(--bg);
+}
+body { overflow: auto !important; background: var(--bg); color: var(--fg); }
+.page { padding: 20px 28px; max-width: 1400px; }
+.toolbar { position: sticky; top: 0; z-index: 50; display:flex; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.toolbar .tag { font-size: 12px; color: var(--fg-muted); }
+section.item { margin: 0 0 40px; }
+section.item > h2 { font-size: 17px; margin: 0 0 4px; }
+section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 22px; align-items: start; }
+.col { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.col > .label { padding: 6px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg-muted); }
+.col > .label.rec { color: var(--ok); }
+.col > .frame { padding: 16px 18px; background: var(--bg); }
+.col > .notes { padding: 10px 14px 12px; border-top: 1px dashed var(--border); font-size: 12.5px; color: var(--fg-muted); }
+.notes b { color: var(--fg); }
+.notes ul { margin: 4px 0 0; padding-left: 18px; }
+/* pane primitives */
+.pane h1 { font-size: 19px; margin: 0 0 12px; }
+.pane h2 { font-size: 15px; margin: 18px 0 8px; }
+.hint { color: var(--fg-muted); max-width: 640px; margin: 0 0 12px; }
+.hint.tight { margin: 0 0 8px; font-size: 13px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.facts dt { color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.facts dd { margin: 0; }
+.note { color: var(--fg-muted); font-size: 13px; }
+.warn { color: var(--warn); }
+.ok-line { color: var(--ok); }
+.editor { border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; background: var(--bg); }
+.editor h3 { margin: 0 0 10px; font-size: 15px; }
+.editor h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); }
+.editor label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fg-muted); }
+.editor input, .editor select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.row-line { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.grow { flex: 1; }
+.btn.small { padding: 3px 10px; font-size: 12px; }
+.btn.danger { border-color: var(--err); color: var(--err); }
+.actions { margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
+.save-note { font-size: 12px; color: var(--fg-muted); margin-left: auto; text-align: right; max-width: 300px; }
+.optional { color: var(--fg-muted); font-weight: 400; }
+.mount-pick { display:flex; flex-direction:column; gap:4px; margin: 8px 0; }
+.mount-label { font-size: 12px; font-weight: 600; }
+.pick-row { display:flex; gap: 8px; align-items:center; }
+.picked { flex: 1; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; }
+.term { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: #1c2730; color: #e6ecf0; padding: 10px 12px; border-radius: 6px; white-space: pre; overflow: auto; margin: 10px 0 0; }
+.badge.staged { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.pending { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.verified { background: rgba(46,125,50,.12); color: var(--ok); }
+.badge.none { opacity: .7; }
+.words { font-family: ui-monospace, Menlo, monospace; font-size: 13px; letter-spacing: .02em; }
+.fp { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--fg-muted); }
+.key-row td { vertical-align: top; }
+.key-row.uncovered { color: var(--fg-muted); }
+.symb { vertical-align: middle; margin-right: 6px; }
+.staged-slot { display:flex; gap: 10px; align-items:center; margin: 10px 0; min-height: 28px; }
+table.data td, table.data th { font-size: 13px; }
+.relays td:first-child { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+.new { outline: 2px dashed var(--brand); outline-offset: 3px; border-radius: 4px; }
+.legend { font-size: 11.5px; color: var(--fg-muted); margin-top: 4px; }
+.legend .new { padding: 0 4px; }
+
+</style>
+<style>
+  .cols3 { display: grid; grid-template-columns: 1fr; gap: 18px; align-items: start; max-width: 980px; }
+  table.rel { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  table.rel th, table.rel td { text-align: left; padding: 5px 8px 5px 0; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+  table.rel th { color: var(--fg-muted); font-size: 11.5px; font-weight: 600; }
+  table.rel td.name { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .badge.inuse { background: rgba(46,125,50,.12); color: var(--ok); }
+  .badge.pend { background: rgba(154,103,0,.12); color: var(--warn); }
+  .badge.notused { background: var(--bg-sidebar); color: var(--fg-muted); }
+  .badge.errb { background: rgba(179,38,30,.1); color: var(--err); }
+  .stripe td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+  .slot2 { margin: 10px 0 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 12.5px; min-height: 64px; }
+  .slot2 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 3px 0; }
+  .undo { color: var(--brand); text-decoration: underline dotted; cursor: pointer; font-size: 12px; }
+  .cost { color: var(--fg-muted); font-size: 12px; }
+  .navdot { display:inline-block; width:7px; height:7px; border-radius:50%; background: var(--warn); margin-left:6px; vertical-align: middle; }
+  .k { font-size: 12px; color: var(--fg-muted); margin: 6px 0 0; }
+  h3.sc { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); margin: 14px 0 6px; }
+</style>
+<script>
+  function setTheme(d){document.documentElement.classList.toggle('dark',d);document.getElementById('tbtn').textContent=d?'Switch to light':'Switch to dark';}
+  addEventListener('DOMContentLoaded',()=>{setTheme(location.search.includes('dark'));});
+</script>
+</head><body><div class="page">
+<div class="toolbar"><strong>E · relay selection — three options, same scene (stacked; scroll)</strong>
+<button id="tbtn" class="btn small" onclick="setTheme(!document.documentElement.classList.contains('dark'))">Switch to dark</button>
+<span class="tag">Scene: the operator just unticked <b>fsn1</b> (in use) and ticked <b>beta</b> (not in use). Full pages with every scene: <code>relay-reader.html</code> (1) · <code>relay-task.html</code> (2) · <code>relay-truth.html</code> (3).</span></div>
+
+<div class="cols3">
+
+<!-- OPTION 1 -->
+<div class="col"><div class="label">OPTION 1 — lean (reader-first): today's flow, one Status column</div><div class="frame">
+<h3 class="sc">After Save (the file is written; nothing applied yet)</h3>
+<table class="rel"><thead><tr><th>Use</th><th>Relay</th><th>Status</th><th>Health</th></tr></thead><tbody>
+<tr><td><input type="checkbox"></td><td class="name">fsn1 · agora.fsn1.proxenos.systems</td><td><span class="badge pend">− Stops at restart</span></td><td><span class="badge inuse">no problems</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td class="name">beta · relay-beta.proxenos.systems</td><td><span class="badge pend">+ Starts at restart</span></td><td><span class="badge notused">—</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td class="name">home · relay.home.lan</td><td><span class="badge inuse">● In use</span></td><td><span class="badge errb">not subscribed</span></td></tr>
+<tr><td><input type="checkbox"></td><td class="name">hel1 · agora.hel1.proxenos.systems</td><td><span class="badge notused">○ Not used</span></td><td><span class="badge notused">—</span></td></tr>
+</tbody></table>
+<div class="slot2"><div class="row"><span class="badge pend">2 changes wait for a restart</span><button class="btn small">Restart Proxenos…</button></div>
+<div class="row cost">Restarting ends every running sandbox and terminal on this seat.</div></div>
+<p class="k">Flow: tick/untick → <b>Save</b> → the rows show the pending badges → Restart. 3 clicks. Save stays a separate button (as today). Unsaved ticks show only at the Save button.</p>
+<p class="k">Screen-reader text per badge ("saved; this seat starts using this relay after its daemon restarts"). The existing 10.5a Health badges keep their words. Red stays for Health faults only.</p>
+</div><div class="notes"><b>Pro:</b> the smallest change; one column answers "now and after a restart". <b>Con:</b> the operator still saves first and restarts second; no Undo on the saved file; no reminder on a later visit beyond the slot.</div></div>
+
+<!-- OPTION 2 -->
+<div class="col"><div class="label rec">OPTION 2 — RULED 2026-10-13: review-then-commit — toggle, see the changes, then "Save and restart now / later"</div><div class="frame">
+<h3 class="sc">Before Save (draft: nothing written yet)</h3>
+<table class="rel"><thead><tr><th>Use</th><th>Relay</th><th>Status</th><th>Connection</th></tr></thead><tbody>
+<tr class="stripe"><td><input type="checkbox"></td><td class="name">fsn1 · agora.fsn1.proxenos.systems</td><td><span class="badge pend">− Pending removal</span></td><td><span class="badge inuse">subscribed</span></td></tr>
+<tr class="stripe"><td><input type="checkbox" checked></td><td class="name">beta · relay-beta.proxenos.systems</td><td><span class="badge pend">+ Pending addition</span></td><td><span class="badge notused">—</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td class="name">home · relay.home.lan</td><td><span class="badge inuse">In use</span></td><td><span class="badge errb">not subscribed</span></td></tr>
+<tr><td><input type="checkbox"></td><td class="name">hel1 · agora.hel1.proxenos.systems</td><td><span class="badge notused">Not in use</span></td><td><span class="badge notused">—</span></td></tr>
+</tbody></table>
+<div class="slot2"><div class="row"><b>2 changes not saved</b> <span class="muted">· Start using beta <span class="undo">Undo</span> · Stop using fsn1 <span class="undo">Undo</span></span></div>
+<div class="row"><button class="btn small primary">Save and restart now</button><button class="btn small">Save, restart later</button><button class="btn small">Discard changes</button></div>
+<div class="row cost">Restarting ends every running sandbox and terminal on this seat. Running now: 2 sandboxes, 1 terminal.</div></div>
+<h3 class="sc">A later visit: relay changes pending</h3>
+<div class="slot2"><div class="row"><span class="badge pend">Relay changes pending</span> <span class="muted">2 saved changes take effect at the next restart</span> <button class="btn small primary">Restart now</button> <span class="undo">Undo saved changes</span></div><div class="row cost">Any restart applies these (a reboot too). The Fleet nav item shows a dot<span class="navdot"></span> meanwhile.</div></div>
+<p class="k">Flow: tick/untick → <b>Save and restart now</b> (one confirm if sandboxes run) — 2 clicks; or Save, restart later → Restart now later. The "Named selection" radio goes away: all ticked = the key stays absent.</p>
+</div><div class="notes"><b>Pro:</b> fewest clicks; the cost sits where you click; Undo before and after saving; the reminder survives closing the app. <b>Con:</b> the draft and the nav dot need state lifted out of the pane (it unmounts on navigation today); a quit prompt needs a Tauri close hook; the live counts need a sandbox read; unsaved and saved pending rows look alike except for the summary.</div></div>
+
+<!-- OPTION 3 -->
+<div class="col"><div class="label">OPTION 3 — truth-first: Saved and Running shown beside Status; every edge case named</div><div class="frame">
+<h3 class="sc">After Save</h3>
+<table class="rel" style="font-size:12px"><thead><tr><th>Use</th><th>Relay</th><th>Authorized</th><th>Saved</th><th>Running</th><th>Status</th><th>Health</th></tr></thead><tbody>
+<tr><td><input type="checkbox"></td><td class="name">fsn1</td><td>Yes</td><td>No</td><td>Yes</td><td><span class="badge pend">− Pending removal</span></td><td><span class="muted">no errors</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td class="name">beta</td><td>Yes</td><td>Yes</td><td>No</td><td><span class="badge pend">+ Pending addition</span></td><td>—</td></tr>
+<tr><td><input type="checkbox" checked></td><td class="name">home</td><td>Yes</td><td>Yes</td><td>Yes</td><td><span class="badge inuse">In use</span></td><td><span class="badge errb">not subscribed</span></td></tr>
+<tr><td><input type="checkbox"></td><td class="name">hel1</td><td>Yes</td><td>No</td><td>No</td><td><span class="badge notused">Not in use</span></td><td>—</td></tr>
+<tr><td><button class="btn small">Remove</button></td><td class="name">old-eu</td><td>No</td><td>Yes</td><td>No</td><td><span class="badge pend">Not authorized</span></td><td>—</td></tr>
+</tbody></table>
+<div class="slot2"><div class="row"><span class="badge pend">2 changes wait for a restart</span> <span class="muted">· starts using beta · stops using hel1</span></div>
+<div class="row"><button class="btn small">Undo saved changes</button><button class="btn small primary">Restart Proxenos…</button></div>
+<div class="row cost">Restarting ends every running sandbox and terminal on this seat (right now: 2 sandboxes, 1 terminal).</div></div>
+<p class="k">Extra Status values: <span class="badge pend">Not authorized</span> (a name the fleet dropped — a restart changes nothing), <span class="badge notused">Waiting for relay list</span> (the bootstrap window), <span class="badge pend">Pending restart</span> (a seat that started with no relays). Flow: as option 1 (Save, then Restart), plus Undo.</p>
+</div><div class="notes"><b>Pro:</b> every badge can be checked against the two cells beside it; the edge cases are named instead of folded into one "staged" flag. <b>Con:</b> seven columns is dense; Saved and Running repeat what Status says; both pending badges are yellow.</div></div>
+
+</div>
+
+<section class="item" style="margin-top:24px"><h2>Recommended blend</h2>
+<p class="q">Option 2's flow (Save and restart now / later; the changes summary with Undo; the "Relay changes pending" reminder) · option 1's four columns (Use · Relay · Status · Health) · option 3's three edge-case badges folded into Status · the verbs "Pending addition / Pending removal" · yellow for both · the live counts only if the builder finds the sandbox read cheap.</p></section>
+</div></body></html>

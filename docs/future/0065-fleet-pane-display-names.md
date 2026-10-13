@@ -29,6 +29,10 @@
 > this doctrine; a future naming layer resolves name→uuid on the dialing
 > seat BEFORE the dial, so neither `proxenos/agent/1` nor any grant ever
 > carries a name.
+> The UX PRD (docs/prds/release-readiness/ux.md, D7, 2026-10-12)
+> owns the app-local label map: rendered beside the uuid in the Fleet peers
+> table, never instead of it, never in the ceremony compose preview; the T4
+> "panes" build lands it.
 > **Trigger:** demand for fleet-consistent names across seats (the
 > alias file and the app map are both per-box), or a third consumer
 > surface appearing.

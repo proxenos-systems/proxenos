@@ -9,6 +9,12 @@
 > extend the brand mark into a functional identity rendering. Natural vehicles:
 > an app Fleet-pane increment for the seat half, the next phone increment for
 > the ceremony half; the derivation vectors cut with whichever lands first.
+> **Trigger:** a deeper branding pass after the public release (ruled
+> 2026-10-12 in the UX PRD, docs/prds/release-readiness/ux.md, W-C): neither
+> the T4 build nor T3 pass 2 cuts the label or the vectors. The T4 "panes"
+> build renders the key-binding words and a `rotation pending` badge on the
+> Fleet pane's "This seat" (derived from the status read); the seam, its
+> domain label and its vectors wait for that pass.
 
 The Proxenos mark is already a symbolon — `app/src/lib/Symbolon.svelte`, a
 split token whose halves key together, with a STATIC tooth pattern at the

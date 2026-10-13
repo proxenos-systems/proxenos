@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>T4 panes set — D5 Grants · D6 Recipes · D7 Fleet · D8 Onboarding · D9 Settings · D10 Routing · D11–D13</title>
+<!-- app/src/app.css inlined at e0aaeea6 -->
+<style>
+/* SPDX-License-Identifier: AGPL-3.0-only
+   Copyright 2026 Proxenos Systems PBC */
+
+:root {
+  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. */
+  --brand: #007ba7;
+  --brand-dim: #4a7c91;
+  --bg: #ffffff;
+  --bg-sidebar: #f4f6f8;
+  --fg: #1c2730;
+  --fg-muted: #5d6b76;
+  --border: #dde3e8;
+  --ok: #2e7d32;
+  --warn: #9a6700;
+  --err: #b3261e;
+
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  /* The webview IS the window chrome; never scroll the shell itself. */
+  overflow: hidden;
+}
+
+#app {
+  height: 100vh;
+}
+
+/* ---- Shared pane primitives (used by every pane component; pane
+   layout stays component-scoped). ---- */
+
+.pane h1 {
+  font-size: 19px;
+  margin: 0 0 16px;
+}
+
+.pane h2 {
+  font-size: 15px;
+  margin: 26px 0 10px;
+}
+
+.btn {
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+table.data {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 5px 14px 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+table.data th {
+  color: var(--fg-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+/* Status badges: the class name carries the append-only wire
+   discriminant; unknown discriminants fall back to the neutral base
+   (forward-compatible by construction). */
+.badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.reachable,
+.badge.resident {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.unreachable {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.badge.evictable {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.paged_out {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.not_served {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.decided {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.no_eligible {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Mesh peer presence (byzantion/6.2): `gone` deliberately stays the
+   neutral base — a powered-off peer is an ordinary state; the Reason
+   column carries the story. */
+.badge.up {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.degraded {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Grant plane (gortyn/1.1). `off` and the four grant classes stay the
+   neutral base: a disarmed plane is the DEFAULT posture, not a warning,
+   and a class name is an identity rather than a status. An unknown
+   posture or class therefore renders exactly like a known-but-neutral
+   one, which is the intended fallback for an append-only vocabulary. */
+.badge.audit {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.on {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+/* A grant record's window, and the states that make one inert. */
+.badge.in_window {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.scheduled {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.expired,
+.badge.stale {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+/* Faults, in ascending order of "someone must look at this": a binding
+   this build cannot read, one that will never be honoured, and one the
+   response contradicted itself about. */
+.badge.unsupported,
+.badge.no_codec,
+.badge.hil {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.over-ceiling,
+.badge.malformed,
+.badge.inconsistent,
+.badge.impossible {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px;
+}
+
+.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--fg-muted);
+}
+
+.error {
+  color: var(--err);
+  max-width: 640px;
+}
+
+</style>
+<!-- mockup scaffolding (mock.css) -->
+<style>
+/* Mockup scaffolding: the pane primitives the real panes define
+   component-scoped (copied shapes, not the code) + a DRAFT dark token set
+   (D3, not ruled). app.css is the real file, linked unchanged. */
+.dark {
+  --brand: #3aa3cc; --brand-dim: #6f9fb3; --bg: #121a20; --bg-sidebar: #1a242c;
+  --fg: #e6ecf0; --fg-muted: #9aa8b3; --border: #2b3842;
+  --ok: #6fcf7a; --warn: #e0b25a; --err: #ef7a74;
+  color: var(--fg); background: var(--bg);
+}
+body { overflow: auto !important; background: var(--bg); color: var(--fg); }
+.page { padding: 20px 28px; max-width: 1400px; }
+.toolbar { position: sticky; top: 0; z-index: 50; display:flex; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.toolbar .tag { font-size: 12px; color: var(--fg-muted); }
+section.item { margin: 0 0 40px; }
+section.item > h2 { font-size: 17px; margin: 0 0 4px; }
+section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 22px; align-items: start; }
+.col { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.col > .label { padding: 6px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg-muted); }
+.col > .label.rec { color: var(--ok); }
+.col > .frame { padding: 16px 18px; background: var(--bg); }
+.col > .notes { padding: 10px 14px 12px; border-top: 1px dashed var(--border); font-size: 12.5px; color: var(--fg-muted); }
+.notes b { color: var(--fg); }
+.notes ul { margin: 4px 0 0; padding-left: 18px; }
+/* pane primitives */
+.pane h1 { font-size: 19px; margin: 0 0 12px; }
+.pane h2 { font-size: 15px; margin: 18px 0 8px; }
+.hint { color: var(--fg-muted); max-width: 640px; margin: 0 0 12px; }
+.hint.tight { margin: 0 0 8px; font-size: 13px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.facts dt { color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.facts dd { margin: 0; }
+.note { color: var(--fg-muted); font-size: 13px; }
+.warn { color: var(--warn); }
+.ok-line { color: var(--ok); }
+.editor { border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; background: var(--bg); }
+.editor h3 { margin: 0 0 10px; font-size: 15px; }
+.editor h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); }
+.editor label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fg-muted); }
+.editor input, .editor select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.row-line { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.grow { flex: 1; }
+.btn.small { padding: 3px 10px; font-size: 12px; }
+.btn.danger { border-color: var(--err); color: var(--err); }
+.actions { margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
+.save-note { font-size: 12px; color: var(--fg-muted); margin-left: auto; text-align: right; max-width: 300px; }
+.optional { color: var(--fg-muted); font-weight: 400; }
+.mount-pick { display:flex; flex-direction:column; gap:4px; margin: 8px 0; }
+.mount-label { font-size: 12px; font-weight: 600; }
+.pick-row { display:flex; gap: 8px; align-items:center; }
+.picked { flex: 1; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; }
+.term { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: #1c2730; color: #e6ecf0; padding: 10px 12px; border-radius: 6px; white-space: pre; overflow: auto; margin: 10px 0 0; }
+.badge.staged { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.pending { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.verified { background: rgba(46,125,50,.12); color: var(--ok); }
+.badge.none { opacity: .7; }
+.words { font-family: ui-monospace, Menlo, monospace; font-size: 13px; letter-spacing: .02em; }
+.fp { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--fg-muted); }
+.key-row td { vertical-align: top; }
+.key-row.uncovered { color: var(--fg-muted); }
+.symb { vertical-align: middle; margin-right: 6px; }
+.staged-slot { display:flex; gap: 10px; align-items:center; margin: 10px 0; min-height: 28px; }
+table.data td, table.data th { font-size: 13px; }
+.relays td:first-child { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+.new { outline: 2px dashed var(--brand); outline-offset: 3px; border-radius: 4px; }
+.legend { font-size: 11.5px; color: var(--fg-muted); margin-top: 4px; }
+.legend .new { padding: 0 4px; }
+
+</style>
+<style>
+  .info { display:inline-flex; vertical-align: middle; margin-left: 4px; color: var(--fg-muted); cursor: help; }
+  .info svg { width: 13px; height: 13px; }
+  table.matrix { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+  table.matrix th, table.matrix td { border: 1px solid var(--border); padding: 6px 9px; vertical-align: middle; text-align: left; white-space: nowrap; }
+  table.matrix td:first-child { white-space: normal; }
+  table.matrix th { background: var(--bg-sidebar); color: var(--fg-muted); font-size: 12px; }
+  table.matrix td.refuse { color: var(--err); } table.matrix td.serve { color: var(--ok); } table.matrix td.audit { color: var(--brand); }
+  .card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+  .card h3 { margin: 0 0 6px; font-size: 13px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11.5px; border: 1px solid var(--border); color: var(--fg-muted); }
+  .chip.tier { border-color: var(--brand); color: var(--brand); }
+  .chip.outside { background: rgba(154,103,0,.12); color: var(--warn); border: none; }
+  .chip.ingroup { background: var(--bg-sidebar); border: none; }
+  .wbadge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: rgba(154,103,0,.12); color: var(--warn); }
+  .wbadge svg { width: 12px; height: 12px; }
+  .slot { display: grid; grid-template-columns: 110px 24px 1fr; gap: 6px 8px; align-items: center; margin: 8px 0; font-size: 13px; }
+  .slot .guest { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .slot .host { border: 1px dashed var(--border); border-radius: 6px; padding: 4px 8px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .slot .host.empty { color: var(--fg-muted); font-style: italic; }
+  .bars { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+  .eg { border: 1px solid var(--border); border-radius: 6px; padding: 5px 9px; font-size: 12px; min-width: 120px; }
+  .eg .bar { height: 5px; background: var(--bg-sidebar); border-radius: 3px; margin-top: 4px; overflow: hidden; }
+  .eg .bar i { display: block; height: 100%; background: var(--brand); }
+  .eg.full { background: rgba(0,123,167,.12); }
+  .host-row { display: flex; gap: 8px; align-items: center; margin: 4px 0; font-size: 13px; }
+  .host-row .mono { width: 240px; flex: none; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; }
+  .host-row .where { font-size: 11.5px; color: var(--fg-muted); width: 150px; flex: none; }
+  .wslot { width: 22px; flex: none; display: inline-flex; justify-content: center; }
+  .rail { display: flex; flex-direction: column; gap: 0; }
+  .rail .st { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; min-height: 46px; }
+  .rail .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--fg-muted); margin-top: 2px; }
+  .rail .dot.done { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .rail .dot.now { border-color: var(--brand); color: var(--brand); font-weight: 700; }
+  .rail .line { border-left: 2px solid var(--border); margin-left: 8px; height: 22px; }
+  .rail .t { font-size: 13px; } .rail .t b { display: block; }
+  .switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+  .switch i { width: 34px; height: 20px; border-radius: 10px; background: var(--border); position: relative; display: inline-block; }
+  .switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+  .switch.on i { background: var(--ok); } .switch.on i::after { left: 16px; }
+  .funnel { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; align-items: stretch; }
+  .stage { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; }
+  .stage h5 { margin: 0 0 4px; font-size: 12px; color: var(--fg-muted); }
+  .stage .n { font-size: 20px; font-weight: 600; }
+  .stage ul { margin: 4px 0 0; padding-left: 16px; }
+  .stage.out { color: var(--fg-muted); }
+  .peer { display: flex; gap: 8px; align-items: center; font-size: 13px; margin: 4px 0; }
+  .label-edit { border: 1px dashed var(--brand); border-radius: 4px; padding: 0 6px; color: var(--fg); }
+  .pencil { color: var(--fg-muted); font-size: 12px; cursor: pointer; }
+</style>
+<script>
+  function setTheme(d){document.documentElement.classList.toggle('dark',d);document.getElementById('tbtn').textContent=d?'Switch to light':'Switch to dark';}
+  addEventListener('DOMContentLoaded',()=>{setTheme(location.search.includes('dark'));});
+</script>
+</head><body><div class="page">
+<div class="toolbar"><strong>T4 panes set — D5 · D6 · D7 · D8 · D9 · D10 · D11–D13</strong>
+<button id="tbtn" class="btn small" onclick="setTheme(!document.documentElement.classList.contains('dark'))">Switch to dark</button>
+<span class="tag">Real <code>app.css</code>; dark = D3 draft. Dashed outline = added. Claims are fixed; words are yours.</span></div>
+
+<!-- ============================ D5 ============================ -->
+<section class="item" id="d5">
+<h2>D5 · Grants — the 109-word enforcement string → a matrix; the inert badge</h2>
+<p class="q">Source: <code>GrantsPane.svelte:427</code> (always mounted; the Touch ID sentence is yours, 2026-10-05, P6-14). The matrix carries every claim in the string; a cell that drops one is a ruling. The <em>off</em> cell of the human-in-the-loop row comes from the code, not the ruled string (approval.rs: "posture off, signing is not evaluated and nothing asks"). Factor-neutral wording (2026-10-13): no factor or platform is named — Touch ID today, YubiKey (gortyn/phase-7) and Windows Hello (the phase-8 successor) all read the same.</p>
+<div class="cols">
+<div class="col"><div class="label">TODAY — one 109-word paragraph under the table</div><div class="frame"><p class="note caveat" style="font-size:12.5px">Three enforcement points are live. Inference egress: honoured only at on (audit records and serves). ssh admission on a serving seat: a stream without a covering grant is refused at off and on (audit records and admits). ssh signing: a sign without a covering grant is refused at on, and a peer seat's forwarded sign at every posture (audit records and serves). The set read back here is what those seats enforce. Touch ID allowances (macOS): at on, a sign only an allowance covers asks for Touch ID on this Mac; at audit it proceeds without asking, is logged, and still spends a use of a finite allowance.</p></div></div>
+<div class="col"><div class="label rec">DRAFT — enforcement point × posture, read positively: what a covering grant IS at each posture (this seat's column highlighted in the app)</div><div class="frame">
+<table class="matrix new"><thead><tr><th>A covering grant is …</th><th><span class="badge">off</span></th><th><span class="badge audit">audit</span></th><th><span class="badge on">on</span></th></tr></thead><tbody>
+<tr><td><b>Inference egress</b></td><td><span class="badge">allowed</span></td><td><span class="badge audit">logged only</span></td><td><span class="badge on">required</span></td></tr>
+<tr><td><b>ssh admission</b> <span class="info" role="img" aria-label="Only on a seat that serves ssh: serving is the opt-in, the grant is the gate." title="Only on a seat that serves ssh: serving is the opt-in, the grant is the gate."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></td><td><span class="badge on">required</span></td><td><span class="badge audit">logged only</span></td><td><span class="badge on">required</span></td></tr>
+<tr><td><b>ssh signing</b>, this seat's key</td><td><span class="badge">allowed</span></td><td><span class="badge audit">logged only</span></td><td><span class="badge on">required</span></td></tr>
+<tr><td><b>ssh signing</b>, forwarded from a peer seat</td><td><span class="badge on">required</span></td><td><span class="badge on">required</span></td><td><span class="badge on">required</span></td></tr>
+<tr><td><b>Human in the loop</b> <span class="info" role="img" aria-label="A record that asks a person before it authorizes: an allowance with a finite number of uses." title="A record that asks a person before it authorizes: an allowance with a finite number of uses."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></td><td><span class="badge">no ask</span> <span class="info" role="img" aria-label="At off, signing is not evaluated: nothing asks, nothing is logged, no use is spent." title="At off, signing is not evaluated: nothing asks, nothing is logged, no use is spent."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></td><td><span class="badge audit">logged, no ask</span> <span class="info" role="img" aria-label="The sign proceeds without asking anyone; it is logged, and it still spends one of the allowance's uses." title="The sign proceeds without asking anyone; it is logged, and it still spends one of the allowance's uses."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></td><td><span class="badge on">ask</span> <span class="info" role="img" aria-label="The person at this seat is asked to approve, with whatever factor this seat has enrolled. If none is enrolled, the sign is refused." title="The person at this seat is asked to approve, with whatever factor this seat has enrolled. If none is enrolled, the sign is refused."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></td></tr>
+</tbody></table>
+<p class="note" style="margin-top:6px"><span class="badge">allowed</span> goes through; the grant plays no part · <span class="badge audit">logged only</span> checked and recorded, never blocks · <span class="badge on">required</span> no grant, no service.</p>
+<p class="note" style="margin-top:8px">The set read back here is what those seats enforce. <span class="muted">(kept as the one line under the matrix)</span></p>
+</div><div class="notes">Pro: twelve facts in twelve cells, no inversion to do; the cell colours are the posture badges' own (off neutral, audit blue, on green), so "required" in the off column reads as "this point enforces even when the plane is off". Con: "logged only" needs the legend line once; the forwarded-sign row is uniform and could be a footnote instead.</div></div>
+</div>
+<h3 style="font-size:14px;margin:18px 0 6px">The inert badge (today's text is stale since gortyn/phase-6)</h3>
+<div class="cols">
+<div class="col"><div class="label">TODAY</div><div class="frame"><div class="card"><h3><span class="mono">g_7c1e4b-2d90-4a8f-b3e1-5c6d7e8f9a0b</span> <span class="muted">ssh-sign allowance</span> <span class="badge hil">needs a person — inert</span></h3><p class="warn" style="font-size:12.5px;margin:0">These constraints are what the signer wrote, but this record cannot authorize anything as it stands: it requires a live human approval and this build has no channel for one.</p></div>
+<p class="note">On a Mac at <em>on</em> with Touch ID enrolled this is false: the record authorizes after a prompt (ADR 0034).</p></div></div>
+<div class="col"><div class="label rec">OPTION (a) — RULED 2026-10-13: "human in the loop" + the matrix word for this seat's posture; the sentence lives in the (i)</div><div class="frame">
+<div class="card new"><h3><span class="mono">g_7c1e4b-2d90-4a8f-b3e1-5c6d7e8f9a0b</span> <span class="muted">ssh-sign allowance</span> <span class="badge hil">human in the loop</span> <span class="badge on">ask</span> <span class="info" role="img" aria-label="At on, a sign this record covers asks the person at this seat to approve, with whatever factor this seat has enrolled; if none is enrolled the sign is refused. This pane does not read which factor, if any, is enrolled here." title="At on, a sign this record covers asks the person at this seat to approve, with whatever factor this seat has enrolled; if none is enrolled the sign is refused. This pane does not read which factor, if any, is enrolled here."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h3></div>
+<div class="card new"><h3><span class="mono">g_7c1e4b-2d90-4a8f-b3e1-5c6d7e8f9a0b</span> <span class="muted">ssh-sign allowance</span> <span class="badge hil">human in the loop</span> <span class="badge audit">logged, no ask</span> <span class="info" role="img" aria-label="At audit, a sign this record covers proceeds without asking anyone; it is logged, and one use of the allowance is spent." title="At audit, a sign this record covers proceeds without asking anyone; it is logged, and one use of the allowance is spent."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h3></div>
+<div class="card new"><h3><span class="mono">g_7c1e4b-2d90-4a8f-b3e1-5c6d7e8f9a0b</span> <span class="muted">ssh-sign allowance</span> <span class="badge hil">human in the loop</span> <span class="badge">no ask</span> <span class="info" role="img" aria-label="At off, signing is not evaluated: nothing asks, nothing is logged, no use is spent." title="At off, signing is not evaluated: nothing asks, nothing is logged, no use is spent."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h3></div>
+<p class="note">The three cards are the same record at the three postures; the app shows the one for this seat's posture. The same words as the matrix row.</p>
+</div><div class="notes">Pro: one vocabulary across the matrix, the cards and the Signing keys column; no platform or factor named; nothing new on the wire. Con: a seat with no factor enrolled shows `ask` until a sign is refused.</div></div>
+<div class="col"><div class="label">OPTION (b) — a factor-readiness read ("would it ask?")</div><div class="frame"><div class="card"><h3><span class="mono">g_7c1e4b-2d90-4a8f-b3e1-5c6d7e8f9a0b</span> <span class="muted">ssh-sign allowance</span> <span class="badge hil">human in the loop</span> <span class="badge in_window">factor ready — will ask</span></h3><p class="note" style="margin:0">Needs the daemon to report factor readiness on the grants read (a new field on tag 99 or a new read).</p></div></div>
+<div class="notes">Pro: the exact answer. Con: a wire addition for a display need; it was W-B's shape, which you ruled to the records half. Recorded, not recommended now.</div></div>
+</div>
+</section>
+
+<!-- ============================ D6 ============================ -->
+<section class="item" id="d6">
+<h2>D6 · Recipes — tier chips · the folder-slot diagram · the wildcard badge restyle · the outside-any-group callout (future/0236)</h2>
+<div class="cols">
+<div class="col"><div class="label">TODAY — the launch dialog's paragraphs (binding tier)</div><div class="frame"><div class="editor"><h3>Launch <span class="mono">claude-code</span></h3>
+<p class="hint tight">Pick a host folder for each mount the recipe declares. The sandbox sees them at the recipe's guest paths; nothing else on this machine is visible to it. workspace is the folder the harness works on; harness holds the harness's own home — config, caches, installed tools — and persists between launches.</p>
+<div class="mount-pick"><span class="mount-label">workspace <span class="muted">→ /workspace</span></span><div class="pick-row"><span class="mono picked">no folder chosen</span><button class="btn small">Choose…</button><button class="btn small" disabled>Clear</button></div></div>
+<div class="mount-pick"><span class="mount-label">harness <span class="muted">→ /harness</span></span><div class="pick-row"><span class="mono picked">no folder chosen</span><button class="btn small">Choose…</button><button class="btn small" disabled>Clear</button></div></div>
+</div></div></div>
+<div class="col"><div class="label rec">DRAFT — the folder-slot diagram; harness LOCKED to ~/.proxenos/&lt;recipe&gt;/harness in the app (the CLI overrides) (0141 A+, 2026-10-13)</div><div class="frame"><div class="editor new"><h3>Launch <span class="mono">claude-code</span> <span class="info" role="img" aria-label="The sandbox sees only the folder below, at /workspace. The harness's own home (tools, caches, logins) is kept by Proxenos at ~/.proxenos/claude-code/harness between launches; the CLI can launch with a different one." title="The sandbox sees only the folder below, at /workspace. The harness's own home (tools, caches, logins) is kept by Proxenos at ~/.proxenos/claude-code/harness between launches; the CLI can launch with a different one."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h3>
+<div class="slot" style="grid-template-columns: 130px 24px 1fr auto;">
+<span class="guest">/workspace <span class="info" role="img" aria-label="The folder the agent works on, shared with the sandbox at /workspace. Remembered from your last launch of this recipe; stored by the app, never in the recipe." title="The folder the agent works on, shared with the sandbox at /workspace. Remembered from your last launch of this recipe; stored by the app, never in the recipe."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></span><span class="muted">←</span><span class="host">~/code/proxenos</span><span><button class="btn small">Choose…</button> <button class="btn small">Clear</button></span>
+</div>
+<p class="note warn" style="margin:6px 0 0;min-height:18px"><span class="mono">claude-code-1</span> is running and already uses this harness folder.</p>
+<div class="actions"><button class="btn primary">Launch</button><button class="btn">Launch &amp; attach</button><button class="btn">Cancel</button></div>
+</div>
+<div class="editor new" style="margin-top:10px"><h3>Launch <span class="mono">claude-code</span> <span class="info" role="img" aria-label="On this seat the recipe runs in a Firecracker (Linux) or HCS (Windows) VM: the harness home stays inside the VM and a host folder for it is refused by the daemon. Nothing of the harness lands on this seat; its tools install at each launch (a few seconds), and logins do not persist." title="On this seat the recipe runs in a Firecracker (Linux) or HCS (Windows) VM: the harness home stays inside the VM and a host folder for it is refused by the daemon. Nothing of the harness lands on this seat; its tools install at each launch (a few seconds), and logins do not persist."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h3>
+<div class="slot" style="grid-template-columns: 130px 24px 1fr auto;"><span class="guest">/workspace <span class="info" role="img" aria-label="Optional on this tier. Choose a folder and the sandbox works on it in place; leave it unchosen and the sandbox gets its own empty folder, freed when it is destroyed." title="Optional on this tier. Choose a folder and the sandbox works on it in place; leave it unchosen and the sandbox gets its own empty folder, freed when it is destroyed."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></span><span class="muted">←</span><span class="host empty">no folder chosen</span><span><button class="btn small">Choose…</button> <button class="btn small" disabled>Clear</button></span></div>
+<div class="actions"><button class="btn primary">Launch</button><button class="btn">Launch &amp; attach</button><button class="btn">Cancel</button></div></div>
+</div><div class="notes">Pro: one picker in practice (the workspace); the harness home has a known place and persists; the (i) says what happens; no daemon change (the app core creates the folder; ~/.proxenos is NOT the state dir, so no N12 warning). Con: a shared home between two concurrent launches is warned, not prevented (the daemon has no lock — 0141 B's territory); the convention is per user, not per seat.</div></div>
+</div>
+<h3 style="font-size:14px;margin:18px 0 6px">The wildcard badge restyle (same rule, same text, same reserved slot) and the outside-any-group callout</h3>
+<div class="cols">
+<div class="col"><div class="label">TODAY (#596)</div><div class="frame">
+<h4 style="margin:0 0 6px;font-size:12px;text-transform:uppercase;color:var(--fg-muted)">Host groups <span class="info" role="img" aria-label="Curated, measured sets of the hosts a toolchain needs. The bar counts the group's own hosts allowed below; a group shows full once those and any group it requires are all allowed. Click a group to add what is missing; click a full group to remove its hosts. The recipe saves the hosts, never the group." title="Curated, measured sets of the hosts a toolchain needs. The bar counts the group's own hosts allowed below; a group shows full once those and any group it requires are all allowed. Click a group to add what is missing; click a full group to remove its hosts. The recipe saves the hosts, never the group."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h4>
+<div class="bars"><div class="eg full">anthropic<div class="bar"><i style="width:100%"></i></div></div><div class="eg full">npm<div class="bar"><i style="width:100%"></i></div></div><div class="eg">rust<div class="bar"><i style="width:40%"></i></div></div><div class="eg">github<div class="bar"><i style="width:0"></i></div></div></div>
+<h4 style="margin:10px 0 6px;font-size:12px;text-transform:uppercase;color:var(--fg-muted)">Allowed hosts (egress) <span class="info" role="img" aria-label="Everything else is unreachable: DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. HTTPS only in v1.0." title="Everything else is unreachable: DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. HTTPS only in v1.0."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h4>
+<div class="host-row"><span class="mono">api.anthropic.com</span><span class="where">HTTPS · 443</span><span class="wslot"></span><button class="btn small">Remove</button></div>
+<div class="host-row"><span class="mono">registry.npmjs.org</span><span class="where">HTTPS · 443</span><span class="wslot"></span><button class="btn small">Remove</button></div>
+<div class="host-row"><span class="mono">mcp.exa.ai</span><span class="where">HTTPS · 443</span><span class="wslot"></span><button class="btn small">Remove</button></div>
+<div class="host-row"><span class="mono">*.example.com</span><span class="where">HTTPS · 443 · subdomains</span><button class="btn small">⚠ wildcard</button><button class="btn small">Remove</button></div>
+
+</div></div>
+<div class="col"><div class="label">OPTION (a) — a per-row tag only</div><div class="frame"><h4 style="margin:0 0 6px;font-size:12px;text-transform:uppercase;color:var(--fg-muted)">Host groups <span class="info" role="img" aria-label="Curated, measured sets of the hosts a toolchain needs. The bar counts the group's own hosts allowed below; a group shows full once those and any group it requires are all allowed. Click a group to add what is missing; click a full group to remove its hosts. The recipe saves the hosts, never the group." title="Curated, measured sets of the hosts a toolchain needs. The bar counts the group's own hosts allowed below; a group shows full once those and any group it requires are all allowed. Click a group to add what is missing; click a full group to remove its hosts. The recipe saves the hosts, never the group."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h4>
+<div class="bars"><div class="eg full">anthropic<div class="bar"><i style="width:100%"></i></div></div><div class="eg full">npm<div class="bar"><i style="width:100%"></i></div></div><div class="eg">rust<div class="bar"><i style="width:40%"></i></div></div><div class="eg">github<div class="bar"><i style="width:0"></i></div></div></div><h4 style="margin:10px 0 6px;font-size:12px;text-transform:uppercase;color:var(--fg-muted)">Allowed hosts (egress) <span class="info" role="img" aria-label="Everything else is unreachable: DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. HTTPS only in v1.0." title="Everything else is unreachable: DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. HTTPS only in v1.0."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h4><div class="host-row"><span class="mono">api.anthropic.com</span><span class="where"><span class="chip ingroup">anthropic</span></span><span class="wslot"></span><button class="btn small">Remove</button></div><div class="host-row"><span class="mono">registry.npmjs.org</span><span class="where"><span class="chip ingroup">npm</span></span><span class="wslot"></span><button class="btn small">Remove</button></div><div class="host-row new"><span class="mono">mcp.exa.ai</span><span class="where"><span class="chip outside">not in any group</span></span><span class="wslot"></span><button class="btn small">Remove</button></div><div class="host-row new"><span class="mono">*.example.com</span><span class="where"><span class="chip outside">not in any group</span></span><span class="wslot"><button class="wbadge" style="padding:1px 4px" aria-label="Wildcard warning: `*.example.com` admits every name under example.com, including hosts this recipe was never meant to reach, and anything served there can carry data into or out of the sandbox. Proxenos still allows it. To narrow it, replace the row with the exact hosts the harness uses, or pick an egress group in the app's recipe editor. For a seeded recipe, remove it and register it again to get the current default." title="`*.example.com` admits every name under example.com, including hosts this recipe was never meant to reach, and anything served there can carry data into or out of the sandbox. Proxenos still allows it. To narrow it, replace the row with the exact hosts the harness uses, or pick an egress group in the app's recipe editor. For a seeded recipe, remove it and register it again to get the current default."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 2 L14.5 13.5 H1.5 Z"/><path d="M8 6.5 V9.5 M8 11.5 V11.6"/></svg></button></span><button class="btn small">Remove</button></div></div><div class="notes">Pro: the fact sits on the row it is about; no new line. Con: with twenty rows the unvetted ones are easy to miss.</div></div>
+<div class="col"><div class="label">OPTION (b) — a summary line under the bars only</div><div class="frame"><h4 style="margin:0 0 6px;font-size:12px;text-transform:uppercase;color:var(--fg-muted)">Host groups <span class="info" role="img" aria-label="Curated, measured sets of the hosts a toolchain needs. The bar counts the group's own hosts allowed below; a group shows full once those and any group it requires are all allowed. Click a group to add what is missing; click a full group to remove its hosts. The recipe saves the hosts, never the group." title="Curated, measured sets of the hosts a toolchain needs. The bar counts the group's own hosts allowed below; a group shows full once those and any group it requires are all allowed. Click a group to add what is missing; click a full group to remove its hosts. The recipe saves the hosts, never the group."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h4>
+<div class="bars"><div class="eg full">anthropic<div class="bar"><i style="width:100%"></i></div></div><div class="eg full">npm<div class="bar"><i style="width:100%"></i></div></div><div class="eg">rust<div class="bar"><i style="width:40%"></i></div></div><div class="eg">github<div class="bar"><i style="width:0"></i></div></div></div><p class="note new" style="margin:4px 0 8px"><span class="warn">2 hosts below are in no provided group</span> <span class="info" role="img" aria-label="Nobody has vetted these hosts: the group bars above do not cover them. Prefer a host group where one exists." title="Nobody has vetted these hosts: the group bars above do not cover them. Prefer a host group where one exists."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></p><h4 style="margin:10px 0 6px;font-size:12px;text-transform:uppercase;color:var(--fg-muted)">Allowed hosts (egress) <span class="info" role="img" aria-label="Everything else is unreachable: DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. HTTPS only in v1.0." title="Everything else is unreachable: DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. HTTPS only in v1.0."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h4><div class="host-row"><span class="mono">api.anthropic.com</span><span class="where"><span class="chip ingroup">HTTPS · 443</span></span><span class="wslot"></span><button class="btn small">Remove</button></div><div class="host-row"><span class="mono">registry.npmjs.org</span><span class="where"><span class="chip ingroup">HTTPS · 443</span></span><span class="wslot"></span><button class="btn small">Remove</button></div><div class="host-row"><span class="mono">mcp.exa.ai</span><span class="where"><span class="chip ingroup">HTTPS · 443</span></span><span class="wslot"></span><button class="btn small">Remove</button></div><div class="host-row"><span class="mono">*.example.com</span><span class="where"><span class="chip ingroup">HTTPS · 443</span></span><span class="wslot"><button class="wbadge" style="padding:1px 4px" aria-label="Wildcard warning: `*.example.com` admits every name under example.com, including hosts this recipe was never meant to reach, and anything served there can carry data into or out of the sandbox. Proxenos still allows it. To narrow it, replace the row with the exact hosts the harness uses, or pick an egress group in the app's recipe editor. For a seeded recipe, remove it and register it again to get the current default." title="`*.example.com` admits every name under example.com, including hosts this recipe was never meant to reach, and anything served there can carry data into or out of the sandbox. Proxenos still allows it. To narrow it, replace the row with the exact hosts the harness uses, or pick an egress group in the app's recipe editor. For a seeded recipe, remove it and register it again to get the current default."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 2 L14.5 13.5 H1.5 Z"/><path d="M8 6.5 V9.5 M8 11.5 V11.6"/></svg></button></span><button class="btn small">Remove</button></div></div><div class="notes">Pro: one glance, one line, reserved height. Con: "which ones" takes a scan of the list; the line must stay truthful as rows change.</div></div>
+<div class="col"><div class="label rec">OPTION (c) — BOTH (recommended)</div><div class="frame">
+<h4 style="margin:0 0 6px;font-size:12px;text-transform:uppercase;color:var(--fg-muted)">Host groups <span class="info" role="img" aria-label="Curated, measured sets of the hosts a toolchain needs. The bar counts the group's own hosts allowed below; a group shows full once those and any group it requires are all allowed. Click a group to add what is missing; click a full group to remove its hosts. The recipe saves the hosts, never the group." title="Curated, measured sets of the hosts a toolchain needs. The bar counts the group's own hosts allowed below; a group shows full once those and any group it requires are all allowed. Click a group to add what is missing; click a full group to remove its hosts. The recipe saves the hosts, never the group."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h4>
+<div class="bars"><div class="eg full">anthropic<div class="bar"><i style="width:100%"></i></div></div><div class="eg full">npm<div class="bar"><i style="width:100%"></i></div></div><div class="eg">rust<div class="bar"><i style="width:40%"></i></div></div><div class="eg">github<div class="bar"><i style="width:0"></i></div></div></div>
+<p class="note new" style="margin:4px 0 8px"><span class="warn">2 hosts below are in no provided group</span> <span class="info" role="img" aria-label="Nobody has vetted these hosts: the group bars above do not cover them. Prefer a host group where one exists." title="Nobody has vetted these hosts: the group bars above do not cover them. Prefer a host group where one exists."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></p>
+<h4 style="margin:10px 0 6px;font-size:12px;text-transform:uppercase;color:var(--fg-muted)">Allowed hosts (egress) <span class="info" role="img" aria-label="Everything else is unreachable: DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. HTTPS only in v1.0." title="Everything else is unreachable: DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. HTTPS only in v1.0."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg></span></h4>
+<div class="host-row"><span class="mono">api.anthropic.com</span><span class="where"><span class="chip ingroup">anthropic</span></span><span class="wslot"></span><button class="btn small">Remove</button></div>
+<div class="host-row"><span class="mono">registry.npmjs.org</span><span class="where"><span class="chip ingroup">npm</span></span><span class="wslot"></span><button class="btn small">Remove</button></div>
+<div class="host-row new"><span class="mono">mcp.exa.ai</span><span class="where"><span class="chip outside">not in any group</span></span><span class="wslot"></span><button class="btn small">Remove</button></div>
+<div class="host-row new"><span class="mono">*.example.com</span><span class="where"><span class="chip outside">not in any group</span></span><span class="wslot"><button class="wbadge" style="padding:1px 4px" aria-label="Wildcard warning: `*.example.com` admits every name under example.com, including hosts this recipe was never meant to reach, and anything served there can carry data into or out of the sandbox. Proxenos still allows it. To narrow it, replace the row with the exact hosts the harness uses, or pick an egress group in the app's recipe editor. For a seeded recipe, remove it and register it again to get the current default." title="`*.example.com` admits every name under example.com, including hosts this recipe was never meant to reach, and anything served there can carry data into or out of the sandbox. Proxenos still allows it. To narrow it, replace the row with the exact hosts the harness uses, or pick an egress group in the app's recipe editor. For a seeded recipe, remove it and register it again to get the current default."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 2 L14.5 13.5 H1.5 Z"/><path d="M8 6.5 V9.5 M8 11.5 V11.6"/></svg></button></span><button class="btn small">Remove</button></div>
+
+</div><div class="notes">RULED (c), 2026-10-13. The "where" column names the group a covered host belongs to (today it shows the protocol every row shares). The wildcard keeps its reserved slot and the core's text; it is now a bare triangle whose hover carries the full note. Pro: the summary answers "how many", the tag answers "which". Con: two signals for one fact; the tag needs per-host group membership (the presence read returns it per group).</div></div>
+</div>
+</section>
+
+<!-- ============================ D7 ============================ -->
+<section class="item" id="d7">
+<h2>D7 · Fleet — 0065 display names · rotation_pending (the symbolon is a later branding pass)</h2>
+<div class="cols">
+<div class="col"><div class="label">TODAY — a peer row</div><div class="frame"><div class="peer"><span class="mono">9c4e1f2a-7b3d-4c21-8e5f-0a1b2c3d4e5f</span> <span class="muted">u_odin</span> <span class="badge">inference</span> <span class="badge up">up</span></div></div></div>
+<div class="col"><div class="label rec">DRAFT — an app-local label beside the uuid (never on the wire, never in the compose preview)</div><div class="frame">
+<div class="peer new"><span class="label-edit">odin-dev</span> <span class="pencil">✎</span> <span class="mono" style="font-size:12px">9c4e1f2a-7b3d-…-4e5f</span> <span class="muted">u_odin</span> <span class="badge">inference</span> <span class="badge up">up</span></div>
+<div class="peer new"><span class="muted" style="font-style:italic">no label</span> <span class="pencil">✎</span> <span class="mono" style="font-size:12px">2a8f…-91c3</span> <span class="muted">u_frigg</span> <span class="badge">gone</span></div>
+
+</div><div class="notes">Labels live in the app's own store (a device_uuid → label map), render beside the uuid never instead of it, and never reach the ceremony compose preview (uuid-only). The full uuid stays one click away. "This seat" gains the key-binding words + a rotation-pending badge (W-C). Questions: label first (as mocked) or uuid first? Store: the Tauri app-data dir (JSON) vs localStorage?</div></div>
+</div>
+</section>
+
+<!-- ============================ D8 ============================ -->
+<section class="item" id="d8">
+<h2>D8 · Onboarding — a progress rail (five sections today)</h2>
+<div class="cols">
+<div class="col"><div class="label">TODAY</div><div class="frame"><p class="note">Five stacked sections with h2s: "How Proxenos works alongside your engine" (a 95-word paragraph) · "Connect to your node" · "Register a local engine" · "Add a hosted provider (optional)" · "You're ready". Done states are ✓ lines inside each section.</p></div></div>
+<div class="col"><div class="label rec">DRAFT — a rail with states; step 1 folds into Learn more</div><div class="frame"><div class="rail new">
+<div class="st"><span class="dot done">✓</span><span class="t"><b>Connect to the daemon</b><span class="muted">Connected to proxd 0.29.0</span></span></div><div class="line"></div>
+<div class="st"><span class="dot now">2</span><span class="t"><b>Register a local engine</b><span class="muted">oMLX found at 127.0.0.1:8000 — Register</span></span></div><div class="line"></div>
+<div class="st"><span class="dot">3</span><span class="t"><b>Add a hosted provider</b> <span class="muted">(optional)</span></span></div><div class="line"></div>
+<div class="st"><span class="dot">4</span><span class="t"><b>You're ready</b><span class="muted">Launch a recipe from Sandbox Recipes</span></span></div>
+</div></div>
+<div class="notes">"How Proxenos works alongside your engine" becomes the pane's About-sheet body (every claim kept). Question: 4 steps with the explainer folded (as mocked) or 5 with it as step 1?</div></div>
+</div>
+</section>
+
+<!-- ============================ D9 ============================ -->
+<section class="item" id="d9">
+<h2>D9 · Settings — toggle glyphs (F2 owns the behaviour)</h2>
+<div class="cols">
+<div class="col"><div class="label">TODAY</div><div class="frame"><label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" checked> Start the daemon at login</label><p class="note">On — the daemon is running now.</p><label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox"> Serve the local inference endpoint</label></div></div>
+<div class="col"><div class="label rec">DRAFT — switches with the state word; the daemon dot beside the login switch</div><div class="frame">
+<div class="switch on new"><i></i> Start the daemon at login <span class="muted">· running now</span></div><br><br>
+<div class="switch new"><i></i> Local inference endpoint <span class="muted">· off</span></div>
+
+</div><div class="notes">Auto-refresh stays a select (Off · 5 s · 10 s · 30 s); Software updates: the version line + Check; About unchanged. Question: switches (as mocked) or native checkboxes with the state word? Switches are custom CSS; checkboxes are free and already accessible.</div></div>
+</div>
+</section>
+
+<!-- ============================ D10 ============================ -->
+<section class="item" id="d10">
+<h2>D10 · Routing — the candidate funnel</h2>
+<div class="cols">
+<div class="col"><div class="label">TODAY</div><div class="frame"><p class="note">A verdict line ("Resolved as alias claude-mid · scored with balanced · 3 candidates"), a legend of seven factor colours, an ordered list of candidates with stacked bars, and — only on no_eligible — a near-miss table.</p></div></div>
+<div class="col"><div class="label rec">DRAFT — three stages, always rendered: pools in → survived the hard filters → ranked</div><div class="frame"><div class="funnel new">
+<div class="stage"><h5>Pools serving this target</h5><span class="n">5</span></div>
+<div class="stage"><h5>Survived the hard filters</h5><span class="n">3</span><ul class="out" style="color:var(--fg-muted)"><li>mac-dev/omlx — hosted not allowed</li><li>frigg/llama — not resident</li></ul></div>
+<div class="stage"><h5>Ranked (balanced)</h5><ol style="margin:4px 0 0;padding-left:16px"><li><b>odin/vllm-fn</b> 0.812</li><li>mac-dev/omlx-qwen 0.644</li><li>relay/anthropic 0.401</li></ol></div>
+</div></div>
+<div class="notes">The factor bars stay under the ranked list; the near-misses move into stage 2 for every run. Pro: the "why not" is visible on a successful dry-run too. Con: the near-miss list needs the explain reply to carry eliminations on the decided path as well (check: it does on no_eligible; on decided it may not — a builder fact to verify, not a design question).</div></div>
+</div>
+</section>
+
+<!-- ============================ D11–D13 ============================ -->
+<section class="item" id="d11">
+<h2>D11 · 0213 — the records half (ruled W-B). D12 · subscription (Q2). D13 · 0045 (ruled with E).</h2>
+<p class="q">D11: the "Signing keys" table from the Warrant page (W-B, default column) is the design; the one open point is placement — its own section at the top of the Grants pane (above the records table) or at the bottom beside "Decoded binding constraints". D12: nothing on the desktop; the phone half is recorded as a T3/T8 question in the PRD. D13: the relay workflow (E) is the UI; the mechanism stays Open.</p>
+</section>
+</div></body></html>

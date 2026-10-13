@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>T4 Relay selection — reader-first (wording, colour, glanceability)</title>
+<!-- app/src/app.css inlined at e0aaeea6 -->
+<style>
+/* SPDX-License-Identifier: AGPL-3.0-only
+   Copyright 2026 Proxenos Systems PBC */
+
+:root {
+  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. */
+  --brand: #007ba7;
+  --brand-dim: #4a7c91;
+  --bg: #ffffff;
+  --bg-sidebar: #f4f6f8;
+  --fg: #1c2730;
+  --fg-muted: #5d6b76;
+  --border: #dde3e8;
+  --ok: #2e7d32;
+  --warn: #9a6700;
+  --err: #b3261e;
+
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  /* The webview IS the window chrome; never scroll the shell itself. */
+  overflow: hidden;
+}
+
+#app {
+  height: 100vh;
+}
+
+/* ---- Shared pane primitives (used by every pane component; pane
+   layout stays component-scoped). ---- */
+
+.pane h1 {
+  font-size: 19px;
+  margin: 0 0 16px;
+}
+
+.pane h2 {
+  font-size: 15px;
+  margin: 26px 0 10px;
+}
+
+.btn {
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+table.data {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 5px 14px 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+table.data th {
+  color: var(--fg-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+/* Status badges: the class name carries the append-only wire
+   discriminant; unknown discriminants fall back to the neutral base
+   (forward-compatible by construction). */
+.badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.reachable,
+.badge.resident {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.unreachable {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.badge.evictable {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.paged_out {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.not_served {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.decided {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.no_eligible {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Mesh peer presence (byzantion/6.2): `gone` deliberately stays the
+   neutral base — a powered-off peer is an ordinary state; the Reason
+   column carries the story. */
+.badge.up {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.degraded {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Grant plane (gortyn/1.1). `off` and the four grant classes stay the
+   neutral base: a disarmed plane is the DEFAULT posture, not a warning,
+   and a class name is an identity rather than a status. An unknown
+   posture or class therefore renders exactly like a known-but-neutral
+   one, which is the intended fallback for an append-only vocabulary. */
+.badge.audit {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.on {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+/* A grant record's window, and the states that make one inert. */
+.badge.in_window {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.scheduled {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.expired,
+.badge.stale {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+/* Faults, in ascending order of "someone must look at this": a binding
+   this build cannot read, one that will never be honoured, and one the
+   response contradicted itself about. */
+.badge.unsupported,
+.badge.no_codec,
+.badge.hil {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.over-ceiling,
+.badge.malformed,
+.badge.inconsistent,
+.badge.impossible {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px;
+}
+
+.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--fg-muted);
+}
+
+.error {
+  color: var(--err);
+  max-width: 640px;
+}
+
+</style>
+<!-- mockup scaffolding (mock.css) -->
+<style>
+/* Mockup scaffolding: the pane primitives the real panes define
+   component-scoped (copied shapes, not the code) + a DRAFT dark token set
+   (D3, not ruled). app.css is the real file, linked unchanged. */
+.dark {
+  --brand: #3aa3cc; --brand-dim: #6f9fb3; --bg: #121a20; --bg-sidebar: #1a242c;
+  --fg: #e6ecf0; --fg-muted: #9aa8b3; --border: #2b3842;
+  --ok: #6fcf7a; --warn: #e0b25a; --err: #ef7a74;
+  color: var(--fg); background: var(--bg);
+}
+body { overflow: auto !important; background: var(--bg); color: var(--fg); }
+.page { padding: 20px 28px; max-width: 1400px; }
+.toolbar { position: sticky; top: 0; z-index: 50; display:flex; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.toolbar .tag { font-size: 12px; color: var(--fg-muted); }
+section.item { margin: 0 0 40px; }
+section.item > h2 { font-size: 17px; margin: 0 0 4px; }
+section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 22px; align-items: start; }
+.col { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.col > .label { padding: 6px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg-muted); }
+.col > .label.rec { color: var(--ok); }
+.col > .frame { padding: 16px 18px; background: var(--bg); }
+.col > .notes { padding: 10px 14px 12px; border-top: 1px dashed var(--border); font-size: 12.5px; color: var(--fg-muted); }
+.notes b { color: var(--fg); }
+.notes ul { margin: 4px 0 0; padding-left: 18px; }
+/* pane primitives */
+.pane h1 { font-size: 19px; margin: 0 0 12px; }
+.pane h2 { font-size: 15px; margin: 18px 0 8px; }
+.hint { color: var(--fg-muted); max-width: 640px; margin: 0 0 12px; }
+.hint.tight { margin: 0 0 8px; font-size: 13px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.facts dt { color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.facts dd { margin: 0; }
+.note { color: var(--fg-muted); font-size: 13px; }
+.warn { color: var(--warn); }
+.ok-line { color: var(--ok); }
+.editor { border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; background: var(--bg); }
+.editor h3 { margin: 0 0 10px; font-size: 15px; }
+.editor h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); }
+.editor label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fg-muted); }
+.editor input, .editor select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.row-line { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.grow { flex: 1; }
+.btn.small { padding: 3px 10px; font-size: 12px; }
+.btn.danger { border-color: var(--err); color: var(--err); }
+.actions { margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
+.save-note { font-size: 12px; color: var(--fg-muted); margin-left: auto; text-align: right; max-width: 300px; }
+.optional { color: var(--fg-muted); font-weight: 400; }
+.mount-pick { display:flex; flex-direction:column; gap:4px; margin: 8px 0; }
+.mount-label { font-size: 12px; font-weight: 600; }
+.pick-row { display:flex; gap: 8px; align-items:center; }
+.picked { flex: 1; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; }
+.term { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: #1c2730; color: #e6ecf0; padding: 10px 12px; border-radius: 6px; white-space: pre; overflow: auto; margin: 10px 0 0; }
+.badge.staged { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.pending { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.verified { background: rgba(46,125,50,.12); color: var(--ok); }
+.badge.none { opacity: .7; }
+.words { font-family: ui-monospace, Menlo, monospace; font-size: 13px; letter-spacing: .02em; }
+.fp { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--fg-muted); }
+.key-row td { vertical-align: top; }
+.key-row.uncovered { color: var(--fg-muted); }
+.symb { vertical-align: middle; margin-right: 6px; }
+.staged-slot { display:flex; gap: 10px; align-items:center; margin: 10px 0; min-height: 28px; }
+table.data td, table.data th { font-size: 13px; }
+.relays td:first-child { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+.new { outline: 2px dashed var(--brand); outline-offset: 3px; border-radius: 4px; }
+.legend { font-size: 11.5px; color: var(--fg-muted); margin-top: 4px; }
+.legend .new { padding: 0 4px; }
+
+</style>
+<script>
+  function setTheme(d){document.documentElement.classList.toggle('dark',d);document.getElementById('tbtn').textContent=d?'Switch to light':'Switch to dark';}
+  addEventListener('DOMContentLoaded',()=>{setTheme(location.search.includes('dark'));});
+</script>
+<style>
+  /* Page-local: the proposed pane-scoped relay-status badges. Pane-derived
+     (file vs running vs effective), NOT wire discriminants -- so they live in
+     FleetPane's <style>, never app.css. The leading glyph is the non-colour
+     cue (greyscale / colour-blind / dark-theme tints that wash out). */
+  .badge.rs { min-width: 9.6em; font-weight: 600; white-space: nowrap; }
+  .badge.rs::before { display: inline-block; width: 1em; margin-right: 4px; text-align: center; font-weight: 700; }
+  .badge.rs.in-use { background: rgba(46,125,50,.12); color: var(--ok); }
+  .badge.rs.in-use::before { content: "\25CF"; }          /* filled dot */
+  .badge.rs.starts { background: rgba(154,103,0,.12); color: var(--warn); }
+  .badge.rs.starts::before { content: "+"; }
+  .badge.rs.stops { background: rgba(154,103,0,.12); color: var(--warn); }
+  .badge.rs.stops::before { content: "\2212"; }          /* minus */
+  .badge.rs.not-used { font-weight: 400; }
+  .badge.rs.not-used::before { content: "\25CB"; font-weight: 400; } /* hollow dot */
+  .badge.rs.not-connected { font-weight: 400; }
+  .badge.rs.not-connected::before { content: "\25CC"; font-weight: 400; } /* dotted circle */
+  /* The rejected alternative: removal in the error colour. */
+  .alt-red .badge.rs.stops { background: rgba(179,38,30,.10); color: var(--err); }
+  /* Existing pane-scoped badges, copied so the comparison is honest. */
+  .badge.selected { background: rgba(0,123,167,.1); color: var(--brand); }
+  .badge.effective { background: rgba(46,125,50,.12); color: var(--ok); }
+  .badge.bootstrap { background: rgba(120,120,120,.12); color: var(--fg-muted); }
+  .badge.tier { background: rgba(46,125,50,.12); color: var(--ok); }
+  .badge.entitlement { background: rgba(198,40,40,.1); color: var(--err); }
+  .badge.unauthorized, .badge.transient { background: rgba(237,108,2,.12); color: var(--warn); }
+  .badge.presence::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: currentColor; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  /* No-CLS: the Status column is fixed at the widest badge so a state flip
+     never re-flows the other columns. */
+  table.relays { table-layout: auto; }
+  table.relays th.status-col { width: 11.5em; }
+  table.relays th.health-col { width: 9em; }
+  .health-none { color: var(--fg-muted); font-size: 12.5px; }
+  .slot { display: flex; gap: 10px; align-items: center; min-height: 34px; margin: 10px 0 2px; font-size: 13px; flex-wrap: nowrap; }
+  .slot .reserve { visibility: hidden; }
+  .cost { font-size: 12.5px; color: var(--fg-muted); min-height: 1.5em; margin: 0; }
+  .frame.dark { background: var(--bg); color: var(--fg); }
+  .contrast { font-size: 11px; color: var(--fg-muted); margin-left: 4px; }
+  .strip { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+  .strip .grp { font-size: 11.5px; color: var(--fg-muted); width: 100%; margin-top: 6px; }
+  .srt { font-size: 12px; } .srt td { vertical-align: top; }
+  .illus { font-size: 11.5px; color: var(--fg-muted); font-style: italic; }
+</style>
+</head><body><div class="page">
+<div class="toolbar">
+  <strong>T4 Relay selection — reader-first (wording · colour · glanceability)</strong>
+  <button id="tbtn" class="btn small" onclick="setTheme(!document.documentElement.classList.contains('dark'))">Switch to dark</button>
+  <span class="tag">Real <code>app.css</code> tokens + badges; the dark tokens are the mock.css D3 DRAFT. Each mock is shown in BOTH themes side by side (right frame forces the draft dark set). <span class="new">Dashed outline</span> = what this design adds or rewords vs today.</span>
+</div>
+
+<!-- ============================ 1. RECOMMENDED ============================ -->
+<section class="item" id="rec">
+<h2>1 · Recommended — one Status badge per row; both pending states in the warn colour, the verb (and a + / − glyph) carries the difference</h2>
+<p class="q">Every row answers two questions a tester actually asks, in two columns: <b>Status</b> — what is this seat doing with this relay, now and after the restart? <b>Health</b> — is anything wrong with it? Exactly one Status badge per row, fixed column width, so the eye runs straight down one column. Green = working; warn = waiting on a restart (your own change, nothing broken); red is reserved for real faults in Health; grey = an ordinary state.</p>
+<div class="cols">
+<!-- light -->
+<div class="col"><div class="label rec">LIGHT — the five states in one table (+ one fault row for context)</div>
+<div class="frame"><div class="pane">
+<h2 style="margin-top:0">Relays</h2>
+<div class="slot new"><span class="badge staged">2 changes wait for a restart</span><span class="muted">Relay changes apply when this seat's daemon restarts.</span><button class="btn small">Restart daemon</button></div>
+<p class="cost new">Restarting ends every running sandbox and terminal on this seat.</p>
+<table class="data relays">
+<thead><tr><th title="your choice for this seat — Save writes it; a restart applies it">Use</th><th>Name</th><th>Region</th><th>URL</th><th class="status-col new">Status</th><th class="health-col new">Health</th></tr></thead>
+<tbody>
+<tr><td><input type="checkbox" checked></td><td>fsn1</td><td>eu-central</td><td class="mono">https://agora.fsn1.proxenos.systems</td>
+  <td><span class="badge rs in-use">In use<span class="sr-only"> — this seat is using this relay now</span></span></td>
+  <td><span class="badge tier">subscribed<span class="sr-only"> — this seat presents a subscription voucher here</span></span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>hel1</td><td>eu-north</td><td class="mono">https://agora.hel1.proxenos.systems</td>
+  <td><span class="badge rs starts">Starts at restart<span class="sr-only"> — saved; this seat starts using this relay after its daemon restarts</span></span></td>
+  <td><span class="health-none" aria-label="no health yet — not connected">—</span></td></tr>
+<tr><td><input type="checkbox"></td><td>ash1</td><td>us-east</td><td class="mono">https://agora.ash1.proxenos.systems</td>
+  <td><span class="badge rs stops">Stops at restart<span class="sr-only"> — still in use now; saved to stop when this seat's daemon restarts</span></span></td>
+  <td><span class="health-none">no problems<span class="sr-only"> reported by this relay</span></span></td></tr>
+<tr><td><input type="checkbox"></td><td>sin1</td><td>ap-southeast</td><td class="mono">https://agora.sin1.proxenos.systems</td>
+  <td><span class="badge rs not-used">Not used<span class="sr-only"> — authorized for the fleet; not chosen for this seat</span></span></td>
+  <td><span class="health-none" aria-label="no health — not used">—</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>home</td><td>—</td><td class="mono">https://relay.home.example</td>
+  <td><span class="badge rs not-connected">Not connected<span class="sr-only"> — chosen for this seat, but the seat holds no connection to it right now</span></span></td>
+  <td><span class="health-none">unknown<span class="sr-only"> — no connection, so nothing to report</span></span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>nbg1</td><td>eu-central</td><td class="mono">https://agora.nbg1.proxenos.systems</td>
+  <td><span class="badge rs in-use">In use<span class="sr-only"> — this seat is using this relay now</span></span></td>
+  <td><span class="badge entitlement" title="Proxenos relays serve subscribed meshes">not subscribed<span class="sr-only"> — this relay refuses this mesh until it subscribes</span></span></td></tr>
+</tbody></table>
+<p class="illus">Illustrative: "Not connected" is seat-wide in practice (the staged-rebind floor — no relay transport bound yet), so it never really sits beside an "In use" row.</p>
+</div></div>
+<div class="notes"><b>Reads in one glance:</b> scan the Status column for colour (green working / amber waiting / grey idle), then the glyph (● in use · + starting · − stopping · ○ not used · ◌ not connected), then the word. The "Stops at restart" row keeps a live Health cell — it IS still in use until the restart, which a red "removed" badge would hide.</div></div>
+<!-- dark -->
+<div class="col"><div class="label rec">DARK (D3 draft tokens) — same table</div>
+<div class="frame dark"><div class="pane">
+<h2 style="margin-top:0">Relays</h2>
+<div class="slot new"><span class="badge staged">2 changes wait for a restart</span><span class="muted">Relay changes apply when this seat's daemon restarts.</span><button class="btn small">Restart daemon</button></div>
+<p class="cost new">Restarting ends every running sandbox and terminal on this seat.</p>
+<table class="data relays">
+<thead><tr><th>Use</th><th>Name</th><th>Region</th><th>URL</th><th class="status-col new">Status</th><th class="health-col new">Health</th></tr></thead>
+<tbody>
+<tr><td><input type="checkbox" checked></td><td>fsn1</td><td>eu-central</td><td class="mono">https://agora.fsn1.proxenos.systems</td><td><span class="badge rs in-use">In use</span></td><td><span class="badge tier">subscribed</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>hel1</td><td>eu-north</td><td class="mono">https://agora.hel1.proxenos.systems</td><td><span class="badge rs starts">Starts at restart</span></td><td><span class="health-none">—</span></td></tr>
+<tr><td><input type="checkbox"></td><td>ash1</td><td>us-east</td><td class="mono">https://agora.ash1.proxenos.systems</td><td><span class="badge rs stops">Stops at restart</span></td><td><span class="health-none">no problems</span></td></tr>
+<tr><td><input type="checkbox"></td><td>sin1</td><td>ap-southeast</td><td class="mono">https://agora.sin1.proxenos.systems</td><td><span class="badge rs not-used">Not used</span></td><td><span class="health-none">—</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>home</td><td>—</td><td class="mono">https://relay.home.example</td><td><span class="badge rs not-connected">Not connected</span></td><td><span class="health-none">unknown</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>nbg1</td><td>eu-central</td><td class="mono">https://agora.nbg1.proxenos.systems</td><td><span class="badge rs in-use">In use</span></td><td><span class="badge entitlement">not subscribed</span></td></tr>
+</tbody></table>
+</div></div>
+<div class="notes"><b>Dark:</b> the tints are the light-theme rgba over a near-black bg, so badge backgrounds nearly vanish and the hue rides the TEXT alone — amber vs salmon vs green stay apart (warn 8.1:1, err 6.2:1, ok 8.2:1), and the glyph still separates "+" from "−" where colour can't.</div></div>
+</div>
+
+<h3 style="font-size:14px;margin:18px 0 6px">The reserved slot's three faces (no-CLS: the button's box is always laid out; hidden, never removed)</h3>
+<div class="cols">
+<div class="col"><div class="label">Nothing waiting</div><div class="frame"><div class="pane">
+<div class="slot new"><span class="badge staged reserve">2 changes wait for a restart</span><span class="muted">Relay changes apply when this seat's daemon restarts.</span><button class="btn small reserve" tabindex="-1" aria-hidden="true">Restart daemon</button></div>
+<p class="cost"></p></div></div></div>
+<div class="col"><div class="label">Waiting — app-managed daemon (button shown)</div><div class="frame"><div class="pane">
+<div class="slot new"><span class="badge staged">1 change waits for a restart</span><span class="muted">Relay changes apply when this seat's daemon restarts.</span><button class="btn small">Restart daemon</button></div>
+<p class="cost new">Restarting ends every running sandbox and terminal on this seat.</p></div></div></div>
+<div class="col"><div class="label">Waiting — not app-managed (no button; the text takes its place)</div><div class="frame"><div class="pane">
+<div class="slot new"><span class="badge staged">1 change waits for a restart</span><span class="muted">The app doesn't manage this daemon — restart it yourself to apply.</span></div>
+<p class="cost new">Restarting ends every running sandbox and terminal on this seat.</p></div></div></div>
+</div>
+</section>
+
+<!-- ============================ 2. ALTERNATIVE ============================ -->
+<section class="item" id="alt">
+<h2>2 · Alternative shown for comparison (NOT recommended) — "Stops at restart" in the error colour</h2>
+<p class="q">The same table with pending removal in red. Look at the last two rows: the operator's own deliberate choice now wears the same colour as a relay that is actually refusing the mesh, and the red row is still healthy and in use.</p>
+<div class="cols">
+<div class="col"><div class="label">LIGHT — removal red</div>
+<div class="frame alt-red"><div class="pane">
+<table class="data relays">
+<thead><tr><th>Use</th><th>Name</th><th>URL</th><th class="status-col">Status</th><th class="health-col">Health</th></tr></thead>
+<tbody>
+<tr><td><input type="checkbox" checked></td><td>fsn1</td><td class="mono">https://agora.fsn1…</td><td><span class="badge rs in-use">In use</span></td><td><span class="badge tier">subscribed</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>hel1</td><td class="mono">https://agora.hel1…</td><td><span class="badge rs starts">Starts at restart</span></td><td><span class="health-none">—</span></td></tr>
+<tr><td><input type="checkbox"></td><td>ash1</td><td class="mono">https://agora.ash1…</td><td><span class="badge rs stops new">Stops at restart</span></td><td><span class="health-none">no problems</span></td></tr>
+<tr><td><input type="checkbox"></td><td>sin1</td><td class="mono">https://agora.sin1…</td><td><span class="badge rs not-used">Not used</span></td><td><span class="health-none">—</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>home</td><td class="mono">https://relay.home…</td><td><span class="badge rs not-connected">Not connected</span></td><td><span class="health-none">unknown</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>nbg1</td><td class="mono">https://agora.nbg1…</td><td><span class="badge rs in-use">In use</span></td><td><span class="badge entitlement">not subscribed</span></td></tr>
+</tbody></table></div></div>
+<div class="notes"><b>For red:</b> it matches the compose dialog's <code>.badge.diff.removed</code> and the "something is going away" instinct. <b>Against:</b> app.css spends red only on faults ("someone must look at this": over-ceiling, malformed, unreachable, not subscribed); nothing here is broken; red and warn read as "two severities" when they are really "two directions"; and the compose dialog's red marks a signed fleet-wide ceiling change, a bigger act than one seat's preference.</div></div>
+<div class="col"><div class="label">DARK — removal red</div>
+<div class="frame dark alt-red"><div class="pane">
+<table class="data relays">
+<thead><tr><th>Use</th><th>Name</th><th>URL</th><th class="status-col">Status</th><th class="health-col">Health</th></tr></thead>
+<tbody>
+<tr><td><input type="checkbox" checked></td><td>fsn1</td><td class="mono">https://agora.fsn1…</td><td><span class="badge rs in-use">In use</span></td><td><span class="badge tier">subscribed</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>hel1</td><td class="mono">https://agora.hel1…</td><td><span class="badge rs starts">Starts at restart</span></td><td><span class="health-none">—</span></td></tr>
+<tr><td><input type="checkbox"></td><td>ash1</td><td class="mono">https://agora.ash1…</td><td><span class="badge rs stops new">Stops at restart</span></td><td><span class="health-none">no problems</span></td></tr>
+<tr><td><input type="checkbox"></td><td>sin1</td><td class="mono">https://agora.sin1…</td><td><span class="badge rs not-used">Not used</span></td><td><span class="health-none">—</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>home</td><td class="mono">https://relay.home…</td><td><span class="badge rs not-connected">Not connected</span></td><td><span class="health-none">unknown</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>nbg1</td><td class="mono">https://agora.nbg1…</td><td><span class="badge rs in-use">In use</span></td><td><span class="badge entitlement">not subscribed</span></td></tr>
+</tbody></table></div></div>
+<div class="notes">In the draft dark set, err (#ef7a74 salmon) and warn (#e0b25a amber) are closer than in light; with red removal the two pending badges read as "a little wrong / very wrong", which is exactly the wrong message.</div></div>
+</div>
+</section>
+
+<!-- ============================ 3. BESIDE THE OTHER BADGES ============================ -->
+<section class="item" id="beside">
+<h2>3 · Beside the pane's other badges, both themes (contrast = badge text on its own tint over the theme bg)</h2>
+<p class="q">The Fleet pane's full badge vocabulary after this design. <code>selected</code> and <code>effective</code> retire from the relay rows (their meaning folds into the one Status badge); <code>staged</code> stays as the slot badge with plain words.</p>
+<div class="cols">
+<div class="col"><div class="label">LIGHT</div><div class="frame"><div class="strip">
+<span class="grp">Peers · State</span>
+<span class="badge presence up">up</span><span class="badge presence degraded">degraded</span><span class="badge presence gone">gone</span>
+<span class="grp">Relays · Status (proposed)</span>
+<span class="badge rs in-use">In use</span><span class="contrast">4.4</span>
+<span class="badge rs starts">Starts at restart</span><span class="contrast">4.2</span>
+<span class="badge rs stops">Stops at restart</span><span class="contrast">4.2</span>
+<span class="badge rs not-used">Not used</span><span class="contrast">5.1</span>
+<span class="badge rs not-connected">Not connected</span><span class="contrast">5.1</span>
+<span class="grp">Relays · Health (unchanged words)</span>
+<span class="badge tier">subscribed</span><span class="badge entitlement">not subscribed</span><span class="contrast">5.6</span><span class="badge unauthorized">not admitted</span><span class="badge transient">unreachable</span>
+<span class="grp">Slot + bootstrap table</span>
+<span class="badge staged new">1 change waits for a restart</span><span class="badge bootstrap">bootstrap</span>
+<span class="grp">Retired from relay rows</span>
+<span class="badge selected" style="text-decoration:line-through">selected</span><span class="badge effective" style="text-decoration:line-through">effective</span>
+</div></div>
+<div class="notes"><b>Light finding (pre-existing, not new):</b> every ok / warn / brand badge in the app sits at 4.2–4.4:1 at 12px — just under WCAG AA 4.5. Darkening the light tokens to <code>--warn #8a5c00</code> (5.0), <code>--ok #286e2c</code> (5.3), <code>--brand #006d94</code> (5.1) clears it app-wide; flagged, not part of this design. The 600 weight on Status badges helps legibility but doesn't change the ratio class.</div></div>
+<div class="col"><div class="label">DARK (D3 draft)</div><div class="frame dark"><div class="strip">
+<span class="grp">Peers · State</span>
+<span class="badge presence up">up</span><span class="badge presence degraded">degraded</span><span class="badge presence gone">gone</span>
+<span class="grp">Relays · Status (proposed)</span>
+<span class="badge rs in-use">In use</span><span class="contrast">8.2</span>
+<span class="badge rs starts">Starts at restart</span><span class="contrast">8.1</span>
+<span class="badge rs stops">Stops at restart</span><span class="contrast">8.1</span>
+<span class="badge rs not-used">Not used</span><span class="contrast">6.5</span>
+<span class="badge rs not-connected">Not connected</span><span class="contrast">6.5</span>
+<span class="grp">Relays · Health (unchanged words)</span>
+<span class="badge tier">subscribed</span><span class="badge entitlement">not subscribed</span><span class="contrast">6.2</span><span class="badge unauthorized">not admitted</span><span class="badge transient">unreachable</span>
+<span class="grp">Slot + bootstrap table</span>
+<span class="badge staged new">1 change waits for a restart</span><span class="badge bootstrap">bootstrap</span>
+<span class="grp">Retired from relay rows</span>
+<span class="badge selected" style="text-decoration:line-through">selected</span><span class="badge effective" style="text-decoration:line-through">effective</span>
+</div></div>
+<div class="notes"><b>Dark:</b> all comfortably AA. "In use" green and peers' "up" green share a meaning (working) — intended. "Stops at restart" and peers' "degraded" share amber but live in different tables and columns, and the glyph (− vs dot) separates them.</div></div>
+</div>
+
+<h3 style="font-size:14px;margin:18px 0 6px">Screen-reader text (the visible word is the start of each sentence; the glyph is aria-hidden)</h3>
+<table class="data srt"><thead><tr><th>Badge</th><th>Read as</th><th>Colour</th></tr></thead><tbody>
+<tr><td><span class="badge rs in-use">In use</span></td><td>"In use — this seat is using this relay now."</td><td>ok (working)</td></tr>
+<tr><td><span class="badge rs starts">Starts at restart</span></td><td>"Starts at restart — saved; this seat starts using this relay after its daemon restarts."</td><td>warn (waiting)</td></tr>
+<tr><td><span class="badge rs stops">Stops at restart</span></td><td>"Stops at restart — still in use now; saved to stop when this seat's daemon restarts."</td><td>warn (waiting)</td></tr>
+<tr><td><span class="badge rs not-used">Not used</span></td><td>"Not used — authorized for the fleet; not chosen for this seat."</td><td>neutral (ordinary)</td></tr>
+<tr><td><span class="badge rs not-connected">Not connected</span></td><td>"Not connected — chosen for this seat, but the seat holds no connection to it right now." (Health: "unknown — no connection, so nothing to report.")</td><td>neutral (nothing known broken; the staged-rebind banner carries the why)</td></tr>
+<tr><td><span class="badge staged">2 changes wait for a restart</span></td><td>"2 relay changes are saved and wait for this seat's daemon to restart."</td><td>warn</td></tr>
+</tbody></table>
+</section>
+
+<!-- ============================ 4. TODAY ============================ -->
+<section class="item" id="today">
+<h2>4 · Today, for reference (as-built FleetPane)</h2>
+<p class="q">A pending addition and a pending removal are invisible in the rows: the file's selection drives the checkbox, the RUNNING selection drives the blue <code>selected</code> badge, and only the slot's <code>selection staged</code> says they differ. A tester has to compare the checkbox to the badge to find the change.</p>
+<div class="cols"><div class="col"><div class="label">LIGHT — today</div><div class="frame"><div class="pane">
+<div class="slot"><span class="badge staged">selection staged</span><span class="muted">Selection changes apply at the next daemon restart.</span></div>
+<table class="data relays"><thead><tr><th>Use</th><th>Name</th><th>Region</th><th>URL</th><th>Status</th></tr></thead><tbody>
+<tr><td><input type="checkbox" checked></td><td>fsn1</td><td>eu-central</td><td class="mono">https://agora.fsn1…</td><td><span class="badge selected">selected</span> <span class="badge effective">effective</span> <span class="badge tier">subscribed</span></td></tr>
+<tr><td><input type="checkbox" checked></td><td>hel1</td><td>eu-north</td><td class="mono">https://agora.hel1…</td><td></td></tr>
+<tr><td><input type="checkbox"></td><td>ash1</td><td>us-east</td><td class="mono">https://agora.ash1…</td><td><span class="badge selected">selected</span> <span class="badge effective">effective</span></td></tr>
+<tr><td><input type="checkbox"></td><td>sin1</td><td>ap-southeast</td><td class="mono">https://agora.sin1…</td><td></td></tr>
+</tbody></table>
+<div class="actions"><button class="btn primary" disabled>Save</button><button class="btn" disabled>Revert</button><button class="btn">Restart</button></div>
+</div></div></div></div>
+</section>
+
+<!-- ============================ 5. A-PRIME DELTA ============================ -->
+<section class="item" id="aprime">
+<h2>5 · If A′ (future/0045, not chosen) were built — the wording delta only</h2>
+<div class="cols">
+<div class="col"><div class="label">A′ — the trigger word changes; the colours and glyphs don't</div><div class="frame"><div class="pane">
+<div class="slot"><span class="badge staged">2 changes not applied yet</span><button class="btn small primary">Apply now</button><span class="muted">No restart; running sandboxes keep going.</span></div>
+<p class="cost"></p>
+<div class="strip"><span class="badge rs starts">Starts when applied</span><span class="badge rs stops">Stops when applied</span><span class="badge rs starts">Starts at restart</span><span class="illus">← kept only for the 0→n floor (no relay transport bound yet)</span></div>
+</div></div></div></div>
+</section>
+</div></body></html>

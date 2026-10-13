@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>D2b · the nav order and Setup vs Settings</title>
+<!-- app/src/app.css inlined at e0aaeea6 -->
+<style>
+/* SPDX-License-Identifier: AGPL-3.0-only
+   Copyright 2026 Proxenos Systems PBC */
+
+:root {
+  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. */
+  --brand: #007ba7;
+  --brand-dim: #4a7c91;
+  --bg: #ffffff;
+  --bg-sidebar: #f4f6f8;
+  --fg: #1c2730;
+  --fg-muted: #5d6b76;
+  --border: #dde3e8;
+  --ok: #2e7d32;
+  --warn: #9a6700;
+  --err: #b3261e;
+
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  /* The webview IS the window chrome; never scroll the shell itself. */
+  overflow: hidden;
+}
+
+#app {
+  height: 100vh;
+}
+
+/* ---- Shared pane primitives (used by every pane component; pane
+   layout stays component-scoped). ---- */
+
+.pane h1 {
+  font-size: 19px;
+  margin: 0 0 16px;
+}
+
+.pane h2 {
+  font-size: 15px;
+  margin: 26px 0 10px;
+}
+
+.btn {
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+table.data {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 5px 14px 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+table.data th {
+  color: var(--fg-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+/* Status badges: the class name carries the append-only wire
+   discriminant; unknown discriminants fall back to the neutral base
+   (forward-compatible by construction). */
+.badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.reachable,
+.badge.resident {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.unreachable {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.badge.evictable {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.paged_out {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.not_served {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.decided {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.no_eligible {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Mesh peer presence (byzantion/6.2): `gone` deliberately stays the
+   neutral base — a powered-off peer is an ordinary state; the Reason
+   column carries the story. */
+.badge.up {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.degraded {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Grant plane (gortyn/1.1). `off` and the four grant classes stay the
+   neutral base: a disarmed plane is the DEFAULT posture, not a warning,
+   and a class name is an identity rather than a status. An unknown
+   posture or class therefore renders exactly like a known-but-neutral
+   one, which is the intended fallback for an append-only vocabulary. */
+.badge.audit {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.on {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+/* A grant record's window, and the states that make one inert. */
+.badge.in_window {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.scheduled {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.expired,
+.badge.stale {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+/* Faults, in ascending order of "someone must look at this": a binding
+   this build cannot read, one that will never be honoured, and one the
+   response contradicted itself about. */
+.badge.unsupported,
+.badge.no_codec,
+.badge.hil {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.over-ceiling,
+.badge.malformed,
+.badge.inconsistent,
+.badge.impossible {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px;
+}
+
+.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--fg-muted);
+}
+
+.error {
+  color: var(--err);
+  max-width: 640px;
+}
+
+</style><!-- mockup scaffolding (mock.css) -->
+<style>
+/* Mockup scaffolding: the pane primitives the real panes define
+   component-scoped (copied shapes, not the code) + a DRAFT dark token set
+   (D3, not ruled). app.css is the real file, linked unchanged. */
+.dark {
+  --brand: #3aa3cc; --brand-dim: #6f9fb3; --bg: #121a20; --bg-sidebar: #1a242c;
+  --fg: #e6ecf0; --fg-muted: #9aa8b3; --border: #2b3842;
+  --ok: #6fcf7a; --warn: #e0b25a; --err: #ef7a74;
+  color: var(--fg); background: var(--bg);
+}
+body { overflow: auto !important; background: var(--bg); color: var(--fg); }
+.page { padding: 20px 28px; max-width: 1400px; }
+.toolbar { position: sticky; top: 0; z-index: 50; display:flex; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.toolbar .tag { font-size: 12px; color: var(--fg-muted); }
+section.item { margin: 0 0 40px; }
+section.item > h2 { font-size: 17px; margin: 0 0 4px; }
+section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 22px; align-items: start; }
+.col { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.col > .label { padding: 6px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg-muted); }
+.col > .label.rec { color: var(--ok); }
+.col > .frame { padding: 16px 18px; background: var(--bg); }
+.col > .notes { padding: 10px 14px 12px; border-top: 1px dashed var(--border); font-size: 12.5px; color: var(--fg-muted); }
+.notes b { color: var(--fg); }
+.notes ul { margin: 4px 0 0; padding-left: 18px; }
+/* pane primitives */
+.pane h1 { font-size: 19px; margin: 0 0 12px; }
+.pane h2 { font-size: 15px; margin: 18px 0 8px; }
+.hint { color: var(--fg-muted); max-width: 640px; margin: 0 0 12px; }
+.hint.tight { margin: 0 0 8px; font-size: 13px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.facts dt { color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.facts dd { margin: 0; }
+.note { color: var(--fg-muted); font-size: 13px; }
+.warn { color: var(--warn); }
+.ok-line { color: var(--ok); }
+.editor { border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; background: var(--bg); }
+.editor h3 { margin: 0 0 10px; font-size: 15px; }
+.editor h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); }
+.editor label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fg-muted); }
+.editor input, .editor select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.row-line { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.grow { flex: 1; }
+.btn.small { padding: 3px 10px; font-size: 12px; }
+.btn.danger { border-color: var(--err); color: var(--err); }
+.actions { margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
+.save-note { font-size: 12px; color: var(--fg-muted); margin-left: auto; text-align: right; max-width: 300px; }
+.optional { color: var(--fg-muted); font-weight: 400; }
+.mount-pick { display:flex; flex-direction:column; gap:4px; margin: 8px 0; }
+.mount-label { font-size: 12px; font-weight: 600; }
+.pick-row { display:flex; gap: 8px; align-items:center; }
+.picked { flex: 1; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; }
+.term { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: #1c2730; color: #e6ecf0; padding: 10px 12px; border-radius: 6px; white-space: pre; overflow: auto; margin: 10px 0 0; }
+.badge.staged { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.pending { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.verified { background: rgba(46,125,50,.12); color: var(--ok); }
+.badge.none { opacity: .7; }
+.words { font-family: ui-monospace, Menlo, monospace; font-size: 13px; letter-spacing: .02em; }
+.fp { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--fg-muted); }
+.key-row td { vertical-align: top; }
+.key-row.uncovered { color: var(--fg-muted); }
+.symb { vertical-align: middle; margin-right: 6px; }
+.staged-slot { display:flex; gap: 10px; align-items:center; margin: 10px 0; min-height: 28px; }
+table.data td, table.data th { font-size: 13px; }
+.relays td:first-child { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+.new { outline: 2px dashed var(--brand); outline-offset: 3px; border-radius: 4px; }
+.legend { font-size: 11.5px; color: var(--fg-muted); margin-top: 4px; }
+.legend .new { padding: 0 4px; }
+
+</style>
+<style>
+  .rails { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 18px; align-items: start; }
+  .sidebar-mock { background: var(--bg-sidebar); padding: 14px 10px; border-radius: 8px; display: flex; flex-direction: column; gap: 2px; min-height: 420px; }
+  .masthead { display: flex; align-items: center; gap: 8px; padding: 4px 8px 12px; font-weight: 600; }
+  .nav-item { display: flex; align-items: center; gap: 9px; text-align: left; padding: 6px 10px; border: none; border-radius: 6px; background: transparent; color: var(--fg-muted); font: inherit; cursor: pointer; }
+  .nav-item.active { background: rgba(0,123,167,.12); color: var(--brand); font-weight: 600; }
+  .nav-item i { width: 16px; height: 16px; border-radius: 3px; border: 1.5px solid currentColor; opacity: .7; display: inline-block; }
+  .grp { font-size: 10.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--fg-muted); padding: 10px 10px 3px; }
+  .conn-dot { margin-top: auto; padding: 4px 10px; font-size: 12px; color: var(--fg-muted); display:flex; align-items:center; gap:7px; }
+  .conn-dot b { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display:inline-block; }
+  .cap { font-size: 12.5px; color: var(--fg-muted); margin: 8px 0 0; }
+</style>
+<script>function setTheme(d){document.documentElement.classList.toggle('dark',d);document.getElementById('tbtn').textContent=d?'Switch to light':'Switch to dark';}addEventListener('DOMContentLoaded',()=>{setTheme(location.search.includes('dark'));});</script>
+</head><body><div class="page">
+<div class="toolbar"><strong>D2b · the nav order and Setup vs Settings</strong><button id="tbtn" class="btn small" onclick="setTheme(!document.documentElement.classList.contains('dark'))">Switch to dark</button><span class="tag">Icons stand in as boxes here; the glyphs are in system.html#d2.</span></div>
+<p class="q">Today's order is the order the panes were built in (Setup · Status · Sandbox Recipes · Pools · Routing · Fleet · Grants · Credentials · Terminal · Settings). Setup is the v1.0/8.6 first-run pane (the app lands on it until onboarding is done or skipped; it stays in the nav by a deliberate choice, `ui.svelte.ts`); Settings is the app's own config (Connection · Launch at login · Local inference endpoint · Software updates · Auto-refresh · About).</p>
+<div class="rails">
+<div><div class="sidebar-mock"><div class="masthead"><svg width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="11" fill="#007BA7"/></svg> Proxenos</div>
+<button class="nav-item"><i></i>Setup</button><button class="nav-item active"><i></i>Status</button><button class="nav-item"><i></i>Sandbox Recipes</button><button class="nav-item"><i></i>Pools</button><button class="nav-item"><i></i>Routing</button><button class="nav-item"><i></i>Fleet</button><button class="nav-item"><i></i>Grants</button><button class="nav-item"><i></i>Credentials</button><button class="nav-item"><i></i>Terminal</button><button class="nav-item"><i></i>Settings</button><div class="conn-dot"><b></b>connected</div></div><p class="cap"><b>Today.</b> Build order; Setup and Settings at the two ends.</p></div>
+
+<div><div class="sidebar-mock new"><div class="masthead"><svg width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="11" fill="#007BA7"/></svg> Proxenos</div>
+<div class="grp">Run</div><button class="nav-item active"><i></i>Sandboxes</button><button class="nav-item"><i></i>Terminal</button>
+<div class="grp">Models</div><button class="nav-item"><i></i>Pools</button><button class="nav-item"><i></i>Routing</button>
+<div class="grp">Fleet</div><button class="nav-item"><i></i>Fleet</button><button class="nav-item"><i></i>Grants</button><button class="nav-item"><i></i>Credentials</button>
+<div class="grp">This seat</div><button class="nav-item"><i></i>Status</button><button class="nav-item"><i></i>Settings</button>
+<div class="conn-dot"><b></b>connected</div></div><p class="cap"><b>Option N1 — by what you do</b> (recommended). Four groups with small headers; "Sandbox Recipes" → "Sandboxes" (the pane already lists running sandboxes and recipes). Setup leaves the nav once onboarding is done; it is reachable from Status ("Run setup again") and lands first on a fresh install as today.</p></div>
+
+<div><div class="sidebar-mock"><div class="masthead"><svg width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="11" fill="#007BA7"/></svg> Proxenos</div>
+<div class="grp">Daemon</div><button class="nav-item active"><i></i>Status</button><button class="nav-item"><i></i>Settings</button>
+<div class="grp">Inference</div><button class="nav-item"><i></i>Pools</button><button class="nav-item"><i></i>Routing</button>
+<div class="grp">Sandboxes</div><button class="nav-item"><i></i>Recipes</button><button class="nav-item"><i></i>Terminal</button><button class="nav-item"><i></i>Credentials</button>
+<div class="grp">Fleet</div><button class="nav-item"><i></i>Fleet</button><button class="nav-item"><i></i>Grants</button>
+<div class="conn-dot"><b></b>connected</div></div><p class="cap"><b>Option N2 — by layer</b>, daemon first. Same Setup treatment. Credentials sits with sandboxes (handles are minted per sandbox) rather than with the fleet.</p></div>
+
+<div><div class="sidebar-mock"><div class="masthead"><svg width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="11" fill="#007BA7"/></svg> Proxenos</div>
+<button class="nav-item active"><i></i>Status</button><button class="nav-item"><i></i>Sandboxes</button><button class="nav-item"><i></i>Terminal</button><button class="nav-item"><i></i>Pools</button><button class="nav-item"><i></i>Routing</button><button class="nav-item"><i></i>Fleet</button><button class="nav-item"><i></i>Grants</button><button class="nav-item"><i></i>Credentials</button><div style="flex:1"></div><button class="nav-item"><i></i>Settings</button><div class="conn-dot"><b></b>connected</div></div><p class="cap"><b>Option N3 — flat, reordered</b>, no group headers; Settings pinned to the bottom beside the connection dot (the macOS/GNOME habit); Setup out of the nav as in N1.</p></div>
+</div>
+<section class="item" style="margin-top:20px"><h2>Setup vs Settings</h2>
+<p class="q">They are different things with similar names: Setup is a one-time checklist (connect, register an engine, add a provider); Settings is standing configuration. Options: (1) Setup leaves the nav after onboarding, reachable from Status — recommended; (2) rename Setup → "Get started" and keep it in the nav; (3) fold Setup into Status as a checklist section at the top (always visible, collapses when every step is done). Either way the first launch still lands on it.</p></section>
+</div></body></html>

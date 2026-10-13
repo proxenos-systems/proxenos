@@ -180,8 +180,8 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | Id | Track | Owner document | Gate | Size | Closes or carries |
 |---|---|---|---|---|---|
 | T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run |
-| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
-| T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142, 0213 (the key-centred view); one tier vocabulary |
+| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); [the UX PRD](ux.md) (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
+| T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142, 0213 (the key-centred view); one tier vocabulary |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
 | T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
@@ -777,15 +777,16 @@ wording-session pattern). Scope:
 T3 lands before gortyn/phase-7's phone-copy commit and does not touch the
 `FACTOR-COPY-REVIEWED` marker or the allowance row's ruled words.
 
-**Pass 2, after the beta (in the UX PRD):** 0068's ceremony-half symbolon
+**Pass 2, after the beta (in [the UX PRD](ux.md) §T3 pass 2):** 0068's ceremony-half symbolon
 beside key-change rows (one derivation, vectors shared with T4), 0062's
 built-in baseline safety copy (a provider decision), 0173's dead-key
 recovery path.
 
 ## T4 — ux-desktop (the Tauri app)
 
-Its first session writes the UX PRD from this section and the planning
-inventory, with mockups the operator rules. Scope, two builders split by
+Its first session writes the UX PRD ([`ux.md`](ux.md), opened 2026-10-12)
+from this section and the planning inventory, with mockups the operator
+rules. Scope, two builders split by
 pane group:
 - **The system.** One ≤ 12-word lede per pane plus a "learn more"
   disclosure (12 of 13 panes open with a ≥ 12-word hint paragraph); a small

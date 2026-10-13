@@ -15,6 +15,10 @@
 > gortyn/4.6 Checkpoint driver hit the refusal (fixed in the tool, `e63e1df6`).
 > This item is the input for PLANNING the single-folder launch; it chooses
 > nothing.
+> **Note:** Ruled 2026-10-12 (the UX PRD, docs/prds/release-readiness/ux.md,
+> D6): option A (the app remembers both folders per recipe, app-local) lands
+> in the T4 "panes" build; B is designed in the UX PRD §Alternatives with its
+> three decisions open; C and D recorded.
 > **Trigger:** the next app-side work on the Recipes pane or on
 > `recipe launch`; or a plan whose operator flow launches recipes often (the
 > dogfood loop, a new seeded harness).
@@ -93,6 +97,15 @@ again.
   `HOME` — caches, config, a login — inside the project tree, where git and
   the workspace mount both see it; a sibling needs naming rules and
   permission to create next to the project.
+
+**Added 2026-10-13 (the UX PRD's design window, D6):** the app no longer
+shows a harness picker at all — the app core supplies
+`~/.proxenos/<recipe>/harness` where the tier binds it (created on first
+launch; `~/.proxenos` is not the state dir, so N12 does not warn), and the
+CLI's explicit mount path is the override. B gains a fourth open decision:
+whether the harness role should be a host bind on the Firecracker and HCS
+tiers too (today it is always VM scratch there, so the harness home — and a
+subscription login — never persists on those tiers).
 
 ## Decisions the plan needs from the operator
 

@@ -11,6 +11,15 @@
 > the whole descriptor from its own view. A CLI re-register drops the app's
 > edits; an app older than a field drops that field on save (app 0.24.1 silently
 > set `agent_brokering = false`). Every app save also mints a new recipe id.
+> **Note:** Ruled 2026-10-12 (the UX PRD, docs/prds/release-readiness/ux.md,
+> W-A, final 2026-10-13): the cheapest plus option C — the app's editor gains
+> the CLI-only fields and says beside Save that a save re-registers under a
+> new id; `recipe get` prints the full descriptor; and the app REFUSES to save
+> while its version differs from the daemon's (exact equality, compared in
+> the app core from Ping's `daemon_version`; absent = refuse), since a
+> mismatch in either direction silently drops fields. No IPC body. Options 1
+> and 4 stay this note's remaining fix, not a release gate; ids still change
+> per save.
 > **Trigger:** the next recipe-authoring work in the app or CLI, or the
 > first operator-authored recipe that loses a field in the wild.
 > **Related:** [future/0141](0141-a-recipe-launch-asks-for-two-folders.md),
