@@ -73,7 +73,10 @@
 //! sandbox door's is. It is ANOTHER door beside a seat's sandbox doors, which
 //! is `docs/future/0122`'s open item; 4.4 invents no coefficient.
 
+// The door's Unix bind and its peer reader are the only users (gortyn/8.1).
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -241,8 +244,8 @@ impl HostDoor {
 /// The two halves, chosen INDEPENDENTLY, over rows the store has already
 /// narrowed to this owner's live User-bound capabilities of the two kinds.
 ///
-/// PURE, so its twins can table-drive and property-drive it on every Unix
-/// lane (`mod agent` is `cfg(unix)`; Windows never builds it).
+/// PURE, so its twins can table-drive and property-drive it on every lane
+/// (Windows included since gortyn/8.1).
 ///
 /// # Independently, and why that is the point
 ///

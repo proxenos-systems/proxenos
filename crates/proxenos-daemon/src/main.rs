@@ -19,19 +19,21 @@ mod a2a;
 // Unconditional: the settings validate on every platform (review F12), and the
 // non-Mac stub answers "no factor" rather than being structurally absent.
 mod approval;
-// gortyn/3.2: the sandbox SSH-agent door. Compiled and constructed on every
-// Unix host (gortyn/3.3): the container backend has consumed it since 3.2,
-// the AVF and Firecracker backends take it from their deps at 3.3. Windows
-// has no agent transport (the HCS tier refuses the directive typed).
-#[cfg(unix)]
+// gortyn/3.2: the SSH-agent doors. Constructed on every Unix host (gortyn/3.3):
+// the container backend has consumed it since 3.2, the AVF and Firecracker
+// backends take it from their deps at 3.3. gortyn/8.1 (P8-6): COMPILED on every
+// platform — the upstream client, the one capability site, the row writer and
+// the forwarding door's driver; only the Unix listeners and the per-sandbox
+// door's ask-driving half are gated inside it. Windows constructs nothing from
+// it yet (the HCS tier refuses the directive typed): gortyn/8.2's serve site
+// and 8.3's host pipe door are its first callers there, and remove this
+// dead-code allowance.
+#[cfg_attr(windows, allow(dead_code))]
 mod agent;
-// gortyn/4.2: the `proxenos/agent/1` key-holding seat. `cfg(unix)` for the
-// same reason the local door is — it drives the same upstream Unix agent
-// socket — which is also why a Windows seat never offers the tenant
-// (PRD decision 13) rather than offering it and refusing.
 mod cli;
 mod config;
-// Unix because a Windows seat never offers the tenant (PRD decision 13), AND
+// gortyn/4.2: the `proxenos/agent/1` key-holding seat. Unix because a Windows
+// seat never offers the tenant (PRD decision 13; gortyn/8.2 lifts it), AND
 // `feature = "mesh"` because the whole module — handler, session and tests —
 // speaks `proxenos_mesh`'s seam types, which the `--no-default-features`
 // opt-out does not link. The Unix gate alone compiles on every developer's
