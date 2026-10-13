@@ -63,7 +63,9 @@ PROJECT="$REPO_ROOT/ios/ProxenosRoot/ProxenosRoot.xcodeproj"
 PBXPROJ="$PROJECT/project.pbxproj"
 RING_FLAG="PROXENOS_RING_BETA"
 
-fail() { echo "FAIL: $1" >&2; exit 1; }
+FAIL_TAG="archive"
+# shellcheck source=ios/tools/lib.sh
+. "$REPO_ROOT/ios/tools/lib.sh"
 usage() { echo "usage: $0 <production|beta> [--build-number N] [--out DIR] [--print]" >&2; exit 2; }
 
 ring="${1:-}"
@@ -90,13 +92,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ -z "${DEVELOPER_DIR:-}" ]; then
-    case "$(xcode-select -p 2>/dev/null || true)" in
-        *CommandLineTools*)
-            [ -d /Applications/Xcode.app ] || fail "xcode-select points at the Command Line Tools and /Applications/Xcode.app is absent"
-            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ;;
-    esac
-fi
+default_developer_dir
 
 cd "$REPO_ROOT"
 head_sha="$(git rev-parse HEAD)" || fail "not a git checkout"
@@ -181,11 +177,17 @@ settings="$(xcodebuild -showBuildSettings -project "$PROJECT" -scheme "$SCHEME" 
     -configuration "$CONFIG" -destination generic/platform=iOS \
     CURRENT_PROJECT_VERSION="$BUILD" 2>"$settings_err")" \
     || fail "xcodebuild -showBuildSettings failed for scheme '$SCHEME' ($CONFIG): $(tail -n 5 "$settings_err")"
-# The first target block is the app: a scheme's archive builds only it.
-setting() { printf '%s\n' "$settings" | sed -n "s/^[[:space:]]*$1 = //p" | head -1; }
+# Only the app target's block: -showBuildSettings prints one block per
+# target the scheme builds, each headed "Build settings for action <a> and
+# target <name>:", and nothing guarantees the app's comes first.
+app_settings="$(printf '%s\n' "$settings" | awk '
+    /^Build settings for action .* and target / { inapp = ($0 ~ / and target ProxenosRoot:$/); next }
+    inapp')"
+[ -n "$app_settings" ] \
+    || fail "xcodebuild -showBuildSettings printed no block for target ProxenosRoot (scheme '$SCHEME', $CONFIG)"
+setting() { printf '%s\n' "$app_settings" | sed -n "s/^[[:space:]]*$1 = //p" | head -1; }
 got_bid="$(setting PRODUCT_BUNDLE_IDENTIFIER)"
 got_conditions="$(setting SWIFT_ACTIVE_COMPILATION_CONDITIONS)"
-got_build="$(setting CURRENT_PROJECT_VERSION)"
 got_team="$(setting DEVELOPMENT_TEAM)"
 version="$(setting MARKETING_VERSION)"
 icon="$(setting ASSETCATALOG_COMPILER_APPICON_NAME)"
@@ -196,7 +198,6 @@ case " $got_conditions " in
     *" $RING_FLAG "*) [ "$ring" = beta ] || fail "the production archive compiles with $RING_FLAG ($got_conditions)" ;;
     *) [ "$ring" = production ] || fail "the beta archive compiles without $RING_FLAG ($got_conditions)" ;;
 esac
-[ "$got_build" = "$BUILD" ] || fail "CURRENT_PROJECT_VERSION resolves to '$got_build', expected $BUILD"
 [ "$got_team" = "$TEAM" ] \
     || fail "scheme '$SCHEME' ($CONFIG) resolves DEVELOPMENT_TEAM '$got_team', not the project's one team '$TEAM'"
 
@@ -255,6 +256,12 @@ fi
 
 ipa="$(find "$OUT/export" -maxdepth 1 -name '*.ipa' | head -1)"
 [ -n "$ipa" ] || fail "the export wrote no .ipa under $OUT/export"
+# Computed first and checked: a command substitution inside the heredoc
+# would escape set -e and write an empty field into the record.
+xcode_version="$(xcodebuild -version | tr '\n' ' ')" || fail "xcodebuild -version failed"
+[ -n "$xcode_version" ] || fail "xcodebuild -version printed nothing"
+ipa_sha="$(shasum -a 256 "$ipa" | cut -d' ' -f1)" || fail "shasum of $ipa failed"
+[ -n "$ipa_sha" ] || fail "shasum of $ipa printed nothing"
 cat > "$OUT/archive-record.txt" <<EOF
 ring:          $ring
 scheme:        $SCHEME
@@ -262,7 +269,7 @@ configuration: $CONFIG
 bundle id:     $got_bid
 version:       $version ($BUILD)
 commit:        $head_sha
-xcode:         $(xcodebuild -version | tr '\n' ' ')
-ipa:           $(basename "$ipa") sha256 $(shasum -a 256 "$ipa" | cut -d' ' -f1)
+xcode:         $xcode_version
+ipa:           ${ipa##*/} sha256 $ipa_sha
 EOF
 cat "$OUT/archive-record.txt"

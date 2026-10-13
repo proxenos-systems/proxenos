@@ -145,10 +145,12 @@ struct ContentView: View {
                     let key = Data(hexString: hex)
                 {
                     RootQRView(publicKeyX963: key)
+                        .ringBanner()
                 }
             }
             .sheet(item: $details) { details in
                 BaselineDetailsSheet(details: details)
+                    .ringBanner()
             }
             .sheet(
                 item: Binding(
@@ -158,6 +160,7 @@ struct ContentView: View {
                 // The presented error itself, not the model's current one:
                 // the sheet keeps its text while it slides away.
                 ErrorSheet(error: error) { model.dismissError(id: error.id) }
+                    .ringBanner()
                     .onAppear { shownErrorID = error.id }
             }
         }

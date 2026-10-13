@@ -58,6 +58,17 @@ struct QueuedTransactionOrderingTests {
         #expect(!b.isSuperseded(by: [a, b]))
     }
 
+    /// The purchase date orders, and the id only breaks a tie: a later date
+    /// wins over a higher id, in both directions. An id-only ordering would
+    /// pass every other case in this table, since their ids and dates agree.
+    @Test
+    func aLaterDateWinsOverAHigherID() {
+        let laterDateLowerID = Self.tx(50, at: 600)
+        let earlierDateHigherID = Self.tx(51, at: 0)
+        #expect(!laterDateLowerID.isSuperseded(by: [earlierDateHigherID]))
+        #expect(earlierDateHigherID.isSuperseded(by: [laterDateLowerID]))
+    }
+
     /// A newer transaction of ANOTHER lineage supersedes nothing: each
     /// lineage keeps its own newest.
     @Test

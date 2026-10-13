@@ -4,13 +4,14 @@
 import SwiftUI
 
 extension View {
-    /// The beta ring's banner, above every screen of the Beta build and absent
-    /// from every other build (release-readiness, §Rings). Compiled in by the
-    /// same flag that picks the beta entitlement origin and product id, so a
-    /// build cannot show the banner while talking to production, or the
-    /// reverse. Attached once, outside the navigation stack, so it stays put
-    /// across pushes; a safe-area inset rather than an overlay, so it covers
-    /// no content.
+    /// The beta ring's banner, absent from every build but Beta
+    /// (release-readiness, §Rings). Compiled in by the same flag that picks
+    /// the beta entitlement origin and product id, so a build cannot show
+    /// the banner while talking to production, or the reverse. Attached
+    /// outside the navigation stack, so it stays put across pushes, and to
+    /// each sheet's root, since a sheet is a separate presentation. The
+    /// system file picker (`fileImporter`) is the one screen without it. A
+    /// safe-area inset rather than an overlay, so it covers no content.
     func ringBanner() -> some View {
 #if PROXENOS_RING_BETA
         safeAreaInset(edge: .top, spacing: 0) {

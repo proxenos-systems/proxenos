@@ -123,6 +123,7 @@ struct SubscriptionView: View {
             ErrorSheet(error: PresentedError(message: failure.message)) {
                 store.dismissError(id: failure.id)
             }
+            .ringBanner()
             .onAppear { shownErrorID = failure.id }
         }
     }
