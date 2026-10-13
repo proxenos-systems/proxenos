@@ -489,15 +489,7 @@ Pro: one picker; matches the 2026-09-24 direction; a subscription login persists
 <h2>W-E · 0045 — live relay-selection reload (the A′ upgrade)</h2>
 <p class="q">The Fleet pane's reserved staged-selection slot after the operator changes the relay selection. Default: unchanged — the badge + the restart affordance. Alternative: an "Apply now" that tells the daemon to re-read the one key and reconcile live (a new capability-gated RPC, its own ADR, probably an audit kind).</p>
 <div class="cols">
-<div class="col"><div class="label rec">DEFAULT — stays Open: selection changes apply at the next daemon restart</div>
-<div class="frame"><div class="pane">
-<table class="data relays"><thead><tr><th>Authorized relay</th><th>Selected</th><th>Running</th><th>Health</th></tr></thead>
-<tbody><tr><td>agora.fsn1.proxenos.systems</td><td><span class="badge on">selected</span></td><td><span class="badge up">up</span></td><td>42 ms</td></tr>
-<tr><td>relay-beta.proxenos.systems</td><td><span class="badge on">selected</span></td><td><span class="badge">not running</span></td><td>—</td></tr></tbody></table>
-<div class="staged-slot"><span class="badge staged">selection staged</span><span class="muted">Selection changes apply at the next daemon restart.</span><button class="btn small">Restart daemon</button></div>
-<p class="note">Restarting ends every running sandbox and terminal on this seat.</p>
-</div></div>
-<div class="notes"><b>Adds no permanent mechanism.</b> Pro: the file stays the single source of truth; nothing new to gate or audit. Con: the restart cost (every sandbox/PTY on the seat) stays; the 0045 triggers (multi-seat; demonstrated restart pain) are not met by the release.</div></div>
+<div class="col"><div class="label rec">DRAFT — 0045 stays Open; final workflow in E</div><div class="frame"><table class="data relays"><thead><tr><th>Use</th><th>Relay</th><th>Status</th><th>Health</th></tr></thead><tbody><tr><td><input type="checkbox"></td><td>fsn1</td><td><span class="badge pending">Pending removal</span></td><td>—</td></tr><tr><td><input type="checkbox" checked></td><td>beta</td><td><span class="badge pending">Pending addition</span></td><td>—</td></tr></tbody></table><div class="staged-slot"><span class="badge staged">Relay changes pending</span><button class="btn small">Restart now</button><button class="btn small">Undo saved changes</button></div><p class="note">2 saved changes take effect at the next restart.</p><p class="note">Restarting ends every running sandbox and terminal on this seat.</p></div><div class="notes">See <a href="relay-compare.html">E's authoritative scenes</a> for draft, save, conflict, restart failure and unmanaged-daemon states. The underlying file write must be guarded and atomic; no live-reload RPC is built.</div></div>
 
 <div class="col"><div class="label">ALTERNATIVE — A′: "Apply now" re-reads <code>[mesh].relay_selection</code> and reconciles live</div>
 <div class="frame"><div class="pane">

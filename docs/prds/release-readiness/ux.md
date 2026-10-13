@@ -188,8 +188,8 @@ the frame and the operator ruled the flow:
   (red means a fault in `app.css`; a pending-removal row may carry a real
   red Health badge; the ceremony dialog's red marks a signed fleet-wide
   change). The edge cases from the truth-first pass are Status values too:
-  `Not authorized` (a saved name the fleet dropped; a restart changes
-  nothing), `Waiting for relay list` (the bootstrap window), `Pending
+  `Not authorized` (a saved name outside the current fleet list; a
+  restart does not authorize it), `Waiting for relay list` (the bootstrap window), `Pending
   restart` (a seat that started with no relays, the 0→n floor).
 - **A later visit** shows `Relay changes pending` with "N saved changes
   take effect at the next restart", **Restart now** and **Undo saved
@@ -197,14 +197,108 @@ the frame and the operator ruled the flow:
   nav item carries a dot meanwhile. The state is the file compared with
   the running daemon's echo, so it survives closing the app.
 - The Restart button exists only for an app-managed daemon; otherwise the
-  slot says the app cannot restart this daemon. The "Named selection"
-  radio goes: every box ticked means the key stays absent.
-- The one summary line for a draft that leaves NO relay ("seats outside
-  your local network can't reach this one") is warn-coloured, not red:
-  nothing is broken or saved, so it is not a fault (arbiter ruling 4; the
-  operator may make it the one red line at the build PR).
+  slot says the app cannot restart this daemon. Save remains available
+  without a restart; explain that its owner must restart it. The "Named
+  selection" radio goes: an explicit edit selecting every authorized box
+  chooses the absent-key default. Never normalize a saved explicit list
+  on read, or treat an empty/unknown authorized list as "all ticked".
+  Show the policy change (future relays will join automatically) and any
+  removed unknown names in the review before committing it.
+- The no-relay consequence is **warn in the table** and **red in the
+  Save-and-restart dialog** when the proposed saved set leaves no relay
+  (operator ruling, 2026-10-13 morning). Pending row badges remain warn.
+  Save, restart later retains the same consequence in the review; saving
+  does not make the running daemon stop using relays immediately.
 - A′ (0045) would change only the primary button's verb and drop the cost
   line, so this UI does not depend on the mechanism; 0045 stays Open.
+
+#### E implementation contract (the ruled flow, including failure states)
+
+`ux/relay-compare.html` is the authoritative scene set. The other three
+relay pages retain the earlier viewpoints as design history, with a banner
+pointing to the final scenes; their alternative columns/buttons do not ship.
+
+- Keep three distinct values per connected config path: **draft D**, the
+  last observed **saved selection S**, and the fresh daemon **echo R**
+  (`MeshRelaysView.selection`). Compare canonical sets while preserving
+  absent = all authorized versus explicit empty = none. Even an explicit
+  list equal to today's authorized list differs in future-relay policy
+  from absence. Authorization A, `bootstrap_active`, `effective` and
+  `staged_rebind` are separate status facts, not aliases for R.
+- D differs from S: show unsaved changes; per-change **Undo** restores S,
+  **Discard changes** restores the whole current S. Removing an unknown
+  name also stages a change; today's immediate `removeUnknown` write
+  (`FleetPane.svelte:363-374`) must go. S differs from R: show saved
+  pending changes, even when current authorized row membership is equal;
+  name policy-only/unknown-name changes without inventing a row count.
+  The nav dot is hollow for draft only, filled for saved pending; with
+  both, filled plus accessible text naming both. Drafts survive pane
+  navigation in RAM, scoped to the original config path/session.
+- **One Status column:** a row with D/S difference shows `Pending addition`
+  or `Pending removal` with (i) and accessible text saying **not saved**;
+  otherwise an S/R difference uses the same badges with **saved, after
+  restart**. The reserved summary shows both layers when both exist; a
+  draft undoing a saved pending change must explain that fact. For rows
+  with no selection difference, use `Not authorized` when outside A,
+  `Waiting for relay list` in bootstrap, `Pending restart` when selected
+  with `staged_rebind`, then `In use`/`Not in use` from the current echo's
+  effective set. Keep authorization/bootstrap facts in the row's (i) even
+  when a draft badge takes precedence. Health always comes from the
+  daemon's existing classification, never from D or S. "No failure
+  reported" is not proof of a subscription or successful connection.
+- **Save** carries the draft's expected file revision and connected config
+  identity to the app core. Under one cross-process coordination mechanism
+  shared by ALL app config writers (relay selection and `http_listen`),
+  re-read, compare, edit only the sanctioned key and atomically replace the
+  file. The current `std::fs::write` doors in `mesh_config.rs:132-148` and
+  `endpoint.rs:102-124` can truncate or lose another app's update. A changed
+  file/path returns a conflict; keep D, show **File changed — review the
+  current selection**, and require reload/review before retry. No silent
+  last-writer-wins or blind overwrite. Coordination must survive competing
+  app processes without locking a replaceable config inode. No persistent
+  revision journal or new daemon config key is introduced. Manual editors
+  and older, noncooperating writers are outside this serialization contract;
+  re-read their changes and show the last observation honestly.
+- A successful write commits D into S and clears only the unsaved layer.
+  **Save and restart now** then attempts restart; failure keeps S pending,
+  names the failure, and offers retry. A returned restart command is not
+  proof of application: wait for a new connection and fresh R. If reconnect
+  fails, say **Saved; running selection unavailable**. Never continue to
+  label a last-good echo current after a failed refresh. File-read failures
+  similarly mark S unavailable; disable writes/Undo that need a baseline,
+  retain the draft and error in reserved slots, and offer Retry.
+- **Undo saved changes** is a guarded write of fresh R back to S, without
+  restart; require no unsaved draft (resolve D first), a readable file and
+  fresh echo for the same config identity. It obeys the same conflict
+  protocol. It is absent when only `staged_rebind` is true and S = R: that
+  condition needs a restart, not a no-op file write. Do not equate a zero
+  authorized-row diff with zero pending configuration changes.
+- In bootstrap, config `relay_urls` supplies the running URL rows; named
+  selections say `Waiting for relay list`. A saved selection takes effect
+  on list arrival without restart only if it already equals R and the
+  transport can apply it. S/R differences and `staged_rebind` still need
+  the appropriate restart; never promise that list arrival reloads a file.
+- The restart cost line is always present. Show the confirmation if a fresh
+  sandbox observation reports active work, or if activity is unknown. Counts
+  are optional: do not label app-owned terminal tabs as every terminal on
+  the seat. If a fresh existing sandbox read is unavailable, use the generic
+  cost confirmation; do not add a read solely to invent precision. An
+  unmanaged daemon has **Save, restart later** and a manual instruction,
+  with no restart button. Every restart path uses the same cost review.
+- On a normal close that would discard D, offer **Save**, **Discard** and
+  **Keep editing**. Save means save-only; a write conflict/failure keeps the
+  app open. A crash loses D and never writes it. Reopening reconstructs saved
+  pending state from S/R. Another window's draft stays private; its guarded
+  save cannot overwrite a newer S unnoticed. Changing connections makes a
+  draft stale and disables its writes until explicitly reloaded; it must
+  never follow the new daemon's path. Revalidate a displayed review if the
+  observed authorization/config/session changes before confirmation.
+
+Pin the sequences above, including a saved pending removal plus a draft undo,
+absent versus explicit-all, unknown-name-only differences, bootstrap with a
+changed file, staged rebind with S = R, failed write/restart/reconnect, two
+app processes, another config-key writer, and closing mid-draft. These are
+app behavior checks; 0045's live reload remains deferred.
 
 ### The design rulings (2026-10-13; mockups `ux/system.html`, `ux/nav.html`, `ux/panes.html`)
 
@@ -516,10 +610,9 @@ Every item is ruled in §Locked decisions; the mockups are the spec:
   placement; D6 the launch dialog, the egress list, the callout; D7 Fleet;
   D8 the rail; D9 Settings; D10 the funnel), `ux/warrant.html` (W-A the
   editor's new fields and Save note, W-B the Signing keys table, W-C the
-  words + rotation badge), `ux/relay-compare.html` and `ux/relay-task.html`
-  (E, every scene; where the two differ, `relay-compare.html`'s ruled
-  blend wins: its four columns, so `relay-task.html`'s "Connection" is
-  the Health column and its Region and URL fold into Relay).
+  words + rotation badge), `ux/relay-compare.html` (E's final four-column
+  scenes and failure states). The task/truth/reader relay pages are earlier
+  alternatives, retained as history, not additional builder instructions.
 The ruled ledes (claims fixed; the words are the operator's to re-voice at
 build review): Setup "Connect the daemon, register an engine, and you're
 ready." · Status "The daemon this app is connected to." · Sandboxes

@@ -350,6 +350,7 @@ table.data td, table.data th { font-size: 13px; }
   .why td, .why th { border-bottom: 1px solid var(--border); padding: 3px 12px 3px 0; text-align: left; }
 </style>
 </head><body><div class="page">
+<p class="note" style="border:2px solid var(--warn);padding:12px"><b>ARCHIVED DESIGN INPUT — not the build spec.</b> The ruled four-column scenes, failure handling and copy are in <a href="relay-compare.html">relay-compare.html</a>. Alternative controls and claims below do not override that page or the PRD E contract.</p>
 <div class="toolbar">
   <strong>T4 Relays — truth-first relay selection</strong>
   <button id="tbtn" class="btn small" onclick="setTheme(!document.documentElement.classList.contains('dark'))">Switch to dark</button>
@@ -461,7 +462,7 @@ Colour: green = a fact that is true now (in use); yellow = something saved that 
 <h2 style="margin-top:0">Relays</h2>
 <p class="warn-slot">Bootstrap window: the fleet hasn't installed a relay list yet — this seat uses the relays in config.toml (<span class="mono">relay_urls</span>).</p>
 <div class="change-slot new">
-  <div class="l1"><span class="muted">Nothing to apply. Your selection takes effect once the fleet installs its relay list — no restart needed for that.</span>
+  <div class="l1"><span class="muted">Nothing to apply. The running selection can apply on list arrival. A saved file change still needs restart if it differs from the daemon echo; a missing transport may also require restart.</span>
     <span style="margin-left:auto"></span><button class="btn small" disabled title="nothing to apply">Restart Proxenos…</button></div>
   <div class="l2"></div>
 </div>
