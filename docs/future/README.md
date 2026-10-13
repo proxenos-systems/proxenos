@@ -192,7 +192,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0081](./0081-phase-3-prd-carries-r42s-inverted-sentence.md)** the byzantion/phase-3 PRD still carries R42's inverted envelope sentence — Resolved · defect · trivial. Nothing. The code, its doc comment, and the same PRD's own later paragraph all state the contract correctly; this is one stale sentence in a dated planning record.
 
-**[0082](./0082-r39-second-local-account-test.md)** R39's second-local-account test: the one M12 acceptance clause never executed — Open · deferred-refinement. **Track windows-parity (T6, gortyn/phase-8)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Nothing ships on it. R39's fix is in and evidenced from both ends; this is the acceptance clause that turns "the DACL excludes Everyone" into "another account is actually refused".
+**[0082](./0082-r39-second-local-account-test.md)** R39's second-local-account test: the one M12 acceptance clause never executed — Resolved · deferred-refinement. **Track windows-parity (T6, gortyn/phase-8)** of the release-readiness PRD (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Nothing ships on it. R39's fix is in and evidenced from both ends; this is the acceptance clause that turns "the DACL excludes Everyone" into "another account is actually refused".
 
 **[0083](./0083-max-inflight-egress-sizing-premise-changed.md)** `MAX_INFLIGHT_EGRESS`'s stated sizing basis stopped being true in the same batch — Open · deferred-refinement. Nothing. 256 is a safe number — it is now conservative rather than wrong. What has expired is the *reason* recorded beside it.
 
