@@ -387,9 +387,19 @@ pub(super) fn place_vmm_with_add_task(
         add_task(&manager, nix::unistd::Pid::from_raw(vmm_pid))
             .map_err(|e| format!("add vmm pid to cgroup: {e}"))?;
         drop(placement_lock);
-        let ceiling = memory_bytes.saturating_add(VMM_MEMORY_OVERHEAD_BYTES);
+        let ceiling = i64::try_from(memory_bytes.saturating_add(VMM_MEMORY_OVERHEAD_BYTES))
+            .unwrap_or(i64::MAX);
+        // No swap: otherwise host pressure can write the guest's RAM out to
+        // host swap (the sandbox's memory on host storage; defense in depth
+        // says it writes nothing outside itself), and a VMM over its ceiling
+        // is swapped rather than killed, so the slice's `oom_kill` evidence
+        // never fires (the live OOM arm turns swap off for exactly this). One
+        // byte over the ceiling, as on the container tier
+        // (`oci_spec::build_resources`, future/0181): libcgroups ignores
+        // `swap == limit`, and the kernel rounds the one byte to zero pages.
         let memory = oci_spec::runtime::LinuxMemoryBuilder::default()
-            .limit(i64::try_from(ceiling).unwrap_or(i64::MAX))
+            .limit(ceiling)
+            .swap(ceiling.saturating_add(1))
             .build()
             .map_err(|e| format!("memory limit: {e}"))?;
         let resources = oci_spec::runtime::LinuxResourcesBuilder::default()

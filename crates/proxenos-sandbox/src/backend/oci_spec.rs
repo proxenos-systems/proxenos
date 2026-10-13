@@ -656,8 +656,24 @@ fn single_id_mapping(
 fn build_resources(limits: &ResourceLimits) -> Result<LinuxResources, SandboxError> {
     use oci_spec::runtime::{LinuxCpuBuilder, LinuxMemoryBuilder, LinuxPidsBuilder};
 
+    // future/0181: no swap past the memory limit, so the limit caps the
+    // sandbox's whole memory and none of it is written to host storage
+    // (defense in depth: the untrusted sandbox writes nothing outside itself;
+    // the trade-off is tracked in future/0177). OCI `swap` is memory plus
+    // swap, so the plain spelling of "none" is `swap == limit`, but
+    // libcgroups 0.6.0 turns that into a no-op on both drivers (cgroupfs
+    // computes a 0 delta and skips the write; systemd sets no
+    // MemorySwapMax), leaving `memory.swap.max` at `max`. One byte over the
+    // limit is written as `1` (cgroupfs) or `MemorySwapMax=1` (systemd), and
+    // the kernel keeps swap.max in whole pages, so it reads 0 — and, unlike
+    // a value written beside systemd, it survives a `daemon-reload`
+    // (measured on odin, 2026-10-13). A root host whose cgroups lack
+    // `memory.swap.max` altogether (`cgroup.memory=noswap`) fails create on
+    // the write.
+    let memory_bytes = limits.memory_bytes as i64;
     let memory = LinuxMemoryBuilder::default()
-        .limit(limits.memory_bytes as i64)
+        .limit(memory_bytes)
+        .swap(memory_bytes.saturating_add(1))
         .build()
         .map_err(|e| SandboxError::Backend(format!("memory limit: {e}")))?;
 
@@ -871,6 +887,9 @@ mod tests {
             .as_ref()
             .unwrap();
         assert_eq!(mem.limit(), Some(64 * 1024 * 1024));
+        // future/0181: one byte of swap over the limit, which the kernel
+        // rounds to zero pages (see `build_resources`).
+        assert_eq!(mem.swap(), Some(64 * 1024 * 1024 + 1));
     }
 
     #[test]
