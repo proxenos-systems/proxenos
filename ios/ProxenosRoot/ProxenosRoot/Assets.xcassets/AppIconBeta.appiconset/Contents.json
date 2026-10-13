@@ -1,12 +1,13 @@
 {
   "images" : [
     {
-      "filename" : "AppIconBeta-1024.png",
+      "filename" : "AppIconBeta-light.png",
       "idiom" : "universal",
       "platform" : "ios",
       "size" : "1024x1024"
     },
     {
+      "filename" : "AppIconBeta-dark.png",
       "appearances" : [
         {
           "appearance" : "luminosity",
@@ -18,6 +19,7 @@
       "size" : "1024x1024"
     },
     {
+      "filename" : "AppIconBeta-tinted.png",
       "appearances" : [
         {
           "appearance" : "luminosity",

@@ -35,10 +35,14 @@ Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
 one `#if` block in `EntitlementClient.swift` (the origin) and the one in
 `Subscription.swift` (the product id), names the app "Root Beta" on the home
 screen, selects the `AppIconBeta` set, and shows the beta ring banner on every
-screen and sheet, the system file picker excepted (`RingBanner.swift`). Both
-icon sets (`AppIcon`, `AppIconBeta`) hold a solid brand-cerulean (`#007BA7`) 1024-pt placeholder
-until the operator supplies art, so the two builds differ on the home screen
-only by name. The test targets have Beta configurations too, with their usual bundle ids and no flag; the Beta
+screen and sheet, the system file picker excepted (`RingBanner.swift`). The
+icon is a circle in the ring's colour: production blue `#007BA7` (`AppIcon`),
+beta purple `#8A5BC7` (`AppIconBeta`), each with the asset catalog's three
+iOS appearances (light on white with no alpha, dark and tinted on a
+transparent background). `ios/tools/make-app-icons.py` writes all six PNGs
+and its `--check` refuses stale ones; never edit them by hand. The test
+targets have Beta configurations too, with their usual bundle ids and no
+flag; the Beta
 scheme runs no tests (a Release-derived configuration cannot build
 `@testable` imports), so the suite runs through `ProxenosRoot`.
 
