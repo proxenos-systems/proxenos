@@ -1,7 +1,10 @@
 # PRD: gortyn/phase-7 — YubiKey PIV as a screenless factor (Linux and macOS)
 
-> **Status:** PLANNED — reviewed to CLEAR 2026-10-12 (drafted 2026-10-12
-> by the release-readiness phase-7 PRD session, Fable 5.1; the operator's
+> **Status:** PLANNED — gortyn/7.0 (the spike) closed **GO** 2026-10-13 (G1
+> passes on fw 5.8.0, G5 on 5.8.0 and 5.7.1; §7.0's close texts, `results/M7.0.jsonl`;
+> the measured numbers below are dated 7.0 amendments) — reviewed to CLEAR
+> 2026-10-12 (drafted 2026-10-12 by the release-readiness phase-7 PRD
+> session, Fable 5.1; the operator's
 > rulings are recorded in §Rulings; the Fable design review's three rounds,
 > the rulings Q15–Q17 and the arbiter-ruled round-3 corrections for the
 > operator's veto are in §Review record). Anchors at `main`
@@ -94,7 +97,12 @@ brackets; the new questions this session raised are in §Rulings.
      for non-administrators. PIV fits the existing bytes with no wire
      change (G1 proves it). High-S: G8 measures whether today's verify
      accepts a high-S signature; the helper normalizes regardless, and a
-     test pins both (no decision rides on it).
+     test pins both (no decision rides on it). (Measured 2026-10-13, 7.0
+     G1 + G8: the request bytes verify as raw r‖s after low-S
+     normalization; the token emits HIGH-S in about half its signatures —
+     21 of 37 on mac-dev, 24 of 50 on odin — and today's verify ACCEPTS
+     the n − s twin, so the helper's normalization is what keeps the
+     answer canonical; the pinned test's two arms stand.)
    - **Reversibility.** A one-way door only through the vocabulary (a
      `yubikey_fido2` kind later would be an append, not a change).
 
@@ -171,7 +179,14 @@ brackets; the new questions this session raised are in §Rulings.
      dropping it is a stated deviation in that kickoff);
      if the two cannot share the card, the Mac mode keeps the
      attestation-derived values, the cross-check is Linux-only, and the
-     mode proceeds.
+     mode proceeds. (Measured 2026-10-13, 7.0 G4: they share it, with one
+     rule — PCSC.framework's shared connect + SELECT + GET SERIAL + GET
+     METADATA work beside a held CTK key and right after a CTK signature,
+     with no entitlement; DURING a CTK signature the connect blocks for
+     the PIN dialog and its first APDU then forces a SECOND dialog, so the
+     cross-check and any raw read run before or after the signature, never
+     during it. `TKSmartCardSlotManager` needs
+     `com.apple.security.smartcard`; raw PCSC does not.)
 
 4. **Enrollment format 2 for non-Mac kinds; format 1 stays Mac-only.**
    - **The ruling.** `<state_dir>/approval/factors/yubikey_piv-<serial>-9c.json`,
@@ -270,7 +285,11 @@ brackets; the new questions this session raised are in §Rulings.
      VERIFY per ask on Linux (Q15, ruled 2026-10-12) — one PIN ENTRY:
      if G2 finds a re-issued GENERAL AUTHENTICATE under PIN ALWAYS needs
      a fresh VERIFY, the sign loop re-VERIFIES with the PIN the helper
-     retains for the ask (§Data inventory), never a second prompt. A
+     retains for the ask (§Data inventory), never a second prompt
+     (measured 2026-10-13, 7.0 G2: it does NOT — a touch that never comes
+     ends GENERAL AUTHENTICATE with SW `6982` after 14.5 s, and a re-issue
+     on the same VERIFY blinks again and signs; a re-VERIFY with the
+     retained PIN before it also succeeds). A
      wrong PIN ends the ask `pin_wrong`, spent, and the prompt is not
      shown again, so one ask burns at most one of the token's PIN retries
      (three on both keys — §7.0's `ykman piv info` reading, "PIN 3/3",
@@ -291,7 +310,14 @@ brackets; the new questions this session raised are in §Rulings.
      choice to the operator with the measurement (§Rulings); how many
      entries the one dialog allows, and the wrong-PIN error it raises, are
      G9's reading (`pin_wrong` / `pin_blocked`, spent). The phone's copy
-     says nothing either way.
+     says nothing either way. (Measured 2026-10-13, 7.0 G9 — BOTH triggers
+     fired: the PIN is per operation and a second call after a touch
+     expiry (CryptoTokenKit −3, "SmartCard returned error 6982") raises a
+     NEW dialog; and the one dialog re-asks in place ("2 tries left", "1
+     try left") — three wrong entries inside ONE call blocked the PIN
+     (CryptoTokenKit −5, "PIN verification failed, PIN blocked"), the
+     dialog closing with no message. A cancel is LocalAuthentication −2.
+     7.2b's kickoff returns (a) vs (b) to the operator with these readings.)
    - **Context at the PIN.** Where the helper authors the prompt (Linux
      desktop: the OpenSSH askpass convention, then GnuPG pinentry) the
      prompt text IS the sheet line (`…— YubiKey PIN:`), posted together
@@ -301,7 +327,13 @@ brackets; the new questions this session raised are in §Rulings.
      banner is posted BEFORE the signing call and carries the sheet line;
      the dialog follows; then the touch. The approval ACT — the touch — is
      always in context; the PIN, an authentication dimension (ADR 0034
-     d2), sometimes is not.
+     d2), sometimes is not. (Measured 2026-10-13, 7.0 G10: with a
+     2,048-byte line — the sheet's `maxSheetBytes` cap — ksshaskpass and
+     gnome-ssh-askpass showed it in full, but pinentry-qt refused it before
+     any window opened ("Assuan processing failed: Line passed to IPC too
+     long") and exited 0 in 0.07 s. So at pinentry the prompt text cannot
+     always be the whole sheet line; how 7.2a fits a long line there is
+     open, and 7.2a's kickoff puts it to the operator.)
    - **No prompt in reach (a headless Linux seat, or a desktop seat whose
      session is logged out or locked):** "in reach" means a prompt the
      human can SEE, not a binary on disk — a prompt program resolves AND
@@ -363,6 +395,21 @@ brackets; the new questions this session raised are in §Rulings.
      measures it: KDE Plasma and GNOME import those names into the user
      manager at session start (`dbus-update-activation-environment
      --systemd`), and one seat-bound session is the normal desktop shape.
+     (Measured 2026-10-13, 7.0 G10, odin — KDE Plasma 6 on Wayland under
+     Plasma Login Manager; GNOME unmeasured: the user manager imports
+     `DISPLAY` and `WAYLAND_DISPLAY` at login and DROPS them at logout;
+     proxd, started before any login, never carries them; logind tells the
+     five states apart (logged in → step 1 `READY`; locked →
+     `session_locked`; logged out and the lingering service before any
+     login → `pin_required`; re-login → step 1 `READY` on the new session),
+     the same with and without an SSH session of the uid; step 2 found the
+     one live `wayland-0` when the manager's names had been cleared under a
+     live session. A second graphical session of the same uid could not be
+     created there (Switch User re-attaches; a second Plasma hangs on the
+     shared user manager); the nearest state — the desktop `online`, a tty
+     `active` — refused `pin_required`. The operator accepted G10 on these
+     readings, 2026-10-13. The session leader was the display manager's
+     root-owned helper, as ruled out above.)
      Same state elsewhere: macOS draws CryptoTokenKit's dialog with no
      display variable (unaffected); Windows is not in this phase. Checked
      BEFORE `ready`:
@@ -397,7 +444,9 @@ brackets; the new questions this session raised are in §Rulings.
      desktop — the helper VERIFYs per ask (a PIN per ask); macOS — G9
      measures whether
      CryptoTokenKit re-asks per operation or caches the PIN for the
-     insertion (the side agent's 2026-10-12 note; the operator's "it never
+     insertion (measured 2026-10-13, 7.0 G9: per OPERATION — two
+     `SecKeyCreateSignature` calls in one process raised two dialogs; the
+     side agent's 2026-10-12 note; the operator's "it never
      remembers" experience is the FIDO2/WebAuthn path, where CTAP asks per
      operation by protocol, a different stack). The phone's signed copy
      promises a PIN and a touch at this seat and never claims "per ask"
@@ -434,7 +483,13 @@ brackets; the new questions this session raised are in §Rulings.
    identifier is required); the fallback `osascript -e 'display
    notification …'` posts under Script Editor's name. If neither is
    acceptable the Mac relies on the PIN dialog as its notification and the
-   banner is Linux-only; the data inventory then loses one row.
+   banner is Linux-only; the data inventory then loses one row. (Measured
+   2026-10-13, 7.0 G9 + G10: `UNUserNotificationCenter` ABORTS a bare
+   binary — "bundleProxyForCurrentProcess is nil" — so it may only run in a
+   child; `osascript` posts from the LaunchAgent context with OUR title
+   ("Proxenos") under Script Editor's icon, a ~170-byte line in full (a
+   2,048-byte line on macOS is unmeasured); on odin
+   `notify-send` from the user manager posts under the app name given.)
 
 10. **The ship gate.** A code-complete Fable security review of gortyn/7.1
     through 7.3, findings dispositioned, before any seat runs the live
@@ -464,7 +519,10 @@ brackets; the new questions this session raised are in §Rulings.
 
 13. **G11 (Windows KSP) [Q4, ruled 2026-10-12]:** listed in 7.0's table,
     measured in the successor phase after gortyn/phase-8 on mjolnir unless
-    the hardware day has mjolnir time.
+    the hardware day has mjolnir time. (Measured 2026-10-13, 7.0 G11, as far
+    as the operator ruled to go: the inbox PIV minidriver exposes NO keyset
+    for the YubiKey's ECCP256 9c key, so `NCryptSignHash` is never reached;
+    Yubico's minidriver, a box change, stays the successor phase's.)
 
 14. **`proxenos-factor`'s version line [Q5, ruled 2026-10-12]:**
     `proxenos-approval/1` — it names the PROTOCOL, which the runner pins
@@ -922,7 +980,8 @@ either way.
 - **G1 — no wire change.** A slot-9c P-256 key signs the pre-hashed
   request; DER → r‖s; `FactorPublicKey::verify` accepts. Decides decision 1
   (NO-GO on failure: the vocabulary is wrong).
-- **G2 — the touch window.** The YubiKey's touch window (~15 s, H) against
+- **G2 — the touch window.** The YubiKey's touch window (~15 s, H; measured
+  14.5 s, 2026-10-13) against
   the {15, 30, 60, 90} deadline: what GENERAL AUTHENTICATE returns when
   the touch times out; re-issuing it (under PIN ALWAYS, does a re-issue
   need a new VERIFY, and on macOS a new dialog?); the card's state after an
@@ -1032,6 +1091,148 @@ holds `M7.2b`'s banner evidence (P7-12 uses the same resolution); the
 other items of both proceed.
 G2/G6/G7/G8 calibrate, they do not gate.
 
+*Close texts (2026-10-13, gortyn/7.0 — the spike, measured on mac-dev, odin-dev and mjolnir
+with the operator present; the harness `spikes/piv-approval/` at `a1c449a3` (#621, CI run
+38468255628), G11's arm at `51c2d375`; the fixture 39070350 (YubiKey 5 NFC, fw 5.8.0) for every
+signature and every write, the operator's keyring key 31781758 (5C NFC, fw 5.7.1) read-only
+after the operator's own `generate`; the record `results/M7.0.jsonl`, the raw runs
+`results/transcripts/M7.0-*`):*
+
+- **G1 — a slot-9c P-256 signature over SHA-256 of the exact request verifies with today's
+  `FactorPublicKey::verify`** The harness built the request with `ApprovalRequest::ssh_sign`
+  from `proxenos-grants` (the nonce `00..1f`, an ssh-ed25519 key blob, data, flags 0, a grant
+  and a sandbox id), VERIFYed the PIN and sent GENERAL AUTHENTICATE (`00 87 11 9C`, `7C 24 82
+  00 81 20 <digest>`) over the request's SHA-256; the DER signature, as raw r‖s normalized to
+  low-S, verified `true`. The vector — request, public key, DER, r‖s — is 7.1's. No wire
+  change: decision 1 stands. Transcript `M7.0-g1-vector.txt`.
+- **G2 — the touch window is 14.5 s, a re-issue needs no new VERIFY, and an abandoned ask holds
+  the card for the rest of its window** A withheld touch ends GENERAL AUTHENTICATE with SW
+  `6982` after 14.46–14.49 s (N 20: p50 14,464 ms, p95 14,489 ms), not ~15 s. The PIN
+  verification survives a `6982`: GA re-issued with no VERIFY blinked again and signed on a
+  touch (Q1). The re-VERIFY + re-issue loop tiles the 15 / 30 / 60 / 90 s deadlines at
+  ~14.48 s (2 / 3 / 5 / 7 GAs, every re-VERIFY `9000`, retries 3/3 after), so the 15 s option
+  holds ONE touch window and no re-issue — and the deadline also covers the PIN: on macOS the
+  PIN dialog stayed open 4.9–10.8 s for a correct entry (N 7) and a whole ask took 7.0–13.1 s
+  (N 5; G4's and G9's macOS asks), leaving a typed PIN a few seconds at 15 s (a typed PIN
+  at a Linux askpass is unmeasured; G7's Linux runs read the fixture's PIN from a file). An expiry leaves the card
+  free (the same connection and a fresh one answer at once); a helper SIGKILLed mid-GA leaves
+  the card waiting out its
+  window — the key keeps blinking — and the next `SCardConnect` blocked 11.5 s, then worked,
+  with no reset and no reconnect, on macOS and on odin's pcscd alike. Transcripts
+  `M7.0-g2-touch-window.txt`; the PIN figures `M7.0-g4-coexist.txt`, `M7.0-g9-ctk.txt`.
+- **G3 — a `systemctl --user` proxd reaches pcscd and the card over SSH only, and scdaemon
+  makes it `token_busy`** On odin (Aurora 44), from a `systemd-run --user` unit and from the
+  SSH session, `piv-spike` connected, found the reader holding 39070350 and SELECTed PIV in
+  every state: logged in, locked, logged out, and after a reboot before any login with no SSH
+  session at all. pcsc-lite's own policy allows only active local sessions; Aurora's image
+  adds `/usr/share/polkit-1/rules.d/99-pcscd.rules`, which grants both actions to `wheel`, and
+  the operator's uid is in `wheel` — the rule text is that file's (recorded in the
+  transcript). A seat whose image ships no such grant — pcsc-lite's own policy alone — is
+  UNMEASURED: whether a user service is refused there, and the runbook's one-user rule that
+  would admit it, have no seat in 7.2a (odin runs Aurora), so who measures them goes back to
+  the operator before 7.2a. With scdaemon
+  holding the card (`gpg --card-status`), the connect failed `SharingViolation`
+  (`0x8010000b`) → `token_busy` before `ready`, and worked again once scdaemon was killed.
+  No box change: the harness built against `libpcsclite.so.1` with no `-devel` package.
+  Transcript `M7.0-g3-pcscd-odin.txt`.
+- **G4 — raw PC/SC works beside CryptoTokenKit, but never during a CTK signature** In one
+  process holding the CTK key reference for 9c, a shared-mode connect + SELECT PIV + GET
+  SERIAL + GET METADATA 80 succeed (connect 2 ms idle and 2 ms right after a CTK signature,
+  probe 19 / 18 ms; the next CTK signature is normal). During a CTK signature the card is
+  CTK's: the connect blocked for the whole PIN dialog (15.8 s), then the card reported `SCARD_W_RESET_CARD` and
+  CTK raised a SECOND PIN dialog. `PCSC.framework` needs no entitlement;
+  `TKSmartCardSlotManager.default` is nil without `com.apple.security.smartcard` and works
+  with it (ad-hoc). Q1-b's condition holds with that rule: the Mac `enroll`'s GET METADATA /
+  GET SERIAL cross-check and a pre-`ready` retry read run before or after the signature,
+  never during it. CTK names the token by the CHUID's GUID (`ykman` writes one), not the
+  serial. Transcript `M7.0-g4-coexist.txt`.
+- **G5 — the attestation and the APDUs agree on both firmwares, and an imported key has no
+  attestation** On fw 5.8.0 (39070350) and 5.7.1 (31781758), GET METADATA reads the
+  algorithm (`11`), the policies (PIN `03`, touch `02`), the origin and the public key; ATTEST
+  9c returns a leaf (162 ms on 5.8.0, 333 ms on 5.7.1) whose subject CN is "YubiKey PIV
+  Attestation 9c" and whose `.3.7` (a DER INTEGER), `.3.3` (`050800` / `050701`) and `.3.8` (`0302`) equal GET SERIAL,
+  GET VERSION and GET METADATA, and whose public key is the slot's (every check true, both
+  keys). The import arm (39070350 only): an imported key reads origin `2` and ATTEST answers
+  `6a80` with no certificate; regenerated, the slot attests again. Q4: f9's certificate (GET
+  DATA `5FFF01`, byte-identical to `ykman piv certificates export f9`) IS the leaf's issuer on
+  both, and the leaf verifies under it (RSA-2048); f9 carries no `.3.8`; f9's own issuer
+  differs by firmware — "Yubico PIV Attestation B2 1" (5.8.0), "Yubico PIV Root CA Serial
+  263751" (5.7.1) — which `future/0242`'s chain verification will meet. Each ATTEST mints a
+  fresh leaf. The DERs are 7.1's decode vectors. Transcript `M7.0-g5-attestation.txt`.
+- **G6 — file-name order picks the key, an absent first key falls through before `ready`, one
+  key enrolls at two seats, and a foreign key is never chosen** On odin, with both keys
+  plugged, `yubikey_piv-31781758-9c.json` sorted first and its key answered `ready`; with it
+  unplugged, its try failed `token_absent` before `ready` (nothing spent) and 39070350
+  answered and signed. 31781758's slot, read at mac-dev and at odin, gave the same public key
+  and fingerprint in both files (decision 17). The operator's dock nano (27418629), plugged in
+  beside the fixture, got SELECT PIV + GET SERIAL from each helper that scanned the readers
+  and nothing else: never chosen, never VERIFYed, its retries 3/3 before and after.
+  Regenerating 39070350's 9c made the earlier file's readiness answer `key_invalidated` before
+  `ready`. Transcripts `M7.0-g6-selection-odin.txt`, `M7.0-g5-attestation.txt`.
+- **G7 — readiness costs single-digit milliseconds warm and about 178 ms from a cold
+  pcscd** From a user unit on odin, spawn → `ready` (connect, SELECT, GET SERIAL, GET METADATA
+  9c + 80): warm p50 7 / p95 8 ms (N 20, and N 50 in the touched run); after a 70 s idle, when
+  pcscd's `--auto-exit` has stopped it, p50 178 / p95 214 ms (N 10). Spawn →
+  PIN → touch → signature → verify, the operator touching: request → answer p50 1.33 s / p95
+  2.17 s (N 50), VERIFY 9.1 ms. On mac-dev (macOS PC/SC, a supplementary run at `ecff42de`):
+  spawn → `ready` p50 21 / p95 29 ms (N 39). Transcripts `M7.0-g7g8-odin.txt`,
+  `M7.0-g8-highs-mac.txt`.
+- **G8 — the YubiKey emits high-S signatures and today's verify accepts them** The token's raw
+  signature was high-S in 24 of 50 on odin and 21 of 37 on mac-dev (the helper normalized;
+  all verified), and `FactorPublicKey::verify` returned `true` for the n − s twin of both G1
+  signatures: the helper's normalization is what keeps a row's signature canonical, and the
+  pinned test takes both arms (decision 1). Transcripts `M7.0-g7g8-odin.txt`,
+  `M7.0-g8-highs-mac.txt`.
+- **G9 — macOS shows its PIN dialog to a LaunchAgent-spawned helper, asks per operation,
+  re-asks in place, and can block the PIN inside one call** From the spike's own
+  `ProcessType=Background` LaunchAgent, the helper's `SecKeyCreateSignature` raised
+  CryptoTokenKit's PIN dialog (`coreautha`, 260 × 301) on the MAIN display with focus
+  (`coreautha` frontmost ~30–60 ms before each dialog appeared, the terminal again as it
+  closed), the built-in panel off, two externals. Two calls in one process raised
+  two dialogs: the PIN is per OPERATION, never cached for the insertion (Q2, decision 7). A
+  withheld touch fails the call with CryptoTokenKit −3 ("SmartCard returned error 6982") and
+  a second call raises a NEW dialog: no silent re-sign. Cancel: LocalAuthentication −2. A
+  wrong PIN: the dialog shakes and re-asks in place ("2 tries left", "1 try left"); three
+  wrong entries inside ONE call blocked the PIN (CryptoTokenKit −5, "PIN verification failed,
+  PIN blocked"; the dialog closed with no message). Both of ruling 5's triggers fired, so
+  7.2b's kickoff puts (a) vs (b) to the operator with these readings. The banner:
+  `UNUserNotificationCenter` aborts a bare binary ("bundleProxyForCurrentProcess is nil");
+  `osascript` posts it, titled "Proxenos" under Script Editor's icon, a ~170-byte line in
+  full (a 2,048-byte line on macOS is unmeasured; decision 9). macOS's SmartCard Pairing
+  agent asked for notification permission once a 9c certificate appeared (answered Don't
+  Allow); no pairing offer was observed. Transcript `M7.0-g9-ctk.txt`.
+- **G10 — logind tells the five states apart, the user manager's names reach the live
+  display, and the one-session rule refuses where the user is not at the desktop** On odin
+  (KDE Plasma 6, Wayland, Plasma Login Manager), read with and without an SSH session of the
+  uid across a reboot: logged in → step 1 `READY` (`DISPLAY=:0`, `wayland-0`, the socket
+  connects); locked → `session_locked`; logged out and the lingering service before any login
+  → `pin_required`; logout → re-login with proxd left running → step 1 `READY` on the new
+  session. The user manager imports the names at login and drops them at logout; proxd,
+  started before any login, never carries them. When the manager's names were cleared under a
+  live session, step 2 found the one live `wayland-0`. A second graphical session of the same
+  uid could not be created (Switch User re-attaches; a second Plasma hangs on the shared user
+  manager); the nearest state — the desktop `online`, a tty `active` — refused `pin_required`;
+  the operator accepted G10 on these readings (2026-10-13), so P7-13 and P7-10 proceed. The
+  prompts, from a user unit with step 1's names and a 2,048-byte line: ksshaskpass and
+  gnome-ssh-askpass (`ssh-askpass`) show it in full; pinentry-qt refuses it before any
+  window ("Line passed to IPC too long") and exits 0 (decision 6's amendment, P7-11);
+  `notify-send` posts it. Transcript
+  `M7.0-g10-session-odin.txt`.
+- **G11 — the inbox Windows PIV minidriver exposes no keyset for the YubiKey's ECCP256 9c key**
+  On mjolnir (Windows 11 Pro 10.0.26300), the card binds the inbox "Identity Device (NIST SP
+  800-73 [PIV])" minidriver; raw winscard lists the reader from SSH, but the Microsoft Smart
+  Card KSP enumerates no key (from SSH and from the console session) and `certutil -scinfo`
+  reports "Missing stored keyset" for the Base CSP and the KSP: `NCryptSignHash` is never
+  reached. Yubico's minidriver (a box change) is the successor phase's, by the operator's
+  ruling the same day (decision 13). Transcript `M7.0-g11-windows.txt`.
+
+*The verdict: GO — G1 passes on fw 5.8.0 (39070350; the operator's 5.7.1 key is never signed
+with) and G5 on both firmwares; 7.1 appends. G3 passes on odin's Aurora image (its `wheel`
+grant; a stock image is unmeasured and its owner goes back to the operator), so 7.2a may
+start; G9's dialog appears (the Mac mode proceeds, with ruling 5's (a)-vs-(b) back to the
+operator at 7.2b), G10 passes by the operator's ruling (P7-13 and P7-10 proceed). What the
+measurements change in the decisions is their dated 7.0 amendments above.*
+
 ### Numbered normative items
 
 Each closes with a per-item close-text line (what shipped, the deviation,
@@ -1110,6 +1311,8 @@ with one exception: P7-13 moved to 7.2a on 2026-10-12 and keeps its number.
 real enroll + sign need a PIN through the shipped path)
 - **P7-11 askpass / pinentry discovery** in the stated order; the prompt
   text is the sheet line; no program → `pin_required` before `ready`.
+  (Measured 2026-10-13, 7.0 G10: pinentry-qt refuses a 2,048-byte line
+  before any window and exits 0; the fit is open — decision 6.)
 - **P7-13 No prompt in reach.** The live-session check before `ready`:
   a prompt binary PRESENT but no active seat-bound graphical session
   (`Type=x11|wayland`, `Remote=no`) or no display socket →
@@ -1610,7 +1813,18 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   runbook names the exclusive-holder cases.
 - **The touch window vs the deadline.** ~15 s (H) against 15–90 s; G2
   decides the re-issue loop; the 15 s option may be too short for a
-  YubiKey and the PRD will say so if measured.
+  YubiKey and the PRD will say so if measured. (Measured 2026-10-13, 7.0
+  G2: 14.46–14.49 s, N 20. At the 15 s option one touch window fits and no
+  re-issue does; 30 s holds two, 60 s four, 90 s six. An abandoned ask
+  holds the card for the rest of its window: the next connect waited
+  11.5 s on macOS and on pcscd alike, then worked. The deadline also
+  covers the PIN: macOS's PIN dialog stayed open 4.9–10.8 s for a correct
+  entry (N 7, G4 + G9) and a whole ask — dialog, PIN, touch — took
+  7.0–13.1 s (N 5),
+  so 15 s leaves a typed PIN only a few seconds of slack; a typed PIN at
+  a Linux askpass is unmeasured (7.2a's real enroll + sign). Whether a
+  YubiKey seat's runbook recommends 30 s or more is the operator's
+  question for 7.4.)
 - **CryptoTokenKit PIN caching** (decision 7). G9 decides what macOS's
   cadence is; the copy never over-promises.
 - **The macOS banner from a bare binary** (decision 9).
@@ -1675,7 +1889,12 @@ the ~13 % review share (`phase-6-touch-approval.md:5008`, #414): Rust
 session count comes from the
 milestone cuts, not from the line figure), plus the operator's hardware
 day and the 7.5 legs. The 7.0 spike's close re-derives this figure from
-the APDU module's measured size.
+the APDU module's measured size. (Re-derived 2026-10-13: the spike's APDU
+module `spikes/piv-approval/src/piv.rs` is 343 code lines, logging
+included, and the helper's flow on it ~110 more — ~450 spike-grade lines for
+what 7.2a's bottom-up prices at ~620–1,000 production lines together with
+`enroll`, the prompt discovery and the live-session check; inside the
+range, so the figure stands.)
 
 ## Review record
 

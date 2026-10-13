@@ -1,0 +1,45 @@
+gortyn/7.0 — the spike (docs/prds/gortyn/phase-7-yubikey-approval.md §7.0)
+Rendered from the harness's raw JSONL (spikes/piv-approval/) by the session's
+transcript script; every number below is copied from those lines.
+
+G11 — Windows KSP (Q4), on mjolnir (Windows 11 Pro 10.0.26300), 39070350, the inbox
+"Identity Device (NIST SP 800-73 [PIV])" minidriver; spikes/piv-approval/windows/g11.ps1
+(the content committed at 51c2d375), run over SSH and in the console session through a
+temporary scheduled task (removed after).
+
+From the SSH session (session 0): winscard SCardEstablishContext + SCardListReaders OK
+("Yubico YubiKey FIDO+CCID 0"); certutil -scinfo: "The Microsoft Smart Card Resource
+Manager is not running" / ERROR_ACCESS_DENIED; the KSP: the empty scope NTE_INVALID_PARAMETER
+0x80090027 (the script's `$null`, which PowerShell passes to a string parameter as "";
+NULL was never passed), the reader scope NTE_NO_MORE_ITEMS 0x8009002A (no key).
+
+From the console session (task, interactive token):
+The Microsoft Smart Card Resource Manager is running.
+Current reader/card status:
+Readers: 1
+  0: Yubico YubiKey FIDO+CCID 0
+--- Reader: Yubico YubiKey FIDO+CCID 0
+--- Status: SCARD_STATE_PRESENT | SCARD_STATE_UNPOWERED
+--- Status: The card is available for use.
+---   Card: Identity Device (NIST SP 800-73 [PIV])
+---    ATR:
+	3b fd 13 00 00 81 31 fe  15 80 73 c0 21 c0 57 59   ;.....1...s.!.WY
+	75 62 69 4b 65 79 40                               ubiKey@
+
+
+=======================================================
+Analyzing card in reader: Yubico YubiKey FIDO+CCID 0
+Microsoft Base Smart Card Crypto Provider: Missing stored keyset
+Microsoft Smart Card Key Storage Provider: Missing stored keyset
+
+--------------===========================--------------
+CertUtil: -SCInfo command FAILED: 0x80090016 (-2146893802 NTE_BAD_KEYSET)
+CertUtil: Keyset does not exist
+----
+{"ev":"open_provider","status":"0x00000000"}
+{"scope":"","status":"0x80090027","ev":"enum_end"}
+{"scope":"\\\\.\\Yubico YubiKey FIDO+CCID 0\\","status":"0x8009002a","ev":"enum_end"}
+{"why":"the enrolled key is not in the Smart Card KSP","ev":"failed"}
+
+-> the inbox minidriver exposes NO keyset for the card's ECCP256 9c key: NCryptSignHash
+   was never reached. Yubico's minidriver: untested (a box change; the successor phase).

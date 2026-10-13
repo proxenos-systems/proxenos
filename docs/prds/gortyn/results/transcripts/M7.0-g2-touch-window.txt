@@ -1,0 +1,33 @@
+gortyn/7.0 — the spike (docs/prds/gortyn/phase-7-yubikey-approval.md §7.0)
+Rendered from the harness's raw JSONL (spikes/piv-approval/) by the session's
+transcript script; every number below is copied from those lines.
+
+G2 — the touch window vs the deadline. mac-dev, 39070350, raw PC/SC (macOS PCSC.framework).
+
+ARM A — re-issue semantics (head a1c449a3): VERIFY, GA with the touch WITHHELD, GA again
+with NO VERIFY (the operator touched the second blink):
+  1: VERIFY + GA (touch withheld)    verify 9000  ga 6982  14474 ms  (at 14483 ms)
+  2: GA again, NO VERIFY             verify None  ga 9000  6029 ms  (at 20513 ms)
+  after: {"fresh_connection": "Ok(Some(39070350))", "fresh_ms": 3, "pin_retries_after": [3, 3], "same_connection_get_serial": 39070350}
+
+ARM B — the re-VERIFY + re-issue loop against the deadline, touch withheld throughout:
+  deadline 15 s: 2 iterations, 9000/6982/14475ms@14488, 9000/6982/14476ms@28975
+     after: {"fresh_connection": "Ok(Some(39070350))", "fresh_ms": 3, "pin_retries_after": [3, 3], "same_connection_get_serial": 39070350}
+  deadline 30 s: 3 iterations, 9000/6982/14494ms@14503, 9000/6982/14459ms@28973, 9000/6982/14460ms@43443
+     after: {"fresh_connection": "Ok(Some(39070350))", "fresh_ms": 2, "pin_retries_after": [3, 3], "same_connection_get_serial": 39070350}
+  deadline 60 s: 5 iterations, 9000/6982/14472ms@14482, 9000/6982/14485ms@28977, 9000/6982/14461ms@43448, 9000/6982/14461ms@57920, 9000/6982/14462ms@72392
+     after: {"fresh_connection": "Ok(Some(39070350))", "fresh_ms": 3, "pin_retries_after": [3, 3], "same_connection_get_serial": 39070350}
+  deadline 90 s: 7 iterations, 9000/6982/14489ms@14499, 9000/6982/14487ms@28996, 9000/6982/14464ms@43470, 9000/6982/14464ms@57944, 9000/6982/14463ms@72418, 9000/6982/14464ms@86892, 9000/6982/14464ms@101366
+     after: {"fresh_connection": "Ok(Some(39070350))", "fresh_ms": 3, "pin_retries_after": [3, 3], "same_connection_get_serial": 39070350}
+
+THE TOUCH WINDOW: every withheld touch -> GA SW 6982 after N 20: min 14459 / p50 14464 / p95 14489 / max 14494 ms
+(17 loop iterations + arm A step 1 + 2 missed touches in the mac 50-ask run, head ecff42de).
+
+ARM C — the abandoned ask (head a1c449a3): the helper SIGKILLed at 3022 ms, mid-GA (blinking);
+  exit signal: 9 (SIGKILL); a fresh process then: [{"at_ms": 11487, "ms": 11487, "result": "Ok(Some(39070350))"}]
+  its SCardConnect took 11473070 us (blocked until the card's touch window ended), then SELECT/GET SERIAL 9000:
+  no reset, no reconnect; the card is held for the rest of the window.
+
+ARM C on odin's pcscd (head a1c449a3, from a user unit): the helper SIGKILLed at 3008 ms mid-GA;
+  a fresh process: [{"at_ms": 11509, "ms": 11509, "result": "Ok(Some(39070350))"}]; its SCardConnect took 11504887 us, then SELECT/GET SERIAL 9000.
+  The operator: the key kept blinking for its whole window after the kill. Same as macOS.
