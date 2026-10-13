@@ -565,7 +565,7 @@
     padding: 0;
     font: inherit;
     font-size: 12px;
-    color: var(--brand);
+    color: var(--brand-text);
     cursor: pointer;
     text-decoration: underline;
   }
@@ -577,7 +577,7 @@
     border: 1px solid var(--border);
     border-left: 3px solid var(--warn);
     border-radius: 6px;
-    background: rgba(154, 103, 0, 0.06);
+    background: var(--warn-wash);
     font-size: 13px;
   }
 

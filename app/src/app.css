@@ -2,17 +2,70 @@
    Copyright 2026 Proxenos Systems PBC */
 
 :root {
-  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. */
+  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. Every
+     colour the app paints is a token here; panes never carry literals, so
+     the dark block below re-themes the whole app in one place. */
   --brand: #007ba7;
+  /* Brand-coloured TEXT: #007ba7 clears 4.5:1 on white (4.78) but not on
+     its own 10-12% tint (4.18), so text that may sit on a brand tint uses
+     this darker step (4.62 on the 12% tint). Fills keep --brand. */
+  --brand-text: #00719a;
   --brand-dim: #4a7c91;
+  --on-brand: #ffffff;
   --bg: #ffffff;
   --bg-sidebar: #f4f6f8;
   --fg: #1c2730;
   --fg-muted: #5d6b76;
   --border: #dde3e8;
-  --ok: #2e7d32;
-  --warn: #9a6700;
+  /* ok/warn darkened from #2e7d32 / #9a6700 (4.37 / 4.17 on their badge
+     tint) to clear 4.5:1 there: 4.65 / 4.62, measured on the composited
+     tint over --bg. */
+  --ok: #2c7830;
+  --warn: #906000;
   --err: #b3261e;
+  /* The ceremony diff's "changed" verdict: a distinct orange so it never
+     reads as a warning (4.62 on its tint). */
+  --changed: #a64b00;
+
+  /* Status tints: the status colour mixed into transparency, so the dark
+     block's lifted colours re-tint every badge without a second table. */
+  --ok-tint: color-mix(in srgb, var(--ok) 12%, transparent);
+  --warn-tint: color-mix(in srgb, var(--warn) 12%, transparent);
+  --err-tint: color-mix(in srgb, var(--err) 10%, transparent);
+  --brand-tint: color-mix(in srgb, var(--brand) 10%, transparent);
+  --changed-tint: color-mix(in srgb, var(--changed) 12%, transparent);
+  --neutral-tint: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+  /* Washes: the faint panel backgrounds (callouts, a winning row). */
+  --warn-wash: color-mix(in srgb, var(--warn) 6%, transparent);
+  --err-wash: color-mix(in srgb, var(--err) 8%, transparent);
+  --err-edge: color-mix(in srgb, var(--err) 20%, transparent);
+  --brand-wash: color-mix(in srgb, var(--brand) 4%, transparent);
+  /* Interactive brand states (nav, selectable rows, toggles). */
+  --brand-hover: color-mix(in srgb, var(--brand) 8%, transparent);
+  --brand-active: color-mix(in srgb, var(--brand) 12%, transparent);
+
+  --backdrop: rgb(28 39 48 / 0.35);
+  --shadow: rgb(0 0 0 / 0.15);
+
+  /* Routing's factor bars (one hue per scoring factor). */
+  --factor-residency: #2e7d32;
+  --factor-locality: #007ba7;
+  --factor-network: #00796b;
+  --factor-cost: #9a6700;
+  --factor-throughput: #7b1fa2;
+  --factor-headroom: #455a64;
+  --factor-capability: #c2185b;
+
+  /* The Pools memory strip. */
+  --strip-divider: rgb(255 255 255 / 0.55);
+  --strip-evictable: color-mix(in srgb, var(--brand) 18%, transparent);
+  --strip-unknown: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+  --strip-reserved: rgb(28 39 48 / 0.55);
+  --strip-reserved-fg: rgb(255 255 255 / 0.85);
+
+  /* The Terminal host: fixed dark in BOTH themes (ruled Q9). */
+  --term-bg: #1c2730;
+  --term-fg: #e6edf3;
 
   font-family:
     system-ui,
@@ -68,8 +121,8 @@ body {
 
 .btn.primary {
   background: var(--brand);
-  border-color: var(--brand);
-  color: #fff;
+  border-color: var(--brand-text);
+  color: var(--on-brand);
 }
 
 .btn:disabled {
@@ -115,18 +168,18 @@ table.data th {
 
 .badge.reachable,
 .badge.resident {
-  background: rgba(46, 125, 50, 0.12);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 .badge.unreachable {
-  background: rgba(179, 38, 30, 0.1);
+  background: var(--err-tint);
   color: var(--err);
 }
 
 .badge.evictable {
-  background: rgba(0, 123, 167, 0.1);
-  color: var(--brand);
+  background: var(--brand-tint);
+  color: var(--brand-text);
 }
 
 .badge.paged_out {
@@ -135,17 +188,17 @@ table.data th {
 }
 
 .badge.not_served {
-  background: rgba(154, 103, 0, 0.12);
+  background: var(--warn-tint);
   color: var(--warn);
 }
 
 .badge.decided {
-  background: rgba(46, 125, 50, 0.12);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 .badge.no_eligible {
-  background: rgba(154, 103, 0, 0.12);
+  background: var(--warn-tint);
   color: var(--warn);
 }
 
@@ -153,12 +206,12 @@ table.data th {
    neutral base — a powered-off peer is an ordinary state; the Reason
    column carries the story. */
 .badge.up {
-  background: rgba(46, 125, 50, 0.12);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 .badge.degraded {
-  background: rgba(154, 103, 0, 0.12);
+  background: var(--warn-tint);
   color: var(--warn);
 }
 
@@ -168,24 +221,24 @@ table.data th {
    posture or class therefore renders exactly like a known-but-neutral
    one, which is the intended fallback for an append-only vocabulary. */
 .badge.audit {
-  background: rgba(0, 123, 167, 0.1);
-  color: var(--brand);
+  background: var(--brand-tint);
+  color: var(--brand-text);
 }
 
 .badge.on {
-  background: rgba(46, 125, 50, 0.12);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 /* A grant record's window, and the states that make one inert. */
 .badge.in_window {
-  background: rgba(46, 125, 50, 0.12);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 .badge.scheduled {
-  background: rgba(0, 123, 167, 0.1);
-  color: var(--brand);
+  background: var(--brand-tint);
+  color: var(--brand-text);
 }
 
 .badge.expired,
@@ -200,7 +253,7 @@ table.data th {
 .badge.unsupported,
 .badge.no_codec,
 .badge.hil {
-  background: rgba(154, 103, 0, 0.12);
+  background: var(--warn-tint);
   color: var(--warn);
 }
 
@@ -208,7 +261,7 @@ table.data th {
 .badge.malformed,
 .badge.inconsistent,
 .badge.impossible {
-  background: rgba(179, 38, 30, 0.1);
+  background: var(--err-tint);
   color: var(--err);
 }
 

@@ -562,7 +562,7 @@
   }
 
   th .sort:hover {
-    color: var(--brand);
+    color: var(--brand-text);
   }
 
   .pools tr.disabled td {
@@ -603,8 +603,8 @@
   }
 
   .seg button.on {
-    background: rgba(0, 123, 167, 0.12);
-    color: var(--brand);
+    background: var(--brand-active);
+    color: var(--brand-text);
     font-weight: 600;
   }
 
@@ -620,8 +620,8 @@
   }
 
   .cal:hover:not(:disabled) {
-    color: var(--brand);
-    border-color: var(--brand);
+    color: var(--brand-text);
+    border-color: var(--brand-text);
   }
 
   .cal:disabled {
@@ -630,7 +630,7 @@
   }
 
   .calibrating {
-    color: var(--brand);
+    color: var(--brand-text);
     font-style: italic;
   }
 
@@ -642,7 +642,7 @@
   }
 
   .confirm::backdrop {
-    background: rgba(28, 39, 48, 0.35);
+    background: var(--backdrop);
   }
 
   .confirm h3 {

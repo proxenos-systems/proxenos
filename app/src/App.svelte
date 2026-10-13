@@ -161,12 +161,12 @@
   }
 
   .nav-item:hover {
-    background: rgba(0, 123, 167, 0.08);
+    background: var(--brand-hover);
   }
 
   .nav-item.active {
-    background: rgba(0, 123, 167, 0.12);
-    color: var(--brand);
+    background: var(--brand-active);
+    color: var(--brand-text);
     font-weight: 600;
   }
 

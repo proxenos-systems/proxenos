@@ -257,7 +257,7 @@
     padding: 0 8px;
     min-width: 0;
     overflow: hidden;
-    border-right: 1px solid rgba(255, 255, 255, 0.55);
+    border-right: 1px solid var(--strip-divider);
     font-size: 11px;
     line-height: 1.25;
   }
@@ -276,12 +276,12 @@
   /* Pinned resident: the strongest claim on memory. */
   .mem-box.resident {
     background: var(--brand);
-    color: #fff;
+    color: var(--on-brand);
   }
 
   /* Loaded but evictable under pressure. */
   .mem-box.evictable {
-    background: rgba(0, 123, 167, 0.18);
+    background: var(--strip-evictable);
     color: var(--fg);
   }
 
@@ -290,8 +290,8 @@
     align-items: center;
     background: repeating-linear-gradient(
       45deg,
-      rgba(93, 107, 118, 0.12),
-      rgba(93, 107, 118, 0.12) 6px,
+      var(--strip-unknown),
+      var(--strip-unknown) 6px,
       transparent 6px,
       transparent 12px
     );
@@ -306,8 +306,8 @@
   /* Memory the backend will never claim: darkened, end of the strip. */
   .mem-box.reserved {
     border-right: none;
-    background: rgba(28, 39, 48, 0.55);
-    color: rgba(255, 255, 255, 0.85);
+    background: var(--strip-reserved);
+    color: var(--strip-reserved-fg);
   }
 
   .under {

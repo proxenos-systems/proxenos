@@ -33,15 +33,15 @@
   const CLASSES = ["small", "mid", "large", "frontier"] as const;
 
   const FACTORS = [
-    { key: "residency", color: "#2e7d32" },
-    { key: "locality", color: "#007ba7" },
+    { key: "residency", color: "var(--factor-residency)" },
+    { key: "locality", color: "var(--factor-locality)" },
     // byzantion/4.1: the locality split's second half — beside locality so
     // the sovereignty + distance pair reads together.
-    { key: "network_distance", color: "#00796b" },
-    { key: "cost", color: "#9a6700" },
-    { key: "throughput", color: "#7b1fa2" },
-    { key: "headroom", color: "#455a64" },
-    { key: "capability", color: "#c2185b" },
+    { key: "network_distance", color: "var(--factor-network)" },
+    { key: "cost", color: "var(--factor-cost)" },
+    { key: "throughput", color: "var(--factor-throughput)" },
+    { key: "headroom", color: "var(--factor-headroom)" },
+    { key: "capability", color: "var(--factor-capability)" },
   ] as const;
 
   let aliases: RouteAlias[] = $state([]);
@@ -586,7 +586,7 @@
     background: transparent;
     padding: 0;
     font: inherit;
-    color: var(--brand);
+    color: var(--brand-text);
     cursor: pointer;
   }
 
@@ -692,8 +692,8 @@
   }
 
   .candidate.winner {
-    border-color: var(--brand);
-    background: rgba(0, 123, 167, 0.04);
+    border-color: var(--brand-text);
+    background: var(--brand-wash);
   }
 
   .cand-head {
@@ -709,7 +709,7 @@
   }
 
   .candidate.winner .rank {
-    color: var(--brand);
+    color: var(--brand-text);
     font-weight: 700;
   }
 
@@ -745,7 +745,7 @@
   }
 
   .editor::backdrop {
-    background: rgba(28, 39, 48, 0.35);
+    background: var(--backdrop);
   }
 
   .editor h3 {

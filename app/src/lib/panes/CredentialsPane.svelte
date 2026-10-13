@@ -563,11 +563,11 @@
   }
 
   .selectable:hover td {
-    background: rgba(0, 123, 167, 0.04);
+    background: var(--brand-wash);
   }
 
   tr.selected td {
-    background: rgba(0, 123, 167, 0.08);
+    background: var(--brand-hover);
   }
 
   .scopes {
@@ -579,12 +579,12 @@
 
   .badge.revoked,
   .badge.denied {
-    background: rgba(179, 38, 30, 0.1);
+    background: var(--err-tint);
     color: var(--err);
   }
 
   .badge.ok-badge {
-    background: rgba(46, 125, 50, 0.1);
+    background: var(--ok-tint);
     color: var(--ok);
   }
 
@@ -609,7 +609,7 @@
     padding: 10px 14px;
     border: 1px solid var(--warn);
     border-radius: 8px;
-    background: rgba(154, 103, 0, 0.06);
+    background: var(--warn-wash);
     font-size: 13px;
   }
 
@@ -626,7 +626,7 @@
   }
 
   .editor::backdrop {
-    background: rgba(28, 39, 48, 0.35);
+    background: var(--backdrop);
   }
 
   .editor h3 {

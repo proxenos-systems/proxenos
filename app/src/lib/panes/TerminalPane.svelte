@@ -140,8 +140,8 @@
   }
 
   .tab.active {
-    background: #1c2730;
-    border-color: #1c2730;
+    background: var(--term-bg);
+    border-color: var(--term-bg);
   }
 
   .tab.exited {
@@ -159,7 +159,7 @@
   }
 
   .tab.active .tab-label {
-    color: #e6edf3;
+    color: var(--term-fg);
   }
 
   .exit-note {
@@ -187,7 +187,7 @@
      it is a window into the sandbox, not an app surface. */
   .term-host {
     height: calc(100vh - 150px);
-    background: #1c2730;
+    background: var(--term-bg);
     border-radius: 0 8px 8px 8px;
     padding: 8px;
   }

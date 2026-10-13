@@ -1347,7 +1347,7 @@
   }
 
   .editor::backdrop {
-    background: rgba(28, 39, 48, 0.35);
+    background: var(--backdrop);
   }
 
   .editor h3 {
@@ -1410,18 +1410,18 @@
 
   /* Diff-row verdicts (pane-scoped, not wire discriminants). */
   .badge.diff.added {
-    background: rgba(46, 125, 50, 0.12);
+    background: var(--ok-tint);
     color: var(--ok);
   }
 
   .badge.diff.removed {
-    background: rgba(179, 38, 30, 0.1);
+    background: var(--err-tint);
     color: var(--err);
   }
 
   .badge.diff.changed {
-    background: rgba(154, 103, 0, 0.12);
-    color: var(--warn);
+    background: var(--changed-tint);
+    color: var(--changed);
   }
 
   .badge.diff.unchanged {
@@ -1461,21 +1461,21 @@
 
   /* Pane-derived posture badges (not wire discriminants — scoped). */
   .badge.selected {
-    background: rgba(0, 123, 167, 0.1);
-    color: var(--brand);
+    background: var(--brand-tint);
+    color: var(--brand-text);
   }
 
   .badge.effective {
-    background: rgba(46, 125, 50, 0.12);
+    background: var(--ok-tint);
     color: var(--ok);
   }
 
   .badge.bootstrap {
-    background: rgba(120, 120, 120, 0.12);
+    background: var(--neutral-tint);
     color: var(--fg-muted);
   }
   .badge.staged {
-    background: rgba(237, 108, 2, 0.12);
+    background: var(--warn-tint);
     color: var(--warn);
   }
 
@@ -1484,18 +1484,18 @@
      deny or a transport blip is not a payment problem and must not look
      like one. */
   .badge.tier {
-    background: rgba(46, 125, 50, 0.12);
+    background: var(--ok-tint);
     color: var(--ok);
   }
 
   .badge.entitlement {
-    background: rgba(198, 40, 40, 0.1);
+    background: var(--err-tint);
     color: var(--err);
   }
 
   .badge.unauthorized,
   .badge.transient {
-    background: rgba(237, 108, 2, 0.12);
+    background: var(--warn-tint);
     color: var(--warn);
   }
 
@@ -1529,8 +1529,8 @@
     margin: 0;
     padding: 8px 10px;
     border-radius: 6px;
-    background: rgba(198, 40, 40, 0.08);
-    border: 1px solid rgba(198, 40, 40, 0.2);
+    background: var(--err-wash);
+    border: 1px solid var(--err-edge);
     font-size: 13px;
     line-height: 1.45;
   }

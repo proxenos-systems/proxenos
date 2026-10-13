@@ -1467,7 +1467,7 @@
   }
 
   .editor::backdrop {
-    background: rgba(28, 39, 48, 0.35);
+    background: var(--backdrop);
   }
 
   .editor h3 {
@@ -1557,8 +1557,8 @@
 
   .eg-toggle.full {
     background: var(--brand);
-    border-color: var(--brand);
-    color: #fff;
+    border-color: var(--brand-text);
+    color: var(--on-brand);
   }
 
   .eg-toggle.partial {
@@ -1586,7 +1586,7 @@
   }
 
   .eg-toggle.full .eg-meter {
-    background: #fff;
+    background: var(--on-brand);
   }
 
   .eg-count {
@@ -1628,8 +1628,8 @@
 
   .eg-chip.full {
     background: var(--brand);
-    border-color: var(--brand);
-    color: #fff;
+    border-color: var(--brand-text);
+    color: var(--on-brand);
   }
 
   .row-line {
@@ -1681,7 +1681,7 @@
     background: var(--bg);
     border: 1px solid var(--warn);
     border-radius: 6px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    box-shadow: 0 4px 12px var(--shadow);
   }
 
   .mount-pick {

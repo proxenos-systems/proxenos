@@ -920,7 +920,7 @@
   .warn {
     max-width: 760px;
     font-size: 13px;
-    color: var(--warn, #b26b00);
+    color: var(--warn);
     margin: 8px 0;
   }
 

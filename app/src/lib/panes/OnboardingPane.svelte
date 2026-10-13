@@ -513,7 +513,7 @@
   }
 
   .num.done {
-    background: rgba(46, 125, 50, 0.12);
+    background: var(--ok-tint);
     border-color: transparent;
     color: var(--ok);
   }
@@ -636,7 +636,7 @@
     border: 1px solid var(--border);
     border-left: 3px solid var(--warn);
     border-radius: 6px;
-    background: rgba(154, 103, 0, 0.06);
+    background: var(--warn-wash);
     color: var(--fg);
     font-size: 13px;
   }
