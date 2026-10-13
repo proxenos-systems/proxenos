@@ -491,12 +491,12 @@ table.data td, table.data th { font-size: 13px; }
 <h2>D10 · Routing — the candidate funnel</h2>
 <div class="cols">
 <div class="col"><div class="label">TODAY</div><div class="frame"><p class="note">A verdict line ("Resolved as alias claude-mid · scored with prefer_local · 3 candidates"), a legend of seven factor colours, an ordered list of candidates with stacked bars, and — only on no_eligible — a near-miss table.</p></div></div>
-<div class="col"><div class="label rec">DRAFT — three stages, always rendered: pools in → survived the hard filters → ranked</div><div class="frame"><div class="funnel new">
-<div class="stage"><h5>Pools serving this target</h5><span class="n">5</span></div>
-<div class="stage"><h5>Survived the hard filters</h5><span class="n">3</span><ul class="out" style="color:var(--fg-muted)"><li>mac-dev/omlx</li><li>other-seat/llama</li></ul></div>
+<div class="col"><div class="label rec">DRAFT — three stages: known local catalog → other known pools → returned ranking</div><div class="frame"><div class="funnel new">
+<div class="stage"><h5>Known local pools for this target</h5><span class="n">3</span><span class="muted">catalog snapshot</span></div>
+<div class="stage"><h5>Other known pools, not ranked <span class="info" role="img" title="A comparison with this app’s last local catalog, not the run’s elimination set. Disabled or stale entries can appear; remote pools can be absent." aria-label="A comparison with this app’s last local catalog, not the run’s elimination set. Disabled or stale entries can appear; remote pools can be absent.">ⓘ</span></h5><ul class="out" style="color:var(--fg-muted)"><li>mac-dev/omlx</li><li>mac-dev/llama</li></ul></div>
 <div class="stage"><h5>Ranked (prefer_local)</h5><ol style="margin:4px 0 0;padding-left:16px"><li><b>odin/vllm-fn</b> 0.812</li><li>mac-dev/omlx-qwen 0.644</li><li>relay/anthropic 0.401</li></ol></div>
 </div></div>
-<div class="notes">RULED: names-only stage on a decided run, no new wire field. Reasons appear only from no_eligible near misses. BLOCKED wording/count question: the local pool catalog minus the ranked chain is advisory, not the run’s exact elimination set. Disabled, remote and stale pools break that derivation. Do not build this frame’s exact count claim until the review ruling; preserve the three-stage layout. Factor bars remain below the ranked list. An unresolved target renders its explanation and unavailable later stages.</div></div>
+<div class="notes">CX-Q08: the decided stage is names-only and advisory. Compare full pool identities in a frozen local-catalog snapshot for the submitted target/connection with the returned chain. A later refresh does not rewrite that run. Here one known local pool was ranked alongside two remote pools; the first count is not engine input. Missing catalog means comparison unavailable, not zero. On no_eligible, stage 2 becomes “Reported near misses” with the returned names and reasons. An unresolved target shows its explanation and unavailable later stages. Factor bars remain below the ranked list; no wire field.</div></div>
 </div>
 </section>
 

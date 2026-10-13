@@ -530,9 +530,18 @@ app behavior checks; 0045's live reload remains deferred.
   The original proposed subtraction (known matching pools minus ranked
   pools) is not an exact elimination set: the separate local catalog
   includes disabled pools, omits remote near misses and can be stale.
-  The design review asks the operator to qualify that names-only stage
-  as advisory while preserving it. Its precise label/count claim remains
-  blocked on that ruling; a builder must not infer exact eliminations.
+  CX-Q08 keeps the names-only stage as **Other known pools, not ranked**.
+  Its (i): "A comparison with this app's last local catalog, not the run's
+  elimination set. Disabled or stale entries can appear; remote pools can
+  be absent." Compare pool identity, not display name, and scope the
+  catalog and reply to the same connection and submitted target. Freeze
+  the compared catalog with the result so a later poll does not rewrite
+  the displayed run; mark unavailable rather than empty if no matching
+  snapshot exists. Label stage 1 **Known local pools for this target**;
+  neither stage claims exhaustive engine input or survivor counts. Stage 3
+  ranks the returned chain; its count belongs to that reply alone. On
+  `no_eligible`, label stage 2 **Reported near misses** and show the actual
+  returned reasons. Preserve all three stages and the factor bars.
 - **D11.** The **Signing keys** table (0213's records half) sits at the top
   of the Grants pane: Key (fingerprint in chunks, copyable in full) ·
   Records · Covers · Would it ask here? (the matrix words). Pivot only
