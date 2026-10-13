@@ -196,11 +196,14 @@ links here rather than carrying the detail inline.
   sanitized as the action's inline tool would, each ending in a hidden
   `<!-- claude-review finding=<run>/<n> -->` marker; findings it cannot
   anchor are listed in the status comment, whose header counts both. No
-  session- or PR-derived text it posts (a finding's `file`, the model id, an
-  unread changed file's NAME) can contain `<!--` (comments stripped to a
-  fixed point, a surviving opener escaped), so neither the session nor a
-  file name can forge the `reviewed=` marker a `delta` starts from; until
-  #608 the unread names went out raw, so a name holding the marker could. A
+  session- or PR-derived text in a comment BODY it posts (a finding's
+  `file`, the model id, an unread changed file's NAME) can contain `<!--`
+  (comments stripped to a fixed point, a surviving opener escaped), so
+  neither the session nor a file name can forge the `reviewed=` marker a
+  `delta` starts from; until #608 the unread names went out raw, so a name
+  holding the marker could. An inline comment's `path` field is exempt: it
+  must stay the raw diff path for GitHub to anchor it, and the `delta`
+  lookup reads only the bot's issue-comment bodies, never review comments. A
   review is green only when its coverage is CERTIFIED from the session's own
   transcript: the Report step lists the changed files itself and credits
   each one through one of two channels. The first: a step before the

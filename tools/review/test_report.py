@@ -880,7 +880,17 @@ class WriteDiffs(unittest.TestCase):
         b = commit(self.base, self.sha)
         c = commit(self.sha, b)
         self.git("checkout", "-q", c)  # the PR's .gitmodules in the work tree
-        self.assertEqual([n for n, _ in report.pinned_parts(self.ws, b, c)], ["vendor/x"])
+        want = report.pinned_parts(self.ws, b, c)
+        self.assertEqual([n for n, _ in want], ["vendor/x"])
+        self.assertTrue(want[0][1][0][1].startswith("diff --git a/vendor/x b/vendor/x\n"))
+        # A host's `diff.submodule` would print it as a `Submodule …` stanza
+        # with no header.
+        for fmt in ("log", "diff"):
+            cfg = os.path.join(self.tmp.name, f"submodule-{fmt}.gitconfig")
+            with open(cfg, "w") as f:
+                f.write(f"[diff]\n\tsubmodule = {fmt}\n")
+            os.environ["GIT_CONFIG_GLOBAL"] = cfg
+            self.assertEqual(report.pinned_parts(self.ws, b, c), want, fmt)
 
     def test_a_section_that_does_not_match_the_list_fails_closed(self):
         real = report.git_bytes
