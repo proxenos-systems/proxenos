@@ -28,6 +28,20 @@ use crate::piv::{hex, unhex};
 
 const PROTOCOL: &str = "proxenos-approval/1";
 
+/// The ONLY serial any VERIFY or GENERAL AUTHENTICATE is ever sent to: the
+/// dedicated fixture key. The operator's keyring key (31781758) is read-only
+/// in the spike and the dock nano is never VERIFYed, so every PIN or sign path
+/// refuses every other serial by this literal (round-1 pre-check, MAJOR 2).
+const SIGNING_SERIAL: u32 = 39070350;
+
+fn signing_only(serial: u32) {
+    if serial != SIGNING_SERIAL {
+        die(&format!(
+            "refusing: VERIFY / GENERAL AUTHENTICATE go to {SIGNING_SERIAL} ONLY (pinned {serial} is read-only here)"
+        ));
+    }
+}
+
 /// G1's fixed request inputs; the nonce varies per ask. A real ssh-ed25519
 /// wire blob shape, so the vector is a plausible request.
 const KEY_BLOB: &[u8] = &[
@@ -158,8 +172,10 @@ fn pin_from_file(path: &str) -> Vec<u8> {
         .and_then(|mut f| f.read_to_string(&mut s))
         .unwrap_or_else(|e| die(&format!("{e}")));
     let pin = s.trim_end_matches(['\n', '\r']).as_bytes().to_vec();
-    if !(6..=8).contains(&pin.len()) {
-        die("--pin-file: a PIV PIN is 6-8 bytes");
+    // Digits only: a stray byte (a trailing space) would be VERIFYed as part
+    // of the PIN and spend a retry.
+    if !(6..=8).contains(&pin.len()) || !pin.iter().all(u8::is_ascii_digit) {
+        die("--pin-file: the PIN must be 6-8 ASCII digits and nothing else");
     }
     pin
 }
@@ -266,7 +282,6 @@ fn cmd_info(a: &Args) {
         .map(|r| piv::parse_key_metadata(&r.data));
     let pin_md = piv::get_metadata(c, piv::SLOT_PIN, &mut log).ok();
     let puk_md = piv::get_metadata(c, 0x81, &mut log).ok();
-    let pin_st = piv::pin_status(c, &mut log).ok();
     let att = piv::attest(c, piv::SLOT_9C, &mut log).ok();
     let f9 = piv::get_f9_cert(c, &mut log).ok();
     let f9_der = f9
@@ -302,7 +317,6 @@ fn cmd_info(a: &Args) {
         "pin_metadata": pin_md.as_ref().map(|r| json!({"sw": format!("{:04x}", r.sw), "hex": hex(&r.data),
             "retries": piv::parse_pin_retries(&r.data)})),
         "puk_metadata": puk_md.as_ref().map(|r| json!({"sw": format!("{:04x}", r.sw), "retries": piv::parse_pin_retries(&r.data)})),
-        "pin_status_sw": pin_st.as_ref().map(|r| format!("{:04x}", r.sw)),
         "attest_9c": att.as_ref().map(|r| json!({"sw": format!("{:04x}", r.sw), "der_hex": r.ok().then(|| hex(&r.data)),
             "us": r.us})),
         "attest_9c_decoded": leaf.as_ref().map(|d| d.as_ref().map(attest::Decoded::to_json).unwrap_or_else(|e| json!({"error": e}))),
@@ -325,17 +339,19 @@ fn cmd_info(a: &Args) {
 }
 
 /// VERIFY + GENERAL AUTHENTICATE inside ONE PC/SC transaction (so no other
-/// client's SELECT can land between them and drop the PIN status).
+/// client's SELECT can land between them and drop the PIN status). A failed
+/// transaction is returned, not fatal: the helper must still answer `failed`.
 fn sign_once(
     tok: &mut piv::Token,
     pin: Option<&[u8]>,
     digest: &[u8; 32],
     log: &mut Log,
-) -> (Option<u16>, piv::Resp) {
-    let tx = tok
-        .card
-        .transaction()
-        .unwrap_or_else(|e| die(&format!("transaction: {}", piv::err_name(e))));
+) -> Result<(Option<u16>, piv::Resp), pcsc::Error> {
+    // The chokepoint: the only caller of VERIFY and GENERAL AUTHENTICATE.
+    signing_only(tok.serial);
+    let tx = tok.card.transaction().inspect_err(|e| {
+        log.event("pcsc.transaction", json!({"err": piv::err_name(*e)}));
+    })?;
     let v = pin.map(|p| piv::verify_pin(&tx, p, log).map(|r| r.sw).unwrap_or(0));
     let r = match v {
         Some(sw) if sw != piv::SW_OK => piv::Resp {
@@ -350,13 +366,25 @@ fn sign_once(
         }),
     };
     let _ = tx.end(Disposition::LeaveCard);
-    (v, r)
+    Ok((v, r))
+}
+
+/// `sign_once` for the interactive arms, where a failed transaction ends the run.
+fn sign_or_die(
+    tok: &mut piv::Token,
+    pin: Option<&[u8]>,
+    digest: &[u8; 32],
+    log: &mut Log,
+) -> (Option<u16>, piv::Resp) {
+    sign_once(tok, pin, digest, log)
+        .unwrap_or_else(|e| die(&format!("transaction: {}", piv::err_name(e))))
 }
 
 /// G1: the exact request bytes → SHA-256 → GENERAL AUTHENTICATE 9c → DER →
 /// r‖s → low-S → `FactorPublicKey::verify`. Prints the vector.
 fn cmd_g1(a: &Args) {
     let serial = serials(a, false)[0];
+    signing_only(serial);
     let pin = pin_from_file(a.req("pin-file"));
     let mut log = Log::open(a.get("log"), a.flag("echo"));
     let (_ctx, mut tok) = open(serial, &mut log);
@@ -371,7 +399,7 @@ fn cmd_g1(a: &Args) {
     let req = request(&G1_NONCE);
     let digest: [u8; 32] = Sha256::digest(req.as_bytes()).into();
     eprintln!(">>> TOUCH the key when it blinks");
-    let (vsw, r) = sign_once(&mut tok, Some(&pin), &digest, &mut log);
+    let (vsw, r) = sign_or_die(&mut tok, Some(&pin), &digest, &mut log);
     let der = piv::ga_signature(&r.data);
     let parsed = der.as_deref().and_then(rs_from_der);
     let out = json!({
@@ -402,6 +430,7 @@ fn cmd_g1(a: &Args) {
 /// otherwise); then the card's state in this connection and a fresh one.
 fn cmd_g2(a: &Args) {
     let serial = serials(a, false)[0];
+    signing_only(serial);
     let pin = pin_from_file(a.req("pin-file"));
     let arm = a.req("arm").to_owned();
     let mut log = Log::open(a.get("log"), true);
@@ -421,13 +450,16 @@ fn cmd_g2(a: &Args) {
     };
     match arm.as_str() {
         "reissue" => {
-            let (v, r) = sign_once(&mut tok, Some(&pin), &digest, &mut log);
+            let (v, r) = sign_or_die(&mut tok, Some(&pin), &digest, &mut log);
             step("1: VERIFY + GA (touch withheld)", v, &r, &t0, &mut steps);
-            let (v, r) = sign_once(&mut tok, None, &digest, &mut log);
-            step("2: GA again, NO VERIFY", v, &r, &t0, &mut steps);
-            if !r.ok() {
-                let (v, r) = sign_once(&mut tok, Some(&pin), &digest, &mut log);
-                step("3: VERIFY + GA", v, &r, &t0, &mut steps);
+            // A refused VERIFY ends the arm: step 3 would spend another retry.
+            if v == Some(piv::SW_OK) {
+                let (v, r) = sign_or_die(&mut tok, None, &digest, &mut log);
+                step("2: GA again, NO VERIFY", v, &r, &t0, &mut steps);
+                if !r.ok() {
+                    let (v, r) = sign_or_die(&mut tok, Some(&pin), &digest, &mut log);
+                    step("3: VERIFY + GA", v, &r, &t0, &mut steps);
+                }
             }
         }
         "loop" => {
@@ -435,9 +467,11 @@ fn cmd_g2(a: &Args) {
             let mut i = 0;
             while t0.elapsed() < deadline {
                 i += 1;
-                let (v, r) = sign_once(&mut tok, Some(&pin), &digest, &mut log);
+                let (v, r) = sign_or_die(&mut tok, Some(&pin), &digest, &mut log);
                 step(&format!("iter {i}: VERIFY + GA"), v, &r, &t0, &mut steps);
-                if r.ok() {
+                // A refused VERIFY spends a retry and returns at once: looping
+                // on it would block the PIN within milliseconds.
+                if r.ok() || v != Some(piv::SW_OK) {
                     break;
                 }
             }
@@ -446,9 +480,9 @@ fn cmd_g2(a: &Args) {
     }
     // The card's state after the abandoned/expired asks.
     let same = piv::get_serial(&tok.card, &mut log).ok().flatten();
-    let pin_after = piv::pin_status(&tok.card, &mut log)
+    let pin_after = piv::get_metadata(&tok.card, piv::SLOT_PIN, &mut log)
         .ok()
-        .map(|r| format!("{:04x}", r.sw));
+        .and_then(|r| piv::parse_pin_retries(&r.data));
     tok.disconnect(&mut log, Disposition::LeaveCard);
     let t = Instant::now();
     let fresh = piv::open_pinned(&ctx, serial, &mut log).map(|t2| {
@@ -457,7 +491,7 @@ fn cmd_g2(a: &Args) {
         s
     });
     let out = json!({"gate": "G2", "arm": arm, "serial": serial, "steps": steps,
-        "after": {"same_connection_get_serial": same, "pin_status_sw": pin_after,
+        "after": {"same_connection_get_serial": same, "pin_retries_after": pin_after,
                   "fresh_connection": format!("{fresh:?}"), "fresh_ms": t.elapsed().as_millis()}});
     log.event("g2", out.clone());
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
@@ -519,6 +553,14 @@ fn cmd_helper(a: &Args) {
     if sheet.is_empty() || sheet.len() > 2048 {
         fail(&mut log, "helper_unavailable");
     }
+    if serial != SIGNING_SERIAL {
+        // G6 measures readiness on the keyring key; it never gets a VERIFY.
+        log.event(
+            "helper.refused",
+            json!({"serial": serial, "why": "read-only serial: no VERIFY, no sign"}),
+        );
+        fail(&mut log, "helper_unavailable");
+    }
     let pin = match (&askpass, pin_file) {
         (Some(p), _) => match pin_from_askpass(p, &format!("{sheet} — YubiKey PIN:"), &mut log) {
             Some(pin) => pin,
@@ -530,15 +572,25 @@ fn cmd_helper(a: &Args) {
         (None, Some(p)) => p,
         (None, None) => unreachable!(),
     };
+    // A PIV PIN is 6-8 bytes; anything else would spend a retry (and VERIFY
+    // pads/truncates to 8, so a longer entry is not even what was typed).
+    if !(6..=8).contains(&pin.len()) {
+        fail(&mut log, "pin_wrong");
+    }
     let digest: [u8; 32] = Sha256::digest(&req).into();
     let reissue = a.flag("reissue");
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let (vsw, r) = sign_once(&mut tok, Some(&pin), &digest, &mut log);
+        let Ok((vsw, r)) = sign_once(&mut tok, Some(&pin), &digest, &mut log) else {
+            fail(&mut log, "token_busy")
+        };
         match vsw {
             Some(sw) if sw >> 4 == 0x63c => fail(&mut log, "pin_wrong"),
             Some(0x6983) => fail(&mut log, "pin_blocked"),
+            // Any other refused VERIFY (or a dead transmit, sw 0): reissuing
+            // would spin on the same answer forever.
+            Some(sw) if sw != piv::SW_OK => fail(&mut log, "helper_unavailable"),
             _ => {}
         }
         if let Some((raw, low, high)) = piv::ga_signature(&r.data).as_deref().and_then(rs_from_der)
@@ -684,17 +736,17 @@ fn cmd_parent(a: &Args) {
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = writeln!(stdin, "{}\n{}", hex(req.as_bytes()), sheet);
             }
-            let ans = match kill_after {
-                Some(k) => {
-                    let got = rx.recv_timeout(k).ok();
-                    if got.is_none() {
-                        let _ = child.kill();
-                        rec["killed_at_ms"] = json!(t0.elapsed().as_millis());
-                    }
-                    got
-                }
-                None => next(&rx),
-            };
+            let got = rx.recv_timeout(match kill_after {
+                Some(k) => k,
+                None => deadline.saturating_sub(t0.elapsed()),
+            });
+            let timed_out = matches!(got, Err(mpsc::RecvTimeoutError::Timeout));
+            let helper_eof = matches!(got, Err(mpsc::RecvTimeoutError::Disconnected));
+            if kill_after.is_some() && timed_out {
+                let _ = child.kill();
+                rec["killed_at_ms"] = json!(t0.elapsed().as_millis());
+            }
+            let ans = got.ok();
             if ans.is_none() {
                 let _ = child.kill();
             }
@@ -711,7 +763,8 @@ fn cmd_parent(a: &Args) {
             rec["request_sent_ms"] = json!(t_req.as_millis());
             rec["answer"] = json!(line);
             rec["answer_ms"] = json!(ms(ans.as_ref()));
-            rec["deadline_passed"] = json!(ans.is_none() && kill_after.is_none());
+            rec["deadline_passed"] = json!(timed_out && kill_after.is_none());
+            rec["helper_eof"] = json!(helper_eof);
             rec["verify"] = json!(verified);
             rec["exit"] = json!(status);
             rec["public_key_sec1_hex"] = json!(hex(&pubkey));
@@ -723,6 +776,15 @@ fn cmd_parent(a: &Args) {
         eprintln!("{v}");
         if let Some(f) = &mut outf {
             let _ = writeln!(f, "{v}");
+        }
+        // A refused PIN ends the run: the next ask would VERIFY the same PIN
+        // and spend another retry (round-1 pre-check, MAJOR 1).
+        if matches!(
+            answer["answer"].as_str(),
+            Some("failed pin_wrong" | "failed pin_blocked")
+        ) {
+            eprintln!("piv-spike parent: stopping — the PIN was refused; no further ask");
+            break;
         }
         // The abandoned ask: how soon a fresh process reaches the card again.
         if kill_after.is_some() && a.flag("probe-after-kill") {
@@ -765,7 +827,40 @@ fn probe_until_ready(serial: u32, outf: &mut Option<std::fs::File>) {
 fn cmd_enroll_read(a: &Args) {
     let serial = serials(a, false)[0];
     let dir = a.req("out-dir");
-    if dir.contains(".proxenos") || dir.contains("approval/factors") {
+    // The RESOLVED path: the nearest existing ancestor canonicalized (symlinks
+    // and `..` followed), the rest appended; compared case-insensitively
+    // (APFS). Round-1 pre-check, minor 2.
+    let abs = {
+        let mut p = std::path::absolute(dir).unwrap_or_else(|e| die(&format!("{dir}: {e}")));
+        let mut tail = Vec::new();
+        while !p.exists() {
+            tail.push(p.file_name().map(|n| n.to_owned()).unwrap_or_default());
+            if !p.pop() {
+                break;
+            }
+        }
+        let mut c = p.canonicalize().unwrap_or(p);
+        for t in tail.into_iter().rev() {
+            c.push(t);
+        }
+        c
+    };
+    let lower = abs.to_string_lossy().to_lowercase();
+    // proxenos-store's default_state_dir on each OS (XDG_DATA_HOME honoured).
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let state_dirs = [
+        std::env::var_os("XDG_DATA_HOME").map(|d| Path::new(&d).join("proxenos")),
+        home.as_ref().map(|h| h.join(".local/share/proxenos")),
+        home.as_ref()
+            .map(|h| h.join("Library/Application Support/proxenos")),
+    ];
+    if lower.contains(".proxenos")
+        || lower.contains("approval/factors")
+        || state_dirs
+            .iter()
+            .flatten()
+            .any(|s| lower.starts_with(&s.to_string_lossy().to_lowercase()))
+    {
         die("enroll-read writes to a scratch dir only, never a seat's state dir");
     }
     let mut log = Log::open(a.get("log"), a.flag("echo"));

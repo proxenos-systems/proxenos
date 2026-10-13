@@ -238,11 +238,6 @@ pub fn get_metadata(card: &Card, slot: u8, log: &mut Log) -> Result<Resp, pcsc::
     )
 }
 
-/// VERIFY with no data: `63Cx` = x retries left, `9000` = already verified.
-pub fn pin_status(card: &Card, log: &mut Log) -> Result<Resp, pcsc::Error> {
-    transmit(card, "VERIFY (status)", &[0x00, 0x20, 0x00, SLOT_PIN], log)
-}
-
 pub fn verify_pin(card: &Card, pin: &[u8], log: &mut Log) -> Result<Resp, pcsc::Error> {
     let mut a = vec![0x00, 0x20, 0x00, SLOT_PIN, 0x08];
     let mut padded = [0xffu8; 8];

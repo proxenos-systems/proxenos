@@ -30,16 +30,17 @@ since=$(date '+%Y-%m-%d %H:%M:%S')
 echo "== $(date -u +%FT%TZ) G3 on $(hostname), uid $(id -u), session ${XDG_SESSION_ID:-none}"
 loginctl show-session "${XDG_SESSION_ID:-}" -p Type -p Remote -p State -p Class 2>/dev/null | tr '\n' ' '; echo
 echo "== (a) from the SSH session"
-"$bin" info --serial "$serial" | head -12; echo "exit=$?"
+# The exit status is the binary's, not head's (no pipefail in sh).
+o=$("$bin" info --serial "$serial"); rc=$?; printf '%s\n' "$o" | head -12; echo "exit=$rc"
 echo "== (b) from systemd-run --user (the user manager's environment)"
-systemd-run --user --wait --pipe --collect --quiet "$bin" info --serial "$serial" | head -12
-echo "exit=$?"
+o=$(systemd-run --user --wait --pipe --collect --quiet "$bin" info --serial "$serial"); rc=$?
+printf '%s\n' "$o" | head -12; echo "exit=$rc"
 if [ "$busy" = 1 ]; then
     echo "== (c) scdaemon holding the card"
     gpg --card-status 2>&1 | head -6
     pgrep -a scdaemon || echo "(no scdaemon)"
-    systemd-run --user --wait --pipe --collect --quiet "$bin" info --serial "$serial" | head -6
-    echo "exit=$?"
+    o=$(systemd-run --user --wait --pipe --collect --quiet "$bin" info --serial "$serial"); rc=$?
+    printf '%s\n' "$o" | head -6; echo "exit=$rc"
     gpgconf --kill scdaemon
     echo "scdaemon killed"
 fi

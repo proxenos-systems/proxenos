@@ -40,9 +40,18 @@ LaunchAgent label is `systems.proxenos.piv-spike`, never
   "never selected").
 - The ONLY token writes are `destructive.sh`'s, on **39070350** by a literal:
   any other `--serial` refuses before `ykman` runs.
+- VERIFY and GENERAL AUTHENTICATE go to **39070350 only**, by a literal
+  (`SIGNING_SERIAL` in `src/main.rs`, `signingSerial` in `mac/ctk.swift`):
+  `g1`, `g2`, the helper's PIN path, `ctk sign` and `ctk coexist` refuse every
+  other serial, and the one function that sends either APDU checks it again.
+  The retry counter is read with GET METADATA 80, never an empty VERIFY.
 - The operator's keyring key (31781758) is READ-ONLY here: `info`, ATTEST, the
-  f9 export, `enroll-read`. The spike never VERIFYs its PIN or signs with it.
-  Its one `ykman piv keys generate` is the operator's own, outside the spike.
+  f9 export, `enroll-read`, and the helper's readiness (G6: which key answers
+  `ready`). Its one `ykman piv keys generate` is the operator's own, outside
+  the spike.
+- `parent` stops at the first `failed pin_wrong` / `pin_blocked`: a later
+  ask would VERIFY the same PIN and spend another retry. The PIN file must be
+  6–8 ASCII digits.
 - The dock nano and the backup key are never enrolled or VERIFYed; the nano's
   presence on odin is G6's foreign-token arm (read-only `ykman piv info`
   before/after).

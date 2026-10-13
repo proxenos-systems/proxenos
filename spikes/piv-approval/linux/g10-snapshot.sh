@@ -27,7 +27,8 @@ for id in $(loginctl list-sessions --no-legend 2>/dev/null | awk -v u="$uid" '$2
     leader=$(printf '%s' "$p" | sed -n 's/.*Leader=\([0-9]*\).*/\1/p')
     owner=$(stat -c %U "/proc/$leader" 2>/dev/null || echo unreadable)
     comm=$(cat "/proc/$leader/comm" 2>/dev/null || echo unreadable)
-    lw=$({ tr '\0' '\n' <"/proc/$leader/environ"; } 2>/dev/null | grep -cE '^WAYLAND_DISPLAY=') || lw=unreadable
+    # grep -c exits 1 on a zero count; readability is the next line's test.
+    lw=$({ tr '\0' '\n' <"/proc/$leader/environ"; } 2>/dev/null | grep -cE '^WAYLAND_DISPLAY=') || :
     [ -r "/proc/$leader/environ" ] || lw=unreadable
     echo "session $p leader_owner=$owner leader_comm=$comm leader_env_wayland_display=$lw"
 done

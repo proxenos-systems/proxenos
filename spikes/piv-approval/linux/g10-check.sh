@@ -57,7 +57,9 @@ sock=""
 if [ -n "$W" ]; then
     case "$W" in /*) sock=$W ;; *) sock=$X/$W ;; esac
 elif [ -n "$D" ]; then
-    sock=/tmp/.X11-unix/X${D#*:}; sock=${sock%%.*}
+    # ":N.S" -> N (strip the screen BEFORE building the path: the path's own
+    # ".X11-unix" holds a dot).
+    dn=${D#*:}; sock=/tmp/.X11-unix/X${dn%%.*}
 fi
 if [ -n "$sock" ] && [ "$(connects "$sock")" = yes ]; then
     echo "READY step=1 DISPLAY=$D WAYLAND_DISPLAY=$W XDG_RUNTIME_DIR=$X DBUS_SESSION_BUS_ADDRESS=$B (session $active $stype)"
@@ -65,7 +67,7 @@ if [ -n "$sock" ] && [ "$(connects "$sock")" = yes ]; then
 fi
 # Step 2: the session's own Display (X11), or exactly one live wayland-*.
 if [ "$stype" = x11 ] && [ -n "$sdisplay" ]; then
-    s2=/tmp/.X11-unix/X${sdisplay#*:}
+    sn=${sdisplay#*:}; s2=/tmp/.X11-unix/X${sn%%.*}
     if [ "$(connects "$s2")" = yes ]; then
         echo "READY step=2 DISPLAY=$sdisplay WAYLAND_DISPLAY= XDG_RUNTIME_DIR=$rt DBUS_SESSION_BUS_ADDRESS=unix:path=$rt/bus (session $active x11)"
         exit 0

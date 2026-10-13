@@ -16,8 +16,9 @@
 // (the file's serial must equal --serial; CTK's token id does not carry the
 // serial), and every raw PC/SC probe reads GET SERIAL and drops a non-matching
 // reader before anything else. Nothing here VERIFYs a PIN itself: the PIN
-// dialog is the OS's (CTK's), and the raw probe sends VERIFY with NO data
-// (the retry counter read), only to the pinned serial.
+// dialog is the OS's (CTK's), raised ONLY for 39070350 (`sign` and
+// `coexist` refuse every other serial by a literal), and the raw probe reads
+// the retry counter with GET METADATA 80, never an INS 20.
 //
 // `sign` speaks proxenos-approval/1 on stdout; everything measured goes to
 // --log as JSON lines (raw NSError domain/code, timings, the DER).
@@ -232,7 +233,7 @@ struct PCSC {
 let SCOPE_SYSTEM: UInt32 = 2, SHARE_SHARED: UInt32 = 2, PROTO_T0: UInt32 = 1, PROTO_T1: UInt32 = 2, LEAVE_CARD: UInt32 = 0
 
 /// Shared connect → SELECT PIV → GET SERIAL on every reader; on the pinned
-/// serial ONLY, the empty VERIFY (retries). Returns the per-reader outcome.
+/// serial ONLY, GET METADATA 80 (retries). Returns the per-reader outcome.
 func pcscProbe(_ tag: String) -> [[String: Any]] {
     guard let api = PCSC.load() else {
         emit(["ev": "pcsc.probe", "tag": tag, "error": "PCSC.framework did not load"])
@@ -280,8 +281,11 @@ func pcscProbe(_ tag: String) -> [[String: Any]] {
                 let s = ser.1.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
                 r["serial"] = s
                 if s == pinnedSerial {
-                    let v = xmit([0x00, 0x20, 0x00, 0x80])
-                    r["verify_status"] = [scardName(v.0), hex(Data(v.1))]
+                    // The retry counter by GET METADATA 80, never an INS 20
+                    // (round-1 pre-check: no VERIFY of any kind to a
+                    // read-only key).
+                    let m = xmit([0x00, 0xf7, 0x00, 0x80, 0x00])
+                    r["pin_metadata"] = [scardName(m.0), hex(Data(m.1))]
                 }
             }
             r["disconnect"] = scardName(api.disconnect(card, LEAVE_CARD))
@@ -368,7 +372,18 @@ func cmdProbe() {
     tkProbe()
 }
 
+/// The ONLY serial a CTK signature (and so a PIN dialog) is ever asked of:
+/// the fixture key. The keyring key is read-only in the spike; the dock nano
+/// is never VERIFYed (round-1 pre-check, MAJOR 2).
+let signingSerial: UInt32 = 39070350
+func signingOnly() {
+    if pinnedSerial != signingSerial {
+        die("refusing: CryptoTokenKit signs with 39070350 ONLY (pinned \(pinnedSerial) is read-only here)")
+    }
+}
+
 func cmdSign() -> Never {
+    signingOnly()
     out("proxenos-approval/1")
     // The shipped helper's first check (main.swift:191-196).
     guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
@@ -395,7 +410,28 @@ func cmdSign() -> Never {
         out("failed helper_unavailable")
         exit(0)
     }
-    if let via = arg("banner") { banner(via: via, text: sheet) }
+    if let via = arg("banner") {
+        if via == "un" {
+            // A bare binary's UNUserNotificationCenter may raise; run it in a
+            // child (stdout nulled) so the protocol answer still goes out.
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+            p.arguments = ["banner", "--via", "un", sheet]
+            p.standardOutput = FileHandle.nullDevice
+            let t = Date()
+            do {
+                try p.run()
+                p.waitUntilExit()
+                emit(["ev": "banner.un.child", "status": Int(p.terminationStatus),
+                      "reason": p.terminationReason == .uncaughtSignal ? "signal" : "exit",
+                      "ms": Int(Date().timeIntervalSince(t) * 1000)])
+            } catch {
+                emit(["ev": "banner.un.child", "spawn_error": "\(error)"])
+            }
+        } else {
+            banner(via: via, text: sheet)
+        }
+    }
     let digest = Data(SHA256.hash(data: req))
     let count = Int(arg("count") ?? "1") ?? 1
     var last: Data?
@@ -420,6 +456,7 @@ func cmdSign() -> Never {
 }
 
 func cmdCoexist() {
+    signingOnly()
     guard let enrolled = enrolledKey(), let tk = pinnedKey(enrolled) else { die("the pinned CTK key is absent") }
     let phase = arg("phase") ?? "idle"
     let digest = Data(SHA256.hash(data: Data("gortyn/7.0 G4 coexistence".utf8)))
