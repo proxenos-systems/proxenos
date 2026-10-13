@@ -158,7 +158,7 @@ brackets; the new questions this session raised are in §Rulings.
      decodes the LEAF through the linked `proxenos-factor-ffi` (decision
      18's one function: public key, slot, serial, firmware, policy; the
      issuer is stored as given, not decoded, until chain verification
-     lands), REFUSES before writing (a non-ALWAYS pair, firmware < 5.3, a
+     lands — `future/0242`), REFUSES before writing (a non-ALWAYS pair, firmware < 5.3, a
      serial ≠ `--serial`, a slot ≠ 9c), reads the slot's public key
      through CryptoTokenKit and requires it to equal the decoded one (the
      FFI is the ONLY attestation parser in the helper; Swift parses no
@@ -205,7 +205,8 @@ brackets; the new questions this session raised are in §Rulings.
      `--replace`, and proves one PIN + touch signature before writing — on
      BOTH platforms before writing, through decision 18's one decode
      (Q17).
-   - **The attestation chain is NOT verified daemon-side** (deferred, named):
+   - **The attestation chain is NOT verified daemon-side** (deferred, named:
+     `future/0242`):
      the file stores the leaf and the issuer; verification against Yubico's
      root is a later, named item. The proof this phase relies on is the
      one signature `enroll` makes, not the chain.
@@ -564,13 +565,16 @@ brackets; the new questions this session raised are in §Rulings.
       `branch-bundles.yml` helper step and the DMG script run the same
       script): the Mac `enroll` decodes the LEAF through it — never the
       issuer, which has no slot CN and no `.3.8` policy and is stored as
-      given, unverified, until chain verification lands — REFUSES before
+      given, unverified, until chain verification lands, `future/0242` —
+      REFUSES before
       writing (decision 4's rule holds on both platforms), and writes the
       file with every field; the issuer is the operator's second input,
       `--attestation-issuer` from `ykman piv certificates export f9` (the
       Linux helper reads f9 with GET DATA). Swift never parses an extension;
       the daemon's read re-checks everything anyway. The chain
-      verification against Yubico's pinned root (§Deferred) lands in this
+      verification against Yubico's pinned root (§Deferred, `future/0242`:
+      hardening, minor, NOT a release gate — the prerequisite of fleet-scope
+      PIN + touch) lands in this
       one function when it lands, and the daemon then gets it on every
       read. Lands in 7.1 with format 2 (P7-2), inert without a helper;
       G5 gains the agreement arm.
@@ -1189,7 +1193,7 @@ factor key.
 | Factor key: invalidation | `--replace`, the file removed, the token lost, the slot regenerated (the metadata's public key then differs → `key_invalidated`) | — | — |
 | The PIN | Human memory; the OS smart-card stack (macOS ctkd) or the prompt program's process (Linux desktop) | Plaintext in RAM for the stated retention; `Zeroizing` in our processes | The human and the token's verifier; never proxd, never disk |
 | PUK and the management key | The operator, outside Proxenos (factory defaults on both keys as of 2026-10-12; the runbook's pre-enroll step changes the PIN and the PUK, and says why the management key may stay default: whoever holds it can only regenerate the slot, which `key_invalidated` already covers) | — | The operator only; a blocked PIN is recovered with the PUK outside Proxenos (the runbook says how, never the helper) |
-| Attestation leaf + issuer | The enrollment file | Public DER | Anyone with the file; the LEAF's extensions are decoded and checked by the daemon on every read (decision 18); the issuer is stored as given; the chain is NOT verified daemon-side (deferred) |
+| Attestation leaf + issuer | The enrollment file | Public DER | Anyone with the file; the LEAF's extensions are decoded and checked by the daemon on every read (decision 18); the issuer is stored as given; the chain is NOT verified daemon-side (deferred, `future/0242`) |
 | Factor public key | The enrollment file; the rows carry its fingerprint | Public | Anyone |
 | Nonce and signature | proxd RAM | Ephemeral | The daemon process |
 
@@ -1466,7 +1470,10 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
 - **Fleet scope**: `phone_signed` registration; PIN + touch at fleet scope;
   re-presenting peer-bound records (phase-6 §Additivity's second
   consequence); the tenant's `prompt_unavailable` becoming askable.
-- **Attestation-chain verification** daemon-side (Yubico's root pinned) —
+- **Attestation-chain verification** daemon-side (Yubico's root pinned;
+  `future/0242`, hardening, minor, not a release gate — the prerequisite of
+  the fleet-scope item above; its triggers: fleet scope, a G4 failure or
+  7.2b dropping the Mac cross-check, the phase close as a re-assessment) —
   lands in decision 18's one function, so the daemon gets it on every read.
 - **Windows**: the Smart Card KSP factor and G11 (the successor phase after
   gortyn/phase-8); Windows Hello only if H0 finds P-256 r‖s.
@@ -1590,8 +1597,10 @@ MAJORs; the `rr-arbiter` ruled (verbatim): "RULING: PROCEED … on both, as
 `patch`-class corrections of the reviewer's own text (neither adds a
 check, dependency, platform behaviour or normative claim; neither touches
 invariants.md/CLAUDE.md/an ADR; no spend, row, vocabulary or file-format
-change)" — listed here for the operator's veto, with the arbiter's
-operator checks: (a) `ykman piv certificates export f9 - | openssl x509
+change)" — listed here for the operator's veto and **RATIFIED by the
+operator on 2026-10-13 (~00:20 PDT, relayed by the coordinator, verbatim:
+"I ratify them" — PC3-1 and PC3-2 both)**; the arbiter's operator checks
+stand as the operator's own checklist: (a) `ykman piv certificates export f9 - | openssl x509
 -noout -subject -text` on either key confirms the f9 subject is not
 "YubiKey PIV Attestation 9c" and carries no `.3.8`; (b) the one-dialog
 re-put has two triggers and ruling 5's line is unchanged; (c) the round-3
@@ -1631,8 +1640,8 @@ rule: CI builds it on a PR — the `macos` job builds the helper on every
 PR), not the no-PR entry `/ios/mesh-cert-ffi` sits in. **Verdict: CLEAR**
 — every ruling carried to every site; no `assumed` claim stands as
 normative text; every one-platform statement names the other platforms'
-state; nothing contradicts ADR 0034 d4/d9. The round-3 corrections stay
-listed for the operator's veto.
+state; nothing contradicts ADR 0034 d4/d9. The round-3 corrections were
+ratified by the operator on 2026-10-13 (above).
 
 ### The operator's rulings — 2026-10-12 (round 1, in session)
 

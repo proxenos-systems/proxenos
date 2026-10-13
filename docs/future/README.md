@@ -512,7 +512,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0241: unfiled -->
 
-<!-- future/0242: unfiled -->
+**[0242](./0242-attestation-chain-verification-against-yubicos-root.md)** Attestation-chain verification against Yubico's pinned root — Open · hardening · minor. Not a release gate. The prerequisite of the gortyn/phase-7 PRD's §Deferred fleet-scope PIN + touch: a peer relying on ANOTHER seat's attestation makes the chain load-bearing, where today only the seat's own enrollment reads it. Until the chain is verified, a Mac enrollment's policy claim is attestation-read, not token-read (decision 18's trust note): a forged attestation DER passed to `enroll --attestation` could claim `pin_touch` for a slot whose touch policy is CACHED, and the one proving signature cannot tell the two apart (a first use touches either way). Forging it needs the daemon's uid, which ADR 0034 says needs no touch at all — no new authority — but a row's `factor_policy` could then misstate the seat's own posture. Closed today on Linux by the helper's GET METADATA / GET SERIAL cross-check at `enroll`; on the Mac only if G4 passes and gortyn/7.2b keeps the cross-check (its default, a stated deviation if dropped).
 
 <!-- future/0243: unfiled -->
 
