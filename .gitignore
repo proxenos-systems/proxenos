@@ -29,6 +29,10 @@ target
 /state
 /state-*/
 
+# The per-file diffs the review workflow writes (report.py --write-diffs); a
+# local replay leaves them in the checkout.
+/.review-diffs/
+
 # Editor and OS scratch.
 *.swp
 .DS_Store

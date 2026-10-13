@@ -206,24 +206,45 @@ links here rather than carrying the detail inline.
   sanitized as the action's inline tool would, each ending in a hidden
   `<!-- claude-review finding=<run>/<n> -->` marker; findings it cannot
   anchor are listed in the status comment, whose header counts both. No
-  session-derived text it posts, a finding's `file` included, can contain
-  `<!--` (comments stripped to a fixed point, a surviving opener escaped), so
-  the session cannot forge the `reviewed=` marker a `delta` starts from. A
+  session- or PR-derived text in a comment BODY it posts (a finding's
+  `file`, the model id, an unread changed file's NAME) can contain `<!--`
+  (comments stripped to a fixed point, a surviving opener escaped), so
+  neither the session nor a file name can forge the `reviewed=` marker a
+  `delta` starts from; until #608 the unread names went out raw, so a name
+  holding the marker could. An inline comment's `path` field is exempt: it
+  must stay the raw diff path for GitHub to anchor it, and it is never a
+  marker source, since every marker reader (the `delta` lookup,
+  `tools/review/threads.sh`, `yield.sh`) takes markers only from comment
+  bodies, and a path that anchors is a key of the pinned diff, where git
+  C-quotes any control character. A
   review is green only when its coverage is CERTIFIED from the session's own
-  transcript: the Report step lists the changed files itself and requires
-  each one's `diff --git` header in the output of a diff command the session
-  ran (a chained command when it starts with a diff, as before, or when every
-  segment is a diff, a header-free listing or a bare `echo` — `cat
-  planted.patch && git diff …` credits nothing; `git diff … && cat
-  planted.patch` still does until the workflow writes the per-file diffs
-  itself, the next step; nothing counts from a `cd`/`pushd`/`popd` on until
-  a call starts `cd <workspace> &&` (the agents' habit, which puts the shell
-  back in the checkout), nor a `git -C`, because a PR can commit a bare
-  repository whose diff prints any header, nor a `gh pr diff` of anything
-  but this PR by number, since any fork can open a PR whose diff it chose)
-  or its
-  Read of the exact file the CLI saved that output to — a header in any
-  other file does not count, since a PR can carry fake ones. Anything less
+  transcript: the Report step lists the changed files itself and credits
+  each one through one of two channels. The first: a step before the
+  session writes the pinned diff to `./.review-diffs/` in the checkout, one
+  file per changed path in parts of at most 20 KB (the Read tool returns a
+  bigger file cut short at its token cap), with the default branch's
+  `report.py --write-diffs`, after removing whatever the PR committed at that
+  path; the request names the directory, since the skill's forked review
+  agent sees the request but not the appended system prompt (a 2026-10-12
+  replay); and a file counts when the session's Reads of its parts returned
+  every line `report.py` recomputes. The second: each one's `diff --git`
+  header in the output of a diff command the session ran (a chained command
+  only when every segment is a diff, a header-free listing or a bare `echo`
+  — `git diff … && cat planted.patch` credits nothing since the per-file
+  diffs landed; nothing counts from a `cd`/`pushd`/`popd` that ran (a
+  refused one never did) until a call starts `cd <workspace> &&` (the agents'
+  habit, which puts the shell back in the checkout), nor a `git -C`,
+  because a PR can commit a bare repository whose diff prints any header,
+  nor a `gh pr diff` of anything but this PR by number, since any fork can
+  open a PR whose diff it chose) or its Read of the exact file the CLI
+  saved that output to — a header in any other file does not count, since
+  a PR can carry fake ones. The PR's `.gitattributes` cannot hide a file's
+  content: its `-diff` makes a plain diff print the header and `Binary
+  files … differ`, so the writer diffs with an empty attribute source and
+  that stanza counts only for a file that is binary without it. A path
+  whose name is not valid UTF-8 never certifies (the run says which): two
+  such names can decode to the same text, and one file's diff would credit
+  both. Anything less
   is red and names the files never read. The default model is `claude-opus-5-5`, pinned
   rather than the `opus` alias: the alias resolves on the CLI the action pin
   bundles, so a pin bump would move it silently. The repo variable

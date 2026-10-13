@@ -144,9 +144,15 @@ review once the local round runs before every push.
   findings itself, one review per run, each with its marker; a `delta` with
   no certified review falls back to the whole PR. It turned `close-round`'s
   reply check on: #574's own review was the first run with markers.
-- **S2 — the diff channel and quiet deltas**: the workflow writes the pinned
-  diff one file per path for the session to Read, and certification credits
-  those Reads; every `delta` gets the severity floor and the PR's settled
+- **The diff channel** (future/0218; it replaced S2's first item): the
+  workflow writes the pinned diff to `./.review-diffs/` for the session to
+  Read, and certification credits a Read whose lines match what
+  `report.py` recomputes. Before it, 5 of 6 runs on 2026-10-11/12 were
+  uncertified. A local replay of #584's and #586's ranges (Opus 5.5, medium
+  and high) certified 5/10, 8/10, 11/23 and 10/23 on the old channel, and
+  10/10, 10/10, 23/23 and 23/23 on the new one, every file through the
+  Reads.
+- **S2 — quiet deltas**: every `delta` gets the severity floor and the PR's settled
   rulings ("Not changed" replies by a maintainer), so they are not raised
   again.
 - **Revisit**: if a PR-open review finds ~0 after a clean local round over
