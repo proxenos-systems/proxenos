@@ -381,53 +381,30 @@ table.data td, table.data th { font-size: 13px; }
 
 <!-- ============================ W-B 0213 ============================ -->
 <section class="item" id="wb">
-<h2>W-B · 0213 — "which of my keys can sign where, and would it ask first?"</h2>
-<p class="q">A new "Signing keys" section on the Grants pane. Default: one row per key some RECORD names (pivoting tag 99, which the pane already decodes). Alternative: also the keys the brokered agent holds that NO record covers (a new IPC read of the agent's key list).</p>
+<h2>W-B · 0213 — Signing keys, the records half only</h2>
+<p class="q">The ruled table sits at the TOP of Grants, above the installed records. It pivots decoded tag-99 signing bindings; it does not enumerate the agent or predict a signing request.</p>
 <div class="cols">
-<div class="col"><div class="label rec">DEFAULT — the records half only (no new read)</div>
+<div class="col"><div class="label rec">DRAFT — decoded record facts, no new read</div>
 <div class="frame"><div class="pane">
-<h2 style="margin-top:0">Signing keys</h2>
-<p class="hint tight">One row per key the installed records name. What a key can do here, and whether a sign would ask you first. A read of the installed set, never an authorization.</p>
+<h2 style="margin-top:0">Signing keys <span class="info" role="img" title="Only keys named by decoded signing records are listed. Scheduled, expired or unsupported bindings cannot identify keys here. Missing keys may still sign: this inventory is not an authorization check. The app does not read the agent's key list or spent uses." aria-label="Only keys named by decoded signing records are listed. Scheduled, expired or unsupported bindings cannot identify keys here. Missing keys may still sign: this inventory is not an authorization check. The app does not read the agent's key list or spent uses.">ⓘ</span></h2>
 <table class="data">
-<thead><tr><th>Key</th><th>Records</th><th>Covers</th><th>Would it ask here?</th></tr></thead>
+<thead><tr><th>Key</th><th>Records</th><th>Covers</th><th>Would it ask here? <span class="info" role="img" title="Posture policy from the Grants matrix, not a per-key verdict or factor-readiness check. Each record retains its own constraints and seat/subject match." aria-label="Posture policy from the Grants matrix, not a per-key verdict or factor-readiness check. Each record retains its own constraints and seat/subject match.">ⓘ</span></th></tr></thead>
 <tbody>
-<tr class="key-row"><td><div class="mono">id_ed25519 (github)</div><div class="fp">SHA256:k3Qa 9fLm 2xWe … 7pRz</div></td>
-<td>1 standing · <span class="badge in_window">in window</span><br>1 allowance · 3 of 5 uses left · to Oct 20</td>
-<td>userauth → <span class="mono">github.com:22</span><br>SSHSIG <span class="mono">git</span></td>
-<td>Standing: no.<br>Allowance: <span class="badge on">on</span> asks the person at this seat when no standing record covers the sign (with its enrolled factor; refused if none); <span class="badge audit">audit</span> proceeds, logs, spends a use.</td></tr>
-<tr class="key-row"><td><div class="mono">deploy_prod</div><div class="fp">SHA256:Vb81 mQ2c 0eHs … 4nTy</div></td>
-<td>1 allowance · <span class="badge scheduled">scheduled</span> (from Oct 14)</td>
-<td>userauth → <span class="mono">prod.example.net:22</span></td>
-<td>Not yet in window — nothing signs until Oct 14.</td></tr>
+<tr class="key-row"><td rowspan="2"><div class="fp">SHA256:k3Qa 9fLm 2xWe 3aBc 4dEf 5gHi 6jKl 7mNo 8pQr 9sTu 0vA</div><button class="btn small">Copy</button></td>
+<td>1 standing <span class="badge in_window">in window</span><br><a href="#record-standing">View record</a></td>
+<td>userauth · user <span class="mono">git</span><br>destination host key <span class="fp">SHA256:Vb81 mQ2c 0eHs 1aBc 2dEf 3gHi 4jKl 5mNo 6pQr 7sTu 8vA</span></td>
+<td>Standing: <span class="badge">no ask</span><br><span class="muted">this seat · subject matches</span></td></tr>
+<tr class="key-row">
+<td>1 allowance <span class="badge in_window">in window</span><br>Signed limit: 5 uses<br><a href="#record-allowance">View record</a></td>
+<td>SSHSIG · namespace <span class="mono">git</span><br>requester: this seat</td>
+<td><span class="badge hil">human in the loop</span> <span class="badge on">ask</span><br><span class="muted">posture on · this seat · subject matches</span></td></tr>
 </tbody></table>
-<p class="note new" style="margin-top:8px">Keys no record covers are not listed: this seat does not read the agent's key list. A key missing here can sign nothing at this seat.</p>
+<div style="margin-top:12px"><h4>Installed records</h4><div id="record-standing"><span class="mono">7c1e4b20-2d90-4a8f-b3e1-5c6d7e8f9a0b</span> · standing · <button class="btn small">Binding constraints</button></div><div id="record-allowance"><span class="mono">8d2f5c31-3ea1-4b90-84f2-6d7e8f9a0b1c</span> · allowance · <button class="btn small">Binding constraints</button></div><div>Scheduled record · from Oct 14 · binding withheld</div></div>
 </div></div>
-<div class="notes"><b>Adds no permanent mechanism.</b>
-<ul><li>Pro: answers the question for every key that matters (one with a record); nothing new on the wire.</li>
-<li>Con: "can this old key sign anywhere?" is answered only by its absence; the "would it ask" column is posture-based wording (the app reads posture, not factor readiness — D5), factor-neutral.</li></ul></div></div>
-
-<div class="col"><div class="label">ALTERNATIVE — plus the keys no record covers (a new IPC read: the brokered agent's key list)</div>
-<div class="frame"><div class="pane">
-<h2 style="margin-top:0">Signing keys</h2>
-<p class="hint tight">Every key the broker holds for this seat, with what the installed records let it do. A read, never an authorization.</p>
-<table class="data">
-<thead><tr><th>Key</th><th>Records</th><th>Covers</th><th>Would it ask here?</th></tr></thead>
-<tbody>
-<tr class="key-row"><td><div class="mono">id_ed25519 (github)</div><div class="fp">SHA256:k3Qa 9fLm 2xWe … 7pRz</div></td>
-<td>1 standing · <span class="badge in_window">in window</span><br>1 allowance · 3 of 5 uses left · to Oct 20</td>
-<td>userauth → <span class="mono">github.com:22</span><br>SSHSIG <span class="mono">git</span></td>
-<td>Standing: no.<br>Allowance: <span class="badge on">on</span> asks the person at this seat when no standing record covers the sign (with its enrolled factor; refused if none).</td></tr>
-<tr class="key-row"><td><div class="mono">deploy_prod</div><div class="fp">SHA256:Vb81 mQ2c 0eHs … 4nTy</div></td>
-<td>1 allowance · <span class="badge scheduled">scheduled</span></td><td>userauth → <span class="mono">prod.example.net:22</span></td><td>Not yet in window.</td></tr>
-<tr class="key-row uncovered new"><td><div class="mono">id_ecdsa_2024</div><div class="fp">SHA256:Qq0e 7Lmz Xc3a … 1bNd</div></td>
-<td><span class="badge none">no record</span></td><td>—</td><td>Can sign nothing at this seat.</td></tr>
-<tr class="key-row uncovered new"><td><div class="mono">homelab_ci</div><div class="fp">SHA256:9zKe Rr4v Gp1s … Wm8c</div></td>
-<td><span class="badge none">no record</span></td><td>—</td><td>Can sign nothing at this seat.</td></tr>
-</tbody></table>
-</div></div>
-<div class="notes"><b>Permanent: one append-only IPC read (list the brokered agent's keys), its door and capability check, and the agent's key list leaving the broker as a projection.</b>
-<ul><li>Pro: the complete answer ("this key can sign nothing here") in one place.</li>
-<li>Con: a read of the broker's key inventory for a display need; a new door to gate; the list is per-agent-socket today (which agent? the seat's shared one, or each sandbox's?).</li></ul></div></div>
+<div class="notes">The two constraint rows above belong to one key group; preserve the record boundaries rather than combine them into a new permission. A filename, hostname:port, remaining-use count or key association for a withheld binding cannot be derived from tag 99. The table uses the matrix words; the conditional Human in the loop gloss awaits the design-review ruling.</div></div>
+<div class="col"><div class="label">DEFERRED — keys absent from decoded records</div>
+<div class="frame"><h3>Not part of T4</h3><p class="note">Enumerating keys held by the brokered agent needs another read and a defined agent scope. No-record, scheduled-record and off-posture cases would still need honest wording; key inventory alone is not a signing verdict.</p></div>
+<div class="notes">0213 keeps this open half. The cheaper records-only projection is the ruled build.</div></div>
 </div></section>
 
 <!-- ============================ W-C 0068 ============================ -->

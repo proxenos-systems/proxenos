@@ -364,9 +364,24 @@ the frame and the operator ruled the flow:
   (a Warrant item) or stay app-derived names-only; the operator rules
   which (review question 3).
 - **D11.** The **Signing keys** table (0213's records half) sits at the top
-  of the Grants pane: Key (name, fingerprint in chunks) · Records · Covers ·
-  Would it ask here? (the matrix words); keys no record covers are not
-  listed and the heading's (i) says so.
+  of the Grants pane: Key (fingerprint in chunks, copyable in full) ·
+  Records · Covers · Would it ask here? (the matrix words). Pivot only
+  decoded `BindingView::SshSigning.key_fingerprints` from the existing
+  tag-99 read (`types.rs:1494-1509`). It has no agent filename/comment or
+  hostname/port mapping: show signed destination host-key fingerprints,
+  `any_destination`, `allow_unbound_destination`, users/requesters, signing
+  kinds and SSHSIG namespaces as record facts, linked to the full record.
+  Keep each record's constraints together; do not union different records
+  into a broader apparent permission. The use budget is the signed
+  `use_limit`, never "uses left" (`types.rs:1560-1564` has no spent read).
+  Scheduled/expired bindings are withheld and cannot supply key rows;
+  leave them in the installed-records inventory with their window state.
+  Unknown/withheld bindings are not decoded independently in this pane.
+  The heading's (i) says keys absent from decoded records are not listed;
+  absence says nothing about authorization. In particular `off` can sign
+  without a covering record. The last column describes posture policy,
+  not this key's readiness or this seat's authorization; preserve the
+  record's seat/subject match and window qualifications.
 - **D12.** Nothing hidden on the desktop. **D13.** 0045 stays Open.
 - **Resize.** Every restyled pane is checked at a narrow and a wide window:
   no horizontal overflow, headers reflow as designed (a build proof).
