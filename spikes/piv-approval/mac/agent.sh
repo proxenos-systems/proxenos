@@ -34,7 +34,14 @@ run)
     launchctl bootout "$domain/$label" 2>/dev/null || true
     launchctl bootstrap "$domain" "$plist"
     launchctl print "$domain/$label" | grep -E '^\s*(state|pid|spawn type|process type) ' || true
-    # Wait for the one run to end, then remove the job.
+    # Wait for the one run to START (launchd may still say `spawn scheduled`
+    # right after bootstrap; `runs = 0` until it spawns) and then to END, then
+    # remove the job — booting out a job that has not started kills its run.
+    n=0
+    while ! launchctl print "$domain/$label" 2>/dev/null | grep -qE '^\s*runs = [1-9]'; do
+        n=$((n + 1)); [ "$n" -le 30 ] || { echo "agent: no run after 30 s" >&2; break; }
+        sleep 1
+    done
     while launchctl print "$domain/$label" 2>/dev/null | grep -q 'state = running'; do sleep 1; done
     launchctl print "$domain/$label" 2>/dev/null | grep -E 'last exit code' || true
     launchctl bootout "$domain/$label" 2>/dev/null || true

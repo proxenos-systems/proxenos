@@ -35,10 +35,19 @@ done
 [ -n "$serial" ] || { echo "refusing to start: no --serial" >&2; exit 64; }
 [ "$serial" = "39070350" ] || { echo "refusing: the destructive arms run on 39070350 ONLY (got $serial)" >&2; exit 64; }
 [ -n "$arm" ] && [ -n "$out" ] && [ -n "$pin_file" ] || { echo "usage: see the header" >&2; exit 64; }
+# The PIN goes to ykman on argv (its only non-interactive way); at least keep
+# the file itself 0600, as piv-spike's --pin-file does.
+[ -z "$(find "$pin_file" -prune \( -perm -040 -o -perm -004 -o -perm -020 -o -perm -002 -o -perm -010 -o -perm -001 \) 2>/dev/null)" ] && [ -r "$pin_file" ] ||
+    { echo "refusing: --pin-file must exist and be mode 0600" >&2; exit 64; }
 ykman list --serials | grep -qx 39070350 || { echo "39070350 is not attached" >&2; exit 2; }
 mkdir -p "$out"
 
-stamp() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ; }
+# BSD date (mac-dev) prints an unknown %3N literally and exits 0, so the
+# fallback is chosen by the output, not the status.
+stamp() {
+    s=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ 2>/dev/null) || s=
+    case "$s" in *N* | "") date -u +%Y-%m-%dT%H:%M:%SZ ;; *) echo "$s" ;; esac
+}
 gen9c() {
     echo "$(stamp) generate 9c on 39070350"
     ykman --device 39070350 piv keys generate -m "$DEFAULT_MGMT" -a ECCP256 \

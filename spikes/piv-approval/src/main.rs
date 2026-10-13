@@ -586,8 +586,9 @@ fn cmd_helper(a: &Args) {
             fail(&mut log, "token_busy")
         };
         match vsw {
+            // 63C0: the refused PIN spent the last retry; the PIN is now blocked.
+            Some(0x63c0 | 0x6983) => fail(&mut log, "pin_blocked"),
             Some(sw) if sw >> 4 == 0x63c => fail(&mut log, "pin_wrong"),
-            Some(0x6983) => fail(&mut log, "pin_blocked"),
             // Any other refused VERIFY (or a dead transmit, sw 0): reissuing
             // would spin on the same answer forever.
             Some(sw) if sw != piv::SW_OK => fail(&mut log, "helper_unavailable"),
@@ -830,8 +831,9 @@ fn cmd_enroll_read(a: &Args) {
     // The RESOLVED path: the nearest existing ancestor canonicalized (symlinks
     // and `..` followed), the rest appended; compared case-insensitively
     // (APFS). Round-1 pre-check, minor 2.
-    let abs = {
-        let mut p = std::path::absolute(dir).unwrap_or_else(|e| die(&format!("{dir}: {e}")));
+    let resolve = |d: &Path| {
+        let mut p =
+            std::path::absolute(d).unwrap_or_else(|e| die(&format!("{}: {e}", d.display())));
         let mut tail = Vec::new();
         while !p.exists() {
             tail.push(p.file_name().map(|n| n.to_owned()).unwrap_or_default());
@@ -845,15 +847,19 @@ fn cmd_enroll_read(a: &Args) {
         }
         c
     };
+    let abs = resolve(Path::new(dir));
     let lower = abs.to_string_lossy().to_lowercase();
-    // proxenos-store's default_state_dir on each OS (XDG_DATA_HOME honoured).
+    // proxenos-store's default_state_dir on each OS (XDG_DATA_HOME honoured),
+    // resolved the same way: a symlinked HOME (/home -> /var/home on an
+    // Atomic Fedora box) must not let the canonical `abs` slip past it.
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let state_dirs = [
         std::env::var_os("XDG_DATA_HOME").map(|d| Path::new(&d).join("proxenos")),
         home.as_ref().map(|h| h.join(".local/share/proxenos")),
         home.as_ref()
             .map(|h| h.join("Library/Application Support/proxenos")),
-    ];
+    ]
+    .map(|s| s.map(|s| resolve(&s)));
     if lower.contains(".proxenos")
         || lower.contains("approval/factors")
         || state_dirs

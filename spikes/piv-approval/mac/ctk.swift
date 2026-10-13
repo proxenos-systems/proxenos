@@ -87,7 +87,9 @@ func pinnedSerialless() -> Never {
 }
 
 if let p = arg("log") {
-    FileManager.default.createFile(atPath: p, contents: nil)
+    // Append, never truncate: `parent --n N` spawns one `sign` per ask with the
+    // same --log, and every ask's lines are the transcript.
+    if !FileManager.default.fileExists(atPath: p) { FileManager.default.createFile(atPath: p, contents: nil) }
     logHandle = FileHandle(forWritingAtPath: p)
     logHandle?.seekToEndOfFile()
 }
@@ -433,7 +435,7 @@ func cmdSign() -> Never {
         }
     }
     let digest = Data(SHA256.hash(data: req))
-    let count = Int(arg("count") ?? "1") ?? 1
+    let count = max(1, Int(arg("count") ?? "1") ?? 1)
     var last: Data?
     for i in 1...count {
         var der = signDigest(tk.key, digest, "call \(i)")
