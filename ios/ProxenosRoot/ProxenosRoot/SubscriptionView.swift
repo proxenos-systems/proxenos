@@ -97,10 +97,12 @@ struct SubscriptionView: View {
             Section {
                 Text(
                     """
-                    Apple is never told which mesh this is, and Proxenos is \
-                    never told who you are. The two are matched only here, on \
-                    this phone, by a signature from the mesh root — which is \
-                    why Face ID is asked for once the purchase completes.
+                    Apple is never told which mesh this is, and Proxenos never \
+                    learns your name, email or Apple ID — your subscription is \
+                    tied only to this mesh's root public key. The two are \
+                    matched only here, on this phone, by a signature from the \
+                    mesh root — which is why Face ID is asked for once the \
+                    purchase completes.
                     """
                 )
                 .font(.footnote)
@@ -123,6 +125,7 @@ struct SubscriptionView: View {
             ErrorSheet(error: PresentedError(message: failure.message)) {
                 store.dismissError(id: failure.id)
             }
+            .ringBanner()
             .onAppear { shownErrorID = failure.id }
         }
     }

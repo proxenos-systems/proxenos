@@ -61,11 +61,9 @@ TEST_TARGET="ProxenosRootTests"
 # killed run's trap never fires); a by-hand run's `local` device is not swept.
 DEVICE_PREFIX="proxenos-tests-"
 
-fail() {
-    [ "${GITHUB_ACTIONS:-}" = "true" ] && echo "::error::simulator-tests: $1"
-    echo "FAIL: $1" >&2
-    exit 1
-}
+FAIL_TAG="simulator-tests"
+# shellcheck source=ios/tools/lib.sh
+. "$REPO_ROOT/ios/tools/lib.sh"
 
 CHECK_ONLY=false
 WORK=""
@@ -75,16 +73,7 @@ case "${1:-}" in
     *) WORK="${1:-}" ;;
 esac
 
-if [ -z "${DEVELOPER_DIR:-}" ]; then
-    case "$(xcode-select -p 2>/dev/null || true)" in
-        *CommandLineTools*)
-            [ -d /Applications/Xcode.app ] || fail "xcode-select points at the Command Line Tools and /Applications/Xcode.app is absent"
-            export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ;;
-    esac
-fi
-
-# Every step that can fail ends in `fail`, so a failure names itself (and
-# annotates in CI) instead of set -e ending the script without a word.
+default_developer_dir
 
 # The runtime is the project's deployment target: the floor the app claims to
 # support, and one value read from the project rather than a second pin here.

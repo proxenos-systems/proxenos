@@ -125,9 +125,8 @@ struct ContentView: View {
                 Section {
                     Text(
                         """
-                        Personal-team build: migrating the app to another \
-                        team makes this root unreachable by design — \
-                        re-root and re-pair.
+                        Moving the app to another Apple team makes this \
+                        root unreachable by design — re-root and re-pair.
                         """
                     )
                     .font(.footnote)
@@ -146,10 +145,12 @@ struct ContentView: View {
                     let key = Data(hexString: hex)
                 {
                     RootQRView(publicKeyX963: key)
+                        .ringBanner()
                 }
             }
             .sheet(item: $details) { details in
                 BaselineDetailsSheet(details: details)
+                    .ringBanner()
             }
             .sheet(
                 item: Binding(
@@ -159,6 +160,7 @@ struct ContentView: View {
                 // The presented error itself, not the model's current one:
                 // the sheet keeps its text while it slides away.
                 ErrorSheet(error: error) { model.dismissError(id: error.id) }
+                    .ringBanner()
                     .onAppear { shownErrorID = error.id }
             }
         }
