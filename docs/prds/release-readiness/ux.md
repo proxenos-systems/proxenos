@@ -11,7 +11,7 @@
 >
 > **Read with:** the release-readiness PRD
 > ([README.md](README.md)) §T3, §T4, §Defaults, §Session plan;
-> `future/0065`, `0068`, `0141`, `0142`, `0213`, `0236`;
+> `future/0045`, `0065`, `0068`, `0141`, `0142`, `0213`, `0236`, `0237`;
 > [`docs/plan-template.md`](../../plan-template.md);
 > `.claude/rules/app-frontend.md` and `app-distribution.md` (no-CLS; the app
 > has no authority). Mockups: [`ux/`](ux/) (self-contained HTML, light and
@@ -26,7 +26,8 @@ a Grants pane whose "inert" badge has been false on a Mac since
 gortyn/phase-6; a Recipes launch that asks for the same two folders every
 time. Before the public release (T4 is Gate RELEASE) the app gets ONE
 vocabulary, ONE lede per pane with the long text out of flow, tokens and a
-dark scheme, and five pane fixes — all of it restyling and app-local state,
+dark scheme, and the pane fixes (D5–D11, E) — all of it restyling and
+app-local state,
 none of it new authority or new wire: every permanent candidate was put to
 the operator beside its cheapest alternative and the cheapest won
 (§Warrant).
@@ -37,8 +38,8 @@ the operator beside its cheapest alternative and the cheapest won
   gets them at RELEASE; the copy they read is the copy that ships.
 - F2 (#593) and F3 (#596) finished the behaviour T4 restyles (the masthead
   dot, the wildcard badge); the Recipes and Fleet panes are now still.
-- 0065, 0141, 0142, 0213 each block T4 by their headers; 0068 is re-pointed
-  to a later branding pass (ruled 2026-10-12).
+- 0065, 0141, 0142, 0213, 0236 each block T4 by their headers; 0068 is
+  re-pointed to a later branding pass (ruled 2026-10-12).
 
 ## Locked decisions (the operator's rulings, 2026-10-12)
 
@@ -84,11 +85,13 @@ the operator beside its cheapest alternative and the cheapest won
    pass" after the release. ("C: Good with the default - symbolon will be
    introduced later in a deeper branding pass.")
 4. **0141 — option A in the build; B designed here, open.** The Recipes
-   pane remembers the last workspace and harness folder per recipe
-   (app-local; never in a recipe row, never in `config.toml`). B (a
-   proxd-managed harness home) is designed in §Alternatives with its three
-   decisions left to the operator. ("D: Good with the default for now as
-   long as it's remembered.")
+   pane remembers the last workspace folder per recipe (app-local; never in
+   a recipe row, never in `config.toml`). As ruled on 2026-10-12 this was
+   both folders; D6 (2026-10-13, "A+") took the harness folder out of the
+   dialog, so only the workspace is remembered and the harness home is
+   app-supplied (D6). B (a proxd-managed harness home) is designed in
+   §Alternatives with its three decisions left to the operator. ("D: Good
+   with the default for now as long as it's remembered.")
 5. **0045 — stays Open.** The relay-selection UI is redesigned (§Fleet, E)
    in a way that does not depend on the mechanism: an A′ build later changes
    one button and one verb. ("E: …" — the workflow itself is pending, below.)
@@ -102,8 +105,13 @@ the operator beside its cheapest alternative and the cheapest won
   ring named as the cheapest vehicle if hidden.
 - Q7 `rotation_pending` derived in the app core from the mesh status read:
   the reply already carries `local_capability_pubkey` (`proto/ipc.proto`
-  field 9 of the status reply); the app DTO `MeshStatusView` gains the key.
-  No IPC change — a fact, not a hypothesis.
+  field 9 of the status reply); the app DTO `MeshStatusView` gains the key
+  and the badge is byte equality against this seat's own `members` entry
+  (`capability_pubkey`). Both slots are 32-byte Ed25519 points
+  (`proxenos_mesh_cert::is_valid_capability_pubkey`); the "SEC1" in the
+  `MeshMemberProto` comment (`proto/ipc.proto:343`) and the DTO doc
+  (`types.rs:942`) is stale and the builder corrects it. No IPC change — a
+  fact, not a hypothesis.
 - Q8 the wildcard warning ships in #596 from the app core's
   `wildcard_note`; T4 restyles the badge only (same slot, text, popover).
 - Q9 the dark scheme follows the OS (`prefers-color-scheme`); no Settings
@@ -145,6 +153,10 @@ the frame and the operator ruled the flow:
 - The Restart button exists only for an app-managed daemon; otherwise the
   slot says the app cannot restart this daemon. The "Named selection"
   radio goes: every box ticked means the key stays absent.
+- The one summary line for a draft that leaves NO relay ("seats outside
+  your local network can't reach this one") is warn-coloured, not red:
+  nothing is broken or saved, so it is not a fault (arbiter ruling 4; the
+  operator may make it the one red line at the build PR).
 - A′ (0045) would change only the primary button's verb and drop the cost
   line, so this UI does not depend on the mechanism; 0045 stays Open.
 
@@ -169,7 +181,9 @@ the frame and the operator ruled the flow:
   egress hosts.) **Setup leaves the nav**: the rail's bottom slot shows a
   prominent **Setup** button while no daemon connection exists and the
   connection dot once one does; a fresh install still lands on Setup, and
-  Status offers "Run setup" until onboarding is marked done.
+  Status always offers "Run setup again" (arbiter ruling 5: the mockup's
+  reading; "until onboarding is marked done" was the builder's addition
+  and would leave a connected seat with no way to Setup).
 - **D3.** OS-follow dark scheme; the draft tokens stand (the light
   ok/warn/brand text darkens to clear 4.5:1; the dark badge tints are
   `color-mix`, not fixed `rgba`); one `--changed` token for the ceremony
@@ -188,18 +202,34 @@ the frame and the operator ruled the flow:
   allowance); columns off · audit · on; cells `allowed` (grey: goes
   through, the grant plays no part) · `logged only` (blue) · `required`
   (green), coloured like the posture badges; the human-in-the-loop row
-  reads `no ask` · `logged, no ask` · `ask`. In-cell asides are (i)
-  glyphs. The `off` cell of that row comes from the code
-  (`approval.rs`: "posture off, signing is not evaluated and nothing
-  asks"), not from the ruled string; the one line kept under the matrix
-  is "The set read back here is what those seats enforce."
+  reads `no ask` · `logged, no ask` · `ask`. The twelve cells, as mocked
+  (off · audit · on): inference egress `allowed` · `logged only` ·
+  `required`; ssh admission `required` · `logged only` · `required`
+  (its (i): serving is the opt-in, the grant is the gate); ssh signing,
+  this seat's key `allowed` · `logged only` · `required`; forwarded from a
+  peer seat `required` × 3. In-cell asides are (i) glyphs, and two of
+  the ruled string's claims live ONLY there, so they are not optional:
+  the `ask` cell's (i) says the ask comes when no standing record covers
+  the sign ("a sign only an allowance covers") and that it goes to the
+  person at this seat with whatever factor is enrolled, refused if none;
+  the `logged, no ask` cell's (i) says the sign proceeds, is logged, and
+  still spends one of the allowance's uses. The `off` cell of that row
+  comes from the code (`approval.rs`: "posture off, signing is not
+  evaluated and nothing asks"), not from the ruled string; the one line
+  kept under the matrix is "The set read back here is what those seats
+  enforce."
 - **D5, the inert badge.** The stale "approval unavailable — inert" text
-  goes. A record with `human_in_loop` shows `human in the loop` plus the
-  matrix word for this seat's posture (`ask` / `logged, no ask` / `no
-  ask`) and an (i): "At on, a sign this record covers asks the person at
-  this seat to approve, with whatever factor this seat has enrolled; if
-  none is enrolled the sign is refused. This pane does not read which
-  factor, if any, is enrolled here." **Factor-neutral copy everywhere:**
+  goes at all three sites (the table badge's hover, `GrantsPane.svelte:641`;
+  the card badge "needs a person — inert", `:689`; the card's warn
+  paragraph, `:698-703`), and the DTO doc on `human_in_loop`
+  (`types.rs:1566-1570`, "there is no factor channel in this tree") is
+  rewritten to ADR 0034's fact. A record with `human_in_loop` shows `human
+  in the loop` plus the matrix word for this seat's posture (`ask` /
+  `logged, no ask` / `no ask`) and an (i): "At on, a sign this record
+  covers and no standing record covers asks the person at this seat to
+  approve, with whatever factor this seat has enrolled; if none is
+  enrolled the sign is refused. This pane does not read which factor, if
+  any, is enrolled here." **Factor-neutral copy everywhere:**
   no badge, gloss or cell names Touch ID, YubiKey, Windows Hello or a
   platform (gortyn/phase-7 and the phase-8 successor read the same). Cards
   show the full grant id; the card header is a wrapping row (one line when
@@ -208,13 +238,32 @@ the frame and the operator ruled the flow:
   recipe, app-local; placeholder "no folder chosen"; optional on the
   Firecracker/HCS tier per its (i), where leaving it gives the sandbox its
   own empty folder). **The harness home is not a dialog field**: the app
-  core supplies `~/.proxenos/<recipe>/harness` where the tier binds it
-  (created on first launch, kept between launches; `~/.proxenos` is NOT the
-  state dir, so N12 does not warn); the CLI's explicit mount path is the
-  override; the dialog's (i) says where it lives, and on Firecracker/HCS
-  that it stays inside the VM and is not kept. A reserved warn line names a
-  running sandbox of the same recipe (the shared-home caveat). 0141: option
-  A+ in T4; B's lock and the VM-tier bind stay B's open decisions.
+  core supplies `~/.proxenos/<recipe>/harness` — `<recipe>` is the recipe
+  NAME, since ids change on every save (0142) — where the tier binds it
+  (created on first launch, kept between launches; `~/.proxenos` is not
+  the DEFAULT state dir on any platform, `proxenos-store`
+  `default_state_dir`, so N12 does not warn unless an operator points the
+  state dir there); the CLI's explicit mount path is the override; the
+  dialog's (i) says where it lives, and on Firecracker/HCS that it stays
+  inside the VM and is not kept. The tier test that decides whether the
+  app supplies the path must include Windows HCS: today's `vmTier`
+  (`hostPlatform === "linux" && native_vm`) is false on Windows, where a
+  supplied harness path is refused by the daemon (0141 §Drift). A
+  reserved warn line names a running sandbox of the same recipe (the
+  shared-home caveat). 0141: option A+ in T4; B's lock and the VM-tier
+  bind stay B's open decisions; the app never deletes the home (B's
+  `recipe delete` decision). **The path segment is guarded** (arbiter
+  ruling 2, 2026-10-13): recipe names are validated only non-empty
+  (`proxenos-recipes/src/types.rs:249-251`) and the daemon checks a host
+  path only for `is_absolute()`, so ONE rule in the app core both builds
+  the path and refuses to launch a recipe whose name is not
+  `[A-Za-z0-9._-]+` or is `.` / `..`, with a plain line naming why
+  (reserved height); the home is created `0700` on Unix; the frontend
+  never constructs the path (the `wildcard_note` precedent). Pinned by a
+  test that refuses `/`, `..`, a space, `.` and `..` and maps a safe name
+  to the exact path. Operator checks: the charset (encode instead for
+  `~`, `@`, Unicode?) and case-insensitive filesystems (`Hermes` and
+  `hermes` would share one home; refuse or warn on a collision).
 - **D6, the egress list.** The wildcard badge is a bare warn triangle in
   its reserved slot whose hover and screen-reader text carry the core's
   full `wildcard_note` (one rule, one text, #596). The outside-any-group
@@ -244,8 +293,14 @@ the frame and the operator ruled the flow:
 - **D10.** The dry-run explain becomes a three-stage funnel (pools serving
   the target → survived the hard filters, with the eliminated pools and
   their filter → ranked), always rendered; the factor bars stay under the
-  ranked list. Builder fact to verify: whether the explain reply carries
-  eliminations on a decided path.
+  ranked list. Checked at the design review (2026-10-13): the explain
+  reply carries eliminations ONLY on `no_eligible` — `decide()` computes
+  the near-misses on every run (`proxenos-routing` `engine.rs:118-165`)
+  but returns them in `NoEligiblePool` alone; `RouteDecisionProto` and
+  `DryRunOutcome::Decided` (`types.rs:308-318`) have no such field. The
+  second stage's per-filter reasons on a decided run need a wire field
+  (a Warrant item) or stay app-derived names-only; the operator rules
+  which (review question 3).
 - **D11.** The **Signing keys** table (0213's records half) sits at the top
   of the Grants pane: Key (name, fingerprint in chunks) · Records · Covers ·
   Would it ask here? (the matrix words); keys no record covers are not
@@ -256,7 +311,14 @@ the frame and the operator ruled the flow:
 
 ## Warrant
 
-No permanent mechanism. Five candidates were put to the operator beside
+No permanent mechanism, with ONE promise named: the harness home at
+`~/.proxenos/<recipe name>/harness` (D6) is a stored shape — a harness's
+caches, installed tools and login state — that a later 0141 option B could
+place elsewhere only with a move or an adoption, which the plan template
+counts as permanent. The recommended default for 0141's placement decision
+(decision 2, the operator's) is therefore that B adopts this same path in
+place; it is written here as a default awaiting the operator, not as
+settled (arbiter ruling 1, 2026-10-13). Five candidates were put to the operator beside
 their cheapest alternative BEFORE any field name (the board's W-A…W-E,
 mockups `ux/warrant.html`); the cheapest won in every case (§Locked
 decisions 1–5). What ships is copy, tokens, icons, a colour scheme, two
@@ -269,14 +331,24 @@ not a protocol change.
 
 | Stream | Where it lives | Form | Retention |
 |---|---|---|---|
-| 0065 display names (`device_uuid → label`) | app-local (store TBD: the Tauri app-data dir as JSON, or `localStorage` beside the Setup flag — a builder choice flagged in the kickoff) | plaintext, this box only | until the operator clears it; never distributed, signed, or shown in the compose preview |
-| 0141 A remembered folders (`recipe name → {workspace, harness}` host paths) | the same app-local store | plaintext host paths | until cleared or the recipe is removed in the app; never in a recipe row or `config.toml` |
+| 0065 display names (`device_uuid → label`) | app-local: the Tauri app-data dir as JSON (D7) | plaintext, this box only | until the operator clears it; never distributed, signed, or shown in the compose preview |
+| D7 words/uuid toggle | the same app-local store | one boolean | until changed |
+| 0141 A remembered workspace (`recipe name → host path`; the harness home is app-supplied, D6, not remembered) | the same app-local store | plaintext host path | until cleared or the recipe is removed in the app; never in a recipe row or `config.toml` |
+| the harness home (`~/.proxenos/<recipe name>/harness`: the harness's config, caches, installed tools and any login it keeps in its `HOME`) | the operator's home dir, created by the app core on first launch; bound into every container/AVF sandbox of that recipe | plaintext, as the harness writes it | kept between launches; the app never deletes it (0141 B's `recipe delete` decision); the operator removes it by hand |
 | the mockups | this repo, `ux/` | HTML | with this PRD |
 
 ## Custody
 
-None. No key material; the words and the rotation badge derive from public
-keys on a read.
+No key material of Proxenos's own: the words and the rotation badge derive
+from public keys on a read. One credential the change relocates: a
+harness's own login state (the subscription mount pattern,
+`harness-recipes.md` §`claude-code-subscription`) lives in its `HOME`,
+which D6 places at `~/.proxenos/<recipe name>/harness` instead of a folder
+the operator picks.
+
+| Step | Where it lives | Form | Who can reach it |
+|---|---|---|---|
+| the harness's login state | `~/.proxenos/<recipe name>/harness` on the seat (container and AVF tiers only; never on Firecracker/HCS) | plaintext, as the harness writes it | the operator's account; every sandbox of that recipe while it binds the home (the shared-home caveat) |
 
 ## Approval surface
 
@@ -285,15 +357,19 @@ phone remains the approval surface; the app's composer stays untrusted. The
 Fleet restyle does NOT touch the ceremony compose preview
 (`FleetPane.svelte` `composePreview`, uuid-only): 0065's labels render
 beside a uuid in the peers table and never in the preview. 0213's "would it
-ask" column is a read of posture and platform, never authority, and the
-Grants pane's inert badge is re-worded to what the read supports (§Grants).
+ask" column is a read of posture (the matrix words; no factor or platform),
+never authority, and the Grants pane's inert badge is re-worded to what the
+read supports (§Locked decisions, D5).
 
 ## Disclosure
 
 This PRD: no user-visible change. The build sessions: one `changelog.d/`
-fragment per user-visible change (the dark scheme, the vocabulary, the
-remembered folders, the Grants matrix and badge, the relay workflow, the
-Signing keys section, the outside-any-group callout); the tester notice
+fragment per user-visible change (the dark scheme, the vocabulary and the
+Kind column's removal, the nav regrouping and Setup leaving the rail, the
+remembered workspace and the app-supplied harness home, the editor's new
+fields and the version guard on Save, the Grants matrix and badge, the relay
+workflow, the Signing keys section, the outside-any-group callout); the
+tester notice
 (`docs/beta/README.md`, created by the beta ring's onboarding session if it
 does not exist by then) names the dark scheme and the vocabulary change.
 
@@ -308,9 +384,12 @@ fact in this PRD classifies every `scripts/prose-grep.sh` hit.
 
 ## Session plan
 
-This session (PRD + review + the two kickoffs) → the "system" builder → the
-"panes" builder (takes main by merge after system lands) → T3 pass 2 (wave
-4). The first push is this session's. Loops: the PR watcher (ends at the
+This session (PRD + review + the kickoffs) → the "system" builder → the
+"panes" builder → the "relay" builder (E, its own session: the draft state
+lifted out of the pane, the nav dot, a possible Tauri close hook — arbiter
+ruling 6; the coordinator may fold it back into panes at dispatch), each
+taking main by merge, each its own READY PR → T3 pass 2 (wave 4). Three
+sessions sit inside the umbrella's "M × 2" (M = one to three). The first push is this session's. Loops: the PR watcher (ends at the
 verdict or on re-arm expiry) and the operator-status watch (ends when the
 operator answers).
 
@@ -325,7 +404,9 @@ Every item is ruled in §Locked decisions; the mockups are the spec:
   D8 the rail; D9 Settings; D10 the funnel), `ux/warrant.html` (W-A the
   editor's new fields and Save note, W-B the Signing keys table, W-C the
   words + rotation badge), `ux/relay-compare.html` and `ux/relay-task.html`
-  (E, every scene).
+  (E, every scene; where the two differ, `relay-compare.html`'s ruled
+  blend wins: its four columns, so `relay-task.html`'s "Connection" is
+  the Health column and its Region and URL fold into Relay).
 The ruled ledes (claims fixed; the words are the operator's to re-voice at
 build review): Setup "Connect the daemon, register an engine, and you're
 ready." · Status "The daemon this app is connected to." · Sandboxes
@@ -369,6 +450,11 @@ recovery path's wording, whether the subscription page is hidden at BETA.
 - **0045 A′**: an ADR, an RPC, a grant decision, an audit kind. Stays Open.
 - **A Settings theme toggle** (Q9): rejected; OS-follow.
 - **Red for pending removal** (E): rejected by all three viewpoints.
+- **`near_misses` on `RouteDecisionProto`** (D10): an append-only wire
+  field so a decided dry-run carries its eliminations with their filter.
+  Warrant: not a fix; consumers = operators reading the funnel; commits us
+  to a proto field forever; cheapest = the app-derived names-only stage.
+  Recorded, not built.
 - **A "sync names" button** asking each seat its name (D7): rejected —
   display trust, a new wire surface, partial, a ZDR pass.
 - **A harness-folder picker or Override in the dialog** (D6): rejected —
@@ -376,15 +462,15 @@ recovery path's wording, whether the subscription page is hidden at BETA.
 - **"Host" / "Local host" as the Daemon group's name** (D2b): rejected for
   the egress-hosts collision.
 
-## Open for the review
+## Open for the review (resolved 2026-10-13)
 
-- The matrix's claims against `GrantsPane.svelte:427` cell by cell (a
-  dropped claim is a ruling, not copy).
-- The "panes" split: whether the relay workflow (E) is its own builder
-  session (the draft state, the nav dot and the quit prompt lift state out
-  of the pane).
-- Whether `future/0237` (container opt-in on Linux) belongs to T7 or to an
-  ADR session.
+The Fable design review (NOT CLEAR → six questions, 14 patch findings
+applied) and the arbiter's six PROCEED rulings closed every item; the
+operator's checks on return: close 0141 decision 2 now or at B; the name
+charset and case-collision rule; whether the names-only funnel stage earns
+its pixels; the no-relay line's colour at the build PR; where "Run setup
+again" sits on Status; three T4 builders vs two; taking the 0237 decision
+before T7 (d) dispatches.
 
 ## Risks
 
@@ -409,8 +495,11 @@ recovery path's wording, whether the subscription page is hidden at BETA.
   this PRD (the operator's 2026-10-12 request); the build kickoff schedules
   it under D6.
 - `future/0237` — whether the container tier becomes opt-in on Linux (the
-  operator's 2026-10-13 question; design-input → T7 linux-parity or an ADR
-  session; the seeded variants' pins and a CLAUDE.md line move with it).
+  operator's 2026-10-13 question; design-input → T7 linux-parity batch
+  (d), which gathers the facts and writes the options as a QUESTION in its
+  PR; the decision itself — a Linux default, a `config.toml` key, ADR
+  0008, a CLAUDE.md checklist line — is normative and the operator's, so
+  the Trigger keeps its "or the ADR session" clause; arbiter ruling 6).
 - 0141 B's open decisions gain one: binding the harness role on the
   Firecracker/HCS tiers too, so the harness home (and a subscription
   login) can persist there.
@@ -427,8 +516,9 @@ the kickoffs this session drafts (`.claude/kickoff-rr-t4-system.md`,
 ## References
 
 - The design board (worktree-local): `.claude/design-rr-t4.md`; the
-  mockups: `ux/warrant.html`, `ux/system.html`, `ux/panes.html`,
-  `ux/relay-truth.html`, `ux/relay-task.html`, `ux/relay-reader.html`.
+  mockups: `ux/warrant.html`, `ux/system.html`, `ux/nav.html`,
+  `ux/panes.html`, `ux/relay-compare.html`, `ux/relay-truth.html`,
+  `ux/relay-task.html`, `ux/relay-reader.html`.
 - `app/src/lib/ui.svelte.ts` (the pane list), `app/src/app.css` (the
   tokens), `app/src/lib/panes/*.svelte` (anchors in the board).
 - ADR 0021 (the Fleet UI ↔ daemon contract), ADR 0034 (runtime human
