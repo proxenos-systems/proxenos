@@ -63,6 +63,16 @@ the operator beside its cheapest alternative and the cheapest won
    than equality is citeable: nothing on the wire versions the recipe
    descriptor, and the app and daemon ship as one bundle, one version. No
    new IPC body. (In session, 2026-10-12: "A: Good with the default.")
+   **Stated limitation (2026-10-13):** C guards the save moment only. A
+   stored recipe that predates a daemon field is read with that field's
+   default, as today (the seeded rows have their reseed rule; older
+   operator rows the documented remove-and-register path); no migration of
+   stored descriptors is built (a repair path is permanent mechanism, and
+   it is needed only if a default ever changes meaning). **Recorded as an
+   option, not built:** stamping the daemon version on the recipe row at
+   save (a new stored field — permanent) so the app can say "last saved by
+   0.28.0" and name the fields to check; it sits in `future/0142` beside
+   options 1 and 4.
 2. **0213 — the records half only.** A "Signing keys" section pivots the
    tag-99 records the Grants pane already decodes; keys no record covers are
    not listed and the pane says so. No new read. ("B: Good with the

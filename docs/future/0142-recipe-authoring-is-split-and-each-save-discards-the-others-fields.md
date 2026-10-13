@@ -19,7 +19,10 @@
 > the app core from Ping's `daemon_version`; absent = refuse), since a
 > mismatch in either direction silently drops fields. No IPC body. Options 1
 > and 4 stay this note's remaining fix, not a release gate; ids still change
-> per save.
+> per save. C guards the save moment only: a stored row that predates a
+> daemon field is still read with the field's default (no migration — a
+> repair path is permanent mechanism). Option 5 below is recorded, not
+> chosen.
 > **Trigger:** the next recipe-authoring work in the app or CLI, or the
 > first operator-authored recipe that loses a field in the wild.
 > **Related:** [future/0141](0141-a-recipe-launch-asks-for-two-folders.md),
@@ -75,6 +78,11 @@ after an app edit (`harness-recipes.md` §`claude-code-subscription`).
    devcontainer input.
 4. **Stable ids across saves**: an in-place update rather than
    remove-then-register, so sessions and scripts keep a valid id.
+
+5. **Stamp the daemon version on the row at save** (a new stored field,
+   permanent): lets the app say "last saved by 0.28.0" and name the fields
+   added since, so an operator reviews them instead of trusting defaults.
+   Pairs with option C's guard; cheap, but a store and wire addition.
 
 `recipe get` printing the full descriptor is a small fix that stands on its
 own.
