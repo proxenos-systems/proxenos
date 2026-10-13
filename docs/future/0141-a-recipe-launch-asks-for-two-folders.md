@@ -98,7 +98,8 @@ again.
   persistence kept. The 2026-10-13 rulings below settle placement,
   retained-home deletion and exclusive ownership. It stays outside the
   default state/runtime directories and remains per OS account today.
-- **C. Omitted means scratch, everywhere.** Extend the Firecracker/HCS shape to
+- **C. Omitted means scratch, everywhere.** Extend the Linux/Windows
+  `NativeVm` scratch shape to
   the container tier (an OCI tmpfs) and AVF (its guest-tmpfs tokens). One
   folder and one rule across tiers, but the harness state is per-launch:
   the few-second reinstall returns (future/0015 removes it), and a

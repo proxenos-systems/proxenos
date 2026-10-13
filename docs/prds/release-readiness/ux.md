@@ -572,53 +572,88 @@ app behavior checks; 0045's live reload remains deferred.
 
 ## Warrant
 
-No permanent mechanism, with ONE promise named: the harness home at
-`~/.proxenos/recipes/<recipe name>/harness` (D6) is a stored shape — a harness's
-caches, installed tools and login state — that a later 0141 option B could
-place elsewhere only with a move or an adoption, which the plan template
-counts as permanent. The recommended default for 0141's placement decision
-(decision 2, the operator's) is therefore that B adopts this same path in
-place; it is written here as a default awaiting the operator, not as
-settled (arbiter ruling 1, 2026-10-13). Five candidates were put to the operator beside
-their cheapest alternative BEFORE any field name (the board's W-A…W-E,
-mockups `ux/warrant.html`); the cheapest won in every case (§Locked
-decisions 1–5). What ships is copy, tokens, icons, a colour scheme, two
-app-local stores (§Data inventory) and derivations of reads the app already
-makes. The one wire-adjacent change is a DTO field (`MeshStatusView` gains
-the local capability key the reply already carries): a generated binding,
-not a protocol change.
+T4 adds one retained operator-data promise: the harness payload at
+`<homes_dir>/<recipe name>/harness` using D6's platform roots. Installed
+tools, caches and login state must survive the transition to B; the accepted
+default is adoption in place (CX-Q01/05). App preferences are disposable
+convenience state, not a second migration contract. Losing or clearing them
+must never remove a payload home. B's durable lease, management metadata,
+config default and lifecycle interface are separate future commitments,
+documented in `future/0141`; none is created by the T4 stopgap.
+
+The original five candidates were presented beside their cheapest alternatives
+before field design (board W-A…W-E, `ux/warrant.html`). T4 still adds no
+daemon wire field or signed format. It does add app DTO projections for the
+already-returned capability key and the two derived word renderings, plus
+E's expected-file revision/config identity arguments between frontend and
+app core. Generated app bindings are not a new daemon protocol. E writes
+only the already-sanctioned relay-selection key and coordinates with the
+existing endpoint writer; atomic replacement and a stable lock artifact
+are app implementation mechanisms, not a revision journal or daemon config
+key. Keep the lock object stable while any writer may have it open.
 
 ## Data inventory
 
 | Stream | Where it lives | Form | Retention |
 |---|---|---|---|
-| 0065 display names (`device_uuid → label`) | app-local: the Tauri app-data dir as JSON (D7) | plaintext, this box only | until the operator clears it; never distributed, signed, or shown in the compose preview |
-| D7 words/uuid toggle | the same app-local store | one boolean | until changed |
-| 0141 A remembered workspace (`recipe name → host path`; the harness home is app-supplied, D6, not remembered) | the same app-local store | plaintext host path | until cleared or the recipe is removed in the app; never in a recipe row or `config.toml` |
-| the harness home (`~/.proxenos/recipes/<recipe name>/harness`: the harness's config, caches, installed tools and any login it keeps in its `HOME`) | the operator's home dir, created by the app core on first launch; bound when the declared harness role realizes as HostBind (D6) | plaintext, as the harness writes it | kept between launches; the app never deletes it (0141 B's `recipe delete` decision); the operator removes it by hand |
+| 0065 display names (`device_uuid → label`) | Tauri app-data JSON, per OS account (D7) | plaintext display text | until cleared or app data is removed; never distributed, signed, or used in the compose preview |
+| D7 words/uuid toggle | the same app-local preferences | one boolean | until changed or app data is cleared |
+| 0141 A remembered workspace (`recipe name → host path`) | the same app-local preferences, shared by this app account's connections | plaintext host path | until cleared, recipe removal through the app, or app-data removal; invalid/missing paths require re-selection, not an automatic launch |
+| existing onboarding flag | webview localStorage, `proxenos.onboarded` | one flag | until app data/reset clears it; Setup navigation does not delete it |
+| existing state-dir override and refresh cadence | webview localStorage, `settings.svelte.ts` | path and interval | until changed/cleared; Settings restyle adds no store |
+| launch-at-login setting | existing OS startup registration | platform configuration | until disabled/removed; T4 changes its control, not custody |
+| E draft D, expected file revision and config/session identity | shared app RAM | selection, file comparison token, connection identity | survives pane navigation; normal close resolves it, crash loses it; connection change makes it stale |
+| E saved S | connected daemon's existing `config.toml` | existing relay-selection key | until a subsequent guarded or external write; pending state is reconstructed, not persisted separately |
+| E coordination and atomic-write artifacts | beside the app-managed config write surface | stable lock object and temporary replacement files, no authority/history data | lock shell may persist; never unlink it under contenders; remove completed/abandoned temporary files under coordination |
+| status/echo R, authorization, health, public key pair, derived words/rotation and nav reminder | existing replies projected into app RAM | observations/display values | per connection and refresh; failed reads mark unavailable/stale, new connection invalidates; reminder is derived, not stored |
+| editor descriptor and version snapshot; egress draft/catalog/presence; routing catalog snapshot and dry-run result; grant-record projections | pane/app RAM from existing reads | current drafts and scoped observations | editor reconnect invalidates Save; egress freshness follows D6; routing freezes a same-connection snapshot for that run; no persistent history added |
+| harness payload (config, tools, caches, login state) | D6's platform collection; created by app core only for a declared HostBind role | plaintext, as the harness writes it | survives launches and recipe deletion; T4 never deletes it; same-name reuse is explicit |
+| guest-tmpfs workspace/home | sandbox memory/filesystem | guest data | lost when the sandbox ends; no retained host home created for those roles |
 | the mockups | this repo, `ux/` | HTML | with this PRD |
+
+Preference parse/write failure is recoverable: surface the failure and keep
+the current view usable; never reinterpret it as permission to delete homes
+or save a daemon config. Labels and paths are local convenience data and may
+be cleared together with app data. Exact JSON filenames are an app-core
+implementation choice, not a compatibility promise. No new sync/telemetry
+or background history store is introduced.
+
+The new projections use existing data: group membership uses the loaded
+`EgressGroupView.hosts`, not presence counts; Signing keys uses decoded
+tag-99 bindings, not an agent-key or spent-use read; words and rotation use
+the existing status UUID/key pair; the routing comparison uses its existing
+local catalog and dry-run reply. E re-reads its existing file/status surfaces
+for freshness. Optional restart counts use observations already available;
+otherwise the confirmation uses generic cost copy, without a new activity
+read. No factor-readiness read is implied by the matrix.
 
 ## Custody
 
-No key material of Proxenos's own: the words and the rotation badge derive
-from public keys on a read. One credential the change relocates: a
+No new private Proxenos key custody: the words and rotation badge derive
+from UUIDs and public keys already read. One credential the change relocates: a
 harness's own login state (the subscription mount pattern,
 `harness-recipes.md` §`claude-code-subscription`) lives in its `HOME`,
-which D6 places at `~/.proxenos/recipes/<recipe name>/harness` instead of a folder
-the operator picks.
+which D6 places at its platform's `<homes_dir>/<recipe name>/harness`
+instead of a folder the operator picks. Treat everything in that payload as
+untrusted, including symlinks; the app never parses its login/config files.
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
-| the harness's login state | `~/.proxenos/recipes/<recipe name>/harness` on the seat (the HostBind cases in D6; not Linux/Windows `native_vm`) | plaintext, as the harness writes it | the operator's account; every sandbox of that recipe while it binds the home (the shared-home caveat) |
+| the harness's login state | D6's platform home (HostBind cases; not Linux/Windows `native_vm`) | plaintext, as the harness writes it | OS account and bound sandboxes; concurrent sharing is the accepted T4 caveat; B's lock/lease follows later |
+| temporary login state | guest tmpfs in the nonbinding cases | guest data | guest processes; ends with the sandbox |
+| public identity/display preferences | existing status replies and app-local preferences | public keys/UUIDs, labels, local paths | app/OS account; never authority in a signed preview |
 
 ## Approval surface
 
 No signed format changes and no change to what a human authorizes. The
-phone remains the approval surface; the app's composer stays untrusted. The
-Fleet restyle does NOT touch the ceremony compose preview
+phone remains the signed-artifact approval surface; runtime human approval
+still asks the person at the seat under its existing policy. The app's
+composer stays untrusted. The Fleet restyle does NOT touch the ceremony
+compose preview
 (`FleetPane.svelte` `composePreview`, uuid-only): 0065's labels render
-beside a uuid in the peers table and never in the preview. 0213's "would it
-ask" column is a read of posture (the matrix words; no factor or platform),
+in the member list beside the identity display and never in the preview.
+0213's "would it ask" column is a read of posture (the matrix words; no
+factor or platform),
 never authority, and the Grants pane's inert badge is re-worded to what the
 read supports (§Locked decisions, D5).
 
@@ -628,15 +663,18 @@ This PRD: no user-visible change. The build sessions: one `changelog.d/`
 fragment per user-visible change (the dark scheme, the vocabulary and the
 Kind column's removal, the nav regrouping and Setup leaving the rail, the
 remembered workspace and the app-supplied harness home, the editor's new
-fields and the version guard on Save, the Grants matrix and badge, the relay
-workflow, the Signing keys section, the outside-any-group callout); the
-tester notice
+fields and the version guard on every descriptor write, the Grants matrix
+and badge, the relay workflow, the Signing keys section, the
+outside-any-group callout); the tester notice
 (`docs/beta/README.md`, created by the beta ring's onboarding session if it
 does not exist by then) names the dark scheme and the vocabulary change.
 
 ## Evidence
 
-None for this PRD. The builders: a splice per fix for the derivations
+This design review verifies cited code and the HTML's light/dark and narrow/
+wide renders, including About/UUID interactions; its worktree-local report
+records commit proofs and tracker/prose checks. It is not an app acceptance
+gate. The builders: a splice per fix for the derivations
 (`rotation_pending`, the remembered-folder store, the label store, the
 Status column's diff), hand-run where the app has no JS unit tier (the F2
 precedent: `node --test`), and clause-3 records for light + dark screenshots
@@ -751,16 +789,16 @@ in: names-only funnel; no-relay warn/table and red/Save dialog; secondary
 Run setup again in Status's connection card; system → panes ∥ relay;
 0237 before T7 (d); the container glyph's exact text.
 
-The structural review keeps the persistent, name-keyed harness model, but
-leaves these decisions with the operator: machine-local placement on Windows;
-portable names and retained-home collisions; crash-safe ownership and control
-namespace exposure; explicit temporary workspace choice; the client adoption
-contract for B; conditional Human in the loop gloss; seat-word collisions;
-the decided funnel's advisory meaning; and the Credentials lede's absolute
-secrecy claim (environment injection sends bytes into the guest). Until those
-rulings are reconciled, the affected specs remain blocked. The worktree-local
-questions/report carry concrete counterexamples and proposed wording; neither
-the board's quotations nor ADRs/invariants are silently changed here.
+The operator accepted CX-Q01–09 on 2026-10-13. The revisions keep the
+persistent, name-keyed harness model, adding machine-local Windows placement,
+portable/retained-name checks, conditional approval copy, word-collision
+suffixes, an advisory routing stage and truthful credential custody. B owns
+the durable lease, explicit temporary-workspace choice and ADR amendment;
+N12 stays warn-only, with its future control-exposure warning recorded as
+explicitly ruled. The stopgap race and wave-3 sequencing remain accepted.
+The worktree-local questions/report preserve every answer and the concrete
+counterexamples. Board quotations remain unchanged; the final design is
+reviewable independently of those local artifacts.
 
 ## Risks
 
