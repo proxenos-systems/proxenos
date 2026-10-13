@@ -43,9 +43,11 @@ metrics): `docs/build/review-process.md`.
   listed in the status comment. No session- or PR-derived text in a comment
   BODY it posts (a finding's `file`, the model id, an unread file's NAME) can
   contain `<!--`, so none can forge a marker; an inline comment's `path`
-  field stays the raw diff path, since GitHub anchors on it, and no marker
-  reader looks at it (the `delta` lookup reads only the bot's issue-comment
-  bodies). Green means
+  field stays the raw diff path, since GitHub anchors on it, and is never a
+  marker source: every marker reader (the `delta` lookup, `threads.sh`,
+  `yield.sh`) takes markers only from comment bodies, and a path that
+  anchors is a key of the pinned diff, where git C-quotes any control
+  character. Green means
   CERTIFIED coverage: the Report step lists the changed files itself and
   credits each one by PROVENANCE only — Reads of every part of its per-file
   diff at that exact path, each line equal to what `report.py` recomputes

@@ -59,8 +59,10 @@
 #      every action-pin bump), plus one rule of ours: no session- or
 #      PR-derived text in a comment BODY this step posts (an unread file's
 #      NAME included) can contain `<!--`, so none can forge a marker (an
-#      inline comment's `path` stays the raw diff path GitHub anchors on; no
-#      marker reader looks at review comments);
+#      inline comment's `path` stays the raw diff path GitHub anchors on; it
+#      is never a marker source: the `delta` lookup, threads.sh and yield.sh
+#      read markers only from bodies, and an anchoring path is a pinned-diff
+#      key, where git C-quotes any control character);
 #   4. anchors each finding against the pinned diff: GitHub refuses a review
 #      comment on a line outside a hunk, so a finding whose line is not in the
 #      new side of `git diff <base>..<sha>` is listed in the status comment

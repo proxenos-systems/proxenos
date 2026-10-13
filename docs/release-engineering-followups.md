@@ -202,8 +202,11 @@ links here rather than carrying the detail inline.
   neither the session nor a file name can forge the `reviewed=` marker a
   `delta` starts from; until #608 the unread names went out raw, so a name
   holding the marker could. An inline comment's `path` field is exempt: it
-  must stay the raw diff path for GitHub to anchor it, and the `delta`
-  lookup reads only the bot's issue-comment bodies, never review comments. A
+  must stay the raw diff path for GitHub to anchor it, and it is never a
+  marker source, since every marker reader (the `delta` lookup,
+  `tools/review/threads.sh`, `yield.sh`) takes markers only from comment
+  bodies, and a path that anchors is a key of the pinned diff, where git
+  C-quotes any control character. A
   review is green only when its coverage is CERTIFIED from the session's own
   transcript: the Report step lists the changed files itself and credits
   each one through one of two channels. The first: a step before the
