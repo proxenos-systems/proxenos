@@ -11,6 +11,9 @@
 > forged attestation DER passed to `enroll --attestation` could claim
 > `pin_touch` for a slot whose touch policy is CACHED, and the one proving
 > signature cannot tell the two apart (a first use touches either way).
+> Decision 18's read-time refusal predicate does NOT close this hole: a
+> forged DER carries a forged ALWAYS / ALWAYS, and the predicate trusts the
+> decode; only chain verification does.
 > Forging it needs the daemon's uid, which ADR 0034 says needs no touch at
 > all — no new authority — but a row's `factor_policy` could then misstate
 > the seat's own posture. Nothing closes it today: it closes on Linux once
