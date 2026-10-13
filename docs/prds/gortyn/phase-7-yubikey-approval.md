@@ -201,9 +201,13 @@ brackets; the new questions this session raised are in §Rulings.
      (the Mac's two DER inputs from `ykman piv keys attest 9c` and `ykman
      piv certificates export f9`; the Linux helper reads both from the
      token). `enroll` refuses firmware < 5.3 (no GET METADATA), an imported
-     key (no attestation), a non-ALWAYS policy, a duplicate slot unless
-     `--replace`, and proves one PIN + touch signature before writing — on
-     BOTH platforms before writing, through decision 18's one decode
+     key (no attestation), a non-ALWAYS policy, a wrong serial or slot, a
+     duplicate slot unless `--replace`, and proves one PIN + touch
+     signature before writing — on BOTH platforms before writing, through
+     decision 18's one decode and its ONE refusal predicate (the firmware,
+     slot, policy and serial arms, which the daemon re-applies on every
+     read — D1; the imported-key and duplicate-slot arms are `enroll`'s
+     alone)
      (Q17).
    - **The attestation chain is NOT verified daemon-side** (deferred, named:
      `future/0242`):
@@ -538,7 +542,16 @@ brackets; the new questions this session raised are in §Rulings.
       rejects a file whose JSON fields (`public_key_sec1_hex` included),
       file name or policy disagree (`KindDataMismatch` for the fields and
       the policy, `BadToken` for a serial or slot against the name) — the JSON fields are a
-      human-readable claim the daemon checks, never a source of truth.
+      human-readable claim the daemon checks, never a source of truth —
+      and then applies the crate's ONE refusal predicate (D1, ruled
+      2026-10-13): `check(&Attestation, expected {serial, slot})` with
+      exactly four arms — firmware ≥ 5.3, slot == 9c, the policy pair
+      ALWAYS / ALWAYS, serial == expected — the SAME predicate `enroll`
+      applies before writing on both platforms, so a hand-written
+      format-2 file carrying a genuine old-firmware or 9a attestation
+      beside matching JSON is refused at read (`KindDataMismatch`; serial
+      or slot against the name stays `BadToken`). The imported-key and
+      duplicate-slot refusals stay `enroll`-only: a read cannot see them.
       (2) The Linux helper at `enroll`, cross-checking the decoded values
       against GET METADATA / GET SERIAL (`BadToken` on a disagreement);
       at readiness the existing check 5 (GET METADATA's public key equals
@@ -548,7 +561,10 @@ brackets; the new questions this session raised are in §Rulings.
       BUILT this phase) — a `staticlib` in its own workspace under
       `macos/proxenos-factor-ffi/` (the `ios/mesh-cert-ffi` pattern: an
       empty `[workspace]` table so its `unsafe` stays outside the main
-      workspace's allow-list, its own `Cargo.lock` under
+      workspace's four-crate allow-list and is named instead in the
+      amended list's SECOND entry — the out-of-workspace C-interface shims,
+      with `ios/mesh-cert-ffi`; the invariants delta, operator ruling
+      2026-10-13 — its own `Cargo.lock` under
       `scripts/check-lockfiles.sh` with its `/macos/proxenos-factor-ffi`
       entry in `.github/dependabot.yml`'s security-PRs-ON cargo entry
       (beside `/ee`, NOT the no-PR entry `/ios/mesh-cert-ffi` sits in: the
@@ -564,14 +580,19 @@ brackets; the new questions this session raised are in §Rulings.
       `ios/tools/assert-bounded-egress.sh` (`SIGNING_FILES`, byte-unchanged
       vs the base ref passed as arg 1, `:45-58`, `:206-210`) over
       `crates/proxenos-piv-attestation/`, `macos/proxenos-factor-ffi/` and
-      the Swift wrapper in `main.swift`, HAND-RUN with the base ref as arg
+      the Swift wrapper in its OWN file, `macos/proxenos-approval/
+      FactorFFI.swift` (the name indicative; `main.swift` is NOT pinned, so
+      a Touch ID or banner edit never fires the pin and a firing means the
+      FFI boundary changed — review P1, 2026-10-13), HAND-RUN with the base ref as arg
       1 like the iOS enforcer (the integration branch during the phase,
       `main` after the close) in the pre-push review round and by the
       security review — an intended change lands with its FAIL line in the
       commit body; only its mutation twin runs on the PR lane (ruled
       2026-10-13: it may be added to CI later, not yet) (P7-15)) linked by
-      `scripts/build-approval-helper-macos.sh` (a `cargo build --release`
-      step before `swiftc`, then the library on the link line; the
+      `scripts/build-approval-helper-macos.sh` (a `cargo build --release
+      --locked` step before `swiftc` — the lock is resolved `--locked`
+      before any step that could rewrite it, the lockfile rule — then the
+      wrapper file beside `main.swift` and the library on the link line; the
       `branch-bundles.yml` helper step and the DMG script run the same
       script): the Mac `enroll` decodes the LEAF through it — never the
       issuer, which has no slot CN and no `.3.8` policy and is stored as
@@ -581,7 +602,8 @@ brackets; the new questions this session raised are in §Rulings.
       file with every field; the issuer is the operator's second input,
       `--attestation-issuer` from `ykman piv certificates export f9` (the
       Linux helper reads f9 with GET DATA). Swift never parses an extension;
-      the daemon's read re-checks everything anyway. The chain
+      the daemon's read re-checks the agreement and the four refusals
+      anyway. The chain
       verification against Yubico's pinned root (§Deferred, `future/0242`:
       hardening, minor, NOT a release gate — the prerequisite of fleet-scope
       PIN + touch) lands in this
@@ -619,7 +641,9 @@ and the two flipped pins. The request bytes (`:43-74`), the verify
 (`:380`) and `EnrolledFactor` (`:405`) are untouched.
 
 **New crate `crates/proxenos-piv-attestation`** (decision 18, Q17): ONE
-function, DER → public key, slot, serial, firmware, policy, over
+function, DER → public key, slot, serial, firmware, policy, plus the ONE
+refusal predicate over those values (firmware ≥ 5.3, slot 9c, ALWAYS /
+ALWAYS, serial == expected — D1), over
 `x509-parser` only; no `unsafe`; recorded G5 vectors + a forged-extension
 arm per value + the "public key ≠ the attestation's key" arm; a DER size
 cap and no panic on malformed input (proptest). Consumed by
@@ -639,7 +663,8 @@ cap and no panic on malformed input (proptest). Consumed by
   Mac-only fields required; `read_enrolled` unchanged in shape (sorted by
   file name, one file per factor) and, for a format-2 file, re-deriving
   the public key, slot, serial, firmware and policy from the DER on every
-  read and refusing a disagreement (decision 18).
+  read, refusing a disagreement, then applying the crate's four-arm
+  refusal predicate (decision 18, D1).
 - `approval/runner.rs`: `Helpers { by_kind }` + `resolve_helpers()`
   (macOS: both kinds → `proxenos-approval`; Linux: `yubikey_piv` →
   `proxenos-factor`; else none), the same per-process protocol, the same
@@ -686,7 +711,8 @@ then one PIN entry and one VERIFY from it (a wrong PIN ends the ask
 `pin_wrong`, no re-prompt — Q15), re-VERIFIED from the retained PIN inside
 the sign loop if G2 requires it, and the sign loop until a signature, the
 deadline or the kill. No
-`unsafe` (the allow-list stays the four crates).
+`unsafe` (the workspace allow-list stays the four crates; the
+out-of-workspace shim list is the 7.4 amendment, below).
 
 **Swift, `macos/proxenos-approval/main.swift`:** `sign <file>` (the kind
 from the file's `format`) and `enroll --kind yubikey_piv <dir> [--replace]
@@ -733,8 +759,9 @@ selfhost's per-build dir ship `proxenos-factor` beside proxd; the DMG and
 `build-app-dmg-macos.sh:142-154` ship nothing new (the
 `proxenos-factor-ffi` staticlib is linked INTO `proxenos-approval` by
 `scripts/build-approval-helper-macos.sh`, which gains a `cargo build
---release` step in `macos/proxenos-factor-ffi/` before `swiftc`; the DMG's
-file list is unchanged); the planning design's Mac packaging of
+--release --locked` step in `macos/proxenos-factor-ffi/` before `swiftc`
+and compiles the wrapper file `FactorFFI.swift` beside `main.swift`; the
+DMG's file list is unchanged); the planning design's Mac packaging of
 `proxenos-factor` is withdrawn. CI images gain
 `libpcsclite-dev` (`.github/workflows/ci.yml:306-322`, `:1137`, `:1323`).
 The Linux fleet box contract gains `pcscd` + `libpcsclite1` at runtime and
@@ -809,7 +836,7 @@ moves (the Windows lane is the only instrument for a `cfg(unix)` leak from
 | **7.0 the spike** | `spikes/piv-approval/` (Rust + shell, throwaway): G1–G11 on mac-dev + odin-dev, the operator present with the two keys; GO / NO-GO | S–M (OP) | `M7.0.jsonl` (clauses 1 + 2); dated amendments here |
 | **7.1 vocabulary, INERT** | The appends + the flipped pins; format-2 parse and rejections + the attestation decode (the new `proxenos-piv-attestation` crate) and the read-time re-derivation (decision 18); `Helpers` by kind with `yubikey_piv` resolving to nothing yet; the phone copy + marker + proto comments in ONE PR (after T3) | S–M | P7-1…P7-5; `M7.1.jsonl` (clause 3) |
 | **7.2a helper core + prompts** | The crate, the APDU module, `sign`, `enroll`, the deps flagged + `cargo deny`, the CI image; askpass/pinentry discovery, the live-session check and the no-prompt refusal (the real enroll + sign need a PIN through the shipped path, so the prompt is 7.2a's); starts only with G3 passed (else the Linux shape returns to the operator); closes only with G10 passed (else P7-13 + P7-10 wait) | L | P7-6…P7-11, P7-13; `M7.2a.jsonl` (clause 1: the real enroll + sign on odin-dev through askpass) |
-| **7.2b banner, Mac mode, packaging** | the `notify-send` banner; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux side proceeds); the `proxenos-factor-ffi` staticlib in the Mac helper (Q17); the macOS signing-files enforcer over the attestation crate, the FFI crate and the Swift wrapper (the iOS `SIGNING_FILES` pattern, hand-run with the base ref as arg 1; CI runs only its mutation twin; ruled 2026-10-13); the Linux bundle + selfhost shipping; the Linux banner's clause-1 evidence waits on G10 | M | P7-12, P7-14, P7-15; `M7.2b.jsonl` |
+| **7.2b banner, Mac mode, packaging** | the `notify-send` banner; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux side proceeds); the `proxenos-factor-ffi` staticlib in the Mac helper (Q17); the macOS signing-files enforcer over the attestation crate, the FFI crate and the Swift wrapper's own file `FactorFFI.swift` (the iOS `SIGNING_FILES` pattern, hand-run with the base ref as arg 1; CI runs only its mutation twin; ruled 2026-10-13); the Linux bundle + selfhost shipping; the Linux banner's clause-1 evidence waits on G10 | M | P7-12, P7-14, P7-15; `M7.2b.jsonl` |
 | **7.3 live (DARK until the review)** | kind → helper in the ask; `log_startup` on `unix`; `[approval].prefer_factor`; the ordered fallback inside one deadline / one permit; fake-helper tests for two kinds and both orderings | M | P7-16…P7-19; `M7.3.jsonl` (clause 3) |
 | **Security review** | Code-complete, Fable, over 7.1–7.3; findings dispositioned; fix commits | — | the ship gate |
 | **7.4 docs** | The ADR 0034 amendment; the invariants delta; the runbook; `changelog.d` fragments | S | P7-20…P7-22 |
@@ -1010,7 +1037,10 @@ with one exception: P7-13 moved to 7.2a on 2026-10-12 and keeps its number.
   refuses a file whose fields, name or policy disagree (a forged-extension
   arm per value over recorded G5 vectors, plus a "`public_key_sec1_hex` ≠
   the attestation's key" arm — a genuine attestation for key A beside an
-  imported key B must reject); a format-2 file with a format-1 blob rejects `Malformed` (the
+  imported key B must reject — and the four READ-TIME refusal arms of
+  decision 18's predicate: a genuine old-firmware, a 9a, a non-ALWAYS and
+  a wrong-serial attestation, each beside matching JSON, each refused at
+  read, D1); a format-2 file with a format-1 blob rejects `Malformed` (the
   V2 struct is `deny_unknown_fields` and `blob_hex` is unknown to it — so
   the flipped pin's "V1 body with `format: 2`" row,
   `enrollment_tests.rs:218-222`, `UnknownFormat` today, expects
@@ -1095,7 +1125,13 @@ real enroll + sign need a PIN through the shipped path)
   the security-PRs-ON dependabot entry (decision 18), the `cargo build` +
   link step in
   `scripts/build-approval-helper-macos.sh` — this item's, since the PR
-  lane builds the helper with that script on every PR, `ci.yml:684`; every
+  lane builds the helper with that script on every PR, `ci.yml:684`; the
+  FFI workspace's OWN `cargo fmt --check`, `cargo clippy --locked
+  --all-targets -- -D warnings` and `cargo test --locked` as a step of
+  the macos job, copied from the ios lane's FFI step (`ci.yml:2787-2793`)
+  — `scripts/gate.sh` covers only the main workspace, so the shim's gate
+  is this lane step (the attestation crate itself is a workspace member
+  and gets the full gate); every
   `extern "C"` with a `// SAFETY:`, the C header), refuses before writing,
   and parses no X.509 in Swift (decision 18, Q17); the
   `ykman`-vs-`TKSmartCard` attestation choice (Q1-b) and, on a G4 pass,
@@ -1106,12 +1142,15 @@ real enroll + sign need a PIN through the shipped path)
 - **P7-15 Packaging.** The Linux bundle and selfhost ship `proxenos-factor`
   (the FFI build/link step is P7-14's, so the Mac mode's sub-PR links on
   the PR lane); the DMG is byte-identical in its file list;
-  `scripts/check-approval-helper-macos.sh` still passes;
-  `scripts/check-lockfiles.sh` covers the FFI's lock; the macOS
+  `scripts/check-approval-helper-macos.sh` still passes; the FFI's lock,
+  its dependabot entry and the build step are P7-14's (one owner: they
+  land in the Mac mode's sub-PR); the macOS
   signing-files enforcer (decision 18; ruled 2026-10-13): a script in the
   shape of `ios/tools/assert-bounded-egress.sh` holding
   `crates/proxenos-piv-attestation/`, `macos/proxenos-factor-ffi/` and the
-  Swift wrapper's file byte-unchanged vs the base ref passed as arg 1,
+  Swift wrapper's own file `macos/proxenos-approval/FactorFFI.swift`
+  byte-unchanged vs the base ref passed as arg 1 (`main.swift` is not
+  pinned),
   HAND-RUN like the iOS script (which no workflow calls): the base is the
   integration branch during the phase and `main` after the close; it runs
   in the pre-push review round and in the security review; an intended
@@ -1299,11 +1338,27 @@ at the session's close.
   (a YubiKey PIN + touch at the seat, Touch ID at the seat); format 1 is
   Mac-only and format 2 is every other kind, whose public key, slot,
   serial, firmware and policy the daemon re-derives from its attestation
-  on every read; the
+  on every read and re-checks with the one refusal predicate (D1); the
   four factor value sets'
-  new values; the `unsafe` allow-list is unchanged (`proxenos-factor` and
-  `proxenos-piv-attestation` have none; `proxenos-factor-ffi` is its own
-  workspace outside the main one, like `ios/mesh-cert-ffi`).
+  new values; the `unsafe` allow-list is AMENDED (operator ruling
+  2026-10-13, verbatim "I want … the unsafe allow-list"; NORMATIVE text —
+  this is the DRAFT 7.4 writes, never written here): the four workspace
+  crates (`proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`,
+  `proxenos-hcs`) stay; a SECOND enumerated list names the C-interface
+  shims OUTSIDE the main workspace that link into a signed app —
+  `ios/mesh-cert-ffi` (already shipping: the pre-existing, previously
+  unlisted exception this amendment regularizes) and
+  `macos/proxenos-factor-ffi` — under the same per-block `// SAFETY:`
+  rule; a further shim is an amendment, never a quiet addition.
+  `proxenos-factor` and `proxenos-piv-attestation` have no `unsafe`. The
+  matching CLAUDE.md one-liner (draft for 7.4): "`unsafe` only in
+  `proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`,
+  `proxenos-hcs`, and the two out-of-workspace C-interface shims
+  `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`; each block has a
+  `// SAFETY:`". The THIRD site 7.4 writes: `README.md`'s "Building from
+  source" bullet ("except in four crates", `README.md:646`), since the
+  invariant says the list is enumerated identically in README.md and the
+  CLAUDE.md checklist (invariants.md `:3481-3483` at the review's base).
 - **§The daemon launch-defaults config file**, the `[approval]` entry of
   the as-built `FileConfig` list gains `prefer_factor` (gortyn/phase-7:
   one kind name, file-only, unknown refuses startup, absent = native-first).
@@ -1448,8 +1503,9 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   Q17's isolation, 2026-10-13; relayed by the coordinator, verbatim: "Yes,
   7.2b deliverable makes sense for the enforcer"). Ruled: a 7.2b
   deliverable (P7-15) — a byte-pin over the attestation crate, the FFI
-  crate and the Swift wrapper, the iOS `SIGNING_FILES` pattern with a
-  mutation twin. Alternative: review-only (the security review's lens)
+  crate and the Swift wrapper in its own file (`FactorFFI.swift`, so
+  `main.swift`'s other edits never fire it), the iOS `SIGNING_FILES`
+  pattern with a mutation twin. Alternative: review-only (the security review's lens)
   with no enforcer — rejected, since the isolation's point was a
   stricter, enforced bar. Its trigger (the coordinator's design finding,
   2026-10-13; the operator, verbatim: "I'm good with the recommendation.
@@ -1463,6 +1519,25 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   no labels and its base is `main`, so the phase-close PR would go red by
   design); a PR-lane pin only for base-`main` PRs (red at the close,
   needs the escape anyway).
+- **D1 — the daemon's read re-applies enroll's refusals** (the `/review
+  medium` on PR #615, 2026-10-13; the operator, verbatim: "I want the
+  shared check for D1, and the unsafe allow-list."). Ruled: ONE refusal
+  predicate in `proxenos-piv-attestation` (firmware ≥ 5.3, slot 9c, ALWAYS
+  / ALWAYS, serial == expected), applied by `enroll` before writing and by
+  `read_enrolled` on every read after the disagreement check; the
+  imported-key and duplicate-slot refusals stay `enroll`-only (decision
+  18, decision 4, P7-2). Alternative: narrow "re-checks everything" to
+  "re-checks agreement" — rejected (it leaves the hand-written-file hole).
+- **The `unsafe` allow-list** (the same review's operator item: the FFI's
+  `unsafe` sits outside the four-crate list while the invariants say "no
+  other crate", and `ios/mesh-cert-ffi` was already a silent exception).
+  Ruled (the same words): the four workspace crates stay; a SECOND
+  enumerated list names the out-of-workspace C-interface shims that link
+  into a signed app — `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`
+  — under the same per-block `// SAFETY:` rule; a further shim is an
+  amendment. NORMATIVE: drafted in §The invariants delta (with the
+  CLAUDE.md one-liner) for 7.4 to write; nothing in `invariants.md` or
+  CLAUDE.md changes in this PR.
 
 ## Risks
 
@@ -1555,9 +1630,11 @@ the APDU module's measured size.
 
 ### Fable design review, round 1 — 2026-10-12 (an independent session, against `main` `49fc7d25`, the #603 merge)
 
-**Verdict: FINDINGS** — no blocker, no major; 12 `patch` (minor and nit),
-2 `design` (Q15, Q16, put to the operator with no text written until
-ruled). Every code anchor in §References and every `cited` claim in the
+**Verdict: FINDINGS** — no blocker, no major; 11 `patch` (minor and nit:
+F1–F5, F7–F12 — the slot F6 became Q16 when its fix proved to be a
+design change, so there is no F6; the earlier "12" was a count error,
+corrected 2026-10-13 at the `/review`'s P5), 2 `design` (Q15, Q16, put
+to the operator with no text written until ruled). Every code anchor in §References and every `cited` claim in the
 five PR-round fix commits (`f4fb8ecc`, `13101d74`, `03deff3c`, `c2deafbb`,
 `d68f45df`) was re-resolved at the merge commit and holds; the counts
 match the tree (registered audit kinds 60, `AGENT_REQUEST_REASONS` 45,
@@ -1617,7 +1694,8 @@ Linux cross-check is at `enroll`, readiness check 5 covers the key; the
 Warrant row names the direct `x509-parser` edge). The fixer pass
 (`/code-review medium --fix`): seven findings, five kept (the slot from
 the subject CN; `x509-parser` over `asn1-rs` / `der-parser`, not the
-RustCrypto `der`; the `proxenos-factor` → `proxenos-grants` edge FLAGGED;
+RustCrypto `der`; the `proxenos-factor` → `proxenos-grants` edge FLAGGED —
+superseded by Q17: the helper does NOT depend on `proxenos-grants`;
 the Swift raw-APDU rule conditional on G4; Q15 pinned to one PIN ENTRY —
 a re-VERIFY from the retained PIN if G2 requires it, never a second
 prompt), one part-reverted (the retry count keeps its §7.0 cite), one
@@ -1671,7 +1749,9 @@ cross-check stays a kickoff-level choice.
    deps (`pcsc`, `zeroize`, `sha2`, `p256`, `serde` / `serde_json`) and
    limits "not `proxenos-grants`" to the helper; PC3-7 the "signing-file"
    claim for `main.swift` is dropped — no byte-pin enforcer exists for
-   `macos/` and none is added; PC3-8 the `/macos/proxenos-factor-ffi`
+   `macos/` and none is added (SUPERSEDED 2026-10-13 by the enforcer
+   ruling: 7.2b adds one over the wrapper's own file; this line is the
+   as-built record of round 3); PC3-8 the `/macos/proxenos-factor-ffi`
    dependabot entry is named (`scripts/check-lockfiles.sh:36-44`).
 
 ### Round 3's narrowed delta pre-check — 2026-10-12: **CLEAR** after two minors
@@ -1682,7 +1762,9 @@ clause had called `pcsc` a workspace dep (it is the new, flagged one);
 the FFI's dependabot entry is the security-PRs-ON cargo entry (the file's
 rule: CI builds it on a PR — the `macos` job builds the helper on every
 PR), not the no-PR entry `/ios/mesh-cert-ffi` sits in. **Verdict: CLEAR**
-— every ruling carried to every site; no `assumed` claim stands as
+— every ruling to that point carried to every site (the 2026-10-13
+rulings that followed — the enforcer, its trigger — are recorded in
+§Rulings and dated where they supersede round-3 text); no `assumed` claim stands as
 normative text; every one-platform statement names the other platforms'
 state; nothing contradicts ADR 0034 d4/d9. The round-3 corrections were
 ratified by the operator on 2026-10-13 (above).
@@ -1692,7 +1774,9 @@ ratified by the operator on 2026-10-13 (above).
 Each put in prose first — options, pros and cons, impacts, one-way-door
 nature — then ruled one at a time.
 
-1. **The plan and the twelve patches — RULED: as written**, F5 kept (no
+1. **The plan and the twelve patches — RULED: as written** (the eleven
+   written, F1–F5, F7–F12 — see round 1's P5 correction of 2026-10-13),
+   F5 kept (no
    `--kind` on `sign`; the operator was offered the veto).
 2. **Q15 — RULED: (a), ONE VERIFY per ask** (the recommendation). Where it
    landed: decision 6 (dated), §The normative surface's readiness

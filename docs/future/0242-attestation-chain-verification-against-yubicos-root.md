@@ -13,10 +13,10 @@
 > signature cannot tell the two apart (a first use touches either way).
 > Forging it needs the daemon's uid, which ADR 0034 says needs no touch at
 > all — no new authority — but a row's `factor_policy` could then misstate
-> the seat's own posture. Closed today on Linux by the helper's GET METADATA
-> / GET SERIAL cross-check at `enroll`; on the Mac only if G4 passes and
-> gortyn/7.2b keeps the cross-check (its default, a stated deviation if
-> dropped).
+> the seat's own posture. Nothing closes it today: it closes on Linux once
+> gortyn/7.2a's `enroll` cross-check against GET METADATA / GET SERIAL
+> lands (P7-8), and on the Mac once gortyn/7.2b keeps that cross-check on
+> a G4 pass (its default, a stated deviation if dropped).
 > **Trigger:** (1) the phase that adds fleet-scope PIN + touch (`phone_signed`
 > registration; re-presenting peer-bound records) — then the chain is
 > load-bearing and this item is its prerequisite; (2) G4 failing, or 7.2b
@@ -48,5 +48,5 @@ inputs are already on disk.
   chain decides only whether the POLICY CLAIM on the row is token-backed.
 - `seat_enrolled` adds no authority (phase-7 decision 8): the uid that could
   forge an attestation already holds the agent socket.
-- The Linux cross-check reads the policy from the token itself; the Mac does
-  the same on a G4 pass.
+- Once 7.2a lands, the Linux cross-check reads the policy from the token
+  itself; the Mac does the same on a G4 pass (7.2b).
