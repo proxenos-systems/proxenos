@@ -420,9 +420,13 @@ mod pipe {
     /// OpenSSH agent pipe, the startup line proxd prints, the owner the server
     /// check reads, and — per impersonation level — whether the phase-8 key is
     /// LISTED and whether it SIGNS (gortyn/8.0: listing reads the clear `pub`
-    /// values; a DPAPI failure would show only at a sign). The production
-    /// level must list and sign; the other two are reported, not judged — they
-    /// are decision 4's measurement. Opt-in, run by hand on the seat:
+    /// values; a DPAPI failure would show only at a sign). EVERY level is
+    /// measured and printed before anything is judged (decision 4's
+    /// measurement); then the production level must LIST, and must SIGN unless
+    /// the leg declares `PROXENOS_LIVE_WINDOWS_AGENT_SIGN=measured` — the
+    /// network-logon leg, where signing at the production level is the
+    /// measured limitation (M8.1), so it is recorded rather than required. The
+    /// mode is printed. Opt-in, run by hand on the seat:
     /// `PROXENOS_LIVE_WINDOWS_AGENT_PIPE=1` and
     /// `PROXENOS_LIVE_WINDOWS_AGENT_KEY=SHA256:…` (the key's fingerprint).
     #[tokio::test]
@@ -472,15 +476,43 @@ mod pipe {
             ("SECURITY_IMPERSONATION", 0x2_0000),
         ];
         assert_eq!(
-            LEVELS[1].1,
+            LEVELS[0].1,
             proxenos_ipc::UPSTREAM_PIPE_QOS,
             "the production level"
         );
-        for (level, qos) in LEVELS {
+        let sign_required =
+            std::env::var("PROXENOS_LIVE_WINDOWS_AGENT_SIGN").as_deref() != Ok("measured");
+        // The waiver is for the NETWORK-logon leg only: prove this process is
+        // one (its token carries NT AUTHORITY\NETWORK, S-1-5-2), so the mode
+        // cannot be set on another leg to hide a failed sign.
+        if !sign_required {
+            let groups = std::process::Command::new("whoami")
+                .args(["/groups", "/fo", "csv"])
+                .output()
+                .expect("INSTRUMENT: whoami /groups runs");
+            let groups = String::from_utf8_lossy(&groups.stdout);
+            assert!(
+                groups.contains("\"S-1-5-2\""),
+                "INSTRUMENT: PROXENOS_LIVE_WINDOWS_AGENT_SIGN=measured is for a network \
+                 logon only, and this token has no NETWORK group"
+            );
+        }
+        println!(
+            "M8.1 mode sign_at_production={}",
+            if sign_required {
+                "required"
+            } else {
+                "measured (network logon)"
+            }
+        );
+
+        // One level, every failure recorded as its result rather than a
+        // panic, so a failing level never hides the next one's measurement.
+        async fn measure(path: &Path, qos: u32, want: &str) -> (String, String, bool, String) {
             let mut options = ClientOptions::new();
             options.security_qos_flags(qos);
-            let owner = RefCell::new(String::new());
-            let client = open_checked(
+            let owner = RefCell::new(String::from("-"));
+            let client = match open_checked(
                 || options.open(path),
                 |client| {
                     let sid = proxenos_ipc::pipe_owner_sid(client.as_handle())?;
@@ -492,63 +524,102 @@ mod pipe {
                 BUSY_RETRY_PAUSE,
             )
             .await
-            .unwrap_or_else(|error| panic!("{level}: the production dial refused: {error}"));
+            {
+                Ok(client) => client,
+                Err(error) => {
+                    let owner = owner.take();
+                    return (
+                        owner,
+                        format!("open_error({error})"),
+                        false,
+                        "not_attempted".into(),
+                    );
+                }
+            };
+            let owner = owner.take();
             let mut agent = Upstream::Pipe(client);
-
-            agent
+            if let Err(error) = agent
                 .write_all(&[0, 0, 0, 1, kind::REQUEST_IDENTITIES])
                 .await
-                .expect("the request writes");
-            let listing = crate::agent::read_frame(&mut agent).await;
-            let (listed, blob) = match &listing {
-                Ok(frame) if frame.kind() == reply::IDENTITIES_ANSWER => {
-                    let keys = parse_identities_answer(frame.payload()).expect("a valid listing");
-                    let blob = keys
-                        .iter()
-                        .find(|key| Fingerprint::of_blob(key.blob).as_str() == want)
-                        .map(|key| key.blob.to_vec());
-                    (keys.len(), blob)
-                }
-                _ => (0, None),
-            };
-            let sign = match &blob {
-                None => "not_attempted".to_owned(),
-                Some(blob) => {
-                    let body =
-                        encode_sign_request(blob, b"proxenos gortyn/8.1 live probe", 0).bytes;
-                    let mut request = u32::try_from(body.len() + 1)
-                        .unwrap()
-                        .to_be_bytes()
-                        .to_vec();
-                    request.push(kind::SIGN_REQUEST);
-                    request.extend_from_slice(&body);
-                    agent.write_all(&request).await.expect("the sign writes");
-                    match crate::agent::read_frame(&mut agent).await {
-                        Ok(frame) if frame.kind() == reply::SIGN_RESPONSE => "signed".to_owned(),
-                        Ok(frame) => format!("reply_{}", frame.kind()),
-                        Err(error) => format!("error_{error:?}"),
-                    }
-                }
-            };
-            println!(
-                "M8.1 level={level} qos=0x{qos:05x} owner={} listing_kind={} keys={listed} \
-                 key_listed={} sign={sign}",
-                owner.borrow(),
-                listing
-                    .as_ref()
-                    .map_or_else(|e| format!("{e:?}"), |f| f.kind().to_string()),
-                blob.is_some(),
-            );
-            if qos == proxenos_ipc::UPSTREAM_PIPE_QOS {
-                assert!(
-                    blob.is_some(),
-                    "{level}: the key must list at the production level"
-                );
-                assert_eq!(
-                    sign, "signed",
-                    "{level}: the key must sign at the production level"
+            {
+                return (
+                    owner,
+                    format!("write_error({error})"),
+                    false,
+                    "not_attempted".into(),
                 );
             }
+            let blob = match crate::agent::read_frame(&mut agent).await {
+                Ok(frame) if frame.kind() == reply::IDENTITIES_ANSWER => {
+                    match parse_identities_answer(frame.payload()) {
+                        Ok(keys) => {
+                            let listing = format!("12 keys={}", keys.len());
+                            let blob = keys
+                                .iter()
+                                .find(|key| Fingerprint::of_blob(key.blob).as_str() == want)
+                                .map(|key| key.blob.to_vec());
+                            (listing, blob)
+                        }
+                        Err(error) => (format!("parse_error({error:?})"), None),
+                    }
+                }
+                Ok(frame) => (format!("reply_{}", frame.kind()), None),
+                Err(error) => (format!("read_error({error:?})"), None),
+            };
+            let (listing, blob) = blob;
+            let Some(blob) = blob else {
+                return (owner, listing, false, "not_attempted".into());
+            };
+            let body = encode_sign_request(&blob, b"proxenos gortyn/8.1 live probe", 0).bytes;
+            let mut request = u32::try_from(body.len() + 1)
+                .unwrap()
+                .to_be_bytes()
+                .to_vec();
+            request.push(kind::SIGN_REQUEST);
+            request.extend_from_slice(&body);
+            let sign = match agent.write_all(&request).await {
+                Err(error) => format!("write_error({error})"),
+                Ok(()) => match crate::agent::read_frame(&mut agent).await {
+                    Ok(frame) if frame.kind() == reply::SIGN_RESPONSE => "signed".to_owned(),
+                    Ok(frame) => format!("reply_{}", frame.kind()),
+                    Err(error) => format!("read_error({error:?})"),
+                },
+            };
+            (owner, listing, true, sign)
+        }
+
+        let mut production = None;
+        for (level, qos) in LEVELS {
+            let (owner, listing, listed, sign) = measure(path, qos, &want).await;
+            println!(
+                "M8.1 level={level} qos=0x{qos:05x} owner={owner} listing={listing} \
+                 key_listed={listed} sign={sign}"
+            );
+            if qos == proxenos_ipc::UPSTREAM_PIPE_QOS {
+                production = Some((level, owner, listed, sign));
+            }
+        }
+        // Judged only after every level printed.
+        let (level, owner, listed, sign) = production.expect("the production level was measured");
+        assert_eq!(
+            owner,
+            proxenos_ipc::LOCAL_SYSTEM_SID,
+            "{level}: the production dial reached the agent service's pipe"
+        );
+        assert!(listed, "{level}: the key must list at the production level");
+        if sign_required {
+            assert_eq!(
+                sign, "signed",
+                "{level}: the key must sign at the production level"
+            );
+        } else {
+            // A network logon: either outcome is a measurement — the agent's
+            // own refusal (SSH_AGENT_FAILURE) or a signature — but never a
+            // transport or framing failure in proxd's dial.
+            assert!(
+                sign == "signed" || sign == "reply_5",
+                "{level}: an unmeasured outcome, not the agent's answer: {sign}"
+            );
         }
     }
 }

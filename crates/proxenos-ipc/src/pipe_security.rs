@@ -221,12 +221,21 @@ const _: () =
 /// The impersonation level the daemon grants an upstream agent pipe's SERVER
 /// when it dials it (gortyn/8.1, P8-7; PRD decision 4): the `security_qos_flags`
 /// both upstream dials and the startup probe pass, set HERE and nowhere else.
-/// Identification lets the server learn who is calling and nothing more —
-/// tokio's own default, named so the level is a reviewed value rather than an
-/// inherited one. The OpenSSH agent's need is measured on the live seat (M8.1);
-/// raising it hands the daemon's token to whoever serves the pipe, which is
-/// what the owner check before the first frame bounds.
-pub const UPSTREAM_PIPE_QOS: u32 = windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+///
+/// ANONYMOUS — the server can neither impersonate nor even identify the daemon
+/// — the least that serves the seat, MEASURED on mjolnir (M8.1, 2026-10-13):
+/// from the seat's own shape (an Interactive task, session 1) the agent lists
+/// AND signs at anonymous, identification and impersonation alike (inferred,
+/// not read from the agent's source: it resolves its client through the
+/// client process rather than pipe impersonation). Lowered from tokio's
+/// identification default by the operator's ruling the same day. Also
+/// measured: from a NETWORK logon (an SSH session) the agent lists but
+/// refuses to sign at anonymous AND at identification; whether a network
+/// logon signs at impersonation through this dial is M8.1's re-run, and a
+/// network-logon (SSH-launched) proxd is not a supported seat either way.
+/// Raising the level would hand the daemon's token to whoever serves the pipe,
+/// which only the owner check before the first frame bounds.
+pub const UPSTREAM_PIPE_QOS: u32 = windows_sys::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
 
 /// The SID that OWNS the named-pipe object behind `pipe`, read through the
 /// CLIENT's handle (gortyn/8.1, P8-7a) — the pipe's creator unless an
