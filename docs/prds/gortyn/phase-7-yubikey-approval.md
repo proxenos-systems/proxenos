@@ -219,6 +219,11 @@ brackets; the new questions this session raised are in §Rulings.
    - **Why only before `ready`.** After `ready` the use is spent and the
      human may be mid-answer; a second factor's sheet after a first's
      failure would be a second ask the row cannot describe.
+   - **At `audit`.** The would-be ask is unchanged: `would_ask`
+     (`ask.rs:499-507`) takes the enrolled SET, runs no helper and spends
+     one use (O5); under selection the gate is the set's non-emptiness
+     after `enrolled()` drops helper-less kinds — no factor is selected or
+     engaged, and the row is today's.
 
 6. **PIN entry is the OS prompt, after `ready` [Q2, Q3; ruled
    2026-10-12; §Considered alternatives has the rejected shapes].**
@@ -480,11 +485,14 @@ and `EnrolledFactor` (`:405`) are untouched.
 - `approval/runner.rs`: `Helpers { by_kind }` + `resolve_helpers()`
   (macOS: both kinds → `proxenos-approval`; Linux: `yubikey_piv` →
   `proxenos-factor`; else none), the same per-process protocol, the same
-  `Readiness`/`Answer` mapping; the helper's `sign` takes `--kind` only on
-  macOS (the Swift binary serves two kinds; the Linux binary one).
+  `Readiness`/`Answer` mapping; `sign <file>` is spawned the same way on
+  both platforms (`runner.rs:187-189`, no `--kind`): both formats name the
+  kind inside the file, so the helper branches on the file's `format` /
+  `factor_kind`; `--kind` exists only on `enroll`, where no file exists yet
+  (review F5, 2026-10-12).
 - `approval.rs` (the module gates, `:22-40`): `enrollment` and `runner`
   reachable on every `unix`; `log_startup` (`:162`) stays unconditional
-  (`main.rs:233` calls it on every platform, Windows included) and its
+  (`main.rs:234` calls it on every platform, Windows included) and its
   enrollment-reading block (`:168` / the `:215` stub) widens from
   `target_os = "macos"` to `unix`, naming each resolved helper by kind.
 - `grants/signing/ask.rs`: the selection order; the fallback loop inside
@@ -514,9 +522,9 @@ resolves (`pin_required`); then `ready`; then the request;
 then VERIFY (`pin_wrong`) and the sign loop until a signature, the deadline
 or the kill. No `unsafe` (the allow-list stays the four crates).
 
-**Swift, `macos/proxenos-approval/main.swift`:** `sign --kind yubikey_piv
-<file>` and `enroll --kind yubikey_piv <dir> [--replace] --attestation
-<der>`: `SecItemCopyMatching` with `kSecAttrTokenID` for the slot's key,
+**Swift, `macos/proxenos-approval/main.swift`:** `sign <file>` (the kind
+from the file's `format`) and `enroll --kind yubikey_piv <dir> [--replace]
+--attestation <der>`: `SecItemCopyMatching` with `kSecAttrTokenID` for the slot's key,
 `SecKeyCreateSignature` (the system PIN dialog); the Swift enrollment
 reader gains format 2 (today's `readEnrollment`, `main.swift:198-202`,
 requires `blob_hex` and `domain_state_hash_hex` and finishes
@@ -612,7 +620,7 @@ moves (the Windows lane is the only instrument for a `cfg(unix)` leak from
 | **7.0 the spike** | `spikes/piv-approval/` (Rust + shell, throwaway): G1–G11 on mac-dev + odin-dev, the operator present with the two keys; GO / NO-GO | S–M (OP) | `M7.0.jsonl` (clauses 1 + 2); dated amendments here |
 | **7.1 vocabulary, INERT** | The appends + the flipped pins; format-2 parse and rejections; `Helpers` by kind with `yubikey_piv` resolving to nothing yet; the phone copy + marker + proto comments in ONE PR (after T3) | S–M | P7-1…P7-5; `M7.1.jsonl` (clause 3) |
 | **7.2a helper core + prompts** | The crate, the APDU module, `sign`, `enroll`, the deps flagged + `cargo deny`, the CI image; askpass/pinentry discovery, the live-session check and the no-prompt refusal (the real enroll + sign need a PIN through the shipped path, so the prompt is 7.2a's); starts only with G3 passed (else the Linux shape returns to the operator); closes only with G10 passed (else P7-13 + P7-10 wait) | L | P7-6…P7-11, P7-13; `M7.2a.jsonl` (clause 1: the real enroll + sign on odin-dev through askpass) |
-| **7.2b banner, Mac mode, packaging** | the `notify-send` banner; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux side proceeds); the Linux bundle + selfhost shipping | M | P7-12, P7-14, P7-15; `M7.2b.jsonl` |
+| **7.2b banner, Mac mode, packaging** | the `notify-send` banner; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux side proceeds); the Linux bundle + selfhost shipping; the Linux banner's clause-1 evidence waits on G10 | M | P7-12, P7-14, P7-15; `M7.2b.jsonl` |
 | **7.3 live (DARK until the review)** | kind → helper in the ask; `log_startup` on `unix`; `[approval].prefer_factor`; the ordered fallback inside one deadline / one permit; fake-helper tests for two kinds and both orderings | M | P7-16…P7-19; `M7.3.jsonl` (clause 3) |
 | **Security review** | Code-complete, Fable, over 7.1–7.3; findings dispositioned; fix commits | — | the ship gate |
 | **7.4 docs** | The ADR 0034 amendment; the invariants delta; the runbook; `changelog.d` fragments | S | P7-20…P7-22 |
@@ -620,7 +628,8 @@ moves (the Windows lane is the only instrument for a `cfg(unix)` leak from
 
 Integration touch points: 7.1 and 7.3 meet in `ask.rs` (7.1 adds nothing
 there; 7.3 owns it); 7.2a and 7.2b meet in the crate (7.2b extends 7.2a's
-binary); 7.1's phone commit and T3 meet in `GrantDiff.swift` (T3 is on
+binary: 7.2b opens with P7-14, the Mac mode, and lands P7-12 and P7-15
+only after 7.2a's crate is on the integration branch); 7.1's phone commit and T3 meet in `GrantDiff.swift` (T3 is on
 `main` already); 7.2a's CI-image change and T9 CI-hygiene meet in
 `.github/workflows/` (T9 first, then merge from `main`).
 
@@ -683,19 +692,30 @@ either way.
   the {15, 30, 60, 90} deadline: what GENERAL AUTHENTICATE returns when
   the touch times out; re-issuing it (under PIN ALWAYS, does a re-issue
   need a new VERIFY, and on macOS a new dialog?); the card's state after an
-  abandoned ask (busy? a reset needed?). Decides the sign loop and the
-  15 s option's headroom.
+  abandoned ask (busy? a card-level reconnect needed? — never a PIV applet
+  reset: `ykman piv reset` is not a spike arm). Decides the sign loop and
+  the 15 s option's headroom.
 - **G3 — pcscd from a `systemctl --user` proxd** on odin-dev with only SSH:
   pcscd present/absent, the polkit rule text, `token_busy` with scdaemon
-  holding the card. Decides the runbook and `smartcard_unavailable`.
+  holding the card. PASS = from that user service's environment, odin
+  reached over SSH only, the spike connects to pcscd, finds the reader
+  holding 39070350 and SELECTs the PIV applet with the polkit rule text
+  recorded, AND `token_busy` reproduces with scdaemon holding the card;
+  anything less is a G3 failure. Decides the runbook and
+  `smartcard_unavailable`.
 - **G4 — macOS coexistence.** CryptoTokenKit's built-in PIV token vs raw
   PC/SC in the same process (does `pivtoken` hold the card; does it release
-  it; is `com.apple.security.smartcard` needed). Decides Mac enroll's
-  shape (decision 3's attestation input).
+  it; is `com.apple.security.smartcard` needed). PASS = in one process,
+  while a CryptoTokenKit key for slot 9c is held, a shared-mode PC/SC
+  connect + SELECT PIV + GET SERIAL succeeds (the card is released) → raw
+  APDUs beside CryptoTokenKit are allowed (Q1-b's condition); else the
+  `ykman` attestation input stays and the Mac helper never opens the card
+  raw. Decides Mac enroll's shape (decision 3's attestation input).
 - **G5 — attestation + metadata on the operator's firmware.** GET METADATA
   reads the policies and public key; F9 attests a generated key and is
-  absent for an imported one; the serial reads. Decides format 2's
-  required fields and the firmware floor (NO-GO on failure).
+  absent for an imported one (the import arm writes a slot, so it runs on
+  39070350 only); the serial reads. Decides format 2's required fields and
+  the firmware floor (NO-GO on failure).
 - **G6 — two keys at one seat, one key at two seats.** File-name order
   within the kind; the row names the one that answered `ready`; the first
   key absent → the second answers, nothing spent. The second key at odin
@@ -716,7 +736,10 @@ either way.
   helper with the built-in display off (which display; focus); PIN per
   OPERATION or per INSERTION under PIN ALWAYS (decision 7); retries
   readable before `ready`; a cancelled dialog's error (→ `approval_declined`
-  or `_failed`); the banner from a bare binary (decision 9). NO-GO on the
+  or `_failed`); a WRONG PIN at the dialog (does the dialog re-ask inside
+  itself to the retry limit, or raise an error at once — and which, so the
+  post-`ready` `pin_wrong` / `pin_blocked` mapping is measured, not
+  assumed); the banner from a bare binary (decision 9). NO-GO on the
   dialog never appearing → the Mac mode returns to the operator with raw
   PC/SC beside it.
 - **G10 — Linux desktop, and the live-session check.** askpass discovery
@@ -776,12 +799,19 @@ with one exception: P7-13 moved to 7.2a on 2026-10-12 and keeps its number.
 - **P7-1 The appends.** `yubikey_piv`, `pin_touch`, the six failures;
   `FactorKind::policy`; the append pin extended; the two inverted pins
   flipped. Discriminates: a build with any value missing or renamed fails
-  the append pin; `from_str_exact("yubikey_piv")` is `Some`.
+  the append pin; `from_str_exact("yubikey_piv")` is `Some`;
+  `FactorFailure::from_helper` parses each of the six (`helper_may_report`,
+  `approval.rs:213-215`, admits every value but `signature_invalid`, so no
+  code change — the pin proves the runner maps a real `failed pin_wrong` to
+  its own string, never to `helper_unavailable`).
 - **P7-2 Format 2.** The parse reads `format` FIRST, then the per-format
   struct (`deny_unknown_fields` on each), the kind-named object,
   `BadToken` and `KindDataMismatch`, format 1's Mac-only fields still
-  required; a format-2 file with a format-1 blob rejects; a format-3 file
-  rejects `UnknownFormat`, not `Malformed`. Table +
+  required; a format-2 file with a format-1 blob rejects `Malformed` (the
+  V2 struct is `deny_unknown_fields` and `blob_hex` is unknown to it — so
+  the flipped pin's "V1 body with `format: 2`" row,
+  `enrollment_tests.rs:218-222`, `UnknownFormat` today, expects
+  `Malformed`); a format-3 file rejects `UnknownFormat`, not `Malformed`. Table +
   proptest twins over the field matrix.
 - **P7-3 `Helpers` by kind.** `resolve_helpers()` beside proxd; `enrolled()`
   drops a kind with no helper; `log_startup` names each on macOS (its
@@ -849,8 +879,8 @@ real enroll + sign need a PIN through the shipped path)
   address decision 6's display resolution found; none → skipped with a
   WARN; failure to post is a WARN, never a refusal.
 - **P7-14 The Mac mode.** The Swift format-2 reader (kind-named object,
-  no `blob_hex`); `--kind yubikey_piv` sign and enroll through
-  CryptoTokenKit; low-S with a high-S vector arm; the banner per G9; one
+  no `blob_hex`); `sign` on a format-2 file and `enroll --kind
+  yubikey_piv` through CryptoTokenKit; low-S with a high-S vector arm; the banner per G9; one
   binary, both kinds; the `ykman`-vs-`TKSmartCard` attestation choice
   (Q1-b) is this item's.
 - **P7-15 Packaging.** The Linux bundle and selfhost ship `proxenos-factor`;
@@ -1006,7 +1036,7 @@ with the operator: the 7.0 hardware day, 7.2a's real enroll, 7.5's legs.
 | 2 | 7.0 (`kickoff-gortyn-7.0.md`) | The spike on mac-dev + odin-dev, the operator present; GO/NO-GO | Opus 5.5, operator | After CLEAR (the header's order); hardware decides the vocabulary |
 | 3 | 7.1 (`kickoff-gortyn-7.1.md`) | Vocabulary, inert; the phone commit on top of T3 | Opus 5.5 | Needs GO; T3 is on `main` (`409e9003`) |
 | 4 | 7.2a (`kickoff-gortyn-7.2a.md`) | The helper core + the Linux prompts | Opus 5.5, high | Needs 7.1's parse and G3 passed (else operator); closes only with G10 passed |
-| 4 | 7.2b (`kickoff-gortyn-7.2b.md`) | The banner, the Mac mode, packaging | Opus 5.5 | Extends 7.2a's binary; the Mac mode needs G9 passed (else operator; the banner and packaging proceed) |
+| 4 | 7.2b (`kickoff-gortyn-7.2b.md`) | The banner, the Mac mode, packaging | Opus 5.5 | Opens with the Mac mode (needs G9 passed, else operator); P7-12 and P7-15 land after 7.2a's crate merges |
 | 5 | 7.3 (`kickoff-gortyn-7.3.md`) | Live, dark; the verdict path; `prefer_factor` | Opus 5.5, high | Needs 7.2a + 7.1 |
 | 5 | Security review (`kickoff-gortyn-7-security-review.md`) | Code-complete review of 7.1–7.3; fixes | Fable (review); Opus 5.5 (fixes) | The ship gate |
 | 6 | 7.4 (`kickoff-gortyn-7.4.md`) | Docs: amendment, invariants, runbook | Opus 5.5 | After the review's dispositions |
@@ -1216,6 +1246,63 @@ session count comes from the
 milestone cuts, not from the line figure), plus the operator's hardware
 day and the 7.5 legs. The 7.0 spike's close re-derives this figure from
 the APDU module's measured size.
+
+## Review record
+
+### Fable design review, round 1 — 2026-10-12 (an independent session, against `main` `49fc7d25`, the #603 merge)
+
+**Verdict: FINDINGS** — no blocker, no major; 12 `patch` (minor and nit),
+2 `design` (Q15, Q16, put to the operator with no text written until
+ruled). Every code anchor in §References and every `cited` claim in the
+five PR-round fix commits (`f4fb8ecc`, `13101d74`, `03deff3c`, `c2deafbb`,
+`d68f45df`) was re-resolved at the merge commit and holds; the counts
+match the tree (registered audit kinds 60, `AGENT_REQUEST_REASONS` 45,
+`DenyReason` 16, `FACTOR_FAILURES` 8, `Rejected` 18); the §Size arithmetic
+re-derives. The display passage of decision 6 was read under the scope
+ruling only: nothing found shows an approval without a person present or a
+wrong spend or count; one note is recorded "G10 decides" and changes
+nothing. By lens:
+
+1. **Additivity and the spend rule.** F1 (`patch`): the `audit` posture's
+   would-be ask was unstated under selection → decision 5's "At `audit`"
+   bullet (`would_ask`, `ask.rs:499-507`: the set, no helper, one use). Q15
+   (`design`, below): wrong-PIN retries per ask. F2 (`patch`): G9 gains the
+   wrong-PIN-at-the-dialog arm.
+2. **The vocabulary.** F3 (`patch`): P7-1's discriminator adds
+   `FactorFailure::from_helper` for the six (`helper_may_report`,
+   `approval.rs:213-215`). F4 (`patch`): P7-2 names `Malformed` for a
+   format-2 file with a format-1 blob and for the flipped pin's "V1 body
+   with `format: 2`" row.
+3. **Helpers and trust.** F5 (`patch`, flagged for the operator's veto,
+   kept): `sign <file>` is spawned the same way on both platforms
+   (`runner.rs:187-189`); both formats name the kind inside the file;
+   `--kind` stays on `enroll` only. Q16 (`design`, below): the Mac enroll's
+   serial / firmware / policy source. F7 (`patch`): G2's "reset" is a
+   card-level reconnect, never `ykman piv reset`. F8 (`patch`): G5's
+   import arm names 39070350. F9 (`patch`): G3 and G4 state a PASS line.
+4. **The config key.** No findings: `Settings::resolve` runs on every
+   platform (`main.rs:226`), `FactorKind::from_str_exact` is
+   platform-neutral, the guard test (`approval.rs:285`) extends as
+   stated, the rollback block is pinned to `config.rs:105`.
+5. **Milestone ownership and evidence.** Every P7 item is under exactly one
+   milestone; the P7-13 exception is stated. F10 (`patch`): the 7.2b row
+   names G10's hold on the Linux banner's evidence. F11 (`patch`): 7.2b
+   opens with P7-14 and lands P7-12 / P7-15 after 7.2a's crate merges.
+6. **Multi-seat and multi-factor.** No findings; noted: the Mac file name
+   `macos_secure_enclave.json` (`main.swift:41`) sorts before
+   `yubikey_piv-*`, so even file-name order is native-first.
+7. **Overclaims and anchors.** F12 (nit): `main.rs:233` → `:234`. "G10
+   decides", unchanged: decision 6 states the GNOME / Plasma 6 compositor
+   placement and the SDDM / GDM leader as fact while their fix commits mark
+   them `assumed`; the passage is labelled CANDIDATE and G10 measures
+   `Leader` and its owner, which covers it.
+8. **The umbrella's consistency.** The five supersession notes
+   (`release-readiness/README.md:260`, `:836`, `:854`, `:872`, `:1061`) say
+   what this PRD says.
+
+The G-gates, each: G1 ✓ · G2 calibration (F7) · G3 criterion F9, hold ✓ ·
+G4 criterion F9 · G5 ✓ (+ F8) · G6 ✓ · G7 ✓ · G8 ✓ · G9 ✓ (+ F2) · G10 ✓ ·
+G11 ✓.
 
 ## References
 
