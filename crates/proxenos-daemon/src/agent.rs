@@ -877,11 +877,14 @@ impl AgentBroker {
 /// pipe is retried to the same deadline, and a server outside the admitted
 /// set is refused before the connection is handed back.
 ///
-/// ONE bound per platform (gortyn/8.1 review F4). Unix: this timeout around
-/// `connect(2)`, unchanged. Windows: none here — the dial bounds itself (the
-/// busy retry stops at the deadline, and nothing after a successful open
-/// awaits), so a second timer at the same instant could only race it and
-/// mask its "the pipe stayed busy" wording.
+/// The bound, per platform (gortyn/8.1 review F4, D5). Unix: this timeout
+/// around `connect(2)`, unchanged — `connect` is async, so the timer bounds
+/// it. Windows: no timer here. The dial's busy retry stops at the deadline,
+/// and that is the ONLY bound: the pipe open (`CreateFileW`) and the owner
+/// read (`GetSecurityInfo`) are single synchronous calls that no timer could
+/// preempt — the removed outer timeout could not either — so the open itself
+/// is unbounded. A second timer at the deadline could only race the retry
+/// and mask its "the pipe stayed busy" wording.
 pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     let dialed = {
@@ -900,16 +903,16 @@ pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()
     dialed.map(drop)
 }
 
-/// The remedy the probe's WARN names, per platform (gortyn/8.1 review F5,
-/// P8-9): the macOS privacy hint everywhere it was before, the agent service
-/// on Windows, where the hint would point nowhere.
-fn probe_failure_hint(on_windows: bool) -> &'static str {
-    if on_windows {
-        "Windows: is the OpenSSH ssh-agent service running? Get-Service ssh-agent"
-    } else {
-        "macOS: check System Settings › Privacy & Security for proxd"
-    }
-}
+/// The remedy the probe's WARN names, per OS (gortyn/8.1 review F5, D2): the
+/// macOS privacy (TCC) hint on macOS only, the agent service on Windows, and
+/// none elsewhere — a Linux seat has no System Settings to check.
+const PROBE_FAILURE_HINT: &str = if cfg!(target_os = "macos") {
+    " (macOS: check System Settings › Privacy & Security for proxd)"
+} else if cfg!(windows) {
+    " (Windows: is the OpenSSH ssh-agent service running? Get-Service ssh-agent)"
+} else {
+    ""
+};
 
 /// The startup diagnostic, kept with the probe so both outcomes use one renderer.
 pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source: &str) {
@@ -933,9 +936,8 @@ pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source
                 path = %upstream_path_for_log(path),
                 probe = "failed",
                 %error,
-                "upstream agent socket unreachable — the door will answer upstream_unavailable \
-                 ({})",
-                probe_failure_hint(cfg!(windows))
+                "upstream agent socket unreachable — the door will answer \
+                 upstream_unavailable{PROBE_FAILURE_HINT}"
             ),
         },
     }

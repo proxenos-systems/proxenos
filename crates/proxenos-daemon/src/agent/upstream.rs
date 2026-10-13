@@ -111,50 +111,75 @@ fn production_admitted() -> &'static [String] {
     })
 }
 
-/// P8-7a's WARN, once per process: a squatted pipe would otherwise log on
-/// every request. The probe's own line still names the error at startup.
+/// P8-7a's WARN, once per process for EACH refusal arm: a squatted (or
+/// unreadable) pipe would otherwise log on every request, and a door maps
+/// every dial error to `upstream_unavailable` without logging it — this is
+/// where a refusal outside the startup probe becomes visible (review D1).
 #[cfg(windows)]
 fn warn_once_if_not_admitted(error: &std::io::Error) {
     use std::sync::atomic::{AtomicBool, Ordering};
-    static WARNED: AtomicBool = AtomicBool::new(false);
-    let Some(refused) = error
+    static WARNED_NOT_ADMITTED: AtomicBool = AtomicBool::new(false);
+    static WARNED_UNREADABLE: AtomicBool = AtomicBool::new(false);
+    match error
         .get_ref()
-        .and_then(|inner| inner.downcast_ref::<NotAdmitted>())
-    else {
-        return;
-    };
-    if !WARNED.swap(true, Ordering::Relaxed) {
-        tracing::warn!(
-            target: "agent",
-            owner = %refused.owner,
-            "the upstream agent pipe is served by an account that is neither LocalSystem nor \
-             this daemon's — not sending it anything (is the OpenSSH ssh-agent service \
-             running? another account can hold the pipe name while it is stopped)"
-        );
+        .and_then(|inner| inner.downcast_ref::<ServerRefusal>())
+    {
+        Some(ServerRefusal::NotAdmitted { owner })
+            if !WARNED_NOT_ADMITTED.swap(true, Ordering::Relaxed) =>
+        {
+            tracing::warn!(
+                target: "agent",
+                owner = %owner,
+                "the upstream agent pipe is served by an account that is neither LocalSystem \
+                 nor this daemon's — not sending it anything (is the OpenSSH ssh-agent \
+                 service running? another account can hold the pipe name while it is stopped)"
+            );
+        }
+        Some(ServerRefusal::OwnerUnreadable { error })
+            if !WARNED_UNREADABLE.swap(true, Ordering::Relaxed) =>
+        {
+            tracing::warn!(
+                target: "agent",
+                %error,
+                "cannot read the upstream agent pipe's owner, so its server is not trusted — \
+                 not sending it anything"
+            );
+        }
+        _ => {}
     }
 }
 
-/// The server-check refusal, carried inside the `io::Error` so the WARN can
-/// name the owner it found.
+/// The server check's refusal, carried inside the `io::Error` (kind
+/// `PermissionDenied`) so the WARN can say which arm refused and name what it
+/// found. Both arms fail closed.
 #[cfg(any(windows, test))]
 #[derive(Debug)]
-pub(crate) struct NotAdmitted {
-    pub(crate) owner: String,
+pub(crate) enum ServerRefusal {
+    /// The owner read, and is neither LocalSystem nor this daemon's account.
+    NotAdmitted { owner: String },
+    /// The owner could not be read at all (review F5/D1).
+    OwnerUnreadable { error: String },
 }
 
 #[cfg(any(windows, test))]
-impl std::fmt::Display for NotAdmitted {
+impl std::fmt::Display for ServerRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "the pipe's server {} is not an admitted upstream (LocalSystem or this daemon's account)",
-            self.owner
-        )
+        match self {
+            Self::NotAdmitted { owner } => write!(
+                f,
+                "the pipe's server {owner} is not an admitted upstream (LocalSystem or this \
+                 daemon's account)"
+            ),
+            Self::OwnerUnreadable { error } => write!(
+                f,
+                "cannot read the pipe server's owner, so it is not trusted: {error}"
+            ),
+        }
     }
 }
 
 #[cfg(any(windows, test))]
-impl std::error::Error for NotAdmitted {}
+impl std::error::Error for ServerRefusal {}
 
 /// Open, retrying ONLY a busy pipe and only until `deadline` from the first
 /// attempt (P8-8); then read the server's owner and admit it or drop the
@@ -163,7 +188,7 @@ impl std::error::Error for NotAdmitted {}
 /// skipped check — turn a test red on every lane, not only on Windows.
 ///
 /// An owner that cannot be read is a refusal too: the check fails closed, as
-/// `PermissionDenied` naming the owner read (gortyn/8.1 review F5).
+/// `ServerRefusal::OwnerUnreadable` (gortyn/8.1 review F5, D1).
 #[cfg(any(windows, test))]
 pub(crate) async fn open_checked<C>(
     mut open: impl FnMut() -> std::io::Result<C>,
@@ -194,14 +219,16 @@ pub(crate) async fn open_checked<C>(
     let owner = owner_of(&client).map_err(|error| {
         std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            format!("cannot read the pipe server's owner, so it is not trusted: {error}"),
+            ServerRefusal::OwnerUnreadable {
+                error: error.to_string(),
+            },
         )
     })?;
     if !proxenos_ipc::pipe_server_admitted(&owner, admitted) {
         drop(client);
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            NotAdmitted { owner },
+            ServerRefusal::NotAdmitted { owner },
         ));
     }
     Ok(client)

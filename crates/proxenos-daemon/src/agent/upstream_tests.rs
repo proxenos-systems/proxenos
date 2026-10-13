@@ -153,11 +153,13 @@ async fn a_server_the_set_does_not_name_is_dropped_unread() {
         panic!("a squatter's pipe was handed to the caller");
     };
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-    let refused = error
+    let Some(ServerRefusal::NotAdmitted { owner }) = error
         .get_ref()
-        .and_then(|inner| inner.downcast_ref::<NotAdmitted>())
-        .expect("the refusal carries the owner");
-    assert_eq!(refused.owner, SQUATTER);
+        .and_then(|inner| inner.downcast_ref::<ServerRefusal>())
+    else {
+        panic!("the refusal carries the owner: {error}");
+    };
+    assert_eq!(owner, SQUATTER);
     assert_eq!(owner_reads.get(), 1);
     assert!(dropped.get(), "the squatter's handle is closed, not kept");
 }
@@ -169,7 +171,9 @@ async fn an_unreadable_owner_refuses_and_an_admitted_one_connects() {
     let dropped = Cell::new(false);
     let unreadable = open_checked(
         || Ok(Client { dropped: &dropped }),
-        |_| Err(io::Error::from_raw_os_error(5)),
+        // Not PermissionDenied on ANY platform (raw 5 is on Windows), so the
+        // kind assertion below discriminates a dropped re-map (review D4).
+        |_| Err(io::Error::from(io::ErrorKind::Other)),
         &admitted(),
         UPSTREAM_PROBE_DEADLINE,
         BUSY_RETRY_PAUSE,
@@ -178,9 +182,18 @@ async fn an_unreadable_owner_refuses_and_an_admitted_one_connects() {
     let Err(error) = unreadable else {
         panic!("an unreadable owner was admitted");
     };
-    // Review F5: the log names the check that refused, not a bare OS error
-    // that would read as an unreachable agent.
+    // Review F5/D1: typed, so the WARN can name the check that refused, not
+    // a bare OS error that would read as an unreachable agent.
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(
+        matches!(
+            error
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<ServerRefusal>()),
+            Some(ServerRefusal::OwnerUnreadable { .. })
+        ),
+        "{error:?}"
+    );
     assert!(
         error
             .to_string()
@@ -355,7 +368,7 @@ mod pipe {
     /// P8-7a against a GENUINELY foreign owner (clause 1, `M8.1`; operator,
     /// 2026-10-13): another local account (8.0's `proxenos-probe`, via
     /// `runas`) serves a pipe that grants this account read/write, and the
-    /// PRODUCTION dial must refuse it at the owner check — `NotAdmitted`
+    /// PRODUCTION dial must refuse it at the owner check — `ServerRefusal::NotAdmitted`
     /// naming that account's SID, not an open failure — before a byte is
     /// sent (the server script counts the bytes it read). No rig can serve as
     /// another account, so this leg exists only live. Opt-in, run by hand on
@@ -376,17 +389,15 @@ mod pipe {
             Err(error) => error,
         };
         println!("M8.1 foreign kind={:?} error={error}", error.kind());
-        let refused = error
+        let Some(ServerRefusal::NotAdmitted { owner }) = error
             .get_ref()
-            .and_then(|inner| inner.downcast_ref::<NotAdmitted>())
-            .unwrap_or_else(|| {
-                panic!(
-                    "refused by something other than the owner check (an open failure?): {error}"
-                )
-            });
-        println!("M8.1 foreign owner={} daemon_sid={own}", refused.owner);
-        assert_ne!(refused.owner, own, "the server is another account");
-        assert_ne!(refused.owner, proxenos_ipc::LOCAL_SYSTEM_SID);
+            .and_then(|inner| inner.downcast_ref::<ServerRefusal>())
+        else {
+            panic!("refused by something other than the owner check (an open failure?): {error}");
+        };
+        println!("M8.1 foreign owner={owner} daemon_sid={own}");
+        assert_ne!(*owner, own, "the server is another account");
+        assert_ne!(owner, proxenos_ipc::LOCAL_SYSTEM_SID);
     }
 
     /// P8-10, the live probe (clause 1, `M8.1`): against the seat's REAL
@@ -574,19 +585,4 @@ fn the_probe_line_renders_each_path_kind_table() {
     let rendered = crate::agent::upstream_path_for_log(Path::new(&long_socket));
     assert!(rendered.ends_with("...[truncated]"), "{rendered}");
     assert_eq!(rendered.len(), 256 + "...[truncated]".len());
-}
-
-/// Review F5 / P8-9: the probe's WARN names a remedy that exists on its
-/// platform — the macOS privacy hint off Windows, as before; the agent
-/// service on Windows.
-#[test]
-fn the_probe_warn_names_each_platforms_remedy() {
-    let unix = crate::agent::probe_failure_hint(false);
-    assert_eq!(
-        unix,
-        "macOS: check System Settings › Privacy & Security for proxd"
-    );
-    let windows = crate::agent::probe_failure_hint(true);
-    assert!(windows.contains("ssh-agent service"), "{windows}");
-    assert!(!windows.contains("macOS"), "{windows}");
 }
