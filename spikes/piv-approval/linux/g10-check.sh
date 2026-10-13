@@ -73,6 +73,13 @@ if [ "$stype" = x11 ] && [ -n "$sdisplay" ]; then
         exit 0
     fi
 fi
+# The wayland-* scan is the WAYLAND session's step 2 only: an x11 session
+# whose own Display does not connect is pin_required, never a live socket
+# that belongs to something else (a nested compositor has no logind session).
+if [ "$stype" != wayland ]; then
+    echo "pin_required x11 session $active: its Display '${sdisplay:-none}' does not connect (step 1 named '${sock:-nothing}')"
+    exit 0
+fi
 live=""
 for s in "$rt"/wayland-*; do
     case "$s" in *.lock) continue ;; esac

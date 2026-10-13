@@ -46,6 +46,8 @@ func emit(_ obj: [String: Any]) {
     o["epoch_ms"] = Int64(Date().timeIntervalSince1970 * 1000)
     guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }
     if let h = logHandle {
+        // Two processes (sign and its banner child) append to one file.
+        h.seekToEndOfFile()
         h.write(d)
         h.write(Data("\n".utf8))
     } else {
@@ -71,6 +73,15 @@ func unhex(_ s: String) -> Data? {
     return d
 }
 
+// MARK: - the log (opened first: `banner`'s child writes to it too)
+
+if let p = arg("log") {
+    // Append, never truncate: `parent --n N` spawns one `sign` per ask with the
+    // same --log, and every ask's lines are the transcript.
+    if !FileManager.default.fileExists(atPath: p) { FileManager.default.createFile(atPath: p, contents: nil) }
+    logHandle = FileHandle(forWritingAtPath: p)
+}
+
 // MARK: - pinning
 
 guard let serialArg = arg("serial") ?? ProcessInfo.processInfo.environment["PROXENOS_PIV_SERIAL"],
@@ -86,13 +97,6 @@ func pinnedSerialless() -> Never {
     exit(0)
 }
 
-if let p = arg("log") {
-    // Append, never truncate: `parent --n N` spawns one `sign` per ask with the
-    // same --log, and every ask's lines are the transcript.
-    if !FileManager.default.fileExists(atPath: p) { FileManager.default.createFile(atPath: p, contents: nil) }
-    logHandle = FileHandle(forWritingAtPath: p)
-    logHandle?.seekToEndOfFile()
-}
 
 func enrolledKey() -> Data? {
     guard let path = arg("enrolled"), let data = FileManager.default.contents(atPath: path),
@@ -418,7 +422,10 @@ func cmdSign() -> Never {
             // child (stdout nulled) so the protocol answer still goes out.
             let p = Process()
             p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-            p.arguments = ["banner", "--via", "un", sheet]
+            // The child's own events (authorization, add, their NSErrors)
+            // go to the same --log: an exit status alone cannot tell a
+            // posted banner from a refused one.
+            p.arguments = ["banner", "--via", "un"] + (arg("log").map { ["--log", $0] } ?? []) + [sheet]
             p.standardOutput = FileHandle.nullDevice
             let t = Date()
             do {

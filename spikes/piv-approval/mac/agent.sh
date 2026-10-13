@@ -37,9 +37,17 @@ run)
     # Wait for the one run to START (launchd may still say `spawn scheduled`
     # right after bootstrap; `runs = 0` until it spawns) and then to END, then
     # remove the job — booting out a job that has not started kills its run.
-    n=0
+    # A fresh ProcessType=Background agent can sit in `spawn = speculative`
+    # (measured at gortyn/6.0, transcripts/M6.0-launchagent.txt): kickstart it
+    # ONCE, and only while `runs = 0`, so a second run is never started.
+    n=0 kicked=0
     while ! launchctl print "$domain/$label" 2>/dev/null | grep -qE '^\s*runs = [1-9]'; do
         n=$((n + 1)); [ "$n" -le 30 ] || { echo "agent: no run after 30 s" >&2; break; }
+        if [ "$n" -ge 3 ] && [ "$kicked" = 0 ]; then
+            echo "agent: runs = 0 after 3 s; kickstart once"
+            launchctl kickstart "$domain/$label" || true
+            kicked=1
+        fi
         sleep 1
     done
     while launchctl print "$domain/$label" 2>/dev/null | grep -q 'state = running'; do sleep 1; done

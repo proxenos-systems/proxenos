@@ -93,7 +93,22 @@ mac/agent.sh run $S/g9-1 -- $PWD/$B parent --serial $K --enrolled $S/enrolled/yu
     --out $S/g9-1/asks.jsonl -- $S/mac/plain/piv-spike-ctk sign --log $S/g9-1/ctk.jsonl
 ```
 
+The mac-dev `parent --n 50` run measures **macOS PC/SC** (CryptoTokenKit-backed,
+no pcscd) — G8's signatures and the touch path; the shipped Mac helper never
+opens PC/SC. G7's **readiness** distribution for the Linux helper is odin's:
+
+```sh
+# from proxd's environment (a user unit); no touch: stop after `ready`
+systemd-run --user --wait --pipe --collect $B parent --serial 39070350 \
+    --enrolled ~/piv-spike/enrolled/yubikey_piv-39070350-9c.json --n 20 --stop-after-ready \
+    --out ~/piv-spike/g7-warm.jsonl -- $B helper --pin-file ~/piv-spike/pin
+# cold: pcscd runs --auto-exit, so a pause past its idle exit makes every ask
+# pay the socket activation (the pause is the measurement's, not a guess:
+# the transcript shows pcscd's PID changing)
+… --pause-ms 70000 --out ~/piv-spike/g7-cold.jsonl …
+```
+
 On odin, from a `git archive` of the pinned commit: `linux/build.sh`, then
-`linux/g3.sh`, the G6 `parent --enrolled-dir` runs, and the G10 recorder unit
-(its text is in `linux/g10-recorder.sh`). Every write on odin is the
-operator's.
+`linux/g3.sh`, the G6 `parent --enrolled-dir` runs, the G7 readiness runs
+above, and the G10 recorder unit (its text is in `linux/g10-recorder.sh`).
+Every write on odin is the operator's.

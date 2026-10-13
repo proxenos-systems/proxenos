@@ -293,13 +293,25 @@ fn cmd_info(a: &Args) {
     let f9d = f9_der.as_deref().map(attest::decode);
 
     // G5's agreement: each decoded value against its APDU twin.
+    // true / false only when BOTH sides were read; a missing side is
+    // "missing" (itself a G5 failure), never a vacuous `None == None`.
+    fn both<T: PartialEq>(a: Option<T>, b: Option<T>) -> Value {
+        match (a, b) {
+            (Some(a), Some(b)) => json!(a == b),
+            (a, b) => json!(format!(
+                "missing: decoded {}, apdu {}",
+                a.is_some(),
+                b.is_some()
+            )),
+        }
+    }
     let agree = match (&leaf, &m) {
         (Some(Ok(l)), Some(m)) => json!({
-            "serial": l.serial == gs,
-            "firmware": l.firmware.as_deref() == version.as_ref().map(|v| &v[..]),
-            "policy": l.policy.as_deref() == m.pin_policy.zip(m.touch_policy).map(|(p, t)| [p, t]).as_ref().map(|v| &v[..]),
-            "public_key": Some(&l.public_key) == m.public_key.as_ref(),
-            "subject_cn": l.subject_cn.as_deref() == Some("YubiKey PIV Attestation 9c"),
+            "serial": both(l.serial, gs),
+            "firmware": both(l.firmware.as_deref(), version.as_ref().map(|v| &v[..])),
+            "policy": both(l.policy.clone(), m.pin_policy.zip(m.touch_policy).map(|(p, t)| vec![p, t])),
+            "public_key": both(Some(&l.public_key), m.public_key.as_ref()),
+            "subject_cn": both(l.subject_cn.as_deref(), Some("YubiKey PIV Attestation 9c")),
         }),
         _ => Value::Null,
     };
@@ -352,18 +364,26 @@ fn sign_once(
     let tx = tok.card.transaction().inspect_err(|e| {
         log.event("pcsc.transaction", json!({"err": piv::err_name(*e)}));
     })?;
+    // sw 0 = no status word came back (the raw `apdu` line has the error).
     let v = pin.map(|p| piv::verify_pin(&tx, p, log).map(|r| r.sw).unwrap_or(0));
     let r = match v {
         Some(sw) if sw != piv::SW_OK => piv::Resp {
             data: vec![],
             sw: 0,
             us: 0,
+            err: Some(format!("not sent: VERIFY answered {sw:04x}")),
         },
-        _ => piv::sign_digest(&tx, digest, log).unwrap_or(piv::Resp {
-            data: vec![],
-            sw: 0,
-            us: 0,
-        }),
+        _ => {
+            // A GA that ends in a PC/SC error (not an SW) keeps its measured
+            // time and the error: G2's question is exactly what comes back.
+            let t = Instant::now();
+            piv::sign_digest(&tx, digest, log).unwrap_or_else(|e| piv::Resp {
+                data: vec![],
+                sw: 0,
+                us: t.elapsed().as_micros(),
+                err: Some(piv::err_name(e)),
+            })
+        }
     };
     let _ = tx.end(Disposition::LeaveCard);
     Ok((v, r))
@@ -410,7 +430,7 @@ fn cmd_g1(a: &Args) {
         "public_key_sec1_hex": hex(&pubkey),
         "metadata": m.as_ref().map(|m| json!({"pin_policy": m.pin_policy, "touch_policy": m.touch_policy, "origin": m.origin})),
         "verify_sw": vsw.map(|s| format!("{s:04x}")),
-        "ga_sw": format!("{:04x}", r.sw), "ga_us": r.us,
+        "ga_sw": format!("{:04x}", r.sw), "ga_us": r.us, "ga_err": r.err,
         "signature_der_hex": der.as_deref().map(hex),
         "signature_raw_rs_hex": parsed.map(|p| hex(&p.0)),
         "token_emitted_high_s": parsed.map(|p| p.2),
@@ -443,7 +463,7 @@ fn cmd_g2(a: &Args) {
                 r: &piv::Resp,
                 t0: &Instant,
                 steps: &mut Vec<Value>| {
-        let v = json!({"step": name, "verify_sw": vsw.map(|s| format!("{s:04x}")), "ga_sw": format!("{:04x}", r.sw),
+        let v = json!({"step": name, "verify_sw": vsw.map(|s| format!("{s:04x}")), "ga_sw": format!("{:04x}", r.sw), "ga_err": r.err,
                        "ga_ms": r.us / 1000, "at_ms": t0.elapsed().as_millis(), "signed": r.ok()});
         eprintln!("{v}");
         steps.push(v);
@@ -605,7 +625,7 @@ fn cmd_helper(a: &Args) {
             std::process::exit(0)
         }
         log.event("helper.ga_failed", json!({"attempt": attempt, "verify_sw": vsw.map(|s| format!("{s:04x}")),
-                                             "ga_sw": format!("{:04x}", r.sw), "ga_ms": r.us / 1000}));
+                                             "ga_sw": format!("{:04x}", r.sw), "ga_ms": r.us / 1000, "ga_err": r.err}));
         if !reissue {
             fail(&mut log, "helper_unavailable");
         }
@@ -789,7 +809,7 @@ fn cmd_parent(a: &Args) {
         }
         // The abandoned ask: how soon a fresh process reaches the card again.
         if kill_after.is_some() && a.flag("probe-after-kill") {
-            probe_until_ready(allowed[0], &mut outf);
+            probe_until_ready(allowed[0], &mut outf, a.get("probe-log"));
         }
         if let Some(p) = a.get("pause-ms") {
             std::thread::sleep(Duration::from_millis(p.parse().unwrap_or(0)));
@@ -797,9 +817,11 @@ fn cmd_parent(a: &Args) {
     }
 }
 
-fn probe_until_ready(serial: u32, outf: &mut Option<std::fs::File>) {
+fn probe_until_ready(serial: u32, outf: &mut Option<std::fs::File>, log_path: Option<&str>) {
     let t = Instant::now();
-    let mut log = Log::open(None, false);
+    // Every reader's connect / SELECT / GET SERIAL outcome and its PC/SC
+    // error, so "busy" is never flattened into "absent".
+    let mut log = Log::open(log_path, log_path.is_none());
     let mut attempts = Vec::new();
     while t.elapsed() < Duration::from_secs(30) {
         let ta = Instant::now();

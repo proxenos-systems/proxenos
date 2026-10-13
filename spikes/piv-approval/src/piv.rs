@@ -35,6 +35,9 @@ pub struct Resp {
     pub sw: u16,
     /// Wall time of the whole exchange (GET RESPONSE chaining included), µs.
     pub us: u128,
+    /// Set when no SW came back: the PC/SC error (or why nothing was sent).
+    /// `sw` is then 0 and `us` the measured time until the error.
+    pub err: Option<String>,
 }
 
 impl Resp {
@@ -139,10 +142,23 @@ pub fn open_pinned(ctx: &Context, serial: u32, log: &mut Log) -> Result<Token, O
             "pcsc.connect",
             json!({"reader": name, "ok": true, "us": t.elapsed().as_micros()}),
         );
-        let found = select(&card, log)
-            .ok()
-            .filter(Resp::ok)
-            .and_then(|_| get_serial(&card, log).ok().flatten());
+        // A PC/SC error here (another client's transaction, a card reset)
+        // means the reader is held, not that the token is absent: it is
+        // remembered as busy. A non-9000 SELECT (no PIV applet) is a skip.
+        let found = match select(&card, log) {
+            Err(e) => {
+                busy = Some(format!("{name}: SELECT {}", err_name(e)));
+                None
+            }
+            Ok(r) if !r.ok() => None,
+            Ok(_) => match get_serial(&card, log) {
+                Err(e) => {
+                    busy = Some(format!("{name}: GET SERIAL {}", err_name(e)));
+                    None
+                }
+                Ok(s) => s,
+            },
+        };
         match found {
             Some(s) if s == serial => {
                 log.event(
@@ -208,7 +224,12 @@ pub fn transmit(card: &Card, label: &str, apdu: &[u8], log: &mut Log) -> Result<
         "apdu",
         json!({"label": label, "sw": format!("{sw:04x}"), "us": us, "exchanges": exchanges}),
     );
-    Ok(Resp { data, sw, us })
+    Ok(Resp {
+        data,
+        sw,
+        us,
+        err: None,
+    })
 }
 
 pub fn select(card: &Card, log: &mut Log) -> Result<Resp, pcsc::Error> {

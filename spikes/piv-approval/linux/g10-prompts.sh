@@ -15,7 +15,9 @@ verdict=$("$here/g10-check.sh")
 echo "check: $verdict"
 case "$verdict" in READY*) ;; *) echo "no prompt in reach; nothing shown"; exit 0 ;; esac
 v() { printf '%s\n' "$verdict" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
-base='sign in to github.com as "git" for sandbox "g7-0-spike" (recipe claude-code, key SHA256:abcd1234, allowance g7-0-spike-grant) — '
+# ASCII-only base, so `cut -c` counts bytes in any locale (a UTF-8 cut
+# counts characters: an em dash here made the line 2,078 bytes).
+base='sign in to github.com as "git" for sandbox "g7-0-spike" (recipe claude-code, key SHA256:abcd1234, allowance g7-0-spike-grant) - '
 line=$base
 # 2,035 + the 13-byte " … END-2048" tail = 2,048 bytes exactly.
 while [ "$(printf '%s' "$line" | wc -c)" -lt 2035 ]; do line="$line$base"; done
