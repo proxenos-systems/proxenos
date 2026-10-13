@@ -49,8 +49,10 @@ the operator beside its cheapest alternative and the cheapest won
 ### The Warrant set (mockups `ux/warrant.html`)
 
 1. **0142 — the cheapest, plus a version guard (option C).** The app's
-   editor gains the CLI-only fields (model, credential, agent forward
-   target, SSH destinations); `recipe get` prints the full descriptor
+   editor gains the remaining CLI-only controls (SSH destinations,
+   requested isolation and signing approval policy); model, credential,
+   agent brokering and forward target already have controls at the anchor.
+   `recipe get` prints the full descriptor
    (`extra_env`, `limits`); a save still re-registers under a new id and the
    editor SAYS so beside Save (a stated limitation; options 1 + 4, a
    daemon-side update and stable ids, stay in `future/0142` as the
@@ -70,14 +72,41 @@ the operator beside its cheapest alternative and the cheapest won
    covers None, empty, older, newer and equal). No rule weaker
    than equality is citeable: nothing on the wire versions the recipe
    descriptor, and the app and daemon ship as one bundle, one version. No
-   new IPC body. (In session, 2026-10-12: "A: Good with the default.")
-   **Stated limitation (2026-10-13):** C guards the save moment only. A
+   new IPC body. The core checks the current connected session before the
+   first mutation on **every descriptor write**: new/edit Save and
+   `recipe_set_enabled`, which also removes and re-registers the entire
+   descriptor (`app/src-tauri/src/recipes.rs:493-508`). Disabling the
+   frontend Save button alone leaves that destructive toggle unguarded.
+   Keep the check and writes on the same locked session. A reconnect or
+   daemon switch invalidates an open editor snapshot: keep the draft
+   visible, disable Save and offer Reload; do not bless it merely because
+   the new connection now has equal versions. Pin the five version cases
+   at the core guard and verify neither mutation door reaches remove or
+   register on refusal. UI: show both versions; tell the operator to
+   update the older side, or install a matching bundle if an unfamiliar
+   version cannot be ordered. Unknown/empty version never enables writing.
+   (In session, 2026-10-12: "A: Good with the default.")
+   **Authoring contract:** preserve the existing fields; add separate SSH
+   host/port rows without rewriting HTTPS rows. Expose requested isolation
+   as **Require virtualized** (`native_vm` when on, `native` when off);
+   the (i) explains that off uses the seat's default, which can also run
+   virtualized. This is a request, not the removed Kind column. Signing
+   approval is **Refuse** (`deny`, the existing default) or **Ask at this
+   seat** (`prompt`); the latter requires local agent brokering and no
+   forward target, as recipe validation already requires. Keep the control
+   mounted and explain an unavailable combination in its (i); do not
+   silently rewrite an existing recipe's policy or requested kind.
+   **Stated limitation (2026-10-13):** C guards app writes only. A
    stored recipe that predates a daemon field is read with that field's
    default, as today (the seeded rows have their reseed rule; older
    operator rows the documented remove-and-register path); no migration of
-   stored descriptors is built (a repair path is permanent mechanism, and
-   it is needed only if a default ever changes meaning). **Recorded as an
-   option, not built:** stamping the daemon version on the recipe row at
+   stored descriptors is built. Equal app/daemon versions cannot recover
+   fields already dropped by an older reader/writer, protect newer stored
+   rows after a daemon downgrade, or distinguish different source builds
+   carrying the same version string. A CLI writer also lies outside this
+   app guard. A schema-preserving update remains options 1 + 4, not a
+   stronger promise made by option C (a repair path is permanent mechanism).
+   **Recorded as an option, not built:** stamping the daemon version on the recipe row at
    save (a new stored field — permanent) so the app can say "last saved by
    0.28.0" and name the fields to check; it sits in `future/0142` beside
    options 1 and 4.

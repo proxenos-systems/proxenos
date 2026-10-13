@@ -325,21 +325,23 @@ table.data td, table.data th { font-size: 13px; }
 <h2>W-A · 0142 — recipe authoring is split; each save discards the other surface's fields</h2>
 <p class="q">The Recipes editor after a save. Both options give the app the CLI's fields (one surface). They differ in what a save DOES: re-register under a new id from the editor's view (today, no daemon change) vs an in-place update that keeps the id and every field the editor doesn't show (a new, append-only IPC body).</p>
 <div class="cols">
-<div class="col"><div class="label rec">DEFAULT — cheapest: the app gains the CLI-only fields; <code>recipe get</code> prints the full descriptor; a save still re-registers (new id)</div>
+<div class="col"><div class="label rec">DRAFT — option C: complete the editor; exact-version guard; Save still re-registers (new id)</div>
 <div class="frame"><div class="editor pane">
 <h3>Edit <span class="mono">hermes-fn</span> <span class="muted" style="font-weight:400;font-size:12px">id <span class="mono">19a14cfb</span></span></h3>
 <h4>Identity</h4>
 <div class="grid2"><label>Name<input class="mono" value="hermes-fn"></label><label>Version<input class="mono" value="3"></label></div>
 <h4>Harness</h4>
 <div class="grid2"><label>Entrypoint<input class="mono" value="hermes"></label><label>Setup command <span class="optional">(runs once)</span><input class="mono" value="pip install hermes-agent"></label></div>
-<div class="grid2 new"><label>Model <span class="optional">(was CLI-only)</span><input class="mono" value="qwen3.8-flash-next"></label><label>Credential <span class="optional">(was CLI-only)</span><select><option>none (brokered)</option></select></label></div>
+<div class="grid2"><label>Model<input class="mono" value="qwen3.8-flash-next"></label><label>Credential<select><option>none (brokered)</option></select></label></div>
 <label class="check" style="flex-direction:row;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" checked style="width:auto"> Agent brokering (SSH signing via the broker)</label>
-<label class="new" style="margin-top:8px">Agent forward target <span class="optional">(was CLI-only)</span><input class="mono" value="— none —"></label>
+<label style="margin-top:8px">Agent forward target<input class="mono" value="— none —"></label>
+<div class="grid2 new"><label class="check"><input type="checkbox" checked style="width:auto"> Require virtualized <span class="info" role="img" title="Requires a separate kernel. When off, the seat default may still run virtualized. This requests isolation; it does not name the actual backend." aria-label="Requires a separate kernel. When off, the seat default may still run virtualized. This requests isolation; it does not name the actual backend.">ⓘ</span></label><label>Signing approval <span class="info" role="img" title="Ask at this seat requires local agent brokering and no forward target. The daemon still applies the signing policy; this control does not report factor readiness." aria-label="Ask at this seat requires local agent brokering and no forward target. The daemon still applies the signing policy; this control does not report factor readiness.">ⓘ</span><select><option>Refuse</option><option>Ask at this seat</option></select></label></div>
 <h4 class="new">SSH destinations <span class="optional">(was CLI-only)</span></h4>
 <div class="row-line"><input class="mono grow" value="github.com:22"><button class="btn small">Remove</button></div>
 <div class="row-line"><button class="btn small">Add destination</button></div>
 <h4>Resources</h4>
 <div class="grid2"><label>Memory<select><option>32 GiB</option></select></label><label>Wall time<select><option>4 h</option></select></label></div>
+<div class="note" style="min-height:20px">App 0.29.0 · daemon 0.29.0</div>
 <div class="actions"><button class="btn primary">Save</button><button class="btn">Cancel</button>
 <span class="save-note new">Saving re-registers this recipe under a <b>new id</b>. Anything changed from the CLI since you opened this is replaced by what you see here.</span></div>
 </div>
@@ -350,8 +352,10 @@ table.data td, table.data th { font-size: 13px; }
 </div>
 <div class="notes"><b>Adds no permanent mechanism.</b>
 <ul><li>Pro: removes the ORDER dependence (no field is CLI-only, so nothing is lost by editing here); <code>recipe get</code> makes the stored state readable.</li>
-<li>Con: the version-skew loss stays (an app older than a field still drops it); every save still mints an id (sessions and scripts keep going stale).</li>
-<li>Build cost: editor fields + a CLI print fix; a Warrant-free T4 item.</li></ul></div></div>
+<li>Con: ids still change. Equality does not repair prior field loss, downgraded stored rows, or differing source builds with the same version.</li>
+<li>Build: remaining fields, core guard on Save AND Enable/Disable, editor invalidation on reconnect, and CLI full-descriptor printing. Options 1 + 4 and the version stamp remain deferred.</li></ul></div>
+<div class="frame" style="margin-top:10px"><h4>Same reserved slot: write refused</h4><p class="note warn">App 0.29.0 · daemon 0.28.0. Update the daemon to match this app.</p><div class="actions"><button class="btn primary" disabled>Save</button><button class="btn" disabled>Disable recipe</button><button class="btn">Cancel</button></div><p class="note">Unknown/empty daemon version: “Connect to a daemon reporting the same version before changing recipes.” New connection with an old editor draft: “Connection changed. Reload this recipe before saving.” <button class="btn small">Reload</button></p></div>
+</div>
 
 <div class="col"><div class="label">ALTERNATIVE — option 1/4: an in-place update that preserves unknown fields (a new IPC body, append-only tag)</div>
 <div class="frame"><div class="editor pane">

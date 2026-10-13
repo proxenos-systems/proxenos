@@ -6,7 +6,7 @@
 > **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Building any
 > non-seeded recipe takes both surfaces — the CLI for Ssh destinations,
-> `--agent-brokering` and `--agent-forward`; the app for setup, entrypoint,
+> signing approval and tier controls; the app for setup, entrypoint,
 > `extra_env`, limits and HTTPS hosts — and each surface saves by re-registering
 > the whole descriptor from its own view. A CLI re-register drops the app's
 > edits; an app older than a field drops that field on save (app 0.24.1 silently
@@ -16,7 +16,7 @@
 > the CLI-only fields and says beside Save that a save re-registers under a
 > new id; `recipe get` prints the full descriptor; and the app REFUSES to save
 > while its version differs from the daemon's (exact equality, compared in
-> the app core from Ping's `daemon_version`; absent = refuse), since a
+> the app core from Ping's `daemon_version`; absent or empty = refuse), since a
 > mismatch in either direction silently drops fields. No IPC body. Options 1
 > and 4 stay this note's remaining fix, not a release gate; ids still change
 > per save. C guards the save moment only: a stored row that predates a
@@ -66,7 +66,28 @@ Seen again building the subscription dev sandbox (2026-09-25):
 The working order today is CLI first, app second, and never re-register
 after an app edit (`harness-recipes.md` §`claude-code-subscription`).
 
-## Options, none chosen
+## Anchor correction and guard coverage (2026-10-13)
+
+The historical observations above describe the older app. At the PRD anchor
+`e0aaeea6`, model, credentials, brokering and forwarding already have editor
+controls (`RecipesPane.svelte:1060-1135,1298`). The remaining CLI-only
+controls include SSH destinations, requested isolation and `agent_approval`;
+new app recipes default to `native` and `deny` without controls for either.
+The current model control also supersedes the historical model-only-through-CLI
+observation below. T4 keeps existing controls and adds these missing ones.
+
+The exact-version guard belongs on every app descriptor write, including
+`recipe_set_enabled` (`recipes.rs:493-508`), which replaces the whole row.
+An editor loaded before a reconnect/switch must be reloaded before saving;
+equal versions on the new connection do not validate the old snapshot.
+None, empty, older, newer and equal versions discriminate the guard, and
+refusal must precede remove/register on both mutation doors. The guard does
+not repair newer stored rows read by a downgraded daemon, fields lost earlier,
+or same-version builds with different schemas. CLI writers remain outside
+this app guard. Options 1 + 4 remain the preserving-update work; option 5 is
+only recorded.
+
+## Options and remaining work
 
 1. **An update RPC that preserves unknown fields**: the app edits the stored
    descriptor, not its own form's projection of it. Removes the version-skew

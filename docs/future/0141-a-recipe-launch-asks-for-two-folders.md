@@ -77,8 +77,8 @@ it, and neither caught up with byzantion/9.10:
   also restates an older rule (all Linux VM roles scratch; supplied paths
   refused). The mount API comment in `proxenos-recipes/src/launch.rs` and
   the kernel's symlink rationale predate ADR 0027. These are additional
-  prose mirrors, not additional executable deciders. T4 changes app code
-  only; B owns daemon/CLI documentation alignment.
+  prose mirrors, not additional executable deciders. T4 makes no daemon
+  behavior change; B owns alignment of the daemon realization comments.
 
 A plan should make the surfaces derive the rule rather than mirror it (for
 example, have the daemon report each role's realization for a given recipe
