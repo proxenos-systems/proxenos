@@ -358,11 +358,14 @@ app behavior checks; 0045's live reload remains deferred.
   this seat's key `allowed` · `logged only` · `required`; forwarded from a
   peer seat `required` × 3. In-cell asides are (i) glyphs, and two of
   the ruled string's claims live ONLY there, so they are not optional:
-  the `ask` cell's (i) says the ask comes when no standing record covers
-  the sign ("a sign only an allowance covers") and that it goes to the
-  person at this seat with whatever factor is enrolled, refused if none;
-  the `logged, no ask` cell's (i) says the sign proceeds, is logged, and
-  still spends one of the allowance's uses. The `off` cell of that row
+  CX-Q06 qualifies the `ask` cell's (i): when an eligible allowance alone
+  covers the sign, the sandbox's approval axis is prompt, a factor is
+  enrolled and the helper is available, `on` asks the person at this seat.
+  A covering standing record needs no ask; absent prerequisites can refuse.
+  The `logged, no ask` cell's (i) says audit spends a use only for an
+  eligible would-be ask, with the axis prompt and a factor enrolled;
+  no helper sheet is shown. These are posture-policy words, not a verdict
+  on each installed record or a report of factor readiness. The `off` cell
   comes from the code (`approval.rs`: "posture off, signing is not
   evaluated and nothing asks"), not from the ruled string; the one line
   kept under the matrix is "The set read back here is what those seats
@@ -374,11 +377,11 @@ app behavior checks; 0045's live reload remains deferred.
   (`types.rs:1566-1570`, "there is no factor channel in this tree") is
   rewritten to ADR 0034's fact. A record with `human_in_loop` shows `human
   in the loop` plus the matrix word for this seat's posture (`ask` /
-  `logged, no ask` / `no ask`) and an (i): "At on, a sign this record
-  covers and no standing record covers asks the person at this seat to
-  approve, with whatever factor this seat has enrolled; if none is
-  enrolled the sign is refused. This pane does not read which factor, if
-  any, is enrolled here." **Factor-neutral copy everywhere:**
+  `logged, no ask` / `no ask`) and the same conditional policy gloss as
+  the corresponding matrix cell. The card also says in its (i): "This
+  inventory does not report whether this seat can ask. The request still
+  has to match the record's seat, subject, window and other constraints."
+  Keep the three words unchanged (CX-Q06). **Factor-neutral copy everywhere:**
   no badge, gloss or cell names Touch ID, YubiKey, Windows Hello or a
   platform (gortyn/phase-7 and the phase-8 successor read the same). Cards
   show the full grant id; the card header is a wrapping row (one line when
