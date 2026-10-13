@@ -386,8 +386,9 @@ A Linux seat, walked: nothing changes. A macOS seat: nothing changes. saga
 (the `windows` lane, a session-0 S4U test-mesh seat): compiles and tests
 every arm; serves nothing (no key, no `serve_agent`); the agent pipe is
 machine-wide, but an S4U session-0 seat may lack the DPAPI context the
-agent needs to serve that user's keys (G2 measures), which the runbook
-states as a limitation.
+agent needs to serve that user's keys (not measured: 8.0's G2 measured an
+Interactive task and a network logon, both served; S4U untested), which the
+runbook states as a limitation.
 
 ## Milestones and gates
 
@@ -489,6 +490,76 @@ append. Every "Pin" is an intent; its shape is the build session's.
   `future/0082` → Resolved.
 - **P8-4 0154 measured.** G4. Pin: the dated note in `future/0154`.
 - **P8-5 the before-state.** G5. Pin: the transcript section 8.4 cites.
+
+*Close texts (2026-10-13, gortyn/8.0 — the bring-up, on mjolnir with the
+operator at the console; G1's tree `e0aaeea6` (main after #607, CI runs
+38331290248 / merge group 38327655163); the record `results/M8.0.jsonl`, the
+transcript `results/transcripts/M8.0-mjolnir.txt`):*
+
+- **P8-1 — nextest on the live seat: MET.** `cargo-nextest 0.9.148` installed
+  under the operator's account (1.3 min, `~\.cargo\bin`, not `C:\tools`);
+  in a detached worktree at `e0aaeea6`, the five crates (the kickoff's three
+  plus `proxenos-mesh` and `proxenos-sandbox`, so all nine gortyn/4.5 pins
+  run) built in 1.6 min and ran 612 tests: 612 passed, 1 skipped (the
+  opt-in `regenerate_agent_wire_vectors`), non-elevated, with the CI
+  windows lane's env. The nine gortyn/4.5 Windows pins and
+  `host_pipe_dacl_names_only_the_daemon_user_and_system` PASSED by name;
+  the DACL pin's assertion is shown executing (`--success-output
+  immediate` prints `D:P(A;;FA;;;SY)(A;;FA;;;<Dustin's SID>)`), not
+  early-returned. Deviation: two crates added to the kickoff's list; a
+  first run from an elevated window is kept as a data point, not the
+  verdict. Decides: 8.1–8.3's live checks may run test binaries on the seat.
+- **P8-2 — the agent service and the phase-8 key: MET.** `ssh-agent` set
+  Automatic and started FIRST (Stopped/Disabled before); the key generated
+  at the console in the interactive session, `ssh-add`ed, the private file
+  deleted (Q1); fingerprint `SHA256:d7j0Du43eiRN9B/6z2ziTCPjL3v/rgH5P8jFPuUEOAs`
+  (decision 11's binding; sent to the coordinator the same day for W3's
+  signing 2, Q6b). A one-shot task with the seat's principal (Dustin,
+  Interactive, Limited; the seat's `conhost --headless` launch) ran in
+  session 1 and listed it; `SSH_AUTH_SOCK` is UNSET there (decision 5:
+  proxd names `\\.\pipe\openssh-ssh-agent` explicitly). Control beyond the
+  pin: an agent SIGNATURE (`ssh-keygen -Y sign`, verified) from that task
+  AND from a key-auth SSH logon (session 0) — listing reads only the clear
+  `pub`, a signature needs the protected blob. Measured corrections: the
+  store is `HKCU\Software\OpenSSH\Agent\Keys` (not `HKLM`), ACL SYSTEM +
+  Administrators; it persisted across the operator's restart (§Custody,
+  dated). Not measured: an S4U logon; a logon with no interactive session
+  of the same user.
+- **P8-3 — 0082's clause: MET.** A standard account `proxenos-probe` opened
+  `\\.\pipe\proxenos` (the running daemon's) and got `ERROR_ACCESS_DENIED`
+  (5); `Dustin` opened the same pipe (0). The probe's controls discriminate:
+  the same account opened `\\.\pipe\openssh-ssh-agent` (0 — it CAN open a
+  pipe) and got `ERROR_FILE_NOT_FOUND` (2) on an absent name (absence is
+  not read as refusal). Deviation: the `schtasks` shape could not run —
+  Users lack `SeBatchLogonRight` on this box (measured) — so the plan's
+  fallback `runas` (interactive logon) ran; the principal is what is under
+  test. `future/0082` → Resolved. The account is kept for 8.3's re-run and
+  removed at 8.5's close.
+- **P8-4 — 0154 measured: the detector is BLIND on both states this box
+  has; a `QueryUnbiasedInterruptTime` reading would catch one of them.**
+  Modern Standby (the only standby here; no S3) for 390.6 s (Kernel-Power
+  506 → 507): wall, `QueryPerformanceCounter` (std's `Instant`),
+  `QueryUnbiasedInterruptTime` and `GetTickCount64` advanced 482.226 /
+  482.229 / 482.226 / 482.234 s — all four count it. Hibernate (S4,
+  `shutdown /h`, 403.7 s by Power-Troubleshooter 1, same proxd process):
+  wall 486.839 s, QPC 490.072 s, tick64 486.828 s, but unbiased only
+  91.392 s — it EXCLUDES hibernate (a ~395 s gap). No `host_resumed` in
+  either; proxd was frozen across both and its peers timed out and
+  reconnected unattributed. `future/0154` stays Open with both dated
+  measurements. **Ruled (operator, 2026-10-13): DEFER;** the wrapper is
+  kept as a named PARTIAL option (it would attribute hibernate, not Modern
+  Standby); Modern Standby needs a different mechanism, not designed here.
+- **P8-5 — the before-state: MET.** Recorded verbatim in the transcript's G5
+  section (what 8.4 restores to): `sshd_config` sha256 `F5AD291C…C0B96EFF`
+  with only the commented `#Port 22` / `#AddressFamily any` /
+  `#ListenAddress 0.0.0.0` / `#ListenAddress ::` (L9–12); sshd
+  Running/Automatic; rule `OpenSSH-Server-In-TCP` enabled, inbound allow,
+  Private, TCP 22, any/any, `sshd.exe`, the only TCP-22 rule; listeners
+  `0.0.0.0:22` and `[::]:22`; Ethernet Private; `OpenSSH_for_Windows_9.5p2`;
+  the seat task's principal Dustin/Interactive/Limited; Defender: no
+  exclusions. The Defender decision (operator, 2026-10-12): a folder
+  exclusion on the G1 worktree's `target\` only, added after G5 (the one
+  8.0 delta); Smart App Control was already OFF.
 
 **8.1 — the named-pipe upstream client (inert)**
 
@@ -713,7 +784,7 @@ for a claim the gate already expresses is transcription):
 |---|---|---|---|
 | The phase-8 SSH key: generation | mjolnir, `ssh-keygen` by the operator in the interactive session (8.0 G2) | ed25519 private key, a FILE under `%USERPROFILE%\.ssh\` until `ssh-add` | the operator's account |
 | The key file after `ssh-add` | deleted (default: the agent's store is the only copy; the fingerprint is the record) — G2 records the choice; a kept file is passphrase-protected | — | — |
-| At rest | the OpenSSH `ssh-agent` service's store (H: `HKLM\SOFTWARE\OpenSSH\Agent\Keys`, one subkey per key, DPAPI-protected under the IMPERSONATED client's identity and ACLed to its SID; MEASURED in 8.0 — where it persists across reboots and under which protection; the phase-7-era `win-custody-probe.ps1` is the instrument's shape) | agent-held, persists across reboots (unlike a Unix agent) | the service runs as SYSTEM; a key is reachable by any client whose SID AND DPAPI context match the adder's — an S4U logon of the same user has the SID but may lack the DPAPI master key (G2 measures) |
+| At rest | the OpenSSH `ssh-agent` service's store in the ADDER's hive: `HKCU\Software\OpenSSH\Agent\Keys` (`HKLM\…` absent), one subkey per key named by its fingerprint — `(default)` the protected private blob, `pub` and `comment` in the clear; the key's ACL is owner SYSTEM, SYSTEM + BUILTIN\Administrators FullControl, no entry for the user (MEASURED 8.0, 2026-10-13; the planning hypothesis was `HKLM`, ACLed to the user's SID) | agent-held; persists across a reboot (OBSERVED 8.0: listed after the operator's 07:18Z restart; unlike a Unix agent) | the service (SYSTEM) on a client's request; a local administrator can read the raw values, so the blob's protection rests on DPAPI, not the ACL. MEASURED 8.0: a seat-shaped task (Interactive, Limited, session 1) AND a key-auth SSH logon (network, elevated, session 0) both list AND sign while the same user is also logged on interactively; an S4U logon and a no-interactive-session case are NOT measured |
 | Use | `\\.\pipe\openssh-ssh-agent`, per sign request — ONE machine-wide pipe served by SYSTEM, not per session | a signature out; the key never leaves | any process running as the user's SID that can open the pipe, in ANY session — the OpenSSH model; proxd is one such process and holds nothing |
 | proxd | never holds the key; forwards frames; the verdict decides whether a request reaches the pipe | — | — |
 | The host pipe door | the daemon pipe's `-agent` twin, SDDL owner + SYSTEM | a listener | the owner's processes (R39's DACL; 0082's clause proves another account is refused) |
@@ -909,10 +980,12 @@ Warrant). The rest, with their defaults:
 - **Session 0.** The agent pipe is one machine-wide SYSTEM-served name; what
   a seat sees is decided by its SID and its DPAPI context, not its session
   — an S4U logon of the user (no password at logon) may hold the SID and
-  still fail DPAPI, so the agent lists nothing for it (HYPOTHESIS; G2
-  measures from the task-spawned process). mjolnir's seat is Interactive
-  in session 1 (read); saga's is S4U in session 0 (serves nothing). The
-  runbook states it.
+  still fail DPAPI (HYPOTHESIS). Listing reads only the clear `pub` values,
+  so a DPAPI failure would show at SIGN, not at list; 8.0's G2 measured
+  listing and signing from the task-spawned process (Interactive, session
+  1) and from a network logon (session 0) — both served; S4U remains
+  untested. mjolnir's seat is Interactive in session 1 (read); saga's is
+  S4U in session 0 (serves nothing). The runbook states it.
 - **The pipe namespace is flat and world-creatable.** Any local account can
   create `\\.\pipe\openssh-ssh-agent` while the service is down (it is
   Stopped/Disabled on mjolnir today) or `\\.\pipe\proxenos-agent` while

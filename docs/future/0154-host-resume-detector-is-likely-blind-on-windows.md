@@ -34,3 +34,29 @@ Windows it has not been observed.
    (`QueryUnbiasedInterruptTime`). That is FFI, so it belongs in a crate that
    may hold `unsafe` (CLAUDE.md §Code conventions), or behind a registered
    dependency, which needs flagging first.
+
+## Measured (2026-10-13, gortyn/8.0 — P8-4)
+
+On mjolnir (Windows 11 build 26300, desktop; proxd 0.29.0 as the seat),
+across each sleep a read-only instrument compared the wall clock with
+`QueryPerformanceCounter` (what std's `Instant` reads on Windows),
+`QueryUnbiasedInterruptTime` and `GetTickCount64`:
+
+| Sleep state | Duration (System log) | wall Δ | QPC Δ | unbiased Δ | `host_resumed` |
+|---|---|---|---|---|---|
+| Modern Standby (S0 Low Power Idle — the only standby this box offers) | 390.6 s | 482.226 s | 482.229 s | 482.226 s | none |
+| Hibernate (S4, `shutdown /h`) | 403.7 s | 486.839 s | 490.072 s | 91.392 s | none |
+
+So `Instant` counts both states and the detector is **blind on Windows**
+for each of them — measured, no longer "likely". In both, proxd was frozen
+for the duration and its peers' connections timed out and reconnected on
+wake with no attribution — the cost this note names. Classic S3 sleep was
+not measured (the firmware and Device Guard disable it here).
+
+The second close path above is now PARTIAL: `QueryUnbiasedInterruptTime`
+excluded hibernate (a ~395 s gap, far over the detector's 10 s threshold)
+but counted Modern Standby. Ruled by the operator 2026-10-13: the fix stays
+**deferred**; that wrapper is kept as a named partial option (hibernate
+only); Modern Standby needs a different mechanism, not designed yet. Raw
+readings: [`M8.0-mjolnir.txt`](../prds/gortyn/results/transcripts/M8.0-mjolnir.txt)
+§G4 and §G4b.
