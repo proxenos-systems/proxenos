@@ -67,6 +67,9 @@
   --term-bg: #1c2730;
   --term-fg: #e6edf3;
 
+  /* Native controls (inputs, selects, scrollbars, dialogs) follow the
+     scheme too, so a form never paints a white field on the dark ground. */
+  color-scheme: light dark;
   font-family:
     system-ui,
     -apple-system,
@@ -82,18 +85,89 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* The dark scheme follows the OS (ruled Q9: no Settings toggle). Only
+   the colour VALUES change; every pane already paints through the tokens
+   above. Tints rise to 18% because a 12% tint of a light colour on a dark
+   ground reads as mud. Contrast, measured as in the light block (text over
+   the tint composited on --bg): ok 6.29, warn 6.24, err 4.91, brand text
+   5.20 on its 18% tint; --on-brand 6.15 on the --brand fill. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --brand: #3aa3cc;
+    --brand-text: #4fb0d6;
+    --brand-dim: #7fa7b9;
+    --on-brand: #0b1a22;
+    --bg: #121a20;
+    --bg-sidebar: #1a242c;
+    --fg: #e6ecf0;
+    --fg-muted: #9aa8b3;
+    --border: #2b3842;
+    --ok: #6fcf7a;
+    --warn: #e0b25a;
+    --err: #ef7a74;
+    --changed: #f0904a;
+
+    --ok-tint: color-mix(in srgb, var(--ok) 18%, transparent);
+    --warn-tint: color-mix(in srgb, var(--warn) 18%, transparent);
+    --err-tint: color-mix(in srgb, var(--err) 18%, transparent);
+    --brand-tint: color-mix(in srgb, var(--brand) 18%, transparent);
+    --changed-tint: color-mix(in srgb, var(--changed) 18%, transparent);
+    --neutral-tint: color-mix(in srgb, var(--fg-muted) 18%, transparent);
+    --warn-wash: color-mix(in srgb, var(--warn) 10%, transparent);
+    --err-wash: color-mix(in srgb, var(--err) 12%, transparent);
+    --err-edge: color-mix(in srgb, var(--err) 35%, transparent);
+    --brand-wash: color-mix(in srgb, var(--brand) 8%, transparent);
+    --brand-hover: color-mix(in srgb, var(--brand) 12%, transparent);
+    --brand-active: color-mix(in srgb, var(--brand) 18%, transparent);
+
+    --backdrop: rgb(0 0 0 / 0.55);
+    --shadow: rgb(0 0 0 / 0.5);
+
+    /* Lifted factor hues: each clears 3:1 (non-text) against the bar's
+       --bg-sidebar track; the lowest is throughput at 4.43. */
+    --factor-residency: #66bb6a;
+    --factor-locality: #3aa3cc;
+    --factor-network: #4db6ac;
+    --factor-cost: #e0b25a;
+    --factor-throughput: #ba68c8;
+    --factor-headroom: #90a4ae;
+    --factor-capability: #f06292;
+
+    --strip-divider: rgb(0 0 0 / 0.35);
+    --strip-evictable: color-mix(in srgb, var(--brand) 28%, transparent);
+    --strip-unknown: color-mix(in srgb, var(--fg-muted) 18%, transparent);
+    --strip-reserved: rgb(0 0 0 / 0.45);
+    --strip-reserved-fg: rgb(255 255 255 / 0.75);
+    /* --term-bg / --term-fg: unchanged (fixed dark in both themes). */
+  }
+}
+
 * {
   box-sizing: border-box;
 }
 
 body {
   margin: 0;
+  background: var(--bg);
   /* The webview IS the window chrome; never scroll the shell itself. */
   overflow: hidden;
 }
 
 #app {
   height: 100vh;
+}
+
+/* Dialogs paint from the tokens, not the UA's Canvas colour, so every
+   pane's editor matches the pane behind it in both schemes. */
+dialog {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+input,
+select,
+textarea {
+  color: inherit;
 }
 
 /* ---- Shared pane primitives (used by every pane component; pane
