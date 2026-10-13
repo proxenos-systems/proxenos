@@ -496,8 +496,16 @@ app behavior checks; 0045's live reload remains deferred.
   generated app DTOs; do not fork the hashes in TypeScript. No capability
   key means no key-binding words, never a half-identity rendering. An
   invalid UUID falls back to its raw value without invented words. The
-  four-word rendering is not guaranteed unique; collision presentation is
-  an open design-review question, with the canonical UUID always available.
+  four-word rendering is not guaranteed unique. For duplicate words in
+  the loaded member list, append a UUID prefix long enough to distinguish
+  that group (CX-Q07); begin at eight hex digits and extend as needed.
+  Recompute on membership refresh, keeping each row/action keyed by the
+  full UUID. Expose/copy the full value in both modes. A label does not
+  suppress a collision suffix; it remains display-only. Pin the real
+  collision pair `cf3c6ad5-4198-4b1a-967f-3f3bec254773` and
+  `635c1ff9-07fc-4e30-a735-3df223945e3b`, both
+  `football-yankee-equal-leopard`, plus prefix extension and a group
+  disappearing after refresh. No hash/ADR or compose-preview change.
   No "ask each seat its name" sync: a self-asserted name is unverified
   (display trust, ADR 0030 d4), a new wire surface, partial by nature, and
   a ZDR pass; the phone-signed name binding remains 0065's trigger. The
