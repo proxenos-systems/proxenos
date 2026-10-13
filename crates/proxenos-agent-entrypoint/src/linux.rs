@@ -899,7 +899,8 @@ fn pump_bytes<R: Read + ?Sized, W: Write + ?Sized>(src: &mut R, dst: &mut W) -> 
 /// SIGTERM/SIGINT handler for the PID-1 init: exit immediately. Only
 /// `_exit` is async-signal-safe, which is all we need — when init exits,
 /// the kernel SIGKILLs every other process in the PID namespace, so no
-/// explicit child reaping is required here.
+/// explicit child reaping is required at shutdown. Orphans adopted while
+/// serving are `crate::reaper`'s.
 extern "C" fn on_termination_signal(_sig: libc::c_int) {
     // SAFETY: `_exit` is async-signal-safe and the only call made from
     // this handler.
@@ -948,6 +949,10 @@ fn daemon_main() -> Result<(), String> {
     // and so the Linux-only cap-drop runs while still single-threaded,
     // before the control connection spawns anything.
     start_relays(identity.transport);
+
+    // future/0192: collect adopted orphans for the sandbox's life. Started
+    // after `start_relays`, whose capability drop needs a single thread.
+    crate::reaper::start();
 
     let mut stream = DaemonStream::connect(identity.transport)?;
 
@@ -1688,7 +1693,8 @@ fn handle_exec_request(
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
 
-    let mut child = match cmd.spawn() {
+    // The claim keeps the reaper off this child's status until `wait`.
+    let (mut child, claim) = match crate::reaper::spawn_owned(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
             // A spawn failure MUST still produce a report: the daemon
@@ -1746,6 +1752,7 @@ fn handle_exec_request(
     });
 
     let status = child.wait().map_err(|e| format!("wait: {e}"))?;
+    drop(claim);
     let _ = stdout_handle.join();
     let _ = stderr_handle.join();
 
@@ -2085,7 +2092,8 @@ fn run_tty_exec(
         });
     }
 
-    let mut child = match cmd.spawn() {
+    // The claim keeps the reaper off this child's status until `wait`.
+    let (mut child, claim) = match crate::reaper::spawn_owned(&mut cmd) {
         Ok(c) => c,
         Err(e) => {
             if let Ok(mut map) = registry.lock() {
@@ -2107,6 +2115,7 @@ fn run_tty_exec(
     });
 
     let status = child.wait().map_err(|e| format!("wait: {e}"))?;
+    drop(claim);
     // Bounded drain: normally the reader hits EIO right after the
     // child dies and signals done immediately. If a grandchild still
     // holds the slave open the master never EOFs — don't wait

@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! PID 1's reaper for adopted orphans (`future/0192`).
+//!
+//! The entrypoint is PID 1 on every Linux tier (the container's PID
+//! namespace, the Firecracker guest, the AVF guest), so every process whose
+//! parent dies is reparented to it: a double-forked daemon, the background
+//! child of a killed process group. Collecting those is the one job an init
+//! must do; without it each one stays a zombie for the sandbox's life,
+//! holding a PID slot and answering `kill(pid, 0)`.
+//!
+//! The care point is ownership. The exec and PTY paths collect their own
+//! children with `Child::wait` to report the exit status; a reaper that got
+//! there first would turn that status into `ECHILD`. So the reaper looks
+//! before it collects (`waitid(.., WNOWAIT)` leaves the zombie in place) and
+//! collects only pids no exec path owns. [`spawn_owned`] holds the ownership
+//! lock across the fork AND the registration, and the reaper decides under
+//! the same lock, so an exec child that exits before its pid is registered
+//! is still never taken: the reaper blocks until the pid is in the set.
+//!
+//! Never SIG_IGN for SIGCHLD: that makes the kernel auto-reap every child,
+//! exec children included, which is the `ECHILD` failure by another road.
+
+use std::collections::BTreeSet;
+use std::io;
+use std::process::{Child, Command};
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::Duration;
+
+/// Pids an exec path has spawned and has not yet released: their status
+/// belongs to that path's `Child::wait`.
+static OWNED: Mutex<BTreeSet<libc::pid_t>> = Mutex::new(BTreeSet::new());
+
+/// Signalled whenever an [`OwnedPid`] is released, so a reaper waiting
+/// behind an owned zombie looks again at once.
+static RELEASED: Condvar = Condvar::new();
+
+/// How long the reaper sleeps when PID 1 has no children at all (`ECHILD`):
+/// a process reparented after that returns within this bound. The blocking
+/// `waitid` covers every other case.
+const IDLE_POLL: Duration = Duration::from_millis(500);
+
+/// The longest the reaper waits for an owner before it looks again. The
+/// owner's `wait()` is already blocked on that pid, so the release normally
+/// comes first; the bound only keeps a missed notify from stalling the loop.
+const OWNER_WAIT: Duration = Duration::from_millis(100);
+
+fn owned() -> MutexGuard<'static, BTreeSet<libc::pid_t>> {
+    // A panicking holder cannot leave the set half-updated (each critical
+    // section is one insert, one remove or one read), so poison is ignored.
+    OWNED.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// An exec path's claim on its child's status. Dropped once the child has
+/// been waited for, or on any early return that leaves the child unwaited,
+/// which hands the zombie to the reaper.
+pub(crate) struct OwnedPid(libc::pid_t);
+
+impl Drop for OwnedPid {
+    fn drop(&mut self) {
+        owned().remove(&self.0);
+        RELEASED.notify_all();
+    }
+}
+
+/// Spawn `cmd` with its pid registered before the reaper can see it exit.
+/// The caller keeps the [`OwnedPid`] alive until its `Child::wait` returns.
+pub(crate) fn spawn_owned(cmd: &mut Command) -> io::Result<(Child, OwnedPid)> {
+    let mut set = owned();
+    let child = cmd.spawn()?;
+    let pid = child.id() as libc::pid_t;
+    #[cfg(test)]
+    test_hooks::before_register();
+    set.insert(pid);
+    Ok((child, OwnedPid(pid)))
+}
+
+/// Start the reaper thread, once per process. Called from `daemon_main`
+/// after the container tier's single-threaded capability drop.
+pub(crate) fn start() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        if let Err(e) = std::thread::Builder::new()
+            .name("proxenos-reaper".into())
+            .spawn(reap_loop)
+        {
+            eprintln!("proxenos-agent-entrypoint: reaper thread not started: {e}");
+        }
+    });
+}
+
+fn reap_loop() {
+    loop {
+        // SAFETY: an all-zero siginfo_t is a valid out-parameter.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: waitid writes only into `info`, which outlives the call.
+        // WNOWAIT leaves the child waitable: this is a look, not a collect.
+        let rc = unsafe { libc::waitid(libc::P_ALL, 0, &mut info, libc::WEXITED | libc::WNOWAIT) };
+        if rc < 0 {
+            if io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                // ECHILD: no children right now. Nothing else is expected
+                // from these arguments; sleeping keeps any surprise from
+                // becoming a spin.
+                std::thread::sleep(IDLE_POLL);
+            }
+            continue;
+        }
+        // SAFETY: waitid succeeded with WEXITED, so `info` describes a child.
+        let pid = unsafe { info.si_pid() };
+        if pid <= 0 {
+            continue;
+        }
+        let set = owned();
+        if set.contains(&pid) {
+            let _ = RELEASED.wait_timeout(set, OWNER_WAIT);
+            continue;
+        }
+        // SAFETY: waitpid on one pid with a null status pointer. The pid is
+        // a zombie no exec path owns, and a zombie's pid cannot be reused
+        // until it is collected, so this collects exactly the process seen.
+        // Held under the lock so the decision and the collect are one step
+        // against registrations. A 0 or ECHILD result (std collected a
+        // child whose exec failed, inside `spawn`) is harmless.
+        unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+        drop(set);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// A pause between `spawn` and the pid's registration, still under the
+    /// lock: lets a test make an exec child exit before it is registered.
+    pub(crate) static REGISTER_DELAY_MS: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn before_register() {
+        let ms = REGISTER_DELAY_MS.load(Ordering::SeqCst);
+        if ms > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    }
+}
+
+// Each test runs in its own process under nextest (the repo's runner), so
+// the reaper thread and the subreaper flag stay inside that test.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+
+    /// Make this test process the reaper of its orphaned descendants, as
+    /// PID 1 is in a sandbox.
+    fn become_subreaper() {
+        // SAFETY: prctl with scalar arguments only.
+        let rc = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
+        assert_eq!(
+            rc,
+            0,
+            "PR_SET_CHILD_SUBREAPER: {}",
+            io::Error::last_os_error()
+        );
+    }
+
+    fn proc_state(pid: libc::pid_t) -> Option<char> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // `pid (comm) S ...`: the state follows the last ')'.
+        stat.rsplit_once(')')?.1.trim_start().chars().next()
+    }
+
+    #[test]
+    fn an_adopted_orphan_is_reaped_within_the_bound() {
+        become_subreaper();
+        start();
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 0.3 & echo $!"])
+            .stdout(Stdio::piped());
+        let (mut child, claim) = spawn_owned(&mut cmd).expect("spawn sh");
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        assert!(child.wait().expect("wait sh").success());
+        drop(claim);
+        let orphan: libc::pid_t = out.trim().parse().expect("the orphan's pid");
+
+        // The orphan is ours now (subreaper). It exits after 0.3 s; the
+        // reaper must collect it, so its /proc entry goes away entirely —
+        // an uncollected zombie keeps it, in state Z.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut last = proc_state(orphan);
+        while last.is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            last = proc_state(orphan);
+        }
+        assert_eq!(
+            last, None,
+            "orphan {orphan} still present (state {last:?}) after 5 s"
+        );
+    }
+
+    /// An owned child that outlives the test body, so the reaper is parked
+    /// in its blocking `waitid` (woken at once by any exit) rather than in
+    /// the `ECHILD` idle sleep, which would let it sleep through the race
+    /// under test and pass a broken ordering by luck.
+    fn park_the_reaper() -> (Child, OwnedPid) {
+        let parked = spawn_owned(Command::new("sleep").arg("30")).expect("spawn sleep");
+        std::thread::sleep(IDLE_POLL + Duration::from_millis(100));
+        parked
+    }
+
+    fn unpark((mut child, claim): (Child, OwnedPid)) {
+        let _ = child.kill();
+        let _ = child.wait();
+        drop(claim);
+    }
+
+    #[test]
+    fn an_exec_childs_status_survives_when_it_exits_before_registration() {
+        start();
+        let parked = park_the_reaper();
+        // The child exits at once; registration waits 300 ms under the lock,
+        // so the reaper sees the zombie while it is still unregistered.
+        test_hooks::REGISTER_DELAY_MS.store(300, Ordering::SeqCst);
+        let (mut child, claim) =
+            spawn_owned(Command::new("sh").args(["-c", "exit 7"])).expect("spawn sh");
+        test_hooks::REGISTER_DELAY_MS.store(0, Ordering::SeqCst);
+        // Give the reaper every chance to steal it.
+        std::thread::sleep(Duration::from_millis(300));
+        let status = child
+            .wait()
+            .expect("the exec path's wait must not see ECHILD");
+        drop(claim);
+        unpark(parked);
+        assert_eq!(status.code(), Some(7));
+    }
+
+    #[test]
+    fn an_exec_childs_status_survives_when_it_exits_after_registration() {
+        start();
+        let parked = park_the_reaper();
+        let (mut child, claim) =
+            spawn_owned(Command::new("sh").args(["-c", "sleep 0.3; exit 9"])).expect("spawn sh");
+        // Wait past the exit so the reaper sees the owned zombie first.
+        std::thread::sleep(Duration::from_millis(700));
+        let status = child
+            .wait()
+            .expect("the exec path's wait must not see ECHILD");
+        drop(claim);
+        unpark(parked);
+        assert_eq!(status.code(), Some(9));
+    }
+
+    #[test]
+    fn an_unwaited_exec_child_goes_to_the_reaper_once_released() {
+        become_subreaper();
+        start();
+        let (child, claim) =
+            spawn_owned(Command::new("sh").args(["-c", "exit 0"])).expect("spawn sh");
+        let pid = child.id() as libc::pid_t;
+        // An early return that never waits: the claim drops, the reaper
+        // takes the zombie.
+        drop(claim);
+        drop(child);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while proc_state(pid).is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            proc_state(pid),
+            None,
+            "released exec child {pid} was never reaped"
+        );
+    }
+}
