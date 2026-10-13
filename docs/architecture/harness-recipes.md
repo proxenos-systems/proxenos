@@ -1593,10 +1593,16 @@ model made only one of two requested tool calls in 3 of 13 two-tool prompts
 - a model restart on the serving seat answers 404, not 503, and Hermes gives
   up on a 404, so a vLLM restart ends the run
   ([`future/0194`](../future/0194-a-restarting-backend-answers-404-not-503.md));
-- a fork bomb in the guest can't be recovered short of a destroy
+- a fork bomb in the guest wedged it until a destroy (S4); since
+  release-readiness T7b a guest's forks stop at the recipe's `pids_max`
+  (counted over every exec's process tree, threads included), a new exec
+  still starts, and PID 1 reaps the killed tree (live-tested at a 32-task
+  limit on the AVF and Firecracker tiers, not re-run at S4's scale); the
+  Windows guest does not apply `pids_max` yet
   ([`future/0195`](../future/0195-the-avf-guest-has-no-pids-limit.md),
   [`future/0192`](../future/0192-sandbox-pid-1-never-reaps-adopted-orphans.md));
-  `tools/hermes-daily/s4-watchdog.py` turns it into a fast failed launch;
+  `tools/hermes-daily/s4-watchdog.py` remains a fast failed launch for a
+  recipe with no limit;
 - after a `wall_time` stop or a destroy, an exec reply reads `internal error`
   ([`future/0196`](../future/0196-an-exec-after-a-stop-reads-internal-error.md));
 - a proxd restart kills every AVF VM and nothing resumes it; the harness

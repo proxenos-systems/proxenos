@@ -1,6 +1,6 @@
 # future/0182 — Firecracker exec children keep every capability
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
 > **Blocking:** **Track linux-parity (T7)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
@@ -27,6 +27,9 @@
 > `crates/proxenos-agent-entrypoint/src/seccomp_filter.rs`
 > (`DENIED_TTY_IOCTLS`), `.claude/hermes-daily/review-459-linux-findings.md`
 > (lens 2, LOW-1).
+> **Resolved:** release-readiness/T7b (2026-10-13) — the Firecracker guest's PID 1 drops every
+> capability, the bounding and ambient sets included, before it serves an exec. See the close
+> at the end.
 
 ## What the fix looks like
 
@@ -40,3 +43,28 @@
 - Then the `DENIED_TTY_IOCTLS` rule becomes defense in depth, as the
   container tier's capability checks already are, and ADR 0023 §5's claim
   holds.
+
+## Close (release-readiness T7b, 2026-10-13)
+
+Shipped the first option. `start_relays` brings `lo` up, then drops: on the
+container transport when a relay is wired (as before), and on the Firecracker
+guest always, gated on `seccomp_allowlist_requested()` (the FC signal, never
+an env var). The FC drop empties the ambient and bounding sets first
+(`PR_CAP_AMBIENT_CLEAR_ALL`, `PR_CAPBSET_DROP` up to the kernel's last cap,
+while CAP_SETPCAP is still held), then the thread's sets (`capset`), single-
+threaded under the existing thread-count guard. Emptying the bounding set is
+load-bearing: a uid-0 exec gets permitted = bounding back, so clearing the
+thread's sets alone would hand every exec the full set again. AVF and HCS are
+unchanged (future/0011).
+
+The audit of what PID 1 does after the drop holds: the relay ports are
+unprivileged, the agent socket and the run-dir files are uid-0-owned paths on
+its own tmpfs, and the 9p shares present the daemon's files as uid 0. The FC
+live tier ran 7/7 with this guest (writable bind, share semantics, egress,
+the refusal notice, the OOM arm).
+
+Deviation: none. Pinned by the FC live arm reading CapInh/CapPrm/CapEff/
+CapBnd/CapAmb as zero for PID 1 and an exec; proved to discriminate on odin
+by splicing the gate back to Uds-only (PID 1 and the exec at
+000001ffffffffff). `DENIED_TTY_IOCTLS` stays as defense in depth, and ADR
+0023 §5's "exactly as the container tier does" now holds for capabilities.

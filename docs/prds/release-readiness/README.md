@@ -1338,6 +1338,30 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   live `an_ordinary_exit_leaves_no_container_state` (fails with the removal
   dropped), spliced on odin.
 
+- **0192 (T7b, 2026-10-13):** PID 1 reaps adopted orphans on the container,
+  Firecracker and AVF tiers: a reaper thread looks with `waitid(WNOWAIT)` and
+  collects only pids no exec path owns, the spawn holding the ownership lock
+  across fork and registration. Deviation: none. Pinned by
+  `an_exec_childs_status_survives_when_it_exits_before_registration` (fails
+  3/3 with ECHILD with the registration moved out of the lock) and the
+  per-tier live orphan probes (fail with the collect removed: "PRESENT Z"),
+  spliced on odin and thor.
+
+- **0182 (T7b, 2026-10-13):** the Firecracker guest's PID 1 drops every
+  capability, bounding and ambient sets included, before serving; gated on
+  the FC seccomp token. Deviation: none. Pinned by
+  `live_guest_init_reaps_drops_caps_and_bounds_exec_pids` (fails with the gate
+  spliced back to Uds-only: PID 1 and the exec at 000001ffffffffff), on odin.
+
+- **0181 (T7b, 2026-10-13):** no swap past the memory limit for container
+  sandboxes and the Firecracker VMM (folded in by operator ruling): OCI
+  `swap = limit + 1`, because libcgroups 0.6.0 ignores `swap == limit` on both
+  drivers and a hand-written 0 is reset by systemd. Deviation: the spelling;
+  root-mode container unproven (future/0248). Pinned by
+  `the_container_init_reaps_orphans_and_has_no_swap` and the FC arm's swap
+  read (each fails with its line spliced out: reads `max`), on odin; the trade-off
+  is in future/0177.
+
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`
 and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`

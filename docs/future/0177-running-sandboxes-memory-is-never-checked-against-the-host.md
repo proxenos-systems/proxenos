@@ -88,6 +88,36 @@ sandboxes.
    This interacts with the Firecracker `memory.max` headroom reasoning above,
    and needs a guest-side driver check for each image.
 
+## Swap: a sandbox's memory limit is its whole memory (2026-10-13)
+
+Since release-readiness T7b, no container sandbox and no Firecracker VMM
+swaps: `memory.swap.max` reads 0 on both (future/0181 and the FC slice,
+each set as one byte over the limit through libcgroups, which the kernel
+keeps as zero pages). Two things follow, and they pull against each other:
+
+- **A workload that used to fit by spilling into host swap now stops at its
+  limit.** It is OOM-killed and recorded `MemoryLimitExceeded` instead of
+  slowing down. On a zram host (Fedora's default) that also ends the quiet
+  stretch compressed swap gave a sandbox.
+- **No sandbox gets slow by leaning on swap**, and the sandbox's memory is
+  never written to host storage. That is defense in depth against an
+  untrusted sandbox writing anything outside itself, not secrecy from the
+  host operator, who may inspect a sandbox at will.
+
+This was the operator's correct-by-construction call (2026-10-13), with
+both kinds of complaint named. Reopen it when either arrives:
+
+- **Reports of `MemoryLimitExceeded` on workloads that used to fit**: the
+  answer is first a larger `memory_bytes` (the editor's steps above), and
+  only then a measured swap allowance — a new limits field, so a recipe
+  and wire change that needs its own ruling.
+- **Reports of swap-driven slowness**: none should come from a sandbox now;
+  one that does points at host pressure from outside proxd, which item 1
+  (admission) is the place for.
+
+The AVF and HCS tiers are unchanged: their guests' RAM is the host VM
+process's, under the host OS's own memory policy.
+
 ## Related
 
 - The recipe editor's reserve (`memory_reserve` in
