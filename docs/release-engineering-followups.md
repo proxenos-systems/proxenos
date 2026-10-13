@@ -812,7 +812,10 @@ links here rather than carrying the detail inline.
   The advisories lane was off from 2026-10-01 to 2026-10-12 (workflow
   state `disabled_manually`; nothing recorded why). The operator re-enabled
   it on 2026-10-12 (T9 Q5; state `active`). Its stale-mask warning, which
-  this posture relies on, fires only when it runs.
+  this posture relies on, fires only when it runs. Nothing alerts while the
+  lane is disabled: its only alarm is the failure email a run sends, so its
+  liveness is unchecked until the supply-chain gates are finalized
+  (operator ruling 2026-10-12).
 
   | ID | Crate | How it enters (`cargo tree -i <crate> --all-features --target all -e normal,build`) | Lands in | Exposure, and the check behind it | Fix path | Revisit | Ruling |
   |---|---|---|---|---|---|---|---|
