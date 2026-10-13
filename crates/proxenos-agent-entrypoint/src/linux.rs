@@ -116,6 +116,10 @@ pub fn run() {
         eprintln!("proxenos-agent-entrypoint: env setup failed: {e}");
         std::process::exit(64);
     }
+    // future/0195: the spec's `pids_max` on the VM tiers. Here, before
+    // landlock (which would deny the cgroup writes) and the in-guest seccomp
+    // (which denies mount(2)), while still single-threaded.
+    apply_pids_max_from_cmdline();
     // byzantion/8.2: the Firecracker micro-VM guest arms the FULL in-guest
     // MAC stack itself — there is no OCI runtime inside the VM to install
     // no_new_privs + seccomp the way libcontainer does on the container
@@ -569,6 +573,160 @@ fn apply_env_from_cmdline() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The cgroup every exec child joins on a VM tier whose backend passed
+/// `proxenos.pids_max=<n>` (future/0195): `pids.max = n` and a memory
+/// ceiling over the execs and everything they fork. PID 1 and its own threads stay outside it, so a
+/// process tree that holds the limit cannot stop the next exec from being
+/// spawned (a fork is refused at the limit, a migration into the cgroup is
+/// not), which the container tier, where init shares the cgroup, cannot say.
+const EXEC_CGROUP: &str = "/sys/fs/cgroup/proxenos-exec";
+
+/// What the exec cgroup's `memory.max` leaves the rest of the guest: the
+/// kernel and PID 1, which must stay able to answer the next exec. Without a
+/// memory ceiling a task limit cannot keep a small guest alive: a runaway of
+/// 2 MB processes in a seeded 4 GiB AVF guest at `pids.max` 4,096 froze it
+/// (one exec took 597 s, 26 MB free); with the ceiling at MemTotal − 256 MiB
+/// the same runaway is OOM-killed inside the cgroup, the slowest exec took
+/// 21 s and the guest was back to one task 1.1 s after a kill. A 512 MiB
+/// reserve measured no better, and a seeded tokio build and test run were
+/// unchanged under the ceiling (2026-10-13, rr-t7b). A guest under 2 GiB
+/// keeps an eighth of its RAM instead ([`exec_memory_ceiling`]), so a
+/// test-sized guest is not capped at nothing; that bound is a guard, not a
+/// measurement.
+const EXEC_MEMORY_RESERVE_BYTES: u64 = 256 << 20;
+
+/// The exec cgroup's `memory.max` for a guest of `total` bytes: all but
+/// [`EXEC_MEMORY_RESERVE_BYTES`], or all but an eighth on a guest under
+/// 2 GiB.
+fn exec_memory_ceiling(total: u64) -> u64 {
+    total - EXEC_MEMORY_RESERVE_BYTES.min(total / 8)
+}
+
+/// `EXEC_CGROUP/cgroup.procs`, opened before landlock arms and kept for
+/// PID 1's life; each exec child writes "0" to it in `pre_exec`
+/// ([`join_exec_cgroup`]). cgroup v2 checks a migration against the
+/// credentials the file was OPENED with (kernel 5.16+), so the write still
+/// works after the Firecracker capability drop. Set at most once, in the
+/// single-threaded prelude; unset means no limit.
+static EXEC_CGROUP_PROCS: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+
+/// Apply the `proxenos.pids_max` token, when the backend passed one. The
+/// token is an internal daemon-to-guest carrier between one proxd and the
+/// guest image built into it: an absent token means no limit. A guest that
+/// cannot apply it (no pids controller in its kernel) says so on the console
+/// and serves without it: the limit protects the guest from its own
+/// workload, and a guest that refused to boot over it would turn a kernel
+/// gap into an outage.
+fn apply_pids_max_from_cmdline() {
+    let cmdline = read_proc_cmdline();
+    let toks = parse_cmdline(&cmdline);
+    if !is_vm_transport(&toks) {
+        return;
+    }
+    let Some(raw) = toks.get("proxenos.pids_max") else {
+        return;
+    };
+    match setup_exec_cgroup(raw) {
+        Ok(procs) => {
+            let _ = EXEC_CGROUP_PROCS.set(procs);
+        }
+        Err(e) => eprintln!(
+            "proxenos-agent-entrypoint: pids limit {raw} NOT applied: {e}; execs run without it"
+        ),
+    }
+}
+
+fn setup_exec_cgroup(raw: &str) -> Result<std::fs::File, String> {
+    let max: u32 = raw
+        .parse()
+        .map_err(|_| format!("bad proxenos.pids_max value {raw:?}"))?;
+    let root = std::path::Path::new("/sys/fs/cgroup");
+    // Neither guest's boot mounts cgroup2 (no systemd); sysfs provides the
+    // mountpoint whenever the kernel has cgroups.
+    if !root.join("cgroup.controllers").exists() {
+        mount_one(
+            "cgroup2",
+            "/sys/fs/cgroup",
+            "cgroup2",
+            libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+            None,
+        )?;
+    }
+    let controllers = std::fs::read_to_string(root.join("cgroup.controllers"))
+        .map_err(|e| format!("read cgroup.controllers: {e}"))?;
+    if !controllers.split_whitespace().any(|c| c == "pids") {
+        return Err(format!(
+            "the guest kernel has no pids controller (cgroup.controllers: {:?})",
+            controllers.trim()
+        ));
+    }
+    std::fs::write(root.join("cgroup.subtree_control"), "+pids")
+        .map_err(|e| format!("enable +pids: {e}"))?;
+    match std::fs::create_dir(EXEC_CGROUP) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("mkdir {EXEC_CGROUP}: {e}")),
+    }
+    let cg = std::path::Path::new(EXEC_CGROUP);
+    std::fs::write(cg.join("pids.max"), max.to_string())
+        .map_err(|e| format!("write pids.max = {max}: {e}"))?;
+    // The memory ceiling rides the same cgroup (see
+    // `EXEC_MEMORY_RESERVE_BYTES`). Without the memory controller the pids
+    // limit still stands, so its absence is a console line, not a failure.
+    if let Err(e) = cap_exec_memory(root, &controllers, cg) {
+        eprintln!("proxenos-agent-entrypoint: exec memory ceiling NOT applied: {e}");
+    }
+    // std opens O_CLOEXEC: no exec inherits a writable cgroup descriptor.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(cg.join("cgroup.procs"))
+        .map_err(|e| format!("open cgroup.procs: {e}"))
+}
+
+fn cap_exec_memory(
+    root: &std::path::Path,
+    controllers: &str,
+    cg: &std::path::Path,
+) -> Result<(), String> {
+    if !controllers.split_whitespace().any(|c| c == "memory") {
+        return Err("the guest kernel has no memory controller".into());
+    }
+    let meminfo =
+        std::fs::read_to_string("/proc/meminfo").map_err(|e| format!("read /proc/meminfo: {e}"))?;
+    let total_kib: u64 = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+        .ok_or("no MemTotal in /proc/meminfo")?;
+    let ceiling = exec_memory_ceiling(total_kib.saturating_mul(1024));
+    std::fs::write(root.join("cgroup.subtree_control"), "+memory")
+        .map_err(|e| format!("enable +memory: {e}"))?;
+    std::fs::write(cg.join("memory.max"), ceiling.to_string())
+        .map_err(|e| format!("write memory.max = {ceiling}: {e}"))
+}
+
+/// Make an exec child join [`EXEC_CGROUP`] before it execs, when a limit is
+/// set. A failed join fails the spawn: once the limit applies to this guest,
+/// no exec runs outside it.
+fn join_exec_cgroup(cmd: &mut Command) {
+    let Some(procs) = EXEC_CGROUP_PROCS.get() else {
+        return;
+    };
+    let fd = procs.as_raw_fd();
+    // SAFETY (pre_exec): runs in the forked child before exec and makes one
+    // async-signal-safe `write(2)` on a descriptor PID 1 holds open for its
+    // whole life (the static above is never dropped). "0" names the writer,
+    // so the child migrates itself.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::write(fd, b"0".as_ptr().cast(), 1) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
 }
 
 /// Collect cmdline tokens whose key is `<prefix><index>` into
@@ -1699,6 +1857,7 @@ fn handle_exec_request(
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
+    join_exec_cgroup(&mut cmd);
 
     // The claim keeps the reaper off this child's status until `wait`.
     let (mut child, claim) = match crate::reaper::spawn_owned(&mut cmd) {
@@ -2098,6 +2257,7 @@ fn run_tty_exec(
             Ok(())
         });
     }
+    join_exec_cgroup(&mut cmd);
 
     // The claim keeps the reaper off this child's status until `wait`.
     let (mut child, claim) = match crate::reaper::spawn_owned(&mut cmd) {
@@ -2485,7 +2645,7 @@ fn start_relays(transport: Transport, armed_guest: bool) {
     //   life at zero caps (matching the unwired lockdown).
     // - Firecracker guest (`armed_guest`, future/0182): PID 1 is guest root
     //   with the full set and no daemon grant. After the prelude (mounts,
-    //   `lo`) nothing it does needs one, so it ALWAYS drops,
+    //   the pids cgroup, `lo`) nothing it does needs one, so it ALWAYS drops,
     //   the bounding and ambient sets too: a uid-0 exec gets permitted =
     //   bounding back, so clearing the thread's sets alone would hand every
     //   exec the full set again (no_new_privs' no-gain rule is the only other
@@ -2501,8 +2661,9 @@ fn start_relays(transport: Transport, armed_guest: bool) {
         // The drop is per-thread (`capset(pid=0)`); it covers the whole
         // process only because we are SINGLE-THREADED here: run() →
         // run_daemon() up to this point is straight-line syscalls
-        // (mount_shares_from_cmdline, apply_landlock_from_env,
-        // install_termination_handlers, discover_identity) that spawn no threads; the relay threads and
+        // (mount_shares_from_cmdline, apply_pids_max_from_cmdline,
+        // apply_landlock_from_env, install_termination_handlers,
+        // discover_identity) that spawn no threads; the relay threads and
         // the reaper are spawned AFTER the drop. Guard that load-bearing
         // invariant: if we can observe >1 thread, a sibling would retain the
         // caps — refuse to serve rather than leak them.
@@ -2835,6 +2996,18 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The exec memory ceiling leaves 256 MiB from 2 GiB up and an eighth
+    /// below, so a small guest's execs are never capped at nothing.
+    #[test]
+    fn exec_memory_ceiling_keeps_a_reserve_and_never_reaches_zero() {
+        const MIB: u64 = 1 << 20;
+        assert_eq!(exec_memory_ceiling(4096 * MIB), 3840 * MIB);
+        assert_eq!(exec_memory_ceiling(2048 * MIB), 1792 * MIB);
+        assert_eq!(exec_memory_ceiling(256 * MIB), 224 * MIB);
+        assert_eq!(exec_memory_ceiling(128 * MIB), 112 * MIB);
+        assert_eq!(exec_memory_ceiling(0), 0);
+    }
 
     #[test]
     fn parse_cmdline_empty_string() {

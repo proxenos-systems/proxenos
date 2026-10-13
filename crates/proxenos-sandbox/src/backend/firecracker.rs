@@ -744,6 +744,7 @@ impl FirecrackerBackend {
             super::cmdline::GuestCmdlineShape::Firecracker,
             sandbox_id,
             &nonce_hex,
+            spec.limits.pids_max,
             &literal_env,
             &mount_tokens,
         )?;

@@ -937,6 +937,7 @@ impl NativeMacOsVmBackend {
             super::cmdline::GuestCmdlineShape::MacOsVm,
             sandbox_id,
             &nonce_hex,
+            spec.limits.pids_max,
             &plan.literal_env,
             &plan.mount_tokens,
         )?;
