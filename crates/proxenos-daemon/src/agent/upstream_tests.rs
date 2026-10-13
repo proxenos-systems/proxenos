@@ -368,12 +368,17 @@ mod pipe {
     /// P8-7a against a GENUINELY foreign owner (clause 1, `M8.1`; operator,
     /// 2026-10-13): another local account (8.0's `proxenos-probe`, via
     /// `runas`) serves a pipe that grants this account read/write, and the
-    /// PRODUCTION dial must refuse it at the owner check — `ServerRefusal::NotAdmitted`
-    /// naming that account's SID, not an open failure — before a byte is
-    /// sent (the server script counts the bytes it read). No rig can serve as
-    /// another account, so this leg exists only live. Opt-in, run by hand on
-    /// the seat: `PROXENOS_LIVE_WINDOWS_FOREIGN_PIPE=\\.\pipe\<the name the
-    /// server script printed>`.
+    /// PRODUCTION dial must refuse it at the owner check —
+    /// `ServerRefusal::NotAdmitted` naming EXACTLY that account's SID (passed
+    /// in, as the server script recorded it), not an open failure and not
+    /// some other holder of the name. "Before a byte" follows from the
+    /// refusal itself: `dial_pipe` returns `Err` and no handle escapes it, so
+    /// nothing can be written. The server script's byte count is its own
+    /// record, NOT evidence of that — this test never writes, so the count
+    /// reads 0 whether or not the check refused. No rig can serve as another
+    /// account, so this leg exists only live. Opt-in, run by hand on the seat:
+    /// `PROXENOS_LIVE_WINDOWS_FOREIGN_PIPE=\\.\pipe\proxenos-8.1-foreign` and
+    /// `PROXENOS_LIVE_WINDOWS_FOREIGN_OWNER=<the server's SID>`.
     #[tokio::test]
     async fn live_a_pipe_another_account_serves_is_refused_before_a_byte() {
         let Some(name) = std::env::var_os("PROXENOS_LIVE_WINDOWS_FOREIGN_PIPE") else {
@@ -383,7 +388,16 @@ mod pipe {
             );
             return;
         };
+        let expected = std::env::var("PROXENOS_LIVE_WINDOWS_FOREIGN_OWNER").expect(
+            "INSTRUMENT: PROXENOS_LIVE_WINDOWS_FOREIGN_OWNER names the server's SID; \
+             without it any other holder of the pipe name would pass",
+        );
         let own = proxenos_ipc::current_process_user_sid().expect("own SID");
+        assert_ne!(
+            expected, own,
+            "INSTRUMENT: the server must be ANOTHER account"
+        );
+        assert_ne!(expected, proxenos_ipc::LOCAL_SYSTEM_SID);
         let error = match dial_pipe(Path::new(&name), production_admitted()).await {
             Ok(_) => panic!("a pipe another account serves was admitted"),
             Err(error) => error,
@@ -395,9 +409,11 @@ mod pipe {
         else {
             panic!("refused by something other than the owner check (an open failure?): {error}");
         };
-        println!("M8.1 foreign owner={owner} daemon_sid={own}");
-        assert_ne!(*owner, own, "the server is another account");
-        assert_ne!(owner, proxenos_ipc::LOCAL_SYSTEM_SID);
+        println!("M8.1 foreign owner={owner} expected={expected} daemon_sid={own}");
+        assert_eq!(
+            *owner, expected,
+            "the refused owner is the server the leg started"
+        );
     }
 
     /// P8-10, the live probe (clause 1, `M8.1`): against the seat's REAL
