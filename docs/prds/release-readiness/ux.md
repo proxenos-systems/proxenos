@@ -794,8 +794,11 @@ persistent, name-keyed harness model, adding machine-local Windows placement,
 portable/retained-name checks, conditional approval copy, word-collision
 suffixes, an advisory routing stage and truthful credential custody. B owns
 the durable lease, explicit temporary-workspace choice and ADR amendment;
-N12 stays warn-only, with its future control-exposure warning recorded as
-explicitly ruled. The stopgap race and wave-3 sequencing remain accepted.
+N12 stays warn-only; its future control-exposure warning is tracked in
+`future/0141`'s B contract, and B writes the invariant line when the hook
+ships (the round's draft line in `invariants.md` was reverted: normative
+text is the operator's). The stopgap race and wave-3 sequencing remain
+accepted.
 The worktree-local questions/report preserve every answer and the concrete
 counterexamples. Board quotations remain unchanged; the final design is
 reviewable independently of those local artifacts.

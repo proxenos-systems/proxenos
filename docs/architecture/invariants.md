@@ -457,10 +457,6 @@ See also `docs/architecture/capabilities.md`,
   `.ssh` warning still applies. Pinned by `ssh_hook_overlaps_table`,
   `warn_on_ssh_hook_binds_counts_writable_hooks_and_all_state_binds` and
   `read_only_state_binds_emit_a_socket_warning_without_agent_brokering`.
-  **0141 B requirement (ruled 2026-10-13):** add recipe-home control exposure
-  to N12's warn set (collection/recipe parents or lock/lease paths, including
-  ancestors; not payload-only binds); never refuse, and state that this
-  exposure weakens home ownership. This hook is B's work, not shipped today.
 - **A scalar whose ZERO is a meaningful value carries explicit presence.**
   proto3 cannot distinguish an unset scalar from its default, so any field
   where the default is itself a legal, distinct answer is declared `optional`

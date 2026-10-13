@@ -160,6 +160,10 @@ specified in UX D6. No lease, lifecycle operation or new RPC belongs to T4.
   claim survives that grant. Keep the lock object stable through reset,
   purge and recreation; deleting it while another opener holds the old
   inode is not safe. Payload purge need not delete the tiny control shell.
+  The N12 invariant line itself is NOT written yet (operator ruling,
+  2026-10-13: the design round's draft line in `invariants.md` was
+  reverted; normative text is the operator's): B writes it, in the
+  operator's words, in the commit that ships the warn hook.
 - **No-follow lifecycle:** pin the trusted collection root and use
   directory-relative, no-follow/reparse-safe create/open/adopt, ownership
   checks, lock/lease access, bind handoff, listing, size, reset, restore,

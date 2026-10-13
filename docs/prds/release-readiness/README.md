@@ -791,8 +791,9 @@ rules. Scope, three builders (system → panes ∥ relay, morning ruling of
 2026-10-13; the UX PRD and its final DRAFT frames govern the build):
 - **The system.** One ≤ 12-word lede per pane plus an (i) opening an About
   sheet; a small
-  SVG icon set under `app/src/lib/icons/` (there is none today); the 53 raw
-  hex/rgba values → tokens in `app/src/app.css`; a dark scheme; ONE tier
+  SVG icon set under `app/src/lib/icons/` (there is none today); the 85 raw
+  hex/rgba values (25 in `app.css`, 60 in panes; measured 2026-10-12) →
+  tokens in `app/src/app.css`; a dark scheme; ONE tier
   vocabulary, "virtualized" and "container" (`SANDBOX_KIND_LABELS` says
   micro-VM / AVF VM / HCS VM; the Recipes pane says VM-private); one noun for
   a machine ("seat").
