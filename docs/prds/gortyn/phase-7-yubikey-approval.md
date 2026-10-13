@@ -98,8 +98,10 @@ brackets; the new questions this session raised are in §Rulings.
 2. **The vocabulary appends — exactly these, after GO.**
    - `FactorKind::yubikey_piv` (`FACTOR_KINDS` 1 → 2).
    - `FactorPolicy::pin_touch` (`FACTOR_POLICIES` 1 → 2): PIN policy ALWAYS
-     and touch policy ALWAYS on the TOKEN, read back through GET METADATA
-     at enroll; CACHED or NEVER touch, ONCE or NEVER PIN, refused at enroll.
+     and touch policy ALWAYS on the TOKEN, read back at enroll — through
+     GET METADATA on Linux and, on both platforms, the attestation
+     certificate's policy extension (decision 18); CACHED or NEVER touch,
+     ONCE or NEVER PIN, refused at enroll.
      `FactorKind::policy()` stays one policy per kind
      (`approval.rs:105`): `yubikey_piv` → `pin_touch`.
    - `FactorRegistration` unchanged: `seat_enrolled`. `phone_signed` arrives
@@ -145,14 +147,23 @@ brackets; the new questions this session raised are in §Rulings.
      lines, ~40 % generic) for no gain. One config key, `[approval]
      .prefer_factor` (decision 16, Q13); the plan's "no `[approval]` key"
      default was overruled for it and for nothing else.
-   - **Mac enroll's attestation read** (Q1-b, ruled 2026-10-12): the
-     helper takes the attestation DER as an input
-     (`--attestation <file>` from `ykman piv keys attest 9c`), reads the
-     slot's public key through CryptoTokenKit, checks the two agree, proves
-     one PIN + touch signature, then writes format 2. Raw APDUs
+   - **Mac enroll's attestation read** (Q1-b, ruled 2026-10-12; its
+     sources Q16, ruled 2026-10-12): the helper takes the attestation DER
+     as an input (`--attestation <file>` from `ykman piv keys attest 9c`)
+     and the serial as `--serial <n>` (every token touch is serial-pinned,
+     §7.0), reads the slot's public key through CryptoTokenKit, checks it
+     equals the attestation's, proves one PIN + touch signature, then
+     writes format 2 with the DER, that public key and the serial. The
+     file's serial, firmware and policy are what the attestation
+     certificate's Yubico extensions say, decoded by decision 18's ONE
+     Rust function — the daemon re-derives and checks them on every read;
+     the Swift helper parses no X.509 and issues no raw APDU. Raw APDUs
      (`TKSmartCard`) inside the Mac helper only if G4 shows CryptoTokenKit
-     releases the card to them; if the two cannot share the card, the Mac
-     mode goes back to the operator (the kickoff's stop condition).
+     releases the card to them — then the Mac helper adds the Linux
+     helper's GET METADATA / GET SERIAL cross-check (7.2b's kickoff-level
+     choice beside Q1-b's); if the two cannot share the card, the Mac mode
+     keeps the attestation-derived values and the cross-check is
+     Linux-only (decision 18's trust note), and the mode proceeds.
 
 4. **Enrollment format 2 for non-Mac kinds; format 1 stays Mac-only.**
    - **The ruling.** `<state_dir>/approval/factors/yubikey_piv-<serial>-9c.json`,
@@ -235,7 +246,14 @@ brackets; the new questions this session raised are in §Rulings.
      `approval_failed`, `counted = true` on a finite allowance), the same
      rule as a failed Touch ID match today; a prompt CANCELLED after
      `ready` is `declined` → `approval_declined`, spent (decision 12's L1
-     arm; on macOS G9 says which error the cancelled dialog raises).
+     arm; on macOS G9 says which error the cancelled dialog raises). ONE
+     VERIFY per ask on Linux (Q15, ruled 2026-10-12): a wrong PIN ends
+     the ask `pin_wrong`, spent, and the prompt is not shown again, so
+     one ask burns at most one of the token's PIN retries (three by
+     default, §7.0) and `pin_blocked` after `ready` is reached only
+     across asks, never inside one; on macOS the dialog's own retry
+     behaviour is G9's reading, and the phone's copy says nothing either
+     way.
    - **Context at the PIN.** Where the helper authors the prompt (Linux
      desktop: the OpenSSH askpass convention, then GnuPG pinentry) the
      prompt text IS the sheet line (`…— YubiKey PIN:`), posted together
@@ -395,7 +413,8 @@ brackets; the new questions this session raised are in §Rulings.
     nothing spent; the screen locked / `session_locked`, nothing spent;
     unplugged / `token_absent`, nothing spent; no touch /
     `approval_timeout`, spent; cancel at the prompt / `approval_declined`,
-    spent; wrong PIN at the OS prompt / `pin_wrong`, spent. L2 on mac-dev
+    spent; wrong PIN at the OS prompt / `pin_wrong`, spent, the prompt not
+    re-shown and the token's retry counter down by exactly one (Q15). L2 on mac-dev
     with Touch ID also enrolled and `[approval].prefer_factor =
     "yubikey_piv"` set (decision 16; the demo seat): plugged in → the
     YubiKey row; unplugged → the Touch ID row with a `token_absent` WARN;
@@ -462,13 +481,68 @@ brackets; the new questions this session raised are in §Rulings.
     enrolled at odin-dev beside the resident key is G6's two-keys arm, so
     the spike measures the multi-seat case without a new gate.
 
+18. **The attestation decode is ONE Rust function, and the daemon checks
+    it on every read [NEW, Q16; ruled 2026-10-12, with the code
+    isolation].**
+    - **The ruling.** One function in `proxenos-grants`
+      (`approval::attestation`, the name indicative), over the X.509
+      parser already in `Cargo.lock` (`x509-parser` 0.18 / `der`, today
+      transitive via `rcgen`; a direct edge for `proxenos-grants` is
+      FLAGGED below, no new crate in the lock), takes the attestation DER
+      and returns the slot's public key, the serial (Yubico extension
+      `1.3.6.1.4.1.41482.3.7`, an integer), the firmware (`.3.3`, three
+      bytes, `050701` = 5.7.1) and the PIN + touch policy (`.3.8`, two
+      bytes: PIN `03` = always, touch `02` = always), refusing any other
+      policy pair (cited: developers.yubico.com, "PIV attestation", read
+      2026-10-12). Three callers. (1) The daemon's `read_enrolled`, on
+      EVERY read: it re-derives the four values from the file's DER and
+      rejects a file whose JSON fields, file name or policy disagree
+      (`KindDataMismatch` for the fields and the policy, `BadToken` for a
+      serial or slot against the name) — the JSON fields are a
+      human-readable claim the daemon checks, never a source of truth.
+      (2) The Linux helper at `enroll` and at readiness, cross-checking
+      the decoded values against GET METADATA / GET SERIAL (`BadToken` on
+      a disagreement). (3) The Mac helper, NOT through Swift: the Mac
+      `enroll` writes the DER, the keychain-read public key and the
+      operator's `--serial`, and the daemon's read is what validates it;
+      a `proxenos-factor-ffi` staticlib in its own workspace (the
+      `ios/mesh-cert-ffi` pattern: an empty `[workspace]` table so its
+      `unsafe` stays outside the main workspace's allow-list, the Swift
+      wrapper a signing-file) is the named option if the Mac enroll must
+      ever refuse before writing; not built this phase. The chain
+      verification against Yubico's pinned root (§Deferred) lands in this
+      one function when it lands, and the daemon then gets it on every
+      read. Lands in 7.1 with format 2 (P7-2), inert without a helper;
+      G5 gains the agreement arm.
+    - **Trust note (recorded).** Until the chain is verified, a Mac
+      enrollment's policy claim is attestation-read, not token-read: a
+      forged attestation DER passed to `--attestation` could claim
+      `pin_touch` for a slot whose touch policy is CACHED, and the one
+      proving signature cannot tell the two apart (a first use touches
+      either way). Forging it needs the daemon's uid, which ADR 0034 says
+      needs no touch at all — no new authority — but a row's
+      `factor_policy` could then misstate the seat's own posture. The
+      Linux helper's APDU cross-check closes it there; G4 passing lets the
+      Mac add the same; the chain verification closes it everywhere.
+    - **Why one function, daemon-side.** Two parsers (Swift and Rust) of
+      one private extension format would be the divergence
+      `proxenos-mesh-cert` + `mesh-cert-ffi` exist to avoid; the daemon
+      is the one reader every ask passes through, so a check there cannot
+      be bypassed by a helper; and keeping GET METADATA as the Mac's only
+      source would have made the whole Mac enroll, not just its
+      attestation input, conditional on G4. Reversibility: format 2's
+      fields do not change, only their source and their checking; not a
+      vocabulary door.
+
 ## The normative surface
 
 **Rust, `proxenos-grants`** (`src/approval.rs`): the three appended enum
 values with their `as_str`/`from_str_exact` rows; `FactorKind::policy`;
 `FACTOR_KINDS` / `FACTOR_POLICIES` / `FACTOR_FAILURES` grown; the append pin
-and the two flipped pins. The request bytes (`:43-74`), the verify (`:380`)
-and `EnrolledFactor` (`:405`) are untouched.
+and the two flipped pins; the attestation decode function (decision 18:
+DER → public key, serial, firmware, policy; recorded G5 vectors + a
+forged-extension arm per value). The request bytes (`:43-74`), the verify
+(`:380`) and `EnrolledFactor` (`:405`) are untouched.
 
 **Rust, `proxenos-daemon`:**
 - `config.rs`: `ApprovalFileConfig` (`deny_unknown_fields`, `:105-106`) gains
@@ -481,7 +555,9 @@ and `EnrolledFactor` (`:405`) are untouched.
   kind-named object, `Rejected += BadToken, KindDataMismatch`
   (append-only, string-mapped like the eighteen today); format 1 keeps its
   Mac-only fields required; `read_enrolled` unchanged in shape (sorted by
-  file name, one file per factor).
+  file name, one file per factor) and, for a format-2 file, re-deriving
+  serial, firmware and policy from the DER on every read and refusing a
+  disagreement (decision 18).
 - `approval/runner.rs`: `Helpers { by_kind }` + `resolve_helpers()`
   (macOS: both kinds → `proxenos-approval`; Linux: `yubikey_piv` →
   `proxenos-factor`; else none), the same per-process protocol, the same
@@ -508,7 +584,9 @@ Windows later): `sign <factor_file>`; `enroll <dir> [--replace]
 [--attestation <der>]`. An APDU module of SELECT (PIV AID), VERIFY,
 GENERAL AUTHENTICATE, GET DATA (the slot certificate), GET METADATA (F7),
 ATTEST (F9) and the serial (GET SERIAL, `f8`), tested by replaying recorded
-exchanges; the `yubikey` crate is not used (§Alternatives). Readiness order
+exchanges; the `yubikey` crate is not used (§Alternatives). `enroll` decodes
+the attestation with decision 18's function and cross-checks it against GET
+METADATA / GET SERIAL (`BadToken` on a disagreement). Readiness order
 before `ready`: pcscd reachable (`smartcard_unavailable`) → the enrolled
 serial present (`token_absent`) → not exclusively held by another process
 (`token_busy`: scdaemon, yubikey-agent) → the PIV applet selects
@@ -519,12 +597,15 @@ session for the uid, `Remote=no`, and the display socket connects:
 `LockedHint=yes` → `session_locked`; no such session or no socket →
 `pin_required`) → a prompt program
 resolves (`pin_required`); then `ready`; then the request;
-then VERIFY (`pin_wrong`) and the sign loop until a signature, the deadline
-or the kill. No `unsafe` (the allow-list stays the four crates).
+then ONE VERIFY (a wrong PIN ends the ask `pin_wrong`, no re-prompt —
+Q15) and the sign loop until a signature, the deadline or the kill. No
+`unsafe` (the allow-list stays the four crates).
 
 **Swift, `macos/proxenos-approval/main.swift`:** `sign <file>` (the kind
 from the file's `format`) and `enroll --kind yubikey_piv <dir> [--replace]
---attestation <der>`: `SecItemCopyMatching` with `kSecAttrTokenID` for the slot's key,
+--attestation <der> --serial <n>` (the DER, the keychain-read public key and
+the serial are written; no X.509 parsing and no raw APDU in Swift —
+decision 18): `SecItemCopyMatching` with `kSecAttrTokenID` for the slot's key,
 `SecKeyCreateSignature` (the system PIN dialog); the Swift enrollment
 reader gains format 2 (today's `readEnrollment`, `main.swift:198-202`,
 requires `blob_hex` and `domain_state_hash_hex` and finishes
@@ -571,8 +652,12 @@ without systemd-logind (a container, a non-systemd distribution) reads as
 "no graphical session" and refuses `pin_required` before `ready`, nothing
 spent — the box contract for a Linux YubiKey seat is "systemd-logind
 present", stated in the runbook. `pcsc` and `pcsc-sys` (MIT), absent from
-`Cargo.lock` today. `zeroize` is a workspace dep already (`Cargo.toml:213`);
-`rpassword` is NOT needed (it served the rejected `unlock` session).
+`Cargo.lock` today. `x509-parser` (0.18) / `der` are in the lock already
+(transitive via `rcgen` and `tokio-rustls-acme`) but not in
+`[workspace.dependencies]`: decision 18 gives `proxenos-grants` a direct
+edge — FLAGGED, no new crate in the lock. `zeroize` is a workspace dep
+already (`Cargo.toml:213`); `rpassword` is NOT needed (it served the
+rejected `unlock` session).
 
 **Config:** ONE new key, `[approval].prefer_factor = "<kind>"` (decision
 16): optional string, exact kind name, startup-refused when unknown,
@@ -618,7 +703,7 @@ moves (the Windows lane is the only instrument for a `cfg(unix)` leak from
 | Milestone | Scope | Size | Gates |
 |---|---|---|---|
 | **7.0 the spike** | `spikes/piv-approval/` (Rust + shell, throwaway): G1–G11 on mac-dev + odin-dev, the operator present with the two keys; GO / NO-GO | S–M (OP) | `M7.0.jsonl` (clauses 1 + 2); dated amendments here |
-| **7.1 vocabulary, INERT** | The appends + the flipped pins; format-2 parse and rejections; `Helpers` by kind with `yubikey_piv` resolving to nothing yet; the phone copy + marker + proto comments in ONE PR (after T3) | S–M | P7-1…P7-5; `M7.1.jsonl` (clause 3) |
+| **7.1 vocabulary, INERT** | The appends + the flipped pins; format-2 parse and rejections + the attestation decode and the read-time re-derivation (decision 18); `Helpers` by kind with `yubikey_piv` resolving to nothing yet; the phone copy + marker + proto comments in ONE PR (after T3) | S–M | P7-1…P7-5; `M7.1.jsonl` (clause 3) |
 | **7.2a helper core + prompts** | The crate, the APDU module, `sign`, `enroll`, the deps flagged + `cargo deny`, the CI image; askpass/pinentry discovery, the live-session check and the no-prompt refusal (the real enroll + sign need a PIN through the shipped path, so the prompt is 7.2a's); starts only with G3 passed (else the Linux shape returns to the operator); closes only with G10 passed (else P7-13 + P7-10 wait) | L | P7-6…P7-11, P7-13; `M7.2a.jsonl` (clause 1: the real enroll + sign on odin-dev through askpass) |
 | **7.2b banner, Mac mode, packaging** | the `notify-send` banner; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux side proceeds); the Linux bundle + selfhost shipping; the Linux banner's clause-1 evidence waits on G10 | M | P7-12, P7-14, P7-15; `M7.2b.jsonl` |
 | **7.3 live (DARK until the review)** | kind → helper in the ask; `log_startup` on `unix`; `[approval].prefer_factor`; the ordered fallback inside one deadline / one permit; fake-helper tests for two kinds and both orderings | M | P7-16…P7-19; `M7.3.jsonl` (clause 3) |
@@ -708,14 +793,19 @@ either way.
   it; is `com.apple.security.smartcard` needed). PASS = in one process,
   while a CryptoTokenKit key for slot 9c is held, a shared-mode PC/SC
   connect + SELECT PIV + GET SERIAL succeeds (the card is released) → raw
-  APDUs beside CryptoTokenKit are allowed (Q1-b's condition); else the
-  `ykman` attestation input stays and the Mac helper never opens the card
-  raw. Decides Mac enroll's shape (decision 3's attestation input).
+  APDUs beside CryptoTokenKit are allowed (Q1-b's condition, and the Mac
+  helper adds Linux's GET METADATA / GET SERIAL cross-check, decision 18);
+  else the `ykman` attestation input stays, the Mac helper never opens the
+  card raw, and the cross-check is Linux-only. Decides Mac enroll's shape
+  (decision 3's attestation input).
 - **G5 — attestation + metadata on the operator's firmware.** GET METADATA
   reads the policies and public key; F9 attests a generated key and is
   absent for an imported one (the import arm writes a slot, so it runs on
-  39070350 only); the serial reads. Decides format 2's required fields and
-  the firmware floor (NO-GO on failure).
+  39070350 only); the serial reads; the three attestation extensions
+  (serial, firmware, PIN + touch policy) decode on fw 5.7.1 and 5.8.0 and
+  agree with GET METADATA / GET SERIAL (decision 18; a disagreement on a
+  genuine key is a G5 failure). Decides format 2's required fields and the
+  firmware floor (NO-GO on failure).
 - **G6 — two keys at one seat, one key at two seats.** File-name order
   within the kind; the row names the one that answered `ready`; the first
   key absent → the second answers, nothing spent. The second key at odin
@@ -807,7 +897,10 @@ with one exception: P7-13 moved to 7.2a on 2026-10-12 and keeps its number.
 - **P7-2 Format 2.** The parse reads `format` FIRST, then the per-format
   struct (`deny_unknown_fields` on each), the kind-named object,
   `BadToken` and `KindDataMismatch`, format 1's Mac-only fields still
-  required; a format-2 file with a format-1 blob rejects `Malformed` (the
+  required; the attestation decode (decision 18) re-derives serial,
+  firmware and policy from the DER on every read and refuses a file whose
+  fields, name or policy disagree (a forged-extension arm per value, over
+  recorded G5 vectors); a format-2 file with a format-1 blob rejects `Malformed` (the
   V2 struct is `deny_unknown_fields` and `blob_hex` is unknown to it — so
   the flipped pin's "V1 body with `format: 2`" row,
   `enrollment_tests.rs:218-222`, `UnknownFormat` today, expects
@@ -835,11 +928,12 @@ with one exception: P7-13 moved to 7.2a on 2026-10-12 and keeps its number.
   and the live-session check 7 is P7-13's, both 7.2a items since
   2026-10-12 — a G10 re-ruling lands on P7-13, and on P7-12's banner
   evidence, nowhere else), `ready`, the
-  request + sheet on stdin, VERIFY, the
-  sign loop, DER → low-S r‖s, `ok <128 hex>`; every exit one line. Tests
+  request + sheet on stdin, ONE VERIFY (a wrong PIN ends the ask
+  `pin_wrong`, no re-prompt — Q15), the sign loop, DER → low-S r‖s, `ok <128 hex>`; every exit one line. Tests
   replay recorded APDU exchanges for each failure.
 - **P7-8 `enroll`.** The refusals (firmware, imported key, policy, duplicate
-  slot), the attestation read, the one proving signature, the 0600 write
+  slot), the attestation read and its cross-check against GET METADATA /
+  GET SERIAL (decision 18), the one proving signature, the 0600 write
   with the name derived from serial + slot.
 - **P7-9 The APDU module.** SELECT, VERIFY, GENERAL AUTHENTICATE, GET DATA,
   GET METADATA, ATTEST, serial; pure functions over bytes; recorded
@@ -881,8 +975,10 @@ real enroll + sign need a PIN through the shipped path)
 - **P7-14 The Mac mode.** The Swift format-2 reader (kind-named object,
   no `blob_hex`); `sign` on a format-2 file and `enroll --kind
   yubikey_piv` through CryptoTokenKit; low-S with a high-S vector arm; the banner per G9; one
-  binary, both kinds; the `ykman`-vs-`TKSmartCard` attestation choice
-  (Q1-b) is this item's.
+  binary, both kinds; `enroll` takes `--serial`, writes the DER and the
+  keychain-read public key and parses no X.509 (decision 18); the
+  `ykman`-vs-`TKSmartCard` attestation choice (Q1-b) and, on a G4 pass,
+  the GET METADATA / GET SERIAL cross-check are this item's.
 - **P7-15 Packaging.** The Linux bundle and selfhost ship `proxenos-factor`;
   the DMG is byte-identical in its file list; `scripts/check-approval-helper-macos.sh`
   still passes.
@@ -958,7 +1054,7 @@ field, second key, migration or repair path).
 | The PIN prompt's text | The sheet line (Linux desktop) or Apple's own text (macOS); never the PIN | the helper → the prompt program / ctkd | Not stored | The prompt's life |
 | The PIN | Digits | the human → the prompt program → the helper's RAM (`Zeroizing`) → VERIFY on the card (Linux); the human → ctkd → the token (macOS) | NEVER proxd, NEVER disk, NEVER the socket; macOS: ctkd's cache per G9 | Linux desktop: the ask's life; macOS: per G9 (operation or insertion); headless: no PIN is ever entered (`pin_required` before `ready`) |
 | Factor signature | P-256 r‖s over the request | the token → the helper → proxd | RAM | Discarded after verification |
-| Enrollment file (format 2) | format, kind, policy, SEC1 public key, created_at; serial, slot, firmware, attestation DER, issuer DER | `enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/yubikey_piv-<serial>-9c.json`, 0600 | Until removal or `--replace` |
+| Enrollment file (format 2) | format, kind, policy, SEC1 public key, created_at; serial, slot, firmware, attestation DER, issuer DER (serial, firmware and policy re-derived from the DER on every read, decision 18) | `enroll` → disk → proxd (read) and the helper (read) | `<state_dir>/approval/factors/yubikey_piv-<serial>-9c.json`, 0600 | Until removal or `--replace` |
 | Approval rows | Unchanged fields; new STRING values: `factor_kind = yubikey_piv`, `factor_policy = pin_touch`, the six `factor_failure` values; the key fingerprint. The serial NEVER reaches a row (Q11) | proxd → the seat's audit chain | `audit_entries` | Permanent |
 | pcscd's own logs (H) | pcscd / polkit journal lines naming the reader and the requesting uid, per the distribution's config | pcscd → the system journal | The journal | The journal's retention, outside Proxenos; the runbook names it |
 | Helper stderr | Nothing (the protocol goes to stdout; stderr discarded) | — | — | None |
@@ -981,7 +1077,7 @@ factor key.
 | Factor key: invalidation | `--replace`, the file removed, the token lost, the slot regenerated (the metadata's public key then differs → `key_invalidated`) | — | — |
 | The PIN | Human memory; the OS smart-card stack (macOS ctkd) or the prompt program's process (Linux desktop) | Plaintext in RAM for the stated retention; `Zeroizing` in our processes | The human and the token's verifier; never proxd, never disk |
 | PUK and the management key | The operator, outside Proxenos (factory defaults on both keys as of 2026-10-12; the runbook's pre-enroll step changes the PIN and the PUK, and says why the management key may stay default: whoever holds it can only regenerate the slot, which `key_invalidated` already covers) | — | The operator only; a blocked PIN is recovered with the PUK outside Proxenos (the runbook says how, never the helper) |
-| Attestation leaf + issuer | The enrollment file | Public DER | Anyone with the file; its chain is NOT verified daemon-side (deferred) |
+| Attestation leaf + issuer | The enrollment file | Public DER | Anyone with the file; its extensions are decoded and checked by the daemon on every read (decision 18); its chain is NOT verified daemon-side (deferred) |
 | Factor public key | The enrollment file; the rows carry its fingerprint | Public | Anyone |
 | Nonce and signature | proxd RAM | Ephemeral | The daemon process |
 
@@ -1059,7 +1155,9 @@ at the session's close.
   helpers are resolved by kind beside proxd, never from `PATH`, the
   environment or a flag; every factor is user-verified at ENDPOINT scope
   (a YubiKey PIN + touch at the seat, Touch ID at the seat); format 1 is
-  Mac-only and format 2 is every other kind; the four factor value sets'
+  Mac-only and format 2 is every other kind, whose serial, firmware and
+  policy the daemon re-derives from its attestation on every read; the
+  four factor value sets'
   new values; the `unsafe` allow-list is unchanged (`proxenos-factor` has
   none).
 - **§The daemon launch-defaults config file**, the `[approval]` entry of
@@ -1172,6 +1270,19 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
 - **Q14 — one token, many seats** (the operator's point: the YubiKey is
   the one factor that travels). Ruled: stated as decision 17 with the
   generate-once rule; still endpoint scope.
+- **Q15 — wrong-PIN retries per ask** (the design review's round 1,
+  2026-10-12). Ruled (a): ONE VERIFY per ask on Linux — a wrong PIN ends
+  the ask `pin_wrong`, spent, no re-prompt (decision 6; P7-7; L1's arm).
+  Alternative: re-prompt to the retry limit inside the ask (Touch ID's
+  `not_matched` shape) — forgiving, but one ask could block the PIN.
+- **Q16 — where the Mac enroll reads serial, firmware and the policy**
+  (the design review's round 1, 2026-10-12). Ruled: the attestation
+  certificate's Yubico extensions, decoded by ONE Rust function the
+  daemon runs on every read, the Linux helper cross-checks against the
+  APDUs, and Swift never parses (decision 18, with the operator's
+  code-isolation ask: the `mesh-cert-ffi` pattern named as the option).
+  Alternative: GET METADATA on the Mac too — the whole Mac enroll becomes
+  G4-conditional.
 
 ## Risks
 
@@ -1204,6 +1315,11 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   waits on hardware; the destructive arms name 39070350 and no other.
 - **A `cfg(unix)` leak** from the widened module gates: the Windows lane
   is the instrument; `gate.sh win` locally before every push.
+- **An attestation-read policy on macOS** (decision 18's trust note).
+  Until the chain is verified, a Mac row's `factor_policy` rests on the
+  attestation DER the operator passed in; bounded by the daemon-uid
+  requirement (no new authority); Linux cross-checks the token; a G4 pass
+  lets the Mac do the same.
 - **Rollback.** Every append is inert without a helper beside proxd; a
   seat rolls back by removing `proxenos-factor` (Linux) or the format-2
   file; a `0.29.0` daemon refuses format 2 and keeps Touch ID. A
@@ -1217,7 +1333,8 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
 - **Fleet scope**: `phone_signed` registration; PIN + touch at fleet scope;
   re-presenting peer-bound records (phase-6 §Additivity's second
   consequence); the tenant's `prompt_unavailable` becoming askable.
-- **Attestation-chain verification** daemon-side (Yubico's root pinned).
+- **Attestation-chain verification** daemon-side (Yubico's root pinned) —
+  lands in decision 18's one function, so the daemon gets it on every read.
 - **Windows**: the Smart Card KSP factor and G11 (the successor phase after
   gortyn/phase-8); Windows Hello only if H0 finds P-256 r‖s.
 - **`future/0097`** (needs the `Publish` source); **`0168`**; **`0171`**.
@@ -1228,19 +1345,21 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
 ## Size and sessions
 
 Re-derived from phase-6's measured over-run (2–3× the bottom-up estimate;
-tests at ~3:1). Bottom-up: 7.1 ~250–400 prod / ~500–800 test; 7.2a
+tests at ~3:1). Bottom-up: 7.1 ~350–550 prod / ~700–1,100 test (decision
+18's decode function and its read-time check, ~100–150 / ~200–300, added
+2026-10-12); 7.2a
 ~620–1,000 / ~1,500–2,500 (the APDU module and its replays; the prompt
 discovery and the live-session check with its ten-reading matrix, moved
 from 7.2b); 7.2b ~80–150 / ~150–250 (+ Swift ~150–250; the `unlock`
 session's ~150/~350 removed by the Q10 ruling); 7.3 ~250–400 / ~1,000–1,600 (`prefer_factor`'s ~50/~100 included);
-review fixes ~13 %. Bottom-up sum: Rust ~1.2–1.95k production,
-~3.15–5.15k test.
+review fixes ~13 %. Bottom-up sum: Rust ~1.3–2.1k production,
+~3.35–5.45k test.
 **The figure this PRD carries applies the multiplier phase-6 carried for
 itself (`phase-6-touch-approval.md:5010-5012`, "phase-5's over-run
 applied": ~1.5–1.7× its bottom-up for production, ~2.3–2.7× for tests —
 ASSUMED to hold here until the 7.0 close measures the APDU module) and
 the ~13 % review share (`phase-6-touch-approval.md:5008`, #414): Rust
-~2.0–3.7k production and ~8–16k test, Swift ~250–450, scripts/CI
+~2.2–4.0k production and ~9–17k test, Swift ~250–450, scripts/CI
 ~100–200, docs ~800–1,200; ~8–9 sessions in 6 waves** (§Session plan; the
 session count comes from the
 milestone cuts, not from the line figure), plus the operator's hardware
@@ -1303,6 +1422,26 @@ nothing. By lens:
 The G-gates, each: G1 ✓ · G2 calibration (F7) · G3 criterion F9, hold ✓ ·
 G4 criterion F9 · G5 ✓ (+ F8) · G6 ✓ · G7 ✓ · G8 ✓ · G9 ✓ (+ F2) · G10 ✓ ·
 G11 ✓.
+
+### The operator's rulings — 2026-10-12 (round 1, in session)
+
+Each put in prose first — options, pros and cons, impacts, one-way-door
+nature — then ruled one at a time.
+
+1. **The plan and the twelve patches — RULED: as written**, F5 kept (no
+   `--kind` on `sign`; the operator was offered the veto).
+2. **Q15 — RULED: (a), ONE VERIFY per ask** (the recommendation). Where it
+   landed: decision 6 (dated), §The normative surface's readiness
+   paragraph, P7-7, decision 12's L1 wrong-PIN arm, §Rulings.
+3. **Q16 — RULED: the proposal plus the code isolation** (the operator's
+   question: can the trust-critical part be excised and locked down like
+   the iOS app's Rust FFI; the review session answered with decision 18's
+   one function, daemon-checked on every read, the `mesh-cert-ffi` pattern
+   as the named FFI option, and the trust note). Where it landed: decisions
+   2, 3 and 18 (new), §The normative surface (grants, `enrollment.rs`, the
+   crate, Swift, the FLAG paragraph), G4 and G5, the 7.1 row, P7-2, P7-8,
+   P7-14, the data inventory, the custody table, §Deferred, §Risks, the
+   invariants delta, §Rulings, §Size.
 
 ## References
 
