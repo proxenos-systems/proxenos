@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>T4 system set — D1 ledes · D2 icons + logo · D3 tokens + dark · D4 vocabulary</title>
+<!-- app/src/app.css inlined at e0aaeea6 -->
+<style>
+/* SPDX-License-Identifier: AGPL-3.0-only
+   Copyright 2026 Proxenos Systems PBC */
+
+:root {
+  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. */
+  --brand: #007ba7;
+  --brand-dim: #4a7c91;
+  --bg: #ffffff;
+  --bg-sidebar: #f4f6f8;
+  --fg: #1c2730;
+  --fg-muted: #5d6b76;
+  --border: #dde3e8;
+  --ok: #2e7d32;
+  --warn: #9a6700;
+  --err: #b3261e;
+
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  /* The webview IS the window chrome; never scroll the shell itself. */
+  overflow: hidden;
+}
+
+#app {
+  height: 100vh;
+}
+
+/* ---- Shared pane primitives (used by every pane component; pane
+   layout stays component-scoped). ---- */
+
+.pane h1 {
+  font-size: 19px;
+  margin: 0 0 16px;
+}
+
+.pane h2 {
+  font-size: 15px;
+  margin: 26px 0 10px;
+}
+
+.btn {
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+table.data {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 5px 14px 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+table.data th {
+  color: var(--fg-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+/* Status badges: the class name carries the append-only wire
+   discriminant; unknown discriminants fall back to the neutral base
+   (forward-compatible by construction). */
+.badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.reachable,
+.badge.resident {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.unreachable {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.badge.evictable {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.paged_out {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.not_served {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.decided {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.no_eligible {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Mesh peer presence (byzantion/6.2): `gone` deliberately stays the
+   neutral base — a powered-off peer is an ordinary state; the Reason
+   column carries the story. */
+.badge.up {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.degraded {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+/* Grant plane (gortyn/1.1). `off` and the four grant classes stay the
+   neutral base: a disarmed plane is the DEFAULT posture, not a warning,
+   and a class name is an identity rather than a status. An unknown
+   posture or class therefore renders exactly like a known-but-neutral
+   one, which is the intended fallback for an append-only vocabulary. */
+.badge.audit {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.on {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+/* A grant record's window, and the states that make one inert. */
+.badge.in_window {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.scheduled {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.expired,
+.badge.stale {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+/* Faults, in ascending order of "someone must look at this": a binding
+   this build cannot read, one that will never be honoured, and one the
+   response contradicted itself about. */
+.badge.unsupported,
+.badge.no_codec,
+.badge.hil {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.badge.over-ceiling,
+.badge.malformed,
+.badge.inconsistent,
+.badge.impossible {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px;
+}
+
+.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--fg-muted);
+}
+
+.error {
+  color: var(--err);
+  max-width: 640px;
+}
+
+</style>
+<!-- mockup scaffolding (mock.css) -->
+<style>
+/* Mockup scaffolding: the pane primitives the real panes define
+   component-scoped (copied shapes, not the code) + a DRAFT dark token set
+   (D3, ruled; production follows the OS). app.css is the real file, linked unchanged. */
+:root { --brand: #006d94; --ok: #286e2c; --warn: #8a5c00; }
+.dark {
+  --brand: #3aa3cc; --brand-dim: #6f9fb3; --bg: #121a20; --bg-sidebar: #1a242c;
+  --fg: #e6ecf0; --fg-muted: #9aa8b3; --border: #2b3842;
+  --ok: #6fcf7a; --warn: #e0b25a; --err: #ef7a74;
+  color: var(--fg); background: var(--bg);
+}
+body { overflow: auto !important; background: var(--bg); color: var(--fg); }
+.page { padding: 20px 28px; max-width: 1400px; }
+.toolbar { position: sticky; top: 0; z-index: 50; display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.toolbar .tag { font-size: 12px; color: var(--fg-muted); }
+section.item { margin: 0 0 40px; }
+section.item > h2 { font-size: 17px; margin: 0 0 4px; }
+section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 22px; align-items: start; }
+.col { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.col > .label { padding: 6px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg-muted); }
+.col > .label.rec { color: var(--ok); }
+.col > .frame { padding: 16px 18px; background: var(--bg); }
+.col > .notes { padding: 10px 14px 12px; border-top: 1px dashed var(--border); font-size: 12.5px; color: var(--fg-muted); }
+.notes b { color: var(--fg); }
+.notes ul { margin: 4px 0 0; padding-left: 18px; }
+/* pane primitives */
+.pane h1 { font-size: 19px; margin: 0 0 12px; }
+.pane h2 { font-size: 15px; margin: 18px 0 8px; }
+.hint { color: var(--fg-muted); max-width: 640px; margin: 0 0 12px; }
+.hint.tight { margin: 0 0 8px; font-size: 13px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 12px; }
+.facts dt { color: var(--fg-muted); font-size: 12px; font-weight: 600; }
+.facts dd { margin: 0; }
+.note { color: var(--fg-muted); font-size: 13px; }
+.warn { color: var(--warn); }
+.ok-line { color: var(--ok); }
+.editor { border: 1px solid var(--border); border-radius: 10px; padding: 16px 20px; background: var(--bg); }
+.editor h3 { margin: 0 0 10px; font-size: 15px; }
+.editor h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); }
+.editor label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fg-muted); }
+.editor input, .editor select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.row-line { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.grow { flex: 1; }
+.btn.small { padding: 3px 10px; font-size: 12px; }
+.btn.danger { border-color: var(--err); color: var(--err); }
+.actions { flex-wrap: wrap; margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
+.save-note { font-size: 12px; color: var(--fg-muted); margin-left: auto; text-align: right; max-width: 300px; }
+.optional { color: var(--fg-muted); font-weight: 400; }
+.mount-pick { display:flex; flex-direction:column; gap:4px; margin: 8px 0; }
+.mount-label { font-size: 12px; font-weight: 600; }
+.pick-row { display:flex; gap: 8px; align-items:center; }
+.picked { flex: 1; padding: 4px 8px; border: 1px dashed var(--border); border-radius: 6px; font-size: 12px; }
+.term { font-family: ui-monospace, Menlo, monospace; font-size: 12px; background: #1c2730; color: #e6ecf0; padding: 10px 12px; border-radius: 6px; white-space: pre; overflow: auto; margin: 10px 0 0; }
+.badge.staged { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.pending { background: rgba(154,103,0,.12); color: var(--warn); }
+.badge.verified { background: rgba(46,125,50,.12); color: var(--ok); }
+.badge.none { opacity: .7; }
+.words { font-family: ui-monospace, Menlo, monospace; font-size: 13px; letter-spacing: .02em; }
+.fp { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--fg-muted); }
+.key-row td { vertical-align: top; }
+.key-row.uncovered { color: var(--fg-muted); }
+.symb { vertical-align: middle; margin-right: 6px; }
+.staged-slot { display:flex; gap: 10px; align-items:center; margin: 10px 0; min-height: 28px; }
+table.data td, table.data th { font-size: 13px; }
+.relays td:first-child { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+.new { outline: 2px dashed var(--brand); outline-offset: 3px; border-radius: 4px; }
+.legend { font-size: 11.5px; color: var(--fg-muted); margin-top: 4px; }
+.legend .new { padding: 0 4px; }
+
+/* Preview reflow: do not clip a valid ruled control at narrower widths. */
+.col, .frame, .pane, .facts dd { min-width: 0; }
+.facts dd, .words, .fp, .mono { overflow-wrap: anywhere; }
+.editor input, .editor select { box-sizing: border-box; min-width: 0; max-width: 100%; }
+.info { display: inline-flex; align-items: center; color: var(--fg-muted); cursor: help; }
+.info svg { width: 14px; height: 14px; }
+.dark .badge.on, .dark .badge.in_window, .dark .badge.up, .dark .badge.verified, .dark .badge.inuse { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.dark .badge.staged, .dark .badge.pending, .dark .badge.pend, .dark .chip.outside { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.dark .badge.audit { background: color-mix(in srgb, var(--brand) 18%, transparent); }
+@media (max-width: 700px) { .page { padding: 16px; } .grid2 { grid-template-columns: 1fr; } .facts { grid-template-columns: 1fr; } }
+
+.editor label.check { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; }
+
+</style>
+<style>
+  .pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 10; max-width: 560px; padding: 10px 14px; font-size: 13px; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+  .lede-wrap { position: relative; display: flex; gap: 10px; align-items: baseline; margin: 0 0 14px; }
+  .lede { margin: 0; color: var(--fg-muted); }
+  .learn { background: none; border: none; color: var(--brand); font: inherit; font-size: 13px; cursor: pointer; padding: 0; text-decoration: underline dotted; }
+  .sheet { border-left: 1px solid var(--border); padding: 14px 18px; background: var(--bg-sidebar); font-size: 13px; max-width: 320px; }
+  .sheet h4 { margin: 0 0 8px; font-size: 13px; }
+  .two { display: grid; grid-template-columns: 1fr 320px; gap: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .two .pane { padding: 16px 18px; }
+  table.spec { border-collapse: collapse; width: 100%; font-size: 13px; }
+  table.spec th, table.spec td { text-align: left; vertical-align: top; padding: 5px 10px 5px 0; border-bottom: 1px solid var(--border); }
+  table.spec th { color: var(--fg-muted); font-size: 12px; }
+  .sidebar-mock { width: 190px; background: var(--bg-sidebar); padding: 14px 10px; border-radius: 8px; display: flex; flex-direction: column; gap: 2px; }
+  .masthead { display: flex; align-items: center; gap: 8px; padding: 4px 8px 12px; font-weight: 600; }
+  .nav-item { display: flex; align-items: center; gap: 9px; text-align: left; padding: 6px 10px; border: none; border-radius: 6px; background: transparent; color: var(--fg-muted); font: inherit; cursor: pointer; }
+  .nav-item.active { background: rgba(0,123,167,.12); color: var(--brand); font-weight: 600; }
+  .nav-item svg { width: 16px; height: 16px; flex: none; }
+  .conn-dot { margin-top: 10px; padding: 4px 10px; font-size: 12px; color: var(--fg-muted); display:flex; align-items:center; gap:7px; }
+  .conn-dot i { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-muted); display:inline-block; }
+  .conn-dot.up i { background: var(--ok); }
+  .logos { display: flex; gap: 28px; align-items: flex-end; flex-wrap: wrap; }
+  .logos figure { margin: 0; text-align: center; font-size: 12px; color: var(--fg-muted); }
+  .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+  .sw { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+  .sw i { width: 18px; height: 18px; border-radius: 4px; border: 1px solid var(--border); display: inline-block; }
+  .theme-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .theme-pair > div { padding: 14px 16px; border-radius: 8px; border: 1px solid var(--border); }
+  .glyph { display: inline-flex; align-items: center; gap: 6px; margin-right: 18px; font-size: 13px; }
+  .glyph svg { width: 16px; height: 16px; }
+  .kind-col td:first-child { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .strike { text-decoration: line-through; color: var(--fg-muted); }
+</style>
+<script>
+  function setTheme(d){document.documentElement.classList.toggle('dark',d);document.getElementById('tbtn').textContent=d?'Switch to light':'Switch to dark';}
+  addEventListener('DOMContentLoaded',()=>{setTheme(location.search.includes('dark'));});
+</script>
+</head><body><div class="page">
+<div class="toolbar"><strong>T4 system set — D1 · D2 · D3 · D4</strong>
+<button id="tbtn" class="btn small" onclick="setTheme(!document.documentElement.classList.contains('dark'))">Switch to dark</button>
+<span class="tag">Real <code>app.css</code>; the dark tokens follow the ruled D3 direction. Dashed outline = added.</span></div>
+
+<!-- ============================ D1 ============================ -->
+<section class="item" id="d1">
+<h2>D1 · ruled (i) → About sheet, out of flow</h2>
+<p class="q">Today 7 of the 10 shipped panes open with a 30–87-word hint paragraph under the h1. The draft keeps the truthful claims: the paragraph moves into the disclosure, with CX-Q09’s Credentials correction below; the lede is short copy. The ruled right-hand sheet overlays the pane; opening it changes neither the table width nor the content position.</p>
+<div class="cols">
+<div class="col"><div class="label">TODAY — Grants (87 words under the h1)</div><div class="frame"><div class="pane">
+<h1 style="margin-bottom:8px">Grants</h1>
+<p class="hint">A grant set is a bundle of authorizations you sign on your phone and deliver to this machine as a file. This pane reads the installed set back so you can check it before arming enforcement. It is an inventory of what is installed, not a list of what is authorized here: a set signed for the whole fleet carries other machines' grants too, and they are shown exactly as signed. Nothing on this pane changes anything — grants are approved on the signing device, never here.</p>
+<dl class="facts"><dt>Enforcement</dt><dd><span class="badge on">on</span> <span class="muted">— refusals are enforced</span></dd><dt>Seat owner</dt><dd class="mono">u_4f2a…</dd></dl>
+</div></div></div>
+<div class="col"><div class="label rec">DRAFT — (i) opens the right-hand About sheet</div><div class="frame"><div class="pane" style="position:relative;min-height:350px">
+<h1>Grants</h1><div class="lede-wrap"><p class="lede">Installed here, read back exactly as signed on your phone.</p><button id="about-grants-button" class="btn small" aria-label="About Grants" aria-expanded="true" aria-controls="about-grants" onclick="const s=document.getElementById('about-grants');s.hidden=!s.hidden;this.setAttribute('aria-expanded',String(!s.hidden));if(!s.hidden)s.querySelector('button').focus()">ⓘ</button></div>
+<dl class="facts" id="about-anchor"><dt>Enforcement</dt><dd><span class="badge on">on</span></dd><dt>Seat owner</dt><dd class="mono">u_4f2a…</dd></dl>
+<aside id="about-grants" class="sheet" role="dialog" aria-modal="false" aria-labelledby="about-grants-title" onkeydown="if(event.key==='Escape'){this.hidden=true;document.getElementById('about-grants-button').setAttribute('aria-expanded','false');document.getElementById('about-grants-button').focus()}" style="position:absolute;right:0;top:0;bottom:0;width:min(320px,100%);box-sizing:border-box;overflow:auto;box-shadow:-6px 0 18px rgba(0,0,0,.15)"><h4 id="about-grants-title">About Grants</h4>A grant set is a bundle of authorizations you sign on your phone and deliver to this seat as a file. This pane reads the installed set back so you can check it before arming enforcement. It is an inventory of what is installed, not a list of what is authorized here: a set signed for the whole fleet carries other seats' grants too, and they are shown exactly as signed. Nothing on this pane changes anything — grants are approved on the signing device, never here.<br><br><button class="btn small" onclick="this.closest('aside').hidden=true;document.getElementById('about-grants-button').setAttribute('aria-expanded','false');document.getElementById('about-grants-button').focus()">Close</button></aside>
+</div></div><div class="notes">The sheet is out of flow; no reserved right column and no forced margin beneath the lede. The (i) is keyboard-operable with an accessible name; Close/Escape returns focus to it. The long body is retained. CX-Q09 corrects the Credentials lede and About body below; the other pane claims are retained.</div></div>
+</div>
+<h3 style="font-size:14px;margin:18px 0 6px">Draft ledes (claims fixed; words yours). Word counts by <code>wc -w</code>.</h3>
+<table class="spec"><thead><tr><th>Pane</th><th>Today (words)</th><th>Draft lede (words)</th><th>Claims that move into About</th></tr></thead><tbody>
+<tr><td>Setup</td><td>no opening hint (the first hint is mid-page, 30)</td><td>Connect the daemon, register an engine, and you're ready. (9)</td><td>engine management stays in the engine</td></tr>
+<tr><td>Status</td><td>none</td><td>The daemon this app is connected to. (7)</td><td>—</td></tr>
+<tr><td>Sandboxes</td><td>65</td><td>Everything a sandboxed agent gets: folders, hosts, inference, credentials. (10)</td><td>contained, nothing it wasn't given; setup runs at launch; the seeded claude-code routes through the broker</td></tr>
+<tr><td>Pools</td><td>none</td><td>The model pools this seat can route to, and where they run. (12)</td><td>—</td></tr>
+<tr><td>Routing</td><td>72</td><td>Aliases map a requested model name to real pools. (9)</td><td>class floor / exact / any; the scoring preset; hosted pools excluded unless opted in</td></tr>
+<tr><td>Fleet</td><td>48</td><td>A read-only view of this seat's mesh: members, peers, relays. (11)</td><td>this seat's own picture; whether it serves coordination</td></tr>
+<tr><td>Grants</td><td>87</td><td>Installed here, read back exactly as signed on your phone. (10)</td><td>an inventory, not what is authorized here; fleet sets carry other seats' grants; nothing changes here</td></tr>
+<tr><td>Credentials</td><td>65</td><td>Credentials the broker holds and how recipes use them. (9)</td><td>The host credential backend holds enrolled secrets. Brokered inference uses a credential on the host. A recipe that declares environment injection deliberately exposes the selected value to guest processes through the post-handshake control channel, never the OCI spec environment or kernel command line. Select a row to inspect its uses. (CX-Q09: this replaces the absolute guest-secrecy claim.)</td></tr>
+<tr><td>Terminal</td><td>46</td><td>Sessions inside sandboxes. Closing one hangs it up. (8)</td><td>attach from Sandboxes; SIGHUP; no reattach in v1.0</td></tr>
+<tr><td>Settings</td><td>38</td><td>How the app finds the daemon, and what runs at login. (11)</td><td>the socket-path file; leave the default unless a dev build</td></tr>
+</tbody></table>
+</section>
+
+<!-- ============================ D2 ============================ -->
+<section class="item" id="d2">
+<h2>D2 · the icon set + the app logo (ruled 2026-10-12: a plain filled circle, no split, no diamond)</h2>
+<p class="q">Hand-authored 16 px SVGs under <code>app/src/lib/icons/</code>, no dependency, each with an accessible name. Left: today's text-only rail and the symbolon mark. Right: the rail with icons and the ruled circle. Below: the status glyphs that replace ✓ / ⚠ characters.</p>
+<div class="cols">
+<div class="col"><div class="label">TODAY</div><div class="frame"><div class="sidebar-mock">
+<div class="masthead"><svg width="26" height="26" viewBox="-108 -108 216 216" fill="currentColor" aria-label="Proxenos symbolon mark"><path d="M-3 -100 A100 100 0 0 0 -3 100 L-3 100 L-3 82 L-27 58.5 L-3 35 L-3 23 L-26 0 L-3 -23 L-3 -35 L21 -58.5 L-3 -82 L-3 -100 Z"/><path d="M3 -100 A100 100 0 0 1 3 100 L3 100 L3 82 L-21 58.5 L3 35 L3 23 L26 0 L3 -23 L3 -35 L27 -58.5 L3 -82 L3 -100 Z"/></svg> Proxenos</div>
+<button class="nav-item">Setup</button><button class="nav-item">Status</button><button class="nav-item active">Sandbox Recipes</button><button class="nav-item">Pools</button><button class="nav-item">Routing</button><button class="nav-item">Fleet</button><button class="nav-item">Grants</button><button class="nav-item">Credentials</button><button class="nav-item">Terminal</button><button class="nav-item">Settings</button>
+<div class="conn-dot up"><i></i>connected</div></div>
+<p class="note" style="margin-top:10px">Glyphs today: <span class="ok">✓ Connected to proxd</span> · <span class="warn">⚠ wildcard</span> · Manage in oMLX ↗</p>
+</div></div>
+<div class="col"><div class="label rec">DRAFT — ruled nav icons, N1 groups and circle</div><div class="frame"><div class="sidebar-mock new">
+<div class="masthead"><svg width="26" height="26" viewBox="0 0 26 26" aria-label="Proxenos"><circle cx="13" cy="13" r="13" fill="#007BA7"/></svg> Proxenos</div>
+<div class="muted" style="font-size:11px;margin-top:8px">Run</div>
+<button class="nav-item active"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8 L7 10 L11 6"/></svg>Sandboxes</button>
+<button class="nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 7 L7 8.5 L5 10 M8.5 10 H11"/></svg>Terminal</button>
+<div class="muted" style="font-size:11px;margin-top:8px">Models</div>
+<button class="nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4 V12 C3 13 5 14 8 14 C11 14 13 13 13 12 V4"/><path d="M3 8 C3 9 5 10 8 10 C11 10 13 9 13 8"/></svg>Pools</button>
+<button class="nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 8 H7 M7 8 L11 4 H14 M7 8 L11 12 H14"/></svg>Routing</button>
+<div class="muted" style="font-size:11px;margin-top:8px">Fleet</div>
+<button class="nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="8" cy="4" r="2"/><path d="M5.5 10.5 L7 6 M10.5 10.5 L9 6 M6 12 H10"/></svg>Fleet</button>
+<button class="nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2 L13 4 V8 C13 11 11 13 8 14 C5 13 3 11 3 8 V4 Z"/><path d="M6 8 L7.5 9.5 L10.5 6.5"/></svg>Grants</button>
+<button class="nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6" cy="6" r="3.5"/><path d="M8.5 8.5 L14 14 M12 12 L13.5 10.5 M10.5 10.5 L12 9"/></svg>Credentials</button>
+<div class="muted" style="font-size:11px;margin-top:8px">Daemon</div>
+<button class="nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 4 V8 L11 10"/></svg>Status</button>
+<button class="nav-item"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.5"/><path d="M8 1.5 V3.5 M8 12.5 V14.5 M1.5 8 H3.5 M12.5 8 H14.5 M3.4 3.4 L4.8 4.8 M11.2 11.2 L12.6 12.6 M3.4 12.6 L4.8 11.2 M11.2 4.8 L12.6 3.4"/></svg>Settings</button>
+<div class="conn-dot up"><i></i>connected</div></div>
+<p class="note" style="margin-top:10px">Status glyphs (each an <code>&lt;svg role="img" aria-label&gt;</code>): 
+<span class="glyph ok"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8.5 L6.5 12 L13 4.5"/></svg>done</span>
+<span class="glyph warn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2 L14.5 13.5 H1.5 Z"/><path d="M8 6.5 V9.5 M8 11.5 V11.6"/></svg>warning</span>
+<span class="glyph" style="color:var(--err)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4 L12 12 M12 4 L4 12"/></svg>refused</span>
+<span class="glyph" style="color:var(--brand)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M8 7 V11 M8 5 V5.1"/></svg>info</span>
+<span class="glyph"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3 H13 V10 M13 3 L5 11 M3 6 V13 H10"/></svg>opens outside</span></p>
+</div><div class="notes">Pro: the rail scans by shape; the glyphs render identically on every platform (characters do not). Con: 10 + 5 small SVGs to author and keep in one stroke weight; the Critic pane (dev-only) gets none.</div></div>
+</div>
+<div class="logos" style="margin-top:14px">
+<figure><svg width="64" height="64" viewBox="-108 -108 216 216" fill="#007BA7"><path d="M-3 -100 A100 100 0 0 0 -3 100 L-3 100 L-3 82 L-27 58.5 L-3 35 L-3 23 L-26 0 L-3 -23 L-3 -35 L21 -58.5 L-3 -82 L-3 -100 Z"/><path d="M3 -100 A100 100 0 0 1 3 100 L3 100 L3 82 L-21 58.5 L3 35 L3 23 L26 0 L3 -23 L3 -35 L27 -58.5 L3 -82 L3 -100 Z"/></svg><figcaption>today: favicon.svg / icon.png</figcaption></figure>
+<figure><svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="32" fill="#007BA7"/></svg><figcaption>ruled: a plain circle #007BA7</figcaption></figure>
+<figure><svg width="16" height="16" viewBox="0 0 16 16"><circle cx="8" cy="8" r="8" fill="#007BA7"/></svg><figcaption>16 px favicon</figcaption></figure>
+</div>
+</section>
+
+<!-- ============================ D3 ============================ -->
+<section class="item" id="d3">
+<h2>D3 · tokens + the dark scheme (OS-follow, ruled Q9)</h2>
+<p class="q">85 raw literals (25 in app.css, 60 in panes) become tokens, then one <code>@media (prefers-color-scheme: dark)</code> block on <code>:root</code>. The draft dark values are below; the palette direction is ruled; contrast is verified during the build.</p>
+<div class="theme-pair">
+<div><b>Light (today's tokens)</b>
+<div class="swatches"><span class="sw"><i style="background:#007ba7"></i>--brand</span><span class="sw"><i style="background:#ffffff"></i>--bg</span><span class="sw"><i style="background:#f4f6f8"></i>--bg-sidebar</span><span class="sw"><i style="background:#1c2730"></i>--fg</span><span class="sw"><i style="background:#5d6b76"></i>--fg-muted</span><span class="sw"><i style="background:#dde3e8"></i>--border</span><span class="sw"><i style="background:#2e7d32"></i>--ok</span><span class="sw"><i style="background:#9a6700"></i>--warn</span><span class="sw"><i style="background:#b3261e"></i>--err</span></div>
+<span class="badge up">up</span> <span class="badge degraded">degraded</span> <span class="badge unreachable">unreachable</span> <span class="badge">gone</span> <span class="badge on">on</span> <span class="badge audit">audit</span> <span class="badge">off</span> <span class="badge in_window">in window</span> <span class="badge scheduled">scheduled</span> <span class="badge expired">expired</span> <span class="badge hil">human in the loop</span> <span class="badge over-ceiling">over class limit</span>
+<p class="note" style="margin-top:8px">Factor colours (Routing): <span class="sw"><i style="background:#2e7d32"></i>residency</span> <span class="sw"><i style="background:#007ba7"></i>locality</span> <span class="sw"><i style="background:#00796b"></i>network</span> <span class="sw"><i style="background:#9a6700"></i>cost</span> <span class="sw"><i style="background:#7b1fa2"></i>throughput</span> <span class="sw"><i style="background:#455a64"></i>headroom</span> <span class="sw"><i style="background:#c2185b"></i>capability</span></p>
+</div>
+<div class="dark" style="border-color:#2b3842"><b>Dark (DRAFT tokens)</b>
+<div class="swatches"><span class="sw"><i style="background:#3aa3cc"></i>--brand</span><span class="sw"><i style="background:#121a20"></i>--bg</span><span class="sw"><i style="background:#1a242c"></i>--bg-sidebar</span><span class="sw"><i style="background:#e6ecf0"></i>--fg</span><span class="sw"><i style="background:#9aa8b3"></i>--fg-muted</span><span class="sw"><i style="background:#2b3842"></i>--border</span><span class="sw"><i style="background:#6fcf7a"></i>--ok</span><span class="sw"><i style="background:#e0b25a"></i>--warn</span><span class="sw"><i style="background:#ef7a74"></i>--err</span></div>
+<span class="badge up">up</span> <span class="badge degraded">degraded</span> <span class="badge unreachable">unreachable</span> <span class="badge">gone</span> <span class="badge on">on</span> <span class="badge audit">audit</span> <span class="badge">off</span> <span class="badge in_window">in window</span> <span class="badge scheduled">scheduled</span> <span class="badge expired">expired</span> <span class="badge hil">human in the loop</span> <span class="badge over-ceiling">over class limit</span>
+<p class="note" style="margin-top:8px">The badge tints are today's fixed <code>rgba(…, 0.12)</code> of the LIGHT colours: on dark they must become <code>color-mix(in srgb, var(--ok) 18%, transparent)</code> (one token per status) or the badges go muddy. The factor colours get a lifted dark set.</p>
+</div></div>
+<h3 style="font-size:14px;margin:16px 0 6px">The 60 pane literals → tokens</h3>
+<table class="spec"><thead><tr><th>Group</th><th>Count · where</th><th>Token(s)</th></tr></thead><tbody>
+<tr><td>status tints at 0.10–0.12</td><td>14 in app.css + 11 in Fleet/Credentials/Onboarding/Pools</td><td><code>--ok-tint --warn-tint --err-tint --brand-tint</code> (color-mix of the status colour)</td></tr>
+<tr><td>brand hover/active at 0.04–0.18</td><td>App ×2, Routing ×1, Credentials ×2, PoolsMemoryView ×1</td><td><code>--brand-hover --brand-active</code></td></tr>
+<tr><td>dialog backdrop <code>rgba(28,39,48,.35)</code></td><td>5 (Recipes, Fleet, Routing, Credentials, Pools)</td><td><code>--backdrop</code></td></tr>
+<tr><td>Fleet-only extras: orange <code>237,108,2</code> ×2, red <code>198,40,40</code> ×4, grey <code>120,120,120</code></td><td>7 in Fleet (ceremony diff + refusals)</td><td>fold into <code>--warn-tint</code> / <code>--err-tint</code> / neutral; the orange is a second warn — keep the distinct <code>--changed</code> colour for the ceremony diff (ruled).</td></tr>
+<tr><td>Routing factor colours</td><td>7 in Routing</td><td><code>--factor-residency … --factor-capability</code> (light + dark sets)</td></tr>
+<tr><td>memory strip</td><td>7 in PoolsMemoryView</td><td><code>--strip-*</code> three tokens (used, reserved, never-claimed)</td></tr>
+<tr><td>Terminal host <code>#1c2730</code> / <code>#e6edf3</code></td><td>4 in Terminal</td><td><code>--term-bg --term-fg</code>, fixed in both themes</td></tr>
+<tr><td><code>#fff</code> on primary buttons, <code>#b26b00</code> (Grants)</td><td>5</td><td><code>--on-brand</code>; the Grants orange → <code>--warn</code></td></tr>
+</tbody></table>
+</section>
+
+<!-- ============================ D4 ============================ -->
+<section class="item" id="d4">
+<h2>D4 · one tier vocabulary, one machine noun</h2>
+<p class="q">Rule: "virtualized" and "container"; no container-vs-VM framing on macOS and Windows (only the virtualized tier is user-facing there); "seat" for a machine. Remove the Kind column. Only Linux container rows carry the ruled warning glyph; launch copy follows D6's role realization.</p>
+<div class="cols">
+<div class="col"><div class="label">TODAY</div><div class="frame">
+<table class="data kind-col"><thead><tr><th>Recipe</th><th>Sandbox</th><th>Kind</th></tr></thead><tbody>
+<tr><td>claude-code</td><td>a1b2c3d4</td><td>micro-VM</td></tr><tr><td>hermes-fn</td><td>e5f6a7b8</td><td>AVF VM</td></tr><tr><td>pi-probe</td><td>c9d0e1f2</td><td>HCS VM</td></tr><tr><td>claude-code</td><td>09ab87cd</td><td>native_linux</td></tr></tbody></table>
+<p class="hint tight" style="margin-top:10px">This recipe runs in its own micro-VM … leave it empty and it gets VM-private scratch … The harness's own home is always VM-private on this tier … nothing of it lands on this machine.</p>
+</div></div>
+<div class="col"><div class="label rec">DRAFT</div><div class="frame">
+<table class="data kind-col new"><thead><tr><th>Recipe</th><th>Sandbox</th><th></th></tr></thead><tbody>
+<tr><td>claude-code</td><td>a1b2c3d4</td><td><span style="display:inline-block;width:16px"></span></td></tr><tr><td>hermes-fn</td><td>e5f6a7b8</td><td><span style="display:inline-block;width:16px"></span></td></tr><tr><td>pi-probe</td><td>c9d0e1f2</td><td><span style="display:inline-block;width:16px"></span></td></tr><tr><td>claude-code</td><td>09ab87cd</td><td><span class="glyph warn" role="img" aria-label="Runs as a container on this seat: it shares the seat's kernel rather than running virtualized." title="Runs as a container on this seat: it shares the seat's kernel rather than running virtualized."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2 L14.5 13.5 H1.5 Z"/><path d="M8 6.5 V9.5 M8 11.5 V11.6"/></svg></span></td></tr></tbody></table>
+
+<p class="note">RULED 2026-10-13: the Kind column is removed everywhere; on Linux a container sandbox carries a warn glyph in a reserved slot (hover + screen-reader text above); nothing on macOS or Windows.</p>
+</div></div>
+</div>
+<table class="spec" style="margin-top:12px"><thead><tr><th>Today</th><th>Where</th><th>Draft</th></tr></thead><tbody>
+<tr><td>micro-VM · AVF VM · HCS VM</td><td><code>SANDBOX_KIND_LABELS</code> RecipesPane :653-658</td><td>the Kind column goes; a Linux container row gets the warn glyph (ruled)</td></tr>
+<tr><td>VM-private (×4)</td><td>RecipesPane :396, :907-911, :939, :950</td><td>"private to the sandbox" / "starts empty"</td></tr>
+<tr><td>machine (Grants 21 · Recipes 3 · Fleet 2 · Settings 2 · Onboarding 1)</td><td>copy + the Grants table column "Machine"</td><td>seat (the column: "Seat")</td></tr>
+<tr><td>node ("Connect to your node")</td><td>Onboarding :214</td><td>"Connect to the daemon" (it is the daemon, not a seat, being connected to)</td></tr>
+<tr><td>device (Recipes 5, Fleet 4)</td><td>mostly <code>device_uuid</code> / "signing device"</td><td>kept where it names the phone or the uuid; "seat" elsewhere</td></tr>
+<tr><td>peer (Fleet 15)</td><td>the mesh's own term for a non-self member</td><td>kept (a peer is a seat seen from this one — the PRD says so once)</td></tr>
+</tbody></table>
+</section>
+<section class="item" id="status"><h2>Status · connection card (morning ruling)</h2><div class="cols"><div class="col"><div class="label rec">DRAFT — connected, whether onboarding is complete or incomplete</div><div class="frame pane"><h1>Status</h1><div class="lede-wrap"><p class="lede">The daemon this app is connected to.</p><button class="btn small" aria-label="About Status">ⓘ</button></div><div class="card" style="border:1px solid var(--border);border-radius:8px;padding:14px"><h3>Connection</h3><p><span class="badge up">connected</span> proxd 0.29.0</p><div class="actions"><button class="btn">Disconnect</button><button class="btn">Run setup again</button></div></div></div><div class="notes">Run setup again is always a secondary action in this card, not gated on the onboarding flag. While disconnected, the rail has the prominent Setup button. Setup remains a renderable pane even though it is absent from the nav groups.</div></div></div></section>
+</div></body></html>

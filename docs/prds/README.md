@@ -9,7 +9,8 @@ prds/
 ├── README.md            (this file)
 ├── repo-correctness-hardening.md   cross-cutting correctness fixes (not phase-scoped)
 ├── release-readiness/   cross-cutting: the gates to the internal TestFlight beta and the public release
-│   └── README.md        the two gates, the beta ring + Apple-team cutover, the wave plan, hoisted futures
+│   ├── README.md        the two gates, the beta ring + Apple-team cutover, the wave plan, hoisted futures
+│   └── ux.md            the desktop app (T4) + Proxenos Root pass 2 (T3): the UX PRD and its mockups (ux/)
 ├── v1.0/                v1.0 single-machine platform (generation Α — "argos"; label retained)
 │   ├── README.md        v1.0 phase plan + dependency graph
 │   └── phase-N-*.md     per-phase PRDs (lands as each is written)

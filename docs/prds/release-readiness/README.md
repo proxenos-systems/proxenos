@@ -180,8 +180,8 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | Id | Track | Owner document | Gate | Size | Closes or carries |
 |---|---|---|---|---|---|
 | T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run |
-| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); the UX PRD (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0068's phone half, 0062, 0173 |
-| T4 | ux-desktop (the Tauri app) | the UX PRD, written in T4's first session | RELEASE | M × 2 | 0065, 0068's seat half, 0141, 0142, 0213 (the key-centred view); one tier vocabulary |
+| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); [the UX PRD](ux.md) (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0062, 0173 (0068's phone half moved to a later branding pass, ruled 2026-10-12) |
+| T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor |
 | T7 | linux-parity | this PRD, §T7 | RELEASE (batch d); the rest by track | 4 batches | 0086, 0087, 0118, 0181, 0182, 0185, 0187, 0192, 0195; rootless operationalization |
@@ -781,33 +781,36 @@ wording-session pattern). Scope:
 T3 lands before gortyn/phase-7's phone-copy commit and does not touch the
 `FACTOR-COPY-REVIEWED` marker or the allowance row's ruled words.
 
-**Pass 2, after the beta (in the UX PRD):** 0068's ceremony-half symbolon
-beside key-change rows (one derivation, vectors shared with T4), 0062's
+**Pass 2, after the beta (in [the UX PRD](ux.md) §T3 pass 2):** 0062's
 built-in baseline safety copy (a provider decision), 0173's dead-key
-recovery path.
+recovery path. 0068's ceremony-half symbolon moved to a later branding pass
+(the operator's W-C ruling, 2026-10-12): neither pass 2 nor T4 cuts its
+label or vectors.
 
 ## T4 — ux-desktop (the Tauri app)
 
-Its first session writes the UX PRD from this section and the planning
-inventory, with mockups the operator rules. Scope, two builders split by
-pane group:
-- **The system.** One ≤ 12-word lede per pane plus a "learn more"
-  disclosure (12 of 13 panes open with a ≥ 12-word hint paragraph); a small
-  SVG icon set under `app/src/lib/icons/` (there is none today); the 53 raw
-  hex/rgba values → tokens in `app/src/app.css`; a dark scheme; ONE tier
+Its first session writes the UX PRD ([`ux.md`](ux.md), opened 2026-10-12)
+from this section and the planning inventory, with mockups the operator
+rules. Scope, three builders (system → panes ∥ relay, morning ruling of
+2026-10-13; the UX PRD and its final DRAFT frames govern the build):
+- **The system.** One ≤ 12-word lede per pane plus an (i) opening an About
+  sheet; a small
+  SVG icon set under `app/src/lib/icons/` (there is none today); the 85 raw
+  hex/rgba values (25 in `app.css`, 60 in panes; measured 2026-10-12) →
+  tokens in `app/src/app.css`; a dark scheme; ONE tier
   vocabulary, "virtualized" and "container" (`SANDBOX_KIND_LABELS` says
   micro-VM / AVF VM / HCS VM; the Recipes pane says VM-private); one noun for
   a machine ("seat").
-- **The panes.** Grants: the 109-word enforcement string → a three-by-three
-  matrix of enforcement point × posture; check whether the "needs a person —
-  inert" badge misreads a gortyn/6.3 allowance. Recipes: tier chips; the two
-  launch paragraphs → a folder-slot diagram; 0141 and 0142 together. Fleet: 0065
-  display names; 0068's seat-half symbolon (the derivation vectors are cut
-  here); a consumer of `rotation_pending`. Onboarding: a four-step rail.
-  Settings: toggle glyphs (F2 owns the 0071 and 0197 behaviour). Routing: a
-  candidate funnel.
-- 0045 (live relay-selection reload) only if the daemon RPC is cheap;
-  otherwise it stays open.
+- **The panes.** Grants: a five-row, three-posture matrix and a
+  factor-neutral allowance badge. Recipes: one workspace picker and an
+  app-supplied harness home; 0141 and 0142 together. Fleet
+  (panes): 0065 display names; the key-binding words and a consumer of
+  `rotation_pending` (0068's seat-half symbolon moved to a later branding
+  pass, ruled 2026-10-12). Fleet (relay, its own session): the
+  relay-selection workflow (the UX PRD's E). System also owns Onboarding's
+  four-step rail, Settings switches (F2 owns the 0071 and 0197 behaviour)
+  and Routing's candidate funnel.
+- 0045 (live relay-selection reload) stays Open; no daemon change in T4.
 
 ## T5 — factor-xplat → gortyn/phase-7
 
@@ -1425,7 +1428,7 @@ refusal's reason only when its repository says where to look) · via T8:
 0188, 0189, 0190.
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
-0068 (the phone half), 0131, 0173 · T4: 0065, 0068 (the seat half), 0141,
+0131, 0173 (0068 → a later branding pass, ruled 2026-10-12) · T4: 0065, 0141,
 0142, 0213 · T5: 0063 (role 3) · T6: 0082, 0154, and 0090 in the successor · T7:
 0086, 0087,
 0181, 0182, 0185, 0187, 0192, 0195 · T9: 0172, 0183, 0184. 0041 §1 stays
