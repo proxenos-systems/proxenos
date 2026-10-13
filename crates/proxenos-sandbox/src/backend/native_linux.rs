@@ -4210,6 +4210,58 @@ mod tests {
         assert!(terminal_event_kinds(&backend).await.is_empty());
     }
 
+    /// #607 P4 item 9 / future/0238: the native-Linux Unaddressable arm's
+    /// row-write failure says what the row was claimed on — "orphaned
+    /// (nothing addressable, no stop issued)", never "stopped" — logs one
+    /// ERROR, and leaves the row ACTIVE with no terminal event. The fixture's
+    /// entry names pid 1 with no libcontainer state, so the PRODUCTION stop is
+    /// Unprovable on any box (the shape `destroy_completes_host_teardown_when_libcontainer_state_is_gone`
+    /// relies on).
+    ///
+    /// Discrimination: with the `row_write_failed` mapping replaced by the
+    /// bare `?`, the error is the store's own text and no ERROR is logged.
+    #[tokio::test]
+    async fn a_failed_row_write_after_an_unaddressable_destroy_says_orphaned() {
+        let (backend, _tmp, _store, pass, user, session, cap) = teardown_fixture().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let _ = register_live_sandbox(&backend, sandbox_id, user, session, cap).await;
+        crate::test_support::refuse_sandbox_row_updates(backend.store.pool_for_test()).await;
+
+        use tracing::instrument::WithSubscriber as _;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let err = backend
+            .destroy(pass, sandbox_id, "op".into())
+            .with_subscriber(events.clone())
+            .await
+            .expect_err("the row write was refused");
+        let text = err.to_string();
+        assert!(
+            text.contains(
+                "is orphaned (nothing addressable, no stop issued) but its terminal row could \
+                 not be written"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("stopped"), "{text}");
+        let errors: Vec<String> = events
+            .fields_for(tracing::Level::ERROR, &sandbox_id.to_string())
+            .into_iter()
+            .filter_map(|f| f.get("message").cloned())
+            .collect();
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|m| m.contains("terminal row write failed"))
+                .count(),
+            1,
+            "one ERROR: {errors:?}"
+        );
+        assert_eq!(row_reason(&backend, sandbox_id).await, None, "row ACTIVE");
+        assert!(terminal_event_kinds(&backend).await.is_empty());
+    }
+
     /// #607 review: the SIGTERM grace runs only when a SIGTERM was sent. With
     /// the libcontainer state gone nothing is signalled, and an attempt holds
     /// the `ExitGate` — a state-absent sandbox retried at the cap must not

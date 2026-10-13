@@ -1230,8 +1230,8 @@ See also `docs/architecture/sandboxing.md`,
 - **`TerminationReason` inference is observation-based, NOT exit-code-based.** With
   libcontainer's `with_detach(true)`, the init pid is reparented away from the
   daemon, so `waitid(P_PIDFD)` returns `ECHILD`. The supervisor decides reason from
-  {wall-clock-arm-fired, gate.destroy_owns_cleanup, gate.destroy_signalled, cgroup
-  oom_kill counter}; the `Killed { signal: <n> }` branch is reachable ONLY as an
+  {a wall-clock attempt signalled, gate.destroy_owns_cleanup, gate.destroy_signalled,
+  cgroup oom_kill counter}; the `Killed { signal: <n> }` branch is reachable ONLY as an
   observation — the supervisor after a kill `destroy()` issued but could not
   confirm (the `destroy_signalled` hint, OOM still first), or `destroy()` itself
   having observed the init dead or zombie — never as an inference from an exit code.
@@ -1252,14 +1252,16 @@ See also `docs/architecture/sandboxing.md`,
   host teardown, no libcontainer delete; the row stays ACTIVE with its active
   entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
   `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). A
-  terminal-row write that fails AFTER the close claimed the row (an observed
-  stop, or an Unaddressable orphaning) is not Unconfirmed: the host-side state
+  terminal-row write that fails AFTER the close claimed the row (native Linux:
+  an observed stop or an Unaddressable orphaning; Firecracker: an observed VMM
+  death) is not Unconfirmed: the host-side state
   is released, so the error says what the row was claimed on ("stopped", or
   "orphaned … no stop issued", "but its terminal row could not be written";
   one ERROR), the row stays ACTIVE until the next start's reconcile orphans it,
   and a retry cannot close it (`future/0238`; native Linux and Firecracker;
-  pinned by `a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it`
-  and `a_failed_row_write_after_an_observed_vmm_death_says_so`). The
+  pinned by `a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it`,
+  `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned` and
+  `a_failed_row_write_after_an_observed_vmm_death_says_so`). The
   other three backends consult their stop the same way (Windows `shutdown_uvm`,
   macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an error from
   the stop observation claims nothing and leaves the entry, the supervisor and
@@ -1289,32 +1291,38 @@ See also `docs/architecture/sandboxing.md`,
   failed from successful signalling. T15 and both T16 orderings register a real
   egress policy: an unconfirmed destroy retains it, while successful retry or
   supervisor cleanup releases it before an idempotent destroy can mask a leak.
-  **The native-Linux wall-clock arm follows the same rule** (`future/0118`): it
-  SIGTERMs, waits a 5 s grace, then runs `destroy()`'s own stop
-  (`stop_container`: SIGKILL, or the identity-checked `cgroup.kill`, observed
-  within 5 s). Only an observed death records `WallClockExceeded`. An
-  Unconfirmed or Unaddressable attempt records and releases NOTHING (the entry,
-  the egress policy, the cgroup, the state dir and the pidfd observer all stay),
-  logs one WARN (id, pid, attempt, next delay, evidence), releases the gate and
-  retries after 10 s, doubling to a 300 s cap, without limit until a death is
-  observed or `destroy()` claims; each attempt holds the gate for at most 10 s.
-  An exit the pidfd observes after an attempt that issued a signal (a SIGTERM
-  or kill call that ran, even if it errored partway) records `WallClockExceeded`
-  (OOM evidence still first; it outranks the destroy hint, whose own test stays
-  "a kill call returned Ok"); attempts that issued nothing (nothing addressable)
-  leave the reason to the destroy hint or `Graceful`. The SIGTERM's 5 s grace runs only when one was attempted (the
-  libcontainer state loaded). A `destroy()`
-  between attempts owns the row as above and the supervisor's later observation
-  is the silent loser: one terminal writer throughout. Two residuals stay Open in
-  `future/0118`: the pidfd arm treats an `AsyncFd::readable` error as an exit
-  without an observation, and the Windows (`windows_uvm_supervisor_task.rs`) and
-  macOS (`vm_supervisor_task.rs`) wall-clock arms still finalize on an
-  unconfirmed stop. Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active`
+  **The native-Linux wall-clock arm follows the same rule** (`future/0118`): when
+  the libcontainer state loads it calls SIGTERM and waits a 5 s grace (no state:
+  no SIGTERM, no grace), then runs `destroy()`'s own stop (`stop_container`:
+  SIGKILL, or the identity-checked `cgroup.kill`, observed within 5 s). Only an
+  observed death records `WallClockExceeded`. An Unconfirmed or Unaddressable
+  attempt records and releases NOTHING (the entry, the egress policy, the
+  cgroup, the state dir and the pidfd observer all stay), logs one WARN from the
+  loop (id, pid, attempt, next delay, evidence; an Unaddressable stop adds its
+  own "NO kill issued" WARN), releases the gate and retries after 10 s, doubling
+  to a 300 s cap, without limit until a death is observed or `destroy()`
+  claims; each attempt's waits hold the gate for at most 10 s (5 s grace + 5 s
+  kill bound). On an Unaddressable target this is the operator's ruling of
+  2026-10-12 ("Use a) for the orphan case"); a kill through the held pidfd is
+  `future/0239`. An exit the pidfd observes after an attempt that issued a
+  signal (a SIGTERM or kill call that ran, even if it errored partway) records
+  `WallClockExceeded` (precedence: OOM evidence, then the wall-clock signal,
+  then the destroy hint — whose own test stays "the kill call returned Ok");
+  attempts that issued nothing (nothing addressable) leave the reason to the
+  destroy hint or `Graceful`. A `destroy()` between attempts owns the row as
+  above and the supervisor's later observation is the silent loser: one
+  terminal writer throughout. Three residuals stay Open in `future/0118`: the
+  pidfd arm treats an `AsyncFd::readable` error as an exit without an
+  observation, and the Windows (`windows_uvm_supervisor_task.rs`) and macOS
+  (`vm_supervisor_task.rs`) wall-clock arms still finalize on an unconfirmed
+  stop. Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active`
   (kill failed, live init at the bound, nothing addressable, `/proc` unreadable),
   `repeated_wall_clock_attempts_close_the_row_once_on_the_first_observation`,
   `destroy_after_an_unconfirmed_wall_clock_stop_owns_the_row` and
   `a_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row` (both orderings),
   `an_unaddressable_wall_clock_stop_leaves_the_row_to_destroy`,
+  `an_attempt_that_signalled_nothing_leaves_the_exit_to_the_destroy_hint`,
+  `the_wall_clock_grace_waits_only_after_a_sigterm`,
   `the_production_wall_clock_stop_reads_unavailable_proc_as_unconfirmed`,
   `wall_clock_retry_backoff_table`, and the live `wall_clock_terminates`.
   The oom counter is sampled BEFORE the `ExitGate` mutex is awaited

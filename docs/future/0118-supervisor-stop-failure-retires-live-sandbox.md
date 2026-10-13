@@ -64,27 +64,34 @@ explicitly chose this separate note while confirming the destroy-path fixes.
 ## As-built: the native-Linux arm (release-readiness T7a, 2026-10-12)
 
 `supervisor_task::run` is a loop over the pidfd and a wall-clock deadline.
-`handle_wall_clock` SIGTERMs, waits a 5 s grace, then runs `destroy()`'s own
-`stop_container` (SIGKILL, or the identity-checked `cgroup.kill` when the
-state is gone; death observed within 5 s). Only an observed death records
-`WallClockExceeded`. Otherwise (kill failed, init alive at the bound, nothing
-addressable, `/proc` unreadable) nothing is recorded or released: the entry,
-the egress policy, the cgroup, the state dir and the pidfd observer stay. The
-task logs one WARN and retries after 10 s, doubling to a 300 s cap, without
-limit, until a death is observed or `destroy()` claims. Each attempt holds the
-gate for at most 10 s; the SIGTERM grace runs only when a SIGTERM was
-attempted. A pidfd exit after an attempt that issued a signal (a SIGTERM or
-kill call that ran, even if it errored partway) records `WallClockExceeded`
-(OOM first; it outranks the destroy hint, whose own test stays "the kill
-returned Ok"); after attempts that issued nothing, the destroy hint or
-`Graceful` applies (#607 R3, delta D1). A `destroy()`
-between attempts owns the row. No new termination reason, audit kind or wire
-field. On an Unaddressable target (nothing could be signalled) the attempt is
-Unconfirmed too: the operator ruled on 2026-10-12, "Use a) for the orphan
-case", to keep recording nothing, keep the pidfd watch and retry with a WARN,
-instead of `Orphaned`. A kill through the held pidfd is future/0239. Rulings P2/P4 (arbiter, operator `away`) are listed for the operator's
-veto; the Unaddressable choice (record nothing, versus `Orphaned` as
-`destroy()` does) is one of them.
+When the libcontainer state loads, `handle_wall_clock` calls SIGTERM and
+waits a 5 s grace; with no state it sends no SIGTERM and skips the grace.
+Then it runs `destroy()`'s own `stop_container` (SIGKILL, or the
+identity-checked `cgroup.kill` when the state is gone; death observed within
+5 s). Only an observed death records `WallClockExceeded`.
+
+Otherwise nothing is recorded or released: the kill failed, the init is
+alive at the bound, nothing was addressable, or `/proc` is unreadable. The
+entry, the egress policy, the cgroup, the state dir and the pidfd observer
+all stay. The task logs one WARN from the loop; an Unaddressable stop adds
+its own "NO kill issued" WARN. It retries after 10 s, doubling to a 300 s
+cap, with no attempt limit, until a death is observed or `destroy()` claims.
+Each attempt's waits hold the gate for at most 10 s (5 s grace plus the 5 s
+kill bound).
+
+A pidfd exit after an attempt that issued a signal (a SIGTERM or kill call
+that ran, even if it errored partway) records `WallClockExceeded`. The
+precedence is OOM evidence, then the wall-clock signal, then the destroy
+hint, whose own test stays "the kill returned Ok". After attempts that
+issued nothing, the destroy hint or `Graceful` applies (#607 R3, delta D1).
+A `destroy()` between attempts owns the row. No new termination reason,
+audit kind or wire field is added.
+
+On an Unaddressable target (nothing could be signalled) the attempt is
+Unconfirmed too. The operator ruled on 2026-10-12, "Use a) for the orphan
+case": keep recording nothing, keep the pidfd watch and retry with a WARN,
+instead of recording `Orphaned`. A kill through the held pidfd is
+future/0239.
 
 Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active` (four
 evidence shapes), `repeated_wall_clock_attempts_close_the_row_once_on_the_first_observation`,

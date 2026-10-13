@@ -238,9 +238,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Rootless is the default, root the auto-detected fallback (ADR 0008);
   degraded-host warn/ack is a pre-release step.
 - `TerminationReason` is observation-based (`exit_code = -1` the sentinel);
-  `destroy()` and the Linux wall-clock arm close a row only on an observation:
-  unconfirmed, or `/proc` unreadable (NOT death), keeps it ACTIVE (destroy Errs,
-  the arm retries); an unaddressable destroy is `Orphaned`, never `Killed`.
+  `destroy()` and the native-Linux (container) wall-clock arm close a row only
+  on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
+  destroy Errs, the arm retries); unaddressable destroy is `Orphaned`, never `Killed`.
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
   ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
   `kill(pid)`, and never a path merely derived from a possibly-recycled PID.
