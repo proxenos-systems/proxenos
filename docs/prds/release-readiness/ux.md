@@ -120,15 +120,15 @@ the operator beside its cheapest alternative and the cheapest won
    NOT wave 4's: 0068's Trigger line is re-pointed at "a deeper branding
    pass" after the release. ("C: Good with the default - symbolon will be
    introduced later in a deeper branding pass.")
-4. **0141 — option A in the build; B designed here, open.** The Recipes
+4. **0141 — option A+ in T4; B is a separate daemon build.** The Recipes
    pane remembers the last workspace folder per recipe (app-local; never in
    a recipe row, never in `config.toml`). As ruled on 2026-10-12 this was
    both folders; D6 (2026-10-13, "A+") took the harness folder out of the
    dialog, so only the workspace is remembered and the harness home is
    app-supplied (D6). B (a proxd-managed harness home) is designed in
-   §Alternatives with its four decisions left to the operator (placement
-   per platform; delete semantics; per-sandbox exclusivity; the VM-tier
-   bind). ("D: Good
+  §Alternatives and `future/0141`, with placement, retained homes,
+  ownership and adoption ruled on 2026-10-13 (CX-Q01–05). The Linux/Windows
+  `native_vm` harness bind stays deferred to measurement. ("D: Good
    with the default for now as long as it's remembered.")
 5. **0045 — stays Open.** The relay-selection UI is redesigned (§Fleet, E)
    in a way that does not depend on the mechanism: an A′ build later changes
@@ -389,8 +389,12 @@ app behavior checks; 0045's live reload remains deferred.
   and the (i) explains that omission gives a temporary empty workspace,
   whose files are lost when the sandbox ends. **The harness home is not a
   dialog field**: where the declared harness role binds, the app core
-  supplies `~/.proxenos/recipes/<recipe>/harness` — `<recipe>` is the
-  recipe NAME, since ids change on every save (0142). The `recipes/` level
+  supplies `<homes_dir>/<recipe>/harness` — `<recipe>` is the recipe NAME,
+  since ids change on every save (0142). The collection is
+  `~/.proxenos/recipes` on Linux/macOS and
+  `%LOCALAPPDATA%\proxenos-recipes` on Windows (CX-Q01). Resolve the latter
+  through the OS's local app-data location; if unavailable, refuse with a
+  path error rather than fall back to a roaming profile. The `recipes/` level
   separates homes from selfhost's `~/.proxenos/selfhost/{bin,state}` and
   `~/.proxenos/updater.key`; the original direct child layout collided
   with that namespace. This is outside the DEFAULT state/runtime dirs;
@@ -416,22 +420,37 @@ app behavior checks; 0045's live reload remains deferred.
   a missing/stale observation is not a claim of exclusivity. T4 creates
   the payload on first launch and keeps it between launches. It never
   deletes, resets, renames or recursively changes an existing home, or
-  writes control metadata for B to interpret. B's management and the
-  accepted concurrent-use race remain outside T4; the intended adoption
-  is in place, with the client transition still to be specified by B.
+  writes control metadata for B to interpret. The delete confirmation says
+  **The harness home is kept; a recipe with the same name reuses it.**
+  No T4 delete-home checkbox or lifecycle command is added. B's management
+  and the accepted concurrent-use race remain outside T4. B recognizes
+  the conventional explicit path as managed, adopts payloads in place and
+  tests both landing orders; no new T4 RPC (CX-Q05, `future/0141`).
 
   **The path segment is guarded** (arbiter ruling 2, 2026-10-13): recipe
   names are validated only non-empty (`proxenos-recipes/src/types.rs:249-251`)
   and the daemon checks a host path only for `is_absolute()`, so ONE rule
   in the app core both builds the path and refuses to launch a recipe
   whose name is not `[A-Za-z0-9._-]+` or is `.` / `..`, with a plain line
-  naming why (reserved height); the home is created `0700` on Unix; the
-  frontend never constructs the path (the `wildcard_note` precedent).
-  Pin `/`, `.`, `..`, a space, and a safe name's exact path. This lexical
-  guard does not establish symlink containment or unique ownership.
-  The design review's open name/case/root decisions also cover retained
-  homes and portable Windows names; they must be ruled before the builder
-  can claim those properties.
+  naming why (reserved height). CX-Q02 adds a 255-byte limit, no trailing
+  period and no Windows device basename, including one with an extension
+  (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, case-insensitive).
+  Check both registered names and retained home entries case-insensitively
+  on every platform; a differently cased owner is refused, not warned.
+  Exact-name reuse is intentional. Refusals create no home; the explicit
+  CLI override remains available for names without a safe automatic path.
+  Pin the trusted OS home/collection root, then create/open owned children
+  without following symlinks or reparse points. Check directory type and
+  ownership; refuse unsafe existing paths instead of repairing permissions
+  recursively. New Unix payload directories are `0700`; Windows creation
+  uses the account's private local-app-data permissions. Never follow an
+  existing `harness` link. The frontend never constructs the path (the
+  `wildcard_note` precedent). Pin lexical/device/length refusals, retained
+  case collisions, exact-name reuse, symlink/reparse substitution and both
+  platforms' exact paths. This does not promise cross-daemon exclusivity
+  before B. Empty binding-tier picker: **Choose a workspace folder.**
+  B adds an explicit **Use temporary workspace** choice with the ADR 0026
+  amendment; omission alone is not consent to scratch (CX-Q04).
 - **D6, the egress list.** The wildcard badge is a bare warn triangle in
   its reserved slot whose hover and screen-reader text carry the core's
   full `wildcard_note` (one rule, one text, #596). The outside-any-group
@@ -671,15 +690,20 @@ recovery path's wording, whether the subscription page is hidden at BETA.
 - **0068's symbolon seam, label and vectors**: chosen — a later branding
   pass after the release (W-C, 2026-10-12); rejected — cutting them in T4
   by a UX builder, or in wave 4 with T3 pass 2.
-- **0141 B** (a proxd-managed harness home, persistent, per recipe), the
-  operator's 2026-09-24 lean. Not built in T4; designed here for the pass
-  that builds it, with its FOUR decisions open: placement per platform
-  (not under the state or runtime dir, N12; the recommended default is
-  the D6 path, §Warrant); `recipe delete` semantics; per-sandbox
-  exclusivity (a lock at launch, or per-launch copies — the Hermes config
-  race, 0141); the harness bind for Linux/Windows `native_vm` recipes.
-  **C** (omitted = scratch everywhere; an
-  ADR 0026 d6 amendment) and **D** (derive from the workspace) recorded.
+- **0141 B** (proxd-managed persistent homes), the operator's 2026-09-24
+  lean, is the separate daemon follow-up, tentatively parallel in wave 3.
+  CX-Q01–05 on 2026-10-13 keep name-keyed homes, choose machine-local
+  placement and refusal on unsafe/colliding names, retain homes on recipe
+  deletion, and require a stable platform lock plus durable lease. An
+  orphaned row is not proof of death. N12 remains warn-only; B adds
+  control-directory exposure to its warn set and limits its guarantee when
+  the operator grants that exposure. `future/0141` carries recovery,
+  lifecycle, no-follow and stopgap-adoption requirements. No lease or
+  daemon change lands in T4. The Linux/Windows `native_vm` harness bind
+  waits for a real HOME benchmark; other requests already bind. **C**
+  (scratch everywhere) remains the alternative to retained homes; B's
+  workspace scratch capability requires an explicit app choice and the
+  ADR 0026 d6 amendment. **D** (derive from the workspace) stays rejected.
 - **0045 A′**: an ADR, an RPC, a grant decision, an audit kind. Stays Open.
 - **A Settings theme toggle** (Q9): rejected; OS-follow.
 - **Red for pending removal** (E): rejected by all three viewpoints.
