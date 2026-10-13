@@ -11,8 +11,10 @@
 > tier, what a KVM-less host does, the seeded variants' pins — is T7
 > linux-parity's or an ADR session's, and changes a CLAUDE.md checklist line
 > (operator's words).
-> **Trigger:** T7 linux-parity's next batch, or the ADR session that revisits
-> ADR 0008 / the tier floor; a public-release user on a KVM-less host.
+> **Trigger:** decide before T7 linux-parity batch (d) dispatches (operator
+> ruling, 2026-10-13 morning), through its planning or ADR session revisiting
+> ADR 0008 / the tier floor. Not a prerequisite for T4; the default itself
+> remains unruled. A public-release user on a KVM-less host also reopens it.
 > **Related:** [ADR 0008](../decisions/0008-rootless-by-default.md)
 > (rootless-first container backend),
 > [`0141`](0141-a-recipe-launch-asks-for-two-folders.md) (the per-tier

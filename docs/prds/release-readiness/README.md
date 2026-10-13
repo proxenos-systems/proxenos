@@ -787,27 +787,25 @@ label or vectors.
 
 Its first session writes the UX PRD ([`ux.md`](ux.md), opened 2026-10-12)
 from this section and the planning inventory, with mockups the operator
-rules. Scope, three builders (system → panes → relay, arbiter ruling 6 of
-2026-10-13; the coordinator may fold relay back into panes):
-- **The system.** One ≤ 12-word lede per pane plus a "learn more"
-  disclosure (12 of 13 panes open with a ≥ 12-word hint paragraph); a small
+rules. Scope, three builders (system → panes ∥ relay, morning ruling of
+2026-10-13; the UX PRD and its final DRAFT frames govern the build):
+- **The system.** One ≤ 12-word lede per pane plus an (i) opening an About
+  sheet; a small
   SVG icon set under `app/src/lib/icons/` (there is none today); the 53 raw
   hex/rgba values → tokens in `app/src/app.css`; a dark scheme; ONE tier
   vocabulary, "virtualized" and "container" (`SANDBOX_KIND_LABELS` says
   micro-VM / AVF VM / HCS VM; the Recipes pane says VM-private); one noun for
   a machine ("seat").
-- **The panes.** Grants: the 109-word enforcement string → a three-by-three
-  matrix of enforcement point × posture; check whether the "needs a person —
-  inert" badge misreads a gortyn/6.3 allowance. Recipes: tier chips; the two
-  launch paragraphs → a folder-slot diagram; 0141 and 0142 together. Fleet
+- **The panes.** Grants: a five-row, three-posture matrix and a
+  factor-neutral allowance badge. Recipes: one workspace picker and an
+  app-supplied harness home; 0141 and 0142 together. Fleet
   (panes): 0065 display names; the key-binding words and a consumer of
   `rotation_pending` (0068's seat-half symbolon moved to a later branding
   pass, ruled 2026-10-12). Fleet (relay, its own session): the
-  relay-selection workflow (the UX PRD's E). Onboarding: a four-step rail.
-  Settings: toggle glyphs (F2 owns the 0071 and 0197 behaviour). Routing: a
-  candidate funnel.
-- 0045 (live relay-selection reload) only if the daemon RPC is cheap;
-  otherwise it stays open.
+  relay-selection workflow (the UX PRD's E). System also owns Onboarding's
+  four-step rail, Settings switches (F2 owns the 0071 and 0197 behaviour)
+  and Routing's candidate funnel.
+- 0045 (live relay-selection reload) stays Open; no daemon change in T4.
 
 ## T5 — factor-xplat → gortyn/phase-7
 

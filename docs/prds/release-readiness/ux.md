@@ -7,10 +7,10 @@
 > §Locked decisions). Anchors at `main`
 > `e0aaeea667f802a5b0e2e7b38c65c54aca93154e` (after #607; F3 #596 and T3
 > pass 1 #594 included). Every mechanism is a HYPOTHESIS until a builder
-> measures it. The Fable design review ran 2026-10-13 (§Open for the
-> review: NOT CLEAR → 14 patches applied, six questions ruled PROCEED by
-> the rr-arbiter with operator checks); next: the PR's review rounds, the
-> merge, then the builders (§Session plan).
+> measures it. The Fable design review and the two PR review rounds are
+> closed. The structural review's operator answers are recorded on
+> 2026-10-13; their reconciliation is tracked in §Design-review status.
+> Next: verify the design handoff, merge, then the builders (§Session plan).
 >
 > **Read with:** the release-readiness PRD
 > ([README.md](README.md)) §T3, §T4, §Defaults, §Session plan;
@@ -163,8 +163,8 @@ the operator beside its cheapest alternative and the cheapest won
 - Q10 three builders (two as framed; the third by arbiter ruling 6, an
   operator check): "system" (tokens, icons, dark, ledes, vocabulary,
   Settings, Onboarding, Routing) lands first; "panes" (Grants, Recipes,
-  Fleet's words/labels/rotation badge, 0213) follows by merge; "relay" (E)
-  follows panes.
+  Fleet's words/labels/rotation badge, 0213) and "relay" (E) run in
+  parallel after system (operator ruling, 2026-10-13 morning).
 - Q12 mockups are static HTML on the real `app.css`, committed
   self-contained under `ux/`; PNGs if the operator captures any.
 
@@ -321,9 +321,15 @@ app behavior checks; 0045's live reload remains deferred.
   egress hosts.) **Setup leaves the nav**: the rail's bottom slot shows a
   prominent **Setup** button while no daemon connection exists and the
   connection dot once one does; a fresh install still lands on Setup, and
-  Status always offers "Run setup again" (arbiter ruling 5: the mockup's
+  Status always offers a secondary **Run setup again** button in its
+  connection card (morning ruling; arbiter ruling 5: the mockup's
   reading; "until onboarding is marked done" was the builder's addition
-  and would leave a connected seat with no way to Setup).
+  and would leave a connected seat with no way to Setup). Removing its
+  nav entry does not remove Setup from `PaneName` or the render targets.
+  Keep the existing onboarding flag and first-install landing behavior;
+  update all navigation targets when renaming Sandboxes. Check no
+  connection, connected/incomplete, and connected/done; every pane remains
+  reachable, with dev-only Critic retaining its existing gate.
 - **D3.** OS-follow dark scheme; the draft tokens stand (the light
   ok/warn/brand text darkens to clear 4.5:1; the dark badge tints are
   `color-mix`, not fixed `rgba`); one `--changed` token for the ceremony
@@ -334,7 +340,7 @@ app behavior checks; 0045's live reload remains deferred.
   as a container on this seat: it shares the seat's kernel rather than
   running virtualized." — it states only what the row knows: a
   container-pinned recipe on a KVM host is a choice, not a missing
-  /dev/kvm; an operator wording check); nothing on macOS or Windows.
+  /dev/kvm; wording confirmed 2026-10-13 morning); nothing on macOS or Windows.
   Whether the
   container tier becomes opt-in on Linux is `future/0237`'s question for T7
   or an ADR session, not T4's.
@@ -457,8 +463,8 @@ app behavior checks; 0045's live reload remains deferred.
   failed reads and an out-of-order presence response against these rules.
 - **D7, Fleet.** Members render by their **confirmation words** by default
   (`proxenos_mesh_cert::confirmation_words`, ADR 0030 d4 — the same words
-  the phone shows for the same seat; derive in Rust, no store or sync), raw uuid on a
-  toggle (an app-local preference); the optional operator label (0065)
+  the phone shows for the same seat; derive in Rust, no store or sync),
+  raw uuid on a toggle (an app-local preference); the optional operator label (0065)
   stays as a third layer in the Tauri app-data dir as JSON. "This seat"
   gains **eight** key-binding words from the existing
   `key_binding_confirmation_words` over the live raw key pair, and a
@@ -470,8 +476,7 @@ app behavior checks; 0045's live reload remains deferred.
   invalid UUID falls back to its raw value without invented words. The
   four-word rendering is not guaranteed unique; collision presentation is
   an open design-review question, with the canonical UUID always available.
-  No
-  "ask each seat its name" sync: a self-asserted name is unverified
+  No "ask each seat its name" sync: a self-asserted name is unverified
   (display trust, ADR 0030 d4), a new wire surface, partial by nature, and
   a ZDR pass; the phone-signed name binding remains 0065's trigger. The
   ceremony compose preview is untouched.
@@ -482,17 +487,22 @@ app behavior checks; 0045's live reload remains deferred.
 - **D9.** Switches with the state word for Launch at login and the local
   endpoint; Auto-refresh stays a select; Software updates a version line +
   Check; About unchanged.
-- **D10.** The dry-run explain becomes a three-stage funnel (pools serving
-  the target → survived the hard filters, with the eliminated pools and
-  their filter → ranked), always rendered; the factor bars stay under the
-  ranked list. Checked at the design review (2026-10-13): the explain
-  reply carries eliminations ONLY on `no_eligible` — `decide()` computes
-  the near-misses on every run (`proxenos-routing` `engine.rs:118-165`)
-  but returns them in `NoEligiblePool` alone; `RouteDecisionProto` and
-  `DryRunOutcome::Decided` (`types.rs:308-318`) have no such field. The
-  second stage's per-filter reasons on a decided run need a wire field
-  (a Warrant item) or stay app-derived names-only; the operator rules
-  which (review question 3).
+- **D10.** The three-stage funnel stays, always rendered; the factor
+  bars stay under the ranked list. The operator kept the **names-only**
+  second stage on a decided run (2026-10-13 morning); no `near_misses`
+  wire field is built. The reply carries eliminations ONLY on
+  `no_eligible`: `engine.rs:118-165` computes them but returns them only
+  in `NoEligiblePool`; the app's `DryRunOutcome::Decided`
+  (`app/src-tauri/src/types.rs:306-327`) has resolution, preset and chain.
+  `no_eligible` can show the returned names and reasons; a decided frame
+  must not invent reasons. An unresolved target shows the returned
+  unresolved explanation, with later stages unavailable, not zero pools.
+  The original proposed subtraction (known matching pools minus ranked
+  pools) is not an exact elimination set: the separate local catalog
+  includes disabled pools, omits remote near misses and can be stale.
+  The design review asks the operator to qualify that names-only stage
+  as advisory while preserving it. Its precise label/count claim remains
+  blocked on that ruling; a builder must not infer exact eliminations.
 - **D11.** The **Signing keys** table (0213's records half) sits at the top
   of the Grants pane: Key (fingerprint in chunks, copyable in full) ·
   Records · Covers · Would it ask here? (the matrix words). Pivot only
@@ -591,14 +601,28 @@ fact in this PRD classifies every `scripts/prose-grep.sh` hit.
 
 ## Session plan
 
-This session (PRD + review + the kickoffs) → the "system" builder → the
-"panes" builder → the "relay" builder (E, its own session: the draft state
-lifted out of the pane, the nav dot, a possible Tauri close hook — arbiter
-ruling 6; the coordinator may fold it back into panes at dispatch), each
-taking main by merge, each its own READY PR → T3 pass 2 (wave 4). Three
-sessions; the umbrella's T4 row reads M × 3 (M = one to three). The first push is this session's. Loops: the PR watcher (ends at the
-verdict or on re-arm expiry) and the operator-status watch (ends when the
-operator answers).
+This design/review → **system → panes ∥ relay** → T3 pass 2 (wave 4).
+Three builders, each in its own worktree and PR. Both parallel builders
+start from the merged system result; neither waits for the other's feature
+PR. Integration takes main by merge, never rebase. 0237's decision is due
+before T7 batch (d) dispatch, not before T4. B is tentatively a parallel
+wave-3 item with its interim race accepted; its final scope/schedule remains
+an operator ruling.
+
+| Builder | Owns | Handoff required before the parallel start |
+|---|---|---|
+| system | tokens/icons/dark; ledes/About; nav and all Sandboxes navigation targets; Status connection card; Settings; Onboarding; Routing | Restyle first; extract the existing relay section and its local controls into `FleetRelays.svelte`, leaving member/identity and ceremony UI in `FleetPane.svelte`. Record its typed status/connection/refresh interface and the nav reminder slot. No relay behavior change in this mechanical seam. |
+| panes | Grants/0213; recipe editor/version guard/launch/egress; Fleet identity words, local labels and key-pair comparison | Use the shared tokens/controls and the committed relay boundary. Own the identity DTO projections and their generated bindings; do not edit the relay component or its state. |
+| relay | E's component and shared runes state; nav reminder; close hook; app config-write coordination and expected-baseline Tauri arguments | Own the relay component, its IPC wrapper entries and the two cooperating config writers (`mesh_config` and `endpoint`). Read the parent's typed status seam, and lift the existing observations needed by the reminder so pane unmounting does not freeze it. Keep identity DTO changes separate and regenerate bindings after integration. |
+
+Routine component names/props and merge conflicts are builder/coordinator
+work, not new operator choices; preserve the behavior/ownership above. Each
+handoff names the merged SHA, owned files, exported seam, checks and remaining
+ruling blockers. The kickoffs must point at this revised PRD and final DRAFT
+frames; their earlier serial order or unresolved option menus are obsolete.
+No builder implements an unanswered ruling by treating a mockup placeholder
+as approval. The driving coordinator owns PR watches; this design review
+starts none.
 
 ## Per-pane specs
 
@@ -671,26 +695,31 @@ recovery path's wording, whether the subscription page is hidden at BETA.
 - **"Host" / "Local host" as the Daemon group's name** (D2b): rejected for
   the egress-hosts collision.
 
-## Open for the review (resolved 2026-10-13)
+## Design-review status (2026-10-13)
 
-The Fable design review (NOT CLEAR → six questions, 14 patch findings
-applied) and the arbiter's six PROCEED rulings closed every item; the PR's
-two review rounds (10 + 9 patch findings) left one wording check: the
-Linux container glyph's text ("Runs as a container on this seat: it shares
-the seat's kernel rather than running virtualized."). The operator's checks
-on return: close 0141 decision 2 now or at B; the name
-charset and case-collision rule; whether the names-only funnel stage earns
-its pixels; the no-relay line's colour at the build PR; where "Run setup
-again" sits on Status; three T4 builders vs two; taking the 0237 decision
-before T7 (d) dispatches.
+The two prior PR review rounds are closed. The morning rulings are folded
+in: names-only funnel; no-relay warn/table and red/Save dialog; secondary
+Run setup again in Status's connection card; system → panes ∥ relay;
+0237 before T7 (d); the container glyph's exact text.
+
+The structural review keeps the persistent, name-keyed harness model, but
+leaves these decisions with the operator: machine-local placement on Windows;
+portable names and retained-home collisions; crash-safe ownership and control
+namespace exposure; explicit temporary workspace choice; the client adoption
+contract for B; conditional Human in the loop gloss; seat-word collisions;
+the decided funnel's advisory meaning; and the Credentials lede's absolute
+secrecy claim (environment injection sends bytes into the guest). Until those
+rulings are reconciled, the affected specs remain blocked. The worktree-local
+questions/report carry concrete counterexamples and proposed wording; neither
+the board's quotations nor ADRs/invariants are silently changed here.
 
 ## Risks
 
 - A lede that drops a claim is a ruling, not copy; the builders must not
   shorten past the ruled text.
-- The "system" and "panes" builders both touch `RecipesPane.svelte` and
-  `FleetPane.svelte` (tokens vs features): panes takes main by merge after
-  system lands, and the kickoffs name the line ranges.
+- Both feature builders take the system result before starting. The relay
+  component boundary and owned DTO/config sections in §Session plan keep
+  parallel edits reviewable; the integrator checks behavior across that seam.
 - The dark scheme's badge tints: fixed `rgba` of light colours go muddy on
   dark; `color-mix` per status is the fix, verified by screenshot.
 - The no-CLS rule: every disclosure, badge and pending state keeps a
@@ -699,8 +728,8 @@ before T7 (d) dispatches.
 - E lifts state out of the Fleet pane (the draft survives navigation; the
   nav dot; a quit prompt needs a Tauri close hook): the largest single
   piece of the build, so it is its own "relay" session (arbiter ruling 6);
-  its kickoff sizes it and names the measurement that decides the live
-  counts.
+  its kickoff carries E's failure-state matrix. Counts are optional;
+  unavailable observations use the generic restart-cost confirmation.
 
 ## Deferred (named)
 
@@ -709,13 +738,14 @@ before T7 (d) dispatches.
   it under D6.
 - `future/0237` — whether the container tier becomes opt-in on Linux (the
   operator's 2026-10-13 question; design-input → T7 linux-parity batch
-  (d), which gathers the facts and writes the options as a QUESTION in its
-  PR; the decision itself — a Linux default, a `config.toml` key, ADR
+  (d): the decision is due BEFORE that batch dispatches, with the facts
+  and options prepared by its planning/ADR session; the decision itself — a Linux default, a `config.toml` key, ADR
   0008, a CLAUDE.md checklist line — is normative and the operator's, so
   the Trigger keeps its "or the ADR session" clause; arbiter ruling 6).
-- 0141 B's open decisions gain one: binding the harness role on the
-  Firecracker/HCS tiers too, so the harness home (and a subscription
-  login) can persist there.
+- 0141 B's deferred bind decision concerns Linux/Windows `native_vm`, so
+  the harness home (and a subscription login) can persist there. Windows
+  `native` already binds its harness through HCS; backend names alone do
+  not identify the realization.
 - 0224 and 0225 (F2's follow-ups) stay Not blocking and are not T4's.
 
 ## Size and sessions

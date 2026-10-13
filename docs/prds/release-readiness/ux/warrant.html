@@ -241,7 +241,8 @@ table.data th {
 <style>
 /* Mockup scaffolding: the pane primitives the real panes define
    component-scoped (copied shapes, not the code) + a DRAFT dark token set
-   (D3, not ruled). app.css is the real file, linked unchanged. */
+   (D3, ruled; production follows the OS). app.css is the real file, linked unchanged. */
+:root { --brand: #006d94; --ok: #286e2c; --warn: #8a5c00; }
 .dark {
   --brand: #3aa3cc; --brand-dim: #6f9fb3; --bg: #121a20; --bg-sidebar: #1a242c;
   --fg: #e6ecf0; --fg-muted: #9aa8b3; --border: #2b3842;
@@ -250,12 +251,12 @@ table.data th {
 }
 body { overflow: auto !important; background: var(--bg); color: var(--fg); }
 .page { padding: 20px 28px; max-width: 1400px; }
-.toolbar { position: sticky; top: 0; z-index: 50; display:flex; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.toolbar { position: sticky; top: 0; z-index: 50; display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
 .toolbar .tag { font-size: 12px; color: var(--fg-muted); }
 section.item { margin: 0 0 40px; }
 section.item > h2 { font-size: 17px; margin: 0 0 4px; }
 section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 22px; align-items: start; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 22px; align-items: start; }
 .col { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .col > .label { padding: 6px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg-muted); }
 .col > .label.rec { color: var(--ok); }
@@ -279,12 +280,12 @@ section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; 
 .editor h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); }
 .editor label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fg-muted); }
 .editor input, .editor select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .row-line { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 .grow { flex: 1; }
 .btn.small { padding: 3px 10px; font-size: 12px; }
 .btn.danger { border-color: var(--err); color: var(--err); }
-.actions { margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
+.actions { flex-wrap: wrap; margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
 .save-note { font-size: 12px; color: var(--fg-muted); margin-left: auto; text-align: right; max-width: 300px; }
 .optional { color: var(--fg-muted); font-weight: 400; }
 .mount-pick { display:flex; flex-direction:column; gap:4px; margin: 8px 0; }
@@ -308,6 +309,19 @@ table.data td, table.data th { font-size: 13px; }
 .legend { font-size: 11.5px; color: var(--fg-muted); margin-top: 4px; }
 .legend .new { padding: 0 4px; }
 
+/* Preview reflow: do not clip a valid ruled control at narrower widths. */
+.col, .frame, .pane, .facts dd { min-width: 0; }
+.facts dd, .words, .fp, .mono { overflow-wrap: anywhere; }
+.editor input, .editor select { box-sizing: border-box; min-width: 0; max-width: 100%; }
+.info { display: inline-flex; align-items: center; color: var(--fg-muted); cursor: help; }
+.info svg { width: 14px; height: 14px; }
+.dark .badge.on, .dark .badge.in_window, .dark .badge.up, .dark .badge.verified, .dark .badge.inuse { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.dark .badge.staged, .dark .badge.pending, .dark .badge.pend, .dark .chip.outside { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.dark .badge.audit { background: color-mix(in srgb, var(--brand) 18%, transparent); }
+@media (max-width: 700px) { .page { padding: 16px; } .grid2 { grid-template-columns: 1fr; } .facts { grid-template-columns: 1fr; } }
+
+.editor label.check { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; }
+
 </style>
 <script>
   function setTheme(d){document.documentElement.classList.toggle('dark',d);document.getElementById('tbtn').textContent=d?'Switch to light':'Switch to dark';}
@@ -317,7 +331,7 @@ table.data td, table.data th { font-size: 13px; }
 <div class="toolbar">
   <strong>T4 Warrant set — five items, default vs alternative</strong>
   <button id="tbtn" class="btn small" onclick="setTheme(!document.documentElement.classList.contains('dark'))">Switch to dark</button>
-  <span class="tag">Real <code>app.css</code> tokens + badges; the dark tokens are a D3 DRAFT, not ruled. Dashed outline = the element the option adds.</span>
+  <span class="tag">Real <code>app.css</code> tokens + badges; the dark tokens follow the ruled D3 direction. Dashed outline = the element the option adds.</span>
 </div>
 
 <!-- ============================ W-A 0142 ============================ -->
@@ -465,23 +479,7 @@ table.data td, table.data th { font-size: 13px; }
 </div></div>
 <div class="notes">First use: workspace says “no folder chosen”; binding paths require a choice. The harness is never a field or an app override. One app-local name → workspace-path map; the payload home is the permanent shape named in the PRD. T4 writes no metadata, leases or lifecycle state for B. The accepted sharing race remains until B.</div></div>
 
-<div class="col"><div class="label">B — a proxd-managed harness home (persistent, per recipe); the explicit folder is the override</div>
-<div class="frame"><div class="editor pane">
-<h3>Launch <span class="mono">hermes-fn</span></h3>
-<p class="hint tight">Pick the folder the agent works on. Its own home (tools, caches, logins) is kept by Proxenos between launches.</p>
-<div class="mount-pick"><span class="mount-label">workspace <span class="muted">→ /workspace</span></span>
-<div class="pick-row"><span class="mono picked">~/code/hermes-playground</span><button class="btn small">Choose…</button><button class="btn small">Clear</button></div></div>
-<div class="mount-pick new"><span class="mount-label">harness home <span class="muted">→ /harness</span></span>
-<div class="pick-row"><span class="mono picked">managed · ~/Library/Application Support/Proxenos/harness/hermes-fn/</span><button class="btn small">Override…</button><button class="btn small" disabled>Clear</button></div>
-<span class="note">Kept between launches. <span class="warn">In use by sandbox <span class="mono">hermes-fn-1</span> — a second launch waits for it.</span></span></div>
-<div class="actions"><button class="btn primary">Launch</button><button class="btn">Launch &amp; attach</button><button class="btn">Cancel</button></div>
-</div></div>
-<div class="notes"><b>Permanent: a daemon-created folder per recipe and its lifecycle.</b> The PRD puts FOUR decisions to you before any field name:
-<ul><li>Placement per platform (NOT under the state or runtime dir — N12 warns on those binds): macOS <span class="mono">~/Library/Application Support/Proxenos/harness/&lt;recipe&gt;</span>? Linux <span class="mono">$XDG_DATA_HOME/proxenos/harness/&lt;recipe&gt;</span>? Windows?</li>
-<li>Delete semantics: <span class="mono">recipe delete</span> keeps the folder (an operator wipes it) or removes it?</li>
-<li>Exclusivity: one sandbox at a time per managed home (a lock at launch; the second launch refuses or waits), or per-launch copies.</li>
-<li>The harness bind on the Firecracker and HCS tiers: Linux/Windows native_vm requests use VM scratch (a host folder is refused); Windows native already binds, so it never persists; B decides whether those tiers bind the managed home too.</li></ul>
-Pro: one picker; matches the 2026-09-24 direction; a subscription login persists. Con: a daemon behaviour + a documented location before the release; C (omitted = scratch) and D (derive from the workspace) are recorded, not mocked.</div></div>
+<div class="col"><div class="label">DESIGN INPUT — B, daemon-managed homes; not a T4 build frame</div><div class="frame"><h3>Persistent home per recipe</h3><p class="note">The daemon reports each role's realization and managed path. The workspace remains the launch choice. Location, safe adoption, lifecycle and exclusive ownership await rulings; the provisional folder model is the input for those decisions.</p></div><div class="notes">The intended transition adopts the T4 payload in place. Matching paths alone does not settle how an old app's explicit path enters daemon management. Linux/Windows native_vm harnesses remain temporary pending a measured share decision; Windows native already binds. Do not build the earlier two-picker/queued-launch sketch as an approved B workflow.</div></div>
 </div></section>
 
 <!-- ============================ W-E 0045 ============================ -->

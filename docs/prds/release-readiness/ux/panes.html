@@ -241,7 +241,8 @@ table.data th {
 <style>
 /* Mockup scaffolding: the pane primitives the real panes define
    component-scoped (copied shapes, not the code) + a DRAFT dark token set
-   (D3, not ruled). app.css is the real file, linked unchanged. */
+   (D3, ruled; production follows the OS). app.css is the real file, linked unchanged. */
+:root { --brand: #006d94; --ok: #286e2c; --warn: #8a5c00; }
 .dark {
   --brand: #3aa3cc; --brand-dim: #6f9fb3; --bg: #121a20; --bg-sidebar: #1a242c;
   --fg: #e6ecf0; --fg-muted: #9aa8b3; --border: #2b3842;
@@ -250,12 +251,12 @@ table.data th {
 }
 body { overflow: auto !important; background: var(--bg); color: var(--fg); }
 .page { padding: 20px 28px; max-width: 1400px; }
-.toolbar { position: sticky; top: 0; z-index: 50; display:flex; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+.toolbar { position: sticky; top: 0; z-index: 50; display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding: 8px 0 12px; background: var(--bg); border-bottom: 1px solid var(--border); margin-bottom: 18px; }
 .toolbar .tag { font-size: 12px; color: var(--fg-muted); }
 section.item { margin: 0 0 40px; }
 section.item > h2 { font-size: 17px; margin: 0 0 4px; }
 section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; }
-.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 22px; align-items: start; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 22px; align-items: start; }
 .col { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
 .col > .label { padding: 6px 14px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); background: var(--bg-sidebar); color: var(--fg-muted); }
 .col > .label.rec { color: var(--ok); }
@@ -279,12 +280,12 @@ section.item > .q { color: var(--fg-muted); margin: 0 0 14px; max-width: 900px; 
 .editor h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-muted); }
 .editor label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--fg-muted); }
 .editor input, .editor select { font: inherit; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .row-line { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 .grow { flex: 1; }
 .btn.small { padding: 3px 10px; font-size: 12px; }
 .btn.danger { border-color: var(--err); color: var(--err); }
-.actions { margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
+.actions { flex-wrap: wrap; margin-top: 14px; margin-bottom: 0; display: flex; gap: 8px; align-items: center; }
 .save-note { font-size: 12px; color: var(--fg-muted); margin-left: auto; text-align: right; max-width: 300px; }
 .optional { color: var(--fg-muted); font-weight: 400; }
 .mount-pick { display:flex; flex-direction:column; gap:4px; margin: 8px 0; }
@@ -307,6 +308,19 @@ table.data td, table.data th { font-size: 13px; }
 .new { outline: 2px dashed var(--brand); outline-offset: 3px; border-radius: 4px; }
 .legend { font-size: 11.5px; color: var(--fg-muted); margin-top: 4px; }
 .legend .new { padding: 0 4px; }
+
+/* Preview reflow: do not clip a valid ruled control at narrower widths. */
+.col, .frame, .pane, .facts dd { min-width: 0; }
+.facts dd, .words, .fp, .mono { overflow-wrap: anywhere; }
+.editor input, .editor select { box-sizing: border-box; min-width: 0; max-width: 100%; }
+.info { display: inline-flex; align-items: center; color: var(--fg-muted); cursor: help; }
+.info svg { width: 14px; height: 14px; }
+.dark .badge.on, .dark .badge.in_window, .dark .badge.up, .dark .badge.verified, .dark .badge.inuse { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.dark .badge.staged, .dark .badge.pending, .dark .badge.pend, .dark .chip.outside { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.dark .badge.audit { background: color-mix(in srgb, var(--brand) 18%, transparent); }
+@media (max-width: 700px) { .page { padding: 16px; } .grid2 { grid-template-columns: 1fr; } .facts { grid-template-columns: 1fr; } }
+
+.editor label.check { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; }
 
 </style>
 <style>
@@ -446,13 +460,13 @@ table.data td, table.data th { font-size: 13px; }
 <h2>D8 · Onboarding — a progress rail (five sections today)</h2>
 <div class="cols">
 <div class="col"><div class="label">TODAY</div><div class="frame"><p class="note">Five stacked sections with h2s: "How Proxenos works alongside your engine" (a 95-word paragraph) · "Connect to your node" · "Register a local engine" · "Add a hosted provider (optional)" · "You're ready". Done states are ✓ lines inside each section.</p></div></div>
-<div class="col"><div class="label rec">DRAFT — a rail with states; step 1 folds into Learn more</div><div class="frame"><div class="rail new">
+<div class="col"><div class="label rec">DRAFT — ruled four-step rail; explainer in About</div><div class="frame"><div class="rail new">
 <div class="st"><span class="dot done">✓</span><span class="t"><b>Connect to the daemon</b><span class="muted">Connected to proxd 0.29.0</span></span></div><div class="line"></div>
 <div class="st"><span class="dot now">2</span><span class="t"><b>Register a local engine</b><span class="muted">oMLX found at 127.0.0.1:8000 — Register</span></span></div><div class="line"></div>
 <div class="st"><span class="dot">3</span><span class="t"><b>Add a hosted provider</b> <span class="muted">(optional)</span></span></div><div class="line"></div>
-<div class="st"><span class="dot">4</span><span class="t"><b>You're ready</b><span class="muted">Launch a recipe from Sandbox Recipes</span></span></div>
+<div class="st"><span class="dot">4</span><span class="t"><b>You're ready</b><span class="muted">Launch a recipe from Sandboxes</span></span></div>
 </div></div>
-<div class="notes">"How Proxenos works alongside your engine" becomes the pane's About-sheet body (every claim kept). Question: 4 steps with the explainer folded (as mocked) or 5 with it as step 1?</div></div>
+<div class="notes">"How Proxenos works alongside your engine" becomes the pane's About-sheet body (every claim kept). Four steps are ruled; the build proof includes disconnected, connected, optional-provider skipped and complete states.</div></div>
 </div>
 </section>
 
@@ -462,10 +476,10 @@ table.data td, table.data th { font-size: 13px; }
 <div class="cols">
 <div class="col"><div class="label">TODAY</div><div class="frame"><label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" checked> Start the daemon at login</label><p class="note">On — the daemon is running now.</p><label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox"> Serve the local inference endpoint</label></div></div>
 <div class="col"><div class="label rec">DRAFT — switches with the state word; the daemon dot beside the login switch</div><div class="frame">
-<div class="switch on new"><i></i> Start the daemon at login <span class="muted">· running now</span></div><br><br>
-<div class="switch new"><i></i> Local inference endpoint <span class="muted">· off</span></div>
+<button class="switch on new btn" role="switch" aria-checked="true"><i aria-hidden="true"></i> Start the daemon at login <span class="muted">On · running now</span></button><br><br>
+<button class="switch new btn" role="switch" aria-checked="false"><i aria-hidden="true"></i> Local inference endpoint <span class="muted">Off</span></button>
 
-</div><div class="notes">Auto-refresh stays a select (Off · 5 s · 10 s · 30 s); Software updates: the version line + Check; About unchanged. Question: switches (as mocked) or native checkboxes with the state word? Switches are custom CSS; checkboxes are free and already accessible.</div></div>
+</div><div class="notes">Auto-refresh stays a select (Off · 5 s · 10 s · 30 s); Software updates: the version line + Check; About unchanged. Switches are ruled. They retain an accessible name, role and checked state and keyboard operation; the running-status dot is distinct from the login preference.</div></div>
 </div>
 </section>
 
@@ -473,19 +487,19 @@ table.data td, table.data th { font-size: 13px; }
 <section class="item" id="d10">
 <h2>D10 · Routing — the candidate funnel</h2>
 <div class="cols">
-<div class="col"><div class="label">TODAY</div><div class="frame"><p class="note">A verdict line ("Resolved as alias claude-mid · scored with balanced · 3 candidates"), a legend of seven factor colours, an ordered list of candidates with stacked bars, and — only on no_eligible — a near-miss table.</p></div></div>
+<div class="col"><div class="label">TODAY</div><div class="frame"><p class="note">A verdict line ("Resolved as alias claude-mid · scored with prefer_local · 3 candidates"), a legend of seven factor colours, an ordered list of candidates with stacked bars, and — only on no_eligible — a near-miss table.</p></div></div>
 <div class="col"><div class="label rec">DRAFT — three stages, always rendered: pools in → survived the hard filters → ranked</div><div class="frame"><div class="funnel new">
 <div class="stage"><h5>Pools serving this target</h5><span class="n">5</span></div>
-<div class="stage"><h5>Survived the hard filters</h5><span class="n">3</span><ul class="out" style="color:var(--fg-muted)"><li>mac-dev/omlx — hosted not allowed</li><li>frigg/llama — not resident</li></ul></div>
-<div class="stage"><h5>Ranked (balanced)</h5><ol style="margin:4px 0 0;padding-left:16px"><li><b>odin/vllm-fn</b> 0.812</li><li>mac-dev/omlx-qwen 0.644</li><li>relay/anthropic 0.401</li></ol></div>
+<div class="stage"><h5>Survived the hard filters</h5><span class="n">3</span><ul class="out" style="color:var(--fg-muted)"><li>mac-dev/omlx</li><li>other-seat/llama</li></ul></div>
+<div class="stage"><h5>Ranked (prefer_local)</h5><ol style="margin:4px 0 0;padding-left:16px"><li><b>odin/vllm-fn</b> 0.812</li><li>mac-dev/omlx-qwen 0.644</li><li>relay/anthropic 0.401</li></ol></div>
 </div></div>
-<div class="notes">The factor bars stay under the ranked list; the near-misses move into stage 2 for every run. Pro: the "why not" is visible on a successful dry-run too. Con: the near-miss list needs the explain reply to carry eliminations on the decided path as well (check: it does on no_eligible; on decided it may not — a builder fact to verify, not a design question).</div></div>
+<div class="notes">RULED: names-only stage on a decided run, no new wire field. Reasons appear only from no_eligible near misses. BLOCKED wording/count question: the local pool catalog minus the ranked chain is advisory, not the run’s exact elimination set. Disabled, remote and stale pools break that derivation. Do not build this frame’s exact count claim until the review ruling; preserve the three-stage layout. Factor bars remain below the ranked list. An unresolved target renders its explanation and unavailable later stages.</div></div>
 </div>
 </section>
 
 <!-- ============================ D11–D13 ============================ -->
 <section class="item" id="d11">
 <h2>D11 · 0213 — the records half (ruled W-B). D12 · subscription (Q2). D13 · 0045 (ruled with E).</h2>
-<p class="q">D11: the "Signing keys" table from the Warrant page (W-B, default column) is the design; the one open point is placement — its own section at the top of the Grants pane (above the records table) or at the bottom beside "Decoded binding constraints". D12: nothing on the desktop; the phone half is recorded as a T3/T8 question in the PRD. D13: the relay workflow (E) is the UI; the mechanism stays Open.</p>
+<p class="q">D11: the "Signing keys" table from the Warrant page (W-B, default column) is the design; placement is RULED at the top of Grants, above the installed-records table. The corrected W-B frame shows the data available from decoded records. D12: nothing on the desktop; the phone half is recorded as a T3/T8 question in the PRD. D13: the relay workflow (E) is the UI; the mechanism stays Open.</p>
 </section>
 </div></body></html>
