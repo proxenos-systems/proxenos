@@ -1,0 +1,46 @@
+$ cargo update -p tauri-utils   # at adf0e6ec, before the four windows-family hand-rebinds (8aed8eea)
+      Adding alloc-no-stdlib v3.0.0
+      Adding alloc-stdlib v0.3.0
+      Adding brotli v9.0.0
+      Adding brotli-decompressor v6.0.1 (available: v6.1.0)
+      Adding cfb v0.14.0
+      Adding cssparser v0.37.0
+      Adding cssparser-macros v0.7.1
+    Updating ctor v0.8.0 -> v1.0.13
+    Removing ctor-proc-macro v0.0.7
+      Adding dom_query v0.28.0
+    Removing dtor v0.3.0
+    Removing dtor-proc-macro v0.0.6
+      Adding html5ever v0.39.0
+      Adding icu_collections v2.3.0
+      Adding icu_locale_core v2.3.0
+      Adding icu_properties v2.3.0
+      Adding icu_properties_data v2.3.0
+      Adding icu_provider v2.3.1
+      Adding infer v0.22.0
+      Adding json-patch v4.2.0
+      Adding jsonptr v0.7.1
+      Adding litemap v0.8.3
+      Adding markup5ever v0.39.0
+      Adding potential_utf v0.1.6
+      Adding selectors v0.38.0
+    Updating swift-rs v1.0.7 -> v1.0.9
+      Adding syn v3.0.9
+      Adding synstructure v0.14.0
+    Updating tauri-utils v2.9.2 -> v2.10.1
+      Adding tinystr v0.8.4
+    Removing unic-char-property v0.9.0
+    Removing unic-char-range v0.9.0
+    Removing unic-common v0.9.0
+    Removing unic-ucd-ident v0.9.0
+    Removing unic-ucd-version v0.9.0
+    Updating urlpattern v0.3.0 -> v0.6.0
+      Adding writeable v0.6.4
+      Adding yoke v0.8.3
+      Adding yoke-derive v0.8.4
+      Adding zerofrom v0.1.8
+      Adding zerofrom-derive v0.1.8
+      Adding zerotrie v0.2.5
+      Adding zerovec v0.11.8
+      Adding zerovec-derive v0.11.6
+note: pass `--verbose` to see 244 unchanged dependencies behind latest

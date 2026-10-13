@@ -256,11 +256,19 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **The personal Apple team and Developer ID** stay active and unrevoked
   until RELEASE. Revocation is irreversible, and older last-known-good
   `selfhost` builds are signed with it.
-- **gortyn/phase-7:** PIV slot 9c; the YubiKey is tried before Touch ID with no
-  config key; LOCAL scope only; installed allowances are not re-presented.
+- **gortyn/phase-7:** PIV slot 9c; LOCAL scope only; installed allowances
+  are not re-presented. *Superseded 2026-10-12 by the phase-7 PRD's Q13
+  ruling (decisions 5 and 16): the default order is native-first (Touch
+  ID, then the YubiKey) and ONE file-only key, `[approval].prefer_factor`,
+  moves a kind to the front; it is permanent and blocks a rollback below
+  `0.30.0`.*
 - **T4 adds a dark scheme** (the desktop app has none today).
-- **The youki / libcontainer bump** (it clears two real advisories) is
-  deferred with an accepted-risk line.
+- **The youki / libcontainer bump** is deferred with an accepted-risk
+  line. It clears one real advisory, RUSTSEC-2024-0437 (protobuf;
+  libcontainer 0.7.0 takes protobuf 3.7.2). The pair's other mask,
+  RUSTSEC-2024-0436 (paste), is unmaintained-only and survives the bump:
+  libcontainer 0.7.0 and iroh's netwatch both stay on netlink-packet-core
+  0.8 (T9, 2026-10-12; `future/0244`).
 - **0214's egress default is a separate egress file**, because curl
   already drops the in-band reason (observed). It names no host: one line
   per (host group, reason), keyed by 0093's closed vocabulary or
@@ -832,6 +840,10 @@ verified at `106b22ac`:
   (`ssh-askpass` / `ksshaskpass` / the GNOME prompter, then GnuPG pinentry).
   Headless Linux seats only: a foreground `unlock` terminal session that
   holds the PIN in RAM. The PIN never reaches proxd and never touches disk.
+  *Superseded 2026-10-12 by gortyn/phase-7 decision 15: no headless
+  `unlock` session and no headless mode — human-in-the-loop is a person at
+  the seat; a seat with no prompt in reach refuses `pin_required` before
+  `ready`, nothing spent.*
 - **When the PIN is asked, and what a wrong one costs — for the gortyn/phase-7
   PRD to settle.** The helper protocol answers `ready` BEFORE proxd sends the
   request and the sheet text (`crates/proxenos-daemon/src/approval/
@@ -846,6 +858,12 @@ verified at `106b22ac`:
   The planning design's "verify the PIN before `ready` so a wrong PIN spends
   nothing" holds only for the headless `unlock` path; it does not survive
   the OS-prompt ruling, and the PRD states the trade explicitly.
+  *Superseded 2026-10-12 by gortyn/phase-7 decision 15: the readiness
+  check is "a prompt the human can SEE" — a prompt program resolves AND a
+  live, unlocked, seat-bound graphical session (phase-7 decision 6:
+  `session_locked` when locked, else `pin_required`), checked before
+  `ready`; there is no `unlock` session, so no path verifies the PIN
+  before `ready`.*
 - **Helpers by kind,** beside the resolved proxd, never from `PATH`, an
   environment variable or a flag. On macOS the YubiKey rides the existing
   Swift `proxenos-approval` helper (no second Mac binary, per the ruling);
@@ -858,6 +876,10 @@ verified at `106b22ac`:
   older daemon refuses format 2 and keeps Touch ID working.
 - **Selection:** YubiKey, then Touch ID, then file-name order; fallback only
   before `ready`; one deadline and one sheet permit across tries.
+  *Superseded 2026-10-12 by phase-7 decisions 5 and 16: native-first
+  (`macos_secure_enclave`, then `yubikey_piv`, then file-name order), with
+  `[approval].prefer_factor` moving one kind to the front; the fallback,
+  deadline and permit rules stand.*
 - **LOCAL scope only.** Fleet scope needs `phone_signed` registration and
   re-presenting peer-bound records; it is a later decision.
 - **ADR 0034** went Accepted as-built at the gortyn/phase-6 close (ratified
@@ -963,6 +985,11 @@ Batches; each one builder session unless marked:
   RUSTSEC-2026-0194/0195 re-masked through `wayland-scanner`,
   RUSTSEC-2023-0071 through `proxenos-ssh-agent-broker`, plus the
   documented 7). Each gets a per-entry accepted-risk line or a fix.
+  Built 2026-10-12 (#606): 10 dropped (the gtk-rs advisories were
+  withdrawn upstream), 7 fixed (`wayland-scanner` 0.31.11 drops quick-xml
+  0.37; on the operator's ruling, `tauri-utils` 2.10.1 drops the five
+  rust-unic) and 4 accepted, each ruled by the operator on 2026-10-12
+  (the table in the follow-ups doc's advisory item).
 - **Reproducibility** (M–L): 0183 (the Firecracker rootdisk differs on
   every build because the entrypoint binary does) and the AVF `--no-cache`
   same-host control; amend `docs/build/base-image.md` either way.
@@ -1043,6 +1070,9 @@ NOT PROVEN.
 - **The `unlock` terminal session on every platform.** The planning design's
   first answer; the operator asked for a consistent OS prompt that can raise
   a notification, so `unlock` is the headless-Linux fallback only.
+  *Superseded 2026-10-12 by gortyn/phase-7 decision 15: not even there —
+  rejected on principle (one person at the seat); a headless seat is a
+  non-approving seat.*
 - **A fixed six- or twelve-builder wave.** Replaced by prerequisite-driven
   dispatch across Thor, Odin and Mjolnir. A count alone neither protects
   shared state nor uses the available machines well; host locks, measured
@@ -1299,6 +1329,46 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   The frontend half is not in CI: reproduced live on a throwaway proxd
   (restart → one pane click → the sidebar reads "disconnected", one WARN;
   2026-10-12, operator screenshots).
+
+- **0086 (T7a, 2026-10-12):** option 1 — the native-Linux pidfd exit arm
+  deletes the libcontainer state and `container_root` under the `ExitGate`
+  once the init is observed dead (`pid_alive == Ok(false)`); a live or
+  unreadable observation keeps the state with a WARN. Deviation: no reconcile
+  sweep (option 2), so pre-fix directories stay until removed by hand (the
+  fragment says so). Pinned by
+  `an_ordinary_exit_removes_container_state_once_the_init_is_dead` (fails with
+  the removal dropped, and its live-init arm with the guard dropped) and the
+  live `an_ordinary_exit_leaves_no_container_state` (fails with the removal
+  dropped), spliced on odin.
+
+*Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
+item below is indexed by a record in `results/`, built with `tools/evidence`
+and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`
+items above keep their own shape.)*
+
+- **REL-4 — the `deny.toml` mask set is re-dispositioned (the mask
+  clause)** Of the root's 21 masks, 10 were dropped: upstream withdrew the
+  gtk-rs GTK3 advisories RUSTSEC-2024-0411…0420 (advisory-db `b266fb89`). 7
+  were fixed by lockfile updates inside existing version reqs:
+  `wayland-scanner` 0.31.11 drops quick-xml 0.37 (RUSTSEC-2026-0194/0195),
+  and, on the operator's ruling, `tauri-utils` 2.10.1 drops the five
+  rust-unic crates (RUSTSEC-2025-{0075,0080,0081,0098,0100}). 4 are
+  accepted risks, each ruled by the operator on 2026-10-12
+  (RUSTSEC-2024-0437, RUSTSEC-2024-0436, RUSTSEC-2024-0370,
+  RUSTSEC-2023-0071), with the per-entry table in
+  `docs/release-engineering-followups.md`. `ee/` carries no mask.
+  Deviation: no pin or version-req bump (operator direction; the
+  pre-release refresh is `future/0244`). Proof, dated because CI does not
+  replay it (the advisories lane is not a PR check, and its verdict
+  depends on the advisory-db commit): on the accepted head, `cargo deny
+  check advisories` passes at the root and in `ee/` with no
+  `advisory-not-detected` warning, so no mask is stale. With the ignore
+  list emptied, the root check fails on exactly the four accepted IDs, so
+  each surviving mask is live. Record: `results/T9.jsonl`. The clause
+  covers the root and `ee/` lockfiles only; the other seven tracked
+  lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
+  get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
+  its patent, trademark and CLA clauses are not closed here.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

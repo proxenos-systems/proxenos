@@ -23,32 +23,46 @@
 #      message, the model that ran, the permission denials;
 #   2. certifies coverage BY PROVENANCE — every file `git diff --name-only
 #      <base>..<sha>` lists (computed by the workflow, never by the session)
-#      had its `diff --git` header in the output of a real diff command, or in
-#      a Read of the exact file the CLI saved such output to. A header in any
-#      other file never counts: a PR can carry fake ones. A compound command
-#      (`a && b; c`) is credited when it STARTS with a diff command (the rule
-#      the inline step had, kept so no review that passed before goes red) or
-#      when EVERY segment is a diff command, a header-free read-only form
-#      (`git log --oneline`, `git show --stat`) or a bare one-word `echo`
-#      (#566 round 1's `git show --stat X && git diff …` read every header and
-#      was refused under the old rule). A `cd`/`pushd`/`popd` anywhere in a
-#      command, other than a leading `cd <workspace> &&`, stops the credit for
-#      that command and every later one until a command starts with that
-#      prefix again, because the Bash tool keeps its directory between calls
-#      and a PR can commit a bare repository (`fake.git/HEAD`, `objects/`,
-#      `refs/` are ordinary files) whose diff prints any header it likes;
-#      `git -C` is not credited for the same reason, nor a `gh pr diff` of any
-#      PR but this one (another PR, `-R`/`--repo` or a URL prints a diff its
-#      author chose; any fork can open one). The leading
-#      `cd <workspace> &&` is the habit agents have (#573's own delta review
-#      used it), and it puts the shell back where the checkout is. The first clause still credits `git diff … && cat
-#      planted.patch`; it goes when the workflow writes the per-file diffs
-#      itself and a Read of those is the channel;
+#      was read through one of two channels:
+#      - the per-file diffs (section 0): every part of the file's diff Read
+#        from `.review-diffs/` in the workspace, each line the Reads returned
+#        equal to the line this script recomputes for it. A partial cover, or
+#        other content at that path, credits nothing;
+#      - its `diff --git` header in the output of a real diff command, or in
+#        a Read of the exact file the CLI saved such output to. A header in
+#        any other file never counts: a PR can carry fake ones. A compound
+#        command (`a && b; c`) is credited only when EVERY segment is a diff
+#        command, a header-free read-only form (`git log --oneline`, `git
+#        show --stat`) or a bare one-word `echo` (#566 round 1's `git show
+#        --stat X && git diff …`); the inline step's old rule, any command
+#        that STARTS with a diff, also credited `git diff … && cat
+#        planted.patch` and went once the per-file diffs were the channel. A
+#        header whose section is a `Binary files … differ` stanza counts only
+#        when the file's diff is binary without the PR's .gitattributes (its
+#        `-diff` prints that stanza for a text file, content unread). A
+#        `cd`/`pushd`/`popd` anywhere in a command, other than a leading
+#        `cd <workspace> &&`, stops the credit for that command and every
+#        later one until a command starts with that prefix again, because
+#        the Bash tool keeps its directory between calls and a PR can commit
+#        a bare repository (`fake.git/HEAD`, `objects/`, `refs/` are ordinary
+#        files) whose diff prints any header it likes (a `cd` the CLI refused
+#        never ran, so it moves nothing: the refusals are the record's
+#        `permission_denials`); `git -C` is not credited for the same reason,
+#        nor a `gh pr diff` of any PR but this one (another PR, `-R`/`--repo`
+#        or a URL prints a diff its author chose; any fork can open one). The
+#        leading `cd <workspace> &&` is the habit agents have (#573's own
+#        delta review used it), and it puts the shell back where the checkout
+#        is;
 #   3. extracts the findings from the final message's ```json block, bounds
 #      and sanitizes each field (`file` too) the way the action's own
 #      inline-comment tool does (its sanitizer, ported below — re-diff it at
-#      every action-pin bump), plus one rule of ours: no session-derived text
-#      this step posts can contain `<!--`, so none can forge a marker;
+#      every action-pin bump), plus one rule of ours: no session- or
+#      PR-derived text in a comment BODY this step posts (an unread file's
+#      NAME included) can contain `<!--`, so none can forge a marker (an
+#      inline comment's `path` stays the raw diff path GitHub anchors on; it
+#      is never a marker source: the `delta` lookup, threads.sh and yield.sh
+#      read markers only from bodies, and an anchoring path is a pinned-diff
+#      key, where git C-quotes any control character);
 #   4. anchors each finding against the pinned diff: GitHub refuses a review
 #      comment on a line outside a hunk, so a finding whose line is not in the
 #      new side of `git diff <base>..<sha>` is listed in the status comment
@@ -68,6 +82,8 @@ import argparse
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 
@@ -81,6 +97,143 @@ STRIP_PASSES = 8
 # GitHub refuses a comment body over 65536 characters, and then the head has
 # no status record at all.
 MAX_STATUS = 65000
+
+# ---------------------------------------------------------------------------
+# 0. The per-file diffs: written before the session, recomputed for credit
+#
+# A step before the session runs this file with --write-diffs (the same
+# default-branch copy, never the PR's): one file per changed path of the
+# pinned range, in parts small enough that ONE Read returns each whole, plus
+# an index. The request names the directory, and coverage credits a Read of
+# a part only when it returned every line this script recomputes for it, so
+# the writer and the check are one function. The PR controls the checkout:
+# whatever it committed at that path is removed first (a symlink unlinked,
+# never followed), files are named by index, never by a PR path, no PR path
+# is ever passed to git (ONE diff of the range, split at its `diff --git `
+# headers: a body line always starts `+`, `-`, ` `, `\` or a header keyword,
+# so the split is safe, and a rename keeps its compact form), and the PR's
+# .gitattributes is out of the diff: `-diff` would print the header and
+# "Binary files … differ" with no content (`--text` would dump real binaries;
+# an empty attribute source keeps git's own NUL test).
+
+DIFF_DIR = ".review-diffs"
+INDEX = "index.txt"
+# The Read tool (CLI 2.1.293) returned files of 42 KB (short lines) and 25 KB
+# (dense base64) whole, and cut 115 KB and 40 KB files short at its token cap
+# (52 KB and 22 KB returned): 20 KB parts come back whole. It has no line cap
+# (10,002 two-byte lines, whole) and no long-line cut (a 30,001-character line,
+# whole). Measured on that CLI only: a pin bump re-checks them, as it re-runs
+# probe-permissions.py.
+PART_BYTES = 20 * 1024
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+MIN_GIT = (2, 42)  # --attr-source
+# Extended header lines: a body line always starts `+`, `-`, ` ` or `\`.
+DELETED = re.compile(rb"(?m)^deleted file mode ")
+CREATED = re.compile(rb"(?m)^new file mode ")
+
+
+def git_bytes(workspace, *args):
+    return subprocess.run(["git", *args], cwd=workspace or None, capture_output=True, check=True).stdout
+
+
+def git_error(e):
+    """git's own stderr for a failed git call, else the exception's text."""
+    err = getattr(e, "stderr", None)
+    return err.decode(errors="replace").strip()[-300:] if err else str(e)
+
+
+def check_git(workspace):
+    out = git_bytes(workspace, "version").decode(errors="replace")
+    m = re.search(r"(\d+)\.(\d+)", out)
+    if not m or (int(m.group(1)), int(m.group(2))) < MIN_GIT:
+        raise RuntimeError(f"git {'.'.join(map(str, MIN_GIT))}+ is needed for --attr-source; found {out.strip()!r}")
+
+
+def split_parts(text):
+    """Whole lines, each part at most PART_BYTES (a longer line is a part of
+    its own)."""
+    parts, cur, size = [], [], 0
+    # Lines end at "\n" only, git's line ending (not splitlines()'s \x0c,
+    # \u2028 and the rest).
+    for line in re.findall(r"[^\n]*\n|[^\n]+\Z", text):
+        n = len(line.encode())
+        if cur and size + n > PART_BYTES:
+            parts.append("".join(cur))
+            cur, size = [], 0
+        cur.append(line)
+        size += n
+    if cur or not parts:
+        parts.append("".join(cur))
+    return parts
+
+
+def pinned_parts(workspace, base, sha):
+    """[(path as `git diff --name-only` shows it, [(file name, text), ...])],
+    in the order git lists the paths. One diff, split at its file headers and
+    mapped to the path list by order; the order is asserted (each section's
+    header names its path), so a mismatch fails closed."""
+    rng = f"{base}..{sha}"
+    # The header format is pinned in the flags, not left to the host's git
+    # config (`diff.noprefix`, `diff.mnemonicPrefix`, `color.ui=always`, and
+    # `diff.submodule=log|diff`, which prints a gitlink change as a
+    # `Submodule …` stanza with no `diff --git` header).
+    # `--ignore-submodules=none`: the PR's own .gitmodules can say `ignore =
+    # all`, which would drop a gitlink change from every listing.
+    flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv",
+             "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none", "--submodule=short")
+    # One name per line: core.quotePath=false still C-quotes a name holding a
+    # newline, tab, quote or backslash, so "\n" never splits one.
+    shown = git_bytes(workspace, *flags, "--name-only", rng).decode(errors="replace").split("\n")[:-1]
+    # A type change (file to symlink or gitlink, or back) is the one case where
+    # git prints a listed path as two sections: a deletion, then a creation,
+    # under the same header. Only that pair is merged, compared as bytes (two
+    # non-UTF-8 names can decode to the same header text, and two different
+    # paths can share one: `a b/a b/a` renamed to `a`, next to `a b/a`).
+    merged = []
+    for s in re.split(rb"(?m)^(?=diff --git )", git_bytes(workspace, *flags, rng)):
+        if (s and merged and merged[-1].split(b"\n", 1)[0] == s.split(b"\n", 1)[0]
+                and DELETED.search(merged[-1]) and CREATED.search(s)):
+            merged[-1] += s
+        elif s:
+            merged.append(s)
+    sections = [s.decode(errors="replace") for s in merged]
+    if len(shown) != len(sections):
+        raise RuntimeError(f"{rng}: {len(shown)} names and {len(sections)} diff sections")
+    out = []
+    for i, (name, text) in enumerate(zip(shown, sections), 1):
+        # git quotes a name the same way in both places: `"odd\tname"` in the
+        # list is `"b/odd\tname"` at the end of the header.
+        head = text.split("\n", 1)[0]
+        tail = f' "b/{name[1:]}' if name.startswith('"') else f" b/{name}"
+        if not head.endswith(tail):
+            raise RuntimeError(f"{rng}: diff section {i} is not {name!r}: {head[:200]!r}")
+        out.append((name, [(f"{i:04d}-{k}.diff", t) for k, t in enumerate(split_parts(text), 1)]))
+    return out
+
+
+def write_diffs(workspace, base, sha):
+    check_git(workspace)
+    target = os.path.join(workspace, DIFF_DIR)
+    try:
+        st = os.lstat(target)
+    except FileNotFoundError:
+        st = None
+    if st is not None and stat.S_ISDIR(st.st_mode):
+        shutil.rmtree(target)
+    elif st is not None:
+        os.unlink(target)
+    os.mkdir(target)
+    files, total, index = 0, 0, []
+    for name, parts in pinned_parts(workspace, base, sha):
+        for k, (fname, text) in enumerate(parts, 1):
+            with open(os.path.join(target, fname), "x", encoding="utf-8", newline="") as f:
+                f.write(text)
+            files, total = files + 1, total + len(text.encode())
+            index.append(f"{fname}\t{name}" + (f"\t(part {k} of {len(parts)})" if len(parts) > 1 else ""))
+    with open(os.path.join(target, INDEX), "x", encoding="utf-8") as f:
+        f.write("\n".join(index) + "\n")
+    print(f"Wrote {files} file(s), {total} bytes, for {base[:7]}..{sha[:7]} to {DIFF_DIR}/")
+
 
 # ---------------------------------------------------------------------------
 # 1. The session's record
@@ -114,7 +267,6 @@ def session_record(messages):
 # 2. Coverage by provenance
 
 SEGMENT_SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
-LEADING_DIFF = re.compile(r"^\s*(git diff|gh pr diff)\b")
 # A real diff command, nothing chained inside the segment (no redirection, no
 # substitution), never `--no-index` (which diffs arbitrary files).
 DIFF_SEGMENT = re.compile(r"^(?:git\s+diff|gh\s+pr\s+diff)\b[^<>`$]*$")
@@ -130,7 +282,8 @@ BARE_ECHO = re.compile(r"^echo(?:\s+[A-Za-z0-9=_.:/-]+)?$")
 BENIGN_NEEDS = re.compile(r"(?:^|\s)--(?:stat|oneline|name-only|name-status)\b")
 BENIGN_FORBIDS = re.compile(r"(?:^|\s)(?:-p|-u|--patch|--format\S*|--pretty\S*|-L\S*|-c)\b")
 HEADER_IN_OUTPUT = re.compile(r"^diff --git a/.+? b/(.+)$", re.M)
-HEADER_IN_READ = re.compile(r"^\s*\d+\tdiff --git a/.+? b/(.+)$", re.M)
+READ_LINE = re.compile(r"^\s*(\d+)\t(.*)$")
+BINARY_STANZA = re.compile(r"^Binary files .* differ$", re.M)
 SAVED_AT = re.compile(r"Full output saved to: (\S+)")
 GH_PR_DIFF_ARGS = re.compile(r"\bgh\s+pr\s+diff\b([^\n;&|]*)")
 
@@ -149,14 +302,11 @@ def gh_diff_is_this_pr(command, pr):
 
 
 def command_credits(command, pr=""):
-    """True when the headers in a Bash command's output are a real diff's: the
-    command starts with a diff command (the previous rule, kept for now), or
-    every segment is a diff command, a header-free read-only form or a bare
-    one-word echo."""
+    """True when the headers in a Bash command's output are a real diff's: every
+    segment is a diff command, a header-free read-only form or a bare one-word
+    echo."""
     if "--no-index" in command or not gh_diff_is_this_pr(command, pr):
         return False
-    if LEADING_DIFF.match(command):
-        return True
     segments = [s for s in SEGMENT_SPLIT.split(command.strip()) if s]
     if not segments or not any(DIFF_SEGMENT.match(s) for s in segments):
         return False
@@ -179,14 +329,50 @@ def from_workspace(command, workspace):
     return m.group(3) if m and m.group(2) == root else None
 
 
-def credited_headers(messages, workspace="", pr=""):
-    """The files whose `diff --git` header a credited command printed, walked in
-    order. `moved` is set when a call that moves the directory is ISSUED (a
-    failed one may have moved before failing: `cd x && false`) and cleared only
-    by a successful call that starts from the workspace and moves nowhere
-    else."""
+def headers_in(text, binary):
+    """The files whose header is in a diff's text, less a `Binary files …
+    differ` stanza for a file whose diff is not binary without the PR's
+    .gitattributes (`binary`: path → whether it is; unknown counts as not)."""
+    found, heads = set(), list(HEADER_IN_OUTPUT.finditer(text))
+    for i, h in enumerate(heads):
+        section = text[h.end():heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+        if not BINARY_STANZA.search(section) or binary.get(h.group(1)):
+            found.add(h.group(1))
+    return found
+
+
+def read_lines(body, got):
+    """Adds a Read result's numbered lines to `got` (line number → texts). The
+    Read tool drops a line's trailing CR, so the comparison does too."""
+    for line in body.split("\n"):
+        m = READ_LINE.match(line)
+        if m:
+            got.setdefault(int(m.group(1)), set()).add(m.group(2).rstrip("\r"))
+    return got
+
+
+def covers(text, got):
+    lines = text.split("\n")
+    if text.endswith("\n"):
+        lines.pop()
+    return all(line.rstrip("\r") in got.get(n, ()) for n, line in enumerate(lines, 1))
+
+
+def credited_headers(messages, workspace="", pr="", parts=None):
+    """The changed files the session read: by a `diff --git` header a credited
+    command printed, walked in order, or by Reads covering every part of the
+    file's per-file diff (`parts`, from pinned_parts; None: that channel is
+    off and no binary stanza counts). `moved` is set when a call that moves
+    the directory is ISSUED (a failed one may have moved before failing: `cd x
+    && false`) unless the CLI REFUSED it (it never ran), and cleared only by a
+    successful call that starts from the workspace and moves nowhere else."""
+    binary = {name: any(BINARY_STANZA.search(t) for _, t in ps) for name, ps in parts or []}
     seen, saved, uses, moved = set(), set(), {}, False
     reads = []
+    # The refusals arrive only in the final `result` event, so they are read
+    # before the walk. `is_error` alone is not a refusal: a call that ran and
+    # failed may have moved.
+    refused = {d.get("tool_use_id") for d in session_record(messages)[2] if isinstance(d, dict)}
     for m in messages:
         msg = m.get("message") if isinstance(m, dict) else None
         blocks = msg.get("content") if isinstance(msg, dict) else None
@@ -196,7 +382,7 @@ def credited_headers(messages, workspace="", pr=""):
             if b.get("type") == "tool_use":
                 uses[b.get("id")] = b
                 command = (b.get("input") or {}).get("command") if b.get("name") == "Bash" else None
-                if isinstance(command, str):
+                if isinstance(command, str) and b.get("id") not in refused:
                     rest = from_workspace(command, workspace)
                     if CWD_WORD.search(command if rest is None else rest):
                         moved = True
@@ -221,11 +407,18 @@ def credited_headers(messages, workspace="", pr=""):
             else:
                 credits = not moved and not CWD_WORD.search(command) and command_credits(command, pr)
             if ok and credits:
-                seen.update(HEADER_IN_OUTPUT.findall(body))
+                seen.update(headers_in(body, binary))
                 saved.update(SAVED_AT.findall(body))
+    got = {}
     for path, body in reads:
         if path in saved:
-            seen.update(HEADER_IN_READ.findall(body))
+            seen.update(headers_in("\n".join(t for _, ts in sorted(read_lines(body, {}).items()) for t in ts), binary))
+        if isinstance(path, str) and workspace:
+            read_lines(body, got.setdefault(os.path.normpath(os.path.join(workspace, path)), {}))
+    diff_dir = os.path.normpath(os.path.join(workspace, DIFF_DIR)) if workspace else None
+    for name, ps in parts or []:
+        if diff_dir and all(covers(t, got.get(os.path.join(diff_dir, f), {})) for f, t in ps):
+            seen.add(name)
     return seen
 
 
@@ -378,7 +571,9 @@ def parse_hunks(diff_text):
     line that starts `++ `), and git ends it with a TAB when the name has a
     space."""
     hunks, path, line = {}, None, None
-    for raw in diff_text.splitlines():
+    # "\n" only: splitlines() also cuts at a form feed or U+2028 inside an
+    # added line, and every later line of the hunk would shift.
+    for raw in diff_text.removesuffix("\n").split("\n"):
         if raw.startswith("diff --git "):
             path, line = None, None
         elif raw.startswith("+++ ") and line is None:
@@ -465,7 +660,7 @@ def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
 # 6. The status comment
 
 def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, fallback, posted, unanchorable,
-                  prose, findings, conclusion):
+                  prose, findings, conclusion, uncreditable=frozenset()):
     out = []
     if ok:
         out += [f"**Claude review** of {what}", "",
@@ -478,7 +673,12 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
         out += [f"**Claude review incomplete** for {what}", "",
                 f"The session concluded but never read the diff of {len(unseen)} of {total} changed file(s), "
                 "so this review certifies nothing and a later `/review delta` will not skip these commits:"]
-        out += [f"- `{f}`" for f in unseen[:20]]
+        # A changed file's NAME is the PR's text: sanitized like a finding, so
+        # a name holding `<!-- claude-review reviewed=… -->` cannot plant the
+        # marker the next `/review delta` starts from.
+        out += [f"- `{sanitize(f)}`" + (" (its name is not valid UTF-8, so it can never certify)"
+                                        if f in uncreditable else "")
+                for f in unseen[:20]]
         if len(unseen) > 20:
             out.append(f"- … and {len(unseen) - 20} more")
     else:
@@ -526,27 +726,60 @@ def main(argv=None, run=None):
     ap.add_argument("--workspace", default=os.environ.get("GITHUB_WORKSPACE", ""))
     ap.add_argument("--fallback", default="0")
     ap.add_argument("--post", action="store_true", help="post the review and the status comment (else print them)")
+    ap.add_argument("--write-diffs", action="store_true",
+                    help=f"before the session: write the per-file diffs to <workspace>/{DIFF_DIR} and exit")
     a = ap.parse_args(argv)
+    if a.write_diffs:
+        try:
+            write_diffs(a.workspace, a.base, a.sha)
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
+            print(f"::error::Could not write the per-file diffs: {git_error(e)}")
+            return 1
+        return 0
 
     messages = load_messages(a.exec_file)
     result, used, _denials = session_record(messages)
     has_record = bool(messages)
     concluded = a.conclusion == "success"
 
+    # "\n" only: core.quotePath=false leaves U+2028, U+0085 and the like
+    # unquoted in a path, and splitlines() would cut it in two. It writes a
+    # path's non-UTF-8 bytes raw, too: such a name is listed (with U+FFFD) but
+    # never credited, since two of them can decode to the same text and a Read
+    # of one would credit both.
+    expected, uncreditable = [], set()
     try:
-        expected = [l for l in open(a.expected, encoding="utf-8").read().splitlines() if l] if a.expected else []
+        for line in (open(a.expected, "rb").read().split(b"\n") if a.expected else []):
+            if not line:
+                continue
+            try:
+                expected.append(line.decode("utf-8"))
+            except UnicodeDecodeError:
+                expected.append(line.decode("utf-8", errors="replace"))
+                uncreditable.add(expected[-1])
     except OSError:
         expected = []
     total = len(expected)
-    seen = credited_headers(messages, a.workspace, a.pr)
-    unseen = [f for f in expected if f not in seen]
+    parts = None
+    if a.workspace and a.base and a.sha:
+        try:
+            parts = pinned_parts(a.workspace, a.base, a.sha)
+        except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
+            # Fails closed: no per-file diff credits, no binary stanza counts.
+            print(f"::warning::Could not recompute the per-file diffs: {git_error(e)}")
+    seen = credited_headers(messages, a.workspace, a.pr, parts)
+    unseen = [f for f in expected if f not in seen or f in uncreditable]
+    for f in sorted(uncreditable):
+        print(f"::notice::{sanitize(f)!r}: the name is not valid UTF-8, so this file can never certify.")
     if total == 0:
         unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]
     ok = concluded and not unseen
 
     findings, prose = extract_findings(result)
     try:
-        diff_text = open(a.diff, encoding="utf-8", errors="replace").read() if a.diff else ""
+        # newline="": a lone CR inside an added line stays in its line, as
+        # parse_hunks counts lines (universal newlines would add one).
+        diff_text = open(a.diff, encoding="utf-8", errors="replace", newline="").read() if a.diff else ""
     except OSError:
         diff_text = ""
     anchorable, unanchorable = split_anchorable(findings, parse_hunks(diff_text))
@@ -555,7 +788,8 @@ def main(argv=None, run=None):
         reviewed = f"`{a.sha[:7]}` (the whole PR, from `{a.base[:7]}`)"
     else:
         reviewed = f"`{a.base[:7]}..{a.sha[:7]}` (the commits since `{a.base[:7]}`)"
-    what_short = f"{reviewed} · `{used or a.model}` · effort `{a.effort}`"
+    # `used` is the session record's own text: sanitized like the rest of it.
+    what_short = f"{reviewed} · `{sanitize(used) or a.model}` · effort `{a.effort}`"
 
     posted, failed = [], []
     if a.post:
@@ -572,7 +806,8 @@ def main(argv=None, run=None):
 
     status = render_status(ok=ok, concluded=concluded, has_record=has_record, what=what, total=total, unseen=unseen,
                            sha=a.sha, kind=a.kind, fallback=a.fallback == "1", posted=posted,
-                           unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion)
+                           unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion,
+                           uncreditable=uncreditable)
     if a.status_out:
         with open(a.status_out, "w", encoding="utf-8") as f:
             f.write(status)

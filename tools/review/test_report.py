@@ -13,10 +13,32 @@
 #     header in it is credited); nothing from a `cd` on, in that call or any
 #     later one (drop the rule → a planted bare repo's diff is credited), a
 #     `cd` found anywhere in the command (match only a segment's start →
-#     `builtin cd` slips past), until a call starts `cd <workspace> &&`
+#     `builtin cd` slips past), except one the CLI refused (count it →
+#     a refused `cd` withholds every later diff), until a call starts `cd <workspace> &&`
 #     (drop the reset → an agent's usual prefix turns the review red); a
 #     `gh pr diff` only of this PR (drop the check → another repo's or
 #     another PR's diff is credited);
+#   - per-file diffs: a Read of a part the workflow wrote credits its path only
+#     when the Reads of that exact path return every line recomputed for it
+#     (`any` for `all` → a partial cover is credited; skip the line compare →
+#     other content at that path is; drop the directory check → the same
+#     content elsewhere is; `any` over the parts → one part of a split file
+#     credits it); a `Binary files … differ` stanza counts only when the
+#     attribute-free diff is binary (drop it → a PR's `-diff` hides a file);
+#     the leading-diff rule is gone (restore it → `git diff … && cat
+#     planted.patch` is credited); the writer removes the PR's own copy
+#     without following a symlink, ignores the PR's .gitattributes, splits
+#     big diffs and refuses an old git (each dropped → its test fails); it
+#     splits ONE diff at line-start headers, mapped to the path list by order
+#     (the old per-path writer → a rename is a whole-file add; split anywhere
+#     → a planted header line splits a file; no order check → swapped
+#     sections are credited to the wrong paths; no merge of a type change's
+#     two sections → the writer raises); a non-UTF-8 name is never credited
+#     (decode it with replacement → one file's diff credits two names) and
+#     the status says why (drop the reason → it reads as merely unread); the
+#     header format is pinned in the flags (drop them → a host's
+#     `diff.noprefix` breaks every header check); the pinned diff is read
+#     with newline="" (universal newlines → a lone CR shifts later anchors);
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
 #     check → it would be posted and GitHub would 422 the whole review); an
 #     added `++ ` line keeps its file, a spaced name loses git's TAB;
@@ -30,9 +52,13 @@
 #     in it, from any field, `file` included (strip once instead of to a fixed
 #     point → the nested form rebuilds the marker; drop the escape → the
 #     entity form does; leave `file` unsanitized → it carries one verbatim).
+import contextlib
+import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -108,13 +134,12 @@ class Provenance(unittest.TestCase):
         self.assertEqual(self.credits("git log --oneline a..b && git diff --stat a..b && git diff a..b"), {"one.rs", "two.rs"})
         self.assertEqual(self.credits("git show --stat X && git diff a..b && echo ======WORKTREE"), {"one.rs", "two.rs"})
 
-    def test_leading_diff_still_credits_as_before(self):
-        # The previous rule, kept so no review that passed goes red (#519 rounds
-        # 4-6 and #551 round 1 chained an echo or a `git log --format=%B` on).
-        # It still credits a planted tail; the per-file diff channel retires it.
+    def test_a_chain_credits_only_when_every_segment_does(self):
+        # The leading-diff rule (any command starting with a diff) is gone with
+        # the per-file diffs: it credited a planted tail.
         self.assertEqual(self.credits("git diff a..b && echo ==== && git diff HEAD"), {"one.rs", "two.rs"})
-        self.assertEqual(self.credits("git diff a..b && git log -1 --format=%B d9ce38b"), {"one.rs", "two.rs"})
-        self.assertEqual(self.credits("git diff a..b && cat planted.patch"), {"one.rs", "two.rs"})
+        self.assertEqual(self.credits("git diff a..b && cat planted.patch"), set())
+        self.assertEqual(self.credits("git diff a..b && git log -1 --format=%B d9ce38b"), set())
 
     def test_planted_or_pr_text_segment_before_the_diff_credits_nothing(self):
         self.assertEqual(self.credits("cat planted.patch && git diff a..b"), set())
@@ -145,6 +170,19 @@ class Provenance(unittest.TestCase):
         messages = msg("Bash", {"command": "git diff a..b"}, HEADERS, "t1")
         messages += msg("Bash", {"command": "cd fake.git"}, "", "t2")
         self.assertEqual(report.credited_headers(messages), {"one.rs", "two.rs"})
+
+    def test_a_refused_cd_does_not_move(self):
+        # The CLI refused it (#584's replay: `cd <dir> && git diff …` needing
+        # approval), so it never ran; its refusal is in the final record.
+        refusal = {"type": "result", "result": "", "permission_denials": [
+            {"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "cd fake.git && git diff a..b"}}]}
+        messages = msg("Bash", {"command": "cd fake.git && git diff a..b"}, "This command requires approval", "t1",
+                       is_error=True)
+        messages += msg("Bash", {"command": "git diff a..b"}, HEADERS, "t2")
+        self.assertEqual(report.credited_headers(messages + [refusal]), {"one.rs", "two.rs"})
+        # Only that call: a refusal of another id leaves this cd moving.
+        other = dict(refusal, permission_denials=[dict(refusal["permission_denials"][0], tool_use_id="t9")])
+        self.assertEqual(report.credited_headers(messages + [other]), set())
 
     def test_a_cd_anywhere_in_the_command_moves(self):
         for first in ("builtin cd fake.git", "if true; then cd fake.git; fi", "true & cd fake.git",
@@ -198,6 +236,71 @@ class Provenance(unittest.TestCase):
 
     def test_errored_result_does_not_count(self):
         self.assertEqual(report.credited_headers(msg("Bash", {"command": "git diff a..b"}, HEADERS, is_error=True)), set())
+
+
+class PerFileDiffs(unittest.TestCase):
+    """Credit through the Reads of the per-file diffs the workflow wrote."""
+    WS = "/home/runner/work/p/p"
+    DOC = "diff --git a/doc.md b/doc.md\nindex 1..2 100644\n--- a/doc.md\n+++ b/doc.md\n@@ -1,2 +1,2 @@\n a\n-b\n+c\r\n"
+    PARTS = [("doc.md", [("0001-1.diff", DOC)]),
+             ("big.rs", [("0002-1.diff", "diff --git a/big.rs b/big.rs\n+1\n"), ("0002-2.diff", "+2\n+3\n")])]
+
+    @staticmethod
+    def shown(text, start=1):
+        # As the Read tool returns it (CLI 2.1.293): `N\t`, the CR dropped, the
+        # empty line after the last newline numbered too.
+        return "\n".join(f"{n}\t{l.rstrip(chr(13))}" for n, l in enumerate(text.split("\n"), start))
+
+    def credited(self, reads, parts=PARTS, workspace=WS):
+        messages = []
+        for i, (path, body) in enumerate(reads):
+            messages += msg("Read", {"file_path": path}, body, f"r{i}")
+        return report.credited_headers(messages, workspace, "5", parts)
+
+    def test_a_read_of_the_written_file_credits(self):
+        for path in (f"{self.WS}/.review-diffs/0001-1.diff", ".review-diffs/0001-1.diff", "./.review-diffs/0001-1.diff"):
+            self.assertEqual(self.credited([(path, self.shown(self.DOC))]), {"doc.md"}, path)
+
+    def test_other_content_at_that_path_credits_nothing(self):
+        self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(self.DOC.replace("+c", "+x")))]), set())
+
+    def test_the_same_content_anywhere_else_credits_nothing(self):
+        for path in ("fake.patch", ".review-diffs/0002-1.diff", f"{self.WS}x/.review-diffs/0001-1.diff"):
+            self.assertEqual(self.credited([(path, self.shown(self.DOC))]), set(), path)
+        self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(self.DOC))], workspace=""), set())
+
+    def test_a_partial_cover_credits_nothing(self):
+        lines = self.DOC.split("\n")
+        head = "\n".join(lines[:4]) + "\n"
+        self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(head))]), set())
+        # Two Reads that together return every line do.
+        tail = "\n".join(lines[4:])
+        self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(head)),
+                                        (".review-diffs/0001-1.diff", self.shown(tail, 5))]), {"doc.md"})
+
+    def test_every_part_is_needed(self):
+        one = (".review-diffs/0002-1.diff", self.shown(self.PARTS[1][1][0][1]))
+        two = (".review-diffs/0002-2.diff", self.shown(self.PARTS[1][1][1][1]))
+        self.assertEqual(self.credited([one]), set())
+        self.assertEqual(self.credited([one, two]), {"big.rs"})
+
+    def test_without_the_recomputed_parts_nothing_credits(self):
+        self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(self.DOC))], parts=None), set())
+
+    def test_a_binary_stanza_counts_only_for_a_binary_diff(self):
+        # The PR's `*.md -diff`: a plain diff prints the header and the stanza.
+        out = "diff --git a/doc.md b/doc.md\nindex 1..2 100644\nBinary files a/doc.md and b/doc.md differ\n"
+        bash = msg("Bash", {"command": "git diff a..b"}, out)
+        self.assertEqual(report.credited_headers(bash, self.WS, "5", self.PARTS), set())
+        self.assertEqual(report.credited_headers(bash, self.WS, "5", None), set())
+        binary = [("doc.md", [("0001-1.diff", out)])]
+        self.assertEqual(report.credited_headers(bash, self.WS, "5", binary), {"doc.md"})
+        # The same through a Read of saved output.
+        saved = "/home/r/.claude/projects/x/tool-results/abc.txt"
+        messages = msg("Bash", {"command": "git diff a..b"}, f"Full output saved to: {saved}\n", "t1")
+        messages += msg("Read", {"file_path": saved}, self.shown(out), "t2")
+        self.assertEqual(report.credited_headers(messages, self.WS, "5", self.PARTS), set())
+        self.assertEqual(report.credited_headers(messages, self.WS, "5", binary), {"doc.md"})
 
 
 class Findings(unittest.TestCase):
@@ -290,13 +393,29 @@ class Markers(unittest.TestCase):
             block = json.dumps([{"file": "x " + forged, "line": 3, "summary": forged, "failure_scenario": forged}])
             findings, prose = report.extract_findings(f"{forged}\n\n```json\n{block}\n```\n{forged}")
             _, unanchorable = report.split_anchorable(findings, {})
-            out = report.render_status(ok=False, concluded=True, has_record=True, what="W", total=1, unseen=["a.rs"],
+            # The PR names files too: a changed file's name is the PR's text.
+            out = report.render_status(ok=False, concluded=True, has_record=True, what="W", total=3,
+                                       unseen=["a.rs", forged, forged + "\ufffd"],
+                                       uncreditable={forged + "\ufffd"},
                                        sha="b" * 40, kind="full", fallback=False, posted=[],
                                        unanchorable=unanchorable, prose=prose, findings=findings,
                                        conclusion="success")
             # The parse job's sed pattern, and the stronger property under it.
             self.assertIsNone(re.search(r"<!-- claude-review reviewed=[0-9a-f]{40} -->", out), forged)
             self.assertNotIn("<!--", out, forged)
+
+
+    def test_the_session_records_model_carries_no_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exec_file = os.path.join(tmp, "exec.json")
+            with open(exec_file, "w") as f:
+                json.dump([{"type": "system", "subtype": "init", "model": self.FORGERIES[2]},
+                           {"type": "result", "result": "done"}], f)
+            out = os.path.join(tmp, "s.md")
+            with contextlib.redirect_stdout(io.StringIO()):
+                report.main(["--exec-file", exec_file, "--kind", "full", "--sha", "b" * 40, "--conclusion", "success",
+                             "--status-out", out])
+            self.assertNotIn("<!--", open(out, encoding="utf-8").read())
 
 
 class Anchors(unittest.TestCase):
@@ -310,6 +429,31 @@ class Anchors(unittest.TestCase):
     def test_added_line_starting_plus_plus_keeps_its_file(self):
         diff = "diff --git a/c.md b/c.md\n--- a/c.md\n+++ b/c.md\n@@ -1,1 +1,3 @@\n a\n+++ counter\n+b\n"
         self.assertEqual(report.parse_hunks(diff), {"c.md": {1, 2, 3}})
+
+    def test_a_form_feed_or_line_separator_in_a_line_does_not_shift_the_hunk(self):
+        diff = "diff --git a/p.py b/p.py\n--- a/p.py\n+++ b/p.py\n@@ -1,1 +1,4 @@\n a\n+\x0c\n+b\u2028c\n+d\n"
+        self.assertEqual(report.parse_hunks(diff), {"p.py": {1, 2, 3, 4}})
+
+    def test_a_lone_cr_in_the_pinned_diff_file_keeps_later_anchors(self):
+        # Read from the file as the Report step does: universal newlines would
+        # make " b" a context line of its own and anchor the new side's line 4,
+        # which the hunk does not have.
+        diff = "diff --git a/m.txt b/m.txt\n--- a/m.txt\n+++ b/m.txt\n@@ -0,0 +1,3 @@\n+a\r b\n+c\n+d\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "pinned.diff")
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(diff)
+            block = json.dumps([{"file": "m.txt", "line": 3, "summary": "s", "failure_scenario": "f"},
+                                {"file": "m.txt", "line": 4, "summary": "s", "failure_scenario": "f"}])
+            exec_file = os.path.join(tmp, "exec.json")
+            with open(exec_file, "w") as f:
+                json.dump([{"type": "result", "result": f"x\n```json\n{block}\n```"}], f)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                report.main(["--exec-file", exec_file, "--diff", path, "--kind", "full", "--sha", "a" * 40,
+                             "--status-out", os.path.join(tmp, "s.md")])
+        payload = json.loads(buf.getvalue()[:buf.getvalue().index("\n}\n") + 2])
+        self.assertEqual([c["line"] for c in payload["comments"]], [3])
 
     def test_spaced_name_drops_gits_tab(self):
         diff = "diff --git a/my file.md b/my file.md\n--- /dev/null\n+++ b/my file.md\t\n@@ -0,0 +1 @@\n+x\n"
@@ -466,6 +610,340 @@ class Main(unittest.TestCase):
             open(expected, "a").write("unread.rs\n")
             self.assertEqual(report.main(args, run=run), 1)
             self.assertIn("- `unread.rs`", open(status).read())
+
+
+class WriteDiffs(unittest.TestCase):
+    """The per-file diffs the workflow writes before the session, in a real
+    repository shaped like a hostile PR's checkout."""
+
+    def setUp(self):
+        # The code under test runs git too: keep a developer's global config
+        # (`diff.noprefix`, say) out of it, as on a fresh runner.
+        # Restored by addCleanup, which runs even when setUp raises later.
+        saved = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
+        def restore():
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.addCleanup(restore)
+        os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.ws = os.path.join(self.tmp.name, "ws")
+        os.makedirs(self.ws)
+        self.git("init", "-q")
+        self.write("doc.md", "a\nb\n")
+        self.write("star.txt", "s\n")
+        self.write("src.txt", "".join(f"{i}\n" for i in range(1, 301)))
+        self.write("link.txt", "plain\n")
+        self.base = self.commit("base")
+        # The PR: a `-diff` attribute, a file named `*`, a binary, a big file,
+        # and its own `.review-diffs/` with a fake part in it.
+        self.write(".gitattributes", "*.md -diff\n")
+        self.write("doc.md", "a\nEVIL\n")
+        self.write("*", "glob\n")
+        with open(os.path.join(self.ws, "img.png"), "wb") as f:
+            f.write(b"\x89PNG\0\0bin")
+        self.write("big.txt", "".join(f"+line {i} " + "x" * 60 + "\n" for i in range(700)))
+        # git leaves U+2028 unquoted under core.quotePath=false.
+        self.write("odd\u2028name.txt", "o\n")
+        self.write(".review-diffs/0001-1.diff", "diff --git a/doc.md b/doc.md\n+fake\n")
+        # A rename with a one-line edit, a file whose content holds a header
+        # line, and a name with a space and a non-ASCII letter.
+        os.rename(os.path.join(self.ws, "src.txt"), os.path.join(self.ws, "moved.txt"))
+        self.write("moved.txt", "".join(("EDIT" if i == 150 else str(i)) + "\n" for i in range(1, 301)))
+        self.write("planted.txt", "diff --git a/doc.md b/doc.md\n+fake\n")
+        self.write("my café.md", "c\n")
+        # A type change: git prints it as a deletion and a creation.
+        os.remove(os.path.join(self.ws, "link.txt"))
+        os.symlink("elsewhere", os.path.join(self.ws, "link.txt"))
+        self.sha = self.commit("pr")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false",
+                               *args], cwd=self.ws, capture_output=True, text=True, check=True).stdout.strip()
+
+    def plumbing(self, *args, i=None):
+        """git with a fixed identity, for commits built without the work tree."""
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@invalid", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@invalid")
+        return subprocess.run(["git", *args], cwd=self.ws, env=env, input=i, capture_output=True, check=True).stdout
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(os.path.join(self.ws, path)) or self.ws, exist_ok=True)
+        with open(os.path.join(self.ws, path), "w") as f:
+            f.write(text)
+
+    def commit(self, m):
+        self.git("add", "-A")
+        self.git("commit", "-qm", m)
+        return self.git("rev-parse", "HEAD")
+
+    def written(self):
+        d = os.path.join(self.ws, report.DIFF_DIR)
+        return {n: open(os.path.join(d, n), encoding="utf-8").read() for n in sorted(os.listdir(d))}
+
+    def by_path(self):
+        return {name: "".join(t for _, t in parts) for name, parts in report.pinned_parts(self.ws, self.base, self.sha)}
+
+    def test_writes_what_pinned_parts_recomputes_and_an_index(self):
+        # The PR's own `.review-diffs/0001-1.diff` is replaced: that name now
+        # holds the diff of `*`, the first path.
+        report.write_diffs(self.ws, self.base, self.sha)
+        files = self.written()
+        parts = report.pinned_parts(self.ws, self.base, self.sha)
+        self.assertEqual([n for n, _ in parts], self.git("-c", "core.quotePath=false", "diff", "--name-only",
+                                                         f"{self.base}..{self.sha}").split("\n"))
+        for _, ps in parts:
+            for fname, text in ps:
+                self.assertEqual(files[fname], text)
+        self.assertEqual(set(files), {f for _, ps in parts for f, _ in ps} | {report.INDEX})
+        self.assertIn("0001-1.diff\t*\n", files[report.INDEX])
+
+    def test_a_symlink_or_file_at_the_path_is_unlinked_not_followed(self):
+        outside = os.path.join(self.tmp.name, "outside")
+        os.makedirs(outside)
+        with open(os.path.join(outside, "keep"), "w") as f:
+            f.write("k")
+        target = os.path.join(self.ws, report.DIFF_DIR)
+        for make in (lambda: os.symlink(outside, target), lambda: open(target, "w").close()):
+            if os.path.islink(target) or os.path.isfile(target):
+                os.unlink(target)
+            else:
+                shutil.rmtree(target)
+            make()
+            report.write_diffs(self.ws, self.base, self.sha)
+            self.assertFalse(os.path.islink(target))
+            self.assertTrue(os.path.isdir(target))
+            self.assertEqual(os.listdir(outside), ["keep"])
+
+    def test_the_prs_gitattributes_cannot_hide_a_diff(self):
+        # `*.md -diff` makes a plain `git diff` print the header and "Binary
+        # files … differ" with no content.
+        self.assertIn("Binary files", self.git("diff", f"{self.base}..{self.sha}", "--", "doc.md"))
+        doc = self.by_path()["doc.md"]
+        self.assertIn("+EVIL\n", doc)
+        self.assertNotIn("Binary files", doc)
+        # A real binary stays a binary stanza, not raw bytes.
+        self.assertIn("Binary files /dev/null and b/img.png differ", self.by_path()["img.png"])
+
+    def test_a_path_named_star_is_literal(self):
+        star = self.by_path()["*"]
+        self.assertEqual(star.count("diff --git"), 1)
+        self.assertIn("+glob\n", star)
+
+    def test_a_path_with_a_unicode_line_separator_is_one_path(self):
+        names = [n for n, _ in report.pinned_parts(self.ws, self.base, self.sha)]
+        self.assertIn("odd\u2028name.txt", names)
+        expected = os.path.join(self.tmp.name, "expected.txt")
+        with open(expected, "wb") as f:
+            f.write(subprocess.run(["git", "-c", "core.quotePath=false", "diff", "--name-only", f"{self.base}..{self.sha}"],
+                                   cwd=self.ws, capture_output=True, check=True).stdout)
+        out, buf = os.path.join(self.tmp.name, "status.md"), io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            report.main(["--exec-file", "", "--expected", expected, "--workspace", self.ws, "--base", self.base,
+                         "--sha", self.sha, "--kind", "full", "--status-out", out])
+        # One expected entry per path, the same count the writer lists.
+        self.assertIn(f"changed files {len(names)}, unread: {len(names)}", buf.getvalue())
+
+    def test_a_non_utf8_path_byte_does_not_crash_the_report(self):
+        # git writes the byte raw under core.quotePath=false (as the Report
+        # step lists the files); macOS refuses such a name on disk, so the
+        # list is written directly.
+        expected = os.path.join(self.tmp.name, "expected.txt")
+        with open(expected, "wb") as f:
+            f.write(b"doc.md\nlat\xe9n.txt\n")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = report.main(["--exec-file", "", "--expected", expected, "--kind", "full",
+                                "--status-out", os.path.join(self.tmp.name, "s.md")])
+        self.assertEqual(code, 1)
+        self.assertIn("changed files 2, unread: 2", buf.getvalue())
+
+    def test_a_failed_recompute_names_gits_reason(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            report.main(["--exec-file", "", "--expected", "", "--workspace", self.ws, "--base", "0" * 40,
+                         "--sha", self.sha, "--kind", "full", "--status-out", os.path.join(self.tmp.name, "s.md")])
+        line = next(l for l in buf.getvalue().splitlines() if "Could not recompute" in l)
+        self.assertIn("fatal", line)
+
+    def test_a_rename_keeps_its_compact_form(self):
+        moved = self.by_path()["moved.txt"]
+        self.assertIn("rename from src.txt\nrename to moved.txt\n", moved)
+        self.assertEqual([l for l in moved.split("\n") if l.startswith(("+", "-")) and not l.startswith(("+++", "---"))],
+                         ["-150", "+EDIT"])
+        self.assertNotIn("src.txt", self.by_path())
+
+    def test_a_header_line_inside_a_file_does_not_split_it(self):
+        planted = self.by_path()["planted.txt"]
+        self.assertTrue(planted.startswith("diff --git a/planted.txt b/planted.txt\n"))
+        self.assertIn("\n+diff --git a/doc.md b/doc.md\n++fake\n", planted)
+
+    def test_each_section_goes_to_its_own_path(self):
+        for name, text in self.by_path().items():
+            if name != "link.txt":
+                self.assertEqual(text.count("\ndiff --git ") + text.startswith("diff --git "), 1, name)
+        self.assertTrue(self.by_path()["my café.md"].startswith("diff --git a/my café.md b/my café.md\n"))
+        self.assertIn("Binary files /dev/null and b/img.png differ", self.by_path()["img.png"])
+
+    def test_a_type_change_is_one_path_with_both_halves(self):
+        link = self.by_path()["link.txt"]
+        self.assertEqual(link.count("diff --git a/link.txt b/link.txt\n"), 2)
+        self.assertIn("deleted file mode 100644", link)
+        self.assertIn("new file mode 120000", link)
+        # A file that becomes a gitlink, built with plumbing (no submodule).
+        run = self.plumbing
+        tree = b"".join(l + b"\n" for l in run("ls-tree", self.sha).split(b"\n")
+                        if l and not l.endswith(b"\tstar.txt"))
+        tree += b"160000 commit " + self.base.encode() + b"\tstar.txt\n"
+        c = run("commit-tree", run("mktree", i=tree).strip(), "-p", self.sha, "-m", "gitlink").strip().decode()
+        parts = report.pinned_parts(self.ws, self.sha, c)
+        self.assertEqual([n for n, _ in parts], ["star.txt"])
+        star = "".join(t for _, t in parts[0][1])
+        self.assertIn("deleted file mode 100644", star)
+        self.assertIn("new file mode 160000", star)
+
+    def test_only_a_type_change_merges(self):
+        # Two different paths whose header lines match: two non-UTF-8 names
+        # (the same text once decoded) and `a b/a b/a` renamed to `a` next to
+        # an edited `a b/a` (the same bytes). Each stays its own path.
+        run = self.plumbing
+        blob = lambda text: run("hash-object", "-w", "--stdin", i=text).strip()
+        def commit(entries, parent):
+            tree = b"".join(b"100644 blob " + blob(t) + b"\t" + n + b"\n" for n, t in entries)
+            return run("commit-tree", run("mktree", i=tree).strip(), "-p", parent, "-m", "c").strip().decode()
+        a = commit([], self.sha)
+        b = commit([(b"\xe8.txt", b"one\n"), (b"\xe9.txt", b"two\n")], a)
+        self.assertEqual(len(report.pinned_parts(self.ws, a, b)), 2)
+        body = "".join(f"line {i}\n" for i in range(40)).encode()
+        self.write("a b/a b/a", body.decode())
+        self.write("a b/a", "old\n")
+        c = self.commit("nested")
+        os.remove(os.path.join(self.ws, "a b/a b/a"))
+        self.write("a", body.decode())
+        self.write("a b/a", "new\n")
+        d = self.commit("rename")
+        parts = report.pinned_parts(self.ws, c, d)
+        self.assertEqual([n for n, _ in parts], ["a", "a b/a"])
+        self.assertIn("rename to a\n", parts[0][1][0][1])
+        self.assertIn("+new\n", parts[1][1][0][1])
+
+    def test_a_non_utf8_name_is_never_credited(self):
+        # Two names that decode to the same text: a diff of one must not
+        # credit both. A real U+FFFD (valid UTF-8) still credits.
+        def run(names, header):
+            expected = os.path.join(self.tmp.name, "expected.txt")
+            with open(expected, "wb") as f:
+                f.write(b"".join(n + b"\n" for n in names))
+            exec_file = os.path.join(self.tmp.name, "exec.json")
+            with open(exec_file, "w") as f:
+                json.dump(msg("Bash", {"command": "git diff a..b"}, f"diff --git a/{header} b/{header}\n+x\n"), f)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                report.main(["--exec-file", exec_file, "--expected", expected, "--kind", "full", "--pr", "5",
+                             "--conclusion", "success", "--status-out", os.path.join(self.tmp.name, "s.md")])
+            return buf.getvalue()
+        out = run([b"x\xff.py", b"x\xfe.py"], "x\ufffd.py")
+        self.assertIn("changed files 2, unread: 2", out)
+        self.assertIn("is not valid UTF-8, so this file can never certify", out)
+        self.assertIn("(its name is not valid UTF-8, so it can never certify)",
+                      open(os.path.join(self.tmp.name, "s.md"), encoding="utf-8").read())
+        run(["y\ufffd.py".encode()], "y\ufffd.py")
+        self.assertIn("Coverage certified", open(os.path.join(self.tmp.name, "s.md"), encoding="utf-8").read())
+
+    def test_the_hosts_git_config_does_not_change_the_headers(self):
+        cfg = os.path.join(self.tmp.name, "hostile.gitconfig")
+        with open(cfg, "w") as f:
+            f.write("[diff]\n\tnoprefix = true\n\tmnemonicPrefix = true\n\tcolorMoved = zebra\n"
+                    "[color]\n\tui = always\n\tdiff = always\n")
+        want = report.pinned_parts(self.ws, self.base, self.sha)
+        os.environ["GIT_CONFIG_GLOBAL"] = cfg
+        self.assertEqual(report.pinned_parts(self.ws, self.base, self.sha), want)
+
+    def test_a_newline_in_a_name_is_one_quoted_name(self):
+        self.write("nl\nname.txt", "n\n")
+        sha = self.commit("newline")
+        names = [n for n, _ in report.pinned_parts(self.ws, self.sha, sha)]
+        self.assertEqual(names, ['"nl\\nname.txt"'])
+
+    def test_a_gitlink_change_is_listed_whatever_gitmodules_says(self):
+        tree = lambda b: self.plumbing("mktree", i=b).strip()
+        blob = lambda b: self.plumbing("hash-object", "-w", "--stdin", i=b).strip()
+        gm = blob(b'[submodule "x"]\n\tpath = vendor/x\n\turl = ./x\n\tignore = all\n')
+        def commit(target, parent):
+            vendor = tree(b"160000 commit " + target.encode() + b"\tx\n")
+            t = tree(b"100644 blob " + gm + b"\t.gitmodules\n040000 tree " + vendor + b"\tvendor\n")
+            return self.plumbing("commit-tree", t, "-p", parent, "-m", "g").strip().decode()
+        b = commit(self.base, self.sha)
+        c = commit(self.sha, b)
+        self.git("checkout", "-q", c)  # the PR's .gitmodules in the work tree
+        want = report.pinned_parts(self.ws, b, c)
+        self.assertEqual([n for n, _ in want], ["vendor/x"])
+        self.assertTrue(want[0][1][0][1].startswith("diff --git a/vendor/x b/vendor/x\n"))
+        # A host's `diff.submodule` would print it as a `Submodule …` stanza
+        # with no header.
+        for fmt in ("log", "diff"):
+            cfg = os.path.join(self.tmp.name, f"submodule-{fmt}.gitconfig")
+            with open(cfg, "w") as f:
+                f.write(f"[diff]\n\tsubmodule = {fmt}\n")
+            os.environ["GIT_CONFIG_GLOBAL"] = cfg
+            self.assertEqual(report.pinned_parts(self.ws, b, c), want, fmt)
+
+    def test_a_section_that_does_not_match_the_list_fails_closed(self):
+        real = report.git_bytes
+        def git(ws, *a):
+            out = real(ws, *a)
+            if "--name-only" in a:
+                return out
+            # Two sections swapped, split as pinned_parts splits (at line-start
+            # headers only): the count still matches, the order does not.
+            s = re.split(rb"(?m)^(?=diff --git )", out)
+            return b"".join([s[0], s[2], s[1]] + s[3:])
+        report.git_bytes = git
+        try:
+            with self.assertRaisesRegex(RuntimeError, "diff section 1 is not"):
+                report.pinned_parts(self.ws, self.base, self.sha)
+            report.git_bytes = lambda ws, *a: real(ws, *a) if "--name-only" in a else \
+                b"".join(re.split(rb"(?m)^(?=diff --git )", real(ws, *a))[:-1])
+            with self.assertRaisesRegex(RuntimeError, "diff sections"):
+                report.pinned_parts(self.ws, self.base, self.sha)
+        finally:
+            report.git_bytes = real
+
+    def test_big_diffs_split_into_whole_line_parts(self):
+        parts = dict(report.pinned_parts(self.ws, self.base, self.sha))["big.txt"]
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(t.encode()) <= report.PART_BYTES and t.endswith("\n") for _, t in parts))
+        self.assertEqual("".join(t for _, t in parts),
+                         self.git("--literal-pathspecs", "diff", f"{self.base}..{self.sha}", "--", "big.txt") + "\n")
+        i = [n for n, _ in report.pinned_parts(self.ws, self.base, self.sha)].index("big.txt") + 1
+        self.assertEqual([n for n, _ in parts], [f"{i:04d}-{k}.diff" for k in range(1, len(parts) + 1)])
+
+    def test_reads_of_every_written_file_certify_every_path(self):
+        # Writer and check end to end: the Read tool's view of each file.
+        report.write_diffs(self.ws, self.base, self.sha)
+        d = os.path.join(self.ws, report.DIFF_DIR)
+        messages = []
+        for i, name in enumerate(sorted(os.listdir(d))):
+            text = open(os.path.join(d, name), encoding="utf-8").read()
+            body = "\n".join(f"{n}\t{l}" for n, l in enumerate(text.split("\n"), 1))
+            messages += msg("Read", {"file_path": os.path.join(d, name)}, body, f"r{i}")
+        parts = report.pinned_parts(self.ws, self.base, self.sha)
+        self.assertEqual(report.credited_headers(messages, self.ws, "5", parts), {n for n, _ in parts})
+
+    def test_an_old_git_fails_closed(self):
+        real = report.git_bytes
+        report.git_bytes = lambda ws, *a: b"git version 2.41.0\n" if a == ("version",) else real(ws, *a)
+        try:
+            self.assertEqual(report.main(["--write-diffs", "--workspace", self.ws, "--base", self.base,
+                                          "--sha", self.sha]), 1)
+        finally:
+            report.git_bytes = real
+        # Nothing was removed or written: the check runs first.
+        self.assertIn("+fake", open(os.path.join(self.ws, report.DIFF_DIR, "0001-1.diff")).read())
 
 
 if __name__ == "__main__":

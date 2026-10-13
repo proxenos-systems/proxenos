@@ -1,0 +1,224 @@
+$ cargo deny check --config <scratch copy of deny.toml with ignore = []> advisories   # root, at 55296865c123a1d3fc0cea59d4a91d69e3ac4607
+# discrimination: must fail on exactly the four accepted IDs
+error[unmaintained]: paste - no longer maintained
+    ┌─ <repo>/Cargo.lock:396:1
+    │
+396 │ paste 1.0.15 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ unmaintained advisory detected
+    │
+    ├ ID: RUSTSEC-2024-0436
+    ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2024-0436
+    ├ The creator of the crate `paste` has stated in the [`README.md`](https://github.com/dtolnay/paste/blob/master/README.md) 
+      that this project is not longer maintained as well as archived the repository
+      
+      ## Possible Alternative(s)
+      
+      - [`pastey`]: a fork of paste and is aimed to be a drop-in replacement with additional features for paste crate
+      - [`with_builtin_macros`]: crate providing a [superset of `paste`'s functionality including general `macro_rules!` eager expansions](https://docs.rs/with_builtin_macros/0.1.0/with_builtin_macros/macro.with_eager_expansions.html)  and `concat!`/`concat_idents!` macros
+      
+      [`pastey`]: https://crates.io/crates/pastey
+      [`with_builtin_macros`]: https://crates.io/crates/with_builtin_macros
+    ├ Announcement: https://github.com/dtolnay/paste
+    ├ Solution: No safe upgrade is available!
+    ├ paste v1.0.15
+      └── netlink-packet-core v0.8.1
+          ├── libcontainer v0.6.0
+          │   └── proxenos-sandbox v0.29.0
+          │       ├── proxenos-app v0.29.0
+          │       ├── proxenos-daemon v0.29.0
+          │       ├── proxenos-kernel v0.29.0
+          │       │   └── proxenos-daemon v0.29.0 (*)
+          │       └── proxenos-recipes v0.29.0
+          │           ├── proxenos-app v0.29.0 (*)
+          │           ├── proxenos-daemon v0.29.0 (*)
+          │           ├── proxenos-kernel v0.29.0 (*)
+          │           └── proxenos-test-client v0.29.0
+          ├── netdev v0.45.0
+          │   └── netwatch v0.19.3
+          │       ├── iroh v1.2.0
+          │       │   ├── iroh-mdns-address-lookup v0.4.0
+          │       │   │   └── proxenos-ipc v0.29.0
+          │       │   │       ├── proxenos-agora v0.29.0
+          │       │   │       ├── proxenos-app v0.29.0 (*)
+          │       │   │       ├── proxenos-daemon v0.29.0 (*)
+          │       │   │       ├── (dev) proxenos-hcs v0.29.0
+          │       │   │       │   ├── (dev) proxenos-daemon v0.29.0 (*)
+          │       │   │       │   ├── proxenos-hcs-helper v0.29.0
+          │       │   │       │   │   ├── proxenos-daemon v0.29.0 (*)
+          │       │   │       │   │   └── proxenos-sandbox v0.29.0 (*)
+          │       │   │       │   ├── (dev) proxenos-ipc v0.29.0 (*)
+          │       │   │       │   └── proxenos-sandbox v0.29.0 (*)
+          │       │   │       ├── proxenos-hcs-helper v0.29.0 (*)
+          │       │   │       ├── proxenos-kernel v0.29.0 (*)
+          │       │   │       ├── proxenos-mesh v0.29.0
+          │       │   │       │   ├── proxenos-agora v0.29.0 (*)
+          │       │   │       │   └── (dev) proxenos-daemon v0.29.0 (*)
+          │       │   │       ├── proxenos-sandbox v0.29.0 (*)
+          │       │   │       ├── proxenos-ssh v0.29.0
+          │       │   │       └── proxenos-test-client v0.29.0 (*)
+          │       │   ├── proxenos-agora v0.29.0 (*)
+          │       │   ├── (dev) proxenos-daemon v0.29.0 (*)
+          │       │   ├── proxenos-ipc v0.29.0 (*)
+          │       │   └── proxenos-mesh v0.29.0 (*)
+          │       └── portmapper v0.19.3
+          │           └── iroh v1.2.0 (*)
+          ├── netlink-packet-route v0.26.0
+          │   └── libcontainer v0.6.0 (*)
+          ├── netlink-packet-route v0.31.0
+          │   ├── netdev v0.45.0 (*)
+          │   └── netwatch v0.19.3 (*)
+          ├── netlink-proto v0.12.0
+          │   └── netwatch v0.19.3 (*)
+          └── netwatch v0.19.3 (*)
+
+error[unmaintained]: proc-macro-error is unmaintained
+    ┌─ <repo>/Cargo.lock:434:1
+    │
+434 │ proc-macro-error 1.0.4 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ unmaintained advisory detected
+    │
+    ├ ID: RUSTSEC-2024-0370
+    ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2024-0370
+    ├ proc-macro-error's maintainer seems to be unreachable, with no commits for 2 years, no releases pushed for 4 years, and no activity on the GitLab repo or response to email.
+      
+      proc-macro-error also depends on `syn 1.x`, which may be bringing duplicate dependencies into dependant build trees.
+      
+      ## Possible Alternative(s)
+      
+      - [manyhow](https://crates.io/crates/manyhow)
+      - [proc-macro2-diagnostics](https://github.com/SergioBenitez/proc-macro2-diagnostics)
+    ├ Announcement: https://gitlab.com/CreepySkeleton/proc-macro-error/-/issues/20
+    ├ Solution: No safe upgrade is available!
+    ├ proc-macro-error v1.0.4
+      ├── glib-macros v0.18.5
+      │   └── glib v0.18.5
+      │       ├── atk v0.18.2
+      │       │   └── gtk v0.18.2
+      │       │       ├── muda v0.19.2
+      │       │       │   └── tauri v2.11.2
+      │       │       │       ├── proxenos-app v0.29.0
+      │       │       │       ├── tauri-plugin-dialog v2.7.1
+      │       │       │       │   └── proxenos-app v0.29.0 (*)
+      │       │       │       ├── tauri-plugin-fs v2.5.1
+      │       │       │       │   └── tauri-plugin-dialog v2.7.1 (*)
+      │       │       │       ├── tauri-plugin-process v2.3.1
+      │       │       │       │   └── proxenos-app v0.29.0 (*)
+      │       │       │       └── tauri-plugin-updater v2.10.1
+      │       │       │           └── proxenos-app v0.29.0 (*)
+      │       │       ├── tao v0.35.3
+      │       │       │   └── tauri-runtime-wry v2.11.2
+      │       │       │       └── tauri v2.11.2 (*)
+      │       │       ├── tauri v2.11.2 (*)
+      │       │       ├── tauri-runtime v2.11.2
+      │       │       │   ├── tauri v2.11.2 (*)
+      │       │       │   └── tauri-runtime-wry v2.11.2 (*)
+      │       │       ├── tauri-runtime-wry v2.11.2 (*)
+      │       │       ├── webkit2gtk v2.0.2
+      │       │       │   ├── tauri v2.11.2 (*)
+      │       │       │   ├── tauri-runtime v2.11.2 (*)
+      │       │       │   ├── tauri-runtime-wry v2.11.2 (*)
+      │       │       │   └── wry v0.55.1
+      │       │       │       └── tauri-runtime-wry v2.11.2 (*)
+      │       │       └── wry v0.55.1 (*)
+      │       ├── cairo-rs v0.18.5
+      │       │   ├── gdk v0.18.2
+      │       │   │   ├── gdkx11 v0.18.2
+      │       │   │   │   └── wry v0.55.1 (*)
+      │       │   │   ├── gtk v0.18.2 (*)
+      │       │   │   └── webkit2gtk v2.0.2 (*)
+      │       │   ├── gtk v0.18.2 (*)
+      │       │   └── webkit2gtk v2.0.2 (*)
+      │       ├── gdk v0.18.2 (*)
+      │       ├── gdk-pixbuf v0.18.5
+      │       │   ├── gdk v0.18.2 (*)
+      │       │   └── gtk v0.18.2 (*)
+      │       ├── gdkx11 v0.18.2 (*)
+      │       ├── gio v0.18.4
+      │       │   ├── gdk v0.18.2 (*)
+      │       │   ├── gdk-pixbuf v0.18.5 (*)
+      │       │   ├── gdkx11 v0.18.2 (*)
+      │       │   ├── gtk v0.18.2 (*)
+      │       │   ├── pango v0.18.3
+      │       │   │   ├── gdk v0.18.2 (*)
+      │       │   │   └── gtk v0.18.2 (*)
+      │       │   ├── soup3 v0.5.0
+      │       │   │   ├── webkit2gtk v2.0.2 (*)
+      │       │   │   └── wry v0.55.1 (*)
+      │       │   └── webkit2gtk v2.0.2 (*)
+      │       ├── gtk v0.18.2 (*)
+      │       ├── javascriptcore-rs v1.1.2
+      │       │   ├── webkit2gtk v2.0.2 (*)
+      │       │   └── wry v0.55.1 (*)
+      │       ├── pango v0.18.3 (*)
+      │       ├── soup3 v0.5.0 (*)
+      │       └── webkit2gtk v2.0.2 (*)
+      └── gtk3-macros v0.18.2
+          └── gtk v0.18.2 (*)
+
+error[vulnerability]: Crash due to uncontrolled recursion in protobuf crate
+    ┌─ <repo>/Cargo.lock:444:1
+    │
+444 │ protobuf 3.2.0 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ security vulnerability detected
+    │
+    ├ ID: RUSTSEC-2024-0437
+    ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2024-0437
+    ├ Affected version of this crate did not properly parse unknown fields when parsing a user-supplied input.
+      
+      This allows an attacker to cause a stack overflow when parsing the mssage on untrusted data.
+    ├ Announcement: https://github.com/stepancheg/rust-protobuf/issues/749
+    ├ Solution: Upgrade to >=3.7.2 (try `cargo update -p protobuf`)
+    ├ protobuf v3.2.0
+      ├── libcontainer v0.6.0
+      │   └── proxenos-sandbox v0.29.0
+      │       ├── proxenos-app v0.29.0
+      │       ├── proxenos-daemon v0.29.0
+      │       ├── proxenos-kernel v0.29.0
+      │       │   └── proxenos-daemon v0.29.0 (*)
+      │       └── proxenos-recipes v0.29.0
+      │           ├── proxenos-app v0.29.0 (*)
+      │           ├── proxenos-daemon v0.29.0 (*)
+      │           ├── proxenos-kernel v0.29.0 (*)
+      │           └── proxenos-test-client v0.29.0
+      ├── protobuf-codegen v3.2.0
+      │   └── (build) rust-criu v0.4.0
+      │       └── libcontainer v0.6.0 (*)
+      ├── protobuf-parse v3.2.0
+      │   └── protobuf-codegen v3.2.0 (*)
+      └── rust-criu v0.4.0 (*)
+
+error[vulnerability]: Marvin Attack: potential key recovery through timing sidechannels
+    ┌─ <repo>/Cargo.lock:503:1
+    │
+503 │ rsa 0.9.10 registry+https://github.com/rust-lang/crates.io-index
+    │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ security vulnerability detected
+    │
+    ├ ID: RUSTSEC-2023-0071
+    ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2023-0071
+    ├ ### Impact
+      Due to a non-constant-time implementation, information about the private key is leaked through timing information which is observable over the network. An attacker may be able to use that information to recover the key.
+      
+      ### Patches
+      No patch is yet available. The crypto-bigint migration ([RustCrypto/RSA#394](https://github.com/RustCrypto/RSA/pull/394)) did not close this. Tracking is [RustCrypto/RSA#626](https://github.com/RustCrypto/RSA/issues/626) (padding still not constant-time). Implicit rejection work is in [RustCrypto/RSA#680](https://github.com/RustCrypto/RSA/pull/680); default-path blinding is in [RustCrypto/RSA#702](https://github.com/RustCrypto/RSA/pull/702).
+      
+      Still affected as of 2026-09-12: rsa 0.9.10 (latest stable) and rsa 0.10.0-rc.18 (latest). `patched = []` is intentional.
+      
+      ### Workarounds
+      Avoid using the `rsa` crate in settings where attackers can observe timing, for example over the network. Local use on a non-compromised computer is fine.
+      
+      ### References
+      This vulnerability was discovered as part of the "[Marvin Attack]", which revealed several implementations of RSA including OpenSSL had not properly mitigated timing sidechannel attacks.
+      
+      [Marvin Attack]: https://people.redhat.com/~hkario/marvin/
+    ├ Announcement: https://github.com/RustCrypto/RSA/issues/626
+    ├ Solution: No safe upgrade is available!
+    ├ rsa v0.9.10
+      └── ssh-key v0.6.7
+          └── proxenos-ssh-agent-broker v0.29.0
+              ├── proxenos-daemon v0.29.0
+              ├── proxenos-kernel v0.29.0
+              │   └── proxenos-daemon v0.29.0 (*)
+              └── (dev) proxenos-ssh-agent-broker v0.29.0 (*)
+
+advisories FAILED
+exit 1

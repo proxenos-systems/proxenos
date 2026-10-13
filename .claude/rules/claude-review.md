@@ -28,25 +28,43 @@ metrics): `docs/build/review-process.md`.
   `.mcp.json`. No `Skill` tool: a project skill's `allowed-tools` would widen
   the session.
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
-  merge base), never the live PR diff. The session never posts: it prints the
+  merge base), never the live PR diff: a step before the session writes it
+  to `./.review-diffs/` (one file per changed path, parts ≤ 20 KB so one Read
+  returns each whole, plus `index.txt`) with the default branch's
+  `report.py --write-diffs`, after removing whatever the PR committed there,
+  and the request names the directory (the skill's forked agent sees the
+  request, not the appended system prompt); `--allowedTools` is unchanged,
+  `Read(./**)` reaches it. The session never posts: it prints the
   skill's findings JSON, and the Report step (`tools/review/report.py`, fetched
   from the default branch, never run from the PR's checkout) posts every
   finding anchored inside the pinned diff as ONE review pinned to the reviewed
   sha, sanitized as the action's inline tool would, each body ending in a
   hidden `<!-- claude-review finding=<run>/<n> -->` marker; the rest are
-  listed in the status comment. No session-derived text it posts (`file`
-  included) can contain `<!--`, so none can forge a marker. Green means CERTIFIED coverage: the Report
-  step lists the changed files itself and finds each one's `diff --git` header
-  in the session's transcript, counted by PROVENANCE only — a `git diff` /
-  `gh pr diff` command's own output (a chained command when it starts with a
-  diff, as before, or when every segment is a diff, a header-free listing or
-  a bare `echo` — the leading-diff clause goes once the workflow writes the
-  per-file diffs itself; nothing from a `cd`/`pushd`/`popd` on until a call
-  starts `cd <workspace> &&`, and no `git -C`, since a PR can commit a bare
-  repository; a `gh pr diff` only of THIS PR by number, never `-R`/`--repo`,
-  a URL or another PR, which any fork can open), or a Read of the exact
-  file the CLI saved that output to — never a header in another file (a PR
-  can carry fake ones), never the model's prose. Only a certified whole-PR or
+  listed in the status comment. No session- or PR-derived text in a comment
+  BODY it posts (a finding's `file`, the model id, an unread file's NAME) can
+  contain `<!--`, so none can forge a marker; an inline comment's `path`
+  field stays the raw diff path, since GitHub anchors on it, and is never a
+  marker source: every marker reader (the `delta` lookup, `threads.sh`,
+  `yield.sh`) takes markers only from comment bodies, and a path that
+  anchors is a key of the pinned diff, where git C-quotes any control
+  character. Green means
+  CERTIFIED coverage: the Report step lists the changed files itself and
+  credits each one by PROVENANCE only — Reads of every part of its per-file
+  diff at that exact path, each line equal to what `report.py` recomputes
+  (a partial cover credits nothing), or its `diff --git` header in a `git
+  diff` / `gh pr diff` command's own output (a chained command only when
+  every segment is a diff, a header-free listing or a bare `echo`; nothing
+  from a `cd`/`pushd`/`popd` that RAN on until a call starts `cd <workspace>
+  &&` — a refused one never ran — and no `git -C`, since a PR can commit a
+  bare repository; a `gh pr diff` only of THIS PR by number, never
+  `-R`/`--repo`, a URL or another PR, which any fork can open), or a Read of
+  the exact file the CLI saved that output to — never a header in another
+  file (a PR can carry fake ones), never the model's prose. The PR's
+  `.gitattributes` is out of it: the writer diffs with an empty attribute
+  source, and a `Binary files … differ` stanza counts only for a file that
+  is binary without it. A path whose name is not valid UTF-8 never
+  certifies: two such names can decode to the same text, and one file's
+  diff would credit both. Only a certified whole-PR or
   `delta` review writes the `<!-- claude-review reviewed=<sha> -->` marker
   the next `delta` reads; a `delta` with no marker reviews the whole PR and
   says so. `tools/review/test_report.py` pins the rules (ci.yml

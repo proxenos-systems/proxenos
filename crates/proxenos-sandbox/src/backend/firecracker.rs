@@ -1249,10 +1249,29 @@ impl FirecrackerBackend {
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
-        self.audit
-            .append(event)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+        if let Err(e) = self.audit.append(event).await {
+            // future/0155: the caller never learns this id. Unregister the
+            // egress entry first, then `destroy()`'s own gated close; no
+            // terminal event (the store just refused one, and there is no
+            // `sandbox.created` for it to close). The supervisor still owns
+            // the reap, as on every destroy.
+            if let Some(egress) = &self.egress {
+                egress.unregister_sandbox_policy(sandbox_id).await;
+            }
+            if let Err(close) = self.close_vm(sandbox_id).await {
+                // An Unconfirmed stop (nothing claimed: the supervisor and the
+                // wall clock still own it) or a row write that failed after
+                // the VMM was observed dead (stopped; the row stays ACTIVE
+                // until reconcile).
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %close,
+                    "create: the sandbox.created append failed and the rollback did not close \
+                     the row; egress is unregistered (future/0155)"
+                );
+            }
+            return Err(SandboxError::Backend(format!("audit append: {e}")));
+        }
 
         Ok(sandbox)
     }
@@ -1329,12 +1348,48 @@ impl FirecrackerBackend {
     ///   claim, entry intact — the retry is the ordinary call, and if
     ///   the VMM dies later the supervisor records `Killed { 9 }` from
     ///   the hint.
+    /// - dead, claimed and released, but the terminal-row write fails ⇒
+    ///   `Err` that says so; the row stays ACTIVE with no entry, a retried
+    ///   destroy returns `Ok(())` without closing it, and the next start's
+    ///   reconcile orphans it (future/0238).
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
+        if !self.close_vm(sandbox_id).await? {
+            return Ok(());
+        }
+
+        let owner = self
+            .store
+            .get_sandbox(sandbox_id)
+            .await?
+            .map(|r| r.sandbox.owner_user)
+            .ok_or(SandboxError::NotFound)?;
+        let payload =
+            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
+        self.audit
+            .append(event)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+
+        Ok(())
+    }
+
+    /// The gated close [`Self::destroy`] runs before its audit, shared with
+    /// `create`'s rollback (future/0155). `Ok(true)` = this call observed the
+    /// VMM dead and closed the row; `Ok(false)` = no entry, or the VMM was
+    /// already reaped and the supervisor records the exit. `Err` is one of
+    /// two shapes:
+    /// - **Unconfirmed** — nothing claimed or released, the entry and the
+    ///   supervisor intact; a retry is the ordinary call;
+    /// - **claimed, released, row write failed** — the row stays ACTIVE with
+    ///   NO entry, so a retry reads "no entry" and cannot close it; the next
+    ///   start's reconcile does (future/0238).
+    async fn close_vm(&self, sandbox_id: SandboxId) -> Result<bool, SandboxError> {
         let gate = match self
             .active_vms
             .read()
@@ -1351,17 +1406,17 @@ impl FirecrackerBackend {
                 if let Some(egress) = &self.egress {
                     egress.unregister_sandbox_policy(sandbox_id).await;
                 }
-                return Ok(());
+                return Ok(false);
             }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
         let handle = {
             let active_vms = self.active_vms.read().await;
             let Some(current) = active_vms.get(&sandbox_id) else {
-                return Ok(());
+                return Ok(false);
             };
             if !Arc::ptr_eq(&current.gate, &gate) {
-                return Ok(());
+                return Ok(false);
             }
             if !current.handle.identity_matches_checked().map_err(|error| {
                 SandboxError::Backend(format!(
@@ -1374,7 +1429,7 @@ impl FirecrackerBackend {
                     "destroy: VMM already reaped (handle no longer identifies its process); \
                      the supervisor records the exit"
                 );
-                return Ok(());
+                return Ok(false);
             }
             current.handle
         };
@@ -1450,25 +1505,13 @@ impl FirecrackerBackend {
         let _ = std::fs::remove_dir_all(&active.sandbox_dir);
 
         let when = OffsetDateTime::now_utc();
+        // As on the container tier: observed, released, and a retry finds no
+        // entry (future/0238); reconcile closes the row at next start.
         self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
-            .await?;
-
-        let owner = self
-            .store
-            .get_sandbox(sandbox_id)
-            .await?
-            .map(|r| r.sandbox.owner_user)
-            .ok_or(SandboxError::NotFound)?;
-        let payload =
-            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
-        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
-        self.audit
-            .append(event)
             .await
-            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
-
-        Ok(())
+            .map_err(|e| super::row_write_failed(sandbox_id, "stopped", e))?;
+        Ok(true)
     }
 
     /// Reconcile Firecracker sandboxes at daemon startup — the ONE
@@ -2284,6 +2327,64 @@ mod tests {
                 .await
                 .contains_key(&fixture.id)
         );
+    }
+
+    /// #607 delta D2 / future/0238, Firecracker: a terminal-row write that
+    /// fails after the VMM was observed dead and the row claimed returns the
+    /// distinct error and one ERROR (the shared `row_write_failed`), and
+    /// leaves the row ACTIVE with no entry; the retry's close reads "no entry"
+    /// (`Ok(false)`, which `destroy()` returns as `Ok(())`) and closes nothing.
+    ///
+    /// Discrimination: with the mapping replaced by the bare `?`, the error is
+    /// the store's own text and no ERROR is logged.
+    #[tokio::test]
+    async fn a_failed_row_write_after_an_observed_vmm_death_says_so() {
+        use tracing::instrument::WithSubscriber as _;
+        let mut fixture = destroy_fixture(true).await;
+        crate::test_support::refuse_sandbox_row_updates(fixture.backend.store.pool_for_test())
+            .await;
+        let events = Arc::new(crate::test_support::SandboxEvents::for_target(
+            "proxenos_sandbox::backend",
+        ));
+        let err = fixture
+            .backend
+            .destroy(fixture.pass.take().unwrap(), fixture.id, "test".into())
+            .with_subscriber(events.clone())
+            .await
+            .expect_err("the row write was refused");
+        assert!(
+            err.to_string()
+                .contains("is stopped but its terminal row could not be written"),
+            "{err}"
+        );
+        let errors: Vec<String> = events
+            .fields_for(tracing::Level::ERROR, &fixture.id.to_string())
+            .into_iter()
+            .filter_map(|f| f.get("message").cloned())
+            .collect();
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|m| m.contains("terminal row write failed"))
+                .count(),
+            1,
+            "one ERROR: {errors:?}"
+        );
+        assert_eq!(fixture.reason().await, None, "row ACTIVE");
+        assert!(
+            !fixture
+                .backend
+                .active_vms
+                .read()
+                .await
+                .contains_key(&fixture.id)
+        );
+        assert!(
+            !fixture.backend.close_vm(fixture.id).await.unwrap(),
+            "future/0238 residual: the retry's close reads no entry"
+        );
+        assert_eq!(fixture.reason().await, None);
+        assert!(fixture.terminal_events().await.is_empty());
     }
 
     #[tokio::test]
