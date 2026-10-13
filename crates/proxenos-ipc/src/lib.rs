@@ -42,6 +42,9 @@ mod peer;
 // (that crate is `unsafe`-free; the Win32 FFI lives here).
 #[cfg(windows)]
 mod file_acl;
+// gortyn/8.1 (P8-7a): who may serve an upstream agent pipe — the
+// platform-neutral comparison; the owner read is `pipe_security`'s.
+mod pipe_server;
 // Windows-only: scoped named-pipe security descriptor (the M12.5b helper pipe ACL).
 #[cfg(windows)]
 mod pipe_security;
@@ -79,6 +82,9 @@ pub use listener::{agent_door_socket_path, runtime_dir_listeners};
 pub use peer::PeerInfo;
 #[cfg(unix)]
 pub use peer::read_peer_info;
+#[cfg(windows)]
+pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_sid};
+pub use pipe_server::{LOCAL_SYSTEM_SID, pipe_server_admitted};
 #[cfg(feature = "mesh")]
 pub use transport::{
     AdmissionHook, CloseCause, IrohBiStream, IrohConn, IrohTransport, MembershipView, MeshConn,
