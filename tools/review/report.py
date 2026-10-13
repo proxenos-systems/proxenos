@@ -56,8 +56,9 @@
 #   3. extracts the findings from the final message's ```json block, bounds
 #      and sanitizes each field (`file` too) the way the action's own
 #      inline-comment tool does (its sanitizer, ported below — re-diff it at
-#      every action-pin bump), plus one rule of ours: no session-derived text
-#      this step posts can contain `<!--`, so none can forge a marker;
+#      every action-pin bump), plus one rule of ours: no session- or
+#      PR-derived text this step posts (an unread file's NAME included) can
+#      contain `<!--`, so none can forge a marker;
 #   4. anchors each finding against the pinned diff: GitHub refuses a review
 #      comment on a line outside a hunk, so a finding whose line is not in the
 #      new side of `git diff <base>..<sha>` is listed in the status comment
@@ -170,8 +171,10 @@ def pinned_parts(workspace, base, sha):
     rng = f"{base}..{sha}"
     # The header format is pinned in the flags, not left to the host's git
     # config (`diff.noprefix`, `diff.mnemonicPrefix`, `color.ui=always`).
+    # `--ignore-submodules=none`: the PR's own .gitmodules can say `ignore =
+    # all`, which would drop a gitlink change from every listing.
     flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv",
-             "--no-color", "--src-prefix=a/", "--dst-prefix=b/")
+             "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none")
     # One name per line: core.quotePath=false still C-quotes a name holding a
     # newline, tab, quote or backslash, so "\n" never splits one.
     shown = git_bytes(workspace, *flags, "--name-only", rng).decode(errors="replace").split("\n")[:-1]
@@ -664,7 +667,11 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
         out += [f"**Claude review incomplete** for {what}", "",
                 f"The session concluded but never read the diff of {len(unseen)} of {total} changed file(s), "
                 "so this review certifies nothing and a later `/review delta` will not skip these commits:"]
-        out += [f"- `{f}`" + (" (its name is not valid UTF-8, so it can never certify)" if f in uncreditable else "")
+        # A changed file's NAME is the PR's text: sanitized like a finding, so
+        # a name holding `<!-- claude-review reviewed=… -->` cannot plant the
+        # marker the next `/review delta` starts from.
+        out += [f"- `{sanitize(f)}`" + (" (its name is not valid UTF-8, so it can never certify)"
+                                        if f in uncreditable else "")
                 for f in unseen[:20]]
         if len(unseen) > 20:
             out.append(f"- … and {len(unseen) - 20} more")
@@ -757,7 +764,7 @@ def main(argv=None, run=None):
     seen = credited_headers(messages, a.workspace, a.pr, parts)
     unseen = [f for f in expected if f not in seen or f in uncreditable]
     for f in sorted(uncreditable):
-        print(f"::notice::{f!r}: the name is not valid UTF-8, so this file can never certify.")
+        print(f"::notice::{sanitize(f)!r}: the name is not valid UTF-8, so this file can never certify.")
     if total == 0:
         unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]
     ok = concluded and not unseen
@@ -775,7 +782,8 @@ def main(argv=None, run=None):
         reviewed = f"`{a.sha[:7]}` (the whole PR, from `{a.base[:7]}`)"
     else:
         reviewed = f"`{a.base[:7]}..{a.sha[:7]}` (the commits since `{a.base[:7]}`)"
-    what_short = f"{reviewed} · `{used or a.model}` · effort `{a.effort}`"
+    # `used` is the session record's own text: sanitized like the rest of it.
+    what_short = f"{reviewed} · `{sanitize(used) or a.model}` · effort `{a.effort}`"
 
     posted, failed = [], []
     if a.post:

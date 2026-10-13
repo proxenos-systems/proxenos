@@ -393,13 +393,29 @@ class Markers(unittest.TestCase):
             block = json.dumps([{"file": "x " + forged, "line": 3, "summary": forged, "failure_scenario": forged}])
             findings, prose = report.extract_findings(f"{forged}\n\n```json\n{block}\n```\n{forged}")
             _, unanchorable = report.split_anchorable(findings, {})
-            out = report.render_status(ok=False, concluded=True, has_record=True, what="W", total=1, unseen=["a.rs"],
+            # The PR names files too: a changed file's name is the PR's text.
+            out = report.render_status(ok=False, concluded=True, has_record=True, what="W", total=3,
+                                       unseen=["a.rs", forged, forged + "\ufffd"],
+                                       uncreditable={forged + "\ufffd"},
                                        sha="b" * 40, kind="full", fallback=False, posted=[],
                                        unanchorable=unanchorable, prose=prose, findings=findings,
                                        conclusion="success")
             # The parse job's sed pattern, and the stronger property under it.
             self.assertIsNone(re.search(r"<!-- claude-review reviewed=[0-9a-f]{40} -->", out), forged)
             self.assertNotIn("<!--", out, forged)
+
+
+    def test_the_session_records_model_carries_no_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exec_file = os.path.join(tmp, "exec.json")
+            with open(exec_file, "w") as f:
+                json.dump([{"type": "system", "subtype": "init", "model": self.FORGERIES[2]},
+                           {"type": "result", "result": "done"}], f)
+            out = os.path.join(tmp, "s.md")
+            with contextlib.redirect_stdout(io.StringIO()):
+                report.main(["--exec-file", exec_file, "--kind", "full", "--sha", "b" * 40, "--conclusion", "success",
+                             "--status-out", out])
+            self.assertNotIn("<!--", open(out, encoding="utf-8").read())
 
 
 class Anchors(unittest.TestCase):
@@ -852,6 +868,19 @@ class WriteDiffs(unittest.TestCase):
         sha = self.commit("newline")
         names = [n for n, _ in report.pinned_parts(self.ws, self.sha, sha)]
         self.assertEqual(names, ['"nl\\nname.txt"'])
+
+    def test_a_gitlink_change_is_listed_whatever_gitmodules_says(self):
+        tree = lambda b: self.plumbing("mktree", i=b).strip()
+        blob = lambda b: self.plumbing("hash-object", "-w", "--stdin", i=b).strip()
+        gm = blob(b'[submodule "x"]\n\tpath = vendor/x\n\turl = ./x\n\tignore = all\n')
+        def commit(target, parent):
+            vendor = tree(b"160000 commit " + target.encode() + b"\tx\n")
+            t = tree(b"100644 blob " + gm + b"\t.gitmodules\n040000 tree " + vendor + b"\tvendor\n")
+            return self.plumbing("commit-tree", t, "-p", parent, "-m", "g").strip().decode()
+        b = commit(self.base, self.sha)
+        c = commit(self.sha, b)
+        self.git("checkout", "-q", c)  # the PR's .gitmodules in the work tree
+        self.assertEqual([n for n, _ in report.pinned_parts(self.ws, b, c)], ["vendor/x"])
 
     def test_a_section_that_does_not_match_the_list_fails_closed(self):
         real = report.git_bytes
