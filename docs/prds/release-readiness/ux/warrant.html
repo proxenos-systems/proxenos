@@ -471,23 +471,17 @@ table.data td, table.data th { font-size: 13px; }
 <!-- ============================ W-D 0141 ============================ -->
 <section class="item" id="wd">
 <h2>W-D · 0141 — a recipe launch asks for two folders</h2>
-<p class="q">The Launch dialog on a binding tier (container on Linux, AVF on macOS). A: the app remembers both folders per recipe (app-local, never in the recipe row). B: proxd manages the harness home; the dialog shows one picker and an override.</p>
+<p class="q">T4 ships A+: one remembered workspace picker; the app core supplies the conventional harness home where that role binds. The exact requested-kind matrix and both launch frames are in <a href="panes.html#d6">D6</a>. B remains a separate daemon design.</p>
 <div class="cols">
-<div class="col"><div class="label rec">A (DEFAULT for the build) — remember the folders per recipe, app-local</div>
+<div class="col"><div class="label rec">DRAFT — A+ for T4: remembered workspace, conventional harness home</div>
 <div class="frame"><div class="editor pane">
-<h3>Launch <span class="mono">hermes-fn</span></h3>
-<p class="hint tight">Pick a host folder for each mount. The sandbox sees them at the guest paths; nothing else on this seat is visible to it. <span class="new" style="padding:0 3px">Remembered from your last launch — stored by the app, not in the recipe.</span></p>
+<h3>Launch <span class="mono">hermes-fn</span> <span class="info" role="img" aria-label="The workspace is remembered by this app. The harness home is ~/.proxenos/recipes/hermes-fn/harness and is kept between launches. The recipe does not store either host path. Concurrent launches share this home; the warning does not prevent a race." title="The workspace is remembered by this app. The harness home is ~/.proxenos/recipes/hermes-fn/harness and is kept between launches. The recipe does not store either host path. Concurrent launches share this home; the warning does not prevent a race.">ⓘ</span></h3>
 <div class="mount-pick"><span class="mount-label">workspace <span class="muted">→ /workspace</span></span>
-<div class="pick-row"><span class="mono picked">~/.proxenos/hermes-fn/workspace</span><button class="btn small">Choose…</button><button class="btn small">Clear</button></div></div>
-<div class="mount-pick"><span class="mount-label">harness <span class="muted">→ /harness</span></span>
-<div class="pick-row"><span class="mono picked">~/.proxenos/hermes-fn/harness</span><button class="btn small">Choose…</button><button class="btn small">Clear</button></div></div>
+<div class="pick-row"><span class="mono picked">~/code/hermes-playground</span><button class="btn small">Choose…</button><button class="btn small">Clear</button></div></div>
+<p class="note warn" style="min-height:18px">hermes-fn-1 is running and already uses this harness folder.</p>
 <div class="actions"><button class="btn primary">Launch</button><button class="btn">Launch &amp; attach</button><button class="btn">Cancel</button></div>
-</div>
-<p class="note" style="margin-top:10px">First launch of a recipe: both pickers empty, as today.</p>
-</div>
-<div class="notes"><b>Adds no permanent mechanism</b> (one app-local row per recipe: name → two host paths; retention: until cleared or the recipe is removed in the app).
-<ul><li>Pro: removes the daily repetition (hermes-daily S4); nothing in the daemon changes; the all-or-nothing rule stands.</li>
-<li>Con: still two pickers on first use; the harness folder stays a user-facing choice (against the 2026-09-24 direction); remembered paths go stale if the folder moves (the daemon's refusal shows it).</li></ul></div></div>
+</div></div>
+<div class="notes">First use: workspace says “no folder chosen”; binding paths require a choice. The harness is never a field or an app override. One app-local name → workspace-path map; the payload home is the permanent shape named in the PRD. T4 writes no metadata, leases or lifecycle state for B. The accepted sharing race remains until B.</div></div>
 
 <div class="col"><div class="label">B — a proxd-managed harness home (persistent, per recipe); the explicit folder is the override</div>
 <div class="frame"><div class="editor pane">
@@ -504,7 +498,7 @@ table.data td, table.data th { font-size: 13px; }
 <ul><li>Placement per platform (NOT under the state or runtime dir — N12 warns on those binds): macOS <span class="mono">~/Library/Application Support/Proxenos/harness/&lt;recipe&gt;</span>? Linux <span class="mono">$XDG_DATA_HOME/proxenos/harness/&lt;recipe&gt;</span>? Windows?</li>
 <li>Delete semantics: <span class="mono">recipe delete</span> keeps the folder (an operator wipes it) or removes it?</li>
 <li>Exclusivity: one sandbox at a time per managed home (a lock at launch; the second launch refuses or waits), or per-launch copies.</li>
-<li>The harness bind on the Firecracker and HCS tiers: today the harness home is always VM scratch there (a host folder is refused), so it never persists; B decides whether those tiers bind the managed home too.</li></ul>
+<li>The harness bind on the Firecracker and HCS tiers: Linux/Windows native_vm requests use VM scratch (a host folder is refused); Windows native already binds, so it never persists; B decides whether those tiers bind the managed home too.</li></ul>
 Pro: one picker; matches the 2026-09-24 direction; a subscription login persists. Con: a daemon behaviour + a documented location before the release; C (omitted = scratch) and D (derive from the workspace) are recorded, not mocked.</div></div>
 </div></section>
 

@@ -16,7 +16,7 @@
 > This item is the input for PLANNING the single-folder launch; it chooses
 > nothing.
 > **Note:** Ruled 2026-10-12 (the UX PRD, docs/prds/release-readiness/ux.md,
-> D6): option A (the app remembers both folders per recipe, app-local) lands
+> D6): option A+ (one remembered workspace, app-supplied harness home) lands
 > in the T4 "panes" build; B is designed in the UX PRD §Alternatives with its
 > FOUR decisions open (placement; delete semantics; per-sandbox exclusivity;
 > the harness bind on the Firecracker/HCS tiers); C and D recorded.
@@ -40,7 +40,12 @@ The kernel decides each role's realization in ONE place,
 | Linux Firecracker (`NativeVm`) | optional — shared if given, VM scratch if not | always VM scratch; a supplied path is REFUSED |
 | Windows HCS (`NativeVm`) | same as Firecracker (byzantion/9.10) | same as Firecracker |
 | Linux container (`Native`) | required | required |
-| macOS AVF (any kind) | required | required |
+| Windows HCS (`Native`) | required | required |
+| macOS AVF (`Native` or `NativeVm`) | required | required |
+
+The requested kind matters: Windows `Native` and `NativeVm` dispatch to
+the same HCS backend, but only `NativeVm` takes the scratch branch in
+`launch_realization`. Backend names alone cannot drive this table.
 
 A missing required path is refused as `bad_request` "no host path supplied
 for a mount role the recipe uses" (`crates/proxenos-recipes/src/launch.rs`).
@@ -68,6 +73,12 @@ it, and neither caught up with byzantion/9.10:
   mjolnir.
 - `recipe launch`'s help (`crates/proxenos-test-client/src/cli.rs`) names
   only the Linux exception.
+- The app-core launch comment (`app/src-tauri/src/recipes.rs:574-580`)
+  also restates an older rule (all Linux VM roles scratch; supplied paths
+  refused). The mount API comment in `proxenos-recipes/src/launch.rs` and
+  the kernel's symlink rationale predate ADR 0027. These are additional
+  prose mirrors, not additional executable deciders. T4 changes app code
+  only; B owns daemon/CLI documentation alignment.
 
 A plan should make the surfaces derive the rule rather than mirror it (for
 example, have the daemon report each role's realization for a given recipe
@@ -101,12 +112,17 @@ again.
 
 **Added 2026-10-13 (the UX PRD's design window, D6):** the app no longer
 shows a harness picker at all — the app core supplies
-`~/.proxenos/<recipe>/harness` where the tier binds it (created on first
-launch; `~/.proxenos` is not the state dir, so N12 does not warn), and the
+`~/.proxenos/recipes/<recipe>/harness` where the tier binds it (created on first
+launch; the `recipes/` level avoids the selfhost namespace; this is outside
+the default state/runtime dirs, though custom paths can still overlap), and the
 CLI's explicit mount path is the override. B gains a fourth open decision:
-whether the harness role should be a host bind on the Firecracker and HCS
-tiers too (today it is always VM scratch there, so the harness home — and a
-subscription login — never persists on those tiers).
+whether the harness role should also bind for Linux/Windows `NativeVm`
+recipes (today those requests always use VM scratch, so the harness home
+and subscription login do not persist). Windows `Native` already binds.
+B is tentatively a parallel wave-3 item; the operator accepted the Hermes
+race during the app-core stopgap (2026-10-13 morning). Matching directory
+layout alone does not settle the client transition from explicit paths to
+daemon management; B must specify both landing orders.
 
 ## Decisions the plan needs from the operator
 

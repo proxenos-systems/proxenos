@@ -249,35 +249,54 @@ the frame and the operator ruled the flow:
   show the full grant id; the card header is a wrapping row (one line when
   wide, badges reflow below when narrow, nothing overflows).
 - **D6, the launch dialog.** One picker: the **workspace** (remembered per
-  recipe, app-local; placeholder "no folder chosen"; optional on the
-  Firecracker/HCS tier per its (i), where leaving it gives the sandbox its
-  own empty folder). **The harness home is not a dialog field**: the app
-  core supplies `~/.proxenos/<recipe>/harness` — `<recipe>` is the recipe
-  NAME, since ids change on every save (0142) — where the tier binds it
-  (created on first launch, kept between launches; `~/.proxenos` is not
-  the DEFAULT state dir on any platform, `proxenos-store`
-  `default_state_dir`, so N12 does not warn unless an operator points the
-  state dir there); the CLI's explicit mount path is the override; the
-  dialog's (i) says where it lives, and on Firecracker/HCS that it stays
-  inside the VM and is not kept. The tier test that decides whether the
-  app supplies the path must include Windows HCS: today's `vmTier`
-  (`hostPlatform === "linux" && native_vm`) is false on Windows, where a
-  supplied harness path is refused by the daemon (0141 §Drift). A
-  reserved warn line names a running sandbox of the same recipe (the
-  shared-home caveat). 0141: option A+ in T4; B's lock and the VM-tier
-  bind stay B's open decisions; the app never deletes the home (B's
-  `recipe delete` decision). **The path segment is guarded** (arbiter
-  ruling 2, 2026-10-13): recipe names are validated only non-empty
-  (`proxenos-recipes/src/types.rs:249-251`) and the daemon checks a host
-  path only for `is_absolute()`, so ONE rule in the app core both builds
-  the path and refuses to launch a recipe whose name is not
-  `[A-Za-z0-9._-]+` or is `.` / `..`, with a plain line naming why
-  (reserved height); the home is created `0700` on Unix; the frontend
-  never constructs the path (the `wildcard_note` precedent). Pinned by a
-  test that refuses `/`, `..`, a space, `.` and `..` and maps a safe name
-  to the exact path. Operator checks: the charset (encode instead for
-  `~`, `@`, Unicode?) and case-insensitive filesystems (`Hermes` and
-  `hermes` would share one home; refuse or warn on a collision).
+  recipe, app-local; placeholder "no folder chosen"). It is required on
+  binding paths; for a Linux or Windows `native_vm` recipe it is optional,
+  and the (i) explains that omission gives a temporary empty workspace,
+  whose files are lost when the sandbox ends. **The harness home is not a
+  dialog field**: where the declared harness role binds, the app core
+  supplies `~/.proxenos/recipes/<recipe>/harness` — `<recipe>` is the
+  recipe NAME, since ids change on every save (0142). The `recipes/` level
+  separates homes from selfhost's `~/.proxenos/selfhost/{bin,state}` and
+  `~/.proxenos/updater.key`; the original direct child layout collided
+  with that namespace. This is outside the DEFAULT state/runtime dirs;
+  an operator's custom directories can still overlap and trigger N12.
+  The CLI's explicit mount path remains the override.
+
+  The app core's temporary mirror must match `launch_realization`
+  (`crates/proxenos-kernel/src/recipe_launch.rs:127-149`), using the
+  **requested kind and host platform**, not the displayed backend name:
+  only `native_vm` on Linux/Windows makes the harness guest tmpfs and the
+  workspace optional. Every other combination takes the HostBind branch
+  (subject to the backend accepting that request). In particular Windows
+  `native` also runs virtualized on HCS but binds both roles; treating all
+  HCS recipes as temporary would be wrong. Pin Linux `native`/`native_vm`,
+  Windows `native`/`native_vm`, and macOS `native`/`native_vm`, both roles
+  and workspace presence. A recipe without a harness role creates no home.
+  The dialog's title (i) describes only that recipe's realized roles: the
+  persistent path where bound; otherwise tools/logins are not kept. It
+  must not say only the workspace is visible when the harness is bound too.
+
+  A reserved warn line names an active sandbox of the same recipe NAME,
+  correlated through the launch history and sandbox reads already loaded;
+  a missing/stale observation is not a claim of exclusivity. T4 creates
+  the payload on first launch and keeps it between launches. It never
+  deletes, resets, renames or recursively changes an existing home, or
+  writes control metadata for B to interpret. B's management and the
+  accepted concurrent-use race remain outside T4; the intended adoption
+  is in place, with the client transition still to be specified by B.
+
+  **The path segment is guarded** (arbiter ruling 2, 2026-10-13): recipe
+  names are validated only non-empty (`proxenos-recipes/src/types.rs:249-251`)
+  and the daemon checks a host path only for `is_absolute()`, so ONE rule
+  in the app core both builds the path and refuses to launch a recipe
+  whose name is not `[A-Za-z0-9._-]+` or is `.` / `..`, with a plain line
+  naming why (reserved height); the home is created `0700` on Unix; the
+  frontend never constructs the path (the `wildcard_note` precedent).
+  Pin `/`, `.`, `..`, a space, and a safe name's exact path. This lexical
+  guard does not establish symlink containment or unique ownership.
+  The design review's open name/case/root decisions also cover retained
+  homes and portable Windows names; they must be ruled before the builder
+  can claim those properties.
 - **D6, the egress list.** The wildcard badge is a bare warn triangle in
   its reserved slot whose hover and screen-reader text carry the core's
   full `wildcard_note` (one rule, one text, #596). The outside-any-group
@@ -326,7 +345,7 @@ the frame and the operator ruled the flow:
 ## Warrant
 
 No permanent mechanism, with ONE promise named: the harness home at
-`~/.proxenos/<recipe name>/harness` (D6) is a stored shape — a harness's
+`~/.proxenos/recipes/<recipe name>/harness` (D6) is a stored shape — a harness's
 caches, installed tools and login state — that a later 0141 option B could
 place elsewhere only with a move or an adoption, which the plan template
 counts as permanent. The recommended default for 0141's placement decision
@@ -348,7 +367,7 @@ not a protocol change.
 | 0065 display names (`device_uuid → label`) | app-local: the Tauri app-data dir as JSON (D7) | plaintext, this box only | until the operator clears it; never distributed, signed, or shown in the compose preview |
 | D7 words/uuid toggle | the same app-local store | one boolean | until changed |
 | 0141 A remembered workspace (`recipe name → host path`; the harness home is app-supplied, D6, not remembered) | the same app-local store | plaintext host path | until cleared or the recipe is removed in the app; never in a recipe row or `config.toml` |
-| the harness home (`~/.proxenos/<recipe name>/harness`: the harness's config, caches, installed tools and any login it keeps in its `HOME`) | the operator's home dir, created by the app core on first launch; bound into every container/AVF sandbox of that recipe | plaintext, as the harness writes it | kept between launches; the app never deletes it (0141 B's `recipe delete` decision); the operator removes it by hand |
+| the harness home (`~/.proxenos/recipes/<recipe name>/harness`: the harness's config, caches, installed tools and any login it keeps in its `HOME`) | the operator's home dir, created by the app core on first launch; bound when the declared harness role realizes as HostBind (D6) | plaintext, as the harness writes it | kept between launches; the app never deletes it (0141 B's `recipe delete` decision); the operator removes it by hand |
 | the mockups | this repo, `ux/` | HTML | with this PRD |
 
 ## Custody
@@ -357,12 +376,12 @@ No key material of Proxenos's own: the words and the rotation badge derive
 from public keys on a read. One credential the change relocates: a
 harness's own login state (the subscription mount pattern,
 `harness-recipes.md` §`claude-code-subscription`) lives in its `HOME`,
-which D6 places at `~/.proxenos/<recipe name>/harness` instead of a folder
+which D6 places at `~/.proxenos/recipes/<recipe name>/harness` instead of a folder
 the operator picks.
 
 | Step | Where it lives | Form | Who can reach it |
 |---|---|---|---|
-| the harness's login state | `~/.proxenos/<recipe name>/harness` on the seat (container and AVF tiers only; never on Firecracker/HCS) | plaintext, as the harness writes it | the operator's account; every sandbox of that recipe while it binds the home (the shared-home caveat) |
+| the harness's login state | `~/.proxenos/recipes/<recipe name>/harness` on the seat (the HostBind cases in D6; not Linux/Windows `native_vm`) | plaintext, as the harness writes it | the operator's account; every sandbox of that recipe while it binds the home (the shared-home caveat) |
 
 ## Approval surface
 
@@ -461,7 +480,8 @@ recovery path's wording, whether the subscription page is hidden at BETA.
   (not under the state or runtime dir, N12; the recommended default is
   the D6 path, §Warrant); `recipe delete` semantics; per-sandbox
   exclusivity (a lock at launch, or per-launch copies — the Hermes config
-  race, 0141); the harness bind on the Firecracker/HCS tiers. **C** (omitted = scratch everywhere; an
+  race, 0141); the harness bind for Linux/Windows `native_vm` recipes.
+  **C** (omitted = scratch everywhere; an
   ADR 0026 d6 amendment) and **D** (derive from the workspace) recorded.
 - **0045 A′**: an ADR, an RPC, a grant decision, an audit kind. Stays Open.
 - **A Settings theme toggle** (Q9): rejected; OS-follow.
