@@ -93,68 +93,37 @@ unknown-registry = "deny"
 unknown-git = "deny"
 
 [advisories]
-# Advisories are deliberately NOT a PR gate: the scheduled advisories lane
-# (.github/workflows/advisories.yml) runs `cargo deny check advisories` daily,
-# loud but non-blocking (posture: docs/release-engineering-followups.md).
-# House rule: every ignore entry carries a written reason and a revisit
-# trigger — zero unexplained entries. cargo-deny warns when an ignored
-# advisory stops matching the graph, so stale entries surface on their own.
+# Advisories are deliberately NOT a PR gate. The scheduled advisories lane
+# (.github/workflows/advisories.yml) is the daily, loud but non-blocking
+# check (posture: docs/release-engineering-followups.md). Whether it is
+# running is the workflow's state, not this file's: read it with `gh api
+# repos/proxenos-systems/proxenos/actions/workflows/advisories.yml --jq
+# .state` (`active` or `disabled_manually`). House rule: every ignore entry carries a
+# written reason and a revisit trigger — zero unexplained entries.
+# cargo-deny warns when an ignored advisory stops matching the graph, so
+# stale entries surface on their own, but only when the check runs: a
+# disabled lane surfaces neither a new advisory nor a stale entry.
 #
 # A yanked release is upstream pulling a version, often for cause; "deny" is
 # free here (this section never gates a PR) and makes the lane loud on it.
 yanked = "deny"
 ignore = [
-    # -- Stuck behind the libcontainer =0.6.0 invariant pin (CLAUDE.md
-    #    "Sandboxing"; a bump is a security review). Both entries clear at
-    #    that review, which MUST re-run this disposition.
-    { id = "RUSTSEC-2024-0437", reason = "protobuf 3.2.0 stack overflow on untrusted input; libcontainer 0.6.0 pins protobuf ==3.2.0 and libcontainer itself is invariant-pinned =0.6.0. Exposure: the parser sits on libcontainer's CRIU checkpoint integration, which Proxenos never invokes. Revisit: the libcontainer/youki bump security review." },
-    { id = "RUSTSEC-2024-0436", reason = "paste is archived (unmaintained, no vulnerability); 1.0.15 is its final release, reached via netlink-packet-core <- libcontainer =0.6.0. Revisit: the libcontainer/youki bump security review." },
-    # -- The rust-unic org is unmaintained wholesale (one announcement, five
-    #    advisories). Reached only via urlpattern 0.3 <- tauri-utils ^0.3 — a
-    #    build-dependency of proxenos-app (tauri-build) parsing no untrusted
-    #    input — and no fixed release exists inside tauri-utils' req
-    #    (`cargo update -p urlpattern` moves nothing). Revisit: Tauri
-    #    upgrades — check whether tauri-utils moved off urlpattern/rust-unic.
-    { id = "RUSTSEC-2025-0075", reason = "unic-char-range: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    { id = "RUSTSEC-2025-0080", reason = "unic-common: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    { id = "RUSTSEC-2025-0081", reason = "unic-char-property: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    { id = "RUSTSEC-2025-0098", reason = "unic-ucd-version: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    { id = "RUSTSEC-2025-0100", reason = "unic-ucd-ident: rust-unic unmaintained; build-dep-only via urlpattern <- tauri-utils, no fix inside ^0.3. Revisit at Tauri upgrades." },
-    # -- The gtk-rs GTK3 binding family is archived wholesale (one
-    #    announcement, ten advisories; unmaintained, no vulnerability).
-    #    Reached only through the app's `desktop` feature: Tauri v2's Linux
-    #    backend is structurally GTK3/webkit2gtk-4.1 (wry -> gtk 0.18), so no
-    #    version-req bump exists on our side. Entered the scanned graph at the
-    #    2026-08-07 [graph].all-features widening. Revisit: Tauri's Linux
-    #    backend moving off GTK3 (webkit2gtk-6/GTK4) — check at Tauri upgrades.
-    { id = "RUSTSEC-2024-0411", reason = "gdkwayland-sys: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0412", reason = "gdk: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0413", reason = "atk: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0414", reason = "gdkx11-sys: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0415", reason = "gtk: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0416", reason = "atk-sys: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0417", reason = "gdkx11: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0418", reason = "gdk-sys: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0419", reason = "gtk3-macros: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0420", reason = "gtk-sys: gtk-rs GTK3 unmaintained; desktop-feature-only via tauri/wry. Revisit at Tauri upgrades (GTK4 move)." },
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained (no vulnerability); desktop-feature-only via gtk3-macros — rides the GTK3 family above. Revisit at Tauri upgrades (GTK4 move)." },
-    # -- quick-xml 0.37 in wayland-scanner: BUILD-dependency codegen parsing
-    #    the wayland-rs crates' own bundled protocol XML (trusted input, never
-    #    attacker-reachable); the fixed release (>=0.41) is outside
-    #    wayland-scanner's ^0.37 req, so no version-req bump exists on our
-    #    side. Desktop-feature-only (wayland-client <- gtk stack). Revisit:
-    #    wayland-rs releases moving to quick-xml >=0.41 (cargo-deny warns when
-    #    these ignores stop matching, so a fixed graph surfaces on its own).
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.37 quadratic dup-attr check; build-dep-only in wayland-scanner over trusted bundled protocol XML; fix (>=0.41) outside ^0.37. Revisit at wayland-rs/Tauri upgrades." },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.37 NsReader allocation DoS; build-dep-only in wayland-scanner over trusted bundled protocol XML; fix (>=0.41) outside ^0.37. Revisit at wayland-rs/Tauri upgrades." },
-    # -- rsa 0.9 (Marvin) entered the shipped graph with gortyn/3.1's
-    #    proxenos-ssh-agent-broker (ssh-key's `rsa` feature). The advisory is a
-    #    timing side channel in PRIVATE-KEY operations (decryption, signing);
-    #    this crate performs public-key VERIFICATION only — a server host key's
-    #    signature over a session id — and no RSA private key ever exists in a
-    #    proxd process. No fixed release exists yet (upstream is migrating to
-    #    a constant-time implementation). Revisit: the first `rsa` release that
-    #    closes RUSTSEC-2023-0071, or ssh-key moving its `rsa` req past it
-    #    (cargo-deny warns when this ignore stops matching).
-    { id = "RUSTSEC-2023-0071", reason = "rsa 0.9 Marvin timing side channel is in private-key operations; proxenos-ssh-agent-broker (via ssh-key) verifies host-key signatures only and holds no RSA private key. No fixed release exists. Revisit at the first constant-time rsa release / ssh-key req bump." },
+    # Every entry below is an ACCEPTED risk, ruled one by one by the
+    # operator on 2026-10-12 (release-readiness T9). The facts live ONCE, in
+    # the per-entry table of docs/release-engineering-followups.md (the
+    # advisory-posture item): route, the binaries it lands in, the exposure
+    # with the command behind it, the fix path. Each reason here keeps the
+    # advisory, its route, at most a one-clause exposure, and its revisit
+    # trigger; the evidence stays in the table. Change a reason together
+    # with its table row. Fix paths are costed in
+    # docs/future/0244-pre-release-dependency-refresh.md.
+    #
+    # A libcontainer/libcgroups pin review (the `=0.6.0` pin,
+    # docs/architecture/invariants.md §Sandboxing) MUST re-run this
+    # disposition, whenever it happens: it clears RUSTSEC-2024-0437 but not
+    # RUSTSEC-2024-0436.
+    { id = "RUSTSEC-2024-0437", reason = "Accepted risk (operator, 2026-10-12; T9). protobuf 3.2.0 vulnerability, pinned by libcontainer =0.6.0 (Linux); parsed only on the CRIU checkpoint path, which Proxenos never calls. Revisit: the libcontainer/youki bump (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2024-0436", reason = "Accepted risk (operator, 2026-10-12; T9). paste unmaintained (proc-macro); via netlink-packet-core 0.8 from libcontainer =0.6.0 and iroh's netwatch (Linux). Revisit: both routes on netlink-packet-core >=0.9 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2024-0370", reason = "Accepted risk (operator, 2026-10-12; T9). proc-macro-error unmaintained (proc-macro); via glib-macros / gtk3-macros 0.18 <- wry (Linux desktop). Revisit: wry leaving gtk-rs 0.18 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2023-0071", reason = "Accepted risk (operator, 2026-10-12; T9). rsa 0.9.10 Marvin (private-key timing); via ssh-key <- proxenos-ssh-agent-broker, which only verifies and holds no RSA private key; no patched release exists. Revisit: the first patched rsa / ssh-key 0.7 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
 ]

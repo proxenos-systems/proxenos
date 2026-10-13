@@ -39,7 +39,7 @@ import { fileURLToPath } from "node:url";
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 // The one switch: a results directory joins by carrying an
 // `evidence-registry.json` and being listed here.
-const SCOPES = ["docs/prds/gortyn/results"];
+const SCOPES = ["docs/prds/gortyn/results", "docs/prds/release-readiness/results"];
 const REGISTRY = "evidence-registry.json";
 const NOTE =
   "`criteria[].close_text_line` is 1-based in `file` AS OF `rev` — resolve with `git show <rev>:<file>`, not against the working tree, which moves every milestone. The close text is the authority; this record indexes it and pins the tree it was true on.";

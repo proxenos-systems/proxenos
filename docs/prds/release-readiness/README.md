@@ -263,8 +263,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   moves a kind to the front; it is permanent and blocks a rollback below
   `0.30.0`.*
 - **T4 adds a dark scheme** (the desktop app has none today).
-- **The youki / libcontainer bump** (it clears two real advisories) is
-  deferred with an accepted-risk line.
+- **The youki / libcontainer bump** is deferred with an accepted-risk
+  line. It clears one real advisory, RUSTSEC-2024-0437 (protobuf;
+  libcontainer 0.7.0 takes protobuf 3.7.2). The pair's other mask,
+  RUSTSEC-2024-0436 (paste), is unmaintained-only and survives the bump:
+  libcontainer 0.7.0 and iroh's netwatch both stay on netlink-packet-core
+  0.8 (T9, 2026-10-12; `future/0244`).
 - **0214's egress default is a separate egress file**, because curl
   already drops the in-band reason (observed). It names no host: one line
   per (host group, reason), keyed by 0093's closed vocabulary or
@@ -978,6 +982,11 @@ Batches; each one builder session unless marked:
   RUSTSEC-2026-0194/0195 re-masked through `wayland-scanner`,
   RUSTSEC-2023-0071 through `proxenos-ssh-agent-broker`, plus the
   documented 7). Each gets a per-entry accepted-risk line or a fix.
+  Built 2026-10-12 (#606): 10 dropped (the gtk-rs advisories were
+  withdrawn upstream), 7 fixed (`wayland-scanner` 0.31.11 drops quick-xml
+  0.37; on the operator's ruling, `tauri-utils` 2.10.1 drops the five
+  rust-unic) and 4 accepted, each ruled by the operator on 2026-10-12
+  (the table in the follow-ups doc's advisory item).
 - **Reproducibility** (M–L): 0183 (the Firecracker rootdisk differs on
   every build because the entrypoint binary does) and the AVF `--no-cache`
   same-host control; amend `docs/build/base-image.md` either way.
@@ -1328,6 +1337,35 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   the removal dropped, and its live-init arm with the guard dropped) and the
   live `an_ordinary_exit_leaves_no_container_state` (fails with the removal
   dropped), spliced on odin.
+
+*Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
+item below is indexed by a record in `results/`, built with `tools/evidence`
+and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`
+items above keep their own shape.)*
+
+- **REL-4 — the `deny.toml` mask set is re-dispositioned (the mask
+  clause)** Of the root's 21 masks, 10 were dropped: upstream withdrew the
+  gtk-rs GTK3 advisories RUSTSEC-2024-0411…0420 (advisory-db `b266fb89`). 7
+  were fixed by lockfile updates inside existing version reqs:
+  `wayland-scanner` 0.31.11 drops quick-xml 0.37 (RUSTSEC-2026-0194/0195),
+  and, on the operator's ruling, `tauri-utils` 2.10.1 drops the five
+  rust-unic crates (RUSTSEC-2025-{0075,0080,0081,0098,0100}). 4 are
+  accepted risks, each ruled by the operator on 2026-10-12
+  (RUSTSEC-2024-0437, RUSTSEC-2024-0436, RUSTSEC-2024-0370,
+  RUSTSEC-2023-0071), with the per-entry table in
+  `docs/release-engineering-followups.md`. `ee/` carries no mask.
+  Deviation: no pin or version-req bump (operator direction; the
+  pre-release refresh is `future/0244`). Proof, dated because CI does not
+  replay it (the advisories lane is not a PR check, and its verdict
+  depends on the advisory-db commit): on the accepted head, `cargo deny
+  check advisories` passes at the root and in `ee/` with no
+  `advisory-not-detected` warning, so no mask is stale. With the ignore
+  list emptied, the root check fails on exactly the four accepted IDs, so
+  each surviving mask is live. Record: `results/T9.jsonl`. The clause
+  covers the root and `ee/` lockfiles only; the other seven tracked
+  lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
+  get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
+  its patent, trademark and CLA clauses are not closed here.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

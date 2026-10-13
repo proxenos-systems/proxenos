@@ -508,7 +508,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0239](./0239-the-wall-clock-arm-could-kill-an-unaddressable-init-through-its-pidfd.md)** The wall-clock arm could kill an unaddressable init through its held pidfd — Open · deferred-refinement. Nothing. It was filed from PR #607 (release-readiness T7a) on the operator's ruling of 2026-10-12, "Use a) for the orphan case": the native-Linux wall-clock arm keeps recording nothing on an Unaddressable target and retries with a WARN, and the pidfd kill is deferred here. The coordinator schedules it. Arm 2, `destroy()`'s own Unaddressable case, is pre-existing on main.
 
-<!-- future/0240: unfiled -->
+**[0240](./0240-the-advisories-lane-scans-two-of-nine-lockfiles.md)** The advisories lane scans two of nine lockfiles — Open · limitation. **Track release-engineering (T9)** of the release-readiness PRD (docs/prds/release-readiness/README.md). Not built in T9, whose warrant adds no lane or check.
 
 <!-- future/0241: unfiled -->
 
@@ -516,7 +516,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0243](./0243-the-pr-review-posts-no-findings-when-the-session-leaves-the-json-unfenced.md)** The PR review posts no findings when the session leaves the JSON unfenced — Open · defect · minor. none. The findings are not lost: the status comment carries the session's final message as prose, array included. They are just not posted inline, so no finding has a thread or a marker to reply to.
 
-<!-- future/0244: unfiled -->
+**[0244](./0244-pre-release-dependency-refresh.md)** Pre-release dependency refresh — Open · deferred-refinement. **Gate RELEASE** of the release-readiness PRD (docs/prds/release-readiness/README.md). Every pinned, vendored and lagging dependency this note lists gets its bump before the public release (operator direction 2026-10-12, relayed by the release-readiness coordinator), but not in the T9 advisory wave unless an advisory forces it.
 
 <!-- future/0245: unfiled -->
 
