@@ -142,12 +142,13 @@ records="$(plutil -convert json -o - "$PBXPROJ" | jq -r '
     | @tsv')" || fail "could not decode $PBXPROJ (plutil -convert json | jq)"
 field() { printf '%s\n' "$records" | awk -F '\t' -v k="$1" '$1 == k { print $2 (NF > 2 ? " " $3 : "") }' | tr '\n' ';'; }
 printf '%s\n' "$records" | grep -q '^C' || fail "no XCBuildConfiguration in $PBXPROJ"
-[ -z "$(field M)" ] || fail "a configuration without a plain DEVELOPMENT_TEAM: $(field M)"
-[ -z "$(field U)" ] || fail "a key containing DEVELOPMENT_TEAM that is not DEVELOPMENT_TEAM or DEVELOPMENT_TEAM[...]: $(field U)"
-[ -z "$(field X)" ] || fail "a baseConfigurationReference (an xcconfig the team check cannot read): $(field X)"
+missing="$(field M)"; unknown="$(field U)"; layered="$(field X)"; team_values="$(field V)"
+[ -z "$missing" ] || fail "a configuration without a plain DEVELOPMENT_TEAM: $missing"
+[ -z "$unknown" ] || fail "a key containing DEVELOPMENT_TEAM that is not DEVELOPMENT_TEAM or DEVELOPMENT_TEAM[...]: $unknown"
+[ -z "$layered" ] || fail "a baseConfigurationReference (an xcconfig the team check cannot read): $layered"
 values="$(printf '%s\n' "$records" | awk -F '\t' '$1 == "V" { print $3 }')"
-printf '%s\n' "$values" | grep -qx '' && fail "an empty DEVELOPMENT_TEAM value: $(field V)"
-printf '%s\n' "$values" | grep -qF '$(' && fail "a DEVELOPMENT_TEAM value with a \$(…) reference: $(field V)"
+printf '%s\n' "$values" | grep -qx '' && fail "an empty DEVELOPMENT_TEAM value: $team_values"
+printf '%s\n' "$values" | grep -qF '$(' && fail "a DEVELOPMENT_TEAM value with a \$(…) reference: $team_values"
 teams="$(printf '%s\n' "$values" | sort -u)"
 [ "$(printf '%s\n' "$teams" | grep -c .)" -eq 1 ] \
     || fail "the project names more than one team (every DEVELOPMENT_TEAM value, conditional ones and DevelopmentTeam attributes included): $(printf '%s' "$teams" | tr '\n' ' ')"
@@ -249,7 +250,7 @@ ipa="$(find "$OUT/export" -maxdepth 1 -name '*.ipa' | head -1)"
 [ -n "$ipa" ] || fail "the export wrote no .ipa under $OUT/export"
 # Computed first and checked: a command substitution inside the heredoc
 # would escape set -e and write an empty field into the record.
-xcode_version="$(xcodebuild -version | tr '\n' ' ')" || fail "xcodebuild -version failed"
+xcode_version="$(xcodebuild -version | paste -sd' ' -)" || fail "xcodebuild -version failed"
 [ -n "$xcode_version" ] || fail "xcodebuild -version printed nothing"
 ipa_sha="$(shasum -a 256 "$ipa" | cut -d' ' -f1)" || fail "shasum of $ipa failed"
 [ -n "$ipa_sha" ] || fail "shasum of $ipa printed nothing"

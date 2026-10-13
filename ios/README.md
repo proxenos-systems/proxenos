@@ -39,8 +39,9 @@ screen and sheet, the system file picker excepted (`RingBanner.swift`). The
 icon is a circle in the ring's colour: production blue `#007BA7` (`AppIcon`),
 beta purple `#8A5BC7` (`AppIconBeta`), each with the asset catalog's three
 iOS appearances (light on white with no alpha, dark and tinted on a
-transparent background). `ios/tools/make-app-icons.py` writes all six PNGs
-and its `--check` refuses stale ones; never edit them by hand. The test
+transparent background). `ios/tools/make-app-icons.py` writes all six PNGs;
+never edit them by hand. Run `ios/tools/make-app-icons.py --check` before
+committing an icon change (it compares decoded pixels); CI does not run it. The test
 targets have Beta configurations too, with their usual bundle ids and no
 flag; the Beta
 scheme runs no tests (a Release-derived configuration cannot build
