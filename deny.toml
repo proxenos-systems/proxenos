@@ -96,10 +96,9 @@ unknown-git = "deny"
 # Advisories are deliberately NOT a PR gate. The scheduled advisories lane
 # (.github/workflows/advisories.yml) is the daily, loud but non-blocking
 # check (posture: docs/release-engineering-followups.md). Whether it is
-# running is the workflow's state, not this file's (`gh api
-# repos/proxenos-systems/proxenos/actions/workflows/329549496`): it was off
-# from 2026-10-01 to 2026-10-12 and re-enabled by the operator then
-# (release-readiness T9 Q5). House rule: every ignore entry carries a
+# running is the workflow's state, not this file's: read it with `gh api
+# repos/proxenos-systems/proxenos/actions/workflows/advisories.yml --jq
+# .state` (`active` or `disabled_manually`). House rule: every ignore entry carries a
 # written reason and a revisit trigger — zero unexplained entries.
 # cargo-deny warns when an ignored advisory stops matching the graph, so
 # stale entries surface on their own, but only when the check runs: a

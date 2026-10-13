@@ -1361,8 +1361,11 @@ items above keep their own shape.)*
   check advisories` passes at the root and in `ee/` with no
   `advisory-not-detected` warning, so no mask is stale. With the ignore
   list emptied, the root check fails on exactly the four accepted IDs, so
-  each surviving mask is live. Record: `results/T9.jsonl`. REL-4 itself
-  stays open: its patent, trademark and CLA clauses are not closed here.
+  each surviving mask is live. Record: `results/T9.jsonl`. The clause
+  covers the root and `ee/` lockfiles only; the other seven tracked
+  lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
+  get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
+  its patent, trademark and CLA clauses are not closed here.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 
