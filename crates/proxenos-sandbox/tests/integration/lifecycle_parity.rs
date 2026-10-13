@@ -210,3 +210,37 @@ async fn capture_settles_past_a_pool_return_task() {
         "capture must settle past the pool's return task to the long-lived floor"
     );
 }
+
+/// future/0155's fault, shared by the backends' create-rollback pins: an audit
+/// log that refuses exactly the `sandbox.created` append and delegates
+/// everything else — the capability checks before it and the queries after it
+/// see the real log. A transient fault is the only shape that reaches the
+/// rollback: a persistent one fails the create's capability check first.
+pub struct RefusesCreated(pub std::sync::Arc<dyn proxenos_audit::AuditLog>);
+
+#[async_trait::async_trait]
+impl proxenos_audit::AuditLog for RefusesCreated {
+    async fn append(
+        &self,
+        event: proxenos_audit::AuditEvent,
+    ) -> Result<proxenos_audit::AuditEntry, proxenos_audit::AuditError> {
+        if event.kind == "sandbox.created" {
+            return Err(proxenos_audit::AuditError::ChainBroken(0));
+        }
+        self.0.append(event).await
+    }
+
+    async fn query(
+        &self,
+        filter: proxenos_audit::AuditQuery,
+    ) -> Result<Vec<proxenos_audit::AuditEntry>, proxenos_audit::AuditError> {
+        self.0.query(filter).await
+    }
+
+    async fn verify_chain(
+        &self,
+        fast: bool,
+    ) -> Result<proxenos_audit::ChainVerification, proxenos_audit::AuditError> {
+        self.0.verify_chain(fast).await
+    }
+}
