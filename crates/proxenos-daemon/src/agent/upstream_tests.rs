@@ -333,6 +333,142 @@ mod pipe {
             "no frame reaches a refused server"
         );
     }
+
+    /// P8-10, the live probe (clause 1, `M8.1`): against the seat's REAL
+    /// OpenSSH agent pipe, the startup line proxd prints, the owner the server
+    /// check reads, and — per impersonation level — whether the phase-8 key is
+    /// LISTED and whether it SIGNS (gortyn/8.0: listing reads the clear `pub`
+    /// values; a DPAPI failure would show only at a sign). The production
+    /// level must list and sign; the other two are reported, not judged — they
+    /// are decision 4's measurement. Opt-in, run by hand on the seat:
+    /// `PROXENOS_LIVE_WINDOWS_AGENT_PIPE=1` and
+    /// `PROXENOS_LIVE_WINDOWS_AGENT_KEY=SHA256:…` (the key's fingerprint).
+    #[tokio::test]
+    async fn live_the_seats_agent_pipe_lists_and_signs_through_the_dial() {
+        use std::cell::RefCell;
+
+        use proxenos_ssh_agent_broker::fingerprint::Fingerprint;
+        use proxenos_ssh_agent_broker::generators::encode_sign_request;
+        use proxenos_ssh_agent_broker::identities::parse_identities_answer;
+
+        if std::env::var_os("PROXENOS_LIVE_WINDOWS_AGENT_PIPE").is_none() {
+            eprintln!(
+                "DEFERRED[opt-in]: set PROXENOS_LIVE_WINDOWS_AGENT_PIPE=1 and \
+                 PROXENOS_LIVE_WINDOWS_AGENT_KEY=SHA256:… to run the gortyn/8.1 live \
+                 probe of the seat's OpenSSH agent pipe"
+            );
+            return;
+        }
+        let want = std::env::var("PROXENOS_LIVE_WINDOWS_AGENT_KEY").expect(
+            "INSTRUMENT: PROXENOS_LIVE_WINDOWS_AGENT_KEY names the key that must list and \
+             sign; without it a listing proves nothing",
+        );
+        let path = Path::new(crate::config::WINDOWS_AGENT_PIPE);
+        // Thread-local, so no global subscriber outlives the test (the
+        // `no_source_installs_a_global_tracing_subscriber` guard); the
+        // current-thread test runtime runs every await below on this thread.
+        let _log = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_writer(std::io::stdout)
+                .finish(),
+        );
+
+        // The startup line, exactly as proxd prints it, then its verdict.
+        crate::agent::report_upstream_probe(Some(path), "live probe (gortyn/8.1)").await;
+        crate::agent::probe_upstream(path)
+            .await
+            .expect("the probe reaches the agent pipe");
+        println!(
+            "M8.1 daemon_sid={} admitted={:?}",
+            proxenos_ipc::current_process_user_sid().expect("own SID"),
+            production_admitted()
+        );
+
+        const LEVELS: [(&str, u32); 3] = [
+            ("SECURITY_ANONYMOUS", 0),
+            ("SECURITY_IDENTIFICATION", 0x1_0000),
+            ("SECURITY_IMPERSONATION", 0x2_0000),
+        ];
+        assert_eq!(
+            LEVELS[1].1,
+            proxenos_ipc::UPSTREAM_PIPE_QOS,
+            "the production level"
+        );
+        for (level, qos) in LEVELS {
+            let mut options = ClientOptions::new();
+            options.security_qos_flags(qos);
+            let owner = RefCell::new(String::new());
+            let client = open_checked(
+                || options.open(path),
+                |client| {
+                    let sid = proxenos_ipc::pipe_owner_sid(client.as_handle())?;
+                    owner.replace(sid.clone());
+                    Ok(sid)
+                },
+                production_admitted(),
+                UPSTREAM_PROBE_DEADLINE,
+                BUSY_RETRY_PAUSE,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{level}: the production dial refused: {error}"));
+            let mut agent = Upstream::Pipe(client);
+
+            agent
+                .write_all(&[0, 0, 0, 1, kind::REQUEST_IDENTITIES])
+                .await
+                .expect("the request writes");
+            let listing = crate::agent::read_frame(&mut agent).await;
+            let (listed, blob) = match &listing {
+                Ok(frame) if frame.kind() == reply::IDENTITIES_ANSWER => {
+                    let keys = parse_identities_answer(frame.payload()).expect("a valid listing");
+                    let blob = keys
+                        .iter()
+                        .find(|key| Fingerprint::of_blob(key.blob).as_str() == want)
+                        .map(|key| key.blob.to_vec());
+                    (keys.len(), blob)
+                }
+                _ => (0, None),
+            };
+            let sign = match &blob {
+                None => "not_attempted".to_owned(),
+                Some(blob) => {
+                    let body =
+                        encode_sign_request(blob, b"proxenos gortyn/8.1 live probe", 0).bytes;
+                    let mut request = u32::try_from(body.len() + 1)
+                        .unwrap()
+                        .to_be_bytes()
+                        .to_vec();
+                    request.push(kind::SIGN_REQUEST);
+                    request.extend_from_slice(&body);
+                    agent.write_all(&request).await.expect("the sign writes");
+                    match crate::agent::read_frame(&mut agent).await {
+                        Ok(frame) if frame.kind() == reply::SIGN_RESPONSE => "signed".to_owned(),
+                        Ok(frame) => format!("reply_{}", frame.kind()),
+                        Err(error) => format!("error_{error:?}"),
+                    }
+                }
+            };
+            println!(
+                "M8.1 level={level} qos=0x{qos:05x} owner={} listing_kind={} keys={listed} \
+                 key_listed={} sign={sign}",
+                owner.borrow(),
+                listing
+                    .as_ref()
+                    .map_or_else(|e| format!("{e:?}"), |f| f.kind().to_string()),
+                blob.is_some(),
+            );
+            if qos == proxenos_ipc::UPSTREAM_PIPE_QOS {
+                assert!(
+                    blob.is_some(),
+                    "{level}: the key must list at the production level"
+                );
+                assert_eq!(
+                    sign, "signed",
+                    "{level}: the key must sign at the production level"
+                );
+            }
+        }
+    }
 }
 
 /// P8-9: the startup line renders the upstream like the operator typed it, per
