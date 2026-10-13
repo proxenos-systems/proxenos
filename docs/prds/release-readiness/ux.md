@@ -304,7 +304,12 @@ app behavior checks; 0045's live reload remains deferred.
 
 - **D1.** Each pane opens with one ≤ 12-word lede and an **(i)** bubble
   that opens a right-hand **About** sheet carrying the pane's long text
-  verbatim; no inline paragraph under the h1.
+  verbatim; no inline paragraph under the h1. CX-Q09 corrects the
+  Credentials exception: retain its custody/use explanation but remove
+  the absolute claim that a guest never receives bytes. Brokered use and
+  deliberate environment injection have different custody; the latter
+  exposes the selected value to guest processes. It crosses the existing
+  post-handshake control channel, never OCI spec env or kernel cmdline.
 - **The (i) rule (general).** Explanatory text beside a badge, cell,
   control or heading goes into an (i) glyph with hover and screen-reader
   text; a pane's long form lives in its About sheet; inline hint paragraphs
@@ -684,7 +689,7 @@ ready." · Status "The daemon this app is connected to." · Sandboxes
 Routing "Aliases map a requested model name to real pools." · Fleet "A
 read-only view of this seat's mesh: members, peers, relays." · Grants
 "Installed here, read back exactly as signed on your phone." · Credentials
-"Secrets the broker holds; sandboxes get handles, never the bytes." ·
+"Credentials the broker holds and how recipes use them." ·
 Terminal "Sessions inside sandboxes. Closing one hangs it up." · Settings
 "How the app finds the daemon, and what runs at login."
 
