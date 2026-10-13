@@ -1,8 +1,10 @@
 # PRD: gortyn/phase-7 — YubiKey PIV as a screenless factor (Linux and macOS)
 
-> **Status:** PLANNED (drafted 2026-10-12 by the release-readiness
-> phase-7 PRD session, Fable 5.1; the operator's rulings are recorded in
-> §Rulings; the Fable design review is next). Anchors at `main`
+> **Status:** PLANNED — reviewed to CLEAR 2026-10-12 (drafted 2026-10-12
+> by the release-readiness phase-7 PRD session, Fable 5.1; the operator's
+> rulings are recorded in §Rulings; the Fable design review's three rounds,
+> the rulings Q15–Q17 and the arbiter-ruled round-3 corrections for the
+> operator's veto are in §Review record). Anchors at `main`
 > `d3fedc749658b2523c93696bdce34d299fd955f5` (workspace `0.29.0`; ADR 0034
 > Accepted 2026-10-07). Every mechanism below is a HYPOTHESIS until
 > gortyn/7.0 measures it; every measured number replaces its hypothesis
@@ -12,8 +14,8 @@
 > defaults stand except Q10, rejected, and Q13, which replaced the draft's
 > token-first order); Q1 and Q3 were settled by the release-readiness PRD
 > on 2026-10-05. Order of events: rulings (done) → this PR's review rounds
-> (done) → merge → the Fable design review to CLEAR (§Session plan wave 1,
-> before any append) → 7.0.
+> (done) → merge → the Fable design review to CLEAR (done 2026-10-12,
+> §Review record; its follow-up docs PR carries the record) → 7.0.
 >
 > **Read with:** the gortyn/phase-6 PRD
 > ([phase-6-touch-approval.md](phase-6-touch-approval.md)) whose seams this
@@ -547,8 +549,13 @@ brackets; the new questions this session raised are in §Rulings.
       empty `[workspace]` table so its `unsafe` stays outside the main
       workspace's allow-list, its own `Cargo.lock` under
       `scripts/check-lockfiles.sh` with its `/macos/proxenos-factor-ffi`
-      entry in `.github/dependabot.yml` beside `/ios/mesh-cert-ffi` — the
-      script requires every lock's directory in exactly one cargo entry, a
+      entry in `.github/dependabot.yml`'s security-PRs-ON cargo entry
+      (beside `/ee`, NOT the no-PR entry `/ios/mesh-cert-ffi` sits in: the
+      file's rule is "CI builds and tests it on a PR", and the `macos` job
+      builds the helper, so the FFI, on every PR — `ci.yml:684`; the crate
+      holds this phase's only `unsafe` and its X.509 parsing, so security
+      PRs stay ON) — the script requires every lock's directory in exactly
+      one cargo entry, a
       C header; the Swift wrapper is read by the security review's lens on
       the Mac mode — no byte-pin enforcer exists for `macos/`, unlike the
       iOS `SIGNING_FILES`, and this phase adds none) linked by
@@ -732,9 +739,9 @@ not the RustCrypto `der` crate) is in the lock already (transitive via
 decision 18 gives the new `proxenos-piv-attestation` crate the direct edge
 — FLAGGED, no new crate in the lock; the Linux helper and the daemon
 depend on that small crate, and the HELPER does not depend on
-`proxenos-grants` (Q17: beside it the helper links `pcsc`, `zeroize`,
-`sha2`, `p256`, `serde` / `serde_json` — workspace deps already;
-`Cargo.toml:72-73,105,120`). `macos/proxenos-factor-ffi/`
+`proxenos-grants` (Q17: beside it the helper links `pcsc` — new, flagged
+above — plus `zeroize`, `sha2`, `p256`, `serde` / `serde_json`, workspace
+deps already; `Cargo.toml:72-73,105,120,213`). `macos/proxenos-factor-ffi/`
 is its own workspace with its own `Cargo.lock` (resolved `--locked` by
 `scripts/check-lockfiles.sh` like `ios/mesh-cert-ffi`) and carries the
 only `unsafe` of this phase, outside the main workspace's allow-list —
@@ -1070,8 +1077,9 @@ real enroll + sign need a PIN through the shipped path)
   binary, both kinds; `enroll` takes `--serial`, `--attestation` and
   `--attestation-issuer`, decodes the LEAF through the linked
   `proxenos-factor-ffi` staticlib (the issuer stored as given; the
-  staticlib's own workspace, its lock + `/macos/proxenos-factor-ffi`
-  dependabot entry, the `cargo build` + link step in
+  staticlib's own workspace, its lock + `/macos/proxenos-factor-ffi` in
+  the security-PRs-ON dependabot entry (decision 18), the `cargo build` +
+  link step in
   `scripts/build-approval-helper-macos.sh` — this item's, since the PR
   lane builds the helper with that script on every PR, `ci.yml:684`; every
   `extern "C"` with a `// SAFETY:`, the C header), refuses before writing,
@@ -1612,6 +1620,19 @@ cross-check stays a kickoff-level choice.
    claim for `main.swift` is dropped — no byte-pin enforcer exists for
    `macos/` and none is added; PC3-8 the `/macos/proxenos-factor-ffi`
    dependabot entry is named (`scripts/check-lockfiles.sh:36-44`).
+
+### Round 3's narrowed delta pre-check — 2026-10-12: **CLEAR** after two minors
+
+Two minors on the round-3 text, folded into the CLEAR commit (the cap
+allows no further round; small minors are fixed, not filed): the FLAG
+clause had called `pcsc` a workspace dep (it is the new, flagged one);
+the FFI's dependabot entry is the security-PRs-ON cargo entry (the file's
+rule: CI builds it on a PR — the `macos` job builds the helper on every
+PR), not the no-PR entry `/ios/mesh-cert-ffi` sits in. **Verdict: CLEAR**
+— every ruling carried to every site; no `assumed` claim stands as
+normative text; every one-platform statement names the other platforms'
+state; nothing contradicts ADR 0034 d4/d9. The round-3 corrections stay
+listed for the operator's veto.
 
 ### The operator's rulings — 2026-10-12 (round 1, in session)
 
