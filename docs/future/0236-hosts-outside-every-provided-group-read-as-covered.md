@@ -9,8 +9,8 @@
 > a row outside every provided group is unvetted and nothing says so. The
 > operator asked (2026-10-12, the #596 visual check) that this be called out
 > very clearly.
-> **Trigger:** the T4 "panes" build (the UX PRD's D6 ruling: a per-row "not in
-> any group" tag, a summary line, or both).
+> **Trigger:** the T4 "panes" build (the UX PRD's D6 ruling: both the per-row "not in
+> any group" tag and the summary line, ruled (c) on 2026-10-13).
 > **Related:** [`0093`](0093-seeded-egress-allowlist.md) (the groups),
 > `docs/prds/release-readiness/README.md` §T4.
 
@@ -28,10 +28,24 @@ list was vetted.
 
 - a. A per-row tag ("not in any group") in the row's reserved slot, beside
   the wildcard badge's slot; the "where" note names the group for covered
-  rows instead of the protocol every row shares.
+  rows. Keep each row's actual protocols and ports alongside membership;
+  SSH and non-443 rows need not share the group's HTTPS:443 scope.
 - b. A summary line under the bars ("N hosts below are in no provided group
   — nobody has vetted them; the bars above do not cover them").
 - c. Both.
 
-The presence read (`EgressGroupPresenceView`) already returns per-group
-membership, so the tag is a derivation, not a new read.
+**Ruled: (c), both (2026-10-13).** Membership comes from the existing
+`EgressGroupView.hosts` catalog read, not `EgressGroupPresenceView`: presence
+has only per-group reachability counts. A wildcard can admit a group's hosts
+without being one of its exact catalog entries. For example `*.npmjs.org`,
+`registry.yarnpkg.com` and `repo.yarnpkg.com` fill the Node.js bar while the
+wildcard still needs the outside tag. `api.anthropic.com` is also outside
+all provided groups at the PRD anchor; there is no Anthropic group.
+
+Compute the per-row tags and outside-row count from one current draft and
+catalog generation. During typing, an invalid row says `check host`; missing
+catalog data says membership unavailable. Neither may appear as covered.
+Keep stale/pending group bars and wildcard notes visibly distinct from fresh
+membership; ignore out-of-order presence replies, keyed to both destinations
+and `allow_http`. A host's membership does not vet other ports/protocols.
+No new daemon read is needed.

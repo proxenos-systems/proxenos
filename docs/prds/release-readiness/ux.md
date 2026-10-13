@@ -332,9 +332,29 @@ the frame and the operator ruled the flow:
   callout (`future/0236`) is **(c), both**: a per-row `not in any group`
   tag in the row's slot, and a summary line under the group bars ("N hosts
   below are in no provided group" + an (i)). The "where" note names the
-  group a covered host belongs to. Host inputs are one width. The #596 hint
-  paragraphs under "Host groups" and "Allowed hosts" become (i) glyphs on
-  the headings.
+  group whose exact host list contains the row's host. Derive that lookup
+  from the already-loaded `EgressGroupView.hosts` catalog, NOT
+  `EgressGroupPresenceView`, which contains aggregate reachability counts
+  only (`types.rs:425-435,466-482`). A wildcard can fill a bar without
+  belonging to the catalog: `*.npmjs.org` plus the two Yarn hosts fills
+  Node.js, but the wildcard remains `not in any group`. Use the core's
+  host normalization; an invalid/in-progress row is `check host`, never
+  "covered". Row tags and the summary use the SAME current draft and
+  catalog generation; count the displayed outside rows, and name invalid
+  rows separately. Do not combine fresh tags with a debounced old summary
+  or an old wildcard note. Preserve #596's pending/error treatment until
+  its response matches the current rows and `allow_http`.
+
+  Host inputs are one width. Retain each row's actual protocols and ports,
+  including SSH/non-443 rows; membership describes a catalog host, not
+  approval of every port/protocol or a wildcard's broader reach. The #596
+  hint paragraphs become (i) glyphs on the headings. The (i) distinguishes
+  the group bars' reachability from exact host membership; it must not say
+  every row is HTTPS or all destinations are vetted. Use the real catalog
+  labels (Node.js, GitHub, etc.); there is no `anthropic` group at the
+  anchor. With a missing/failed catalog, show membership unavailable, not
+  zero outside hosts. Pin edits, removal, group toggles, invalid input,
+  failed reads and an out-of-order presence response against these rules.
 - **D7, Fleet.** Members render by their **confirmation words** by default
   (`proxenos_mesh_cert::confirmation_words`, ADR 0030 d4 — the same words
   the phone shows for the same seat; no store, no sync), raw uuid on a
