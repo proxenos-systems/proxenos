@@ -564,8 +564,12 @@ brackets; the new questions this session raised are in §Rulings.
       `ios/tools/assert-bounded-egress.sh` (`SIGNING_FILES`, byte-unchanged
       vs the base ref passed as arg 1, `:45-58`, `:206-210`) over
       `crates/proxenos-piv-attestation/`, `macos/proxenos-factor-ffi/` and
-      the Swift wrapper in `main.swift`, run on the PR lane, with a
-      mutation-harness twin that proves it fires (P7-15)) linked by
+      the Swift wrapper in `main.swift`, HAND-RUN with the base ref as arg
+      1 like the iOS enforcer (the integration branch during the phase,
+      `main` after the close) in the pre-push review round and by the
+      security review — an intended change lands with its FAIL line in the
+      commit body; only its mutation twin runs on the PR lane (ruled
+      2026-10-13: it may be added to CI later, not yet) (P7-15)) linked by
       `scripts/build-approval-helper-macos.sh` (a `cargo build --release`
       step before `swiftc`, then the library on the link line; the
       `branch-bundles.yml` helper step and the DMG script run the same
@@ -805,7 +809,7 @@ moves (the Windows lane is the only instrument for a `cfg(unix)` leak from
 | **7.0 the spike** | `spikes/piv-approval/` (Rust + shell, throwaway): G1–G11 on mac-dev + odin-dev, the operator present with the two keys; GO / NO-GO | S–M (OP) | `M7.0.jsonl` (clauses 1 + 2); dated amendments here |
 | **7.1 vocabulary, INERT** | The appends + the flipped pins; format-2 parse and rejections + the attestation decode (the new `proxenos-piv-attestation` crate) and the read-time re-derivation (decision 18); `Helpers` by kind with `yubikey_piv` resolving to nothing yet; the phone copy + marker + proto comments in ONE PR (after T3) | S–M | P7-1…P7-5; `M7.1.jsonl` (clause 3) |
 | **7.2a helper core + prompts** | The crate, the APDU module, `sign`, `enroll`, the deps flagged + `cargo deny`, the CI image; askpass/pinentry discovery, the live-session check and the no-prompt refusal (the real enroll + sign need a PIN through the shipped path, so the prompt is 7.2a's); starts only with G3 passed (else the Linux shape returns to the operator); closes only with G10 passed (else P7-13 + P7-10 wait) | L | P7-6…P7-11, P7-13; `M7.2a.jsonl` (clause 1: the real enroll + sign on odin-dev through askpass) |
-| **7.2b banner, Mac mode, packaging** | the `notify-send` banner; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux side proceeds); the `proxenos-factor-ffi` staticlib in the Mac helper (Q17); the macOS signing-files enforcer over the attestation crate, the FFI crate and the Swift wrapper (the iOS `SIGNING_FILES` pattern + its mutation twin; ruled 2026-10-13); the Linux bundle + selfhost shipping; the Linux banner's clause-1 evidence waits on G10 | M | P7-12, P7-14, P7-15; `M7.2b.jsonl` |
+| **7.2b banner, Mac mode, packaging** | the `notify-send` banner; the Mac CryptoTokenKit mode + banner (only with G9 passed, else the Mac mode returns to the operator and the Linux side proceeds); the `proxenos-factor-ffi` staticlib in the Mac helper (Q17); the macOS signing-files enforcer over the attestation crate, the FFI crate and the Swift wrapper (the iOS `SIGNING_FILES` pattern, hand-run with the base ref as arg 1; CI runs only its mutation twin; ruled 2026-10-13); the Linux bundle + selfhost shipping; the Linux banner's clause-1 evidence waits on G10 | M | P7-12, P7-14, P7-15; `M7.2b.jsonl` |
 | **7.3 live (DARK until the review)** | kind → helper in the ask; `log_startup` on `unix`; `[approval].prefer_factor`; the ordered fallback inside one deadline / one permit; fake-helper tests for two kinds and both orderings | M | P7-16…P7-19; `M7.3.jsonl` (clause 3) |
 | **Security review** | Code-complete, Fable, over 7.1–7.3; findings dispositioned; fix commits | — | the ship gate |
 | **7.4 docs** | The ADR 0034 amendment; the invariants delta; the runbook; `changelog.d` fragments | S | P7-20…P7-22 |
@@ -1108,10 +1112,17 @@ real enroll + sign need a PIN through the shipped path)
   shape of `ios/tools/assert-bounded-egress.sh` holding
   `crates/proxenos-piv-attestation/`, `macos/proxenos-factor-ffi/` and the
   Swift wrapper's file byte-unchanged vs the base ref passed as arg 1,
-  run on the PR lane (the iOS script is invoked by hand today — no
-  workflow calls it), with a mutation-harness twin that proves it fires
-  on a one-byte edit to each pinned path (an edit lands only with the
-  FAIL line in the commit body, the `GrantDiff.swift` precedent).
+  HAND-RUN like the iOS script (which no workflow calls): the base is the
+  integration branch during the phase and `main` after the close; it runs
+  in the pre-push review round and in the security review; an intended
+  change lands only with the FAIL line in the commit body (the
+  `GrantDiff.swift` precedent). On the PR lane runs ONLY its
+  mutation-harness twin, proving the script fires on a one-byte edit to
+  each pinned path (in a scratch copy, never the tree). A PR-lane pin
+  would go red on the phase-close PR itself (the integration branch →
+  `main` changes every pinned file by design) and the merge queue carries
+  no label escape, so the pin stays hand-run (ruled 2026-10-13: "may get
+  added to CI later but not yet").
 
 **7.3 — live (dark until the review)**
 - **P7-16 Selection.** Native-first default order; `prefer_factor` moves
@@ -1438,9 +1449,20 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   7.2b deliverable makes sense for the enforcer"). Ruled: a 7.2b
   deliverable (P7-15) — a byte-pin over the attestation crate, the FFI
   crate and the Swift wrapper, the iOS `SIGNING_FILES` pattern with a
-  mutation twin, on the PR lane. Alternative: review-only (the security
-  review's lens) with no enforcer — rejected, since the isolation's point
-  was a stricter, enforced bar.
+  mutation twin. Alternative: review-only (the security review's lens)
+  with no enforcer — rejected, since the isolation's point was a
+  stricter, enforced bar. Its trigger (the coordinator's design finding,
+  2026-10-13; the operator, verbatim: "I'm good with the recommendation.
+  This may get added to CI later but not yet.", and in the review session:
+  "To be clear, yes, option a) for now"): HAND-RUN like the iOS
+  enforcer, the base ref as arg 1 (the integration branch during the
+  phase, `main` after the close), in the pre-push review round and by the
+  security review; an intended change lands with its FAIL line in the
+  commit body; CI runs ONLY the mutation twin. Rejected: a PR-lane pin
+  with a label escape (no such mechanism exists; the merge queue carries
+  no labels and its base is `main`, so the phase-close PR would go red by
+  design); a PR-lane pin only for base-`main` PRs (red at the close,
+  needs the escape anyway).
 
 ## Risks
 
