@@ -433,11 +433,11 @@ table.data td, table.data th { font-size: 13px; }
 <h2>D7 · Fleet — 0065 display names · rotation_pending (the symbolon is a later branding pass)</h2>
 <div class="cols">
 <div class="col"><div class="label">TODAY — a peer row</div><div class="frame"><div class="peer"><span class="mono">9c4e1f2a-7b3d-4c21-8e5f-0a1b2c3d4e5f</span> <span class="muted">u_odin</span> <span class="badge">inference</span> <span class="badge up">up</span></div></div></div>
-<div class="col"><div class="label rec">DRAFT — an app-local label beside the uuid (never on the wire, never in the compose preview)</div><div class="frame">
-<div class="peer new"><span class="label-edit">odin-dev</span> <span class="pencil">✎</span> <span class="mono" style="font-size:12px">9c4e1f2a-7b3d-…-4e5f</span> <span class="muted">u_odin</span> <span class="badge">inference</span> <span class="badge up">up</span></div>
-<div class="peer new"><span class="muted" style="font-style:italic">no label</span> <span class="pencil">✎</span> <span class="mono" style="font-size:12px">2a8f…-91c3</span> <span class="muted">u_frigg</span> <span class="badge">gone</span></div>
-
-</div><div class="notes">Labels live in the app's own store (a device_uuid → label map), render beside the uuid never instead of it, and never reach the ceremony compose preview (uuid-only). The full uuid stays one click away. "This seat" gains the key-binding words + a rotation-pending badge (W-C). Questions: label first (as mocked) or uuid first? Store: the Tauri app-data dir (JSON) vs localStorage?</div></div>
+<div class="col"><div class="label rec">DRAFT — words by default; UUID toggle; optional app-local label</div><div class="frame">
+<label><input type="checkbox" onchange="document.querySelectorAll('[data-uuid]').forEach(e=>e.textContent=this.checked?e.dataset.uuid:e.dataset.words)"> Show UUIDs</label>
+<div class="peer new"><span class="words" data-uuid="f4b2e9c0-0000-4000-8000-000000000000" data-words="south-ceiling-mobile-mike">south-ceiling-mobile-mike</span> <span class="label-edit">dev-seat</span> <button class="btn small" aria-label="Edit display label">✎</button> <span class="badge">inference</span> <span class="badge up">up</span></div>
+<div class="peer new"><span class="words" data-uuid="123e4567-e89b-12d3-a456-426614174000" data-words="leopard-fruit-south-saturn">leopard-fruit-south-saturn</span> <button class="btn small">Add label</button> <span class="badge">gone</span></div>
+</div><div class="notes">The four-word examples are from the committed UUID vectors. Words and labels are display aids; all actions stay keyed by full UUID. Labels and the toggle live in Tauri app-data JSON; no sync and no compose-preview change. “This seat” uses the separate eight-word key-binding rendering in W-C. The collision fallback is a pending ruling, not an algorithm change.</div></div>
 </div>
 </section>
 

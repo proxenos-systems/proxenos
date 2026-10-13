@@ -141,15 +141,21 @@ the operator beside its cheapest alternative and the cheapest won
   relay label, `app/src-tauri/src/fleet.rs` `classify_gate`); the phone's
   subscription page is a T3/T8 question (§T3 pass 2), R1's compile-time
   ring named as the cheapest vehicle if hidden.
-- Q7 `rotation_pending` derived in the app core from the mesh status read:
-  the reply already carries `local_capability_pubkey` (`proto/ipc.proto`
-  field 9 of the status reply); the app DTO `MeshStatusView` gains the key
-  and the badge is byte equality against this seat's own `members` entry
-  (`capability_pubkey`). Both slots are 32-byte Ed25519 points
-  (`proxenos_mesh_cert::is_valid_capability_pubkey`); the "SEC1" in the
-  `MeshMemberProto` comment (`proto/ipc.proto:343`) and the DTO doc
-  (`types.rs:942`) is stale and the builder corrects it. No IPC change — a
-  fact, not a hypothesis.
+- Q7 `rotation_pending` is derived in the app core from the mesh status
+  read. Compare the live **pair** `(endpoint_id, local_capability_pubkey)`
+  with `(endpoint_id, capability_pubkey)` in this seat's own `members`
+  entry. The endpoint is already in the DTO; the local capability key is
+  already in the reply (`proto/ipc.proto`, status field 9) and needs an
+  app projection. Comparing only capability keys misses an endpoint-only
+  rotation while incorrectly showing a matching binding. Decode to raw
+  bytes and compare BOTH components; never compare the presentation words.
+  Missing own member, missing key, or invalid key material yields unknown
+  (`Key binding unavailable`), not false/matched; mesh disabled has no
+  comparison. Capability keys are 32-byte Ed25519 points validated by
+  `proxenos_mesh_cert::is_valid_capability_pubkey`; the SEC1 comments at
+  `proto/ipc.proto:343` and `types.rs:942` are stale facts, not a new wire
+  format. Pin equal pairs, endpoint-only change, capability-only change,
+  absent member/key, malformed key and mesh-off cases.
 - Q8 the wildcard warning ships in #596 from the app core's
   `wildcard_note`; T4 restyles the badge only (same slot, text, popover).
 - Q9 the dark scheme follows the OS (`prefers-color-scheme`); no Settings
@@ -357,10 +363,20 @@ the frame and the operator ruled the flow:
   failed reads and an out-of-order presence response against these rules.
 - **D7, Fleet.** Members render by their **confirmation words** by default
   (`proxenos_mesh_cert::confirmation_words`, ADR 0030 d4 — the same words
-  the phone shows for the same seat; no store, no sync), raw uuid on a
+  the phone shows for the same seat; derive in Rust, no store or sync), raw uuid on a
   toggle (an app-local preference); the optional operator label (0065)
   stays as a third layer in the Tauri app-data dir as JSON. "This seat"
-  gains the key-binding words and a `rotation pending` badge (Q7). No
+  gains **eight** key-binding words from the existing
+  `key_binding_confirmation_words` over the live raw key pair, and a
+  `rotation pending` badge (Q7). These are distinct from the **four** UUID
+  words; neither string is carried by the daemon reply. Call the existing
+  Rust functions in the app core and expose the derived display values in
+  generated app DTOs; do not fork the hashes in TypeScript. No capability
+  key means no key-binding words, never a half-identity rendering. An
+  invalid UUID falls back to its raw value without invented words. The
+  four-word rendering is not guaranteed unique; collision presentation is
+  an open design-review question, with the canonical UUID always available.
+  No
   "ask each seat its name" sync: a self-asserted name is unverified
   (display trust, ADR 0030 d4), a new wire surface, partial by nature, and
   a ZDR pass; the phone-signed name binding remains 0065's trigger. The

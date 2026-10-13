@@ -410,37 +410,38 @@ table.data td, table.data th { font-size: 13px; }
 <!-- ============================ W-C 0068 ============================ -->
 <section class="item" id="wc">
 <h2>W-C · 0068 — the symbolon as a key-derived identity rendering (the seat half)</h2>
-<p class="q">The Fleet pane's "This seat" row. Default: T4 renders the 8 key-binding words (already on the wire) and a <span class="mono">rotation pending</span> badge (Q7, derived in the app core); the symbolon seam is DESIGNED here only. <b>RULED 2026-10-12:</b> the seam, its label and vectors go to a later branding pass after the release — not T4, not wave 4. <span class="muted">(As asked before the ruling: the default was "cut in wave 4 with the phone half"; the alternative was T4's Fleet builder cutting the label + vectors and rendering the seam now.)</span></p>
+<p class="q">The Fleet pane's "This seat" row. Default: T4 renders the 8 key-binding words (derived from the key pair already on the wire) and a <span class="mono">rotation pending</span> badge (Q7, derived in the app core); the symbolon seam is DESIGNED here only. <b>RULED 2026-10-12:</b> the seam, its label and vectors go to a later branding pass after the release — not T4, not wave 4. <span class="muted">(As asked before the ruling: the default was "cut in wave 4 with the phone half"; the alternative was T4's Fleet builder cutting the label + vectors and rendering the seam now.)</span></p>
 <div class="cols">
 <div class="col"><div class="label rec">DEFAULT (RULED 2026-10-12: "symbolon will be introduced later in a deeper branding pass") — words + the rotation badge now; the seam, its label and vectors wait for that pass (not T4, not wave 4)</div>
 <div class="frame"><div class="pane">
 <dl class="facts">
-<dt>This seat</dt><dd><span class="mono">4f2a9c1e</span> · <span class="mono">b71e03d9</span> <span class="muted">mac-dev</span></dd>
-<dt class="new">Key binding</dt><dd class="new"><span class="words">ember · lantern · quartz · fjord · tulip · granite · cobalt · wren</span> <span class="badge verified">matches the installed set</span><br><span class="note">Read these aloud against the phone's words for this seat.</span></dd>
+<dt>This seat</dt><dd><span class="words">south-ceiling-mobile-mike</span> <span class="muted">mac-dev</span></dd>
+<dt class="new">Key binding</dt><dd class="new"><span class="words">carolina-speaker-magazine-twenty-saturn-wisconsin-gee-kitten</span> <span class="badge verified">matches the installed set</span><span class="info" role="img" title="Compare these eight live key-binding words with the phone before approving a key change. The four seat words identify the UUID, not this binding." aria-label="Compare these eight live key-binding words with the phone before approving a key change. The four seat words identify the UUID, not this binding.">ⓘ</span></dd>
 <dt>Host last woke</dt><dd>12 min ago <span class="muted">(asleep 7 h 40 m)</span></dd>
 </dl>
 <dl class="facts" style="margin-top:14px;border-top:1px dashed var(--border);padding-top:10px">
-<dt>This seat</dt><dd><span class="mono">4f2a9c1e</span> · <span class="mono">b71e03d9</span></dd>
-<dt>Key binding</dt><dd><span class="words">harbor · willow · copper · meadow · signal · basalt · heron · lime</span> <span class="badge pending">rotation pending — not yet installed</span><br><span class="note">The live key differs from the installed cert's: finish the ceremony on the phone, then the words match.</span></dd>
+<dt>This seat</dt><dd><span class="words">south-ceiling-mobile-mike</span></dd>
+<dt>Key binding</dt><dd><span class="words">harry-cat-finch-five-lion-oklahoma-spring-seven</span> <span class="badge pending">rotation pending — not yet installed</span><span class="info" role="img" title="One or both live keys differ from the installed binding. Compare the live binding on the phone before approving a ceremony; the badge clears only after the installed pair matches." aria-label="One or both live keys differ from the installed binding. Compare the live binding on the phone before approving a ceremony; the badge clears only after the installed pair matches.">ⓘ</span></dd>
 </dl>
+<dl class="facts"><dt>Key binding</dt><dd><span class="badge">Key binding unavailable</span> <span class="info" role="img" title="A live key or this seat's installed binding is missing or invalid. No match is claimed." aria-label="A live key or this seat's installed binding is missing or invalid. No match is claimed.">ⓘ</span></dd></dl>
 </div></div>
 <div class="notes"><b>Adds no permanent mechanism</b> (the words already have their label and vectors; the badge is a derivation of a read).
 <ul><li>Pro: the high-entropy channel ships first; the seam's label is cut once, with both halves in the one branding pass, so Swift and the app render from the same vectors.</li>
-<li>Con: the Fleet pane ships to testers with a static brand mark only; the affective layer waits a wave.</li></ul></div></div>
+<li>Con: the Fleet pane ships to testers with a static brand mark only; the branding rendering waits for its later pass.</li></ul></div></div>
 
 <div class="col"><div class="label">ALTERNATIVE — T4 cuts the label + vectors and renders the seat half now</div>
 <div class="frame"><div class="pane">
 <dl class="facts">
-<dt>This seat</dt><dd><span class="mono">4f2a9c1e</span> · <span class="mono">b71e03d9</span> <span class="muted">mac-dev</span></dd>
+<dt>This seat</dt><dd><span class="words">south-ceiling-mobile-mike</span> <span class="muted">mac-dev</span></dd>
 <dt>Key binding</dt><dd>
 <svg class="symb new" width="44" height="44" viewBox="-108 -108 216 216" aria-label="symbolon, keys match"><path fill="currentColor" d="M-3 -100 A100 100 0 0 0 -3 100 L-3 82 L-30 62 L-3 44 L-3 30 L-24 10 L-3 -8 L-3 -26 L-30 -50 L-3 -70 L-3 -100 Z"/><path fill="currentColor" opacity=".35" d="M3 -100 A100 100 0 0 1 3 100 L3 82 L-24 62 L3 44 L3 30 L-18 10 L3 -8 L3 -26 L-24 -50 L3 -70 L3 -100 Z"/><path fill="none" stroke="#c9a227" stroke-width="7" stroke-linejoin="round" d="M0 -100 L0 -70 L-27 -50 L0 -26 L0 -8 L-21 10 L0 30 L0 44 L-27 62 L0 82 L0 100"/></svg>
-<span class="words">ember · lantern · quartz · fjord · tulip · granite · cobalt · wren</span> <span class="badge verified">matches the installed set</span><br><span class="note">Gold seam = the live key equals the installed cert's key (byte equality). The teeth are derived from the same bytes as the words; match them against the phone's half.</span></dd>
+<span class="words">carolina-speaker-magazine-twenty-saturn-wisconsin-gee-kitten</span> <span class="badge verified">matches the installed set</span><br><span class="note">Gold seam = both live key bytes equal the installed pair. The teeth are derived from the same bytes as the words; match them against the phone's half.</span></dd>
 </dl>
 <dl class="facts" style="margin-top:14px;border-top:1px dashed var(--border);padding-top:10px">
-<dt>This seat</dt><dd><span class="mono">4f2a9c1e</span> · <span class="mono">b71e03d9</span></dd>
+<dt>This seat</dt><dd><span class="words">south-ceiling-mobile-mike</span></dd>
 <dt>Key binding</dt><dd>
 <svg class="symb" width="44" height="44" viewBox="-108 -108 216 216" aria-label="symbolon, rotation pending"><path fill="currentColor" d="M-6 -100 A100 100 0 0 0 -6 100 L-6 82 L-33 62 L-6 44 L-6 30 L-27 10 L-6 -8 L-6 -26 L-33 -50 L-6 -70 L-6 -100 Z"/><path fill="currentColor" opacity=".35" d="M8 -100 A100 100 0 0 1 8 100 L8 80 L-10 55 L8 38 L8 18 L-14 0 L8 -14 L8 -40 L-10 -58 L8 -76 L8 -100 Z"/></svg>
-<span class="words">harbor · willow · copper · meadow · signal · basalt · heron · lime</span> <span class="badge pending">rotation pending</span><br><span class="note">Un-joined halves: the live key is not the installed one.</span></dd>
+<span class="words">harry-cat-finch-five-lion-oklahoma-spring-seven</span> <span class="badge pending">rotation pending</span><br><span class="note">Un-joined halves: the live pair differs from the installed pair.</span></dd>
 </dl>
 <p class="legend">Teeth geometry here is illustrative; the real pattern comes from the vectors.</p>
 </div></div>
