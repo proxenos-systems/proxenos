@@ -3,12 +3,15 @@ Rendered from the harness's raw JSONL (spikes/piv-approval/) by the session's
 transcript script; every number below is copied from those lines.
 
 G8 (+ G7 on macOS PC/SC) — the mac-dev 50-ask run. Head ecff42de (a local head CI never
-ran; the helper path is unchanged at a1c449a3), 2026-10-13 ~21:00Z. `piv-spike parent
+ran; a1c449a3 changed the helper only on its error paths — it records a PC/SC error or a
+refused VERIFY (`ga_err`) and tells a busy reader from an absent token — and this run's asks
+are 37 ok and 2 GA SW 6982, which reach neither; the APDUs and the timed path are the same),
+2026-10-13 ~21:00Z. `piv-spike parent
 --n 50 -- piv-spike helper --pin-file` (the fixture's factory PIN): the Linux helper's
 shape over macOS's PCSC.framework (no pcscd). The operator stopped the run at ask 39:
 the key's OTP interface (since disabled) typed codes + Enter on touches between blinks.
 
-asks 39; verified 37; answers {'ok': 37, 'failed helper_unavailabl': 2}
+asks 39; verified 37; answers {'ok': 37, 'failed helper_unavailable': 2}
 the 2 failures: missed touches, GA SW 6982 after ~14.48 s (G2).
 
 G8: the token's raw signature was HIGH-S in 21 of 37 (the helper normalized; all verified).

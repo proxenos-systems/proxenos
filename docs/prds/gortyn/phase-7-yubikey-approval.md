@@ -1792,6 +1792,15 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   because it is the link line that decides what the helper binds; the pin
   still holds one way only, and the pre-push review round checks that
   `main.swift` declares no FFI binding (a process line, no new check).
+- **A YubiKey seat's timeout** (7.0 G2's question for 7.4, put after the
+  close, 2026-10-13; the operator, verbatim: "Yes, I think that makes
+  sense. 15s is too short for a PIN entry (fine for touchid/windows hello
+  though probably)"). Ruled: 7.4's runbook tells a YubiKey seat to keep
+  `timeout_secs` at 30 or more (the default is 30): the 15 s option holds
+  one 14.5 s touch window and leaves a typed PIN a few seconds. The set
+  {15, 30, 60, 90}, its default and other factors' guidance are
+  unchanged. Alternative: no YubiKey-specific line — rejected (a PIN
+  entry does not fit 15 s).
 
 ## Risks
 
@@ -1822,9 +1831,9 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   entry (N 7, G4 + G9) and a whole ask — dialog, PIN, touch — took
   7.0–13.1 s (N 5),
   so 15 s leaves a typed PIN only a few seconds of slack; a typed PIN at
-  a Linux askpass is unmeasured (7.2a's real enroll + sign). Whether a
-  YubiKey seat's runbook recommends 30 s or more is the operator's
-  question for 7.4.)
+  a Linux askpass is unmeasured (7.2a's real enroll + sign). Ruled
+  2026-10-13: 7.4's runbook tells a YubiKey seat to keep 30 s or more —
+  §Rulings.)
 - **CryptoTokenKit PIN caching** (decision 7). G9 decides what macOS's
   cadence is; the copy never over-promises.
 - **The macOS banner from a bare binary** (decision 9).
