@@ -948,7 +948,14 @@ fn daemon_main() -> Result<(), String> {
     // here. Started after identity discovery so they know the transport —
     // and so the Linux-only cap-drop runs while still single-threaded,
     // before the control connection spawns anything.
-    start_relays(identity.transport);
+    // future/0182: the Firecracker guest's PID 1 serves capless, as the
+    // container tier's init does. The FC signal is the in-guest MAC token,
+    // never an env var; AVF and HCS keep their posture (future/0011).
+    #[cfg(target_arch = "x86_64")]
+    let armed_guest = seccomp_allowlist_requested();
+    #[cfg(not(target_arch = "x86_64"))]
+    let armed_guest = false;
+    start_relays(identity.transport, armed_guest);
 
     // future/0192: collect adopted orphans for the sandbox's life. Started
     // after `start_relays`, whose capability drop needs a single thread.
@@ -2261,10 +2268,11 @@ fn run_argv(cmd: &str, args: &[String]) -> ! {
 /// **Linux container** path the daemon grants it to a relay-wired init
 /// (egress and/or inference) for exactly this bring-up (every unwired
 /// sandbox stays capless) and the caller drops it immediately afterward
-/// ([`drop_all_capabilities`], `Transport::Uds`-gated in
-/// [`start_relays`]); on the **AVF guest**
-/// the entrypoint is VM-root and already holds it ambiently — no grant, no
-/// drop (the VM boundary is the isolation; `docs/future/0011`).
+/// ([`drop_all_capabilities`], gated in [`start_relays`]); on the **VM
+/// guests** the entrypoint is VM-root and already holds it — no grant. The
+/// Firecracker guest drops every capability right after (future/0182); the
+/// AVF and HCS guests keep them (the VM boundary is the isolation;
+/// `docs/future/0011`).
 fn bring_up_loopback() -> io::Result<()> {
     // `struct ifreq` laid out for the flags ioctls. The real struct is
     // `ifr_name[IFNAMSIZ]` followed by a 16-byte union; for
@@ -2322,12 +2330,13 @@ fn bring_up_loopback() -> io::Result<()> {
 /// Drop ALL capabilities from this (single-threaded) process: clear the
 /// calling thread's effective / permitted / inheritable sets via `capset`.
 ///
-/// The **Linux container** relay path calls this right after
-/// [`bring_up_loopback`] (and ONLY there — it is `Transport::Uds`-gated in
-/// [`start_relays`]) so the `CAP_NET_ADMIN` the daemon granted a
-/// relay-wired init to bring `lo` up is not retained for the init's
-/// serving life — the init needs no caps to pump relay bytes or dispatch
-/// the control channel. The AVF guest does NOT call this: it is VM-root by
+/// Called from [`start_relays`] only. The **Linux container** relay path
+/// calls it right after [`bring_up_loopback`] so the `CAP_NET_ADMIN` the
+/// daemon granted a relay-wired init to bring `lo` up is not retained for
+/// the init's serving life — the init needs no caps to pump relay bytes or
+/// dispatch the control channel. The **Firecracker guest** calls it on
+/// every boot, after [`drop_bounding_and_ambient_capabilities`]
+/// (future/0182). The AVF and HCS guests do NOT: they are VM-root by
 /// design, and the VM boundary is the isolation (`docs/future/0011`).
 ///
 /// A thread may always shrink its own cap sets (no `CAP_SETPCAP` needed),
@@ -2335,10 +2344,10 @@ fn bring_up_loopback() -> io::Result<()> {
 /// permitted, so the cap can never be re-raised into effective (that would
 /// need it in permitted, or `CAP_SETPCAP` to add it — neither of which we
 /// have); even a later user-namespace escape finds an empty
-/// effective+permitted set. The bounding set is left as the daemon set it
-/// (`{CAP_NET_ADMIN}`): emptying it needs `CAP_SETPCAP`, and it is inert
-/// anyway — with NNP set, file caps can't elevate an exec, and a cleared
-/// permitted set can't be re-grown. Being single-threaded here, clearing
+/// effective+permitted set. On the container tier the bounding set is left
+/// as the daemon set it (`{CAP_NET_ADMIN}`): emptying it needs
+/// `CAP_SETPCAP`, and it is inert anyway — with NNP set, file caps can't
+/// elevate an exec, and a cleared permitted set can't be re-grown. Being single-threaded here, clearing
 /// this thread's sets means every thread/child spawned afterward inherits
 /// the empty set.
 fn drop_all_capabilities() -> io::Result<()> {
@@ -2380,6 +2389,38 @@ fn drop_all_capabilities() -> io::Result<()> {
     Ok(())
 }
 
+/// Empty this (single-threaded) process's ambient and bounding capability
+/// sets — the Firecracker guest's PID 1 only (future/0182), which holds
+/// CAP_SETPCAP until [`drop_all_capabilities`] runs. `PR_CAPBSET_DROP`
+/// answers `EINVAL` past the kernel's last capability, which ends the walk;
+/// any other error fails the drop.
+fn drop_bounding_and_ambient_capabilities() -> io::Result<()> {
+    // SAFETY: prctl with scalar arguments only.
+    if unsafe {
+        libc::prctl(
+            libc::PR_CAP_AMBIENT,
+            libc::PR_CAP_AMBIENT_CLEAR_ALL,
+            0,
+            0,
+            0,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    for cap in 0..64 {
+        // SAFETY: prctl with scalar arguments only.
+        if unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0) } != 0 {
+            let e = io::Error::last_os_error();
+            if e.raw_os_error() == Some(libc::EINVAL) && cap > 0 {
+                return Ok(());
+            }
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
 /// Best-effort thread count for this process, via `/proc/self/task`.
 ///
 /// Used to guard the single-threaded precondition of the per-thread cap
@@ -2416,63 +2457,74 @@ fn own_thread_count() -> Option<usize> {
 /// Best-effort: missing env vars (nothing wired) or a bind failure
 /// return quietly — the harness then lacks that path (fail-closed). Each
 /// accept loop runs on a detached thread for the process lifetime.
-fn start_relays(transport: Transport) {
+fn start_relays(transport: Transport, armed_guest: bool) {
     let egress_addr = std::env::var("PROXENOS_EGRESS_PROXY").ok();
     let inference_addr = std::env::var("PROXENOS_INFERENCE_LISTEN").ok();
     let agent_path = agent_listen_path(transport, std::env::var("PROXENOS_AGENT_LISTEN").ok());
-    if egress_addr.is_none() && inference_addr.is_none() && agent_path.is_none() {
-        return;
-    }
-    // The sandbox `lo` is administratively DOWN on BOTH backends — youki
-    // 0.6.0 leaves the container netns `lo` down (unlike runc), and the
-    // fresh AVF guest has no init to bring it up — so dialing any loopback
-    // relay address fails ENETUNREACH. Bring `lo` up before binding.
+    let tcp_relays = egress_addr.is_some() || inference_addr.is_some();
+    // The sandbox `lo` is administratively DOWN on every backend — youki
+    // 0.6.0 leaves the container netns `lo` down (unlike runc), and a fresh
+    // VM guest has no init to bring it up — so dialing any loopback relay
+    // address fails ENETUNREACH. Bring `lo` up before binding (and, on both
+    // Linux tiers, before the capability drop below takes CAP_NET_ADMIN).
     // Best-effort: log and continue on failure — that yields fail-closed
     // relays (unreachable), not a retained capability. Only the two TCP
     // relays need it; the agent arm is a filesystem socket.
-    if (egress_addr.is_some() || inference_addr.is_some())
-        && let Err(e) = bring_up_loopback()
-    {
+    if tcp_relays && let Err(e) = bring_up_loopback() {
         eprintln!("proxenos-agent-entrypoint: bring up lo for relays: {e}");
     }
-    // Cap-drop is the Linux-container path ONLY. There the relay env vars
-    // are set exactly when the daemon wired the channel(s), which is exactly
-    // when `capabilities_for` granted this init a transient `CAP_NET_ADMIN`
-    // for the `lo` bring-up above (the grant condition is egress-wired OR
-    // inference-wired — the same disjunction as this function's early
-    // return on the container transport, where `agent_path` is `None` by
-    // construction) — so drop ALL caps now and the init serves its whole
-    // life at zero caps (matching the unwired lockdown), the relay threads +
-    // every exec child inheriting nothing.
+    // Which inits drop, and why the gate is the transport and the FC
+    // signal, NEVER the env vars (the VM backends set them too):
     //
-    // On the AVF guest (`Transport::Vsock`) the entrypoint is real root in
-    // the VM with a full cap set and NO daemon cap-grant: the VM boundary is
-    // the isolation, and in-guest hardening is the deferred docs/future/0011
-    // decision — so we must NOT drop here. The gate is the transport, NEVER
-    // the env vars (the macOS backend sets them too), so it can't be hoisted
-    // unconditionally into run_daemon.
-    if let Transport::Uds = transport {
+    // - Linux container (`Transport::Uds`): the relay env vars are set
+    //   exactly when the daemon wired the channel(s), which is exactly when
+    //   `capabilities_for` granted this init a transient `CAP_NET_ADMIN` for
+    //   the `lo` bring-up above (the grant condition is egress-wired OR
+    //   inference-wired; `agent_path` is `None` on this transport by
+    //   construction) — so drop ALL caps now and the init serves its whole
+    //   life at zero caps (matching the unwired lockdown).
+    // - Firecracker guest (`armed_guest`, future/0182): PID 1 is guest root
+    //   with the full set and no daemon grant. After the prelude (mounts,
+    //   `lo`) nothing it does needs one, so it ALWAYS drops,
+    //   the bounding and ambient sets too: a uid-0 exec gets permitted =
+    //   bounding back, so clearing the thread's sets alone would hand every
+    //   exec the full set again (no_new_privs' no-gain rule is the only other
+    //   thing in the way).
+    // - AVF and HCS guests: real root in the VM, the VM boundary is the
+    //   isolation, and in-guest hardening is the deferred docs/future/0011
+    //   decision — no drop.
+    let drop_caps = match transport {
+        Transport::Uds => tcp_relays,
+        Transport::Vsock { .. } => armed_guest,
+    };
+    if drop_caps {
         // The drop is per-thread (`capset(pid=0)`); it covers the whole
         // process only because we are SINGLE-THREADED here: run() →
         // run_daemon() up to this point is straight-line syscalls
         // (mount_shares_from_cmdline, apply_landlock_from_env,
-        // install_termination_handlers, discover_identity) that spawn no
-        // threads; the relay threads are spawned below, AFTER the drop. Guard
-        // that load-bearing invariant: if we can observe >1 thread, a
-        // sibling would retain the cap — refuse to serve rather than leak it.
+        // install_termination_handlers, discover_identity) that spawn no threads; the relay threads and
+        // the reaper are spawned AFTER the drop. Guard that load-bearing
+        // invariant: if we can observe >1 thread, a sibling would retain the
+        // caps — refuse to serve rather than leak them.
         if let Some(n) = own_thread_count()
             && n > 1
         {
             eprintln!(
                 "proxenos-agent-entrypoint: {n} threads before cap drop; refusing to \
-                 serve relays (CAP_NET_ADMIN could persist on a sibling thread)"
+                 serve (a sibling thread would keep its capabilities)"
             );
             std::process::exit(64);
         }
         // Security-critical: a failed drop means we would serve while still
-        // holding CAP_NET_ADMIN, so abort rather than continue.
+        // holding capabilities, so abort rather than continue. The bounding
+        // set first: emptying it needs CAP_SETPCAP, which the capset below
+        // takes away.
+        if armed_guest && let Err(e) = drop_bounding_and_ambient_capabilities() {
+            eprintln!("proxenos-agent-entrypoint: drop bounding/ambient caps: {e}");
+            std::process::exit(64);
+        }
         if let Err(e) = drop_all_capabilities() {
-            eprintln!("proxenos-agent-entrypoint: drop caps after lo bring-up: {e}");
+            eprintln!("proxenos-agent-entrypoint: drop caps: {e}");
             std::process::exit(64);
         }
     }
