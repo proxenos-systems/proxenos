@@ -256,8 +256,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 - **The personal Apple team and Developer ID** stay active and unrevoked
   until RELEASE. Revocation is irreversible, and older last-known-good
   `selfhost` builds are signed with it.
-- **gortyn/phase-7:** PIV slot 9c; the YubiKey is tried before Touch ID with no
-  config key; LOCAL scope only; installed allowances are not re-presented.
+- **gortyn/phase-7:** PIV slot 9c; LOCAL scope only; installed allowances
+  are not re-presented. *Superseded 2026-10-12 by the phase-7 PRD's Q13
+  ruling (decisions 5 and 16): the default order is native-first (Touch
+  ID, then the YubiKey) and ONE file-only key, `[approval].prefer_factor`,
+  moves a kind to the front; it is permanent and blocks a rollback below
+  `0.30.0`.*
 - **T4 adds a dark scheme** (the desktop app has none today).
 - **The youki / libcontainer bump** is deferred with an accepted-risk
   line. It clears one real advisory, RUSTSEC-2024-0437 (protobuf;
@@ -833,6 +837,10 @@ verified at `106b22ac`:
   (`ssh-askpass` / `ksshaskpass` / the GNOME prompter, then GnuPG pinentry).
   Headless Linux seats only: a foreground `unlock` terminal session that
   holds the PIN in RAM. The PIN never reaches proxd and never touches disk.
+  *Superseded 2026-10-12 by gortyn/phase-7 decision 15: no headless
+  `unlock` session and no headless mode — human-in-the-loop is a person at
+  the seat; a seat with no prompt in reach refuses `pin_required` before
+  `ready`, nothing spent.*
 - **When the PIN is asked, and what a wrong one costs — for the gortyn/phase-7
   PRD to settle.** The helper protocol answers `ready` BEFORE proxd sends the
   request and the sheet text (`crates/proxenos-daemon/src/approval/
@@ -847,6 +855,12 @@ verified at `106b22ac`:
   The planning design's "verify the PIN before `ready` so a wrong PIN spends
   nothing" holds only for the headless `unlock` path; it does not survive
   the OS-prompt ruling, and the PRD states the trade explicitly.
+  *Superseded 2026-10-12 by gortyn/phase-7 decision 15: the readiness
+  check is "a prompt the human can SEE" — a prompt program resolves AND a
+  live, unlocked, seat-bound graphical session (phase-7 decision 6:
+  `session_locked` when locked, else `pin_required`), checked before
+  `ready`; there is no `unlock` session, so no path verifies the PIN
+  before `ready`.*
 - **Helpers by kind,** beside the resolved proxd, never from `PATH`, an
   environment variable or a flag. On macOS the YubiKey rides the existing
   Swift `proxenos-approval` helper (no second Mac binary, per the ruling);
@@ -859,6 +873,10 @@ verified at `106b22ac`:
   older daemon refuses format 2 and keeps Touch ID working.
 - **Selection:** YubiKey, then Touch ID, then file-name order; fallback only
   before `ready`; one deadline and one sheet permit across tries.
+  *Superseded 2026-10-12 by phase-7 decisions 5 and 16: native-first
+  (`macos_secure_enclave`, then `yubikey_piv`, then file-name order), with
+  `[approval].prefer_factor` moving one kind to the front; the fallback,
+  deadline and permit rules stand.*
 - **LOCAL scope only.** Fleet scope needs `phone_signed` registration and
   re-presenting peer-bound records; it is a later decision.
 - **ADR 0034** went Accepted as-built at the gortyn/phase-6 close (ratified
@@ -1049,6 +1067,9 @@ NOT PROVEN.
 - **The `unlock` terminal session on every platform.** The planning design's
   first answer; the operator asked for a consistent OS prompt that can raise
   a notification, so `unlock` is the headless-Linux fallback only.
+  *Superseded 2026-10-12 by gortyn/phase-7 decision 15: not even there —
+  rejected on principle (one person at the seat); a headless seat is a
+  non-approving seat.*
 - **A fixed six- or twelve-builder wave.** Replaced by prerequisite-driven
   dispatch across Thor, Odin and Mjolnir. A count alone neither protects
   shared state nor uses the available machines well; host locks, measured
@@ -1305,6 +1326,17 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   The frontend half is not in CI: reproduced live on a throwaway proxd
   (restart → one pane click → the sidebar reads "disconnected", one WARN;
   2026-10-12, operator screenshots).
+
+- **0086 (T7a, 2026-10-12):** option 1 — the native-Linux pidfd exit arm
+  deletes the libcontainer state and `container_root` under the `ExitGate`
+  once the init is observed dead (`pid_alive == Ok(false)`); a live or
+  unreadable observation keeps the state with a WARN. Deviation: no reconcile
+  sweep (option 2), so pre-fix directories stay until removed by hand (the
+  fragment says so). Pinned by
+  `an_ordinary_exit_removes_container_state_once_the_init_is_dead` (fails with
+  the removal dropped, and its live-init arm with the guard dropped) and the
+  live `an_ordinary_exit_leaves_no_container_state` (fails with the removal
+  dropped), spliced on odin.
 
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`

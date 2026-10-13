@@ -715,6 +715,28 @@ fn exec_failed_payload(
     }
 }
 
+/// The error a gated close returns when its terminal-row write fails AFTER it
+/// claimed the row and released the host-side state (future/0238): one ERROR,
+/// and a text that says what the row was claimed on (`state`: "stopped", or
+/// the native Unaddressable "orphaned …") and that a retry will not close it —
+/// never "unconfirmed". ONE copy for native Linux and Firecracker, so the
+/// normative wording cannot drift between them.
+#[cfg(target_os = "linux")]
+fn row_write_failed(sandbox_id: SandboxId, state: &str, err: SandboxError) -> SandboxError {
+    tracing::error!(
+        sandbox_id = %sandbox_id,
+        state,
+        error = %err,
+        "sandbox released, but its terminal row write failed; the row stays ACTIVE until the \
+         next daemon start's reconcile orphans it — a retried destroy will not close it \
+         (future/0238)"
+    );
+    SandboxError::Backend(format!(
+        "sandbox {sandbox_id} is {state} but its terminal row could not be written ({err}); the \
+         next daemon start's reconcile closes it"
+    ))
+}
+
 /// Build the `sandbox.destroyed` audit payload. Shared by all native backends.
 fn destroyed_payload(
     sandbox_id: SandboxId,

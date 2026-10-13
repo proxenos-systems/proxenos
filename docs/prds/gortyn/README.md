@@ -265,6 +265,32 @@ and the touch happens at the seat — and the full channel must stay additive to
 it (the PRD's §Additivity walks a YubiKey factor and the phone against every
 seam this phase ships).
 
+### gortyn/phase-7 — YubiKey PIV as a screenless factor (Linux and macOS) — **PLANNED** ([PRD](phase-7-yubikey-approval.md))
+
+A seat without a Touch ID sensor gets the same screenless factor: a YubiKey
+PIV key in slot 9c (P-256, PIN ALWAYS + touch ALWAYS) signs the same
+approval request, spends the same phone-signed allowance and writes the same
+rows. No new audit kind (60), IPC tag, grant format or denial reason: the
+appends are a factor kind (`yubikey_piv`), a policy (`pin_touch`), six
+`factor_failure` strings, two enrollment-rejection strings, enrollment
+format 2 for non-Mac kinds, and ONE launch-default config key
+`[approval].prefer_factor` (permanent; blocks a rollback below `0.30.0`).
+PIN
+entry is the OS prompt per platform (macOS: CryptoTokenKit's own dialog
+through the existing Swift helper; Linux desktops: askpass + a
+`notify-send` banner from the new `proxenos-factor` helper; headless Linux:
+no prompt in reach → `pin_required` before `ready`, nothing spent — no
+headless mode), never proxd, never disk. LOCAL scope only;
+installed allowances are not re-presented. Scoped 2026-10-05/06 by the
+release-readiness PRD (§T5, on the RELEASE gate); the PRD drafted
+2026-10-12 and reviewed to CLEAR before any append: PRD → the 7.0 spike's
+GO on mac-dev + odin-dev → 7.1 vocabulary (inert) → 7.2a helper core +
+the Linux prompts → 7.2b banner, Mac mode, packaging → 7.3 live, dark
+behind a code-complete
+security review → 7.4 docs (ADR 0034's one amendment) → 7.5 legs on
+odin-dev and mac-dev → the close (`0.30.0`). Windows factors and fleet
+scope are later phases.
+
 ### gortyn/phase-8 — Windows fleet-SSH parity (the key-holding Windows seat) — **PLANNED (2026-10-12)** ([PRD](phase-8-windows-fleet-ssh.md))
 
 A Windows seat holding keys in the OpenSSH agent service serves
@@ -287,10 +313,12 @@ seat, saga the `windows` lane.
 
 - **Live factor channel** (the next candidate after gortyn/phase-6, which
   takes ADR 0034's screenless tier — a Touch ID touch at the Mac spending a
-  phone-signed allowance; phone approvals and YubiKey-held factor keys remain
-  here, additive to phase-6) — the prompt-class / mint-on-demand round trip to
-  the phone. Deliberately NOT in phases 1–3: Proxenos Root's bounded egress
-  and file-based ceremony I/O are load-bearing invariants, so a live channel
+  phone-signed allowance; phone approvals remain here, additive to phase-6;
+  YubiKey-held factor keys moved to gortyn/phase-7, planned 2026-10-12, at
+  endpoint scope — fleet scope for PIN + touch stays a later decision) — the
+  prompt-class / mint-on-demand round trip to the phone. Deliberately NOT
+  in phases 1–3: Proxenos Root's bounded egress and file-based ceremony
+  I/O are load-bearing invariants, so a live channel
   is its own designed phase with its own ADR. Entry gate: the standing-grant
   workflow demonstrably failing the operator, or scheduling the
   phone-resident-keys increment (retained in the phase-3 PRD, re-homed with

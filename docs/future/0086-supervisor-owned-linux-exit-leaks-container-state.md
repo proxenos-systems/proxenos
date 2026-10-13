@@ -1,6 +1,6 @@
 # future/0086 — a supervisor-owned native-Linux exit leaks the container state dir and its cgroup
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** low
 > **Blocking:** **Track linux-parity (T7)** of the release-readiness PRD
@@ -10,6 +10,10 @@
 > **First flagged:** repo-correctness hardening, the pre-merge review round
 > (2026-08-20), while checking the `ExitGate` invariant text against the code.
 > **Owner:** founder
+> **Resolved:** release-readiness/T7a (2026-10-12) — option 1: `handle_exited` deletes the
+> libcontainer state and `container_root` under the gate once the init is observed dead; no
+> reconcile sweep (option 2 not taken), so directories already on disk stay until removed by
+> hand. See the close at the end.
 
 ## What happens
 
@@ -55,3 +59,24 @@ against `destroy()` — a separate, testable change, not a doc correction.
 
 (2) subsumes (1) for durability; (1) is the cheaper stop-the-bleeding half.
 Doing (1) alone leaves every directory already on disk.
+
+## Close (release-readiness T7a, 2026-10-12)
+
+Shipped option 1. `supervisor_task::handle_exited`, after the `ExitGate`
+recheck, runs `remove_container_state_once_dead`: `Container::load` +
+`delete(true)` + `remove_dir_all(container_root)` ONLY when
+`pid_alive(init_pid) == Ok(false)` (ENOENT or a zombie). A live or unreadable
+observation (the `AsyncFd::readable` error arm, a recycled pid) keeps the state
+with one WARN, and a failed delete is a WARN; the row closes either way, so the
+arm never stops what it did not see die.
+
+Deviation: option 2 (a reconcile sweep of terminated rows' `container_root`)
+was not taken (the kickoff's Warrant: a startup repair of stored shapes needs
+the operator; the arbiter ruled option 1, listed for the operator's veto).
+Directories left by earlier versions under `<state_dir>/sandbox-state/` stay
+until removed by hand; the changelog fragment says so.
+
+Pinned by `an_ordinary_exit_removes_container_state_once_the_init_is_dead`
+(hermetic, both arms) and `an_ordinary_exit_leaves_no_container_state` (live
+container on odin). Proved to discriminate on odin by hand splice: the removal
+call dropped ⇒ both red; the liveness guard dropped ⇒ the live-init arm red.

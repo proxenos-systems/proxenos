@@ -1230,8 +1230,8 @@ See also `docs/architecture/sandboxing.md`,
 - **`TerminationReason` inference is observation-based, NOT exit-code-based.** With
   libcontainer's `with_detach(true)`, the init pid is reparented away from the
   daemon, so `waitid(P_PIDFD)` returns `ECHILD`. The supervisor decides reason from
-  {wall-clock-arm-fired, gate.destroy_owns_cleanup, gate.destroy_signalled, cgroup
-  oom_kill counter}; the `Killed { signal: <n> }` branch is reachable ONLY as an
+  {a wall-clock attempt signalled, gate.destroy_owns_cleanup, gate.destroy_signalled,
+  cgroup oom_kill counter}; the `Killed { signal: <n> }` branch is reachable ONLY as an
   observation — the supervisor after a kill `destroy()` issued but could not
   confirm (the `destroy_signalled` hint, OOM still first), or `destroy()` itself
   having observed the init dead or zombie — never as an inference from an exit code.
@@ -1251,7 +1251,17 @@ See also `docs/architecture/sandboxing.md`,
   it, so `kill: Err` + a dead init is Dead) ⇒ NOTHING recorded: no ownership stored, no
   host teardown, no libcontainer delete; the row stays ACTIVE with its active
   entry, cgroup and state dir retained, so a retry is the ordinary call ⇒
-  `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). The
+  `Err(SandboxError::Backend("destroy unconfirmed …"))` (IPC `internal`). A
+  terminal-row write that fails AFTER the close claimed the row (native Linux:
+  an observed stop or an Unaddressable orphaning; Firecracker: an observed VMM
+  death) is not Unconfirmed: the host-side state
+  is released, so the error says what the row was claimed on ("stopped", or
+  "orphaned … no stop issued", "but its terminal row could not be written";
+  one ERROR), the row stays ACTIVE until the next start's reconcile orphans it,
+  and a retry cannot close it (`future/0238`; native Linux and Firecracker;
+  pinned by `a_failed_row_write_after_an_observed_stop_says_so_and_a_retry_cannot_close_it`,
+  `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned` and
+  `a_failed_row_write_after_an_observed_vmm_death_says_so`). The
   other three backends consult their stop the same way (Windows `shutdown_uvm`,
   macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an error from
   the stop observation claims nothing and leaves the entry, the supervisor and
@@ -1281,6 +1291,40 @@ See also `docs/architecture/sandboxing.md`,
   failed from successful signalling. T15 and both T16 orderings register a real
   egress policy: an unconfirmed destroy retains it, while successful retry or
   supervisor cleanup releases it before an idempotent destroy can mask a leak.
+  **The native-Linux wall-clock arm follows the same rule** (`future/0118`): when
+  the libcontainer state loads it calls SIGTERM and waits a 5 s grace (no state:
+  no SIGTERM, no grace), then runs `destroy()`'s own stop (`stop_container`:
+  SIGKILL, or the identity-checked `cgroup.kill`, observed within 5 s). Only an
+  observed death records `WallClockExceeded`. An Unconfirmed or Unaddressable
+  attempt records and releases NOTHING (the entry, the egress policy, the
+  cgroup, the state dir and the pidfd observer all stay), logs one WARN from the
+  loop (id, pid, attempt, next delay, evidence; an Unaddressable stop adds its
+  own "NO kill issued" WARN), releases the gate and retries after 10 s, doubling
+  to a 300 s cap, without limit until a death is observed or `destroy()`
+  claims; each attempt's waits hold the gate for at most 10 s (5 s grace + 5 s
+  kill bound). On an Unaddressable target this is the operator's ruling of
+  2026-10-12 ("Use a) for the orphan case"); a kill through the held pidfd is
+  `future/0239`. An exit the pidfd observes after an attempt that issued a
+  signal (a SIGTERM or kill call that ran, even if it errored partway) records
+  `WallClockExceeded` (precedence: OOM evidence, then the wall-clock signal,
+  then the destroy hint — whose own test stays "the kill call returned Ok");
+  attempts that issued nothing (nothing addressable) leave the reason to the
+  destroy hint or `Graceful`. A `destroy()` between attempts owns the row as
+  above and the supervisor's later observation is the silent loser: one
+  terminal writer throughout. Three residuals stay Open in `future/0118`: the
+  pidfd arm treats an `AsyncFd::readable` error as an exit without an
+  observation, and the Windows (`windows_uvm_supervisor_task.rs`) and macOS
+  (`vm_supervisor_task.rs`) wall-clock arms still finalize on an unconfirmed
+  stop. Pinned by `an_unconfirmed_wall_clock_stop_keeps_the_sandbox_active`
+  (kill failed, live init at the bound, nothing addressable, `/proc` unreadable),
+  `repeated_wall_clock_attempts_close_the_row_once_on_the_first_observation`,
+  `destroy_after_an_unconfirmed_wall_clock_stop_owns_the_row` and
+  `a_wall_clock_stop_after_an_unconfirmed_destroy_owns_the_row` (both orderings),
+  `an_unaddressable_wall_clock_stop_leaves_the_row_to_destroy`,
+  `an_attempt_that_signalled_nothing_leaves_the_exit_to_the_destroy_hint`,
+  `the_wall_clock_grace_waits_only_after_a_sigterm`,
+  `the_production_wall_clock_stop_reads_unavailable_proc_as_unconfirmed`,
+  `wall_clock_retry_backoff_table`, and the live `wall_clock_terminates`.
   The oom counter is sampled BEFORE the `ExitGate` mutex is awaited
   (`future/0085`): a `destroy()` holding the gate parks the supervisor for as long
   as its teardown takes, and the emptied cgroup
@@ -1308,11 +1352,16 @@ See also `docs/architecture/sandboxing.md`,
   becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
   host-state teardown.** Two documented divergences:
   - Native-Linux, pidfd-exit arm: the container already exited, so this arm
-    runs neither `Container::delete(true)` nor `remove_dir_all(container_root)`
-    — the libcontainer state dir and cgroup survive a supervisor-owned exit.
-    The wall-clock arm and `destroy()` both do delete. Tracked as a leak in
-    `future/0086`, NOT as licence to make the supervisor stop things it did
-    not start.
+    stops nothing. It deletes the libcontainer state (`Container::delete(true)`)
+    and `container_root`, as the wall-clock arm and `destroy()` do, ONLY once
+    the init is observed dead (`pid_alive(init_pid) == Ok(false)` after the
+    gate recheck: ENOENT or a zombie). A live or unreadable observation keeps
+    the state with one WARN, and a failed delete is a WARN (a leak of state,
+    never of a process); the row closes either way. Never licence to stop what
+    the supervisor did not see die (`future/0086`, resolved; pinned by
+    `an_ordinary_exit_removes_container_state_once_the_init_is_dead` and the
+    live `an_ordinary_exit_leaves_no_container_state`). There is no reconcile
+    sweep: state dirs left by earlier versions stay until removed by hand.
   - Firecracker, the reap split: `destroy()` owns the identity-checked
     process-group kill when it claims first and the row, while the supervisor
     retains `Child` and therefore still performs `wait()`. If the wall-clock
@@ -1373,13 +1422,16 @@ See also `docs/architecture/sandboxing.md`,
   in v1; see the PRD's 4.7 acceptance annotation. The "keep-healthy"
   cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
   adopted; that reason stays reserved for a future re-attach milestone.
-- **`destroy()` and `reconcile_at_startup` share one kill-addressing rule
-  (`reconcile_kill_target`).** Both reach the identity-checked `cgroup.kill`
-  fallback only when `Container::load` fails and treat a refused target
-  identically: no kill, row `Orphaned`. They differ only in what they can
-  observe afterwards — reconcile orphans unconditionally; destroy, when the
-  target IS admitted, waits the 5 s bound on `pid_alive` and refuses to close
-  the row while the init is alive (`future/0088`).
+- **`destroy()`, `reconcile_at_startup` and the native-Linux wall-clock arm
+  share one kill-addressing rule (`reconcile_kill_target`).** All three reach
+  the identity-checked `cgroup.kill` fallback only when `Container::load` fails,
+  and a refused target means no kill. They differ in what they observe and
+  record afterwards — reconcile orphans unconditionally; destroy orphans a
+  refused target and, when the target IS admitted, waits the 5 s bound on
+  `pid_alive` and refuses to close the row while the init is alive
+  (`future/0088`); the wall-clock arm (it runs destroy's `stop_container`)
+  records nothing on a refused target or an unobserved death, keeps the pidfd
+  observer and retries (`future/0118`).
 - **The Firecracker backend's reconcile is identity-checked scoped kill, then
   orphan (byzantion/8.1, ADR 0023).** A `firecracker` child SURVIVES a daemon
   crash (spike S5), unlike an in-process AVF VM whose reference dies with the
