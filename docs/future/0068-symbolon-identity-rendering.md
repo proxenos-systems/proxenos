@@ -2,9 +2,11 @@
 
 > **Status:** Open
 > **Kind:** deferred-feature
-> **Blocking:** **Track ux-desktop (T4)**, and ux-phone (T3) pass 2, of the
-> release-readiness PRD (docs/prds/release-readiness/README.md, hoisted
-> 2026-10-06). Operator-stated pre-release UX intent (2026-08-11, session F —
+> **Blocking:** Nothing — moved to a later branding pass after the public
+> release (the operator's W-C ruling, 2026-10-12, in the UX PRD
+> docs/prds/release-readiness/ux.md); the T4 build renders the key-binding
+> words and a `rotation pending` badge only. Formerly hoisted (2026-10-06)
+> into ux-desktop (T4) and ux-phone (T3) pass 2. Operator-stated pre-release UX intent (2026-08-11, session F —
 > recorded beside the key-binding confirmation-words landing at `5d9979f`):
 > extend the brand mark into a functional identity rendering. Natural vehicles:
 > an app Fleet-pane increment for the seat half, the next phone increment for

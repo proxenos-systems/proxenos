@@ -429,7 +429,7 @@ table.data td, table.data th { font-size: 13px; }
 <!-- ============================ W-C 0068 ============================ -->
 <section class="item" id="wc">
 <h2>W-C · 0068 — the symbolon as a key-derived identity rendering (the seat half)</h2>
-<p class="q">The Fleet pane's "This seat" row. Default: T4 renders the 8 key-binding words (already on the wire) and a <span class="mono">rotation pending</span> badge (Q7, derived in the app core); the symbolon seam is DESIGNED here and cut in wave 4 with the phone half. Alternative: T4's Fleet builder also cuts the domain label + vectors and renders the seam now.</p>
+<p class="q">The Fleet pane's "This seat" row. Default: T4 renders the 8 key-binding words (already on the wire) and a <span class="mono">rotation pending</span> badge (Q7, derived in the app core); the symbolon seam is DESIGNED here only. <b>RULED 2026-10-12:</b> the seam, its label and vectors go to a later branding pass after the release — not T4, not wave 4. <span class="muted">(As asked before the ruling: the default was "cut in wave 4 with the phone half"; the alternative was T4's Fleet builder cutting the label + vectors and rendering the seam now.)</span></p>
 <div class="cols">
 <div class="col"><div class="label rec">DEFAULT (RULED 2026-10-12: "symbolon will be introduced later in a deeper branding pass") — words + the rotation badge now; the seam, its label and vectors wait for that pass (not T4, not wave 4)</div>
 <div class="frame"><div class="pane">
@@ -444,7 +444,7 @@ table.data td, table.data th { font-size: 13px; }
 </dl>
 </div></div>
 <div class="notes"><b>Adds no permanent mechanism</b> (the words already have their label and vectors; the badge is a derivation of a read).
-<ul><li>Pro: the high-entropy channel ships first; the seam's label is cut once, with both halves in one session (wave 4), so Swift and the app render from the same vectors.</li>
+<ul><li>Pro: the high-entropy channel ships first; the seam's label is cut once, with both halves in the one branding pass, so Swift and the app render from the same vectors.</li>
 <li>Con: the Fleet pane ships to testers with a static brand mark only; the affective layer waits a wave.</li></ul></div></div>
 
 <div class="col"><div class="label">ALTERNATIVE — T4 cuts the label + vectors and renders the seat half now</div>
@@ -500,10 +500,11 @@ table.data td, table.data th { font-size: 13px; }
 <span class="note">Kept between launches. <span class="warn">In use by sandbox <span class="mono">hermes-fn-1</span> — a second launch waits for it.</span></span></div>
 <div class="actions"><button class="btn primary">Launch</button><button class="btn">Launch &amp; attach</button><button class="btn">Cancel</button></div>
 </div></div>
-<div class="notes"><b>Permanent: a daemon-created folder per recipe and its lifecycle.</b> The PRD would put three decisions to you before any field name:
+<div class="notes"><b>Permanent: a daemon-created folder per recipe and its lifecycle.</b> The PRD puts FOUR decisions to you before any field name:
 <ul><li>Placement per platform (NOT under the state or runtime dir — N12 warns on those binds): macOS <span class="mono">~/Library/Application Support/Proxenos/harness/&lt;recipe&gt;</span>? Linux <span class="mono">$XDG_DATA_HOME/proxenos/harness/&lt;recipe&gt;</span>? Windows?</li>
 <li>Delete semantics: <span class="mono">recipe delete</span> keeps the folder (an operator wipes it) or removes it?</li>
-<li>Exclusivity: one sandbox at a time per managed home (a lock at launch; the second launch refuses or waits), or per-launch copies.</li></ul>
+<li>Exclusivity: one sandbox at a time per managed home (a lock at launch; the second launch refuses or waits), or per-launch copies.</li>
+<li>The harness bind on the Firecracker and HCS tiers: today the harness home is always VM scratch there (a host folder is refused), so it never persists; B decides whether those tiers bind the managed home too.</li></ul>
 Pro: one picker; matches the 2026-09-24 direction; a subscription login persists. Con: a daemon behaviour + a documented location before the release; C (omitted = scratch) and D (derive from the workspace) are recorded, not mocked.</div></div>
 </div></section>
 

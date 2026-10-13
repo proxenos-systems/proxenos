@@ -201,9 +201,12 @@ the frame and the operator ruled the flow:
   diff.
 - **D4.** "virtualized" / "container" / "seat". The **Kind column is
   removed everywhere**; on Linux a sandbox running in a container carries a
-  warn glyph in a reserved slot with hover and screen-reader text ("Runs in
-  a container, sharing this seat's kernel. A virtualized sandbox needs
-  /dev/kvm and Firecracker."); nothing on macOS or Windows. Whether the
+  warn glyph in a reserved slot with hover and screen-reader text ("Runs
+  as a container on this seat: it shares the seat's kernel rather than
+  running virtualized." — it states only what the row knows: a
+  container-pinned recipe on a KVM host is a choice, not a missing
+  /dev/kvm; an operator wording check); nothing on macOS or Windows.
+  Whether the
   container tier becomes opt-in on Linux is `future/0237`'s question for T7
   or an ADR session, not T4's.
 - **D5, the Grants matrix.** The 109-word enforcement string becomes a
@@ -400,7 +403,7 @@ This session (PRD + review + the kickoffs) → the "system" builder → the
 lifted out of the pane, the nav dot, a possible Tauri close hook — arbiter
 ruling 6; the coordinator may fold it back into panes at dispatch), each
 taking main by merge, each its own READY PR → T3 pass 2 (wave 4). Three
-sessions sit inside the umbrella's "M × 2" (M = one to three). The first push is this session's. Loops: the PR watcher (ends at the
+sessions; the umbrella's T4 row reads M × 3 (M = one to three). The first push is this session's. Loops: the PR watcher (ends at the
 verdict or on re-arm expiry) and the operator-status watch (ends when the
 operator answers).
 
@@ -449,8 +452,9 @@ recovery path's wording, whether the subscription page is hidden at BETA.
   users meanwhile.
 - **0213's keys-no-record-covers half**: a new read of the agent's keys.
   Rejected for T4; 0213 keeps it as its open half.
-- **0068 in T4 or wave 4**: the label and vectors cut by a UX builder.
-  Rejected: a later branding pass.
+- **0068's symbolon seam, label and vectors**: chosen — a later branding
+  pass after the release (W-C, 2026-10-12); rejected — cutting them in T4
+  by a UX builder, or in wave 4 with T3 pass 2.
 - **0141 B** (a proxd-managed harness home, persistent, per recipe), the
   operator's 2026-09-24 lean. Not built in T4; designed here for the pass
   that builds it, with its FOUR decisions open: placement per platform
@@ -477,8 +481,11 @@ recovery path's wording, whether the subscription page is hidden at BETA.
 ## Open for the review (resolved 2026-10-13)
 
 The Fable design review (NOT CLEAR → six questions, 14 patch findings
-applied) and the arbiter's six PROCEED rulings closed every item; the
-operator's checks on return: close 0141 decision 2 now or at B; the name
+applied) and the arbiter's six PROCEED rulings closed every item; the PR's
+two review rounds (10 + 9 patch findings) left one wording check: the
+Linux container glyph's text ("Runs as a container on this seat: it shares
+the seat's kernel rather than running virtualized."). The operator's checks
+on return: close 0141 decision 2 now or at B; the name
 charset and case-collision rule; whether the names-only funnel stage earns
 its pixels; the no-relay line's colour at the build PR; where "Run setup
 again" sits on Status; three T4 builders vs two; taking the 0237 decision
@@ -520,7 +527,7 @@ before T7 (d) dispatches.
 
 ## Size and sessions
 
-M × 3 (three sessions inside the umbrella's "M × 2", M = one to three):
+M × 3 (the umbrella's T4 row; M = one to three):
 the "system" builder (tokens, icons, dark, ledes, vocabulary, Settings,
 Onboarding, Routing; est. one session), the "panes" builder (Grants,
 Recipes, Fleet's words/labels/rotation badge, 0213; est. one session) and
