@@ -18,7 +18,8 @@
 > **Note:** Ruled 2026-10-12 (the UX PRD, docs/prds/release-readiness/ux.md,
 > D6): option A (the app remembers both folders per recipe, app-local) lands
 > in the T4 "panes" build; B is designed in the UX PRD §Alternatives with its
-> three decisions open; C and D recorded.
+> FOUR decisions open (placement; delete semantics; per-sandbox exclusivity;
+> the harness bind on the Firecracker/HCS tiers); C and D recorded.
 > **Trigger:** the next app-side work on the Recipes pane or on
 > `recipe launch`; or a plan whose operator flow launches recipes often (the
 > dogfood loop, a new seeded harness).

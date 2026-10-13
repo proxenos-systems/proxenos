@@ -390,7 +390,7 @@ table.data td, table.data th { font-size: 13px; }
 <tr class="key-row"><td><div class="mono">id_ed25519 (github)</div><div class="fp">SHA256:k3Qa 9fLm 2xWe … 7pRz</div></td>
 <td>1 standing · <span class="badge in_window">in window</span><br>1 allowance · 3 of 5 uses left · to Oct 20</td>
 <td>userauth → <span class="mono">github.com:22</span><br>SSHSIG <span class="mono">git</span></td>
-<td>Standing: no.<br>Allowance: <span class="badge on">on</span> asks the person at this seat (with its enrolled factor; refused if none); <span class="badge audit">audit</span> proceeds, logs, spends a use.</td></tr>
+<td>Standing: no.<br>Allowance: <span class="badge on">on</span> asks the person at this seat when no standing record covers the sign (with its enrolled factor; refused if none); <span class="badge audit">audit</span> proceeds, logs, spends a use.</td></tr>
 <tr class="key-row"><td><div class="mono">deploy_prod</div><div class="fp">SHA256:Vb81 mQ2c 0eHs … 4nTy</div></td>
 <td>1 allowance · <span class="badge scheduled">scheduled</span> (from Oct 14)</td>
 <td>userauth → <span class="mono">prod.example.net:22</span></td>
@@ -412,7 +412,7 @@ table.data td, table.data th { font-size: 13px; }
 <tr class="key-row"><td><div class="mono">id_ed25519 (github)</div><div class="fp">SHA256:k3Qa 9fLm 2xWe … 7pRz</div></td>
 <td>1 standing · <span class="badge in_window">in window</span><br>1 allowance · 3 of 5 uses left · to Oct 20</td>
 <td>userauth → <span class="mono">github.com:22</span><br>SSHSIG <span class="mono">git</span></td>
-<td>Standing: no.<br>Allowance: <span class="badge on">on</span> asks the person at this seat (with its enrolled factor; refused if none).</td></tr>
+<td>Standing: no.<br>Allowance: <span class="badge on">on</span> asks the person at this seat when no standing record covers the sign (with its enrolled factor; refused if none).</td></tr>
 <tr class="key-row"><td><div class="mono">deploy_prod</div><div class="fp">SHA256:Vb81 mQ2c 0eHs … 4nTy</div></td>
 <td>1 allowance · <span class="badge scheduled">scheduled</span></td><td>userauth → <span class="mono">prod.example.net:22</span></td><td>Not yet in window.</td></tr>
 <tr class="key-row uncovered new"><td><div class="mono">id_ecdsa_2024</div><div class="fp">SHA256:Qq0e 7Lmz Xc3a … 1bNd</div></td>
@@ -431,7 +431,7 @@ table.data td, table.data th { font-size: 13px; }
 <h2>W-C · 0068 — the symbolon as a key-derived identity rendering (the seat half)</h2>
 <p class="q">The Fleet pane's "This seat" row. Default: T4 renders the 8 key-binding words (already on the wire) and a <span class="mono">rotation pending</span> badge (Q7, derived in the app core); the symbolon seam is DESIGNED here and cut in wave 4 with the phone half. Alternative: T4's Fleet builder also cuts the domain label + vectors and renders the seam now.</p>
 <div class="cols">
-<div class="col"><div class="label rec">DEFAULT — words + the rotation badge now; the seam designed, cut in wave 4 with T3 pass 2</div>
+<div class="col"><div class="label rec">DEFAULT (RULED 2026-10-12: "symbolon will be introduced later in a deeper branding pass") — words + the rotation badge now; the seam, its label and vectors wait for that pass (not T4, not wave 4)</div>
 <div class="frame"><div class="pane">
 <dl class="facts">
 <dt>This seat</dt><dd><span class="mono">4f2a9c1e</span> · <span class="mono">b71e03d9</span> <span class="muted">mac-dev</span></dd>

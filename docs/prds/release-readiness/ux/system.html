@@ -473,14 +473,14 @@ table.data td, table.data th { font-size: 13px; }
 <p class="hint tight" style="margin-top:10px">This recipe runs in its own micro-VM … leave it empty and it gets VM-private scratch … The harness's own home is always VM-private on this tier … nothing of it lands on this machine.</p>
 </div></div>
 <div class="col"><div class="label rec">DRAFT</div><div class="frame">
-<table class="data kind-col new"><thead><tr><th>Recipe</th><th>Sandbox</th><th>Kind</th></tr></thead><tbody>
-<tr><td>claude-code</td><td>a1b2c3d4</td><td>virtualized</td></tr><tr><td>hermes-fn</td><td>e5f6a7b8</td><td>virtualized</td></tr><tr><td>pi-probe</td><td>c9d0e1f2</td><td>virtualized</td></tr><tr><td>claude-code</td><td>09ab87cd</td><td>container</td></tr></tbody></table>
+<table class="data kind-col new"><thead><tr><th>Recipe</th><th>Sandbox</th><th></th></tr></thead><tbody>
+<tr><td>claude-code</td><td>a1b2c3d4</td><td><span style="display:inline-block;width:16px"></span></td></tr><tr><td>hermes-fn</td><td>e5f6a7b8</td><td><span style="display:inline-block;width:16px"></span></td></tr><tr><td>pi-probe</td><td>c9d0e1f2</td><td><span style="display:inline-block;width:16px"></span></td></tr><tr><td>claude-code</td><td>09ab87cd</td><td><span class="glyph warn" role="img" aria-label="Runs in a container, sharing this seat's kernel. A virtualized sandbox needs /dev/kvm and Firecracker." title="Runs in a container, sharing this seat's kernel. A virtualized sandbox needs /dev/kvm and Firecracker."><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2 L14.5 13.5 H1.5 Z"/><path d="M8 6.5 V9.5 M8 11.5 V11.6"/></svg></span></td></tr></tbody></table>
 <p class="hint tight new" style="margin-top:10px">This recipe runs virtualized. … leave it empty and the sandbox gets a private folder that starts empty … The harness's own home is always private to the sandbox on this tier … nothing of it lands on this seat.</p>
-<p class="note">On macOS and Windows every row reads "virtualized" and the column could be dropped there (one question).</p>
+<p class="note">RULED 2026-10-13: the Kind column is removed everywhere; on Linux a container sandbox carries a warn glyph in a reserved slot (hover + screen-reader text above); nothing on macOS or Windows.</p>
 </div></div>
 </div>
 <table class="spec" style="margin-top:12px"><thead><tr><th>Today</th><th>Where</th><th>Draft</th></tr></thead><tbody>
-<tr><td>micro-VM · AVF VM · HCS VM</td><td><code>SANDBOX_KIND_LABELS</code> RecipesPane :653-658</td><td>virtualized (one label); the platform is already known from the host</td></tr>
+<tr><td>micro-VM · AVF VM · HCS VM</td><td><code>SANDBOX_KIND_LABELS</code> RecipesPane :653-658</td><td>the Kind column goes; a Linux container row gets the warn glyph (ruled)</td></tr>
 <tr><td>VM-private (×4)</td><td>RecipesPane :396, :907-911, :939, :950</td><td>"private to the sandbox" / "starts empty"</td></tr>
 <tr><td>machine (Grants 21 · Recipes 3 · Fleet 2 · Settings 2 · Onboarding 1)</td><td>copy + the Grants table column "Machine"</td><td>seat (the column: "Seat")</td></tr>
 <tr><td>node ("Connect to your node")</td><td>Onboarding :214</td><td>"Connect to the daemon" (it is the daemon, not a seat, being connected to)</td></tr>

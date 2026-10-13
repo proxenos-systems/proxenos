@@ -7,7 +7,10 @@
 > §Locked decisions). Anchors at `main`
 > `e0aaeea667f802a5b0e2e7b38c65c54aca93154e` (after #607; F3 #596 and T3
 > pass 1 #594 included). Every mechanism is a HYPOTHESIS until a builder
-> measures it; the Fable design review is next (§Session plan).
+> measures it. The Fable design review ran 2026-10-13 (§Open for the
+> review: NOT CLEAR → 14 patches applied, six questions ruled PROCEED by
+> the rr-arbiter with operator checks); next: the PR's review rounds, the
+> merge, then the builders (§Session plan).
 >
 > **Read with:** the release-readiness PRD
 > ([README.md](README.md)) §T3, §T4, §Defaults, §Session plan;
@@ -60,7 +63,11 @@ the operator beside its cheapest alternative and the cheapest won
    the app cannot even detect them). The guard is exact-version equality,
    compared in the app core from `daemon_version` (Ping,
    `app/src-tauri/src/types.rs:25-26`, `proto/ipc.proto:712`) against the
-   app's own version; `daemon_version` absent means refuse. No rule weaker
+   app's own version; `daemon_version` None OR EMPTY means refuse
+   (`PingResponse.daemon_version` is a proto3 string with no presence, and
+   the app sets `Some(…)` once connected — `app/src-tauri/src/daemon.rs:148`
+   — so an absent value arrives as `Some("")`; the guard's pinning test
+   covers None, empty, older, newer and equal). No rule weaker
    than equality is citeable: nothing on the wire versions the recipe
    descriptor, and the app and daemon ship as one bundle, one version. No
    new IPC body. (In session, 2026-10-12: "A: Good with the default.")
@@ -90,7 +97,9 @@ the operator beside its cheapest alternative and the cheapest won
    both folders; D6 (2026-10-13, "A+") took the harness folder out of the
    dialog, so only the workspace is remembered and the harness home is
    app-supplied (D6). B (a proxd-managed harness home) is designed in
-   §Alternatives with its three decisions left to the operator. ("D: Good
+   §Alternatives with its four decisions left to the operator (placement
+   per platform; delete semantics; per-sandbox exclusivity; the VM-tier
+   bind). ("D: Good
    with the default for now as long as it's remembered.")
 5. **0045 — stays Open.** The relay-selection UI is redesigned (§Fleet, E)
    in a way that does not depend on the mechanism: an A′ build later changes
@@ -116,9 +125,11 @@ the operator beside its cheapest alternative and the cheapest won
   `wildcard_note`; T4 restyles the badge only (same slot, text, popover).
 - Q9 the dark scheme follows the OS (`prefers-color-scheme`); no Settings
   toggle; the Terminal pane keeps its fixed dark host under both themes.
-- Q10 two builders: "system" (tokens, icons, dark, ledes, vocabulary,
+- Q10 three builders (two as framed; the third by arbiter ruling 6, an
+  operator check): "system" (tokens, icons, dark, ledes, vocabulary,
   Settings, Onboarding, Routing) lands first; "panes" (Grants, Recipes,
-  Fleet, 0213) follows by merge.
+  Fleet's words/labels/rotation badge, 0213) follows by merge; "relay" (E)
+  follows panes.
 - Q12 mockups are static HTML on the real `app.css`, committed
   self-contained under `ux/`; PNGs if the operator captures any.
 
@@ -442,10 +453,11 @@ recovery path's wording, whether the subscription page is hidden at BETA.
   Rejected: a later branding pass.
 - **0141 B** (a proxd-managed harness home, persistent, per recipe), the
   operator's 2026-09-24 lean. Not built in T4; designed here for the pass
-  that builds it, with its decisions open: placement per platform (not
-  under the state or runtime dir, N12); `recipe delete` semantics;
-  per-sandbox exclusivity (a lock at launch, or per-launch copies —
-  the Hermes config race, 0141). **C** (omitted = scratch everywhere; an
+  that builds it, with its FOUR decisions open: placement per platform
+  (not under the state or runtime dir, N12; the recommended default is
+  the D6 path, §Warrant); `recipe delete` semantics; per-sandbox
+  exclusivity (a lock at launch, or per-launch copies — the Hermes config
+  race, 0141); the harness bind on the Firecracker/HCS tiers. **C** (omitted = scratch everywhere; an
   ADR 0026 d6 amendment) and **D** (derive from the workspace) recorded.
 - **0045 A′**: an ADR, an RPC, a grant decision, an audit kind. Stays Open.
 - **A Settings theme toggle** (Q9): rejected; OS-follow.
@@ -486,8 +498,9 @@ before T7 (d) dispatches.
   same scroll offset.
 - E lifts state out of the Fleet pane (the draft survives navigation; the
   nav dot; a quit prompt needs a Tauri close hook): the largest single
-  piece of the "panes" build; the kickoff sizes it and names the
-  measurement that decides the live counts.
+  piece of the build, so it is its own "relay" session (arbiter ruling 6);
+  its kickoff sizes it and names the measurement that decides the live
+  counts.
 
 ## Deferred (named)
 
@@ -507,11 +520,13 @@ before T7 (d) dispatches.
 
 ## Size and sessions
 
-M × 2: the "system" builder (tokens, icons, dark, ledes, vocabulary,
-Settings, Onboarding, Routing; est. one session) and the "panes" builder
-(Grants, Recipes, Fleet, 0213; est. one to two sessions), Opus 5.5, from
-the kickoffs this session drafts (`.claude/kickoff-rr-t4-system.md`,
-`.claude/kickoff-rr-t4-panes.md`).
+M × 3 (three sessions inside the umbrella's "M × 2", M = one to three):
+the "system" builder (tokens, icons, dark, ledes, vocabulary, Settings,
+Onboarding, Routing; est. one session), the "panes" builder (Grants,
+Recipes, Fleet's words/labels/rotation badge, 0213; est. one session) and
+the "relay" builder (E; est. one session) — Opus 5.5, from the kickoffs
+this session drafts (`.claude/kickoff-rr-t4-system.md`,
+`.claude/kickoff-rr-t4-panes.md`, `.claude/kickoff-rr-t4-relay.md`).
 
 ## References
 
