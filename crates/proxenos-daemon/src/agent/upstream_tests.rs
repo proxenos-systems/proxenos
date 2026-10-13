@@ -352,6 +352,43 @@ mod pipe {
         );
     }
 
+    /// P8-7a against a GENUINELY foreign owner (clause 1, `M8.1`; operator,
+    /// 2026-10-13): another local account (8.0's `proxenos-probe`, via
+    /// `runas`) serves a pipe that grants this account read/write, and the
+    /// PRODUCTION dial must refuse it at the owner check — `NotAdmitted`
+    /// naming that account's SID, not an open failure — before a byte is
+    /// sent (the server script counts the bytes it read). No rig can serve as
+    /// another account, so this leg exists only live. Opt-in, run by hand on
+    /// the seat: `PROXENOS_LIVE_WINDOWS_FOREIGN_PIPE=\\.\pipe\<the name the
+    /// server script printed>`.
+    #[tokio::test]
+    async fn live_a_pipe_another_account_serves_is_refused_before_a_byte() {
+        let Some(name) = std::env::var_os("PROXENOS_LIVE_WINDOWS_FOREIGN_PIPE") else {
+            eprintln!(
+                "DEFERRED[opt-in]: set PROXENOS_LIVE_WINDOWS_FOREIGN_PIPE to a pipe another \
+                 account serves to run the gortyn/8.1 foreign-owner leg"
+            );
+            return;
+        };
+        let own = proxenos_ipc::current_process_user_sid().expect("own SID");
+        let error = match dial_pipe(Path::new(&name), production_admitted()).await {
+            Ok(_) => panic!("a pipe another account serves was admitted"),
+            Err(error) => error,
+        };
+        println!("M8.1 foreign kind={:?} error={error}", error.kind());
+        let refused = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<NotAdmitted>())
+            .unwrap_or_else(|| {
+                panic!(
+                    "refused by something other than the owner check (an open failure?): {error}"
+                )
+            });
+        println!("M8.1 foreign owner={} daemon_sid={own}", refused.owner);
+        assert_ne!(refused.owner, own, "the server is another account");
+        assert_ne!(refused.owner, proxenos_ipc::LOCAL_SYSTEM_SID);
+    }
+
     /// P8-10, the live probe (clause 1, `M8.1`): against the seat's REAL
     /// OpenSSH agent pipe, the startup line proxd prints, the owner the server
     /// check reads, and — per impersonation level — whether the phase-8 key is
