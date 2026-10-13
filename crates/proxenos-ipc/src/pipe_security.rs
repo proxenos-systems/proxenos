@@ -214,6 +214,10 @@ pub(crate) unsafe fn token_user_sid_string(token: HANDLE) -> io::Result<String> 
     }
 }
 
+// The ungated `crate::ERROR_PIPE_BUSY` is the platform's value, not a guess.
+const _: () =
+    assert!(crate::ERROR_PIPE_BUSY == windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32);
+
 /// The impersonation level the daemon grants an upstream agent pipe's SERVER
 /// when it dials it (gortyn/8.1, P8-7; PRD decision 4): the `security_qos_flags`
 /// both upstream dials and the startup probe pass, set HERE and nowhere else.
@@ -310,27 +314,70 @@ mod tests {
         assert_eq!(s.matches("(A;;").count(), 2);
     }
 
-    /// P8-7a's first pin, at the read: through a CLIENT handle opened at
-    /// `UPSTREAM_PIPE_QOS`, the owner reads as the pipe object's owner — the
-    /// same SID the SERVER's own handle reads, the object's ground truth — and
-    /// the predicate admits it exactly when the handed set names it. The rig
-    /// takes the default owner (this account, or `BUILTIN\Administrators`
-    /// for an elevated process): an explicit `O:<sid>` descriptor failed
-    /// `CreateNamedPipe` on the `windows` lane with error 123 (#620's first
-    /// run), so the rig does not set one.
-    #[tokio::test]
-    async fn the_owner_read_through_a_client_handle_names_the_pipes_server() {
-        use std::os::windows::io::AsHandle as _;
-        use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
-
-        let name = format!(
-            r"\\.\pipe\proxenos-test-owner-{}-{}",
+    fn rig_name(tag: &str) -> String {
+        format!(
+            r"\\.\pipe\proxenos-test-owner-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
-        );
+        )
+    }
+
+    /// P8-7a's first pin, at the read: a pipe whose server sets ITS OWN
+    /// account as the owner (`O:<sid>`, so an elevated test process is not
+    /// reported as `BUILTIN\Administrators`) reads back as that account
+    /// through a CLIENT handle opened at `UPSTREAM_PIPE_QOS`, and the predicate
+    /// admits it exactly when the handed set names it.
+    #[tokio::test]
+    async fn the_owner_read_through_a_client_handle_names_the_pipes_server() {
+        use std::os::windows::io::AsHandle as _;
+        use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+
+        let sid = current_process_user_sid().expect("the current process has a user SID");
+        let name = rig_name("explicit");
+        let security = PipeSecurity::from_sddl(&format!("O:{sid}D:P(A;;FA;;;{sid})"))
+            .expect("an owner + DACL SDDL parses");
+        let mut attrs = security.attributes();
+        // SAFETY: `attrs.lpSecurityDescriptor` points into `security`'s owned,
+        // still-alive descriptor; `CreateNamedPipe` copies it into the kernel
+        // pipe object during the call, and `attrs` outlives the call.
+        let _server = unsafe {
+            ServerOptions::new()
+                .first_pipe_instance(true)
+                .create_with_security_attributes_raw(
+                    &name,
+                    &mut attrs as *mut _ as *mut std::ffi::c_void,
+                )
+        }
+        .expect("the rig's pipe binds");
+        let client = ClientOptions::new()
+            .security_qos_flags(UPSTREAM_PIPE_QOS)
+            .open(&name)
+            .expect("the rig's pipe opens");
+
+        let owner = pipe_owner_sid(client.as_handle()).expect("the owner reads");
+        assert_eq!(owner, sid, "the rig's server is this account");
+        assert!(crate::pipe_server_admitted(
+            &owner,
+            &[crate::LOCAL_SYSTEM_SID, sid.as_str()]
+        ));
+        assert!(!crate::pipe_server_admitted(
+            &owner,
+            &[crate::LOCAL_SYSTEM_SID]
+        ));
+    }
+
+    /// The same read on a pipe that takes the DEFAULT owner (what the daemon's
+    /// rigs bind): the client handle reports exactly what the server's own
+    /// handle reports — the object's ground truth.
+    #[tokio::test]
+    async fn the_client_handle_reads_the_owner_the_server_handle_reads() {
+        use std::os::windows::io::AsHandle as _;
+        use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+
+        let name = rig_name("default");
         let server = ServerOptions::new()
             .first_pipe_instance(true)
             .create(&name)
@@ -340,18 +387,9 @@ mod tests {
             .security_qos_flags(UPSTREAM_PIPE_QOS)
             .open(&name)
             .expect("the rig's pipe opens");
-
         let owner = pipe_owner_sid(client.as_handle()).expect("a client handle reads the owner");
         assert_eq!(owner, truth, "the client sees the object's owner");
         assert!(owner.starts_with("S-1-"), "a SID string: {owner}");
-        assert!(crate::pipe_server_admitted(
-            &owner,
-            &[crate::LOCAL_SYSTEM_SID, owner.as_str()]
-        ));
-        assert!(!crate::pipe_server_admitted(
-            &owner,
-            &[crate::LOCAL_SYSTEM_SID]
-        ));
     }
 
     #[test]

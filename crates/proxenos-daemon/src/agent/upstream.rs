@@ -42,12 +42,6 @@ pub(crate) const UPSTREAM_PROBE_DEADLINE: Duration = Duration::from_secs(2);
 #[cfg(any(windows, test))]
 const BUSY_RETRY_PAUSE: Duration = Duration::from_millis(25);
 
-/// `ERROR_PIPE_BUSY`: every instance of the pipe has a client. The daemon
-/// links no windows-sys of its own, so the value is spelled here; the Windows
-/// rig's busy test is what proves a real busy open carries it.
-#[cfg(any(windows, test))]
-const ERROR_PIPE_BUSY: i32 = 231;
-
 /// One connection to the operator's agent. One arm per platform: on Unix a
 /// pipe-shaped value never reaches a dial (startup refuses it), and Windows
 /// has no Unix-socket upstream.
@@ -168,7 +162,8 @@ impl std::error::Error for NotAdmitted {}
 /// two splices this milestone must discriminate — an unbounded retry, a
 /// skipped check — turn a test red on every lane, not only on Windows.
 ///
-/// An owner that cannot be read is a refusal too: the check fails closed.
+/// An owner that cannot be read is a refusal too: the check fails closed, as
+/// `PermissionDenied` naming the owner read (gortyn/8.1 review F5).
 #[cfg(any(windows, test))]
 pub(crate) async fn open_checked<C>(
     mut open: impl FnMut() -> std::io::Result<C>,
@@ -181,7 +176,7 @@ pub(crate) async fn open_checked<C>(
     let client = loop {
         match open() {
             Ok(client) => break client,
-            Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+            Err(error) if error.raw_os_error() == Some(proxenos_ipc::ERROR_PIPE_BUSY) => {
                 let elapsed = started.elapsed();
                 if elapsed >= deadline {
                     return Err(std::io::Error::new(
@@ -194,7 +189,14 @@ pub(crate) async fn open_checked<C>(
             Err(error) => return Err(error),
         }
     };
-    let owner = owner_of(&client)?;
+    // Fail closed, and say which check refused: a raw OS error here (access
+    // denied reading the owner) would read as an unreachable agent.
+    let owner = owner_of(&client).map_err(|error| {
+        std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("cannot read the pipe server's owner, so it is not trusted: {error}"),
+        )
+    })?;
     if !proxenos_ipc::pipe_server_admitted(&owner, admitted) {
         drop(client);
         return Err(std::io::Error::new(

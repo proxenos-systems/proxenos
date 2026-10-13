@@ -876,17 +876,39 @@ impl AgentBroker {
 /// tolerates. On Windows the same dial the doors use (gortyn/8.1): a busy
 /// pipe is retried to the same deadline, and a server outside the admitted
 /// set is refused before the connection is handed back.
+///
+/// ONE bound per platform (gortyn/8.1 review F4). Unix: this timeout around
+/// `connect(2)`, unchanged. Windows: none here — the dial bounds itself (the
+/// busy retry stops at the deadline, and nothing after a successful open
+/// awaits), so a second timer at the same instant could only race it and
+/// mask its "the pipe stayed busy" wording.
 pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()> {
-    use upstream::UPSTREAM_PROBE_DEADLINE;
-    tokio::time::timeout(UPSTREAM_PROBE_DEADLINE, upstream::dial(path))
-        .await
-        .map_err(|_| {
-            std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                format!("no answer within {UPSTREAM_PROBE_DEADLINE:?}"),
-            )
-        })?
-        .map(drop)
+    #[cfg(unix)]
+    let dialed = {
+        use upstream::UPSTREAM_PROBE_DEADLINE;
+        tokio::time::timeout(UPSTREAM_PROBE_DEADLINE, upstream::dial(path))
+            .await
+            .map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("no answer within {UPSTREAM_PROBE_DEADLINE:?}"),
+                )
+            })?
+    };
+    #[cfg(windows)]
+    let dialed = upstream::dial(path).await;
+    dialed.map(drop)
+}
+
+/// The remedy the probe's WARN names, per platform (gortyn/8.1 review F5,
+/// P8-9): the macOS privacy hint everywhere it was before, the agent service
+/// on Windows, where the hint would point nowhere.
+fn probe_failure_hint(on_windows: bool) -> &'static str {
+    if on_windows {
+        "Windows: is the OpenSSH ssh-agent service running? Get-Service ssh-agent"
+    } else {
+        "macOS: check System Settings › Privacy & Security for proxd"
+    }
 }
 
 /// The startup diagnostic, kept with the probe so both outcomes use one renderer.
@@ -912,7 +934,8 @@ pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source
                 probe = "failed",
                 %error,
                 "upstream agent socket unreachable — the door will answer upstream_unavailable \
-                 (macOS: check System Settings › Privacy & Security for proxd)"
+                 ({})",
+                probe_failure_hint(cfg!(windows))
             ),
         },
     }

@@ -20,6 +20,15 @@
 /// `NT AUTHORITY\SYSTEM`, the account the OpenSSH agent service runs as.
 pub const LOCAL_SYSTEM_SID: &str = "S-1-5-18";
 
+/// `ERROR_PIPE_BUSY` as `io::Error::raw_os_error` reports it: every instance
+/// of a pipe has a client. Ungated so a platform-neutral retry (and its
+/// tests) can name it; on Windows `pipe_security` asserts it equals
+/// windows-sys's value at compile time. Both busy-retry loops key on it —
+/// `Connection::connect_pipe`'s (unbounded: a caller that must not hang
+/// bounds the call itself, as proxenos-ssh does) and the daemon's upstream
+/// dial's (bounded by its own deadline).
+pub const ERROR_PIPE_BUSY: i32 = 231;
+
 /// True iff `found` — the pipe owner's SID string — is one of `admitted`.
 ///
 /// Exact string equality, deliberately: both sides come from

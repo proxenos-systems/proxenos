@@ -197,12 +197,11 @@ impl Connection {
     #[cfg(windows)]
     pub async fn connect_pipe(name: &str) -> Result<Self, IpcError> {
         use tokio::net::windows::named_pipe::ClientOptions;
-        use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
 
         let client = loop {
             match ClientOptions::new().open(name) {
                 Ok(c) => break c,
-                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                Err(e) if e.raw_os_error() == Some(crate::ERROR_PIPE_BUSY) => {
                     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }
                 Err(e) => return Err(IpcError::Io(e)),

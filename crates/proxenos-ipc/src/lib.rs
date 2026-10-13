@@ -84,7 +84,7 @@ pub use peer::PeerInfo;
 pub use peer::read_peer_info;
 #[cfg(windows)]
 pub use pipe_security::{UPSTREAM_PIPE_QOS, current_process_user_sid, pipe_owner_sid};
-pub use pipe_server::{LOCAL_SYSTEM_SID, pipe_server_admitted};
+pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
 #[cfg(feature = "mesh")]
 pub use transport::{
     AdmissionHook, CloseCause, IrohBiStream, IrohConn, IrohTransport, MembershipView, MeshConn,

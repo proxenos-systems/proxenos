@@ -979,7 +979,7 @@ fn the_capability_denial_has_exactly_one_producer() {
     assert!(sources[0].contains("async fn check_request_capabilities"));
 }
 
-/// The door's four sources with `DOOR_AUTHORED_REASONS`' own declaration cut
+/// The door's six sources with `DOOR_AUTHORED_REASONS`' own declaration cut
 /// out, so a scrape for a reason LITERAL sees only the sites that author one.
 ///
 /// The const necessarily spells all five, and it is a classification, not a

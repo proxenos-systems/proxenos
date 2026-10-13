@@ -15,7 +15,7 @@ const OWN: &str = "S-1-5-21-720390108-2935705586-3133287330-1000";
 const SQUATTER: &str = "S-1-5-21-720390108-2935705586-3133287330-1005";
 
 fn busy() -> io::Error {
-    io::Error::from_raw_os_error(ERROR_PIPE_BUSY)
+    io::Error::from_raw_os_error(proxenos_ipc::ERROR_PIPE_BUSY)
 }
 
 fn admitted() -> Vec<String> {
@@ -169,13 +169,24 @@ async fn an_unreadable_owner_refuses_and_an_admitted_one_connects() {
     let dropped = Cell::new(false);
     let unreadable = open_checked(
         || Ok(Client { dropped: &dropped }),
-        |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+        |_| Err(io::Error::from_raw_os_error(5)),
         &admitted(),
         UPSTREAM_PROBE_DEADLINE,
         BUSY_RETRY_PAUSE,
     )
     .await;
-    assert!(unreadable.is_err());
+    let Err(error) = unreadable else {
+        panic!("an unreadable owner was admitted");
+    };
+    // Review F5: the log names the check that refused, not a bare OS error
+    // that would read as an unreachable agent.
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(
+        error
+            .to_string()
+            .contains("cannot read the pipe server's owner"),
+        "{error}"
+    );
     assert!(dropped.get());
 
     for owner in [proxenos_ipc::LOCAL_SYSTEM_SID, OWN] {
@@ -244,7 +255,7 @@ mod pipe {
         let raw = ClientOptions::new()
             .open(&name)
             .expect_err("the second open is busy");
-        assert_eq!(raw.raw_os_error(), Some(ERROR_PIPE_BUSY));
+        assert_eq!(raw.raw_os_error(), Some(proxenos_ipc::ERROR_PIPE_BUSY));
 
         let started = std::time::Instant::now();
         let error = match dial_pipe(Path::new(&name), &[owner]).await {
@@ -258,11 +269,18 @@ mod pipe {
             "bounded by the deadline: {waited:?}"
         );
 
+        // Review F4: ONE bound on Windows — the dial's — so the probe reports
+        // the busy wording, never a racing outer timer's generic one.
         let probe = crate::agent::probe_upstream(Path::new(&name))
             .await
             .expect_err("the probe reports a held pipe unreachable");
         assert_eq!(probe.kind(), io::ErrorKind::TimedOut);
-        assert!(probe.to_string().contains("no answer within 2s"), "{probe}");
+        assert!(
+            probe
+                .to_string()
+                .contains("no answer within 2s: the pipe stayed busy"),
+            "{probe}"
+        );
     }
 
     /// P8-7: an identities request round-trips through the dial exactly as
@@ -519,4 +537,19 @@ fn the_probe_line_renders_each_path_kind_table() {
     let rendered = crate::agent::upstream_path_for_log(Path::new(&long_socket));
     assert!(rendered.ends_with("...[truncated]"), "{rendered}");
     assert_eq!(rendered.len(), 256 + "...[truncated]".len());
+}
+
+/// Review F5 / P8-9: the probe's WARN names a remedy that exists on its
+/// platform — the macOS privacy hint off Windows, as before; the agent
+/// service on Windows.
+#[test]
+fn the_probe_warn_names_each_platforms_remedy() {
+    let unix = crate::agent::probe_failure_hint(false);
+    assert_eq!(
+        unix,
+        "macOS: check System Settings › Privacy & Security for proxd"
+    );
+    let windows = crate::agent::probe_failure_hint(true);
+    assert!(windows.contains("ssh-agent service"), "{windows}");
+    assert!(!windows.contains("macOS"), "{windows}");
 }
