@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! gortyn/8.1: the upstream dial's two bounded behaviours, platform-neutral
+//! (P8-8's busy retry, P8-7a's server check — the `discriminate` targets),
+//! then the real named-pipe rigs on Windows (P8-7, P8-7a, P8-8).
+
+use std::cell::Cell;
+use std::io;
+use std::time::Duration;
+
+use super::*;
+
+const OWN: &str = "S-1-5-21-720390108-2935705586-3133287330-1000";
+const SQUATTER: &str = "S-1-5-21-720390108-2935705586-3133287330-1005";
+
+fn busy() -> io::Error {
+    io::Error::from_raw_os_error(ERROR_PIPE_BUSY)
+}
+
+fn admitted() -> Vec<String> {
+    vec![proxenos_ipc::LOCAL_SYSTEM_SID.to_owned(), OWN.to_owned()]
+}
+
+/// A stand-in client that records whether it was dropped.
+struct Client<'a> {
+    dropped: &'a Cell<bool>,
+}
+
+impl Drop for Client<'_> {
+    fn drop(&mut self) {
+        self.dropped.set(true);
+    }
+}
+
+/// P8-8: a pipe that stays busy fails `TimedOut` AT the deadline, measured
+/// from the first attempt, after pausing between attempts. The outer timeout
+/// is the splice's tripwire: a retry with no deadline never returns, the
+/// outer timeout fires, and the `expect` turns this red.
+#[tokio::test(start_paused = true)]
+async fn a_pipe_that_stays_busy_fails_at_the_deadline() {
+    let attempts = Cell::new(0u32);
+    let started = tokio::time::Instant::now();
+    let result = tokio::time::timeout(
+        UPSTREAM_PROBE_DEADLINE * 4,
+        open_checked(
+            || -> io::Result<()> {
+                attempts.set(attempts.get() + 1);
+                Err(busy())
+            },
+            |_| Ok(OWN.to_owned()),
+            &admitted(),
+            UPSTREAM_PROBE_DEADLINE,
+            BUSY_RETRY_PAUSE,
+        ),
+    )
+    .await
+    .expect("the busy retry is bounded by its deadline");
+    let error = result.expect_err("a pipe that never frees is unreachable");
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(
+        error.to_string().contains("no answer within 2s"),
+        "the probe's wording: {error}"
+    );
+    assert_eq!(
+        started.elapsed(),
+        UPSTREAM_PROBE_DEADLINE,
+        "exactly the deadline"
+    );
+    // One attempt at t=0, one after each pause up to and including the
+    // deadline: never a spin, never a single give-up.
+    let expected = 1 + (UPSTREAM_PROBE_DEADLINE.as_millis() / BUSY_RETRY_PAUSE.as_millis()) as u32;
+    assert_eq!(attempts.get(), expected);
+}
+
+/// A busy pipe that frees inside the deadline is connected, not refused.
+#[tokio::test(start_paused = true)]
+async fn a_pipe_that_frees_inside_the_deadline_connects() {
+    let attempts = Cell::new(0u32);
+    let dropped = Cell::new(false);
+    let started = tokio::time::Instant::now();
+    let client = open_checked(
+        || {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() <= 3 {
+                Err(busy())
+            } else {
+                Ok(Client { dropped: &dropped })
+            }
+        },
+        |_| Ok(OWN.to_owned()),
+        &admitted(),
+        UPSTREAM_PROBE_DEADLINE,
+        BUSY_RETRY_PAUSE,
+    )
+    .await
+    .expect("freed inside the deadline");
+    assert_eq!(attempts.get(), 4);
+    assert_eq!(started.elapsed(), BUSY_RETRY_PAUSE * 3);
+    assert!(!dropped.get());
+    drop(client);
+}
+
+/// Only BUSY is transient: a missing pipe (or any other open error) fails at
+/// once, unchanged, with no pause.
+#[tokio::test(start_paused = true)]
+async fn only_a_busy_pipe_is_retried() {
+    for error in [
+        io::ErrorKind::NotFound,
+        io::ErrorKind::PermissionDenied,
+        io::ErrorKind::ConnectionRefused,
+    ] {
+        let attempts = Cell::new(0u32);
+        let started = tokio::time::Instant::now();
+        let result = open_checked(
+            || -> io::Result<()> {
+                attempts.set(attempts.get() + 1);
+                Err(io::Error::from(error))
+            },
+            |_| Ok(OWN.to_owned()),
+            &admitted(),
+            UPSTREAM_PROBE_DEADLINE,
+            BUSY_RETRY_PAUSE,
+        )
+        .await;
+        assert_eq!(result.expect_err("not retried").kind(), error, "{error:?}");
+        assert_eq!(attempts.get(), 1, "{error:?}");
+        assert_eq!(started.elapsed(), Duration::ZERO, "{error:?}");
+    }
+}
+
+/// P8-7a, the check's half: a server the admitted set does not name is
+/// refused AFTER the open and BEFORE anything else — the client comes back
+/// dropped, never handed to a caller that could write to it — and the error
+/// names the owner found. A splice that skips the check returns the client
+/// and turns this red.
+#[tokio::test]
+async fn a_server_the_set_does_not_name_is_dropped_unread() {
+    let dropped = Cell::new(false);
+    let owner_reads = Cell::new(0u32);
+    let result = open_checked(
+        || Ok(Client { dropped: &dropped }),
+        |_| {
+            owner_reads.set(owner_reads.get() + 1);
+            Ok(SQUATTER.to_owned())
+        },
+        &admitted(),
+        UPSTREAM_PROBE_DEADLINE,
+        BUSY_RETRY_PAUSE,
+    )
+    .await;
+    let Err(error) = result else {
+        panic!("a squatter's pipe was handed to the caller");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    let refused = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<NotAdmitted>())
+        .expect("the refusal carries the owner");
+    assert_eq!(refused.owner, SQUATTER);
+    assert_eq!(owner_reads.get(), 1);
+    assert!(dropped.get(), "the squatter's handle is closed, not kept");
+}
+
+/// An owner that cannot be read refuses too (fail closed), and the client is
+/// dropped; an admitted owner is handed over intact.
+#[tokio::test]
+async fn an_unreadable_owner_refuses_and_an_admitted_one_connects() {
+    let dropped = Cell::new(false);
+    let unreadable = open_checked(
+        || Ok(Client { dropped: &dropped }),
+        |_| Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+        &admitted(),
+        UPSTREAM_PROBE_DEADLINE,
+        BUSY_RETRY_PAUSE,
+    )
+    .await;
+    assert!(unreadable.is_err());
+    assert!(dropped.get());
+
+    for owner in [proxenos_ipc::LOCAL_SYSTEM_SID, OWN] {
+        let dropped = Cell::new(false);
+        let client = open_checked(
+            || Ok(Client { dropped: &dropped }),
+            |_| Ok(owner.to_owned()),
+            &admitted(),
+            UPSTREAM_PROBE_DEADLINE,
+            BUSY_RETRY_PAUSE,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{owner} is admitted: {error}"));
+        assert!(!dropped.get(), "{owner}");
+        drop(client);
+    }
+}
+
+/// The real named pipe (P8-7, P8-7a, P8-8): a tokio pipe server stands in for
+/// the OpenSSH agent. Its owner is read from the SERVER's handle — the
+/// object's ground truth, independent of the client-side read under test —
+/// because an elevated test process owns its objects as Administrators.
+#[cfg(windows)]
+mod pipe {
+    use std::os::windows::io::AsHandle as _;
+
+    use proxenos_ssh_agent_broker::message::{kind, reply};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeServer, ServerOptions};
+
+    use super::*;
+
+    fn rig_name(tag: &str) -> String {
+        format!(
+            r"\\.\pipe\proxenos-test-upstream-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )
+    }
+
+    /// ONE instance: while a client holds it, every other open is BUSY.
+    fn one_instance(name: &str) -> (NamedPipeServer, String) {
+        let server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .max_instances(1)
+            .create(name)
+            .expect("the rig's pipe binds");
+        let owner = proxenos_ipc::pipe_owner_sid(server.as_handle()).expect("the rig's owner");
+        (server, owner)
+    }
+
+    /// P8-8 through the real pipe: the one instance held by a first client,
+    /// the dial sees `ERROR_PIPE_BUSY` until the deadline and fails
+    /// `TimedOut` — and so does the startup probe, with its wording.
+    #[tokio::test]
+    async fn a_held_instance_is_busy_until_the_deadline() {
+        let name = rig_name("busy");
+        let (_server, owner) = one_instance(&name);
+        let _holder = ClientOptions::new()
+            .open(&name)
+            .expect("the first client takes it");
+        // The raw error the retry keys on, measured rather than assumed.
+        let raw = ClientOptions::new()
+            .open(&name)
+            .expect_err("the second open is busy");
+        assert_eq!(raw.raw_os_error(), Some(ERROR_PIPE_BUSY));
+
+        let started = std::time::Instant::now();
+        let error = match dial_pipe(Path::new(&name), &[owner]).await {
+            Ok(_) => panic!("a held instance must stay busy"),
+            Err(error) => error,
+        };
+        let waited = started.elapsed();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+        assert!(
+            waited >= UPSTREAM_PROBE_DEADLINE && waited < UPSTREAM_PROBE_DEADLINE * 2,
+            "bounded by the deadline: {waited:?}"
+        );
+
+        let probe = crate::agent::probe_upstream(Path::new(&name))
+            .await
+            .expect_err("the probe reports a held pipe unreachable");
+        assert_eq!(probe.kind(), io::ErrorKind::TimedOut);
+        assert!(probe.to_string().contains("no answer within 2s"), "{probe}");
+    }
+
+    /// P8-7: an identities request round-trips through the dial exactly as
+    /// both `round_trip`s drive it (write the framed request, `read_frame`).
+    #[tokio::test]
+    async fn an_identities_request_round_trips_through_the_pipe_dial() {
+        let name = rig_name("echo");
+        let (mut server, owner) = one_instance(&name);
+        let agent = tokio::spawn(async move {
+            server.connect().await.unwrap();
+            let mut request = [0u8; 5];
+            server.read_exact(&mut request).await.unwrap();
+            assert_eq!(request, [0, 0, 0, 1, kind::REQUEST_IDENTITIES]);
+            // IDENTITIES_ANSWER, zero keys.
+            server
+                .write_all(&[0, 0, 0, 5, reply::IDENTITIES_ANSWER, 0, 0, 0, 0])
+                .await
+                .unwrap();
+        });
+        let mut upstream = dial_pipe(Path::new(&name), &[owner])
+            .await
+            .expect("an admitted server connects");
+        upstream
+            .write_all(&[0, 0, 0, 1, kind::REQUEST_IDENTITIES])
+            .await
+            .unwrap();
+        let frame = crate::agent::read_frame(&mut upstream)
+            .await
+            .expect("the answer frames");
+        assert_eq!(frame.kind(), reply::IDENTITIES_ANSWER);
+        assert_eq!(frame.payload(), &[0, 0, 0, 0]);
+        agent.await.unwrap();
+    }
+
+    /// P8-7a through the real pipe: a rig cannot serve as another account, so
+    /// the dial is handed a set WITHOUT the rig's owner and the counting
+    /// server stands in for the squatter. It must see the client come and go
+    /// with ZERO bytes; the dial refuses `PermissionDenied`.
+    #[tokio::test]
+    async fn a_server_outside_the_set_counts_zero_frames() {
+        let name = rig_name("squat");
+        let (mut server, owner) = one_instance(&name);
+        assert_ne!(
+            owner,
+            proxenos_ipc::LOCAL_SYSTEM_SID,
+            "the rig is not SYSTEM"
+        );
+        let counted = tokio::spawn(async move {
+            server.connect().await.unwrap();
+            let mut seen = Vec::new();
+            // EOF (or a broken pipe) once the refused client is dropped.
+            let _ = server.read_to_end(&mut seen).await;
+            seen.len()
+        });
+        let error = match dial_pipe(
+            Path::new(&name),
+            &[proxenos_ipc::LOCAL_SYSTEM_SID.to_owned()],
+        )
+        .await
+        {
+            Ok(_) => panic!("a server outside the set was admitted"),
+            Err(error) => error,
+        };
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+        assert_eq!(
+            counted.await.unwrap(),
+            0,
+            "no frame reaches a refused server"
+        );
+    }
+}

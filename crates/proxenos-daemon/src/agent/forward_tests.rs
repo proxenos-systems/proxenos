@@ -141,7 +141,8 @@ use proxenos_ssh_agent_broker::identities::{Identity, encode_identities_answer};
 use proxenos_ssh_agent_broker::wire::Writer;
 use std::collections::VecDeque;
 use std::sync::Mutex;
-use tokio::net::UnixListener;
+use std::time::Duration;
+use tokio::net::{UnixListener, UnixStream};
 
 /// Another key-holding seat, for the K1-behind-K2 cases.
 const OTHER_TARGET: &str = "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
@@ -991,7 +992,7 @@ fn the_capability_denial_has_exactly_one_producer() {
 /// the relay gate's justification with nothing going red. `agent.rs` stays
 /// FIRST — `the_capability_denial_has_exactly_one_producer` asserts the site
 /// lives in `sources[0]`.
-fn door_sources() -> [String; 5] {
+fn door_sources() -> [String; 6] {
     let forward = include_str!("forward.rs");
     let anchor = concat!("const DOOR_AUTHORED", "_REASONS: &[&str] = &[");
     let (before, rest) = forward
@@ -1010,6 +1011,10 @@ fn door_sources() -> [String; 5] {
         // and authors none; scraped anyway, so a reason literal ever added
         // there is classified like any other.
         include_str!("notice.rs").to_string(),
+        // gortyn/8.1: the upstream client's one dial. It returns io errors
+        // that the doors map to their own reasons, and authors none; scraped
+        // for the same reason as the notice.
+        include_str!("upstream.rs").to_string(),
     ]
 }
 
@@ -1032,7 +1037,7 @@ fn the_scrape_covers_every_source_the_door_is_made_of() {
         .collect();
     assert_eq!(
         modules,
-        ["forward", "host_door", "mesh_forward", "notice"]
+        ["forward", "host_door", "mesh_forward", "notice", "upstream"]
             .into_iter()
             .collect(),
         "a module was added beside the door's; add its file to `door_sources` \

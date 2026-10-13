@@ -21,7 +21,8 @@ use proxenos_ssh_agent_broker::identities::{
 use proxenos_ssh_agent_broker::tbs::parse_sign_request;
 use proxenos_ssh_agent_broker::wire::{Reader, Writer};
 use std::sync::{Mutex, RwLock};
-use tokio::net::UnixListener;
+use std::time::Duration;
+use tokio::net::{UnixListener, UnixStream};
 
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
 const USER: &str = "123e4567-e89b-12d3-a456-426614174000";

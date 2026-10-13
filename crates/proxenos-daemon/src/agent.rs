@@ -58,7 +58,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use proxenos_audit::{AuditLog, AuditLogExt as _};
 use proxenos_capabilities::{AgentApproval, CapabilityEngine, CapabilityGrant, CheckContext};
@@ -77,7 +77,7 @@ use proxenos_ssh_agent_broker::message::kind;
 use proxenos_ssh_agent_broker::session_bind::BindOutcome;
 use proxenos_ssh_agent_broker::verdict::SignKindTag;
 use proxenos_types::{CapabilityId, SandboxId, UserId};
-use tokio::io::{AsyncRead, AsyncReadExt as _};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use zeroize::Zeroizing;
@@ -102,9 +102,7 @@ use proxenos_ssh_agent_broker::connection::{Connection, UpstreamFailure};
 #[cfg(unix)]
 use proxenos_ssh_agent_broker::session_bind::BindRefusal;
 #[cfg(unix)]
-use tokio::io::{AsyncWrite, AsyncWriteExt as _};
-#[cfg(unix)]
-use tokio::net::UnixStream;
+use tokio::io::AsyncWrite;
 
 // gortyn/4.3: the forwarding door. Mesh-crate-free, so it and its tests build
 // on the mesh-less lane; the mesh adapter behind its seam is the gated half.
@@ -120,6 +118,10 @@ pub(crate) mod mesh_forward;
 // gortyn/6.2: the refusal notice's line (P6-8); the door publishes it before
 // answering any refusal.
 pub(crate) mod notice;
+// gortyn/8.1 (P8-7, P8-7a, P8-8): the upstream agent client's one dial — a
+// Unix socket, or on Windows a named pipe with a bounded busy retry and a
+// server check before the first frame.
+pub(crate) mod upstream;
 
 #[derive(Clone)]
 pub(crate) struct AgentBroker {
@@ -838,16 +840,15 @@ impl AgentBroker {
         }
     }
 
-    #[cfg(unix)]
     async fn round_trip(
         &self,
-        stream: &mut Option<UnixStream>,
+        stream: &mut Option<upstream::Upstream>,
         request: &[u8],
     ) -> Result<Frame, UpstreamError> {
         if stream.is_none() {
             let path = self.upstream.as_ref().ok_or(UpstreamError::Unavailable)?;
             *stream = Some(
-                UnixStream::connect(path)
+                upstream::dial(path)
                     .await
                     .map_err(|_| UpstreamError::Unavailable)?,
             );
@@ -864,12 +865,6 @@ impl AgentBroker {
     }
 }
 
-/// How long the startup probe waits on `connect(2)` before reporting the
-/// upstream as unreachable. A local agent socket answers in microseconds; a
-/// launcher that hands the daemon a dead path (or a privacy layer that never
-/// answers) should not hold startup longer than this.
-const UPSTREAM_PROBE_DEADLINE: Duration = Duration::from_secs(2);
-
 /// Startup-only reachability probe of the configured upstream agent socket
 /// (gortyn/3.4 P3-10). LOG-ONLY by contract: `available()` means "an
 /// upstream is configured", never "reachable", and an unreachable upstream
@@ -878,10 +873,12 @@ const UPSTREAM_PROBE_DEADLINE: Duration = Duration::from_secs(2);
 /// denial surfaces at `connect(2)`, and sending nothing means no upstream
 /// prompt is raised on the operator's behalf. The stream is dropped
 /// unread, so a strict agent sees an empty connection, which every agent
-/// tolerates.
-#[cfg(unix)]
+/// tolerates. On Windows the same dial the doors use (gortyn/8.1): a busy
+/// pipe is retried to the same deadline, and a server outside the admitted
+/// set is refused before the connection is handed back.
 pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()> {
-    tokio::time::timeout(UPSTREAM_PROBE_DEADLINE, UnixStream::connect(path))
+    use upstream::UPSTREAM_PROBE_DEADLINE;
+    tokio::time::timeout(UPSTREAM_PROBE_DEADLINE, upstream::dial(path))
         .await
         .map_err(|_| {
             std::io::Error::new(
@@ -893,7 +890,6 @@ pub(crate) async fn probe_upstream(path: &std::path::Path) -> std::io::Result<()
 }
 
 /// The startup diagnostic, kept with the probe so both outcomes use one renderer.
-#[cfg(unix)]
 pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source: &str) {
     match path {
         None => tracing::info!(
@@ -924,7 +920,6 @@ pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source
 
 /// Escape controls and non-ASCII bytes without allocating an unbounded copy of
 /// an environment/config path. The actual connect still uses the original path.
-#[cfg(unix)]
 fn upstream_path_for_log(path: &std::path::Path) -> String {
     const MAX_PATH_BYTES: usize = 256;
     let bytes = path.as_os_str().as_encoded_bytes();
