@@ -18,7 +18,7 @@
 //! pipe is not transient and fails at once. Before the first frame, the
 //! pipe's server is checked: its owner must be one of the admitted SIDs
 //! (`LocalSystem`, the agent service; or this daemon's own account), else
-//! the handle is dropped unread (P8-7a). Both halves live in [`open_checked`],
+//! the handle is dropped unread (P8-7a). Both halves live in `open_checked`,
 //! platform-neutral, so a splice of either is observable on every lane.
 
 use std::path::Path;

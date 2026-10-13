@@ -8,7 +8,8 @@
 //! It lives BESIDE the IPC socket, never under the state dir, because its only
 //! admission gate is uid equality: an owner-authority listener must not be
 //! reachable more widely than the IPC listener is, and the state dir is a
-//! directory N12 lets an operator share with a sandbox (see [`peer_verdict`]).
+//! directory N12 lets an operator share with a sandbox (see `peer_verdict`,
+//! Unix-only like the bind).
 //!
 //! This module is
 //! the door's AUTHORITY — who may ask, and under which two capabilities. The

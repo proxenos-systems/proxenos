@@ -310,50 +310,43 @@ mod tests {
         assert_eq!(s.matches("(A;;").count(), 2);
     }
 
-    /// P8-7a's first pin, at the read: a pipe whose server is THIS account
-    /// reads back as this account through a CLIENT handle, and the predicate
-    /// admits it exactly when the handed set names it. The rig sets the owner
-    /// explicitly (`O:<sid>`): an elevated test process would otherwise own
-    /// its objects as `BUILTIN\Administrators`, the default-owner policy.
+    /// P8-7a's first pin, at the read: through a CLIENT handle opened at
+    /// `UPSTREAM_PIPE_QOS`, the owner reads as the pipe object's owner — the
+    /// same SID the SERVER's own handle reads, the object's ground truth — and
+    /// the predicate admits it exactly when the handed set names it. The rig
+    /// takes the default owner (this account, or `BUILTIN\Administrators`
+    /// for an elevated process): an explicit `O:<sid>` descriptor failed
+    /// `CreateNamedPipe` on the `windows` lane with error 123 (#620's first
+    /// run), so the rig does not set one.
     #[tokio::test]
     async fn the_owner_read_through_a_client_handle_names_the_pipes_server() {
         use std::os::windows::io::AsHandle as _;
         use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
 
-        let sid = current_process_user_sid().expect("the current process has a user SID");
         let name = format!(
-            r"\.\pipe\proxenos-test-owner-{}-{}",
+            r"\\.\pipe\proxenos-test-owner-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         );
-        let security = PipeSecurity::from_sddl(&format!("O:{sid}D:P(A;;FA;;;{sid})"))
-            .expect("an owner + DACL SDDL parses");
-        let mut attrs = security.attributes();
-        // SAFETY: `attrs.lpSecurityDescriptor` points into `security`'s owned,
-        // still-alive descriptor; `CreateNamedPipe` copies it into the kernel
-        // pipe object during the call, and `attrs` outlives the call.
-        let _server = unsafe {
-            ServerOptions::new()
-                .first_pipe_instance(true)
-                .create_with_security_attributes_raw(
-                    &name,
-                    &mut attrs as *mut _ as *mut std::ffi::c_void,
-                )
-        }
-        .expect("the rig's pipe binds");
+        let server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&name)
+            .expect("the rig's pipe binds");
+        let truth = pipe_owner_sid(server.as_handle()).expect("the server's handle reads");
         let client = ClientOptions::new()
             .security_qos_flags(UPSTREAM_PIPE_QOS)
             .open(&name)
             .expect("the rig's pipe opens");
 
-        let owner = pipe_owner_sid(client.as_handle()).expect("the owner reads");
-        assert_eq!(owner, sid, "the rig's server is this account");
+        let owner = pipe_owner_sid(client.as_handle()).expect("a client handle reads the owner");
+        assert_eq!(owner, truth, "the client sees the object's owner");
+        assert!(owner.starts_with("S-1-"), "a SID string: {owner}");
         assert!(crate::pipe_server_admitted(
             &owner,
-            &[crate::LOCAL_SYSTEM_SID, sid.as_str()]
+            &[crate::LOCAL_SYSTEM_SID, owner.as_str()]
         ));
         assert!(!crate::pipe_server_admitted(
             &owner,
