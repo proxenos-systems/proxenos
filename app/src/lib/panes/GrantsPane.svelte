@@ -33,11 +33,14 @@
 <script lang="ts">
   // Per-instance ids for the aria-labelledby pairs below.
   const uid = $props.id();
+  import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { HIL_INVENTORY_NOTE, POLICY_ROWS, POSTURES, hilCell } from "../grantPolicy";
+  import { chunked, signingKeys, type SigningBinding } from "../signingKeys";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import { durationLabel, relUnix, shortId, unixTime } from "../format";
+  import { tick } from "svelte";
   import { describeError, installedGrants, type InstalledGrantsView } from "../ipc";
 
   /** The last-good frame; null = never loaded for this session. */
@@ -99,6 +102,42 @@
   const bindingRecords = $derived.by(() =>
     visibleRecords.filter((r) => r.binding.kind !== "withheld"),
   );
+
+  /** The Signing keys table (D11): over the WHOLE set, not the seat filter
+   * — the filter is a view of the records table below. */
+  const keys = $derived.by(() => signingKeys(set?.records ?? []));
+
+  /** What the record covers, as its own signed facts. */
+  function coversLines(b: SigningBinding): string[] {
+    const lines: string[] = [];
+    if (b.kinds.includes("userauth")) {
+      lines.push(`userauth · ${b.any_user ? "any user" : `user ${b.users.join(", ")}`}`);
+      const dest = destinationLabel(b);
+      if (dest) lines.push(`destination ${dest}`);
+    }
+    if (b.kinds.includes("sshsig")) {
+      lines.push(`SSHSIG · namespace ${b.sshsig_namespaces.join(", ") || "none"}`);
+    }
+    const requesters = [
+      ...(b.allow_self_requester ? ["this seat"] : []),
+      ...b.requester_device_uuids.map(shortId),
+    ];
+    if (requesters.length > 0) lines.push(`requester: ${requesters.join(", ")}`);
+    return lines;
+  }
+
+  /** Scroll to a record's card, revealing it first if the seat filter or the
+   * card paging hides it. */
+  async function viewRecord(grantId: string) {
+    if (thisSeatOnly && !visibleRecords.some((r) => r.grant_id === grantId)) {
+      thisSeatOnly = false;
+      await tick();
+    }
+    const at = bindingRecords.findIndex((r) => r.grant_id === grantId);
+    if (at >= cardLimit) cardLimit = at + 1;
+    await tick();
+    document.getElementById(`${uid}-card-${grantId}`)?.scrollIntoView({ block: "start" });
+  }
 
   /** Cards mount a page at a time, and the reveal is INCREMENTAL.
    *
@@ -493,6 +532,76 @@
     : ""}
 </p>
 
+{#if daemon.status.connected && frame && set}
+  <!-- At the top of the set (D11, ruled placement). -->
+  <h2 aria-labelledby="{uid}-keys">
+    <span id="{uid}-keys">Signing keys</span><Info
+      text="Only keys named by decoded signing records are listed. Scheduled, expired or unsupported bindings cannot identify keys here. Missing keys may still sign: this inventory is not an authorization check, and at off a key can sign with no covering record. The app does not read the agent's key list or spent uses."
+    />
+  </h2>
+  {#if keys.length === 0}
+    <p class="muted">No decoded signing record names a key.</p>
+  {:else}
+    <table class="data keys">
+      <thead>
+        <tr>
+          <th>Key</th>
+          <th>Records</th>
+          <th>Covers</th>
+          <th aria-labelledby="{uid}-ask">
+            <span id="{uid}-ask">Would it ask here?</span><Info
+              text="Posture policy from the Grants matrix, not a per-key verdict or factor-readiness check. Each record keeps its own constraints and seat and subject match."
+            />
+          </th>
+        </tr>
+      </thead>
+      {#each keys as k (k.fingerprint)}
+        <tbody>
+          {#each k.records as { record: r, binding: b }, i (r.grant_id)}
+            {@const cell = r.human_in_loop ? hilCell(frame.posture) : null}
+            <tr>
+              {#if i === 0}
+                <td class="key-cell" rowspan={k.records.length}>
+                  <span class="mono fp">{chunked(k.fingerprint)}</span>
+                  <CopyButton value={k.fingerprint} name="key fingerprint" />
+                </td>
+              {/if}
+              <td>
+                <div>
+                  {r.human_in_loop ? "allowance" : "standing"} · {windowLabel(r.window_state)}
+                </div>
+                {#if r.use_limit !== null}
+                  <div class="muted">Signed limit: {r.use_limit} {r.use_limit === 1 ? "use" : "uses"}</div>
+                {/if}
+                <button class="link" onclick={() => viewRecord(r.grant_id)}>View record</button>
+              </td>
+              <td>
+                {#each coversLines(b) as line (line)}
+                  <div class="cover-line">{line}</div>
+                {/each}
+              </td>
+              <td>
+                {#if r.human_in_loop}
+                  <span class="hil-mark">
+                    <span class="badge hil">human in the loop</span>
+                    {#if cell}<span class="badge {cell.tone}">{cell.word}</span>{/if}
+                    <Info text={cell?.info ? `${cell.info} ${HIL_INVENTORY_NOTE}` : HIL_INVENTORY_NOTE} />
+                  </span>
+                {:else}
+                  Standing: no ask
+                {/if}
+                <div class="muted">
+                  posture {frame.posture} · {matchLabel(r.seat_match, "seat")} · {matchLabel(r.subject_match, "subject")}
+                </div>
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      {/each}
+    </table>
+  {/if}
+{/if}
+
 {#if daemon.status.connected && frame}
   <h2>Installed set</h2>
   {#if !set}
@@ -721,7 +830,7 @@
         </p>
       {/if}
       {#each shownCards as r (r.grant_id)}
-        <div class="binding-card">
+        <div class="binding-card" id="{uid}-card-{r.grant_id}">
           <h3>
             <span class="mono id-whole" title={r.grant_id}>{r.grant_id}</span>
             <span class="muted">{r.grant_class ?? `class ${r.class_discriminant}`}</span>
@@ -1012,6 +1121,41 @@
   .counts {
     font-size: 12px;
     margin: 6px 0 0;
+  }
+
+  .keys {
+    max-width: 1000px;
+  }
+
+  .keys td {
+    vertical-align: top;
+  }
+
+  .key-cell {
+    max-width: 18rem;
+  }
+
+  /* The chunked fingerprint wraps between chunks, never mid-chunk where it
+     can help it, and never widens the column. */
+  .fp {
+    display: block;
+    overflow-wrap: anywhere;
+    margin-bottom: 4px;
+  }
+
+  .cover-line {
+    overflow-wrap: anywhere;
+  }
+
+  .link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--brand-text);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    text-decoration: underline;
   }
 
   .binding-card {
