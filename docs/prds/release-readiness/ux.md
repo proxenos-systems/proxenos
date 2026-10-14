@@ -545,10 +545,11 @@ app behavior checks; 0045's live reload remains deferred.
   snapshot exists. Label stage 1 **Known local pools** (operator wording,
   2026-10-13 at PR #626 review: "the shorter option for the routing one";
   it was "Known local pools for this target", which overstated an alias
-  run's whole-catalog count); neither stage claims exhaustive engine input or survivor counts. Stage 3
-  ranks the returned chain; its count belongs to that reply alone. On
-  `no_eligible`, label stage 2 **Reported near misses** and show the actual
-  returned reasons. Preserve all three stages and the factor bars.
+  run's whole-catalog count); neither stage claims exhaustive engine
+  input or survivor counts. Stage 3 ranks the returned chain; its count
+  belongs to that reply alone. On `no_eligible`, label stage 2 **Reported
+  near misses** and show the actual returned reasons. Preserve all three
+  stages and the factor bars.
 - **D11.** The **Signing keys** table (0213's records half) sits at the top
   of the Grants pane: Key (fingerprint in chunks, copyable in full) ·
   Records · Covers · Would it ask here? (the matrix words). Pivot only

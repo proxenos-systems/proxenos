@@ -8,6 +8,9 @@
      daemon-side (no update RPC exists); the form is validated into a
      domain value BEFORE any mutation, Rust-side. -->
 <script lang="ts">
+  // Per-instance ids for the aria-labelledby pairs below (headings named
+  // by their text alone, so an (i) inside never joins the name).
+  const uid = $props.id();
   import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
@@ -820,8 +823,8 @@
     </table>
   {/if}
 
-  <h2 aria-labelledby="sbx-h1">
-    <span id="sbx-h1">Running sandboxes</span><Info
+  <h2 aria-labelledby="{uid}-h1">
+    <span id="{uid}-h1">Running sandboxes</span><Info
       text="Live sandboxes launched from recipes (or by hand via the CLI). A destroyed sandbox shuts down gracefully, then hard-stops after a grace period."
     />
   </h2>

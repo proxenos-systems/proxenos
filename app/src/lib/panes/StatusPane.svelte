@@ -43,7 +43,7 @@
   </div>
   <!-- Reserved line (no-CLS): a failed Connect/Refresh fills it without
        moving the facts below. -->
-  <p class="error error-slot">{daemon.error ?? ""}</p>
+  <p class="error error-slot" title={daemon.error ?? ""}>{daemon.error ?? ""}</p>
   <dl class="facts">
     <dt>State</dt>
     <dd>
@@ -93,7 +93,9 @@
 
 <style>
   .card {
-    max-width: 640px;
+    /* The panes' usual content width, so the card's one-line error shows
+       more as the window widens; the facts keep their own 640 px. */
+    max-width: 880px;
     padding: 14px 16px;
     border: 1px solid var(--border);
     border-radius: 8px;

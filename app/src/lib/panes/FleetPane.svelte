@@ -291,10 +291,11 @@
   lede="This seat's mesh: members, peers, and the relays it uses."
 >
   <p>
-    The mesh links this daemon to the other seats in your fleet. This
-    pane is a read-only view of this seat's own picture: who is in the
-    installed membership, which peers it can currently reach and how,
-    which relays it may use, and whether it serves fleet coordination.
+    The mesh links this daemon to the other seats in your fleet. This pane
+    shows this seat's own picture: who is in the installed membership,
+    which peers it can currently reach and how, which relays it may use,
+    and whether it serves fleet coordination. You can change its relays
+    here.
   </p>
 </PaneLede>
 
@@ -360,7 +361,7 @@
 </div>
 
 <!-- Reserved error line (no-CLS: always occupies its line). -->
-<p class="error error-slot">{error ?? ""}</p>
+<p class="error error-slot" title={error ?? ""}>{error ?? ""}</p>
 
 {#if daemon.status.connected && status?.enabled}
   <h2>Peers</h2>

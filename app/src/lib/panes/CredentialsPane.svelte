@@ -8,6 +8,9 @@
      pre-submit as a courtesy and renders both as the same friendly
      callout pointing at the claude-code-subscription mount pattern. -->
 <script lang="ts">
+  // Per-instance ids for the aria-labelledby pairs below (headings named
+  // by their text alone, so an (i) inside never joins the name).
+  const uid = $props.id();
   import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { connect, daemon } from "../daemon.svelte";
@@ -371,8 +374,8 @@
   {/if}
 
   {#if selected}
-    <h2 aria-labelledby="cred-h1">
-      <span id="cred-h1">Usage — <span class="mono">{selected.provider}/{selected.label}</span></span><Info
+    <h2 aria-labelledby="{uid}-h1">
+      <span id="{uid}-h1">Usage — <span class="mono">{selected.provider}/{selected.label}</span></span><Info
         text="Every audited touch of this credential: handles issued to launches, each use (with the sandbox it came from), denials, and daemon-side resolutions for hosted backends. Straight from the hash-chained audit log."
       />
     </h2>
@@ -498,8 +501,8 @@
 
 <dialog bind:this={rotateEl} class="editor">
   {#if rotating}
-    <h3 aria-labelledby="cred-h2">
-      <span id="cred-h2">Rotate <span class="mono">{rotating.provider}/{rotating.label}</span></span><Info
+    <h3 aria-labelledby="{uid}-h2">
+      <span id="{uid}-h2">Rotate <span class="mono">{rotating.provider}/{rotating.label}</span></span><Info
         text="Replaces the stored secret; metadata, handles, and history stay. In-flight uses are serialized against the swap daemon-side."
       />
     </h3>

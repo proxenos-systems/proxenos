@@ -355,10 +355,18 @@ table.data th {
 }
 
 /* A reserved line for transient text — an error or notice that comes and
-   goes (no-CLS): it always occupies one line, empty or not. Panes add only
-   their own margins. */
+   goes (no-CLS): it occupies exactly one line, empty or not. The reserve IS
+   the clamp: a daemon error is arbitrary length, so a longer one is cut to
+   that line with an ellipsis and its full text rides `title` at the call
+   site (a reserve without a clamp still shifts on a wrapped error). Panes
+   add only their margins; Grants' scoped rule clamps at two lines. */
 .error-slot {
   min-height: 1.5em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
 }
 
 .warn-text {
@@ -383,4 +391,12 @@ table.data th {
 .error {
   color: var(--err);
   max-width: 640px;
+}
+
+/* A reserved error line is NOT capped at .error's 640 px: its one clamped
+   line shows more of the message as the window widens (operator,
+   2026-10-13: one line is fine "as long as more is shown when the window
+   size is adjusted" — the full text is on hover). */
+.error.error-slot {
+  max-width: none;
 }

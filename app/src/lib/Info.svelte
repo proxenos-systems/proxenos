@@ -44,10 +44,19 @@
     color: var(--brand-text);
   }
 
-  .info.warning,
-  .info.warning:hover,
-  .info.warning:focus-visible {
+  .info.warning {
     color: var(--warn);
     margin-left: 0;
+  }
+
+  /* A visible cue for both variants: the warning keeps its colour, so the
+     cue is a ring, not a colour change. */
+  .info:hover {
+    background: var(--brand-hover);
+  }
+
+  .info:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 1px;
   }
 </style>

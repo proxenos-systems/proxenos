@@ -11,6 +11,9 @@
      (--route-policy / PROXENOS_ROUTE_POLICY); the editable layer is
      the alias table, per the phase-6 design. -->
 <script lang="ts">
+  // Per-instance ids for the aria-labelledby pairs below (headings named
+  // by their text alone, so an (i) inside never joins the name).
+  const uid = $props.id();
   import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { connect, daemon } from "../daemon.svelte";
@@ -79,6 +82,26 @@
   let poolsSession: string | null = $state(null);
   /** The session the displayed run was made on. */
   let runSession: string | null = null;
+  /** Catalog reads are numbered; a run submitted while one was in flight
+   * may take THAT read's catalog when it lands, and no later one (D10:
+   * the catalog is taken with the run, so a failed read stays failed). */
+  let loadSeq = 0;
+  let loadInFlight: number | null = null;
+  /** The read the latest catalog-less run awaits, and that read's catalog
+   * once it succeeds — kept by its number, so a later or earlier read
+   * finishing in between never stands in for it. */
+  let awaitedSeq: number | null = null;
+  let awaitedCatalog: { seq: number; session: string | null; pools: PoolView[] } | null =
+    null;
+  let runAwaitsLoad: number | null = null;
+  /** The session whose daemon default preset is known. The preset is boot
+   * configuration (--route-policy / PROXENOS_ROUTE_POLICY, this pane's
+   * header), constant for a daemon session, and each probe is an AUDITED
+   * dry run — so it is probed once per session, not on every Refresh. */
+  let probedSession: string | null = null;
+  /** A probe in flight for this session: a Refresh or an alias save meanwhile
+   * must not start a second audited probe. */
+  let probingSession: string | null = null;
   /** Stale-response guard: only the latest submitted run lands. */
   let runSeq = 0;
 
@@ -91,36 +114,49 @@
 
   async function load() {
     error = null;
+    const mySeq = ++loadSeq;
+    loadInFlight = mySeq;
     try {
       const session = daemon.status.session_id;
       [aliases, pools] = await Promise.all([routeAliasesList(), poolsList()]);
       poolsSession = session;
-      // A run that landed without a snapshot gets this catalog — the same
-      // session's read, taken now and frozen with it — instead of a second
-      // run: dry runs are audited like real decisions, so one form state
-      // makes ONE run. A run still in flight takes it when it lands.
+      if (mySeq === awaitedSeq) {
+        awaitedCatalog = { seq: mySeq, session, pools: $state.snapshot(pools) };
+      }
+      // A run submitted while THIS read was in flight takes its catalog —
+      // instead of a second run: dry runs are audited like real decisions,
+      // so one form state makes ONE run. No other read back-fills a run.
       if (
         session !== null &&
         outcome !== null &&
         runCatalog === null &&
-        runSession === session
+        runSession === session &&
+        runAwaitsLoad === mySeq
       ) {
         runCatalog = $state.snapshot(pools);
+        runAwaitsLoad = null;
       }
       await probeDaemonDefault();
     } catch (e) {
       error = describeError(e);
+    } finally {
+      if (loadInFlight === mySeq) loadInFlight = null;
     }
   }
 
   /** Read the daemon default off a policy-less alias's dry-run: both
    * decided and no-eligible outcomes carry the concrete preset. */
   async function probeDaemonDefault() {
+    const session = daemon.status.session_id;
+    if (session !== null && (probedSession === session || probingSession === session)) {
+      return;
+    }
     const probe = aliases.find((a) => a.policy === null);
     if (!probe) {
       daemonDefault = null;
       return;
     }
+    probingSession = session;
     try {
       const o = await routeDryRun({
         target: probe.name,
@@ -130,8 +166,13 @@
         policyOverride: null,
       });
       daemonDefault = o.outcome === "unresolved" ? null : o.preset;
+      if (daemonDefault !== null && daemon.status.session_id === session) {
+        probedSession = session;
+      }
     } catch {
       daemonDefault = null;
+    } finally {
+      if (probingSession === session) probingSession = null;
     }
   }
 
@@ -149,6 +190,12 @@
     const session = daemon.status.session_id;
     const catalog =
       session !== null && poolsSession === session ? $state.snapshot(pools) : null;
+    // No catalog yet: this run may take only the read in flight right now.
+    const awaits = catalog === null ? loadInFlight : null;
+    if (awaits !== null) {
+      awaitedSeq = awaits;
+      awaitedCatalog = null;
+    }
     try {
       const o = await routeDryRun({
         target: target.trim(),
@@ -160,10 +207,24 @@
       if (seq !== runSeq || daemon.status.session_id !== session) return;
       outcome = o;
       runSession = session;
-      // Submitted before this session's catalog read finished: take it now
-      // if it has landed since (still the same session's catalog).
-      runCatalog =
-        catalog ?? (session !== null && poolsSession === session ? $state.snapshot(pools) : null);
+      // Submitted while this session's first catalog read was in flight:
+      // take that read if it has since succeeded (and is the latest one);
+      // otherwise wait for it in load(). A failed read stays failed.
+      if (catalog !== null) {
+        runCatalog = catalog;
+        runAwaitsLoad = null;
+      } else if (
+        awaits !== null &&
+        awaitedCatalog !== null &&
+        awaitedCatalog.seq === awaits &&
+        awaitedCatalog.session === session
+      ) {
+        runCatalog = awaitedCatalog.pools;
+        runAwaitsLoad = null;
+      } else {
+        runCatalog = null;
+        runAwaitsLoad = awaits;
+      }
     } catch (e) {
       // The same guard as the success path: a run that failed because its
       // session died must not paint a banner over the next session.
@@ -193,6 +254,11 @@
       pools = [];
       poolsSession = null;
       runSession = null;
+      runAwaitsLoad = null;
+      awaitedSeq = null;
+      awaitedCatalog = null;
+      probedSession = null;
+      probingSession = null;
       // Supersede any in-flight run: it belongs to the session that ended.
       ++runSeq;
       running = false;
@@ -410,8 +476,8 @@
     </table>
   {/if}
 
-  <h2 aria-labelledby="rt-h1">
-    <span id="rt-h1">Dry-run explain</span><Info
+  <h2 aria-labelledby="{uid}-h1">
+    <span id="{uid}-h1">Dry-run explain</span><Info
       text="What would a request do? Enter the model a client would send: the engine shows the chain it would try — each candidate scored by six weighted factors — or why every pool was filtered out. Dry-runs send no traffic but are audited like real decisions."
     />
   </h2>
@@ -475,20 +541,20 @@
     {#if outcome.outcome === "decided"}
       <p class="verdict">
         Resolved as <span class="mono">{outcome.resolution_kind}</span>
-        <span class="mono">{outcome.resolution_value}</span> · scored with
+        <span class="mono clip" title={outcome.resolution_value}>{outcome.resolution_value}</span> · scored with
         <span class="mono">{outcome.preset}</span> ·
         {outcome.chain.length} candidate{outcome.chain.length === 1 ? "" : "s"}
       </p>
     {:else if outcome.outcome === "no_eligible"}
       <p class="verdict">
         Resolved as <span class="mono">{outcome.resolution_kind}</span>
-        <span class="mono">{outcome.resolution_value}</span> — but
+        <span class="mono clip" title={outcome.resolution_value}>{outcome.resolution_value}</span> — but
         <strong>no pool survived the hard filters</strong> (preset
         <span class="mono">{outcome.preset}</span> never got to score).
       </p>
     {:else}
       <p class="verdict">
-        <span class="mono">{outcome.target}</span> is neither an alias nor a
+        <span class="mono clip" title={outcome.target}>{outcome.target}</span> is neither an alias nor a
         known model id.
       </p>
       <p
@@ -544,7 +610,7 @@
           {/if}
           </div>
         {:else}
-          <h3 aria-labelledby="rt-h2"><span id="rt-h2">Other known pools, not ranked</span><Info text={OTHER_KNOWN_NOTE} /></h3>
+          <h3 aria-labelledby="{uid}-h2"><span id="{uid}-h2">Other known pools, not ranked</span><Info text={OTHER_KNOWN_NOTE} /></h3>
           <div class="stage-body">
           {#if otherKnown === null}
             <p class="muted">
@@ -628,7 +694,7 @@
            select. The select is named by the text span alone. -->
       <div class="field">
         <span>
-          <span id="alias-kind-label">Target kind</span><Info
+          <span id="{uid}-alias-kind-label">Target kind</span><Info
             text={editing.target_kind === "class"
               ? `A floor: ${editing.target_value || "mid"} admits that class or better. Unclassified models never qualify for a class target.`
               : editing.target_kind === "model"
@@ -637,7 +703,7 @@
           />
         </span>
         <select
-          aria-labelledby="alias-kind-label"
+          aria-labelledby="{uid}-alias-kind-label"
           value={editing.target_kind}
           onchange={(e) => onKindChange(e.currentTarget.value)}
         >
@@ -809,6 +875,18 @@
 
   .verdict-slot p {
     margin: 0 0 6px;
+  }
+
+  /* The verdict lines interpolate unbounded values (a typed target, a
+     model id): each is cut to one bounded run with the full value on hover,
+     so a long one never wraps the verdict past its reserved height. */
+  .clip {
+    display: inline-block;
+    max-width: 26ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
   }
 
   /* One line, the full list on hover: an alias list is unbounded. */

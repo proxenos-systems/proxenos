@@ -8,6 +8,9 @@
      launch-at-login and check-for-updates controls land here with the
      distribution commits that back them. -->
 <script lang="ts">
+  // Per-instance ids for the aria-labelledby pairs below (headings named
+  // by their text alone, so an (i) inside never joins the name).
+  const uid = $props.id();
   import Info from "../Info.svelte";
   import Switch from "../Switch.svelte";
   import PaneLede from "../PaneLede.svelte";
@@ -306,8 +309,8 @@
 
 <!-- Launch at login -->
 <section>
-  <h2 aria-labelledby="set-h1">
-    <span id="set-h1">Launch at login</span><Info
+  <h2 aria-labelledby="{uid}-h1">
+    <span id="{uid}-h1">Launch at login</span><Info
       text="Start the Proxenos daemon automatically when you log in, so the app and the proxenos CLI always find it — and the local inference endpoint stays available. This adds a per-user login item (a macOS LaunchAgent / a Linux systemd user service); turn it off any time."
     />
   </h2>
@@ -356,8 +359,8 @@
 
 <!-- Local inference endpoint -->
 <section>
-  <h2 aria-labelledby="set-h2">
-    <span id="set-h2">Local inference endpoint</span><Info
+  <h2 aria-labelledby="{uid}-h2">
+    <span id="{uid}-h2">Local inference endpoint</span><Info
       text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so it isn't reachable from other seats or web pages — it's on by default and safe to leave on.`}
     />
   </h2>
@@ -395,8 +398,8 @@
 
 <!-- Software updates -->
 <section>
-  <h2 aria-labelledby="set-h3">
-    <span id="set-h3">Software updates</span><Info
+  <h2 aria-labelledby="{uid}-h3">
+    <span id="{uid}-h3">Software updates</span><Info
       text="Check for a newer Proxenos release and install it in place — the bundled daemon updates alongside the app, then Proxenos relaunches into the new version. The download is fetched and signature-verified by the app's core, never in the web view."
     />
   </h2>
@@ -436,8 +439,8 @@
 
 <!-- Auto-refresh -->
 <section>
-  <h2 aria-labelledby="set-h4">
-    <span id="set-h4">Auto-refresh</span><Info
+  <h2 aria-labelledby="{uid}-h4">
+    <span id="{uid}-h4">Auto-refresh</span><Info
       text="How often the live-data views (pools, credentials, recipes) re-read from the daemon in the background, and how often relative times tick. The routing-decision feed always streams live. Set to Off to refresh only with each pane's Refresh button."
     />
   </h2>
