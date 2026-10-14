@@ -2666,6 +2666,8 @@ jobs:
           name: fuzz-artifacts-${{ github.run_id }}
           path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
           if-no-files-found: ignore
+          # Two weeks to fetch a replay crash; the repo default is 90 days.
+          retention-days: 14
 
   review-probe:
     # The on-demand Claude PR review's tool posture
