@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+// The relay workflow's state machine (release-readiness T4 E): the PRD's
+// pinned sequences that involve writes, restarts and connections, with the
+// Tauri invoke layer mocked.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FleetSelectionStatus, MeshStatusView } from "../src/lib/ipc";
+
+const ipc = vi.hoisted(() => ({
+  fleetSelectionSet: vi.fn(),
+  fleetSelectionStatus: vi.fn(),
+  fleetStatus: vi.fn(),
+  launchAgentStatus: vi.fn(),
+  proxdRestart: vi.fn(),
+  sandboxesList: vi.fn(),
+}));
+const daemonMock = vi.hoisted(() => ({
+  daemon: { status: { connected: true, session_id: "s1" } as { connected: boolean; session_id: string | null } },
+  connect: vi.fn(async () => {}),
+}));
+
+vi.mock("../src/lib/ipc", () => ({
+  ...ipc,
+  isAppError: (e: unknown) =>
+    typeof e === "object" && e !== null && typeof (e as { code?: unknown }).code === "string",
+}));
+vi.mock("../src/lib/daemon.svelte", () => daemonMock);
+
+const R = await import("../src/lib/relays.svelte");
+const { relays, relayView } = R;
+
+const PATH = "/state/config.toml";
+
+function mesh(over: Partial<MeshStatusView["relays"]> = {}): MeshStatusView {
+  return {
+    enabled: true,
+    device_uuid: null,
+    endpoint_id: "",
+    installed_epoch: 1,
+    members: [],
+    peers: [],
+    coordinator: {} as MeshStatusView["coordinator"],
+    last_host_resume: null,
+    relays: {
+      authorized: [
+        { name: "fsn1", url: "https://relay.fsn1.example", region: null },
+        { name: "beta", url: "https://relay.beta.example", region: null },
+      ] as MeshStatusView["relays"]["authorized"],
+      selection: null,
+      effective: [],
+      bootstrap_active: false,
+      staged_rebind: false,
+      bootstrap: [],
+      ...over,
+    },
+  };
+}
+
+function saved(selection: string[] | null, revision = "r1", path = PATH): FleetSelectionStatus {
+  return {
+    config_path: path,
+    default_state_dir: true,
+    mesh_present: true,
+    selection,
+    parse_error: null,
+    revision,
+  };
+}
+
+function reset() {
+  daemonMock.daemon.status = { connected: true, session_id: "s1" };
+  Object.assign(relays, {
+    sessionId: "s1",
+    status: mesh(),
+    echoFresh: true,
+    saved: saved(null),
+    savedError: null,
+    draft: null,
+    conflict: false,
+    busy: null,
+    outcome: null,
+    launchAgent: { available: true, enabled: true, loaded: true, running: true } as never,
+    confirm: null,
+  });
+  for (const f of Object.values(ipc)) f.mockReset();
+  ipc.launchAgentStatus.mockResolvedValue({ running: true });
+  daemonMock.connect.mockReset();
+}
+
+beforeEach(reset);
+afterEach(() => vi.useRealTimers());
+
+describe("drafting writes nothing", () => {
+  it("toggles stage a draft scoped to the session and file", () => {
+    R.toggle("beta", false);
+    expect(relays.draft).toEqual({ selection: ["fsn1"], sessionId: "s1", configPath: PATH });
+    expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
+    expect(relayView().reminder?.fill).toBe("hollow");
+    // Back to the saved selection: no draft left.
+    R.toggle("beta", true);
+    expect(relays.draft).toBeNull();
+  });
+
+  it("stages the removal of an unknown name instead of writing it", () => {
+    relays.saved = saved(["fsn1", "ghost"]);
+    R.removeUnknown("ghost");
+    expect(relays.draft?.selection).toEqual(["fsn1"]);
+    expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
+  });
+});
+
+describe("Save, restart later", () => {
+  it("writes the draft against the reviewed revision and clears only the draft", async () => {
+    R.toggle("beta", false);
+    ipc.fleetSelectionSet.mockResolvedValue(saved(["fsn1"], "r2"));
+    expect(await R.saveOnly()).toBe(true);
+    expect(ipc.fleetSelectionSet).toHaveBeenCalledWith(["fsn1"], expect.objectContaining({ revision: "r1", config_path: PATH }));
+    expect(relays.draft).toBeNull();
+    // S now differs from R: saved pending, filled dot.
+    expect(relayView().savedPending).toBe(true);
+    expect(relayView().reminder?.fill).toBe("filled");
+  });
+
+  it("a failed write keeps the draft and names the failure", async () => {
+    R.toggle("beta", false);
+    ipc.fleetSelectionSet.mockRejectedValue({ code: "io", message: "disk full" });
+    expect(await R.saveOnly()).toBe(false);
+    expect(relays.draft?.selection).toEqual(["fsn1"]);
+    expect(relays.outcome).toEqual({ tone: "err", text: "Saving failed: disk full" });
+  });
+
+  it("a conflict keeps the draft, blocks saving, and Reload and review re-baselines", async () => {
+    R.toggle("beta", false);
+    ipc.fleetSelectionSet.mockRejectedValue({ code: "conflict", message: "changed" });
+    await R.saveOnly();
+    expect(relays.conflict).toBe(true);
+    expect(relays.draft?.selection).toEqual(["fsn1"]);
+    expect(relayView().canWrite).toBe(false);
+    expect(relays.outcome?.text).toBe("File changed — review the current selection before saving.");
+    // Another window saved [] meanwhile.
+    ipc.fleetStatus.mockResolvedValue(mesh());
+    ipc.fleetSelectionStatus.mockResolvedValue(saved([], "r9"));
+    await R.reloadAndReview();
+    expect(relays.conflict).toBe(false);
+    expect(relays.saved?.revision).toBe("r9");
+    // The draft survives, now reviewed against the newer file.
+    expect(relays.draft?.selection).toEqual(["fsn1"]);
+    expect(relayView().draftChanges).toEqual([{ kind: "add", name: "fsn1" }]);
+    expect(relayView().canWrite).toBe(true);
+  });
+});
+
+describe("connection changes", () => {
+  it("make a draft stale and unsavable until reloaded", async () => {
+    R.toggle("beta", false);
+    R.noteEcho(mesh(), "s2", true);
+    expect(relays.draft?.sessionId).toBe("s1");
+    expect(relayView().stale).toBe(true);
+    // The new session's file has not been read yet.
+    expect(await R.saveOnly()).toBe(false);
+    relays.saved = saved(null, "r1", "/other/config.toml");
+    expect(relayView().canWrite).toBe(false);
+    expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
+  });
+
+  it("a failed echo read marks R unavailable rather than current", () => {
+    R.noteEcho(mesh(), "s1", false);
+    expect(relayView().echoUsable).toBe(false);
+    // Undo saved changes needs a fresh R.
+    relays.saved = saved(["fsn1"]);
+    expect(relayView().canUndoSaved).toBe(false);
+  });
+
+  it("a failed file read marks S unavailable and disables writes", async () => {
+    R.toggle("beta", false);
+    ipc.fleetSelectionStatus.mockRejectedValue({ code: "io", message: "permission denied" });
+    await R.loadSaved();
+    expect(relays.savedError).toBe("permission denied");
+    expect(relayView().saved).toBeUndefined();
+    expect(relayView().canWrite).toBe(false);
+    // The draft is retained.
+    expect(relays.draft?.selection).toEqual(["fsn1"]);
+  });
+});
+
+describe("restart", () => {
+  it("skips the dialog only when a fresh read shows no sandboxes and a relay is left", async () => {
+    vi.useFakeTimers();
+    R.toggle("beta", false);
+    ipc.sandboxesList.mockResolvedValue([]);
+    ipc.fleetSelectionSet.mockResolvedValue(saved(["fsn1"], "r2"));
+    ipc.proxdRestart.mockResolvedValue({});
+    daemonMock.connect.mockImplementation(async () => {
+      daemonMock.daemon.status = { connected: true, session_id: "s2" };
+    });
+    ipc.fleetStatus.mockResolvedValue(mesh({ selection: ["fsn1"] }));
+    ipc.fleetSelectionStatus.mockResolvedValue(saved(["fsn1"], "r2"));
+    const done = R.requestRestart("save-restart");
+    await vi.runAllTimersAsync();
+    await done;
+    expect(ipc.proxdRestart).toHaveBeenCalledOnce();
+    expect(relays.confirm).toBeNull();
+    expect(relays.outcome).toBeNull();
+    expect(relayView().savedPending).toBe(false);
+  });
+
+  it("opens the dialog when sandboxes run, the count is unknown, or no relay is left", async () => {
+    R.toggle("beta", false);
+    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }, { terminated_at: null }]);
+    await R.requestRestart("save-restart");
+    expect(relays.confirm).toMatchObject({
+      sandboxes: 2,
+      noRelay: false,
+      // The policy flip is reviewed before it is committed.
+      changes: ["Stop using beta", "Future authorized relays will no longer join automatically"],
+    });
+    R.cancelConfirm();
+
+    ipc.sandboxesList.mockRejectedValue(new Error("gone"));
+    await R.requestRestart("save-restart");
+    expect(relays.confirm?.sandboxes).toBeNull();
+    R.cancelConfirm();
+
+    R.toggle("fsn1", false);
+    ipc.sandboxesList.mockResolvedValue([]);
+    await R.requestRestart("save-restart");
+    expect(relays.confirm?.noRelay).toBe(true);
+    expect(ipc.proxdRestart).not.toHaveBeenCalled();
+  });
+
+  it("voids a review whose basis changed before confirming", async () => {
+    R.toggle("beta", false);
+    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
+    await R.requestRestart("save-restart");
+    relays.saved = saved(null, "r5");
+    await R.proceed();
+    expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
+    expect(ipc.proxdRestart).not.toHaveBeenCalled();
+    expect(relays.outcome?.text).toBe("The selection changed before you confirmed. Review it and try again.");
+  });
+
+  it("a failed restart with a fresh echo says saved, not applied, and offers retry", async () => {
+    R.toggle("beta", false);
+    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
+    ipc.fleetSelectionSet.mockResolvedValue(saved(["fsn1"], "r2"));
+    ipc.proxdRestart.mockRejectedValue({ code: "io", message: "launchctl failed" });
+    ipc.fleetStatus.mockResolvedValue(mesh());
+    ipc.fleetSelectionStatus.mockResolvedValue(saved(["fsn1"], "r2"));
+    await R.requestRestart("save-restart");
+    await R.proceed();
+    expect(relays.outcome).toEqual({
+      tone: "err",
+      text: "Saved, but restart failed. The running selection has not changed.",
+      retry: "restart",
+    });
+    expect(relays.draft).toBeNull();
+    expect(relayView().savedPending).toBe(true);
+  });
+
+  it("a failed restart without a fresh echo says the running selection is unavailable", async () => {
+    R.toggle("beta", false);
+    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
+    ipc.fleetSelectionSet.mockResolvedValue(saved(["fsn1"], "r2"));
+    ipc.proxdRestart.mockRejectedValue({ code: "io", message: "launchctl failed" });
+    ipc.fleetStatus.mockRejectedValue({ code: "io", message: "broken pipe" });
+    await R.requestRestart("save-restart");
+    await R.proceed();
+    expect(relays.outcome?.text).toBe("Saved; running selection unavailable.");
+    expect(relayView().echoUsable).toBe(false);
+  });
+
+  it("a returned restart is not proof: no reconnect means unavailable", async () => {
+    vi.useFakeTimers();
+    relays.saved = saved(["fsn1"]);
+    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
+    ipc.proxdRestart.mockResolvedValue({});
+    daemonMock.connect.mockImplementation(async () => {
+      daemonMock.daemon.status = { connected: false, session_id: null };
+    });
+    await R.requestRestart("restart");
+    const done = R.proceed();
+    await vi.runAllTimersAsync();
+    await done;
+    expect(daemonMock.connect).toHaveBeenCalledTimes(8);
+    expect(relays.outcome?.text).toBe("Running selection unavailable.");
+  });
+
+  it("is not offered for a daemon the app does not manage", async () => {
+    relays.saved = { ...saved(["fsn1"]), default_state_dir: false };
+    expect(relayView().restartOffered).toBe(false);
+    await R.requestRestart("restart");
+    expect(relays.confirm).toBeNull();
+    expect(ipc.sandboxesList).not.toHaveBeenCalled();
+  });
+});
+
+describe("Undo saved changes", () => {
+  it("writes the fresh running selection back, without a restart", async () => {
+    relays.saved = saved(["fsn1"]);
+    relays.status = mesh({ selection: null });
+    ipc.fleetSelectionSet.mockResolvedValue(saved(null, "r2"));
+    await R.undoSaved();
+    expect(ipc.fleetSelectionSet).toHaveBeenCalledWith(null, expect.objectContaining({ revision: "r1" }));
+    expect(ipc.proxdRestart).not.toHaveBeenCalled();
+  });
+
+  it("needs the draft resolved first", async () => {
+    relays.saved = saved(["fsn1"]);
+    R.toggle("beta", true);
+    expect(relayView().canUndoSaved).toBe(false);
+  });
+
+  it("is absent for staged rebind alone with S = R", () => {
+    relays.status = mesh({ staged_rebind: true });
+    const v = relayView();
+    expect(v.savedPending).toBe(false);
+    expect(v.restartOwed).toBe(true);
+    expect(v.canUndoSaved).toBe(false);
+  });
+});
