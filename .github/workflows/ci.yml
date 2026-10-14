@@ -786,6 +786,15 @@ jobs:
     # hosted arm builds cold behind rust-cache and is the binding case.
     timeout-minutes: 60
     steps:
+      - name: Check out files as committed, no CRLF conversion
+        # Git for Windows defaults to core.autocrlf=true, which writes every
+        # text file CRLF unless an eol rule says otherwise. With it off, a
+        # checkout writes the repository's bytes (LF) on every branch,
+        # whether or not that branch carries the .gitattributes rules. Set
+        # before checkout, which carries the global config into its own runs.
+        # On the persistent runner it stays set for its account.
+        shell: bash
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # See the macos job's checkout comment: default `clean` runs
@@ -800,14 +809,38 @@ jobs:
         # .gitattributes pins *.rs / *.sh / *.sql to LF because tests read them
         # byte for byte. A checkout made before a rule existed keeps its CRLF
         # files (checkout and reset rewrite only what changed), so a persistent
-        # runner's tree can disagree with the rules it now carries.
+        # runner's tree can disagree with the rules this commit carries; the
+        # autocrlf step above stops new CRLF, not the CRLF already written.
+        # The job heals it here: drop ONLY the CRLF paths from the index and
+        # reset, which rewrites those files under this commit's attributes.
+        # Every other file keeps its mtime, so cargo rebuilds only the crates
+        # that held one. Each rewrite is a warning annotation, so a heal after
+        # the first one is drift worth a look; CRLF that survives the rewrite
+        # fails the job.
         shell: bash
         run: |
           set -euo pipefail
-          crlf="$(git ls-files --eol | awk -F '\t' '$1 ~ /^i\/lf +w\/crlf +attr\/.*eol=lf/ { print $2 }')"
-          if [ -n "$crlf" ]; then
-            printf '%s\n' "$crlf" | head -n 20
-            echo "::error::$(printf '%s\n' "$crlf" | wc -l | tr -d ' ') eol=lf file(s) are checked out CRLF (the first 20 above). One-time fix in this checkout: git rm --cached -r -q . && git reset --hard"
+          list="$RUNNER_TEMP/eol-lf-crlf-paths"
+          crlf_paths() {
+            local rec
+            : > "$list"
+            while IFS= read -r -d '' rec; do
+              if [[ "${rec%%$'\t'*}" =~ ^i/lf\ +w/crlf\ +attr/.*eol=lf ]]; then
+                printf '%s\0' "${rec#*$'\t'}" >> "$list"
+              fi
+            done < <(git ls-files -z --eol)
+            tr -cd '\0' < "$list" | wc -c | tr -d ' '
+          }
+          n="$(crlf_paths)"
+          if [ "$n" -gt 0 ]; then
+            echo "::warning::$n eol=lf file(s) were checked out CRLF; rewriting only those under this commit's attributes"
+            GIT_LITERAL_PATHSPECS=1 git rm --cached -q --pathspec-from-file="$list" --pathspec-file-nul
+            git reset -q --hard
+            n="$(crlf_paths)"
+          fi
+          if [ "$n" -gt 0 ]; then
+            tr '\0' '\n' < "$list" | head -n 20
+            echo "::error::$n eol=lf file(s) are still checked out CRLF after the rewrite (the first 20 above)"
             exit 1
           fi
           echo "every eol=lf path is checked out LF"
