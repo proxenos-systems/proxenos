@@ -690,27 +690,19 @@ fn setup_exec_cgroup(pids_max: Option<u32>) -> Result<std::fs::File, String> {
         }
         None => None,
     };
-    // Without the memory controller a pids limit still stands (and the other
-    // way round), so a missing one is a console line, not a failure.
-    let memory = has("memory");
-    if !memory {
-        eprintln!(
-            "proxenos-agent-entrypoint: exec memory ceiling NOT applied: the guest kernel has \
-             no memory controller"
-        );
-    }
-    let enable: Vec<&str> = [(pids.is_some(), "+pids"), (memory, "+memory")]
-        .into_iter()
-        .filter_map(|(on, c)| on.then_some(c))
-        .collect();
-    if enable.is_empty() {
+    // Each limit stands without the other: the pids enable fails the setup
+    // as before, the memory enable is best-effort with one console line.
+    if pids.is_none() && !has("memory") {
         return Err(format!(
             "nothing to apply (cgroup.controllers: {:?})",
             controllers.trim()
         ));
     }
-    std::fs::write(root.join("cgroup.subtree_control"), enable.join(" "))
-        .map_err(|e| format!("enable {}: {e}", enable.join(" ")))?;
+    let memory = enable_exec_controllers(
+        |c| std::fs::write(root.join("cgroup.subtree_control"), c),
+        pids.is_some(),
+        has("memory"),
+    )?;
     match std::fs::create_dir(EXEC_CGROUP) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -729,6 +721,38 @@ fn setup_exec_cgroup(pids_max: Option<u32>) -> Result<std::fs::File, String> {
         .write(true)
         .open(cg.join("cgroup.procs"))
         .map_err(|e| format!("open cgroup.procs: {e}"))
+}
+
+/// Enable the exec cgroup's controllers in the root's `subtree_control`
+/// through `write`: `+pids` first when a limit is to apply (its failure fails
+/// the setup), then `+memory` when the kernel has the controller,
+/// best-effort: a missing or refused memory controller is one console line,
+/// and the pids limit still applies. Returns whether the memory ceiling can
+/// be written.
+fn enable_exec_controllers(
+    mut write: impl FnMut(&str) -> io::Result<()>,
+    pids: bool,
+    memory_present: bool,
+) -> Result<bool, String> {
+    if pids {
+        write("+pids").map_err(|e| format!("enable +pids: {e}"))?;
+    }
+    if !memory_present {
+        eprintln!(
+            "proxenos-agent-entrypoint: exec memory ceiling NOT applied: the guest kernel has \
+             no memory controller"
+        );
+        return Ok(false);
+    }
+    match write("+memory") {
+        Ok(()) => Ok(true),
+        Err(e) => {
+            eprintln!(
+                "proxenos-agent-entrypoint: exec memory ceiling NOT applied: enable +memory: {e}"
+            );
+            Ok(false)
+        }
+    }
 }
 
 fn cap_exec_memory(cg: &std::path::Path) -> Result<(), String> {
@@ -3033,6 +3057,59 @@ fn relay_pump<C: RelayClient>(label: &'static str, client: C, upstream: DaemonSt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The controller enables: pids first (a failure fails the setup), memory
+    /// best-effort, so a refused memory controller leaves the pids limit on.
+    #[test]
+    fn a_refused_memory_controller_leaves_the_pids_limit_on() {
+        let mut written = Vec::new();
+        let memory = enable_exec_controllers(
+            |c| {
+                written.push(c.to_string());
+                if c == "+memory" {
+                    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                } else {
+                    Ok(())
+                }
+            },
+            true,
+            true,
+        );
+        assert_eq!(memory, Ok(false), "a refused +memory is not a failure");
+        assert_eq!(
+            written,
+            ["+pids", "+memory"],
+            "pids enabled on its own first"
+        );
+        let refused_pids = enable_exec_controllers(
+            |c| {
+                if c == "+pids" {
+                    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                } else {
+                    Ok(())
+                }
+            },
+            true,
+            true,
+        );
+        assert!(
+            refused_pids.is_err(),
+            "a refused +pids still fails the setup"
+        );
+        let mut only_memory = Vec::new();
+        assert_eq!(
+            enable_exec_controllers(
+                |c| {
+                    only_memory.push(c.to_string());
+                    Ok(())
+                },
+                false,
+                true
+            ),
+            Ok(true)
+        );
+        assert_eq!(only_memory, ["+memory"]);
+    }
 
     /// The exec memory ceiling leaves 256 MiB from 2 GiB up and an eighth
     /// below, so a small guest's execs are never capped at nothing.

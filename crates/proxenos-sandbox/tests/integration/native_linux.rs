@@ -2164,14 +2164,28 @@ async fn the_container_init_reaps_orphans_and_has_no_swap() {
     let swap_max = std::path::Path::new("/sys/fs/cgroup")
         .join(rel.trim_start_matches('/'))
         .join("memory.swap.max");
-    assert_eq!(
-        std::fs::read_to_string(&swap_max)
-            .unwrap_or_else(|e| panic!("read {}: {e}", swap_max.display()))
-            .trim(),
-        "0",
-        "the container must not swap past its memory limit ({})",
-        swap_max.display()
-    );
+    if proxenos_sandbox::backend::host_has_cgroup_swap_accounting() {
+        assert_eq!(
+            std::fs::read_to_string(&swap_max)
+                .unwrap_or_else(|e| panic!("read {}: {e}", swap_max.display()))
+                .trim(),
+            "0",
+            "the container must not swap past its memory limit ({})",
+            swap_max.display()
+        );
+    } else {
+        // No per-cgroup swap accounting on this host: no cgroup has the file,
+        // proxd sets no swap ceiling, and the limit caps RAM only.
+        assert!(
+            !swap_max.exists(),
+            "a host the probe calls swap-accounting-free still has {}",
+            swap_max.display()
+        );
+        eprintln!(
+            "the host has no per-cgroup swap accounting: {} is absent, as expected",
+            swap_max.display()
+        );
+    }
 
     // future/0192.
     let (_, orphan) = sh_in(

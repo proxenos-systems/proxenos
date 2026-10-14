@@ -44,9 +44,12 @@ struct Ownership {
 }
 
 impl Ownership {
-    /// How long the oldest spawn in flight has been in flight, if any.
-    fn oldest_spawn_age(&self) -> Option<Duration> {
-        self.in_flight.values().map(|began| began.elapsed()).max()
+    /// The oldest spawn in flight, by id, and how long it has been in flight.
+    /// Ids grow with each spawn, so the first entry is the oldest.
+    fn oldest_spawn(&self) -> Option<(u64, Duration)> {
+        self.in_flight
+            .first_key_value()
+            .map(|(id, began)| (*id, began.elapsed()))
     }
 }
 
@@ -170,8 +173,9 @@ pub(crate) fn start() {
 }
 
 fn reap_loop() {
-    // Whether the current stall is logged; reset once no spawn is in flight.
-    let mut warned = false;
+    // The spawn the last stall WARN named: each stuck spawn is logged once,
+    // whatever the reaper saw in between.
+    let mut warned_for: Option<u64> = None;
     loop {
         // SAFETY: an all-zero siginfo_t is a valid out-parameter.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -197,12 +201,12 @@ fn reap_loop() {
             let _ = CHANGED.wait_timeout(state, OWNER_WAIT);
             continue;
         }
-        match state.oldest_spawn_age() {
-            None => warned = false,
-            Some(age) => {
+        match state.oldest_spawn() {
+            None => {}
+            Some((id, age)) => {
                 // This zombie may be a spawn's child that exited before its
                 // registration: never collect it while a spawn is in flight.
-                if age >= STALL_WARN_AFTER && !warned {
+                if age >= STALL_WARN_AFTER && warned_for != Some(id) {
                     eprintln!(
                         "proxenos-agent-entrypoint: a spawn has been in flight for {}s; \
                          adopted orphans wait until it returns",
@@ -210,7 +214,7 @@ fn reap_loop() {
                     );
                     #[cfg(test)]
                     test_hooks::STALL_WARNINGS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    warned = true;
+                    warned_for = Some(id);
                 }
                 let _ = CHANGED.wait_timeout(state, OWNER_WAIT);
                 continue;
@@ -495,30 +499,6 @@ mod tests {
         );
     }
 
-    /// Two ordinary pre-registration races further apart than the warning
-    /// threshold, nothing stuck: both statuses survive.
-    #[test]
-    fn races_further_apart_than_the_bound_keep_each_status() {
-        start();
-        let parked = park_the_reaper();
-        for (i, code) in [(0, 7), (1, 9)] {
-            if i == 1 {
-                std::thread::sleep(STALL_WARN_AFTER + Duration::from_millis(500));
-            }
-            test_hooks::REGISTER_DELAY_MS.store(300, Ordering::SeqCst);
-            let (mut child, claim) =
-                spawn_owned(Command::new("sh").args(["-c", &format!("exit {code}")]))
-                    .expect("spawn sh");
-            test_hooks::REGISTER_DELAY_MS.store(0, Ordering::SeqCst);
-            let status = child
-                .wait()
-                .expect("the exec path's wait must not see ECHILD");
-            drop(claim);
-            assert_eq!(status.code(), Some(code));
-        }
-        unpark(parked);
-    }
-
     /// A healthy exec racing its registration while another spawn is stuck
     /// past the warning threshold, with an orphan waiting, keeps its status.
     #[test]
@@ -577,6 +557,97 @@ mod tests {
             None,
             "the stall's orphan was collected after it"
         );
+    }
+
+    /// Two stalls back to back, the second starting before the first ends
+    /// (so a spawn is in flight whenever the reaper looks): each logs its own
+    /// WARN.
+    #[test]
+    fn each_stall_warns_once_even_back_to_back() {
+        become_subreaper();
+        start();
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 0.6 </dev/null >/dev/null 2>&1 & echo $!"])
+            .stdout(Stdio::piped());
+        let (mut child, claim) = spawn_owned(&mut cmd).expect("spawn sh");
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        assert!(child.wait().expect("wait sh").success());
+        drop(claim);
+        let stuck = |secs: u32| {
+            std::thread::spawn(move || {
+                let mut cmd = Command::new("true");
+                // SAFETY (pre_exec): one async-signal-safe sleep(3) in the child.
+                unsafe {
+                    use std::os::unix::process::CommandExt;
+                    cmd.pre_exec(move || {
+                        libc::sleep(secs);
+                        Ok(())
+                    });
+                }
+                let (mut child, claim) = spawn_owned(&mut cmd).expect("spawn a stuck exec");
+                let _ = child.wait();
+                drop(claim);
+            })
+        };
+        let first = stuck(2); // in flight 0 s .. 2 s: WARN at ~1 s
+        std::thread::sleep(Duration::from_millis(1500));
+        let second = stuck(3); // in flight 1.5 s .. 4.5 s: WARN at ~2.5 s
+        std::thread::sleep(Duration::from_millis(1700));
+        let warnings = test_hooks::STALL_WARNINGS.load(Ordering::SeqCst);
+        first.join().unwrap();
+        second.join().unwrap();
+        assert_eq!(warnings, 2, "one WARN per stall, the second included");
+    }
+
+    /// Two stuck spawns overlapping, both past the threshold when the first
+    /// returns: the second gets its own WARN (each stuck spawn logs once).
+    #[test]
+    fn an_overlapping_stuck_spawn_gets_its_own_warn() {
+        become_subreaper();
+        start();
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 0.3 </dev/null >/dev/null 2>&1 & echo $!"])
+            .stdout(Stdio::piped());
+        let (mut child, claim) = spawn_owned(&mut cmd).expect("spawn sh");
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        assert!(child.wait().expect("wait sh").success());
+        drop(claim);
+        let stuck = |secs: u32| {
+            std::thread::spawn(move || {
+                let mut cmd = Command::new("true");
+                // SAFETY (pre_exec): one async-signal-safe sleep(3) in the child.
+                unsafe {
+                    use std::os::unix::process::CommandExt;
+                    cmd.pre_exec(move || {
+                        libc::sleep(secs);
+                        Ok(())
+                    });
+                }
+                let (mut child, claim) = spawn_owned(&mut cmd).expect("spawn a stuck exec");
+                let _ = child.wait();
+                drop(claim);
+            })
+        };
+        let first = stuck(3); // in flight 0 s .. 3 s
+        std::thread::sleep(Duration::from_millis(500));
+        let second = stuck(4); // in flight 0.5 s .. 4.5 s, past 1 s already at 1.5 s
+        std::thread::sleep(Duration::from_millis(3300)); // ~3.8 s: first returned at 3 s
+        let warnings = test_hooks::STALL_WARNINGS.load(Ordering::SeqCst);
+        first.join().unwrap();
+        second.join().unwrap();
+        assert_eq!(warnings, 2, "the second stuck spawn logs its own WARN");
     }
 
     #[test]

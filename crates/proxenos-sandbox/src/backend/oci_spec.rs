@@ -670,9 +670,7 @@ fn build_resources(
     // limit is written as `1` (cgroupfs) or `MemorySwapMax=1` (systemd), and
     // the kernel keeps swap.max in whole pages, so it reads 0 — and, unlike
     // a value written beside systemd, it survives a `daemon-reload`
-    // (measured on odin, 2026-10-13). A root host whose cgroups lack
-    // `memory.swap.max` altogether (`cgroup.memory=noswap`) fails create on
-    // the write.
+    // (measured on odin, 2026-10-13).
     // `swap_accounting` is the host probe (`host_has_cgroup_swap_accounting`):
     // without it no cgroup has memory.swap.max, the write would fail the
     // create, and the limit caps RAM only (warned at startup).
@@ -915,9 +913,13 @@ mod tests {
         assert_eq!(mem(false).limit(), Some(64 * 1024 * 1024));
     }
 
-    /// The probe over fake cgroup trees: present, absent, and no evidence.
+    /// The probe over fake cgroup trees: a memory-enabled cgroup is evidence
+    /// (present or absent); without one the kernel's signals presume the
+    /// answer, uncached; and the no-evidence to evidence transition (the
+    /// first sandbox's cgroup appearing) changes a presumed answer.
     #[test]
     fn the_swap_accounting_probe_reads_a_memory_enabled_cgroup() {
+        use super::super::{SwapAccounting::*, swap_accounting};
         let tree = |files: &[&str]| {
             let root = tempfile::TempDir::new().unwrap();
             std::fs::create_dir(root.path().join("init.scope")).unwrap();
@@ -928,15 +930,33 @@ mod tests {
             }
             root
         };
+        let boot = "BOOT_IMAGE=/vmlinuz root=/dev/vda ro";
         let present = tree(&["memory.max", "memory.swap.max"]);
-        assert!(super::super::cgroup_swap_accounting_in(present.path()));
+        assert_eq!(swap_accounting(present.path(), boot, true), Evidence(true));
         let absent = tree(&["memory.max"]);
-        assert!(!super::super::cgroup_swap_accounting_in(absent.path()));
-        let no_evidence = tree(&["pids.max"]);
-        assert!(super::super::cgroup_swap_accounting_in(no_evidence.path()));
-        assert!(super::super::cgroup_swap_accounting_in(
-            std::path::Path::new("/nonexistent/cgroup")
-        ));
+        assert_eq!(swap_accounting(absent.path(), boot, true), Evidence(false));
+        // No evidence: the kernel's signals decide, presumed.
+        let none = tree(&["pids.max"]);
+        assert_eq!(swap_accounting(none.path(), boot, true), Presumed(true));
+        assert_eq!(
+            swap_accounting(none.path(), "root=/dev/vda swapaccount=0", true),
+            Presumed(false)
+        );
+        assert_eq!(
+            swap_accounting(none.path(), "cgroup.memory=nosocket,noswap ro", true),
+            Presumed(false)
+        );
+        assert_eq!(swap_accounting(none.path(), boot, false), Presumed(false));
+        assert_eq!(
+            swap_accounting(std::path::Path::new("/nonexistent/cgroup"), boot, true),
+            Presumed(true)
+        );
+        // The first sandbox's cgroup appears (root mode: /proxenos with the
+        // memory controller): evidence replaces the presumption.
+        let proxenos = none.path().join("proxenos");
+        std::fs::create_dir(&proxenos).unwrap();
+        std::fs::write(proxenos.join("memory.max"), "max\n").unwrap();
+        assert_eq!(swap_accounting(none.path(), boot, true), Evidence(false));
     }
 
     #[test]

@@ -3673,14 +3673,27 @@ async fn live_guest_init_reaps_drops_caps_and_bounds_exec_pids() {
     let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
     let handle = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
     let scope = cgroup_dir_of(handle.pid).expect("the VMM resolves to its cgroup");
-    assert_eq!(
-        std::fs::read_to_string(scope.join("memory.swap.max"))
-            .unwrap()
-            .trim(),
-        "0",
-        "the VMM's guest RAM must not reach host swap ({})",
-        scope.display()
-    );
+    let swap_max = scope.join("memory.swap.max");
+    if proxenos_sandbox::backend::host_has_cgroup_swap_accounting() {
+        assert_eq!(
+            std::fs::read_to_string(&swap_max).unwrap().trim(),
+            "0",
+            "the VMM's guest RAM must not reach host swap ({})",
+            scope.display()
+        );
+    } else {
+        // No per-cgroup swap accounting on this host: no cgroup has the file,
+        // proxd sets no swap ceiling, and the VMM's ceiling caps RAM only.
+        assert!(
+            !swap_max.exists(),
+            "a host the probe calls swap-accounting-free still has {}",
+            swap_max.display()
+        );
+        eprintln!(
+            "the host has no per-cgroup swap accounting: {} is absent, as expected",
+            swap_max.display()
+        );
+    }
 
     // future/0192.
     let spawn = exec_sh(

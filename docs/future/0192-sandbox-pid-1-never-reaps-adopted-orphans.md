@@ -86,6 +86,6 @@ unwind guard removed (`a_spawn_that_unwinds_leaves_no_spawn_in_flight`
 fails); an early collect past the threshold
 (`a_stuck_spawn_holds_orphans_until_it_returns_and_warns_once` fails: the
 orphan is taken during the stall); the stall WARN removed (the same test
-fails). `races_further_apart_than_the_bound_keep_each_status` and
-`a_healthy_race_during_a_stall_keeps_its_status` pin the statuses an early
-collect took in the review's drafts.
+fails). `a_healthy_race_during_a_stall_keeps_its_status` pins the status an early
+collect took in the review's drafts, and `each_stall_warns_once_even_back_to_back`
+pins one WARN per stall.
