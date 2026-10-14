@@ -3,15 +3,19 @@ Rendered from the harness's raw JSONL (spikes/piv-approval/) by the session's
 transcript script; every number below is copied from those lines.
 
 G11 — Windows KSP (Q4), on mjolnir (Windows 11 Pro 10.0.26300), 39070350, the inbox
-"Identity Device (NIST SP 800-73 [PIV])" minidriver; spikes/piv-approval/windows/g11.ps1
-(the content committed at 51c2d375), run over SSH and in the console session through a
-temporary scheduled task (removed after).
+"Identity Device (NIST SP 800-73 [PIV])" minidriver;
+spikes/piv-approval/windows/g11.ps1, run over SSH (session 0) and in the console session
+through a temporary scheduled task (Interactive logon; removed after, with its folder).
+Read-only: the script signs only when the KSP lists a key whose public point equals
+39070350's enrolled 9c point, and these runs passed a zero point.
+
+RUN 1 — g11.ps1 as committed at 51c2d375 (2026-10-13 ~14:50 PDT).
 
 From the SSH session (session 0): winscard SCardEstablishContext + SCardListReaders OK
 ("Yubico YubiKey FIDO+CCID 0"); certutil -scinfo: "The Microsoft Smart Card Resource
 Manager is not running" / ERROR_ACCESS_DENIED; the KSP: the empty scope NTE_INVALID_PARAMETER
 0x80090027 (the script's `$null`, which PowerShell passes to a string parameter as "";
-NULL was never passed), the reader scope NTE_NO_MORE_ITEMS 0x8009002A (no key).
+NULL was never passed), the reader scope NTE_NO_MORE_ITEMS 0x8009002A.
 
 From the console session (task, interactive token):
 The Microsoft Smart Card Resource Manager is running.
@@ -41,5 +45,63 @@ CertUtil: Keyset does not exist
 {"scope":"\\\\.\\Yubico YubiKey FIDO+CCID 0\\","status":"0x8009002a","ev":"enum_end"}
 {"why":"the enrolled key is not in the Smart Card KSP","ev":"failed"}
 
--> the inbox minidriver exposes NO keyset for the card's ECCP256 9c key: NCryptSignHash
-   was never reached. Yubico's minidriver: untested (a box change; the successor phase).
+RUN 1's defects (the #621 review): the no-scope arm passed "" (above), the reader scope was a
+hard-coded name (it was the box's one reader), the enumeration state was not freed.
+
+RUN 2 — the fixed g11.ps1 (the no-scope arm passes NULL through an IntPtr overload; the
+readers come from SCardListReaders), 2026-10-14 00:11Z (17:11 PDT), the operator present.
+
+Before the key was moved to mjolnir, over SSH (the compile + no-key check):
+{"ev":"open_provider","status":"0x00000000"}
+{"status":"0x00000005","ev":"readers","readers":[]}
+{"scope":"(NULL)","status":"0x80090010","ev":"enum_end"}
+{"why":"the enrolled key is not in the Smart Card KSP","ev":"failed"}
+
+The key in mjolnir, over SSH (session 0):
+{"ev":"open_provider","status":"0x00000000"}
+{"status":"0x00000000","ev":"readers","readers":["Yubico YubiKey FIDO+CCID 0"]}
+{"scope":"(NULL)","status":"0x8009002a","ev":"enum_end"}
+{"scope":"\\\\.\\Yubico YubiKey FIDO+CCID 0\\","status":"0x8009002a","ev":"enum_end"}
+{"why":"the enrolled key is not in the Smart Card KSP","ev":"failed"}
+certutil -scinfo over SSH:
+The Microsoft Smart Card Resource Manager is not running.
+SCardAccessStartedEvent: Service is in an unknown state.
+CertUtil: -SCInfo command FAILED: 0x80070005 (WIN32: 5 ERROR_ACCESS_DENIED)
+CertUtil: Access is denied.
+exit: -2147024891
+
+The key in mjolnir, the console session (task, Interactive logon; the task's last result is
+certutil's non-zero exit):
+task state: Ready last result: 0x00000001
+==== dry.out
+{"ev":"open_provider","status":"0x00000000"}
+{"status":"0x00000000","ev":"readers","readers":["Yubico YubiKey FIDO+CCID 0"]}
+{"scope":"(NULL)","status":"0x8009002a","ev":"enum_end"}
+{"scope":"\\\\.\\Yubico YubiKey FIDO+CCID 0\\","status":"0x8009002a","ev":"enum_end"}
+{"why":"the enrolled key is not in the Smart Card KSP","ev":"failed"}
+==== scinfo.out
+The Microsoft Smart Card Resource Manager is running.
+Current reader/card status:
+Readers: 1
+  0: Yubico YubiKey FIDO+CCID 0
+--- Reader: Yubico YubiKey FIDO+CCID 0
+--- Status: SCARD_STATE_PRESENT | SCARD_STATE_INUSE
+--- Status: The card is being shared by a process.
+---   Card: Identity Device (NIST SP 800-73 [PIV])
+---    ATR:
+	3b fd 13 00 00 81 31 fe  15 80 73 c0 21 c0 57 59   ;.....1...s.!.WY
+	75 62 69 4b 65 79 40                               ubiKey@
+=======================================================
+Analyzing card in reader: Yubico YubiKey FIDO+CCID 0
+Microsoft Base Smart Card Crypto Provider: Missing stored keyset
+Microsoft Smart Card Key Storage Provider: Missing stored keyset
+--------------===========================--------------
+CertUtil: -SCInfo command FAILED: 0x80090016 (-2146893802 NTE_BAD_KEYSET)
+CertUtil: Keyset does not exist
+
+-> under the inbox minidriver the Microsoft Smart Card KSP lists NO key for the card, with no
+   scope (NULL) and under its reader, from the console session and over SSH; certutil, from
+   the console, reports "Missing stored keyset" for the Base CSP and the KSP. The sign arm did
+   not run (no key to choose): NCryptSignHash was never reached. Over SSH certutil still
+   cannot reach the Resource Manager. Yubico's minidriver: untested (a box change; the
+   successor phase).

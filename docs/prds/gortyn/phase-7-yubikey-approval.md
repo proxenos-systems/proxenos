@@ -331,9 +331,12 @@ brackets; the new questions this session raised are in §Rulings.
      2,048-byte line — the sheet's `maxSheetBytes` cap — ksshaskpass and
      gnome-ssh-askpass showed it in full, but pinentry-qt refused it before
      any window opened ("Assuan processing failed: Line passed to IPC too
-     long") and exited 0 in 0.07 s. So at pinentry the prompt text cannot
-     always be the whole sheet line; how 7.2a fits a long line there is
-     open, and 7.2a's kickoff puts it to the operator.)
+     long") and exited 0 in 0.07 s, with no PIN: a helper that took exit
+     0 as an entered PIN would VERIFY with no PIN typed and no prompt
+     shown. So at pinentry the prompt text cannot always be the whole
+     sheet line; how 7.2a fits a long line there, and how it tells a
+     refusal from an entry before any VERIFY, are open, and 7.2a's kickoff
+     puts them to the operator.)
    - **No prompt in reach (a headless Linux seat, or a desktop seat whose
      session is logged out or locked):** "in reach" means a prompt the
      human can SEE, not a binary on disk — a prompt program resolves AND
@@ -1093,8 +1096,8 @@ G2/G6/G7/G8 calibrate, they do not gate.
 
 *Close texts (2026-10-13, gortyn/7.0 — the spike, measured on mac-dev, odin-dev and mjolnir
 with the operator present; the harness `spikes/piv-approval/` at `a1c449a3` (#621, CI run
-38468255628), G11's arm at `51c2d375`; the fixture 39070350 (YubiKey 5 NFC, fw 5.8.0) for every
-signature and every write, the operator's keyring key 31781758 (5C NFC, fw 5.7.1) read-only
+38468255628), G11's first run at `51c2d375` and its re-run on the review-fixed script; the
+fixture 39070350 (YubiKey 5 NFC, fw 5.8.0) for every signature and every write, the operator's keyring key 31781758 (5C NFC, fw 5.7.1) read-only
 after the operator's own `generate`; the record `results/M7.0.jsonl`, the raw runs
 `results/transcripts/M7.0-*`):*
 
@@ -1109,16 +1112,23 @@ after the operator's own `generate`; the record `results/M7.0.jsonl`, the raw ru
   the card for the rest of its window** A withheld touch ends GENERAL AUTHENTICATE with SW
   `6982` after 14.46–14.49 s (N 20: p50 14,464 ms, p95 14,489 ms), not ~15 s. The PIN
   verification survives a `6982`: GA re-issued with no VERIFY blinked again and signed on a
-  touch (Q1). The re-VERIFY + re-issue loop tiles the 15 / 30 / 60 / 90 s deadlines at
-  ~14.48 s (2 / 3 / 5 / 7 GAs, every re-VERIFY `9000`, retries 3/3 after), so the 15 s option
-  holds ONE touch window and no re-issue — and the deadline also covers the PIN: on macOS the
-  PIN dialog stayed open 4.9–10.8 s for a correct entry (N 7) and a whole ask took 7.0–13.1 s
-  (N 5; G4's and G9's macOS asks), leaving a typed PIN a few seconds at 15 s (a typed PIN
-  at a Linux askpass is unmeasured; G7's Linux runs read the fixture's PIN from a file). An expiry leaves the card
-  free (the same connection and a fresh one answer at once); a helper SIGKILLed mid-GA leaves
-  the card waiting out its
-  window — the key keeps blinking — and the next `SCardConnect` blocked 11.5 s, then worked,
-  with no reset and no reconnect, on macOS and on odin's pcscd alike. Transcripts
+  touch (Q1). The harness's re-VERIFY + re-issue loop checked its deadline only before each
+  GA, so every run overran it by most of a window: the 15 / 30 / 60 / 90 s runs ended at
+  29.0 / 43.4 / 72.4 / 101.4 s after 2 / 3 / 5 / 7 GAs, of which 1 / 2 / 4 / 6 finished
+  inside the deadline (every re-VERIFY `9000`, retries 3/3 after); nothing outside the
+  harness's loop enforced its deadline. So the 15 s option holds ONE touch window and no
+  re-issue. In the product the runner kills the helper at the deadline (the sign loop runs
+  "until a signature, the deadline or the kill"; gortyn/6's runner), so the ask ends on time,
+  but a GA killed mid-window leaves the card busy for the rest of it: the next ask's connect
+  waits up to ~14.5 s (11.5 s measured, below). A re-issue the deadline cannot cover costs
+  the NEXT ask that wait; whether 7.2a's loop starts one is 7.2a's. The deadline also covers
+  the PIN: on macOS the PIN dialog stayed open 4.9–10.8 s for a correct entry (N 7) and a
+  whole ask took 7.0–13.1 s (N 5; G4's and G9's macOS asks), leaving a typed PIN a few
+  seconds at 15 s (a typed PIN at a Linux askpass is unmeasured; G7's Linux runs read the
+  fixture's PIN from a file). An expiry leaves the card free (the same connection and a fresh
+  one answer at once); a helper SIGKILLed mid-GA leaves the card waiting out its window — the
+  key keeps blinking — and the next `SCardConnect` blocked 11.5 s, then worked, with no reset
+  and no reconnect, on macOS and on odin's pcscd alike. Transcripts
   `M7.0-g2-touch-window.txt`; the PIN figures `M7.0-g4-coexist.txt`, `M7.0-g9-ctk.txt`.
 - **G3 — a `systemctl --user` proxd reaches pcscd and the card over SSH only, and scdaemon
   makes it `token_busy`** On odin (Aurora 44), from a `systemd-run --user` unit and from the
@@ -1139,8 +1149,9 @@ after the operator's own `generate`; the record `results/M7.0.jsonl`, the raw ru
   process holding the CTK key reference for 9c, a shared-mode connect + SELECT PIV + GET
   SERIAL + GET METADATA 80 succeed (connect 2 ms idle and 2 ms right after a CTK signature,
   probe 19 / 18 ms; the next CTK signature is normal). During a CTK signature the card is
-  CTK's: the connect blocked for the whole PIN dialog (15.8 s), then the card reported `SCARD_W_RESET_CARD` and
-  CTK raised a SECOND PIN dialog. `PCSC.framework` needs no entitlement;
+  CTK's: the connect blocked for the whole PIN dialog (15.8 s), then the card reported
+  `SCARD_W_RESET_CARD` and CTK raised a SECOND PIN dialog. `PCSC.framework` needs no
+  entitlement;
   `TKSmartCardSlotManager.default` is nil without `com.apple.security.smartcard` and works
   with it (ad-hoc). Q1-b's condition holds with that rule: the Mac `enroll`'s GET METADATA /
   GET SERIAL cross-check and a pre-`ready` retry read run before or after the signature,
@@ -1150,10 +1161,11 @@ after the operator's own `generate`; the record `results/M7.0.jsonl`, the raw ru
   attestation** On fw 5.8.0 (39070350) and 5.7.1 (31781758), GET METADATA reads the
   algorithm (`11`), the policies (PIN `03`, touch `02`), the origin and the public key; ATTEST
   9c returns a leaf (162 ms on 5.8.0, 333 ms on 5.7.1) whose subject CN is "YubiKey PIV
-  Attestation 9c" and whose `.3.7` (a DER INTEGER), `.3.3` (`050800` / `050701`) and `.3.8` (`0302`) equal GET SERIAL,
-  GET VERSION and GET METADATA, and whose public key is the slot's (every check true, both
-  keys). The import arm (39070350 only): an imported key reads origin `2` and ATTEST answers
-  `6a80` with no certificate; regenerated, the slot attests again. Q4: f9's certificate (GET
+  Attestation 9c" and whose `.3.7` (a DER INTEGER), `.3.3` (`050800` / `050701`) and `.3.8`
+  (`0302`) equal GET SERIAL, GET VERSION and GET METADATA, and whose public key is the
+  slot's (every check true, both keys). The import arm (39070350 only): an imported key
+  reads origin `2` and ATTEST answers `6a80` with no certificate; regenerated, the slot
+  attests again. Q4: f9's certificate (GET
   DATA `5FFF01`, byte-identical to `ykman piv certificates export f9`) IS the leaf's issuer on
   both, and the leaf verifies under it (RSA-2048); f9 carries no `.3.8`; f9's own issuer
   differs by firmware — "Yubico PIV Attestation B2 1" (5.8.0), "Yubico PIV Root CA Serial
@@ -1218,13 +1230,20 @@ after the operator's own `generate`; the record `results/M7.0.jsonl`, the raw ru
   window ("Line passed to IPC too long") and exits 0 (decision 6's amendment, P7-11);
   `notify-send` posts it. Transcript
   `M7.0-g10-session-odin.txt`.
-- **G11 — the inbox Windows PIV minidriver exposes no keyset for the YubiKey's ECCP256 9c key**
-  On mjolnir (Windows 11 Pro 10.0.26300), the card binds the inbox "Identity Device (NIST SP
-  800-73 [PIV])" minidriver; raw winscard lists the reader from SSH, but the Microsoft Smart
-  Card KSP enumerates no key (from SSH and from the console session) and `certutil -scinfo`
-  reports "Missing stored keyset" for the Base CSP and the KSP: `NCryptSignHash` is never
-  reached. Yubico's minidriver (a box change) is the successor phase's, by the operator's
-  ruling the same day (decision 13). Transcript `M7.0-g11-windows.txt`.
+- **G11 — under the inbox Windows PIV minidriver the Smart Card KSP lists no key for the
+  YubiKey, so `NCryptSignHash` is never reached** On mjolnir (Windows 11 Pro 10.0.26300), the
+  card binds the inbox "Identity Device (NIST SP 800-73 [PIV])" minidriver. The first run's
+  script was defective (the #621 review): its no-scope arm passed "" — PowerShell passes
+  `$null` to a `string` parameter as "", `NTE_INVALID_PARAMETER` — and its reader scope was a
+  hard-coded name. The fixed `g11.ps1` (NULL through an `IntPtr` overload, the readers from
+  `SCardListReaders`) re-ran the same evening with the operator present: from the console
+  session (a scheduled task with an interactive logon) and over SSH, the KSP lists no key with
+  no scope and under the card's reader (`NTE_NO_MORE_ITEMS`), and from the console `certutil
+  -scinfo` reports "Missing stored keyset" for the Base CSP and the KSP (`NTE_BAD_KEYSET`), as
+  in the first run. Over SSH certutil cannot reach the Smart Card Resource Manager
+  (`ERROR_ACCESS_DENIED`). No key, so the sign arm never ran. Yubico's minidriver (a box
+  change) is the successor phase's, by the operator's ruling the same day (decision 13).
+  Transcript `M7.0-g11-windows.txt`.
 
 *The verdict: GO — G1 passes on fw 5.8.0 (39070350; the operator's 5.7.1 key is never signed
 with) and G5 on both firmwares; 7.1 appends. G3 passes on odin's Aurora image (its `wheel`
@@ -1824,7 +1843,11 @@ each default was ruled on 2026-10-12 and is now the locked decision cited:
   decides the re-issue loop; the 15 s option may be too short for a
   YubiKey and the PRD will say so if measured. (Measured 2026-10-13, 7.0
   G2: 14.46–14.49 s, N 20. At the 15 s option one touch window fits and no
-  re-issue does; 30 s holds two, 60 s four, 90 s six. An abandoned ask
+  re-issue does; 30 s holds two, 60 s four, 90 s six (the GAs that finished
+  inside each deadline; the harness's loop, with no outside deadline,
+  overran every one — 15 s ended at 29.0 s; under the runner's deadline
+  kill the ask ends on time, but a GA killed mid-window leaves the card
+  busy for the next ask). An abandoned ask
   holds the card for the rest of its window: the next connect waited
   11.5 s on macOS and on pcscd alike, then worked. The deadline also
   covers the PIN: macOS's PIN dialog stayed open 4.9–10.8 s for a correct

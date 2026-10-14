@@ -12,12 +12,16 @@ with NO VERIFY (the operator touched the second blink):
 
 ARM B — the re-VERIFY + re-issue loop against the deadline, touch withheld throughout:
   deadline 15 s: 2 iterations, 9000/6982/14475ms@14488, 9000/6982/14476ms@28975
+     ended at 29.0 s; GAs finished inside the deadline: 1 (the loop checks the deadline only BEFORE each GA, so it overruns by up to one window)
      after: {"fresh_connection": "Ok(Some(39070350))", "fresh_ms": 3, "pin_retries_after": [3, 3], "same_connection_get_serial": 39070350}
   deadline 30 s: 3 iterations, 9000/6982/14494ms@14503, 9000/6982/14459ms@28973, 9000/6982/14460ms@43443
+     ended at 43.4 s; GAs finished inside the deadline: 2 (the loop checks the deadline only BEFORE each GA, so it overruns by up to one window)
      after: {"fresh_connection": "Ok(Some(39070350))", "fresh_ms": 2, "pin_retries_after": [3, 3], "same_connection_get_serial": 39070350}
   deadline 60 s: 5 iterations, 9000/6982/14472ms@14482, 9000/6982/14485ms@28977, 9000/6982/14461ms@43448, 9000/6982/14461ms@57920, 9000/6982/14462ms@72392
+     ended at 72.4 s; GAs finished inside the deadline: 4 (the loop checks the deadline only BEFORE each GA, so it overruns by up to one window)
      after: {"fresh_connection": "Ok(Some(39070350))", "fresh_ms": 3, "pin_retries_after": [3, 3], "same_connection_get_serial": 39070350}
   deadline 90 s: 7 iterations, 9000/6982/14489ms@14499, 9000/6982/14487ms@28996, 9000/6982/14464ms@43470, 9000/6982/14464ms@57944, 9000/6982/14463ms@72418, 9000/6982/14464ms@86892, 9000/6982/14464ms@101366
+     ended at 101.4 s; GAs finished inside the deadline: 6 (the loop checks the deadline only BEFORE each GA, so it overruns by up to one window)
      after: {"fresh_connection": "Ok(Some(39070350))", "fresh_ms": 3, "pin_retries_after": [3, 3], "same_connection_get_serial": 39070350}
 
 THE TOUCH WINDOW: every withheld touch -> GA SW 6982 after N 20: min 14459 / p50 14464 / p95 14489 / max 14494 ms
