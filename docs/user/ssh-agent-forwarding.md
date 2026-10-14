@@ -437,11 +437,11 @@ listing the pipe namespace. It never opens it, since an open would be a
 request on your behalf. Without a handle there is no owner to read, so the
 check proves only that a pipe of that name exists. proxd's own bind refuses
 a name another process holds, so another process can hold the name while
-proxd is down. It can also take it while proxd runs, in a brief gap: when a
-connection to the door fails, or proxd cannot make the pipe's next
-instance, and no other connection is open, proxd closes its last instance
-before the next one exists. A name taken in that gap stays taken for the
-rest of proxd's run, and proxd's next start refuses while it is held
+proxd is down. It can also take it while proxd runs, in a brief gap: if
+proxd cannot make the pipe's next instance (a resource failure) and no
+other connection is open, proxd's last instance closes before a next one
+exists. A name taken in that gap stays taken for the rest of proxd's run,
+and proxd's next start refuses while it is held
 ([`future/0262`](../future/0262-a-windows-pipe-listener-can-lose-its-name-to-another-account.md)).
 
 To use the door from PowerShell without `enable`:

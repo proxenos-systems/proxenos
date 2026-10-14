@@ -3,9 +3,9 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** minor
-> **Blocking:** Not blocking. `proxenos_ipc`'s named-pipe listener drops the
-> instance in hand when a client's connect fails, or when it cannot stand up
-> the next instance. With no other connection open, that frees the pipe's
+> **Blocking:** Not blocking. When `proxenos_ipc`'s named-pipe listener
+> cannot stand up a pipe instance (resource exhaustion), it drops the
+> instance in hand. With no other connection open, that frees the pipe's
 > name until the listener's refill, and the refill creates without
 > `FILE_FLAG_FIRST_PIPE_INSTANCE`. A process of another account that creates
 > the name in that gap keeps it for the rest of proxd's run, and the owner's
@@ -24,18 +24,25 @@ door's accept loop retry a failed accept instead of ending. Its first wording
 said another process could take the door's name "only while proxd is down,
 or in the moment after proxd fails to stand up a successor instance, which it
 then retries". The read-only pre-check, and a side agent on its own, showed
-that a retry cannot take a name back. The wording was corrected in the same
-PR; this note holds the defect.
+that a retry cannot take a name back, and that a client's failed connect
+freed the name too.
+
+The connect half is closed in the same PR, by the operator's ruling: on a
+failed connect the listener now stands the replacement up while the failed
+instance is still open, so the replacement joins the listener's own pipe and
+the name is never free on that path
+(`a_failed_connect_stands_the_replacement_up_before_dropping_the_instance`).
+This note holds the half that is left.
 
 ## The scenario
 
-1. A Windows proxd's pipe listener holds one idle instance, and no client
+1. A Windows proxd's pipe listener holds one instance, and no other client
    connection is open: a door with no `.mesh` session in flight, or an IPC
-   pipe with no client.
-2. Either a client's connect fails (a client that opens and closes before
-   `ConnectNamedPipe` runs), or standing up the next instance fails after a
-   connect (resource exhaustion). The listener drops the instance it holds.
-   No instance of the name is open, so the name is free.
+   pipe with no other client.
+2. Standing up the next instance fails: after a client connects, or after a
+   client's connect fails. The `?` returns before the slot is refilled, and
+   the instance in hand drops. No instance of the name is open, so the name
+   is free.
 3. A process of another account creates the name first, with its own DACL.
 4. The listener's refill creates without `FILE_FLAG_FIRST_PIPE_INSTANCE`.
    Where the other DACL grants proxd's user `FILE_CREATE_PIPE_INSTANCE`,
@@ -47,9 +54,10 @@ PR; this note holds the defect.
 
 ## Bounds
 
-- A foreign account cannot cause step 2: the pipe's DACL (owner +
-  `LocalSystem`) refuses its open. It must wait for a failure and win a
-  short race with a loop of creates.
+- Step 2 needs a failed `CreateNamedPipeW` for a further instance of
+  proxd's own pipe: resource exhaustion. A foreign account cannot open the
+  pipe (its DACL is owner + `LocalSystem`), so it can only wait for such a
+  failure and win a short race with a loop of creates.
 - proxd's own instances keep their gates. The door's SID gate refuses every
   client but the daemon's own user, on an instance that joined a foreign
   pipe too. What reaches the other process is outside proxd: at the door,
@@ -64,11 +72,12 @@ PR; this note holds the defect.
 
 ## Options, none chosen
 
-1. **Keep an instance through both failures.** Disconnect the failed client
-   (`DisconnectNamedPipe`) and reuse the instance, so the listener never
-   closes its last one while it runs. Needs a measurement that tokio's
-   `NamedPipeServer` connects again after `disconnect`, and a bound for an
-   instance that keeps failing.
+1. **Keep the instance in hand.** On a failed create, keep that instance
+   open (disconnect its client with `DisconnectNamedPipe` and reuse it)
+   until a create succeeds, so the listener never closes its last instance
+   while it runs. Needs a measurement that tokio's `NamedPipeServer`
+   connects again after `disconnect`, and a bound for a create that keeps
+   failing.
 2. **Re-claim, never join.** An empty slot creates with
    `FILE_FLAG_FIRST_PIPE_INSTANCE`. If that fails because the listener's own
    connections are still open, the refill joins only after

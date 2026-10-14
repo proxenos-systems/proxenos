@@ -732,12 +732,20 @@ impl Listener {
 
             // Wait for a client. A transient connect failure (e.g. a client that
             // opens then immediately closes — ERROR_NO_DATA / ERROR_PIPE_NOT_CONNECTED)
-            // must NOT propagate and wedge the listener: drop and retry; the take
-            // above self-heals the now-empty slot on the next iteration. Mirrors the
-            // resilient PID-read path below.
+            // must NOT propagate and wedge the listener: replace the instance and
+            // retry. Mirrors the resilient PID-read path below. The replacement is
+            // stood up BEFORE the failed instance drops: while `server` is open the
+            // name is this listener's, so the replacement joins this pipe, and the
+            // name is never free here for another account to create
+            // (`docs/future/0262`; a failed create still leaves the slot empty).
             if let Err(e) = server.connect().await {
                 tracing::warn!(error = %e, "named-pipe connect failed; retrying");
                 self.rejected.fetch_add(1, Ordering::Relaxed);
+                let next = create_pipe_instance(&state.name, false, state.security.as_ref())?;
+                *state
+                    .server
+                    .lock()
+                    .expect("named-pipe listener mutex poisoned") = Some(next);
                 drop(server);
                 continue;
             }
@@ -1320,6 +1328,41 @@ mod pipe_name_tests {
                 PathBuf::from("/run/user/1000/proxenos-1000-agent.sock")
             ]
         );
+    }
+}
+
+// gortyn/8.3, `docs/future/0262`'s connect half (operator ruling 2026-10-14).
+// The arm is Windows-only code, read here as text so every lane pins it.
+#[cfg(test)]
+mod accept_pipe_order_tests {
+    /// When a client's connect fails, `accept_pipe_server` stands the
+    /// replacement instance up and refills the slot BEFORE it drops the failed
+    /// instance, so the pipe's name is never free on that path.
+    #[test]
+    fn a_failed_connect_stands_the_replacement_up_before_dropping_the_instance() {
+        let source = include_str!("listener.rs");
+        let start = source
+            .find("if let Err(e) = server.connect().await {")
+            .expect("accept_pipe_server's connect-error arm");
+        let arm: Vec<&str> = source[start..]
+            .lines()
+            .map(str::trim)
+            .take_while(|line| *line != "}")
+            .filter(|line| !line.starts_with("//"))
+            .collect();
+        let at = |what: &str, found: &dyn Fn(&str) -> bool| {
+            arm.iter()
+                .position(|line| found(line))
+                .unwrap_or_else(|| panic!("the arm has no {what}: {arm:#?}"))
+        };
+        let create = at("replacement", &|line| {
+            line.contains("create_pipe_instance(")
+        });
+        let refill = at("slot refill", &|line| line.ends_with("= Some(next);"));
+        let dropped = at("drop of the failed instance", &|line| {
+            line == "drop(server);"
+        });
+        assert!(create < refill && refill < dropped, "{arm:#?}");
     }
 }
 

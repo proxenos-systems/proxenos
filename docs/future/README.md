@@ -552,7 +552,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0261: unfiled -->
 
-**[0262](./0262-a-windows-pipe-listener-can-lose-its-name-to-another-account.md)** A Windows pipe listener can lose its name to another account — Open · defect · minor. Not blocking. `proxenos_ipc`'s named-pipe listener drops the instance in hand when a client's connect fails, or when it cannot stand up the next instance. With no other connection open, that frees the pipe's name until the listener's refill, and the refill creates without `FILE_FLAG_FIRST_PIPE_INSTANCE`. A process of another account that creates the name in that gap keeps it for the rest of proxd's run, and the owner's clients reach it. This holds for the host IPC pipe and, since gortyn/8.3, for the host agent door.
+**[0262](./0262-a-windows-pipe-listener-can-lose-its-name-to-another-account.md)** A Windows pipe listener can lose its name to another account — Open · defect · minor. Not blocking. When `proxenos_ipc`'s named-pipe listener cannot stand up a pipe instance (resource exhaustion), it drops the instance in hand. With no other connection open, that frees the pipe's name until the listener's refill, and the refill creates without `FILE_FLAG_FIRST_PIPE_INSTANCE`. A process of another account that creates the name in that gap keeps it for the rest of proxd's run, and the owner's clients reach it. This holds for the host IPC pipe and, since gortyn/8.3, for the host agent door.
 
 <!-- future/0263: unfiled -->
 
