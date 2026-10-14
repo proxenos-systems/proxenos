@@ -959,6 +959,53 @@ mod tests {
         assert_eq!(swap_accounting(none.path(), boot, true), Evidence(false));
     }
 
+    /// A host presumed to account swap that later shows it does not (the
+    /// wrong-presumption host: the startup WARN saw a presumed `true`) WARNs
+    /// when that evidence is cached; a presumed answer neither caches nor
+    /// WARNs, and evidence of accounting does not WARN.
+    #[test]
+    fn evidence_of_no_swap_accounting_warns_when_it_lands() {
+        use super::super::{cached_swap_accounting, swap_accounting};
+        use std::sync::{Once, OnceLock};
+        let boot = "root=/dev/vda ro";
+        let root = tempfile::TempDir::new().unwrap();
+        let (cache, warned) = (OnceLock::new(), Once::new());
+        let probe = || swap_accounting(root.path(), boot, true);
+        assert!(cached_swap_accounting(&cache, &warned, probe));
+        assert!(!warned.is_completed(), "a presumption does not warn");
+        assert_eq!(cache.get(), None, "a presumption is not cached");
+        // The failed first create leaves its memory-enabled parent behind.
+        let proxenos = root.path().join("proxenos");
+        std::fs::create_dir(&proxenos).unwrap();
+        std::fs::write(proxenos.join("memory.max"), "max\n").unwrap();
+        assert!(!cached_swap_accounting(&cache, &warned, probe));
+        assert!(warned.is_completed(), "evidence of no accounting warns");
+        assert_eq!(cache.get(), Some(&false));
+        assert!(!cached_swap_accounting(&cache, &warned, || {
+            unreachable!("a cached answer does not probe")
+        }));
+
+        std::fs::write(proxenos.join("memory.swap.max"), "max\n").unwrap();
+        let (cache, warned) = (OnceLock::new(), Once::new());
+        assert!(cached_swap_accounting(&cache, &warned, probe));
+        assert!(
+            !warned.is_completed(),
+            "evidence of accounting does not warn"
+        );
+    }
+
+    /// The create-failure note appears only when a swap ceiling was written
+    /// and the host now shows no swap accounting.
+    #[test]
+    fn the_presumed_swap_note_names_only_a_written_swap_ceiling_proved_unaccounted() {
+        use super::super::presumed_swap_note as note;
+        assert!(note(true, false).contains("presumed"));
+        assert!(note(true, false).contains("retry"));
+        assert_eq!(note(true, true), "");
+        assert_eq!(note(false, false), "");
+        assert_eq!(note(false, true), "");
+    }
+
     #[test]
     fn host_networking_is_rejected() {
         let mut spec = fixture_spec();

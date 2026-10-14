@@ -401,7 +401,8 @@ pub(super) fn place_vmm_with_add_task(
         // `host_has_cgroup_swap_accounting`): elsewhere the write would fail
         // placement and roll the VMM back, and the ceiling caps RAM only.
         let mut memory = oci_spec::runtime::LinuxMemoryBuilder::default().limit(ceiling);
-        if super::host_has_cgroup_swap_accounting() {
+        let swap_written = super::host_has_cgroup_swap_accounting();
+        if swap_written {
             memory = memory.swap(ceiling.saturating_add(1));
         }
         let memory = memory.build().map_err(|e| format!("memory limit: {e}"))?;
@@ -416,7 +417,13 @@ pub(super) fn place_vmm_with_add_task(
                 oom_score_adj: None,
                 freezer_state: None,
             })
-            .map_err(|e| format!("apply memory ceiling: {e}"))?;
+            .map_err(|e| {
+                let note = super::presumed_swap_note(
+                    swap_written,
+                    super::host_has_cgroup_swap_accounting(),
+                );
+                format!("apply memory ceiling: {e}{note}")
+            })?;
         // Derive the fs path NOW: `add_task` returned, so the pid is
         // visibly migrated (the systemd driver polls `cgroup.procs`; the
         // v2 driver writes synchronously) and still alive.
