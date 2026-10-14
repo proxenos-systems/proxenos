@@ -20,6 +20,11 @@
     stateWord: string;
     onchange: (next: boolean) => void;
   } = $props();
+
+  // The name is the label alone; the state word is a description, so the
+  // name stays stable across toggles and the state is not read twice
+  // (aria-checked already carries on/off).
+  const stateId = $props.id();
 </script>
 
 <button
@@ -27,12 +32,14 @@
   class:on={checked}
   role="switch"
   aria-checked={checked}
+  aria-label={label}
+  aria-describedby={stateId}
   {disabled}
   onclick={() => onchange(!checked)}
 >
   <span class="track" aria-hidden="true"><span class="knob"></span></span>
   <span class="label">{label}</span>
-  <span class="state">{stateWord}</span>
+  <span class="state" id={stateId}>{stateWord}</span>
 </button>
 
 <style>
@@ -72,7 +79,9 @@
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    background: var(--bg);
+    /* Off: a muted knob, so it stays visible on the --border track in the
+       dark scheme too (--bg on --border is ~1.4:1 there). */
+    background: var(--fg-muted);
     transition: transform 120ms;
   }
 
@@ -81,6 +90,7 @@
   }
 
   .switch.on .knob {
+    background: var(--on-brand);
     transform: translateX(12px);
   }
 

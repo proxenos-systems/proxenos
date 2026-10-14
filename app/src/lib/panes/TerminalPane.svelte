@@ -184,7 +184,10 @@
   /* The terminal carries its own dark scheme regardless of app theme —
      it is a window into the sandbox, not an app surface. */
   .term-host {
-    height: calc(100vh - 150px);
+    /* 150px of pane chrome + the always-present PaneLede row, which
+       moves the content below the head down 16px (measured: the head
+       block's bottom edge 87px -> 103px at the base and this change). */
+    height: calc(100vh - 166px);
     background: var(--term-bg);
     border-radius: 0 8px 8px 8px;
     padding: 8px;

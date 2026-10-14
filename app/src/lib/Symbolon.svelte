@@ -10,5 +10,13 @@
 </script>
 
 <svg width={size} height={size} viewBox="0 0 26 26" role="img" aria-label="Proxenos">
-  <circle cx="13" cy="13" r="13" fill="var(--logo)" />
+  <circle class="logo" cx="13" cy="13" r="13" />
 </svg>
+
+<style>
+  /* A CSS property, not the fill presentation attribute: var() is not
+     reliably resolved inside presentation attributes. */
+  .logo {
+    fill: var(--logo);
+  }
+</style>

@@ -408,20 +408,25 @@
               bind:value={apiKey}
             />
           </label>
-          <label>
+          <!-- A div, not a <label>: see the Routing alias editor's Target
+               kind (the (i) must not join the input's name). -->
+          <div class="field">
             <span>
-              Models <span class="muted">(comma-separated prefixes)</span><Info
+              <span id="hosted-models-label"
+                >Models <span class="muted">(comma-separated prefixes)</span></span
+              ><Info
                 text="Only models matching a prefix become pools. Recommended for OpenRouter — its catalog is huge. Leave blank for all."
               />
             </span>
             <input
               class="mono"
+              aria-labelledby="hosted-models-label"
               placeholder={provider === "anthropic"
                 ? "claude-haiku-4-5"
                 : "anthropic/, openai/"}
               bind:value={modelFilter}
             />
-          </label>
+          </div>
         </div>
 
         {#if oatRefused}
@@ -642,7 +647,8 @@
     margin-bottom: 12px;
   }
 
-  .hosted-form label {
+  .hosted-form label,
+  .hosted-form .field {
     display: flex;
     flex-direction: column;
     gap: 4px;

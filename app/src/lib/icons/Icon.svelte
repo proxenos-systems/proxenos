@@ -59,40 +59,24 @@
   }: { name: IconName; label?: string; size?: number } = $props();
 </script>
 
-{#if label}
-  <svg
-    class="icon"
-    width={size}
-    height={size}
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.5"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    role="img"
-    aria-label={label}
-  >
-    <title>{label}</title>
-    {#each PATHS[name] as d (d)}<path {d} />{/each}
-  </svg>
-{:else}
-  <svg
-    class="icon"
-    width={size}
-    height={size}
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    stroke-width="1.5"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-    focusable="false"
-  >
-    {#each PATHS[name] as d (d)}<path {d} />{/each}
-  </svg>
-{/if}
+<svg
+  class="icon"
+  width={size}
+  height={size}
+  viewBox="0 0 16 16"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="1.5"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  role={label ? "img" : undefined}
+  aria-label={label}
+  aria-hidden={label ? undefined : "true"}
+  focusable="false"
+>
+  {#if label}<title>{label}</title>{/if}
+  {#each PATHS[name] as d (d)}<path {d} />{/each}
+</svg>
 
 <style>
   .icon {

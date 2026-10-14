@@ -92,9 +92,9 @@
       const session = daemon.status.session_id;
       [aliases, pools] = await Promise.all([routeAliasesList(), poolsList()]);
       poolsSession = session;
-      // A run that landed before this catalog read has no snapshot to
-      // compare with: re-explain once, now that one exists.
-      if (outcome !== null && runCatalog === null) void runDryRun();
+      // A run that landed (or is still in flight) without a snapshot has
+      // nothing to compare with: re-explain once, now that one exists.
+      if (running || (outcome !== null && runCatalog === null)) void runDryRun();
       await probeDaemonDefault();
     } catch (e) {
       error = describeError(e);
@@ -125,7 +125,11 @@
 
   async function runDryRun() {
     if (!target.trim()) {
+      // Supersede any in-flight run, or it would land over the cleared form.
+      ++runSeq;
+      running = false;
       outcome = null;
+      runCatalog = null;
       return;
     }
     running = true;
@@ -242,9 +246,13 @@
     return `${a.target_kind}: ${a.target_value}`;
   }
 
+  const runModelByPoolId = $derived.by(
+    () => new Map((runCatalog ?? []).map((p: PoolView) => [p.id, p.model_variant_id])),
+  );
+
   function poolName(id: string): string {
     return (
-      runCatalog?.find((p) => p.id === id)?.model_variant_id ??
+      runModelByPoolId.get(id) ??
       modelByPoolId.get(id) ??
       id.slice(0, 8)
     );
@@ -581,9 +589,12 @@
           placeholder="e.g. team/coder"
         />
       </label>
-      <label>
+      <!-- A div, not a <label>: a focusable (i) inside a label would join
+           the select's accessible name and a click on it would focus the
+           select. The select is named by the text span alone. -->
+      <div class="field">
         <span>
-          Target kind<Info
+          <span id="alias-kind-label">Target kind</span><Info
             text={editing.target_kind === "class"
               ? `A floor: ${editing.target_value || "mid"} admits that class or better. Unclassified models never qualify for a class target.`
               : editing.target_kind === "model"
@@ -592,6 +603,7 @@
           />
         </span>
         <select
+          aria-labelledby="alias-kind-label"
           value={editing.target_kind}
           onchange={(e) => onKindChange(e.currentTarget.value)}
         >
@@ -599,7 +611,7 @@
           <option value="model">model</option>
           <option value="any">any (policy only)</option>
         </select>
-      </label>
+      </div>
       {#if editing.target_kind === "class"}
         <label>
           Class
@@ -891,7 +903,8 @@
     gap: 10px;
   }
 
-  .fields label {
+  .fields label,
+  .fields .field {
     display: flex;
     flex-direction: column;
     gap: 3px;
