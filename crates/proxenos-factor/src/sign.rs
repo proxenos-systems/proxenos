@@ -180,7 +180,17 @@ fn key_and_pin_once(
         // applet's answer) says nothing about the key.
         _ => return Err(unexpected),
     }
-    let key = apdu::parse_key_metadata(&key.data).ok_or(unexpected)?;
+    let Some(key) = apdu::parse_key_metadata(&key.data) else {
+        // A key of another algorithm now holds 9c (GET METADATA answered,
+        // with no P-256 point): the enrolled key is gone (#644's delta
+        // review). Anything unreadable says nothing about the key.
+        return Err(match apdu::metadata_algorithm(&key.data) {
+            Some(algorithm) if algorithm != apdu::ALG_ECCP256 => {
+                Attempt::Answered(Failure::KeyInvalidated)
+            }
+            _ => unexpected,
+        });
+    };
     if key.public_key != *enrolled {
         return Err(Attempt::Answered(Failure::KeyInvalidated));
     }
@@ -238,8 +248,14 @@ fn answer(
     drop(pin);
     let digest: [u8; 32] = Sha256::digest(&request).into();
     // No `Touch`: proxd's deadline ends this ask, so `Untouched` never
-    // comes back.
-    let signed = card.transaction(|tx| sign(tx, verify, &digest, &now, None));
+    // comes back. The VERIFY is held until a transaction begins (a reset
+    // during the prompt is reconnected once): ONE VERIFY, sent at most once,
+    // zeroized either way.
+    let mut verify = Some(verify);
+    let signed = card::transaction_after_prompt(card, |tx| {
+        let verify = verify.take().expect("the transaction runs once");
+        sign(tx, verify, &digest, &now, None)
+    });
     match signed {
         Ok(Ok(answer)) => answer,
         Ok(Err(Untouched)) => Answer::Failed(Failure::HelperUnavailable),

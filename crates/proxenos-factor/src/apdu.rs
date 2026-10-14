@@ -25,7 +25,7 @@ pub(crate) const SLOT_PIN: u8 = 0x80;
 pub(crate) const SLOT_9C: u8 = proxenos_piv_attestation::SLOT_9C;
 
 /// GENERAL AUTHENTICATE's algorithm reference for ECC P-256.
-const ALG_ECCP256: u8 = 0x11;
+pub(crate) const ALG_ECCP256: u8 = 0x11;
 
 /// `9000`: success.
 pub(crate) const SW_OK: u16 = 0x9000;
@@ -134,6 +134,17 @@ pub(crate) struct KeyMetadata {
 /// A P-256 key slot's GET METADATA, or `None` unless every field is present,
 /// once, and well-formed — a slot holding another algorithm has no 65-byte
 /// point and is `None` too.
+/// GET METADATA's algorithm (tag `01`), whatever the rest of the answer
+/// holds — what tells a slot holding another key type from an unreadable
+/// answer.
+pub(crate) fn metadata_algorithm(data: &[u8]) -> Option<u8> {
+    Tlvs(data).find_map(|item| match item {
+        Some((0x01, value)) => Some(single(value)),
+        Some(_) => None,
+        None => Some(None),
+    })?
+}
+
 pub(crate) fn parse_key_metadata(data: &[u8]) -> Option<KeyMetadata> {
     let (mut algorithm, mut policy, mut origin, mut public_key) = (None, None, None, None);
     for item in Tlvs(data) {
@@ -188,18 +199,7 @@ pub(crate) fn parse_signature(data: &[u8]) -> Option<&[u8]> {
 
 /// The certificate inside GET DATA's `53 { 70 <der> 71 <info> … }`.
 pub(crate) fn parse_certificate_object(data: &[u8]) -> Option<&[u8]> {
-    let mut outer = Tlvs(data);
-    let (0x53, object) = outer.next()?? else {
-        return None;
-    };
-    if outer.next().is_some() {
-        return None;
-    }
-    Tlvs(object).find_map(|item| match item {
-        Some((0x70, der)) => Some(Some(der)),
-        Some(_) => None,
-        None => Some(None),
-    })?
+    only_child(data, 0x53, 0x70)
 }
 
 /// `data` is exactly one `outer` TLV; return its first `inner` child.

@@ -293,6 +293,10 @@ impl Card for SigningCard {
     fn transaction<R>(&mut self, f: impl FnOnce(&mut dyn Transmit) -> R) -> Result<R, CardError> {
         Ok(f(self))
     }
+
+    fn reconnect(&mut self) -> Result<(), CardError> {
+        Ok(())
+    }
 }
 
 struct Proved {

@@ -382,14 +382,19 @@ fn prove(
             TOUCH_DEADLINE.as_secs()
         ));
     };
-    let touch = Touch {
+    let mut touch = Some(Touch {
         within: TOUCH_DEADLINE,
         prompt: &mut prompt,
-    };
-    let answer = card
-        .transaction(|tx| crate::sign::sign(tx, verify, &digest, &now, Some(touch)))
-        .map_err(card_refused)?
-        .map_err(|Untouched| Refused::NoTouch)?;
+    });
+    // Held until a transaction begins (sign's `answer` does the same: a
+    // reset during the prompt is reconnected once).
+    let mut verify = Some(verify);
+    let answer = card::transaction_after_prompt(card, |tx| {
+        let verify = verify.take().expect("the transaction runs once");
+        crate::sign::sign(tx, verify, &digest, &now, touch.take())
+    })
+    .map_err(card_refused)?
+    .map_err(|Untouched| Refused::NoTouch)?;
     let rs = match answer {
         Answer::Signed(rs) => rs,
         Answer::Failed(Failure::PinWrong) => return Err(Refused::PinWrong),

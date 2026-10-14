@@ -310,8 +310,11 @@ Atomic Fedora variants don't expose `dnf` on the host filesystem. Use Homebrew a
 `pkg-config` at the brew prefix:
 
 ```sh
-brew install protobuf z3 libseccomp dbus pcsc-lite
+brew install protobuf z3 libseccomp dbus
 export PKG_CONFIG_PATH=/home/linuxbrew/.linuxbrew/lib/pkgconfig:/home/linuxbrew/.linuxbrew/share/pkgconfig:/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig
+# proxenos-factor links the image's own libpcsclite.so.1 — the one its pcscd
+# speaks — never a brew copy:
+export PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'
 cargo build --workspace
 ```
 

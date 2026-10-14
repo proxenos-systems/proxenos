@@ -126,9 +126,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        // As the Mac helper answers it (`failed usage`, exit 64 —
+        // EX_USAGE): one line on stdout for a caller speaking the protocol,
+        // the usage on stderr for a person (#644's delta review).
         None => {
+            println!("failed usage");
             eprintln!("{USAGE}");
-            ExitCode::from(2)
+            ExitCode::from(64)
         }
     }
 }
