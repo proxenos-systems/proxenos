@@ -4055,13 +4055,14 @@ async fn an_upstream_failure_crosses_typed_and_never_as_a_relayed_byte() {
     );
 }
 
-/// P4-28's Windows refusal is only as good as the platform `main` tells it.
-/// `serve_agent_refuses_startup_without_an_upstream_and_on_windows` drives both
-/// arms on every lane, but it takes `on_windows` as a parameter; hand the call
-/// a constant `false` and every Unix test stays green, while on Windows — where
-/// the tenant does not exist — the key would be accepted and silently do
-/// nothing. Nothing on the Windows lane starts proxd with the key set, so this
-/// scrape is the pin (the forward seat's twin is P4-48's).
+/// The serve_agent refusal takes the platform as a parameter, and is only as
+/// good as the platform `main` tells it. Until gortyn/8.2 that parameter
+/// decided P4-28's Windows refusal (a constant `false` would have accepted the
+/// key on a Windows seat where the tenant did not exist). Since 8.2's table
+/// flip no arm reads it — `serve_agent_refuses_startup_without_an_upstream_on_both_platforms`
+/// pins acceptance on both — but the plumbing is kept true, so a platform arm
+/// that ever returns sees the real platform instead of a constant (the
+/// forward seat's twin, which still reads it, is P4-48's).
 #[test]
 fn main_tells_the_serve_agent_refusal_the_real_platform() {
     let main = crate::main_rs_code();

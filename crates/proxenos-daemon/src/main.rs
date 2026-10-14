@@ -155,9 +155,9 @@ async fn main() -> anyhow::Result<()> {
     config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
 
     // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_agent` names
-    // a SECOND prerequisite (a resolvable upstream agent) and a platform the
-    // tenant does not exist on, and both refuse here — before the store opens,
-    // and before anything can bind an ALPN this seat could not serve.
+    // a SECOND prerequisite (a resolvable upstream agent), refused here —
+    // before the store opens, and before anything can bind an ALPN this seat
+    // could not serve. Windows refused too until gortyn/8.2 (P8-12).
     config::refuse_serve_agent_if_unsatisfiable(
         &mesh_file,
         launch.ssh_agent_socket.as_deref(),
