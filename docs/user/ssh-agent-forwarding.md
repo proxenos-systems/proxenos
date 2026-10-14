@@ -129,12 +129,14 @@ rewritten.
 Restart proxd. It refuses to start, naming the key and where the value came
 from, when:
 
-- the platform is Windows (the door is Unix-only);
 - the value is not a canonical device uuid;
 - there is no `[mesh]` table;
 - the value names **this** seat;
-- the runtime directory is not a real directory, owned by this user, at mode
-  0700 — which is what you get with neither `XDG_RUNTIME_DIR` nor `TMPDIR` set
+- (Windows) the door's pipe name — the `-agent` twin of proxd's own pipe — is
+  already held by another process: a second proxd (perhaps another user's) or
+  something squatting the name;
+- (Unix) the runtime directory is not a real directory, owned by this user, at
+  mode 0700 — which is what you get with neither `XDG_RUNTIME_DIR` nor `TMPDIR` set
   (a systemd system unit, `sudo`, `cron`), because the path then falls back to
   `/tmp`. The refusal names the remedy;
 - the runtime directory is at or under `--state-dir`. Point `XDG_RUNTIME_DIR`
@@ -224,7 +226,8 @@ which way the `IdentityAgent` line flipped, in both directions.
 
 `enable` refuses, before it touches `~/.ssh`, when:
 
-- this is Windows;
+- (Windows) the door's pipe does not exist — checked by listing the pipe
+  namespace, never by opening the pipe;
 - it cannot read `<state_dir>/socket-path` (proxd is not running with that
   state dir);
 - the door's socket does not exist at the derived path;
@@ -394,13 +397,13 @@ the key, this is the first thing to check.
 |---|---|---|
 | `ssh-add -l`: `error fetching identities: agent refused operation` | The identities request failed; the message does not say why. | Check R's refusal reason and K's audit if reached. Arm the pair if R reports it unarmed; otherwise address the reported forwarding, policy, or upstream failure. |
 | `ssh-add -l`: `The agent has no identities.` | A successful reply listed zero keys. | Check whether K's upstream has usable keys, then its `ssh-signing` coverage for R and any prompt-only withholding. |
-| proxd will not start, naming `ssh_agent_forward_seat` | Windows, a non-canonical uuid, no `[mesh]` table, the seat is this seat, or the runtime directory is not a private directory this user owns. | The refusal names which one, where the value came from, and the remedy. |
+| proxd will not start, naming `ssh_agent_forward_seat` | A non-canonical uuid, no `[mesh]` table, the seat is this seat, the runtime directory is not a private directory this user owns (Unix), or the door's pipe name is already held (Windows). | The refusal names which one, where the value came from, and the remedy. |
 | proxd will not start, naming a runtime directory at or under `--state-dir` | The configured door would be exposed by a state-directory bind. | Set `XDG_RUNTIME_DIR` to a private directory outside `--state-dir`. |
 | proxd will not start, naming an unknown key in `[mesh]` | The TOML trap: `ssh_agent_forward_seat` was written after a table header. | Move it above every `[…]` table. |
 | `enable`: `the host agent door's socket … does not exist` | No socket was found by the path check; a missing, inaccessible, or non-socket entry can produce this message. | Check the daemon's startup result and published IPC path, then inspect the derived door path. |
 | `enable`: `… is not a private directory of this user` / `… exactly 600` | The path currently fails the owner, type, or permission checks; this does not establish who created it. | Check the daemon's startup result. Use a private `0700` runtime directory outside state with protected ancestors, and the daemon's own `0600` door socket. |
 | `enable`: cannot read `<state_dir>/socket-path` | The selected state directory has no readable IPC path record. | Check the selected `--state-dir`, its file permissions, and whether proxd started successfully. |
-| `enable` on Windows: `--identity-agent is not supported on Windows` | There is no door on Windows. | Re-run `enable` without the flag. |
+| `enable` on Windows: `the host agent door's pipe … does not exist` | proxd is not running with `ssh_agent_forward_seat` set, or `--pipe` names a different daemon's pipe. | Check proxd's startup line (`the host agent door is OPEN … pipe=…`); a seat started by a logon task is down until you sign in. |
 | ssh to a `.mesh` host: `Permission denied (publickey)` | T does not accept any key K offered, or the key you expected is withheld. | Compare `ssh-add -l` through the door with T's `authorized_keys`. |
 | Your own keys stop working for `.mesh` hosts | A live `IdentityAgent` line is in effect — this is what it does. | `proxenos-ssh enable --force` to remove the line, or use a non-`.mesh` name. |
 | No keys at all are offered to `.mesh` hosts, and `ssh -G <host>.mesh` shows an `identityagent` path with nothing at it | The door moved: the line is frozen at `enable` time, and proxd's runtime directory changed between starts (a login session one boot, a system unit the next). ssh does NOT fall back to your own agent (measured). | Compare that path with proxd's current door, then `proxenos-ssh enable --force --identity-agent`. `docs/future/0129` tracks making this say so by itself. |
@@ -411,10 +414,38 @@ own and never reads its own seat's posture.
 
 ## Windows
 
-There is no host agent door on Windows. `ssh_agent_forward_seat` refuses
-daemon startup, and `proxenos-ssh enable --identity-agent` refuses without
-touching `~/.ssh`. Nothing else about `enable`, the fleet-SSH bridge, or a
-Windows seat's own keys changes.
+Since gortyn/8.3 the host agent door exists on Windows too. It is a named
+pipe, the `-agent` twin of proxd's own pipe — `\\.\pipe\proxenos-agent` for the
+default `\\.\pipe\proxenos` — bound with that pipe's access list: your account
+and `LocalSystem`. The door then admits only processes of YOUR account;
+`LocalSystem` is refused at the door even though the access list lets it
+open the pipe.
+
+Pipe names are machine-wide, so the session is not a boundary: a process of
+your account reaches the door from any session, an SSH login included.
+Another account's open fails with `ERROR_ACCESS_DENIED`; `ERROR_FILE_NOT_FOUND`
+only means the door is not there.
+
+`proxenos-ssh enable --identity-agent` writes
+
+    IdentityAgent "//./pipe/proxenos-agent"
+
+with forward slashes, because Windows OpenSSH 9.5p2 folds `\\` to `\` even
+inside quotes: the pipe's own `\\.\pipe\…` spelling reaches a path on the
+current drive and no agent (measured). It checks that the pipe exists by
+listing the pipe namespace. It never opens it, since an open would be a
+request on your behalf. Without a handle there is no owner to read, so the
+check proves only that a pipe of that name exists. proxd's own bind refuses
+a name another process holds, so a squatter can hold it only while proxd is
+down.
+
+To use the door from PowerShell without `enable`:
+
+    $env:SSH_AUTH_SOCK = '\\.\pipe\proxenos-agent'; ssh-add -l
+
+A proxd started from an SSH session is not a supported seat: the OpenSSH
+agent will not sign for a network logon (measured at gortyn/8.1). The HCS
+sandbox tier still has no agent door.
 
 ## See also
 
