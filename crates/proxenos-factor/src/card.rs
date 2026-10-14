@@ -9,7 +9,18 @@
 //! **Serial pinning (§7.0).** [`open_pinned`] is the ONLY way to a card the
 //! helper will VERIFY or sign on: each reader is connected SHARED, SELECTs PIV
 //! and answers GET SERIAL; a reader whose serial differs is dropped at once
-//! (left as found, never reset) and is sent nothing else.
+//! and is sent nothing else — never a VERIFY, never a reset.
+//!
+//! **No transaction before `ready`.** pcsc-lite's `SCardBeginTransaction`
+//! WAITS, with no timeout, while another client holds one; a plain command
+//! to such a card answers `SHARING_VIOLATION` at once instead. So the scan
+//! and readiness steps 5–6 use plain commands — a held card reads
+//! `token_busy` in milliseconds and the scan moves on — and only the VERIFY +
+//! GENERAL AUTHENTICATE pair, after `ready`, runs inside one (#643's review
+//! pre-check, the operator's ruling 2026-10-14). Its selected applet IS changed to PIV by that SELECT (the
+//! 7.0 ruling Q-B: a non-matching key gets SELECT PIV + GET SERIAL only); a
+//! client that holds the card exclusively (scdaemon) is never reached at
+//! all — its connect fails `token_busy`-side first.
 
 use std::ffi::{CStr, CString};
 
@@ -114,10 +125,10 @@ pub(crate) enum OpenFailure {
 }
 
 /// The reader holding `serial`, connected SHARED with PIV selected. A reader
-/// whose card has no PIV application (SELECT not `9000`) or no serial is
-/// skipped; one that is held or errors mid-identification counts as busy (a
-/// service that drops away is `smartcard_unavailable`, as at connect), so
-/// a held enrolled token reads `token_busy`, never `token_absent`.
+/// whose card has no PIV application (SELECT not `9000`), no serial, or an
+/// unreadable answer is skipped; one that is held or errors mid-identification
+/// counts as busy (a service that drops away is `smartcard_unavailable`, as at
+/// connect), so a held enrolled token reads `token_busy`, never `token_absent`.
 pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Card, OpenFailure> {
     let readers = cards.readers().map_err(|_| OpenFailure::Unavailable)?;
     let mut busy = false;
@@ -136,11 +147,15 @@ pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Car
         };
         match identify(&mut card) {
             Ok(Some(found)) if found == serial => return Ok(card),
-            Ok(_) | Err(CardError::Removed) => {}
+            // Not ours, or nothing this module can read (a card that answers
+            // with no status word): skipped, never `token_busy`.
+            Ok(_) | Err(CardError::Removed | CardError::Malformed) => {}
             Err(CardError::Unavailable) => return Err(OpenFailure::Unavailable),
-            Err(_) => busy = true,
+            // Held, reset mid-identification, or another PC/SC fault: it may
+            // be the enrolled token, held by someone else.
+            Err(CardError::Busy | CardError::Reset | CardError::Other) => busy = true,
         }
-        // Dropped here: left as found, never reset.
+        // Dropped here: disconnected LeaveCard, never reset.
     }
     Err(if busy {
         OpenFailure::Busy
@@ -150,16 +165,26 @@ pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Car
 }
 
 /// SELECT PIV + GET SERIAL: the token's serial, or `None` when the card has
-/// no PIV application or no readable serial.
+/// no PIV application or no readable serial. On a shared connection another
+/// client (scdaemon selecting OpenPGP) can land between the two, so a SELECT
+/// that answers but a serial that does not is asked once more before the
+/// card counts as serial-less — bounded, and never a wait (#643's review).
 fn identify<T: Transmit + ?Sized>(card: &mut T) -> Result<Option<u32>, CardError> {
-    if !exchange(card, &apdu::select())?.ok() {
-        return Ok(None);
+    for _ in 0..2 {
+        if !exchange(card, &apdu::select())?.ok() {
+            return Ok(None);
+        }
+        let serial = exchange(card, &apdu::get_serial())?;
+        if let Some(serial) = serial
+            .ok()
+            .then(|| apdu::parse_serial(&serial.data))
+            .flatten()
+        {
+            return Ok(Some(serial));
+        }
     }
-    let serial = exchange(card, &apdu::get_serial())?;
-    Ok(serial
-        .ok()
-        .then(|| apdu::parse_serial(&serial.data))
-        .flatten())
+    // A PIV card with no serial (not a YubiKey): skipped, never busy.
+    Ok(None)
 }
 
 /// PC/SC through `pcsc` (pcsc-lite's `libpcsclite.so.1` and pcscd). No

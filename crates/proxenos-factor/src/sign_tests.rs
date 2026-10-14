@@ -41,6 +41,13 @@ impl Rig {
         let dir = tempfile::tempdir().unwrap();
         let factor_file = dir.path().join("yubikey_piv-39070350-9c.json");
         std::fs::write(&factor_file, json).unwrap();
+        // The daemon's mode, as `enroll` writes it.
+        #[cfg(unix)]
+        std::fs::set_permissions(
+            &factor_file,
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )
+        .unwrap();
         Self {
             _dir: dir,
             factor_file,
@@ -137,8 +144,9 @@ fn the_g1_vector_signs_end_to_end() {
         ]
     );
     // The prompt text is the sheet line; one VERIFY of the entered PIN.
-    // Two transactions, each opening with SELECT PIV (the card is shared):
-    // readiness 5–6, then SELECT + VERIFY + GA.
+    // Each phase re-selects PIV (the card is shared). Only SELECT + VERIFY +
+    // GA run in a transaction: before `ready` a transaction's begin would
+    // wait, with no timeout, behind another client's (#643's review).
     assert_eq!(desktop.asked.as_deref(), Some(SHEET));
     let sent = sent.borrow();
     assert_eq!(
@@ -146,12 +154,10 @@ fn the_g1_vector_signs_end_to_end() {
         vec![0xa4, 0xf8, 0xa4, 0xf7, 0xf7, 0xa4, 0x20, 0x87]
     );
     assert_eq!(sent.commands[6].0, verify_with(PIN));
-    assert_eq!(sent.transactions, 2);
-    let in_transaction: Vec<bool> = sent.commands.iter().map(|(_, t)| *t).collect();
-    assert_eq!(
-        in_transaction,
-        [false, false, true, true, true, true, true, true]
-    );
+    assert_eq!(sent.transactions, 1);
+    let in_transaction: Vec<Option<usize>> = sent.commands.iter().map(|(_, t)| *t).collect();
+    let (out, one) = (None, Some(1));
+    assert_eq!(in_transaction, [out, out, out, out, out, one, one, one]);
     assert_eq!(hex(&Sha256::digest(unhex(G1_REQUEST).unwrap())), G1_DIGEST);
 }
 
@@ -437,6 +443,57 @@ fn an_unreadable_factor_file_refuses_before_the_service_is_touched() {
     }
 }
 
+/// #643 review (operator ruling 2026-10-14): the helper opens the factor file
+/// as the daemon does — a link, a group- or world-readable file, a directory,
+/// a FIFO and a file over the daemon's 16 KiB are each refused before the
+/// service is touched.
+#[cfg(unix)]
+#[test]
+fn the_factor_file_is_opened_as_the_daemon_opens_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let refused = |rig: &Rig| {
+        rig.run(
+            || panic!("the service is never reached"),
+            &mut FakeDesktop::entering(PIN),
+            "",
+        )
+    };
+    let expected = ["proxenos-approval/1", "failed helper_unavailable"];
+
+    let rig = Rig::new();
+    std::fs::set_permissions(&rig.factor_file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    assert_eq!(refused(&rig), expected, "group-readable");
+
+    let rig = Rig::new();
+    let target = rig.factor_file.with_extension("real");
+    std::fs::rename(&rig.factor_file, &target).unwrap();
+    std::os::unix::fs::symlink(&target, &rig.factor_file).unwrap();
+    assert_eq!(refused(&rig), expected, "a link");
+
+    let rig = Rig::new();
+    std::fs::remove_file(&rig.factor_file).unwrap();
+    std::fs::create_dir(&rig.factor_file).unwrap();
+    assert_eq!(refused(&rig), expected, "a directory");
+
+    let rig = Rig::new();
+    std::fs::remove_file(&rig.factor_file).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&rig.factor_file)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    assert_eq!(refused(&rig), expected, "a FIFO, without hanging");
+
+    let padded = factor_json(39_070_350, PUBLIC_KEY).replacen(
+        '{',
+        &format!("{{{}", " ".repeat(16 * 1024)),
+        1,
+    );
+    let rig = Rig::with_file(&padded);
+    assert_eq!(refused(&rig), expected, "over 16 KiB");
+}
+
 /// Steps 7 and 8 are the desktop's: their failure is written before `ready`,
 /// stdin is never read, and the token is sent nothing past step 6.
 #[test]
@@ -539,6 +596,22 @@ fn after_ready_each_end_is_one_line_and_no_pin_is_sent_without_an_entry() {
             &stdin()
         ),
         ("failed helper_unavailable".into(), vec![0xa4, 0x20, 0x87])
+    );
+}
+
+/// The one transaction (SELECT + VERIFY + GA, after `ready`) failing to
+/// begin is the card's failure — `token_busy` when another client holds the
+/// card — and no VERIFY is sent outside it.
+#[test]
+fn a_transaction_that_cannot_begin_sends_no_verify() {
+    let rig = Rig::new();
+    let (mut card, sent) = rig.card(ready_steps());
+    card.fail_transactions(CardError::Busy);
+    let lines = rig.run(ok(card), &mut FakeDesktop::entering(PIN), &stdin());
+    assert_eq!(lines[1..], ["ready", "failed token_busy"]);
+    assert_eq!(
+        sent.borrow().instructions(),
+        vec![0xa4, 0xf8, 0xa4, 0xf7, 0xf7]
     );
 }
 

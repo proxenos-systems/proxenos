@@ -27,6 +27,10 @@ serde.workspace = true
 serde_json.workspace = true
 time.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# The factor file is opened as the daemon opens it: O_NOFOLLOW, the euid.
+rustix.workspace = true
+
 [target.'cfg(target_os = "linux")'.dependencies]
 pcsc.workspace = true
 

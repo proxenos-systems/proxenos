@@ -93,6 +93,53 @@ fn only_the_enrolled_serial_is_opened_and_a_foreign_token_gets_select_and_serial
     assert_eq!(foreign_sent.borrow().instructions(), vec![0xa4, 0xf8]);
 }
 
+/// #643's review: on a shared connection another client can switch the
+/// applet between SELECT and GET SERIAL. A serial that does not answer after
+/// a SELECT that did is asked once more — no transaction (its begin would
+/// wait behind another client's), and never more than once.
+#[test]
+fn a_lost_serial_is_asked_once_more_then_the_card_is_skipped() {
+    let clock = Clock::new();
+    let lost = || Step::sw(&apdu::get_serial(), "6d00", Duration::ZERO);
+
+    let (raced, sent) = ReplayCard::new(
+        vec![
+            recorded_one("select_piv"),
+            lost(),
+            recorded_one("select_piv"),
+            recorded_one("get_serial_39070350"),
+        ],
+        &clock,
+    );
+    let mut cards = ReplayCards {
+        readers: Ok(vec![(c"a".to_owned(), Ok(raced))]),
+    };
+    assert!(
+        open_pinned(&mut cards, 39_070_350).is_ok(),
+        "found on the retry"
+    );
+    assert_eq!(sent.borrow().transactions, 0, "no transaction before ready");
+
+    // A PIV card with no serial at all (not a YubiKey): two tries, skipped.
+    let (serialless, sent) = ReplayCard::new(
+        vec![
+            recorded_one("select_piv"),
+            lost(),
+            recorded_one("select_piv"),
+            lost(),
+        ],
+        &clock,
+    );
+    let mut cards = ReplayCards {
+        readers: Ok(vec![(c"a".to_owned(), Ok(serialless))]),
+    };
+    assert_eq!(
+        open_pinned(&mut cards, 39_070_350).err(),
+        Some(OpenFailure::Absent)
+    );
+    assert_eq!(sent.borrow().instructions(), vec![0xa4, 0xf8, 0xa4, 0xf8]);
+}
+
 #[test]
 fn readiness_steps_one_to_three_map_in_order() {
     let clock = Clock::new();
@@ -136,7 +183,8 @@ fn readiness_steps_one_to_three_map_in_order() {
         Err(OpenFailure::Absent)
     );
     assert_eq!(sent.borrow().instructions(), vec![0xa4]);
-    // A transaction error mid-identification counts as busy.
+    // A PC/SC fault mid-identification counts as busy (an unreadable answer
+    // is skipped instead — below).
     let (contended, _) =
         ReplayCard::new(vec![Step::error(&apdu::select(), CardError::Other)], &clock);
     assert_eq!(
@@ -156,6 +204,16 @@ fn readiness_steps_one_to_three_map_in_order() {
     assert_eq!(
         open(Ok(vec![(c"a".to_owned(), Ok(reset))])),
         Err(OpenFailure::Busy)
+    );
+    // An answer with no status word (a broken or foreign card) is skipped:
+    // never busy, so an unplugged token still reads absent.
+    let (mute, _) = ReplayCard::new(
+        vec![Step::sw(&apdu::select(), "90", Duration::ZERO)],
+        &clock,
+    );
+    assert_eq!(
+        open(Ok(vec![(c"a".to_owned(), Ok(mute))])),
+        Err(OpenFailure::Absent)
     );
     // The service going away mid-scan is step 1, not "absent".
     assert_eq!(

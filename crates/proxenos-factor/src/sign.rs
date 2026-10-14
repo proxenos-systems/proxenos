@@ -121,11 +121,12 @@ fn ready<C: Cards>(
         OpenFailure::Busy => Failure::TokenBusy,
     })?;
 
-    // Steps 5 and 6 in ONE transaction that re-selects PIV first: the card
-    // is shared, and another client may have selected another applet since
-    // the serial was read.
-    card.transaction(|tx| key_and_pin(tx, &enrolled.public_key))
-        .map_err(card_failure_before_ready)??;
+    // Steps 5 and 6 re-select PIV first (the card is shared: another client
+    // may have selected another applet since the serial was read), as plain
+    // commands — NOT a transaction, whose begin waits without a timeout
+    // behind another client's (card.rs's module doc); a held token answers
+    // `token_busy` at once instead.
+    key_and_pin(&mut card, &enrolled.public_key)?;
 
     desktop.prompt_in_reach()?;
     Ok(card)

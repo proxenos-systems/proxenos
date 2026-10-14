@@ -99,10 +99,12 @@ impl Clock {
 }
 
 /// What a card saw: every command sent (VERIFY's PIN data included, for the
-/// test to check), and which were inside a transaction.
+/// test to check), and which transaction each was inside.
 #[derive(Debug, Default)]
 pub(crate) struct Sent {
-    pub(crate) commands: Vec<(Vec<u8>, bool)>,
+    /// Each command, with the 1-based number of the transaction it was
+    /// sent inside (`None`: outside any).
+    pub(crate) commands: Vec<(Vec<u8>, Option<usize>)>,
     pub(crate) transactions: usize,
 }
 
@@ -117,7 +119,9 @@ pub(crate) struct ReplayCard {
     steps: VecDeque<Step>,
     clock: Clock,
     sent: Rc<RefCell<Sent>>,
-    in_transaction: bool,
+    in_transaction: Option<usize>,
+    /// When set, every transaction fails to begin with this error.
+    transaction_error: Option<CardError>,
 }
 
 impl ReplayCard {
@@ -127,9 +131,15 @@ impl ReplayCard {
             steps: steps.into(),
             clock: clock.clone(),
             sent: Rc::clone(&sent),
-            in_transaction: false,
+            in_transaction: None,
+            transaction_error: None,
         };
         (card, sent)
+    }
+
+    /// Make every transaction fail to begin (another client holding one).
+    pub(crate) fn fail_transactions(&mut self, error: CardError) {
+        self.transaction_error = Some(error);
     }
 
     /// Every scripted step was consumed.
@@ -161,10 +171,17 @@ impl Transmit for ReplayCard {
 
 impl Card for ReplayCard {
     fn transaction<R>(&mut self, f: impl FnOnce(&mut dyn Transmit) -> R) -> Result<R, CardError> {
-        self.sent.borrow_mut().transactions += 1;
-        self.in_transaction = true;
+        if let Some(error) = self.transaction_error {
+            return Err(error);
+        }
+        let number = {
+            let mut sent = self.sent.borrow_mut();
+            sent.transactions += 1;
+            sent.transactions
+        };
+        self.in_transaction = Some(number);
         let result = f(self);
-        self.in_transaction = false;
+        self.in_transaction = None;
         Ok(result)
     }
 }
