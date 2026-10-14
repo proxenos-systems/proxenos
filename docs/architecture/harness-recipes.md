@@ -98,16 +98,23 @@ Being pure, the resolution is unit-tested exhaustively in
 
 `MountRealization` is computed by the CALLER, not by this crate — which is why
 `proxenos-recipes` needs no `cfg!` and every arm tests on every CI lane. The
-kernel's `launch_realization(linux, kind, role, path_supplied)` decides it **per
-role** (byzantion/9.5, ADR 0026 decision 6 as amended):
+kernel's `launch_realization(linux, windows, kind, role, path_supplied)` decides
+it **per role** (byzantion/9.5 and 9.10, ADR 0026 decision 6 as amended). Only
+the requested KIND and the host platform decide, never the backend's name:
+Windows `Native` and `NativeVm` run on the same HCS backend but take different
+rows.
 
 | platform × tier | role | path supplied | realization | vehicle |
 |---|---|---|---|---|
-| Linux × `NativeVm` | workspace | yes | `HostBind` | 9p share (byzantion/9.3) |
-| Linux × `NativeVm` | workspace | no | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
-| Linux × `NativeVm` | harness | either | `GuestTmpfs` | guest tmpfs (a supplied path is refused) |
-| Linux × `Native` | any | required | `HostBind` | OCI bind mount |
-| macOS × any | any | required | `HostBind` | virtio-fs share |
+| Linux or Windows × `NativeVm` | workspace | yes | `HostBind` | 9p share (Firecracker, byzantion/9.3) / vp9fs share (HCS, 9.7) |
+| Linux or Windows × `NativeVm` | workspace | no | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
+| Linux or Windows × `NativeVm` | harness | either | `GuestTmpfs` | guest tmpfs (a supplied path is refused) |
+| Linux × `Native` | workspace | required | `HostBind` | OCI bind mount |
+| Linux × `Native` | harness | optional | `HostBind` | OCI bind mount; omitted ⇒ the managed harness folder |
+| macOS × any | workspace | required | `HostBind` | virtio-fs share |
+| macOS × any | harness | optional | `HostBind` | virtio-fs share; omitted ⇒ the managed harness folder |
+| Windows × `Native` | workspace | required | `HostBind` | vp9fs share |
+| Windows × `Native` | harness | optional | `HostBind` | vp9fs share; omitted ⇒ the managed harness folder |
 
 So a seeded VM-floor recipe launches with zero configuration *and* accepts a
 real host workspace when one is offered — the same recipe, two shapes, chosen at
@@ -141,8 +148,55 @@ ADR 0027 residual — with the per-thread landlock remaining the sole boundary
 for every operation the server performs. `future/0049` §1 records the decision;
 §2 (the 9p performance ceiling) is the remaining open item on this tier.
 
-Off-tier the supply is all-or-nothing: every declared role needs its path, which
-keeps "I forgot the second folder" from silently becoming a half-scratch sandbox.
+Off the VM floor the **workspace** stays required: a forgotten folder must not
+silently become a scratch workspace whose files vanish with the sandbox.
+
+### The managed harness folder
+
+Off the VM floor the **harness** path is optional (release-readiness
+`future/0141` B-lite, 2026-10-13; ADR 0026 decision 6 as amended). An omitted
+path realizes as the recipe's managed harness folder:
+
+- **Where:** `<collection>/<recipe name>/harness`. The collection is
+  `~/.proxenos/recipes` on Linux and macOS, and `%LOCALAPPDATA%\proxenos-recipes`
+  on Windows (an unset `LOCALAPPDATA` refuses; the roaming profile is never
+  used). The `recipes/` level keeps the folders out of `~/.proxenos` itself,
+  which selfhost shares.
+- **Keyed by NAME,** never id: ids change on every app save (`future/0142`). The
+  name must pass one guard (`proxenos_recipes::harness_folder::segment`):
+  `[A-Za-z0-9._-]`, not `.` or `..`, no Windows device basename with or without
+  an extension, no trailing period, at most 255 bytes. A refused name, a
+  case sibling of any registered recipe (disabled ones included) or of a kept
+  folder, and a collection overlapping the daemon's actual state or runtime
+  directory are all refused before any capability is minted. Each refusal
+  names the way out: an explicit `--harness`.
+- **Kept:** created on first launch (`0700` on Unix; on Windows it inherits
+  `%LOCALAPPDATA%`'s per-user ACL), adopted by every later launch, and kept when
+  the recipe is removed. A recipe registered later with the same name reuses
+  it. This is what lets a subscription login (`claude /login`) and the
+  installed CLI persist between launches.
+- **No-follow:** each of the three levels must be a real directory owned by
+  the daemon's user (Unix). A link, or on Windows a junction or other
+  name-surrogate reparse point, is refused, never followed. proxd never reads,
+  parses, executes or recursively changes what the harness writes.
+- **One sandbox per folder, per daemon.** A second launch is refused, naming
+  the holder, while this daemon has a launch in flight on the folder or a
+  sandbox on it whose row is not terminated. A sandbox whose setup command
+  failed keeps running, so it keeps the folder: destroy it before relaunching.
+  Not covered, by the operator's ruling (`future/0250`): a second daemon on
+  the same account, sandboxes surviving a daemon restart, and a backend that
+  fails after starting its sandbox.
+- **Overrides:** an explicit `--harness` outside the collection is today's
+  override, with no coordination. A path inside the collection must be that
+  recipe's own folder (the T4 app's explicit conventional path is exactly
+  that, so it gets the same rule); any other inside path is refused.
+- **Network homes:** a collection on a detected network filesystem (NFS, SMB,
+  …; a UNC share on Windows) logs a WARN and proceeds. The one-sandbox rule
+  holds only for this daemon, and a synced local folder (iCloud, OneDrive,
+  Dropbox) is invisible to the check.
+- **Managing a folder by hand:** with no sandbox using it, delete or rename its
+  `harness/` directory (rename to keep a copy, e.g. `harness.2026-10-13`). The
+  next launch creates a fresh one. There is no daemon command for this.
 
 ## `recipe_launch`: pre-issuance + the shared create core
 

@@ -1370,6 +1370,33 @@ items above keep their own shape.)*
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
   its patent, trademark and CLA clauses are not closed here.
 
+- **0141 B, as B-lite (rr-0141b, 2026-10-13; stays Open: option A+ is T4's):**
+  an omitted harness path on a binding tier (Linux container, macOS AVF,
+  Windows `Native`) realizes as the recipe's managed harness folder
+  (`~/.proxenos/recipes/<name>/harness`, `%LOCALAPPDATA%\proxenos-recipes` on
+  Windows), with the ruled name guard, case-collision and placement refusals,
+  no-follow create/adopt, and one sandbox per folder **per daemon**
+  (`crates/proxenos-kernel/src/harness_folder.rs`). Deviations, all the
+  operator's: CX-Q03 narrowed to per-daemon, the durable lease deferred to
+  `future/0250`; the `GetRecipe` realization field deferred (trigger: an app
+  pass commits to reading it, or a tier change moves the workspace rule);
+  `homes_dir` deferred; no audit kind, wire tag or invariants line; a network
+  filesystem WARNs and proceeds. ADR 0026 decision 6 amended in the
+  operator's words. Pinned by `segment_refuses_each_ruled_shape` (fails on
+  `CON` with the device arm removed), `a_second_launch_is_refused_while_the_first_sandbox_runs`
+  (fails with a live holder treated as free),
+  `a_case_sibling_recipe_is_refused_even_when_disabled` (fails reading only
+  enabled rows), `a_failed_create_releases_the_folder` (fails with the
+  reservation leaked), `a_launch_in_flight_holds_the_folder` (fails with an
+  in-flight hold treated as free), `another_path_inside_the_collection_is_refused`
+  (fails with the inside-path check removed),
+  `plan_refuses_a_collection_overlapping_the_state_or_runtime_dir` (fails with
+  the placement check removed) and `prepare_refuses_a_link_at_any_level` (fails
+  when links are followed). Found on the way and filed: `future/0249` (an HCS
+  degraded row destroyed as `Killed` without a stop). The live proof (the
+  Hermes race before and after, on the Linux box, mac-dev and mjolnir) is
+  recorded in `results/0141b-live.md` once collected.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

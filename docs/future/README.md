@@ -526,9 +526,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0248: unfiled -->
 
-<!-- future/0249: unfiled -->
+**[0249](./0249-hcs-handleless-degraded-destroy-records-killed.md)** An HCS degraded row with no VM handle is destroyed as `Killed` without a stop — Open · defect · medium. the phase-8 Windows-parity / HCS successor (the release-readiness coordinator's ledger, 2026-10-13).
 
-<!-- future/0250: unfiled -->
+**[0250](./0250-one-live-sandbox-per-harness-folder-across-daemons.md)** One live sandbox per harness folder across daemons and restarts — Open · deferred-refinement. not blocking. Triggers: - a second observed shared-folder race; - a supported setup running two daemons on one OS account (e.g. selfhost plus an app-managed daemon, or a dev daemon beside the dogfood one); - a Linux restart survivor, or a closed-but-live row (`future/0118`, `future/0249`), seen holding a folder a new launch took; - multi-seat on one account.
 
 <!-- future/0251: unfiled -->
 
