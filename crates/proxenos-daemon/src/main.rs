@@ -2354,36 +2354,84 @@ mod main_rs_code_tests {
         assert_eq!(code.matches(end).count(), 1);
         let shutdown = code.split_once(start).unwrap().1.split_once(end).unwrap().0;
         // String literals blanked: contents become spaces, quotes and line
-        // breaks stay. Spelled as escapes: a quote or backslash literal here
-        // would desynchronise `main_rs_code`'s own scan of this file.
+        // breaks stay; a char literal (`'x'`, `'\x'`, `'\u{..}'`) becomes
+        // `'_'`, so its quote opens no string and its brace counts no depth. A
+        // raw string is refused outright: this scan cannot read one. Spelled
+        // as escapes: a quote or backslash literal here would desynchronise
+        // `main_rs_code`'s own scan of this file.
         const QUOTE: char = '\u{22}';
         const BACKSLASH: char = '\u{5c}';
-        let (mut in_string, mut escaped) = (false, false);
-        let blanked: String = shutdown
-            .chars()
-            .map(|c| {
-                if !in_string {
-                    in_string = c == QUOTE;
-                    c
-                } else if c == '\n' {
-                    // A `\` ending a line continues the string and escapes
-                    // nothing on the next one (`main_rs_code`'s rule too).
-                    escaped = false;
-                    c
-                } else if escaped {
-                    escaped = false;
-                    ' '
-                } else if c == BACKSLASH {
-                    escaped = true;
-                    ' '
-                } else if c == QUOTE {
-                    in_string = false;
-                    c
-                } else {
-                    ' '
+        const APOSTROPHE: char = '\u{27}';
+        let chars = shutdown.chars().collect::<Vec<_>>();
+        let mut blanked = String::with_capacity(shutdown.len());
+        let (mut in_string, mut escaped, mut i) = (false, false, 0);
+        while i < chars.len() {
+            let c = chars[i];
+            i += 1;
+            if !in_string {
+                if c == APOSTROPHE {
+                    // `'\..'` runs to its closing apostrophe; `'x'` is three
+                    // chars; anything else is a lifetime and stays.
+                    let close = if chars.get(i) == Some(&BACKSLASH) {
+                        // Past the backslash and the char it escapes, so
+                        // `'\''` closes at its second apostrophe.
+                        chars.get(i + 2..).and_then(|rest| {
+                            rest.iter()
+                                .position(|&n| n == APOSTROPHE || n == '\n')
+                                .map(|o| o + 2)
+                        })
+                    } else if chars.get(i + 1) == Some(&APOSTROPHE) {
+                        Some(1)
+                    } else {
+                        None
+                    };
+                    if let Some(offset) = close.filter(|&o| chars[i + o] == APOSTROPHE) {
+                        blanked.push_str("'_'");
+                        i += offset + 1;
+                        continue;
+                    }
                 }
-            })
-            .collect();
+                if c == QUOTE {
+                    // A raw-string opener — `r`/`br`, any `#`s, then this
+                    // quote, at an identifier boundary — is refused: this
+                    // scan cannot read a raw string's end.
+                    let mut j = i - 1;
+                    while j > 0 && chars[j - 1] == '#' {
+                        j -= 1;
+                    }
+                    if j > 0 && chars[j - 1] == 'r' {
+                        let mut k = j - 1;
+                        if k > 0 && chars[k - 1] == 'b' {
+                            k -= 1;
+                        }
+                        let boundary =
+                            k == 0 || !(chars[k - 1].is_alphanumeric() || chars[k - 1] == '_');
+                        assert!(
+                            !boundary,
+                            "a raw string in the shutdown segment: this pin cannot read it"
+                        );
+                    }
+                }
+                in_string = c == QUOTE;
+                blanked.push(c);
+            } else if c == '\n' {
+                // A `\` ending a line continues the string and escapes
+                // nothing on the next one (`main_rs_code`'s rule too).
+                escaped = false;
+                blanked.push(c);
+            } else if escaped {
+                escaped = false;
+                blanked.push(' ');
+            } else if c == BACKSLASH {
+                escaped = true;
+                blanked.push(' ');
+            } else if c == QUOTE {
+                in_string = false;
+                blanked.push(c);
+            } else {
+                blanked.push(' ');
+            }
+        }
         let raw = shutdown.lines().map(str::trim).collect::<Vec<_>>();
         let lines = blanked.lines().map(str::trim).collect::<Vec<_>>();
         assert_eq!(raw.len(), lines.len());

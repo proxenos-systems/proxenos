@@ -78,9 +78,11 @@ fn endpoint(n: u8) -> MeshId {
 /// in the production dial's 25 ms busy retry. A single waiting instance would
 /// serialise a fan-out to about one connect per retry tick (for 16 parked
 /// signs, past the pending-sign pin's 250 ms window — #630 review F1's
-/// estimate, not a measurement), so on Windows a background
-/// task keeps [`FAKE_AGENT_WAITING`] instances waiting at once and hands each
-/// connected one to `accept` — a Unix listener's backlog, in pipe form.
+/// estimate, not a measurement), so on Windows a background task keeps a
+/// BACKLOG of instances waiting at once and hands each connected one to
+/// `accept` — a Unix listener's backlog, in pipe form. The default backlog is
+/// [`FAKE_AGENT_BACKLOG`]; a pin that fans out sizes its own
+/// (`bind_with_backlog`).
 struct FakeAgentListener {
     path: std::path::PathBuf,
     #[cfg(unix)]
@@ -91,11 +93,10 @@ struct FakeAgentListener {
     server: tokio::task::JoinHandle<()>,
 }
 
-/// Instances the Windows fake keeps waiting: the suite's largest concurrent
-/// fan-out of upstream dials (the pending-sign pin's), so no dial in it ever
-/// meets a busy pipe. The connection-bound pin's 128 dials are sequential.
-#[cfg(windows)]
-const FAKE_AGENT_WAITING: usize = AGENT_PENDING_SIGN_LIMIT;
+/// The default backlog: almost every pin dials once or twice in sequence.
+/// The one concurrent fan-out (the pending-sign pin's) binds with its own
+/// count; the connection-bound pin's 128 dials are sequential.
+const FAKE_AGENT_BACKLOG: usize = 2;
 
 #[cfg(unix)]
 type FakeAgentStream = tokio::net::UnixStream;
@@ -103,11 +104,18 @@ type FakeAgentStream = tokio::net::UnixStream;
 type FakeAgentStream = tokio::net::windows::named_pipe::NamedPipeServer;
 
 impl FakeAgentListener {
-    /// Inside a Tokio runtime: on Windows it spawns the instance server.
     fn bind(dir: &std::path::Path) -> Self {
+        Self::bind_with_backlog(dir, FAKE_AGENT_BACKLOG)
+    }
+
+    /// Inside a Tokio runtime: on Windows it spawns the instance server,
+    /// which keeps `backlog` instances waiting. A Unix socket's kernel
+    /// backlog already exceeds any fan-out here, so Unix ignores it.
+    fn bind_with_backlog(dir: &std::path::Path, backlog: usize) -> Self {
         let path = fake_agent_path(dir, "upstream");
         #[cfg(unix)]
         {
+            let _ = backlog;
             let listener = UnixListener::bind(&path).expect("bind the fake upstream agent");
             Self { path, listener }
         }
@@ -117,28 +125,26 @@ impl FakeAgentListener {
             // name, and a bind failure surfaces at the bind.
             let first = proxenos_ipc::create_owned_pipe_instance(path.as_os_str(), true)
                 .expect("bind the fake upstream agent's pipe");
-            let (tx, connected) = tokio::sync::mpsc::channel(FAKE_AGENT_WAITING);
+            let (tx, connected) = tokio::sync::mpsc::channel(1);
             let name = path.clone();
             let server = tokio::spawn(async move {
                 let mut waiting = tokio::task::JoinSet::new();
                 let mut next = Some(first);
                 loop {
-                    while waiting.len() < FAKE_AGENT_WAITING {
-                        let instance = match next.take() {
-                            Some(instance) => instance,
-                            None => {
-                                match proxenos_ipc::create_owned_pipe_instance(
-                                    name.as_os_str(),
-                                    false,
-                                ) {
-                                    Ok(instance) => instance,
-                                    Err(e) => {
-                                        let _ = tx.send(Err(e)).await;
-                                        return;
-                                    }
-                                }
-                            }
-                        };
+                    while waiting.len() < backlog.max(1) {
+                        // A failed successor is a rig fault: panic with it
+                        // here rather than send one `Err` and tear the name
+                        // down. The panic is a DETACHED task's, so it does not
+                        // itself fail the test: its text appears in the
+                        // captured output beside whatever the test then
+                        // reports (an `upstream_unavailable` once the name is
+                        // gone, or nothing for a pin that never dials).
+                        let instance = next.take().unwrap_or_else(|| {
+                            proxenos_ipc::create_owned_pipe_instance(name.as_os_str(), false)
+                                .unwrap_or_else(|e| {
+                                    panic!("the fake upstream agent's next pipe instance: {e}")
+                                })
+                        });
                         waiting.spawn(async move {
                             instance.connect().await?;
                             Ok(instance)
@@ -275,7 +281,18 @@ impl Rig {
         members: &[(&str, u8)],
         hold_upstream: bool,
     ) -> Self {
-        Self::with_ledger(posture, members, hold_upstream, None).await
+        Self::with_ledger(posture, members, hold_upstream, None, FAKE_AGENT_BACKLOG).await
+    }
+
+    /// `backlog`: the fake upstream's waiting instances on Windows, for a pin
+    /// that fans dials out at once (`FakeAgentListener::bind_with_backlog`).
+    async fn with_backlog(
+        posture: EnforcePosture,
+        members: &[(&str, u8)],
+        hold_upstream: bool,
+        backlog: usize,
+    ) -> Self {
+        Self::with_ledger(posture, members, hold_upstream, None, backlog).await
     }
 
     /// `ledger` replaces the real SQLite grant ledger — the handle for
@@ -285,6 +302,7 @@ impl Rig {
         members: &[(&str, u8)],
         hold_upstream: bool,
         ledger: Option<Arc<dyn proxenos_grants::GrantLedger>>,
+        backlog: usize,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = proxenos_store::Store::open(dir.path()).await.unwrap();
@@ -330,7 +348,7 @@ impl Rig {
         let other = TestKey::from_seed(KeyAlgorithm::Ed25519, [2; 32]);
         let host = TestKey::from_seed(KeyAlgorithm::Ed25519, [3; 32]);
 
-        let mut listener = FakeAgentListener::bind(dir.path());
+        let mut listener = FakeAgentListener::bind_with_backlog(dir.path(), backlog);
         let socket_path = listener.path().to_path_buf();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let upstream_fails = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2534,17 +2552,11 @@ async fn a_withheld_tally_rides_the_next_written_row_of_each_writer() {
 async fn an_allowed_requests_row_is_never_budgeted_when_the_upstream_fails() {
     within_one_window(|| async {
         let over = AGENT_REFUSAL_EVENTS_PER_WINDOW as usize + 3;
-        let rig = Rig::new(EnforcePosture::On).await;
+        let mut rig = Rig::new(EnforcePosture::On).await;
         rig.install_marked(1, rig.binding(&[PEER]), false, Some(64));
-        let handler = KernelAgentHandler::new(
-            rig.plane.clone(),
-            rig.audit.clone(),
-            Arc::new(proxenos_kernel::ssh::SshPinStore::new(rig._dir.path())),
-            fake_agent_path(rig._dir.path(), "absent"),
-            endpoint(1),
-            tokio_util::task::TaskTracker::new(),
-        );
-        let AgentOpenVerdict::Accepted(mut session) = handler
+        rig.unserve_upstream();
+        let AgentOpenVerdict::Accepted(mut session) = rig
+            .handler
             .open(endpoint(2), rig.snapshot(), open_frame())
             .await
         else {
@@ -3265,10 +3277,13 @@ async fn the_identities_read_and_the_verdict_judge_the_requests_own_snapshot() {
 /// sweep, not to a transient bound.
 #[tokio::test]
 async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact() {
-    let rig = Rig::with_members(
+    // Its 16 parked signs dial at ONCE: on Windows each needs a waiting pipe
+    // instance, or the busy retry serialises them past the 250 ms window.
+    let rig = Rig::with_backlog(
         EnforcePosture::On,
         &[(SEAT, 1), (PEER, 2), (OTHER, 3)],
         true,
+        AGENT_PENDING_SIGN_LIMIT,
     )
     .await;
     rig.install(1, rig.binding(&[PEER, OTHER]));
@@ -3998,6 +4013,7 @@ async fn a_cancelled_requests_detached_verdict_keeps_its_sign_permit() {
         &[(SEAT, 1), (PEER, 2)],
         false,
         Some(ledger.clone()),
+        FAKE_AGENT_BACKLOG,
     )
     .await;
     // Counted, so every verdict reaches the (parked) ledger.

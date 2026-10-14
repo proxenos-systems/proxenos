@@ -376,7 +376,9 @@ pub fn load(state_dir: &Path) -> anyhow::Result<FileConfig> {
 /// 6, a table flip). The platform is still passed IN — the
 /// `agent_socket_refused_by_platform` idiom — so the table test keeps running
 /// BOTH platforms on every lane and a platform arm that comes back turns it
-/// red, rather than going unrun everywhere it is not Windows.
+/// red, rather than going unrun everywhere it is not Windows. No arm reads
+/// the flag today; an arm that does must add a call-site pin that `main`
+/// passes the real platform (the forward seat's P4-48 scrape is the shape).
 pub fn refuse_serve_agent_if_unsatisfiable(
     mesh: &Option<MeshFileConfig>,
     agent_socket: Option<&Path>,

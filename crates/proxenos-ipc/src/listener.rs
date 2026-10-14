@@ -147,8 +147,8 @@ fn create_pipe_instance(
 /// successors pass `false`.
 ///
 /// Test-only surface: built for this crate's tests and behind the dev-only
-/// `test-seams` feature (the `proxenos-sandbox` / `proxenos-credentials`
-/// precedent), never in a production build. The descriptor is built ONCE per
+/// `test-seams` feature (the `proxenos-sandbox` precedent), never in a
+/// production build. The descriptor is built ONCE per
 /// process (the token SID cannot change under it), not per instance.
 #[cfg(all(windows, any(test, feature = "test-seams")))]
 pub fn create_owned_pipe_instance(
