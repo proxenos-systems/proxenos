@@ -36,7 +36,8 @@
 //! ask, not a read failure here — the daemon cannot see the Secure Enclave.
 //!
 //! Unix-only: the checks are uid and mode checks, and only a seat with a
-//! helper reads at all (macOS; Linux since gortyn/7.2a; Windows has none).
+//! helper reads at all (macOS today; Linux once its YubiKey helper is mapped,
+//! gortyn/7.2a).
 
 use std::io::Read as _;
 use std::os::unix::fs::MetadataExt as _;

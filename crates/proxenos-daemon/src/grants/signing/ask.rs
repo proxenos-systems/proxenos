@@ -82,9 +82,10 @@ pub(crate) struct Approvals {
     /// sandboxes (H1).
     sheet: Arc<Semaphore>,
     /// Each factor kind's helper beside proxd's resolved executable, resolved
-    /// ONCE at startup (`runner::resolve_helpers`): macOS's Touch ID kind,
-    /// Linux's YubiKey kind (gortyn/7.2a), none on Windows. None at all is no
-    /// factor: the enrollment is never read. A factor whose kind has no
+    /// ONCE at startup (`runner::resolve_helpers`): macOS's Touch ID kind
+    /// today; a kind gains one on a platform when its helper there can serve
+    /// an ask (gortyn/phase-7). None at all is no factor: the enrollment is
+    /// never read. A factor whose kind has no
     /// helper here is read and dropped (gortyn/7.1).
     helpers: Helpers,
     /// `<state_dir>/approval/factors`, read per ask so a re-enroll needs no
@@ -163,11 +164,11 @@ impl Approvals {
     /// What this request may ask with: each usable factor paired with its
     /// kind's helper. The axis decides first: `deny` is no factor, whatever is
     /// enrolled (decision 7, "blocked, and it says so" — the entry then
-    /// answers `prompt_unavailable`). No helper is no factor (a Windows
-    /// seat). Otherwise the enrollment read, per ask, and HERE — the one place
+    /// answers `prompt_unavailable`). No helper is no factor (every seat
+    /// but a Mac, today). Otherwise the enrollment read, per ask, and HERE — the one place
     /// — a factor whose kind has no helper is dropped (gortyn/7.1, P7-3: a
-    /// Linux seat with a stray format-1 file, or a Mac with a format-2 file
-    /// before 7.2b's helper reads it, asks nothing); a read that could not
+    /// Linux seat with a stray format-1 file, or any seat with a format-2 file
+    /// before its kind's helper can serve it, asks nothing); a read that could not
     /// run is no factor — fail-closed, never a sheet.
     async fn enrolled(&self, axis: AgentApproval) -> Vec<(Enrollment, &Path)> {
         match axis {

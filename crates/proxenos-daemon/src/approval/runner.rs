@@ -33,10 +33,9 @@
 //! proxd's RESOLVED executable, resolved once at startup ([`resolve_helpers`])
 //! — never from a flag, an environment variable or `PATH`, so no production
 //! path can reach a test helper, and a later swap of selfhost's `current` link
-//! cannot pair this proxd with another build's helper. Today macOS's Touch
-//! ID kind has one, and on Linux the YubiKey kind (`proxenos-factor`,
-//! gortyn/7.2a). The `sign <factor file>` line is the same for every kind:
-//! the file names its own kind.
+//! cannot pair this proxd with another build's helper. Today only macOS's
+//! Touch ID kind has one. The `sign <factor file>` line is the same for every
+//! kind: the file names its own kind.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -54,10 +53,6 @@ use super::{Helpers, decode_lower_hex, encode_lower_hex};
 /// its executable FILE name ("proxenos-approval is trying to …", 6.0 G1), so a
 /// stamp never goes into it.
 pub(crate) const HELPER_FILE_NAME: &str = "proxenos-approval";
-
-/// The Linux YubiKey PIV helper's file name (gortyn/phase-7, decision 3): the
-/// `proxenos-factor` crate's binary.
-pub(crate) const LINUX_FACTOR_HELPER_FILE_NAME: &str = "proxenos-factor";
 
 /// The helper's first line.
 pub(crate) const PROTOCOL_VERSION_LINE: &str = "proxenos-approval/1";
@@ -96,17 +91,18 @@ impl Platform {
 
 /// The helper file that serves `kind` on `platform`, or `None` where none
 /// does (decision 3). gortyn/7.1 STAGED the map: `yubikey_piv` gets a helper
-/// on a platform only once one there can read its format-2 file — Linux's
-/// `proxenos-factor` since gortyn/7.2a, macOS's `proxenos-approval` when 7.2b
-/// teaches the Swift helper format 2. Mapped earlier, a seat with a format-2
-/// file would spawn a helper that cannot serve it and fail
-/// `helper_unavailable`, where an unserved kind asks nothing (P7-5).
+/// on a platform only once one there can SERVE an ask — Linux's
+/// `proxenos-factor` when its PIN prompt and live-session check land
+/// (gortyn/7.2a's second sub-PR; the binary alone refuses `pin_required`),
+/// macOS's `proxenos-approval` when 7.2b teaches the Swift helper format 2.
+/// Mapped earlier, a seat with a format-2 file would spawn a helper that
+/// cannot serve it — a row and a backoff step per ask — where an unserved
+/// kind asks nothing (P7-5; #643's review, the operator's ruling 2026-10-14).
 pub(crate) fn helper_file_name_on(kind: FactorKind, platform: Platform) -> Option<&'static str> {
     match (kind, platform) {
         (FactorKind::MacosSecureEnclave, Platform::Macos) => Some(HELPER_FILE_NAME),
         (FactorKind::MacosSecureEnclave, Platform::Linux | Platform::Windows) => None,
-        (FactorKind::YubikeyPiv, Platform::Linux) => Some(LINUX_FACTOR_HELPER_FILE_NAME),
-        (FactorKind::YubikeyPiv, Platform::Macos | Platform::Windows) => None,
+        (FactorKind::YubikeyPiv, _) => None,
     }
 }
 
