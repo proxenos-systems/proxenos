@@ -1,0 +1,18 @@
+
+
+TaskName : proxenos-seat
+State    : Running
+
+
+
+
+
+Id   : 17328
+Path : C:\Users\dustin\proxenos-seat\bin\proxd.exe
+
+
+
+[SC] OpenService FAILED 1060:
+
+The specified service does not exist as an installed service.
+
