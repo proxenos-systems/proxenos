@@ -502,12 +502,16 @@ mod tests {
             capability_pubkey: cap.repeat(32),
             user_id: "operator".to_string(),
             not_after: "2026-08-09T00:00:00Z".to_string(),
+            words: None,
         })
         .collect();
         MeshStatusView {
             enabled: true,
             device_uuid: Some(UUID_MAC.to_string()),
             endpoint_id: "aa".repeat(32),
+            local_capability_pubkey: "c1".repeat(32),
+            seat_words: None,
+            key_binding: None,
             installed_epoch: 11,
             members,
             relays: MeshRelaysView {

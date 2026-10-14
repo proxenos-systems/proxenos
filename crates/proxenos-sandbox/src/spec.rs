@@ -55,8 +55,13 @@ pub struct ResourceLimits {
     /// Millicores: 1000 = one full core. cgroup `cpu.max` /
     /// `vz_resource.cpu` (rounded up to integer cores).
     pub cpu_millicores: u32,
-    /// Maximum number of pids (kernel `pids.max`). Native-only.
-    /// `None` means inherit the parent cgroup's value.
+    /// Maximum number of tasks (kernel `pids.max`, which counts threads).
+    /// The container tier applies it to the sandbox's cgroup; the
+    /// Firecracker and macOS VM guests apply it to a cgroup around every
+    /// exec (future/0195; advisory on macOS, where an exec is guest root
+    /// with every capability, future/0011), and the Windows guest does not
+    /// yet. `None` means
+    /// no limit of our own (the parent cgroup's, or none in a VM guest).
     pub pids_max: Option<u32>,
     /// Wall-clock kill time. After this elapses since create, the
     /// supervisor sends SIGKILL (native) or stops the VM (macOS) or

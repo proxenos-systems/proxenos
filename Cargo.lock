@@ -5927,6 +5927,7 @@ dependencies = [
  "proxenos-ssh-agent-broker",
  "proxenos-store",
  "proxenos-types",
+ "rustix 1.1.4",
  "sqlx",
  "tempfile",
  "thiserror 2.0.18",

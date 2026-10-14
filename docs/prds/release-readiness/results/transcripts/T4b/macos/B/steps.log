@@ -1,0 +1,8 @@
+2026-10-14T06:04:11Z proxd pid 41046 socket /private/tmp/lp0141b.ejUeK4/macos/B/run/proxenos-501.sock
+2026-10-14T06:04:12Z fresh-1: omitted --harness
+2026-10-14T06:04:25Z fresh-2: relaunch after fresh-1's destroy
+2026-10-14T06:04:43Z pair-A: explicit --harness, holds until release-P
+2026-10-14T06:04:56Z pair-B: the SAME explicit input
+2026-10-14T06:04:56Z pair-B-omitted: the default path while A holds
+2026-10-14T06:04:56Z release-P touched
+2026-10-14T06:05:12Z proxd 41046 stopped

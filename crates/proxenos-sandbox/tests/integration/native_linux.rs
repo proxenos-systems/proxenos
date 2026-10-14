@@ -2100,3 +2100,123 @@ async fn the_container_notice_is_per_sandbox_readable_and_guest_unwritable() {
         .join(proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME);
     assert_eq!(std::fs::read_to_string(host).unwrap(), line_a);
 }
+
+/// T7 batch (b) on the container tier, one sandbox:
+/// - future/0192: the entrypoint (PID 1 of the container's PID namespace)
+///   collects an orphan, so its `/proc` entry goes away instead of staying a
+///   zombie;
+/// - future/0181: the container's cgroup has no swap past its memory limit
+///   (`memory.swap.max` reads 0, read beside the container from the host).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_container_init_reaps_orphans_and_has_no_swap() {
+    let _serial = serial_guard().await;
+    const TEST: &str = "the_container_init_reaps_orphans_and_has_no_swap";
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping {TEST}: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!("skipping {TEST}: no prebuilt rootfs");
+        return;
+    };
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+    let sandbox = match harness
+        .backend
+        .create(
+            pass,
+            fixture_spec(),
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("skipping {TEST}: create failed: {e}");
+            return;
+        }
+    };
+    tokio::time::sleep(Duration::from_secs(3)).await;
+
+    // future/0181, read beside the container: libcontainer's state names
+    // the init pid, whose cgroup is the sandbox's.
+    let state: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(
+            harness
+                .state_dir
+                .join("sandbox-state")
+                .join(sandbox.id.to_string())
+                .join("state.json"),
+        )
+        .expect("libcontainer state.json"),
+    )
+    .expect("state.json parses");
+    let pid = state["pid"]
+        .as_i64()
+        .expect("state.json names the init pid");
+    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).expect("init's cgroup");
+    let rel = cgroup
+        .lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .expect("a cgroup v2 line");
+    let swap_max = std::path::Path::new("/sys/fs/cgroup")
+        .join(rel.trim_start_matches('/'))
+        .join("memory.swap.max");
+    if proxenos_sandbox::backend::host_has_cgroup_swap_accounting() {
+        assert_eq!(
+            std::fs::read_to_string(&swap_max)
+                .unwrap_or_else(|e| panic!("read {}: {e}", swap_max.display()))
+                .trim(),
+            "0",
+            "the container must not swap past its memory limit ({})",
+            swap_max.display()
+        );
+    } else {
+        // No per-cgroup swap accounting on this host: no cgroup has the file,
+        // proxd sets no swap ceiling, and the limit caps RAM only.
+        assert!(
+            !swap_max.exists(),
+            "a host the probe calls swap-accounting-free still has {}",
+            swap_max.display()
+        );
+        eprintln!(
+            "the host has no per-cgroup swap accounting: {} is absent, as expected",
+            swap_max.display()
+        );
+    }
+
+    // future/0192.
+    let (_, orphan) = sh_in(
+        &harness,
+        sandbox.id,
+        "sleep 1 </dev/null >/dev/null 2>&1 & echo $!",
+    )
+    .await;
+    let orphan = orphan.trim().to_string();
+    assert!(
+        orphan.parse::<u32>().is_ok(),
+        "the orphan's pid: {orphan:?}"
+    );
+    let (_, probe) = sh_in(
+        &harness,
+        sandbox.id,
+        &format!(
+            "sleep 4; if [ -e /proc/{orphan} ]; then echo \"PRESENT $(cut -d' ' -f3 /proc/{orphan}/stat)\"; else echo GONE; fi"
+        ),
+    )
+    .await;
+    assert_eq!(
+        probe.trim(),
+        "GONE",
+        "orphan {orphan} must be reaped by the container's PID 1"
+    );
+
+    let (_u, _s, pass) = issue_sandbox_lifecycle(&harness).await;
+    harness
+        .backend
+        .destroy(pass, sandbox.id, "test done".into())
+        .await
+        .expect("destroy");
+}

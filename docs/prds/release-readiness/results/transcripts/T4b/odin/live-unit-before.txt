@@ -1,0 +1,4 @@
+MainPID=3137
+/usr/bin/jq
+/usr/bin/zstd
+/dev/mapper/luks-c5dfddb3-574d-45db-b0c5-760806505d49  1.9T  1.6T  318G  83% /var/home

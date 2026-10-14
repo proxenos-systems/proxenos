@@ -24,11 +24,12 @@
 
 use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
+use crate::harness_home::{self, Realization};
 use crate::types::{
     AllowedDestinationView, AppError, CredentialHandleRefView, EgressGroupPresenceView,
     EgressGroupToggleView, EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg,
-    MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView,
-    SandboxView,
+    LaunchPlanView, LaunchRoleView, MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView,
+    RecipeMountView, RecipeView, RecipeWriteCheck, RowMembershipView, SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{
@@ -466,19 +467,96 @@ pub async fn recipes_list(
         .collect()
 }
 
-/// Create (`recipe.id` empty) or replace (non-empty) a recipe; returns
-/// the (new) recipe id. The DTO is validated into a domain value
-/// before any mutation.
-#[tauri::command]
-pub async fn recipe_save(
-    state: tauri::State<'_, DaemonState>,
-    recipe: RecipeView,
+// ---- the write guard (PRD ux.md 0142 option C, ruled 2026-10-13) ----------
+
+/// Why the app refuses to write a recipe descriptor. A mismatch in EITHER
+/// direction silently drops fields (prost drops unknown fields, so the app
+/// cannot even detect them), and nothing on the wire versions the
+/// descriptor, so exact equality is the only citeable rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WriteRefusal {
+    /// The daemon reported no version (`None`, or the proto3 empty string).
+    Unknown,
+    DaemonOlder,
+    AppOlder,
+    /// Different strings that do not order (a pre-release, a foreign build).
+    Unordered,
+}
+
+/// `major.minor.patch` with no suffix, else `None` (unordered).
+fn plain_version(v: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = v.split('.');
+    let mut next = || parts.next()?.parse::<u64>().ok();
+    let triple = (next()?, next()?, next()?);
+    parts.next().is_none().then_some(triple)
+}
+
+/// Exact-version equality. `daemon` is `None` when no session reported one.
+fn write_guard(app: &str, daemon: Option<&str>) -> Result<(), WriteRefusal> {
+    let daemon = daemon.map(str::trim).filter(|d| !d.is_empty());
+    let Some(daemon) = daemon else {
+        return Err(WriteRefusal::Unknown);
+    };
+    if daemon == app {
+        return Ok(());
+    }
+    match (plain_version(app), plain_version(daemon)) {
+        (Some(a), Some(d)) if d < a => Err(WriteRefusal::DaemonOlder),
+        (Some(a), Some(d)) if a < d => Err(WriteRefusal::AppOlder),
+        _ => Err(WriteRefusal::Unordered),
+    }
+}
+
+/// The plain line the editor shows beside both versions.
+fn refusal_line(r: WriteRefusal) -> &'static str {
+    match r {
+        WriteRefusal::Unknown => {
+            "Connect to a daemon reporting the same version before changing recipes."
+        }
+        WriteRefusal::DaemonOlder => "Update the daemon to match this app.",
+        WriteRefusal::AppOlder => "Update the app to match this daemon.",
+        WriteRefusal::Unordered => "Install a matching app and daemon bundle.",
+    }
+}
+
+/// The line a write refused for a changed connection shows: the editor's
+/// snapshot belongs to another session, and an equal version on the new one
+/// does not bless it.
+const STALE_SESSION_LINE: &str = "Connection changed. Reload this recipe before saving.";
+
+/// The pre-mutation check both write doors run under the SAME session lock as
+/// their writes: the caller's snapshot session, then the version pair.
+fn guard_write(
+    session: &crate::daemon::DaemonSession,
+    app_version: &str,
+    expected_session: &str,
+) -> Result<(), AppError> {
+    if session.session_id() != expected_session {
+        return Err(bad(STALE_SESSION_LINE));
+    }
+    write_guard(app_version, Some(session.daemon_version())).map_err(|r| {
+        let daemon = session.daemon_version();
+        let daemon = if daemon.trim().is_empty() {
+            "unknown"
+        } else {
+            daemon
+        };
+        bad(format!(
+            "App {app_version} · daemon {daemon}. {}",
+            refusal_line(r)
+        ))
+    })
+}
+
+/// Create or replace on a guarded session (see [`recipe_save`]).
+async fn save_on(
+    session: &mut crate::daemon::DaemonSession,
+    app_version: &str,
+    expected_session: &str,
+    recipe: &RecipeView,
 ) -> Result<String, AppError> {
-    let domain = view_to_recipe(&recipe)?;
-    let mut slot = state.lock().await;
-    let session = slot
-        .as_mut()
-        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let domain = view_to_recipe(recipe)?;
+    guard_write(session, app_version, expected_session)?;
     let cap = session.session_cap("recipe_manage").await?;
     if recipe.id.is_empty() {
         register_on(session, &cap, &domain).await
@@ -487,25 +565,97 @@ pub async fn recipe_save(
     }
 }
 
-/// Toggle a recipe's kill-switch; returns the recipe's NEW id (the
-/// replace round-trip re-registers).
-#[tauri::command]
-pub async fn recipe_set_enabled(
-    state: tauri::State<'_, DaemonState>,
-    recipe_id: String,
+/// The kill-switch toggle on a guarded session (see [`recipe_set_enabled`]):
+/// it re-registers the WHOLE descriptor, so it is a descriptor write too.
+async fn set_enabled_on(
+    session: &mut crate::daemon::DaemonSession,
+    app_version: &str,
+    expected_session: &str,
+    recipe_id: &str,
     enabled: bool,
+) -> Result<String, AppError> {
+    guard_write(session, app_version, expected_session)?;
+    let cap = session.session_cap("recipe_manage").await?;
+    let mut domain = get_on(session, &cap, recipe_id).await?;
+    if domain.enabled == enabled {
+        return Ok(recipe_id.to_string());
+    }
+    domain.enabled = enabled;
+    replace_on(session, &cap, recipe_id, &domain).await
+}
+
+/// Whether a descriptor write would be allowed now on `session_id` — the
+/// editor's version line. Both doors re-check; this only informs.
+#[tauri::command]
+pub async fn recipe_write_check(
+    state: tauri::State<'_, DaemonState>,
+    session_id: String,
+) -> Result<RecipeWriteCheck, AppError> {
+    let app_version = crate::settings::app_version();
+    let slot = state.lock().await;
+    let session = slot
+        .as_ref()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let daemon_version = Some(session.daemon_version().to_string()).filter(|v| !v.is_empty());
+    let line = if session.session_id() != session_id {
+        Some(STALE_SESSION_LINE.to_string())
+    } else {
+        write_guard(&app_version, daemon_version.as_deref())
+            .err()
+            .map(|r| refusal_line(r).to_string())
+    };
+    Ok(RecipeWriteCheck {
+        app_version,
+        daemon_version,
+        allowed: line.is_none(),
+        line,
+    })
+}
+
+/// Create (`recipe.id` empty) or replace (non-empty) a recipe; returns
+/// the (new) recipe id. The DTO is validated into a domain value
+/// before any mutation, and the write is refused unless `session_id` is
+/// still the connected session and the app and daemon versions are equal.
+#[tauri::command]
+pub async fn recipe_save(
+    state: tauri::State<'_, DaemonState>,
+    recipe: RecipeView,
+    session_id: String,
 ) -> Result<String, AppError> {
     let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
-    let cap = session.session_cap("recipe_manage").await?;
-    let mut domain = get_on(session, &cap, &recipe_id).await?;
-    if domain.enabled == enabled {
-        return Ok(recipe_id);
-    }
-    domain.enabled = enabled;
-    replace_on(session, &cap, &recipe_id, &domain).await
+    save_on(
+        session,
+        &crate::settings::app_version(),
+        &session_id,
+        &recipe,
+    )
+    .await
+}
+
+/// Toggle a recipe's kill-switch; returns the recipe's NEW id (the
+/// replace round-trip re-registers). Guarded exactly like [`recipe_save`].
+#[tauri::command]
+pub async fn recipe_set_enabled(
+    state: tauri::State<'_, DaemonState>,
+    recipe_id: String,
+    enabled: bool,
+    session_id: String,
+) -> Result<String, AppError> {
+    let mut slot = state.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    set_enabled_on(
+        session,
+        &crate::settings::app_version(),
+        &session_id,
+        &recipe_id,
+        enabled,
+    )
+    .await
 }
 
 /// Remove a recipe permanently (a removed seed does not come back —
@@ -523,9 +673,189 @@ pub async fn recipe_remove(
     remove_on(session, &cap, &recipe_id).await
 }
 
+// ---- the launch plan and the app-supplied harness home (0141 A+, D6) -------
+
+/// Every registered recipe name, disabled included: the unique index is
+/// partial (`0005_harness_recipes.sql`), so a disabled `Hermes` can sit beside
+/// an enabled `hermes`, and both own a folder spelling.
+async fn registered_names(
+    session: &mut crate::daemon::DaemonSession,
+    cap: &str,
+) -> Result<Vec<String>, AppError> {
+    let resp = session
+        .round_trip(proto::client_frame::Body::ListRecipes(
+            proto::ListRecipesRequest {
+                capability_id: cap.to_string(),
+                include_disabled: true,
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::ListRecipes(r) = resp else {
+        return Err(AppError::local("io", "unexpected response to ListRecipes"));
+    };
+    Ok(r.recipes.into_iter().map(|p| p.name).collect())
+}
+
+/// The account root the harness collection hangs from: the OS home on Unix,
+/// the OS local app data folder on Windows (never the roaming one).
+fn account_root(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    #[cfg(windows)]
+    {
+        app.path().local_data_dir().ok()
+    }
+    #[cfg(not(windows))]
+    {
+        app.path().home_dir().ok()
+    }
+}
+
+/// The declared roles, first mount per role, each with its realization on
+/// this host (the kernel mirror in `harness_home::realization`).
+fn plan_roles(os: &str, recipe: &RecipeView) -> Vec<LaunchRoleView> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for m in &recipe.mount_spec {
+        if seen.contains(&m.role) {
+            continue;
+        }
+        seen.push(m.role.clone());
+        let harness = m.role == "harness";
+        let (required, temporary) =
+            match harness_home::realization(os, &recipe.kind_requested, &m.role) {
+                Realization::Bind => (true, false),
+                Realization::Temporary { .. } => (false, true),
+            };
+        out.push(LaunchRoleView {
+            role: m.role.clone(),
+            guest_path: m.guest_path.clone(),
+            read_write: m.read_write,
+            pickable: !harness,
+            required: required && !harness,
+            app_supplied: harness && !temporary,
+            temporary,
+        });
+    }
+    out
+}
+
+/// Where this recipe's harness home is, or why the app cannot supply one.
+/// `Ok(None)`: no binding harness role, so no home is involved. Pure apart
+/// from listing the collection; creates nothing.
+fn harness_target(
+    roles: &[LaunchRoleView],
+    name: &str,
+    root: Option<PathBuf>,
+    registered: &[String],
+) -> Result<Option<PathBuf>, String> {
+    if !roles.iter().any(|r| r.app_supplied) {
+        return Ok(None);
+    }
+    if let Some(why) = harness_home::name_refusal(name) {
+        return Err(why);
+    }
+    let collection = harness_home::collection(root)?;
+    let listed = harness_home::listing(&collection)?;
+    if let Some(why) = harness_home::case_collision(
+        name,
+        registered.iter().map(String::as_str),
+        listed.homes.iter().map(String::as_str),
+    ) {
+        return Err(why);
+    }
+    if let Some(why) = harness_home::non_folder_twin(name, &listed.others) {
+        return Err(why);
+    }
+    if let Some(why) = harness_home::folded_by_filesystem(&collection, name, &listed) {
+        return Err(why);
+    }
+    Ok(Some(harness_home::home_path(&collection, name)))
+}
+
+/// The home this name's conventional path already holds on disk, whatever
+/// today's launch checks say (#632 F5): the remove sheet names a kept home
+/// even when the name now collides or the collection cannot be listed. A
+/// name the rule refuses has no conventional path. A read; creates nothing.
+///
+/// Only a home that is THIS name's: a folder spelled exactly `name` in the
+/// collection (a case-insensitive volume would otherwise answer for a twin's
+/// folder, pre-check) whose `harness` is a real directory, never a link or a
+/// file (`ensure_home` would refuse those). When the collection cannot be
+/// listed, the exact path's own probe stands in for the spelling check.
+fn kept_home(name: &str, root: Option<PathBuf>) -> Option<String> {
+    if harness_home::name_refusal(name).is_some() {
+        return None;
+    }
+    let collection = harness_home::collection(root).ok()?;
+    if let Ok(listed) = harness_home::listing(&collection)
+        && !listed.homes.iter().any(|h| h == name)
+    {
+        return None;
+    }
+    let path = harness_home::home_path(&collection, name);
+    std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(std::fs::Metadata::is_dir)
+        .map(|_| path.display().to_string())
+}
+
+/// The launch dialog's plan (see [`LaunchPlanView`]). A read: it lists the
+/// registered names and the collection, and creates nothing.
+#[tauri::command]
+pub async fn recipe_launch_plan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DaemonState>,
+    recipe_id: String,
+) -> Result<LaunchPlanView, AppError> {
+    let (recipe, registered) = {
+        let mut slot = state.lock().await;
+        let session = slot
+            .as_mut()
+            .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+        let cap = session.session_cap("recipe_manage").await?;
+        let recipe = recipe_view(&get_on(session, &cap, &recipe_id).await?)?;
+        (recipe, registered_names(session, &cap).await?)
+    };
+    let roles = plan_roles(std::env::consts::OS, &recipe);
+    let (harness_home, harness_refusal) =
+        match harness_target(&roles, &recipe.name, account_root(&app), &registered) {
+            Ok(home) => (home.map(|h| h.display().to_string()), None),
+            Err(why) => (None, Some(why)),
+        };
+    // A remembered folder that is gone is reported, never launched into.
+    let remembered = match crate::prefs::dir_of(&app).map(|d| crate::prefs::load(&d)) {
+        Ok(crate::prefs::Loaded::Ok(p)) => p.workspaces.get(&recipe.name).cloned(),
+        _ => None,
+    };
+    let kept_home = kept_home(&recipe.name, account_root(&app));
+    let (remembered_workspace, remembered_missing) = match remembered {
+        Some(path) if std::path::Path::new(&path).is_dir() => (Some(path), false),
+        Some(_) => (None, true),
+        None => (None, false),
+    };
+    Ok(LaunchPlanView {
+        roles,
+        harness_home,
+        harness_refusal,
+        kept_home,
+        remembered_workspace,
+        remembered_missing,
+    })
+}
+
 /// Submit an async recipe launch (tag 92) and watch it; returns the
 /// job id. Completion arrives as a `job-changed` event whose result
 /// carries the provisioned sandbox id.
+///
+/// `mounts` carries the operator's picks (the workspace). The harness home
+/// is NEVER taken from the frontend: where the harness role binds, the core
+/// re-derives the plan, refuses an unsafe or colliding name, creates the
+/// home (each missing level private, nothing existing changed) and binds
+/// it. A refusal by these app-core checks creates nothing and submits
+/// nothing. The home is created BEFORE the daemon sees the launch, so a
+/// refusal by the daemon itself leaves the home in place: kept like any
+/// other (the remove sheet names it) and reused by the next launch of that
+/// name. Nothing here ever deletes one (#632 F3).
 #[tauri::command]
 pub async fn recipe_launch_submit(
     app: tauri::AppHandle,
@@ -533,7 +863,12 @@ pub async fn recipe_launch_submit(
     recipe_id: String,
     mounts: Vec<LaunchMountArg>,
 ) -> Result<String, AppError> {
-    let wire_mounts = mounts
+    if mounts.iter().any(|m| m.role == "harness") {
+        return Err(bad(
+            "the app supplies the harness folder itself; launch from the CLI to name another one",
+        ));
+    }
+    let mut wire_mounts = mounts
         .iter()
         .map(|m| {
             let role = mount_role_from_str(&m.role)
@@ -549,6 +884,20 @@ pub async fn recipe_launch_submit(
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
     let capability_id = session.session_cap("recipe_manage").await?;
+    let recipe = recipe_view(&get_on(session, &capability_id, &recipe_id).await?)?;
+    let roles = plan_roles(std::env::consts::OS, &recipe);
+    if roles.iter().any(|r| r.app_supplied) {
+        let registered = registered_names(session, &capability_id).await?;
+        let root = account_root(&app);
+        harness_target(&roles, &recipe.name, root.clone(), &registered).map_err(bad)?;
+        let root = root.ok_or_else(|| bad("this account's home folder could not be found"))?;
+        let home = harness_home::ensure_home(&root, &recipe.name).map_err(bad)?;
+        let role = mount_role_from_str("harness").map_err(|e| bad(e.to_string()))?;
+        wire_mounts.push(proto::RecipeLaunchMount {
+            role: mount_role_to_proto(role) as i32,
+            host_path: home.display().to_string(),
+        });
+    }
     let resp = session
         .round_trip(proto::client_frame::Body::SubmitLaunchRecipe(
             proto::SubmitLaunchRecipeRequest {
@@ -1138,6 +1487,34 @@ fn wildcard_notes_of(
         .collect()
 }
 
+/// Per row, which catalog groups list its exact host (D6, 0236): the row
+/// read by the save's own parser (so the host is normalized exactly as it
+/// will be stored), compared with each group's own exact host list. A
+/// wildcard row is Outside however much of a group it reaches.
+fn row_membership_of(destinations: &[AllowedDestinationView]) -> Vec<RowMembershipView> {
+    destinations
+        .iter()
+        .map(|d| match destination_from_view(d) {
+            Err(_) => RowMembershipView::Invalid,
+            Ok(dest) => {
+                let DnsHostPattern::Exact(host) = &dest.host_pattern else {
+                    return RowMembershipView::Outside;
+                };
+                let groups: Vec<String> = EgressGroup::ALL
+                    .into_iter()
+                    .filter(|g| g.hosts().iter().any(|h| h == host))
+                    .map(|g| g.as_str().to_string())
+                    .collect();
+                if groups.is_empty() {
+                    RowMembershipView::Outside
+                } else {
+                    RowMembershipView::Member { groups }
+                }
+            }
+        })
+        .collect()
+}
+
 /// A hand-edited draft's read: how much of each group it reaches, under the
 /// picker's reading (see [`picker_policy`]) plus what only `http` rows add
 /// under the draft's real `allow_http`, and each row's wildcard warning. The
@@ -1150,6 +1527,7 @@ pub fn egress_group_presence(
     EgressGroupToggleView {
         presence: presence_of(&destinations, allow_http),
         wildcard_notes: wildcard_notes_of(&destinations, allow_http),
+        row_membership: row_membership_of(&destinations),
         destinations,
     }
 }
@@ -1174,6 +1552,7 @@ fn toggled(
     Ok(EgressGroupToggleView {
         presence: presence_of(&next, allow_http),
         wildcard_notes: wildcard_notes_of(&next, allow_http),
+        row_membership: row_membership_of(&next),
         destinations: next,
     })
 }
@@ -2201,6 +2580,16 @@ mod tests {
                     recipe_id: id.0.to_string(),
                 })
             }
+            Some(C::ListCapabilities(_)) => {
+                st.rpcs.push("caps");
+                S::ListCapabilities(proto::ListCapabilitiesResponse {
+                    capabilities: vec![proto::CapabilitySummary {
+                        id: "cap-recipe".into(),
+                        grant_kind: "recipe_manage".into(),
+                        ..Default::default()
+                    }],
+                })
+            }
             other => panic!("the replace path sends only get/remove/register, got {other:?}"),
         }
     }
@@ -2327,5 +2716,313 @@ mod tests {
         assert_eq!(st.rpcs, vec!["get", "remove", "register"]);
         assert_eq!(st.rows.len(), 1);
         assert_eq!(st.rows[0].id.0.to_string(), new_id);
+    }
+
+    // ---- PRD ux.md 0142 option C: the write guard ----
+
+    /// The five ruled cases (ux.md Locked decision 1): None, empty, older,
+    /// newer, equal. Only equal writes.
+    #[test]
+    fn the_write_guard_allows_only_an_equal_reported_version() {
+        assert_eq!(write_guard("0.29.0", None), Err(WriteRefusal::Unknown));
+        assert_eq!(write_guard("0.29.0", Some("")), Err(WriteRefusal::Unknown));
+        assert_eq!(
+            write_guard("0.29.0", Some("  ")),
+            Err(WriteRefusal::Unknown)
+        );
+        assert_eq!(
+            write_guard("0.29.0", Some("0.28.0")),
+            Err(WriteRefusal::DaemonOlder)
+        );
+        assert_eq!(
+            write_guard("0.29.0", Some("0.30.0")),
+            Err(WriteRefusal::AppOlder)
+        );
+        assert_eq!(write_guard("0.29.0", Some("0.29.0")), Ok(()));
+        // Numeric, not lexical: 0.10 is newer than 0.9.
+        assert_eq!(
+            write_guard("0.10.0", Some("0.9.0")),
+            Err(WriteRefusal::DaemonOlder)
+        );
+        // A suffix cannot be ordered; it is still refused.
+        assert_eq!(
+            write_guard("0.29.0", Some("0.29.0-dev")),
+            Err(WriteRefusal::Unordered)
+        );
+    }
+
+    fn view_of(r: &HarnessRecipe) -> RecipeView {
+        recipe_view(r).unwrap()
+    }
+
+    /// Neither door reaches the daemon at all — no capability lookup, no get,
+    /// remove or register — when the version pair differs or is unknown.
+    #[tokio::test]
+    async fn a_version_mismatch_refuses_both_doors_before_any_rpc() {
+        for daemon in ["0.28.0", "", "0.30.0"] {
+            let dir = tempfile::tempdir().unwrap();
+            let original = with_ssh("mine", "github.com");
+            let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+            let mut session = session.with_daemon_version(daemon);
+            let id = original.id.0.to_string();
+
+            let err = save_on(&mut session, "0.29.0", "stub-session", &view_of(&original))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "bad_request");
+            assert!(
+                err.message.starts_with("App 0.29.0 · daemon "),
+                "{}",
+                err.message
+            );
+            let err = set_enabled_on(&mut session, "0.29.0", "stub-session", &id, false)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "bad_request");
+
+            let st = state.lock().unwrap();
+            assert!(st.rpcs.is_empty(), "daemon {daemon:?}: rpcs {:?}", st.rpcs);
+            assert_eq!(st.rows, vec![original]);
+        }
+    }
+
+    /// A draft opened under another session is refused even though the new
+    /// session's versions match (a reconnect never blesses a stale snapshot).
+    #[tokio::test]
+    async fn a_changed_session_refuses_both_doors_before_any_rpc() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = with_ssh("mine", "github.com");
+        let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let mut session = session.with_daemon_version("0.29.0");
+        let id = original.id.0.to_string();
+
+        let err = save_on(
+            &mut session,
+            "0.29.0",
+            "an-older-session",
+            &view_of(&original),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.message.contains("Connection changed"),
+            "{}",
+            err.message
+        );
+        let err = set_enabled_on(&mut session, "0.29.0", "an-older-session", &id, false)
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.contains("Connection changed"),
+            "{}",
+            err.message
+        );
+
+        let st = state.lock().unwrap();
+        assert!(st.rpcs.is_empty(), "rpcs {:?}", st.rpcs);
+    }
+
+    /// Positive control: equal versions on the same session write.
+    #[tokio::test]
+    async fn an_equal_version_on_the_same_session_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = with_ssh("mine", "github.com");
+        let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let mut session = session.with_daemon_version("0.29.0");
+        let id = original.id.0.to_string();
+        set_enabled_on(&mut session, "0.29.0", "stub-session", &id, false)
+            .await
+            .unwrap();
+        let st = state.lock().unwrap();
+        assert_eq!(st.rpcs, vec!["caps", "get", "get", "remove", "register"]);
+        assert!(!st.rows[0].enabled);
+    }
+
+    // ---- 0141 A+: the launch plan and the harness target ----
+
+    fn recipe_with(kind: &str, roles: &[&str]) -> RecipeView {
+        let mut v = view_of(&with_ssh("pi", "github.com"));
+        v.kind_requested = kind.into();
+        v.mount_spec = roles
+            .iter()
+            .map(|r| RecipeMountView {
+                role: (*r).into(),
+                guest_path: format!("/{r}"),
+                read_write: true,
+            })
+            .collect();
+        v
+    }
+
+    #[test]
+    fn the_plan_supplies_the_harness_only_where_it_binds() {
+        let both = ["workspace", "harness"];
+        for os in ["linux", "windows", "macos"] {
+            let roles = plan_roles(os, &recipe_with("native", &both));
+            assert!(
+                roles[0].pickable && roles[0].required && !roles[0].temporary,
+                "{os}"
+            );
+            assert!(
+                roles[1].app_supplied && !roles[1].pickable && !roles[1].required,
+                "{os}"
+            );
+        }
+        for os in ["linux", "windows"] {
+            let roles = plan_roles(os, &recipe_with("native_vm", &both));
+            assert!(
+                roles[0].pickable && !roles[0].required && roles[0].temporary,
+                "{os}"
+            );
+            assert!(!roles[1].app_supplied && roles[1].temporary, "{os}");
+        }
+        let mac_vm = plan_roles("macos", &recipe_with("native_vm", &both));
+        assert!(mac_vm[1].app_supplied, "macOS binds at native_vm too");
+        let ws_only = plan_roles("macos", &recipe_with("native", &["workspace"]));
+        assert_eq!(ws_only.len(), 1);
+        assert!(!ws_only[0].app_supplied, "no harness role, no home");
+    }
+
+    #[test]
+    fn the_target_refuses_before_it_builds_and_reuses_the_exact_name() {
+        let home = tempfile::tempdir().unwrap();
+        let bind = plan_roles("macos", &recipe_with("native", &["workspace", "harness"]));
+        let root = || Some(home.path().to_path_buf());
+        let none: [String; 0] = [];
+
+        let got = harness_target(&bind, "pi", root(), &none).unwrap();
+        #[cfg(unix)]
+        assert_eq!(got, Some(home.path().join(".proxenos/recipes/pi/harness")));
+        let _ = got;
+        assert!(harness_target(&bind, "has space", root(), &none).is_err());
+        assert!(harness_target(&bind, "CON.txt", root(), &none).is_err());
+        assert!(
+            harness_target(&bind, "pi", None, &none).is_err(),
+            "no home, no path"
+        );
+        let twin = ["PI".to_string()];
+        assert!(
+            harness_target(&bind, "pi", root(), &twin).is_err(),
+            "registered twin"
+        );
+        let same = ["pi".to_string()];
+        assert!(
+            harness_target(&bind, "pi", root(), &same)
+                .unwrap()
+                .is_some(),
+            "exact reuse"
+        );
+
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(home.path().join(".proxenos/recipes/Pi")).unwrap();
+            assert!(
+                harness_target(&bind, "pi", root(), &none).is_err(),
+                "retained twin"
+            );
+        }
+        // Nothing above created a payload: the only entry is the planted twin,
+        // still empty (compared by listing, since APFS folds case).
+        #[cfg(unix)]
+        {
+            let recipes = home.path().join(".proxenos/recipes");
+            let names: Vec<_> = std::fs::read_dir(&recipes)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(names, vec![std::ffi::OsString::from("Pi")]);
+            assert_eq!(std::fs::read_dir(recipes.join("Pi")).unwrap().count(), 0);
+        }
+
+        let temp = plan_roles(
+            "linux",
+            &recipe_with("native_vm", &["workspace", "harness"]),
+        );
+        assert_eq!(harness_target(&temp, "has space", root(), &none), Ok(None));
+    }
+
+    // ---- D6 / 0236: per-row catalog membership ----
+
+    fn row(pattern: &str, ports: Vec<u32>, protocols: &[&str]) -> AllowedDestinationView {
+        AllowedDestinationView {
+            pattern: pattern.into(),
+            ports,
+            protocols: protocols.iter().map(|p| (*p).to_string()).collect(),
+        }
+    }
+
+    /// The PRD's counterexample: `*.npmjs.org` plus the two Yarn hosts fills
+    /// Node.js, yet the wildcard stays outside; an exact catalog host is a
+    /// member whatever its port or protocol; a half-typed row is invalid.
+    #[test]
+    fn membership_is_exact_catalog_hosts_never_reachability() {
+        let node = EgressGroup::ALL
+            .into_iter()
+            .find(|g| g.as_str() == "node")
+            .expect("a node group");
+        let exact = node.hosts()[0];
+        let rows = vec![
+            row(exact, vec![443], &["https"]),
+            row("*.npmjs.org", vec![443], &["https"]),
+            row("example.com", vec![443], &["https"]),
+            row(exact, vec![22], &["ssh"]),
+            row("", vec![443], &["https"]),
+            row("exa mple.com", vec![443], &["https"]),
+        ];
+        let m = row_membership_of(&rows);
+        assert!(
+            matches!(&m[0], RowMembershipView::Member { groups } if groups.contains(&"node".to_string())),
+            "{m:?}"
+        );
+        assert_eq!(
+            m[1],
+            RowMembershipView::Outside,
+            "a wildcard is never a member"
+        );
+        assert_eq!(m[2], RowMembershipView::Outside);
+        assert!(
+            matches!(&m[3], RowMembershipView::Member { .. }),
+            "membership is the host, not the port"
+        );
+        assert_eq!(m[4], RowMembershipView::Invalid);
+        assert_eq!(m[5], RowMembershipView::Invalid);
+        // The read and the click carry it for the same rows they return.
+        let read = egress_group_presence(rows.clone(), false);
+        assert_eq!(read.row_membership, m);
+        let clicked = toggled(&rows[..3], false, "node").unwrap();
+        assert_eq!(clicked.row_membership.len(), clicked.destinations.len());
+    }
+
+    /// #632 F5: the remove sheet's kept home is read from disk, independent
+    /// of today's launch refusal — a collision still names the folder.
+    #[cfg(unix)]
+    #[test]
+    fn the_kept_home_is_reported_whatever_the_launch_check_says() {
+        let home = tempfile::tempdir().unwrap();
+        let root = || Some(home.path().to_path_buf());
+        assert_eq!(kept_home("pi", root()), None, "never launched");
+        let path = home.path().join(".proxenos/recipes/pi/harness");
+        std::fs::create_dir_all(&path).unwrap();
+        assert_eq!(kept_home("pi", root()), Some(path.display().to_string()));
+        let bind = plan_roles("macos", &recipe_with("native", &["workspace", "harness"]));
+        let twin = ["PI".to_string()];
+        assert!(
+            harness_target(&bind, "pi", root(), &twin).is_err(),
+            "the launch refuses"
+        );
+        assert!(
+            kept_home("pi", root()).is_some(),
+            "the sheet still names it"
+        );
+        assert_eq!(kept_home("has space", root()), None, "no conventional path");
+        // A twin's folder is not this name's, even where the volume folds.
+        assert_eq!(kept_home("PI", root()), None, "only the exact spelling");
+        // A link where `harness` belongs is not a kept home.
+        let other = home.path().join("elsewhere");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(home.path().join(".proxenos/recipes/ln")).unwrap();
+        std::os::unix::fs::symlink(&other, home.path().join(".proxenos/recipes/ln/harness"))
+            .unwrap();
+        assert_eq!(kept_home("ln", root()), None, "a link is not a home");
     }
 }

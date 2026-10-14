@@ -1,0 +1,61 @@
+{
+  "agent_approval": "deny",
+  "agent_brokering": false,
+  "agent_forward_target": null,
+  "credential_handles": [],
+  "enabled": true,
+  "endpoint": {
+    "api_flavor": "openai_compatible",
+    "base_url": "proxenos://broker",
+    "model_override": "proxenos/default"
+  },
+  "entrypoint": [
+    "pi"
+  ],
+  "id": "56f32b12-6cd8-4af5-9254-6d0c4a764273",
+  "kind_requested": "native",
+  "lifetime": "session",
+  "mounts": [
+    {
+      "guest_path": "/workspace",
+      "read_write": true,
+      "role": "workspace"
+    },
+    {
+      "guest_path": "/harness",
+      "read_write": true,
+      "role": "harness"
+    }
+  ],
+  "name": "lp-pi-fresh",
+  "network_policy": {
+    "allow_http": false,
+    "allowed_destinations": [
+      {
+        "host": "registry.npmjs.org",
+        "ports": [
+          443
+        ],
+        "protocols": [
+          "https"
+        ]
+      },
+      {
+        "host": "github.com",
+        "ports": [
+          443
+        ],
+        "protocols": [
+          "https"
+        ]
+      }
+    ],
+    "mitm_enabled": false
+  },
+  "recipe_version": "1",
+  "setup_command": [
+    "sh",
+    "-c",
+    "set -e\nmkdir -p \"$HOME/.pi/agent\"\nnode -e 'const fs=require(\"fs\");const base=process.env.OPENAI_BASE_URL,key=process.env.OPENAI_API_KEY,fb=process.env.OPENAI_MODEL;const w=(ids)=>fs.writeFileSync(process.env.HOME+\"/.pi/agent/models.json\",JSON.stringify({providers:{proxenos:{baseUrl:base,api:\"openai-completions\",apiKey:key,models:ids.map(id=>({id}))}}}));fetch(base+\"/models\",{signal:AbortSignal.timeout(10000)}).then(r=>r.json()).then(j=>{const ids=(j.data||[]).map(m=>m.id).filter(Boolean);w([fb].concat(ids.filter(id=>id!==fb)));}).catch((e)=>{console.error(\"proxenos: model enumeration failed, keeping \"+fb+\": \"+e);w([fb]);});'\nnpm install -g --ignore-scripts @earendil-works/pi-coding-agent@0.80.2\n"
+  ]
+}

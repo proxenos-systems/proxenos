@@ -435,6 +435,7 @@ impl NativeWindowsVmBackend {
             super::cmdline::GuestCmdlineShape::WindowsVm,
             sandbox_id,
             &nonce_hex,
+            spec.limits.pids_max,
             &literal_env,
             &mount_tokens,
         )?;

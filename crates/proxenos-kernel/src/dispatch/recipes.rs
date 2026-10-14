@@ -4,6 +4,7 @@
 //! Harness-recipe dispatch — IPC tags 80–84 + tag-60 (v1.0/phase-4).
 
 use super::*;
+use crate::harness_folder::HarnessFolderError;
 
 // =============================================================================
 // v1.0/phase-4: harness-recipe management + launch handlers
@@ -169,6 +170,7 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
         e @ RecipeLaunchError::FleetSeatNeedsArmedSeat { .. } => {
             (error_codes::BAD_REQUEST, e.to_string())
         }
+        RecipeLaunchError::HarnessFolder(e) => harness_folder_error_wire_code(e),
         RecipeLaunchError::Recipe(e) => recipe_error_wire_code(e),
         RecipeLaunchError::Capability(e) => capability_error_wire_code(e),
         // A recipe-declared credential handle could not be issued (missing /
@@ -194,6 +196,25 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
             )
         }
     }
+}
+
+/// The managed harness folder's refusals (release-readiness `future/0141`
+/// B-lite). Each names what to change and, where it helps, the explicit
+/// harness path that bypasses the managed folder. What the caller can fix (a
+/// name, a case sibling, a path, a holder to destroy) is `bad_request`, like a
+/// disabled recipe; what only the daemon's own configuration or state can fix
+/// — an unconfigured collection, a collection overlapping the state or
+/// runtime directory, an unreadable holder — is `unavailable`; a filesystem
+/// failure is `internal`.
+fn harness_folder_error_wire_code(err: &HarnessFolderError) -> (&'static str, String) {
+    let code = match err {
+        HarnessFolderError::CollectionUnavailable(_)
+        | HarnessFolderError::Placement { .. }
+        | HarnessFolderError::HolderUnconfirmed { .. } => error_codes::UNAVAILABLE,
+        HarnessFolderError::Io { .. } => error_codes::INTERNAL,
+        _ => error_codes::BAD_REQUEST,
+    };
+    (code, err.to_string())
 }
 
 /// Tag-60 (v1.0/phase-3, resolved at v1.0/4.5): return the `NetworkPolicy` a
@@ -615,5 +636,75 @@ mod tests {
         assert_eq!(code, error_codes::INTERNAL);
         assert!(msg.contains("exit"), "{msg}");
         assert!(msg.contains("npm ERR!"), "{msg}");
+
+        // The managed harness folder's refusals (0141 B-lite): client-correctable
+        // ones are bad_request; the host's own state is unavailable/internal.
+        use crate::harness_folder::HarnessFolderError as H;
+        use proxenos_recipes::harness_folder::{CollectionUnavailable, NameRefusal};
+        let folder = std::path::PathBuf::from("/h/.proxenos/recipes/pi/harness");
+        let holder = proxenos_types::SandboxId(Uuid::nil());
+        let folder_cases: Vec<(H, &str, &str)> = vec![
+            (
+                H::Name {
+                    name: "con".into(),
+                    reason: NameRefusal::DeviceName,
+                },
+                error_codes::BAD_REQUEST,
+                "explicit harness path",
+            ),
+            (
+                H::InUse {
+                    path: folder.clone(),
+                    holder,
+                },
+                error_codes::BAD_REQUEST,
+                "destroy it first",
+            ),
+            (
+                H::CollectionUnavailable(CollectionUnavailable::NoHome),
+                error_codes::UNAVAILABLE,
+                "HOME is not set",
+            ),
+            (
+                H::HolderUnconfirmed {
+                    path: folder.clone(),
+                    holder,
+                    reason: "store".into(),
+                },
+                error_codes::UNAVAILABLE,
+                "may be in use",
+            ),
+            (
+                H::NotPrivate {
+                    path: folder.clone(),
+                    mode: 0o755,
+                    created_here: false,
+                },
+                error_codes::BAD_REQUEST,
+                "chmod 700",
+            ),
+            (
+                H::Placement {
+                    collection: "/h/.proxenos/recipes".into(),
+                    which: "state directory",
+                    dir: "/h/.proxenos".into(),
+                },
+                error_codes::UNAVAILABLE,
+                "overlaps the daemon's state directory",
+            ),
+            (
+                H::Io {
+                    path: folder,
+                    source: std::io::Error::other("disk"),
+                },
+                error_codes::INTERNAL,
+                "could not prepare",
+            ),
+        ];
+        for (err, want_code, needle) in folder_cases {
+            let (code, msg) = recipe_launch_error_wire_code(&E::HarnessFolder(err));
+            assert_eq!(code, want_code, "{msg}");
+            assert!(msg.contains(needle), "{msg}");
+        }
     }
 }

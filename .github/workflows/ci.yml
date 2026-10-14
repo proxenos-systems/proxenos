@@ -1026,6 +1026,18 @@ jobs:
         run: bun run test
       - name: Production build
         run: bun run build
+      - name: Frontend unit tests (node --test)
+        # app/tests/*.test.mjs (PR #632 F10): plain node:test over the app's
+        # Svelte-free TypeScript modules; `scripts/gate.sh app` runs the same
+        # suite locally. Type stripping is on by default only from Node
+        # 22.18 (22 line) / 23.6, so a runner Node below that FAILS here,
+        # never skips: a skipped pin is not a pin. The files are named, not
+        # the directory (a bare directory argument is not searched on every
+        # Node line), and an empty match stops the step under bash -e.
+        run: |
+          node -e 'const v=process.versions.node,[a,b]=v.split(".").map(Number);if(!((a===22&&b>=18)||(a===23&&b>=6)||a>23)){console.error(`::error::node ${v} cannot run app/tests (needs 22.18+ or 23.6+)`);process.exit(1)}'
+          ls tests/*.test.mjs
+          node --test tests/*.test.mjs
 
   linux-app-check:
     needs: preflight

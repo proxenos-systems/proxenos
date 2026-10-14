@@ -209,6 +209,194 @@ pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Whether this host's cgroup v2 accounts swap per cgroup. The sandbox
+/// cgroups' swap ceiling (future/0181) is written only when it does: on a
+/// kernel booted with `swapaccount=0` or `cgroup.memory=noswap`, or built
+/// without swap, no cgroup has `memory.swap.max`, and libcgroups' write of it
+/// fails the whole container create or VMM placement (it opens the file
+/// without creating it). There a memory limit caps RAM only, which
+/// [`warn_once_if_no_cgroup_swap_accounting`] says at startup.
+///
+/// A cgroup answer is cached for the process life. Without one (no
+/// memory-enabled first-level cgroup yet, e.g. a non-systemd root host before
+/// its first sandbox), the kernel's own signals decide and the answer is NOT
+/// cached, so the next call re-probes and the first sandbox's cgroup becomes
+/// the evidence. A failed create leaves that evidence: libcgroups 0.6.0
+/// removes only the leaf cgroup, never the memory-enabled `/proxenos` or
+/// `/proxenos-vm` above it, so a wrong presumption fails only the first
+/// create per boot (and any racing it), whose error says so
+/// (`presumed_swap_note`).
+#[doc(hidden)]
+#[cfg(target_os = "linux")]
+pub fn host_has_cgroup_swap_accounting() -> bool {
+    static PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    cached_swap_accounting(&PROBE, &NO_SWAP_ACCOUNTING_WARNED, || {
+        let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
+        let swap_built_in = std::path::Path::new("/proc/swaps").exists();
+        swap_accounting(
+            std::path::Path::new("/sys/fs/cgroup"),
+            &cmdline,
+            swap_built_in,
+        )
+    })
+}
+
+/// One no-swap-accounting WARN per process, whether the startup check or
+/// later evidence finds it.
+#[cfg(target_os = "linux")]
+static NO_SWAP_ACCOUNTING_WARNED: std::sync::Once = std::sync::Once::new();
+
+/// [`host_has_cgroup_swap_accounting`] over its cache: evidence is cached,
+/// and evidence of NO accounting WARNs when it lands. The startup WARN cannot
+/// cover a host whose answer was presumed at construction and only later
+/// proved false.
+#[cfg(target_os = "linux")]
+fn cached_swap_accounting(
+    cache: &std::sync::OnceLock<bool>,
+    warned: &std::sync::Once,
+    probe: impl FnOnce() -> SwapAccounting,
+) -> bool {
+    if let Some(answer) = cache.get() {
+        return *answer;
+    }
+    match probe() {
+        SwapAccounting::Evidence(answer) => {
+            let answer = *cache.get_or_init(|| answer);
+            if !answer {
+                warned.call_once(warn_no_cgroup_swap_accounting);
+            }
+            answer
+        }
+        SwapAccounting::Presumed(answer) => answer,
+    }
+}
+
+/// The context a failed create adds when it wrote a swap ceiling on a
+/// presumed answer and the host now has evidence of no swap accounting: the
+/// failure is most likely that write, and a retry uses the evidence. Empty
+/// otherwise.
+#[cfg(target_os = "linux")]
+pub(crate) fn presumed_swap_note(swap_written: bool, accounting_now: bool) -> &'static str {
+    if swap_written && !accounting_now {
+        " (this host's per-cgroup swap accounting was presumed, and the failed create shows \
+         it has none: a retry runs without the swap ceiling, future/0181)"
+    } else {
+        ""
+    }
+}
+
+/// The probe's answer and whether a cgroup proved it.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SwapAccounting {
+    /// A memory-enabled first-level cgroup showed it: cacheable.
+    Evidence(bool),
+    /// No such cgroup: decided from the kernel's command line and whether it
+    /// has swap at all; probe again next time.
+    Presumed(bool),
+}
+
+/// The probe over a cgroup v2 root: a first-level cgroup with the memory
+/// controller enabled has `memory.max`, and `memory.swap.max` beside it iff
+/// the kernel accounts swap per cgroup. With no such cgroup, swap accounting
+/// is presumed on unless the kernel was booted with `swapaccount=0` or
+/// `cgroup.memory=noswap` (in its comma list) or has no swap built in
+/// (`/proc/swaps` absent).
+#[cfg(target_os = "linux")]
+pub(crate) fn swap_accounting(
+    root: &std::path::Path,
+    cmdline: &str,
+    swap_built_in: bool,
+) -> SwapAccounting {
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if dir.join("memory.max").exists() {
+                return SwapAccounting::Evidence(dir.join("memory.swap.max").exists());
+            }
+        }
+    }
+    SwapAccounting::Presumed(swap_built_in && !kernel_cmdline_disables_swap_accounting(cmdline))
+}
+
+/// Whether the kernel's command line turns per-cgroup swap accounting off,
+/// read as the kernel reads it: only the parameters before `--` (the rest is
+/// init's), the LAST `swapaccount=` as a kernel boolean (`0`, `n`, `f`,
+/// `off`, any case, mean off), and `noswap` among any `cgroup.memory=`
+/// options, quotes stripped.
+#[cfg(target_os = "linux")]
+fn kernel_cmdline_disables_swap_accounting(cmdline: &str) -> bool {
+    let mut swapaccount = None;
+    let mut noswap = false;
+    for tok in cmdline.split_whitespace().take_while(|t| *t != "--") {
+        if let Some(v) = tok.strip_prefix("swapaccount=") {
+            swapaccount = kernel_bool(v).or(swapaccount);
+        } else if let Some(opts) = tok.strip_prefix("cgroup.memory=") {
+            noswap |= opts.trim_matches('"').split(',').any(|o| o == "noswap");
+        }
+    }
+    swapaccount == Some(false) || noswap
+}
+
+/// The kernel's `kstrtobool`: `y`/`t`/`1`/`on` true, `n`/`f`/`0`/`off`
+/// false (first letters, any case), anything else unparsed.
+#[cfg(target_os = "linux")]
+fn kernel_bool(v: &str) -> Option<bool> {
+    let v = v.trim_matches('"').to_ascii_lowercase();
+    match v.as_bytes() {
+        [b'y' | b't' | b'1', ..] => Some(true),
+        [b'n' | b'f' | b'0', ..] => Some(false),
+        [b'o', b'n', ..] => Some(true),
+        [b'o', b'f', ..] => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod swap_cmdline_tests {
+    use super::kernel_cmdline_disables_swap_accounting as off;
+
+    #[test]
+    fn the_kernel_cmdline_is_read_as_the_kernel_reads_it() {
+        assert!(!off("root=/dev/vda ro"));
+        assert!(off("root=/dev/vda swapaccount=0"));
+        assert!(off("swapaccount=off"));
+        assert!(off("swapaccount=N"));
+        assert!(
+            !off("swapaccount=0 swapaccount=1"),
+            "the last occurrence wins"
+        );
+        assert!(off("swapaccount=1 swapaccount=false"));
+        assert!(
+            !off("root=/dev/vda -- swapaccount=0"),
+            "after -- is init's argv"
+        );
+        assert!(off("cgroup.memory=nosocket,noswap"));
+        assert!(off("cgroup.memory=\"nosocket,noswap\""), "quotes stripped");
+        assert!(!off("cgroup.memory=nosocket"));
+    }
+}
+
+/// The startup WARN when this host has no per-cgroup swap accounting (both
+/// Linux backends call it at construction); it shares its once-per-process
+/// guard with the WARN later evidence fires.
+#[cfg(target_os = "linux")]
+pub(crate) fn warn_once_if_no_cgroup_swap_accounting() {
+    if !host_has_cgroup_swap_accounting() {
+        NO_SWAP_ACCOUNTING_WARNED.call_once(warn_no_cgroup_swap_accounting);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn warn_no_cgroup_swap_accounting() {
+    tracing::warn!(
+        "this host has no per-cgroup swap accounting (memory.swap.max is absent: \
+         swapaccount=0, cgroup.memory=noswap or a kernel without swap); sandbox memory \
+         limits cap RAM only, and a sandbox can use host swap past its limit \
+         (future/0181)"
+    );
+}
+
 /// Daemon-side budget on a guest kernel command line, in bytes — the R24
 /// bound on attacker-influenced GROWTH, set when a line could carry
 /// unvalidated literals.

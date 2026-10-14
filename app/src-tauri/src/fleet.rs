@@ -16,12 +16,14 @@
 
 use crate::daemon::DaemonState;
 use crate::types::{
-    AppError, FleetMergeRefusalsView, HostResumeView, MeshCoordinatorConnView, MeshCoordinatorView,
-    MeshMemberView, MeshPeerView, MeshRelayAuthorizedView, MeshRelayBootstrapView,
-    MeshRelayEffectiveView, MeshRelaysView, MeshStatusView, RelayGateClass,
+    AppError, FleetMergeRefusalsView, HostResumeView, KeyBindingState, KeyBindingView,
+    MeshCoordinatorConnView, MeshCoordinatorView, MeshMemberView, MeshPeerView,
+    MeshRelayAuthorizedView, MeshRelayBootstrapView, MeshRelayEffectiveView, MeshRelaysView,
+    MeshStatusView, RelayGateClass, SeatWordsView,
 };
 use proxenos_proto::ipc as proto;
 use proxenos_types::hex;
+use std::collections::{BTreeSet, HashMap};
 
 /// Empty wire string → `None` (tag 98's never-observed / never-sampled
 /// / unspecified sentinel), else the string.
@@ -29,6 +31,8 @@ fn nullable(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+/// One member, words attached by [`mesh_status_view`] (they need the whole
+/// loaded set for the collision suffix).
 fn member_view(m: &proto::MeshMemberProto) -> MeshMemberView {
     MeshMemberView {
         device_uuid: m.device_uuid.clone(),
@@ -36,7 +40,94 @@ fn member_view(m: &proto::MeshMemberProto) -> MeshMemberView {
         capability_pubkey: hex(&m.capability_pubkey),
         user_id: m.user_id.clone(),
         not_after: m.not_after.clone(),
+        words: None,
     }
+}
+
+/// The shortest distinguishing prefix begins here (CX-Q07).
+const MIN_SUFFIX_HEX: usize = 8;
+
+/// Four confirmation words for every loaded seat (PRD ux.md D7), from
+/// `proxenos_mesh_cert::confirmation_words` — the phone's rendering of the
+/// same UUID; never re-implemented here. The words are not unique, so each
+/// group sharing them gets the shortest UUID prefix, from eight hex digits
+/// up, that tells its members apart. Recomputed per read, so a group that
+/// disappears loses its suffix. A non-canonical UUID gets no words (its row
+/// falls back to the raw value).
+fn seat_words<'a>(uuids: impl IntoIterator<Item = &'a str>) -> HashMap<String, SeatWordsView> {
+    let distinct: BTreeSet<&str> = uuids.into_iter().collect();
+    let mut by_words: HashMap<String, Vec<&str>> = HashMap::new();
+    for uuid in distinct {
+        if let Some(words) = proxenos_mesh_cert::confirmation_words(uuid) {
+            by_words.entry(words).or_default().push(uuid);
+        }
+    }
+    let mut out = HashMap::new();
+    for (words, group) in by_words {
+        let digits: Vec<String> = group
+            .iter()
+            .map(|u| u.chars().filter(|c| *c != '-').collect())
+            .collect();
+        let len = (group.len() > 1)
+            .then(|| distinguishing_len(&digits))
+            .flatten();
+        for (uuid, d) in group.iter().zip(&digits) {
+            out.insert(
+                (*uuid).to_string(),
+                SeatWordsView {
+                    words: words.clone(),
+                    suffix: len.map(|n| d[..n.min(d.len())].to_string()),
+                },
+            );
+        }
+    }
+    out
+}
+
+/// The shortest prefix length, from [`MIN_SUFFIX_HEX`] up, at which every
+/// string in `digits` differs from the others.
+fn distinguishing_len(digits: &[String]) -> Option<usize> {
+    let longest = digits.iter().map(String::len).max()?;
+    (MIN_SUFFIX_HEX..=longest.max(MIN_SUFFIX_HEX)).find(|&n| {
+        let prefixes: BTreeSet<&str> = digits.iter().map(|d| &d[..n.min(d.len())]).collect();
+        prefixes.len() == digits.len()
+    })
+}
+
+/// A raw `(endpoint_id, capability_pubkey)` pair, when both halves are valid
+/// key material: a 32-byte endpoint id and a capability key that
+/// `is_valid_capability_pubkey` accepts.
+fn key_pair(endpoint_id: &[u8], capability_pubkey: &[u8]) -> Option<([u8; 32], [u8; 32])> {
+    let endpoint: [u8; 32] = endpoint_id.try_into().ok()?;
+    if !proxenos_mesh_cert::is_valid_capability_pubkey(capability_pubkey) {
+        return None;
+    }
+    Some((endpoint, capability_pubkey.try_into().ok()?))
+}
+
+/// The live key binding vs this seat's installed member row (Q7). BOTH raw
+/// components are compared — a capability-only comparison misses an
+/// endpoint-only rotation — and never the rendered words. Anything missing
+/// or invalid is `Unavailable`, never a match; mesh off has no comparison.
+fn key_binding(s: &proto::QueryMeshStatusResponse) -> Option<KeyBindingView> {
+    if !s.enabled {
+        return None;
+    }
+    let live = key_pair(&s.endpoint_id, &s.local_capability_pubkey);
+    let installed = s
+        .members
+        .iter()
+        .find(|m| !s.device_uuid.is_empty() && m.device_uuid == s.device_uuid)
+        .and_then(|m| key_pair(&m.endpoint_id, &m.capability_pubkey));
+    let state = match (live, installed) {
+        (Some(l), Some(i)) if l == i => KeyBindingState::Matches,
+        (Some(_), Some(_)) => KeyBindingState::RotationPending,
+        _ => KeyBindingState::Unavailable,
+    };
+    Some(KeyBindingView {
+        live_words: live.map(|(e, c)| proxenos_mesh_cert::key_binding_confirmation_words(&e, &c)),
+        state,
+    })
 }
 
 fn relays_view(r: Option<&proto::MeshRelaysProto>) -> MeshRelaysView {
@@ -181,6 +272,8 @@ fn peer_view(p: &proto::MeshPeerProto) -> MeshPeerView {
         path_kind: nullable(&p.path_kind),
         relay_url: nullable(&p.relay_url),
         advertises_inference: p.advertises_inference,
+        // Attached by `mesh_status_view`, like a member's.
+        words: None,
     }
 }
 
@@ -211,14 +304,38 @@ fn coordinator_view(c: Option<&proto::MeshCoordinatorProto>) -> MeshCoordinatorV
 /// mesh-off default body flows through the same path and lands as
 /// `enabled: false` + empty defaults (no special case).
 fn mesh_status_view(s: &proto::QueryMeshStatusResponse) -> MeshStatusView {
+    let words = seat_words(
+        s.members
+            .iter()
+            .map(|m| m.device_uuid.as_str())
+            .chain(s.peers.iter().map(|p| p.device_uuid.as_str()))
+            .chain((!s.device_uuid.is_empty()).then_some(s.device_uuid.as_str())),
+    );
     MeshStatusView {
         enabled: s.enabled,
         device_uuid: nullable(&s.device_uuid),
         endpoint_id: hex(&s.endpoint_id),
+        local_capability_pubkey: hex(&s.local_capability_pubkey),
+        seat_words: words.get(&s.device_uuid).cloned(),
+        key_binding: key_binding(s),
         installed_epoch: s.installed_epoch,
-        members: s.members.iter().map(member_view).collect(),
+        members: s
+            .members
+            .iter()
+            .map(|m| MeshMemberView {
+                words: words.get(&m.device_uuid).cloned(),
+                ..member_view(m)
+            })
+            .collect(),
         relays: relays_view(s.relays.as_ref()),
-        peers: s.peers.iter().map(peer_view).collect(),
+        peers: s
+            .peers
+            .iter()
+            .map(|p| MeshPeerView {
+                words: words.get(&p.device_uuid).cloned(),
+                ..peer_view(p)
+            })
+            .collect(),
         coordinator: coordinator_view(s.coordinator.as_ref()),
         last_host_resume: s.last_host_resume.as_ref().map(|r| HostResumeView {
             resumed_at: r.resumed_at.clone(),
@@ -644,5 +761,166 @@ mod tests {
         });
         assert!(v.enabled);
         assert_eq!(v.device_uuid, None);
+    }
+
+    // ---- PRD ux.md D7 / Q7: words, the collision suffix, the key binding ----
+
+    /// Public keys from RFC 8032 §7.1 (tests 1 and 2): real Ed25519 points.
+    const CAP_A: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const CAP_B: &str = "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c";
+    const SELF: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn status_with(
+        live_ep: Vec<u8>,
+        live_cap: Vec<u8>,
+        member: Option<(Vec<u8>, Vec<u8>)>,
+    ) -> proto::QueryMeshStatusResponse {
+        proto::QueryMeshStatusResponse {
+            enabled: true,
+            device_uuid: SELF.into(),
+            endpoint_id: live_ep,
+            local_capability_pubkey: live_cap,
+            members: member
+                .map(|(endpoint_id, capability_pubkey)| proto::MeshMemberProto {
+                    device_uuid: SELF.into(),
+                    endpoint_id,
+                    capability_pubkey,
+                    ..Default::default()
+                })
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_rotation_check_compares_both_raw_keys_and_claims_nothing_unknown() {
+        assert!(proxenos_mesh_cert::is_valid_capability_pubkey(&unhex(
+            CAP_A
+        )));
+        assert!(proxenos_mesh_cert::is_valid_capability_pubkey(&unhex(
+            CAP_B
+        )));
+        let (ep1, ep2) = (vec![1u8; 32], vec![2u8; 32]);
+        let (a, b) = (unhex(CAP_A), unhex(CAP_B));
+        let state = |s: proto::QueryMeshStatusResponse| key_binding(&s).map(|k| k.state);
+
+        let equal = status_with(ep1.clone(), a.clone(), Some((ep1.clone(), a.clone())));
+        assert_eq!(state(equal.clone()), Some(KeyBindingState::Matches));
+        let words = key_binding(&equal).unwrap().live_words.unwrap();
+        assert_eq!(
+            words.split('-').count(),
+            8,
+            "eight key-binding words: {words}"
+        );
+
+        let endpoint_only = status_with(ep2.clone(), a.clone(), Some((ep1.clone(), a.clone())));
+        assert_eq!(state(endpoint_only), Some(KeyBindingState::RotationPending));
+        let capability_only = status_with(ep1.clone(), b.clone(), Some((ep1.clone(), a.clone())));
+        assert_eq!(
+            state(capability_only),
+            Some(KeyBindingState::RotationPending)
+        );
+
+        let absent_member = status_with(ep1.clone(), a.clone(), None);
+        assert_eq!(
+            state(absent_member.clone()),
+            Some(KeyBindingState::Unavailable)
+        );
+        assert!(key_binding(&absent_member).unwrap().live_words.is_some());
+
+        let absent_key = status_with(ep1.clone(), Vec::new(), Some((ep1.clone(), a.clone())));
+        assert_eq!(
+            state(absent_key.clone()),
+            Some(KeyBindingState::Unavailable)
+        );
+        assert_eq!(
+            key_binding(&absent_key).unwrap().live_words,
+            None,
+            "no half identity"
+        );
+
+        // 32 bytes but not a valid point (a small-order encoding).
+        let mut malformed = vec![0u8; 32];
+        malformed[0] = 1;
+        let bad_live = status_with(
+            ep1.clone(),
+            malformed.clone(),
+            Some((ep1.clone(), a.clone())),
+        );
+        assert_eq!(state(bad_live), Some(KeyBindingState::Unavailable));
+        let bad_installed = status_with(ep1.clone(), a.clone(), Some((ep1.clone(), malformed)));
+        assert_eq!(state(bad_installed), Some(KeyBindingState::Unavailable));
+
+        let mut off = equal;
+        off.enabled = false;
+        assert_eq!(key_binding(&off), None, "mesh off has no comparison");
+    }
+
+    /// The real collision pair (CX-Q07): both render
+    /// football-yankee-equal-leopard; each gets its 8-hex prefix, a lone seat
+    /// none, and a refresh without one of them drops the other's suffix.
+    #[test]
+    fn shared_words_get_a_distinguishing_prefix_until_the_group_is_gone() {
+        const X: &str = "cf3c6ad5-4198-4b1a-967f-3f3bec254773";
+        const Y: &str = "635c1ff9-07fc-4e30-a735-3df223945e3b";
+        let both = seat_words([X, Y, SELF, X]);
+        assert_eq!(both[X].words, "football-yankee-equal-leopard");
+        assert_eq!(both[Y].words, "football-yankee-equal-leopard");
+        assert_eq!(both[X].suffix.as_deref(), Some("cf3c6ad5"));
+        assert_eq!(both[Y].suffix.as_deref(), Some("635c1ff9"));
+        assert_eq!(both[SELF].suffix, None);
+        let after = seat_words([X, SELF]);
+        assert_eq!(after[X].suffix, None, "the group disappeared on refresh");
+        assert!(
+            !seat_words(["not-a-uuid"]).contains_key("not-a-uuid"),
+            "no invented words"
+        );
+    }
+
+    #[test]
+    fn the_prefix_extends_past_eight_digits_when_it_must() {
+        let digits = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            distinguishing_len(&digits(&["aaaaaaaa1", "bbbbbbbb1"])),
+            Some(8)
+        );
+        assert_eq!(
+            distinguishing_len(&digits(&["aaaaaaaa1x", "aaaaaaaa2x"])),
+            Some(9)
+        );
+        assert_eq!(
+            distinguishing_len(&digits(&["aaaaaaaaaa1", "aaaaaaaaaa2", "b"])),
+            Some(11)
+        );
+    }
+
+    #[test]
+    fn the_projection_attaches_words_and_the_live_key() {
+        let mut s = status_with(
+            vec![1u8; 32],
+            unhex(CAP_A),
+            Some((vec![1u8; 32], unhex(CAP_A))),
+        );
+        s.peers.push(proto::MeshPeerProto {
+            device_uuid: "cf3c6ad5-4198-4b1a-967f-3f3bec254773".into(),
+            ..Default::default()
+        });
+        let v = mesh_status_view(&s);
+        assert_eq!(v.local_capability_pubkey, CAP_A);
+        assert!(v.seat_words.is_some());
+        assert_eq!(v.members[0].words, v.seat_words);
+        assert_eq!(
+            v.peers[0].words.as_ref().unwrap().words,
+            "football-yankee-equal-leopard"
+        );
+        assert_eq!(v.key_binding.unwrap().state, KeyBindingState::Matches);
     }
 }

@@ -387,11 +387,25 @@ pub(super) fn place_vmm_with_add_task(
         add_task(&manager, nix::unistd::Pid::from_raw(vmm_pid))
             .map_err(|e| format!("add vmm pid to cgroup: {e}"))?;
         drop(placement_lock);
-        let ceiling = memory_bytes.saturating_add(VMM_MEMORY_OVERHEAD_BYTES);
-        let memory = oci_spec::runtime::LinuxMemoryBuilder::default()
-            .limit(i64::try_from(ceiling).unwrap_or(i64::MAX))
-            .build()
-            .map_err(|e| format!("memory limit: {e}"))?;
+        let ceiling = i64::try_from(memory_bytes.saturating_add(VMM_MEMORY_OVERHEAD_BYTES))
+            .unwrap_or(i64::MAX);
+        // No swap: otherwise host pressure can write the guest's RAM out to
+        // host swap (the sandbox's memory on host storage; defense in depth
+        // says it writes nothing outside itself), and a VMM over its ceiling
+        // is swapped rather than killed, so the slice's `oom_kill` evidence
+        // never fires (the live OOM arm turns swap off for exactly this). One
+        // byte over the ceiling, as on the container tier
+        // (`oci_spec::build_resources`, future/0181): libcgroups ignores
+        // `swap == limit`, and the kernel rounds the one byte to zero pages.
+        // Only where the host accounts swap per cgroup (see
+        // `host_has_cgroup_swap_accounting`): elsewhere the write would fail
+        // placement and roll the VMM back, and the ceiling caps RAM only.
+        let mut memory = oci_spec::runtime::LinuxMemoryBuilder::default().limit(ceiling);
+        let swap_written = super::host_has_cgroup_swap_accounting();
+        if swap_written {
+            memory = memory.swap(ceiling.saturating_add(1));
+        }
+        let memory = memory.build().map_err(|e| format!("memory limit: {e}"))?;
         let resources = oci_spec::runtime::LinuxResourcesBuilder::default()
             .memory(memory)
             .build()
@@ -403,7 +417,13 @@ pub(super) fn place_vmm_with_add_task(
                 oom_score_adj: None,
                 freezer_state: None,
             })
-            .map_err(|e| format!("apply memory ceiling: {e}"))?;
+            .map_err(|e| {
+                let note = super::presumed_swap_note(
+                    swap_written,
+                    super::host_has_cgroup_swap_accounting(),
+                );
+                format!("apply memory ceiling: {e}{note}")
+            })?;
         // Derive the fs path NOW: `add_task` returned, so the pid is
         // visibly migrated (the systemd driver polls `cgroup.procs`; the
         // v2 driver writes synchronously) and still alive.

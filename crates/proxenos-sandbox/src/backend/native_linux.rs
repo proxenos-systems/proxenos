@@ -327,6 +327,7 @@ impl NativeLinuxBackend {
     /// [`crate::base_image::unpack_if_needed`] returned for the same
     /// state dir; the daemon's main path computes both.
     pub fn new(deps: NativeLinuxBackendDeps) -> Self {
+        super::warn_once_if_no_cgroup_swap_accounting();
         Self {
             state_dir: deps.state_dir,
             rootfs_path: deps.rootfs_path,
@@ -659,6 +660,22 @@ impl NativeLinuxBackend {
             match Self::start_container(sandbox_id, &bundle_path, &container_root, self.host_uid) {
                 Ok(pid) => pid,
                 Err(err) => {
+                    let swap_written = oci
+                        .linux()
+                        .as_ref()
+                        .and_then(|l| l.resources().as_ref())
+                        .and_then(|r| r.memory().as_ref())
+                        .is_some_and(|m| m.swap().is_some());
+                    let err = match err {
+                        SandboxError::Backend(detail) => {
+                            let note = super::presumed_swap_note(
+                                swap_written,
+                                super::host_has_cgroup_swap_accounting(),
+                            );
+                            SandboxError::Backend(format!("{detail}{note}"))
+                        }
+                        other => other,
+                    };
                     let _ = std::fs::remove_dir_all(&bundle_path);
                     let _ = std::fs::remove_dir_all(&container_root);
                     let _ = std::fs::remove_dir_all(&control_socket_dir);

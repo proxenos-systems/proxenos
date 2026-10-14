@@ -1,7 +1,8 @@
 # future/0236 — Hosts outside every provided group read as covered
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** deferred-refinement
+> **Resolved:** release-readiness T4 panes (2026-10-13) — per-row catalog membership tags and the outside-any-group summary, ruled (c); see the umbrella PRD's close text.
 > **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD — the
 > UX PRD (docs/prds/release-readiness/ux.md, D6). The recipe editor's host
 > groups (F3, #596) render full bars for the curated, semi-safe groups whose
