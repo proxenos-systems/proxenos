@@ -184,6 +184,9 @@ while IFS= read -r line; do
         twod) echo "D 1"; echo "D 2"; echo "OK" ;;
         timeout) echo "ERR 83886142 Timeout <Pinentry>" ;;
         eof) exit 0 ;;
+        longest) printf 'S %0999d\n' 0; echo "D 123456"; echo "OK" ;;
+        overlong) printf 'S %01000d\n' 0; echo "D 123456"; echo "OK" ;;
+        flood) i=0; while [ $i -lt 20 ]; do printf '# %0998d\n' 0; i=$((i+1)); done; echo "D 123456"; echo "OK" ;;
       esac ;;
     SETDESC*) case {mode} in refuse) echo "ERR 536871187 Line passed to IPC too long" ;; *) echo OK ;; esac ;;
     BYE) echo "OK closing connection"; exit 0 ;;
@@ -199,8 +202,14 @@ done"##,
 fn pinentry_is_driven_over_assuan_and_only_a_d_line_is_a_pin() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let table: [(&str, &str); 7] = [
+    let table: [(&str, &str); 10] = [
         ("good", "entered"),
+        // pinentry's line limit, to the byte: a line of exactly
+        // ASSUAN_MAX_LINE is read, one byte more ends the exchange...
+        ("longest", "entered"),
+        ("overlong", "no answer"),
+        // ...and so does more output than MAX_ASSUAN_BYTES in all.
+        ("flood", "no answer"),
         ("cancel", "cancelled"),
         // G10's hazard: pinentry refused the line and would exit 0 with
         // no PIN — no answer, never an entry.

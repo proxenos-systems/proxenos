@@ -172,6 +172,47 @@ fn each_refusal_before_the_pin() {
     }
 }
 
+/// Step 0, before the token is even looked for: a directory proxd's read
+/// would refuse (or that cannot be written) never costs a PIN and a touch.
+#[test]
+fn a_directory_proxd_would_not_read_is_refused_first() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let base = tempfile::tempdir().unwrap();
+    let real = base.path().join("factors");
+    std::fs::create_dir(&real).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let link = base.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let file = base.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let open = base.path().join("open");
+    std::fs::create_dir(&open).unwrap();
+    std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o770)).unwrap();
+
+    for (dir, why) in [
+        (base.path().join("missing"), "cannot be read (missing?)"),
+        (file, "not a directory"),
+        (link, "not a directory"),
+        (open, "writable by group or others"),
+    ] {
+        let mut desktop = FakeDesktop::entering(b"123456");
+        let refused = run::<ReplayCards>(
+            &Request {
+                dir: &dir,
+                serial: SERIAL,
+                replace: false,
+            },
+            || panic!("the token is never looked for"),
+            &mut desktop,
+            Instant::now,
+            OffsetDateTime::UNIX_EPOCH,
+        );
+        assert_eq!(refused, Err(Refused::Dir(dir.clone(), why)), "{dir:?}");
+        assert!(desktop.asked.is_none());
+    }
+}
+
 #[test]
 fn an_existing_file_is_refused_unless_replace() {
     let rig = Rig::new();
@@ -290,9 +331,10 @@ fn the_proof_is_one_pin_one_verify_one_signature_under_the_slots_key() {
         (Err(Refused::PinWrong), 2),
         "SELECT + one VERIFY, no GA"
     );
-    // A PIN no token accepts is never sent.
+    // A PIN no token accepts is never sent, and says so: no retry spent.
     let (result, sent, _) = prove_with(&key, &key, "9000", b"123");
-    assert_eq!((result, sent.len()), (Err(Refused::PinWrong), 0));
+    assert_eq!((result, sent.len()), (Err(Refused::PinLength), 0));
+    assert!(Refused::PinLength.to_string().contains("no retry spent"));
 }
 
 #[test]
@@ -320,7 +362,9 @@ fn the_write_is_0600_atomic_and_never_through_a_link() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
     assert_eq!(std::fs::read_dir(d).unwrap().count(), 1);
 
-    // A link planted at the temporary name is refused, not followed.
+    // A link planted at the temporary name is refused, not followed: O_EXCL
+    // refuses any existing name, a link included (O_NOFOLLOW is a second
+    // guard this case cannot tell apart).
     let target = d.join("elsewhere");
     let temp = d.join(format!(".{name}.{}.tmp", std::process::id()));
     std::os::unix::fs::symlink(&target, &temp).unwrap();

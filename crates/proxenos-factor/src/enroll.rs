@@ -8,6 +8,8 @@
 //!
 //! **In order, every refusal BEFORE the PIN is asked** (the proving signature
 //! is the only step that touches a PIN retry):
+//! 0. the directory, as proxd's read requires it: a directory (not a link),
+//!    this euid's, writable by no one else;
 //! 1. the token with `--serial`, by the same serial pin as `sign`;
 //! 2. GET METADATA 9c: present (firmware < 5.3 has no GET METADATA), P-256,
 //!    generated ON the token (origin 1; an imported key is refused), PIN
@@ -23,7 +25,8 @@
 //! 6. the file: absent, unless `--replace`;
 //! 7. a prompt in reach (the same steps 7–8 as `sign`);
 //! 8. ONE PIN entry, ONE VERIFY, ONE touch: a signature over a fresh
-//!    challenge that must verify under the slot's key;
+//!    challenge that must verify under the slot's key (a PIN outside 6–8
+//!    bytes is refused unsent, no retry spent);
 //! 9. the write: 0600, `O_CREAT|O_EXCL|O_NOFOLLOW` under a dot-prefixed
 //!    temporary name, then linked into place (refusing a file that appeared
 //!    meanwhile) or, with `--replace`, renamed over it — the Swift helper's
@@ -69,10 +72,14 @@ pub(crate) enum Refused {
     NoPrompt(Failure),
     Declined,
     NoPin,
+    /// A PIN no token accepts (outside 6–8 bytes): never sent.
+    PinLength,
     PinWrong,
     PinBlocked,
     ProofFailed,
     Card(&'static str),
+    /// The directory the daemon would not read the file from.
+    Dir(PathBuf, &'static str),
     Write(String),
 }
 
@@ -111,6 +118,10 @@ impl std::fmt::Display for Refused {
             ),
             Self::Declined => write!(f, "the PIN prompt was cancelled"),
             Self::NoPin => write!(f, "the PIN prompt gave no answer"),
+            Self::PinLength => write!(
+                f,
+                "a PIV PIN is 6 to 8 characters (nothing sent, no retry spent)"
+            ),
             Self::PinWrong => write!(f, "wrong PIN (one retry spent)"),
             Self::PinBlocked => write!(
                 f,
@@ -121,6 +132,11 @@ impl std::fmt::Display for Refused {
                 "the token's signature does not verify under slot 9c's key"
             ),
             Self::Card(what) => write!(f, "the token failed: {what}"),
+            Self::Dir(dir, why) => write!(
+                f,
+                "{}: {why}, so proxd would never read an enrollment there",
+                dir.display()
+            ),
             Self::Write(why) => write!(f, "writing the enrollment failed: {why}"),
         }
     }
@@ -141,6 +157,7 @@ pub(crate) fn run<C: Cards>(
     now: impl Fn() -> Instant,
     created_at: OffsetDateTime,
 ) -> Result<PathBuf, Refused> {
+    check_dir(request.dir)?;
     let mut cards = establish().map_err(|_| Refused::Smartcard)?;
     let mut card = card::open_pinned(&mut cards, request.serial).map_err(|e| match e {
         OpenFailure::Unavailable => Refused::Smartcard,
@@ -302,7 +319,7 @@ fn prove(
         PinEntry::Cancelled => return Err(Refused::Declined),
         PinEntry::NoAnswer => return Err(Refused::NoPin),
     };
-    let verify = apdu::verify(&pin).ok_or(Refused::PinWrong)?;
+    let verify = apdu::verify(&pin).ok_or(Refused::PinLength)?;
     drop(pin);
     let challenge = format!("proxenos-factor enroll v1\n{serial}\n9c\n{created_at}\n");
     let digest: [u8; 32] = Sha256::digest(challenge.as_bytes()).into();
@@ -319,6 +336,30 @@ fn prove(
     let signature = Signature::from_slice(&rs).map_err(|_| Refused::ProofFailed)?;
     key.verify_prehash(&digest, &signature)
         .map_err(|_| Refused::ProofFailed)
+}
+
+/// The directory as the daemon's read requires it
+/// (`approval/enrollment.rs::read_enrolled`): a directory itself, not a link,
+/// owned by this euid, writable by no one else. Checked before the token and
+/// the PIN, so a PIN and a touch are never spent on a file proxd would refuse
+/// to read, or could not be written (sub-PR 2's local review).
+fn check_dir(dir: &Path) -> Result<(), Refused> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let refused = |why| Err(Refused::Dir(dir.to_path_buf(), why));
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return refused("cannot be read (missing?)");
+    };
+    if !meta.file_type().is_dir() {
+        return refused("not a directory");
+    }
+    if meta.uid() != rustix::process::geteuid().as_raw() {
+        return refused("owned by another user");
+    }
+    if meta.mode() & 0o022 != 0 {
+        return refused("writable by group or others");
+    }
+    Ok(())
 }
 
 /// 0600, never through a link, never half-written; in place atomically.

@@ -26,7 +26,7 @@
 //! The PIN lives in a `Zeroizing` buffer from the pipe on; it is never
 //! logged and never leaves the process except in the one VERIFY.
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -188,7 +188,8 @@ const GPG_ERR_CANCELED: u32 = 99;
 
 struct Assuan {
     child: Child,
-    output: BufReader<std::process::ChildStdout>,
+    /// Unbuffered: see [`Assuan::read_line`].
+    output: std::process::ChildStdout,
     read: usize,
 }
 
@@ -204,7 +205,7 @@ impl Assuan {
         let stdout = child.stdout.take().expect("piped");
         Self {
             child,
-            output: BufReader::new(stdout),
+            output: stdout,
             read: 0,
         }
     }
@@ -252,18 +253,9 @@ impl Assuan {
     /// otherwise.
     fn reply(&mut self, mut pin: Option<&mut Option<Zeroizing<Vec<u8>>>>) -> Reply {
         loop {
-            let mut line = Zeroizing::new(Vec::new());
-            let Ok(n) = (&mut self.output)
-                .take((ASSUAN_MAX_LINE + 2) as u64)
-                .read_until(b'\n', &mut line)
-            else {
+            let Some(line) = self.read_line() else {
                 return Reply::Broken;
             };
-            self.read += n;
-            if n == 0 || self.read > MAX_ASSUAN_BYTES || line.last() != Some(&b'\n') {
-                return Reply::Broken;
-            }
-            line.pop();
             if line.as_slice() == b"OK" || line.starts_with(b"OK ") {
                 return Reply::Ok;
             }
@@ -285,6 +277,35 @@ impl Assuan {
                 },
                 _ => return Reply::Broken,
             }
+        }
+    }
+
+    /// One line, its `\n` dropped, or `None` at EOF, an error, a line past
+    /// [`ASSUAN_MAX_LINE`], or an exchange past [`MAX_ASSUAN_BYTES`]. Read a
+    /// byte at a time straight into a zeroizing buffer sized for the longest
+    /// line: no copy of a `D` line (the PIN) is left in a reader's buffer or
+    /// in a vector freed by a reallocation (sub-PR 2's local review).
+    fn read_line(&mut self) -> Option<Zeroizing<Vec<u8>>> {
+        let mut line = Zeroizing::new(Vec::with_capacity(ASSUAN_MAX_LINE));
+        let mut byte = [0u8; 1];
+        loop {
+            match self.output.read(&mut byte) {
+                Ok(0) => return None,
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+            self.read += 1;
+            if self.read > MAX_ASSUAN_BYTES {
+                return None;
+            }
+            if byte[0] == b'\n' {
+                return Some(line);
+            }
+            if line.len() == ASSUAN_MAX_LINE {
+                return None;
+            }
+            line.push(byte[0]);
         }
     }
 
