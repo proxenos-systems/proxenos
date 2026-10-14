@@ -454,13 +454,15 @@ pub fn identity_agent_pipe_form(door: &Path) -> Option<String> {
 /// Unix check is an `lstat`. It lists the pipe namespace instead
 /// (`proxenos_ipc::pipe_exists`), and so establishes "a pipe of that name
 /// exists", NOT "proxd's door": with no handle there is no owner to read (the
-/// gortyn/phase-8 PRD's Q-2, accepted). The compensators are the daemon's: its
-/// first-instance bind and startup refusal, and a listener that keeps an
-/// instance up while proxd runs, mean the name can be held by someone else
-/// only while proxd is down, or in the moment after proxd fails to stand up a
-/// successor instance, which it retries. A holder then sees this user's
-/// `.mesh` sign requests and can answer nothing useful. Like the Unix check,
-/// it cannot see whether the door is ARMED.
+/// gortyn/phase-8 PRD's Q-2, accepted). The compensators are the daemon's
+/// first-instance bind and startup refusal, so another process can hold the
+/// name while proxd is down. It can also take it while proxd runs: proxd's
+/// pipe listener drops the instance in hand when a client's connect fails or
+/// the next instance cannot be stood up, which frees the name if no other
+/// connection is open, and a name taken in that gap stays taken
+/// (`docs/future/0262`). A holder sees this user's `.mesh` sign requests and
+/// holds none of the keys behind them. Like the Unix check, it cannot see
+/// whether the door is ARMED.
 #[cfg(windows)]
 pub fn identity_agent_door_pipe(daemon_pipe: &Path) -> Result<PathBuf> {
     identity_agent_door_pipe_with(daemon_pipe, proxenos_ipc::pipe_exists)
