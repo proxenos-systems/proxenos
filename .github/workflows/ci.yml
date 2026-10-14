@@ -887,7 +887,7 @@ jobs:
         shell: bash
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: nextest
-        # The hermetic cfg(windows) tests (§5.1). The three real-OS
+        # The hermetic cfg(windows) tests (§5.1). The five real-OS
         # windows_seam assertions are hermetic and explicitly armed here. The
         # live suites' opt-in envs stay unset; privileged HCS automation
         # remains deferred/manual, never part of the gate lane. Emit every
@@ -915,7 +915,7 @@ jobs:
         shell: bash
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
       - name: Windows test report
-        # §5.1 acceptance: the three armed IPC-seam tests must execute, and
+        # §5.1 acceptance: the five armed IPC-seam tests must execute, and
         # every known live-gated test must remain in the collected inventory.
         # Nextest sees an in-test early return as PASS, so the live counts prove
         # collection only — never that the gated assertions executed.
@@ -950,9 +950,9 @@ jobs:
             fi
           }
 
-          check_count 3 "windows_seam final statuses" \
+          check_count 5 "windows_seam final statuses" \
             '[[:space:]]windows_seam::'
-          check_count 3 "windows_seam PASS statuses" \
+          check_count 5 "windows_seam PASS statuses" \
             '^[[:space:]]+PASS[[:space:]]+\[.*[[:space:]]windows_seam::'
 
           check_count 6 "native_windows_vm collected cases" \
@@ -971,7 +971,7 @@ jobs:
           if [ "$failed" -ne 0 ]; then
             exit 1
           fi
-          echo "windows_seam: 3/3 armed hermetic assertions passed"
+          echo "windows_seam: 5/5 armed hermetic assertions passed"
           echo "live-gated inventory: 12/12 cases collected with live opt-ins unset"
           echo "note: nextest reports PASS for both assertions and in-test early returns; the live inventory does not claim those assertions ran"
 

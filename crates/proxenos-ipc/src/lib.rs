@@ -71,6 +71,8 @@ pub use file_acl::{acl_grants_beyond_owner, create_owner_only_file, set_owner_on
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
 #[cfg(all(windows, any(test, feature = "test-seams")))]
+pub use listener::TEST_PIPE_NAME_ENV;
+#[cfg(all(windows, any(test, feature = "test-seams")))]
 pub use listener::create_owned_pipe_instance;
 #[cfg(windows)]
 pub use listener::default_helper_pipe_name;
@@ -79,7 +81,12 @@ pub use listener::default_pipe_name;
 #[cfg(unix)]
 pub use listener::{UnixAcceptSupport, default_socket_path};
 #[cfg(any(unix, windows))]
-pub use listener::{agent_door_socket_path, runtime_dir_listeners};
+pub use listener::{
+    agent_door_pipe_name, agent_door_socket_path, is_local_pipe_path, local_pipe_name,
+    runtime_dir_listeners,
+};
+#[cfg(windows)]
+pub use listener::{host_pipe_name, pipe_exists};
 #[cfg(any(unix, windows))]
 pub use peer::PeerInfo;
 #[cfg(unix)]

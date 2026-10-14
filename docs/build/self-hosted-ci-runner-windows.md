@@ -114,8 +114,9 @@ gap: before this lane, no Windows test had ever executed in CI.
 - **Hermetic Windows** — the cfg(windows) unit + integration surface (IPC
   named pipes and the loopback socket seam, store locks, HCS pure modules,
   kernel dispatch, …). The routed lane sets
-  `PROXENOS_RUN_WINDOWS_IPC_TESTS=1`, so all three `windows_seam` assertions
-  execute; the genuinely live HCS opt-ins stay unset. Runs on every PR, on
+  `PROXENOS_RUN_WINDOWS_IPC_TESTS=1`, so all five `windows_seam` assertions
+  execute (three until gortyn/8.3 added the host agent door's two); the
+  genuinely live HCS opt-ins stay unset. Runs on every PR, on
   either arm (main's post-merge run is usually skipped by `preflight` when
   the merge tree equals the tested PR head).
 - **Live HCS/UVM** — env-gated and currently manual (never the gate lane):

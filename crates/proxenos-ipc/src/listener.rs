@@ -678,11 +678,39 @@ impl Listener {
         }
     }
 
+    /// Accept the next named-pipe client as a RAW byte stream (gortyn/8.3,
+    /// P8-18): the host agent door's bytes are the ssh-agent protocol, not
+    /// this crate's framing, so [`Self::accept`]'s `Connection` would garble
+    /// them.
+    ///
+    /// Everything else is [`Self::accept`]'s, by construction — the same loop:
+    /// the next instance stood up before the client is returned, the client
+    /// attributed by PID and SID with `ImpersonateNamedPipeClient` bounded
+    /// inside this crate, and a client whose credentials cannot be read
+    /// dropped + counted, never returned. The caller gets the attributed
+    /// stream and decides admission; it never gets a raw handle to attribute
+    /// itself.
+    #[cfg(windows)]
+    pub async fn accept_raw_pipe(&self) -> Result<(PeerInfo, NamedPipeServer), IpcError> {
+        match &self.inner {
+            ListenerInner::NamedPipe(state) => self.accept_pipe_server(state).await,
+        }
+    }
+
     #[cfg(windows)]
     async fn accept_pipe(
         &self,
         state: &NamedPipeState,
     ) -> Result<(PeerInfo, Connection), IpcError> {
+        let (peer, server) = self.accept_pipe_server(state).await?;
+        Ok((peer.clone(), Connection::from_parts(server, peer)))
+    }
+
+    #[cfg(windows)]
+    async fn accept_pipe_server(
+        &self,
+        state: &NamedPipeState,
+    ) -> Result<(PeerInfo, NamedPipeServer), IpcError> {
         loop {
             // Take the idle instance, wait for a client, then immediately stand
             // up the next instance so the following accept() has one ready.
@@ -724,7 +752,7 @@ impl Listener {
                 .expect("named-pipe listener mutex poisoned") = Some(next);
 
             match peer::read_named_pipe_client(&server) {
-                Ok(peer) => return Ok((peer.clone(), Connection::from_parts(server, peer))),
+                Ok(peer) => return Ok((peer, server)),
                 Err(e) => {
                     tracing::warn!(error = %e, "failed to read named-pipe client pid; closing");
                     self.rejected.fetch_add(1, Ordering::Relaxed);
@@ -825,6 +853,108 @@ pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
     Some(socket_path.with_file_name(name))
 }
 
+/// The Windows host agent door's pipe (gortyn/8.3, P8-17): the daemon pipe's
+/// `-agent` twin — `\\.\pipe\proxenos` ⇒ `\\.\pipe\proxenos-agent`.
+///
+/// [`agent_door_socket_path`]'s rule applied to a pipe name, and the ONE
+/// derivation on Windows: `proxd` binds it and `proxenos-ssh enable
+/// --identity-agent` points OpenSSH at it, each from the pipe name the daemon
+/// serves (`proxd`: its listener's; the client: `--pipe`, else the default).
+/// The suffix is the socket's `-agent.sock` minus the extension, which a pipe
+/// name does not have.
+///
+/// The twin's reach is the host pipe's by construction, as the socket's is the
+/// IPC socket's: the daemon binds it through [`Listener::bind_pipe`], the
+/// host pipe's own call, so it carries the same scoped DACL. The daemon pipe's
+/// name is not SID-namespaced ([`default_pipe_name`]), so neither is the twin:
+/// a second user's daemon on one box refuses at the twin's bind, as it would at
+/// the host pipe's.
+///
+/// `None` unless `pipe` is a local pipe path whose twin is one too (the
+/// 256-unit name limit, [`is_local_pipe_path`]); each caller phrases its own
+/// refusal. Pure string arithmetic, so every lane compiles and tables it.
+pub fn agent_door_pipe_name(pipe: &Path) -> Option<PathBuf> {
+    if !is_local_pipe_path(pipe) {
+        return None;
+    }
+    let mut twin = pipe.as_os_str().to_os_string();
+    twin.push("-agent");
+    let twin = PathBuf::from(twin);
+    is_local_pipe_path(&twin).then_some(twin)
+}
+
+/// The two local pipe-path prefixes, matched case-insensitively.
+const LOCAL_PIPE_PREFIXES: [&[u8]; 2] = [br"\\.\pipe\", br"\\?\pipe\"];
+
+/// A local named-pipe path (gortyn/8.1, P8-11; moved here from the daemon's
+/// config at gortyn/8.3 so the door's derivation and every pipe-name check
+/// share it): the `\\.\pipe\` or `\\?\pipe\` prefix, either case, then a
+/// non-empty name with no further `\` or NUL, at most 256 UTF-16 units in all
+/// (the Win32 limit on a pipe name). Byte-level and platform-independent, so
+/// its table runs on every lane; the remote form (`\\server\pipe\…`) is not
+/// local and is not accepted.
+pub fn is_local_pipe_path(path: &Path) -> bool {
+    local_pipe_name(path).is_some()
+}
+
+/// The name a local pipe path carries after its prefix — `proxenos-agent` for
+/// `\\.\pipe\proxenos-agent` — or `None` for anything [`is_local_pipe_path`]
+/// refuses. NPFS compares names case-insensitively, so callers that compare
+/// two names do so too (`eq_ignore_ascii_case`).
+pub fn local_pipe_name(path: &Path) -> Option<&str> {
+    let text = path.to_str()?;
+    let bytes = text.as_bytes();
+    let prefix = bytes.get(..LOCAL_PIPE_PREFIXES[0].len())?;
+    if !LOCAL_PIPE_PREFIXES
+        .iter()
+        .any(|local| prefix.eq_ignore_ascii_case(local))
+    {
+        return None;
+    }
+    let name = &text[prefix.len()..];
+    (!name.is_empty()
+        && !name.contains('\\')
+        && !name.contains('\0')
+        && text.encode_utf16().count() <= 256)
+        .then_some(name)
+}
+
+/// Whether a local named pipe of this name EXISTS, judged without opening it
+/// (gortyn/8.3, P8-20 and the daemon's early door check).
+///
+/// Opening a pipe is a connection: it takes one of the server's instances, and
+/// at the host agent door it would raise a request on the owner's behalf —
+/// the reason the Unix door's check is an `lstat` and never a connect. So this
+/// lists the pipe namespace (`\\.\pipe\*`, which `read_dir` reaches through
+/// `FindFirstFileW`, a directory query on the named-pipe file system) and
+/// compares names; it opens no instance. A pipe whose every instance is busy
+/// is still listed, so busy reads as present, never as absent.
+///
+/// What it cannot establish is WHOSE pipe it is: without a handle there is no
+/// owner to read, so "a pipe of that name exists" is the whole answer (the
+/// gortyn/phase-8 PRD's Q-2: the first-instance bind and the daemon's startup
+/// refusal are the compensators). An `Err` is a listing that failed, which a
+/// caller must not read as absent or as present.
+#[cfg(windows)]
+pub fn pipe_exists(pipe: &Path) -> std::io::Result<bool> {
+    let name = local_pipe_name(pipe).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("{} is not a local pipe path", pipe.display()),
+        )
+    })?;
+    for entry in std::fs::read_dir(r"\\.\pipe\")? {
+        if entry?
+            .file_name()
+            .to_str()
+            .is_some_and(|listed| listed.eq_ignore_ascii_case(name))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Every owner-authority listener the daemon binds in its runtime directory,
 /// named from the IPC socket's path: the socket itself and the host agent door
 /// beside it ([`agent_door_socket_path`]). This is the ONE list: the N12
@@ -833,9 +963,20 @@ pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
 /// runtime directory and requires them to be this set, so a new listener that
 /// lands there without joining the list fails that test rather than silently
 /// escaping the hook (gortyn/4.6 review F-35).
+///
+/// On Windows (gortyn/8.3, P8-17) the daemon listens on a pipe and its
+/// "runtime directory" is the pipe namespace: the list is the pipe and its
+/// door twin ([`agent_door_pipe_name`]), chosen by the path's SHAPE so the
+/// table runs on every lane. N12's create-time hook has nothing to warn about
+/// there (no sandbox bind can name a pipe); the list serves the real-daemon
+/// enumeration of `\\.\pipe\`.
 pub fn runtime_dir_listeners(socket_path: &Path) -> Vec<PathBuf> {
     let mut listeners = vec![socket_path.to_path_buf()];
-    listeners.extend(agent_door_socket_path(socket_path));
+    if is_local_pipe_path(socket_path) {
+        listeners.extend(agent_door_pipe_name(socket_path));
+    } else {
+        listeners.extend(agent_door_socket_path(socket_path));
+    }
     listeners
 }
 
@@ -858,6 +999,39 @@ pub fn runtime_dir_listeners(socket_path: &Path) -> Vec<PathBuf> {
 #[cfg(windows)]
 pub fn default_pipe_name() -> std::ffi::OsString {
     std::ffi::OsString::from(r"\\.\pipe\proxenos")
+}
+
+/// The environment variable a TEST build reads for the daemon's pipe name
+/// ([`host_pipe_name`]).
+#[cfg(all(windows, any(test, feature = "test-seams")))]
+pub const TEST_PIPE_NAME_ENV: &str = "PROXENOS_TEST_PIPE_NAME";
+
+/// The pipe THIS daemon serves: [`default_pipe_name`] — always, in a production
+/// build, where the name is fixed and nothing can move it.
+///
+/// Under the dev-only `test-seams` feature alone (the `proxenos-sandbox`
+/// precedent; never in a production build — only `proxenos-daemon`'s
+/// `[dev-dependencies]` turns it on, so `cargo build --release` links none of
+/// this) a set [`TEST_PIPE_NAME_ENV`] names the pipe instead. The pipe name is
+/// machine-global and one fixed name allows one daemon per box, so a hermetic
+/// real-daemon test on a box that already runs a seat (the self-hosted
+/// Windows runner is one) cannot otherwise bind at all (gortyn/8.3, operator
+/// ruling 2026-10-14: a test-only name, not a stopped seat). The value must
+/// be a local pipe path; anything else refuses rather than falling back, so a
+/// test that meant to move the pipe never silently takes the seat's.
+#[cfg(windows)]
+pub fn host_pipe_name() -> std::io::Result<std::ffi::OsString> {
+    #[cfg(any(test, feature = "test-seams"))]
+    if let Some(name) = std::env::var_os(TEST_PIPE_NAME_ENV) {
+        if !is_local_pipe_path(Path::new(&name)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("{TEST_PIPE_NAME_ENV}={name:?} is not a local pipe path"),
+            ));
+        }
+        return Ok(name);
+    }
+    Ok(default_pipe_name())
 }
 
 /// Default named-pipe address for the M12.5b privileged HCS-lifecycle helper:
@@ -1003,5 +1177,262 @@ mod accept_fault_tests {
             .await;
             assert_eq!(rejected.load(Ordering::Relaxed), 0);
         }
+    }
+}
+
+// gortyn/8.3 (P8-17, P8-20): the pipe-name arithmetic. Byte-level, so these
+// tables run identically on every lane — Windows is not their only reader.
+#[cfg(test)]
+mod pipe_name_tests {
+    use super::{agent_door_pipe_name, is_local_pipe_path, local_pipe_name, runtime_dir_listeners};
+    use std::path::{Path, PathBuf};
+
+    /// P8-11 / gortyn/8.1 kickoff Q1 (moved with the predicate at 8.3): what
+    /// counts as a local named-pipe path.
+    #[test]
+    fn pipe_paths_are_the_two_local_prefixes_and_a_plain_name_table() {
+        let long_name = format!(r"\\.\pipe\{}", "a".repeat(256 - 9));
+        let too_long = format!(r"\\.\pipe\{}", "a".repeat(256 - 9 + 1));
+        let cases: &[(&str, &str, bool)] = &[
+            (
+                "the agent service's pipe",
+                r"\\.\pipe\openssh-ssh-agent",
+                true,
+            ),
+            ("the \\\\?\\ form", r"\\?\pipe\openssh-ssh-agent", true),
+            (
+                "the prefix in any case",
+                r"\\.\PIPE\openssh-ssh-agent",
+                true,
+            ),
+            ("a name in any case", r"\\.\pipe\OpenSSH-SSH-Agent", true),
+            ("the 256-unit limit", &long_name, true),
+            ("one past the limit", &too_long, false),
+            ("an empty name", r"\\.\pipe\", false),
+            ("a further backslash", r"\\.\pipe\a\b", false),
+            ("a NUL in the name", "\\\\.\\pipe\\a\0b", false),
+            ("a remote pipe", r"\\server\pipe\openssh-ssh-agent", false),
+            ("a device that is not a pipe", r"\\.\COM1", false),
+            ("forward slashes", "//./pipe/openssh-ssh-agent", false),
+            ("a drive path", r"C:\Users\x\agent.sock", false),
+            ("a Unix socket", "/run/user/501/agent.sock", false),
+            (
+                "Git Bash's MSYS socket",
+                "/tmp/ssh-XXXXXXa1b2c3/agent.1234",
+                false,
+            ),
+            ("a leading space", r" \\.\pipe\openssh-ssh-agent", false),
+            ("empty", "", false),
+        ];
+        for (case, path, expected) in cases {
+            assert_eq!(
+                is_local_pipe_path(Path::new(path)),
+                *expected,
+                "{case}: {path:?}"
+            );
+        }
+        assert_eq!(
+            local_pipe_name(Path::new(r"\\?\PIPE\Proxenos-Agent")),
+            Some("Proxenos-Agent"),
+            "the name, as spelled, after either prefix"
+        );
+        assert_eq!(local_pipe_name(Path::new("/run/user/501/x.sock")), None);
+    }
+
+    /// P8-17: ONE derivation, the socket rule's pipe arm — the daemon pipe's
+    /// `-agent` twin, spelled exactly as the input spells its prefix and name,
+    /// and nothing for an input that is not a local pipe or a twin past the
+    /// name limit.
+    #[test]
+    fn the_door_pipe_is_the_daemon_pipes_agent_twin_table() {
+        let at_limit = format!(r"\\.\pipe\{}", "p".repeat(256 - 9 - "-agent".len()));
+        let past_limit = format!(r"\\.\pipe\{}", "p".repeat(256 - 9 - "-agent".len() + 1));
+        let cases: &[(&str, &str, Option<String>)] = &[
+            (
+                "the daemon's default pipe",
+                r"\\.\pipe\proxenos",
+                Some(r"\\.\pipe\proxenos-agent".into()),
+            ),
+            (
+                "the \\\\?\\ form keeps its prefix",
+                r"\\?\pipe\proxenos",
+                Some(r"\\?\pipe\proxenos-agent".into()),
+            ),
+            (
+                "case is kept, never folded",
+                r"\\.\PIPE\Proxenos",
+                Some(r"\\.\PIPE\Proxenos-agent".into()),
+            ),
+            (
+                "a --pipe a test or a second seat chose",
+                r"\\.\pipe\proxenos-e2e-7",
+                Some(r"\\.\pipe\proxenos-e2e-7-agent".into()),
+            ),
+            (
+                "a twin exactly at the limit",
+                &at_limit,
+                Some(format!("{at_limit}-agent")),
+            ),
+            ("a twin one past the limit", &past_limit, None),
+            (
+                "a Unix socket is the socket rule's",
+                "/run/user/1000/proxenos-1000.sock",
+                None,
+            ),
+            (
+                "forward slashes are not a pipe path",
+                "//./pipe/proxenos",
+                None,
+            ),
+            ("a remote pipe", r"\\server\pipe\proxenos", None),
+            ("an empty name", r"\\.\pipe\", None),
+        ];
+        for (case, pipe, expected) in cases {
+            assert_eq!(
+                agent_door_pipe_name(Path::new(pipe)),
+                expected.as_ref().map(PathBuf::from),
+                "{case}: {pipe:?}"
+            );
+        }
+    }
+
+    /// P8-17: the owner-authority list's pipe arm — chosen by the path's
+    /// shape, so the Windows rows run on every lane — and the socket arm
+    /// unchanged.
+    #[test]
+    fn the_listener_list_names_the_pipe_and_its_twin_or_the_socket_and_its_sibling() {
+        assert_eq!(
+            runtime_dir_listeners(Path::new(r"\\.\pipe\proxenos")),
+            vec![
+                PathBuf::from(r"\\.\pipe\proxenos"),
+                PathBuf::from(r"\\.\pipe\proxenos-agent")
+            ]
+        );
+        assert_eq!(
+            runtime_dir_listeners(Path::new("/run/user/1000/proxenos-1000.sock")),
+            vec![
+                PathBuf::from("/run/user/1000/proxenos-1000.sock"),
+                PathBuf::from("/run/user/1000/proxenos-1000-agent.sock")
+            ]
+        );
+    }
+}
+
+// gortyn/8.3 (P8-20): the existence check against REAL pipes. A pipe server
+// that counts connects is the instrument: the check must leave the count at
+// zero, and a real client open moves it — so the zero is the check's, not a
+// counter that never counts.
+#[cfg(all(test, windows))]
+mod pipe_exists_tests {
+    use super::pipe_exists;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+
+    fn unique(tag: &str) -> PathBuf {
+        PathBuf::from(format!(
+            r"\\.\pipe\proxenos-exists-{tag}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    /// A server that stands up instance after instance and counts every
+    /// completed connect.
+    fn counting_server(name: &Path) -> (Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+        let first = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(name)
+            .expect("the rig's pipe");
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = count.clone();
+        let name = name.to_owned();
+        let task = tokio::spawn(async move {
+            let mut server = first;
+            loop {
+                if server.connect().await.is_ok() {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+                server = match ServerOptions::new().create(&name) {
+                    Ok(next) => next,
+                    Err(_) => return,
+                };
+            }
+        });
+        (count, task)
+    }
+
+    async fn settle_until(count: &AtomicUsize, at_least: usize) -> usize {
+        for _ in 0..50 {
+            let seen = count.load(Ordering::SeqCst);
+            if seen >= at_least {
+                return seen;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        count.load(Ordering::SeqCst)
+    }
+
+    #[tokio::test]
+    async fn the_existence_check_opens_nothing_and_a_client_open_is_counted() {
+        let name = unique("idle");
+        let (count, task) = counting_server(&name);
+        assert!(
+            pipe_exists(&name).expect("listed"),
+            "an idle pipe is present"
+        );
+        let upper = PathBuf::from(name.to_str().unwrap().to_ascii_uppercase());
+        assert!(
+            pipe_exists(&upper).expect("listed"),
+            "NPFS names compare case-insensitively"
+        );
+        // Give a connect the check might have made every chance to land.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            0,
+            "the existence check CONNECTED to the pipe — a request on the owner's behalf"
+        );
+        // The instrument fires: one real open is one count.
+        let client = ClientOptions::new().open(&name).expect("a client open");
+        assert_eq!(
+            settle_until(&count, 1).await,
+            1,
+            "the rig counts a real open"
+        );
+        drop(client);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn the_existence_check_reads_absent_busy_and_a_non_pipe_apart() {
+        assert!(
+            !pipe_exists(&unique("never-created")).expect("listed"),
+            "a name no server holds is absent"
+        );
+        // ONE instance, held by a client: every open now fails busy, and the
+        // name is still listed — busy is present, never absent.
+        let busy = unique("busy");
+        let server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .max_instances(1)
+            .create(&busy)
+            .expect("the rig's pipe");
+        let _client = ClientOptions::new()
+            .open(&busy)
+            .expect("takes the one instance");
+        server.connect().await.expect("connected");
+        assert!(
+            pipe_exists(&busy).expect("listed"),
+            "a busy pipe is present"
+        );
+        assert!(
+            pipe_exists(Path::new("/run/user/1000/proxenos-agent.sock")).is_err(),
+            "a non-pipe path is an error, never an answer"
+        );
     }
 }
