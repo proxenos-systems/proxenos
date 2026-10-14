@@ -143,7 +143,7 @@ touch), and the DER signature as low-S r‖s through the shim.
 |---|---|
 | `declined` | Cancel at the PIN dialog (LocalAuthentication −2) |
 | `failed pin_blocked` | the PIN blocked inside the call (CryptoTokenKit −5) |
-| no answer; proxd's deadline ends the ask | the touch window ended inside the call (CryptoTokenKit −3 whose text carries the status word 6982; any other −3 is `helper_unavailable`) |
+| a "no touch" banner, then no answer; proxd's deadline ends the ask | the touch window ended inside the call (CryptoTokenKit −3 whose text carries the status word 6982, at least 7 s after the call began, as on Linux; any other −3 is `helper_unavailable`) |
 | `failed session_locked` | the screen is locked (before), or −25308 (after) |
 | `failed helper_unavailable` | anything no row names |
 
@@ -155,7 +155,10 @@ remaining try, and three wrong entries in one dialog block the PIN (recover
 with the PUK outside Proxenos). So `pin_wrong` is never emitted on a Mac.
 
 **The banner.** A Notification Center banner titled "Proxenos" carries the
-sheet line, posted before the signing call. A bare binary cannot use
+sheet line, with "Enter the PIN, then touch the YubiKey when it blinks." under
+it, posted before the signing call. When the touch window ends with no touch,
+a second banner says "No touch on the YubiKey: this request was not
+approved." A bare binary cannot use
 `UNUserNotificationCenter`, so `osascript` posts it, under Script Editor's
 icon, with the line passed as an argument, never as script text. A banner
 that fails to post is silent and never refuses the ask.

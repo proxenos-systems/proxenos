@@ -64,6 +64,17 @@ let maxEnrollmentBytes = 16 * 1024
 /// An attestation leaf or its f9 issuer, as `enroll` reads it: the shim's own
 /// decode cap (`proxenos_piv_attestation::MAX_ATTESTATION_DER_BYTES`).
 let maxAttestationBytes = 16 * 1024
+/// A CryptoTokenKit 6982 sooner than this after the signing call began is not
+/// a touch expiry: the touch window opens only once the PIN dialog closes and
+/// lasts ~14.5 s (7.0 G2, 14.46–14.49 s; G9 b: the dialog closed at 6.6 s, the
+/// 6982 came at 21.06 s). Linux's helper uses the same floor
+/// (`proxenos-factor`'s `TOUCH_WINDOW_FLOOR`, gortyn/7.2a).
+let touchWindowFloor: TimeInterval = 7
+/// The banner's second line, under the sheet: Apple's PIN dialog never says
+/// the key must be touched after the PIN.
+let touchCue = "Enter the PIN, then touch the YubiKey when it blinks."
+/// The banner when the touch window ends with no touch.
+let noTouchNotice = "No touch on the YubiKey: this request was not approved."
 
 func out(_ line: String) {
     FileHandle.standardOutput.write(Data((line + "\n").utf8))
@@ -448,7 +459,7 @@ enum TokenOutcome {
     case touchExpired
 }
 
-func classifyToken(_ error: Error) -> TokenOutcome {
+func classifyToken(_ error: Error, after elapsed: TimeInterval) -> TokenOutcome {
     var current: NSError? = error as NSError
     var depth = 0
     while let e = current, depth < 6 {
@@ -469,15 +480,15 @@ func classifyToken(_ error: Error) -> TokenOutcome {
             case -5: return .failed(.pinBlocked)
             // −3 "SmartCard returned error 6982": the touch window ended inside
             // the call (G9 b, measured in English: 21.06 s into the call,
-            // ~14.5 s after the PIN). ASSUMED, unmeasured: that −3 also
-            // carries other status words (so the arm needs 6982 itself), and
-            // that the word stays in the text as hex digits in every
-            // localization — a text without it answers `helper_unavailable`
-            // at once, spent either way. Unlike Linux's helper (7.2a), which
-            // treats a 6982 sooner than its 7 s touch-window floor as no
-            // expiry, this arm has no time floor: an immediate 6982 here also
-            // waits for the deadline.
-            case -3 where e.localizedDescription.contains("6982"): return .touchExpired
+            // ~14.5 s after the PIN) — and only past `touchWindowFloor`, as on
+            // Linux: a 6982 sooner than that cannot be an expired window, so
+            // it answers `helper_unavailable` at once. ASSUMED, unmeasured:
+            // that −3 also carries other status words (so the arm needs 6982
+            // itself), and that the word stays in the text as hex digits in
+            // every localization — a text without it answers
+            // `helper_unavailable` at once, spent either way.
+            case -3 where e.localizedDescription.contains("6982") && elapsed >= touchWindowFloor:
+                return .touchExpired
             default: return .failed(.helperUnavailable)
             }
         default:
@@ -498,21 +509,24 @@ func waitForTheDeadline() -> Never {
 }
 
 /// The banner (decision 9): Notification Center, title "Proxenos", carrying the
-/// sheet line, posted BEFORE the signing call so it lands with the PIN dialog.
+/// sheet line (with `touchCue` as its subtitle), posted BEFORE the signing call
+/// so it lands with the PIN dialog; and `noTouchNotice` when the touch window
+/// ends, so the human learns at once that nothing was approved.
 /// A bare binary cannot post through `UNUserNotificationCenter` (it aborts:
 /// "bundleProxyForCurrentProcess is nil", 7.0 G9), so `osascript` posts it
-/// (shown under Script Editor's icon). The line is an ARGUMENT, never script
+/// (shown under Script Editor's icon). Each line is an ARGUMENT, never script
 /// text, so no sheet can be read as AppleScript; `--` ends osascript's options.
 /// Waited at most 1 s (G9 measured 102 ms); a failure is silent — the helper
 /// writes nothing to stderr and the protocol has no warning line — and never
 /// refuses the ask.
-func postBanner(_ sheet: String) {
+func postBanner(_ text: String, subtitle: String = "") {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
     p.arguments = [
         "-e", "on run argv",
-        "-e", "display notification (item 1 of argv) with title \"Proxenos\"",
-        "-e", "end run", "--", sheet,
+        "-e",
+        "display notification (item 1 of argv) with title \"Proxenos\" subtitle (item 2 of argv)",
+        "-e", "end run", "--", text, subtitle,
     ]
     p.standardInput = FileHandle.nullDevice
     p.standardOutput = FileHandle.nullDevice
@@ -547,19 +561,22 @@ func signYubikey(_ path: String) -> Never {
         !sheet.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
     else { finish("failed \(Kind.helperUnavailable.rawValue)") }
 
-    postBanner(sheet)
+    postBanner(sheet, subtitle: touchCue)
     // proxd verifies ECDSA over SHA-256(request): the token signs the digest.
     let digest = Data(SHA256.hash(data: request))
     var cfError: Unmanaged<CFError>?
+    let started = Date()
     guard
         let der = SecKeyCreateSignature(
             key, .ecdsaSignatureDigestX962SHA256, digest as CFData, &cfError) as Data?
     else {
         let error: Error = cfError?.takeRetainedValue() ?? NSError(domain: "", code: 0)
-        switch classifyToken(error) {
+        switch classifyToken(error, after: Date().timeIntervalSince(started)) {
         case .declined: finish("declined")
         case .failed(let kind): finish("failed \(kind.rawValue)")
-        case .touchExpired: waitForTheDeadline()
+        case .touchExpired:
+            postBanner(noTouchNotice)
+            waitForTheDeadline()
         }
     }
     guard let signature = lowS(der) else { finish("failed \(Kind.helperUnavailable.rawValue)") }
@@ -650,12 +667,13 @@ func enrollYubikey(
     }
     let digest = SHA256.hash(data: challenge)
     var cfError: Unmanaged<CFError>?
+    let started = Date()
     guard
         let der = SecKeyCreateSignature(
             key, .ecdsaSignatureDigestX962SHA256, Data(digest) as CFData, &cfError) as Data?
     else {
         let error: Error = cfError?.takeRetainedValue() ?? NSError(domain: "", code: 0)
-        switch classifyToken(error) {
+        switch classifyToken(error, after: Date().timeIntervalSince(started)) {
         case .declined: finish("failed declined")
         case .failed(let kind): finish("failed \(kind.rawValue)")
         case .touchExpired: finish("failed touch_timeout")
