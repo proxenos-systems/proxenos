@@ -206,7 +206,17 @@ kickoff's question number is in brackets.
    answers `upstream_unavailable` and the daemon WARNs once naming the
    owner it found (P8-7a). The check is one `// SAFETY:` block in
    `proxenos-ipc`. No new dependency (tokio `net`, `Cargo.toml:89`).
-   Reversible.
+   Reversible. **MEASURED (gortyn/8.1, M8.1, 2026-10-13, mjolnir):** the
+   agent did not need impersonation from the seat's own shape. From an
+   Interactive task in session 1 it LISTED and SIGNED with the phase-8 key at
+   `SECURITY_ANONYMOUS`, `SECURITY_IDENTIFICATION` and
+   `SECURITY_IMPERSONATION` alike. From a NETWORK logon (an SSH session) it
+   listed but refused to sign at all three levels, impersonation included
+   (8.0's `ssh-keygen -Y sign` did sign from such a session; what differs is
+   not the level, and is not known). Ruled by the operator the same day:
+   proxd opens the pipe at `SECURITY_ANONYMOUS`
+   (`proxenos_ipc::UPSTREAM_PIPE_QOS`), the least that serves the seat. A
+   network-logon (SSH-launched) proxd is not a supported Windows seat.
 5. **The upstream is named by the SAME key [Q10].** `ssh_agent_socket`
    takes `\\.\pipe\openssh-ssh-agent` on Windows; `SSH_AUTH_SOCK` stays the
    env fallback as on Unix, but is normally UNSET there (HYPOTHESIS, G2
@@ -386,9 +396,15 @@ A Linux seat, walked: nothing changes. A macOS seat: nothing changes. saga
 (the `windows` lane, a session-0 S4U test-mesh seat): compiles and tests
 every arm; serves nothing (no key, no `serve_agent`); the agent pipe is
 machine-wide, but an S4U session-0 seat may lack the DPAPI context the
-agent needs to serve that user's keys (not measured: 8.0's G2 measured an
-Interactive task and a network logon, both served; S4U untested), which the
-runbook states as a limitation.
+agent needs to serve that user's keys (not measured for S4U. 8.0's G2 saw an
+Interactive task and a network logon both served at OpenSSH's default level
+(`ssh-keygen`). At the level proxd ships, `SECURITY_ANONYMOUS`, 8.1 measured
+the Interactive task listing and signing, and a network logon listing but NOT
+signing — at any level.), which the runbook states as a limitation. A
+pre-login Windows seat — a task run whether the user is logged on or not, S4U,
+or a service (the ARSO / boot-time-seat follow-up) — must RE-MEASURE the agent
+dial's QoS for that logon type before relying on it; raising the level is a
+one-constant change.
 
 ## Milestones and gates
 
@@ -611,6 +627,140 @@ transcript `results/transcripts/M8.0-mjolnir.txt`):*
   a pipe path on Windows; on Unix a pipe-shaped value is refused at startup
   with the existing "not a socket" text. Pin: the config table (both
   platforms passed in).
+
+*Close texts (2026-10-13, gortyn/8.1 — the named-pipe upstream client, inert;
+PR #620 into `gortyn/phase-8`; the recorded live legs ran at `a16a66bc` (CI
+run 38488264858, every lane green); reviewed by `/review medium
+fable` (run 38465446982, 7 findings), its one delta (run 38470202569, 5
+findings) and a narrowed review of the qos change (run 38487197347, 6
+findings), no MAJOR; the record `results/M8.1.jsonl`, the transcript
+`results/transcripts/M8.1-mjolnir.txt`):*
+
+- **P8-6 — the `agent` split: MET, with a stated narrowing.** `mod agent`
+  compiles on every platform: the one capability site, the row writer,
+  `read_frame`, `open_door`, the upstream client and the probe, `forward`'s
+  driver, `host_door`'s selector and `notice`. Gated inside it, `cfg(unix)`:
+  the Unix listeners, `host_door`'s bind, the sandbox sink, AND the per-sandbox
+  LOCAL door's ask-driving half (`serve`/`drive`/`open`, the `approvals` /
+  `sheets` fields). Deviation: decision 3 named only the listeners. The local
+  door drives gortyn/phase-6's ask, whose modules (`grants::signing::ask`,
+  `approval::{sheet,runner,enrollment}`) are `cfg(unix)` and phase-7's to
+  change (§Integration); un-gating them was measured (24 errors into
+  `approval/*`) and not done. The grant verdict itself (`grants::signing`)
+  already compiled everywhere. On Windows the module carries
+  `cfg_attr(windows, allow(dead_code))` until 8.2/8.3 add its callers. No
+  Unix behaviour change (the macOS/Linux lanes). Pin: the `windows` lane
+  compiles the module and runs `host_door_tests`, `notice_tests` and the new
+  upstream tables (CI 38471927380); a scrape-coverage guard
+  (`the_scrape_covers_every_source_the_door_is_made_of`) went red when
+  `upstream.rs` appeared beside the door — it is scraped now.
+- **P8-7 — `Upstream::Pipe`: MET.** `enum Upstream { Unix(UnixStream) |
+  Pipe(NamedPipeClient) }` (one arm per platform), dialled by ONE
+  `agent::upstream::dial` that both `round_trip`s (`AgentBroker`,
+  `mesh_agent`) and `probe_upstream` call. Unix = the `UnixStream::connect` it
+  replaced. A once-connected stream stays terminal on a broken exchange;
+  `mesh_agent`'s slot-before-dial order is unchanged (it stays
+  `cfg(all(unix, mesh))` until 8.2). The qos level is ONE constant,
+  `proxenos_ipc::UPSTREAM_PIPE_QOS` = `SECURITY_SQOS_PRESENT |
+  SECURITY_ANONYMOUS`, pinned at compile time (proved: IDENTIFICATION fails
+  the Windows build). Pin: the
+  Windows rig round-trips an identities request through the pipe dial
+  (`an_identities_request_round_trips_through_the_pipe_dial`). Measured live
+  (decision 4's question; mjolnir, 2026-10-13/14): from the seat's own shape
+  (leg B: Dustin, Interactive, Limited, session 1) the agent LISTED and
+  SIGNED with the phase-8 key at ANONYMOUS, IDENTIFICATION and
+  IMPERSONATION alike (at 72261c0e, 4fcd3a68 and a16a66bc); from a NETWORK
+  logon (leg A: the SSH session, elevated, session 0) it listed at all three
+  and refused to SIGN (`SSH_AGENT_FAILURE`) at all three. Deviation, ruled by
+  the operator: the level was LOWERED from tokio's IDENTIFICATION default to
+  ANONYMOUS (least privilege, measured sufficient for the seat). An
+  SSH-launched (network-logon) proxd cannot sign at any level and is not a
+  supported seat (recorded in the PRD, no future item; gortyn/8.0's
+  `ssh-keygen -Y sign` did sign from such a session — what differs is not the
+  level, and is not known).
+- **P8-7a — the upstream server check: MET.** After a successful open and
+  before the first frame, the dial reads the pipe object's OWNER through the
+  client handle (`proxenos_ipc::pipe_owner_sid`: `GetSecurityInfo`, ONE
+  `// SAFETY:` block, operator-approved) and admits only LocalSystem or the
+  daemon's own SID (`pipe_server_admitted`, platform-neutral, table-tested on
+  every lane). A refused server's handle is dropped unread, the request
+  answers `upstream_unavailable`, and the daemon WARNs once per process per
+  refusal arm (`ServerRefusal::NotAdmitted { owner }` /
+  `OwnerUnreadable`, both fail closed — the second added by review D1).
+  Measured which NPFS answers for a client handle (the PRD's open choice):
+  the owner — `S-1-5-18` on mjolnir's agent pipe (2026-10-13T19:44Z,
+  elevated session; re-read by proxd's own dial from both legs, every level) —
+  chosen over `GetNamedPipeServerProcessId` → token (review N-1's PID reuse; a
+  non-elevated daemon cannot open a LocalSystem token). Pins: the comparison
+  table (a foreign SID refused); the explicit-owner Windows rig (the rig's
+  server is this account → admitted; a set without it → refused); the
+  counting-server rig (`a_server_outside_the_set_counts_zero_frames`);
+  **proved to discriminate**: the skipped-check splice turns
+  `a_server_the_set_does_not_name_is_dropped_unread` red (panoptest
+  discriminate MET at `2a29f26b`, run 20261013-203514Z-41700-000000:
+  "a squatter's pipe was handed to the caller"). Live against a GENUINELY
+  foreign owner (operator-added leg A2, on all three heads):
+  `proxenos-probe` (…-1005, via `runas`) served
+  `\\.\pipe\proxenos-8.1-foreign` granting Dustin read/write; the production
+  dial refused it as `ServerRefusal::NotAdmitted` naming exactly that SID (the
+  SID the server recorded once its pipe existed), before any byte — the
+  refusal returns `Err` and no handle escapes (the server's 0-byte count is its
+  own record, not the evidence).
+- **P8-8 — `ERROR_PIPE_BUSY` is bounded: MET.** Only `ERROR_PIPE_BUSY`
+  (`proxenos_ipc::ERROR_PIPE_BUSY`, compile-time-asserted against
+  windows-sys) is retried, with a 25 ms pause (kickoff Q2's default), until
+  `UPSTREAM_PROBE_DEADLINE` (2 s) from the first attempt; then `TimedOut`
+  "no answer within 2s: the pipe stayed busy" — the probe reports it
+  unreachable, a request answers `upstream_unavailable`; a missing pipe fails
+  at once. Pins: the neutral paused-clock test (exactly the deadline, 81
+  attempts) and the Windows rig (one instance held → busy until the
+  deadline; the raw error measured as 231; 4.1 s for the dial's 2 s + the
+  probe's 2 s); **proved to discriminate**: the unbounded-retry splice turns
+  `a_pipe_that_stays_busy_fails_at_the_deadline` red (panoptest discriminate
+  MET at `2a29f26b`, run 20261013-203453Z-40787-000000: "the busy retry is
+  bounded by its deadline: Elapsed"). Deviation (review F4/D5): on Windows
+  the probe has no outer timeout — the dial's busy deadline is the ONLY
+  bound, and the open (`CreateFileW`) and owner read are single synchronous
+  calls that no timer could preempt, so the open itself is unbounded
+  (assumed to return at once; a stalled open is not measured). Unix keeps the
+  2 s timeout around `connect`.
+- **P8-9 — the probe diagnostic on a pipe path: MET.** The startup line
+  renders a pipe path with its backslashes literal (`\\.\pipe\openssh-ssh-agent`),
+  every other byte escaped as for a socket path, whose rendering is
+  unchanged; "no answer within" unchanged; the probe runs on Windows too.
+  The WARN's remedy is per OS (review F5/D2): macOS byte-identical, Windows
+  names the ssh-agent service, Linux no longer shows the macOS hint
+  (pre-existing at `90675f9b`; log-only). Pin: the path-kind table
+  (`the_probe_line_renders_each_path_kind_table`). Live (both legs): `INFO agent:
+  upstream agent socket source="live probe (gortyn/8.1)"
+  path=\\.\pipe\openssh-ssh-agent probe="ok"`.
+- **P8-10 — the lane proof: MET.** The `windows` lane runs P8-6…P8-9's tests
+  (every rig above PASSED on each head). Live on mjolnir at `a16a66bc`
+  (2026-10-14T00:27Z, the record; runs at 72261c0e, 23:25Z — which found the
+  network-logon limitation and drove the ANONYMOUS ruling — and at 4fcd3a68,
+  00:01Z, are in the transcript): the env-gated
+  `live_the_seats_agent_pipe_lists_and_signs_through_the_dial` PASSED from
+  the seat's shape with signing REQUIRED at the production level (probe ok,
+  owner S-1-5-18, the phase-8 key `SHA256:d7j0…OAs` listed and signed) and
+  PASSED from the SSH session in its network-logon-verified `measured` mode;
+  the foreign-owner leg PASSED. Deviation: the live test was restructured
+  twice (measure every level before judging; the waiver gated on a NETWORK
+  token) after the first run's in-loop assert hid a level.
+- **P8-11 — the key takes the pipe value: MET, plus one operator-added
+  change.** `ssh_agent_socket` / `--ssh-agent-socket` /
+  `PROXENOS_SSH_AGENT_SOCKET` / `SSH_AUTH_SOCK` accept `\\.\pipe\…` or
+  `\\?\pipe\…` on Windows (kickoff Q1's default: either case, a non-empty
+  name with no further `\` or NUL, ≤ 256 UTF-16 units); a configured non-pipe
+  value refuses startup naming its source and `\\.\pipe\openssh-ssh-agent`.
+  On Unix a pipe-shaped value is relative and refuses with the unchanged text.
+  The serve refusal's no-upstream text names the Windows pipe (its Windows
+  arm stays 8.2's). Added by the operator (in session): an INHERITED
+  `SSH_AUTH_SOCK` that is not a pipe path (Git for Windows' MSYS socket) is
+  ignored on Windows (`AgentSocketSource::InheritedNotAPipe`, its startup
+  line naming the fix) instead of refusing startup as it did before. Pins:
+  `pipe_paths_are_the_two_local_prefixes_and_a_plain_name_table`,
+  `the_agent_socket_shape_refuses_startup_per_platform_table` (both arms on
+  every lane), `an_inherited_non_pipe_is_never_an_upstream_on_windows`.
 
 **8.2 — serve `proxenos/agent/1` on Windows**
 
@@ -952,7 +1102,9 @@ Warrant). The rest, with their defaults:
   `await` inside); the review checks no 8.3 code inserts an `await` there.
 - The upstream client AS A CLIENT: the `security_qos_flags` level it grants
   the pipe's server (decision 4: measured; `SECURITY_IDENTIFICATION` is
-  tokio's default, the inbox agent may need `SECURITY_IMPERSONATION`); who
+  tokio's default, the inbox agent may need `SECURITY_IMPERSONATION`) [8.1
+  measured: it does not from an interactive logon; ANONYMOUS ruled, decision
+  4's note]; who
   can hold the name `\\.\pipe\openssh-ssh-agent` when the service is down
   (any local account) and what proxd does before its first frame (P8-7a,
   the server check — ruled);
@@ -983,8 +1135,15 @@ Warrant). The rest, with their defaults:
   still fail DPAPI (HYPOTHESIS). Listing reads only the clear `pub` values,
   so a DPAPI failure would show at SIGN, not at list; 8.0's G2 measured
   listing and signing from the task-spawned process (Interactive, session
-  1) and from a network logon (session 0) — both served; S4U remains
-  untested. mjolnir's seat is Interactive in session 1 (read); saga's is
+  1) and from a network logon (session 0), both at OpenSSH's default level.
+  At the level proxd ships (`SECURITY_ANONYMOUS`, decision 4), 8.1 measured
+  the Interactive task listing AND signing, and the network logon listing
+  but NOT signing at any of the three levels: a proxd started from a network
+  logon (e.g. launched over SSH) cannot sign through the agent, and is not a
+  supported seat. S4U remains untested. A pre-login seat (run whether logged
+  on or not, S4U, a service: the ARSO follow-up) must re-measure the agent
+  dial's QoS for its logon type before relying on it; raising the level is a
+  one-constant change. mjolnir's seat is Interactive in session 1 (read); saga's is
   S4U in session 0 (serves nothing). The runbook states it.
 - **The pipe namespace is flat and world-creatable.** Any local account can
   create `\\.\pipe\openssh-ssh-agent` while the service is down (it is
