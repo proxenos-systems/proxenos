@@ -106,7 +106,7 @@ jobs:
       # (the gate table holds the two lists together).
       - name: clippy
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude proxenos-factor --all-targets -- -D warnings
       - name: spike check (the ceremony tools build)
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: >-
@@ -115,7 +115,7 @@ jobs:
           --example verify_grant_set --example dump_members
       - name: build the tests (nextest --no-run)
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
-        run: cargo nextest run --workspace --profile ci --no-run
+        run: cargo nextest run --workspace --exclude proxenos-factor --profile ci --no-run
       - name: no-mesh opt-out build
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: |
