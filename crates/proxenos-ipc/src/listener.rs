@@ -417,6 +417,44 @@ struct NamedPipeState {
     security: Option<PipeSecurity>,
 }
 
+/// An instance taken from the slot while its `connect` is pending. Dropped
+/// before [`PendingInstance::disarm`] (the accept future was cancelled), it
+/// goes back into the slot instead of closing.
+#[cfg(windows)]
+struct PendingInstance<'a> {
+    slot: &'a std::sync::Mutex<Option<NamedPipeServer>>,
+    server: Option<NamedPipeServer>,
+}
+
+#[cfg(windows)]
+impl PendingInstance<'_> {
+    fn server(&self) -> &NamedPipeServer {
+        self.server.as_ref().expect("held until disarmed")
+    }
+
+    fn disarm(mut self) -> NamedPipeServer {
+        self.server.take().expect("held until disarmed")
+    }
+}
+
+#[cfg(windows)]
+impl Drop for PendingInstance<'_> {
+    fn drop(&mut self) {
+        if let Some(server) = self.server.take() {
+            // Never panic in a drop: a poisoned slot is still a slot.
+            let mut slot = self
+                .slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // A concurrent accept may have refilled it; either instance holds
+            // the name, so the one already there stays.
+            if slot.is_none() {
+                *slot = Some(server);
+            }
+        }
+    }
+}
+
 /// A stream-socket listener that yields peer-credential-verified (UDS) or
 /// attribution-tagged (vsock CID / named-pipe PID) connections.
 pub struct Listener {
@@ -730,6 +768,20 @@ impl Listener {
                 }
             };
 
+            // Cancel safety: the caller may drop this future while `connect` is
+            // pending (the daemon's IPC loop selects it against reaping finished
+            // connections). The guard then puts the instance back in the slot
+            // instead of closing it: tokio documents `NamedPipeServer::connect`
+            // as cancellation safe, so the next accept sees a client that landed
+            // meanwhile, and a cancelled accept never frees the name
+            // (`docs/future/0262`).
+            let pending = PendingInstance {
+                slot: &state.server,
+                server: Some(server),
+            };
+            let connected = pending.server().connect().await;
+            let server = pending.disarm();
+
             // Wait for a client. A transient connect failure (e.g. a client that
             // opens then immediately closes — ERROR_NO_DATA / ERROR_PIPE_NOT_CONNECTED)
             // must NOT propagate and wedge the listener: replace the instance and
@@ -738,7 +790,7 @@ impl Listener {
             // name is this listener's, so the replacement joins this pipe, and the
             // name is never free here for another account to create
             // (`docs/future/0262`; a failed create still leaves the slot empty).
-            if let Err(e) = server.connect().await {
+            if let Err(e) = connected {
                 tracing::warn!(error = %e, "named-pipe connect failed; retrying");
                 self.rejected.fetch_add(1, Ordering::Relaxed);
                 let next = create_pipe_instance(&state.name, false, state.security.as_ref())?;
@@ -1342,7 +1394,7 @@ mod accept_pipe_order_tests {
     fn a_failed_connect_stands_the_replacement_up_before_dropping_the_instance() {
         let source = include_str!("listener.rs");
         let start = source
-            .find("if let Err(e) = server.connect().await {")
+            .find("if let Err(e) = connected {")
             .expect("accept_pipe_server's connect-error arm");
         let arm: Vec<&str> = source[start..]
             .lines()
@@ -1363,6 +1415,61 @@ mod accept_pipe_order_tests {
             line == "drop(server);"
         });
         assert!(create < refill && refill < dropped, "{arm:#?}");
+    }
+}
+
+// gortyn/8.3's round-2 pre-check: the daemon's IPC loop drops an in-flight
+// pipe accept whenever reaping a finished connection wins its biased select.
+// Against a real pipe: the cancelled accept keeps the name, and the next accept
+// gets the client the cancelled one would have.
+#[cfg(all(test, windows))]
+mod accept_cancel_tests {
+    use super::{Listener, pipe_exists};
+    use std::path::PathBuf;
+    use std::time::Duration;
+    use tokio::net::windows::named_pipe::ClientOptions;
+
+    #[tokio::test]
+    async fn a_cancelled_pipe_accept_keeps_the_name_and_hands_its_client_to_the_next() {
+        let name = PathBuf::from(format!(
+            r"\\.\pipe\proxenos-canceltest-{}",
+            std::process::id()
+        ));
+        let listener = Listener::bind_pipe(name.as_os_str().to_owned()).expect("bind");
+        // No client yet: the accept is dropped the way the daemon's select
+        // drops it.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err(),
+            "nothing should connect"
+        );
+        // A dropped instance closes once the I/O driver sees its cancelled
+        // connect; give it that turn before looking.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            pipe_exists(&name).expect("listed"),
+            "a cancelled accept freed the pipe's name"
+        );
+        let client = ClientOptions::new()
+            .open(&name)
+            .expect("the client reaches the returned instance");
+        let (peer, connection) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("accepted in time")
+            .expect("accept");
+        assert_eq!(peer.pid, i32::try_from(std::process::id()).ok());
+        // The control: the same listing sees the name go once every handle
+        // is closed, so the presence above is the guard's doing.
+        drop((connection, client, listener));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while pipe_exists(&name).expect("listed") {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the name outlived every handle"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 }
 

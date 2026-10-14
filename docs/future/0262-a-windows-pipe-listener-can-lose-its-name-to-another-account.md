@@ -32,7 +32,12 @@ failed connect the listener now stands the replacement up while the failed
 instance is still open, so the replacement joins the listener's own pipe and
 the name is never free on that path
 (`a_failed_connect_stands_the_replacement_up_before_dropping_the_instance`).
-This note holds the half that is left.
+The next pre-check found a third path, also closed in that PR. The daemon's
+IPC loop drops an in-flight accept whenever reaping a finished connection
+wins its select, and that dropped the instance the accept had taken. A guard
+now returns the instance to the slot
+(`a_cancelled_pipe_accept_keeps_the_name_and_hands_its_client_to_the_next`).
+This note holds the case that is left.
 
 ## The scenario
 
