@@ -205,6 +205,8 @@ impl Transmit for SigningCard {
     fn transmit(&mut self, apdu: &[u8]) -> Result<Vec<u8>, CardError> {
         self.sent.borrow_mut().push(apdu.to_vec());
         match apdu[1] {
+            // The SELECT PIV that opens the VERIFY + GA transaction.
+            0xa4 => Ok(vec![0x90, 0x00]),
             0x20 => Ok(crate::protocol::unhex(self.verify_sw).unwrap()),
             0x87 => {
                 let digest = &apdu[11..43];
@@ -267,9 +269,9 @@ fn the_proof_is_one_pin_one_verify_one_signature_under_the_slots_key() {
     assert_eq!(result, Ok(()));
     assert_eq!(
         sent.iter().map(|c| c[1]).collect::<Vec<_>>(),
-        vec![0x20, 0x87]
+        vec![0xa4, 0x20, 0x87]
     );
-    assert_eq!(sent[0], apdu::verify(b"123456").unwrap().to_vec());
+    assert_eq!(sent[1], apdu::verify(b"123456").unwrap().to_vec());
     assert_eq!(
         asked.as_deref(),
         Some("enroll YubiKey 39070350 slot 9c as this seat's approval factor")
@@ -283,7 +285,11 @@ fn the_proof_is_one_pin_one_verify_one_signature_under_the_slots_key() {
     );
     // A wrong PIN: one VERIFY, no GA.
     let (result, sent, _) = prove_with(&key, &key, "63c2", b"123456");
-    assert_eq!((result, sent.len()), (Err(Refused::PinWrong), 1));
+    assert_eq!(
+        (result, sent.len()),
+        (Err(Refused::PinWrong), 2),
+        "SELECT + one VERIFY, no GA"
+    );
     // A PIN no token accepts is never sent.
     let (result, sent, _) = prove_with(&key, &key, "9000", b"123");
     assert_eq!((result, sent.len()), (Err(Refused::PinWrong), 0));

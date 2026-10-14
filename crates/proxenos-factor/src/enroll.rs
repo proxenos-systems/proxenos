@@ -358,6 +358,7 @@ fn card_refused(e: CardError) -> Refused {
         CardError::Busy => Refused::TokenBusy,
         CardError::Unavailable => Refused::Smartcard,
         CardError::Removed => Refused::Card("it left the reader"),
+        CardError::Reset => Refused::Card("it was reset or stopped answering"),
         CardError::Malformed => Refused::Card("a malformed response"),
         CardError::Other => Refused::Card("a reader error"),
     }
