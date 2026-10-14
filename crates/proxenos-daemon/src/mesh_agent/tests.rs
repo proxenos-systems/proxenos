@@ -19,14 +19,20 @@ use super::*;
 use proxenos_audit::{AuditQuery, SqliteAuditLog};
 
 /// G5 — gortyn/4.3's end-to-end leg and baseline — needs BOTH seats at once,
-/// so it brings its own two-supervisor rig.
+/// so it brings its own two-supervisor rig. Unix-only: it spawns OpenSSH's own
+/// `ssh-agent` per test on a Unix socket, and the Windows agent is ONE
+/// machine-wide service no test may stand up or key (gortyn/8.1's live probe
+/// is that pipe's real-agent leg).
+#[cfg(unix)]
 mod g5;
 
 /// G6 — the milestone's GATE — needs a real supervisor and therefore its own
 /// rig; everything else here drives the handler seam.
 mod g6;
 
-/// The two opt-in MEASUREMENTS the seat's bounds rest on.
+/// The two opt-in MEASUREMENTS the seat's bounds rest on. Unix-only for G5's
+/// reason: they measure a real per-test `ssh-agent`.
+#[cfg(unix)]
 mod measure;
 
 mod security_review;
@@ -47,6 +53,7 @@ use proxenos_ssh_agent_broker::identities::{
 use proxenos_ssh_agent_broker::tbs::parse_sign_request;
 use proxenos_ssh_agent_broker::wire::Writer;
 use std::sync::{Mutex, RwLock};
+#[cfg(unix)]
 use tokio::net::UnixListener;
 
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
@@ -59,6 +66,83 @@ const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 
 fn endpoint(n: u8) -> MeshId {
     [n; 32]
+}
+
+/// The fake upstream agent's listener, one per platform (gortyn/8.2, P8-13):
+/// a Unix socket in the rig's directory, or on Windows a named pipe that
+/// always keeps one instance waiting, as the OpenSSH agent service does. The
+/// pipe's instances are OWNED by this process (`create_owned_pipe_instance`),
+/// so the handler's PRODUCTION dial — 8.1's owner check included — admits
+/// them as the daemon's own; nothing in the handler is faked.
+struct FakeAgentListener {
+    path: std::path::PathBuf,
+    #[cfg(unix)]
+    listener: UnixListener,
+    #[cfg(windows)]
+    waiting: tokio::net::windows::named_pipe::NamedPipeServer,
+}
+
+#[cfg(unix)]
+type FakeAgentStream = tokio::net::UnixStream;
+#[cfg(windows)]
+type FakeAgentStream = tokio::net::windows::named_pipe::NamedPipeServer;
+
+impl FakeAgentListener {
+    fn bind(dir: &std::path::Path) -> Self {
+        let path = fake_agent_path(dir, "upstream");
+        #[cfg(unix)]
+        {
+            let listener = UnixListener::bind(&path).expect("bind the fake upstream agent");
+            Self { path, listener }
+        }
+        #[cfg(windows)]
+        {
+            let waiting = proxenos_ipc::create_owned_pipe_instance(path.as_os_str(), true)
+                .expect("bind the fake upstream agent's pipe");
+            Self { path, waiting }
+        }
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// Cancel-safe on both platforms, so it can sit in a `select!` arm: a
+    /// Unix accept loses nothing when dropped, and a pipe instance that a
+    /// client reached while the arm was dropped is reported connected by the
+    /// next `connect`.
+    async fn accept(&mut self) -> std::io::Result<FakeAgentStream> {
+        #[cfg(unix)]
+        {
+            self.listener.accept().await.map(|(stream, _)| stream)
+        }
+        #[cfg(windows)]
+        {
+            self.waiting.connect().await?;
+            let next = proxenos_ipc::create_owned_pipe_instance(self.path.as_os_str(), false)?;
+            Ok(std::mem::replace(&mut self.waiting, next))
+        }
+    }
+}
+
+/// An upstream address nothing need serve: a socket path under `dir`, or on
+/// Windows (where pipes have no directory) a pipe name unique to this process
+/// and call.
+fn fake_agent_path(dir: &std::path::Path, tag: &str) -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        dir.join(format!("{tag}.sock"))
+    }
+    #[cfg(windows)]
+    {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let _ = dir;
+        std::path::PathBuf::from(format!(
+            r"\\.\pipe\proxenos-test-agent-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+    }
 }
 
 /// The key-holding seat under test, with a REAL store, audit chain, grant
@@ -163,8 +247,8 @@ impl Rig {
         let other = TestKey::from_seed(KeyAlgorithm::Ed25519, [2; 32]);
         let host = TestKey::from_seed(KeyAlgorithm::Ed25519, [3; 32]);
 
-        let socket_path = dir.path().join("upstream.sock");
-        let listener = UnixListener::bind(&socket_path).unwrap();
+        let mut listener = FakeAgentListener::bind(dir.path());
+        let socket_path = listener.path().to_path_buf();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let upstream_fails = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let release = Arc::new(tokio::sync::Notify::new());
@@ -182,7 +266,7 @@ impl Rig {
             loop {
                 tokio::select! {
                     accepted = listener.accept() => {
-                        let (mut socket, _) = accepted.unwrap();
+                        let mut socket = accepted.unwrap();
                         let connections = fake_connections.clone();
                         let closed = fake_closed.clone();
                         let connection = {
@@ -2373,7 +2457,7 @@ async fn an_allowed_requests_row_is_never_budgeted_when_the_upstream_fails() {
             rig.plane.clone(),
             rig.audit.clone(),
             Arc::new(proxenos_kernel::ssh::SshPinStore::new(rig._dir.path())),
-            rig._dir.path().join("absent.sock"),
+            fake_agent_path(rig._dir.path(), "absent"),
             endpoint(1),
             tokio_util::task::TaskTracker::new(),
         );

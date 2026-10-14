@@ -25,20 +25,23 @@ mod approval;
 // platform — the upstream client, the one capability site, the row writer and
 // the forwarding door's driver; only the Unix listeners and the per-sandbox
 // door's ask-driving half are gated inside it. Windows constructs nothing from
-// it yet (the HCS tier refuses the directive typed): gortyn/8.2's serve site
-// and 8.3's host pipe door are its first callers there, and remove this
-// dead-code allowance.
+// it yet (the HCS tier refuses the directive typed). gortyn/8.2's serve site
+// is its first caller there (the upstream dial, the row and coverage helpers),
+// but the doors, the broker and the forwarding driver stay unreachable until
+// 8.3's host pipe door, which removes this dead-code allowance (measured
+// 2026-10-14: removing it at 8.2 leaves ~30 dead items on the Windows lane).
 #[cfg_attr(windows, allow(dead_code))]
 mod agent;
 mod cli;
 mod config;
-// gortyn/4.2: the `proxenos/agent/1` key-holding seat. Unix because a Windows
-// seat never offers the tenant (PRD decision 13; gortyn/8.2 lifts it), AND
-// `feature = "mesh"` because the whole module — handler, session and tests —
-// speaks `proxenos_mesh`'s seam types, which the `--no-default-features`
-// opt-out does not link. The Unix gate alone compiles on every developer's
-// machine and fails only on CI's no-mesh lane.
-#[cfg(all(unix, feature = "mesh"))]
+// gortyn/4.2: the `proxenos/agent/1` key-holding seat. `feature = "mesh"`
+// because the whole module — handler, session and tests — speaks
+// `proxenos_mesh`'s seam types, which the `--no-default-features` opt-out does
+// not link. Every platform since gortyn/8.2 (P8-13): it was Unix-only while a
+// Windows seat could not reach its agent (gortyn/phase-4 decision 13); its one
+// upstream dial is 8.1's `agent::upstream`, a Unix socket or the OpenSSH
+// agent's pipe.
+#[cfg(feature = "mesh")]
 mod mesh_agent;
 // gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
 // the plane exists on every seat, mesh or not, and answers honestly on a
@@ -778,7 +781,9 @@ async fn main() -> anyhow::Result<()> {
     // comes up) a forwarded request is refused `peer_unreachable`.
     #[cfg(unix)]
     let agent_forwarder = agent::forward::ForwarderSlot::default();
-    #[cfg(unix)]
+    // Every platform since gortyn/8.2: the serving handler (Windows too)
+    // counts its detached row writers here, and the shutdown drain below
+    // waits on them before the pool closes.
     let agent_work = tokio_util::task::TaskTracker::new();
     // gortyn/4.4: the HOST door serves through this same value, so it is built
     // concretely and then erased into the sink. `AgentDoors` gains no field for
@@ -1660,11 +1665,8 @@ async fn main() -> anyhow::Result<()> {
         // the grant posture: the tenant is inert by REFUSAL, not by absence,
         // and for a peer requester that refusal is enforced at every posture.
         //
-        // `cfg(unix)` because the handler drives the same upstream Unix agent
-        // socket the local door does; on Windows `serve_agent` has already
-        // refused startup, so this arm's absence is not a silent second
-        // behaviour.
-        #[cfg(all(unix, feature = "mesh"))]
+        // Windows too since gortyn/8.2 (P8-14): the handler dials the same
+        // upstream the local door names, a pipe there (8.1).
         if serve_agent {
             let upstream = launch
                 .ssh_agent_socket
@@ -1680,8 +1682,6 @@ async fn main() -> anyhow::Result<()> {
             )));
             mesh_agent::warn_live_requester_rows(&grant_plane);
         }
-        #[cfg(not(unix))]
-        let _ = serve_agent;
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: `start` consumes the config — so capture the
         // refresh task's inputs first. `relay_urls` is the bootstrap half of
@@ -1988,11 +1988,8 @@ async fn main() -> anyhow::Result<()> {
     // a detached worker. Door tasks and the serving handler's lifetime guard
     // also count here, so a producer cannot spawn a writer after this drain.
     // Do not close the pool merely because the connection drain completed.
-    #[cfg(unix)]
-    {
-        agent_work.close();
-        agent_work.wait().await;
-    }
+    agent_work.close();
+    agent_work.wait().await;
     #[cfg(feature = "mesh")]
     ssh::drain_flow_audit(ssh_flow_audit, ssh_flow_audit_task).await;
     store.close().await;

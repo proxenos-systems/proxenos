@@ -76,14 +76,18 @@ const QUIET: Duration = Duration::from_secs(2);
 /// A held upstream ssh-agent: it records what it was asked, says so, and then
 /// waits to be let go.
 struct HeldUpstream {
+    /// Connections the upstream ACCEPTED, frames or not: the "never even
+    /// dialled" assertion, which `seen` (first frame onward) cannot make.
+    accepted: Arc<std::sync::atomic::AtomicUsize>,
     seen: Arc<std::sync::Mutex<Vec<u8>>>,
     entered: Arc<tokio::sync::Notify>,
     release: Arc<tokio::sync::Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
-fn spawn_held_upstream(path: std::path::PathBuf) -> HeldUpstream {
-    let listener = tokio::net::UnixListener::bind(&path).expect("bind the held upstream");
+fn spawn_held_upstream(mut listener: FakeAgentListener) -> HeldUpstream {
+    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = accepted.clone();
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
@@ -93,7 +97,8 @@ fn spawn_held_upstream(path: std::path::PathBuf) -> HeldUpstream {
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
-                    let Ok((mut socket, _)) = accepted else { break };
+                    let Ok(mut socket) = accepted else { break };
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let (s, e, r) = (s.clone(), e.clone(), r.clone());
                     clients.spawn(async move {
                         let key = TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]);
@@ -118,6 +123,7 @@ fn spawn_held_upstream(path: std::path::PathBuf) -> HeldUpstream {
         }
     });
     HeldUpstream {
+        accepted,
         seen,
         entered,
         release,
@@ -147,7 +153,22 @@ struct G6 {
 }
 
 impl G6 {
+    /// The rig with its stream OPEN: the grant names the dialer, and the open
+    /// must be accepted or every leg is vacuous.
     async fn start() -> Self {
+        let (rig, decision) = Self::boot(true).await;
+        assert!(
+            matches!(decision.body, Some(agent_decision::Body::Accepted(_))),
+            "the rig's open must be accepted, or every leg below is vacuous"
+        );
+        rig
+    }
+
+    /// Dial the seat and send one open. `named`: the installed set's record
+    /// names the dialer; otherwise the set is installed EMPTY — the shape of
+    /// a seat whose signed set names no peer requester yet (gortyn/8.2's
+    /// mjolnir).
+    async fn boot(named: bool) -> (Self, AgentDecision) {
         let dir = tempfile::tempdir().unwrap();
         let key_path = dir.path().join("mesh/transport.key");
         // K's key FIRST, so its endpoint id is known before the snapshot is
@@ -185,8 +206,9 @@ impl G6 {
             EnforcePosture::On,
         ));
 
-        let socket_path = dir.path().join("upstream.sock");
-        let upstream = spawn_held_upstream(socket_path.clone());
+        let listener = FakeAgentListener::bind(dir.path());
+        let socket_path = listener.path().to_path_buf();
+        let upstream = spawn_held_upstream(listener);
         let key = TestKey::from_seed(KeyAlgorithm::Ed25519, [1; 32]);
 
         let cfg = MeshConfig {
@@ -240,7 +262,14 @@ impl G6 {
         let token = CancellationToken::new();
         let run = tokio::spawn(sup.run(token.clone()));
 
-        install_grant(&plane, &root, 1, &key);
+        if named {
+            install_grant(&plane, &root, 1, &key);
+        } else {
+            let set = root
+                .sign_grant_set(GRANT_SET_PROFILE_V1, 1, now_unix(), None, None, vec![])
+                .unwrap();
+            plane.install_if_greater(verify_grant_set(&set, &root_pub, SEAT).unwrap());
+        }
 
         let dialer_set = AuthorizedSet::from_snapshot(
             &proxenos_mesh_cert::SignedSnapshot::decode(snap.as_slice()).unwrap(),
@@ -278,12 +307,8 @@ impl G6 {
             .await
             .expect("a valid decision frame")
             .expect("a decision frame");
-        assert!(
-            matches!(decision.body, Some(agent_decision::Body::Accepted(_))),
-            "the rig's open must be accepted, or every leg below is vacuous"
-        );
 
-        Self {
+        let rig = Self {
             conn,
             stream,
             upstream,
@@ -299,7 +324,8 @@ impl G6 {
             _dir: dir,
             _store: store,
             _dialer: dialer,
-        }
+        };
+        (rig, decision)
     }
 
     async fn send_sign(&mut self) {
@@ -375,6 +401,14 @@ impl G6 {
         assert!(
             matches!(frame.body, Some(agent_frame::Body::Reply(_))),
             "the control leg must be SERVED"
+        );
+        // The instrument the unnamed-peer pin reads as zero fires here.
+        assert_eq!(
+            self.upstream
+                .accepted
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "a served sign is one upstream connection"
         );
     }
 
@@ -455,6 +489,61 @@ impl G6 {
         let _ = tokio::time::timeout(PATIENCE, self.run).await;
         self.upstream.task.abort();
     }
+}
+
+// ---- gortyn/8.2: the tenant on every platform ----
+
+/// **gortyn/8.2 P8-14, and P8-15's rig twin — on EVERY lane, Windows
+/// included, where the handler's upstream is a pipe.** With the handler
+/// configured the tenant is OFFERED: a member's `proxenos/agent/1` dial forms
+/// a connection (`boot` expects it; with `agent_handler: None` the same dial
+/// is refused at the handshake — the mesh crate's
+/// `agent_alpn_binds_fail_closed_on_a_configured_handler`). With no record
+/// naming the dialer, the open is refused `no_matching_grant`; the seat
+/// records the PEER's verdict on its own chain (`grant.denied`, `ssh_signing`,
+/// the dialer's device uuid, the presenting endpoint); and the upstream is
+/// never even connected. The served control is G6's own legs, which reach
+/// the same upstream through the same dial.
+#[tokio::test]
+async fn the_tenant_is_offered_and_refuses_an_unnamed_peer_before_any_upstream_contact() {
+    let (rig, decision) = G6::boot(false).await;
+    match decision.body {
+        Some(agent_decision::Body::Refused(refused)) => {
+            assert_eq!(refused.reason, "no_matching_grant");
+        }
+        other => panic!("a peer no record names must be refused at open: {other:?}"),
+    }
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    let denied = loop {
+        let denied =
+            decode::<proxenos_proto::audit::GrantDeniedPayload>(&rig.audit, "grant.denied").await;
+        if !denied.is_empty() {
+            break denied;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the seat never recorded the refusal"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(denied[0].reason, "no_matching_grant");
+    assert_eq!(denied[0].enforcement_point, "ssh_signing");
+    assert_eq!(
+        denied[0].peer_device_uuid, PEER,
+        "a PEER requester's verdict"
+    );
+    assert!(!denied[0].advisory, "a peer is enforced at every posture");
+    assert!(!denied[0].presenting_endpoint_id.is_empty());
+    assert_eq!(
+        rig.upstream
+            .accepted
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "the refusal must precede any upstream contact"
+    );
+    assert!(rig.upstream.seen.lock().unwrap().is_empty());
+    rig.shutdown().await;
 }
 
 // ---- the four legs ----
