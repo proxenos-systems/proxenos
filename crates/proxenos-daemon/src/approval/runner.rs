@@ -194,9 +194,13 @@ pub(crate) enum Answer {
 
 /// A helper that answered `ready` and is waiting for the request. Dropping it
 /// kills the helper (`kill_on_drop`), which dismisses its sheet (6.0, G4:
-/// within 60 ms) — the withdrawal path is simply the caller's drop.
+/// within 60 ms) — the withdrawal path is simply the caller's drop — and
+/// with it every process the helper started ([`HelperGroup`]).
 #[derive(Debug)]
 pub(crate) struct PendingAsk {
+    // Declared before the child, so it drops first: the group is killed
+    // while the helper is still unreaped and its pid still names the group.
+    _group: HelperGroup,
     _child: Child,
     // Struct fields drop in declaration order: observe AFTER the owned
     // child, not merely at a checkpoint before its destruction (SC-Q02).
@@ -228,6 +232,39 @@ impl Drop for AfterChildDrop {
     }
 }
 
+/// The helper's own process group, killed on drop (gortyn/7.2a, an operator
+/// ruling 2026-10-14). `kill_on_drop` ends only the helper; a PIN prompt it
+/// started (Linux askpass or pinentry) would outlive a deadline kill and stay
+/// on the desktop, taking a PIN that goes nowhere. The helper is spawned
+/// leading its own group, so killing the group ends the prompt with it.
+///
+/// Safe against pid reuse: the group is killed BEFORE the child handle drops,
+/// and nothing here reaps the helper earlier (no `wait`), so its pid — the
+/// group's id — stays reserved, as a zombie at worst, until then.
+#[derive(Debug)]
+struct HelperGroup(Option<rustix::process::Pid>);
+
+impl HelperGroup {
+    fn of(child: &Child) -> Self {
+        Self(
+            child
+                .id()
+                .and_then(|id| i32::try_from(id).ok())
+                .and_then(rustix::process::Pid::from_raw),
+        )
+    }
+}
+
+impl Drop for HelperGroup {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            // ESRCH (the group already gone) is the common case after an
+            // answer; nothing to do about any error at a drop.
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
+    }
+}
+
 /// Spawn `<helper> sign <factor_file>` and read its readiness, with the
 /// deadline taking precedence over a line that arrives with it.
 ///
@@ -251,11 +288,17 @@ pub(crate) async fn start_sign(helper: &Path, factor_file: &Path, deadline: Inst
         // write is not the protocol. Discarded, never piped: a pipe nobody
         // drains would block a chatty helper.
         .stderr(Stdio::null())
+        // The helper leads its own process group, so [`HelperGroup`] can end
+        // whatever it started (a PIN prompt) with it.
+        .process_group(0)
         .kill_on_drop(true)
         .spawn();
     let Ok(mut child) = spawned else {
         return Readiness::Failed(FactorFailure::HelperUnavailable);
     };
+    // Declared after the child, so on every early return below it drops
+    // first (locals drop in reverse order): the group dies with the helper.
+    let group = HelperGroup::of(&child);
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         return Readiness::Failed(FactorFailure::HelperUnavailable);
     };
@@ -278,6 +321,7 @@ pub(crate) async fn start_sign(helper: &Path, factor_file: &Path, deadline: Inst
     };
     match result {
         Ok(()) => Readiness::Ready(Box::new(PendingAsk {
+            _group: group,
             _child: child,
             #[cfg(test)]
             after_child_drop: AfterChildDrop::default(),

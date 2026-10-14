@@ -431,6 +431,63 @@ async fn the_deadline_and_a_drop_each_kill_the_helper() {
     assert!(eventually_gone(&pid).await, "the drop killed the helper");
 }
 
+/// gortyn/7.2a (the operator's ruling, 2026-10-14): a process the helper
+/// started — the Linux PIN prompt — dies with it, on the deadline, on the
+/// caller's drop, and when readiness fails; a prompt that outlived the
+/// helper would stay on the desktop taking a PIN that goes nowhere.
+/// Splice: drop `.process_group(0)` (the prompt shares proxd's group, so the
+/// group kill misses it) or the `HelperGroup` kill — this goes red.
+#[tokio::test]
+async fn whatever_the_helper_started_dies_with_it() {
+    let rig = Rig::new();
+    let prompt = "sleep 60 & echo $! > \"$D/prompt\"";
+    let ready = format!("{prompt}; {READY}; exec sleep 30");
+
+    let helper = rig.helper("deadline", &ready);
+    let Readiness::Ready(pending) = start_sign(&helper, &rig.factor_file(), soon()).await else {
+        panic!("expected ready");
+    };
+    let pid = rig.record("prompt");
+    assert!(
+        !gone_or_zombie(&pid),
+        "the prompt is up while the helper waits"
+    );
+    let got = pending
+        .ask(
+            &request(),
+            &sheet(),
+            Instant::now() + Duration::from_millis(300),
+        )
+        .await;
+    assert_eq!(got, Answer::DeadlinePassed);
+    assert!(
+        eventually_gone(&pid).await,
+        "the deadline killed the prompt"
+    );
+
+    let helper = rig.helper("drop", &ready);
+    let Readiness::Ready(pending) = start_sign(&helper, &rig.factor_file(), soon()).await else {
+        panic!("expected ready");
+    };
+    let pid = rig.record("prompt");
+    drop(pending);
+    assert!(eventually_gone(&pid).await, "the drop killed the prompt");
+
+    let helper = rig.helper(
+        "failed",
+        &format!("{prompt}; {V}; echo failed pin_required"),
+    );
+    let got = start_sign(&helper, &rig.factor_file(), soon()).await;
+    assert!(
+        matches!(got, Readiness::Failed(FactorFailure::PinRequired)),
+        "{got:?}"
+    );
+    assert!(
+        eventually_gone(&rig.record("prompt")).await,
+        "a refusal leaves nothing behind"
+    );
+}
+
 #[test]
 fn sheet_text_is_one_bounded_line() {
     assert!(SheetText::new("sign in to github.com as \u{201c}git\u{201d}").is_some());
