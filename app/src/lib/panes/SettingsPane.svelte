@@ -8,6 +8,12 @@
      launch-at-login and check-for-updates controls land here with the
      distribution commits that back them. -->
 <script lang="ts">
+  // Per-instance ids for the aria-labelledby pairs below (headings named
+  // by their text alone, so an (i) inside never joins the name).
+  const uid = $props.id();
+  import Info from "../Info.svelte";
+  import Switch from "../Switch.svelte";
+  import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { check, type Update } from "@tauri-apps/plugin-updater";
   import { relaunch } from "@tauri-apps/plugin-process";
@@ -242,17 +248,22 @@
 </script>
 
 <h1>Settings</h1>
-
-<!-- Connection -->
-<section>
-  <h2>Connection</h2>
-  <p class="hint">
+<PaneLede
+  pane="Settings"
+  lede="How the app finds the daemon, and what runs at login."
+>
+  <p>
     The app finds the daemon by reading the <span class="mono"
       >socket-path</span
     > file in a state directory. Leave this on the default unless you're
     pointing at a daemon that uses a different state dir (e.g. a dev
     build).
   </p>
+</PaneLede>
+
+<!-- Connection -->
+<section>
+  <h2>Connection</h2>
 
   <div class="field">
     <span class="label">State directory</span>
@@ -298,35 +309,32 @@
 
 <!-- Launch at login -->
 <section>
-  <h2>Launch at login</h2>
-  <p class="hint">
-    Start the Proxenos daemon automatically when you log in, so the app
-    and the <span class="mono">proxenos</span> CLI always find it — and the
-    local inference endpoint stays available. This adds a per-user login item
-    (a macOS LaunchAgent / a Linux systemd user service); turn it off any time.
-  </p>
+  <h2 aria-labelledby="{uid}-h1">
+    <span id="{uid}-h1">Launch at login</span><Info
+      text="Start the Proxenos daemon automatically when you log in, so the app and the proxenos CLI always find it — and the local inference endpoint stays available. This adds a per-user login item (a macOS LaunchAgent / a Linux systemd user service); turn it off any time."
+    />
+  </h2>
   {#if launchAgent && !launchAgent.available}
     <p class="sub warn">
       Available in the installed app only — you're running an unpackaged
       dev build.
     </p>
   {:else}
-    <label class="toggle">
-      <input
-        type="checkbox"
-        checked={launchAgent?.registered ?? false}
-        disabled={launchBusy || launchAgent === null}
-        onchange={(e) => setLaunchAtLogin(e.currentTarget.checked)}
-      />
-      <span>Start the daemon at login</span>
-    </label>
-    {#if launchAgent?.registered}
-      <span class="sub">
-        {launchAgent.running
-          ? "On — the daemon is running now."
-          : "On — registered (not currently running)."}
-      </span>
-    {/if}
+    <!-- The login preference (the switch) and whether the daemon runs
+         right now (the state word's second half) are distinct facts. -->
+    <Switch
+      checked={launchAgent?.registered ?? false}
+      disabled={launchBusy || launchAgent === null}
+      label="Start the daemon at login"
+      stateWord={launchAgent === null
+        ? "…"
+        : launchAgent.registered
+          ? launchAgent.running
+            ? "On · running now"
+            : "On · not running now"
+          : "Off"}
+      onchange={(next) => setLaunchAtLogin(next)}
+    />
     {#if launchError}
       <p class="error">{launchError}</p>
     {/if}
@@ -351,24 +359,18 @@
 
 <!-- Local inference endpoint -->
 <section>
-  <h2>Local inference endpoint</h2>
-  <p class="hint">
-    A small HTTP endpoint on <span class="mono">localhost</span> that a coding
-    harness running on this Mac can point at (set its base URL to
-    <span class="mono">http://{endpoint?.address ?? "127.0.0.1:8645"}</span>) to
-    use Proxenos for inference. It listens on the loopback interface only and
-    refuses browser requests, so it isn't reachable from other machines or web
-    pages — it's on by default and safe to leave on.
-  </p>
-  <label class="toggle">
-    <input
-      type="checkbox"
-      checked={endpoint?.enabled ?? false}
-      disabled={endpointBusy || endpoint === null}
-      onchange={(e) => setEndpoint(e.currentTarget.checked)}
+  <h2 aria-labelledby="{uid}-h2">
+    <span id="{uid}-h2">Local inference endpoint</span><Info
+      text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so it isn't reachable from other seats or web pages — it's on by default and safe to leave on.`}
     />
-    <span>Serve the local inference endpoint</span>
-  </label>
+  </h2>
+  <Switch
+    checked={endpoint?.enabled ?? false}
+    disabled={endpointBusy || endpoint === null}
+    label="Local inference endpoint"
+    stateWord={endpoint === null ? "—" : endpoint.enabled ? "On" : "Off"}
+    onchange={(next) => setEndpoint(next)}
+  />
   <!-- One always-present explainer slot, three branches. The slot is
        unconditional on purpose: `.sub` is `display: block`, so the old
        `{#if endpoint}` wrapper INSERTED a block the moment the read resolved
@@ -381,12 +383,12 @@
       connected daemon's <span class="mono">config.toml</span>, never some
       other daemon's.
     {:else if endpoint.enabled}
-      On — the daemon listens on <span class="mono">{endpoint.address}</span>
+      The daemon listens on <span class="mono">{endpoint.address}</span>
       (loopback only; browser-origin requests refused). Changes apply the next
       time the daemon starts.
     {:else}
-      Off — no local inference endpoint. Turn it on to point a host-side
-      harness at Proxenos.
+      No local inference endpoint. Turn it on to point a host-side harness
+      at Proxenos.
     {/if}
   </span>
   {#if endpointError}
@@ -396,12 +398,13 @@
 
 <!-- Software updates -->
 <section>
-  <h2>Software updates</h2>
-  <p class="hint">
-    Check for a newer Proxenos release and install it in place — the
-    bundled daemon updates alongside the app, then Proxenos relaunches
-    into the new version. The download is fetched and signature-verified
-    by the app's core, never in the web view.
+  <h2 aria-labelledby="{uid}-h3">
+    <span id="{uid}-h3">Software updates</span><Info
+      text="Check for a newer Proxenos release and install it in place — the bundled daemon updates alongside the app, then Proxenos relaunches into the new version. The download is fetched and signature-verified by the app's core, never in the web view."
+    />
+  </h2>
+  <p class="version-line">
+    Proxenos <span class="mono">{appVer ?? "…"}</span>
   </p>
   <div class="row">
     <button
@@ -436,13 +439,11 @@
 
 <!-- Auto-refresh -->
 <section>
-  <h2>Auto-refresh</h2>
-  <p class="hint">
-    How often the live-data views (pools, credentials, recipes) re-read
-    from the daemon in the background, and how often relative times tick.
-    The routing-decision feed always streams live. Set to
-    <em>Off</em> to refresh only with each pane's Refresh button.
-  </p>
+  <h2 aria-labelledby="{uid}-h4">
+    <span id="{uid}-h4">Auto-refresh</span><Info
+      text="How often the live-data views (pools, credentials, recipes) re-read from the daemon in the background, and how often relative times tick. The routing-decision feed always streams live. Set to Off to refresh only with each pane's Refresh button."
+    />
+  </h2>
   <div class="field">
     <span class="label">Refresh interval</span>
     <select
@@ -497,11 +498,6 @@
     max-width: 620px;
   }
 
-  .hint {
-    color: var(--fg-muted);
-    max-width: 600px;
-  }
-
   .field {
     margin: 12px 0;
   }
@@ -534,17 +530,8 @@
     font: inherit;
   }
 
-  .toggle {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 14px;
-    cursor: pointer;
-    margin: 8px 0;
-  }
-
-  .toggle input {
-    width: auto;
+  .version-line {
+    margin: 0 0 4px;
   }
 
   .sub {
@@ -565,7 +552,7 @@
     padding: 0;
     font: inherit;
     font-size: 12px;
-    color: var(--brand);
+    color: var(--brand-text);
     cursor: pointer;
     text-decoration: underline;
   }
@@ -577,7 +564,7 @@
     border: 1px solid var(--border);
     border-left: 3px solid var(--warn);
     border-radius: 6px;
-    background: rgba(154, 103, 0, 0.06);
+    background: var(--warn-wash);
     font-size: 13px;
   }
 

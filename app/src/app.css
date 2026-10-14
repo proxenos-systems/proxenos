@@ -2,18 +2,77 @@
    Copyright 2026 Proxenos Systems PBC */
 
 :root {
-  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. */
+  /* Brand cerulean (proxenos_branding) + a neutral slate ramp. Every
+     colour the app paints is a token here; panes never carry literals, so
+     the dark block below re-themes the whole app in one place. */
   --brand: #007ba7;
+  /* Brand-coloured TEXT: #007ba7 clears 4.5:1 on white (4.78) but not on
+     its own 10-12% tint (4.18), so text that may sit on a brand tint uses
+     this darker step (4.62 on the 12% tint). Fills keep --brand. */
+  --brand-text: #00719a;
   --brand-dim: #4a7c91;
+  --on-brand: #ffffff;
+  /* The app logo (ruled D2: a plain filled circle #007BA7). Fixed in both
+     schemes: it is the mark, not a themed accent. */
+  --logo: #007ba7;
   --bg: #ffffff;
   --bg-sidebar: #f4f6f8;
   --fg: #1c2730;
   --fg-muted: #5d6b76;
   --border: #dde3e8;
-  --ok: #2e7d32;
-  --warn: #9a6700;
+  /* ok/warn darkened from #2e7d32 / #9a6700 (4.37 / 4.17 on their badge
+     tint) to clear 4.5:1 there: 4.65 / 4.62, measured on the composited
+     tint over --bg. */
+  --ok: #2c7830;
+  --warn: #906000;
   --err: #b3261e;
+  /* The ceremony diff's "changed" verdict: a distinct orange so it never
+     reads as a warning (4.62 on its tint). */
+  --changed: #a64b00;
 
+  /* Status tints: the status colour mixed into transparency, so the dark
+     block's lifted colours re-tint every badge without a second table. */
+  --ok-tint: color-mix(in srgb, var(--ok) 12%, transparent);
+  --warn-tint: color-mix(in srgb, var(--warn) 12%, transparent);
+  --err-tint: color-mix(in srgb, var(--err) 10%, transparent);
+  --brand-tint: color-mix(in srgb, var(--brand) 10%, transparent);
+  --changed-tint: color-mix(in srgb, var(--changed) 12%, transparent);
+  --neutral-tint: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+  /* Washes: the faint panel backgrounds (callouts, a winning row). */
+  --warn-wash: color-mix(in srgb, var(--warn) 6%, transparent);
+  --err-wash: color-mix(in srgb, var(--err) 8%, transparent);
+  --err-edge: color-mix(in srgb, var(--err) 20%, transparent);
+  --brand-wash: color-mix(in srgb, var(--brand) 4%, transparent);
+  /* Interactive brand states (nav, selectable rows, toggles). */
+  --brand-hover: color-mix(in srgb, var(--brand) 8%, transparent);
+  --brand-active: color-mix(in srgb, var(--brand) 12%, transparent);
+
+  --backdrop: rgb(28 39 48 / 0.35);
+  --shadow: rgb(0 0 0 / 0.15);
+
+  /* Routing's factor bars (one hue per scoring factor). */
+  --factor-residency: #2e7d32;
+  --factor-locality: #007ba7;
+  --factor-network: #00796b;
+  --factor-cost: #9a6700;
+  --factor-throughput: #7b1fa2;
+  --factor-headroom: #455a64;
+  --factor-capability: #c2185b;
+
+  /* The Pools memory strip. */
+  --strip-divider: rgb(255 255 255 / 0.55);
+  --strip-evictable: color-mix(in srgb, var(--brand) 18%, transparent);
+  --strip-unknown: color-mix(in srgb, var(--fg-muted) 12%, transparent);
+  --strip-reserved: rgb(28 39 48 / 0.55);
+  --strip-reserved-fg: rgb(255 255 255 / 0.85);
+
+  /* The Terminal host: fixed dark in BOTH themes (ruled Q9). */
+  --term-bg: #1c2730;
+  --term-fg: #e6edf3;
+
+  /* Native controls (inputs, selects, scrollbars, dialogs) follow the
+     scheme too, so a form never paints a white field on the dark ground. */
+  color-scheme: light dark;
   font-family:
     system-ui,
     -apple-system,
@@ -29,18 +88,89 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* The dark scheme follows the OS (ruled Q9: no Settings toggle). Only
+   the colour VALUES change; every pane already paints through the tokens
+   above. Tints rise to 18% because a 12% tint of a light colour on a dark
+   ground reads as mud. Contrast, measured as in the light block (text over
+   the tint composited on --bg): ok 6.29, warn 6.24, err 4.91, brand text
+   5.20 on its 18% tint; --on-brand 6.15 on the --brand fill. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --brand: #3aa3cc;
+    --brand-text: #4fb0d6;
+    --brand-dim: #7fa7b9;
+    --on-brand: #0b1a22;
+    --bg: #121a20;
+    --bg-sidebar: #1a242c;
+    --fg: #e6ecf0;
+    --fg-muted: #9aa8b3;
+    --border: #2b3842;
+    --ok: #6fcf7a;
+    --warn: #e0b25a;
+    --err: #ef7a74;
+    --changed: #f0904a;
+
+    --ok-tint: color-mix(in srgb, var(--ok) 18%, transparent);
+    --warn-tint: color-mix(in srgb, var(--warn) 18%, transparent);
+    --err-tint: color-mix(in srgb, var(--err) 18%, transparent);
+    --brand-tint: color-mix(in srgb, var(--brand) 18%, transparent);
+    --changed-tint: color-mix(in srgb, var(--changed) 18%, transparent);
+    --neutral-tint: color-mix(in srgb, var(--fg-muted) 18%, transparent);
+    --warn-wash: color-mix(in srgb, var(--warn) 10%, transparent);
+    --err-wash: color-mix(in srgb, var(--err) 12%, transparent);
+    --err-edge: color-mix(in srgb, var(--err) 35%, transparent);
+    --brand-wash: color-mix(in srgb, var(--brand) 8%, transparent);
+    --brand-hover: color-mix(in srgb, var(--brand) 12%, transparent);
+    --brand-active: color-mix(in srgb, var(--brand) 18%, transparent);
+
+    --backdrop: rgb(0 0 0 / 0.55);
+    --shadow: rgb(0 0 0 / 0.5);
+
+    /* Lifted factor hues: each clears 3:1 (non-text) against the bar's
+       --bg-sidebar track; the lowest is throughput at 4.43. */
+    --factor-residency: #66bb6a;
+    --factor-locality: #3aa3cc;
+    --factor-network: #4db6ac;
+    --factor-cost: #e0b25a;
+    --factor-throughput: #ba68c8;
+    --factor-headroom: #90a4ae;
+    --factor-capability: #f06292;
+
+    --strip-divider: rgb(0 0 0 / 0.35);
+    --strip-evictable: color-mix(in srgb, var(--brand) 28%, transparent);
+    --strip-unknown: color-mix(in srgb, var(--fg-muted) 18%, transparent);
+    --strip-reserved: rgb(0 0 0 / 0.45);
+    --strip-reserved-fg: rgb(255 255 255 / 0.75);
+    /* --term-bg / --term-fg: unchanged (fixed dark in both themes). */
+  }
+}
+
 * {
   box-sizing: border-box;
 }
 
 body {
   margin: 0;
+  background: var(--bg);
   /* The webview IS the window chrome; never scroll the shell itself. */
   overflow: hidden;
 }
 
 #app {
   height: 100vh;
+}
+
+/* Dialogs paint from the tokens, not the UA's Canvas colour, so every
+   pane's editor matches the pane behind it in both schemes. */
+dialog {
+  background: var(--bg);
+  color: var(--fg);
+}
+
+input,
+select,
+textarea {
+  color: inherit;
 }
 
 /* ---- Shared pane primitives (used by every pane component; pane
@@ -68,8 +198,8 @@ body {
 
 .btn.primary {
   background: var(--brand);
-  border-color: var(--brand);
-  color: #fff;
+  border-color: var(--brand-text);
+  color: var(--on-brand);
 }
 
 .btn:disabled {
@@ -101,6 +231,18 @@ table.data th {
   font-size: 12px;
 }
 
+/* Narrow windows only (the resize proof at ~900 px): the widest tables
+   (recipes, pools, credentials) overran the pane by up to 32 px at the
+   14 px gutter at 900 px and fit from ~950 px (measured, scratch harness).
+   The default window is 1100 px (tauri.conf.json), so the breakpoint sits
+   below it: normal-size tables keep the 14 px gutter. */
+@media (max-width: 1000px) {
+  table.data th,
+  table.data td {
+    padding-right: 8px;
+  }
+}
+
 /* Status badges: the class name carries the append-only wire
    discriminant; unknown discriminants fall back to the neutral base
    (forward-compatible by construction). */
@@ -115,18 +257,18 @@ table.data th {
 
 .badge.reachable,
 .badge.resident {
-  background: rgba(46, 125, 50, 0.12);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 .badge.unreachable {
-  background: rgba(179, 38, 30, 0.1);
+  background: var(--err-tint);
   color: var(--err);
 }
 
 .badge.evictable {
-  background: rgba(0, 123, 167, 0.1);
-  color: var(--brand);
+  background: var(--brand-tint);
+  color: var(--brand-text);
 }
 
 .badge.paged_out {
@@ -135,17 +277,17 @@ table.data th {
 }
 
 .badge.not_served {
-  background: rgba(154, 103, 0, 0.12);
+  background: var(--warn-tint);
   color: var(--warn);
 }
 
 .badge.decided {
-  background: rgba(46, 125, 50, 0.12);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 .badge.no_eligible {
-  background: rgba(154, 103, 0, 0.12);
+  background: var(--warn-tint);
   color: var(--warn);
 }
 
@@ -153,12 +295,12 @@ table.data th {
    neutral base — a powered-off peer is an ordinary state; the Reason
    column carries the story. */
 .badge.up {
-  background: rgba(46, 125, 50, 0.12);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 .badge.degraded {
-  background: rgba(154, 103, 0, 0.12);
+  background: var(--warn-tint);
   color: var(--warn);
 }
 
@@ -168,24 +310,24 @@ table.data th {
    posture or class therefore renders exactly like a known-but-neutral
    one, which is the intended fallback for an append-only vocabulary. */
 .badge.audit {
-  background: rgba(0, 123, 167, 0.1);
-  color: var(--brand);
+  background: var(--brand-tint);
+  color: var(--brand-text);
 }
 
 .badge.on {
-  background: rgba(46, 125, 50, 0.12);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 /* A grant record's window, and the states that make one inert. */
 .badge.in_window {
-  background: rgba(46, 125, 50, 0.12);
+  background: var(--ok-tint);
   color: var(--ok);
 }
 
 .badge.scheduled {
-  background: rgba(0, 123, 167, 0.1);
-  color: var(--brand);
+  background: var(--brand-tint);
+  color: var(--brand-text);
 }
 
 .badge.expired,
@@ -200,7 +342,7 @@ table.data th {
 .badge.unsupported,
 .badge.no_codec,
 .badge.hil {
-  background: rgba(154, 103, 0, 0.12);
+  background: var(--warn-tint);
   color: var(--warn);
 }
 
@@ -208,8 +350,28 @@ table.data th {
 .badge.malformed,
 .badge.inconsistent,
 .badge.impossible {
-  background: rgba(179, 38, 30, 0.1);
+  background: var(--err-tint);
   color: var(--err);
+}
+
+/* A reserved line for transient text — an error or notice that comes and
+   goes (no-CLS): it occupies exactly one line, empty or not. The reserve IS
+   the clamp: a daemon error is arbitrary length, so a longer one is cut to
+   that line with an ellipsis and its full text rides `title` at the call
+   site (a reserve without a clamp still shifts on a wrapped error). Panes
+   add only their margins; Grants' scoped rule clamps at two lines. */
+.error-slot {
+  min-height: 1.5em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+}
+
+.warn-text {
+  color: var(--warn);
+  font-size: 13px;
 }
 
 .mono {
@@ -229,4 +391,12 @@ table.data th {
 .error {
   color: var(--err);
   max-width: 640px;
+}
+
+/* A reserved error line is NOT capped at .error's 640 px: its one clamped
+   line shows more of the message as the window widens (operator,
+   2026-10-13: one line is fine "as long as more is shown when the window
+   size is adjusted" — the full text is on hover). */
+.error.error-slot {
+  max-width: none;
 }

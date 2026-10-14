@@ -31,6 +31,7 @@
      membership snapshot arrived. Loading is on mount, on session change,
      and on Refresh. -->
 <script lang="ts">
+  import PaneLede from "../PaneLede.svelte";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import { durationLabel, relUnix, shortId, unixTime } from "../format";
   import { describeError, installedGrants, type InstalledGrantsView } from "../ipc";
@@ -236,13 +237,13 @@
     // for nothing at all". Claiming the former when it is the latter states
     // a comparison that was never made.
     if (declared === null) {
-      return "the signer declared no cadence, so this is entirely this machine's setting";
+      return "the signer declared no cadence, so this is entirely this seat's setting";
     }
     switch (bound) {
       case "signer":
         return "the signer's cadence is tighter";
       case "local":
-        return "this machine's setting is tighter";
+        return "this seat's setting is tighter";
       default:
         return "both are equal, so both bind";
     }
@@ -347,15 +348,21 @@
   {/if}
 </div>
 
-<p class="hint">
-  A <strong>grant set</strong> is a bundle of authorizations you sign on your
-  phone and deliver to this machine as a file. This pane reads the installed
-  set back so you can check it before arming enforcement. It is an
-  <strong>inventory of what is installed</strong>, not a list of what is
-  authorized here: a set signed for the whole fleet carries other machines'
-  grants too, and they are shown exactly as signed. Nothing on this pane
-  changes anything — grants are approved on the signing device, never here.
-</p>
+<PaneLede
+  pane="Grants"
+  lede="Installed here, read back exactly as signed on your phone."
+>
+  <p>
+    A <strong>grant set</strong> is a bundle of authorizations you sign on
+    your phone and deliver to this seat as a file. This pane reads the
+    installed set back so you can check it before arming enforcement. It is
+    an <strong>inventory of what is installed</strong>, not a list of what is
+    authorized here: a set signed for the whole fleet carries other
+    seats' grants too, and they are shown exactly as signed. Nothing on
+    this pane changes anything — grants are approved on the signing device,
+    never here.
+  </p>
+</PaneLede>
 
 <div class="status-slot">
   {#if !daemon.status.connected}
@@ -381,11 +388,11 @@
         {:else}
           <span class="muted">
             no sole owner — no record's subject can be matched against this
-            machine
+            seat
           </span>
         {/if}
       </dd>
-      <dt>This machine</dt>
+      <dt>This seat</dt>
       <dd>
         {#if frame.local_device_uuid}
           <span class="mono" title={frame.local_device_uuid}>
@@ -393,12 +400,12 @@
           </span>
         {:else}
           <span class="muted">
-            unresolved — no membership snapshot names this machine uniquely
+            unresolved — no membership snapshot names this seat uniquely
           </span>
         {/if}
       </dd>
       <dt>Freshness limit</dt>
-      <dd>{durationLabel(frame.configured_staleness_secs)} (this machine's setting)</dd>
+      <dd>{durationLabel(frame.configured_staleness_secs)} (this seat's setting)</dd>
       <dt>Read at</dt>
       <dd>
         {unixTime(frame.evaluated_at_unix)}
@@ -442,8 +449,8 @@
     <p class="muted">
       Nothing is installed. That is a state, not a failure — a set may never
       have been delivered, may be waiting for a membership snapshot before it
-      can be checked against this machine, or may have been refused. The
-      facts above still describe the plane, which exists on every machine
+      can be checked against this seat, or may have been refused. The
+      facts above still describe the plane, which exists on every seat
       including one with no mesh configured.
     </p>
   {:else}
@@ -488,7 +495,7 @@
           <span class="mono" title={set.scope_device_uuid}>
             {shortId(set.scope_device_uuid)}
           </span>
-          <span class="muted">— complete for that machine alone</span>
+          <span class="muted">— complete for that seat alone</span>
         {:else}
           <span class="muted">fleet-wide</span>
         {/if}
@@ -526,7 +533,7 @@
       Every record in the set, in the order it was signed. Times are measured
       against the moment this set was read, not the current clock.
       <strong>In window</strong> means only that — whether a grant actually
-      authorizes anything additionally depends on the machine, the owner, the
+      authorizes anything additionally depends on the seat, the owner, the
       class, fleet membership, the binding, the posture above, freshness and
       any remaining budget.
     </p>
@@ -536,10 +543,10 @@
         bind:checked={thisSeatOnly}
         disabled={!canFilterBySeat}
       />
-      Show only records naming this machine
+      Show only records naming this seat
       {#if !canFilterBySeat}
         <span class="muted">
-          — unavailable: this machine has not resolved its own identity, so no
+          — unavailable: this seat has not resolved its own identity, so no
           record can be matched against it
         </span>
       {:else if thisSeatOnly}
@@ -554,7 +561,7 @@
       <p class="muted">The set is signed but carries no records.</p>
     {:else if visibleRecords.length === 0}
       <p class="muted">
-        No record in this set names this machine. The set has
+        No record in this set names this seat. The set has
         {set.records.length}
         {set.records.length === 1 ? "record" : "records"}; clear the filter
         above to see {set.records.length === 1 ? "it" : "them"}.
@@ -565,7 +572,7 @@
           <tr>
             <th>Grant</th>
             <th>Class</th>
-            <th>Machine</th>
+            <th>Seat</th>
             <th>Owner</th>
             <th>Window</th>
             <th>Uses</th>
@@ -663,7 +670,7 @@
       <h2>Decoded binding constraints</h2>
       <p class="hint">
         The binding is the part of a grant that names what it was signed to
-        cover — which machines, which keys, which providers. These are the
+        cover — which seats, which keys, which providers. These are the
         signed <em>constraints</em>, not a verdict: a record can be perfectly
         readable here and still authorize nothing, because it needs a person,
         or because its window exceeds what its class will honour, or because
@@ -711,7 +718,7 @@
           {/if}
           {#if r.binding.kind === "ssh_admission"}
             <dl class="facts">
-              <dt>Machines that may connect in</dt>
+              <dt>Seats that may connect in</dt>
               <dd class="mono">{r.binding.dialer_device_uuids.join(", ")}</dd>
               <dt>Services they may reach</dt>
               <dd>{r.binding.target_services.join(", ")}</dd>
@@ -721,7 +728,7 @@
               <dt>Who may ask for a signature</dt>
               <dd>
                 {#if r.binding.allow_self_requester}
-                  this machine{r.binding.requester_device_uuids.length > 0 ? ", " : ""}
+                  this seat{r.binding.requester_device_uuids.length > 0 ? ", " : ""}
                 {/if}
                 <span class="mono">{r.binding.requester_device_uuids.join(", ")}</span>
               </dd>
@@ -751,7 +758,7 @@
               <dd>
                 {anyOr(r.binding.any_request_class, r.binding.request_classes)}
                 <span class="muted">
-                  — resolved against this machine's live model class table at
+                  — resolved against this seat's live model class table at
                   request time
                 </span>
               </dd>
@@ -920,7 +927,7 @@
   .warn {
     max-width: 760px;
     font-size: 13px;
-    color: var(--warn, #b26b00);
+    color: var(--warn);
     margin: 8px 0;
   }
 

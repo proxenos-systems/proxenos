@@ -7,6 +7,7 @@
      milestones. -->
 <script lang="ts">
   import Symbolon from "./lib/Symbolon.svelte";
+  import Icon, { type IconName } from "./lib/icons/Icon.svelte";
   import { initAttachEvents } from "./lib/attach.svelte";
   import { daemon, initDaemonEvents, refresh } from "./lib/daemon.svelte";
   import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
@@ -20,7 +21,20 @@
   import SettingsPane from "./lib/panes/SettingsPane.svelte";
   import StatusPane from "./lib/panes/StatusPane.svelte";
   import TerminalPane from "./lib/panes/TerminalPane.svelte";
-  import { PANES, ui } from "./lib/ui.svelte";
+  import { NAV_GROUPS, ui, type PaneName } from "./lib/ui.svelte";
+
+  // Each nav entry's icon (D2). The Critic is dev-only and has none.
+  const NAV_ICONS: Partial<Record<PaneName, IconName>> = {
+    Sandboxes: "sandboxes",
+    Terminal: "terminal",
+    Pools: "pools",
+    Routing: "routing",
+    Fleet: "fleet",
+    Grants: "grants",
+    Credentials: "credentials",
+    Status: "status",
+    Settings: "settings",
+  };
 
   // First paint reflects reality, not an assumed "disconnected".
   $effect(() => {
@@ -41,7 +55,7 @@
   // so its code (and marked/dompurify) is dropped from the production
   // bundle — `import.meta.env.DEV` is a build-time-false constant in
   // prod, so Rollup prunes the dynamic import entirely. The nav already
-  // hides it (PANES in ui.svelte.ts); this keeps it out of the bytes.
+  // hides it (NAV_GROUPS in ui.svelte.ts); this keeps it out of the bytes.
   type CriticPaneT = (typeof import("./lib/panes/CriticPane.svelte"))["default"];
   let CriticPane = $state<CriticPaneT | null>(null);
   $effect(() => {
@@ -62,18 +76,50 @@
       <span class="title">Proxenos</span>
     </div>
     <nav>
-      {#each PANES as pane (pane)}
-        <button
-          class="nav-item"
-          class:active={ui.active === pane}
-          onclick={() => (ui.active = pane)}
-        >
-          {pane}
-        </button>
+      {#each NAV_GROUPS as group (group.label)}
+        <div class="nav-group">{group.label}</div>
+        {#each group.panes as pane (pane)}
+          <button
+            class="nav-item"
+            class:active={ui.active === pane}
+            aria-current={ui.active === pane ? "page" : undefined}
+            onclick={() => (ui.active = pane)}
+          >
+            <span class="nav-icon">
+              {#if NAV_ICONS[pane]}<Icon name={NAV_ICONS[pane]} />{/if}
+            </span>
+            <span class="nav-label">{pane}</span>
+            <!-- Reserved reminder slot (no-CLS): always the same width, a
+                 dot only when the owning pane set one (ui.reminders). -->
+            <span class="reminder-slot">
+              {#if ui.reminders[pane]}
+                <span
+                  class="reminder {ui.reminders[pane]?.fill}"
+                  role="img"
+                  aria-label={ui.reminders[pane]?.label}
+                  title={ui.reminders[pane]?.label}
+                ></span>
+              {/if}
+            </span>
+          </button>
+        {/each}
       {/each}
     </nav>
-    <div class="conn-dot" class:up={daemon.status.connected}>
-      {daemon.status.connected ? "connected" : "disconnected"}
+    <!-- The rail's bottom slot (D2b): a prominent Setup button while no
+         daemon connection exists, the connection dot once one does. One
+         fixed-height slot, so the swap never moves the nav above. -->
+    <div class="rail-bottom">
+      {#if daemon.status.connected}
+        <div class="conn-dot up">connected</div>
+      {:else}
+        <button
+          class="btn primary setup-btn"
+          class:current={ui.active === "Setup"}
+          onclick={() => (ui.active = "Setup")}
+        >
+          Setup
+        </button>
+      {/if}
     </div>
   </aside>
 
@@ -82,7 +128,7 @@
       <OnboardingPane />
     {:else if ui.active === "Status"}
       <StatusPane />
-    {:else if ui.active === "Sandbox Recipes"}
+    {:else if ui.active === "Sandboxes"}
       <RecipesPane />
     {:else if ui.active === "Pools"}
       <PoolsPane />
@@ -147,11 +193,29 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .nav-group {
+    padding: 10px 10px 3px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+    color: var(--fg-muted);
+  }
+
+  .nav-group:first-child {
+    padding-top: 0;
   }
 
   .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
     text-align: left;
-    padding: 7px 10px;
+    padding: 6px 10px;
     border: none;
     border-radius: 6px;
     background: transparent;
@@ -160,18 +224,68 @@
     cursor: pointer;
   }
 
+  .reminder-slot {
+    display: inline-flex;
+    width: 8px;
+    height: 8px;
+    margin-left: 6px;
+    vertical-align: middle;
+  }
+
+  .reminder {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1.5px solid var(--warn);
+  }
+
+  .reminder.filled {
+    background: var(--warn);
+  }
+
   .nav-item:hover {
-    background: rgba(0, 123, 167, 0.08);
+    background: var(--brand-hover);
   }
 
   .nav-item.active {
-    background: rgba(0, 123, 167, 0.12);
-    color: var(--brand);
+    background: var(--brand-active);
+    color: var(--brand-text);
     font-weight: 600;
   }
 
-  .conn-dot {
+  .nav-icon {
+    display: inline-flex;
+    width: 16px;
+    flex: none;
+  }
+
+  .nav-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Fixed height: the Setup button and the connection dot swap in place. */
+  .rail-bottom {
     margin-top: auto;
+    min-height: 34px;
+    display: flex;
+    align-items: center;
+  }
+
+  .setup-btn {
+    width: 100%;
+    font-weight: 600;
+  }
+
+  .setup-btn.current {
+    outline: 2px solid var(--brand-active);
+    outline-offset: 2px;
+  }
+
+  .conn-dot {
     padding: 4px 10px;
     font-size: 12px;
     color: var(--fg-muted);

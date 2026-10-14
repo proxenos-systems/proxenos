@@ -8,6 +8,8 @@
      "Manage in oMLX" deep-link (engine-shaped intent links out; no
      engine management here, ever). -->
 <script lang="ts">
+  import PaneLede from "../PaneLede.svelte";
+  import Icon from "../icons/Icon.svelte";
   import { connect, daemon } from "../daemon.svelte";
   import {
     backendKindLabel,
@@ -288,7 +290,7 @@
           title="Engine management (models, quantization, pinning) lives in oMLX"
           onclick={() => omlxOpen()}
         >
-          Manage in oMLX ↗
+          Manage in oMLX <Icon name="external" label="opens in another app" />
         </button>
       {/if}
       <button class="btn" disabled={loading} onclick={() => load()}>
@@ -297,6 +299,10 @@
     </div>
   {/if}
 </div>
+<PaneLede
+  pane="Pools"
+  lede="The model pools this seat can route to, and where they run."
+/>
 
 {#if !daemon.status.connected}
   <p class="muted">Not connected to the daemon.</p>
@@ -562,7 +568,7 @@
   }
 
   th .sort:hover {
-    color: var(--brand);
+    color: var(--brand-text);
   }
 
   .pools tr.disabled td {
@@ -603,8 +609,8 @@
   }
 
   .seg button.on {
-    background: rgba(0, 123, 167, 0.12);
-    color: var(--brand);
+    background: var(--brand-active);
+    color: var(--brand-text);
     font-weight: 600;
   }
 
@@ -620,8 +626,8 @@
   }
 
   .cal:hover:not(:disabled) {
-    color: var(--brand);
-    border-color: var(--brand);
+    color: var(--brand-text);
+    border-color: var(--brand-text);
   }
 
   .cal:disabled {
@@ -630,7 +636,7 @@
   }
 
   .calibrating {
-    color: var(--brand);
+    color: var(--brand-text);
     font-style: italic;
   }
 
@@ -642,7 +648,7 @@
   }
 
   .confirm::backdrop {
-    background: rgba(28, 39, 48, 0.35);
+    background: var(--backdrop);
   }
 
   .confirm h3 {
