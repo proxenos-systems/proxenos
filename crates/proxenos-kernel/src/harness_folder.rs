@@ -106,19 +106,22 @@ pub enum HarnessFolderError {
     /// bit). Proxenos creates every level `0700`, so a looser one means
     /// something outside Proxenos made or changed it: refused, never
     /// repaired, so the anomaly surfaces (the operator's ruling on PR #629
-    /// round 1 F4, 2026-10-13: "F4: (a), refuse").
-    #[error(
-        "{} is accessible to other users (mode {mode:o}); Proxenos creates it 0700 — run \
-         `chmod 700 {}` if you made it, or investigate if you didn't; or launch with an \
-         explicit harness path",
-        path.display(),
-        path.display()
-    )]
+    /// round 1 F4, 2026-10-13: "F4: (a), refuse"). A level THIS launch just
+    /// created `0700` that reads back looser sits on a filesystem that does
+    /// not keep modes (CIFS without unix extensions, WSL drvfs, FAT): still
+    /// refused, because the CIFS client enforces the mount's `dir_mode`
+    /// locally (`fs/smb/client/cifsfs.c` `cifs_permission` →
+    /// `generic_permission`, unless `noperm`), so other users CAN reach it —
+    /// and the message names the mount, not `chmod` (the delta review's D1,
+    /// ruled 2026-10-13: "Got it, I'm good with your plan for D1").
+    #[error("{}", not_private_message(path, *mode, *created_here))]
     NotPrivate {
         /// The level.
         path: PathBuf,
         /// Its permission bits.
         mode: u32,
+        /// Whether this launch created the level (with mode `0700`).
+        created_here: bool,
     },
 
     /// A supplied harness path inside the collection that is not this
@@ -319,8 +322,46 @@ fn create_or_adopt(level: &Path) -> Result<bool, HarnessFolderError> {
             why: "it is not a directory",
         });
     }
-    check_owner(level, &meta)?;
+    check_owner(level, &meta, created)?;
     Ok(created)
+}
+
+/// The refusal text for a level other users can reach: `chmod` for a level
+/// someone else made, the mount for one this launch just created `0700`
+/// (`chmod` cannot fix a filesystem that does not keep modes).
+fn not_private_message(path: &Path, mode: u32, created_here: bool) -> String {
+    let path = path.display();
+    if created_here {
+        format!(
+            "{path} is accessible to other users (mode {mode:o}) although Proxenos just \
+             created it 0700: this filesystem does not keep the mode, so `chmod 700` cannot \
+             fix it — mount it so the folder is private (for CIFS, \
+             dir_mode=0700,file_mode=0600), or launch with an explicit harness path on a \
+             local filesystem"
+        )
+    } else {
+        format!(
+            "{path} is accessible to other users (mode {mode:o}); Proxenos creates it 0700 — \
+             run `chmod 700 {path}` if you made it, or investigate if you didn't (if the mode \
+             does not hold after `chmod`, the filesystem does not keep modes: mount it so the \
+             folder is private, for CIFS dir_mode=0700,file_mode=0600); or launch with an \
+             explicit harness path"
+        )
+    }
+}
+
+/// A level with any group or other bit is refused, never repaired. Pure, so
+/// both messages test on every lane; only Unix production code calls it.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn check_mode(level: &Path, mode: u32, created_here: bool) -> Result<(), HarnessFolderError> {
+    if mode & 0o077 != 0 {
+        return Err(HarnessFolderError::NotPrivate {
+            path: level.to_owned(),
+            mode,
+            created_here,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -340,7 +381,11 @@ fn private_dir_builder() -> std::fs::DirBuilder {
 }
 
 #[cfg(unix)]
-fn check_owner(level: &Path, meta: &std::fs::Metadata) -> Result<(), HarnessFolderError> {
+fn check_owner(
+    level: &Path,
+    meta: &std::fs::Metadata,
+    created_here: bool,
+) -> Result<(), HarnessFolderError> {
     use std::os::unix::fs::MetadataExt;
     if meta.uid() != rustix::process::geteuid().as_raw() {
         return Err(HarnessFolderError::NotAdoptable {
@@ -348,18 +393,15 @@ fn check_owner(level: &Path, meta: &std::fs::Metadata) -> Result<(), HarnessFold
             why: "it is owned by another user",
         });
     }
-    let mode = meta.mode() & 0o7777;
-    if mode & 0o077 != 0 {
-        return Err(HarnessFolderError::NotPrivate {
-            path: level.to_owned(),
-            mode,
-        });
-    }
-    Ok(())
+    check_mode(level, meta.mode() & 0o7777, created_here)
 }
 
 #[cfg(not(unix))]
-fn check_owner(_level: &Path, _meta: &std::fs::Metadata) -> Result<(), HarnessFolderError> {
+fn check_owner(
+    _level: &Path,
+    _meta: &std::fs::Metadata,
+    _created_here: bool,
+) -> Result<(), HarnessFolderError> {
     Ok(())
 }
 
@@ -831,7 +873,7 @@ mod tests {
         }
         let root = Path::new("/");
         let meta = std::fs::symlink_metadata(root).unwrap();
-        let err = check_owner(root, &meta).unwrap_err();
+        let err = check_owner(root, &meta, false).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -846,7 +888,7 @@ mod tests {
         let own = tmp.path().join("own");
         private_dirs(&own);
         let mine = std::fs::symlink_metadata(&own).unwrap();
-        assert!(check_owner(&own, &mine).is_ok());
+        assert!(check_owner(&own, &mine, false).is_ok());
     }
 
     /// A level other users can reach is refused, not repaired, at every
@@ -867,13 +909,32 @@ mod tests {
             std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(mode)).unwrap();
             let err = prepare(&payload).unwrap_err();
             assert!(
-                matches!(&err, HarnessFolderError::NotPrivate { path, mode: m } if *path == loose && *m == mode),
+                matches!(&err, HarnessFolderError::NotPrivate { path, mode: m, created_here: false } if *path == loose && *m == mode),
                 "{level}: {err}"
             );
             assert!(err.to_string().contains(&format!("{mode:o}")), "{err}");
             let after = std::fs::metadata(&loose).unwrap().permissions().mode() & 0o777;
             assert_eq!(after, mode, "{level}: never chmodded");
         }
+    }
+
+    /// D1: a level this launch just created 0700 that reads back looser is
+    /// a mode-less filesystem — the message names the mount; an adopted one
+    /// names `chmod`. Both are refusals.
+    #[test]
+    fn a_loose_level_names_the_right_way_out() {
+        let level = Path::new("/h/.proxenos/recipes/pi");
+        let created = check_mode(level, 0o755, true).unwrap_err().to_string();
+        assert!(created.contains("does not keep the mode"), "{created}");
+        assert!(
+            created.contains("dir_mode=0700,file_mode=0600"),
+            "{created}"
+        );
+        assert!(!created.contains("run `chmod"), "{created}");
+        let adopted = check_mode(level, 0o755, false).unwrap_err().to_string();
+        assert!(adopted.contains("run `chmod 700"), "{adopted}");
+        assert!(!adopted.contains("does not keep the mode"), "{adopted}");
+        assert!(check_mode(level, 0o700, true).is_ok());
     }
 
     #[test]

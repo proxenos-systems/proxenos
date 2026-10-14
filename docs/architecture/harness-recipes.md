@@ -179,10 +179,9 @@ path realizes as the recipe's managed harness folder:
   owned by the daemon's user with no group or other access (Unix). A level
   other users can reach is refused, never repaired: Proxenos creates every
   level `0700`, so a looser one means something outside Proxenos made or
-  changed it, and the refusal (naming the path, its mode and `chmod 700`)
-  surfaces that (the operator's ruling, 2026-10-13). A link, or on Windows a junction or other
-  name-surrogate reparse point, is refused, never followed. proxd never reads,
-  parses, executes or recursively changes what the harness writes.
+  changed it, or a filesystem that does not keep modes (below). The refusal
+  names the path, its mode and the way out (the operator's ruling,
+  2026-10-13).
 - **One sandbox per folder, per daemon.** A second launch is refused, naming
   the holder, while this daemon has a launch in flight on the folder or a
   sandbox on it whose row is not terminated. A sandbox whose setup command
@@ -194,15 +193,27 @@ path realizes as the recipe's managed harness folder:
   override, with no coordination. A path inside the collection must be that
   recipe's own folder (the T4 app's explicit conventional path is exactly
   that, so it gets the same rule); any other inside path is refused.
-- **Network homes:** a collection on a detected network filesystem logs a
-  WARN and proceeds. Detected: NFS, SMB/CIFS, AFS, 9p, Ceph, Lustre and FUSE
-  on Linux (FUSE also hosts some local filesystems, an accepted false
-  positive); NFS, SMB, AFP, WebDAV and macFUSE on macOS; a UNC path on
-  Windows. Not detected: a Windows mapped drive letter or DFS-redirected
-  profile (it needs `GetDriveTypeW`, new FFI for an advisory line; revisit
-  once gortyn/phase-8 merges, which brings the `Win32_Storage_FileSystem`
-  feature to `proxenos-ipc`), and a synced local folder (iCloud, OneDrive,
-  Dropbox). The one-sandbox rule holds only for this daemon either way.
+- **Filesystems that do not keep modes** (CIFS without unix extensions, WSL
+  drvfs, FAT/exFAT), network or not: a level proxd just created `0700` reads
+  back as the mount's mode (`dir_mode`, 0755 by default for CIFS), and the
+  CIFS client enforces that mode locally (`fs/smb/client/cifsfs.c`
+  `cifs_permission` → `generic_permission`; `noperm` is the exception, where
+  the client checks nothing), so other users really can reach it: refused. On
+  the launch that created the level the refusal says `chmod` cannot fix it and
+  names the mount (private options; for CIFS `dir_mode=0700,file_mode=0600`)
+  or an explicit `--harness` on a local filesystem. A later launch adopts the
+  level and gets the `chmod` text, which also says what to do when the mode
+  does not hold.
+- **Network homes:** a collection on a detected network filesystem whose
+  mount keeps it private logs a WARN and proceeds. Detected: NFS, SMB/CIFS,
+  AFS, 9p, Ceph, Lustre and FUSE on Linux (FUSE also hosts some local
+  filesystems, an accepted false positive); NFS, SMB, AFP, WebDAV and
+  macFUSE/osxfuse on macOS; a UNC path on Windows. Not detected: a Windows
+  mapped drive letter or DFS-redirected profile (it needs `GetDriveTypeW`, new
+  FFI for an advisory line; revisit once gortyn/phase-8 merges, which brings
+  the `Win32_Storage_FileSystem` feature to `proxenos-ipc`), and a synced
+  local folder (iCloud, OneDrive, Dropbox). The one-sandbox rule holds only
+  for this daemon either way.
 - **Managing a folder by hand:** with no sandbox using it, delete or rename its
   `harness/` directory (rename to keep a copy, e.g. `harness.2026-10-13`). The
   next launch creates a fresh one. There is no daemon command for this.

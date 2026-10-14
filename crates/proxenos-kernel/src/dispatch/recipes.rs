@@ -678,6 +678,7 @@ mod tests {
                 H::NotPrivate {
                     path: folder.clone(),
                     mode: 0o755,
+                    created_here: false,
                 },
                 error_codes::BAD_REQUEST,
                 "chmod 700",
