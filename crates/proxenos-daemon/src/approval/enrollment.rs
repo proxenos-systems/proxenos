@@ -414,9 +414,10 @@ fn parse_v2(file_name: &str, text: &str) -> Result<EnrolledFactor, Rejected> {
     })
 }
 
+// `pub(crate)`: the ask's rigs enroll the recorded token from here (P7-5).
 #[cfg(test)]
 #[path = "enrollment_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "enrollment_proptest.rs"]

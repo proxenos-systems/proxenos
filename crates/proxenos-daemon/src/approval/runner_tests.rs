@@ -444,31 +444,62 @@ fn sheet_text_is_one_bounded_line() {
 #[test]
 fn the_helper_is_beside_the_resolved_executable() {
     assert_eq!(
-        helper_beside(Path::new("/Applications/Proxenos.app/Contents/MacOS/proxd")),
+        helper_beside(
+            Path::new("/Applications/Proxenos.app/Contents/MacOS/proxd"),
+            HELPER_FILE_NAME
+        ),
         Some(PathBuf::from(
             "/Applications/Proxenos.app/Contents/MacOS/proxenos-approval"
         ))
     );
     assert_eq!(
-        helper_beside(Path::new("/h/.proxenos/selfhost/bin/builds/0123abc/proxd")),
+        helper_beside(
+            Path::new("/h/.proxenos/selfhost/bin/builds/0123abc/proxd"),
+            HELPER_FILE_NAME
+        ),
         Some(PathBuf::from(
             "/h/.proxenos/selfhost/bin/builds/0123abc/proxenos-approval"
         ))
     );
-    assert_eq!(helper_beside(Path::new("/")), None);
+    assert_eq!(helper_beside(Path::new("/"), HELPER_FILE_NAME), None);
 }
 
-/// The non-Mac stub reports no helper; on macOS it is beside this test
-/// binary's resolved path (absent there, which is `helper_unavailable` at an
-/// ask — never a PATH lookup).
+/// gortyn/7.1 (P7-3): the STAGED map. Touch ID's helper on macOS only;
+/// `yubikey_piv` on NO platform until its helper can read format 2 — 7.2a
+/// flips Linux and 7.2b flips macOS, each changing this table on purpose.
 #[test]
-fn resolve_helper_path_is_the_stub_off_macos() {
-    let resolved = resolve_helper_path();
+fn the_helper_map_is_staged_by_kind() {
+    let touch_id = helper_file_name(FactorKind::MacosSecureEnclave);
     if cfg!(target_os = "macos") {
-        let path = resolved.expect("macOS resolves a path");
+        assert_eq!(touch_id, Some("proxenos-approval"));
+    } else {
+        assert_eq!(touch_id, None);
+    }
+    assert_eq!(helper_file_name(FactorKind::YubikeyPiv), None);
+
+    let helpers = helpers_beside(Path::new("/h/builds/0123abc/proxd"));
+    assert_eq!(helpers.for_kind(FactorKind::YubikeyPiv), None);
+    assert_eq!(
+        helpers.for_kind(FactorKind::MacosSecureEnclave),
+        cfg!(target_os = "macos").then_some(Path::new("/h/builds/0123abc/proxenos-approval"))
+    );
+    assert_eq!(helpers.is_empty(), !cfg!(target_os = "macos"));
+}
+
+/// Off macOS no helper resolves; on macOS the Touch ID kind's is beside this
+/// test binary's resolved path (absent there, which is `helper_unavailable`
+/// at an ask — never a PATH lookup, and never a silent "no factor").
+#[test]
+fn resolve_helpers_is_empty_off_macos() {
+    let resolved = resolve_helpers();
+    assert_eq!(resolved.for_kind(FactorKind::YubikeyPiv), None);
+    if cfg!(target_os = "macos") {
+        let path = resolved
+            .for_kind(FactorKind::MacosSecureEnclave)
+            .expect("macOS resolves the Touch ID helper");
         assert!(path.is_absolute());
         assert_eq!(path.file_name().unwrap(), HELPER_FILE_NAME);
     } else {
-        assert_eq!(resolved, None);
+        assert!(resolved.is_empty());
     }
 }

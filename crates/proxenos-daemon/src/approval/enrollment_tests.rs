@@ -375,7 +375,7 @@ const G5: &str =
     include_str!("../../../proxenos-piv-attestation/tests/vectors/attestation-g5-v1.json");
 
 /// One recorded token, as the format-2 file spells its fields.
-pub(super) struct Token {
+pub(crate) struct Token {
     pub serial: u32,
     pub firmware: String,
     pub key_hex: String,
@@ -402,21 +402,21 @@ fn token(firmware: &str) -> Token {
 }
 
 /// 39070350, fw 5.8.0.
-pub(super) fn token_580() -> Token {
+pub(crate) fn token_580() -> Token {
     token("5.8.0")
 }
 
 /// 31781758, fw 5.7.1.
-pub(super) fn token_571() -> Token {
+pub(crate) fn token_571() -> Token {
     token("5.7.1")
 }
 
-pub(super) fn v2_name(serial: u32, slot: &str) -> String {
+pub(crate) fn v2_name(serial: u32, slot: &str) -> String {
     format!("yubikey_piv-{serial}-{slot}.json")
 }
 
 /// The file `enroll` writes for `t`'s slot 9c.
-pub(super) fn v2_value(t: &Token) -> serde_json::Value {
+pub(crate) fn v2_value(t: &Token) -> serde_json::Value {
     serde_json::json!({
         "format": 2,
         "factor_kind": "yubikey_piv",

@@ -808,7 +808,12 @@ fn the_backoff_doubles_from_the_timeout_and_caps_at_sixteen_times_it() {
 #[test]
 fn the_production_approvals_run_on_real_seconds() {
     let settings = crate::approval::Settings { timeout_secs: 60 };
-    let approvals = Approvals::new(&settings, None, Path::new("/state"), 501);
+    let approvals = Approvals::new(
+        &settings,
+        crate::approval::Helpers::default(),
+        Path::new("/state"),
+        501,
+    );
     assert_eq!(approvals.timeout(), Duration::from_secs(60));
     assert_eq!(approvals.timeout_secs, 60);
     assert_eq!(approvals.factors_dir, Path::new("/state/approval/factors"));
@@ -3394,4 +3399,84 @@ async fn a_denial_keeps_the_deciding_records_mark_across_replacement() {
             }
         }
     }
+}
+
+// ============================================================================
+// gortyn/7.1 (P7-3, P7-5) — a format-2 file is read, validated and dropped
+// until its kind's helper lands: inert beside Touch ID, and alone it asks
+// nothing, exactly as a seat with no helper
+// ============================================================================
+
+impl Rig {
+    /// Enroll gortyn/7.0's recorded 5.8.0 token beside whatever is there: a
+    /// VALID format-2 file (the read accepts it), whose kind no helper serves.
+    fn enroll_token(&self) {
+        use crate::approval::enrollment::tests::{token_580, v2_name, v2_value};
+        let token = token_580();
+        let path = self.file("factors").join(v2_name(token.serial, "9c"));
+        std::fs::write(&path, v2_value(&token).to_string()).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let read = crate::approval::enrollment::read_enrolled(
+            &self.file("factors"),
+            rustix::process::geteuid().as_raw(),
+        );
+        assert!(read.rejected.is_empty(), "{:?}", read.rejected);
+        assert!(
+            read.factors
+                .iter()
+                .any(|e| e.factor.kind == proxenos_grants::approval::FactorKind::YubikeyPiv),
+            "the token file is a usable enrollment to the read"
+        );
+    }
+}
+
+/// P7-5: a valid format-2 file beside the Touch ID file changes nothing — the
+/// ask runs Touch ID's helper (the token's file sorts after it, and its kind
+/// has no helper), and the approval is the rig's Touch ID stand-in's.
+#[tokio::test]
+async fn a_token_file_beside_touch_id_changes_nothing() {
+    let rig = Rig::new(EnforcePosture::On);
+    rig.enroll_token();
+    rig.install(&[allowance("allow").uses(3)]);
+    let (a, line) = (sandbox(1), Rig::line());
+    let ask = rig.spawn(a, rig.inputs(&line, "A", rig.withdrawal()));
+    let pid = rig.nth_started(1).await;
+    rig.approve(&pid).await;
+    assert_eq!(ask.await.unwrap().verdict, SigningVerdict::Sign);
+    let Row::Allowed(row) = rig.row(a) else {
+        panic!()
+    };
+    assert_eq!(row.factor_kind, "macos_secure_enclave");
+    assert_eq!(row.factor_policy, "biometry_current_set");
+    assert_eq!(rig.started().len(), 1, "one helper, Touch ID's");
+}
+
+/// P7-3 / P7-5: a seat whose ONLY enrollment is a format-2 file asks nothing —
+/// no helper starts, nothing is spent — and its decision and rows are exactly
+/// those of a seat with no helper at all (today's `prompt_unavailable`).
+#[tokio::test]
+async fn only_a_token_file_asks_nothing_like_a_seat_with_no_helper() {
+    let token_only = Rig::new(EnforcePosture::On);
+    std::fs::remove_file(token_only.file("factors").join("macos_secure_enclave.json")).unwrap();
+    token_only.enroll_token();
+    let no_helper = Rig::with(
+        EnforcePosture::On,
+        30,
+        Duration::from_millis(200),
+        Helper::None,
+    );
+    let mut outcomes = Vec::new();
+    for rig in [&token_only, &no_helper] {
+        rig.install(&[allowance("allow").uses(3)]);
+        let a = sandbox(1);
+        let decision = rig
+            .sign(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()))
+            .await;
+        assert_eq!(denied(&decision), DenyReason::PromptUnavailable);
+        assert!(rig.started().is_empty(), "no helper starts");
+        assert_eq!(rig.ledger.uses("allow"), 0, "nothing is spent");
+        let rows: Vec<Row> = rig.rows().into_iter().map(|(_, row)| row).collect();
+        outcomes.push((decision.verdict, rows));
+    }
+    assert_eq!(outcomes[0], outcomes[1]);
 }

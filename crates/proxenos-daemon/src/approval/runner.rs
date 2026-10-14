@@ -29,24 +29,28 @@
 //! are the spend, the audit fields and the posture: the ask's lifecycle is
 //! gortyn/6.4b's.
 //!
-//! **Where the helper is.** Beside proxd's RESOLVED executable, resolved once
-//! at startup ([`resolve_helper_path`]) — never from a flag, an environment
-//! variable or `PATH`, so no production path can reach a test helper, and a
-//! later swap of selfhost's `current` link cannot pair this proxd with another
-//! build's helper. Off macOS there is none (the non-Mac stub).
+//! **Where the helper is.** One per factor kind ([`helper_file_name`]), beside
+//! proxd's RESOLVED executable, resolved once at startup ([`resolve_helpers`])
+//! — never from a flag, an environment variable or `PATH`, so no production
+//! path can reach a test helper, and a later swap of selfhost's `current` link
+//! cannot pair this proxd with another build's helper. Today only macOS's
+//! Touch ID kind has one. The `sign <factor file>` line is the same for every
+//! kind: the file names its own kind.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use proxenos_grants::approval::{APPROVAL_SIGNATURE_LEN, ApprovalRequest, FactorFailure};
+use proxenos_grants::approval::{
+    APPROVAL_SIGNATURE_LEN, ApprovalRequest, FACTOR_KINDS, FactorFailure, FactorKind,
+};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::Instant;
 
-use super::{decode_lower_hex, encode_lower_hex};
+use super::{Helpers, decode_lower_hex, encode_lower_hex};
 
-/// The helper's file name, in every channel: the sheet names the helper by its
-/// executable FILE name ("proxenos-approval is trying to …", 6.0 G1), so a
+/// The Mac helper's file name, in every channel: the sheet names the helper by
+/// its executable FILE name ("proxenos-approval is trying to …", 6.0 G1), so a
 /// stamp never goes into it.
 pub(crate) const HELPER_FILE_NAME: &str = "proxenos-approval";
 
@@ -63,27 +67,51 @@ pub(crate) const MAX_HELPER_LINE_BYTES: usize = 256;
 /// framing's.
 pub(crate) const MAX_SHEET_TEXT_BYTES: usize = 2048;
 
-/// Where proxd expects the helper, given its own executable path RESOLVED
-/// (symlinks followed): the same directory, [`HELPER_FILE_NAME`]. One rule for
-/// every channel — the app's `Contents/MacOS/`, a bundle's root, selfhost's
+/// The helper file that serves `kind` on this platform, or `None` where none
+/// does (decision 3). gortyn/7.1 STAGES the map: `yubikey_piv` has no helper
+/// on any platform until one can read its format-2 file — 7.2a adds Linux's
+/// `proxenos-factor` with that binary, 7.2b adds macOS's `proxenos-approval`
+/// when the Swift helper reads format 2. Mapped earlier, a seat with a
+/// format-2 file would spawn a helper that cannot serve it and fail
+/// `helper_unavailable`, where an unserved kind asks nothing (P7-5).
+pub(crate) fn helper_file_name(kind: FactorKind) -> Option<&'static str> {
+    match kind {
+        FactorKind::MacosSecureEnclave => cfg!(target_os = "macos").then_some(HELPER_FILE_NAME),
+        FactorKind::YubikeyPiv => None,
+    }
+}
+
+/// Where proxd expects a helper, given its own executable path RESOLVED
+/// (symlinks followed): the same directory, `file_name`. One rule for every
+/// channel — the app's `Contents/MacOS/`, a bundle's root, selfhost's
 /// per-build directory, a dev build's `target/<profile>/`.
-pub(crate) fn helper_beside(resolved_exe: &Path) -> Option<PathBuf> {
-    Some(resolved_exe.parent()?.join(HELPER_FILE_NAME))
+pub(crate) fn helper_beside(resolved_exe: &Path, file_name: &str) -> Option<PathBuf> {
+    Some(resolved_exe.parent()?.join(file_name))
 }
 
-/// The helper's path for this process, or `None` where there is no factor.
-/// Call ONCE at startup and keep the answer: re-resolving later would follow a
-/// swapped `current` link to a newer build's helper.
-#[cfg(target_os = "macos")]
-pub(crate) fn resolve_helper_path() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-    helper_beside(&exe)
+/// Every kind's helper beside `resolved_exe`, for the kinds this platform has
+/// one for. Existence is NOT checked: a mapped helper missing from disk is
+/// `helper_unavailable` at the ask, as in phase-6 (Q10), never a silent "no
+/// factor".
+pub(crate) fn helpers_beside(resolved_exe: &Path) -> Helpers {
+    let by_kind = FACTOR_KINDS
+        .iter()
+        .filter_map(|kind| {
+            let path = helper_beside(resolved_exe, helper_file_name(*kind)?)?;
+            Some((*kind, path))
+        })
+        .collect();
+    Helpers { by_kind }
 }
 
-/// The non-Mac stub: no helper, so no factor.
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn resolve_helper_path() -> Option<PathBuf> {
-    None
+/// The helpers for this process. Call ONCE at startup and keep the answer:
+/// re-resolving later would follow a swapped `current` link to a newer
+/// build's helpers. An unresolvable executable is no helper at all.
+pub(crate) fn resolve_helpers() -> Helpers {
+    std::env::current_exe()
+        .and_then(|exe| exe.canonicalize())
+        .map(|exe| helpers_beside(&exe))
+        .unwrap_or_default()
 }
 
 /// The sheet text, checked to be ONE line the helper can read: non-empty, at
