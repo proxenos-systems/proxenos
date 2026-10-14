@@ -54,8 +54,13 @@ trap 'rm -f "$TMP"' EXIT
 # nothing new ships: the library is inside the one Mach-O.
 FFI="${REPO_ROOT}/macos/proxenos-factor-ffi"
 "${FFI}/build-macos.sh"
-# The triple build-macos.sh built for (the host's, explicitly).
-FFI_LIB="${FFI}/target/$(rustc -vV | sed -n 's/^host: //p')/release"
+# The triple build-macos.sh built for, asked IN the shim's directory as it
+# asks: the caller's directory (selfhost runs this from the operator's) could
+# resolve another rustup toolchain, or none.
+FFI_HOST="$(cd "$FFI" && rustc -vV | sed -n 's/^host: //p')"
+[[ -n "$FFI_HOST" ]] \
+    || { echo "build-approval-helper-macos.sh: rustc -vV in ${FFI} named no host triple" >&2; exit 1; }
+FFI_LIB="${FFI}/target/${FFI_HOST}/release"
 # Swift 6 language mode and the macOS 15 SDK (`LAContext.domainState`,
 # behind `#available` for a 14 host): a Swift 6 toolchain, Xcode or the
 # Command Line Tools 16+. GitHub's hosted macos-14 image defaults to an older
