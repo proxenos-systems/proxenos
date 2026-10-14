@@ -275,7 +275,7 @@
           <td class="relay"><span class="where">{b.url}</span></td>
           <td>
             <span class="badge st-ok">In use</span><Info
-              text="From config relay_urls; no relay list is installed yet."
+              text="From this seat's config; no relay list is installed yet."
             />
           </td>
           <td>
