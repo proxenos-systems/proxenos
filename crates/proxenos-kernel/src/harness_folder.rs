@@ -34,7 +34,7 @@ use proxenos_types::SandboxId;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use thiserror::Error;
 
 /// Why the managed harness folder could not be used for this launch.
@@ -371,7 +371,9 @@ fn check_owner(_level: &Path, _meta: &std::fs::Metadata) -> Result<(), HarnessFo
 
 #[cfg(target_os = "linux")]
 pub(crate) fn network_filesystem(path: &Path) -> Option<String> {
-    // statfs(2) `f_type` magics (linux/magic.h; Lustre from its own headers).
+    // statfs(2) `f_type` magics (linux/magic.h; Lustre's 0x0BD00BD0 and
+    // FUSE's 0x65735546 as mpv's check_stream_network lists them,
+    // mpv-player/mpv stream/stream_file.c).
     // FUSE covers sshfs, rclone, gcsfuse, s3fs and GlusterFS's client.
     const NETWORK: [(u64, &str); 9] = [
         (0x6969, "nfs"),
@@ -395,9 +397,21 @@ pub(crate) fn network_filesystem(path: &Path) -> Option<String> {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn network_filesystem(path: &Path) -> Option<String> {
-    // macfuse/fuse-t mounts (sshfs, rclone) report "macfuse" / "fusefs".
-    const NETWORK: [&str; 7] = [
-        "nfs", "smbfs", "afpfs", "webdav", "cifs", "macfuse", "fusefs",
+    // `f_fstypename`s, as mpv's check_stream_network lists them
+    // (mpv-player/mpv stream/stream_file.c, the BSD statfs arm): macFUSE
+    // reports "macfuse", legacy osxfuse "osxfusefs", plain FUSE "fuse",
+    // sshfs "fusefs.sshfs". fuse-t serves its mounts over NFS, so it
+    // reports "nfs" (already listed).
+    const NETWORK: [&str; 9] = [
+        "nfs",
+        "smbfs",
+        "afpfs",
+        "webdav",
+        "cifs",
+        "macfuse",
+        "osxfusefs",
+        "fuse",
+        "fusefs.sshfs",
     ];
     let st = rustix::fs::statfs(path).ok()?;
     let bytes: Vec<u8> = st
@@ -451,10 +465,10 @@ pub struct HarnessFolderHolds {
 impl HarnessFolderHolds {
     /// Reserve `payload` for one launch, or refuse naming the holder.
     pub(crate) async fn reserve(
-        &self,
+        self: &Arc<Self>,
         payload: &Path,
         registry: &dyn SandboxRegistry,
-    ) -> Result<Reservation<'_>, HarnessFolderError> {
+    ) -> Result<Reservation, HarnessFolderError> {
         loop {
             let seen = self.lock().get(payload).copied();
             match seen {
@@ -489,7 +503,7 @@ impl HarnessFolderHolds {
             if holds.get(payload).copied() == seen {
                 holds.insert(payload.to_owned(), Hold::Launching);
                 return Ok(Reservation {
-                    holds: self,
+                    holds: Arc::clone(self),
                     payload: payload.to_owned(),
                     committed: false,
                 });
@@ -504,14 +518,16 @@ impl HarnessFolderHolds {
 
 /// One launch's claim on a folder. [`Reservation::commit`] hands it to the
 /// created sandbox; dropping it uncommitted (any failure before create
-/// returned a sandbox, or a cancelled launch) frees the folder.
-pub(crate) struct Reservation<'a> {
-    holds: &'a HarnessFolderHolds,
+/// returned a sandbox, or a cancelled launch) frees the folder. It owns its
+/// map handle, so it can travel into the blocking task that prepares the
+/// folder and outlive a cancelled launch future until that work is done.
+pub(crate) struct Reservation {
+    holds: Arc<HarnessFolderHolds>,
     payload: PathBuf,
     committed: bool,
 }
 
-impl Reservation<'_> {
+impl Reservation {
     /// The folder now belongs to `sandbox` until its row is terminated.
     pub(crate) fn commit(mut self, sandbox: SandboxId) {
         self.holds
@@ -521,7 +537,7 @@ impl Reservation<'_> {
     }
 }
 
-impl Drop for Reservation<'_> {
+impl Drop for Reservation {
     fn drop(&mut self) {
         if !self.committed {
             let mut holds = self.holds.lock();
@@ -562,8 +578,13 @@ pub(crate) fn inside(path: &Path, collection: &Path) -> bool {
 /// spelling unchanged (a verbatim device path such as `\\?\Volume{…}` keeps
 /// its prefix and so stays "outside", the pre-existing override).
 fn without_verbatim_prefix(path: &str) -> String {
-    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{rest}");
+    // Windows resolves the `UNC` device name case-insensitively.
+    const UNC: &str = r"\\?\UNC\";
+    if path.len() >= UNC.len()
+        && path.is_char_boundary(UNC.len())
+        && path[..UNC.len()].eq_ignore_ascii_case(UNC)
+    {
+        return format!(r"\\{}", &path[UNC.len()..]);
     }
     if let Some(rest) = path.strip_prefix(r"\\?\")
         && rest.as_bytes().get(1) == Some(&b':')
@@ -755,6 +776,13 @@ mod tests {
             without_verbatim_prefix(r"\\?\UNC\srv\share\x"),
             r"\\srv\share\x"
         );
+        for spelling in [r"\\?\unc\srv\share\x", r"\\?\Unc\srv\share\x"] {
+            assert_eq!(
+                without_verbatim_prefix(spelling),
+                r"\\srv\share\x",
+                "{spelling}"
+            );
+        }
         assert_eq!(without_verbatim_prefix(r"C:\Users\op"), r"C:\Users\op");
         assert_eq!(
             without_verbatim_prefix(r"\\?\Volume{1}\x"),

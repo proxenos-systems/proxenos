@@ -331,12 +331,16 @@ pub async fn recipe_launch(
     // reserved for this launch on this daemon. Before any mint (the
     // backend-availability precedent above).
     let mut params = params;
+    // The harness role's realization never depends on whether a path was
+    // supplied (`launch_realization`'s Harness arm), so `false` is exact.
+    let harness_binds = launch_realization(linux, windows, kind, MountRole::Harness, false)
+        == MountRealization::HostBind;
     let managed = managed_harness(
         kernel,
         recipes.as_ref(),
         sandboxes,
         &recipe,
-        (linux, windows),
+        harness_binds,
         &mut params,
     )
     .await?;
@@ -368,8 +372,7 @@ pub async fn recipe_launch(
 
     let harness_reservation = match managed {
         Some((reservation, payload)) => {
-            prepare_managed_harness(&recipe, payload).await?;
-            Some(reservation)
+            Some(prepare_managed_harness(&recipe, payload, reservation).await?)
         }
         None => None,
     };
@@ -756,18 +759,19 @@ pub async fn recipe_launch(
 ///
 /// With no collection configured (kernel-level rigs), an omitted path falls
 /// through to `resolve_launch`'s missing-path refusal.
-async fn managed_harness<'k>(
-    kernel: &'k Kernel,
+async fn managed_harness(
+    kernel: &Kernel,
     recipes: &dyn RecipeRegistry,
     sandboxes: &dyn SandboxRegistry,
     recipe: &HarnessRecipe,
-    (linux, windows): (bool, bool),
+    harness_binds: bool,
     params: &mut LaunchParams,
-) -> Result<Option<(Reservation<'k>, PathBuf)>, RecipeLaunchError> {
-    if !recipe
-        .mount_spec
-        .iter()
-        .any(|m| m.role == MountRole::Harness)
+) -> Result<Option<(Reservation, PathBuf)>, RecipeLaunchError> {
+    if !harness_binds
+        || !recipe
+            .mount_spec
+            .iter()
+            .any(|m| m.role == MountRole::Harness)
     {
         return Ok(None);
     }
@@ -776,16 +780,6 @@ async fn managed_harness<'k>(
         .iter()
         .find(|(role, _)| *role == MountRole::Harness)
         .map(|(_, path)| path.clone());
-    let realization = launch_realization(
-        linux,
-        windows,
-        recipe.kind_requested,
-        MountRole::Harness,
-        supplied.is_some(),
-    );
-    if realization != MountRealization::HostBind {
-        return Ok(None);
-    }
     let collection = match (kernel.harness_collection.get(), &supplied) {
         (Some(Ok(collection)), _) => collection,
         (Some(Err(unavailable)), None) => {
@@ -809,7 +803,8 @@ async fn managed_harness<'k>(
         let name = recipe.name.clone();
         let state_dir = kernel.state_dir.get().cloned();
         let runtime_dirs = kernel.runtime_dir.get().cloned().unwrap_or_default();
-        blocking(move || {
+        let at = collection.clone();
+        blocking("listing the collection", at, move || {
             harness_folder::plan_payload(
                 &collection,
                 &name,
@@ -841,16 +836,23 @@ async fn managed_harness<'k>(
 /// Create or adopt the reserved folder — after every other refusal, so a
 /// launch turned away for another reason leaves nothing on disk, and before
 /// the first capability is minted.
+///
+/// The reservation travels INTO the blocking task: if the launch future is
+/// dropped mid-prepare, the folder stays held until the detached work is
+/// done, and only then frees (an uncommitted reservation dropped there).
 async fn prepare_managed_harness(
     recipe: &HarnessRecipe,
     payload: PathBuf,
-) -> Result<(), RecipeLaunchError> {
-    let (created, network, payload) = blocking(move || {
-        let created = harness_folder::prepare(&payload)?;
-        let network = harness_folder::network_filesystem(&payload);
-        Ok((created, network, payload))
-    })
-    .await?;
+    reservation: Reservation,
+) -> Result<Reservation, RecipeLaunchError> {
+    let at = payload.clone();
+    let (created, network, payload, reservation) =
+        blocking("creating or adopting the folder", at, move || {
+            let created = harness_folder::prepare(&payload)?;
+            let network = harness_folder::network_filesystem(&payload);
+            Ok((created, network, payload, reservation))
+        })
+        .await?;
     if let Some(fs) = network {
         tracing::warn!(
             path = %payload.display(),
@@ -866,20 +868,23 @@ async fn prepare_managed_harness(
         created,
         "managed harness folder"
     );
-    Ok(())
+    Ok(reservation)
 }
 
-/// Run the harness folder's filesystem work on the blocking pool. A join
-/// failure (the task panicked) is an I/O-class failure of this launch.
+/// Run the harness folder's filesystem work (`step`, on `path`) on the
+/// blocking pool. A join failure (the task panicked) is an I/O-class failure
+/// of this launch that names the step, the path and the panic.
 async fn blocking<T: Send + 'static>(
+    step: &'static str,
+    path: PathBuf,
     work: impl FnOnce() -> Result<T, HarnessFolderError> + Send + 'static,
 ) -> Result<T, HarnessFolderError> {
     tokio::task::spawn_blocking(work)
         .await
         .unwrap_or_else(|join| {
             Err(HarnessFolderError::Io {
-                path: PathBuf::new(),
-                source: std::io::Error::other(join.to_string()),
+                path,
+                source: std::io::Error::other(format!("{step} did not finish: {join}")),
             })
         })
 }

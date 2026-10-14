@@ -239,7 +239,7 @@ pub struct Kernel {
     >,
     /// Who holds each managed harness folder on this daemon: one sandbox per
     /// folder per daemon (the operator's 2026-10-13 narrowing of CX-Q03).
-    pub harness_folders: harness_folder::HarnessFolderHolds,
+    pub harness_folders: Arc<harness_folder::HarnessFolderHolds>,
 }
 
 impl Kernel {
@@ -293,7 +293,7 @@ impl Kernel {
             runtime_dir: std::sync::OnceLock::new(),
             ipc_socket_name: std::sync::OnceLock::new(),
             harness_collection: std::sync::OnceLock::new(),
-            harness_folders: harness_folder::HarnessFolderHolds::default(),
+            harness_folders: Arc::default(),
         }
     }
 }
