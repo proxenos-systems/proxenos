@@ -269,9 +269,10 @@ LM Studio is the proven local engine there.
   Command Line Tools suffice: `xcode-select --install`). A plain `cargo build`
   does not need it; the bundle, DMG and selfhost builds do.
 - **`mingw-w64` + the `x86_64-pc-windows-gnu` target** — only for `scripts/gate.sh win`,
-  the local cross-check of the Windows CI lane's clippy (`rustup target add
-  x86_64-pc-windows-gnu`; `brew install mingw-w64` / `apt install mingw-w64` /
-  `dnf install mingw64-gcc`); the pre-push hook runs it on any Rust change.
+  the local cross-check of the Windows CI lane's clippy and rustdoc (`rustup
+  target add x86_64-pc-windows-gnu`; `brew install mingw-w64` / `apt install
+  mingw-w64` / `dnf install mingw64-gcc`); the pre-push hook runs it on any
+  Rust change.
 
 | Platform | Install command |
 | --- | --- |

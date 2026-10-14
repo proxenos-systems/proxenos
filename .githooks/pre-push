@@ -5,10 +5,12 @@
 #   win  — when a push touches Rust (every workspace member — crates/ and
 #          app/src-tauri/ — proto/, the manifests), run
 #          `scripts/gate.sh win`: the Windows lane's clippy cross-checked for
-#          x86_64-pc-windows-gnu (~30 s warm). An item behind `#[cfg(unix)]`
-#          named from a file every backend compiles builds on macOS AND Linux
-#          and fails only on the Windows CI lane, which the pull_request trigger
-#          alone runs — this hook is the pre-push instrument for that class.
+#          x86_64-pc-windows-gnu (~30 s warm), then CI's rustdoc for the host
+#          and that target (a cfg-gated intra-doc link breaks on one target
+#          only). An item behind `#[cfg(unix)]` named from a file every
+#          backend compiles builds on macOS AND Linux and fails only on the
+#          Windows CI lane, which the pull_request trigger alone runs — this
+#          hook is the pre-push instrument for that class.
 #          A host without the target + mingw-w64 gets a loud SKIP and the push
 #          goes through (install lines in gate.sh's header).
 #   evidence — when a push touches an evidence record or its tool, run
@@ -79,7 +81,7 @@ done
 # `pipefail` turns into a non-match — a lane silently skipped.
 touches() { [ "$undetermined" -ne 0 ] || grep -qE "$1" <<<"$changed"; }
 
-# --- win: the Windows lane's clippy, locally --------------------------------
+# --- win: the Windows lane's clippy + rustdoc, locally ----------------------
 if touches "$WIN_PATHS"; then
   if [ "$undetermined" -ne 0 ]; then
     echo "pre-push: could not scope the diff; running the Windows cross-check to be safe."
