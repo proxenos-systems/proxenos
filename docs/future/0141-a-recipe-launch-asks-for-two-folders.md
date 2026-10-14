@@ -33,8 +33,9 @@
 
 ## What the operator meets today
 
-The kernel decides each role's realization in ONE place,
-`launch_realization` (`crates/proxenos-kernel/src/recipe_launch.rs`):
+Each role's realization is decided in ONE place, `launch_realization`
+(`crates/proxenos-recipes/src/launch.rs`), which the kernel's launch and
+the desktop app's launch plan both call (#642):
 
 | Tier | `workspace` | `harness` |
 |---|---|---|

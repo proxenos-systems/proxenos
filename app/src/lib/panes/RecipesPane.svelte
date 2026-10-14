@@ -542,6 +542,10 @@
     const p: LaunchPlanView | null = plan;
     if (!p) return "";
     if (p.harness_refusal) return p.harness_refusal;
+    const unknown = p.roles.find((r) => r.required && !r.pickable && !r.app_supplied);
+    if (unknown) {
+      return `This recipe declares the role ${unknown.role}, which this app cannot supply a folder for. Launch it from the CLI with an explicit path.`;
+    }
     if (workspaceRole?.required && !workspacePath) {
       return p.remembered_missing
         ? "The remembered workspace folder is gone. Choose a workspace folder."

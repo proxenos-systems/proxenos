@@ -419,8 +419,9 @@ app behavior checks; 0045's live reload remains deferred.
   an operator's custom directories can still overlap and trigger N12.
   The CLI's explicit mount path remains the override.
 
-  The app core's temporary mirror must match `launch_realization`
-  (`crates/proxenos-kernel/src/recipe_launch.rs:127-149`), using the
+  The app core's launch plan reads the ONE `launch_realization`
+  (`crates/proxenos-recipes/src/launch.rs`, which the kernel's launch also
+  calls; #642), using the
   **requested kind and host platform**, not the displayed backend name:
   only `native_vm` on Linux/Windows makes the harness guest tmpfs and the
   workspace optional. Every other combination takes the HostBind branch

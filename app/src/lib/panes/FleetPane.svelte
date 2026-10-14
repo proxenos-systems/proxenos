@@ -20,6 +20,7 @@
   import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import PrefsFault from "../PrefsFault.svelte";
+  import { seatTitle, unnamedSeatText } from "../fleetSeat";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import FleetRelays, { type RelayReload } from "./FleetRelays.svelte";
   import {
@@ -395,7 +396,7 @@
         <span class="muted">(this seat + {status.peers.length} peer{status.peers.length === 1 ? "" : "s"})</span>
       </dd>
       <dt>This seat</dt>
-      <dd title={`${status.device_uuid ?? "not in the installed set"}\n${status.endpoint_id}`}>
+      <dd title={seatTitle(status.device_uuid, status.endpoint_id, status.key_binding?.state)}>
         {#if status.device_uuid}
           {#if showUuids || !status.seat_words}
             <span class="mono device-id">{status.device_uuid}</span>
@@ -411,11 +412,7 @@
           <!-- The daemon names this seat only by its live endpoint, so an
                endpoint-only rotation also lands here: say what the key
                binding below found, never contradict it. -->
-          <span class="muted not-mono">
-            {status.key_binding?.state === "rotation_pending"
-              ? "endpoint key changed; rotation not yet installed"
-              : "not yet in the installed set"}
-          </span>
+          <span class="muted not-mono">{unnamedSeatText(status.key_binding?.state)}</span>
         {/if}
       </dd>
       <!-- Always rendered (no-CLS). The eight words are over the LIVE key

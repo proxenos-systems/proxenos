@@ -734,22 +734,40 @@ fn plan_roles(os: &str, recipe: &RecipeView) -> Vec<LaunchRoleView> {
         }
         seen.push(m.role.clone());
         let Ok(role) = mount_role_from_str(&m.role) else {
+            // Defensive: unreachable while `recipe_view` writes roles only
+            // through the exhaustive `mount_role_str`. A role this build
+            // cannot name is still PLANNED under its raw name (#642 F7),
+            // realized like the shared function's catch-all arm ("any role
+            // added later" = Workspace): where that binds it is a required
+            // folder the app can neither pick nor supply, so the dialog
+            // refuses naming it; where it is scratch, nothing is asked.
+            let binds = launch_realization(linux, windows, kind, MountRole::Workspace, false)
+                == MountRealization::HostBind;
+            out.push(LaunchRoleView {
+                role: m.role.clone(),
+                guest_path: m.guest_path.clone(),
+                read_write: m.read_write,
+                pickable: false,
+                required: binds,
+                app_supplied: false,
+                temporary: !binds,
+            });
             continue;
         };
         let harness = role == MountRole::Harness;
-        // Asked as if no path were supplied: a role that still binds then
-        // needs a folder (required); one that does not is guest scratch.
+        // Asked as if no path were supplied: a role that still binds needs a
+        // folder (the operator's, or the app's for the harness); one that
+        // does not is guest scratch.
         let binds =
             launch_realization(linux, windows, kind, role, false) == MountRealization::HostBind;
-        let (required, temporary) = (binds, !binds);
         out.push(LaunchRoleView {
             role: m.role.clone(),
             guest_path: m.guest_path.clone(),
             read_write: m.read_write,
             pickable: !harness,
-            required: required && !harness,
-            app_supplied: harness && !temporary,
-            temporary,
+            required: binds && !harness,
+            app_supplied: binds && harness,
+            temporary: !binds,
         });
     }
     out
@@ -937,12 +955,10 @@ pub async fn recipe_launch_submit(
 }
 
 /// The app host's OS (`std::env::consts::OS`: `"linux"` / `"macos"` /
-/// `"windows"`). The launch dialog mirrors the kernel's
-/// mount-realization arm — Linux × `native_vm` realizes role mounts as
-/// guest tmpfs and refuses host paths
-/// (`proxenos-kernel/src/recipe_launch.rs`, byzantion/8.3) — so the
-/// pane needs the platform half of that predicate. The app is a
-/// UDS-only local client: its own OS is the daemon's.
+/// `"windows"`). The launch plan reads the shared `launch_realization`
+/// (`proxenos-recipes/src/launch.rs`), which takes the platform as an
+/// argument, and the memory dialog names the host. The app is a UDS-only
+/// local client: its own OS is the daemon's.
 #[tauri::command]
 pub fn host_os() -> &'static str {
     std::env::consts::OS
@@ -3058,7 +3074,11 @@ mod tests {
             let (linux, windows) = (os == "linux", os == "windows");
             for (name, kind) in kinds {
                 let roles = plan_roles(os, &recipe_with(name, &["workspace", "harness"]));
-                for (view, role) in roles.iter().zip([MountRole::Workspace, MountRole::Harness]) {
+                let expected = [MountRole::Workspace, MountRole::Harness];
+                // Every cell: a plan that dropped a role must not pass by
+                // zipping fewer pairs (#642 F6).
+                assert_eq!(roles.len(), expected.len(), "{os} {name}");
+                for (view, role) in roles.iter().zip(expected) {
                     let binds = launch_realization(linux, windows, kind, role, false)
                         == MountRealization::HostBind;
                     let cell = format!("{os} {name} {:?}", role);
@@ -3073,5 +3093,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// #642 F7: a role this build cannot name is planned, not dropped — a
+    /// required folder under its raw name that the app can neither pick nor
+    /// supply, so the dialog can refuse naming it.
+    #[test]
+    fn an_unknown_role_is_planned_never_dropped() {
+        let roles = plan_roles("macos", &recipe_with("native", &["workspace", "cache-v9"]));
+        assert_eq!(roles.len(), 2, "{roles:?}");
+        let unknown = &roles[1];
+        assert_eq!(unknown.role, "cache-v9");
+        assert!(
+            unknown.required && !unknown.pickable && !unknown.app_supplied && !unknown.temporary
+        );
+        // Where the catch-all arm is scratch, nothing is asked of the operator.
+        let vm = plan_roles(
+            "linux",
+            &recipe_with("native_vm", &["workspace", "cache-v9"]),
+        );
+        assert!(vm[1].temporary && !vm[1].required, "{vm:?}");
     }
 }
