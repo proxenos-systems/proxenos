@@ -470,10 +470,12 @@ mod pipe {
             production_admitted()
         );
 
+        // The flags exactly as the dial passes them: the level OR'd with
+        // SECURITY_SQOS_PRESENT (0x0010_0000), as `UPSTREAM_PIPE_QOS` is.
         const LEVELS: [(&str, u32); 3] = [
-            ("SECURITY_ANONYMOUS", 0),
-            ("SECURITY_IDENTIFICATION", 0x1_0000),
-            ("SECURITY_IMPERSONATION", 0x2_0000),
+            ("SECURITY_ANONYMOUS", 0x0010_0000),
+            ("SECURITY_IDENTIFICATION", 0x0011_0000),
+            ("SECURITY_IMPERSONATION", 0x0012_0000),
         ];
         assert_eq!(
             LEVELS[0].1,
@@ -483,18 +485,31 @@ mod pipe {
         let sign_required =
             std::env::var("PROXENOS_LIVE_WINDOWS_AGENT_SIGN").as_deref() != Ok("measured");
         // The waiver is for the NETWORK-logon leg only: prove this process is
-        // one (its token carries NT AUTHORITY\NETWORK, S-1-5-2), so the mode
-        // cannot be set on another leg to hide a failed sign.
+        // one, so the mode cannot be set on another leg to hide a failed sign.
+        // `whoami /groups /fo csv` prints one quoted row per group, e.g. (leg
+        // A's raw log, 72261c0e):
+        //   "NT AUTHORITY\NETWORK","Well-known group","S-1-5-2","Mandatory group, Enabled by default, Enabled group"
+        // The SID column must be exactly S-1-5-2 and the group enabled (a
+        // deny-only group is not one the token acts as).
         if !sign_required {
             let groups = std::process::Command::new("whoami")
                 .args(["/groups", "/fo", "csv"])
                 .output()
                 .expect("INSTRUMENT: whoami /groups runs");
             let groups = String::from_utf8_lossy(&groups.stdout);
+            let network = groups.lines().any(|row| {
+                let fields: Vec<&str> = row.trim().trim_matches('"').split("\",\"").collect();
+                fields.len() == 4
+                    && fields[2] == "S-1-5-2"
+                    && fields[3]
+                        .split(", ")
+                        .any(|attribute| attribute == "Enabled group")
+                    && !fields[3].contains("Group used for deny only")
+            });
             assert!(
-                groups.contains("\"S-1-5-2\""),
+                network,
                 "INSTRUMENT: PROXENOS_LIVE_WINDOWS_AGENT_SIGN=measured is for a network \
-                 logon only, and this token has no NETWORK group"
+                 logon only, and this token has no enabled NETWORK (S-1-5-2) group"
             );
         }
         println!(
@@ -506,13 +521,24 @@ mod pipe {
             }
         );
 
-        // One level, every failure recorded as its result rather than a
-        // panic, so a failing level never hides the next one's measurement.
-        async fn measure(path: &Path, qos: u32, want: &str) -> (String, String, bool, String) {
+        /// One level's outcome, every failure recorded rather than a panic,
+        /// so a failing level never hides the next one's measurement.
+        struct Measured {
+            owner: String,
+            listing: String,
+            listed: bool,
+            sign: String,
+        }
+
+        fn agent_reply(kind: u8) -> String {
+            format!("reply_{kind}")
+        }
+
+        async fn measure(path: &Path, qos: u32, want: &str) -> Measured {
             let mut options = ClientOptions::new();
             options.security_qos_flags(qos);
             let owner = RefCell::new(String::from("-"));
-            let client = match open_checked(
+            let opened = open_checked(
                 || options.open(path),
                 |client| {
                     let sid = proxenos_ipc::pipe_owner_sid(client.as_handle())?;
@@ -523,53 +549,60 @@ mod pipe {
                 UPSTREAM_PROBE_DEADLINE,
                 BUSY_RETRY_PAUSE,
             )
-            .await
-            {
+            .await;
+            let mut measured = Measured {
+                owner: owner.take(),
+                listing: String::new(),
+                listed: false,
+                sign: "not_attempted".into(),
+            };
+            let client = match opened {
                 Ok(client) => client,
                 Err(error) => {
-                    let owner = owner.take();
-                    return (
-                        owner,
-                        format!("open_error({error})"),
-                        false,
-                        "not_attempted".into(),
-                    );
+                    measured.listing = format!("open_error({error})");
+                    return measured;
                 }
             };
-            let owner = owner.take();
             let mut agent = Upstream::Pipe(client);
             if let Err(error) = agent
                 .write_all(&[0, 0, 0, 1, kind::REQUEST_IDENTITIES])
                 .await
             {
-                return (
-                    owner,
-                    format!("write_error({error})"),
-                    false,
-                    "not_attempted".into(),
-                );
+                measured.listing = format!("write_error({error})");
+                return measured;
             }
             let blob = match crate::agent::read_frame(&mut agent).await {
                 Ok(frame) if frame.kind() == reply::IDENTITIES_ANSWER => {
                     match parse_identities_answer(frame.payload()) {
                         Ok(keys) => {
-                            let listing = format!("12 keys={}", keys.len());
-                            let blob = keys
-                                .iter()
+                            measured.listing = format!(
+                                "{} keys={}",
+                                agent_reply(reply::IDENTITIES_ANSWER),
+                                keys.len()
+                            );
+                            keys.iter()
                                 .find(|key| Fingerprint::of_blob(key.blob).as_str() == want)
-                                .map(|key| key.blob.to_vec());
-                            (listing, blob)
+                                .map(|key| key.blob.to_vec())
                         }
-                        Err(error) => (format!("parse_error({error:?})"), None),
+                        Err(error) => {
+                            measured.listing = format!("parse_error({error:?})");
+                            None
+                        }
                     }
                 }
-                Ok(frame) => (format!("reply_{}", frame.kind()), None),
-                Err(error) => (format!("read_error({error:?})"), None),
+                Ok(frame) => {
+                    measured.listing = agent_reply(frame.kind());
+                    None
+                }
+                Err(error) => {
+                    measured.listing = format!("read_error({error:?})");
+                    None
+                }
             };
-            let (listing, blob) = blob;
             let Some(blob) = blob else {
-                return (owner, listing, false, "not_attempted".into());
+                return measured;
             };
+            measured.listed = true;
             let body = encode_sign_request(&blob, b"proxenos gortyn/8.1 live probe", 0).bytes;
             let mut request = u32::try_from(body.len() + 1)
                 .unwrap()
@@ -577,39 +610,42 @@ mod pipe {
                 .to_vec();
             request.push(kind::SIGN_REQUEST);
             request.extend_from_slice(&body);
-            let sign = match agent.write_all(&request).await {
+            measured.sign = match agent.write_all(&request).await {
                 Err(error) => format!("write_error({error})"),
                 Ok(()) => match crate::agent::read_frame(&mut agent).await {
                     Ok(frame) if frame.kind() == reply::SIGN_RESPONSE => "signed".to_owned(),
-                    Ok(frame) => format!("reply_{}", frame.kind()),
+                    Ok(frame) => agent_reply(frame.kind()),
                     Err(error) => format!("read_error({error:?})"),
                 },
             };
-            (owner, listing, true, sign)
+            measured
         }
 
         let mut production = None;
         for (level, qos) in LEVELS {
-            let (owner, listing, listed, sign) = measure(path, qos, &want).await;
+            let measured = measure(path, qos, &want).await;
             println!(
-                "M8.1 level={level} qos=0x{qos:05x} owner={owner} listing={listing} \
-                 key_listed={listed} sign={sign}"
+                "M8.1 level={level} qos=0x{qos:06x} owner={} listing={} key_listed={} sign={}",
+                measured.owner, measured.listing, measured.listed, measured.sign
             );
             if qos == proxenos_ipc::UPSTREAM_PIPE_QOS {
-                production = Some((level, owner, listed, sign));
+                production = Some((level, measured));
             }
         }
         // Judged only after every level printed.
-        let (level, owner, listed, sign) = production.expect("the production level was measured");
+        let (level, measured) = production.expect("the production level was measured");
         assert_eq!(
-            owner,
+            measured.owner,
             proxenos_ipc::LOCAL_SYSTEM_SID,
             "{level}: the production dial reached the agent service's pipe"
         );
-        assert!(listed, "{level}: the key must list at the production level");
+        assert!(
+            measured.listed,
+            "{level}: the key must list at the production level"
+        );
         if sign_required {
             assert_eq!(
-                sign, "signed",
+                measured.sign, "signed",
                 "{level}: the key must sign at the production level"
             );
         } else {
@@ -617,8 +653,9 @@ mod pipe {
             // own refusal (SSH_AGENT_FAILURE) or a signature — but never a
             // transport or framing failure in proxd's dial.
             assert!(
-                sign == "signed" || sign == "reply_5",
-                "{level}: an unmeasured outcome, not the agent's answer: {sign}"
+                measured.sign == "signed" || measured.sign == agent_reply(reply::FAILURE),
+                "{level}: an unmeasured outcome, not the agent's answer: {}",
+                measured.sign
             );
         }
     }

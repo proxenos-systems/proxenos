@@ -230,12 +230,25 @@ const _: () =
 /// client process rather than pipe impersonation). Lowered from tokio's
 /// identification default by the operator's ruling the same day. Also
 /// measured: from a NETWORK logon (an SSH session) the agent lists but
-/// refuses to sign at anonymous AND at identification; whether a network
-/// logon signs at impersonation through this dial is M8.1's re-run, and a
-/// network-logon (SSH-launched) proxd is not a supported seat either way.
+/// refuses to sign through this dial at ALL THREE levels, impersonation
+/// included (M8.1, 4fcd3a68) — so no level makes an SSH-launched proxd sign,
+/// and it is not a supported seat. (gortyn/8.0's `ssh-keygen -Y sign` did sign
+/// from such a session; what differs is NOT the level, and is not known.)
 /// Raising the level would hand the daemon's token to whoever serves the pipe,
 /// which only the owner check before the first frame bounds.
-pub const UPSTREAM_PIPE_QOS: u32 = windows_sys::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
+///
+/// `SECURITY_SQOS_PRESENT` is folded in: `SECURITY_ANONYMOUS` is 0, which
+/// alone means "no QoS given" — and CreateFile's default is IMPERSONATION.
+/// With it folded the value means anonymous to ANY consumer; tokio's
+/// `ClientOptions::security_qos_flags` ORs the same bit in itself, so the
+/// flags reaching CreateFileW are bit-identical to before (review N2).
+pub const UPSTREAM_PIPE_QOS: u32 = windows_sys::Win32::Storage::FileSystem::SECURITY_SQOS_PRESENT
+    | windows_sys::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
+
+// The reviewed level (gortyn/8.1, operator ruling 2026-10-13): changing
+// `UPSTREAM_PIPE_QOS` is a security decision and fails the build until this
+// pin moves with it (review N1). SQOS_PRESENT = 0x0010_0000, ANONYMOUS = 0.
+const _: () = assert!(UPSTREAM_PIPE_QOS == 0x0010_0000);
 
 /// The SID that OWNS the named-pipe object behind `pipe`, read through the
 /// CLIENT's handle (gortyn/8.1, P8-7a) — the pipe's creator unless an
