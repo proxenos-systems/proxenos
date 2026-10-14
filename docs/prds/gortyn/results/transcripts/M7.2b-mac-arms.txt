@@ -1,0 +1,105 @@
+gortyn/7.2b — M7.2b, the Mac arms (docs/prds/gortyn/phase-7-yubikey-approval.md, P7-14)
+Rendered from the run directories' raw files (the spike parent's asks.jsonl lines, drive.py's
+JSON, ykman's output) by the session's render script; every value below is copied from them.
+Start times are the session's `date -u` before each launch. Elapsed times to an answer are the
+operator's reaction time: context only, never a metric (the operator's note, 2026-10-14).
+
+Host: mac-dev (Mac17,7, macOS 27.0.1 26A434), the operator present at every arm; each arm ran
+only on the operator's "ready" after an action card. Key: the keyring YubiKey 31781758
+(5C NFC, fw 5.7.1, slot 9c PIN ALWAYS + touch ALWAYS), the operator's real identity: at most
+one wrong PIN per arm, never `piv reset`, PIN tries read before and after (never mid-call).
+Every YubiKey arm ran under the spike's throwaway LaunchAgent `systems.proxenos.piv-spike`
+(spikes/piv-approval/mac/agent.sh; ProcessType=Background; plist in the run dir), its
+`piv-spike parent` spawning the helper through a wrapper that execs `<helper> sign <file>`,
+with a deadline kill like proxd's. Factor dirs were scratch, never ~/.proxenos.
+
+Helpers (scripts/build-approval-helper-macos.sh, ad-hoc, hardened runtime, no entitlements):
+  H1 = 1406eac0 (CI 38623400274, every lane green), sha256 b124e9a13b9a2760...
+  H2 = 47fc6692 (the PIN-dialog fix), sha256 4a5fd053cfc99603...
+  (builds are not byte-reproducible: a comment-only rebuild changed the hash.)
+
+E0 — Touch ID regression (format 1) on H1, through drive.py (the shipped protocol, 30 s)
+  20:49:25Z enroll -> ok .../macos_secure_enclave.json sha256:5c7d0e24... (no sheet; the file 0600)
+  20:49:40Z sign #1 (one finger): version proxenos-approval/1, readiness ready, answer ok, exit 0, stderr 0 bytes
+  20:50:28Z sign #2 (Cancel): version proxenos-approval/1, readiness ready, answer declined, exit 0, stderr 0 bytes
+  sign #1 piv-spike verify: {"given_was_high_s":true,"verify_as_given":true,"verify_high_s_twin":true,"verify_low_s":true}
+  -> format 1 unchanged; the signature was high-S, which format 1 never normalized and
+     proxd's FactorPublicKey::verify (p256's generic verify) accepts, as at M6.5.
+
+E1 — enroll --kind yubikey_piv on H1
+  20:54:51Z ykman piv info before: PIN tries 3/3, PUK 3/3
+  20:54:59Z try 1 (ykman's DEFAULT output, PEM): proxenos-approval/1 / failed attestation_malformed — before any prompt
+  20:55:18Z try 2 (`-F der` on both): proxenos-approval/1 / ok .../yubikey_piv-31781758-9c.json sha256:ecd59c145c684660bdb50a0278d1b6167fb15d937292922362edec4364018d42 — one PIN + one touch
+  after: PIN tries remaining:      3/3; PUK tries remaining:      3/3
+  the file: committed byte for byte in crates/proxenos-daemon/tests/vectors/enrollment-m72b-e1.json;
+  its key equals the G5 5.7.1 vector's; the daemon test
+  the_mac_helpers_enrolled_file_reads_as_one_yubikey_factor reads it and prints the helper's fingerprint.
+
+The YubiKey arms on H1 (sheet: the spike default or a marked E-line)
+
+E2 20:56:48Z — sign: 1 PIN + 1 touch
+  PIN tries before 3/3, after 3/3
+  {"version": "proxenos-approval/1", "readiness": "ready", "ready_ms": 162, "request_sent_ms": 162, "answer": "ok 040acdf93911dcadac50c935036ebc8c013bead1812c27e74743ea504e5ee95b33f3996bb3cd1865e56b790afd3ee61de0de5d786f79ce688648f8f2001eab82", "answer_ms": 9204, "verify": true, "deadline_passed": false, "helper_eof": false, "exit": "exit status: 0"}
+  piv-spike verify: {"given_was_high_s":false,"verify_as_given":true,"verify_high_s_twin":true,"verify_low_s":true}
+  the operator: the banner appeared "at the same time as the prompt"
+  one sample cannot show normalization FIRED; the shim's G1 high-S vector test is that proof
+
+E3 21:01:18Z — Cancel at the PIN dialog
+  PIN tries before 3/3, after 3/3
+  {"version": "proxenos-approval/1", "readiness": "ready", "ready_ms": 31, "request_sent_ms": 31, "answer": "declined", "answer_ms": 3469, "verify": null, "deadline_passed": false, "helper_eof": false, "exit": "exit status: 0"}
+
+E4 21:02:53Z — one wrong PIN, then the right one, then a touch (deadline 60 s)
+  PIN tries before 3/3, after 3/3
+  {"version": "proxenos-approval/1", "readiness": "ready", "ready_ms": 32, "request_sent_ms": 32, "answer": "ok a22cc4ad16502f5c3575a71df39f472429cf5c1ec35e1b3cb4bc805ceeb4146408d9c68063e81ea195f6c6b9d5247da51396dc7f68419507e8aa38c2071f72ae", "answer_ms": 10635, "verify": true, "deadline_passed": false, "helper_eof": false, "exit": "exit status: 0"}
+  the operator: "It did shake and re-ask in place" (one dialog)
+  PIN tries not read mid-call: the drop to 2/3 is unobserved
+
+E5 21:04:25Z — right PIN, touch withheld (deadline 30 s)
+  PIN tries before 3/3, after 3/3
+  {"version": "proxenos-approval/1", "readiness": "ready", "ready_ms": 36, "request_sent_ms": 36, "answer": null, "answer_ms": null, "verify": null, "deadline_passed": true, "helper_eof": false, "exit": "signal: 9 (SIGKILL)"}
+  the operator saw the no-touch banner ("yes it showed"); the helper printed nothing; the
+  parent's deadline kill ended it
+
+E6 21:05:46Z — key unplugged (ykman list: empty)
+  {"version": "proxenos-approval/1", "readiness": "failed token_absent", "ready_ms": 23} — no prompt
+
+The PIN-dialog probe (operator question ~21:00Z; scratch probe, ad-hoc hardened runtime, the
+same LaunchAgent; each run ONE SecKeyCreateSignature, Cancel)
+  A 21:07:39Z — LAContext.localizedReason, bound via kSecUseAuthenticationContext at the lookup
+    PIN tries before 3/3, after 3/3; variant A: key found; calling SecKeyCreateSignature / variant A: error after 10.578037457999999 seconds: com.apple.LocalAuthentication -2 Authentication canceled.
+  C 21:08:39Z — the context bound at the lookup with NO reason; localizedReason set after it
+    PIN tries before 3/3, after 3/3; variant C: key found; calling SecKeyCreateSignature / variant C: error after 11.214537459 seconds: com.apple.LocalAuthentication -2 Authentication canceled.
+  A's dialog: "reason-probe is trying to PROBE-A: sign in to github.com as git for sandbox probe."
+  C's dialog: "reason-probe-c is trying to PROBE-C (set after lookup): sign in to github.com as git
+  for sandbox probe." (screenshots M7.2b-probe-a-pin-dialog.png, M7.2b-probe-c-pin-dialog.png)
+  B (kSecUseOperationPrompt) not run: deprecated; Apple's note names A's route.
+
+The arms re-run on H2 (sheets in proxd's shape: "sign in to github.com as \"git\" for sandbox
+m72b-eN with key SHA256:m72b — one signature; this ask uses one use of allowance \"m72b-eN\"")
+
+E2' 21:32:28Z — sign: 1 PIN + 1 touch
+  PIN tries before 3/3, after 3/3
+  {"version": "proxenos-approval/1", "readiness": "ready", "ready_ms": 244, "request_sent_ms": 244, "answer": "ok 7cf44de5f3c4d44e6892171165a9b8b1234cbc0012d7c26d19a2ab960505b61b18e13bd5c33dc85e35b6d685298cadc1b282c04a4d4c41357ef6034fc325471d", "answer_ms": 12333, "verify": true, "deadline_passed": false, "helper_eof": false, "exit": "exit status: 0"}
+  piv-spike verify: {"given_was_high_s":false,"verify_as_given":true,"verify_high_s_twin":true,"verify_low_s":true}
+  the dialog: "proxenos-approval is trying to sign in to github.com as \"git\" for sandbox m72b-e2
+  with key SHA256:m72b — one signature; this ask uses one use of allowance \"m72b-e2\"."
+  (screenshot M7.2b-e2r-pin-dialog.png)
+
+E3' 21:34:19Z — Cancel at the PIN dialog
+  PIN tries before 3/3, after 3/3
+  {"version": "proxenos-approval/1", "readiness": "ready", "ready_ms": 24, "request_sent_ms": 24, "answer": "declined", "answer_ms": 2758, "verify": null, "deadline_passed": false, "helper_eof": false, "exit": "exit status: 0"}
+
+E4' 21:34:55Z — one wrong PIN, the right one, a touch (deadline 60 s)
+  PIN tries before 3/3, after 3/3
+  {"version": "proxenos-approval/1", "readiness": "ready", "ready_ms": 23, "request_sent_ms": 23, "answer": "ok b62f781661088e531fd8bf6c0c59dee47a7d96d9a514185a7844fefabc2211f82a85301120538023b23c44cf90ce9a1db117052fc1b69a7c3dde707089147747", "answer_ms": 16217, "verify": true, "deadline_passed": false, "helper_eof": false, "exit": "exit status: 0"}
+  the operator: the dialog shook and re-asked in place AND still showed the sheet
+
+E5' 21:35:39Z — right PIN, touch withheld (deadline 30 s)
+  PIN tries before 3/3, after 3/3
+  {"version": "proxenos-approval/1", "readiness": "ready", "ready_ms": 46, "request_sent_ms": 46, "answer": null, "answer_ms": null, "verify": null, "deadline_passed": true, "helper_eof": false, "exit": "signal: 9 (SIGKILL)"}
+  the operator saw the no-touch banner ("I saw it come by")
+
+E6' 21:40:19Z — key unplugged (ykman list: empty)
+  {"version": "proxenos-approval/1", "readiness": "failed token_absent", "ready_ms": 27} — no prompt
+
+Not run on 31781758, by the trap: pin_blocked (cited from M7.0's G9 d2 on 39070350).
