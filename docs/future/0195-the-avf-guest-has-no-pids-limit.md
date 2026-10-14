@@ -54,9 +54,11 @@ the guest command line's identity prefix (Firecracker and macOS shapes only).
 It is an internal carrier between one proxd and the guest image built into it:
 an older guest ignores the key and a guest without it applies no limit, so it
 is no cross-release promise (the operator's condition for guest-side
-enforcement). With the token, PID 1 mounts cgroup2, creates `proxenos-exec`
-with `pids.max = n` and `memory.max` = guest RAM less a reserve (256 MiB, or
-an eighth under 2 GiB), and every exec child joins it in `pre_exec`. PID 1
+enforcement). On both guests PID 1 mounts cgroup2 and creates `proxenos-exec`
+with `memory.max` = guest RAM less a reserve (256 MiB, or an eighth under
+2 GiB), plus `pids.max = n` when the token is present, and every exec child
+joins it in `pre_exec`. The ceiling does not wait for the token (operator,
+2026-10-13): a recipe without `pids_max` still cannot freeze its guest. PID 1
 stays outside, so a new exec still starts while a runaway holds the limit.
 
 Measured before enforcing (operator, 2026-10-13). Peak tasks of a tokio

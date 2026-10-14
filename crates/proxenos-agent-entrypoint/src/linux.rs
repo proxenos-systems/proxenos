@@ -116,10 +116,11 @@ pub fn run() {
         eprintln!("proxenos-agent-entrypoint: env setup failed: {e}");
         std::process::exit(64);
     }
-    // future/0195: the spec's `pids_max` on the VM tiers. Here, before
-    // landlock (which would deny the cgroup writes) and the in-guest seccomp
-    // (which denies mount(2)), while still single-threaded.
-    apply_pids_max_from_cmdline();
+    // future/0195: the exec cgroup (the memory ceiling, and the spec's
+    // `pids_max` when passed) on the Firecracker and macOS guests. Here,
+    // before landlock (which would deny the cgroup writes) and the in-guest
+    // seccomp (which denies mount(2)), while still single-threaded.
+    apply_exec_cgroup_from_cmdline();
     // byzantion/8.2: the Firecracker micro-VM guest arms the FULL in-guest
     // MAC stack itself — there is no OCI runtime inside the VM to install
     // no_new_privs + seccomp the way libcontainer does on the container
@@ -575,9 +576,9 @@ fn apply_env_from_cmdline() -> Result<(), String> {
     Ok(())
 }
 
-/// The cgroup every exec child joins on a VM tier whose backend passed
-/// `proxenos.pids_max=<n>` (future/0195): `pids.max = n` and a memory
-/// ceiling over the execs and everything they fork. PID 1 and its own threads stay outside it, so a
+/// The cgroup every exec child joins on the Firecracker and macOS guests
+/// (future/0195): a memory ceiling, and `pids.max = n` when the backend
+/// passed `proxenos.pids_max=<n>`, over the execs and everything they fork. PID 1 and its own threads stay outside it, so a
 /// process tree that holds the limit cannot stop the next exec from being
 /// spawned (a fork is refused at the limit, a migration into the cgroup is
 /// not), which the container tier, where init shares the cgroup, cannot say.
@@ -609,39 +610,51 @@ fn exec_memory_ceiling(total: u64) -> u64 {
 /// ([`join_exec_cgroup`]). cgroup v2 checks a migration against the
 /// credentials the file was OPENED with (kernel 5.16+), so the write still
 /// works after the Firecracker capability drop. Set at most once, in the
-/// single-threaded prelude; unset means no limit.
+/// single-threaded prelude; unset means no exec cgroup (the HCS guest, the
+/// container tier, or a guest whose kernel has neither controller).
 static EXEC_CGROUP_PROCS: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
 
-/// Apply the `proxenos.pids_max` token, when the backend passed one. The
-/// token is an internal daemon-to-guest carrier between one proxd and the
-/// guest image built into it: an absent token means no limit. A guest that
-/// cannot apply it (no pids controller in its kernel) says so on the console
-/// and serves without it: the limit protects the guest from its own
-/// workload, and a guest that refused to boot over it would turn a kernel
-/// gap into an outage.
-fn apply_pids_max_from_cmdline() {
+/// Set up the exec cgroup on the Firecracker and macOS guests (transport
+/// `vsock`): always the memory ceiling (see `EXEC_MEMORY_RESERVE_BYTES`),
+/// which the guest derives from its own RAM, and `pids.max` when the backend
+/// passed a `proxenos.pids_max` token. The token is an internal
+/// daemon-to-guest carrier between one proxd and the guest image built into
+/// it: an absent token means no task limit, never no memory ceiling, so a
+/// recipe without `pids_max` still cannot freeze its guest. The HCS guest
+/// (`hvsock`) gets neither yet: its kernel's controllers are unchecked
+/// (future/0195). A guest that cannot apply one (no controller in its
+/// kernel) says so on the console and serves without it: both protect the
+/// guest from its own workload, and a guest that refused to boot over them
+/// would turn a kernel gap into an outage.
+fn apply_exec_cgroup_from_cmdline() {
     let cmdline = read_proc_cmdline();
     let toks = parse_cmdline(&cmdline);
-    if !is_vm_transport(&toks) {
+    if toks.get("proxenos.transport") != Some(&"vsock") {
         return;
     }
-    let Some(raw) = toks.get("proxenos.pids_max") else {
-        return;
-    };
-    match setup_exec_cgroup(raw) {
+    let pids_max = toks
+        .get("proxenos.pids_max")
+        .and_then(|raw| match raw.parse::<u32>() {
+            Ok(n) => Some(n),
+            Err(_) => {
+                eprintln!(
+                    "proxenos-agent-entrypoint: bad proxenos.pids_max value {raw:?}; no task limit"
+                );
+                None
+            }
+        });
+    match setup_exec_cgroup(pids_max) {
         Ok(procs) => {
             let _ = EXEC_CGROUP_PROCS.set(procs);
         }
         Err(e) => eprintln!(
-            "proxenos-agent-entrypoint: pids limit {raw} NOT applied: {e}; execs run without it"
+            "proxenos-agent-entrypoint: exec cgroup NOT set up: {e}; execs run without a \
+             task limit or a memory ceiling"
         ),
     }
 }
 
-fn setup_exec_cgroup(raw: &str) -> Result<std::fs::File, String> {
-    let max: u32 = raw
-        .parse()
-        .map_err(|_| format!("bad proxenos.pids_max value {raw:?}"))?;
+fn setup_exec_cgroup(pids_max: Option<u32>) -> Result<std::fs::File, String> {
     let root = std::path::Path::new("/sys/fs/cgroup");
     // Neither guest's boot mounts cgroup2 (no systemd); sysfs provides the
     // mountpoint whenever the kernel has cgroups.
@@ -656,25 +669,40 @@ fn setup_exec_cgroup(raw: &str) -> Result<std::fs::File, String> {
     }
     let controllers = std::fs::read_to_string(root.join("cgroup.controllers"))
         .map_err(|e| format!("read cgroup.controllers: {e}"))?;
-    if !controllers.split_whitespace().any(|c| c == "pids") {
+    let has = |c: &str| controllers.split_whitespace().any(|x| x == c);
+    let pids = match pids_max {
+        Some(n) if has("pids") => Some(n),
+        Some(n) => {
+            eprintln!(
+                "proxenos-agent-entrypoint: pids limit {n} NOT applied: the guest kernel has \
+                 no pids controller; execs run without it"
+            );
+            None
+        }
+        None => None,
+    };
+    if pids.is_none() && !has("memory") {
         return Err(format!(
-            "the guest kernel has no pids controller (cgroup.controllers: {:?})",
+            "nothing to apply (cgroup.controllers: {:?})",
             controllers.trim()
         ));
     }
-    std::fs::write(root.join("cgroup.subtree_control"), "+pids")
-        .map_err(|e| format!("enable +pids: {e}"))?;
+    if pids.is_some() {
+        std::fs::write(root.join("cgroup.subtree_control"), "+pids")
+            .map_err(|e| format!("enable +pids: {e}"))?;
+    }
     match std::fs::create_dir(EXEC_CGROUP) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(format!("mkdir {EXEC_CGROUP}: {e}")),
     }
     let cg = std::path::Path::new(EXEC_CGROUP);
-    std::fs::write(cg.join("pids.max"), max.to_string())
-        .map_err(|e| format!("write pids.max = {max}: {e}"))?;
-    // The memory ceiling rides the same cgroup (see
-    // `EXEC_MEMORY_RESERVE_BYTES`). Without the memory controller the pids
-    // limit still stands, so its absence is a console line, not a failure.
+    if let Some(max) = pids {
+        std::fs::write(cg.join("pids.max"), max.to_string())
+            .map_err(|e| format!("write pids.max = {max}: {e}"))?;
+    }
+    // Without the memory controller a pids limit still stands, so its
+    // absence is a console line, not a failure.
     if let Err(e) = cap_exec_memory(root, &controllers, cg) {
         eprintln!("proxenos-agent-entrypoint: exec memory ceiling NOT applied: {e}");
     }
@@ -2661,7 +2689,7 @@ fn start_relays(transport: Transport, armed_guest: bool) {
         // The drop is per-thread (`capset(pid=0)`); it covers the whole
         // process only because we are SINGLE-THREADED here: run() →
         // run_daemon() up to this point is straight-line syscalls
-        // (mount_shares_from_cmdline, apply_pids_max_from_cmdline,
+        // (mount_shares_from_cmdline, apply_exec_cgroup_from_cmdline,
         // apply_landlock_from_env, install_termination_handlers,
         // discover_identity) that spawn no threads; the relay threads and
         // the reaper are spawned AFTER the drop. Guard that load-bearing

@@ -1908,3 +1908,61 @@ async fn live_macos_guest_init_reaps_orphans_and_bounds_exec_pids() -> Result<()
     sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
     Ok(())
 }
+
+/// future/0195: a recipe without `pids_max` still gets the exec cgroup's
+/// memory ceiling on the macOS guest (a runaway cannot freeze it), with no
+/// task limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_guest_without_pids_max_still_caps_exec_memory() -> Result<()> {
+    const TEST: &str = "live_macos_guest_without_pids_max_still_caps_exec_memory";
+    let _serial = serial_guard().await;
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping {TEST}: {reason}");
+        return Ok(());
+    }
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![],
+        vec![],
+        sbx::ResourceLimitsProto {
+            pids_max: 0,
+            ..minimal_limits()
+        },
+        "live-macos-no-pids",
+        TEST,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    let r = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &sh_cmd(
+            "p=none; [ -e /sys/fs/cgroup/proxenos-exec/pids.max ] && read p < /sys/fs/cgroup/proxenos-exec/pids.max; \
+             read m < /sys/fs/cgroup/proxenos-exec/memory.max; \
+             t=$(sed -n 's/^MemTotal: *\\([0-9]*\\) kB$/\\1/p' /proc/meminfo); \
+             r=268435456; [ $(( t * 128 )) -lt $r ] && r=$(( t * 128 )); \
+             echo \"$p $m $(( (t * 1024 - r) / 4096 * 4096 ))\"; grep -c proxenos-exec /proc/self/cgroup",
+        ),
+        &exec_cap,
+    )
+    .await?;
+    let o = String::from_utf8_lossy(&r.stdout).into_owned();
+    let mut lines = o.lines();
+    let first: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
+    assert!(
+        first.len() == 3
+            && (first[0] == "none" || first[0] == "max")
+            && first[1] == first[2]
+            && lines.next() == Some("1"),
+        "want no task limit, memory.max = MemTotal - reserve, the exec in the cgroup; got {o:?} \
+         stderr {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
+    Ok(())
+}

@@ -3836,3 +3836,54 @@ async fn live_guest_init_reaps_drops_caps_and_bounds_exec_pids() {
         .await
         .expect("destroy");
 }
+
+/// future/0195: a recipe without `pids_max` still gets the exec cgroup's
+/// memory ceiling (a runaway cannot freeze the guest), with no task limit.
+/// Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_guest_without_pids_max_still_caps_exec_memory() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let mut spec = live_vm_spec();
+    spec.limits.pids_max = None;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+    let r = exec_sh(
+        &fx,
+        sandbox.id,
+        "p=none; [ -e /sys/fs/cgroup/proxenos-exec/pids.max ] && read p < /sys/fs/cgroup/proxenos-exec/pids.max; \
+         read m < /sys/fs/cgroup/proxenos-exec/memory.max; \
+         t=$(sed -n 's/^MemTotal: *\\([0-9]*\\) kB$/\\1/p' /proc/meminfo); \
+         r=268435456; [ $(( t * 128 )) -lt $r ] && r=$(( t * 128 )); \
+         echo \"$p $m $(( (t * 1024 - r) / 4096 * 4096 ))\"; grep -c proxenos-exec /proc/self/cgroup",
+    )
+    .await;
+    let o = out(&r);
+    let mut lines = o.lines();
+    let first: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
+    assert!(
+        first.len() == 3
+            && (first[0] == "none" || first[0] == "max")
+            && first[1] == first[2]
+            && lines.next() == Some("1"),
+        "want no task limit, memory.max = MemTotal - reserve, the exec in the cgroup; got {o:?} \
+         stderr {}",
+        err(&r)
+    );
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+}
