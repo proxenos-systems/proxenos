@@ -431,6 +431,80 @@ async fn the_deadline_and_a_drop_each_kill_the_helper() {
     assert!(eventually_gone(&pid).await, "the drop killed the helper");
 }
 
+#[tokio::test]
+async fn the_helper_is_told_proxds_pid() {
+    // #647's delta review, D5/D6: the helper arms its parent watch from
+    // this, never from its own first read of the parent pid.
+    let rig = Rig::new();
+    let helper = rig.helper(
+        "parent",
+        &format!("printf %s \"${PARENT_PID_ENV}\" > \"$D/parent\"; {V}; echo failed pin_required"),
+    );
+    let got = start_sign(&helper, &rig.factor_file(), soon()).await;
+    assert!(
+        matches!(got, Readiness::Failed(FactorFailure::PinRequired)),
+        "{got:?}"
+    );
+    assert_eq!(rig.record("parent"), std::process::id().to_string());
+}
+
+/// gortyn/7.2a (the operator's ruling, 2026-10-14): a process the helper
+/// started — the Linux PIN prompt — dies with it, on the deadline, on the
+/// caller's drop, and when readiness fails; a prompt that outlived the
+/// helper would stay on the desktop taking a PIN that goes nowhere.
+/// Splice: drop `.process_group(0)` (the prompt shares proxd's group, so the
+/// group kill misses it) or the `HelperGroup` kill — this goes red.
+#[tokio::test]
+async fn whatever_the_helper_started_dies_with_it() {
+    let rig = Rig::new();
+    let prompt = "sleep 60 & echo $! > \"$D/prompt\"";
+    let ready = format!("{prompt}; {READY}; exec sleep 30");
+
+    let helper = rig.helper("deadline", &ready);
+    let Readiness::Ready(pending) = start_sign(&helper, &rig.factor_file(), soon()).await else {
+        panic!("expected ready");
+    };
+    let pid = rig.record("prompt");
+    assert!(
+        !gone_or_zombie(&pid),
+        "the prompt is up while the helper waits"
+    );
+    let got = pending
+        .ask(
+            &request(),
+            &sheet(),
+            Instant::now() + Duration::from_millis(300),
+        )
+        .await;
+    assert_eq!(got, Answer::DeadlinePassed);
+    assert!(
+        eventually_gone(&pid).await,
+        "the deadline killed the prompt"
+    );
+
+    let helper = rig.helper("drop", &ready);
+    let Readiness::Ready(pending) = start_sign(&helper, &rig.factor_file(), soon()).await else {
+        panic!("expected ready");
+    };
+    let pid = rig.record("prompt");
+    drop(pending);
+    assert!(eventually_gone(&pid).await, "the drop killed the prompt");
+
+    let helper = rig.helper(
+        "failed",
+        &format!("{prompt}; {V}; echo failed pin_required"),
+    );
+    let got = start_sign(&helper, &rig.factor_file(), soon()).await;
+    assert!(
+        matches!(got, Readiness::Failed(FactorFailure::PinRequired)),
+        "{got:?}"
+    );
+    assert!(
+        eventually_gone(&rig.record("prompt")).await,
+        "a refusal leaves nothing behind"
+    );
+}
+
 #[test]
 fn sheet_text_is_one_bounded_line() {
     assert!(SheetText::new("sign in to github.com as \u{201c}git\u{201d}").is_some());
@@ -465,10 +539,10 @@ fn the_helper_is_beside_the_resolved_executable() {
 }
 
 /// gortyn/7.1 (P7-3): the STAGED map, on every platform from any lane.
-/// Touch ID's helper on macOS only; `yubikey_piv` only where its helper can
-/// serve an ask — 7.2b flipped macOS to `proxenos-approval` (the Swift
-/// helper's format-2 mode) and 7.2a's second sub-PR flips Linux, each
-/// changing this table on purpose.
+/// Touch ID's helper on macOS only; `yubikey_piv` on a platform only once its
+/// helper there can serve an ask — Linux's `proxenos-factor` since 7.2a, and
+/// macOS's `proxenos-approval` (the Swift helper's format-2 mode) since 7.2b,
+/// each changing this table on purpose.
 #[test]
 fn the_helper_map_is_staged_by_kind() {
     for platform in Platform::ALL {
@@ -479,7 +553,11 @@ fn the_helper_map_is_staged_by_kind() {
         );
         assert_eq!(
             helper_file_name_on(FactorKind::YubikeyPiv, platform),
-            (platform == Platform::Macos).then_some("proxenos-approval"),
+            match platform {
+                Platform::Macos => Some("proxenos-approval"),
+                Platform::Linux => Some("proxenos-factor"),
+                Platform::Windows => None,
+            },
             "{platform:?}"
         );
     }
@@ -493,20 +571,24 @@ fn the_helper_map_is_staged_by_kind() {
     let helpers = helpers_beside(Path::new("/h/builds/0123abc/proxd"));
     assert_eq!(
         helpers.for_kind(FactorKind::YubikeyPiv),
-        cfg!(target_os = "macos").then_some(Path::new("/h/builds/0123abc/proxenos-approval"))
+        match Platform::CURRENT {
+            Platform::Macos => Some(Path::new("/h/builds/0123abc/proxenos-approval")),
+            Platform::Linux => Some(Path::new("/h/builds/0123abc/proxenos-factor")),
+            Platform::Windows => None,
+        }
     );
     assert_eq!(
         helpers.for_kind(FactorKind::MacosSecureEnclave),
         cfg!(target_os = "macos").then_some(Path::new("/h/builds/0123abc/proxenos-approval"))
     );
-    assert_eq!(helpers.is_empty(), Platform::CURRENT != Platform::Macos);
+    assert_eq!(helpers.is_empty(), Platform::CURRENT == Platform::Windows);
 }
 
 /// Each platform's helpers resolve beside this test binary's resolved path:
-/// on macOS both kinds' — ONE binary, `proxenos-approval` (decision 3; 7.2b)
-/// — and no other platform maps one yet. A mapped helper absent beside the
-/// executable is `helper_unavailable` at an ask, never a PATH lookup and
-/// never a silent "no factor".
+/// on macOS both kinds' — ONE binary, `proxenos-approval` (decision 3;
+/// 7.2b) — and on Linux the YubiKey kind's (gortyn/7.2a). A mapped helper
+/// absent beside the executable is `helper_unavailable` at an ask, never a
+/// PATH lookup and never a silent "no factor".
 #[test]
 fn resolve_helpers_names_this_platforms_helpers_beside_the_executable() {
     let resolved = resolve_helpers();
@@ -515,7 +597,8 @@ fn resolve_helpers_names_this_platforms_helpers_beside_the_executable() {
             (FactorKind::MacosSecureEnclave, HELPER_FILE_NAME),
             (FactorKind::YubikeyPiv, HELPER_FILE_NAME),
         ],
-        Platform::Linux | Platform::Windows => &[],
+        Platform::Linux => &[(FactorKind::YubikeyPiv, LINUX_FACTOR_HELPER_FILE_NAME)],
+        Platform::Windows => &[],
     };
     for kind in FACTOR_KINDS {
         let name = expected.iter().find(|(k, _)| k == kind).map(|(_, n)| *n);

@@ -4,8 +4,11 @@
 //! The live touch (gortyn/6.1, clause 1): the INSTALLED helper and the REAL
 //! enrollment, driven through the daemon's own runner, enrollment read and
 //! sheet text, with the signature verified against the enrolled key. A person
-//! at the Mac answers the sheet, so it is ignored and never runs in a gate. By
-//! hand:
+//! at the seat answers the sheet, so it is ignored and never runs in a gate.
+//! The same test serves either factor kind — the verify is P-256 over the
+//! request whatever signed it: the Mac's Touch ID helper (6.1) and, at a
+//! Linux seat's desktop, `proxenos-factor` with a YubiKey (gortyn/7.2a, P7-10;
+//! there the PIN prompt comes first, then the touch). On the Mac, by hand:
 //!
 //! ```text
 //! PROXENOS_LIVE_TOUCH_HELPER=$HOME/.proxenos/selfhost/bin/builds/<sha>/proxenos-approval \
@@ -13,6 +16,10 @@
 //! cargo nextest run -p proxenos-daemon --run-ignored only --no-capture \
 //!   -E 'test(a_real_touch_signs_one_request_the_enrolled_key_verifies)'
 //! ```
+//!
+//! At a Linux seat, the helper is a `proxenos-factor` build and the factors
+//! are the seat's state dir's (`…/state/approval/factors`), run from a
+//! terminal in the desktop session (pcscd admits the active session).
 //!
 //! Pointing `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` at an empty file skips the
 //! AVF guest build, as CI does; nothing here boots a guest.
@@ -75,7 +82,7 @@ fn sign_request(
 }
 
 #[tokio::test]
-#[ignore = "a person at the Mac answers the sheet; run by hand (see the module docs)"]
+#[ignore = "a person at the seat answers the sheet; run by hand (see the module docs)"]
 async fn a_real_touch_signs_one_request_the_enrolled_key_verifies() {
     let helper = env_path("PROXENOS_LIVE_TOUCH_HELPER");
     let factors = env_path("PROXENOS_LIVE_TOUCH_FACTORS");

@@ -1447,6 +1447,112 @@ real enroll + sign need a PIN through the shipped path)
   dead and two live `wayland-*` sockets (must refuse `pin_required`), and
   a fake-helper test for the before-`ready` placement.
 
+*Close texts (2026-10-14, gortyn/7.2a — the Linux helper core and its prompts; built
+on mac-dev and odin-dev with the operator present, two sub-PRs into `gortyn/phase-7`:
+#643 (merged `668106a6`, head `5fa9fa69`) and #647 (code head `b8ee9eb0`, CI run
+38647660989 green on every lane, its Windows job re-run after a runner restart); P7-10
+at odin's desktop 2026-10-14 14:57–15:49 PDT; the record `results/M7.2a.jsonl`; every
+splice below was run, failed and restored):*
+
+- **P7-6 — The crate** `proxenos-factor`: a Linux binary over `pcsc` 2.9 / `pcsc-sys`
+  (flagged, MIT, under `cargo deny` in the license job), `#![forbid(unsafe_code)]` (the
+  FFI is `pcsc-sys`'s); off Linux `main` refuses in one line and the logic below the
+  transport compiles and is tested on every target (the Windows lane and `gate.sh win`).
+  Deviation (Q-A, ruled 2026-10-14: "Hosted job is fine assuming it's only going to be
+  running the small binary and it takes a few minutes"): `libpcsclite-dev` is on a hosted
+  `factor-helper` job of its own, the msrv and toolchain-canary lanes, and not on the
+  self-hosted linux lane, which excludes the crate (`PROXENOS_GATE_NO_PCSC=1` names the
+  skip in `gate.sh` on a box without pcsc-lite). Discriminates: an `unsafe {}` block
+  spliced into `main.rs` is refused by `cargo build -p proxenos-factor`.
+- **P7-7 — `sign`** Readiness 1–8 in order, each to its string before `ready`; one PIN
+  entry, one VERIFY, a wrong PIN `pin_wrong` with no re-prompt (Q15); the sign loop
+  re-issues GENERAL AUTHENTICATE only on `6982` after `TOUCH_WINDOW_FLOOR` (7 s, half
+  G2's 14.46 s window); DER → low-S r‖s; one line per exit. G2 showed a re-issued GA
+  needs no fresh VERIFY, so the PIN is zeroized as soon as the VERIFY is sent — no
+  retained PIN. Deviations, each ruled 2026-10-14: no PC/SC transaction before `ready`
+  (a card in another client's transaction delays readiness, measured on odin: connect
+  10.0 s, SELECT 6.0 s, no `SharingViolation` — `future/0259`), so steps 5–6 are plain
+  commands and every verdict an answer gives is confirmed by one more pass from a fresh
+  SELECT, and only SELECT + VERIFY + GA run in one transaction; only `Yubico YubiKey…`
+  readers are queried, case-sensitive ("we'll just do yubikeys for now";
+  "Exact match" — `future/0258`); a reset before `ready` reads `token_busy`; the factor
+  file is opened as proxd's read opens it (one shared 16 KiB cap,
+  `proxenos_piv_attestation::MAX_ENROLLMENT_FILE_BYTES`); the helper dies with proxd
+  (proxd passes its pid, `PROXENOS_APPROVAL_PARENT_PID`; a parent gone at startup exits
+  before any prompt, later it kills its process group, prompt included); after the
+  prompt, a reset at the transaction's begin (another client's, while the person typed)
+  is reconnected once (`SCardReconnect`) and begun again, the one VERIFY held until then;
+  a key of another algorithm in 9c reads `key_invalidated` (#644's delta review, routed
+  here). Discriminates:
+  the VERIFY transaction's SELECT spliced out → `the_g1_vector_signs_end_to_end` red;
+  `normalize_s` skipped → `the_high_s_twin_normalizes_to_the_low_s_vector` red; the floor
+  test `>=` → `>` → `a_6982_sooner_than_the_floor_ends_the_ask_and_the_floor_itself_re_issues`
+  red; the reset arm removed, `6a88` unconfirmed, or the algorithm guard disabled →
+  `each_readiness_failure_is_its_string_before_ready` red; the reconnect arm removed →
+  `a_reset_during_the_prompt_is_reconnected_once` red; the group kill as SIGCONT →
+  `a_killed_proxd_takes_the_helper_and_its_prompt_with_it` red on odin.
+- **P7-8 — `enroll`** `proxenos-factor enroll <dir> --serial <n> [--replace]`, every
+  refusal before the PIN: the directory as proxd reads it, the serial-pinned token, GET
+  METADATA 9c (P-256, generated, PIN + touch ALWAYS), ATTEST through decision 18's ONE
+  decode and refusal predicate, the cross-check against GET METADATA / GET SERIAL, f9
+  stored as given, the file absent unless `--replace`, PIN retries left, no leftover
+  temporary; then a prompt in reach, ONE PIN, ONE VERIFY, the touch line said after the
+  VERIFY with a 30 s budget, one proving signature that must verify under the slot's key,
+  and a 0600 `O_CREAT|O_EXCL|O_NOFOLLOW` write, linked (or renamed with `--replace`) into
+  `yubikey_piv-<serial>-9c.json`. Deviation: none from the item; the PIN-counter, directory,
+  leftover and touch-deadline refusals are added (#647's reviews). Discriminates: the
+  imported-origin check removed → `each_refusal_before_the_pin` red; `check_dir` removed →
+  `a_directory_proxd_would_not_read_is_refused_first` red; the touch prompt moved before
+  the VERIFY → `the_proof_is_one_pin_one_verify_one_signature_under_the_slots_key` red;
+  an early temporary → `nothing_is_on_disk_while_the_pin_is_asked` red.
+- **P7-9 — The APDU module** SELECT, VERIFY (padded 6–8, any other length unsent),
+  GENERAL AUTHENTICATE, GET DATA, GET METADATA, ATTEST, GET SERIAL, GET RESPONSE: pure
+  functions over bytes, every builder equal to the command 7.0 recorded and every parser
+  run on the recorded responses (`tests/vectors/recorded-7.0.json`); chaining bounded in
+  bytes and rounds. Deviation: none. Discriminates: the GA template's `7c` → `7d` →
+  `every_builder_is_the_command_the_token_answered` red.
+- **P7-10 — The real enroll + sign** on odin-dev at its desktop through askpass
+  (gnome-ssh-askpass), 39070350, first on the `bf4b8b59` tree (helper sha256
+  `46adb445…0de1`), then again on the final code head `b8ee9eb0` (helper `6fa6c853…3b73`)
+  once #644's reconnect sat on both PIN transactions: enroll at 14:59 and, with
+  `--replace`, at 15:49, each 1 PIN + 1 touch → `yubikey_piv-39070350-9c.json` (0600,
+  the same key `0433ce40…`; it stays for 7.5); sign through proxd's own runner
+  (`live_touch_tests`, unix since `bf4b8b59`) at 15:10 and at 15:30 — on `b8ee9eb0`
+  ready after 185 ms, signed in 12.41 s, `verify=true`, the nonce-flipped control
+  `false`. Beside them (on `bf4b8b59`; their paths unchanged since): the helper in proxd's user-service context (`systemd-run --user`)
+  reached `ready` (pcscd admits that context on odin; 0 PIN, 0 touch); gnome-ssh-askpass
+  exits 255 on Cancel, 0 on OK. Deviation (ruled 2026-10-14): 39070350 stays at factory
+  PIN/PUK as a test-only key — the runbook's change step was exercised on 31781758 in 7.0;
+  before odin's enrollment gates anything beyond test arms, its PIN and PUK change first
+  (the 7.5 kickoff carries it). The first sign's 32.55 s ask → signature was run friction
+  (the long pasted command's window covered the card); the second, from a short script,
+  took 12.41 s, inside proxd's 30 s default.
+  Discriminates: the run's own control — the same signature over a request with one nonce
+  bit flipped does not verify.
+- **P7-11 — askpass / pinentry discovery** `PROMPT_PATHS` in order, every askpass before
+  any pinentry; askpass gets the sheet line + " — YubiKey PIN:" and only the resolved
+  names; pinentry is driven over Assuan with the whole sheet in `SETDESC`, at the limit
+  measured on pinentry 1.3.3 (`SETDESC` + 993 bytes `OK`, + 994 refused; `ASSUAN_MAX_LINE`
+  1001), its `D` line read byte-wise into a zeroizing buffer, the reap after `BYE`
+  bounded at 100 ms (odin: a whole pinentry run 2–42 ms); no program → `pin_required`
+  before `ready`. Deviation (Q-B (a), ruled): a sheet over the line is refused after
+  `ready` as `helper_unavailable`, never cut, and no VERIFY is sent without a `D` line;
+  proxd's sheets are pinned inside the limit (`sheet_tests`, `PINENTRY_MAX_LINE`).
+  Discriminates: a pinentry before the first askpass →
+  `the_shipped_order_puts_every_askpass_before_pinentry` red; the line bound + 1, or the
+  reap's grace at 10 ms → `pinentry_is_driven_over_assuan_and_only_a_d_line_is_a_pin` red.
+- **P7-13 — No prompt in reach** The live-session check before `ready`, a port of 7.0's
+  `g10-check.sh`: the one-session rule over ONE `loginctl show-session` call (blocks
+  keyed by `Id=`), `session_locked` for `LockedHint=yes`, and decision 6's two-step
+  resolution, never the inherited environment; every arm the item lists is a test
+  (`session_tests.rs`). Deviation: for an x11 session neither step takes a wayland socket,
+  and step 1's `DISPLAY` must be the session's own (#647's reviews). Discriminates: the
+  rule `counted == 1` → `>= 1` → `a_second_online_graphical_session_is_pin_required` red;
+  the session-display check disabled →
+  `an_x11_session_resolves_its_display_at_each_step_and_never_a_wayland_socket` red;
+  counted, unfiltered blocks →
+  `the_logged_in_desktop_is_ready_at_step_one_with_or_without_an_ssh_session` red.
+
 **7.2b — banner, Mac mode, packaging**
 - **P7-12 The banner.** `notify-send` with the sheet line, on the D-Bus
   address decision 6's display resolution found; none → skipped with a

@@ -33,8 +33,9 @@
 //! proxd's RESOLVED executable, resolved once at startup ([`resolve_helpers`])
 //! — never from a flag, an environment variable or `PATH`, so no production
 //! path can reach a test helper, and a later swap of selfhost's `current` link
-//! cannot pair this proxd with another build's helper. Today only macOS has
-//! one: `proxenos-approval`, serving both Mac kinds. The `sign <factor file>`
+//! cannot pair this proxd with another build's helper. Today macOS has one,
+//! `proxenos-approval`, serving both Mac kinds (gortyn/7.2b), and Linux the
+//! YubiKey kind's (`proxenos-factor`, gortyn/7.2a). The `sign <factor file>`
 //! line is the same for every kind: the file names its own kind.
 
 use std::path::{Path, PathBuf};
@@ -54,8 +55,19 @@ use super::{Helpers, decode_lower_hex, encode_lower_hex};
 /// stamp never goes into it.
 pub(crate) const HELPER_FILE_NAME: &str = "proxenos-approval";
 
+/// The Linux YubiKey PIV helper's file name (gortyn/phase-7, decision 3): the
+/// `proxenos-factor` crate's binary.
+pub(crate) const LINUX_FACTOR_HELPER_FILE_NAME: &str = "proxenos-factor";
+
 /// The helper's first line.
 pub(crate) const PROTOCOL_VERSION_LINE: &str = "proxenos-approval/1";
+
+/// The environment variable that carries proxd's pid to the helper it
+/// spawns, so the helper can tell proxd is gone and end the PIN prompt with
+/// itself (the Linux helper's `parent_watch.rs`, which reads this same name;
+/// #647's delta review, D5/D6). Not part of the line protocol: a helper may
+/// ignore it, and the Touch ID helper does.
+pub(crate) const PARENT_PID_ENV: &str = "PROXENOS_APPROVAL_PARENT_PID";
 
 /// The longest line the helper may write, newline excluded. The longest legal
 /// line is `ok ` + 128 hex (131 bytes).
@@ -91,20 +103,20 @@ impl Platform {
 
 /// The helper file that serves `kind` on `platform`, or `None` where none
 /// does (decision 3). gortyn/7.1 STAGED the map: `yubikey_piv` gets a helper
-/// on a platform only once one there can SERVE an ask — macOS's
-/// `proxenos-approval` (both kinds, one binary) since 7.2b taught the Swift
-/// helper format 2; Linux's `proxenos-factor` when its PIN prompt and
-/// live-session check land (gortyn/7.2a's second sub-PR; the binary alone
-/// refuses `pin_required`). Mapped earlier, a seat with a format-2 file would
-/// spawn a helper that cannot serve it — a row and a backoff step per ask —
-/// where an unserved kind asks nothing (P7-5; #643's review, the operator's
-/// ruling 2026-10-14).
+/// on a platform only once one there can SERVE an ask — Linux's
+/// `proxenos-factor` since gortyn/7.2a, with its PIN prompt and live-session
+/// check; macOS's `proxenos-approval` (both kinds, one binary) since 7.2b
+/// taught the Swift helper format 2. Mapped earlier, a seat with a format-2
+/// file would spawn a helper that cannot serve it — a row and a backoff step
+/// per ask — where an unserved kind asks nothing (P7-5; #643's review, the
+/// operator's ruling 2026-10-14).
 pub(crate) fn helper_file_name_on(kind: FactorKind, platform: Platform) -> Option<&'static str> {
     match (kind, platform) {
         (FactorKind::MacosSecureEnclave, Platform::Macos) => Some(HELPER_FILE_NAME),
         (FactorKind::MacosSecureEnclave, Platform::Linux | Platform::Windows) => None,
         (FactorKind::YubikeyPiv, Platform::Macos) => Some(HELPER_FILE_NAME),
-        (FactorKind::YubikeyPiv, Platform::Linux | Platform::Windows) => None,
+        (FactorKind::YubikeyPiv, Platform::Linux) => Some(LINUX_FACTOR_HELPER_FILE_NAME),
+        (FactorKind::YubikeyPiv, Platform::Windows) => None,
     }
 }
 
@@ -196,9 +208,13 @@ pub(crate) enum Answer {
 
 /// A helper that answered `ready` and is waiting for the request. Dropping it
 /// kills the helper (`kill_on_drop`), which dismisses its sheet (6.0, G4:
-/// within 60 ms) — the withdrawal path is simply the caller's drop.
+/// within 60 ms) — the withdrawal path is simply the caller's drop — and
+/// with it every process the helper started ([`HelperGroup`]).
 #[derive(Debug)]
 pub(crate) struct PendingAsk {
+    // Declared before the child, so it drops first: the group is killed
+    // while the helper is still unreaped and its pid still names the group.
+    _group: HelperGroup,
     _child: Child,
     // Struct fields drop in declaration order: observe AFTER the owned
     // child, not merely at a checkpoint before its destruction (SC-Q02).
@@ -230,6 +246,39 @@ impl Drop for AfterChildDrop {
     }
 }
 
+/// The helper's own process group, killed on drop (gortyn/7.2a, an operator
+/// ruling 2026-10-14). `kill_on_drop` ends only the helper; a PIN prompt it
+/// started (Linux askpass or pinentry) would outlive a deadline kill and stay
+/// on the desktop, taking a PIN that goes nowhere. The helper is spawned
+/// leading its own group, so killing the group ends the prompt with it.
+///
+/// Safe against pid reuse: the group is killed BEFORE the child handle drops,
+/// and nothing here reaps the helper earlier (no `wait`), so its pid — the
+/// group's id — stays reserved, as a zombie at worst, until then.
+#[derive(Debug)]
+struct HelperGroup(Option<rustix::process::Pid>);
+
+impl HelperGroup {
+    fn of(child: &Child) -> Self {
+        Self(
+            child
+                .id()
+                .and_then(|id| i32::try_from(id).ok())
+                .and_then(rustix::process::Pid::from_raw),
+        )
+    }
+}
+
+impl Drop for HelperGroup {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            // ESRCH (the group already gone) is the common case after an
+            // answer; nothing to do about any error at a drop.
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
+    }
+}
+
 /// Spawn `<helper> sign <factor_file>` and read its readiness, with the
 /// deadline taking precedence over a line that arrives with it.
 ///
@@ -253,11 +302,18 @@ pub(crate) async fn start_sign(helper: &Path, factor_file: &Path, deadline: Inst
         // write is not the protocol. Discarded, never piped: a pipe nobody
         // drains would block a chatty helper.
         .stderr(Stdio::null())
+        .env(PARENT_PID_ENV, std::process::id().to_string())
+        // The helper leads its own process group, so [`HelperGroup`] can end
+        // whatever it started (a PIN prompt) with it.
+        .process_group(0)
         .kill_on_drop(true)
         .spawn();
     let Ok(mut child) = spawned else {
         return Readiness::Failed(FactorFailure::HelperUnavailable);
     };
+    // Declared after the child, so on every early return below it drops
+    // first (locals drop in reverse order): the group dies with the helper.
+    let group = HelperGroup::of(&child);
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         return Readiness::Failed(FactorFailure::HelperUnavailable);
     };
@@ -280,6 +336,7 @@ pub(crate) async fn start_sign(helper: &Path, factor_file: &Path, deadline: Inst
     };
     match result {
         Ok(()) => Readiness::Ready(Box::new(PendingAsk {
+            _group: group,
             _child: child,
             #[cfg(test)]
             after_child_drop: AfterChildDrop::default(),

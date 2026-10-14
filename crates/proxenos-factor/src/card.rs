@@ -68,6 +68,28 @@ pub(crate) trait Card: Transmit {
     /// Run `f` inside one exclusive transaction, so no other client's SELECT
     /// can land between a VERIFY and the GENERAL AUTHENTICATE it authorizes.
     fn transaction<R>(&mut self, f: impl FnOnce(&mut dyn Transmit) -> R) -> Result<R, CardError>;
+    /// Reconnect a handle another client's reset left stale
+    /// (`SCardReconnect`: shared, the card left as it is).
+    fn reconnect(&mut self) -> Result<(), CardError>;
+}
+
+/// Run `f` in one transaction AFTER the PIN prompt. The card was shared
+/// while the person typed, and another client's reset leaves our handle
+/// answering `SCARD_W_RESET_CARD` until it reconnects: a reset at the begin
+/// is reconnected ONCE and the transaction begun again (#644's delta
+/// review). The begin is the only thing retried — a transaction that began
+/// has run `f`, so `f` runs at most once.
+pub(crate) fn transaction_after_prompt<C: Card, R>(
+    card: &mut C,
+    mut f: impl FnMut(&mut dyn Transmit) -> R,
+) -> Result<R, CardError> {
+    match card.transaction(&mut f) {
+        Err(CardError::Reset) => {
+            card.reconnect()?;
+            card.transaction(f)
+        }
+        done => done,
+    }
 }
 
 /// The smart-card service: its readers, and a SHARED connection to one.
@@ -303,6 +325,14 @@ pub(crate) mod pcsc_cards {
             // The transaction's drop ends it with `LeaveCard`.
             drop(tx);
             Ok(result)
+        }
+
+        fn reconnect(&mut self) -> Result<(), CardError> {
+            self.0
+                .as_mut()
+                .ok_or(CardError::Other)?
+                .reconnect(ShareMode::Shared, Protocols::ANY, Disposition::LeaveCard)
+                .map_err(map)
         }
     }
 
