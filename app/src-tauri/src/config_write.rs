@@ -14,8 +14,14 @@
 //! 1. takes an exclusive lock on a SIDECAR file, `config.toml.lock`, beside
 //!    the config. Never the config's own inode: the write below replaces
 //!    that inode, so a lock on it would not exclude a writer that opened the
-//!    new file. The sidecar is created once, holds no bytes and is never
-//!    replaced or removed;
+//!    new file. It sits beside the resolved file when the config is a
+//!    link, so writers through two links share it. The sidecar is created
+//!    once, holds no bytes and is never
+//!    replaced or removed (removing it under contenders would let two
+//!    writers lock two different files). It is a known state-dir artefact
+//!    (PRD ux.md §Data inventory, as built 2026-10-13); a missing-file no-op
+//!    or refusal decides before the lock and creates nothing. Under the
+//!    lock, temp files an interrupted writer left behind are removed;
 //! 2. re-reads the file under the lock and, when the caller names one,
 //!    compares its revision with the revision the caller's review was built
 //!    on (a mismatch is the app-local code `conflict`, file untouched);
@@ -50,16 +56,15 @@ const LOCK_WAIT: Duration = Duration::from_secs(2);
 pub(crate) fn revision_of(bytes: Option<&[u8]>) -> String {
     match bytes {
         None => ABSENT_REVISION.to_string(),
-        Some(b) => {
-            let digest = sha2::Sha256::digest(b);
-            let mut out = String::with_capacity(7 + 64);
-            out.push_str("sha256:");
-            for byte in digest {
-                out.push_str(&format!("{byte:02x}"));
-            }
-            out
-        }
+        Some(b) => format!("sha256:{:x}", sha2::Sha256::digest(b)),
     }
+}
+
+/// Whether `path` names nothing at all (not even a symlink). A caller
+/// whose edit is a no-op for a missing file checks this BEFORE taking the
+/// lock, so a no-op leaves no sidecar and creates no directory.
+pub(crate) fn is_absent(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Read a config file's text; `None` = no file.
@@ -104,6 +109,7 @@ fn guarded_edit_waiting(
     edit: impl FnOnce(Option<&str>) -> Result<Option<String>, AppError>,
 ) -> Result<(), AppError> {
     let _lock = lock_sidecar(path, wait)?;
+    sweep_abandoned_temps(path);
     let current = read_text(path)?;
     if let Some(expected) = expected_revision
         && revision_of(current.as_deref().map(str::as_bytes)) != expected
@@ -116,11 +122,65 @@ fn guarded_edit_waiting(
     replace_atomically(path, &next)
 }
 
+/// Remove the temp files an interrupted writer left beside the config.
+/// Only called under the lock, so no cooperating writer owns one. Deletes
+/// ONLY a regular file (by `symlink_metadata`, never through a link) in the
+/// directory `replace_atomically` writes its temp files to, no recursion,
+/// whose name is exactly that function's shape (`is_writer_temp_name`).
+/// Best effort: a leftover is harmless bytes, never read as the config.
+fn sweep_abandoned_temps(path: &Path) {
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
+        return;
+    };
+    let Some(name) = name.to_str() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let candidate = entry.path();
+        let Some(file) = candidate.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !is_writer_temp_name(file, name) {
+            continue;
+        }
+        let is_regular =
+            std::fs::symlink_metadata(&candidate).is_ok_and(|m| m.file_type().is_file());
+        if is_regular {
+            let _ = std::fs::remove_file(&candidate);
+        }
+    }
+}
+
+/// Whether `file` is exactly a temp name `replace_atomically` gives the
+/// config `config_name`: `.<config_name>.<pid>.<nanos>.tmp`, both numbers
+/// ASCII digits. Never the config itself or its `.lock`.
+fn is_writer_temp_name(file: &str, config_name: &str) -> bool {
+    let Some(rest) = file
+        .strip_prefix('.')
+        .and_then(|r| r.strip_prefix(config_name))
+        .and_then(|r| r.strip_prefix('.'))
+        .and_then(|r| r.strip_suffix(".tmp"))
+    else {
+        return false;
+    };
+    let mut parts = rest.split('.');
+    let digits =
+        |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    digits(parts.next()) && digits(parts.next()) && parts.next().is_none()
+}
+
 /// The sidecar lock (`<config>.lock`), held until the returned file drops.
+/// It sits beside the RESOLVED config, where the temp files are written and
+/// swept: every writer of one file, through whatever link, shares one lock.
 fn lock_sidecar(path: &Path, wait: Duration) -> Result<File, AppError> {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
     name.push(".lock");
-    let lock_path = path.with_file_name(name);
+    let lock_path = target.with_file_name(name);
     if let Some(parent) = lock_path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| AppError::local("io", format!("create {}: {e}", parent.display())))?;
@@ -372,6 +432,105 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "x\n");
     }
 
+    /// A temp file an interrupted writer left behind is removed by the next
+    /// guarded write; other files beside the config are left alone.
+    #[test]
+    fn abandoned_temp_files_are_swept_under_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "a\n").unwrap();
+        let stray = dir.path().join(".config.toml.4242.1.tmp");
+        std::fs::write(&stray, "half").unwrap();
+        let other = dir.path().join("notes.tmp");
+        std::fs::write(&other, "keep").unwrap();
+        // Close to the shape, but not this writer's: left alone.
+        let near = dir.path().join(".config.toml.backup.tmp");
+        std::fs::write(&near, "keep").unwrap();
+        guarded_edit(&path, None, set("b\n")).unwrap();
+        assert!(!stray.exists());
+        assert!(other.exists());
+        assert!(near.exists());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "b\n");
+    }
+
+    #[test]
+    fn only_the_writers_exact_temp_shape_matches() {
+        let n = "config.toml";
+        assert!(is_writer_temp_name(".config.toml.4242.17.tmp", n));
+        for no in [
+            "config.toml",
+            "config.toml.lock",
+            ".config.toml.lock",
+            ".config.toml.tmp",
+            ".config.toml.4242.tmp",
+            ".config.toml.42a.17.tmp",
+            ".config.toml.4242.17.18.tmp",
+            ".config.toml.4242..tmp",
+            ".config.toml.4242.17.tmp.bak",
+            ".other.toml.4242.17.tmp",
+            "config.toml.4242.17.tmp",
+        ] {
+            assert!(!is_writer_temp_name(no, n), "{no}");
+        }
+    }
+
+    /// A link named like a temp file is never deleted (nor what it points
+    /// at); neither is a directory, nor anything in a subdirectory.
+    #[cfg(unix)]
+    #[test]
+    fn the_sweep_never_removes_a_link_or_a_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "a\n").unwrap();
+        let precious = dir.path().join("precious");
+        std::fs::write(&precious, "keep").unwrap();
+        let link = dir.path().join(".config.toml.1.2.tmp");
+        std::os::unix::fs::symlink(&precious, &link).unwrap();
+        let subdir = dir.path().join(".config.toml.3.4.tmp");
+        std::fs::create_dir(&subdir).unwrap();
+        let nested = dir.path().join("sub");
+        std::fs::create_dir(&nested).unwrap();
+        let deep = nested.join(".config.toml.5.6.tmp");
+        std::fs::write(&deep, "x").unwrap();
+        guarded_edit(&path, None, set("b\n")).unwrap();
+        assert!(std::fs::symlink_metadata(&link).is_ok());
+        assert!(precious.exists());
+        assert!(subdir.is_dir());
+        assert!(deep.exists());
+        assert!(dir.path().join("config.toml.lock").exists());
+    }
+
+    /// Two links to one file share one lock, beside the file itself, so
+    /// neither writer's sweep can take the other's live temp file.
+    #[cfg(unix)]
+    #[test]
+    fn writers_through_two_links_share_the_lock_beside_the_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        std::fs::create_dir(&shared).unwrap();
+        let real = shared.join("config.toml");
+        std::fs::write(&real, "a\n").unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        std::os::unix::fs::symlink(&real, a.join("config.toml")).unwrap();
+        std::os::unix::fs::symlink(&real, b.join("config.toml")).unwrap();
+        let held = lock_sidecar(&a.join("config.toml"), LOCK_WAIT).unwrap();
+        // The second link's writer meets the same lock.
+        let err = guarded_edit_waiting(
+            &b.join("config.toml"),
+            None,
+            Duration::from_millis(100),
+            set("x\n"),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "io");
+        drop(held);
+        assert!(shared.join("config.toml.lock").exists());
+        assert!(!a.join("config.toml.lock").exists());
+        assert!(!b.join("config.toml.lock").exists());
+    }
+
     /// The write replaces the config's inode; the sidecar's stays.
     #[cfg(unix)]
     #[test]
@@ -416,6 +575,14 @@ mod tests {
         );
         assert!(!target.exists());
         assert!(!dir.path().join("elsewhere").exists());
+    }
+
+    #[test]
+    fn revision_is_the_sha256_hex() {
+        assert_eq!(
+            revision_of(Some(b"")),
+            "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
     }
 
     #[cfg(unix)]

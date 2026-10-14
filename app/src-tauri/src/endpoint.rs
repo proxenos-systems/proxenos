@@ -107,6 +107,11 @@ fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
 /// Like `status_for`, the path is a PARAMETER: nothing in this module resolves
 /// a state dir of its own.
 fn set_in_file(path: &Path, enabled: bool) -> Result<(), AppError> {
+    // Already off (no file) and asked to disable: a true no-op, decided
+    // before the lock so it creates neither a directory nor the sidecar.
+    if !enabled && config_write::is_absent(path) {
+        return Ok(());
+    }
     config_write::guarded_edit(path, None, |existing| {
         if !enabled && existing.is_none() {
             // Already off (no file) and asked to disable — nothing to write.
@@ -382,5 +387,15 @@ http_listen = \"127.0.0.1:9999\"
 
         assert!(status_for(dir.path()).is_err());
         assert!(set_in_file(&path, false).is_err());
+    }
+
+    /// Disable with no config file is a true no-op: no directory, no
+    /// sidecar lock file (the guarded writer is never entered).
+    #[test]
+    fn disable_with_no_file_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        set_in_file(&state.join("config.toml"), false).unwrap();
+        assert!(!state.exists());
     }
 }

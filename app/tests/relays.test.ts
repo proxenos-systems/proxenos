@@ -498,6 +498,32 @@ describe("review-round regressions", () => {
     });
   });
 
+  it("a key-absent draft is the proposal the no-relay check reads", () => {
+    // Saved opts out of every relay; the draft ticks them all back.
+    relays.saved = saved([]);
+    R.toggle("fsn1", true);
+    R.toggle("beta", true);
+    expect(relays.draft?.selection).toBeNull();
+    expect(relayView().noRelay).toBe(false);
+  });
+
+  it("the restart dialog words a draft change as the review slot does", async () => {
+    relays.status = mesh({ selection: ["fsn1"] });
+    relays.saved = saved(["beta"]);
+    R.toggle("fsn1", true);
+    ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
+    await R.requestRestart("save-restart");
+    expect(relays.confirm?.changes[0]).toBe("Keep fsn1");
+  });
+
+  it("the close prompt's Save with no draft just closes", async () => {
+    relays.closePrompt = true;
+    await R.closeSave();
+    expect(relays.closeError).toBeNull();
+    expect(ipc.closeGuardRelease).toHaveBeenCalledOnce();
+    expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
+  });
+
   it("an outcome from the old session does not survive a reconnect", () => {
     relays.outcome = { tone: "err", text: "Saving failed: disk full" };
     daemonMock.daemon.status = { connected: true, session_id: "s2" };

@@ -138,15 +138,28 @@ fn set_in_file(
     selection: Option<&[String]>,
     expected_revision: Option<&str>,
 ) -> Result<(), AppError> {
+    let missing = || {
+        AppError::local(
+            "bad_request",
+            format!(
+                "no config.toml at {} — mesh isn't configured here",
+                path.display()
+            ),
+        )
+    };
+    // A missing file is decided before the lock, so the answer leaves no
+    // sidecar behind (re-checked under it below). A caller that reviewed a
+    // real file is told the file changed (a conflict, as the guarded check
+    // would say); only a review of no file gets the missing-file refusal.
+    if config_write::is_absent(path) {
+        return Err(match expected_revision {
+            Some(r) if r != config_write::ABSENT_REVISION => config_write::conflict(path),
+            _ => missing(),
+        });
+    }
     config_write::guarded_edit(path, expected_revision, |text| {
         let Some(text) = text else {
-            return Err(AppError::local(
-                "bad_request",
-                format!(
-                    "no config.toml at {} — mesh isn't configured here",
-                    path.display()
-                ),
-            ));
+            return Err(missing());
         };
         let edited = edit_relay_selection(text, selection)
             .map_err(|e| AppError::local("bad_request", format!("{}: {e}", path.display())))?;
@@ -524,5 +537,31 @@ endpoint_id = "abc123"
             status_for(dir.path()).unwrap().revision,
             config_write::revision_of(Some(FIXTURE.as_bytes()))
         );
+    }
+
+    /// The missing-file refusal leaves no sidecar behind.
+    #[test]
+    fn a_refused_save_with_no_file_leaves_no_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = set_in_file(&dir.path().join("config.toml"), None, None).unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        assert!(!dir.path().join("config.toml.lock").exists());
+    }
+
+    /// A file reviewed and then removed is a conflict ("File changed"),
+    /// never the missing-file refusal: the review is what changed.
+    #[test]
+    fn a_reviewed_file_that_vanished_is_a_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, FIXTURE).unwrap();
+        let reviewed = status_for(dir.path()).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let err = set_in_file(&path, None, Some(&reviewed.revision)).unwrap_err();
+        assert_eq!(err.code, "conflict");
+        // A review of no file still gets the refusal.
+        let err = set_in_file(&path, None, Some(config_write::ABSENT_REVISION)).unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        assert!(!dir.path().join("config.toml.lock").exists());
     }
 }

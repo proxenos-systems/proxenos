@@ -19,6 +19,8 @@
 
      - `status: MeshStatusView` — the parent's LAST-GOOD tag-98 frame. The
        parent mounts this section only while connected with mesh enabled.
+       It is input to the module only (`noteReload`): everything rendered
+       here reads the module's frame, so one frame feeds one table.
      - `reload: RelayReload` — `{ seq, quiet, fresh, sessionId }`, bumped
        after EVERY tag-98 read; `fresh` = that read succeeded, `sessionId`
        = the session it was made under. A success re-reads S beside it; a
@@ -94,22 +96,22 @@
 
   /** The authorized ceiling rows by name (region / URL for the Relay cell). */
   const authorizedByName = $derived(
-    new Map(status.relays.authorized.map((a) => [a.name, a])),
+    new Map((relays.status?.relays.authorized ?? []).map((a) => [a.name, a])),
   );
   /** ceremony name -> its effective row: byzantion/10.5a's entitlement
    * health on the row the operator is reading. Only effective relays have
    * health; an unselected relay has no connection to report on. */
   const effectiveByName = $derived(
-    new Map(status.relays.effective.map((e) => [e.name, e])),
+    new Map((relays.status?.relays.effective ?? []).map((e) => [e.name, e])),
   );
   /** The relays gated on ENTITLEMENT — the only class that may suggest
    * subscribing (contract resolution 3). Both lists feed the banner: an
    * effective row and a bootstrap row carry the same classified gate. */
   const gatedRelays = $derived([
-    ...status.relays.effective
+    ...(relays.status?.relays.effective ?? [])
       .filter((e) => e.gate_class === "entitlement")
       .map((e) => ({ label: e.name })),
-    ...status.relays.bootstrap
+    ...(relays.status?.relays.bootstrap ?? [])
       .filter((b) => b.gate_class === "entitlement")
       .map((b) => ({ label: b.url })),
   ]);
@@ -219,7 +221,7 @@
 <h2>Relays</h2>
 <!-- Reserved line (no-CLS): the bootstrap posture. -->
 <p class="warn-slot">
-  {status.relays.bootstrap_active
+  {relays.status?.relays.bootstrap_active
     ? "Bootstrap window: no relay ceiling is installed — config relay_urls is in force."
     : ""}
 </p>
@@ -241,7 +243,7 @@
     </p>
   {/if}
 </div>
-{#if status.relays.bootstrap.length > 0}
+{#if (relays.status?.relays.bootstrap.length ?? 0) > 0}
   <!-- byzantion/10.5a as-built: the bootstrap-window rows — the config
        relays this seat is ACTUALLY homed on before any ceiling installs. A
        separate table because they are a separate thing: nothing here is
@@ -255,7 +257,7 @@
       </tr>
     </thead>
     <tbody>
-      {#each status.relays.bootstrap as b (b.url)}
+      {#each relays.status?.relays.bootstrap ?? [] as b (b.url)}
         <tr>
           <td class="relay"><span class="where">{b.url}</span></td>
           <td>
@@ -286,7 +288,9 @@
   </table>
 {/if}
 {#if rows.length === 0}
-  <p class="muted">No authorized relays in the installed ceiling.</p>
+  <!-- Empty until the current session's first read lands: no claim about
+       a relay list this section has not observed. -->
+  <p class="muted">{v.facts ? "No authorized relays in the installed ceiling." : ""}</p>
 {:else}
   <table class="data relays">
     <thead>
@@ -314,7 +318,7 @@
                 checked={row.ticked}
                 onchange={(e) => toggle(row.name, e.currentTarget.checked)}
               />
-            {:else if status.relays.bootstrap_active}
+            {:else if relays.status?.relays.bootstrap_active}
               <input type="checkbox" aria-label="Use {row.name}" checked={row.ticked} disabled />
             {:else if row.inBase}
               <button

@@ -34,6 +34,7 @@ import {
 import {
   changeLabel,
   diffSelections,
+  draftChangeLabel,
   leavesNoRelay,
   navReminder,
   dropUnknown as dropUnknownFrom,
@@ -166,7 +167,8 @@ export function relayView() {
   // Editing needs an installed list (bootstrap names are not editable here)
   // and a baseline.
   const editable = canWrite && !(facts?.bootstrapActive ?? true);
-  const proposed: Selection | undefined = draftSel ?? savedSel;
+  // `null` is a selection (every authorized relay): test for `undefined`.
+  const proposed: Selection | undefined = draftSel !== undefined ? draftSel : savedSel;
   const noRelay = facts != null && proposed !== undefined && leavesNoRelay(proposed, facts);
   // Undo saved changes writes fresh R back over S: no draft, both fresh,
   // and something to undo (staged_rebind alone needs a restart, not a write).
@@ -441,7 +443,7 @@ function reviewKey(): string {
     relays.saved?.revision,
     relays.saved?.config_path,
     (v.facts?.authorized ?? []).join(","),
-    JSON.stringify(v.draft ?? null),
+    v.draft === undefined ? "no draft" : JSON.stringify(v.draft),
     relays.draft?.revision,
     // A review lists S against R: an echo gone stale voids it.
     relays.echoFresh,
@@ -462,7 +464,11 @@ export async function requestRestart(action: "save-restart" | "restart"): Promis
     relays.outcome = { tone: "err", text: "Running selection unavailable.", retry: "observe" };
     return;
   }
-  const changes = (action === "save-restart" ? v.draftChanges : v.savedChanges).map(changeLabel);
+  // The dialog words a change as the review slot does.
+  const changes =
+    action === "save-restart"
+      ? v.draftChanges.map((c) => draftChangeLabel(c, v.running ?? null, v.facts?.authorized ?? []))
+      : v.savedChanges.map(changeLabel);
   // The review is built on what is on screen now; the sandbox read below
   // awaits while the table stays editable.
   const key = reviewKey();
@@ -578,6 +584,11 @@ export async function retry(kind: "restart" | "observe"): Promise<void> {
 /** Close-time Save: save-only; a conflict or failure keeps the app open. */
 export async function closeSave(): Promise<void> {
   relays.closeError = null;
+  // Nothing to save (the guard was still armed while a disarm retried).
+  if (!relays.draft) {
+    await releaseClose();
+    return;
+  }
   if (!relayView().canWrite) {
     relays.closeError =
       "This draft cannot be saved right now. Keep editing to review it, or discard it.";
@@ -647,7 +658,8 @@ export function initRelays(): void {
       const sessionId = daemon.status.connected ? daemon.status.session_id : null;
       untrack(() => {
         if (sessionId !== relays.sessionId) noteSession(sessionId);
-        if (sessionId !== null) void observe();
+        // The app's own restart observes the new session itself.
+        if (sessionId !== null && relays.busy !== "restart") void observe();
       });
     });
     $effect(() => {
