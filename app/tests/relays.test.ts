@@ -15,7 +15,7 @@ const ipc = vi.hoisted(() => ({
   launchAgentStatus: vi.fn(),
   proxdRestart: vi.fn(),
   sandboxesList: vi.fn(),
-  closeGuardSet: vi.fn(async () => {}),
+  closeGuardSet: vi.fn(async (_armed: boolean) => {}),
   closeGuardRelease: vi.fn(async () => {}),
 }));
 const daemonMock = vi.hoisted(() => ({
@@ -91,6 +91,7 @@ function reset() {
   });
   for (const f of Object.values(ipc)) f.mockReset();
   ipc.closeGuardRelease.mockResolvedValue(undefined);
+  ipc.closeGuardSet.mockResolvedValue(undefined);
   ipc.launchAgentStatus.mockResolvedValue({ running: true });
   daemonMock.connect.mockReset();
 }
@@ -457,5 +458,140 @@ describe("closing mid-draft", () => {
     expect(relays.draft).toBeNull();
     expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
     expect(ipc.closeGuardRelease).toHaveBeenCalledOnce();
+  });
+});
+
+describe("review-round regressions", () => {
+  it("an Undo saved changes conflict leaves no sticky flag locking the editor", async () => {
+    relays.saved = saved(["fsn1"]);
+    expect(relayView().canUndoSaved).toBe(true);
+    ipc.fleetSelectionSet.mockRejectedValue({ code: "conflict", message: "changed" });
+    await R.undoSaved();
+    expect(relays.outcome?.text).toBe("File changed — review the current selection before saving.");
+    expect(relays.conflict).toBe(false);
+    // The poll re-reads the newer file; editing and Undo work again.
+    relays.saved = saved(["fsn1"], "r2");
+    expect(relayView().canWrite).toBe(true);
+    expect(relayView().canUndoSaved).toBe(true);
+  });
+
+  it("an Undo on a stale draft does not re-scope it past Reload and review", () => {
+    relays.saved = saved(null);
+    R.toggle("beta", false);
+    // The daemon restarted: a new session with the same file.
+    relays.sessionId = "s2";
+    expect(relayView().stale).toBe(true);
+    R.toggle("fsn1", false);
+    expect(relays.draft?.sessionId).toBe("s1");
+    expect(relayView().stale).toBe(true);
+  });
+
+  it("Retry restart with a stale echo says so instead of restarting", async () => {
+    relays.saved = saved(["fsn1"]);
+    relays.echoFresh = false;
+    await R.requestRestart("restart");
+    expect(ipc.sandboxesList).not.toHaveBeenCalled();
+    expect(relays.outcome).toEqual({
+      tone: "err",
+      text: "Running selection unavailable.",
+      retry: "observe",
+    });
+  });
+
+  it("an outcome from the old session does not survive a reconnect", () => {
+    relays.outcome = { tone: "err", text: "Saving failed: disk full" };
+    daemonMock.daemon.status = { connected: true, session_id: "s2" };
+    R.noteReload(mesh(), "s2", true);
+    expect(relays.outcome).toBeNull();
+  });
+
+  it("undoing every change after a conflict leaves the editor usable", async () => {
+    R.toggle("beta", false);
+    ipc.fleetSelectionSet.mockRejectedValue({ code: "conflict", message: "changed" });
+    await R.saveOnly();
+    expect(relays.conflict).toBe(true);
+    for (const c of relayView().draftChanges) R.undoChange(c);
+    expect(relays.draft).toBeNull();
+    expect(relays.conflict).toBe(false);
+    expect(relayView().canWrite).toBe(true);
+    expect(relayView().editable).toBe(true);
+  });
+
+  it("a file read that started before a save landed does not roll S back", async () => {
+    R.toggle("beta", false);
+    let finish: (v: FleetSelectionStatus) => void = () => {};
+    ipc.fleetSelectionStatus.mockReturnValue(new Promise((r) => (finish = r)));
+    const poll = R.loadSaved();
+    ipc.fleetSelectionSet.mockResolvedValue(saved(["fsn1"], "r2"));
+    await R.saveOnly();
+    finish(saved(null, "r1"));
+    await poll;
+    expect(relays.saved?.revision).toBe("r2");
+    expect(relayView().savedPending).toBe(true);
+  });
+
+  it("a save that lands after a reconnect re-reads the new session's file", async () => {
+    R.toggle("beta", false);
+    let land: (v: FleetSelectionStatus) => void = () => {};
+    ipc.fleetSelectionSet.mockReturnValue(new Promise((r) => (land = r)));
+    const save = R.saveOnly();
+    // Reconnect: the new session reads its file before the old write lands.
+    daemonMock.daemon.status = { connected: true, session_id: "s2" };
+    let finishRead: (v: FleetSelectionStatus) => void = () => {};
+    ipc.fleetSelectionStatus.mockReturnValueOnce(new Promise((r) => (finishRead = r)));
+    R.noteReload(mesh(), "s2", true);
+    // The re-read the landed write triggers sees the new bytes.
+    ipc.fleetSelectionStatus.mockResolvedValue(saved(["fsn1"], "r2"));
+    land(saved(["fsn1"], "r2"));
+    await save;
+    finishRead(saved(null, "r1"));
+    await vi.waitFor(() => expect(relays.saved?.revision).toBe("r2"));
+  });
+
+  it("a failed arm after the last edit is retried on its own", async () => {
+    vi.useFakeTimers();
+    // A known starting state: disarmed, and the core told so.
+    R.armCloseGuard(true);
+    R.armCloseGuard(false);
+    await vi.advanceTimersByTimeAsync(0);
+    ipc.closeGuardSet.mockClear();
+    relays.draft = { selection: ["fsn1"], sessionId: "s1", configPath: PATH, revision: "r1" };
+    // The last edit's arm fails, and no edit follows.
+    ipc.closeGuardSet.mockRejectedValueOnce(new Error("ipc down"));
+    R.armCloseGuard(true);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(ipc.closeGuardSet).toHaveBeenLastCalledWith(true);
+    expect(ipc.closeGuardSet.mock.calls.filter((c) => c[0] === true)).toHaveLength(2);
+  });
+
+  it("an echo gone stale during the sandbox read voids the restart review", async () => {
+    relays.saved = saved(["fsn1"]);
+    ipc.sandboxesList.mockImplementation(async () => {
+      R.noteReload(null, "s1", false);
+      return [{ terminated_at: null }];
+    });
+    await R.requestRestart("restart");
+    expect(relays.confirm).toBeNull();
+    expect(ipc.proxdRestart).not.toHaveBeenCalled();
+  });
+
+  it("a failed arm of the close guard is retried on the next draft change", async () => {
+    // A known starting state: disarmed, and the core told so.
+    R.armCloseGuard(true);
+    R.armCloseGuard(false);
+    await Promise.resolve();
+    ipc.closeGuardSet.mockClear();
+    ipc.closeGuardSet.mockRejectedValueOnce(new Error("ipc down"));
+    R.armCloseGuard(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    R.armCloseGuard(true);
+    expect(ipc.closeGuardSet).toHaveBeenCalledTimes(2);
+    // Once it took, an unchanged state sends nothing.
+    await Promise.resolve();
+    R.armCloseGuard(true);
+    expect(ipc.closeGuardSet).toHaveBeenCalledTimes(2);
+    R.armCloseGuard(false);
+    expect(ipc.closeGuardSet).toHaveBeenLastCalledWith(false);
   });
 });

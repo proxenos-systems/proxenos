@@ -202,3 +202,18 @@ describe("the Fleet nav dot", () => {
     expect(both?.label).toContain("waiting for a restart");
   });
 });
+
+describe("undo of a dropped unknown name on a key-absent draft", () => {
+  it("restores the name instead of doing nothing", () => {
+    const saved = ["fsn1", "ghost"];
+    // Remove ghost, then tick every authorized relay: the absent key.
+    const draft = toggle(dropUnknown(saved, "ghost"), "beta", true, A);
+    expect(draft).toBeNull();
+    const changes = diffSelections(saved, draft, A);
+    const drop = changes.find((c) => c.kind === "drop-unknown");
+    expect(drop).toBeDefined();
+    const undone = undoChange(draft, saved, drop!, A);
+    expect(undone).toEqual(["fsn1", "beta", "ghost"]);
+    expect(diffSelections(saved, undone, A)).toEqual([{ kind: "add", name: "beta" }]);
+  });
+});

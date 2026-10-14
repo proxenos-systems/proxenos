@@ -175,7 +175,9 @@ export function undoChange(
     case "remove":
       return toggle(draft, change.name, selects(saved, change.name, authorized), authorized);
     case "drop-unknown":
-      return draft === null ? draft : [...draft, change.name];
+      // A key-absent draft has no list to put the name back into: restore
+      // it as the explicit list of every authorized relay plus the name.
+      return draft === null ? [...authorized, change.name] : [...draft, change.name];
     case "add-unknown":
       return dropUnknown(draft, change.name);
     case "policy":

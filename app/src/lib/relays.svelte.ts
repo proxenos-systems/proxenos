@@ -218,16 +218,21 @@ export function noteReload(
   if (fresh) void loadSaved();
 }
 
+/** Bumped by every write that lands: a file read that started before it
+ * returns the older bytes and must not roll S back. */
+let writesLanded = 0;
+
 /** Re-read S. A failure marks S unavailable (kept for comparison only). */
 export async function loadSaved(): Promise<void> {
   const sessionId = relays.sessionId;
+  const writesBefore = writesLanded;
   try {
     const s = await fleetSelectionStatus();
-    if (relays.sessionId !== sessionId) return;
+    if (relays.sessionId !== sessionId || writesLanded !== writesBefore) return;
     relays.saved = s;
     relays.savedError = null;
   } catch (e) {
-    if (relays.sessionId !== sessionId) return;
+    if (relays.sessionId !== sessionId || writesLanded !== writesBefore) return;
     relays.savedError = errorText(e);
   }
 }
@@ -266,6 +271,9 @@ function noteSession(sessionId: string | null) {
   relays.savedError = null;
   relays.confirm = null;
   relays.launchAgent = null;
+  // An outcome belongs to the session it happened on; the app's own
+  // restart sets its outcome after the reconnect.
+  if (relays.busy !== "restart") relays.outcome = null;
   if (sessionId !== null) {
     launchAgentStatus()
       .then((s) => {
@@ -288,15 +296,19 @@ function setDraft(next: Selection) {
   if (v.saved === undefined || !saved || relays.sessionId === null) return;
   relays.outcome = null;
   if (sameSelection(next, v.saved)) {
+    // Nothing left to save: the conflict voided only this draft's review,
+    // and with the draft gone no control remains that could clear it.
     relays.draft = null;
+    relays.conflict = false;
     return;
   }
-  // An edit to an existing draft keeps the revision it was reviewed
-  // against; a new draft starts from the file on screen.
+  // An edit to an existing draft keeps the scope and revision it was
+  // reviewed against (only Reload and review re-scopes a draft); a new
+  // draft starts from the file on screen.
   relays.draft = {
     selection: next,
-    sessionId: relays.sessionId,
-    configPath: saved.config_path,
+    sessionId: relays.draft?.sessionId ?? relays.sessionId,
+    configPath: relays.draft?.configPath ?? saved.config_path,
     revision: relays.draft?.revision ?? saved.revision,
   };
 }
@@ -360,15 +372,23 @@ async function write(
   const sessionId = relays.sessionId;
   try {
     const next = await fleetSelectionSet(selection, reviewed);
-    // The write landed; a session that changed meanwhile re-reads its own S.
+    writesLanded += 1;
     if (relays.sessionId === sessionId) {
       relays.saved = next;
       relays.savedError = null;
+    } else {
+      // The session changed meanwhile: its own read may have started
+      // before these bytes landed (and is now dropped), so read again.
+      void loadSaved();
     }
     return true;
   } catch (e) {
     if (isAppError(e) && e.code === "conflict") {
-      relays.conflict = true;
+      // The flag voids the DRAFT's review (cleared by Reload and review or
+      // Discard). Undo saved changes has no draft and re-reads its baseline
+      // on every poll, so a conflict there is the outcome line alone; a
+      // flag here would lock the editor with no control to clear it.
+      if (relays.draft) relays.conflict = true;
       relays.outcome = {
         tone: "warn",
         text: "File changed — review the current selection before saving.",
@@ -423,6 +443,8 @@ function reviewKey(): string {
     (v.facts?.authorized ?? []).join(","),
     JSON.stringify(v.draft ?? null),
     relays.draft?.revision,
+    // A review lists S against R: an echo gone stale voids it.
+    relays.echoFresh,
   ].join("|");
 }
 
@@ -434,6 +456,12 @@ export async function requestRestart(action: "save-restart" | "restart"): Promis
   const v = relayView();
   if (!v.restartOffered || relays.busy !== null) return;
   if (action === "save-restart" && (!v.canWrite || v.draft === undefined)) return;
+  // The same gate as the Restart now button: its review lists S against R.
+  // Reached from Retry restart after the echo went stale, say so.
+  if (action === "restart" && !v.echoUsable) {
+    relays.outcome = { tone: "err", text: "Running selection unavailable.", retry: "observe" };
+    return;
+  }
   const changes = (action === "save-restart" ? v.draftChanges : v.savedChanges).map(changeLabel);
   // The review is built on what is on screen now; the sandbox read below
   // awaits while the table stays editable.
@@ -584,6 +612,28 @@ async function releaseClose() {
   }
 }
 
+/** How soon a failed close-guard call is retried. */
+const CLOSE_GUARD_RETRY_MS = 1000;
+
+/** What the app core's close guard was last told (null = unknown). */
+let lastArmed: boolean | null = null;
+
+/** Tell the app core whether a draft exists. The draft object changes on
+ * every edit; only a flip needs the IPC. A failed call forgets the cached
+ * state, so the next draft change tries again rather than leaving the
+ * window closable over a draft. */
+export function armCloseGuard(armed: boolean): void {
+  if (armed === lastArmed) return;
+  lastArmed = armed;
+  void closeGuardSet(armed).catch((e) => {
+    if (lastArmed === armed) lastArmed = null;
+    console.error("could not arm the relay close guard:", e);
+    // Retry without waiting for an edit: the failure may follow the last
+    // one, and the window must not stay closable over a draft.
+    setTimeout(() => armCloseGuard(relays.draft != null), CLOSE_GUARD_RETRY_MS);
+  });
+}
+
 let started = false;
 
 /** Install the shell-wide pieces once: a fresh read at every new session
@@ -602,18 +652,21 @@ export function initRelays(): void {
     });
     $effect(() => {
       const reminder = relayView().reminder;
-      if (reminder) ui.reminders.Fleet = reminder;
-      else delete ui.reminders.Fleet;
+      // relayView re-runs on every poll and returns a fresh object; write
+      // only a real change so the nav does not re-render each tick.
+      untrack(() => {
+        const shown = ui.reminders.Fleet;
+        if (reminder) {
+          if (shown?.fill !== reminder.fill || shown?.label !== reminder.label) {
+            ui.reminders.Fleet = reminder;
+          }
+        } else if (shown) {
+          delete ui.reminders.Fleet;
+        }
+      });
     });
-    let lastArmed: boolean | null = null;
     $effect(() => {
-      const armed = relays.draft != null;
-      // The draft object changes on every edit; only a flip needs the IPC.
-      if (armed === lastArmed) return;
-      lastArmed = armed;
-      void closeGuardSet(armed).catch((e) =>
-        console.error("could not arm the relay close guard:", e),
-      );
+      armCloseGuard(relays.draft != null);
     });
   });
   void listen(CLOSE_REQUESTED_EVENT, () => {
