@@ -60,8 +60,10 @@ const IDLE_POLL: Duration = Duration::from_millis(500);
 const OWNER_WAIT: Duration = Duration::from_millis(100);
 
 fn ownership() -> MutexGuard<'static, Ownership> {
-    // A panicking holder cannot leave the state half-updated (each critical
-    // section is one counter step or one map update), so poison is ignored.
+    // Every critical section leaves the state consistent (a counter step, a
+    // map update, or a spawn's decrement together with its claim), and a
+    // spawn that unwinds between its increment and that decrement is undone
+    // by its `InFlight` guard, so poison is ignored.
     OWNERSHIP.lock().unwrap_or_else(|p| p.into_inner())
 }
 
@@ -90,20 +92,35 @@ impl Drop for OwnedPid {
     }
 }
 
+/// A spawn in flight. Undoes its `spawning` step if the spawn unwinds (std's
+/// spawn has parent-side asserts); a spawn that returns disarms it and makes
+/// the decrement itself, together with the claim. Without it one unwind
+/// would leave the reaper deferring forever.
+struct InFlight;
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        ownership().spawning -= 1;
+        CHANGED.notify_all();
+    }
+}
+
 /// Spawn `cmd` with its pid registered before the reaper may collect it.
 /// The caller keeps the [`OwnedPid`] alive until its `Child::wait` returns.
 pub(crate) fn spawn_owned(cmd: &mut Command) -> io::Result<(Child, OwnedPid)> {
     ownership().spawning += 1;
+    let in_flight = InFlight;
     let spawned = cmd.spawn();
     #[cfg(test)]
     test_hooks::before_register();
     let mut state = ownership();
-    state.spawning -= 1;
     let result = spawned.map(|child| {
         let pid = child.id() as libc::pid_t;
         claim(&mut state.owned, pid);
         (child, OwnedPid(pid))
     });
+    state.spawning -= 1;
+    std::mem::forget(in_flight);
     drop(state);
     CHANGED.notify_all();
     result
@@ -163,14 +180,21 @@ fn reap_loop() {
 
 #[cfg(test)]
 pub(crate) mod test_hooks {
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     /// A pause between `spawn` and the pid's registration (the spawn still
     /// counted in flight): lets a test make an exec child exit before it is
     /// registered.
     pub(crate) static REGISTER_DELAY_MS: AtomicU64 = AtomicU64::new(0);
 
+    /// Makes the next registration unwind, as a std-internal panic in the
+    /// spawn would.
+    pub(crate) static PANIC_BEFORE_REGISTER: AtomicBool = AtomicBool::new(false);
+
     pub(super) fn before_register() {
+        if PANIC_BEFORE_REGISTER.swap(false, Ordering::SeqCst) {
+            panic!("test: a spawn unwinding before its registration");
+        }
         let ms = REGISTER_DELAY_MS.load(Ordering::SeqCst);
         if ms > 0 {
             std::thread::sleep(std::time::Duration::from_millis(ms));
@@ -344,6 +368,20 @@ mod tests {
         assert!(
             took < Duration::from_secs(1),
             "a stalled spawn held up another exec for {took:?}"
+        );
+    }
+
+    /// A spawn that unwinds after its increment must not leave the reaper
+    /// deferring forever.
+    #[test]
+    fn a_spawn_that_unwinds_leaves_no_spawn_in_flight() {
+        test_hooks::PANIC_BEFORE_REGISTER.store(true, Ordering::SeqCst);
+        let r = std::thread::spawn(|| spawn_owned(&mut Command::new("true")).map(|_| ())).join();
+        assert!(r.is_err(), "the spawn must have unwound");
+        assert_eq!(
+            ownership().spawning,
+            0,
+            "an unwound spawn left a spawn in flight"
         );
     }
 
