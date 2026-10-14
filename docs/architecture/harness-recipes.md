@@ -889,10 +889,10 @@ recorded run below):
   virtualized`); the app then edits the entrypoint, setup, `extra_env` and
   hosts. Do it in that order: a CLI re-register discards the app's edits, and
   every app save mints a new recipe id (`future/0142`). After any CLI change,
-  press **Refresh** in the app's Recipes pane before editing — the pane does
+  press **Refresh** in the app's Sandboxes pane before editing — the pane does
   not reload on its own, and a save from a stale form fails `not_found`.
-- **No agent brokering in the daily recipe.** `--agent-brokering` (CLI-only)
-  works — the run pushed nothing but authenticated to GitHub through a seat
+- **No agent brokering in the daily recipe.** Brokering (`--agent-brokering`
+  on the CLI, or the recipe editor's brokering checkbox in the app) works — the run pushed nothing but authenticated to GitHub through a seat
   grant — but anything in the guest may spend it, and Claude Code does so
   unprompted: right after `/login` it cloned its plugin marketplace over
   `git@github.com`, and the broker served two signatures with no operator
