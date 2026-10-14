@@ -578,7 +578,7 @@ fn build_linux(spec: &SandboxSpec, ctx: &BuildContext<'_>) -> Result<Linux, Sand
     let uid_map = single_id_mapping(0, ctx.host_uid, 1)?;
     let gid_map = single_id_mapping(0, ctx.host_gid, 1)?;
 
-    let resources = build_resources(&spec.limits)?;
+    let resources = build_resources(&spec.limits, super::host_has_cgroup_swap_accounting())?;
     let seccomp_profile = seccomp::default_profile()
         .map_err(|e| SandboxError::Backend(format!("seccomp profile build: {e}")))?;
     // Proxenos cgroup placement. Two driver paths, selected by whether
@@ -653,7 +653,10 @@ fn single_id_mapping(
         .map_err(|e| SandboxError::Backend(format!("id mapping: {e}")))
 }
 
-fn build_resources(limits: &ResourceLimits) -> Result<LinuxResources, SandboxError> {
+fn build_resources(
+    limits: &ResourceLimits,
+    swap_accounting: bool,
+) -> Result<LinuxResources, SandboxError> {
     use oci_spec::runtime::{LinuxCpuBuilder, LinuxMemoryBuilder, LinuxPidsBuilder};
 
     // future/0181: no swap past the memory limit, so the limit caps the
@@ -670,10 +673,15 @@ fn build_resources(limits: &ResourceLimits) -> Result<LinuxResources, SandboxErr
     // (measured on odin, 2026-10-13). A root host whose cgroups lack
     // `memory.swap.max` altogether (`cgroup.memory=noswap`) fails create on
     // the write.
+    // `swap_accounting` is the host probe (`host_has_cgroup_swap_accounting`):
+    // without it no cgroup has memory.swap.max, the write would fail the
+    // create, and the limit caps RAM only (warned at startup).
     let memory_bytes = limits.memory_bytes as i64;
-    let memory = LinuxMemoryBuilder::default()
-        .limit(memory_bytes)
-        .swap(memory_bytes.saturating_add(1))
+    let mut memory = LinuxMemoryBuilder::default().limit(memory_bytes);
+    if swap_accounting {
+        memory = memory.swap(memory_bytes.saturating_add(1));
+    }
+    let memory = memory
         .build()
         .map_err(|e| SandboxError::Backend(format!("memory limit: {e}")))?;
 
@@ -887,9 +895,48 @@ mod tests {
             .as_ref()
             .unwrap();
         assert_eq!(mem.limit(), Some(64 * 1024 * 1024));
-        // future/0181: one byte of swap over the limit, which the kernel
-        // rounds to zero pages (see `build_resources`).
-        assert_eq!(mem.swap(), Some(64 * 1024 * 1024 + 1));
+    }
+
+    /// future/0181: one byte of swap over the limit (which the kernel keeps
+    /// as zero pages) where the host accounts swap per cgroup, and no swap
+    /// setting at all where it does not (the write would fail the create).
+    #[test]
+    fn the_swap_ceiling_follows_the_hosts_swap_accounting() {
+        let limits = fixture_spec().limits;
+        let mem = |accounting| {
+            build_resources(&limits, accounting)
+                .unwrap()
+                .memory()
+                .unwrap()
+        };
+        assert_eq!(mem(true).swap(), Some(64 * 1024 * 1024 + 1));
+        assert_eq!(mem(true).limit(), Some(64 * 1024 * 1024));
+        assert_eq!(mem(false).swap(), None);
+        assert_eq!(mem(false).limit(), Some(64 * 1024 * 1024));
+    }
+
+    /// The probe over fake cgroup trees: present, absent, and no evidence.
+    #[test]
+    fn the_swap_accounting_probe_reads_a_memory_enabled_cgroup() {
+        let tree = |files: &[&str]| {
+            let root = tempfile::TempDir::new().unwrap();
+            std::fs::create_dir(root.path().join("init.scope")).unwrap();
+            let slice = root.path().join("user.slice");
+            std::fs::create_dir(&slice).unwrap();
+            for f in files {
+                std::fs::write(slice.join(f), "max\n").unwrap();
+            }
+            root
+        };
+        let present = tree(&["memory.max", "memory.swap.max"]);
+        assert!(super::super::cgroup_swap_accounting_in(present.path()));
+        let absent = tree(&["memory.max"]);
+        assert!(!super::super::cgroup_swap_accounting_in(absent.path()));
+        let no_evidence = tree(&["pids.max"]);
+        assert!(super::super::cgroup_swap_accounting_in(no_evidence.path()));
+        assert!(super::super::cgroup_swap_accounting_in(
+            std::path::Path::new("/nonexistent/cgroup")
+        ));
     }
 
     #[test]

@@ -3760,6 +3760,23 @@ async fn live_guest_init_reaps_drops_caps_and_bounds_exec_pids() {
         "want memory.max = MemTotal - reserve, got {mem_out:?}; stderr {}",
         err(&mem)
     );
+    // Enforced, not advisory, on this tier: a capless, landlocked exec can
+    // neither raise the limit nor move itself out of the cgroup.
+    let lift = exec_sh(
+        &fx,
+        sandbox.id,
+        "echo 99999 > /sys/fs/cgroup/proxenos-exec/pids.max 2>/dev/null; echo raise=$?; \
+         echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null; echo leave=$?; \
+         cat /sys/fs/cgroup/proxenos-exec/pids.max",
+    )
+    .await;
+    let lift_out = out(&lift);
+    assert!(
+        !lift_out.contains("raise=0\n")
+            && !lift_out.contains("leave=0\n")
+            && lift_out.trim_end().ends_with(&PIDS_MAX.to_string()),
+        "an exec must not lift its own limits: {lift_out:?}"
+    );
     let bomb = exec_sh(
         &fx,
         sandbox.id,

@@ -61,6 +61,15 @@ joins it in `pre_exec`. The ceiling does not wait for the token (operator,
 2026-10-13): a recipe without `pids_max` still cannot freeze its guest. PID 1
 stays outside, so a new exec still starts while a runaway holds the limit.
 
+Per tier: on Firecracker the limits are enforced, since an exec holds no
+capability (future/0182) and the in-guest landlock leaves `/sys` read-only, so
+it can neither raise them nor leave the cgroup (the live arm checks both). On
+macOS they are ADVISORY: an exec is guest root with every capability and no
+landlock or seccomp, so it can rewrite `pids.max` or `memory.max` or leave the
+cgroup. That is future/0011's deferred in-guest posture, which covers it; a
+runaway that does not go looking for the cgroup is still stopped, which is
+the case measured below.
+
 Measured before enforcing (operator, 2026-10-13). Peak tasks of a tokio
 1.53.2 build + nextest: 64 (FC, 2 vCPU), 111 (AVF, 2 vCPU), 580 (16 vCPU,
 both), 1,242 (a container, which sees every host core) and 1,248 on odin's 32

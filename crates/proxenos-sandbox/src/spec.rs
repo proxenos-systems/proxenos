@@ -58,7 +58,9 @@ pub struct ResourceLimits {
     /// Maximum number of tasks (kernel `pids.max`, which counts threads).
     /// The container tier applies it to the sandbox's cgroup; the
     /// Firecracker and macOS VM guests apply it to a cgroup around every
-    /// exec (future/0195), and the Windows guest does not yet. `None` means
+    /// exec (future/0195; advisory on macOS, where an exec is guest root
+    /// with every capability, future/0011), and the Windows guest does not
+    /// yet. `None` means
     /// no limit of our own (the parent cgroup's, or none in a VM guest).
     pub pids_max: Option<u32>,
     /// Wall-clock kill time. After this elapses since create, the

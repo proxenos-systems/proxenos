@@ -578,10 +578,19 @@ fn apply_env_from_cmdline() -> Result<(), String> {
 
 /// The cgroup every exec child joins on the Firecracker and macOS guests
 /// (future/0195): a memory ceiling, and `pids.max = n` when the backend
-/// passed `proxenos.pids_max=<n>`, over the execs and everything they fork. PID 1 and its own threads stay outside it, so a
-/// process tree that holds the limit cannot stop the next exec from being
-/// spawned (a fork is refused at the limit, a migration into the cgroup is
-/// not), which the container tier, where init shares the cgroup, cannot say.
+/// passed `proxenos.pids_max=<n>`, over the execs and everything they fork.
+/// PID 1 and its own threads stay outside it, so a process tree that holds
+/// the limit cannot stop the next exec from being spawned (a fork is refused
+/// at the limit, a migration into the cgroup is not), which the container
+/// tier, where init shares the cgroup, cannot say.
+///
+/// Enforced on Firecracker only. There an exec has no capability (future/0182)
+/// and the in-guest landlock leaves `/sys` read-only, so it can neither raise
+/// the limits nor move itself out. On macOS the cgroup is ADVISORY: an exec
+/// is guest root with every capability and no landlock or seccomp (the
+/// deferred in-guest posture of future/0011), so it can rewrite `pids.max` or
+/// `memory.max` or leave the cgroup. It still stops a runaway that does not
+/// go looking for it, which is the case it was measured against.
 const EXEC_CGROUP: &str = "/sys/fs/cgroup/proxenos-exec";
 
 /// What the exec cgroup's `memory.max` leaves the rest of the guest: the
@@ -681,16 +690,27 @@ fn setup_exec_cgroup(pids_max: Option<u32>) -> Result<std::fs::File, String> {
         }
         None => None,
     };
-    if pids.is_none() && !has("memory") {
+    // Without the memory controller a pids limit still stands (and the other
+    // way round), so a missing one is a console line, not a failure.
+    let memory = has("memory");
+    if !memory {
+        eprintln!(
+            "proxenos-agent-entrypoint: exec memory ceiling NOT applied: the guest kernel has \
+             no memory controller"
+        );
+    }
+    let enable: Vec<&str> = [(pids.is_some(), "+pids"), (memory, "+memory")]
+        .into_iter()
+        .filter_map(|(on, c)| on.then_some(c))
+        .collect();
+    if enable.is_empty() {
         return Err(format!(
             "nothing to apply (cgroup.controllers: {:?})",
             controllers.trim()
         ));
     }
-    if pids.is_some() {
-        std::fs::write(root.join("cgroup.subtree_control"), "+pids")
-            .map_err(|e| format!("enable +pids: {e}"))?;
-    }
+    std::fs::write(root.join("cgroup.subtree_control"), enable.join(" "))
+        .map_err(|e| format!("enable {}: {e}", enable.join(" ")))?;
     match std::fs::create_dir(EXEC_CGROUP) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -701,9 +721,7 @@ fn setup_exec_cgroup(pids_max: Option<u32>) -> Result<std::fs::File, String> {
         std::fs::write(cg.join("pids.max"), max.to_string())
             .map_err(|e| format!("write pids.max = {max}: {e}"))?;
     }
-    // Without the memory controller a pids limit still stands, so its
-    // absence is a console line, not a failure.
-    if let Err(e) = cap_exec_memory(root, &controllers, cg) {
+    if memory && let Err(e) = cap_exec_memory(cg) {
         eprintln!("proxenos-agent-entrypoint: exec memory ceiling NOT applied: {e}");
     }
     // std opens O_CLOEXEC: no exec inherits a writable cgroup descriptor.
@@ -713,14 +731,7 @@ fn setup_exec_cgroup(pids_max: Option<u32>) -> Result<std::fs::File, String> {
         .map_err(|e| format!("open cgroup.procs: {e}"))
 }
 
-fn cap_exec_memory(
-    root: &std::path::Path,
-    controllers: &str,
-    cg: &std::path::Path,
-) -> Result<(), String> {
-    if !controllers.split_whitespace().any(|c| c == "memory") {
-        return Err("the guest kernel has no memory controller".into());
-    }
+fn cap_exec_memory(cg: &std::path::Path) -> Result<(), String> {
     let meminfo =
         std::fs::read_to_string("/proc/meminfo").map_err(|e| format!("read /proc/meminfo: {e}"))?;
     let total_kib: u64 = meminfo
@@ -729,8 +740,6 @@ fn cap_exec_memory(
         .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
         .ok_or("no MemTotal in /proc/meminfo")?;
     let ceiling = exec_memory_ceiling(total_kib.saturating_mul(1024));
-    std::fs::write(root.join("cgroup.subtree_control"), "+memory")
-        .map_err(|e| format!("enable +memory: {e}"))?;
     std::fs::write(cg.join("memory.max"), ceiling.to_string())
         .map_err(|e| format!("write memory.max = {ceiling}: {e}"))
 }

@@ -16,9 +16,10 @@
 //! before it collects (`waitid(.., WNOWAIT)` leaves the zombie in place) and
 //! collects only pids no exec path owns. A child that exits before
 //! [`spawn_owned`] has registered it looks exactly like an orphan, so the
-//! reaper also defers while any spawn is in flight; the spawn itself runs
-//! without the lock, so one exec stuck before `execve` (a stalled share, a
-//! slow page-in) holds up no other exec, only the reaper's next collect.
+//! reaper also defers while any spawn is in flight, warning after
+//! `STALL_WARN_AFTER`; the spawn itself runs without the lock, so one exec
+//! stuck before `execve` (a stalled share, a slow page-in) holds up no other
+//! exec, only the collection of adopted orphans until it returns.
 //! Claims are counted per pid: an owner releases its claim only after its
 //! `wait` has freed the pid, so a recycled pid can be claimed again before
 //! the old claim goes, and the newer claim must survive the older release.
@@ -36,13 +37,23 @@ struct Ownership {
     /// Claims per pid an exec path has spawned and not yet released: their
     /// status belongs to that path's `Child::wait`.
     owned: BTreeMap<libc::pid_t, u32>,
-    /// Spawns in flight: forked or forking, pid not yet registered.
-    spawning: u32,
+    /// Spawns in flight (forked or forking, pid not yet registered), by a
+    /// per-spawn id, with when each began.
+    in_flight: BTreeMap<u64, std::time::Instant>,
+    next_spawn: u64,
+}
+
+impl Ownership {
+    /// How long the oldest spawn in flight has been in flight, if any.
+    fn oldest_spawn_age(&self) -> Option<Duration> {
+        self.in_flight.values().map(|began| began.elapsed()).max()
+    }
 }
 
 static OWNERSHIP: Mutex<Ownership> = Mutex::new(Ownership {
     owned: BTreeMap::new(),
-    spawning: 0,
+    in_flight: BTreeMap::new(),
+    next_spawn: 0,
 });
 
 /// Signalled whenever a claim is released or a spawn finishes registering,
@@ -58,6 +69,19 @@ const IDLE_POLL: Duration = Duration::from_millis(500);
 /// again. A release or a registration normally comes first; the bound only
 /// keeps a missed notify from stalling the loop.
 const OWNER_WAIT: Duration = Duration::from_millis(100);
+
+/// How long a spawn may be in flight, with an adopted orphan waiting behind
+/// it, before the reaper says so: the WARN's threshold, not a correctness
+/// bound. The reaper never collects while a spawn is in flight, so an exec's
+/// status and exit frame are never taken; the cost is that a spawn stuck
+/// before `execve` (std's spawn waits on its CLOEXEC pipe, and the child's
+/// `chdir` and `pre_exec` run first, so a stalled share in `current_dir` can
+/// park it indefinitely) holds adopted orphans uncollected until it returns.
+/// That sandbox's exec is already broken; the WARN makes the stall visible.
+#[cfg(not(test))]
+const STALL_WARN_AFTER: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const STALL_WARN_AFTER: Duration = Duration::from_secs(1);
 
 fn ownership() -> MutexGuard<'static, Ownership> {
     // Every critical section leaves the state consistent (a counter step, a
@@ -92,15 +116,15 @@ impl Drop for OwnedPid {
     }
 }
 
-/// A spawn in flight. Undoes its `spawning` step if the spawn unwinds (std's
+/// A spawn in flight. Drops its record if the spawn unwinds (std's
 /// spawn has parent-side asserts); a spawn that returns disarms it and makes
 /// the decrement itself, together with the claim. Without it one unwind
 /// would leave the reaper deferring forever.
-struct InFlight;
+struct InFlight(u64);
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        ownership().spawning -= 1;
+        ownership().in_flight.remove(&self.0);
         CHANGED.notify_all();
     }
 }
@@ -108,8 +132,13 @@ impl Drop for InFlight {
 /// Spawn `cmd` with its pid registered before the reaper may collect it.
 /// The caller keeps the [`OwnedPid`] alive until its `Child::wait` returns.
 pub(crate) fn spawn_owned(cmd: &mut Command) -> io::Result<(Child, OwnedPid)> {
-    ownership().spawning += 1;
-    let in_flight = InFlight;
+    let in_flight = {
+        let mut state = ownership();
+        let id = state.next_spawn;
+        state.next_spawn += 1;
+        state.in_flight.insert(id, std::time::Instant::now());
+        InFlight(id)
+    };
     let spawned = cmd.spawn();
     #[cfg(test)]
     test_hooks::before_register();
@@ -119,7 +148,7 @@ pub(crate) fn spawn_owned(cmd: &mut Command) -> io::Result<(Child, OwnedPid)> {
         claim(&mut state.owned, pid);
         (child, OwnedPid(pid))
     });
-    state.spawning -= 1;
+    state.in_flight.remove(&in_flight.0);
     std::mem::forget(in_flight);
     drop(state);
     CHANGED.notify_all();
@@ -141,6 +170,8 @@ pub(crate) fn start() {
 }
 
 fn reap_loop() {
+    // Whether the current stall is logged; reset once no spawn is in flight.
+    let mut warned = false;
     loop {
         // SAFETY: an all-zero siginfo_t is a valid out-parameter.
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -162,17 +193,36 @@ fn reap_loop() {
             continue;
         }
         let state = ownership();
-        if state.owned.contains_key(&pid) || state.spawning > 0 {
+        if state.owned.contains_key(&pid) {
             let _ = CHANGED.wait_timeout(state, OWNER_WAIT);
             continue;
         }
+        match state.oldest_spawn_age() {
+            None => warned = false,
+            Some(age) => {
+                // This zombie may be a spawn's child that exited before its
+                // registration: never collect it while a spawn is in flight.
+                if age >= STALL_WARN_AFTER && !warned {
+                    eprintln!(
+                        "proxenos-agent-entrypoint: a spawn has been in flight for {}s; \
+                         adopted orphans wait until it returns",
+                        age.as_secs()
+                    );
+                    #[cfg(test)]
+                    test_hooks::STALL_WARNINGS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    warned = true;
+                }
+                let _ = CHANGED.wait_timeout(state, OWNER_WAIT);
+                continue;
+            }
+        }
         // SAFETY: waitpid on one pid with a null status pointer. The pid is
         // a zombie no exec path owns and no spawn is in flight, and a
-        // zombie's pid cannot be reused until it is collected, so this
-        // collects exactly the process seen. Held under the lock so the
-        // decision and the collect are one step against spawns. A 0 or
-        // ECHILD result (std collected a child whose exec failed, inside
-        // `spawn`) is harmless.
+        // zombie's pid cannot be reused
+        // until it is collected, so this collects exactly the process seen.
+        // Held under the lock so the decision and the collect are one step
+        // against spawns. A 0 or ECHILD result (std collected a child whose
+        // exec failed, inside `spawn`) is harmless.
         unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
         drop(state);
     }
@@ -186,6 +236,9 @@ pub(crate) mod test_hooks {
     /// counted in flight): lets a test make an exec child exit before it is
     /// registered.
     pub(crate) static REGISTER_DELAY_MS: AtomicU64 = AtomicU64::new(0);
+
+    /// How many stall WARNs the reaper has logged.
+    pub(crate) static STALL_WARNINGS: AtomicU64 = AtomicU64::new(0);
 
     /// Makes the next registration unwind, as a std-internal panic in the
     /// spawn would.
@@ -378,10 +431,151 @@ mod tests {
         test_hooks::PANIC_BEFORE_REGISTER.store(true, Ordering::SeqCst);
         let r = std::thread::spawn(|| spawn_owned(&mut Command::new("true")).map(|_| ())).join();
         assert!(r.is_err(), "the spawn must have unwound");
-        assert_eq!(
-            ownership().spawning,
-            0,
+        assert!(
+            ownership().in_flight.is_empty(),
             "an unwound spawn left a spawn in flight"
+        );
+    }
+
+    /// A spawn stuck before `execve` holds adopted orphans uncollected until
+    /// it returns, never collecting early (an exec's status and frame are
+    /// never taken), and the stall is logged once past the threshold (1 s in
+    /// tests; the stuck spawn here takes 4 s).
+    #[test]
+    fn a_stuck_spawn_holds_orphans_until_it_returns_and_warns_once() {
+        become_subreaper();
+        start();
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 0.6 </dev/null >/dev/null 2>&1 & echo $!"])
+            .stdout(Stdio::piped());
+        let (mut child, claim) = spawn_owned(&mut cmd).expect("spawn sh");
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        assert!(child.wait().expect("wait sh").success());
+        drop(claim);
+        let orphan: libc::pid_t = out.trim().parse().expect("the orphan's pid");
+        let stuck = std::thread::spawn(|| {
+            let mut cmd = Command::new("true");
+            // SAFETY (pre_exec): one async-signal-safe sleep(3) in the child.
+            unsafe {
+                use std::os::unix::process::CommandExt;
+                cmd.pre_exec(|| {
+                    libc::sleep(4);
+                    Ok(())
+                });
+            }
+            let (mut child, claim) = spawn_owned(&mut cmd).expect("spawn the stuck exec");
+            let _ = child.wait();
+            drop(claim);
+        });
+        // Well past the orphan's exit and the warning threshold, still stuck.
+        std::thread::sleep(Duration::from_millis(2500));
+        let during = proc_state(orphan);
+        let warnings = test_hooks::STALL_WARNINGS.load(Ordering::SeqCst);
+        stuck.join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while proc_state(orphan).is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            during,
+            Some('Z'),
+            "nothing is collected while a spawn is in flight"
+        );
+        assert_eq!(warnings, 1, "one WARN for the stall");
+        assert_eq!(
+            proc_state(orphan),
+            None,
+            "collected once the spawn returned"
+        );
+    }
+
+    /// Two ordinary pre-registration races further apart than the warning
+    /// threshold, nothing stuck: both statuses survive.
+    #[test]
+    fn races_further_apart_than_the_bound_keep_each_status() {
+        start();
+        let parked = park_the_reaper();
+        for (i, code) in [(0, 7), (1, 9)] {
+            if i == 1 {
+                std::thread::sleep(STALL_WARN_AFTER + Duration::from_millis(500));
+            }
+            test_hooks::REGISTER_DELAY_MS.store(300, Ordering::SeqCst);
+            let (mut child, claim) =
+                spawn_owned(Command::new("sh").args(["-c", &format!("exit {code}")]))
+                    .expect("spawn sh");
+            test_hooks::REGISTER_DELAY_MS.store(0, Ordering::SeqCst);
+            let status = child
+                .wait()
+                .expect("the exec path's wait must not see ECHILD");
+            drop(claim);
+            assert_eq!(status.code(), Some(code));
+        }
+        unpark(parked);
+    }
+
+    /// A healthy exec racing its registration while another spawn is stuck
+    /// past the warning threshold, with an orphan waiting, keeps its status.
+    #[test]
+    fn a_healthy_race_during_a_stall_keeps_its_status() {
+        become_subreaper();
+        start();
+        let parked = park_the_reaper();
+        // An orphan that exits early in the stall, as orphans do: the
+        // reaper must still not take the healthy exec's status later on.
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 0.6 </dev/null >/dev/null 2>&1 & echo $!"])
+            .stdout(Stdio::piped());
+        let (mut child, claim) = spawn_owned(&mut cmd).expect("spawn sh");
+        let mut out = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut out)
+            .unwrap();
+        assert!(child.wait().expect("wait sh").success());
+        drop(claim);
+        let orphan: libc::pid_t = out.trim().parse().expect("the orphan's pid");
+        let stuck = std::thread::spawn(|| {
+            let mut cmd = Command::new("true");
+            // SAFETY (pre_exec): one async-signal-safe sleep(3) in the child.
+            unsafe {
+                use std::os::unix::process::CommandExt;
+                cmd.pre_exec(|| {
+                    libc::sleep(4);
+                    Ok(())
+                });
+            }
+            let (mut child, claim) = spawn_owned(&mut cmd).expect("spawn the stuck exec");
+            let _ = child.wait();
+            drop(claim);
+        });
+        std::thread::sleep(STALL_WARN_AFTER + Duration::from_millis(500));
+        test_hooks::REGISTER_DELAY_MS.store(300, Ordering::SeqCst);
+        let (mut child, claim) =
+            spawn_owned(Command::new("sh").args(["-c", "exit 7"])).expect("spawn sh");
+        test_hooks::REGISTER_DELAY_MS.store(0, Ordering::SeqCst);
+        let status = child
+            .wait()
+            .expect("a healthy exec's wait must not see ECHILD during a stall");
+        drop(claim);
+        stuck.join().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while proc_state(orphan).is_some() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        unpark(parked);
+        assert_eq!(status.code(), Some(7));
+        assert_eq!(
+            proc_state(orphan),
+            None,
+            "the stall's orphan was collected after it"
         );
     }
 

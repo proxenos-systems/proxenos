@@ -209,6 +209,54 @@ pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Whether this host's cgroup v2 accounts swap per cgroup, probed once.
+/// The sandbox cgroups' swap ceiling (future/0181) is written only when it
+/// does: on a kernel booted with `swapaccount=0` or `cgroup.memory=noswap`,
+/// or built without swap, no cgroup has `memory.swap.max`, and libcgroups'
+/// write of it fails the whole container create or VMM placement (it opens
+/// the file without creating it). There a memory limit caps RAM only, which
+/// [`warn_once_if_no_cgroup_swap_accounting`] says at startup.
+#[cfg(target_os = "linux")]
+pub(crate) fn host_has_cgroup_swap_accounting() -> bool {
+    static PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PROBE.get_or_init(|| cgroup_swap_accounting_in(std::path::Path::new("/sys/fs/cgroup")))
+}
+
+/// The probe over a cgroup v2 root: a first-level cgroup with the memory
+/// controller enabled has `memory.max`, and `memory.swap.max` beside it iff
+/// the kernel accounts swap per cgroup. With no such cgroup there is no
+/// evidence either way, and the answer is `true`: today's behaviour.
+#[cfg(target_os = "linux")]
+pub(crate) fn cgroup_swap_accounting_in(root: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return true;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if dir.join("memory.max").exists() {
+            return dir.join("memory.swap.max").exists();
+        }
+    }
+    true
+}
+
+/// One WARN per process when this host has no per-cgroup swap accounting
+/// (both Linux backends call it at construction).
+#[cfg(target_os = "linux")]
+pub(crate) fn warn_once_if_no_cgroup_swap_accounting() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    if !host_has_cgroup_swap_accounting() {
+        WARNED.call_once(|| {
+            tracing::warn!(
+                "this host has no per-cgroup swap accounting (memory.swap.max is absent: \
+                 swapaccount=0, cgroup.memory=noswap or a kernel without swap); sandbox memory \
+                 limits cap RAM only, and a sandbox can use host swap past its limit \
+                 (future/0181)"
+            );
+        });
+    }
+}
+
 /// Daemon-side budget on a guest kernel command line, in bytes — the R24
 /// bound on attacker-influenced GROWTH, set when a line could carry
 /// unvalidated literals.

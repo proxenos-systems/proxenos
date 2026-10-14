@@ -327,6 +327,7 @@ impl NativeLinuxBackend {
     /// [`crate::base_image::unpack_if_needed`] returned for the same
     /// state dir; the daemon's main path computes both.
     pub fn new(deps: NativeLinuxBackendDeps) -> Self {
+        super::warn_once_if_no_cgroup_swap_accounting();
         Self {
             state_dir: deps.state_dir,
             rootfs_path: deps.rootfs_path,

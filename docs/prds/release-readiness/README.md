@@ -1340,12 +1340,15 @@ with a per-item line here: what shipped, the deviation, and the pinning test
 
 - **0192 (T7b, 2026-10-13):** PID 1 reaps adopted orphans on the container,
   Firecracker and AVF tiers: a reaper thread looks with `waitid(WNOWAIT)` and
-  collects only pids no exec path owns, the spawn holding the ownership lock
-  across fork and registration. Deviation: none. Pinned by
+  collects only pids no exec path owns; the spawn runs unlocked and counted in
+  flight (the reaper never collects while one is in flight, and WARNs once
+  after 10 s of it), and claims count per pid. Deviation: a spawn stuck before
+  `execve` holds adopted orphans until it returns.
+  Pinned by
   `an_exec_childs_status_survives_when_it_exits_before_registration` (fails
-  3/3 with ECHILD with the registration moved out of the lock) and the
-  per-tier live orphan probes (fail with the collect removed: "PRESENT Z"),
-  spliced on odin and thor.
+  with ECHILD when the reaper ignores in-flight spawns) and the per-tier live
+  orphan probes (fail with the collect removed: "PRESENT Z"), spliced on odin
+  and thor.
 
 - **0182 (T7b, 2026-10-13):** the Firecracker guest's PID 1 drops every
   capability, bounding and ambient sets included, before serving; gated on

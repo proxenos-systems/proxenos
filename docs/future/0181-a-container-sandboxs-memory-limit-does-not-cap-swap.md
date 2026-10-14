@@ -2,19 +2,13 @@
 
 > **Status:** Resolved
 > **Kind:** hardening
-> **Blocking:** **Track linux-parity (T7)** of the release-readiness PRD
-> (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The container
-> tier sets `memory.max` from the spec's memory limit
-> (`oci_spec::build_resources`) and nothing else: the OCI spec carries no
-> `memory.swap`, so the sandbox's cgroup keeps the default `memory.swap.max`
-> (`max`). On a host with swap, a sandbox can push its anonymous and tmpfs pages
-> out past its memory limit, onto host swap that every other sandbox and the
-> host share; the limit bounds the sandbox's RAM, not its total memory. The
-> Firecracker tier already pins the VMM's slice at `memory.swap.max=0`. #459's
-> review (lens 1) found it beside the container `/tmp` tmpfs: tmpfs pages are
-> charged to the cgroup and survive an OOM kill until destroy, and #459 caps
-> `/tmp` at half the limit, but the swap half is older and was left out of that
-> PR.
+> **Blocking:** Nothing: resolved in release-readiness T7b (track linux-parity,
+> T7). Where the host accounts swap per cgroup, a container sandbox's cgroup
+> and the Firecracker VMM's both read `memory.swap.max` 0, so a sandbox's
+> memory limit is its whole memory (elsewhere RAM only, warned at startup). As
+> filed (2026-10-06), the container tier set `memory.max` only, so a sandbox
+> could spill past its limit onto host swap; the note's claim that the
+> Firecracker slice already pinned swap was true only of a test.
 > **Trigger:** a seat that runs sandboxes on a host with swap configured, the
 > next change to `build_resources`, or a measured case of a sandbox swapping.
 > **Related:** `crates/proxenos-sandbox/src/backend/oci_spec.rs`
@@ -22,9 +16,10 @@
 > `crates/proxenos-sandbox/src/backend/fc_cgroup.rs` (the slice's
 > `memory.swap.max`), `.claude/hermes-daily/review-459-linux-findings.md`
 > (lens 1, LOW).
-> **Resolved:** release-readiness/T7b (2026-10-13) — `memory.swap.max` reads 0 on container
-> sandboxes and on the Firecracker VMM's cgroup; OCI `swap = limit + 1`, because libcgroups
-> ignores `swap == limit`. See the close at the end.
+> **Resolved:** release-readiness/T7b (2026-10-13) — where the host accounts swap per cgroup,
+> `memory.swap.max` reads 0 on container sandboxes and on the Firecracker VMM's cgroup (elsewhere
+> RAM only, warned at startup); OCI `swap = limit + 1`, because libcgroups ignores
+> `swap == limit`. See the close at the end.
 
 ## What the fix looks like
 
@@ -55,12 +50,27 @@ This note's "the Firecracker tier already pins the VMM's slice at
 `fc_cgroup::place_vmm_with_add_task` now sets `swap = ceiling + 1` beside the
 memory ceiling.
 
+Hosts without per-cgroup swap accounting (#625's review, a MAJOR, ruled
+option (a) by the operator): on a kernel booted with `swapaccount=0` or
+`cgroup.memory=noswap`, or built without swap, no cgroup has
+`memory.swap.max`, and libcgroups opens it without creating it
+(`libcgroups-0.6.0/src/common.rs:229-233`), so the unconditional setting would
+have failed every root-mode container create and FC placement (both use the
+cgroupfs driver). proxd now probes once (`host_has_cgroup_swap_accounting`: a
+memory-enabled first-level cgroup with `memory.swap.max`; no evidence means
+yes) and sets the swap ceiling only where it exists. On such a host this
+note's claim cannot hold: the kernel accounts no swap per cgroup, so a
+sandbox's memory limit caps RAM only, and proxd says so in one WARN at startup.
+Whether systemd (the rootless driver) tolerates a `MemorySwapMax` it cannot
+write there is assumed, not verified; the probe skips it there too.
+
 Framing (operator, 2026-10-13): defense in depth, so the untrusted sandbox
 writes nothing outside itself, its memory included; not secrecy from the host
 operator. The trade-off between an OOM at the limit and a slow spill into
 swap is tracked in future/0177 ("Swap").
 
-Pinned by the `build_spec` unit assertion and the live arms (the container's
+Pinned by the unit tests `the_swap_ceiling_follows_the_hosts_swap_accounting` and
+`the_swap_accounting_probe_reads_a_memory_enabled_cgroup`, and the live arms (the container's
 and the FC VMM's `memory.swap.max` read 0, rootless on odin); each proved to
 discriminate by splicing its line out (reads `max`). The rootless-delegation
 check this note asked for: the user-owned scope accepts it, and the FC arm

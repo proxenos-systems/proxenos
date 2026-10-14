@@ -713,7 +713,7 @@ mod tests {
 
     /// The AVF line is byte-for-byte the one a live guest booted with: the
     /// `/proc/cmdline` of the seeded `claude-code` recipe on thor
-    /// (2026-10-13, 1,251 bytes with future/0195's `proxenos.pids_max=4096`,
+    /// (2026-10-13, 1,250 bytes with future/0195's `proxenos.pids_max=4096`,
     /// printed by
     /// `live_macos_recipe_launch_seeded_claude_code_install`), with its random
     /// sandbox id and nonce swapped for the placeholders and the launch's

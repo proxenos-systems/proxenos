@@ -397,11 +397,14 @@ pub(super) fn place_vmm_with_add_task(
         // byte over the ceiling, as on the container tier
         // (`oci_spec::build_resources`, future/0181): libcgroups ignores
         // `swap == limit`, and the kernel rounds the one byte to zero pages.
-        let memory = oci_spec::runtime::LinuxMemoryBuilder::default()
-            .limit(ceiling)
-            .swap(ceiling.saturating_add(1))
-            .build()
-            .map_err(|e| format!("memory limit: {e}"))?;
+        // Only where the host accounts swap per cgroup (see
+        // `host_has_cgroup_swap_accounting`): elsewhere the write would fail
+        // placement and roll the VMM back, and the ceiling caps RAM only.
+        let mut memory = oci_spec::runtime::LinuxMemoryBuilder::default().limit(ceiling);
+        if super::host_has_cgroup_swap_accounting() {
+            memory = memory.swap(ceiling.saturating_add(1));
+        }
+        let memory = memory.build().map_err(|e| format!("memory limit: {e}"))?;
         let resources = oci_spec::runtime::LinuxResourcesBuilder::default()
             .memory(memory)
             .build()
