@@ -77,7 +77,10 @@ untouched — a grant carrying `mitm_enabled = true` is valid but inert.
 ## The deferred design (sketch for the v1.x implementor)
 
 - **Deps** (all `deny.toml`-allow-listed today — MIT/Apache-2.0/ISC): `rustls` 0.23,
-  `tokio-rustls` 0.26, `rcgen` 0.13, `rustls-pemfile` 2. `ring` (rustls' crypto provider) is
+  `tokio-rustls` 0.26, `rcgen` 0.14 (what `Cargo.lock` resolves, as of 2026-10-13),
+  and PEM parsing (`rustls-pemfile` 2, first sketched here, is not in `Cargo.lock`;
+  `rustls-pki-types`' `PemObject`, which is, may serve instead: check before adding
+  either). `ring` (rustls' crypto provider) is
   ISC and listed, but run `cargo deny check licenses` — if its BoringSSL/OpenSSL-derived
   components trip the check, add a `[[licenses.clarify]]` entry. All are pure-safe-Rust
   consumers (no new `unsafe`); the proxy already lives in `proxenos-sandbox` (unsafe-allowed).

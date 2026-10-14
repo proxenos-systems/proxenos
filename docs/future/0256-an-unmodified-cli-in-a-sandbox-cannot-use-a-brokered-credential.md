@@ -6,11 +6,15 @@
 > key, a package-registry token) reaches a sandbox today only by an operator
 > typing it into the guest (future/0145), where it sits in plaintext in the
 > harness folder. The operator's direction of 2026-10-13: the guest holds no
-> tool credential at all, and the daemon attaches it on the way out. Door 2
-> below is a normative change to the egress invariant and does not start
-> without a plan and a ruling.
-> **Trigger:** future/0145's trigger firing (a sandbox that opens its own PRs,
-> a Hermes gateway), or a plan session for the tool-credential track.
+> tool credential at all, and the daemon attaches it on the way out. Both
+> doors change the egress invariant: door 1 (a credentialed reverse proxy)
+> needs its own entry in that invariant's named exceptions, and door 2
+> (selective TLS termination on egress) reverses its "MITM refused" rule.
+> Neither starts without a plan and a ruling.
+> **Trigger:** future/0145's trigger firing ("the dev-sandbox runbook needing
+> `gh` (PR work from a sandbox), or a Hermes deployment wanting its
+> gateway"; this note answers only the HTTP-API half, `gh` included), or a
+> plan session for the tool-credential track.
 > **Related:** [future/0145](0145-a-brokered-recipe-cannot-carry-a-tool-credential.md)
 > (the problem this answers),
 > [future/0013](0013-mitm-deep-audit-mode.md) (the TLS-termination engine
@@ -26,7 +30,8 @@
 
 A brokered tool credential should work the way the inference key and the SSH
 agent already do: proxd performs the authenticated operation, and the guest
-never holds the secret. The subscription OAuth mount stays as it is, because
+never holds the secret (within the limit on credential-issuing endpoints
+below). The subscription OAuth mount stays as it is, because
 brokering a subscription token is against the provider's terms, and it is out
 of scope here.
 
@@ -66,8 +71,29 @@ Properties a plan carries over:
   installation token limited to named repositories and permissions; a cloud
   session with a session policy) from the root credential it holds. That is
   the SSH agent's pattern: proxd holds the key, and the guest gets operations.
+- **No redirect is followed with a credential attached.** The attach point's
+  upstream client follows no redirect: a 3xx goes back to the guest as it
+  came, and the guest's re-request to a host with no binding passes through
+  with no credential. Under door 1, a `Location` naming the bound host itself
+  is a direct upstream URL the guest can reach only through egress, holding
+  the placeholder, so that re-request fails; whether door 1 rewrites such a
+  `Location` to its own base URL is an open question. The precedent is the
+  probe clients' rule that no probe client follows a redirect (CLAUDE.md
+  §Backends, pools & recipes).
+- **Responses return to the guest unfiltered** (bodies and headers, a
+  redirect's `Location` included), so the custody claim holds only while no
+  allowed rule reaches an endpoint that returns a credential. A rule
+  allowing an installation-token endpoint, `npm token create`'s endpoint, a
+  cloud STS call, or a broad `/**` on a host that has such an endpoint hands
+  the guest a real bearer credential that works outside the sandbox.
+  Proposed default, an open ruling below: minting stays daemon-only (the
+  attach point's own per-sandbox down-scoped minting is its one caller), and
+  binding validation refuses a rule that covers a known credential-issuing
+  endpoint. A broad rule on a host whose issuing endpoint
+  is not on that list remains a residual risk.
 - **Audit** records method, host, path template and status, attributed to the
-  listener. No bodies and no query strings.
+  listener. No bodies and no query strings; a credential carried in the path
+  is redacted from the template (an open ruling below).
 - **Mesh.** A binding may name the seat that holds the credential, and that
   seat attaches it, the way a fleet peer attaches its own backend credential
   for mesh inference today. No secret crosses the wire.
@@ -76,13 +102,23 @@ Properties a plan carries over:
 
 The inference door generalized: a per-sandbox listener that speaks plain HTTP
 to the guest over each backend's existing per-sandbox transport, for clients
-that accept a base-URL override. It needs no CA and no TLS termination, and
-every change is an append: a grant variant, audit kinds, a
+that accept a base-URL override. It needs no CA and no TLS termination. Most
+of what it adds is an append: a grant variant, audit kinds, a
 `resolve_for_daemon` consumer, and a data-plane justification for the new port
 (concurrent HTTP streams, inference's argument). It is a door of its own, not
 52002, because the inference door's rules (the single body cap, the model
 rewrite as the only body mutation, the `RouterState` balance) are specific to
-inference.
+inference. As proposed, it forwards whole HTTP requests only and refuses
+`CONNECT` and any `Upgrade` (a WebSocket included), so it never becomes a
+tunnel: the structural reason its egress-invariant entry would rest on.
+
+Door 1 is still a normative change, a smaller one than door 2. It is a new
+guest-reachable off-box path that proxd opens on the guest's behalf, and the
+egress invariant (invariants.md §Sandboxing, "Network egress is the sole
+BYTE-STREAM off-box path") names its exceptions explicitly: the forwarding
+agent door is "the ONE exception". Door 1 needs its own entry there, with its
+structural reasons, as the agent-forward door got one at gortyn/4.3, and a
+ruling to add it.
 
 ### Door 2 — selective TLS termination on the egress channel (NORMATIVE)
 
@@ -96,8 +132,22 @@ CONNECT stays passthrough.
 - **One trust mechanism for all four backends,** because every Proxenos guest
   is Linux: a CA bundle on the guest tmpfs plus the CA environment variables
   (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`,
-  `GIT_SSL_CAINFO`). The read-only rootfs is untouched, which answers 0013's
-  rationale 3.
+  `GIT_SSL_CAINFO`). `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and
+  `GIT_SSL_CAINFO` replace a client's root store rather than adding to it
+  (only `NODE_EXTRA_CA_CERTS` adds), so the bundle is the guest image's
+  system roots plus the per-sandbox CA, concatenated in the guest by the
+  entrypoint, so the roots are whichever ones the booted image ships. A
+  bundle holding only the per-sandbox CA would fail TLS verification for
+  every unbound passthrough host. The read-only rootfs is untouched, which
+  answers 0013's rationale 3.
+- **Getting the CA into the guest is a cost, not free.** On the VM tiers, env
+  and mounts reach the guest through kernel-command-line tokens and a guest
+  tmpfs that starts empty, so the CA certificate (public, not secret) and the
+  environment variables need a delivery path: a new `SandboxControlFrame.body`
+  tag (an append, the default for a new control-plane operation), with the
+  entrypoint writing the bundle to tmpfs before the channel is exposed to
+  exec, the ordering `CredentialEnv` already follows. Kernel-command-line
+  tokens are not the path. One path serves every tier.
 - **A pinning client fails closed.** A client that pins certificates or
   bundles its own roots refuses the connection, which is the correct outcome.
 - **Upstream verification is unchanged:** 0013's rationale 2 holds as written.
@@ -108,8 +158,9 @@ inverts 0013's planned conflict rule (refuse `mitm_enabled` when the spec
 carries brokered credentials, the reserved `mitm_with_brokered_credentials`
 reason): here, termination exists *for* brokered credentials. Neither changes
 without a plan and a ruling, and until then the v1.0/3.9 guardrail stands.
-`tokio-rustls` and `rcgen` are already in `Cargo.lock` transitively but are not
-direct workspace dependencies; flag them before adding.
+`tokio-rustls` and `rcgen` are already in `Cargo.lock` transitively (0.26 and
+0.14 as of 2026-10-13) but are not direct workspace dependencies; flag them
+before adding.
 
 ### Why not an embedded reverse proxy (nginx or similar)
 
@@ -133,16 +184,26 @@ direct workspace dependencies; flag them before adding.
 These are the design's hypotheses, not facts:
 
 1. Which target CLIs honour the CA environment variables inside the guest
-   (`gh`, `aws`, `npm`, `git`, and Node and Python HTTP clients): the coverage
-   door 2 would buy.
+   (`gh`, `aws`, `npm`, `git`, and Node and Python HTTP clients), and whether
+   each variable replaces or adds to the client's roots: the coverage door 2
+   would buy.
 2. Whether door 1 alone covers enough of those clients to defer door 2.
 3. The latency budget for an "ask" rule on an API call, where a human's
    answer time sits on a per-request path.
 
 ## Open rulings
 
+- Door 1's entry in the egress invariant's named exceptions.
 - Door 2 in the per-sandbox, memory-only CA form above, and with it the
   egress invariant change and 0013's inverted conflict rule.
+- The credential-issuing-endpoint default above: minting daemon-only, and
+  binding validation refusing rules that cover known issuing endpoints.
+- Whether door 1 rewrites a `Location` naming the bound host to its own base
+  URL.
+- A credential carried outside a header: a token in the URL path (Telegram's
+  `/bot<token>/…`) needs path substitution, and the audit's path template must
+  redact it. future/0145's messaging-gateway half (long-lived WebSockets,
+  credentials that are not a per-request HTTP header) is not answered here.
 - Whether binding rules stay method and path, or need richer matching (body
   fields, GraphQL operations).
 - The grant-class shape for "ask": one `api-token`-style class, or a class

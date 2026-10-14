@@ -17,7 +17,7 @@
 > (the one exception), [future/0110](0110-ssh-certificates-user-and-host.md),
 > `docs/architecture/invariants.md` §Credentials, `harness-recipes.md` §Hermes
 > Agent, [future/0256](0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md)
-> (the direction since 2026-10-13),
+> (the HTTP-API half's direction since 2026-10-13),
 > [future/0257](0257-a-sandboxed-harness-has-no-typed-tool-that-can-use-a-brokered-credential.md)
 > (typed tools).
 
@@ -70,13 +70,26 @@ TLS termination on the egress channel.
 [future/0257](0257-a-sandboxed-harness-has-no-typed-tool-that-can-use-a-brokered-credential.md)
 records the typed-tool surface on top of it.
 
-"The shape of an answer" above, a second scoped exception that delivers the
-key into the guest by `CredentialEnv`, is superseded as the direction. Its
-text stays as the record of what was first proposed. Its open questions carry
-over as follows:
+0256 answers this item's HTTP-API half only: a `gh` token, or any credential
+that rides a request header to a declared API host. For that half, "The shape
+of an answer" above, a second scoped exception that delivers the key into the
+guest by `CredentialEnv`, is superseded as the direction. Its text stays as
+the record of what was first proposed. Its open questions carry over as
+follows:
 
 - **Env or file delivery** no longer arises, because the guest holds only a
   placeholder.
 - **The grant-plane `api-token` question** becomes 0256's "ask" rule.
 - **Per-repository scoping** becomes 0256's per-sandbox down-scoped upstream
   credential.
+
+The messaging-gateway half stays OPEN here, with no direction yet. Telegram
+carries its bot token in the URL path (`/bot<token>/…`), which a header-attach
+model does not cover (0256 lists path substitution as an open ruling).
+Discord's and Slack's socket modes hold long-lived WebSockets, where a
+per-request "ask" does not fit. Signal, one of the gateways listed above, may
+not carry its credential as a per-request HTTP header at all, and WhatsApp's
+transport under Hermes is not classified either (neither checked). For this
+half, 0256 does not supersede 0145's original shape, but the operator's
+direction above (no tool credential in the guest) still applies: an answer
+that delivers the token into the guest needs that direction revisited first.
