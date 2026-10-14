@@ -30,6 +30,8 @@ fn reads() -> Vec<Step> {
     steps.extend(recorded("attest_9c_39070350"));
     steps.push(recorded_one("get_serial_regenerated"));
     steps.extend(recorded("get_data_f9_39070350"));
+    // Sign's step 6, before the prompt (#647's review, F5).
+    steps.push(recorded_one("get_metadata_80_3_of_3"));
     steps
 }
 
@@ -62,6 +64,7 @@ impl Rig {
             },
             move || Ok(ReplayCards::one(card)),
             desktop,
+            &mut |_| {},
             move || clock.now(),
             OffsetDateTime::UNIX_EPOCH,
         )
@@ -205,6 +208,7 @@ fn a_directory_proxd_would_not_read_is_refused_first() {
             },
             || panic!("the token is never looked for"),
             &mut desktop,
+            &mut |_| {},
             Instant::now,
             OffsetDateTime::UNIX_EPOCH,
         );
@@ -219,8 +223,11 @@ fn an_existing_file_is_refused_unless_replace() {
     let path = rig.dir.path().join("yubikey_piv-39070350-9c.json");
     std::fs::write(&path, "{}").unwrap();
     let mut desktop = FakeDesktop::entering(b"123456");
+    // Refused before the PIN counter is read.
+    let mut before = reads();
+    before.pop();
     assert_eq!(
-        rig.enroll(reads(), &mut desktop, false),
+        rig.enroll(before, &mut desktop, false),
         Err(Refused::Exists(path.clone()))
     );
     assert!(desktop.asked.is_none());
@@ -240,6 +247,9 @@ struct SigningCard {
     key: SigningKey,
     verify_sw: &'static str,
     sent: Rc<RefCell<Vec<Vec<u8>>>>,
+    /// `Some`: nobody touches — each GA waits out a 14.5 s window on this
+    /// clock and answers 6982.
+    untouched: Option<Clock>,
 }
 
 impl Transmit for SigningCard {
@@ -249,6 +259,13 @@ impl Transmit for SigningCard {
             // The SELECT PIV that opens the VERIFY + GA transaction.
             0xa4 => Ok(vec![0x90, 0x00]),
             0x20 => Ok(crate::protocol::unhex(self.verify_sw).unwrap()),
+            0x87 if self.untouched.is_some() => {
+                self.untouched
+                    .as_ref()
+                    .unwrap()
+                    .advance(Duration::from_millis(14_500));
+                Ok(vec![0x69, 0x82])
+            }
             0x87 => {
                 let digest = &apdu[11..43];
                 let signature: Signature = self.key.sign_prehash(digest).unwrap();
@@ -271,17 +288,36 @@ impl Card for SigningCard {
     }
 }
 
+struct Proved {
+    result: Result<(), Refused>,
+    sent: Vec<Vec<u8>>,
+    asked: Option<String>,
+    said: Vec<String>,
+}
+
 fn prove_with(
     key: &SigningKey,
     enrolled: &SigningKey,
     verify_sw: &'static str,
     pin: &[u8],
-) -> (Result<(), Refused>, Vec<Vec<u8>>, Option<String>) {
+) -> Proved {
+    prove_on(key, enrolled, verify_sw, pin, false)
+}
+
+fn prove_on(
+    key: &SigningKey,
+    enrolled: &SigningKey,
+    verify_sw: &'static str,
+    pin: &[u8],
+    untouched: bool,
+) -> Proved {
+    let clock = Clock::new();
     let sent = Rc::new(RefCell::new(Vec::new()));
     let mut card = SigningCard {
         key: key.clone(),
         verify_sw,
         sent: Rc::clone(&sent),
+        untouched: untouched.then(|| clock.clone()),
     };
     let public: [u8; 65] = enrolled
         .verifying_key()
@@ -290,24 +326,37 @@ fn prove_with(
         .try_into()
         .unwrap();
     let mut desktop = FakeDesktop::entering(pin);
-    let clock = Clock::new();
+    let mut said = Vec::new();
     let result = prove(
         &mut card,
         &mut desktop,
+        &mut |line| said.push(line.to_owned()),
         &public,
         SERIAL,
         "1970-01-01T00:00:00Z",
         move || clock.now(),
     );
     let sent = sent.borrow().clone();
-    (result, sent, desktop.asked)
+    Proved {
+        result,
+        sent,
+        asked: desktop.asked,
+        said,
+    }
 }
 
 #[test]
 fn the_proof_is_one_pin_one_verify_one_signature_under_the_slots_key() {
     let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
-    let (result, sent, asked) = prove_with(&key, &key, "9000", b"123456");
+    let Proved {
+        result,
+        sent,
+        asked,
+        said,
+    } = prove_with(&key, &key, "9000", b"123456");
     assert_eq!(result, Ok(()));
+    // The operator is told to touch (#647's review, F2).
+    assert_eq!(said, ["touch YubiKey 39070350 now (it blinks; 30 s)"]);
     assert_eq!(
         sent.iter().map(|c| c[1]).collect::<Vec<_>>(),
         vec![0xa4, 0x20, 0x87]
@@ -321,20 +370,70 @@ fn the_proof_is_one_pin_one_verify_one_signature_under_the_slots_key() {
     // A signature that does not verify under the slot's key.
     let other = SigningKey::from_slice(&[9u8; 32]).unwrap();
     assert_eq!(
-        prove_with(&other, &key, "9000", b"123456").0,
+        prove_with(&other, &key, "9000", b"123456").result,
         Err(Refused::ProofFailed)
     );
     // A wrong PIN: one VERIFY, no GA.
-    let (result, sent, _) = prove_with(&key, &key, "63c2", b"123456");
+    let Proved { result, sent, .. } = prove_with(&key, &key, "63c2", b"123456");
     assert_eq!(
         (result, sent.len()),
         (Err(Refused::PinWrong), 2),
         "SELECT + one VERIFY, no GA"
     );
     // A PIN no token accepts is never sent, and says so: no retry spent.
-    let (result, sent, _) = prove_with(&key, &key, "9000", b"123");
+    let Proved { result, sent, .. } = prove_with(&key, &key, "9000", b"123");
     assert_eq!((result, sent.len()), (Err(Refused::PinLength), 0));
     assert!(Refused::PinLength.to_string().contains("no retry spent"));
+}
+
+/// #647's review, F2: with no touch, `enroll` issues no GA at or after its
+/// 30 s deadline — windows start at 0, 14.5 and 29 s here, none at 43.5 s —
+/// then refuses, truthfully.
+#[test]
+fn no_touch_within_the_deadline_refuses_after_it() {
+    let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
+    let Proved {
+        result, sent, said, ..
+    } = prove_on(&key, &key, "9000", b"123456", true);
+    assert_eq!(result, Err(Refused::NoTouch));
+    assert_eq!(
+        sent.iter().map(|c| c[1]).collect::<Vec<_>>(),
+        vec![0xa4, 0x20, 0x87, 0x87, 0x87],
+        "three touch windows, no fourth"
+    );
+    assert_eq!(said.len(), 1);
+    assert!(Refused::NoTouch.to_string().contains("no retry was spent"));
+}
+
+/// #647's review, F5 and F7: a blocked PIN, and a temporary left by an
+/// interrupted enroll, each refuse before the prompt — nothing typed.
+#[test]
+fn a_blocked_pin_and_a_stale_temporary_refuse_before_the_prompt() {
+    let rig = Rig::new();
+    let mut desktop = FakeDesktop::entering(b"123456");
+    let mut blocked = reads();
+    *blocked.last_mut().unwrap() = Step::sw(
+        &apdu::get_metadata(apdu::SLOT_PIN),
+        "0101ff050101060203009000",
+        Duration::ZERO,
+    );
+    assert_eq!(
+        rig.enroll(blocked, &mut desktop, false),
+        Err(Refused::PinBlocked)
+    );
+    assert!(desktop.asked.is_none());
+
+    let stale = rig.dir.path().join(format!(
+        ".yubikey_piv-{SERIAL}-9c.json.{}.tmp",
+        std::process::id()
+    ));
+    std::fs::write(&stale, "").unwrap();
+    assert!(matches!(
+        rig.enroll(reads(), &mut desktop, false),
+        Err(Refused::Write(why)) if why.contains("interrupted enroll")
+    ));
+    assert!(desktop.asked.is_none());
+    assert!(stale.exists(), "not ours to remove");
 }
 
 #[test]

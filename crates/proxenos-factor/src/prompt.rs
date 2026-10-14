@@ -64,6 +64,9 @@ const PIN_SUFFIX: &str = " — YubiKey PIN:";
 const MAX_PIN_BYTES: usize = 256;
 /// The most bytes of other pinentry output read before giving up.
 const MAX_ASSUAN_BYTES: usize = 16 * 1024;
+/// How long a pinentry has to exit after `BYE` before it is killed. The PIN
+/// is already in hand, so this only bounds the reap.
+const FINISH_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// A resolved prompt program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,20 +312,24 @@ impl Assuan {
         }
     }
 
-    /// Say goodbye and reap; a pinentry that lingers is killed.
+    /// Say goodbye and reap: a pinentry exiting cleanly is waited for, up to
+    /// [`FINISH_GRACE`], polled — no fixed delay, no kill of a clean exit
+    /// (#647's review, F9); one that lingers past it is killed.
     fn finish(mut self) {
         let _ = self.send("BYE");
         drop(self.child.stdin.take());
-        match self.child.try_wait() {
-            Ok(Some(_)) => {}
-            _ => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                if !matches!(self.child.try_wait(), Ok(Some(_))) {
-                    let _ = self.child.kill();
+        let deadline = std::time::Instant::now() + FINISH_GRACE;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
                 }
-                let _ = self.child.wait();
+                _ => break,
             }
         }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

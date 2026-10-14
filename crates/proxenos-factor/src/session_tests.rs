@@ -5,11 +5,11 @@
 //! `systemctl --user` and real (fake) display sockets — the shapes G10 read
 //! on odin (`M7.0-g10-session-odin.txt`).
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 
 use super::*;
+use crate::rig::script;
 
 const UID: u32 = 1000;
 
@@ -91,7 +91,12 @@ impl Rig {
             "loginctl",
             &format!(
                 "case \"$1\" in list-sessions) cat {r}/list ;; \
-                 show-session) cat {r}/sessions/\"$2\" ;; *) exit 1 ;; esac",
+                 show-session) echo >> {r}/show-calls; shift; first=1; \
+                   for a in \"$@\"; do [ \"$a\" = -p ] && break; \
+                     [ -f {r}/sessions/\"$a\" ] || exit 1; \
+                     [ $first = 1 ] || echo; first=0; \
+                     echo \"Id=$a\"; cat {r}/sessions/\"$a\"; done ;; \
+                 *) exit 1 ;; esac",
                 r = root.display()
             ),
         );
@@ -140,13 +145,6 @@ impl Rig {
     }
 }
 
-fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
-}
-
 fn wayland_env(rig: &Rig, socket: &str) -> String {
     format!(
         "DISPLAY=:0\nWAYLAND_DISPLAY={socket}\nXDG_RUNTIME_DIR={}\nDBUS_SESSION_BUS_ADDRESS=unix:path={}/bus\nHOME=/home/u\n",
@@ -173,6 +171,14 @@ fn the_logged_in_desktop_is_ready_at_step_one_with_or_without_an_ssh_session() {
         );
         // Only the prompt's names: the manager's HOME is not passed on.
         assert_eq!(display.get("HOME"), None);
+        // Every session read in ONE show-session call (#647's review, F8).
+        let calls = std::fs::read_to_string(rig.dir.path().join("show-calls")).unwrap();
+        assert_eq!(
+            calls.lines().count(),
+            1,
+            "{sessions_len} sessions",
+            sessions_len = sessions.len()
+        );
     }
 }
 
@@ -317,6 +323,20 @@ fn an_x11_session_resolves_its_display_at_each_step_and_never_a_wayland_socket()
     rig.live(&rig.x11(1));
     let display = rig.check().unwrap();
     assert_eq!((display.step, display.get("DISPLAY")), (2, Some(":1")));
+
+    // Step 1 too (#647's review, F6): the manager still carries a live
+    // WAYLAND_DISPLAY (a nested compositor's) — the x11 session takes its X
+    // display, and the wayland name is not passed on.
+    let mut x11 = desktop();
+    x11.kind = "x11";
+    x11.display = ":1";
+    let mut rig = Rig::new(&[x11]);
+    rig.live(&rig.x11(1));
+    rig.live(&rig.run_dir("wayland-1"));
+    rig.env("DISPLAY=:1\nWAYLAND_DISPLAY=wayland-1\n");
+    let display = rig.check().unwrap();
+    assert_eq!((display.step, display.get("DISPLAY")), (1, Some(":1")));
+    assert_eq!(display.get("WAYLAND_DISPLAY"), None);
 
     // Its Display dead, a live wayland socket present: refused.
     let mut x11 = desktop();

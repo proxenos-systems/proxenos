@@ -93,7 +93,7 @@ impl Clock {
         self.origin + self.elapsed.get()
     }
 
-    fn advance(&self, by: Duration) {
+    pub(crate) fn advance(&self, by: Duration) {
         self.elapsed.set(self.elapsed.get() + by);
     }
 }
@@ -264,4 +264,16 @@ impl Desktop for FakeDesktop {
         self.asked = Some(sheet.to_owned());
         self.entry.take().expect("asked once")
     }
+}
+
+/// A fake program for the prompt and session tests: a `#!/bin/sh` script at
+/// `dir/name`, executable.
+#[cfg(unix)]
+pub(crate) fn script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
 }

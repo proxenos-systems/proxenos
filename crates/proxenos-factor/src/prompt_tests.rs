@@ -7,15 +7,9 @@
 use std::path::Path;
 
 use super::*;
+use crate::rig::script;
 
 const SHEET: &str = "sign in to seat ab12…cd as \"git\" for sandbox \"demo\" — one signature; this ask uses one use of allowance \"a1\"";
-
-fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
-}
 
 fn display() -> Display {
     Display {
@@ -189,7 +183,9 @@ while IFS= read -r line; do
         flood) i=0; while [ $i -lt 20 ]; do printf '# %0998d\n' 0; i=$((i+1)); done; echo "D 123456"; echo "OK" ;;
       esac ;;
     SETDESC*) case {mode} in refuse) echo "ERR 536871187 Line passed to IPC too long" ;; *) echo OK ;; esac ;;
-    BYE) echo "OK closing connection"; exit 0 ;;
+    BYE) echo "OK closing connection"
+         case {mode} in good) sleep 0.1; : > "$d/bye-clean-{mode}" ;; esac
+         exit 0 ;;
     *) echo OK ;;
   esac
 done"##,
@@ -236,6 +232,12 @@ fn pinentry_is_driven_over_assuan_and_only_a_d_line_is_a_pin() {
             );
             assert!(log.contains("SETPROMPT YubiKey PIN:\n"), "{log}");
             assert!(log.ends_with("GETPIN\nBYE\n"), "{log}");
+            // A pinentry exiting cleanly after BYE (here in 100 ms) is
+            // waited for, never killed mid-exit (#647's review, F9).
+            assert!(
+                d.join("bye-clean-good").exists(),
+                "killed before its clean exit"
+            );
         }
         if mode == "refuse" {
             let log = std::fs::read_to_string(d.join("log-refuse")).unwrap();

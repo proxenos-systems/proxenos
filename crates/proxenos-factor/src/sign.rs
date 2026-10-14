@@ -230,54 +230,70 @@ fn answer(
     };
     drop(pin);
     let digest: [u8; 32] = Sha256::digest(&request).into();
-    let signed = card.transaction(|tx| sign(tx, verify, &digest, &now));
+    // No `touch_by`: proxd's deadline ends this ask, so `Untouched` never
+    // comes back.
+    let signed = card.transaction(|tx| sign(tx, verify, &digest, &now, None));
     match signed {
-        Ok(answer) => answer,
+        Ok(Ok(answer)) => answer,
+        Ok(Err(Untouched)) => Answer::Failed(Failure::HelperUnavailable),
         Err(e) => Answer::Failed(card_failure(e)),
     }
 }
 
+/// No touch before the caller's own deadline (`enroll`'s; proxd's asks have
+/// none here — proxd kills the helper at its deadline).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Untouched;
+
 /// VERIFY once, then GENERAL AUTHENTICATE until a signature or an end. The
 /// VERIFY APDU — the PIN's last copy — is dropped (zeroized) before the first
-/// GA. `enroll`'s proving signature runs it too.
+/// GA. `enroll`'s proving signature runs it too, with `touch_by`: a touch
+/// window that expires at or after it is not re-issued — [`Untouched`].
 pub(crate) fn sign(
     tx: &mut dyn Transmit,
     verify: Zeroizing<Vec<u8>>,
     digest: &[u8; 32],
     now: &impl Fn() -> Instant,
-) -> Answer {
+    touch_by: Option<Instant>,
+) -> Result<Answer, Untouched> {
+    let failed = |failure| Ok(Answer::Failed(failure));
     // Re-select PIV: the card was shared while the PIN was asked for, and
     // the VERIFY must reach the PIV applet, not whatever another client left
     // selected.
     if let Err(e) = select(tx) {
-        return Answer::Failed(card_failure(e));
+        return failed(card_failure(e));
     }
     let verified = card::exchange(tx, &verify);
     drop(verify);
     match verified {
         Ok(r) if r.ok() => {}
-        Ok(r) if r.sw & 0xfff0 == 0x63c0 => return Answer::Failed(Failure::PinWrong),
-        Ok(r) if r.sw == apdu::SW_PIN_BLOCKED => return Answer::Failed(Failure::PinBlocked),
-        Ok(_) => return Answer::Failed(Failure::HelperUnavailable),
-        Err(e) => return Answer::Failed(card_failure(e)),
+        Ok(r) if r.sw & 0xfff0 == 0x63c0 => return failed(Failure::PinWrong),
+        Ok(r) if r.sw == apdu::SW_PIN_BLOCKED => return failed(Failure::PinBlocked),
+        Ok(_) => return failed(Failure::HelperUnavailable),
+        Err(e) => return failed(card_failure(e)),
     }
     let command = apdu::general_authenticate(digest);
     loop {
         let started = now();
         let response = match card::exchange(tx, &command) {
             Ok(r) => r,
-            Err(e) => return Answer::Failed(card_failure(e)),
+            Err(e) => return failed(card_failure(e)),
         };
         match response.sw {
             apdu::SW_OK => {
-                return apdu::parse_signature(&response.data)
+                return Ok(apdu::parse_signature(&response.data)
                     .and_then(low_s)
-                    .map_or(Answer::Failed(Failure::HelperUnavailable), Answer::Signed);
+                    .map_or(Answer::Failed(Failure::HelperUnavailable), Answer::Signed));
             }
             apdu::SW_SECURITY_STATUS
-                if now().saturating_duration_since(started) >= TOUCH_WINDOW_FLOOR => {}
-            apdu::SW_PIN_BLOCKED => return Answer::Failed(Failure::PinBlocked),
-            _ => return Answer::Failed(Failure::HelperUnavailable),
+                if now().saturating_duration_since(started) >= TOUCH_WINDOW_FLOOR =>
+            {
+                if touch_by.is_some_and(|by| now() >= by) {
+                    return Err(Untouched);
+                }
+            }
+            apdu::SW_PIN_BLOCKED => return failed(Failure::PinBlocked),
+            _ => return failed(Failure::HelperUnavailable),
         }
     }
 }

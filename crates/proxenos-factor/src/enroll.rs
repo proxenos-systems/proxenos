@@ -23,19 +23,23 @@
 //! 5. the issuer: GET DATA on f9, stored AS GIVEN, never decoded (it has no
 //!    slot name and no policy extension; the chain is `future/0242`'s);
 //! 6. the file: absent, unless `--replace`;
-//! 7. a prompt in reach (the same steps 7–8 as `sign`);
-//! 8. ONE PIN entry, ONE VERIFY, ONE touch: a signature over a fresh
-//!    challenge that must verify under the slot's key (a PIN outside 6–8
-//!    bytes is refused unsent, no retry spent);
-//! 9. the write: 0600, `O_CREAT|O_EXCL|O_NOFOLLOW` under a dot-prefixed
-//!    temporary name, then linked into place (refusing a file that appeared
-//!    meanwhile) or, with `--replace`, renamed over it — the Swift helper's
-//!    pattern.
+//! 7. PIN retries left (sign's step 6): a blocked PIN refuses untyped;
+//! 8. the temporary file: 0600, `O_CREAT|O_EXCL|O_NOFOLLOW` under a
+//!    dot-prefixed name, created now, so a directory that refuses it
+//!    refuses here;
+//! 9. a prompt in reach (the same steps 7–8 as `sign`);
+//! 10. ONE PIN entry, ONE VERIFY, ONE touch: a signature over a fresh
+//!     challenge that must verify under the slot's key (a PIN outside 6–8
+//!     bytes is refused unsent, no retry spent). `enroll` says "touch" and
+//!     waits [`TOUCH_DEADLINE`] for it;
+//! 11. the write: the temporary written, synced, then linked into place
+//!     (refusing a file that appeared meanwhile) or, with `--replace`,
+//!     renamed over it — the Swift helper's pattern.
 
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use p256::ecdsa::signature::hazmat::PrehashVerifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
@@ -47,7 +51,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::apdu::{self, KeyMetadata};
 use crate::card::{self, Card, CardError, Cards, OpenFailure};
 use crate::protocol::{Answer, Failure, hex};
-use crate::sign::{Desktop, PinEntry};
+use crate::sign::{Desktop, PinEntry, Untouched};
 
 /// Why `enroll` wrote nothing — one line each, for the operator's terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +80,8 @@ pub(crate) enum Refused {
     PinLength,
     PinWrong,
     PinBlocked,
+    /// The PIN was accepted, but no touch came before [`TOUCH_DEADLINE`].
+    NoTouch,
     ProofFailed,
     Card(&'static str),
     /// The directory the daemon would not read the file from.
@@ -127,6 +133,11 @@ impl std::fmt::Display for Refused {
                 f,
                 "the PIN is blocked: unblock it with the PUK (ykman piv access unblock-pin)"
             ),
+            Self::NoTouch => write!(
+                f,
+                "no touch within {} s (the PIN was accepted, so no retry was spent)",
+                TOUCH_DEADLINE.as_secs()
+            ),
             Self::ProofFailed => write!(
                 f,
                 "the token's signature does not verify under slot 9c's key"
@@ -154,6 +165,7 @@ pub(crate) fn run<C: Cards>(
     request: &Request<'_>,
     establish: impl FnOnce() -> Result<C, CardError>,
     desktop: &mut impl Desktop,
+    say: &mut dyn FnMut(&str),
     now: impl Fn() -> Instant,
     created_at: OffsetDateTime,
 ) -> Result<PathBuf, Refused> {
@@ -179,6 +191,8 @@ pub(crate) fn run<C: Cards>(
     if !request.replace && std::fs::symlink_metadata(&path).is_ok() {
         return Err(Refused::Exists(path));
     }
+    pin_retries_left(&mut card)?;
+    let temp = Temp::create(request.dir, &name)?;
 
     let created_at = created_at
         .replace_nanosecond(0)
@@ -188,6 +202,7 @@ pub(crate) fn run<C: Cards>(
     prove(
         &mut card,
         desktop,
+        say,
         &metadata.public_key,
         request.serial,
         &created_at,
@@ -202,7 +217,7 @@ pub(crate) fn run<C: Cards>(
         &leaf,
         &issuer,
     );
-    write(request.dir, &name, text.as_bytes(), request.replace)?;
+    temp.place(request.dir, &name, text.as_bytes(), request.replace)?;
     Ok(path)
 }
 
@@ -301,12 +316,32 @@ fn cross_check(
     Ok(())
 }
 
+/// Sign's readiness step 6, before the prompt: a blocked PIN refuses with
+/// nothing typed (#647's review, F5).
+fn pin_retries_left(card: &mut impl Card) -> Result<(), Refused> {
+    let data = command(card, &apdu::get_metadata(apdu::SLOT_PIN))?
+        .ok_or(Refused::Card("the PIN's retry counter"))?;
+    match apdu::parse_pin_retries(&data) {
+        Some((_, 0)) => Err(Refused::PinBlocked),
+        Some(_) => Ok(()),
+        None => Err(Refused::Card("the PIN's retry counter")),
+    }
+}
+
+/// How long `enroll` keeps asking for the touch: proxd's default ask
+/// deadline (`approval.rs`, `DEFAULT_TIMEOUT_SECS` = 30). No GENERAL
+/// AUTHENTICATE starts at or after it; one already waiting runs out its
+/// window (≤ ~14.5 s, 7.0 G2), so `enroll` gives up within ~45 s
+/// (#647's review, F2).
+const TOUCH_DEADLINE: Duration = Duration::from_secs(30);
+
 /// The one proving signature: ONE PIN entry, ONE VERIFY, the touch, over the
 /// SHA-256 of a challenge naming this enrollment; it must verify under the
 /// slot's key.
 fn prove(
     card: &mut impl Card,
     desktop: &mut impl Desktop,
+    say: &mut dyn FnMut(&str),
     public_key: &[u8; apdu::SEC1_P256_LEN],
     serial: u32,
     created_at: &str,
@@ -323,9 +358,15 @@ fn prove(
     drop(pin);
     let challenge = format!("proxenos-factor enroll v1\n{serial}\n9c\n{created_at}\n");
     let digest: [u8; 32] = Sha256::digest(challenge.as_bytes()).into();
+    say(&format!(
+        "touch YubiKey {serial} now (it blinks; {} s)",
+        TOUCH_DEADLINE.as_secs()
+    ));
+    let touch_by = now() + TOUCH_DEADLINE;
     let answer = card
-        .transaction(|tx| crate::sign::sign(tx, verify, &digest, &now))
-        .map_err(card_refused)?;
+        .transaction(|tx| crate::sign::sign(tx, verify, &digest, &now, Some(touch_by)))
+        .map_err(card_refused)?
+        .map_err(|Untouched| Refused::NoTouch)?;
     let rs = match answer {
         Answer::Signed(rs) => rs,
         Answer::Failed(Failure::PinWrong) => return Err(Refused::PinWrong),
@@ -362,36 +403,72 @@ fn check_dir(dir: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
-/// 0600, never through a link, never half-written; in place atomically.
-fn write(dir: &Path, name: &str, text: &[u8], replace: bool) -> Result<(), Refused> {
-    let fail = |e: std::io::Error| Refused::Write(e.to_string());
-    let temp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(&temp)
-        .map_err(fail)?;
-    let written = file.write_all(text).and_then(|()| file.sync_all());
-    drop(file);
-    let placed = written.and_then(|()| {
-        let path = dir.join(name);
-        if replace {
-            std::fs::rename(&temp, &path)
-        } else {
-            // A hard link refuses an existing name, so a file that appeared
-            // since the check is never overwritten.
-            std::fs::hard_link(&temp, &path).and_then(|()| std::fs::remove_file(&temp))
-        }
-    });
-    if placed.is_err() {
-        let _ = std::fs::remove_file(&temp);
+/// The enrollment's temporary file: 0600, `O_CREAT|O_EXCL|O_NOFOLLOW`,
+/// dot-prefixed (proxd's read skips dot-files). Created BEFORE the PIN, so a
+/// directory that refuses it, or a stale temporary of the same name, refuses
+/// with nothing spent (#647's review, F7); removed on drop unless placed.
+struct Temp {
+    path: PathBuf,
+    file: Option<std::fs::File>,
+}
+
+impl Temp {
+    fn create(dir: &Path, name: &str) -> Result<Self, Refused> {
+        let path = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(&path)
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => Refused::Write(format!(
+                    "{} exists (left by an interrupted enroll? remove it)",
+                    path.display()
+                )),
+                _ => Refused::Write(e.to_string()),
+            })?;
+        Ok(Self {
+            path,
+            file: Some(file),
+        })
     }
-    placed.map_err(|e| match e.kind() {
-        std::io::ErrorKind::AlreadyExists => Refused::Exists(dir.join(name)),
-        _ => fail(e),
-    })
+
+    /// Write, sync and put the file in place atomically: renamed over the
+    /// old one with `--replace`, else hard-linked (a link refuses an existing
+    /// name, so a file that appeared since the check is never overwritten).
+    /// Once linked, the enrollment IS in place: the temporary's removal is
+    /// best effort, and a leftover dot-file is skipped by proxd's read.
+    fn place(mut self, dir: &Path, name: &str, text: &[u8], replace: bool) -> Result<(), Refused> {
+        let mut file = self.file.take().expect("placed once");
+        let written = file.write_all(text).and_then(|()| file.sync_all());
+        drop(file);
+        written.map_err(|e| Refused::Write(e.to_string()))?;
+        let path = dir.join(name);
+        let placed = if replace {
+            std::fs::rename(&self.path, &path)
+        } else {
+            std::fs::hard_link(&self.path, &path)
+        };
+        placed.map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => Refused::Exists(path),
+            _ => Refused::Write(e.to_string()),
+        })
+        // `self` drops here: the temporary is removed (a no-op after the
+        // rename), whatever the outcome.
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// [`Temp::create`] then [`Temp::place`], for the tests.
+#[cfg(test)]
+fn write(dir: &Path, name: &str, text: &[u8], replace: bool) -> Result<(), Refused> {
+    Temp::create(dir, name)?.place(dir, name, text, replace)
 }
 
 fn card_refused(e: CardError) -> Refused {
