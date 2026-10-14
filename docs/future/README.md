@@ -526,9 +526,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0248](./0248-root-mode-container-create-fails-on-odin.md)** Root-mode container create fails on odin at youki's exec stage (unverified beyond a sudo-run test) — Open · defect · low. Nothing today: no known seat runs proxd as root (odin's dogfood proxd and CI's self-hosted lane are rootless). It matters for ADR 0008's root fallback and its pre-release degraded-host warn/ack step. Filed from release-readiness T7b on the operator's ruling of 2026-10-13 ("let's do the future"); whether a real root-run proxd hits it, and whether `main` does, is not known.
 
-<!-- future/0249: unfiled -->
+**[0249](./0249-hcs-handleless-degraded-destroy-records-killed.md)** An HCS degraded row with no VM handle is destroyed as `Killed` without a stop — Open · defect · medium. the phase-8 Windows-parity / HCS successor (the release-readiness coordinator's ledger, 2026-10-13).
 
-<!-- future/0250: unfiled -->
+**[0250](./0250-one-live-sandbox-per-harness-folder-across-daemons.md)** One live sandbox per harness folder across daemons and restarts — Open · deferred-refinement. not blocking.
 
 **[0251](./0251-the-app-cannot-check-a-windows-harness-folders-owner.md)** The app cannot check a Windows harness folder's owner — Open · limitation. Not blocking.
 
@@ -538,7 +538,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0254: unfiled -->
 
-<!-- future/0255: unfiled -->
+**[0255](./0255-stopping-the-windows-seat-task-leaves-its-proxd-running.md)** Stopping the Windows seat task leaves its proxd running — Open · defect · low. not blocking; the gortyn/phase-8 Windows-parity successor is its natural home.
 
 <!-- future/0256: unfiled -->
 

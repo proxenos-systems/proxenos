@@ -746,8 +746,9 @@ pub enum RecipeCommand {
         /// the pre-8.3 posture, and ledger 12's recorded remedy on VM-less
         /// Linux hosts. `virtualized` requests the VM floor (the seeded
         /// defaults' posture): on Linux it requires the Firecracker micro-VM
-        /// tier (role mounts are guest tmpfs scratch unless `--workspace` /
-        /// `--harness` supply host paths at launch — byzantion/9.5); on
+        /// tier (the workspace is guest tmpfs scratch unless `--workspace`
+        /// supplies a host path at launch, and the harness always is —
+        /// byzantion/9.5); on
         /// macOS/Windows the platform sandbox is already a VM, so both values
         /// run the same VM there. Applies to `--interactive` too (the
         /// subscription runbook was widened to the VM tier on 2026-09-24).
@@ -789,7 +790,8 @@ pub enum RecipeCommand {
         #[arg(long = "ssh", value_name = "HOST[:PORT]")]
         ssh: Vec<String>,
     },
-    /// Remove a recipe by id.
+    /// Remove a recipe by id. Its harness folder, if it has one, is kept: a
+    /// recipe registered later with the same name reuses it.
     Remove { recipe_id: String },
     /// List recipes. Disabled recipes are hidden unless asked for.
     List {
@@ -803,21 +805,29 @@ pub enum RecipeCommand {
     Policy { recipe_id: String },
     /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
     /// mount's host path; `--harness` supplies the harness mount's host path.
-    /// Each is required iff the recipe declares that role — EXCEPT on Linux
-    /// for a VM-floor (`virtualized`) recipe (byzantion/9.5), where
-    /// `--workspace` is OPTIONAL (omit it for VM-private tmpfs scratch,
-    /// supply it to share the directory in over 9p) and `--harness` is
-    /// REFUSED: that role is always VM-private there, because harness
-    /// provisioning writes symlinks and the 9p share plane has none.
+    ///
+    /// On a Linux or Windows VM-floor (`virtualized`) recipe, `--workspace`
+    /// is OPTIONAL (omit it for VM-private tmpfs scratch, supply it to share
+    /// the directory in) and `--harness` is REFUSED: that role is always
+    /// VM-private there (byzantion/9.5, 9.10). Everywhere else — the Linux
+    /// container tier, macOS (either tier), Windows `container` —
+    /// `--workspace` is required when the recipe declares it, and an omitted
+    /// `--harness` uses the recipe's harness folder, which proxd creates on
+    /// first launch and keeps: `~/.proxenos/recipes/<name>/harness`
+    /// (`%LOCALAPPDATA%\proxenos-recipes\<name>\harness` on Windows). One
+    /// sandbox at a time uses it on this daemon; `--harness` with another
+    /// folder is the override.
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
         /// Host path bound at the recipe's `workspace` mount role. Optional
-        /// on a Linux VM-floor recipe (omit for guest tmpfs scratch).
+        /// on a Linux or Windows VM-floor recipe (omit for guest tmpfs
+        /// scratch).
         #[arg(long)]
         workspace: Option<String>,
         /// Host path bound at the recipe's `harness` mount role, if it has
-        /// one. Refused on a Linux VM-floor recipe (always VM-private there).
+        /// one. Omit it to use the recipe's harness folder; refused on a
+        /// Linux or Windows VM-floor recipe (always VM-private there).
         #[arg(long)]
         harness: Option<String>,
         /// Submit as an async job (tag 92, v1.0/8.2): print the job id

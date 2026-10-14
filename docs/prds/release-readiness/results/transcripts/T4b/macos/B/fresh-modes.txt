@@ -1,0 +1,3 @@
+drwx------ 700 dustin /private/tmp/lp0141b.ejUeK4/macos/B/home/.proxenos/recipes
+drwx------ 700 dustin /private/tmp/lp0141b.ejUeK4/macos/B/home/.proxenos/recipes/lp-pi-fresh
+drwx------ 700 dustin /private/tmp/lp0141b.ejUeK4/macos/B/home/.proxenos/recipes/lp-pi-fresh/harness

@@ -23,6 +23,7 @@
 pub mod codec;
 pub mod defaults;
 pub mod error;
+pub mod harness_folder;
 pub mod launch;
 pub mod registry;
 pub mod registry_impl;

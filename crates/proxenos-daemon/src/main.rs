@@ -1337,6 +1337,21 @@ async fn main() -> anyhow::Result<()> {
     // the hook keeps the spelling as given.
     let n12_state_dir = std::path::absolute(&state_dir).unwrap_or_else(|_| state_dir.clone());
     let _ = kernel.state_dir.set(n12_state_dir);
+    // release-readiness future/0141 B-lite: the managed harness folder
+    // collection, from this daemon's environment (`HOME`; `LOCALAPPDATA` on
+    // Windows, never the roaming profile). An unavailable location is kept as
+    // the reason, which a launch that needs the folder reports.
+    let _ = kernel
+        .harness_collection
+        .set(proxenos_recipes::harness_folder::collection_dir(
+            cfg!(windows),
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .as_deref(),
+            std::env::var_os("LOCALAPPDATA")
+                .map(std::path::PathBuf::from)
+                .as_deref(),
+        ));
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no

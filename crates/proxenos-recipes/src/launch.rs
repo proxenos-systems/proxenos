@@ -47,14 +47,18 @@ pub const KEYLESS_LOCAL_API_KEY: &str = "proxenos-keyless-local";
 /// Computed by the CALLER (the kernel's `launch_realization`), which knows
 /// the platform, the recipe's requested tier, and which host paths the
 /// operator supplied — this crate stays pure and platform-agnostic so
-/// every combination is unit-testable on every CI lane. As built: on Linux
-/// × `NativeVm` (the Firecracker tier) the workspace role is [`HostBind`]
-/// when a path is supplied and [`GuestTmpfs`] otherwise, while the harness
-/// role is ALWAYS [`GuestTmpfs`] — harness provisioning writes symlinks
-/// (npm and bun both link `node_modules/.bin`) and the 9p share plane
-/// refuses them. Every other platform × tier is [`HostBind`] throughout:
-/// Linux containers bind-mount, macOS AVF realizes Bind as virtio-fs, and
-/// Windows HCS refuses it typed until its Plan9 realization lands.
+/// every combination is unit-testable on every CI lane. As built: on the
+/// read-only-root VM tiers — Linux × `NativeVm` (Firecracker) and Windows ×
+/// `NativeVm` (HCS) — the workspace role is [`HostBind`] when a path is
+/// supplied and [`GuestTmpfs`] otherwise, while the harness role is ALWAYS
+/// [`GuestTmpfs`] (a harness `HOME` over the 9p/vp9fs share plane is
+/// unmeasured — `future/0141` §Deferred NativeVm measurement; ADR 0027 removed
+/// the original symlink obstacle). Every other platform × tier, Windows
+/// `Native` included, is [`HostBind`] throughout: Linux containers
+/// bind-mount, macOS AVF realizes Bind as virtio-fs, Windows `Native` as a
+/// vp9fs share. There the kernel supplies an omitted HARNESS path itself —
+/// the recipe's managed harness folder (release-readiness `future/0141`
+/// B-lite) — so this layer still sees one path per bound role.
 ///
 /// [`GuestTmpfs`]: MountRealization::GuestTmpfs
 /// [`HostBind`]: MountRealization::HostBind

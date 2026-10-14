@@ -246,3 +246,18 @@ app launches asked for both folders again, both under a hidden
 `~/.proxenos/hermes-fn/`. The operator: "it doesn't remember them and it's
 super annoying" (`docs/prds/gortyn/results/hermes-daily.md` §S4, gaps).
 Option A alone would have removed it.
+
+## B-lite, as built (2026-10-13)
+
+B shipped narrowed (the operator's ruling: "I am good with the narrowing for
+CX-Q03's ownership rule, with the full implementation deferred."). proxd now
+supplies the managed harness folder for an omitted harness path on every
+binding tier and allows one sandbox per folder per daemon, in memory. The rest
+of the ownership contract above (the platform lock, the durable lease, the
+lifecycle commands, the cross-daemon and restart guarantees) is deferred to
+`future/0250`. The daemon-reported realization (§Drift's "derive, don't
+mirror") is deferred too, with its trigger: an app pass commits to reading it,
+or a tier change moves the workspace rule. The per-item close text is in the
+release-readiness README §Close texts; the folder's behaviour is
+`docs/architecture/harness-recipes.md` §The managed harness folder. Option A+
+(T4) still owns this item's Open status.

@@ -3794,7 +3794,10 @@ async fn recipe_remove(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
         frame,
         "RemoveRecipe",
         proto::server_frame::Body::RemoveRecipe,
-        _r => Ok(json!({ "ok": true }))
+        _r => Ok(json!({
+            "ok": true,
+            "note": "the recipe's harness folder, if it has one, is kept; a recipe with the same name reuses it"
+        }))
     )
 }
 
@@ -3893,11 +3896,12 @@ async fn recipe_launch(
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     // Both roles are optional at the CLI (byzantion/9.5). The daemon decides
-    // per role: on a Linux VM-floor recipe a supplied workspace binds as a 9p
-    // share (omitted ⇒ guest tmpfs scratch) while a supplied harness path is
-    // REFUSED, since that role is always VM-private there. Off-tier every
-    // declared role still needs its path. One enforcement point either way —
-    // resolve_launch, not here.
+    // per role: on a Linux or Windows VM-floor recipe a supplied workspace
+    // binds as a share (omitted ⇒ guest tmpfs scratch) while a supplied
+    // harness path is REFUSED, since that role is always VM-private there.
+    // Off the VM floor the workspace still needs its path, and an omitted
+    // harness path becomes the recipe's managed harness folder (0141 B-lite).
+    // The daemon is the one enforcement point, not this client.
     let mut mounts = Vec::new();
     if let Some(w) = workspace {
         mounts.push(proto::RecipeLaunchMount {
