@@ -719,14 +719,16 @@ jobs:
           # gortyn/7.2b P7-14: the system dialog of BOTH sign paths (the Touch ID
           # sheet, the YubiKey PIN dialog) shows proxd's sheet line as read,
           # with no second rendering: exactly two assignments, each `= sheet`;
-          # and the YubiKey key is found through that context (the binding
-          # that carries it to the PIN dialog). No runner can read the
+          # and the YubiKey key is found through that same context (the
+          # binding that carries it to the PIN dialog), each pin a whole line
+          # so a commented-out line never counts. No runner can read the
           # dialog's text; M7.2b's E2 records it.
           src=macos/proxenos-approval
           [ "$(cat "$src"/*.swift | grep -Ec '\.localizedReason[[:space:]]*=')" -eq 2 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*context\.localizedReason = sheet')" -eq 2 ]
-          [ "$(cat "$src"/*.swift | grep -Fc 'query[kSecUseAuthenticationContext as String] = context')" -eq 1 ]
-          [ "$(cat "$src"/*.swift | grep -Fc 'tokenKey(publicKey, boundTo: context)')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*if let context \{ query\[kSecUseAuthenticationContext as String\] = context \}')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*switch tokenKey\(publicKey, boundTo: context\) \{')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*let key = yubikeyReadiness\(file, context\)')" -eq 1 ]
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it
         # costs nothing to drop macOS's exec-time security assessment entirely:
