@@ -209,7 +209,7 @@
   <section class="step">
     <span class="num" class:done={daemon.status.connected}>1</span>
     <div class="body">
-      <h2>Connect to your node</h2>
+      <h2>Connect the daemon</h2>
       {#if daemon.status.connected}
         <p class="ok-line">
           <span class="glyph-ok"><Icon name="done" label="done" /></span> Connected to <span class="mono">proxd</span>
@@ -241,7 +241,7 @@
       <h2>Register a local engine</h2>
       <p>
         Proxenos talks to a local engine as a registered backend. It looks
-        for ones serving on this machine and offers to add them — it never
+        for ones serving on this seat and offers to add them — it never
         starts, stops, or configures an engine itself. oMLX runs on Apple
         Silicon; LM Studio runs on any platform.
       </p>

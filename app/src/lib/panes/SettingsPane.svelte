@@ -358,7 +358,7 @@
 <section>
   <h2>
     Local inference endpoint<Info
-      text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so it isn't reachable from other machines or web pages — it's on by default and safe to leave on.`}
+      text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so it isn't reachable from other seats or web pages — it's on by default and safe to leave on.`}
     />
   </h2>
   <label class="toggle">

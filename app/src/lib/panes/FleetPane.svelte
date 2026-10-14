@@ -291,7 +291,7 @@
   lede="A read-only view of this seat's mesh: members, peers, relays."
 >
   <p>
-    The mesh links this daemon to the other machines in your fleet. This
+    The mesh links this daemon to the other seats in your fleet. This
     pane is a read-only view of this seat's own picture: who is in the
     installed membership, which peers it can currently reach and how,
     which relays it may use, and whether it serves fleet coordination.

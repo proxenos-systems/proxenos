@@ -8,6 +8,8 @@
      daemon-side (no update RPC exists); the form is validated into a
      domain value BEFORE any mutation, Rust-side. -->
 <script lang="ts">
+  import Icon from "../icons/Icon.svelte";
+  import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { openTerminal } from "../attach.svelte";
@@ -639,24 +641,13 @@
       : r.endpoint_config.base_url;
   }
 
-  /** Friendly isolation-tier labels, named for what the recipe gets on THIS
-   * host: `native_vm` is the CLI's `virtualized` (a micro-VM on Linux, the
-   * AVF or HCS VM elsewhere), and off Linux `native` runs that same VM, so
-   * a "container" label there would describe a tier the host doesn't have.
-   * An unknown discriminant renders verbatim — no silent fold at the
-   * display layer (the DTO already sends a placeholder for future recipe
-   * kinds). */
-  const RECIPE_KIND_LABELS: Record<string, string> = $derived({
-    native: hostPlatform === "linux" ? "container" : "virtualized",
-    native_vm: "virtualized",
-    wasm: "wasm",
-  });
-  const SANDBOX_KIND_LABELS: Record<string, string> = {
-    native_linux: "container",
-    native_linux_vm: "micro-VM",
-    native_macos_vm: "AVF VM",
-    native_windows_vm: "HCS VM",
-  };
+  /** The one isolation fact the sandboxes table shows (PRD ux.md D4: the
+   * Kind column is removed everywhere). Only a Linux container sandbox
+   * (`native_linux`, a kind no other host produces) carries it; it states
+   * what the row knows — a container-pinned recipe on a KVM host is a
+   * choice, not a missing /dev/kvm. Wording ruled 2026-10-13. */
+  const CONTAINER_NOTE =
+    "Runs as a container on this seat: it shares the seat's kernel rather than running virtualized.";
 
   /** The port a protocol admits when a destination declares NO explicit
    * ports — the daemon's `default_port` (`capabilities/src/policy.rs`).
@@ -765,7 +756,6 @@
         <tr>
           <th>Name</th>
           <th>Version</th>
-          <th>Isolation</th>
           <th>Inference</th>
           <th>Model</th>
           <th title="Named host groups the recipe's egress allow-list reaches (hosts included / in the group)">Egress</th>
@@ -779,7 +769,6 @@
           <tr class:disabled-row={!r.enabled}>
             <td class="mono">{r.name}</td>
             <td class="mono">{r.recipe_version}</td>
-            <td>{RECIPE_KIND_LABELS[r.kind_requested] ?? r.kind_requested}</td>
             <td class="mono">{endpointLabel(r)}</td>
             <td class="mono">{r.endpoint_config.model_override ?? "—"}</td>
             <td class="egress-summary">
@@ -832,12 +821,11 @@
     </table>
   {/if}
 
-  <h2>Sandboxes</h2>
-  <p class="hint">
-    Live sandboxes launched from recipes (or by hand via the CLI). A
-    destroyed sandbox shuts down gracefully, then hard-stops after a
-    grace period.
-  </p>
+  <h2>
+    Running sandboxes<Info
+      text="Live sandboxes launched from recipes (or by hand via the CLI). A destroyed sandbox shuts down gracefully, then hard-stops after a grace period."
+    />
+  </h2>
   {#if runningLaunches.length === 0 && liveSandboxes.length === 0}
     <p class="muted">Nothing running. Launch a recipe above.</p>
   {:else}
@@ -846,7 +834,7 @@
         <tr>
           <th>Recipe</th>
           <th>Sandbox</th>
-          <th>Kind</th>
+          <th class="note-col"></th>
           <th>Created</th>
           <th>Memory</th>
           <th>CPU</th>
@@ -868,7 +856,12 @@
           <tr>
             <td class="mono">{sandboxRecipeName.get(s.id) ?? "—"}</td>
             <td class="mono" title={s.id}>{s.name || s.id.slice(0, 8)}</td>
-            <td>{SANDBOX_KIND_LABELS[s.kind] ?? s.kind}</td>
+            <!-- Reserved slot (no-CLS): the same width on every row. -->
+            <td class="note-col">
+              {#if s.kind === "native_linux"}
+                <span class="glyph-warn"><Icon name="warning" label={CONTAINER_NOTE} /></span>
+              {/if}
+            </td>
             <td>{relTime(s.created_at, now)}</td>
             <td>{gb(s.memory_bytes).toFixed(0)} GB</td>
             <td>{(s.cpu_millicores / 1000).toFixed(1)} cores</td>
@@ -910,19 +903,19 @@
     <h3>Launch <span class="mono">{launching.name}</span></h3>
     {#if vmTier}
       <p class="hint">
-        This recipe runs in its own micro-VM. Sharing a
+        This recipe runs virtualized. Sharing a
         <span class="mono">workspace</span> folder is optional — pick one and
         the sandbox edits those files in place; leave it empty and it gets
-        VM-private scratch that starts empty and is freed when the sandbox
-        is destroyed. The harness's own home is always VM-private on this
-        tier, so its tools are reinstalled per launch (a few seconds) and
-        nothing of it lands on this machine.
+        scratch private to the sandbox that starts empty and is freed when
+        the sandbox is destroyed. The harness's own home is always private
+        to the sandbox here, so its tools are reinstalled per launch (a few seconds) and
+        nothing of it lands on this seat.
       </p>
     {:else}
       <p class="hint">
         Pick a host folder for each mount the recipe declares. The
         sandbox sees them at the recipe's guest paths; nothing else on
-        this machine is visible to it. <span class="mono">workspace</span>
+        this seat is visible to it. <span class="mono">workspace</span>
         is the folder the harness works on;
         <span class="mono">harness</span> holds the harness's own home —
         config, caches, installed tools — and persists between launches.
@@ -942,7 +935,7 @@
           <div class="pick-row">
             <span class="mono picked">
               {launchPaths[role] ??
-                (vmTier ? "VM-private (starts empty)" : "no folder chosen")}
+                (vmTier ? "starts empty" : "no folder chosen")}
             </span>
             <!-- Both buttons are ALWAYS rendered (no-CLS) and disabled where
                  they do not apply: a role the tier pins to scratch cannot be
@@ -953,7 +946,7 @@
               disabled={!pickableRoles.includes(role)}
               title={pickableRoles.includes(role)
                 ? "Share a host folder with the sandbox"
-                : "Always VM-private on this tier"}
+                : "Always private to the sandbox here"}
               onclick={() => pickPath(role)}
             >
               Choose…
@@ -1146,7 +1139,7 @@
       <span class="mono">/workspace</span> is the project the harness
       works on, and <span class="mono">/harness</span> is the harness's
       own home — its config, caches, and installed tools. Both persist on
-      this machine as the folders you pick at launch.
+      this seat as the folders you pick at launch.
     </p>
     {#each editing.mount_spec as m, i (i)}
       <div class="row-line">
@@ -1434,6 +1427,15 @@
   .hint.tight {
     margin: 0 0 8px;
     font-size: 12px;
+  }
+
+  .note-col {
+    width: 22px;
+    padding-right: 6px;
+  }
+
+  .glyph-warn {
+    color: var(--warn);
   }
 
   .recipes,
