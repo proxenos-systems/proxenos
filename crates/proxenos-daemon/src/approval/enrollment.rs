@@ -61,8 +61,10 @@ pub(crate) const ENROLLMENT_FORMAT_V2: u32 = 2;
 /// A format-1 file is a few hundred bytes (the measured blob is 569); a
 /// format-2 file about 3 KiB (two certificates of ~600 and ~760 bytes,
 /// hex-encoded). Anything past this is not an enrollment, and reading it whole
-/// would be the daemon's cost.
-pub(crate) const MAX_ENROLLMENT_FILE_BYTES: u64 = 16 * 1024;
+/// would be the daemon's cost. The Linux helper's re-read admits the same
+/// (one constant, in the attestation crate both link).
+pub(crate) const MAX_ENROLLMENT_FILE_BYTES: u64 =
+    proxenos_piv_attestation::MAX_ENROLLMENT_FILE_BYTES;
 
 /// The Secure Enclave blob's cap, decoded. 569 bytes measured (6.0, G2).
 const MAX_BLOB_BYTES: usize = 4096;

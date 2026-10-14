@@ -16,7 +16,8 @@
 //! differs is dropped at once and is sent nothing else — never a VERIFY,
 //! never a reset. A SECOND YubiKey still receives that SELECT PIV + GET
 //! SERIAL (7.0's ruling Q-B), which changes its selected applet (gpg-agent's
-//! OpenPGP, say).
+//! OpenPGP, say) — twice when its serial does not answer the first time
+//! (the one retry below), and never any other command.
 //!
 //! **Waiting on another client.** A client holding the card EXCLUSIVELY
 //! (scdaemon) fails our connect at once: `token_busy` (7.0, G3). A client
@@ -179,7 +180,11 @@ pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Car
 /// Whether a PC/SC reader name is a Yubico device's: pcsc-lite's CCID driver
 /// names a YubiKey's reader from its USB product string, `Yubico YubiKey
 /// <interfaces>` (7.0 recorded `Yubico YubiKey FIDO+CCID` and `Yubico YubiKey
-/// OTP+FIDO+CCID`).
+/// OTP+FIDO+CCID`). Compared WITH case, on purpose: the YubiKey 4 and NEO
+/// spell it `Yubikey`, and neither can be the enrolled token (`enroll` needs
+/// GET METADATA, firmware 5.3), so they are never sent a command — querying
+/// them would only move a second key's selected applet under scdaemon on
+/// every ask (#643's delta review, the operator's ruling 2026-10-14).
 pub(crate) fn is_yubico_reader(name: &CStr) -> bool {
     name.to_bytes().starts_with(b"Yubico YubiKey")
 }

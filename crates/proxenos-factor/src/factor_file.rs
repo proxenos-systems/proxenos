@@ -17,9 +17,8 @@ use serde::Deserialize;
 use crate::apdu::SEC1_P256_LEN;
 use crate::protocol::unhex;
 
-/// The largest file read: the daemon's own cap (`approval/enrollment.rs`,
-/// `MAX_ENROLLMENT_FILE_BYTES`), so the two readers admit the same files.
-const MAX_FILE_BYTES: u64 = 16 * 1024;
+/// The largest file read: the daemon's own cap, one constant both link.
+const MAX_FILE_BYTES: u64 = proxenos_piv_attestation::MAX_ENROLLMENT_FILE_BYTES;
 
 /// What `sign` needs from the file.
 #[derive(Debug, Clone, PartialEq, Eq)]

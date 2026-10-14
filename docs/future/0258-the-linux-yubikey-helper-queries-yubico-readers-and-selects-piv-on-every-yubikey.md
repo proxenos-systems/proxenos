@@ -18,11 +18,13 @@ are: "we'll just do yubikeys for now; other devices can come based on
 feedback".
 
 **What the helper does today.** It queries only readers whose PC/SC name
-starts `Yubico YubiKey` (pcsc-lite's CCID driver names a YubiKey's reader
-from its USB product string; 7.0 recorded `Yubico YubiKey FIDO+CCID` and
-`Yubico YubiKey OTP+FIDO+CCID`). Every other reader is skipped without a
-single command, so a PIV card in a laptop's built-in reader, or any other
-vendor's token, is never connected to and never sent SELECT.
+starts `Yubico YubiKey`, compared with case (pcsc-lite's CCID driver names
+a YubiKey's reader from its USB product string; 7.0 recorded `Yubico YubiKey
+FIDO+CCID` and `Yubico YubiKey OTP+FIDO+CCID`). Every other reader is
+skipped without a single command, so a PIV card in a laptop's built-in
+reader, any other vendor's token, and a YubiKey 4 or NEO (`Yubico Yubikey
+…`: firmware before 5.3, which cannot be enrolled) are never connected to
+and never sent SELECT.
 
 **Two consequences, both deliberate for now.**
 
@@ -33,9 +35,11 @@ vendor's token, is never connected to and never sent SELECT.
   another vendor means another serial source, another policy proof and
   another attestation decode — a design, not a prefilter change.
 - **A second YubiKey on the seat still receives SELECT PIV + GET SERIAL** on
-  every ask. That SELECT changes its selected applet: if gpg-agent's scdaemon
-  shares that key and had OpenPGP selected, its next command lands on PIV
-  until scdaemon re-selects. scdaemon in its default exclusive mode is never
+  every ask — twice when its serial does not answer the first time (one
+  retry closes the race with another client's applet switch). That SELECT
+  changes its selected applet: if gpg-agent's scdaemon shares that key and
+  had OpenPGP selected, its next command lands on PIV until scdaemon
+  re-selects. scdaemon in its default exclusive mode is never
   reached at all (our shared connect fails, `token_busy`), and the helper
   never VERIFYs, signs on or resets a non-matching key.
 

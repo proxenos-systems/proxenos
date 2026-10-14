@@ -135,30 +135,40 @@ fn ready<C: Cards>(
 /// retries left.
 fn key_and_pin(tx: &mut dyn Transmit, enrolled: &[u8; apdu::SEC1_P256_LEN]) -> Result<(), Failure> {
     // No transaction (card.rs's module doc), so another client's applet
-    // switch can land between these commands: an ANSWER that is neither a
-    // key nor an empty slot (a status word or data this applet would not
-    // give) is asked once more, from a fresh SELECT, before it counts as
-    // `helper_unavailable`; a card error is not retried (#643's review
-    // pre-check).
+    // switch can land between these commands, and whatever applet it left
+    // selected answers in PIV's place — an empty slot's `6a88` included. So
+    // every verdict an ANSWER gives (`key_invalidated`, `pin_blocked`, or an
+    // answer PIV would not give) is confirmed by one more pass from a fresh
+    // SELECT; a card fault is not retried (#643's review pre-check and its
+    // delta review).
     match key_and_pin_once(tx, enrolled) {
-        Err(Attempt::Unexpected) => key_and_pin_once(tx, enrolled).map_err(Attempt::failure),
+        Err(Attempt::Answered(_)) => key_and_pin_once(tx, enrolled).map_err(Attempt::failure),
         done => done.map_err(Attempt::failure),
     }
 }
 
 /// How one pass of steps 5–6 failed.
 enum Attempt {
-    /// The token answered something the PIV applet would not: worth one
-    /// more pass.
-    Unexpected,
-    Failed(Failure),
+    /// The token's answers gave this verdict: worth one more pass.
+    Answered(Failure),
+    /// A card fault.
+    Faulted(Failure),
 }
 
 impl Attempt {
     fn failure(self) -> Failure {
         match self {
-            Self::Unexpected => Failure::HelperUnavailable,
-            Self::Failed(failure) => failure,
+            Self::Answered(failure) | Self::Faulted(failure) => failure,
+        }
+    }
+
+    /// An exchange that failed. A response this module will not read (no
+    /// status word, an over-long chain) is an answer PIV would not give,
+    /// like an unexpected status word: retried, whichever command drew it.
+    fn from_card(e: CardError) -> Self {
+        match e {
+            CardError::Malformed => Self::Answered(Failure::HelperUnavailable),
+            e => Self::Faulted(card_failure_before_ready(e)),
         }
     }
 }
@@ -167,34 +177,31 @@ fn key_and_pin_once(
     tx: &mut dyn Transmit,
     enrolled: &[u8; apdu::SEC1_P256_LEN],
 ) -> Result<(), Attempt> {
-    let card_error = |e| Attempt::Failed(card_failure_before_ready(e));
-    match select(tx) {
-        Ok(()) => {}
-        Err(CardError::Malformed) => return Err(Attempt::Unexpected),
-        Err(e) => return Err(card_error(e)),
-    }
-    let key = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_9C)).map_err(card_error)?;
+    let unexpected = Attempt::Answered(Failure::HelperUnavailable);
+    select(tx).map_err(Attempt::from_card)?;
+    let key = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_9C)).map_err(Attempt::from_card)?;
     match key.sw {
         apdu::SW_OK => {}
         // An empty slot: the enrolled key is gone.
-        apdu::SW_NOT_FOUND => return Err(Attempt::Failed(Failure::KeyInvalidated)),
+        apdu::SW_NOT_FOUND => return Err(Attempt::Answered(Failure::KeyInvalidated)),
         // Anything else (an instruction the token does not know, another
         // applet's answer) says nothing about the key.
-        _ => return Err(Attempt::Unexpected),
+        _ => return Err(unexpected),
     }
-    let key = apdu::parse_key_metadata(&key.data).ok_or(Attempt::Unexpected)?;
+    let key = apdu::parse_key_metadata(&key.data).ok_or(unexpected)?;
     if key.public_key != *enrolled {
-        return Err(Attempt::Failed(Failure::KeyInvalidated));
+        return Err(Attempt::Answered(Failure::KeyInvalidated));
     }
 
-    let pin = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_PIN)).map_err(card_error)?;
+    let pin =
+        card::exchange(tx, &apdu::get_metadata(apdu::SLOT_PIN)).map_err(Attempt::from_card)?;
     let (_, remaining) = pin
         .ok()
         .then(|| apdu::parse_pin_retries(&pin.data))
         .flatten()
-        .ok_or(Attempt::Unexpected)?;
+        .ok_or(Attempt::Answered(Failure::HelperUnavailable))?;
     if remaining == 0 {
-        return Err(Attempt::Failed(Failure::PinBlocked));
+        return Err(Attempt::Answered(Failure::PinBlocked));
     }
     Ok(())
 }
@@ -293,11 +300,14 @@ pub(crate) fn low_s(der: &[u8]) -> Option<[u8; 64]> {
 
 /// A card fault between opening the card and `ready`: as after it, except a
 /// card that LEFT the reader is simply absent — `token_absent`, the step-2
-/// string, nothing spent. A card reset or unpowered in place is not absent
-/// (it is still inserted): `helper_unavailable`.
+/// string, nothing spent — and a card RESET under us is another client acting
+/// on it — `token_busy`, as the same reset reads during identification
+/// (`card::open_pinned`; #643's delta review). Not retried: pcsc-lite keeps
+/// answering a reset handle `SCARD_W_RESET_CARD` until it reconnects.
 fn card_failure_before_ready(e: CardError) -> Failure {
     match e {
         CardError::Removed => Failure::TokenAbsent,
+        CardError::Reset => Failure::TokenBusy,
         e => card_failure(e),
     }
 }

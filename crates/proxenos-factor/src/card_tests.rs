@@ -161,7 +161,7 @@ fn only_yubico_readers_are_queried() {
     let clock = Clock::new();
     // A card with NO script: any command sent to it panics the test.
     let (untouched, untouched_sent) = ReplayCard::new(vec![], &clock);
-    let (ours, _) = token("get_serial_39070350", &clock);
+    let (ours, ours_sent) = token("get_serial_39070350", &clock);
     let mut cards = ReplayCards {
         readers: Ok(vec![
             (c"Alcor Micro AU9540 00 00".to_owned(), Ok(untouched)),
@@ -169,7 +169,13 @@ fn only_yubico_readers_are_queried() {
         ]),
     };
     let _card = open_pinned(&mut cards, 39_070_350).unwrap();
-    assert!(untouched_sent.borrow().commands.is_empty());
+    let untouched = untouched_sent.borrow();
+    assert!(!untouched.connected, "never connected");
+    assert!(untouched.commands.is_empty());
+    assert!(
+        ours_sent.borrow().connected,
+        "the instrument sees a connect"
+    );
 
     for name in [
         c"Yubico YubiKey FIDO+CCID",
@@ -177,10 +183,15 @@ fn only_yubico_readers_are_queried() {
     ] {
         assert!(is_yubico_reader(name), "{name:?}");
     }
+    // The YubiKey 4 and NEO (`Yubikey`, ccid's real names) predate GET
+    // METADATA, so neither can be enrolled: never queried (#643's delta
+    // review, the operator's ruling).
     for name in [
         c"Alcor Micro AU9540 00 00",
         c"Generic Smart Card Reader",
-        c"yubico yubikey",
+        c"Yubico Yubikey 4 OTP+U2F+CCID 00 00",
+        c"Yubico Yubikey NEO OTP+U2F+CCID 00 00",
+        c"Yubico",
         c"",
     ] {
         assert!(!is_yubico_reader(name), "{name:?}");

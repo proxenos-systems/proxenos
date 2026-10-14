@@ -251,25 +251,31 @@ fn each_readiness_failure_is_its_string_before_ready() {
     };
     type Script = Vec<Step>;
     let other_key = || recorded_one("get_metadata_9c_imported");
+    // Every verdict an answer gives is confirmed by one more pass, from a
+    // fresh SELECT (#643's delta review): the same answer twice.
+    let twice = |answer: Step| {
+        vec![
+            recorded_one("select_piv"),
+            recorded_one("get_serial_39070350"),
+            recorded_one("select_piv"),
+            answer.clone(),
+            recorded_one("select_piv"),
+            answer,
+        ]
+    };
     let table: Vec<(&str, Script, &str)> = vec![
         (
             "the slot holds another key",
-            vec![
-                recorded_one("select_piv"),
-                recorded_one("get_serial_39070350"),
-                recorded_one("select_piv"),
-                other_key(),
-            ],
+            twice(other_key()),
             "key_invalidated",
         ),
         (
             "the slot is empty",
-            vec![
-                recorded_one("select_piv"),
-                recorded_one("get_serial_39070350"),
-                recorded_one("select_piv"),
-                Step::sw(&crate::apdu::get_metadata(0x9c), "6a88", Duration::ZERO),
-            ],
+            twice(Step::sw(
+                &crate::apdu::get_metadata(0x9c),
+                "6a88",
+                Duration::ZERO,
+            )),
             "key_invalidated",
         ),
         (
@@ -300,7 +306,8 @@ fn each_readiness_failure_is_its_string_before_ready() {
             "helper_unavailable",
         ),
         (
-            // Reset in place (another client's reset) is not absent.
+            // Reset in place is another client acting on the card: busy, as
+            // a reset during identification reads (#643's delta review).
             "the token was reset before ready",
             with(
                 ready_steps()[..4].to_vec(),
@@ -309,7 +316,7 @@ fn each_readiness_failure_is_its_string_before_ready() {
                     CardError::Reset,
                 )],
             ),
-            "helper_unavailable",
+            "token_busy",
         ),
         (
             "the token left before ready",
@@ -324,20 +331,35 @@ fn each_readiness_failure_is_its_string_before_ready() {
         ),
         (
             "the slot answers garbage",
-            vec![
-                recorded_one("select_piv"),
-                recorded_one("get_serial_39070350"),
-                recorded_one("select_piv"),
-                Step::sw(&crate::apdu::get_metadata(0x9c), "01019000", Duration::ZERO),
-                // An unexpected answer is asked once more, from a fresh SELECT.
-                recorded_one("select_piv"),
-                Step::sw(&crate::apdu::get_metadata(0x9c), "01019000", Duration::ZERO),
-            ],
+            twice(Step::sw(
+                &crate::apdu::get_metadata(0x9c),
+                "01019000",
+                Duration::ZERO,
+            )),
+            "helper_unavailable",
+        ),
+        (
+            // No status word: unreadable, retried like any answer PIV
+            // would not give, whichever command drew it.
+            "the slot's answer is unreadable",
+            twice(Step::sw(
+                &crate::apdu::get_metadata(0x9c),
+                "90",
+                Duration::ZERO,
+            )),
             "helper_unavailable",
         ),
         (
             "the PIN is blocked",
-            with(ready_steps()[..4].to_vec(), [pin_counter("300")]),
+            with(
+                ready_steps()[..4].to_vec(),
+                [
+                    pin_counter("300"),
+                    recorded_one("select_piv"),
+                    recorded_one("get_metadata_9c_39070350"),
+                    pin_counter("300"),
+                ],
+            ),
             "pin_blocked",
         ),
         (
@@ -380,25 +402,29 @@ fn each_readiness_failure_is_its_string_before_ready() {
     }
 
     // Another client's applet switch between SELECT and GET METADATA: the
-    // first pass answers 6d00, the second (fresh SELECT) the key — ready.
-    let rig = Rig::new();
-    let (card, _) = rig.card(vec![
-        recorded_one("select_piv"),
-        recorded_one("get_serial_39070350"),
-        recorded_one("select_piv"),
-        Step::sw(&crate::apdu::get_metadata(0x9c), "6d00", Duration::ZERO),
-        recorded_one("select_piv"),
-        recorded_one("get_metadata_9c_39070350"),
-        recorded_one("get_metadata_80_3_of_3"),
-        recorded_one("select_piv"),
-        recorded_one("verify_ok"),
-        recorded_one("general_authenticate_g1_signed"),
-    ]);
-    assert_eq!(
-        rig.run(ok(card), &mut FakeDesktop::entering(PIN), &stdin())[1],
-        "ready",
-        "a raced pass is asked once more"
-    );
+    // first pass draws another applet's answer — unknown, `6a88` (an empty
+    // slot's word), or unreadable — and the second (fresh SELECT) the key:
+    // ready, and the key is never called invalidated on one answer.
+    for raced in ["6d00", "6a88", "90"] {
+        let rig = Rig::new();
+        let (card, _) = rig.card(vec![
+            recorded_one("select_piv"),
+            recorded_one("get_serial_39070350"),
+            recorded_one("select_piv"),
+            Step::sw(&crate::apdu::get_metadata(0x9c), raced, Duration::ZERO),
+            recorded_one("select_piv"),
+            recorded_one("get_metadata_9c_39070350"),
+            recorded_one("get_metadata_80_3_of_3"),
+            recorded_one("select_piv"),
+            recorded_one("verify_ok"),
+            recorded_one("general_authenticate_g1_signed"),
+        ]);
+        assert_eq!(
+            rig.run(ok(card), &mut FakeDesktop::entering(PIN), &stdin())[1],
+            "ready",
+            "a raced {raced} pass is asked once more"
+        );
+    }
 
     // The two retries left still pass step 6.
     let rig = Rig::new();
@@ -520,13 +546,17 @@ fn the_factor_file_is_opened_as_the_daemon_opens_it() {
     assert!(made.success());
     assert_eq!(refused(&rig), expected, "a FIFO, without hanging");
 
-    let padded = factor_json(39_070_350, PUBLIC_KEY).replacen(
-        '{',
-        &format!("{{{}", " ".repeat(16 * 1024)),
-        1,
+    // The cap is the daemon's, to the byte: a file at it is read, one byte
+    // over is refused.
+    let json = factor_json(39_070_350, PUBLIC_KEY);
+    let cap = usize::try_from(proxenos_piv_attestation::MAX_ENROLLMENT_FILE_BYTES).unwrap();
+    let padded = |len: usize| json.replacen('{', &format!("{{{}", " ".repeat(len - json.len())), 1);
+    assert!(
+        crate::factor_file::read(Rig::with_file(&padded(cap)).factor_file.as_path()).is_some(),
+        "at the cap"
     );
-    let rig = Rig::with_file(&padded);
-    assert_eq!(refused(&rig), expected, "over 16 KiB");
+    let rig = Rig::with_file(&padded(cap + 1));
+    assert_eq!(refused(&rig), expected, "one byte over the cap");
 }
 
 /// Steps 7 and 8 are the desktop's: their failure is written before `ready`,

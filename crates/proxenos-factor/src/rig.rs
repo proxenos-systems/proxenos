@@ -98,10 +98,13 @@ impl Clock {
     }
 }
 
-/// What a card saw: every command sent (VERIFY's PIN data included, for the
-/// test to check), and which transaction each was inside.
+/// What a card saw: whether it was connected, every command sent (VERIFY's
+/// PIN data included, for the test to check), and which transaction each was
+/// inside.
 #[derive(Debug, Default)]
 pub(crate) struct Sent {
+    /// [`ReplayCards::connect`] handed this card out.
+    pub(crate) connected: bool,
     /// Each command, with the 1-based number of the transaction it was
     /// sent inside (`None`: outside any).
     pub(crate) commands: Vec<(Vec<u8>, Option<usize>)>,
@@ -226,7 +229,11 @@ impl Cards for ReplayCards {
             .iter()
             .position(|(name, _)| name.as_c_str() == reader)
             .expect("a listed reader");
-        readers.remove(i).1
+        let card = readers.remove(i).1;
+        if let Ok(card) = &card {
+            card.sent.borrow_mut().connected = true;
+        }
+        card
     }
 }
 

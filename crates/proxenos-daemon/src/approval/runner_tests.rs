@@ -499,8 +499,9 @@ fn the_helper_map_is_staged_by_kind() {
 }
 
 /// Each platform's helpers resolve beside this test binary's resolved path:
-/// on macOS the Touch ID kind's (none elsewhere yet) — absent there, which is `helper_unavailable` at an ask, never a PATH
-/// lookup and never a silent "no factor".
+/// on macOS the Touch ID kind's, and no other platform maps one yet. A mapped
+/// helper absent beside the executable is `helper_unavailable` at an ask,
+/// never a PATH lookup and never a silent "no factor".
 #[test]
 fn resolve_helpers_names_this_platforms_helpers_beside_the_executable() {
     let resolved = resolve_helpers();
