@@ -327,34 +327,77 @@ mod frontend_tests {
         assert!(rule.contains("user-select: all"), "{rule}");
     }
 
-    /// gortyn/6.3 (P6-14): at `audit` a Touch ID allowance is auto-approved
-    /// and logged, and the Grants pane's caveat says so, in the operator's
-    /// words (2026-10-05), including that an audit would-be ask still spends a
-    /// use of a finite allowance (P6-23). The sentence made the copy longer,
-    /// so its reserved height grew with it (no-CLS: the paragraph sits above
-    /// the whole set).
+    /// PRD ux.md D5 (ruled 2026-10-13): the 109-word enforcement caveat
+    /// (gortyn/6.3, P6-14, the operator's 2026-10-05 sentence) became a matrix
+    /// read positively. Every claim the string made lives in a cell or in a
+    /// cell's (i): the twelve point × posture words, the human-in-the-loop row,
+    /// and the audit ask still spending a use (P6-23) — so the vocabulary
+    /// module is pinned cell by cell. Factor-neutral by ruling: no Grants
+    /// source names a factor or platform.
     #[test]
-    fn the_grants_pane_caveat_names_touch_id_allowances_at_each_posture() {
+    fn the_grants_matrix_carries_the_ruled_cells_and_names_no_factor() {
+        let policy = std::fs::read_to_string(frontend_src().join("lib/grantPolicy.ts")).unwrap();
+        let row = |label: &str| -> String {
+            let at = policy
+                .find(&format!("label: \"{label}\""))
+                .unwrap_or_else(|| panic!("no matrix row {label:?}"));
+            let rest = &policy[at..];
+            // The row object ends at its own two-space-indented close.
+            rest[..rest.find("\n  },").expect("unclosed matrix row")].to_string()
+        };
+        for (label, cells) in [
+            (
+                "Inference egress",
+                "off: ALLOWED, audit: LOGGED, on: REQUIRED",
+            ),
+            (
+                "ssh admission",
+                "off: REQUIRED, audit: LOGGED, on: REQUIRED",
+            ),
+            (
+                "ssh signing, this seat's key",
+                "off: ALLOWED, audit: LOGGED, on: REQUIRED",
+            ),
+            (
+                "ssh signing, forwarded from a peer seat",
+                "off: REQUIRED, audit: REQUIRED, on: REQUIRED",
+            ),
+        ] {
+            assert!(row(label).contains(cells), "{label}: {}", row(label));
+        }
+        assert!(row("Human in the loop").contains("cells: HIL_CELLS"));
+        for word in [
+            "word: \"allowed\"",
+            "word: \"logged only\"",
+            "word: \"required\"",
+            "word: \"no ask\"",
+            "word: \"logged, no ask\"",
+            "word: \"ask\"",
+            "spends one allowance use",
+            "asks the person at this seat",
+            "A covering standing record needs no ask",
+        ] {
+            assert!(policy.contains(word), "the matrix lost {word:?}");
+        }
         let pane =
             std::fs::read_to_string(frontend_src().join("lib/panes/GrantsPane.svelte")).unwrap();
-        let caveat = &pane[pane
-            .find("<p class=\"note caveat\">")
-            .expect("the caveat paragraph moved")..];
-        let caveat = &caveat[..caveat
-            .find("</p>")
-            .expect("the caveat paragraph is unclosed")];
-        assert!(
-            caveat.contains(
-                "Touch ID allowances (macOS): at on, a sign only an allowance covers asks for \
-                 Touch ID on this Mac; at audit it proceeds without asking, is logged, and still \
-                 spends a use of a finite allowance."
-            ),
-            "the caveat lost the operator's Touch ID sentence: {caveat}"
-        );
-        let style = &pane[pane.find("<style").expect("no style block")..];
-        let rule = &style[style.find(".caveat {").expect("no .caveat rule")..];
-        let rule = &rule[..rule.find('}').unwrap()];
-        assert!(rule.contains("min-height: 12em"), "{rule}");
+        assert!(pane.contains("The set read back here is what those seats enforce."));
+        for (name, text) in [("grantPolicy.ts", &policy), ("GrantsPane.svelte", &pane)] {
+            for factor in [
+                "Touch ID",
+                "YubiKey",
+                "Windows Hello",
+                "macOS",
+                "this Mac",
+                "approval unavailable",
+                "needs a person",
+            ] {
+                // Comments may cite history; rendered copy may not. The
+                // sources keep the forbidden words out of both, which is the
+                // stricter and simpler rule.
+                assert!(!text.contains(factor), "{name} names {factor:?}");
+            }
+        }
     }
 
     /// gortyn/4.6 review F-44: a hint that sends the operator to a pane names

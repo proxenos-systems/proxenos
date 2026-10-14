@@ -319,6 +319,13 @@ table.data th {
   color: var(--ok);
 }
 
+/* A human-in-the-loop record (an allowance) is a kind of record, not a
+   fault: since gortyn/phase-6 it authorizes after an ask (PRD ux.md D5). */
+.badge.hil {
+  background: var(--brand-tint);
+  color: var(--brand-text);
+}
+
 /* A grant record's window, and the states that make one inert. */
 .badge.in_window {
   background: var(--ok-tint);
@@ -340,8 +347,7 @@ table.data th {
    this build cannot read, one that will never be honoured, and one the
    response contradicted itself about. */
 .badge.unsupported,
-.badge.no_codec,
-.badge.hil {
+.badge.no_codec {
   background: var(--warn-tint);
   color: var(--warn);
 }
