@@ -147,6 +147,7 @@ pub fn run() {
             recipes::recipes_list,
             recipes::recipe_save,
             recipes::recipe_set_enabled,
+            recipes::recipe_write_check,
             recipes::recipe_remove,
             recipes::recipe_launch_submit,
             recipes::host_os,

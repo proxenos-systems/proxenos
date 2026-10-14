@@ -35,6 +35,7 @@
     recipeSave,
     recipesList,
     recipeSetEnabled,
+    recipeWriteCheck,
     sandboxDestroy,
     sandboxesList,
     type AllowedDestinationView,
@@ -45,6 +46,7 @@
     type MemoryOvercommit,
     type RecipeLaunchEvent,
     type RecipeView,
+    type RecipeWriteCheck,
     type SandboxView,
   } from "../ipc";
   import { relTime } from "../format";
@@ -71,6 +73,26 @@
   let entrypointText = $state("");
   let setupText = $state("");
   let dialogError: string | null = $state(null);
+  /** The session the editor's snapshot was taken under (PRD ux.md 0142
+   * option C): a reconnect or daemon switch makes the draft stale — it
+   * stays visible, Save is disabled and Reload is offered. The app core
+   * refuses a write naming any other session too. */
+  let editorSession: string | null = $state(null);
+  /** The app core's version verdict for the editor's session. */
+  let writeCheck: RecipeWriteCheck | null = $state(null);
+  const editorStale = $derived(
+    editing !== null &&
+      !(daemon.status.connected && daemon.status.session_id === editorSession),
+  );
+  // `$derived.by`: a closure sees the declared type, where the inline form
+  // flow-narrows `writeCheck` to its `null` initializer.
+  const canWrite = $derived.by(() => {
+    const c: RecipeWriteCheck | null = writeCheck;
+    return c?.allowed === true && !editorStale;
+  });
+  /** The session the recipe LIST was read under; the table's
+   * Enabled toggle writes against it. */
+  let listSession: string | null = null;
   /** How much of each egress group the draft allow-list reaches, re-read
    * from the app core on every edit of it. */
   let editPresence: EgressGroupPresenceView[] = $state([]);
@@ -145,6 +167,7 @@
 
   async function load() {
     error = null;
+    listSession = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
     try {
       [recipes, sandboxes, launches] = await Promise.all([
         recipesList(),
@@ -261,13 +284,10 @@
       bandwidth_cap_bps: null,
       credential_handles: [],
       agent_brokering: false,
-      // gortyn/4.3: a new recipe forwards nowhere. The editor input for this
-      // is P4-47; the field is here so an app-side save round-trips a target
-      // set elsewhere instead of clearing it.
+      // gortyn/4.3: a new recipe forwards nowhere (the editor's forward box).
       agent_forward_target: null,
-      // gortyn/phase-6: a new recipe never asks a human. There is no editor
-      // input for this; the field is here so an app-side save round-trips a
-      // `prompt` set elsewhere instead of narrowing it.
+      // gortyn/phase-6: a new recipe never asks a human (the editor's Signing
+      // approval control, PRD ux.md W-A).
       agent_approval: "deny",
       // Output only (the core computes it); a save ignores it.
       egress_presence: [],
@@ -316,7 +336,47 @@
     entrypointText = editing.entrypoint.join(" ");
     setupText = editing.setup_command?.join(" ") ?? "";
     dialogError = null;
+    adoptSession();
     editorEl?.showModal();
+  }
+
+  /** Take the CURRENT session as the editor's and ask the core whether it
+   * may write on it. */
+  function adoptSession() {
+    const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
+    editorSession = session;
+    writeCheck = null;
+    if (session === null) return;
+    recipeWriteCheck(session)
+      .then((c) => {
+        if (editorSession === session) writeCheck = c;
+      })
+      .catch((e) => {
+        if (editorSession === session) dialogError = describeError(e);
+      });
+  }
+
+  /** Reload after a connection change: an existing recipe is re-read from
+   * the new session (by id, else by name) and replaces the stale draft; a
+   * new, unsaved draft has no stored side to go stale, so it is kept. */
+  async function reloadEditing() {
+    if (!editing) return;
+    if (editingIsNew) {
+      adoptSession();
+      return;
+    }
+    const id = editing.id;
+    const name = editing.name;
+    await load();
+    const fresh =
+      recipes.find((r) => r.id === id) ??
+      recipes.find((r) => r.name === name && r.enabled);
+    if (fresh) {
+      openEditor(fresh);
+    } else {
+      dialogError = "This recipe is not on the connected daemon any more.";
+      adoptSession();
+    }
   }
 
   async function saveEditing() {
@@ -335,7 +395,7 @@
       }
     }
     try {
-      await recipeSave(r);
+      await recipeSave(r, editorSession ?? "");
       editorEl?.close();
       editing = null;
       await load();
@@ -349,7 +409,7 @@
   async function toggleEnabled(r: RecipeView) {
     error = null;
     try {
-      await recipeSetEnabled(r.id, !r.enabled);
+      await recipeSetEnabled(r.id, !r.enabled, listSession ?? "");
       await load();
     } catch (e) {
       error = describeError(e);
@@ -676,6 +736,19 @@
     return d.protocols
       .map((p) => `${DEFAULT_PORTS[p] ?? "no port"}/${p}`)
       .join(" ");
+  }
+
+  /** A row the SSH destinations list owns: ssh and nothing else. */
+  function isSshRow(d: AllowedDestinationView): boolean {
+    return d.protocols.length === 1 && d.protocols[0] === "ssh";
+  }
+
+  /** The port box: comma-separated ports; an empty box means the scheme
+   * default (22), which the daemon expands. A non-number is left for the
+   * core's validation to name at save. */
+  function setPorts(d: AllowedDestinationView, text: string) {
+    const parts = text.split(",").map((p) => p.trim()).filter(Boolean);
+    d.ports = parts.map((p) => Number(p));
   }
 
   function credentialLabel(id: string): string {
@@ -1055,25 +1128,27 @@
       </label>
     </div>
 
-    <label>
+    <label class="check">
       <input
         type="checkbox"
         bind:checked={editing.agent_brokering}
         onchange={onBrokeringChange}
       />
-      Allow SSH-agent brokering
+      Allow SSH-agent brokering<Info
+        text="Makes the operator's agent available through the daemon's signing policy. Works on every Unix tier (container and VM) and needs a configured upstream agent."
+      />
     </label>
-    <p class="hint tight">
-      Makes the operator's agent available through the daemon's signing policy.
-      Works on every Unix tier (container and VM) and needs a configured upstream agent.
-    </p>
 
     <!-- no-CLS (app-distribution.md; invariants.md): state never mounts or
          unmounts a control — this field is ALWAYS rendered and only
          `disabled` until brokering is on; turning brokering off clears the
          target (onBrokeringChange). Do not wrap it in an {#if}. -->
     <label>
-      Forward signing to another device <span class="optional">(optional)</span>
+      <span>
+        Forward signing to another device <span class="optional">(optional)</span><Info
+          text="Forward SSH signing to another of your devices (needs SSH-agent brokering). With this set, the sandbox's signing requests travel over your mesh to that device, which holds the keys and decides each request for itself — nothing signs here. Copy the device's full ID from its row in the Fleet pane's peer list; leave it empty to sign with this computer's own agent."
+        />
+      </span>
       <input
         class="mono"
         placeholder="leave empty to use this computer's own agent"
@@ -1082,24 +1157,48 @@
         oninput={onForwardTargetInput}
       />
     </label>
-    <p class="hint tight">
-      Forward SSH signing to another of your devices (needs SSH-agent
-      brokering). With this set, the sandbox's signing requests travel over
-      your mesh to that device, which holds the keys and decides each request
-      for itself — nothing signs here. Copy the device's full ID from its row
-      in the Fleet pane's peer list; leave it empty to sign with this
-      computer's own agent.
-    </p>
 
-    <h4>Inference endpoint</h4>
-    <p class="hint tight">
-      Where the harness's API calls go. <span class="mono"
-      >proxenos://broker</span> (the default) routes through this daemon to
-      your local models — any backend, any port, no endpoint needed; pools,
-      aliases, and routing policy apply. A direct URL bypasses the broker
-      (advanced; an in-sandbox harness can't reach a host-local plain-HTTP
-      backend — see the docs).
-    </p>
+    <!-- PRD ux.md W-A (0142, the CLI-only controls). Both ALWAYS mounted;
+         an unavailable combination is disabled and explained in its (i),
+         never silently rewritten. -->
+    <div class="grid2 request-row">
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={editing.kind_requested === "native_vm"}
+          disabled={editing.kind_requested === "wasm"}
+          onchange={(e) => {
+            if (editing && editing.kind_requested !== "wasm")
+              editing.kind_requested = e.currentTarget.checked ? "native_vm" : "native";
+          }}
+        />
+        Require virtualized<Info
+          text={editing.kind_requested === "wasm"
+            ? "This recipe requests the WASM host, which was set outside this editor and is kept as stored."
+            : "Requests a virtualized sandbox. When off, the seat's default applies, and it can also run virtualized. This is a request; it does not name the backend."}
+        />
+      </label>
+      <label>
+        <span>
+          Signing approval<Info
+            text="Ask at this seat needs SSH-agent brokering on and no forward target. The daemon still applies the signing policy; this control does not report whether this seat can ask."
+          />
+        </span>
+        <select
+          bind:value={editing.agent_approval}
+          disabled={!editing.agent_brokering || editing.agent_forward_target !== null}
+        >
+          <option value="deny">Refuse</option>
+          <option value="prompt">Ask at this seat</option>
+        </select>
+      </label>
+    </div>
+
+    <h4 aria-labelledby="{uid}-h-inference">
+      <span id="{uid}-h-inference">Inference endpoint</span><Info
+        text="Where the harness's API calls go. proxenos://broker (the default) routes through this daemon to your local models — any backend, any port, no endpoint needed; pools, aliases, and routing policy apply. A direct URL bypasses the broker (advanced; an in-sandbox harness can't reach a host-local plain-HTTP backend — see the docs)."
+      />
+    </h4>
     <div class="grid3">
       <label>
         Base URL
@@ -1134,15 +1233,11 @@
       </label>
     </div>
 
-    <h4>Mounts</h4>
-    <p class="hint tight">
-      The only host folders the sandbox sees. Host paths are chosen at
-      launch; the recipe stores the guest side. By convention
-      <span class="mono">/workspace</span> is the project the harness
-      works on, and <span class="mono">/harness</span> is the harness's
-      own home — its config, caches, and installed tools. Both persist on
-      this seat as the folders you pick at launch.
-    </p>
+    <h4 aria-labelledby="{uid}-h-mounts">
+      <span id="{uid}-h-mounts">Mounts</span><Info
+        text="The only host folders the sandbox sees; the recipe stores the guest side. By convention /workspace is the project the harness works on, chosen at launch, and /harness is the harness's own home: its config, caches and installed tools. Where the harness role binds, the app keeps that home in one folder per recipe name."
+      />
+    </h4>
     {#each editing.mount_spec as m, i (i)}
       <div class="row-line">
         <select bind:value={m.role}>
@@ -1242,6 +1337,7 @@
     </p>
     {#each editing.allowed_destinations as d, i (i)}
       {@const note = notesFresh ? (editNotes[i] ?? null) : null}
+      {#if !isSshRow(d)}
       <div class="row-line egress-row">
         <input
           class="mono grow"
@@ -1277,6 +1373,7 @@
           ✕
         </button>
       </div>
+      {/if}
     {/each}
     <button
       class="btn small"
@@ -1290,12 +1387,59 @@
       Add host
     </button>
 
-    <h4>Credentials</h4>
-    <p class="hint tight">
-      Each entry injects a brokered secret as an env var at launch —
-      the recipe stores the credential's id, never the bytes. Enroll
-      credentials on the Credentials pane first.
-    </p>
+    <!-- PRD ux.md W-A: the ssh rows the CLI could always write, edited
+         here as host + port. Only pure-ssh rows live in this list; HTTPS
+         and mixed rows stay in the hosts list above, verbatim. -->
+    <h4 aria-labelledby="{uid}-h-ssh">
+      <span id="{uid}-h-ssh">SSH destinations</span><Info
+        text="Hosts the sandbox may reach over SSH, each with its port. A fleet seat is written as its device ID followed by .mesh."
+      />
+    </h4>
+    {#each editing.allowed_destinations as d, i (i)}
+      {#if isSshRow(d)}
+        <div class="row-line">
+          <input
+            class="mono grow host-input"
+            bind:value={d.pattern}
+            placeholder="git.example.com"
+            aria-label="SSH host"
+          />
+          <input
+            class="mono port-input"
+            value={d.ports.join(",")}
+            placeholder="22"
+            aria-label="SSH port"
+            onchange={(e) => setPorts(d, e.currentTarget.value)}
+          />
+          <button
+            class="btn small"
+            onclick={() => {
+              openNote = null;
+              editing?.allowed_destinations.splice(i, 1);
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      {/if}
+    {/each}
+    <button
+      class="btn small"
+      onclick={() =>
+        editing?.allowed_destinations.push({
+          pattern: "",
+          ports: [22],
+          protocols: ["ssh"],
+        })}
+    >
+      Add destination
+    </button>
+
+    <h4 aria-labelledby="{uid}-h-credentials">
+      <span id="{uid}-h-credentials">Credentials</span><Info
+        text="Each entry injects a brokered secret as an env var at launch — the recipe stores the credential's id, never the bytes. Enroll credentials on the Credentials pane first."
+      />
+    </h4>
     {#each editing.credential_handles as c, i (i)}
       <div class="row-line">
         <select class="grow" bind:value={c.credential_id}>
@@ -1390,11 +1534,30 @@
     {#if dialogError}
       <p class="error">{dialogError}</p>
     {/if}
+    <!-- Reserved (no-CLS): both versions, then what blocks a write or what
+         a save does. Two lines always, whichever state it is in. -->
+    <div class="write-slot">
+      <p class="versions">
+        App {writeCheck?.app_version ?? "…"} · daemon {writeCheck
+          ? (writeCheck.daemon_version ?? "unknown")
+          : "…"}{#if editorStale}.
+          <span class="write-refused">Connection changed. Reload this recipe before saving.</span>
+          <button class="btn small" onclick={() => reloadEditing()}>Reload</button>
+        {:else if writeCheck && !writeCheck.allowed}.
+          <span class="write-refused">{writeCheck.line}</span>
+        {/if}
+      </p>
+      <p class="hint tight">
+        {editingIsNew
+          ? "Registering gives this recipe its id."
+          : "Saving re-registers this recipe under a new id. Anything changed from the CLI since you opened this is replaced by what you see here."}
+      </p>
+    </div>
     <div class="actions">
       <button class="btn" onclick={() => editorEl?.close()}>Cancel</button>
       <button
         class="btn primary"
-        disabled={busy || !editing.name.trim() || !entrypointText.trim()}
+        disabled={busy || !canWrite || !editing.name.trim() || !entrypointText.trim()}
         onclick={() => saveEditing()}
       >
         {busy ? "Saving…" : editingIsNew ? "Register" : "Save"}
@@ -1715,6 +1878,30 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .request-row {
+    margin: 8px 0 0;
+    align-items: end;
+  }
+
+  .port-input {
+    width: 6rem;
+  }
+
+  .write-slot {
+    margin: 14px 0 0;
+    min-height: 3.6em;
+  }
+
+  .versions {
+    margin: 0 0 2px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .write-refused {
+    color: var(--warn);
   }
 
   .editor .actions {

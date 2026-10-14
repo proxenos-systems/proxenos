@@ -28,7 +28,7 @@ use crate::types::{
     AllowedDestinationView, AppError, CredentialHandleRefView, EgressGroupPresenceView,
     EgressGroupToggleView, EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg,
     MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView,
-    SandboxView,
+    RecipeWriteCheck, SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{
@@ -466,19 +466,95 @@ pub async fn recipes_list(
         .collect()
 }
 
-/// Create (`recipe.id` empty) or replace (non-empty) a recipe; returns
-/// the (new) recipe id. The DTO is validated into a domain value
-/// before any mutation.
-#[tauri::command]
-pub async fn recipe_save(
-    state: tauri::State<'_, DaemonState>,
-    recipe: RecipeView,
+// ---- the write guard (PRD ux.md 0142 option C, ruled 2026-10-13) ----------
+
+/// Why the app refuses to write a recipe descriptor. A mismatch in EITHER
+/// direction silently drops fields (prost drops unknown fields, so the app
+/// cannot even detect them), and nothing on the wire versions the
+/// descriptor, so exact equality is the only citeable rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WriteRefusal {
+    /// The daemon reported no version (`None`, or the proto3 empty string).
+    Unknown,
+    DaemonOlder,
+    AppOlder,
+    /// Different strings that do not order (a pre-release, a foreign build).
+    Unordered,
+}
+
+/// `major.minor.patch` with no suffix, else `None` (unordered).
+fn plain_version(v: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = v.split('.');
+    let mut next = || parts.next()?.parse::<u64>().ok();
+    let triple = (next()?, next()?, next()?);
+    parts.next().is_none().then_some(triple)
+}
+
+/// Exact-version equality. `daemon` is `None` when no session reported one.
+fn write_guard(app: &str, daemon: Option<&str>) -> Result<(), WriteRefusal> {
+    let daemon = daemon.map(str::trim).filter(|d| !d.is_empty());
+    let Some(daemon) = daemon else {
+        return Err(WriteRefusal::Unknown);
+    };
+    if daemon == app {
+        return Ok(());
+    }
+    match (plain_version(app), plain_version(daemon)) {
+        (Some(a), Some(d)) if d < a => Err(WriteRefusal::DaemonOlder),
+        (Some(a), Some(d)) if a < d => Err(WriteRefusal::AppOlder),
+        _ => Err(WriteRefusal::Unordered),
+    }
+}
+
+/// The plain line the editor shows beside both versions.
+fn refusal_line(r: WriteRefusal) -> &'static str {
+    match r {
+        WriteRefusal::Unknown => {
+            "Connect to a daemon reporting the same version before changing recipes."
+        }
+        WriteRefusal::DaemonOlder => "Update the daemon to match this app.",
+        WriteRefusal::AppOlder => "Update the app to match this daemon.",
+        WriteRefusal::Unordered => "Install a matching app and daemon bundle.",
+    }
+}
+
+/// The line a write refused for a changed connection shows: the editor's
+/// snapshot belongs to another session, and an equal version on the new one
+/// does not bless it.
+const STALE_SESSION_LINE: &str = "Connection changed. Reload this recipe before saving.";
+
+/// The pre-mutation check both write doors run under the SAME session lock as
+/// their writes: the caller's snapshot session, then the version pair.
+fn guard_write(
+    session: &crate::daemon::DaemonSession,
+    app_version: &str,
+    expected_session: &str,
+) -> Result<(), AppError> {
+    if session.session_id() != expected_session {
+        return Err(bad(STALE_SESSION_LINE));
+    }
+    write_guard(app_version, Some(session.daemon_version())).map_err(|r| {
+        bad(format!(
+            "App {app_version} · daemon {}. {}",
+            nonempty_or(session.daemon_version(), "unknown"),
+            refusal_line(r)
+        ))
+    })
+}
+
+fn nonempty_or<'a>(s: &'a str, fallback: &'a str) -> &'a str {
+    if s.trim().is_empty() { fallback } else { s }
+}
+
+/// Create or replace on a guarded session (see [`recipe_save`]).
+async fn save_on(
+    session: &mut crate::daemon::DaemonSession,
+    app_version: &str,
+    expected_session: &str,
+    recipe: &RecipeView,
 ) -> Result<String, AppError> {
-    let domain = view_to_recipe(&recipe)?;
-    let mut slot = state.lock().await;
-    let session = slot
-        .as_mut()
-        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let domain = view_to_recipe(recipe)?;
+    guard_write(session, app_version, expected_session)?;
     let cap = session.session_cap("recipe_manage").await?;
     if recipe.id.is_empty() {
         register_on(session, &cap, &domain).await
@@ -487,25 +563,97 @@ pub async fn recipe_save(
     }
 }
 
-/// Toggle a recipe's kill-switch; returns the recipe's NEW id (the
-/// replace round-trip re-registers).
-#[tauri::command]
-pub async fn recipe_set_enabled(
-    state: tauri::State<'_, DaemonState>,
-    recipe_id: String,
+/// The kill-switch toggle on a guarded session (see [`recipe_set_enabled`]):
+/// it re-registers the WHOLE descriptor, so it is a descriptor write too.
+async fn set_enabled_on(
+    session: &mut crate::daemon::DaemonSession,
+    app_version: &str,
+    expected_session: &str,
+    recipe_id: &str,
     enabled: bool,
+) -> Result<String, AppError> {
+    guard_write(session, app_version, expected_session)?;
+    let cap = session.session_cap("recipe_manage").await?;
+    let mut domain = get_on(session, &cap, recipe_id).await?;
+    if domain.enabled == enabled {
+        return Ok(recipe_id.to_string());
+    }
+    domain.enabled = enabled;
+    replace_on(session, &cap, recipe_id, &domain).await
+}
+
+/// Whether a descriptor write would be allowed now on `session_id` — the
+/// editor's version line. Both doors re-check; this only informs.
+#[tauri::command]
+pub async fn recipe_write_check(
+    state: tauri::State<'_, DaemonState>,
+    session_id: String,
+) -> Result<RecipeWriteCheck, AppError> {
+    let app_version = crate::settings::app_version();
+    let slot = state.lock().await;
+    let session = slot
+        .as_ref()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let daemon_version = Some(session.daemon_version().to_string()).filter(|v| !v.is_empty());
+    let line = if session.session_id() != session_id {
+        Some(STALE_SESSION_LINE.to_string())
+    } else {
+        write_guard(&app_version, daemon_version.as_deref())
+            .err()
+            .map(|r| refusal_line(r).to_string())
+    };
+    Ok(RecipeWriteCheck {
+        app_version,
+        daemon_version,
+        allowed: line.is_none(),
+        line,
+    })
+}
+
+/// Create (`recipe.id` empty) or replace (non-empty) a recipe; returns
+/// the (new) recipe id. The DTO is validated into a domain value
+/// before any mutation, and the write is refused unless `session_id` is
+/// still the connected session and the app and daemon versions are equal.
+#[tauri::command]
+pub async fn recipe_save(
+    state: tauri::State<'_, DaemonState>,
+    recipe: RecipeView,
+    session_id: String,
 ) -> Result<String, AppError> {
     let mut slot = state.lock().await;
     let session = slot
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
-    let cap = session.session_cap("recipe_manage").await?;
-    let mut domain = get_on(session, &cap, &recipe_id).await?;
-    if domain.enabled == enabled {
-        return Ok(recipe_id);
-    }
-    domain.enabled = enabled;
-    replace_on(session, &cap, &recipe_id, &domain).await
+    save_on(
+        session,
+        &crate::settings::app_version(),
+        &session_id,
+        &recipe,
+    )
+    .await
+}
+
+/// Toggle a recipe's kill-switch; returns the recipe's NEW id (the
+/// replace round-trip re-registers). Guarded exactly like [`recipe_save`].
+#[tauri::command]
+pub async fn recipe_set_enabled(
+    state: tauri::State<'_, DaemonState>,
+    recipe_id: String,
+    enabled: bool,
+    session_id: String,
+) -> Result<String, AppError> {
+    let mut slot = state.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    set_enabled_on(
+        session,
+        &crate::settings::app_version(),
+        &session_id,
+        &recipe_id,
+        enabled,
+    )
+    .await
 }
 
 /// Remove a recipe permanently (a removed seed does not come back —
@@ -2201,6 +2349,16 @@ mod tests {
                     recipe_id: id.0.to_string(),
                 })
             }
+            Some(C::ListCapabilities(_)) => {
+                st.rpcs.push("caps");
+                S::ListCapabilities(proto::ListCapabilitiesResponse {
+                    capabilities: vec![proto::CapabilitySummary {
+                        id: "cap-recipe".into(),
+                        grant_kind: "recipe_manage".into(),
+                        ..Default::default()
+                    }],
+                })
+            }
             other => panic!("the replace path sends only get/remove/register, got {other:?}"),
         }
     }
@@ -2327,5 +2485,125 @@ mod tests {
         assert_eq!(st.rpcs, vec!["get", "remove", "register"]);
         assert_eq!(st.rows.len(), 1);
         assert_eq!(st.rows[0].id.0.to_string(), new_id);
+    }
+
+    // ---- PRD ux.md 0142 option C: the write guard ----
+
+    /// The five ruled cases (ux.md Locked decision 1): None, empty, older,
+    /// newer, equal. Only equal writes.
+    #[test]
+    fn the_write_guard_allows_only_an_equal_reported_version() {
+        assert_eq!(write_guard("0.29.0", None), Err(WriteRefusal::Unknown));
+        assert_eq!(write_guard("0.29.0", Some("")), Err(WriteRefusal::Unknown));
+        assert_eq!(
+            write_guard("0.29.0", Some("  ")),
+            Err(WriteRefusal::Unknown)
+        );
+        assert_eq!(
+            write_guard("0.29.0", Some("0.28.0")),
+            Err(WriteRefusal::DaemonOlder)
+        );
+        assert_eq!(
+            write_guard("0.29.0", Some("0.30.0")),
+            Err(WriteRefusal::AppOlder)
+        );
+        assert_eq!(write_guard("0.29.0", Some("0.29.0")), Ok(()));
+        // Numeric, not lexical: 0.10 is newer than 0.9.
+        assert_eq!(
+            write_guard("0.10.0", Some("0.9.0")),
+            Err(WriteRefusal::DaemonOlder)
+        );
+        // A suffix cannot be ordered; it is still refused.
+        assert_eq!(
+            write_guard("0.29.0", Some("0.29.0-dev")),
+            Err(WriteRefusal::Unordered)
+        );
+    }
+
+    fn view_of(r: &HarnessRecipe) -> RecipeView {
+        recipe_view(r).unwrap()
+    }
+
+    /// Neither door reaches the daemon at all — no capability lookup, no get,
+    /// remove or register — when the version pair differs or is unknown.
+    #[tokio::test]
+    async fn a_version_mismatch_refuses_both_doors_before_any_rpc() {
+        for daemon in ["0.28.0", "", "0.30.0"] {
+            let dir = tempfile::tempdir().unwrap();
+            let original = with_ssh("mine", "github.com");
+            let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+            let mut session = session.with_daemon_version(daemon);
+            let id = original.id.0.to_string();
+
+            let err = save_on(&mut session, "0.29.0", "stub-session", &view_of(&original))
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "bad_request");
+            assert!(
+                err.message.starts_with("App 0.29.0 · daemon "),
+                "{}",
+                err.message
+            );
+            let err = set_enabled_on(&mut session, "0.29.0", "stub-session", &id, false)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code, "bad_request");
+
+            let st = state.lock().unwrap();
+            assert!(st.rpcs.is_empty(), "daemon {daemon:?}: rpcs {:?}", st.rpcs);
+            assert_eq!(st.rows, vec![original]);
+        }
+    }
+
+    /// A draft opened under another session is refused even though the new
+    /// session's versions match (a reconnect never blesses a stale snapshot).
+    #[tokio::test]
+    async fn a_changed_session_refuses_both_doors_before_any_rpc() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = with_ssh("mine", "github.com");
+        let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let mut session = session.with_daemon_version("0.29.0");
+        let id = original.id.0.to_string();
+
+        let err = save_on(
+            &mut session,
+            "0.29.0",
+            "an-older-session",
+            &view_of(&original),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.message.contains("Connection changed"),
+            "{}",
+            err.message
+        );
+        let err = set_enabled_on(&mut session, "0.29.0", "an-older-session", &id, false)
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.contains("Connection changed"),
+            "{}",
+            err.message
+        );
+
+        let st = state.lock().unwrap();
+        assert!(st.rpcs.is_empty(), "rpcs {:?}", st.rpcs);
+    }
+
+    /// Positive control: equal versions on the same session write.
+    #[tokio::test]
+    async fn an_equal_version_on_the_same_session_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = with_ssh("mine", "github.com");
+        let (session, state) = stub_daemon(dir.path(), vec![original.clone()]).await;
+        let mut session = session.with_daemon_version("0.29.0");
+        let id = original.id.0.to_string();
+        set_enabled_on(&mut session, "0.29.0", "stub-session", &id, false)
+            .await
+            .unwrap();
+        let st = state.lock().unwrap();
+        assert_eq!(st.rpcs, vec!["caps", "get", "get", "remove", "register"]);
+        assert!(!st.rows[0].enabled);
     }
 }

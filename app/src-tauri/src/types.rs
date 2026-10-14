@@ -562,8 +562,10 @@ pub struct RecipeView {
     /// The harness invocation argv (e.g. `["claude"]`).
     pub entrypoint: Vec<String>,
     /// `"native"` | `"native_vm"` | `"wasm"` (pane-local projection of
-    /// the request enum). `"native_vm"` is the separate-kernel floor
-    /// (byzantion/8.3) — the seeded defaults' posture.
+    /// the request enum). `"native_vm"` is the virtualized floor
+    /// (byzantion/8.3) — the seeded defaults' posture; the editor's Require
+    /// virtualized switch writes `native_vm`/`native` and never rewrites a
+    /// stored `wasm`.
     pub kind_requested: String,
     pub limits: RecipeLimitsView,
     pub mount_spec: Vec<RecipeMountView>,
@@ -580,16 +582,15 @@ pub struct RecipeView {
     #[serde(default)]
     pub agent_brokering: bool,
     /// gortyn/4.3: the key-holding seat the recipe's agent door forwards to.
-    /// Carried for ROUND-TRIP FIDELITY here so an app-side save cannot clear a
-    /// target set elsewhere; the editor surface for it is P4-47.
+    /// Edited in the pane (P4-47); `None` = this seat's own agent.
     #[serde(default)]
     #[ts(type = "string | null")]
     pub agent_forward_target: Option<String>,
     /// gortyn/phase-6: the approval rung the recipe's agent capability is
     /// issued with — `"deny"` (the default) | `"prompt"` (the canonical
-    /// `AgentApproval::as_str` set). Carried for ROUND-TRIP FIDELITY, like
-    /// `agent_forward_target`: an app-side save must never silently narrow a
-    /// `prompt` recipe registered elsewhere. The pane has no editor for it.
+    /// `AgentApproval::as_str` set). The editor's Signing approval control
+    /// (Refuse / Ask at this seat, PRD ux.md W-A); a value it does not know
+    /// rides verbatim, never narrowed.
     #[serde(default = "default_agent_approval")]
     pub agent_approval: String,
     pub credential_handles: Vec<CredentialHandleRefView>,
@@ -605,6 +606,24 @@ pub struct RecipeView {
     /// only: a save ignores it.
     #[serde(default)]
     pub egress_presence: Vec<EgressGroupPresenceView>,
+}
+
+/// Whether the app may write a recipe descriptor now (PRD ux.md 0142
+/// option C): exact app/daemon version equality on the CURRENT session. Both
+/// write doors re-check it under the session lock; this read only lets the
+/// editor say so before the operator presses Save.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeWriteCheck {
+    /// This app bundle's version.
+    pub app_version: String,
+    /// The connected daemon's reported version; `None` when it reported an
+    /// empty one.
+    pub daemon_version: Option<String>,
+    /// `true` only for an equal, non-empty pair on the session asked about.
+    pub allowed: bool,
+    /// The plain line naming what to do; `None` when allowed.
+    pub line: Option<String>,
 }
 
 /// One sandbox, projected for the recipes pane's status section.

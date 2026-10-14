@@ -20,6 +20,7 @@ import type { DryRunOutcome } from "./bindings/DryRunOutcome";
 import type { CredentialView } from "./bindings/CredentialView";
 import type { CredentialUsageEvent } from "./bindings/CredentialUsageEvent";
 import type { RecipeView } from "./bindings/RecipeView";
+import type { RecipeWriteCheck } from "./bindings/RecipeWriteCheck";
 import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
 import type { EgressGroupView } from "./bindings/EgressGroupView";
 import type { EgressGroupPresenceView } from "./bindings/EgressGroupPresenceView";
@@ -70,6 +71,7 @@ export type {
   CredentialView,
   CredentialUsageEvent,
   RecipeView,
+  RecipeWriteCheck,
   AllowedDestinationView,
   EgressGroupView,
   EgressGroupPresenceView,
@@ -459,18 +461,27 @@ export function recipesList(): Promise<RecipeView[]> {
 
 /** Create (`recipe.id === ""`) or replace (non-empty id) a recipe;
  * resolves to the (new) recipe id. A replace is remove→register with
- * a compensating restore — the audited record of an edit. */
-export function recipeSave(recipe: RecipeView): Promise<string> {
-  return invoke<string>("recipe_save", { recipe });
+ * a compensating restore — the audited record of an edit. Refused unless
+ * `sessionId` is still the connected session and the versions match. */
+export function recipeSave(recipe: RecipeView, sessionId: string): Promise<string> {
+  return invoke<string>("recipe_save", { recipe, sessionId });
 }
 
 /** Toggle the operator kill-switch; resolves to the recipe's NEW id
- * (the replace round-trip re-registers). */
+ * (the replace round-trip re-registers). Guarded like `recipeSave`. */
 export function recipeSetEnabled(
   recipeId: string,
   enabled: boolean,
+  sessionId: string,
 ): Promise<string> {
-  return invoke<string>("recipe_set_enabled", { recipeId, enabled });
+  return invoke<string>("recipe_set_enabled", { recipeId, enabled, sessionId });
+}
+
+/** Whether a descriptor write is allowed now on `sessionId`: exact app/daemon
+ * version equality on the current session, decided in the app core (PRD
+ * ux.md 0142 option C). Both write doors re-check it themselves. */
+export function recipeWriteCheck(sessionId: string): Promise<RecipeWriteCheck> {
+  return invoke<RecipeWriteCheck>("recipe_write_check", { sessionId });
 }
 
 /** Remove a recipe permanently (a removed seed never reseeds). */
