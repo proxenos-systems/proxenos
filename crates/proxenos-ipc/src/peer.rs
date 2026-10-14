@@ -204,9 +204,10 @@ pub(crate) fn current_uid() -> u32 {
 /// A SID that cannot be read is an ERROR, never a `PeerInfo` without one:
 /// [`crate::Listener::accept`] drops the connection. Falling back to "unknown"
 /// would re-create the exact defect this closes — every peer collapsing onto
-/// one owner record. The error carries the PID when that read succeeded: the
-/// host agent door's raw accept refuses such a client by name (gortyn/8.3
-/// review, F6).
+/// one owner record. The error carries the PID when that read succeeded:
+/// [`crate::Listener::accept_raw_pipe`] returns such a client as
+/// [`crate::RawPipeClient::Unattributed`], which can only be refused
+/// (gortyn/8.3 review, F6 and D3).
 #[cfg(windows)]
 pub(crate) fn read_named_pipe_client(
     server: &tokio::net::windows::named_pipe::NamedPipeServer,

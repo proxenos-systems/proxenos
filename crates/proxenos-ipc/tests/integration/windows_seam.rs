@@ -260,7 +260,11 @@ async fn raw_pipe_accept_attributes_the_client_and_passes_bytes_through() {
     let listener = Listener::bind_pipe(name.clone()).expect("bind_pipe");
 
     let server = tokio::spawn(async move {
-        let (peer, mut stream) = listener.accept_raw_pipe().await.expect("accept_raw_pipe");
+        let proxenos_ipc::RawPipeClient::Attributed(peer, mut stream) =
+            listener.accept_raw_pipe().await.expect("accept_raw_pipe")
+        else {
+            panic!("an identification-level client is attributed, never anonymous");
+        };
         assert_eq!(
             peer.pid,
             Some(std::process::id() as i32),

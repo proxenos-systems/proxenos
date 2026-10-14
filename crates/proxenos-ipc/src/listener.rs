@@ -424,6 +424,26 @@ struct NamedPipeState {
     security: Option<PipeSecurity>,
 }
 
+/// A client [`Listener::accept_raw_pipe`] accepted. A [`PeerInfo`] always
+/// carries a SID (R39: an unreadable SID is an error, never a `PeerInfo`
+/// without one), so a client whose token could not be read is its own variant
+/// and can only be refused (gortyn/8.3 review, D3).
+#[cfg(windows)]
+pub enum RawPipeClient {
+    /// Attributed by PID and SID.
+    Attributed(PeerInfo, NamedPipeServer),
+    /// The PID was read and the token was not: an anonymous-level open, or a
+    /// failed impersonation. `error` is the read's cause.
+    Unattributed {
+        /// The client's process id, from `GetNamedPipeClientProcessId`.
+        pid: i32,
+        /// Why its SID could not be read.
+        error: IpcError,
+        /// The connected instance, for the caller to close.
+        server: NamedPipeServer,
+    },
+}
+
 /// An instance taken from the slot while its `connect` is pending. Dropped
 /// before [`PendingInstance::disarm`] (the accept future was cancelled), it
 /// goes back into the slot instead of closing.
@@ -732,18 +752,20 @@ impl Listener {
     /// Everything else is [`Self::accept`]'s, by construction — the same loop:
     /// the next instance stood up before the client is returned, and the
     /// client attributed by PID and SID with `ImpersonateNamedPipeClient`
-    /// bounded inside this crate. One difference (gortyn/8.3 review, F6): a
-    /// client whose TOKEN cannot be read (it opened at `SECURITY_ANONYMOUS`)
-    /// is returned with its PID and `sid: None`, which matches no account, so
-    /// the door refuses it with its own reason. proxd's own upstream dial opens
-    /// that way, and the door names that configuration error.
-    /// [`Self::accept`] drops such a client. A client whose PID cannot be read
-    /// is dropped and counted here too. The caller gets the attributed stream
-    /// and decides admission; it never gets a raw handle to attribute itself.
+    /// bounded inside this crate. One difference (gortyn/8.3 review, F6 and
+    /// D3): a client whose PID was read but whose TOKEN was not (an
+    /// anonymous-level open, or a failed impersonation) is returned as
+    /// [`RawPipeClient::Unattributed`], never as a [`PeerInfo`], so the door
+    /// can refuse it with its own reason and the read's cause. proxd's own
+    /// upstream dial opens that way, and the door names that configuration
+    /// error. [`Self::accept`] drops such a client. A client whose PID cannot
+    /// be read is dropped and counted here too. The caller gets the attributed
+    /// stream and decides admission; it never gets a raw handle to attribute
+    /// itself.
     #[cfg(windows)]
-    pub async fn accept_raw_pipe(&self) -> Result<(PeerInfo, NamedPipeServer), IpcError> {
+    pub async fn accept_raw_pipe(&self) -> Result<RawPipeClient, IpcError> {
         match &self.inner {
-            ListenerInner::NamedPipe(state) => self.accept_pipe_server(state, true).await,
+            ListenerInner::NamedPipe(state) => self.accept_pipe_server(state).await,
         }
     }
 
@@ -752,16 +774,27 @@ impl Listener {
         &self,
         state: &NamedPipeState,
     ) -> Result<(PeerInfo, Connection), IpcError> {
-        let (peer, server) = self.accept_pipe_server(state, false).await?;
-        Ok((peer.clone(), Connection::from_parts(server, peer)))
+        loop {
+            match self.accept_pipe_server(state).await? {
+                RawPipeClient::Attributed(peer, server) => {
+                    return Ok((peer.clone(), Connection::from_parts(server, peer)));
+                }
+                // R39: a client without a readable SID is never served here.
+                RawPipeClient::Unattributed { pid, error, server } => {
+                    tracing::warn!(
+                        pid,
+                        %error,
+                        "named-pipe client pid {pid} read, its SID unreadable; closing"
+                    );
+                    self.rejected.fetch_add(1, Ordering::Relaxed);
+                    drop(server);
+                }
+            }
+        }
     }
 
     #[cfg(windows)]
-    async fn accept_pipe_server(
-        &self,
-        state: &NamedPipeState,
-        return_unattributed: bool,
-    ) -> Result<(PeerInfo, NamedPipeServer), IpcError> {
+    async fn accept_pipe_server(&self, state: &NamedPipeState) -> Result<RawPipeClient, IpcError> {
         let _one_accepter = state.accept_lock.lock().await;
         loop {
             // Take the idle instance, wait for a client, then immediately stand
@@ -826,22 +859,12 @@ impl Listener {
                 .expect("named-pipe listener mutex poisoned") = Some(next);
 
             match peer::read_named_pipe_client(&server) {
-                Ok(peer) => return Ok((peer, server)),
-                // `accept_raw_pipe`'s caller refuses this client itself:
-                // `sid: None` matches no account.
-                Err((Some(pid), _)) if return_unattributed => {
-                    let peer = PeerInfo {
-                        uid: 0,
-                        pid: Some(pid),
-                        cid: None,
-                        vm_id: None,
-                        mesh_id: None,
-                        sid: None,
-                    };
-                    return Ok((peer, server));
+                Ok(peer) => return Ok(RawPipeClient::Attributed(peer, server)),
+                Err((Some(pid), error)) => {
+                    return Ok(RawPipeClient::Unattributed { pid, error, server });
                 }
-                Err((_, e)) => {
-                    tracing::warn!(error = %e, "failed to read named-pipe client pid; closing");
+                Err((None, error)) => {
+                    tracing::warn!(%error, "named-pipe client pid unreadable; closing");
                     self.rejected.fetch_add(1, Ordering::Relaxed);
                     drop(server);
                 }
@@ -958,10 +981,16 @@ pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
 /// the host pipe's.
 ///
 /// `None` unless `pipe` is a local pipe path whose twin is one too (the
-/// 256-unit name limit, [`is_local_pipe_path`]); each caller phrases its own
-/// refusal. Pure string arithmetic, so every lane compiles and tables it.
+/// 256-unit name limit, [`is_local_pipe_path`]), and unless its name is one
+/// Win32's open leaves as written: no `/` (turned into `\`, with `.` and `..`
+/// resolved) and no trailing dot or space (dropped). Such a name would be
+/// listed under one spelling and opened under another, so proxd's early
+/// check, its bind and `enable` could each name a different pipe. It is
+/// refused, never rewritten (gortyn/8.3 review, D4). Each caller phrases its
+/// own refusal. Pure string arithmetic, so every lane compiles and tables it.
 pub fn agent_door_pipe_name(pipe: &Path) -> Option<PathBuf> {
-    if !is_local_pipe_path(pipe) {
+    let name = local_pipe_name(pipe)?;
+    if name.contains('/') || name.ends_with(['.', ' ']) {
         return None;
     }
     let mut twin = pipe.as_os_str().to_os_string();
@@ -1366,6 +1395,19 @@ mod pipe_name_tests {
                 Some(format!("{at_limit}-agent")),
             ),
             ("a twin one past the limit", &past_limit, None),
+            ("a `/` Win32's open rewrites", r"\\.\pipe\x/proxenos", None),
+            (
+                "a `..` segment, even verbatim",
+                r"\\?\pipe\a/../proxenos",
+                None,
+            ),
+            ("a trailing dot", r"\\.\pipe\proxenos.", None),
+            ("a trailing space", r"\\.\pipe\proxenos ", None),
+            (
+                "an interior dot is no rewrite",
+                r"\\.\pipe\pro.xenos",
+                Some(r"\\.\pipe\pro.xenos-agent".into()),
+            ),
             (
                 "a Unix socket is the socket rule's",
                 "/run/user/1000/proxenos-1000.sock",
@@ -1452,9 +1494,39 @@ mod accept_pipe_order_tests {
 #[cfg(all(test, windows))]
 mod accept_cancel_tests {
     use super::{Listener, pipe_exists};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::Duration;
-    use tokio::net::windows::named_pipe::ClientOptions;
+    use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
+
+    /// Drives `accept` exactly once, to its first await: it takes the only
+    /// instance and waits in `connect`. A biased select against a ready
+    /// branch, never a timer, so nothing races (review D8).
+    async fn poll_once<F: std::future::Future + Unpin>(accept: &mut F) {
+        let finished = tokio::select! {
+            biased;
+            _ = accept => true,
+            () = std::future::ready(()) => false,
+        };
+        assert!(!finished, "nothing has connected yet");
+    }
+
+    /// Opens the pipe, retrying ERROR_PIPE_BUSY within a bound: one listening
+    /// instance can be briefly busy on a loaded runner.
+    async fn open(name: &Path) -> NamedPipeClient {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            match ClientOptions::new().open(name) {
+                Ok(client) => return client,
+                Err(error)
+                    if error.raw_os_error() == Some(crate::ERROR_PIPE_BUSY)
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Err(error) => panic!("open {}: {error}", name.display()),
+            }
+        }
+    }
 
     #[tokio::test]
     async fn a_cancelled_pipe_accept_keeps_the_name_and_hands_its_client_to_the_next() {
@@ -1463,14 +1535,12 @@ mod accept_cancel_tests {
             std::process::id()
         ));
         let listener = Listener::bind_pipe(name.as_os_str().to_owned()).expect("bind");
-        // No client yet: the accept is dropped the way the daemon's select
-        // drops it.
-        assert!(
-            tokio::time::timeout(Duration::from_millis(50), listener.accept())
-                .await
-                .is_err(),
-            "nothing should connect"
-        );
+        {
+            // No client yet: the accept is dropped the way the daemon's select
+            // drops it.
+            let mut pending = std::pin::pin!(listener.accept());
+            poll_once(&mut pending).await;
+        }
         // A dropped instance closes once the I/O driver sees its cancelled
         // connect; give it that turn before looking.
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1478,9 +1548,7 @@ mod accept_cancel_tests {
             pipe_exists(&name).expect("listed"),
             "a cancelled accept freed the pipe's name"
         );
-        let client = ClientOptions::new()
-            .open(&name)
-            .expect("the client reaches the returned instance");
+        let client = open(&name).await;
         let (peer, connection) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
             .await
             .expect("accepted in time")
@@ -1515,16 +1583,9 @@ mod accept_cancel_tests {
         let client;
         {
             let mut pending = std::pin::pin!(listener.accept());
-            // The accept takes the only instance and waits in `connect`.
-            assert!(
-                tokio::time::timeout(Duration::from_millis(50), &mut pending)
-                    .await
-                    .is_err(),
-                "nothing should connect yet"
-            );
-            client = ClientOptions::new()
-                .open(&name)
-                .expect("the client lands on the pending instance");
+            poll_once(&mut pending).await;
+            // The only instance is the pending accept's, so this lands on it.
+            client = open(&name).await;
             // Dropped here, before it is polled again: the daemon's select
             // drops a pending accept the same way.
         }

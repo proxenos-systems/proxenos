@@ -136,6 +136,10 @@ from, when:
   already held: by a proxd that has not finished exiting (if you just
   restarted it, start it again once the old one is gone), by a second proxd
   (perhaps another user's), or by something squatting the name;
+- (Windows) proxd's pipe name is one Windows rewrites when it opens it (a
+  `/`, or a trailing dot or space), so the door's name could not be checked
+  as written. The default `\\.\pipe\proxenos` never is; `proxenos-ssh
+  enable --identity-agent` refuses the same names given with `--pipe`;
 - (Unix) the runtime directory is not a real directory, owned by this user, at
   mode 0700 — which is what you get with neither `XDG_RUNTIME_DIR` nor `TMPDIR` set
   (a systemd system unit, `sudo`, `cron`), because the path then falls back to

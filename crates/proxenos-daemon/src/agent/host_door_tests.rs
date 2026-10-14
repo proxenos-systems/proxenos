@@ -546,11 +546,11 @@ fn the_pipe_peer_verdict_table() {
     }
 }
 
-/// gortyn/8.3 review, F6: the Windows door's admission ORDER. proxd itself is
-/// recognized by pid before any SID is judged: its upstream dial opens at
-/// `SECURITY_ANONYMOUS` and arrives with no SID, so the SID gate first would
-/// file the configuration error under "unattributed". The first row is the
-/// one that order decides.
+/// gortyn/8.3 review, F6 and D7: the Windows door's admission. A client with
+/// no readable SID is a self-dial when its pid is proxd's own (the anonymous
+/// upstream dial), else unattributed. A client with a SID meets strict SID
+/// equality whatever its pid, so proxd's pid with the owner's SID follows the
+/// owner path (row 2), not the self-dial advice.
 #[test]
 fn the_pipe_client_refusal_order_table() {
     use super::host_door::{PipeRefusal, pipe_client_refusal};
@@ -559,11 +559,11 @@ fn the_pipe_client_refusal_order_table() {
     // (peer pid, peer sid, refusal)
     for (pid, sid, want) in [
         (Some(DAEMON_PID), None, Some(PipeRefusal::SelfDial)),
-        (Some(DAEMON_PID), Some(OWNER), Some(PipeRefusal::SelfDial)),
+        (Some(DAEMON_PID), Some(OWNER), None),
         (
             Some(DAEMON_PID),
             Some("S-1-5-18"),
-            Some(PipeRefusal::SelfDial),
+            Some(PipeRefusal::OtherAccount),
         ),
         (Some(7), Some(OWNER), None),
         (None, Some(OWNER), None),
@@ -582,6 +582,39 @@ fn the_pipe_client_refusal_order_table() {
             "pid {pid:?} sid {sid:?}"
         );
     }
+}
+
+/// gortyn/8.3 review, D2: which door refusals WARN. The first of each
+/// distinct (kind, SID) does, so a NEW foreign principal is never hidden behind
+/// an earlier one. An anonymous client (no SID) WARNs once per kind. Past the
+/// cap, every new key logs at debug.
+#[test]
+fn the_door_refusal_warnings_table() {
+    use super::host_door::{PipeRefusal, REFUSAL_WARN_CAP, RefusalWarnings};
+    let mut warned = RefusalWarnings::default();
+    let system = Some("S-1-5-18");
+    let other = Some("S-1-5-21-720390108-2935705586-3133287330-1005");
+    assert!(warned.first(PipeRefusal::OtherAccount, system));
+    assert!(!warned.first(PipeRefusal::OtherAccount, system), "a repeat");
+    assert!(
+        warned.first(PipeRefusal::OtherAccount, other),
+        "a NEW foreign principal WARNs after another one did"
+    );
+    assert!(warned.first(PipeRefusal::Unattributed, None));
+    assert!(
+        !warned.first(PipeRefusal::Unattributed, None),
+        "anonymous clients share one key per kind"
+    );
+    assert!(warned.first(PipeRefusal::SelfDial, None));
+
+    let mut full = RefusalWarnings::default();
+    for n in 0..REFUSAL_WARN_CAP {
+        assert!(full.first(PipeRefusal::OtherAccount, Some(&format!("S-1-5-21-{n}"))));
+    }
+    assert!(
+        !full.first(PipeRefusal::OtherAccount, Some("S-1-5-21-cap")),
+        "past the cap a new principal logs at debug"
+    );
 }
 
 /// gortyn/8.3 (P8-18): the Windows door's EARLY look at its pipe's name, as a
@@ -2045,21 +2078,19 @@ mod pipe {
         assert_eq!(refused, 1, "the refusal is counted");
     }
 
-    /// proxd ITSELF never reaches its own door's queue — the backstop for an
-    /// upstream that reaches the door by a spelling startup did not catch.
+    /// Review D7: an open from proxd's OWN pid that carries the owner's SID
+    /// (identification level, not the upstream dial's anonymous one) follows
+    /// the owner path like any of the owner's processes. Only the anonymous
+    /// self-dial is the configuration error.
     #[tokio::test]
-    async fn the_daemon_itself_never_reaches_its_own_doors_queue() {
-        let (admitted, disconnected, refused) = one_client_under(DoorPipeIdentity {
+    async fn an_owner_sid_open_from_the_daemons_pid_follows_the_owner_path() {
+        let (admitted, _, refused) = one_client_under(DoorPipeIdentity {
             sid: own_sid(),
             pid: i32::try_from(std::process::id()).unwrap(),
         })
         .await;
-        assert!(
-            !admitted,
-            "the daemon's own connection reached the driver queue"
-        );
-        assert!(disconnected, "the daemon's own connection is disconnected");
-        assert_eq!(refused, 1);
+        assert!(admitted, "the owner's SID is admitted whatever its pid");
+        assert_eq!(refused, 0);
     }
 
     /// Review F6: proxd's OWN upstream dial — anonymous, as
