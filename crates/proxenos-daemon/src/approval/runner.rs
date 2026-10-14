@@ -33,9 +33,9 @@
 //! proxd's RESOLVED executable, resolved once at startup ([`resolve_helpers`])
 //! — never from a flag, an environment variable or `PATH`, so no production
 //! path can reach a test helper, and a later swap of selfhost's `current` link
-//! cannot pair this proxd with another build's helper. Today only macOS's
-//! Touch ID kind has one. The `sign <factor file>` line is the same for every
-//! kind: the file names its own kind.
+//! cannot pair this proxd with another build's helper. Today only macOS has
+//! one: `proxenos-approval`, serving both Mac kinds. The `sign <factor file>`
+//! line is the same for every kind: the file names its own kind.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

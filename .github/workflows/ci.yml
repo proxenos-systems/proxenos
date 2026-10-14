@@ -711,14 +711,22 @@ jobs:
           [ "$(wc -l <"$d/out")" -eq 2 ]
           [ ! -s "$d/err" ] || { echo "the helper wrote to stderr:"; cat "$d/err"; exit 1; }
           rc=0; "$d/proxenos-approval" >"$d/usage" 2>"$d/err" || rc=$?
-          [ "$rc" -eq 64 ] && [ "$(sed -n 2p "$d/usage")" = "failed usage" ] && [ ! -s "$d/err" ]
+          # One test per line: under `bash -e` a failure early in an `&&` list
+          # never ends the step, and only the step's last line set its status.
+          [ "$rc" -eq 64 ]
+          [ "$(sed -n 2p "$d/usage")" = "failed usage" ]
+          [ ! -s "$d/err" ]
           # gortyn/7.2b P7-14: the system dialog of BOTH sign paths (the Touch ID
           # sheet, the YubiKey PIN dialog) shows proxd's sheet line as read,
-          # with no second rendering: exactly two assignments, each `= sheet`.
-          # No runner can read the dialog's text; M7.2b's E2 records it.
+          # with no second rendering: exactly two assignments, each `= sheet`;
+          # and the YubiKey key is found through that context (the binding
+          # that carries it to the PIN dialog). No runner can read the
+          # dialog's text; M7.2b's E2 records it.
           src=macos/proxenos-approval
           [ "$(cat "$src"/*.swift | grep -Ec '\.localizedReason[[:space:]]*=')" -eq 2 ]
           [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*context\.localizedReason = sheet')" -eq 2 ]
+          [ "$(cat "$src"/*.swift | grep -Fc 'query[kSecUseAuthenticationContext as String] = context')" -eq 1 ]
+          [ "$(cat "$src"/*.swift | grep -Fc 'tokenKey(publicKey, boundTo: context)')" -eq 1 ]
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it
         # costs nothing to drop macOS's exec-time security assessment entirely:

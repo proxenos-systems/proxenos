@@ -82,8 +82,8 @@ pub(crate) struct Approvals {
     /// sandboxes (H1).
     sheet: Arc<Semaphore>,
     /// Each factor kind's helper beside proxd's resolved executable, resolved
-    /// ONCE at startup (`runner::resolve_helpers`): macOS's Touch ID kind
-    /// today; a kind gains one on a platform when its helper there can serve
+    /// ONCE at startup (`runner::resolve_helpers`): both macOS kinds today
+    /// (one binary); a kind gains one on a platform when its helper there can serve
     /// an ask (gortyn/phase-7). None at all is no factor: the enrollment is
     /// never read. A factor whose kind has no
     /// helper here is read and dropped (gortyn/7.1).

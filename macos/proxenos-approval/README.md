@@ -112,8 +112,9 @@ proxenos-approval enroll --kind yubikey_piv <state_dir>/approval/factors \
 # ok <state_dir>/approval/factors/yubikey_piv-<serial>-9c.json sha256:<factor fingerprint>
 ```
 
-`ykman` writes PEM unless told `-F der`; `enroll` reads DER only and refuses a
-PEM file as `attestation_malformed`.
+`ykman` writes PEM unless told `-F der`, on both lines. `enroll` refuses a
+PEM leaf as `attestation_malformed`, but stores the f9 issuer as given, so a
+PEM issuer would be written into the file unchecked.
 
 `enroll` decodes the attestation LEAF through the linked Rust shim
 (`macos/proxenos-factor-ffi`, the decode the daemon re-runs on every read;
