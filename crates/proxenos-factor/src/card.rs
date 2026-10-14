@@ -22,8 +22,11 @@ pub(crate) enum CardError {
     Unavailable,
     /// Another process holds the card exclusively.
     Busy,
-    /// The card left the reader (or was reset) under us.
+    /// The card left the reader.
     Removed,
+    /// The card was reset, unpowered or stopped answering under us — still
+    /// in the reader (another client's reset is the common cause).
+    Reset,
     /// A response this module will not read: no status word, over the size
     /// bound, or a chaining loop.
     Malformed,
@@ -122,7 +125,7 @@ pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Car
         let mut card = match cards.connect(&reader) {
             Ok(card) => card,
             Err(CardError::Unavailable) => return Err(OpenFailure::Unavailable),
-            Err(CardError::Busy | CardError::Other) => {
+            Err(CardError::Busy | CardError::Reset | CardError::Other) => {
                 busy = true;
                 continue;
             }
@@ -258,11 +261,9 @@ pub(crate) mod pcsc_cards {
             Error::SharingViolation => CardError::Busy,
             Error::NoSmartcard
             | Error::RemovedCard
-            | Error::ResetCard
-            | Error::UnpoweredCard
-            | Error::UnresponsiveCard
             | Error::ReaderUnavailable
             | Error::UnknownReader => CardError::Removed,
+            Error::ResetCard | Error::UnpoweredCard | Error::UnresponsiveCard => CardError::Reset,
             Error::InsufficientBuffer => CardError::Malformed,
             _ => CardError::Other,
         }

@@ -140,7 +140,7 @@ fn key_and_pin(tx: &mut dyn Transmit, enrolled: &[u8; apdu::SEC1_P256_LEN]) -> R
     match key.sw {
         apdu::SW_OK => {}
         // An empty or erased slot: the enrolled key is gone.
-        apdu::SW_NOT_FOUND | apdu::SW_FILE_NOT_FOUND => return Err(Failure::KeyInvalidated),
+        apdu::SW_NOT_FOUND => return Err(Failure::KeyInvalidated),
         // Anything else (an instruction the token does not know) says
         // nothing about the key.
         _ => return Err(Failure::HelperUnavailable),
@@ -256,8 +256,9 @@ pub(crate) fn low_s(der: &[u8]) -> Option<[u8; 64]> {
 }
 
 /// A card fault between opening the card and `ready`: as after it, except a
-/// card that left the reader is simply absent — `token_absent`, the step-2
-/// string, nothing spent.
+/// card that LEFT the reader is simply absent — `token_absent`, the step-2
+/// string, nothing spent. A card reset or unpowered in place is not absent
+/// (it is still inserted): `helper_unavailable`.
 fn card_failure_before_ready(e: CardError) -> Failure {
     match e {
         CardError::Removed => Failure::TokenAbsent,
@@ -273,7 +274,9 @@ fn card_failure(e: CardError) -> Failure {
     match e {
         CardError::Busy => Failure::TokenBusy,
         CardError::Unavailable => Failure::SmartcardUnavailable,
-        CardError::Removed | CardError::Malformed | CardError::Other => Failure::HelperUnavailable,
+        CardError::Removed | CardError::Reset | CardError::Malformed | CardError::Other => {
+            Failure::HelperUnavailable
+        }
     }
 }
 

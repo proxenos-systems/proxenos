@@ -34,8 +34,6 @@ pub(crate) const SW_OK: u16 = 0x9000;
 pub(crate) const SW_SECURITY_STATUS: u16 = 0x6982;
 /// `6a88`: referenced data not found (an empty key slot).
 pub(crate) const SW_NOT_FOUND: u16 = 0x6a88;
-/// `6a82`: file or application not found (an erased object).
-pub(crate) const SW_FILE_NOT_FOUND: u16 = 0x6a82;
 /// `6983`: the PIN is blocked.
 pub(crate) const SW_PIN_BLOCKED: u16 = 0x6983;
 

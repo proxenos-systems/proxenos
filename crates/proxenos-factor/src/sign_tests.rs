@@ -277,6 +277,29 @@ fn each_readiness_failure_is_its_string_before_ready() {
             "helper_unavailable",
         ),
         (
+            // 6a82 was never recorded: it says nothing about the key.
+            "the slot answers 6a82",
+            vec![
+                recorded_one("select_piv"),
+                recorded_one("get_serial_39070350"),
+                recorded_one("select_piv"),
+                Step::sw(&crate::apdu::get_metadata(0x9c), "6a82", Duration::ZERO),
+            ],
+            "helper_unavailable",
+        ),
+        (
+            // Reset in place (another client's reset) is not absent.
+            "the token was reset before ready",
+            with(
+                ready_steps()[..4].to_vec(),
+                [Step::error(
+                    &crate::apdu::get_metadata(0x80),
+                    CardError::Reset,
+                )],
+            ),
+            "helper_unavailable",
+        ),
+        (
             "the token left before ready",
             with(
                 ready_steps()[..4].to_vec(),
