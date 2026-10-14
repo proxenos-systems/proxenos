@@ -625,6 +625,17 @@ key. Keep the lock object stable while any writer may have it open.
 | guest-tmpfs workspace/home | sandbox memory/filesystem | guest data | lost when the sandbox ends; no retained host home created for those roles |
 | the mockups | this repo, `ux/` | HTML | with this PRD |
 
+As built (2026-10-13, operator ruling on #635 "Agreed on your
+recommendation", relayed by the coordinator): the E lock object is
+`<state_dir>/config.toml.lock`, an empty file the app's config writer
+creates beside `config.toml` and never removes; it holds no data. When
+`config.toml` is a link, the lock sits beside the file the link resolves
+to, so writers through two links share one lock. It exists
+because the write replaces `config.toml` by an atomic rename, which gives the
+file a new inode, so a lock on `config.toml` itself would not hold across
+writers. Nothing in the daemon, the selfhost tools or a doctor enumerates the
+state dir's top level.
+
 Preference parse/write failure is recoverable: surface the failure and keep
 the current view usable; never reinterpret it as permission to delete homes
 or save a daemon config. Labels and paths are local convenience data and may

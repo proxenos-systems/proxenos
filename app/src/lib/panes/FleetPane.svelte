@@ -112,9 +112,12 @@
   let loading = $state(false);
   let error: string | null = $state(null);
   /** The relay section's refresh signal (FleetRelays' typed seam): bumped
-   * after every successful tag-98 read so the section re-reads its file
-   * half beside it, exactly when this pane used to. */
-  let relayReload: RelayReload = $state({ seq: 0, quiet: false });
+   * after every tag-98 read, `fresh` saying whether it succeeded and
+   * `sessionId` the session it was made under, so the section re-reads its
+   * file half beside a success, stops calling the last-good frame current
+   * after a failure, and never files another session's frame. */
+  let relayReload: RelayReload = $state({ seq: 0, quiet: false, fresh: false, sessionId: null });
+  const sessionNow = () => (daemon.status.connected ? daemon.status.session_id : null);
   /** Re-render clock for relative times (ticks with the poll). */
   let now = $state(Date.now());
 
@@ -166,11 +169,13 @@
   async function load() {
     loading = true;
     error = null;
+    const sessionId = sessionNow();
     try {
       status = await fleetStatus();
     } catch (e) {
       error = describeError(e);
       loading = false;
+      relayReload = { seq: relayReload.seq + 1, quiet: false, fresh: false, sessionId };
       // Truth-check the shared session state: a daemon restart under
       // the pane (the 6.3 apply flow) leaves a dead session that would
       // otherwise read stale-"connected" with no reconnect affordance.
@@ -179,7 +184,7 @@
       void refresh();
       return;
     }
-    relayReload = { seq: relayReload.seq + 1, quiet: false };
+    relayReload = { seq: relayReload.seq + 1, quiet: false, fresh: true, sessionId };
     await loadRefusals();
     loading = false;
   }
@@ -187,16 +192,18 @@
   /** Silent refresh: keep the last-good frame on a transient failure
    * (no spinner, no banner churn — the next tick retries). */
   async function loadQuiet() {
+    const sessionId = sessionNow();
     try {
       status = await fleetStatus();
       error = null;
     } catch {
       // Transient; surfaced only if a user-initiated load also fails —
       // but still truth-check the session (see load()).
+      relayReload = { seq: relayReload.seq + 1, quiet: true, fresh: false, sessionId };
       void refresh();
       return;
     }
-    relayReload = { seq: relayReload.seq + 1, quiet: true };
+    relayReload = { seq: relayReload.seq + 1, quiet: true, fresh: true, sessionId };
     await loadRefusals();
   }
 
@@ -576,9 +583,7 @@
 
   <FleetRelays
     {status}
-    sessionId={daemon.status.session_id ?? ""}
     reload={relayReload}
-    onRestarted={load}
   />
   <!-- The 6.4 compose entry (always mounted — no CLS): the m55
        authorize-a-region workflow's in-app surface. Draft-only; the

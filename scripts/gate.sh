@@ -195,7 +195,7 @@ app_desktop_gates() {
   fi
   local frontend_where="platform-neutral: the Mac gate and CI's app job run it"
   if ! command -v bun >/dev/null 2>&1; then
-    echo "SKIP  app (frontend): bun is not installed — svelte-check + tsc + the production build did not run here ($frontend_where)"
+    echo "SKIP  app (frontend): bun is not installed — svelte-check + tsc + the frontend tests + the production build did not run here ($frontend_where)"
     return
   fi
   if [ ! -d app/node_modules ]; then
@@ -203,6 +203,7 @@ app_desktop_gates() {
     return
   fi
   run "app (frontend check)" bash -c 'cd app && bun run check'
+  run "app (frontend test)"  bash -c 'cd app && bun run test'
   run "app (frontend build)" bash -c 'cd app && bun run build'
   # The app's pure-TS pins (app/tests/*.test.mjs, PR #632 F10): plain
   # `node:test` over TypeScript, which needs type stripping on by default
