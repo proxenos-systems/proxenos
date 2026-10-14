@@ -448,6 +448,28 @@ pub struct EgressGroupToggleView {
     /// draft's real `allow_http` (the text proxd's startup WARN logs for the
     /// stored row), else `null` (an exact row, or one that does not parse).
     pub wildcard_notes: Vec<Option<String>>,
+    /// One entry per row of `destinations`, in order: which catalog groups
+    /// list this row's EXACT host (PRD ux.md D6, 0236), read from the same
+    /// rows as `wildcard_notes` so the tags, the summary and the notes are
+    /// always one draft.
+    pub row_membership: Vec<RowMembershipView>,
+}
+
+/// One row's catalog membership (D6): exact host-name membership in the
+/// app's egress-group catalog (`EgressGroupView.hosts`), not reachability
+/// (that is `EgressGroupPresenceView`) and not approval of the row's ports
+/// or protocols. A `*.` row is never a member, even when it fills a bar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RowMembershipView {
+    /// The exact host is in these groups' host lists (group ids).
+    Member { groups: Vec<String> },
+    /// A valid row whose host no group lists (every wildcard row).
+    Outside,
+    /// The row does not parse (empty, half-typed, a bad port): "check host",
+    /// counted apart from the outside rows.
+    Invalid,
 }
 
 /// How much of one egress group an allow-list reaches, under the picker's ONE

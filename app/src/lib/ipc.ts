@@ -25,6 +25,7 @@ import type { AllowedDestinationView } from "./bindings/AllowedDestinationView";
 import type { EgressGroupView } from "./bindings/EgressGroupView";
 import type { EgressGroupPresenceView } from "./bindings/EgressGroupPresenceView";
 import type { EgressGroupToggleView } from "./bindings/EgressGroupToggleView";
+import type { RowMembershipView } from "./bindings/RowMembershipView";
 import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
@@ -79,6 +80,7 @@ export type {
   EgressGroupView,
   EgressGroupPresenceView,
   EgressGroupToggleView,
+  RowMembershipView,
   SandboxView,
   RecipeLaunchEvent,
   LaunchMountArg,

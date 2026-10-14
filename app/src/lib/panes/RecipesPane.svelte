@@ -13,6 +13,7 @@
   const uid = $props.id();
   import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
+  import Icon from "../icons/Icon.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { openTerminal } from "../attach.svelte";
@@ -53,6 +54,7 @@
     type RecipeLaunchEvent,
     type RecipeView,
     type RecipeWriteCheck,
+    type RowMembershipView,
     type SandboxView,
   } from "../ipc";
   import { relTime } from "../format";
@@ -116,6 +118,9 @@
   /** Per row, the wildcard warning from the app core (the text proxd's
    * startup WARN logs), and the rows (JSON) it was read for. */
   let editNotes: (string | null)[] = $state([]);
+  /** Per row, its catalog membership from the SAME core read as
+   * `editNotes` (D6): tags and the summary only ever describe one draft. */
+  let editMembership: RowMembershipView[] = $state([]);
   let notesKey = $state("");
   /** The row whose wildcard warning is expanded, if any. */
   let openNote: number | null = $state(null);
@@ -349,6 +354,7 @@
     // notes come only from the app core's read.
     presenceKey = "";
     editNotes = [];
+    editMembership = [];
     notesKey = "";
     openNote = null;
     presenceFailed = false;
@@ -682,6 +688,7 @@
           if (!stale) {
             editPresence = p.presence;
             editNotes = p.wildcard_notes;
+            editMembership = p.row_membership;
             notesKey = key;
             presenceKey = key;
             presenceFailed = false;
@@ -717,6 +724,52 @@
   function groupLabel(id: string): string {
     return groups.find((g) => g.id === id)?.label ?? id;
   }
+
+  /** A group's name without its tool list: "Node.js (npm, …)" → "Node.js". */
+  function shortGroupLabel(id: string): string {
+    return groupLabel(id).split(" (")[0];
+  }
+
+  /** A row's tag (D6): the group(s) listing its exact host, "not in any
+   * group", or "check host"; empty until the core's read matches the rows
+   * on screen, so a tag never describes an older draft. */
+  function memberTag(i: number): { text: string; outside: boolean } {
+    if (!notesFresh) return { text: "", outside: false };
+    const m = editMembership[i];
+    if (!m) return { text: "", outside: false };
+    switch (m.kind) {
+      case "member":
+        return { text: m.groups.map(shortGroupLabel).join(", "), outside: false };
+      case "outside":
+        return { text: "not in any group", outside: true };
+      default:
+        return { text: "check host", outside: true };
+    }
+  }
+
+  /** The summary under the group bars, from the same read as the tags. */
+  const membershipSummary = $derived.by(() => {
+    if (!editing) return "";
+    if (!notesFresh) {
+      return presenceFailed ? "Group membership unavailable." : "Checking the hosts below…";
+    }
+    if (groups.length === 0) return "Group membership unavailable.";
+    const outside = editMembership.filter((m) => m.kind === "outside").length;
+    const invalid = editMembership.filter((m) => m.kind === "invalid").length;
+    const parts: string[] = [];
+    if (outside > 0) {
+      parts.push(
+        `${outside} ${outside === 1 ? "host below is" : "hosts below are"} in no provided group`,
+      );
+    }
+    if (invalid > 0) {
+      parts.push(`${invalid} ${invalid === 1 ? "row needs" : "rows need"} checking`);
+    }
+    if (parts.length === 0) {
+      return editMembership.length > 0 ? "Every host below is in a provided group." : "";
+    }
+    return `${parts.join("; ")}.`;
+  });
 
   /** The labels of the groups that require `id`. */
   function requiredBy(id: string): string[] {
@@ -761,6 +814,7 @@
       target.allowed_destinations = next.destinations;
       editPresence = next.presence;
       editNotes = next.wildcard_notes;
+      editMembership = next.row_membership;
       notesKey = presenceKey;
       presenceFailed = false;
     } catch (e) {
@@ -1189,6 +1243,35 @@
   {/if}
 </dialog>
 
+<!-- A row's membership tag (D6, 0236): a fixed-width slot on every row so
+     the host inputs stay one width (no-CLS). -->
+{#snippet rowTag(i: number)}
+  {@const tag = memberTag(i)}
+  <span class="member-tag" class:outside={tag.outside} title={tag.text}>{tag.text}</span>
+{/snippet}
+
+<!-- The wildcard warning (D6, #596): a bare warn triangle in the reserved
+     badge slot, ALWAYS rendered and hidden (not removed) on a row with no
+     warning. Its hover and screen-reader text are the core's whole
+     `wildcard_note`; a click opens the same text out of flow, anchored to
+     the row, so nothing below moves (no-CLS). Never a TS rule. -->
+{#snippet wildcardBadge(i: number, note: string | null)}
+  <button
+    class="btn small wildcard"
+    class:invisible={!note}
+    disabled={!note}
+    title={note ?? ""}
+    aria-label={note ? `Wildcard warning: ${note}` : "No wildcard warning"}
+    aria-expanded={openNote === i && note !== null}
+    onclick={() => (openNote = openNote === i ? null : i)}
+  >
+    <Icon name="warning" size={14} />
+  </button>
+  {#if openNote === i && note}
+    <span class="wildcard-pop" role="note">{note}</span>
+  {/if}
+{/snippet}
+
 <dialog bind:this={editorEl} class="editor wide">
   {#if editing}
     <h3>{editingIsNew ? "New recipe" : `Edit ${editing.name}`}</h3>
@@ -1361,14 +1444,11 @@
       Add mount
     </button>
 
-    <h4>Host groups</h4>
-    <p class="hint tight">
-      Curated, measured sets of the hosts a toolchain needs. The bar counts
-      the group's own hosts allowed below; a group shows dark once those and
-      any group it requires are all allowed. Click a group to add what is
-      missing; click a dark group to remove its hosts. The recipe saves the
-      hosts, never the group.
-    </p>
+    <h4 aria-labelledby="{uid}-h-groups">
+      <span id="{uid}-h-groups">Host groups</span><Info
+        text="Curated, measured sets of the hosts a toolchain needs. The bar counts the group's own hosts allowed below; a group shows dark once those and any group it requires are all allowed. Click a group to add what is missing; click a dark group to remove its hosts. The recipe saves the hosts, never the group. Bars count reachability; the tags below compare exact host names with the catalog, and a full bar does not vet the whole allow-list."
+      />
+    </h4>
     <!-- no-CLS: the stale line is ALWAYS rendered, hidden while fresh. -->
     <p class="hint tight stale-note" class:invisible={!presenceFailed}>
       Couldn't re-read the groups for the hosts below; retrying. The bars
@@ -1418,44 +1498,31 @@
         </div>
       {/each}
     </div>
-
-    <h4>Allowed hosts (egress)</h4>
-    <p class="hint tight">
-      Everything else is unreachable — DNS fails closed.
-      <span class="mono">*.example.com</span> matches subdomains, never
-      the apex; declare both if both are needed. HTTPS only in v1.0.
-      A <span class="mono">*.</span> row also admits names you never meant
-      to allow, so prefer exact hosts or a host group; click a row's
-      <strong>⚠ wildcard</strong> to see what it admits.
+    <!-- Reserved (no-CLS): the outside-any-group summary (0236, ruled (c)). -->
+    <p class="hint tight member-summary">
+      {membershipSummary}{#if membershipSummary}<Info
+          text="Hosts not in the provided catalog. The row tags and this count describe the same current draft. Group membership alone does not vet a different protocol or port."
+        />{/if}
     </p>
+
+    <h4 aria-labelledby="{uid}-h-hosts">
+      <span id="{uid}-h-hosts">Allowed hosts</span><Info
+        text="Everything else is unreachable; DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. Each row keeps its own protocols and ports. A *. row admits more hosts than any exact catalog entry, so prefer exact hosts or a host group; its triangle shows the app core's warning. A group tag says the catalog lists that host name, not that the whole destination is vetted."
+      />
+    </h4>
     {#each editing.allowed_destinations as d, i (i)}
       {@const note = notesFresh ? (editNotes[i] ?? null) : null}
       {#if !isSshRow(d)}
       <div class="row-line egress-row">
         <input
-          class="mono grow"
+          class="mono host-input"
           bind:value={d.pattern}
           placeholder="api.example.com or *.example.com"
+          aria-label="Allowed host"
         />
-        <span class="muted small-note">{describeDestination(d)}</span>
-        <!-- no-CLS: the badge is ALWAYS rendered, hidden (not removed) on a
-             row with no warning; its text opens out of flow, anchored to
-             the badge, so nothing below moves when it opens, changes or
-             closes. The text is only ever the core's, for these rows. -->
-        <button
-          class="btn small wildcard"
-          class:invisible={!note}
-          disabled={!note}
-          title={note ?? ""}
-          aria-expanded={openNote === i && note !== null}
-          onclick={() => (openNote = openNote === i ? null : i)}
-        >
-          ⚠ wildcard
-        </button>
-        {#if openNote === i && note}
-          <!-- Spans the row, never wider than the dialog. -->
-          <span class="wildcard-pop" role="note">{note}</span>
-        {/if}
+        {@render rowTag(i)}
+        <span class="muted small-note proto">{describeDestination(d)}</span>
+        {@render wildcardBadge(i, note)}
         <button
           class="btn small"
           onclick={() => {
@@ -1463,7 +1530,7 @@
             editing?.allowed_destinations.splice(i, 1);
           }}
         >
-          ✕
+          Remove
         </button>
       </div>
       {/if}
@@ -1490,13 +1557,14 @@
     </h4>
     {#each editing.allowed_destinations as d, i (i)}
       {#if isSshRow(d)}
-        <div class="row-line">
+        <div class="row-line egress-row">
           <input
-            class="mono grow host-input"
+            class="mono host-input"
             bind:value={d.pattern}
             placeholder="git.example.com"
             aria-label="SSH host"
           />
+          {@render rowTag(i)}
           <input
             class="mono port-input"
             value={d.ports.join(",")}
@@ -1504,6 +1572,7 @@
             aria-label="SSH port"
             onchange={(e) => setPorts(d, e.currentTarget.value)}
           />
+          {@render wildcardBadge(i, notesFresh ? (editNotes[i] ?? null) : null)}
           <button
             class="btn small"
             onclick={() => {
@@ -1912,6 +1981,38 @@
 
   .wildcard {
     white-space: nowrap;
+    color: var(--warn);
+    padding: 2px 6px;
+  }
+
+  /* Equal-width host inputs (D6): every other slot on a row is fixed, so
+     the input takes the same remainder on every row. */
+  .host-input {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .member-tag {
+    flex: 0 0 8.5rem;
+    font-size: 11px;
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .member-tag.outside {
+    color: var(--warn);
+  }
+
+  .proto {
+    flex: 0 0 6.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .member-summary {
+    min-height: 1.5em;
   }
 
   .invisible {
@@ -2012,7 +2113,8 @@
   }
 
   .port-input {
-    width: 6rem;
+    flex: 0 0 6.5rem;
+    min-width: 0;
   }
 
   .write-slot {

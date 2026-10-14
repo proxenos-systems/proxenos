@@ -29,7 +29,7 @@ use crate::types::{
     AllowedDestinationView, AppError, CredentialHandleRefView, EgressGroupPresenceView,
     EgressGroupToggleView, EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg,
     LaunchPlanView, LaunchRoleView, MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView,
-    RecipeMountView, RecipeView, RecipeWriteCheck, SandboxView,
+    RecipeMountView, RecipeView, RecipeWriteCheck, RowMembershipView, SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{
@@ -1447,6 +1447,34 @@ fn wildcard_notes_of(
         .collect()
 }
 
+/// Per row, which catalog groups list its exact host (D6, 0236): the row
+/// read by the save's own parser (so the host is normalized exactly as it
+/// will be stored), compared with each group's own exact host list. A
+/// wildcard row is Outside however much of a group it reaches.
+fn row_membership_of(destinations: &[AllowedDestinationView]) -> Vec<RowMembershipView> {
+    destinations
+        .iter()
+        .map(|d| match destination_from_view(d) {
+            Err(_) => RowMembershipView::Invalid,
+            Ok(dest) => {
+                let DnsHostPattern::Exact(host) = &dest.host_pattern else {
+                    return RowMembershipView::Outside;
+                };
+                let groups: Vec<String> = EgressGroup::ALL
+                    .into_iter()
+                    .filter(|g| g.hosts().iter().any(|h| h == host))
+                    .map(|g| g.as_str().to_string())
+                    .collect();
+                if groups.is_empty() {
+                    RowMembershipView::Outside
+                } else {
+                    RowMembershipView::Member { groups }
+                }
+            }
+        })
+        .collect()
+}
+
 /// A hand-edited draft's read: how much of each group it reaches, under the
 /// picker's reading (see [`picker_policy`]) plus what only `http` rows add
 /// under the draft's real `allow_http`, and each row's wildcard warning. The
@@ -1459,6 +1487,7 @@ pub fn egress_group_presence(
     EgressGroupToggleView {
         presence: presence_of(&destinations, allow_http),
         wildcard_notes: wildcard_notes_of(&destinations, allow_http),
+        row_membership: row_membership_of(&destinations),
         destinations,
     }
 }
@@ -1483,6 +1512,7 @@ fn toggled(
     Ok(EgressGroupToggleView {
         presence: presence_of(&next, allow_http),
         wildcard_notes: wildcard_notes_of(&next, allow_http),
+        row_membership: row_membership_of(&next),
         destinations: next,
     })
 }
@@ -2869,5 +2899,57 @@ mod tests {
             &recipe_with("native_vm", &["workspace", "harness"]),
         );
         assert_eq!(harness_target(&temp, "has space", root(), &none), Ok(None));
+    }
+
+    // ---- D6 / 0236: per-row catalog membership ----
+
+    fn row(pattern: &str, ports: Vec<u32>, protocols: &[&str]) -> AllowedDestinationView {
+        AllowedDestinationView {
+            pattern: pattern.into(),
+            ports,
+            protocols: protocols.iter().map(|p| (*p).to_string()).collect(),
+        }
+    }
+
+    /// The PRD's counterexample: `*.npmjs.org` plus the two Yarn hosts fills
+    /// Node.js, yet the wildcard stays outside; an exact catalog host is a
+    /// member whatever its port or protocol; a half-typed row is invalid.
+    #[test]
+    fn membership_is_exact_catalog_hosts_never_reachability() {
+        let node = EgressGroup::ALL
+            .into_iter()
+            .find(|g| g.as_str() == "node")
+            .expect("a node group");
+        let exact = node.hosts()[0];
+        let rows = vec![
+            row(exact, vec![443], &["https"]),
+            row("*.npmjs.org", vec![443], &["https"]),
+            row("example.com", vec![443], &["https"]),
+            row(exact, vec![22], &["ssh"]),
+            row("", vec![443], &["https"]),
+            row("exa mple.com", vec![443], &["https"]),
+        ];
+        let m = row_membership_of(&rows);
+        assert!(
+            matches!(&m[0], RowMembershipView::Member { groups } if groups.contains(&"node".to_string())),
+            "{m:?}"
+        );
+        assert_eq!(
+            m[1],
+            RowMembershipView::Outside,
+            "a wildcard is never a member"
+        );
+        assert_eq!(m[2], RowMembershipView::Outside);
+        assert!(
+            matches!(&m[3], RowMembershipView::Member { .. }),
+            "membership is the host, not the port"
+        );
+        assert_eq!(m[4], RowMembershipView::Invalid);
+        assert_eq!(m[5], RowMembershipView::Invalid);
+        // The read and the click carry it for the same rows they return.
+        let read = egress_group_presence(rows.clone(), false);
+        assert_eq!(read.row_membership, m);
+        let clicked = toggled(&rows[..3], false, "node").unwrap();
+        assert_eq!(clicked.row_membership.len(), clicked.destinations.len());
     }
 }
