@@ -2334,8 +2334,9 @@ mod main_rs_code_tests {
     /// brace depth (so no block — `#[cfg(..)] { .. }`, `if cfg!(..) { .. }` —
     /// holds the drain, even one that also holds the store close) and the
     /// drain and close statements with no attribute anywhere since the
-    /// previous statement ended (so a rustfmt-split `#[cfg(any(..))]` counts)
-    /// — since 8.2 the serving handler's detached row writers exist on Windows
+    /// previous statement ended (so a rustfmt-split `#[cfg(any(..))]` counts),
+    /// and no early exit or `cfg!` before the store closes (so
+    /// `if cfg!(windows) { return Ok(()); }` cannot skip both) — since 8.2 the serving handler's detached row writers exist on Windows
     /// too, and a gated drain would compile clean on every lane while a
     /// Windows seat closed the pool under them. Runs on every default-feature
     /// lane (macOS, Linux, Windows); the scrape reads the same source under
@@ -2405,6 +2406,18 @@ mod main_rs_code_tests {
                 attribute.is_none(),
                 "{} carries an attribute: {attribute:?}",
                 lines[position]
+            );
+        }
+        // No path out of the segment before the store closes, and no gate
+        // but the one the flow-audit drain carries.
+        for line in &lines[..positions[4]] {
+            assert!(
+                !line.contains("return") && !line.contains("cfg!(") && !line.contains("?;"),
+                "an early exit or a cfg! before the store closes: {line}"
+            );
+            assert!(
+                !line.starts_with("#[") || *line == "#[cfg(feature = \"mesh\")]",
+                "a gate in the shutdown segment: {line}"
             );
         }
     }
