@@ -20,6 +20,7 @@
   import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import PrefsFault from "../PrefsFault.svelte";
+  import { seatTitle, unnamedSeatText } from "../fleetSeat";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import FleetRelays, { type RelayReload } from "./FleetRelays.svelte";
   import {
@@ -395,7 +396,7 @@
         <span class="muted">(this seat + {status.peers.length} peer{status.peers.length === 1 ? "" : "s"})</span>
       </dd>
       <dt>This seat</dt>
-      <dd title={`${status.device_uuid ?? "not in the installed set"}\n${status.endpoint_id}`}>
+      <dd title={seatTitle(status.device_uuid, status.endpoint_id, status.key_binding?.state)}>
         {#if status.device_uuid}
           {#if showUuids || !status.seat_words}
             <span class="mono device-id">{status.device_uuid}</span>
@@ -408,7 +409,10 @@
           <CopyButton value={status.device_uuid} label="Copy UUID" name="this seat's device id" />
         {:else}
           <span class="mono">{shortId(status.endpoint_id)}</span>
-          <span class="muted not-mono">not yet in the installed set</span>
+          <!-- The daemon names this seat only by its live endpoint, so an
+               endpoint-only rotation also lands here: say what the key
+               binding below found, never contradict it. -->
+          <span class="muted not-mono">{unnamedSeatText(status.key_binding?.state)}</span>
         {/if}
       </dd>
       <!-- Always rendered (no-CLS). The eight words are over the LIVE key
@@ -426,6 +430,13 @@
         {:else if status.key_binding?.state === "rotation_pending"}
           <span class="badge rotation">rotation pending — not yet installed</span><Info
             text="One or both live keys differ from the installed binding. Compare the live binding on the phone before approving a ceremony; the badge clears only after the installed pair matches."
+          />
+        {:else if status.key_binding?.state === "not_in_installed_set"}
+          <!-- A state, not a fault: the neutral badge (operator rulings
+               2026-10-14; the wording covers both cases tag 98 cannot tell
+               apart). -->
+          <span class="badge">not in the installed set</span><Info
+            text="No installed member carries these live keys: this seat has not been added yet, or both of its keys changed. Compare these eight words with the phone before approving the ceremony."
           />
         {:else}
           <span class="muted">Key binding unavailable</span><Info

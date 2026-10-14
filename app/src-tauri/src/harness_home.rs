@@ -375,32 +375,6 @@ pub(crate) fn ensure_home(local_app_data: &Path, name: &str) -> Result<PathBuf, 
     Ok(path)
 }
 
-/// How a recipe's role is realized at launch — the app core's mirror of the
-/// kernel's `launch_realization`
-/// (`crates/proxenos-kernel/src/recipe_launch.rs`), decided by the REQUESTED
-/// kind and the host platform, never the backend's display name. Only
-/// `native_vm` on Linux or Windows makes the harness guest scratch and the
-/// workspace optional; everything else binds both (Windows `native` runs
-/// virtualized on HCS too, and still binds).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Realization {
-    /// A host folder is bound; the launch must supply one.
-    Bind,
-    /// Guest tmpfs: the harness always; the workspace when none is chosen.
-    /// A host path for a harness here is refused by the daemon.
-    Temporary { workspace_optional: bool },
-}
-
-pub(crate) fn realization(os: &str, kind_requested: &str, role: &str) -> Realization {
-    let vm_scratch = kind_requested == "native_vm" && (os == "linux" || os == "windows");
-    if !vm_scratch {
-        return Realization::Bind;
-    }
-    Realization::Temporary {
-        workspace_optional: role != HARNESS_LEAF,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,39 +477,6 @@ mod tests {
             PathBuf::from(r"C:\Users\u\AppData\Local\proxenos-recipes")
         );
         assert!(collection(None).is_err());
-    }
-
-    /// The kernel's matrix, case by case (D6: Linux, Windows and macOS ×
-    /// native and native_vm × both roles).
-    #[test]
-    fn the_realization_mirror_follows_requested_kind_and_platform() {
-        use Realization::*;
-        for os in ["linux", "windows"] {
-            assert_eq!(realization(os, "native", "harness"), Bind, "{os} native");
-            assert_eq!(realization(os, "native", "workspace"), Bind, "{os} native");
-            assert_eq!(
-                realization(os, "native_vm", "harness"),
-                Temporary {
-                    workspace_optional: false
-                },
-                "{os} native_vm harness"
-            );
-            assert_eq!(
-                realization(os, "native_vm", "workspace"),
-                Temporary {
-                    workspace_optional: true
-                },
-                "{os} native_vm workspace"
-            );
-        }
-        for kind in ["native", "native_vm", "wasm"] {
-            assert_eq!(realization("macos", kind, "harness"), Bind, "macos {kind}");
-            assert_eq!(
-                realization("macos", kind, "workspace"),
-                Bind,
-                "macos {kind}"
-            );
-        }
     }
 
     /// PR #632 F4: one unreadable entry refuses the whole listing — it could

@@ -37,7 +37,7 @@ pub use defaults::{
 pub use error::RecipeError;
 pub use launch::{
     KEYLESS_LOCAL_API_KEY, LaunchParams, MountRealization, ResolvedLaunch,
-    VM_ROLE_TMPFS_SIZE_BYTES, resolve_launch,
+    VM_ROLE_TMPFS_SIZE_BYTES, launch_realization, resolve_launch,
 };
 pub use registry::RecipeRegistry;
 pub use registry_impl::SqliteRecipeRegistry;

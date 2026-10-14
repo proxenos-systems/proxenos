@@ -149,13 +149,23 @@ the operator beside its cheapest alternative and the cheapest won
   app projection. Comparing only capability keys misses an endpoint-only
   rotation while incorrectly showing a matching binding. Decode to raw
   bytes and compare BOTH components; never compare the presentation words.
-  Missing own member, missing key, or invalid key material yields unknown
-  (`Key binding unavailable`), not false/matched; mesh disabled has no
-  comparison. Capability keys are 32-byte Ed25519 points validated by
+  The daemon reports this seat's `device_uuid` only by the LIVE endpoint,
+  so after an endpoint-only rotation it is empty: the own row is then the
+  one carrying the live capability key (unique in a snapshot), and the
+  state is `rotation pending`. A valid live pair that no installed member
+  carries is `not in the installed set`, shown with its live words: tag 98
+  cannot tell a seat not added yet from one whose both keys changed, and
+  the words are what the phone compares before approving the ceremony
+  (operator rulings 2026-10-14, "Yes, do that." and "That's a good catch.
+  Do the proposed fix."). A missing key or invalid key material on either
+  side yields unknown (`Key binding unavailable`), not false/matched, with
+  no words; mesh disabled has no comparison. Capability keys are 32-byte Ed25519 points validated by
   `proxenos_mesh_cert::is_valid_capability_pubkey`; the SEC1 comments at
   `proto/ipc.proto:343` and `types.rs:942` are stale facts, not a new wire
   format. Pin equal pairs, endpoint-only change, capability-only change,
-  absent member/key, malformed key and mesh-off cases.
+  endpoint-only rotation with no reported uuid (rotation pending), absent
+  member and both-keys-changed (not in the installed set), absent key,
+  malformed key and mesh-off cases.
 - Q8 the wildcard warning ships in #596 from the app core's
   `wildcard_note`; T4 restyles the badge only (same slot, text, popover).
 - Q9 the dark scheme follows the OS (`prefers-color-scheme`); no Settings
@@ -409,8 +419,9 @@ app behavior checks; 0045's live reload remains deferred.
   an operator's custom directories can still overlap and trigger N12.
   The CLI's explicit mount path remains the override.
 
-  The app core's temporary mirror must match `launch_realization`
-  (`crates/proxenos-kernel/src/recipe_launch.rs:127-149`), using the
+  The app core's launch plan reads the ONE `launch_realization`
+  (`crates/proxenos-recipes/src/launch.rs`, which the kernel's launch also
+  calls; #642), using the
   **requested kind and host platform**, not the displayed backend name:
   only `native_vm` on Linux/Windows makes the harness guest tmpfs and the
   workspace optional. Every other combination takes the HostBind branch

@@ -107,27 +107,60 @@ fn key_pair(endpoint_id: &[u8], capability_pubkey: &[u8]) -> Option<([u8; 32], [
 
 /// The live key binding vs this seat's installed member row (Q7). BOTH raw
 /// components are compared — a capability-only comparison misses an
-/// endpoint-only rotation — and never the rendered words. Anything missing
-/// or invalid is `Unavailable`, never a match; mesh off has no comparison.
+/// endpoint-only rotation — and never the rendered words.
+///
+/// Finding this seat's row: the daemon fills `device_uuid` ONLY by the live
+/// endpoint (`crates/proxenos-mesh/src/supervisor.rs`, `device_uuid_of`),
+/// so after an endpoint-only rotation it is empty although the seat is a
+/// member. Then the row is the one carrying the LIVE capability key — at
+/// most one can, since a snapshot refuses duplicate capability keys
+/// (`CertError::DuplicateCapabilityBinding`) — and the state is rotation
+/// pending (operator-approved fix, 2026-10-14; #632 showed it as
+/// unavailable).
+///
+/// A seat holding another member's capability private key IS that member
+/// cryptographically, and an endpoint-only rotation means exactly "same
+/// capability key, new endpoint", so no further link exists to check;
+/// refusing the match would break the ruled rotation case (#642 F1, ruled
+/// "Not changed").
+///
+/// - a valid live pair, NO uuid reported, and no row carrying either live
+///   key: `NotInInstalledSet` — tag 98 cannot tell a seat not added yet from
+///   one whose BOTH keys changed, so the wording names both; the words are
+///   what the phone compares before approving the ceremony;
+/// - a uuid the daemon reported that no member row carries: the two views
+///   disagree, so `Unavailable` with no words (#642 F3) — never "not in the
+///   installed set", which the daemon just contradicted;
+/// - a missing or malformed key on either side: `Unavailable`, never a
+///   match, and NO words, so no half identity renders;
+/// - mesh off: no comparison.
 fn key_binding(s: &proto::QueryMeshStatusResponse) -> Option<KeyBindingView> {
     if !s.enabled {
         return None;
     }
     let live = key_pair(&s.endpoint_id, &s.local_capability_pubkey);
-    let installed = s
-        .members
-        .iter()
-        .find(|m| !s.device_uuid.is_empty() && m.device_uuid == s.device_uuid)
-        .and_then(|m| key_pair(&m.endpoint_id, &m.capability_pubkey));
-    let state = match (live, installed) {
-        (Some(l), Some(i)) if l == i => KeyBindingState::Matches,
-        (Some(_), Some(_)) => KeyBindingState::RotationPending,
+    let member = if s.device_uuid.is_empty() {
+        live.and_then(|(_, cap)| {
+            s.members
+                .iter()
+                .find(|m| m.capability_pubkey.as_slice() == cap.as_slice())
+        })
+    } else {
+        s.members.iter().find(|m| m.device_uuid == s.device_uuid)
+    };
+    let installed = member.and_then(|m| key_pair(&m.endpoint_id, &m.capability_pubkey));
+    let state = match (live, member, installed) {
+        (Some(l), Some(_), Some(i)) if l == i => KeyBindingState::Matches,
+        (Some(_), Some(_), Some(_)) => KeyBindingState::RotationPending,
+        // Only when the daemon named NO seat: a named seat with no row is a
+        // disagreement and falls through to Unavailable (#642 F3).
+        (Some(_), None, _) if s.device_uuid.is_empty() => KeyBindingState::NotInInstalledSet,
         _ => KeyBindingState::Unavailable,
     };
-    Some(KeyBindingView {
-        live_words: live.map(|(e, c)| proxenos_mesh_cert::key_binding_confirmation_words(&e, &c)),
-        state,
-    })
+    let live_words = live
+        .filter(|_| state != KeyBindingState::Unavailable)
+        .map(|(e, c)| proxenos_mesh_cert::key_binding_confirmation_words(&e, &c));
+    Some(KeyBindingView { live_words, state })
 }
 
 fn relays_view(r: Option<&proto::MeshRelaysProto>) -> MeshRelaysView {
@@ -782,9 +815,15 @@ mod tests {
         live_cap: Vec<u8>,
         member: Option<(Vec<u8>, Vec<u8>)>,
     ) -> proto::QueryMeshStatusResponse {
+        // As the daemon fills it: this seat's uuid only when a member row
+        // carries the LIVE endpoint (`device_uuid_of`), else empty.
+        let device_uuid = match &member {
+            Some((ep, _)) if *ep == live_ep => SELF.to_string(),
+            _ => String::new(),
+        };
         proto::QueryMeshStatusResponse {
             enabled: true,
-            device_uuid: SELF.into(),
+            device_uuid,
             endpoint_id: live_ep,
             local_capability_pubkey: live_cap,
             members: member
@@ -821,20 +860,39 @@ mod tests {
             "eight key-binding words: {words}"
         );
 
+        // Endpoint-only rotation: the daemon reports NO device_uuid (it
+        // resolves the seat by the live endpoint), so the row is found by the
+        // live capability key (the operator-approved fix; #632 read this as
+        // unavailable).
         let endpoint_only = status_with(ep2.clone(), a.clone(), Some((ep1.clone(), a.clone())));
-        assert_eq!(state(endpoint_only), Some(KeyBindingState::RotationPending));
+        assert!(endpoint_only.device_uuid.is_empty(), "the daemon's shape");
+        assert_eq!(
+            state(endpoint_only.clone()),
+            Some(KeyBindingState::RotationPending)
+        );
+        assert!(key_binding(&endpoint_only).unwrap().live_words.is_some());
         let capability_only = status_with(ep1.clone(), b.clone(), Some((ep1.clone(), a.clone())));
         assert_eq!(
             state(capability_only),
             Some(KeyBindingState::RotationPending)
         );
 
+        // A valid live pair and no row carrying either live key: a seat not
+        // added yet, or one whose BOTH keys changed — tag 98 cannot tell
+        // them apart; shown with its live words.
         let absent_member = status_with(ep1.clone(), a.clone(), None);
         assert_eq!(
             state(absent_member.clone()),
-            Some(KeyBindingState::Unavailable)
+            Some(KeyBindingState::NotInInstalledSet)
         );
         assert!(key_binding(&absent_member).unwrap().live_words.is_some());
+        let both_rotated = status_with(ep2.clone(), b.clone(), Some((ep1.clone(), a.clone())));
+        assert_eq!(
+            state(both_rotated.clone()),
+            Some(KeyBindingState::NotInInstalledSet),
+            "both keys changed"
+        );
+        assert!(key_binding(&both_rotated).unwrap().live_words.is_some());
 
         let absent_key = status_with(ep1.clone(), Vec::new(), Some((ep1.clone(), a.clone())));
         assert_eq!(
@@ -857,7 +915,23 @@ mod tests {
         );
         assert_eq!(state(bad_live), Some(KeyBindingState::Unavailable));
         let bad_installed = status_with(ep1.clone(), a.clone(), Some((ep1.clone(), malformed)));
-        assert_eq!(state(bad_installed), Some(KeyBindingState::Unavailable));
+        assert_eq!(
+            state(bad_installed.clone()),
+            Some(KeyBindingState::Unavailable),
+            "a member row with a malformed key is not 'not in the installed set'"
+        );
+        assert_eq!(
+            key_binding(&bad_installed).unwrap().live_words,
+            None,
+            "Unavailable never carries words"
+        );
+
+        // #642 F3: named by the daemon, but no row carries the uuid.
+        let mut rowless = status_with(ep1.clone(), a.clone(), Some((ep1.clone(), a.clone())));
+        rowless.members.clear();
+        assert_eq!(rowless.device_uuid, SELF, "the daemon named this seat");
+        assert_eq!(state(rowless.clone()), Some(KeyBindingState::Unavailable));
+        assert_eq!(key_binding(&rowless).unwrap().live_words, None, "no words");
 
         let mut off = equal;
         off.enabled = false;

@@ -14,6 +14,7 @@
   import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
   import PrefsFault from "../PrefsFault.svelte";
+  import { unknownRoleRefusal, unknownScratchNotes } from "../launchPlan";
   import Icon from "../icons/Icon.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
@@ -542,6 +543,8 @@
     const p: LaunchPlanView | null = plan;
     if (!p) return "";
     if (p.harness_refusal) return p.harness_refusal;
+    const unknown = unknownRoleRefusal(p.roles);
+    if (unknown) return unknown;
     if (workspaceRole?.required && !workspacePath) {
       return p.remembered_missing
         ? "The remembered workspace folder is gone. Choose a workspace folder."
@@ -581,6 +584,7 @@
         "For this recipe, the harness home is temporary inside the sandbox. A host harness folder is refused; installed tools and logins are not kept between launches.",
       );
     }
+    parts.push(...unknownScratchNotes(p.roles));
     return parts.join(" ");
   });
 

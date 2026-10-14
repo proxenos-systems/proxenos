@@ -96,10 +96,12 @@ Being pure, the resolution is unit-tested exhaustively in
 
 ### Mount realization
 
-`MountRealization` is computed by the CALLER, not by this crate — which is why
-`proxenos-recipes` needs no `cfg!` and every arm tests on every CI lane. The
-kernel's `launch_realization(linux, windows, kind, role, path_supplied)` decides
-it **per role** (byzantion/9.5 and 9.10, ADR 0026 decision 6 as amended). Only
+`MountRealization` is computed from the platform the CALLER passes — which is
+why `proxenos-recipes` needs no `cfg!` and every arm tests on every CI lane.
+This crate's `launch_realization(linux, windows, kind, role, path_supplied)`
+decides it **per role** (byzantion/9.5 and 9.10, ADR 0026 decision 6 as
+amended); the kernel's launch and the desktop app's launch plan both call it,
+so the dialog cannot promise a different realization (#642). Only
 the requested KIND and the host platform decide, never the backend's name:
 Windows `Native` and `NativeVm` run on the same HCS backend but take different
 rows.
@@ -889,11 +891,12 @@ recorded run below):
   virtualized`); the app then edits the entrypoint, setup, `extra_env` and
   hosts. Do it in that order: a CLI re-register discards the app's edits, and
   every app save mints a new recipe id (`future/0142`). After any CLI change,
-  press **Refresh** in the app's Recipes pane before editing — the pane does
+  press **Refresh** in the app's Sandboxes pane before editing — the pane does
   not reload on its own, and a save from a stale form fails `not_found`.
-- **No agent brokering in the daily recipe.** `--agent-brokering` (CLI-only)
-  works — the run pushed nothing but authenticated to GitHub through a seat
-  grant — but anything in the guest may spend it, and Claude Code does so
+- **No agent brokering in the daily recipe.** Brokering (`--agent-brokering`
+  on the CLI, or the recipe editor's brokering checkbox in the app) works —
+  the run pushed nothing but authenticated to GitHub through a seat grant —
+  but anything in the guest may spend it, and Claude Code does so
   unprompted: right after `/login` it cloned its plugin marketplace over
   `git@github.com`, and the broker served two signatures with no operator
   action (`future/0153`). The workspace is a host folder, so push from the
