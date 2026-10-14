@@ -175,7 +175,6 @@ async fn main() -> anyhow::Result<()> {
     config::refuse_forward_seat_if_unsatisfiable(
         launch.ssh_agent_forward_seat.as_ref(),
         mesh_file.is_some(),
-        cfg!(target_os = "windows"),
     )?;
     // The daemon's listen path, computed ONCE, here: the host agent door is its
     // sibling, so the door's early refusal below and the listener's bind much

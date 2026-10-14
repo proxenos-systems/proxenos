@@ -133,8 +133,9 @@ from, when:
 - there is no `[mesh]` table;
 - the value names **this** seat;
 - (Windows) the door's pipe name — the `-agent` twin of proxd's own pipe — is
-  already held by another process: a second proxd (perhaps another user's) or
-  something squatting the name;
+  already held: by a proxd that has not finished exiting (if you just
+  restarted it, start it again once the old one is gone), by a second proxd
+  (perhaps another user's), or by something squatting the name;
 - (Unix) the runtime directory is not a real directory, owned by this user, at
   mode 0700 — which is what you get with neither `XDG_RUNTIME_DIR` nor `TMPDIR` set
   (a systemd system unit, `sudo`, `cron`), because the path then falls back to

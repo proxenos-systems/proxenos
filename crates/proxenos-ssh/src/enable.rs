@@ -434,11 +434,21 @@ fn is_door_socket_of(uid: u32, owner: u32, mode: u32) -> bool {
 /// Forward slashes have no escape meaning to that parser, and Win32 turns `/`
 /// into `\` for every path not prefixed `\\?\`: `"//./pipe/<name>"` parsed
 /// verbatim and listed the agent's key. (`"\\\\.\\pipe\\<name>"` worked too,
-/// and reads badly in `ssh -G` and in the notice.) `None` for a path that is
-/// not a local pipe.
+/// and reads badly in `ssh -G` and in the notice.)
+///
+/// `None` for a path that is not a local pipe, and for a name that rewrite
+/// would change: a `/`, or a trailing dot or space (gortyn/8.3 review, F2).
+/// The existence check reads the name as given — verbatim under `\\?\` —
+/// while OpenSSH opens `//./pipe/<name>` through the rewrite, so for such a
+/// name the line could reach a different pipe than the one checked. Every
+/// other name is the same pipe both ways.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn identity_agent_pipe_form(door: &Path) -> Option<String> {
-    proxenos_ipc::local_pipe_name(door).map(|name| format!("//./pipe/{name}"))
+    let name = proxenos_ipc::local_pipe_name(door)?;
+    if name.contains('/') || name.ends_with(['.', ' ']) {
+        return None;
+    }
+    Some(format!("//./pipe/{name}"))
 }
 
 /// The Windows host agent door `--identity-agent` will point OpenSSH at
@@ -481,6 +491,16 @@ fn identity_agent_door_pipe_with(
             daemon_pipe.display()
         )
     })?;
+    // The written form first, so a name the line cannot name faithfully
+    // refuses before anything is listed.
+    let form = identity_agent_pipe_form(&door).with_context(|| {
+        format!(
+            "the host agent door's pipe {} has a name Windows rewrites when it opens a path \
+             (a `/`, or a trailing dot or space), so an `IdentityAgent` line could reach a \
+             different pipe from the one checked. Run proxd and enable with a plain pipe name.",
+            door.display()
+        )
+    })?;
     match exists(&door) {
         Ok(true) => {}
         Ok(false) => bail!(
@@ -496,7 +516,6 @@ fn identity_agent_door_pipe_with(
             door.display()
         ),
     }
-    let form = identity_agent_pipe_form(&door).context("the door's twin is a local pipe")?;
     Ok(PathBuf::from(form))
 }
 
@@ -1636,10 +1655,32 @@ mod tests {
         .expect_err("a daemon name that is not a pipe has no twin");
         assert!(!listed, "no twin, no listing");
 
-        // The form, for both local prefixes and any case — and nothing else.
+        // A name Win32 rewrites on open refuses BEFORE the listing: the line
+        // would name a different pipe from the one checked (review F2). A twin
+        // ends in `-agent`, so for a door only a `/` can be rewritten.
+        for daemon in [r"\\?\pipe\a/../proxenos", r"\\.\pipe\x/proxenos"] {
+            let mut listed = false;
+            let refused = identity_agent_door_pipe_with(Path::new(daemon), |_| {
+                listed = true;
+                Ok(true)
+            })
+            .expect_err("a rewritten name refuses")
+            .to_string();
+            assert!(refused.contains("rewrites"), "{daemon}: {refused}");
+            assert!(!listed, "{daemon}: refused before any listing");
+        }
+
+        // The form, for both local prefixes and any case — and nothing else:
+        // never a name the open's rewrite would change, under either prefix.
         for (door, form) in [
             (r"\\.\pipe\proxenos-agent", Some("//./pipe/proxenos-agent")),
             (r"\\?\PIPE\Proxenos-Agent", Some("//./pipe/Proxenos-Agent")),
+            (r"\\?\pipe\a/../proxenos-agent", None),
+            (r"\\.\pipe\x/proxenos-agent", None),
+            (r"\\?\pipe\proxenos-agent.", None),
+            (r"\\.\pipe\proxenos-agent ", None),
+            (r"\\?\pipe\..", None),
+            (r"\\.\pipe\proxenos.agent", Some("//./pipe/proxenos.agent")),
             ("//./pipe/proxenos-agent", None),
             ("/run/user/501/proxenos-501-agent.sock", None),
         ] {

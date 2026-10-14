@@ -472,16 +472,12 @@ pub fn refuse_agent_socket_if_unusable(
 /// Until gortyn/8.3 a first arm refused Windows outright: the door and its
 /// forwarding client were `cfg(unix)` (gortyn/phase-4 decision 13). Since 8.3
 /// a Windows seat binds the door as the daemon pipe's `-agent` twin, so that
-/// arm is gone (gortyn/phase-8 P8-19, a table flip). The platform is still
-/// passed IN — the `agent_socket_refused_by_platform` idiom — so the table
-/// keeps running BOTH platforms on every lane and a platform arm that comes
-/// back turns it red. No arm reads the flag today; an arm that does must add
-/// a call-site pin that `main` passes the real platform (gortyn/8.2's F3
-/// ruling retired the old one with the arm it pinned).
+/// arm is gone (gortyn/phase-8 P8-19), and with it the platform parameter
+/// (gortyn/8.3 review, F5): no arm reads the platform, and an arm that needs
+/// it again takes it back together with a pin that `main` passes the real one.
 pub fn refuse_forward_seat_if_unsatisfiable(
     seat: Option<&ForwardSeat>,
     mesh_present: bool,
-    _on_windows: bool,
 ) -> anyhow::Result<()> {
     let Some(seat) = seat else {
         return Ok(());
@@ -1715,7 +1711,7 @@ mod tests {
             "an empty explicit value must not silently become the file's seat"
         );
         assert_eq!(empty.source, ForwardSeatSource::Explicit);
-        let err = refuse_forward_seat_if_unsatisfiable(Some(&empty), true, false)
+        let err = refuse_forward_seat_if_unsatisfiable(Some(&empty), true)
             .expect_err("an empty seat must refuse startup");
         let text = format!("{err}");
         assert!(text.contains("canonical device uuid"), "{text}");
@@ -1843,7 +1839,7 @@ mod tests {
     /// blames the wrong cause: adding a `[mesh]` table would not save a
     /// misspelled seat. The Windows arm (a refusal of the key outright) went at
     /// 8.3 as a table flip: Windows now ACCEPTS the one serving configuration
-    /// here, so restoring that arm turns this test red.
+    /// here, so restoring that arm turns this test red on the Windows lane.
     #[test]
     fn forward_seat_refuses_startup_when_unsatisfiable() {
         let seat = |uuid: &str| ForwardSeat {
@@ -1854,23 +1850,18 @@ mod tests {
 
         // Unset asks for nothing, anywhere.
         for mesh_present in [false, true] {
-            for on_windows in [false, true] {
-                refuse_forward_seat_if_unsatisfiable(None, mesh_present, on_windows)
-                    .expect("no seat asks for nothing");
-            }
+            refuse_forward_seat_if_unsatisfiable(None, mesh_present)
+                .expect("no seat asks for nothing");
         }
 
-        // The one configuration that opens a door — on BOTH platforms since
+        // The one configuration that opens a door — on every platform since
         // gortyn/8.3 (P8-19): the Windows arm that refused here is gone, and
-        // a platform arm that came back would turn this row red.
-        for on_windows in [false, true] {
-            refuse_forward_seat_if_unsatisfiable(Some(&good), true, on_windows)
-                .expect("a canonical seat and a mesh is exactly what serves, Unix or Windows");
-        }
+        // the Windows lane runs this row, so an arm that came back turns it red.
+        refuse_forward_seat_if_unsatisfiable(Some(&good), true)
+            .expect("a canonical seat and a mesh is exactly what serves, Unix or Windows");
 
         // A non-canonical spelling is refused, never rewritten (P4-33b), and
-        // it outranks the missing table: a typo is a typo either way — on
-        // either platform.
+        // it outranks the missing table: a typo is a typo either way.
         for bad in [
             "odin-dev",
             "",
@@ -1880,41 +1871,32 @@ mod tests {
             " 6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b",
         ] {
             for mesh_present in [false, true] {
-                for on_windows in [false, true] {
-                    let text = format!(
-                        "{}",
-                        refuse_forward_seat_if_unsatisfiable(
-                            Some(&seat(bad)),
-                            mesh_present,
-                            on_windows
-                        )
+                let text = format!(
+                    "{}",
+                    refuse_forward_seat_if_unsatisfiable(Some(&seat(bad)), mesh_present)
                         .expect_err("a non-canonical seat must refuse startup")
-                    );
-                    assert!(
-                        text.contains("canonical device uuid"),
-                        "{bad:?} (mesh={mesh_present}, windows={on_windows}): {text}"
-                    );
-                    assert!(
-                        !text.contains("Add the [mesh] table"),
-                        "a typo must not be blamed on the table: {text}"
-                    );
-                }
+                );
+                assert!(
+                    text.contains("canonical device uuid"),
+                    "{bad:?} (mesh={mesh_present}): {text}"
+                );
+                assert!(
+                    !text.contains("Add the [mesh] table"),
+                    "a typo must not be blamed on the table: {text}"
+                );
             }
         }
 
-        // Only a CANONICAL seat reaches the `[mesh]` refusal, on either
-        // platform.
-        for on_windows in [false, true] {
-            let err = refuse_forward_seat_if_unsatisfiable(Some(&good), false, on_windows)
-                .expect_err("no [mesh] table must refuse startup");
-            let text = format!("{err}");
-            assert!(text.contains("[mesh]"), "{text}");
-            assert!(!text.contains("canonical device uuid"), "{text}");
-            assert!(
-                !text.contains("Windows"),
-                "no refusal blames the platform any more: {text}"
-            );
-        }
+        // Only a CANONICAL seat reaches the `[mesh]` refusal.
+        let err = refuse_forward_seat_if_unsatisfiable(Some(&good), false)
+            .expect_err("no [mesh] table must refuse startup");
+        let text = format!("{err}");
+        assert!(text.contains("[mesh]"), "{text}");
+        assert!(!text.contains("canonical device uuid"), "{text}");
+        assert!(
+            !text.contains("Windows"),
+            "no refusal blames the platform any more: {text}"
+        );
 
         // Every refusal names the surface that set the key — an operator who
         // never typed the flag has to learn their environment did it.
@@ -1925,7 +1907,7 @@ mod tests {
             };
             let text = format!(
                 "{}",
-                refuse_forward_seat_if_unsatisfiable(Some(&s), true, false).expect_err("refused")
+                refuse_forward_seat_if_unsatisfiable(Some(&s), true).expect_err("refused")
             );
             assert!(text.contains(source.describe()), "{text}");
         }
@@ -1935,8 +1917,7 @@ mod tests {
         let long = "z".repeat(4096);
         let text = format!(
             "{}",
-            refuse_forward_seat_if_unsatisfiable(Some(&seat(&long)), true, false)
-                .expect_err("refused")
+            refuse_forward_seat_if_unsatisfiable(Some(&seat(&long)), true).expect_err("refused")
         );
         assert!(text.len() < 700, "the refusal echoed {} bytes", text.len());
     }
@@ -1956,14 +1937,12 @@ mod tests {
                 ("non-canonical", seat("odin-dev", source), true),
                 ("no mesh", seat(good, source), false),
             ] {
-                for on_windows in [false, true] {
-                    let text = format!(
-                        "{}",
-                        refuse_forward_seat_if_unsatisfiable(Some(&s), mesh_present, on_windows)
-                            .expect_err("refused")
-                    );
-                    assert!(!text.contains("  "), "{arm}: {text:?}");
-                }
+                let text = format!(
+                    "{}",
+                    refuse_forward_seat_if_unsatisfiable(Some(&s), mesh_present)
+                        .expect_err("refused")
+                );
+                assert!(!text.contains("  "), "{arm}: {text:?}");
             }
         }
     }

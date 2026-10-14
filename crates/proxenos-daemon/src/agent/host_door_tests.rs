@@ -546,6 +546,44 @@ fn the_pipe_peer_verdict_table() {
     }
 }
 
+/// gortyn/8.3 review, F6: the Windows door's admission ORDER. proxd itself is
+/// recognized by pid before any SID is judged: its upstream dial opens at
+/// `SECURITY_ANONYMOUS` and arrives with no SID, so the SID gate first would
+/// file the configuration error under "unattributed". The first row is the
+/// one that order decides.
+#[test]
+fn the_pipe_client_refusal_order_table() {
+    use super::host_door::{PipeRefusal, pipe_client_refusal};
+    const OWNER: &str = "S-1-5-21-720390108-2935705586-3133287330-1000";
+    const DAEMON_PID: i32 = 4242;
+    // (peer pid, peer sid, refusal)
+    for (pid, sid, want) in [
+        (Some(DAEMON_PID), None, Some(PipeRefusal::SelfDial)),
+        (Some(DAEMON_PID), Some(OWNER), Some(PipeRefusal::SelfDial)),
+        (
+            Some(DAEMON_PID),
+            Some("S-1-5-18"),
+            Some(PipeRefusal::SelfDial),
+        ),
+        (Some(7), Some(OWNER), None),
+        (None, Some(OWNER), None),
+        (Some(7), None, Some(PipeRefusal::Unattributed)),
+        (None, None, Some(PipeRefusal::Unattributed)),
+        (Some(7), Some("S-1-5-18"), Some(PipeRefusal::OtherAccount)),
+        (
+            Some(7),
+            Some("S-1-5-21-720390108-2935705586-3133287330-1005"),
+            Some(PipeRefusal::OtherAccount),
+        ),
+    ] {
+        assert_eq!(
+            pipe_client_refusal(pid, sid, DAEMON_PID, OWNER),
+            want,
+            "pid {pid:?} sid {sid:?}"
+        );
+    }
+}
+
 /// gortyn/8.3 (P8-18): the Windows door's EARLY look at its pipe's name, as a
 /// pure table over the listing's answer. A listed name refuses (a pipe lives
 /// only while a server holds it, so listed = a live holder); an absent one
@@ -561,6 +599,10 @@ fn the_early_door_pipe_check_table() {
         .to_string();
     assert!(held.contains(r"\\.\pipe\proxenos-agent"), "{held}");
     assert!(held.contains("already held"), "{held}");
+    // A restart can meet this proxd's own predecessor still exiting: the text
+    // names that case first and never asserts a squatter (review F4).
+    assert!(held.contains("has not finished exiting"), "{held}");
+    assert!(!held.contains("held by another process"), "{held}");
     classify_door_pipe(door, Err(std::io::Error::other("listing failed")))
         .expect("a failed listing defers to the bind");
 }
@@ -1929,6 +1971,12 @@ mod pipe {
     /// client reached the driver queue, whether it was disconnected, and what
     /// the loop counted as refused.
     async fn one_client_under(daemon: DoorPipeIdentity) -> (bool, bool, u64) {
+        one_client_with_qos(daemon, None).await
+    }
+
+    /// [`one_client_under`], the client opening at the given security QoS
+    /// (`None`: tokio's default, identification).
+    async fn one_client_with_qos(daemon: DoorPipeIdentity, qos: Option<u32>) -> (bool, bool, u64) {
         let door = unique_door();
         let listener = bind_door_pipe(&door).expect("bind");
         let (handle, mut queue) = watched_handle();
@@ -1939,16 +1987,23 @@ mod pipe {
             daemon,
             stop.clone(),
         ));
-        let mut client = ClientOptions::new().open(&door).expect("open the door");
+        let mut options = ClientOptions::new();
+        if let Some(qos) = qos {
+            options.security_qos_flags(qos);
+        }
+        let mut client = options.open(&door).expect("open the door");
         let admitted = tokio::time::timeout(Duration::from_secs(2), queue.recv())
             .await
             .is_ok_and(|stream| stream.is_some());
         let mut byte = [0u8; 1];
         let read = tokio::time::timeout(Duration::from_millis(500), client.read(&mut byte)).await;
-        // A refused client is disconnected: EOF, or the broken pipe Windows
-        // reports for a server end that went away.
+        // A refused client is disconnected: EOF, the broken pipe Windows
+        // reports for a server end that went away, or ERROR_PIPE_NOT_CONNECTED
+        // (233), which std maps to no kind (review F8; std maps 109 and 232,
+        // library/std/src/sys/io/error/windows.rs).
         let disconnected = matches!(read, Ok(Ok(0)))
-            || matches!(&read, Ok(Err(e)) if e.kind() == std::io::ErrorKind::BrokenPipe);
+            || matches!(&read, Ok(Err(e)) if e.kind() == std::io::ErrorKind::BrokenPipe
+                || e.raw_os_error() == Some(233));
         stop.cancel();
         let refused = tokio::time::timeout(Duration::from_secs(5), task)
             .await
@@ -2004,6 +2059,43 @@ mod pipe {
             "the daemon's own connection reached the driver queue"
         );
         assert!(disconnected, "the daemon's own connection is disconnected");
+        assert_eq!(refused, 1);
+    }
+
+    /// Review F6: proxd's OWN upstream dial — anonymous, as
+    /// `proxenos_ipc::UPSTREAM_PIPE_QOS` opens it — now REACHES the door's
+    /// gates and is refused and counted there, instead of vanishing inside
+    /// `proxenos_ipc` as an unreadable credential. Which gate refuses it is
+    /// the order table's (`the_pipe_client_refusal_order_table`).
+    #[tokio::test]
+    async fn the_daemons_own_anonymous_dial_is_refused_at_the_door() {
+        let (admitted, disconnected, refused) = one_client_with_qos(
+            DoorPipeIdentity {
+                sid: own_sid(),
+                pid: i32::try_from(std::process::id()).unwrap(),
+            },
+            Some(proxenos_ipc::UPSTREAM_PIPE_QOS),
+        )
+        .await;
+        assert!(!admitted, "an anonymous self-dial reached the driver queue");
+        assert!(disconnected, "the self-dial is disconnected");
+        assert_eq!(refused, 1, "the door counts it: it reached the gates");
+    }
+
+    /// An anonymous client that is not proxd is refused as unattributed:
+    /// `sid: None` matches no account, the owner's included.
+    #[tokio::test]
+    async fn an_anonymous_client_never_reaches_the_queue() {
+        let (admitted, disconnected, refused) = one_client_with_qos(
+            DoorPipeIdentity {
+                sid: own_sid(),
+                pid: 1,
+            },
+            Some(proxenos_ipc::UPSTREAM_PIPE_QOS),
+        )
+        .await;
+        assert!(!admitted, "an anonymous client reached the driver queue");
+        assert!(disconnected, "the anonymous client is disconnected");
         assert_eq!(refused, 1);
     }
 }

@@ -405,11 +405,18 @@ enum ListenerInner {
 
 /// Windows named-pipe listener state: the pre-created idle server instance
 /// (replaced ahead of each accept) and the pipe name used to mint successors.
-/// The mutex is held only synchronously (never across an `await`), so a plain
-/// `std::sync::Mutex` is correct.
+/// The slot's mutex is held only synchronously (never across an `await`), so a
+/// plain `std::sync::Mutex` is correct.
 #[cfg(windows)]
 struct NamedPipeState {
     server: std::sync::Mutex<Option<NamedPipeServer>>,
+    /// One accept at a time, held for the whole accept (gortyn/8.3 review,
+    /// F3). Every caller runs one accept loop per listener; this makes that
+    /// the only possible shape, since `accept` takes `&self`. While it is held
+    /// nothing else takes from or refills the slot, which is what lets
+    /// [`PendingInstance`] return a cancelled accept's instance there without
+    /// ever dropping one that is already connected.
+    accept_lock: tokio::sync::Mutex<()>,
     name: std::ffi::OsString,
     /// `Some` for a `bind_pipe_scoped` listener: the scoped security descriptor
     /// re-applied to every successor instance minted on accept. `None` keeps the
@@ -446,8 +453,8 @@ impl Drop for PendingInstance<'_> {
                 .slot
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            // A concurrent accept may have refilled it; either instance holds
-            // the name, so the one already there stays.
+            // The accept lock makes this accept the slot's only user, so it is
+            // empty here. Were it not, either instance would hold the name.
             if slot.is_none() {
                 *slot = Some(server);
             }
@@ -622,6 +629,7 @@ impl Listener {
         Ok(Self {
             inner: ListenerInner::NamedPipe(NamedPipeState {
                 server: std::sync::Mutex::new(Some(server)),
+                accept_lock: tokio::sync::Mutex::new(()),
                 name,
                 security,
             }),
@@ -722,16 +730,20 @@ impl Listener {
     /// them.
     ///
     /// Everything else is [`Self::accept`]'s, by construction — the same loop:
-    /// the next instance stood up before the client is returned, the client
-    /// attributed by PID and SID with `ImpersonateNamedPipeClient` bounded
-    /// inside this crate, and a client whose credentials cannot be read
-    /// dropped + counted, never returned. The caller gets the attributed
-    /// stream and decides admission; it never gets a raw handle to attribute
-    /// itself.
+    /// the next instance stood up before the client is returned, and the
+    /// client attributed by PID and SID with `ImpersonateNamedPipeClient`
+    /// bounded inside this crate. One difference (gortyn/8.3 review, F6): a
+    /// client whose TOKEN cannot be read (it opened at `SECURITY_ANONYMOUS`)
+    /// is returned with its PID and `sid: None`, which matches no account, so
+    /// the door refuses it with its own reason. proxd's own upstream dial opens
+    /// that way, and the door names that configuration error.
+    /// [`Self::accept`] drops such a client. A client whose PID cannot be read
+    /// is dropped and counted here too. The caller gets the attributed stream
+    /// and decides admission; it never gets a raw handle to attribute itself.
     #[cfg(windows)]
     pub async fn accept_raw_pipe(&self) -> Result<(PeerInfo, NamedPipeServer), IpcError> {
         match &self.inner {
-            ListenerInner::NamedPipe(state) => self.accept_pipe_server(state).await,
+            ListenerInner::NamedPipe(state) => self.accept_pipe_server(state, true).await,
         }
     }
 
@@ -740,7 +752,7 @@ impl Listener {
         &self,
         state: &NamedPipeState,
     ) -> Result<(PeerInfo, Connection), IpcError> {
-        let (peer, server) = self.accept_pipe_server(state).await?;
+        let (peer, server) = self.accept_pipe_server(state, false).await?;
         Ok((peer.clone(), Connection::from_parts(server, peer)))
     }
 
@@ -748,7 +760,9 @@ impl Listener {
     async fn accept_pipe_server(
         &self,
         state: &NamedPipeState,
+        return_unattributed: bool,
     ) -> Result<(PeerInfo, NamedPipeServer), IpcError> {
+        let _one_accepter = state.accept_lock.lock().await;
         loop {
             // Take the idle instance, wait for a client, then immediately stand
             // up the next instance so the following accept() has one ready.
@@ -813,7 +827,20 @@ impl Listener {
 
             match peer::read_named_pipe_client(&server) {
                 Ok(peer) => return Ok((peer, server)),
-                Err(e) => {
+                // `accept_raw_pipe`'s caller refuses this client itself:
+                // `sid: None` matches no account.
+                Err((Some(pid), _)) if return_unattributed => {
+                    let peer = PeerInfo {
+                        uid: 0,
+                        pid: Some(pid),
+                        cid: None,
+                        vm_id: None,
+                        mesh_id: None,
+                        sid: None,
+                    };
+                    return Ok((peer, server));
+                }
+                Err((_, e)) => {
                     tracing::warn!(error = %e, "failed to read named-pipe client pid; closing");
                     self.rejected.fetch_add(1, Ordering::Relaxed);
                     drop(server);
@@ -1470,6 +1497,43 @@ mod accept_cancel_tests {
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    /// The harder ordering: the client lands on the instance WHILE the accept
+    /// that took it is pending, and that accept is dropped before it sees the
+    /// client. The guard returns the connected instance to the slot, so the
+    /// next accept hands the client over instead of the client being closed.
+    #[tokio::test]
+    async fn a_client_that_lands_before_the_cancel_reaches_the_next_accept() {
+        let name = PathBuf::from(format!(
+            r"\\.\pipe\proxenos-canceltest-landed-{}",
+            std::process::id()
+        ));
+        let listener = Listener::bind_pipe(name.as_os_str().to_owned()).expect("bind");
+        // Outlives the cancelled accept: a client that closed would be a
+        // failed connect for the next one, not a hand-over.
+        let client;
+        {
+            let mut pending = std::pin::pin!(listener.accept());
+            // The accept takes the only instance and waits in `connect`.
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), &mut pending)
+                    .await
+                    .is_err(),
+                "nothing should connect yet"
+            );
+            client = ClientOptions::new()
+                .open(&name)
+                .expect("the client lands on the pending instance");
+            // Dropped here, before it is polled again: the daemon's select
+            // drops a pending accept the same way.
+        }
+        let (peer, _connection) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("the landed client is handed to the next accept")
+            .expect("accept");
+        assert_eq!(peer.pid, i32::try_from(std::process::id()).ok());
+        drop(client);
     }
 }
 

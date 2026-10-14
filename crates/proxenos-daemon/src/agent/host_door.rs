@@ -11,8 +11,8 @@
 //! admission gate is uid equality: an owner-authority listener must not be
 //! reachable more widely than the IPC listener is, and the state dir is a
 //! directory N12 lets an operator share with a sandbox (see `peer_verdict`,
-//! Unix-only like the socket's bind; the pipe twin's gate is
-//! `pipe_peer_verdict`).
+//! Unix-only like the socket's bind; the pipe twin's gates are
+//! `pipe_client_refusal`'s).
 //!
 //! This module is
 //! the door's AUTHORITY — who may ask, and under which two capabilities. The
@@ -1062,10 +1062,12 @@ pub(crate) fn classify_door_pipe(door: &Path, listed: std::io::Result<bool>) -> 
     match listed {
         Ok(false) => Ok(()),
         Ok(true) => anyhow::bail!(
-            "the host agent door's pipe {} is already held by another process — a \
-             second proxd (perhaps another user's: the daemon's pipe names are not \
-             per-user) or a process holding the name. Refusing to start rather than \
-             serving without the door, or leaving ssh pointed at someone else's pipe.",
+            "the host agent door's pipe {} is already held: by a proxd of this account \
+             that has not finished exiting (if proxd was just restarted, start it again \
+             once the old one is gone), by a second proxd (perhaps another user's: the \
+             daemon's pipe names are not per-user), or by another process holding the \
+             name. Refusing to start rather than serving without the door, or leaving ssh \
+             pointed at someone else's pipe.",
             door.display()
         ),
         Err(error) => {
@@ -1093,9 +1095,9 @@ pub(crate) fn bind_door_pipe(door: &Path) -> anyhow::Result<proxenos_ipc::Listen
     proxenos_ipc::Listener::bind_pipe(door.as_os_str()).map_err(|error| {
         anyhow::anyhow!(
             "could not bind the host agent door's pipe {}: {error}. Its first instance \
-             claims the name, so a name another process holds — a second proxd \
-             (perhaps another user's) or a process holding the name — fails here. \
-             Refusing to start rather than serving without the door.",
+             claims the name, so a name still held fails here: by a proxd of this account \
+             that has not finished exiting, by a second proxd (perhaps another user's), or \
+             by another process. Refusing to start rather than serving without the door.",
             door.display()
         )
     })
@@ -1109,11 +1111,48 @@ pub(crate) fn bind_door_pipe(door: &Path) -> anyhow::Result<proxenos_ipc::Listen
 /// however much else it could do on this box — defense in depth, as root's
 /// refusal is on Unix. An elevated process of the owner carries the owner's
 /// SID and is admitted; the platforms' identities differ, the rule does not.
-/// A client with no SID never gets here (`proxenos_ipc` drops it), and `None`
-/// would refuse anyway. Pure, so its table runs on every lane.
+/// A client with no readable SID (an anonymous-level open) is refused too.
+/// Pure, so its table runs on every lane.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn pipe_peer_verdict(peer_sid: Option<&str>, daemon_sid: &str) -> bool {
     peer_sid == Some(daemon_sid)
+}
+
+/// Why the Windows door refuses one accepted client.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PipeRefusal {
+    /// This proxd: its upstream agent pipe reaches its own door.
+    SelfDial,
+    /// A client whose token could not be read: it opened the pipe at an
+    /// anonymous level.
+    Unattributed,
+    /// A client of another account, `LocalSystem` included.
+    OtherAccount,
+}
+
+/// The Windows door's admission, in order (gortyn/8.3 review, F6): `None`
+/// admits. proxd ITSELF is checked first, by pid: its upstream dial opens at
+/// `SECURITY_ANONYMOUS`, so it arrives with no SID, and checked after the SID
+/// gate it would read as an unattributed stranger instead of the
+/// configuration error it is. Then [`pipe_peer_verdict`]: no SID, or another
+/// account's, refuses. Pure, so its table runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn pipe_client_refusal(
+    peer_pid: Option<i32>,
+    peer_sid: Option<&str>,
+    daemon_pid: i32,
+    daemon_sid: &str,
+) -> Option<PipeRefusal> {
+    if peer_pid == Some(daemon_pid) {
+        Some(PipeRefusal::SelfDial)
+    } else if pipe_peer_verdict(peer_sid, daemon_sid) {
+        None
+    } else if peer_sid.is_none() {
+        Some(PipeRefusal::Unattributed)
+    } else {
+        Some(PipeRefusal::OtherAccount)
+    }
 }
 
 /// The pause before the Windows door's accept loop retries a failed accept:
@@ -1152,21 +1191,24 @@ impl DoorPipeIdentity {
 /// The Windows door's accept loop — `run_door_accept_loop`'s twin, gate for
 /// gate: ONE accept site, the SID gate, the self gate, one queue.
 ///
-/// `proxenos_ipc` has already attributed each client and DROPPED any whose
-/// credentials it could not read (counted by the listener, reported here as
-/// `unattributed_clients`). Of the rest, a client of another account is
-/// refused ([`pipe_peer_verdict`]), and so is proxd itself: an upstream that
+/// `proxenos_ipc` attributes each client by pid and, where its token can be
+/// read, SID; a client whose pid cannot be read is dropped there (counted by
+/// the listener, reported here as `dropped_clients`). The rest meet
+/// [`pipe_client_refusal`]. proxd itself is refused first: an upstream that
 /// reaches the door is refused at startup by name (`refuse_upstream_if_door`),
-/// and this is the backstop for one that reaches it some other way — though
-/// proxd's own dial opens at `SECURITY_ANONYMOUS`, whose token cannot be read,
-/// so `proxenos_ipc` would drop it first. Everything admitted goes to
-/// `handle.push`, the per-door cap (P4-45). Every refusal is WARNed and
-/// counted; only the connection-cap line is latched.
+/// and this is the backstop for one that reaches it some other way. proxd's
+/// own dial opens at `SECURITY_ANONYMOUS` and so arrives with no SID, which is
+/// why the pid comes first. Then a client with no readable identity, or of
+/// another account. Everything admitted goes to `handle.push`, the per-door
+/// cap (P4-45). Every refusal is counted; each kind WARNs once and then logs
+/// at debug, as the connection-cap line does (gortyn/8.3 review, F7), so a
+/// process that opens the door in a loop (the DACL admits `LocalSystem`)
+/// cannot flood the log.
 ///
 /// An accept ERROR does not end the loop — unlike the Unix twin's fatal
 /// `accept(2)` fault. The only error `accept_raw_pipe` returns is a failure to
-/// stand up a pipe instance (a connect that fails and an unreadable
-/// credential are absorbed inside `proxenos_ipc`), and the listener tries
+/// stand up a pipe instance (a connect that fails, and a client whose pid
+/// cannot be read, are absorbed inside `proxenos_ipc`), and the listener tries
 /// again on its next call: the host IPC pipe's own loop logs it and continues
 /// (`main.rs`'s `spawn_accept`). Ending here would drop every instance and
 /// release the door's NAME while proxd keeps running — for a squatter to
@@ -1185,6 +1227,9 @@ pub(crate) async fn run_door_pipe_accept_loop(
     let mut refused_peers: u64 = 0;
     let mut full = false;
     let mut failing = false;
+    let mut warned_self = false;
+    let mut warned_unattributed = false;
+    let mut warned_other = false;
     loop {
         // Shutdown ends the loop so the listener — every instance of the
         // door's pipe — closes here, before the store does.
@@ -1194,7 +1239,7 @@ pub(crate) async fn run_door_pipe_accept_loop(
                 tracing::info!(
                     target: "agent",
                     refused_peers,
-                    unattributed_clients = listener.rejected_count(),
+                    dropped_clients = listener.rejected_count(),
                     "the host agent door is closing"
                 );
                 return refused_peers;
@@ -1231,28 +1276,42 @@ pub(crate) async fn run_door_pipe_accept_loop(
                 continue;
             }
         };
-        if !pipe_peer_verdict(peer.sid.as_deref(), &daemon.sid) {
+        if let Some(refusal) =
+            pipe_client_refusal(peer.pid, peer.sid.as_deref(), daemon.pid, &daemon.sid)
+        {
             refused_peers += 1;
-            tracing::warn!(
-                target: "agent",
-                peer_sid = peer.sid.as_deref().unwrap_or_default(),
-                peer_pid = ?peer.pid,
-                daemon_sid = %daemon.sid,
-                refused_peers,
-                "refusing a host agent door connection from another account"
-            );
-            drop(stream);
-            continue;
-        }
-        if peer.pid == Some(daemon.pid) {
-            refused_peers += 1;
-            tracing::warn!(
-                target: "agent",
-                refused_peers,
-                "refusing a host agent door connection from this proxd itself: its \
-                 upstream agent pipe reaches its own door. Point ssh_agent_socket at the \
-                 operator's own agent, or unset it"
-            );
+            match refusal {
+                PipeRefusal::SelfDial => once(&mut warned_self, || {
+                    tracing::warn!(
+                        target: "agent",
+                        refused_peers,
+                        "refusing a host agent door connection from this proxd itself: its \
+                         upstream agent pipe reaches its own door. Point ssh_agent_socket at \
+                         the operator's own agent, or unset it (further refusals at debug)"
+                    );
+                }),
+                PipeRefusal::Unattributed => once(&mut warned_unattributed, || {
+                    tracing::warn!(
+                        target: "agent",
+                        peer_pid = ?peer.pid,
+                        refused_peers,
+                        "refusing a host agent door connection whose identity cannot be \
+                         read: the client opened the pipe anonymously (further refusals at \
+                         debug)"
+                    );
+                }),
+                PipeRefusal::OtherAccount => once(&mut warned_other, || {
+                    tracing::warn!(
+                        target: "agent",
+                        peer_sid = peer.sid.as_deref().unwrap_or_default(),
+                        peer_pid = ?peer.pid,
+                        daemon_sid = %daemon.sid,
+                        refused_peers,
+                        "refusing a host agent door connection from another account \
+                         (further refusals at debug)"
+                    );
+                }),
+            }
             drop(stream);
             continue;
         }

@@ -46,7 +46,7 @@ proxenos-mesh-cert = { workspace = true, optional = true }
 # adoption paths (v1.0/phase-12 M12.1). `time`: the named-pipe client's
 # ERROR_PIPE_BUSY retry sleep. Both were previously satisfied only by workspace
 # feature-unification; declare them explicitly here.
-tokio = { workspace = true, features = ["io-util", "net", "time"] }
+tokio = { workspace = true, features = ["io-util", "net", "sync", "time"] }
 tokio-util.workspace = true
 tracing.workspace = true
 
