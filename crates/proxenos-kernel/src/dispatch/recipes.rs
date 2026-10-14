@@ -4,6 +4,7 @@
 //! Harness-recipe dispatch — IPC tags 80–84 + tag-60 (v1.0/phase-4).
 
 use super::*;
+use crate::harness_folder::HarnessFolderError;
 
 // =============================================================================
 // v1.0/phase-4: harness-recipe management + launch handlers
@@ -169,6 +170,7 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
         e @ RecipeLaunchError::FleetSeatNeedsArmedSeat { .. } => {
             (error_codes::BAD_REQUEST, e.to_string())
         }
+        RecipeLaunchError::HarnessFolder(e) => harness_folder_error_wire_code(e),
         RecipeLaunchError::Recipe(e) => recipe_error_wire_code(e),
         RecipeLaunchError::Capability(e) => capability_error_wire_code(e),
         // A recipe-declared credential handle could not be issued (missing /
@@ -194,6 +196,22 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
             )
         }
     }
+}
+
+/// The managed harness folder's refusals (release-readiness `future/0141`
+/// B-lite). Each names what to change and, where it helps, the explicit
+/// harness path that bypasses the managed folder. A folder in use is
+/// client-correctable (destroy the holder), so `bad_request`, like a disabled
+/// recipe; only a holder whose state could not be read, an unconfigured
+/// collection, or a filesystem failure is the host's.
+fn harness_folder_error_wire_code(err: &HarnessFolderError) -> (&'static str, String) {
+    let code = match err {
+        HarnessFolderError::CollectionUnavailable(_)
+        | HarnessFolderError::HolderUnconfirmed { .. } => error_codes::UNAVAILABLE,
+        HarnessFolderError::Io { .. } => error_codes::INTERNAL,
+        _ => error_codes::BAD_REQUEST,
+    };
+    (code, err.to_string())
 }
 
 /// Tag-60 (v1.0/phase-3, resolved at v1.0/4.5): return the `NetworkPolicy` a

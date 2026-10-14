@@ -20,6 +20,7 @@ mod error;
 pub mod error_codes;
 pub mod grant_ledger;
 pub mod grant_plane;
+pub mod harness_folder;
 pub mod jobs;
 pub mod recipe_launch;
 mod sandbox_create;
@@ -227,6 +228,18 @@ pub struct Kernel {
     /// (kernel-level rigs), the hook matches the directory and its ancestors
     /// only.
     pub ipc_socket_name: std::sync::OnceLock<std::ffi::OsString>,
+    /// The managed harness folder collection (release-readiness `future/0141`
+    /// B-lite): `~/.proxenos/recipes`, or `%LOCALAPPDATA%\proxenos-recipes`
+    /// on Windows, or why the environment gives it no location. Set once by
+    /// the daemon at startup; unset (kernel-level rigs) means no managed
+    /// folder exists, so an omitted harness path is refused rather than ever
+    /// creating one under the real home of whoever runs the tests.
+    pub harness_collection: std::sync::OnceLock<
+        Result<std::path::PathBuf, proxenos_recipes::harness_folder::CollectionUnavailable>,
+    >,
+    /// Who holds each managed harness folder on this daemon: one sandbox per
+    /// folder per daemon (the operator's 2026-10-13 narrowing of CX-Q03).
+    pub harness_folders: harness_folder::HarnessFolderHolds,
 }
 
 impl Kernel {
@@ -279,6 +292,8 @@ impl Kernel {
             state_dir: std::sync::OnceLock::new(),
             runtime_dir: std::sync::OnceLock::new(),
             ipc_socket_name: std::sync::OnceLock::new(),
+            harness_collection: std::sync::OnceLock::new(),
+            harness_folders: harness_folder::HarnessFolderHolds::default(),
         }
     }
 }

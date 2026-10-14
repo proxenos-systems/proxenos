@@ -17,6 +17,7 @@ use proxenos_capabilities::{
 use proxenos_credentials::backend::MemoryBackend;
 use proxenos_credentials::{Broker, BrokerImpl, CredentialKind, Secret};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
+use proxenos_kernel::harness_folder::HarnessFolderError;
 use proxenos_kernel::{EnforcePosture, GrantPlane, Kernel, RecipeLaunchError, recipe_launch};
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{
@@ -86,6 +87,10 @@ pub(crate) struct FakeSandboxRegistry {
     /// error — a backend failing AFTER it saw (and, in production, may have
     /// registered) the pre-issued ids (`future/0155`'s shape).
     fail_create: Mutex<Option<String>>,
+    /// When set, the next `create` signals the first `Notify` on entry and
+    /// waits for the second before returning — a launch held mid-create, so
+    /// a concurrent launch meets its in-flight harness-folder reservation.
+    create_gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 
 impl FakeSandboxRegistry {
@@ -100,6 +105,32 @@ impl FakeSandboxRegistry {
             signals: Mutex::new(Vec::new()),
             network_events: Mutex::new(Vec::new()),
             fail_create: Mutex::new(None),
+            create_gate: Mutex::new(None),
+        }
+    }
+
+    /// Hold the next `create` until `release` is notified; `entered` is
+    /// notified once it is inside.
+    pub(crate) fn gate_next_create(
+        &self,
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+    ) {
+        *self.create_gate.lock().unwrap() = Some((entered, release));
+    }
+
+    /// Stop failing creates (after [`Self::failing_create`]).
+    pub(crate) fn stop_failing_create(&self) {
+        *self.fail_create.lock().unwrap() = None;
+    }
+
+    /// Mark a created sandbox's row terminated, as the backend does on an
+    /// observed exit.
+    pub(crate) fn terminate(&self, id: SandboxId) {
+        for s in self.sandboxes.lock().unwrap().iter_mut() {
+            if s.id == id {
+                s.terminated_at = Some(OffsetDateTime::now_utc());
+            }
         }
     }
 
@@ -139,6 +170,11 @@ impl SandboxRegistry for FakeSandboxRegistry {
         by_session: SessionId,
         egress: EgressCapabilities,
     ) -> Result<Sandbox, SandboxError> {
+        let gate = self.create_gate.lock().unwrap().take();
+        if let Some((entered, release)) = gate {
+            entered.notify_one();
+            release.notified().await;
+        }
         let sandbox = Sandbox {
             recipe_content_hash: spec.recipe_content_hash.clone(),
             id: SandboxId(Uuid::new_v4()),
@@ -1863,4 +1899,373 @@ async fn a_seat_declaring_recipe_launches_only_at_posture_on() {
         );
         assert_eq!(fake.creates.lock().unwrap().len(), 1, "{name}: no create");
     }
+}
+
+// =============================================================================
+// release-readiness future/0141 B-lite: the managed harness folder
+// =============================================================================
+
+/// A recipe with both roles, launched with only the workspace path.
+fn two_roles(name: &str) -> HarnessRecipe {
+    let mut r = recipe(name);
+    r.mount_spec.push(RecipeMount {
+        role: MountRole::Harness,
+        guest_path: PathBuf::from("/harness"),
+        read_write: true,
+    });
+    r
+}
+
+fn with_harness(path: PathBuf) -> LaunchParams {
+    LaunchParams {
+        host_paths: vec![
+            (MountRole::Workspace, host_proj()),
+            (MountRole::Harness, path),
+        ],
+    }
+}
+
+/// [`harness`] with the managed collection in a tempdir — never the real home.
+async fn managed_rig(fake: Arc<FakeSandboxRegistry>) -> (Harness, TempDir, PathBuf) {
+    let h = harness(Some(fake)).await;
+    let home = TempDir::new().unwrap();
+    let collection = home.path().join(".proxenos").join("recipes");
+    h.kernel
+        .harness_collection
+        .set(Ok(collection.clone()))
+        .unwrap();
+    (h, home, collection)
+}
+
+fn bound_harness(fake: &FakeSandboxRegistry, create: usize) -> PathBuf {
+    fake.creates.lock().unwrap()[create]
+        .spec_mounts
+        .iter()
+        .find_map(|m| match m {
+            Mount::Bind { host, guest, .. } if guest == &PathBuf::from("/harness") => {
+                Some(host.clone())
+            }
+            _ => None,
+        })
+        .expect("a harness bind")
+}
+
+#[tokio::test]
+async fn an_omitted_harness_path_binds_the_managed_folder() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("claude-code"), h.session)
+        .await
+        .unwrap();
+
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+
+    let payload = collection.join("claude-code").join("harness");
+    assert_eq!(bound_harness(&fake, 0), payload);
+    assert!(payload.is_dir(), "created on first launch");
+}
+
+#[tokio::test]
+async fn a_second_launch_is_refused_while_the_first_sandbox_runs() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("hermes"), h.session)
+        .await
+        .unwrap();
+
+    let first = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    let issued = count_kind(&h.audit, "capability.issued").await;
+
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("the folder is held");
+    assert!(
+        matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::InUse { holder, .. }) if *holder == first.sandbox.id),
+        "{err}"
+    );
+    assert!(
+        err.to_string().contains(&first.sandbox.id.0.to_string()),
+        "names the holder: {err}"
+    );
+    assert_eq!(fake.creates.lock().unwrap().len(), 1, "no second create");
+    assert_eq!(
+        count_kind(&h.audit, "capability.issued").await,
+        issued,
+        "refused before any mint"
+    );
+
+    // An observed exit frees the folder; the next launch adopts it.
+    fake.terminate(first.sandbox.id);
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    assert_eq!(bound_harness(&fake, 1), bound_harness(&fake, 0));
+}
+
+#[tokio::test]
+async fn a_supplied_path_that_is_the_managed_folder_takes_the_same_rule() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+
+    // The T4 app's explicit conventional path is the managed folder.
+    let explicit = collection.join("pi").join("harness");
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, with_harness(explicit))
+        .await
+        .expect_err("same folder, same rule");
+    assert!(
+        matches!(
+            err,
+            RecipeLaunchError::HarnessFolder(HarnessFolderError::InUse { .. })
+        ),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn another_path_inside_the_collection_is_refused() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    for foreign in [
+        collection.join("hermes").join("harness"),
+        collection.join("pi"),
+        collection.join("pi").join("harness").join("sub"),
+    ] {
+        let err = recipe_launch(
+            &h.kernel,
+            h.user,
+            h.session,
+            id,
+            with_harness(foreign.clone()),
+        )
+        .await
+        .expect_err("not this recipe's folder");
+        assert!(
+            matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::ForeignManagedPath { expected }) if *expected == collection.join("pi").join("harness")),
+            "{}: {err}",
+            foreign.display()
+        );
+    }
+    assert!(fake.creates.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_explicit_path_outside_the_collection_keeps_the_override() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        recipe_launch(
+            &h.kernel,
+            h.user,
+            h.session,
+            id,
+            with_harness(host_harness()),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(bound_harness(&fake, 1), host_harness());
+}
+
+#[tokio::test]
+async fn a_case_sibling_recipe_is_refused_even_when_disabled() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let mut disabled = two_roles("Hermes");
+    disabled.enabled = false;
+    h.recipes
+        .register_recipe(disabled, h.session)
+        .await
+        .unwrap();
+    let id = h
+        .recipes
+        .register_recipe(two_roles("hermes"), h.session)
+        .await
+        .unwrap();
+
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("case sibling");
+    assert!(
+        matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::CaseCollision { other, .. }) if other == "Hermes"),
+        "{err}"
+    );
+    // The explicit path is the way out.
+    recipe_launch(
+        &h.kernel,
+        h.user,
+        h.session,
+        id,
+        with_harness(host_harness()),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_guarded_name_is_refused_but_launches_with_an_explicit_path() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("my recipe"), h.session)
+        .await
+        .unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("a space");
+    assert!(
+        matches!(
+            err,
+            RecipeLaunchError::HarnessFolder(HarnessFolderError::Name { .. })
+        ),
+        "{err}"
+    );
+    recipe_launch(
+        &h.kernel,
+        h.user,
+        h.session,
+        id,
+        with_harness(host_harness()),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn without_a_collection_an_omitted_path_keeps_the_missing_path_refusal() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("no collection, no folder");
+    assert!(
+        matches!(
+            err,
+            RecipeLaunchError::Recipe(proxenos_recipes::RecipeError::InvalidLaunchParams(_))
+        ),
+        "{err}"
+    );
+}
+
+/// Ordering 1: a second launch while the first is still inside create is
+/// refused at once; once the first completes, the folder is its sandbox's.
+#[tokio::test]
+async fn a_launch_in_flight_holds_the_folder() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    fake.gate_next_create(entered.clone(), release.clone());
+
+    let first = recipe_launch(&h.kernel, h.user, h.session, id, params());
+    let second = async {
+        entered.notified().await;
+        let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+            .await
+            .expect_err("in flight");
+        release.notify_one();
+        err
+    };
+    let (first, err) = tokio::join!(first, second);
+    assert!(
+        matches!(
+            err,
+            RecipeLaunchError::HarnessFolder(HarnessFolderError::LaunchInProgress { .. })
+        ),
+        "{err}"
+    );
+    let first = first.unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("now the sandbox holds it");
+    assert!(
+        matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::InUse { holder, .. }) if *holder == first.sandbox.id),
+        "{err}"
+    );
+}
+
+/// Ordering 2: a launch whose create fails releases its reservation, so the
+/// next launch is admitted.
+#[tokio::test]
+async fn a_failed_create_releases_the_folder() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0).failing_create("backend down"));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("create fails");
+    fake.stop_failing_create();
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect("the failed launch held nothing");
+}
+
+/// A failed setup leaves its sandbox running, so it keeps the folder: the
+/// error says to destroy it, and a relaunch is refused naming it.
+#[tokio::test]
+async fn a_failed_setup_keeps_the_folder_and_says_so() {
+    let fake = Arc::new(FakeSandboxRegistry::new(1));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("setup exits 1");
+    let RecipeLaunchError::SetupCommandFailed { sandbox_id, .. } = err else {
+        panic!("expected SetupCommandFailed, got {err}");
+    };
+    assert!(
+        err.to_string().contains("destroy it before relaunching"),
+        "{err}"
+    );
+    let again = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("held by the failed-setup sandbox");
+    assert!(
+        matches!(&again, RecipeLaunchError::HarnessFolder(HarnessFolderError::InUse { holder, .. }) if *holder == sandbox_id),
+        "{again}"
+    );
 }

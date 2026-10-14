@@ -60,17 +60,21 @@
 
 use crate::Kernel;
 use crate::grant_plane::EnforcePosture;
+use crate::harness_folder::{self, HarnessFolderError, Reservation};
 use crate::sandbox_create::{CreateOrigin, CreateRefusal, create_sandbox_in_process, tier_of};
 use proxenos_audit::build_event;
 use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext};
 use proxenos_credentials::CredentialError;
 use proxenos_proto::audit as audit_proto;
-use proxenos_recipes::{LaunchParams, MountRealization, MountRole, RecipeError, resolve_launch};
+use proxenos_recipes::{
+    HarnessRecipe, LaunchParams, MountRealization, MountRole, RecipeError, resolve_launch,
+};
 use proxenos_sandbox::{
     EnvEntry, EnvValue, ExecCommand, ExecutionReport, Mount, Sandbox, SandboxError,
     SandboxKindRequest, codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
+use std::path::PathBuf;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -110,20 +114,22 @@ const SETUP_READY_WAIT: Duration = Duration::from_secs(30);
 ///   byzantion/9.3) or a vp9fs share (Windows HCS, byzantion/9.7) — and
 ///   falls back to guest tmpfs scratch when none is supplied, which is the
 ///   byzantion/8.3 zero-config launch preserved.
-/// - **Harness** is ALWAYS guest tmpfs scratch, for two tier-specific
-///   reasons that converge on the same answer. On Firecracker, provisioning
-///   writes symlinks (npm AND bun realize `node_modules/.bin` as symlinks),
-///   which the tier's `p9` plane refuses outright (`TSYMLINK` → `EACCES` by
-///   policy — measured in `live_fc_share_link_semantics_and_installers`), so
-///   a shared `/harness` would be a `HOME` no package manager can install
-///   into (`--no-bin-links` buys an install at the price of a `node_modules`
-///   nothing can execute out of, and would leak onto the host through the
-///   very share it was meant to enable). On Windows HCS the vp9fs plane DOES
-///   carry symlinks (byzantion/9.8 A3), but the VHDX root is read-only and no
-///   host path is supplied for the harness, so it needs a zero-config
-///   writable tmpfs `HOME`; binding a host dir would only leak the
-///   provisioned harness onto the host. Either way a supplied harness path is
-///   refused by the pure layer, never dropped.
+/// - **Harness** is ALWAYS guest tmpfs scratch on these two tiers, and a
+///   supplied harness path is refused by the pure layer, never dropped. The
+///   original reason on Firecracker was the `p9` plane's symlink refusal
+///   (`TSYMLINK` → `EACCES`; npm and bun both symlink `node_modules/.bin`).
+///   ADR 0027 since lets the plane create contained symlinks behind a
+///   default-off knob, so that obstacle is gone, but a harness `HOME` over 9p
+///   or vp9fs has never been MEASURED (install, cache IO, config updates,
+///   login continuity); `future/0141` §Deferred NativeVm measurement keeps
+///   the scratch realization until that measurement says otherwise. On
+///   Windows HCS the VHDX root is read-only, so the harness needs this
+///   zero-config writable `HOME` either way.
+///
+/// On every tier that binds the harness, an omitted harness path realizes
+/// as the recipe's managed harness folder (release-readiness `future/0141`
+/// B-lite, ADR 0026 decision 6 as amended 2026-10-13) — see
+/// [`managed_harness`]. The realization itself is unchanged: `HostBind`.
 fn launch_realization(
     linux: bool,
     windows: bool,
@@ -216,6 +222,14 @@ pub enum RecipeLaunchError {
         posture: &'static str,
     },
 
+    /// The managed harness folder could not be used: a name the folder
+    /// guard refuses, a case collision, a placement overlapping the daemon's
+    /// own directories, a link where a folder belongs, or a folder another
+    /// sandbox of this daemon still uses (release-readiness `future/0141`
+    /// B-lite). Checked BEFORE any capability is minted.
+    #[error(transparent)]
+    HarnessFolder(#[from] HarnessFolderError),
+
     /// The registry read or the launch resolution failed (invalid
     /// descriptor, bad launch params, the v1 `credential_handles`
     /// rejection).
@@ -247,10 +261,13 @@ pub enum RecipeLaunchError {
 
     /// The setup command ran and failed. The sandbox EXISTS and keeps
     /// running — the caller holds the lifecycle capability to inspect or
-    /// destroy it. No `recipe.launched` is emitted.
+    /// destroy it — and so keeps the recipe's managed harness folder: a
+    /// relaunch is refused until it is destroyed, which the message says.
+    /// No `recipe.launched` is emitted.
     #[error(
         "setup command failed in sandbox {sandbox_id} (exit {exit_code:?}, \
-         termination {termination:?}); stderr tail: {stderr_tail}"
+         termination {termination:?}); the sandbox keeps running for inspection — \
+         destroy it before relaunching this recipe; stderr tail: {stderr_tail}"
     )]
     SetupCommandFailed {
         /// The created (and still-running) sandbox.
@@ -306,6 +323,12 @@ pub async fn recipe_launch(
     let linux = cfg!(target_os = "linux");
     let windows = cfg!(target_os = "windows");
     let kind = recipe.kind_requested;
+    // release-readiness future/0141 B-lite: an omitted harness path on a
+    // tier where that role binds realizes as the managed harness folder,
+    // reserved for this launch on this daemon. Before any mint (the
+    // backend-availability precedent above).
+    let mut params = params;
+    let harness_reservation = managed_harness(kernel, &recipe, linux, windows, &mut params).await?;
     let supplied = |role: MountRole| params.host_paths.iter().any(|(r, _)| *r == role);
     let mut resolved = resolve_launch(&recipe, &params, |role| {
         launch_realization(linux, windows, kind, role, supplied(role))
@@ -574,6 +597,10 @@ pub async fn recipe_launch(
     .await
     {
         Ok(Ok(s)) => s,
+        // Every error drops the reservation, freeing the folder. A backend
+        // that fails AFTER starting the sandbox (an audit append, say) leaves
+        // it unheld here: B-lite cannot name a holder it was never told of
+        // (`future/0250` carries the durable lease that would).
         Ok(Err(refusal)) => {
             revoke_after_failed_create(kernel, &preissued, session_id).await;
             return Err(RecipeLaunchError::Create(refusal));
@@ -583,6 +610,12 @@ pub async fn recipe_launch(
             return Err(e.into());
         }
     };
+
+    // From here every exit leaves the sandbox running, so it holds the
+    // folder until its row is terminated.
+    if let Some(reservation) = harness_reservation {
+        reservation.commit(sandbox.id);
+    }
 
     // ---- the per-sandbox exec capability ---------------------------------
     // Exec capabilities are scoped to sandbox NAMES (glob patterns), so
@@ -696,6 +729,106 @@ pub async fn recipe_launch(
     })
 }
 
+/// The managed harness folder for this launch, if it takes one: supplies
+/// the path when the harness role binds and none was given, applies the
+/// same coordination to a supplied path that IS this recipe's folder, and
+/// refuses any other path inside the collection. A path outside the
+/// collection is today's explicit override, untouched.
+///
+/// With no collection configured (kernel-level rigs), an omitted path falls
+/// through to `resolve_launch`'s missing-path refusal.
+async fn managed_harness<'k>(
+    kernel: &'k Kernel,
+    recipe: &HarnessRecipe,
+    linux: bool,
+    windows: bool,
+    params: &mut LaunchParams,
+) -> Result<Option<Reservation<'k>>, RecipeLaunchError> {
+    if !recipe
+        .mount_spec
+        .iter()
+        .any(|m| m.role == MountRole::Harness)
+    {
+        return Ok(None);
+    }
+    let supplied: Option<PathBuf> = params
+        .host_paths
+        .iter()
+        .find(|(role, _)| *role == MountRole::Harness)
+        .map(|(_, path)| path.clone());
+    let realization = launch_realization(
+        linux,
+        windows,
+        recipe.kind_requested,
+        MountRole::Harness,
+        supplied.is_some(),
+    );
+    if realization != MountRealization::HostBind {
+        return Ok(None);
+    }
+    let collection = match (kernel.harness_collection.get(), &supplied) {
+        (Some(Ok(collection)), _) => collection,
+        (Some(Err(unavailable)), None) => {
+            return Err(HarnessFolderError::CollectionUnavailable(*unavailable).into());
+        }
+        (Some(Err(_)) | None, _) => return Ok(None),
+    };
+    if supplied
+        .as_deref()
+        .is_some_and(|path| !harness_folder::inside(path, collection))
+    {
+        return Ok(None);
+    }
+    let Some(recipes) = kernel.recipe_registry.as_ref() else {
+        return Err(RecipeLaunchError::RecipeRegistryUnavailable);
+    };
+    let Some(registry) = kernel.sandbox_registry.as_deref() else {
+        return Err(RecipeLaunchError::SandboxBackendUnavailable);
+    };
+    // Disabled rows included: the unique index is partial (`WHERE enabled =
+    // 1`), so a disabled `Hermes` can sit beside an enabled `hermes`.
+    let registered: Vec<String> = recipes
+        .list_recipes(true)
+        .await?
+        .into_iter()
+        .map(|r| r.name)
+        .collect();
+    let payload = harness_folder::plan_payload(
+        collection,
+        &recipe.name,
+        &registered,
+        kernel.state_dir.get().map(PathBuf::as_path),
+        kernel.runtime_dir.get().map_or(&[], Vec::as_slice),
+    )?;
+    if let Some(path) = &supplied
+        && !(harness_folder::inside(path, &payload) && harness_folder::inside(&payload, path))
+    {
+        return Err(HarnessFolderError::ForeignManagedPath { expected: payload }.into());
+    }
+    // Reserve BEFORE touching the folder: a folder in use is not adopted.
+    let reservation = kernel.harness_folders.reserve(&payload, registry).await?;
+    let created = harness_folder::prepare(&payload)?;
+    if let Some(fs) = harness_folder::network_filesystem(&payload) {
+        tracing::warn!(
+            path = %payload.display(),
+            filesystem = %fs,
+            "the managed harness folder is on a network filesystem: the one-sandbox-per-folder \
+             rule holds only for this daemon, and another machine sharing this home can use \
+             the same folder at the same time"
+        );
+    }
+    tracing::info!(
+        recipe = %recipe.name,
+        path = %payload.display(),
+        created,
+        "managed harness folder"
+    );
+    if supplied.is_none() {
+        params.host_paths.push((MountRole::Harness, payload));
+    }
+    Ok(Some(reservation))
+}
+
 /// Revoke a failed create's pre-issues (the gortyn/5.3 security review's U2;
 /// the module docs). Best effort: a revocation that fails is logged and the
 /// rest still run, and the create's own error is what the caller gets. The
@@ -771,10 +904,17 @@ mod tests {
             (false, true, NativeVm, Harness, false, GuestTmpfs),
             (false, true, NativeVm, Harness, true, GuestTmpfs),
             // --- every other cell binds throughout ----------------------
-            // The container tier always had host binds (the pure layer
-            // refuses a HostBind role that is missing its path).
+            // The container tier always had host binds; an omitted harness
+            // path there becomes the managed harness folder (0141 B-lite).
             (true, false, Native, Workspace, true, HostBind),
             (true, false, Native, Harness, false, HostBind),
+            // Windows `Native` runs on the same HCS backend as `NativeVm` but
+            // takes the bind branch: only the requested kind decides, never
+            // the backend's name (0141 §Drift).
+            (false, true, Native, Workspace, true, HostBind),
+            (false, true, Native, Workspace, false, HostBind),
+            (false, true, Native, Harness, true, HostBind),
+            (false, true, Native, Harness, false, HostBind),
             (true, false, Wasm, Workspace, false, HostBind),
             // macOS AVF is a non-Linux VM floor whose share vehicle carries
             // symlinks (virtio-fs) AND whose harness is a host bind, so it
