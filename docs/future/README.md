@@ -544,7 +544,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0257: unfiled -->
 
-<!-- future/0258: unfiled -->
+**[0258](./0258-the-linux-yubikey-helper-queries-yubico-readers-and-selects-piv-on-every-yubikey.md)** The Linux YubiKey helper queries only Yubico readers, and SELECTs PIV on every YubiKey it finds — Open · limitation. Not a release gate. Reopens on feedback: a user who wants a non-Yubico PIV device as an approval factor, or a user whose second YubiKey's OpenPGP session (gpg-agent, scdaemon in shared mode) is disturbed by an approval ask.
 
 <!-- future/0259: unfiled -->
 

@@ -135,37 +135,73 @@ fn ready<C: Cards>(
 /// Steps 5 and 6: GET METADATA's 9c key is the enrolled one, and the PIN has
 /// retries left.
 fn key_and_pin(tx: &mut dyn Transmit, enrolled: &[u8; apdu::SEC1_P256_LEN]) -> Result<(), Failure> {
-    select(tx).map_err(card_failure_before_ready)?;
-    let key = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_9C))
-        .map_err(card_failure_before_ready)?;
+    // No transaction (card.rs's module doc), so another client's applet
+    // switch can land between these commands: an ANSWER that is neither a
+    // key nor an empty slot (a status word or data this applet would not
+    // give) is asked once more, from a fresh SELECT, before it counts as
+    // `helper_unavailable`; a card error is not retried (#643's review
+    // pre-check).
+    match key_and_pin_once(tx, enrolled) {
+        Err(Attempt::Unexpected) => key_and_pin_once(tx, enrolled).map_err(Attempt::failure),
+        done => done.map_err(Attempt::failure),
+    }
+}
+
+/// How one pass of steps 5–6 failed.
+enum Attempt {
+    /// The token answered something the PIV applet would not: worth one
+    /// more pass.
+    Unexpected,
+    Failed(Failure),
+}
+
+impl Attempt {
+    fn failure(self) -> Failure {
+        match self {
+            Self::Unexpected => Failure::HelperUnavailable,
+            Self::Failed(failure) => failure,
+        }
+    }
+}
+
+fn key_and_pin_once(
+    tx: &mut dyn Transmit,
+    enrolled: &[u8; apdu::SEC1_P256_LEN],
+) -> Result<(), Attempt> {
+    let card_error = |e| Attempt::Failed(card_failure_before_ready(e));
+    match select(tx) {
+        Ok(()) => {}
+        Err(CardError::Malformed) => return Err(Attempt::Unexpected),
+        Err(e) => return Err(card_error(e)),
+    }
+    let key = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_9C)).map_err(card_error)?;
     match key.sw {
         apdu::SW_OK => {}
-        // An empty or erased slot: the enrolled key is gone.
-        apdu::SW_NOT_FOUND => return Err(Failure::KeyInvalidated),
-        // Anything else (an instruction the token does not know) says
-        // nothing about the key.
-        _ => return Err(Failure::HelperUnavailable),
+        // An empty slot: the enrolled key is gone.
+        apdu::SW_NOT_FOUND => return Err(Attempt::Failed(Failure::KeyInvalidated)),
+        // Anything else (an instruction the token does not know, another
+        // applet's answer) says nothing about the key.
+        _ => return Err(Attempt::Unexpected),
     }
-    let key = apdu::parse_key_metadata(&key.data).ok_or(Failure::HelperUnavailable)?;
+    let key = apdu::parse_key_metadata(&key.data).ok_or(Attempt::Unexpected)?;
     if key.public_key != *enrolled {
-        return Err(Failure::KeyInvalidated);
+        return Err(Attempt::Failed(Failure::KeyInvalidated));
     }
 
-    let pin = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_PIN))
-        .map_err(card_failure_before_ready)?;
+    let pin = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_PIN)).map_err(card_error)?;
     let (_, remaining) = pin
         .ok()
         .then(|| apdu::parse_pin_retries(&pin.data))
         .flatten()
-        .ok_or(Failure::HelperUnavailable)?;
+        .ok_or(Attempt::Unexpected)?;
     if remaining == 0 {
-        return Err(Failure::PinBlocked);
+        return Err(Attempt::Failed(Failure::PinBlocked));
     }
     Ok(())
 }
 
-/// SELECT PIV at the head of a transaction. A token whose PIV applet no
-/// longer selects is a malformed answer (`helper_unavailable`).
+/// SELECT PIV at the head of a phase. A token whose PIV applet no longer
+/// selects is a malformed answer (`helper_unavailable`).
 fn select(tx: &mut dyn Transmit) -> Result<(), CardError> {
     let selected = card::exchange(tx, &apdu::select())?;
     if selected.ok() {

@@ -85,8 +85,14 @@ fn only_the_enrolled_serial_is_opened_and_a_foreign_token_gets_select_and_serial
     let (ours, _) = token("get_serial_39070350", &clock);
     let mut cards = ReplayCards {
         readers: Ok(vec![
-            (c"reader A".to_owned(), Ok(foreign)),
-            (c"reader B".to_owned(), Ok(ours)),
+            (
+                c"Yubico YubiKey OTP+FIDO+CCID reader A".to_owned(),
+                Ok(foreign),
+            ),
+            (
+                c"Yubico YubiKey OTP+FIDO+CCID reader B".to_owned(),
+                Ok(ours),
+            ),
         ]),
     };
     let _card = open_pinned(&mut cards, 39_070_350).unwrap();
@@ -112,7 +118,10 @@ fn a_lost_serial_is_asked_once_more_then_the_card_is_skipped() {
         &clock,
     );
     let mut cards = ReplayCards {
-        readers: Ok(vec![(c"a".to_owned(), Ok(raced))]),
+        readers: Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Ok(raced),
+        )]),
     };
     assert!(
         open_pinned(&mut cards, 39_070_350).is_ok(),
@@ -131,13 +140,51 @@ fn a_lost_serial_is_asked_once_more_then_the_card_is_skipped() {
         &clock,
     );
     let mut cards = ReplayCards {
-        readers: Ok(vec![(c"a".to_owned(), Ok(serialless))]),
+        readers: Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Ok(serialless),
+        )]),
     };
     assert_eq!(
         open_pinned(&mut cards, 39_070_350).err(),
         Some(OpenFailure::Absent)
     );
     assert_eq!(sent.borrow().instructions(), vec![0xa4, 0xf8, 0xa4, 0xf8]);
+}
+
+/// The operator's ruling 2026-10-14 ("we'll just do yubikeys for now"):
+/// a reader whose name is not a Yubico device's is skipped without a single
+/// command — a PIV card in a laptop's reader is never connected, never
+/// SELECTed — and the enrolled token in a Yubico reader beside it is found.
+#[test]
+fn only_yubico_readers_are_queried() {
+    let clock = Clock::new();
+    // A card with NO script: any command sent to it panics the test.
+    let (untouched, untouched_sent) = ReplayCard::new(vec![], &clock);
+    let (ours, _) = token("get_serial_39070350", &clock);
+    let mut cards = ReplayCards {
+        readers: Ok(vec![
+            (c"Alcor Micro AU9540 00 00".to_owned(), Ok(untouched)),
+            (c"Yubico YubiKey OTP+FIDO+CCID 01 00".to_owned(), Ok(ours)),
+        ]),
+    };
+    let _card = open_pinned(&mut cards, 39_070_350).unwrap();
+    assert!(untouched_sent.borrow().commands.is_empty());
+
+    for name in [
+        c"Yubico YubiKey FIDO+CCID",
+        c"Yubico YubiKey OTP+FIDO+CCID 00 00",
+    ] {
+        assert!(is_yubico_reader(name), "{name:?}");
+    }
+    for name in [
+        c"Alcor Micro AU9540 00 00",
+        c"Generic Smart Card Reader",
+        c"yubico yubikey",
+        c"",
+    ] {
+        assert!(!is_yubico_reader(name), "{name:?}");
+    }
 }
 
 #[test]
@@ -152,25 +199,37 @@ fn readiness_steps_one_to_three_map_in_order() {
     assert_eq!(open(Ok(vec![])), Err(OpenFailure::Absent));
     let (other, _) = token("get_serial_31781758", &clock);
     assert_eq!(
-        open(Ok(vec![(c"a".to_owned(), Ok(other))])),
+        open(Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Ok(other)
+        )])),
         Err(OpenFailure::Absent)
     );
     assert_eq!(
-        open(Ok(vec![(c"a".to_owned(), Err(CardError::Busy))])),
+        open(Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Err(CardError::Busy)
+        )])),
         Err(OpenFailure::Busy)
     );
     // Busy wins over absent: the held reader may be the enrolled token.
     let (other, _) = token("get_serial_31781758", &clock);
     assert_eq!(
         open(Ok(vec![
-            (c"a".to_owned(), Err(CardError::Busy)),
-            (c"b".to_owned(), Ok(other)),
+            (
+                c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+                Err(CardError::Busy)
+            ),
+            (c"Yubico YubiKey OTP+FIDO+CCID b".to_owned(), Ok(other)),
         ])),
         Err(OpenFailure::Busy)
     );
     // A card that left mid-connect is skipped, not busy.
     assert_eq!(
-        open(Ok(vec![(c"a".to_owned(), Err(CardError::Removed))])),
+        open(Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Err(CardError::Removed)
+        )])),
         Err(OpenFailure::Absent)
     );
     // A card with no PIV applet is skipped after SELECT alone.
@@ -179,7 +238,10 @@ fn readiness_steps_one_to_three_map_in_order() {
         &clock,
     );
     assert_eq!(
-        open(Ok(vec![(c"a".to_owned(), Ok(no_piv))])),
+        open(Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Ok(no_piv)
+        )])),
         Err(OpenFailure::Absent)
     );
     assert_eq!(sent.borrow().instructions(), vec![0xa4]);
@@ -188,21 +250,30 @@ fn readiness_steps_one_to_three_map_in_order() {
     let (contended, _) =
         ReplayCard::new(vec![Step::error(&apdu::select(), CardError::Other)], &clock);
     assert_eq!(
-        open(Ok(vec![(c"a".to_owned(), Ok(contended))])),
+        open(Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Ok(contended)
+        )])),
         Err(OpenFailure::Busy)
     );
     // A mute or unpowered card at connect cannot be identified and may be
     // anyone's (a card left in a laptop's reader): skipped, so an unplugged
     // YubiKey still reads absent...
     assert_eq!(
-        open(Ok(vec![(c"a".to_owned(), Err(CardError::Reset))])),
+        open(Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Err(CardError::Reset)
+        )])),
         Err(OpenFailure::Absent)
     );
     // ...but a reset after our connect is another client acting on the card
     // mid-identification: busy, never absent.
     let (reset, _) = ReplayCard::new(vec![Step::error(&apdu::select(), CardError::Reset)], &clock);
     assert_eq!(
-        open(Ok(vec![(c"a".to_owned(), Ok(reset))])),
+        open(Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Ok(reset)
+        )])),
         Err(OpenFailure::Busy)
     );
     // An answer with no status word (a broken or foreign card) is skipped:
@@ -212,12 +283,18 @@ fn readiness_steps_one_to_three_map_in_order() {
         &clock,
     );
     assert_eq!(
-        open(Ok(vec![(c"a".to_owned(), Ok(mute))])),
+        open(Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Ok(mute)
+        )])),
         Err(OpenFailure::Absent)
     );
     // The service going away mid-scan is step 1, not "absent".
     assert_eq!(
-        open(Ok(vec![(c"a".to_owned(), Err(CardError::Unavailable))])),
+        open(Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Err(CardError::Unavailable)
+        )])),
         Err(OpenFailure::Unavailable)
     );
     // ...whether it goes at connect or mid-identification.
@@ -226,7 +303,10 @@ fn readiness_steps_one_to_three_map_in_order() {
         &clock,
     );
     assert_eq!(
-        open(Ok(vec![(c"a".to_owned(), Ok(dropped))])),
+        open(Ok(vec![(
+            c"Yubico YubiKey OTP+FIDO+CCID a".to_owned(),
+            Ok(dropped)
+        )])),
         Err(OpenFailure::Unavailable)
     );
 }

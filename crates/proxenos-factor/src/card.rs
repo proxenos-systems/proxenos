@@ -7,20 +7,30 @@
 //! exchanges 7.0 recorded.
 //!
 //! **Serial pinning (§7.0).** [`open_pinned`] is the ONLY way to a card the
-//! helper will VERIFY or sign on: each reader is connected SHARED, SELECTs PIV
-//! and answers GET SERIAL; a reader whose serial differs is dropped at once
-//! and is sent nothing else — never a VERIFY, never a reset.
+//! helper will VERIFY or sign on. Only readers whose PC/SC name identifies a
+//! Yubico device are queried ([`is_yubico_reader`]); every other reader is
+//! skipped without a command, so a non-Yubico card is never sent anything
+//! (the operator's ruling 2026-10-14: "we'll just do yubikeys for now; other
+//! devices can come based on feedback" — `future/0258`). Each Yubico reader
+//! is connected SHARED, SELECTs PIV and answers GET SERIAL; one whose serial
+//! differs is dropped at once and is sent nothing else — never a VERIFY,
+//! never a reset. A SECOND YubiKey still receives that SELECT PIV + GET
+//! SERIAL (7.0's ruling Q-B), which changes its selected applet (gpg-agent's
+//! OpenPGP, say).
 //!
-//! **No transaction before `ready`.** pcsc-lite's `SCardBeginTransaction`
-//! WAITS, with no timeout, while another client holds one; a plain command
-//! to such a card answers `SHARING_VIOLATION` at once instead. So the scan
-//! and readiness steps 5–6 use plain commands — a held card reads
-//! `token_busy` in milliseconds and the scan moves on — and only the VERIFY +
-//! GENERAL AUTHENTICATE pair, after `ready`, runs inside one (#643's review
-//! pre-check, the operator's ruling 2026-10-14). Its selected applet IS changed to PIV by that SELECT (the
-//! 7.0 ruling Q-B: a non-matching key gets SELECT PIV + GET SERIAL only); a
-//! client that holds the card exclusively (scdaemon) is never reached at
-//! all — its connect fails `token_busy`-side first.
+//! **Waiting on another client.** A client holding the card EXCLUSIVELY
+//! (scdaemon) fails our connect at once: `token_busy` (7.0, G3: measured).
+//! A client holding a PC/SC TRANSACTION on a shared card is another matter:
+//! pcsc-lite's `SCardBeginTransaction` waits for it with no timeout, so no
+//! transaction is opened before `ready` — the scan and readiness steps 5–6
+//! are plain commands, each re-selecting PIV, with one bounded retry where
+//! another client's applet switch can land between two of them. Whether a
+//! shared connect or a plain command ALSO waits behind such a transaction is
+//! NOT measured; if it does, readiness waits with it, inside proxd's
+//! deadline. Only SELECT + VERIFY + GENERAL AUTHENTICATE, after `ready`,
+//! run in one transaction, so no other client can land between the VERIFY
+//! and the signature it authorizes (#643's review, the operator's rulings
+//! 2026-10-14).
 
 use std::ffi::{CStr, CString};
 
@@ -132,7 +142,7 @@ pub(crate) enum OpenFailure {
 pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Card, OpenFailure> {
     let readers = cards.readers().map_err(|_| OpenFailure::Unavailable)?;
     let mut busy = false;
-    for reader in readers {
+    for reader in readers.into_iter().filter(|r| is_yubico_reader(r)) {
         let mut card = match cards.connect(&reader) {
             Ok(card) => card,
             Err(CardError::Unavailable) => return Err(OpenFailure::Unavailable),
@@ -162,6 +172,14 @@ pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Car
     } else {
         OpenFailure::Absent
     })
+}
+
+/// Whether a PC/SC reader name is a Yubico device's: pcsc-lite's CCID driver
+/// names a YubiKey's reader from its USB product string, `Yubico YubiKey
+/// <interfaces>` (7.0 recorded `Yubico YubiKey FIDO+CCID` and `Yubico YubiKey
+/// OTP+FIDO+CCID`).
+pub(crate) fn is_yubico_reader(name: &CStr) -> bool {
+    name.to_bytes().starts_with(b"Yubico YubiKey")
 }
 
 /// SELECT PIV + GET SERIAL: the token's serial, or `None` when the card has

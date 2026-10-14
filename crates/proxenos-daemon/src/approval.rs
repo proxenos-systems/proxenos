@@ -20,8 +20,8 @@ use proxenos_grants::approval::FactorKind;
 
 use crate::config::ApprovalFileConfig;
 
-// Unix-only: uid and mode checks. Read per ask by the door's lifecycle; off
-// macOS no helper exists, so the read never runs there (the non-Mac stub).
+// Unix-only: uid and mode checks. Read per ask by the door's lifecycle,
+// wherever a helper resolves (macOS; Linux since gortyn/7.2a).
 #[cfg(unix)]
 #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub(crate) mod enrollment;
@@ -205,10 +205,11 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 ///
 /// Each helper is named by the kind it serves, and each factor says whether
 /// a helper serves its kind: a factor without one is read and never asks
-/// (gortyn/7.1: `yubikey_piv` has no helper on any platform yet).
+/// (gortyn/7.1).
 ///
-/// Off macOS there is no factor by construction (the non-Mac stub), and the
-/// line says so rather than reading a directory no helper could use.
+/// Off macOS the line does not read the factors directory and says "no
+/// factor on this platform" — stale on Linux since gortyn/7.2a resolved its
+/// YubiKey helper; gortyn/7.3's P7-18 widens this block to `unix`.
 pub(crate) fn log_startup(
     settings: &Settings,
     state_dir: &Path,

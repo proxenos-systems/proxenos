@@ -279,6 +279,9 @@ fn each_readiness_failure_is_its_string_before_ready() {
                 recorded_one("get_serial_39070350"),
                 recorded_one("select_piv"),
                 Step::sw(&crate::apdu::get_metadata(0x9c), "6d00", Duration::ZERO),
+                // An unexpected answer is asked once more, from a fresh SELECT.
+                recorded_one("select_piv"),
+                Step::sw(&crate::apdu::get_metadata(0x9c), "6d00", Duration::ZERO),
             ],
             "helper_unavailable",
         ),
@@ -288,6 +291,9 @@ fn each_readiness_failure_is_its_string_before_ready() {
             vec![
                 recorded_one("select_piv"),
                 recorded_one("get_serial_39070350"),
+                recorded_one("select_piv"),
+                Step::sw(&crate::apdu::get_metadata(0x9c), "6a82", Duration::ZERO),
+                // An unexpected answer is asked once more, from a fresh SELECT.
                 recorded_one("select_piv"),
                 Step::sw(&crate::apdu::get_metadata(0x9c), "6a82", Duration::ZERO),
             ],
@@ -323,6 +329,9 @@ fn each_readiness_failure_is_its_string_before_ready() {
                 recorded_one("get_serial_39070350"),
                 recorded_one("select_piv"),
                 Step::sw(&crate::apdu::get_metadata(0x9c), "01019000", Duration::ZERO),
+                // An unexpected answer is asked once more, from a fresh SELECT.
+                recorded_one("select_piv"),
+                Step::sw(&crate::apdu::get_metadata(0x9c), "01019000", Duration::ZERO),
             ],
             "helper_unavailable",
         ),
@@ -335,11 +344,13 @@ fn each_readiness_failure_is_its_string_before_ready() {
             "the PIN counter is unreadable",
             with(
                 ready_steps()[..4].to_vec(),
-                [Step::sw(
-                    &crate::apdu::get_metadata(0x80),
-                    "6d00",
-                    Duration::ZERO,
-                )],
+                [
+                    Step::sw(&crate::apdu::get_metadata(0x80), "6d00", Duration::ZERO),
+                    // Asked once more, from a fresh SELECT.
+                    recorded_one("select_piv"),
+                    recorded_one("get_metadata_9c_39070350"),
+                    Step::sw(&crate::apdu::get_metadata(0x80), "6d00", Duration::ZERO),
+                ],
             ),
             "helper_unavailable",
         ),
@@ -367,6 +378,27 @@ fn each_readiness_failure_is_its_string_before_ready() {
         );
         assert!(desktop.asked.is_none(), "{name}");
     }
+
+    // Another client's applet switch between SELECT and GET METADATA: the
+    // first pass answers 6d00, the second (fresh SELECT) the key — ready.
+    let rig = Rig::new();
+    let (card, _) = rig.card(vec![
+        recorded_one("select_piv"),
+        recorded_one("get_serial_39070350"),
+        recorded_one("select_piv"),
+        Step::sw(&crate::apdu::get_metadata(0x9c), "6d00", Duration::ZERO),
+        recorded_one("select_piv"),
+        recorded_one("get_metadata_9c_39070350"),
+        recorded_one("get_metadata_80_3_of_3"),
+        recorded_one("select_piv"),
+        recorded_one("verify_ok"),
+        recorded_one("general_authenticate_g1_signed"),
+    ]);
+    assert_eq!(
+        rig.run(ok(card), &mut FakeDesktop::entering(PIN), &stdin())[1],
+        "ready",
+        "a raced pass is asked once more"
+    );
 
     // The two retries left still pass step 6.
     let rig = Rig::new();
@@ -409,7 +441,10 @@ fn the_service_and_the_reader_steps_come_first() {
     let lines = rig.run(
         || {
             Ok(ReplayCards {
-                readers: Ok(vec![(c"r".to_owned(), Err(CardError::Busy))]),
+                readers: Ok(vec![(
+                    c"Yubico YubiKey OTP+FIDO+CCID r".to_owned(),
+                    Err(CardError::Busy),
+                )]),
             })
         },
         &mut desktop,
