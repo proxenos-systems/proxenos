@@ -11,6 +11,7 @@
   // Per-instance ids for the aria-labelledby pairs below (headings named
   // by their text alone, so an (i) inside never joins the name).
   const uid = $props.id();
+  import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
@@ -26,8 +27,12 @@
     egressGroupToggle,
     egressGroups,
     hostOs,
+    prefsGet,
+    prefsSetWorkspace,
+    prefsStartFresh,
     recipeCpuLadder,
     recipeLaunchMemoryCheck,
+    recipeLaunchPlan,
     recipeLaunchesRecent,
     recipeLaunchSubmit,
     recipeMemoryLadder,
@@ -43,6 +48,7 @@
     type EgressGroupPresenceView,
     type EgressGroupView,
     type LaunchMountArg,
+    type LaunchPlanView,
     type MemoryOvercommit,
     type RecipeLaunchEvent,
     type RecipeView,
@@ -60,7 +66,11 @@
    * presence arrives in its view (`egress_presence`). */
   let groups: EgressGroupView[] = $state([]);
   let error: string | null = $state(null);
-  let confirmRemove: string | null = $state(null);
+  /** The remove sheet's recipe, and the harness home it names (D6, the
+   * operator's 2026-10-13 ruling: the ruled sentence plus the path). */
+  let removeEl: HTMLDialogElement | undefined;
+  let removing: RecipeView | null = $state(null);
+  let removeHome: string | null = $state(null);
   let confirmDestroy: string | null = $state(null);
   let now = $state(Date.now());
 
@@ -139,8 +149,17 @@
   // ---- The launch dialog ----
   let launchEl: HTMLDialogElement | undefined;
   let launching: RecipeView | null = $state(null);
-  /** role -> picked host path. */
-  let launchPaths: Record<string, string> = $state({});
+  /** The app core's plan for `launching` (PRD ux.md D6): each role's
+   * realization, the app-supplied harness home or why there is none, and
+   * the remembered workspace. `null` while it is read. */
+  let plan: LaunchPlanView | null = $state(null);
+  /** The one picker's folder: the workspace. */
+  let workspacePath: string | null = $state(null);
+  /** Why the app-local preferences could not be read, if they could not
+   * (the folder is then not remembered until Start fresh). */
+  let prefsUnreadable: string | null = $state(null);
+  /** Bumped per dialog open, so a late plan for an earlier open is dropped. */
+  let planSeq = 0;
   /** The over-budget warning, a second modal over the launch dialog: the
    * pre-launch check's numbers and which launch button asked. */
   let overEl: HTMLDialogElement | undefined;
@@ -416,18 +435,31 @@
     }
   }
 
-  async function removeRecipe(r: RecipeView) {
-    if (confirmRemove !== r.id) {
-      confirmRemove = r.id;
-      setTimeout(() => {
-        if (confirmRemove === r.id) confirmRemove = null;
-      }, 3000);
-      return;
-    }
-    confirmRemove = null;
+  /** Open the remove sheet; the harness home it names comes from the same
+   * core plan the launch dialog reads (a read, nothing is created). */
+  function removeRecipe(r: RecipeView) {
+    removing = r;
+    removeHome = null;
+    removeEl?.showModal();
+    recipeLaunchPlan(r.id)
+      .then((p) => {
+        if (removing?.id === r.id) removeHome = p.harness_home;
+      })
+      .catch(() => {});
+  }
+
+  async function confirmRemoveRecipe() {
+    const r = removing;
+    if (!r) return;
+    removeEl?.close();
     error = null;
     try {
       await recipeRemove(r.id);
+      // Retention per the data inventory: removal through the app forgets
+      // the remembered workspace. The harness home itself is kept.
+      await prefsSetWorkspace(r.name, null).catch((e) => {
+        error = `the remembered workspace was not cleared: ${describeError(e)}`;
+      });
       await load();
     } catch (e) {
       error = describeError(e);
@@ -436,46 +468,99 @@
 
   function openLaunch(r: RecipeView) {
     launching = r;
-    launchPaths = {};
+    plan = null;
+    workspacePath = null;
+    prefsUnreadable = null;
     dialogError = null;
+    const seq = ++planSeq;
     launchEl?.showModal();
+    recipeLaunchPlan(r.id)
+      .then((p) => {
+        if (seq !== planSeq) return;
+        plan = p;
+        workspacePath = p.remembered_workspace;
+      })
+      .catch((e) => {
+        if (seq === planSeq) dialogError = describeError(e);
+      });
+    prefsGet()
+      .then((p) => {
+        if (seq === planSeq) prefsUnreadable = p.unreadable;
+      })
+      .catch((e) => {
+        if (seq === planSeq) prefsUnreadable = describeError(e);
+      });
   }
 
-  async function pickPath(role: string) {
+  async function pickWorkspace() {
     const picked = await pickFolder({ directory: true, multiple: false });
-    if (typeof picked === "string") {
-      launchPaths[role] = picked;
+    if (typeof picked === "string") workspacePath = picked;
+  }
+
+  async function startFresh() {
+    try {
+      prefsUnreadable = (await prefsStartFresh()).unreadable;
+    } catch (e) {
+      prefsUnreadable = describeError(e);
     }
   }
 
-  function clearPath(role: string) {
-    delete launchPaths[role];
-  }
-
-  const launchRoles: string[] = $derived.by(() =>
-    launching
-      ? Array.from(new Set(launching.mount_spec.map((m) => m.role)))
-      : [],
-  );
-  /** The Linux micro-VM tier (byzantion/8.4b, reshaped at 9.5). There the
-   * harness role is ALWAYS VM-private scratch — its provisioning writes
-   * symlinks, which the tier's 9p share plane refuses — so only the
-   * workspace folder can be shared, and even that is optional. Everywhere
-   * else host Bind mounts are the only shape and every role needs a
-   * folder. Mirrors the kernel's `launch_realization` in
-   * `proxenos-kernel/src/recipe_launch.rs`. */
-  const vmTier = $derived.by(
-    () => hostPlatform === "linux" && launching?.kind_requested === "native_vm",
-  );
-  /** Roles the operator can actually pick a folder for. */
-  const pickableRoles = $derived(
-    vmTier ? launchRoles.filter((r) => r !== "harness") : launchRoles,
-  );
-  /** Off-tier the rule is all-or-nothing, mirroring `resolve_launch`; on the
-   * VM tier the one pickable folder is simply optional. */
-  const launchReady = $derived(
-    vmTier || (launchRoles.length > 0 && launchRoles.every((r) => launchPaths[r])),
-  );
+  // `$derived.by`: closures see the declared `LaunchPlanView | null`.
+  const workspaceRole = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    return p?.roles.find((r) => r.pickable) ?? null;
+  });
+  const harnessRole = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    return p?.roles.find((r) => r.role === "harness") ?? null;
+  });
+  /** The reserved path line (D6): a refused harness home, else the empty
+   * binding-tier picker's prompt. Launch is disabled while it is set. */
+  const pathLine = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    if (!p) return "";
+    if (p.harness_refusal) return p.harness_refusal;
+    if (workspaceRole?.required && !workspacePath) {
+      return p.remembered_missing
+        ? "The remembered workspace folder is gone. Choose a workspace folder."
+        : "Choose a workspace folder.";
+    }
+    return "";
+  });
+  const launchReady = $derived(plan !== null && pathLine === "");
+  /** A live sandbox of the same recipe NAME, from the launch history and the
+   * sandbox list already loaded; only where the home is shared. A missing
+   * observation is not a claim that the folder is free. */
+  const sharingSandbox = $derived.by(() => {
+    if (!launching || !harnessRole?.app_supplied) return null;
+    const name = launching.name;
+    return liveSandboxes.find((s) => sandboxRecipeName.get(s.id) === name) ?? null;
+  });
+  /** The dialog title's (i): only the roles this recipe actually realizes. */
+  const launchInfo = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    if (!p) return "";
+    const parts: string[] = [];
+    const ws = workspaceRole;
+    const h = harnessRole;
+    if (ws) {
+      parts.push(
+        ws.temporary
+          ? `A chosen folder is shared at ${ws.guest_path}; without one the sandbox gets an empty folder there, lost when it ends.`
+          : `The chosen folder is shared at ${ws.guest_path}.`,
+      );
+    }
+    if (h?.app_supplied && p.harness_home) {
+      parts.push(
+        `The harness home is also shared, at ${h.guest_path}. Its tools, caches and logins are kept at ${p.harness_home} between launches; the CLI can launch with a different one.`,
+      );
+    } else if (h?.temporary) {
+      parts.push(
+        "For this recipe, the harness home is temporary inside the sandbox. A host harness folder is refused; installed tools and logins are not kept between launches.",
+      );
+    }
+    return parts.join(" ");
+  });
 
   /** Check the host's memory budget first (Rust-side,
    * `memory_budget_check`); over it, warn and let the operator decide.
@@ -512,17 +597,24 @@
     if (!launching) return;
     busy = true;
     dialogError = null;
-    // Only ever send paths for pickable roles: a harness path on the VM tier
-    // is a daemon-side `bad_request`, so the surface must not offer one.
-    const mounts: LaunchMountArg[] = pickableRoles
-      .filter((role) => launchPaths[role])
-      .map((role) => ({ role, host_path: launchPaths[role] }));
+    // The workspace is the only folder sent: the app core supplies the
+    // harness home itself, and refuses one sent from here.
+    const ws = workspaceRole;
+    const mounts: LaunchMountArg[] =
+      ws && workspacePath ? [{ role: ws.role, host_path: workspacePath }] : [];
     try {
       const jobId = await recipeLaunchSubmit(launching.id, mounts);
       trackLaunch(jobId, launching.id, launching.name);
       if (thenAttach) attachAfter.add(jobId);
+      const name = launching.name;
+      const remembered = ws && workspacePath ? workspacePath : null;
       launchEl?.close();
       launching = null;
+      if (remembered) {
+        void prefsSetWorkspace(name, remembered).catch((e) => {
+          error = `the workspace folder was not remembered: ${describeError(e)}`;
+        });
+      }
     } catch (e) {
       dialogError = describeError(e);
     } finally {
@@ -882,12 +974,8 @@
               <button class="btn small" onclick={() => openEditor(r)}>
                 Edit
               </button>
-              <button
-                class="btn small"
-                class:danger={confirmRemove === r.id}
-                onclick={() => removeRecipe(r)}
-              >
-                {confirmRemove === r.id ? "Confirm remove" : "Remove"}
+              <button class="btn small" onclick={() => removeRecipe(r)}>
+                Remove
               </button>
             </td>
           </tr>
@@ -975,68 +1063,52 @@
 
 <dialog bind:this={launchEl} class="editor">
   {#if launching}
-    <h3>Launch <span class="mono">{launching.name}</span></h3>
-    {#if vmTier}
-      <p class="hint">
-        This recipe runs virtualized. Sharing a
-        <span class="mono">workspace</span> folder is optional — pick one and
-        the sandbox edits those files in place; leave it empty and it gets
-        scratch private to the sandbox that starts empty and is freed when
-        the sandbox is destroyed. The harness's own home is always private
-        to the sandbox here, so its tools are reinstalled per launch (a few seconds) and
-        nothing of it lands on this seat.
-      </p>
-    {:else}
-      <p class="hint">
-        Pick a host folder for each mount the recipe declares. The
-        sandbox sees them at the recipe's guest paths; nothing else on
-        this seat is visible to it. <span class="mono">workspace</span>
-        is the folder the harness works on;
-        <span class="mono">harness</span> holds the harness's own home —
-        config, caches, installed tools — and persists between launches.
-      </p>
-    {/if}
+    <h3 aria-labelledby="{uid}-launch">
+      <span id="{uid}-launch">Launch <span class="mono">{launching.name}</span></span>{#if launchInfo}<Info
+          text={launchInfo}
+        />{/if}
+    </h3>
+    <!-- One picker (D6): the workspace. The harness home is never a field;
+         the app core supplies it where that role binds. -->
     <div class="fields">
-      {#each launchRoles as role (role)}
-        {@const mount = launching.mount_spec.find((m) => m.role === role)}
-        <div class="mount-pick">
-          <span class="mount-label">
-            {role}
-            <span class="muted">
-              → {mount?.guest_path}
-              {mount?.read_write ? "" : " (read-only)"}
-            </span>
-          </span>
-          <div class="pick-row">
-            <span class="mono picked">
-              {launchPaths[role] ??
-                (vmTier ? "starts empty" : "no folder chosen")}
-            </span>
-            <!-- Both buttons are ALWAYS rendered (no-CLS) and disabled where
-                 they do not apply: a role the tier pins to scratch cannot be
-                 picked, and without a Clear a VM-tier user who picks a
-                 workspace folder has no way back to the scratch launch. -->
-            <button
-              class="btn small"
-              disabled={!pickableRoles.includes(role)}
-              title={pickableRoles.includes(role)
-                ? "Share a host folder with the sandbox"
-                : "Always private to the sandbox here"}
-              onclick={() => pickPath(role)}
-            >
-              Choose…
-            </button>
-            <button
-              class="btn small"
-              disabled={!launchPaths[role]}
-              onclick={() => clearPath(role)}
-            >
-              Clear
-            </button>
-          </div>
+      {#if workspaceRole}
+        {@const ws = workspaceRole}
+        <div class="pick-row">
+          <span class="mono guest">{ws.guest_path}</span><Info
+            text={ws.temporary
+              ? "Optional on this tier. Choose a folder and the sandbox works on it in place; leave it unchosen and the sandbox gets its own empty folder, lost when the sandbox ends."
+              : `The folder the agent works on, shared with the sandbox at ${ws.guest_path}. Remembered from your last launch of this recipe; stored by the app, never in the recipe.`}
+          />
+          <span class="arrow" aria-hidden="true">←</span>
+          <span class="mono picked">{workspacePath ?? "no folder chosen"}</span>
+          <button class="btn small" onclick={() => pickWorkspace()}>Choose…</button>
+          <button
+            class="btn small"
+            disabled={!workspacePath}
+            onclick={() => (workspacePath = null)}
+          >
+            Clear
+          </button>
         </div>
-      {/each}
+      {:else if plan}
+        <p class="muted">This recipe takes no folder from you.</p>
+      {:else}
+        <p class="muted">Reading the launch plan…</p>
+      {/if}
     </div>
+    <!-- Reserved lines (no-CLS), each always occupying its row. -->
+    <p class="warn-line path-line" title={pathLine}>{pathLine}</p>
+    <p class="warn-line">
+      {sharingSandbox
+        ? `${sharingSandbox.name || sharingSandbox.id.slice(0, 8)} is running and already uses this harness folder.`
+        : ""}
+    </p>
+    <p class="warn-line prefs-line">
+      {#if prefsUnreadable}
+        <span title={prefsUnreadable}>The app's preferences can't be read, so this folder won't be remembered.</span>
+        <button class="btn small" onclick={() => startFresh()}>Start fresh</button>
+      {/if}
+    </p>
     {#if dialogError}
       <p class="error">{dialogError}</p>
     {/if}
@@ -1057,6 +1129,27 @@
       >
         {busy ? "Submitting…" : "Launch & attach"}
       </button>
+    </div>
+  {/if}
+</dialog>
+
+<!-- The remove sheet (D6 + the operator's 2026-10-13 ruling): out of flow,
+     the ruled sentence plus the harness home's full path, copyable. No
+     delete option: T4 never deletes a home. -->
+<dialog bind:this={removeEl} class="editor" onclose={() => (removing = null)}>
+  {#if removing}
+    <h3>Remove <span class="mono">{removing.name}</span>?</h3>
+    <p>The recipe is removed from this daemon. This cannot be undone.</p>
+    {#if removeHome}
+      <p>The harness home is kept; a recipe with the same name reuses it.</p>
+      <div class="pick-row">
+        <span class="mono home-path">{removeHome}</span>
+        <CopyButton value={removeHome} name="harness folder path" />
+      </div>
+    {/if}
+    <div class="actions">
+      <button class="btn" onclick={() => removeEl?.close()}>Cancel</button>
+      <button class="btn danger" onclick={() => confirmRemoveRecipe()}>Remove</button>
     </div>
   {/if}
 </dialog>
@@ -1853,16 +1946,49 @@
     box-shadow: 0 4px 12px var(--shadow);
   }
 
-  .mount-pick {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+  .guest {
+    font-size: 12px;
+    font-weight: 600;
   }
 
-  .mount-label {
+  .arrow {
+    color: var(--fg-muted);
+  }
+
+  /* Reserved (no-CLS): one line each, empty or not; a long refusal is cut
+     to the line and carried whole in `title`. */
+  .warn-line {
+    min-height: 1.5em;
+    margin: 4px 0 0;
     font-size: 12px;
-    color: var(--fg);
-    font-weight: 600;
+    color: var(--warn);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* A refusal names its way out, so it gets two lines, clamped. */
+  .path-line {
+    min-height: 3em;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .prefs-line {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  /* The kept path, selectable whole for copying. */
+  .home-path {
+    flex: 1;
+    font-size: 12px;
+    user-select: all;
+    overflow-wrap: anywhere;
   }
 
   .pick-row {

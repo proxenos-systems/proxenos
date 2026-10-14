@@ -530,7 +530,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0250: unfiled -->
 
-<!-- future/0251: unfiled -->
+**[0251](./0251-the-app-cannot-check-a-windows-harness-folders-owner.md)** The app cannot check a Windows harness folder's owner — Open · limitation. Not blocking.
 
 <!-- future/0252: unfiled -->
 

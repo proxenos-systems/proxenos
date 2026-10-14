@@ -36,6 +36,8 @@ mod fleet;
 #[cfg(feature = "desktop")]
 mod grants;
 #[cfg(feature = "desktop")]
+mod harness_home;
+#[cfg(feature = "desktop")]
 mod jobs;
 #[cfg(feature = "desktop")]
 mod mesh_config;
@@ -43,6 +45,8 @@ mod mesh_config;
 mod onboarding;
 #[cfg(feature = "desktop")]
 mod pools;
+#[cfg(feature = "desktop")]
+mod prefs;
 #[cfg(feature = "desktop")]
 mod recipes;
 #[cfg(feature = "desktop")]
@@ -113,6 +117,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(daemon::DaemonState::default())
         .manage(attach::AttachRegistry::default())
+        .manage(prefs::PrefsState::default())
         .setup(|app| {
             use tauri::Manager;
             // The session slot tells the frontend when it drops a session
@@ -150,6 +155,12 @@ pub fn run() {
             recipes::recipe_write_check,
             recipes::recipe_remove,
             recipes::recipe_launch_submit,
+            recipes::recipe_launch_plan,
+            prefs::prefs_get,
+            prefs::prefs_set_label,
+            prefs::prefs_set_show_uuids,
+            prefs::prefs_set_workspace,
+            prefs::prefs_start_fresh,
             recipes::host_os,
             recipes::recipe_cpu_ladder,
             recipes::recipe_memory_ladder,

@@ -24,11 +24,12 @@
 
 use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
+use crate::harness_home::{self, Realization};
 use crate::types::{
     AllowedDestinationView, AppError, CredentialHandleRefView, EgressGroupPresenceView,
     EgressGroupToggleView, EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg,
-    MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView,
-    RecipeWriteCheck, SandboxView,
+    LaunchPlanView, LaunchRoleView, MemoryOvercommit, RecipeLaunchEvent, RecipeLimitsView,
+    RecipeMountView, RecipeView, RecipeWriteCheck, SandboxView,
 };
 use prost::Message;
 use proxenos_capabilities::{
@@ -671,9 +672,150 @@ pub async fn recipe_remove(
     remove_on(session, &cap, &recipe_id).await
 }
 
+// ---- the launch plan and the app-supplied harness home (0141 A+, D6) -------
+
+/// Every registered recipe name, disabled included: the unique index is
+/// partial (`0005_harness_recipes.sql`), so a disabled `Hermes` can sit beside
+/// an enabled `hermes`, and both own a folder spelling.
+async fn registered_names(
+    session: &mut crate::daemon::DaemonSession,
+    cap: &str,
+) -> Result<Vec<String>, AppError> {
+    let resp = session
+        .round_trip(proto::client_frame::Body::ListRecipes(
+            proto::ListRecipesRequest {
+                capability_id: cap.to_string(),
+                include_disabled: true,
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::ListRecipes(r) = resp else {
+        return Err(AppError::local("io", "unexpected response to ListRecipes"));
+    };
+    Ok(r.recipes.into_iter().map(|p| p.name).collect())
+}
+
+/// The account root the harness collection hangs from: the OS home on Unix,
+/// the OS local app data folder on Windows (never the roaming one).
+fn account_root(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    #[cfg(windows)]
+    {
+        app.path().local_data_dir().ok()
+    }
+    #[cfg(not(windows))]
+    {
+        app.path().home_dir().ok()
+    }
+}
+
+/// The declared roles, first mount per role, each with its realization on
+/// this host (the kernel mirror in `harness_home::realization`).
+fn plan_roles(os: &str, recipe: &RecipeView) -> Vec<LaunchRoleView> {
+    let mut seen = Vec::new();
+    let mut out = Vec::new();
+    for m in &recipe.mount_spec {
+        if seen.contains(&m.role) {
+            continue;
+        }
+        seen.push(m.role.clone());
+        let harness = m.role == "harness";
+        let (required, temporary) =
+            match harness_home::realization(os, &recipe.kind_requested, &m.role) {
+                Realization::Bind => (true, false),
+                Realization::Temporary { .. } => (false, true),
+            };
+        out.push(LaunchRoleView {
+            role: m.role.clone(),
+            guest_path: m.guest_path.clone(),
+            read_write: m.read_write,
+            pickable: !harness,
+            required: required && !harness,
+            app_supplied: harness && !temporary,
+            temporary,
+        });
+    }
+    out
+}
+
+/// Where this recipe's harness home is, or why the app cannot supply one.
+/// `Ok(None)`: no binding harness role, so no home is involved. Pure apart
+/// from listing the collection; creates nothing.
+fn harness_target(
+    roles: &[LaunchRoleView],
+    name: &str,
+    root: Option<PathBuf>,
+    registered: &[String],
+) -> Result<Option<PathBuf>, String> {
+    if !roles.iter().any(|r| r.app_supplied) {
+        return Ok(None);
+    }
+    if let Some(why) = harness_home::name_refusal(name) {
+        return Err(why);
+    }
+    let collection = harness_home::collection(root)?;
+    let retained = harness_home::retained_names(&collection)?;
+    if let Some(why) = harness_home::case_collision(
+        name,
+        registered.iter().map(String::as_str),
+        retained.iter().map(String::as_str),
+    ) {
+        return Err(why);
+    }
+    Ok(Some(harness_home::home_path(&collection, name)))
+}
+
+/// The launch dialog's plan (see [`LaunchPlanView`]). A read: it lists the
+/// registered names and the collection, and creates nothing.
+#[tauri::command]
+pub async fn recipe_launch_plan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DaemonState>,
+    recipe_id: String,
+) -> Result<LaunchPlanView, AppError> {
+    let (recipe, registered) = {
+        let mut slot = state.lock().await;
+        let session = slot
+            .as_mut()
+            .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+        let cap = session.session_cap("recipe_manage").await?;
+        let recipe = recipe_view(&get_on(session, &cap, &recipe_id).await?)?;
+        (recipe, registered_names(session, &cap).await?)
+    };
+    let roles = plan_roles(std::env::consts::OS, &recipe);
+    let (harness_home, harness_refusal) =
+        match harness_target(&roles, &recipe.name, account_root(&app), &registered) {
+            Ok(home) => (home.map(|h| h.display().to_string()), None),
+            Err(why) => (None, Some(why)),
+        };
+    // A remembered folder that is gone is reported, never launched into.
+    let remembered = match crate::prefs::dir_of(&app).map(|d| crate::prefs::load(&d)) {
+        Ok(crate::prefs::Loaded::Ok(p)) => p.workspaces.get(&recipe.name).cloned(),
+        _ => None,
+    };
+    let (remembered_workspace, remembered_missing) = match remembered {
+        Some(path) if std::path::Path::new(&path).is_dir() => (Some(path), false),
+        Some(_) => (None, true),
+        None => (None, false),
+    };
+    Ok(LaunchPlanView {
+        roles,
+        harness_home,
+        harness_refusal,
+        remembered_workspace,
+        remembered_missing,
+    })
+}
+
 /// Submit an async recipe launch (tag 92) and watch it; returns the
 /// job id. Completion arrives as a `job-changed` event whose result
 /// carries the provisioned sandbox id.
+///
+/// `mounts` carries the operator's picks (the workspace). The harness home
+/// is NEVER taken from the frontend: where the harness role binds, the core
+/// re-derives the plan, refuses an unsafe or colliding name, creates the
+/// home (each missing level private, nothing existing changed) and binds
+/// it. A refusal creates nothing and submits nothing.
 #[tauri::command]
 pub async fn recipe_launch_submit(
     app: tauri::AppHandle,
@@ -681,7 +823,12 @@ pub async fn recipe_launch_submit(
     recipe_id: String,
     mounts: Vec<LaunchMountArg>,
 ) -> Result<String, AppError> {
-    let wire_mounts = mounts
+    if mounts.iter().any(|m| m.role == "harness") {
+        return Err(bad(
+            "the app supplies the harness folder itself; launch from the CLI to name another one",
+        ));
+    }
+    let mut wire_mounts = mounts
         .iter()
         .map(|m| {
             let role = mount_role_from_str(&m.role)
@@ -697,6 +844,20 @@ pub async fn recipe_launch_submit(
         .as_mut()
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
     let capability_id = session.session_cap("recipe_manage").await?;
+    let recipe = recipe_view(&get_on(session, &capability_id, &recipe_id).await?)?;
+    let roles = plan_roles(std::env::consts::OS, &recipe);
+    if roles.iter().any(|r| r.app_supplied) {
+        let registered = registered_names(session, &capability_id).await?;
+        let root = account_root(&app);
+        harness_target(&roles, &recipe.name, root.clone(), &registered).map_err(bad)?;
+        let root = root.ok_or_else(|| bad("this account's home folder could not be found"))?;
+        let home = harness_home::ensure_home(&root, &recipe.name).map_err(bad)?;
+        let role = mount_role_from_str("harness").map_err(|e| bad(e.to_string()))?;
+        wire_mounts.push(proto::RecipeLaunchMount {
+            role: mount_role_to_proto(role) as i32,
+            host_path: home.display().to_string(),
+        });
+    }
     let resp = session
         .round_trip(proto::client_frame::Body::SubmitLaunchRecipe(
             proto::SubmitLaunchRecipeRequest {
@@ -2605,5 +2766,108 @@ mod tests {
         let st = state.lock().unwrap();
         assert_eq!(st.rpcs, vec!["caps", "get", "get", "remove", "register"]);
         assert!(!st.rows[0].enabled);
+    }
+
+    // ---- 0141 A+: the launch plan and the harness target ----
+
+    fn recipe_with(kind: &str, roles: &[&str]) -> RecipeView {
+        let mut v = view_of(&with_ssh("pi", "github.com"));
+        v.kind_requested = kind.into();
+        v.mount_spec = roles
+            .iter()
+            .map(|r| RecipeMountView {
+                role: (*r).into(),
+                guest_path: format!("/{r}"),
+                read_write: true,
+            })
+            .collect();
+        v
+    }
+
+    #[test]
+    fn the_plan_supplies_the_harness_only_where_it_binds() {
+        let both = ["workspace", "harness"];
+        for os in ["linux", "windows", "macos"] {
+            let roles = plan_roles(os, &recipe_with("native", &both));
+            assert!(
+                roles[0].pickable && roles[0].required && !roles[0].temporary,
+                "{os}"
+            );
+            assert!(
+                roles[1].app_supplied && !roles[1].pickable && !roles[1].required,
+                "{os}"
+            );
+        }
+        for os in ["linux", "windows"] {
+            let roles = plan_roles(os, &recipe_with("native_vm", &both));
+            assert!(
+                roles[0].pickable && !roles[0].required && roles[0].temporary,
+                "{os}"
+            );
+            assert!(!roles[1].app_supplied && roles[1].temporary, "{os}");
+        }
+        let mac_vm = plan_roles("macos", &recipe_with("native_vm", &both));
+        assert!(mac_vm[1].app_supplied, "macOS binds at native_vm too");
+        let ws_only = plan_roles("macos", &recipe_with("native", &["workspace"]));
+        assert_eq!(ws_only.len(), 1);
+        assert!(!ws_only[0].app_supplied, "no harness role, no home");
+    }
+
+    #[test]
+    fn the_target_refuses_before_it_builds_and_reuses_the_exact_name() {
+        let home = tempfile::tempdir().unwrap();
+        let bind = plan_roles("macos", &recipe_with("native", &["workspace", "harness"]));
+        let root = || Some(home.path().to_path_buf());
+        let none: [String; 0] = [];
+
+        let got = harness_target(&bind, "pi", root(), &none).unwrap();
+        #[cfg(unix)]
+        assert_eq!(got, Some(home.path().join(".proxenos/recipes/pi/harness")));
+        let _ = got;
+        assert!(harness_target(&bind, "has space", root(), &none).is_err());
+        assert!(harness_target(&bind, "CON.txt", root(), &none).is_err());
+        assert!(
+            harness_target(&bind, "pi", None, &none).is_err(),
+            "no home, no path"
+        );
+        let twin = ["PI".to_string()];
+        assert!(
+            harness_target(&bind, "pi", root(), &twin).is_err(),
+            "registered twin"
+        );
+        let same = ["pi".to_string()];
+        assert!(
+            harness_target(&bind, "pi", root(), &same)
+                .unwrap()
+                .is_some(),
+            "exact reuse"
+        );
+
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(home.path().join(".proxenos/recipes/Pi")).unwrap();
+            assert!(
+                harness_target(&bind, "pi", root(), &none).is_err(),
+                "retained twin"
+            );
+        }
+        // Nothing above created a payload: the only entry is the planted twin,
+        // still empty (compared by listing, since APFS folds case).
+        #[cfg(unix)]
+        {
+            let recipes = home.path().join(".proxenos/recipes");
+            let names: Vec<_> = std::fs::read_dir(&recipes)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(names, vec![std::ffi::OsString::from("Pi")]);
+            assert_eq!(std::fs::read_dir(recipes.join("Pi")).unwrap().count(), 0);
+        }
+
+        let temp = plan_roles(
+            "linux",
+            &recipe_with("native_vm", &["workspace", "harness"]),
+        );
+        assert_eq!(harness_target(&temp, "has space", root(), &none), Ok(None));
     }
 }

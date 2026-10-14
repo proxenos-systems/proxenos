@@ -626,6 +626,60 @@ pub struct RecipeWriteCheck {
     pub line: Option<String>,
 }
 
+/// The launch dialog's plan for one recipe (PRD ux.md D6, 0141 A+), decided
+/// in the app core: how each declared role is realized on this host, the
+/// app-supplied harness home (or why there is none), and the remembered
+/// workspace. A read: nothing is created until the launch itself.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct LaunchPlanView {
+    /// One entry per declared role, in declaration order, first mount wins.
+    pub roles: Vec<LaunchRoleView>,
+    /// The harness home the launch will bind, as a display path; `None` when
+    /// the recipe has no binding harness role or the name is refused.
+    pub harness_home: Option<String>,
+    /// The plain line naming why no home can be supplied (a refused name, a
+    /// case collision, an unusable folder); Launch is disabled while set.
+    pub harness_refusal: Option<String>,
+    /// The workspace folder remembered for this recipe name, only while it
+    /// is still a folder on this seat.
+    pub remembered_workspace: Option<String>,
+    /// A workspace was remembered but is no longer a folder: re-select.
+    pub remembered_missing: bool,
+}
+
+/// One declared role in a [`LaunchPlanView`].
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct LaunchRoleView {
+    /// `"workspace"` | `"harness"` (canonical `mount_role_str`).
+    pub role: String,
+    pub guest_path: String,
+    pub read_write: bool,
+    /// The operator picks this role's folder (the workspace).
+    pub pickable: bool,
+    /// A launch without a folder for this role is refused (binding paths).
+    pub required: bool,
+    /// The app core supplies the folder (a binding harness role).
+    pub app_supplied: bool,
+    /// Guest scratch: the harness always on the virtualized Linux/Windows
+    /// floor; the workspace there when none is chosen.
+    pub temporary: bool,
+}
+
+/// The app-local preferences (PRD ux.md §Data inventory): labels, the
+/// words/UUID toggle, remembered workspaces. `unreadable` names a file the
+/// app could not read; the maps are then empty and writes are refused until
+/// the operator chooses Start fresh.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AppPrefsView {
+    pub labels: std::collections::BTreeMap<String, String>,
+    pub show_uuids: bool,
+    pub workspaces: std::collections::BTreeMap<String, String>,
+    pub unreadable: Option<String>,
+}
+
 /// One sandbox, projected for the recipes pane's status section.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
