@@ -36,8 +36,9 @@ pub(crate) mod runner;
 // Unix-only like the runner that shows it.
 #[cfg(unix)]
 pub(crate) mod sheet;
-// gortyn/6.1 (clause 1): the live touch, run by hand at the Mac.
-#[cfg(all(test, target_os = "macos"))]
+// gortyn/6.1 (clause 1): the live touch, run by hand at the seat — the Mac's
+// Touch ID, and (gortyn/7.2a, P7-10) a Linux seat's YubiKey.
+#[cfg(all(test, unix))]
 mod live_touch_tests;
 
 /// The only values `[approval] timeout_secs` may take (decision 6, O8). An
