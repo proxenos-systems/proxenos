@@ -578,7 +578,7 @@ fn build_linux(spec: &SandboxSpec, ctx: &BuildContext<'_>) -> Result<Linux, Sand
     let uid_map = single_id_mapping(0, ctx.host_uid, 1)?;
     let gid_map = single_id_mapping(0, ctx.host_gid, 1)?;
 
-    let resources = build_resources(&spec.limits)?;
+    let resources = build_resources(&spec.limits, super::host_has_cgroup_swap_accounting())?;
     let seccomp_profile = seccomp::default_profile()
         .map_err(|e| SandboxError::Backend(format!("seccomp profile build: {e}")))?;
     // Proxenos cgroup placement. Two driver paths, selected by whether
@@ -653,11 +653,33 @@ fn single_id_mapping(
         .map_err(|e| SandboxError::Backend(format!("id mapping: {e}")))
 }
 
-fn build_resources(limits: &ResourceLimits) -> Result<LinuxResources, SandboxError> {
+fn build_resources(
+    limits: &ResourceLimits,
+    swap_accounting: bool,
+) -> Result<LinuxResources, SandboxError> {
     use oci_spec::runtime::{LinuxCpuBuilder, LinuxMemoryBuilder, LinuxPidsBuilder};
 
-    let memory = LinuxMemoryBuilder::default()
-        .limit(limits.memory_bytes as i64)
+    // future/0181: no swap past the memory limit, so the limit caps the
+    // sandbox's whole memory and none of it is written to host storage
+    // (defense in depth: the untrusted sandbox writes nothing outside itself;
+    // the trade-off is tracked in future/0177). OCI `swap` is memory plus
+    // swap, so the plain spelling of "none" is `swap == limit`, but
+    // libcgroups 0.6.0 turns that into a no-op on both drivers (cgroupfs
+    // computes a 0 delta and skips the write; systemd sets no
+    // MemorySwapMax), leaving `memory.swap.max` at `max`. One byte over the
+    // limit is written as `1` (cgroupfs) or `MemorySwapMax=1` (systemd), and
+    // the kernel keeps swap.max in whole pages, so it reads 0 — and, unlike
+    // a value written beside systemd, it survives a `daemon-reload`
+    // (measured on odin, 2026-10-13).
+    // `swap_accounting` is the host probe (`host_has_cgroup_swap_accounting`):
+    // without it no cgroup has memory.swap.max, the write would fail the
+    // create, and the limit caps RAM only (warned at startup).
+    let memory_bytes = limits.memory_bytes as i64;
+    let mut memory = LinuxMemoryBuilder::default().limit(memory_bytes);
+    if swap_accounting {
+        memory = memory.swap(memory_bytes.saturating_add(1));
+    }
+    let memory = memory
         .build()
         .map_err(|e| SandboxError::Backend(format!("memory limit: {e}")))?;
 
@@ -871,6 +893,117 @@ mod tests {
             .as_ref()
             .unwrap();
         assert_eq!(mem.limit(), Some(64 * 1024 * 1024));
+    }
+
+    /// future/0181: one byte of swap over the limit (which the kernel keeps
+    /// as zero pages) where the host accounts swap per cgroup, and no swap
+    /// setting at all where it does not (the write would fail the create).
+    #[test]
+    fn the_swap_ceiling_follows_the_hosts_swap_accounting() {
+        let limits = fixture_spec().limits;
+        let mem = |accounting| {
+            build_resources(&limits, accounting)
+                .unwrap()
+                .memory()
+                .unwrap()
+        };
+        assert_eq!(mem(true).swap(), Some(64 * 1024 * 1024 + 1));
+        assert_eq!(mem(true).limit(), Some(64 * 1024 * 1024));
+        assert_eq!(mem(false).swap(), None);
+        assert_eq!(mem(false).limit(), Some(64 * 1024 * 1024));
+    }
+
+    /// The probe over fake cgroup trees: a memory-enabled cgroup is evidence
+    /// (present or absent); without one the kernel's signals presume the
+    /// answer, uncached; and the no-evidence to evidence transition (the
+    /// first sandbox's cgroup appearing) changes a presumed answer.
+    #[test]
+    fn the_swap_accounting_probe_reads_a_memory_enabled_cgroup() {
+        use super::super::{SwapAccounting::*, swap_accounting};
+        let tree = |files: &[&str]| {
+            let root = tempfile::TempDir::new().unwrap();
+            std::fs::create_dir(root.path().join("init.scope")).unwrap();
+            let slice = root.path().join("user.slice");
+            std::fs::create_dir(&slice).unwrap();
+            for f in files {
+                std::fs::write(slice.join(f), "max\n").unwrap();
+            }
+            root
+        };
+        let boot = "BOOT_IMAGE=/vmlinuz root=/dev/vda ro";
+        let present = tree(&["memory.max", "memory.swap.max"]);
+        assert_eq!(swap_accounting(present.path(), boot, true), Evidence(true));
+        let absent = tree(&["memory.max"]);
+        assert_eq!(swap_accounting(absent.path(), boot, true), Evidence(false));
+        // No evidence: the kernel's signals decide, presumed.
+        let none = tree(&["pids.max"]);
+        assert_eq!(swap_accounting(none.path(), boot, true), Presumed(true));
+        assert_eq!(
+            swap_accounting(none.path(), "root=/dev/vda swapaccount=0", true),
+            Presumed(false)
+        );
+        assert_eq!(
+            swap_accounting(none.path(), "cgroup.memory=nosocket,noswap ro", true),
+            Presumed(false)
+        );
+        assert_eq!(swap_accounting(none.path(), boot, false), Presumed(false));
+        assert_eq!(
+            swap_accounting(std::path::Path::new("/nonexistent/cgroup"), boot, true),
+            Presumed(true)
+        );
+        // The first sandbox's cgroup appears (root mode: /proxenos with the
+        // memory controller): evidence replaces the presumption.
+        let proxenos = none.path().join("proxenos");
+        std::fs::create_dir(&proxenos).unwrap();
+        std::fs::write(proxenos.join("memory.max"), "max\n").unwrap();
+        assert_eq!(swap_accounting(none.path(), boot, true), Evidence(false));
+    }
+
+    /// A host presumed to account swap that later shows it does not (the
+    /// wrong-presumption host: the startup WARN saw a presumed `true`) WARNs
+    /// when that evidence is cached; a presumed answer neither caches nor
+    /// WARNs, and evidence of accounting does not WARN.
+    #[test]
+    fn evidence_of_no_swap_accounting_warns_when_it_lands() {
+        use super::super::{cached_swap_accounting, swap_accounting};
+        use std::sync::{Once, OnceLock};
+        let boot = "root=/dev/vda ro";
+        let root = tempfile::TempDir::new().unwrap();
+        let (cache, warned) = (OnceLock::new(), Once::new());
+        let probe = || swap_accounting(root.path(), boot, true);
+        assert!(cached_swap_accounting(&cache, &warned, probe));
+        assert!(!warned.is_completed(), "a presumption does not warn");
+        assert_eq!(cache.get(), None, "a presumption is not cached");
+        // The failed first create leaves its memory-enabled parent behind.
+        let proxenos = root.path().join("proxenos");
+        std::fs::create_dir(&proxenos).unwrap();
+        std::fs::write(proxenos.join("memory.max"), "max\n").unwrap();
+        assert!(!cached_swap_accounting(&cache, &warned, probe));
+        assert!(warned.is_completed(), "evidence of no accounting warns");
+        assert_eq!(cache.get(), Some(&false));
+        assert!(!cached_swap_accounting(&cache, &warned, || {
+            unreachable!("a cached answer does not probe")
+        }));
+
+        std::fs::write(proxenos.join("memory.swap.max"), "max\n").unwrap();
+        let (cache, warned) = (OnceLock::new(), Once::new());
+        assert!(cached_swap_accounting(&cache, &warned, probe));
+        assert!(
+            !warned.is_completed(),
+            "evidence of accounting does not warn"
+        );
+    }
+
+    /// The create-failure note appears only when a swap ceiling was written
+    /// and the host now shows no swap accounting.
+    #[test]
+    fn the_presumed_swap_note_names_only_a_written_swap_ceiling_proved_unaccounted() {
+        use super::super::presumed_swap_note as note;
+        assert!(note(true, false).contains("presumed"));
+        assert!(note(true, false).contains("retry"));
+        assert_eq!(note(true, true), "");
+        assert_eq!(note(false, false), "");
+        assert_eq!(note(false, true), "");
     }
 
     #[test]

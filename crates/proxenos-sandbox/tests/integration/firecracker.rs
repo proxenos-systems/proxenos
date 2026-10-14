@@ -3636,3 +3636,284 @@ async fn live_refusal_notice_reaches_the_guest_and_the_newest_wins() {
         .await
         .expect("destroy");
 }
+
+/// T7 batch (b) on a REAL Firecracker guest, one boot:
+/// - future/0192: PID 1 collects an orphan (a background child whose parent
+///   exited), so its `/proc` entry goes away instead of staying a zombie;
+/// - future/0182: PID 1 serves with no capability in any set, so an exec
+///   inherits none (`CapEff`/`CapPrm`/`CapBnd` all zero);
+/// - future/0195: the spec's `pids_max` reaches the guest: a fork past it
+///   fails, a new exec still starts while the tree holds the limit, and the
+///   slots come back once the tree is killed and reaped.
+///
+/// Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_guest_init_reaps_drops_caps_and_bounds_exec_pids() {
+    const PIDS_MAX: u32 = 32;
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let mut spec = live_vm_spec();
+    spec.limits.pids_max = Some(PIDS_MAX);
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+
+    // The VMM's cgroup has no swap past its ceiling (read beside the VM).
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    let handle = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+    let scope = cgroup_dir_of(handle.pid).expect("the VMM resolves to its cgroup");
+    let swap_max = scope.join("memory.swap.max");
+    if proxenos_sandbox::backend::host_has_cgroup_swap_accounting() {
+        assert_eq!(
+            std::fs::read_to_string(&swap_max).unwrap().trim(),
+            "0",
+            "the VMM's guest RAM must not reach host swap ({})",
+            scope.display()
+        );
+    } else {
+        // No per-cgroup swap accounting on this host: no cgroup has the file,
+        // proxd sets no swap ceiling, and the VMM's ceiling caps RAM only.
+        assert!(
+            !swap_max.exists(),
+            "a host the probe calls swap-accounting-free still has {}",
+            swap_max.display()
+        );
+        eprintln!(
+            "the host has no per-cgroup swap accounting: {} is absent, as expected",
+            swap_max.display()
+        );
+    }
+
+    // future/0192.
+    let spawn = exec_sh(
+        &fx,
+        sandbox.id,
+        "sleep 1 </dev/null >/dev/null 2>&1 & echo $!",
+    )
+    .await;
+    let orphan = out(&spawn).trim().to_string();
+    assert!(
+        orphan.parse::<u32>().is_ok(),
+        "the orphan's pid: {orphan:?}"
+    );
+    let probe = exec_sh(
+        &fx,
+        sandbox.id,
+        &format!(
+            "sleep 4; if [ -e /proc/{orphan} ]; then echo \"PRESENT $(cut -d' ' -f3 /proc/{orphan}/stat)\"; else echo GONE; fi"
+        ),
+    )
+    .await;
+    assert_eq!(
+        out(&probe).trim(),
+        "GONE",
+        "orphan {orphan} must be reaped by PID 1 (a zombie keeps /proc/<pid> in state Z)"
+    );
+
+    // future/0182: every set of PID 1 and of an exec is empty.
+    let caps = exec_sh(
+        &fx,
+        sandbox.id,
+        "grep -E '^Cap(Inh|Prm|Eff|Bnd|Amb):' /proc/1/status /proc/self/status",
+    )
+    .await;
+    let caps_out = out(&caps);
+    assert_eq!(
+        caps_out.lines().count(),
+        10,
+        "five sets for two processes: {caps_out:?}"
+    );
+    for line in caps_out.lines() {
+        assert!(
+            line.ends_with("\t0000000000000000"),
+            "a capability survived the FC drop: {line:?} (all: {caps_out:?})"
+        );
+    }
+
+    // future/0195: the cgroup exists with the spec's limit, this exec is in it.
+    let cg = exec_sh(
+        &fx,
+        sandbox.id,
+        "cat /sys/fs/cgroup/proxenos-exec/pids.max; cat /proc/self/cgroup",
+    )
+    .await;
+    assert!(
+        out(&cg).starts_with(&format!("{PIDS_MAX}\n")) && out(&cg).contains("0::/proxenos-exec"),
+        "want pids.max = {PIDS_MAX} and the exec in /proxenos-exec: {:?}; stderr {}",
+        out(&cg),
+        err(&cg)
+    );
+    // The memory ceiling rides the same cgroup: guest RAM less the reserve
+    // the kernel and PID 1 keep (256 MiB, or an eighth under 2 GiB); the
+    // kernel keeps memory.max in whole pages.
+    let mem = exec_sh(
+        &fx,
+        sandbox.id,
+        "read m < /sys/fs/cgroup/proxenos-exec/memory.max; \
+         t=$(sed -n 's/^MemTotal: *\\([0-9]*\\) kB$/\\1/p' /proc/meminfo); \
+         r=268435456; [ $(( t * 128 )) -lt $r ] && r=$(( t * 128 )); \
+             echo \"$m $(( (t * 1024 - r) / 4096 * 4096 ))\"",
+    )
+    .await;
+    let mem_out = out(&mem).trim().to_string();
+    let mut pair = mem_out.split_whitespace();
+    assert!(
+        matches!((pair.next(), pair.next()), (Some(a), Some(b)) if a == b),
+        "want memory.max = MemTotal - reserve, got {mem_out:?}; stderr {}",
+        err(&mem)
+    );
+    // Enforced, not advisory, on this tier: a capless, landlocked exec can
+    // neither raise the limit nor move itself out of the cgroup.
+    let lift = exec_sh(
+        &fx,
+        sandbox.id,
+        "echo 99999 > /sys/fs/cgroup/proxenos-exec/pids.max 2>/dev/null; echo raise=$?; \
+         echo $$ > /sys/fs/cgroup/cgroup.procs 2>/dev/null; echo leave=$?; \
+         cat /sys/fs/cgroup/proxenos-exec/pids.max",
+    )
+    .await;
+    let lift_out = out(&lift);
+    assert!(
+        !lift_out.contains("raise=0\n")
+            && !lift_out.contains("leave=0\n")
+            && lift_out.trim_end().ends_with(&PIDS_MAX.to_string()),
+        "an exec must not lift its own limits: {lift_out:?}"
+    );
+    let bomb = exec_sh(
+        &fx,
+        sandbox.id,
+        "i=0; while [ $i -lt 200 ]; do i=$((i+1)); sleep 60 </dev/null >/dev/null 2>&1 & done",
+    )
+    .await;
+    assert!(
+        bomb.exit_code != Some(0) && err(&bomb).contains("fork"),
+        "a fork past pids.max must fail; exit {:?} stderr {:?}",
+        bomb.exit_code,
+        err(&bomb)
+    );
+    // No shell: the probe itself forks nothing.
+    let held = exec_full(
+        &fx,
+        sandbox.id,
+        &[
+            "/bin/cat",
+            "/sys/fs/cgroup/proxenos-exec/pids.events",
+            "/sys/fs/cgroup/proxenos-exec/pids.current",
+        ],
+        vec![],
+    )
+    .await;
+    eprintln!("FC-LIVE guest init: while held: {:?}", out(&held));
+    assert_eq!(
+        held.exit_code,
+        Some(0),
+        "an exec must start while the limit is held"
+    );
+    let refusals: u64 = out(&held)
+        .lines()
+        .find_map(|l| l.strip_prefix("max "))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(0);
+    assert!(
+        refusals > 0,
+        "pids.events must count the refused forks: {:?}",
+        out(&held)
+    );
+
+    let kill = exec_sh(&fx, sandbox.id, "kill -9 -1").await;
+    assert_eq!(kill.exit_code, Some(0), "kill -9 -1: {}", err(&kill));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut current = String::new();
+    while tokio::time::Instant::now() < deadline {
+        let r = exec_full(
+            &fx,
+            sandbox.id,
+            &["/bin/cat", "/sys/fs/cgroup/proxenos-exec/pids.current"],
+            vec![],
+        )
+        .await;
+        current = out(&r).trim().to_string();
+        if current == "1" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(
+        current, "1",
+        "the killed tree must be reaped and its slots released"
+    );
+    let after = exec_sh(
+        &fx,
+        sandbox.id,
+        "for i in 1 2 3 4 5 6 7 8; do sleep 0 & done; wait; echo forked-ok",
+    )
+    .await;
+    assert_eq!(out(&after).trim(), "forked-ok", "stderr {}", err(&after));
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+}
+
+/// future/0195: a recipe without `pids_max` still gets the exec cgroup's
+/// memory ceiling (a runaway cannot freeze the guest), with no task limit.
+/// Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_guest_without_pids_max_still_caps_exec_memory() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    let mut spec = live_vm_spec();
+    spec.limits.pids_max = None;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+    let r = exec_sh(
+        &fx,
+        sandbox.id,
+        "p=none; [ -e /sys/fs/cgroup/proxenos-exec/pids.max ] && read p < /sys/fs/cgroup/proxenos-exec/pids.max; \
+         read m < /sys/fs/cgroup/proxenos-exec/memory.max; \
+         t=$(sed -n 's/^MemTotal: *\\([0-9]*\\) kB$/\\1/p' /proc/meminfo); \
+         r=268435456; [ $(( t * 128 )) -lt $r ] && r=$(( t * 128 )); \
+         echo \"$p $m $(( (t * 1024 - r) / 4096 * 4096 ))\"; grep -c proxenos-exec /proc/self/cgroup",
+    )
+    .await;
+    let o = out(&r);
+    let mut lines = o.lines();
+    let first: Vec<&str> = lines.next().unwrap_or("").split_whitespace().collect();
+    assert!(
+        first.len() == 3
+            && (first[0] == "none" || first[0] == "max")
+            && first[1] == first[2]
+            && lines.next() == Some("1"),
+        "want no task limit, memory.max = MemTotal - reserve, the exec in the cgroup; got {o:?} \
+         stderr {}",
+        err(&r)
+    );
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
+}
