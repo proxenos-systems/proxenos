@@ -126,17 +126,18 @@
     return lines;
   }
 
-  /** Scroll to a record's card, revealing it first if the seat filter or the
-   * card paging hides it. */
+  /** Scroll to a record: its card when the paging has mounted it, else its
+   * row in the records table, which lists every record. Never mounts more
+   * cards — one click must not bypass the paging bound below. The seat
+   * filter is cleared first when it hides the record (a visible control). */
   async function viewRecord(grantId: string) {
     if (thisSeatOnly && !visibleRecords.some((r) => r.grant_id === grantId)) {
       thisSeatOnly = false;
       await tick();
     }
-    const at = bindingRecords.findIndex((r) => r.grant_id === grantId);
-    if (at >= cardLimit) cardLimit = at + 1;
-    await tick();
-    document.getElementById(`${uid}-card-${grantId}`)?.scrollIntoView({ block: "start" });
+    const card = document.getElementById(`${uid}-card-${grantId}`);
+    const row = document.getElementById(`${uid}-row-${grantId}`);
+    (card ?? row)?.scrollIntoView({ block: "start" });
   }
 
   /** Cards mount a page at a time, and the reveal is INCREMENTAL.
@@ -558,7 +559,6 @@
       {#each keys as k (k.fingerprint)}
         <tbody>
           {#each k.records as { record: r, binding: b }, i (r.grant_id)}
-            {@const cell = r.human_in_loop ? hilCell(frame.posture) : null}
             <tr>
               {#if i === 0}
                 <td class="key-cell" rowspan={k.records.length}>
@@ -582,11 +582,7 @@
               </td>
               <td>
                 {#if r.human_in_loop}
-                  <span class="hil-mark">
-                    <span class="badge hil">human in the loop</span>
-                    {#if cell}<span class="badge {cell.tone}">{cell.word}</span>{/if}
-                    <Info text={cell?.info ? `${cell.info} ${HIL_INVENTORY_NOTE}` : HIL_INVENTORY_NOTE} />
-                  </span>
+                  {@render hilBadge()}
                 {:else}
                   Standing: no ask
                 {/if}
@@ -736,7 +732,7 @@
         </thead>
         <tbody>
           {#each visibleRecords as r (r.grant_id)}
-            <tr>
+            <tr id="{uid}-row-{r.grant_id}">
               <td>
                 <!-- Whole, never shortened: two ids sharing an 8-char prefix
                      rendered identically on the real fleet (M2.4 finding 10). -->

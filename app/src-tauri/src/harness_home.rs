@@ -96,14 +96,19 @@ fn is_windows_device_name(name: &str) -> bool {
 /// `0005_harness_recipes.sql`) or a retained folder on disk. Checked
 /// case-insensitively on EVERY platform (a case-insensitive filesystem would
 /// otherwise hand one recipe another's login state). Exact-name reuse is
-/// intentional and never a collision. The rule's charset is ASCII, so ASCII
-/// case folding is the whole fold.
+/// intentional and never a collision. The launching name is ASCII, but a
+/// registered name (the daemon checks only non-empty) or a kept folder need
+/// not be: U+212A KELVIN SIGN decomposes to `K`, and APFS answers `key` for a
+/// folder named `\u{212A}ey` (measured on this repo's macOS dev seat,
+/// 2026-10-13). So the fold is the full Unicode lowercase, under which U+212A
+/// is `k`, never ASCII-only folding.
 pub(crate) fn case_collision<'a>(
     name: &str,
     registered: impl IntoIterator<Item = &'a str>,
     retained: impl IntoIterator<Item = &'a str>,
 ) -> Option<String> {
-    let twin = |other: &str| other != name && other.eq_ignore_ascii_case(name);
+    let folded = name.to_lowercase();
+    let twin = |other: &str| other != name && other.to_lowercase() == folded;
     if let Some(other) = registered.into_iter().find(|o| twin(o)) {
         return Some(format!(
             "A recipe named {other} already owns this harness folder on a filesystem that ignores case. Rename one of them, or launch from the CLI with an explicit harness path."
@@ -367,6 +372,16 @@ mod tests {
         assert!(
             case_collision("hermes", [], ["HERMES"]).is_some(),
             "retained twin"
+        );
+        // U+212A KELVIN SIGN: a non-ASCII spelling the filesystem can fold
+        // onto an ASCII name (pre-check round 1).
+        assert!(
+            case_collision("key", [], ["\u{212A}ey"]).is_some(),
+            "kelvin, retained"
+        );
+        assert!(
+            case_collision("Key", ["\u{212A}EY"], []).is_some(),
+            "kelvin, registered"
         );
         assert_eq!(
             case_collision("hermes", ["hermes", "pi"], ["hermes", "pi"]),

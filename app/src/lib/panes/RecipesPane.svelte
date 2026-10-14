@@ -189,22 +189,28 @@
       .filter((e) => !e.job || e.job.state === "running"),
   );
 
-  async function load() {
+  /** Re-read the list; `true` when the recipes now on screen came from the
+   * session `listSession` names. A failed read leaves the previous list AND
+   * its session, so nothing older is ever written against a newer session. */
+  async function load(): Promise<boolean> {
     error = null;
-    listSession = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
+    const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
     try {
       [recipes, sandboxes, launches] = await Promise.all([
         recipesList(),
         sandboxesList(false),
         recipeLaunchesRecent(),
       ]);
+      listSession = session;
       // The credential dropdown is editor-only; a failure there should
       // not blank the pane.
       credentials = await credentialsList().catch(() => []);
       // Egress groups are a reading aid: a failure leaves the column empty.
       if (groups.length === 0) groups = await egressGroups().catch(() => []);
+      return true;
     } catch (e) {
       error = describeError(e);
+      return false;
     }
   }
 
@@ -344,6 +350,14 @@
     if (!editing) return;
     const typed = (event.currentTarget as HTMLInputElement).value.trim();
     editing.agent_forward_target = typed === "" ? null : typed;
+    // `prompt` beside a forward target is refused at save
+    // (`agent_approval prompt is refused beside agent_forward_target`), and
+    // the Signing approval control disables itself here, so leaving `prompt`
+    // would strand the draft behind a control the operator cannot reach —
+    // the same reset `onBrokeringChange` makes.
+    if (editing.agent_forward_target !== null && editing.agent_approval === "prompt") {
+      editing.agent_approval = "deny";
+    }
   }
 
   function openEditor(r: RecipeView | null) {
@@ -362,7 +376,9 @@
     setupText = editing.setup_command?.join(" ") ?? "";
     dialogError = null;
     adoptSession();
-    editorEl?.showModal();
+    // Reload re-opens over the open dialog; showModal on an open modal throws
+    // on older WebKit.
+    if (!editorEl?.open) editorEl?.showModal();
   }
 
   /** Take the CURRENT session as the editor's and ask the core whether it
@@ -392,7 +408,12 @@
     }
     const id = editing.id;
     const name = editing.name;
-    await load();
+    // A failed re-read leaves the OLD session's list on screen: adopting the
+    // new session over it would bless exactly the stale snapshot this guards.
+    if (!(await load()) || listSession !== daemon.status.session_id) {
+      dialogError = "This recipe could not be re-read from the connected daemon. Try Reload again.";
+      return;
+    }
     const fresh =
       recipes.find((r) => r.id === id) ??
       recipes.find((r) => r.name === name && r.enabled);
@@ -461,12 +482,13 @@
     error = null;
     try {
       await recipeRemove(r.id);
+      await load();
       // Retention per the data inventory: removal through the app forgets
-      // the remembered workspace. The harness home itself is kept.
+      // the remembered workspace. The harness home itself is kept. After the
+      // re-read, whose `error = null` would otherwise wipe this line.
       await prefsSetWorkspace(r.name, null).catch((e) => {
         error = `the remembered workspace was not cleared: ${describeError(e)}`;
       });
-      await load();
     } catch (e) {
       error = describeError(e);
     }
@@ -890,10 +912,18 @@
   }
 
   /** The port box: comma-separated ports; an empty box means the scheme
-   * default (22), which the daemon expands. A non-number is left for the
-   * core's validation to name at save. */
-  function setPorts(d: AllowedDestinationView, text: string) {
-    const parts = text.split(",").map((p) => p.trim()).filter(Boolean);
+   * default (22), which the daemon expands. A part that is not a whole
+   * number is refused here and the box reverts: `NaN` would cross the IPC
+   * as `null`, which the core's `u32` cannot even deserialize, so neither
+   * the save nor the live group read could name it. The core still
+   * range-checks what passes. */
+  function setPorts(d: AllowedDestinationView, input: HTMLInputElement) {
+    const parts = input.value.split(",").map((p) => p.trim()).filter(Boolean);
+    if (!parts.every((p) => /^\d{1,5}$/.test(p))) {
+      dialogError = `Ports are whole numbers separated by commas: ${input.value}`;
+      input.value = d.ports.join(",");
+      return;
+    }
     d.ports = parts.map((p) => Number(p));
   }
 
@@ -1570,7 +1600,7 @@
             value={d.ports.join(",")}
             placeholder="22"
             aria-label="SSH port"
-            onchange={(e) => setPorts(d, e.currentTarget.value)}
+            onchange={(e) => setPorts(d, e.currentTarget)}
           />
           {@render wildcardBadge(i, notesFresh ? (editNotes[i] ?? null) : null)}
           <button

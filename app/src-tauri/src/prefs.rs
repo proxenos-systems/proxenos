@@ -75,9 +75,16 @@ pub(crate) fn store(dir: &Path, prefs: &Prefs) -> Result<(), String> {
 }
 
 /// Move an unreadable file aside (never deleting it, nor an earlier
-/// set-aside copy) and start an empty one. Returns the set-aside path.
+/// set-aside copy) and start an empty one. Returns the set-aside path. A
+/// file that reads is left alone: the Fleet and Sandboxes panes each offer
+/// Start fresh from their own earlier read, and a click on a stale offer
+/// (the other pane already started fresh and new labels were saved) must
+/// not set the good file aside.
 pub(crate) fn start_fresh(dir: &Path) -> Result<Option<PathBuf>, String> {
     let path = dir.join(FILE);
+    if matches!(load(dir), Loaded::Ok(_)) {
+        return Ok(None);
+    }
     let aside = if path.exists() {
         let mut aside = dir.join(ASIDE);
         let mut n = 1;
@@ -268,6 +275,15 @@ mod tests {
         assert_eq!(aside2, dir.path().join(format!("{ASIDE}.1")));
         assert_eq!(std::fs::read(dir.path().join(ASIDE)).unwrap(), b"first");
         assert!(matches!(load(dir.path()), Loaded::Ok(p) if p == Prefs::default()));
+    }
+
+    #[test]
+    fn start_fresh_leaves_a_readable_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        update(dir.path(), |p| p.show_uuids = true).unwrap();
+        assert_eq!(start_fresh(dir.path()).unwrap(), None);
+        assert!(!dir.path().join(ASIDE).exists());
+        assert!(matches!(load(dir.path()), Loaded::Ok(p) if p.show_uuids));
     }
 
     #[test]

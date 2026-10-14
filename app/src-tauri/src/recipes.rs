@@ -535,16 +535,17 @@ fn guard_write(
         return Err(bad(STALE_SESSION_LINE));
     }
     write_guard(app_version, Some(session.daemon_version())).map_err(|r| {
+        let daemon = session.daemon_version();
+        let daemon = if daemon.trim().is_empty() {
+            "unknown"
+        } else {
+            daemon
+        };
         bad(format!(
-            "App {app_version} · daemon {}. {}",
-            nonempty_or(session.daemon_version(), "unknown"),
+            "App {app_version} · daemon {daemon}. {}",
             refusal_line(r)
         ))
     })
-}
-
-fn nonempty_or<'a>(s: &'a str, fallback: &'a str) -> &'a str {
-    if s.trim().is_empty() { fallback } else { s }
 }
 
 /// Create or replace on a guarded session (see [`recipe_save`]).
