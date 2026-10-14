@@ -3794,7 +3794,10 @@ async fn recipe_remove(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
         frame,
         "RemoveRecipe",
         proto::server_frame::Body::RemoveRecipe,
-        _r => Ok(json!({ "ok": true }))
+        _r => Ok(json!({
+            "ok": true,
+            "note": "the recipe's harness folder, if it has one, is kept; a recipe with the same name reuses it"
+        }))
     )
 }
 
