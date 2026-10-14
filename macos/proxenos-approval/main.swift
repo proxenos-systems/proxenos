@@ -65,17 +65,22 @@ let maxEnrollmentBytes = 16 * 1024
 /// decode cap (`proxenos_piv_attestation::MAX_ATTESTATION_DER_BYTES`).
 let maxAttestationBytes = 16 * 1024
 /// A CryptoTokenKit 6982 sooner than this after the signing call BEGAN is not
-/// a touch expiry. The touch window opens only once the PIN dialog closes and
-/// lasts 14.46–14.49 s (7.0 G2; G9 b: the dialog closed at 6.6 s, the 6982
-/// came at 21.06 s), so a real expiry arrives at least ~14.46 s after the call
-/// began, whatever the PIN entry took, and this floor never misreads one. It
-/// catches an immediate 6982 whenever the PIN took under 14 s (measured
-/// 4.9–10.8 s for a correct entry, M7.0's g2 records). Linux's floor
-/// (`proxenos-factor`'s `TOUCH_WINDOW_FLOOR`, 7 s, gortyn/7.2a) times the
-/// GENERAL AUTHENTICATE alone, after the PIN; CryptoTokenKit shows the helper
-/// no such moment, so the Mac counts from the call and takes the window's own
-/// length as its floor.
-let touchWindowFloor: Duration = .seconds(14)
+/// a touch expiry. The touch window opens only once the PIN dialog closes, so
+/// a real expiry arrives no sooner than the window's length after the call
+/// began, however fast the PIN was typed. Measured windows: 14.35 s on the
+/// keyring key 31781758 (firmware 5.7.1, one CryptoTokenKit reading,
+/// 2026-10-14); 14.45 s on 39070350 (5.8.0, CryptoTokenKit, 7.0 G9 b) and
+/// 14.46–14.49 s there over PC/SC (7.0 G2). 12 s leaves ~2.35 s below the
+/// shortest; ASSUMED, unmeasured: that no supported key or firmware (enroll
+/// admits 5.3 and later) has a window shorter than 12 s — such a key's real
+/// expiry would answer `helper_unavailable` at once, with no "no touch"
+/// banner, spent either way. The floor catches an immediate 6982 whenever the
+/// PIN took under 12 s (measured 4.9–10.8 s for a correct entry, M7.0's g2
+/// records and G9; 4.9 s on 31781758). Linux's floor (`proxenos-factor`'s
+/// `TOUCH_WINDOW_FLOOR`, 7 s, gortyn/7.2a) times the GENERAL AUTHENTICATE
+/// alone, after the PIN; CryptoTokenKit shows the helper no such moment, so
+/// the Mac counts from the call. Operator ruling 2026-10-14: 12 s.
+let touchWindowFloor: Duration = .seconds(12)
 /// The banner's second line, under the sheet: Apple's PIN dialog never says
 /// the key must be touched after the PIN.
 let touchCue = "Enter the PIN, then touch the YubiKey when it blinks."

@@ -143,7 +143,7 @@ touch), and the DER signature as low-S r‖s through the shim.
 |---|---|
 | `declined` | Cancel at the PIN dialog (LocalAuthentication −2) |
 | `failed pin_blocked` | the PIN blocked inside the call (CryptoTokenKit −5) |
-| a "no touch" banner, then no answer; proxd's deadline ends the ask | the touch window ended inside the call (CryptoTokenKit −3 whose text carries the status word 6982, at least 14 s after the call began — the touch window's measured length, so a real expiry is never misread; any other −3 is `helper_unavailable`) |
+| a "no touch" banner, then no answer; proxd's deadline ends the ask | the touch window ended inside the call (CryptoTokenKit −3 whose text carries the status word 6982, at least 12 s after the call began — below every measured touch window, 14.35–14.49 s on two keys, so a real expiry on those keys is never misread; an unmeasured key with a window under 12 s would answer `helper_unavailable`; any other −3 is `helper_unavailable`) |
 | `failed session_locked` | the screen is locked (before), or −25308 (after) |
 | `failed helper_unavailable` | anything no row names |
 
