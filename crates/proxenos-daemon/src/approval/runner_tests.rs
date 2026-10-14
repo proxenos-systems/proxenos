@@ -465,9 +465,9 @@ fn the_helper_is_beside_the_resolved_executable() {
 }
 
 /// gortyn/7.1 (P7-3): the STAGED map, on every platform from any lane.
-/// Touch ID's helper on macOS only; `yubikey_piv` on NO platform until its
-/// helper can read format 2 — 7.2a flips Linux and 7.2b flips macOS, each
-/// changing this table on purpose.
+/// Touch ID's helper on macOS only; `yubikey_piv` on a platform only once its
+/// helper there reads format 2 — Linux's `proxenos-factor` since 7.2a; 7.2b
+/// flips macOS, each changing this table on purpose.
 #[test]
 fn the_helper_map_is_staged_by_kind() {
     for platform in Platform::ALL {
@@ -478,7 +478,7 @@ fn the_helper_map_is_staged_by_kind() {
         );
         assert_eq!(
             helper_file_name_on(FactorKind::YubikeyPiv, platform),
-            None,
+            (platform == Platform::Linux).then_some("proxenos-factor"),
             "{platform:?}"
         );
     }
@@ -490,28 +490,39 @@ fn the_helper_map_is_staged_by_kind() {
     }
 
     let helpers = helpers_beside(Path::new("/h/builds/0123abc/proxd"));
-    assert_eq!(helpers.for_kind(FactorKind::YubikeyPiv), None);
+    assert_eq!(
+        helpers.for_kind(FactorKind::YubikeyPiv),
+        (Platform::CURRENT == Platform::Linux)
+            .then_some(Path::new("/h/builds/0123abc/proxenos-factor"))
+    );
     assert_eq!(
         helpers.for_kind(FactorKind::MacosSecureEnclave),
         cfg!(target_os = "macos").then_some(Path::new("/h/builds/0123abc/proxenos-approval"))
     );
-    assert_eq!(helpers.is_empty(), !cfg!(target_os = "macos"));
+    assert_eq!(helpers.is_empty(), Platform::CURRENT == Platform::Windows);
 }
 
-/// Off macOS no helper resolves; on macOS the Touch ID kind's is beside this
-/// test binary's resolved path (absent there, which is `helper_unavailable`
-/// at an ask — never a PATH lookup, and never a silent "no factor").
+/// Each platform's helpers resolve beside this test binary's resolved path:
+/// on macOS the Touch ID kind's, on Linux the YubiKey kind's (gortyn/7.2a) —
+/// absent there, which is `helper_unavailable` at an ask, never a PATH
+/// lookup and never a silent "no factor".
 #[test]
-fn resolve_helpers_is_empty_off_macos() {
+fn resolve_helpers_names_this_platforms_helpers_beside_the_executable() {
     let resolved = resolve_helpers();
-    assert_eq!(resolved.for_kind(FactorKind::YubikeyPiv), None);
-    if cfg!(target_os = "macos") {
-        let path = resolved
-            .for_kind(FactorKind::MacosSecureEnclave)
-            .expect("macOS resolves the Touch ID helper");
-        assert!(path.is_absolute());
-        assert_eq!(path.file_name().unwrap(), HELPER_FILE_NAME);
-    } else {
-        assert!(resolved.is_empty());
+    let expected: &[(FactorKind, &str)] = match Platform::CURRENT {
+        Platform::Macos => &[(FactorKind::MacosSecureEnclave, HELPER_FILE_NAME)],
+        Platform::Linux => &[(FactorKind::YubikeyPiv, LINUX_FACTOR_HELPER_FILE_NAME)],
+        Platform::Windows => &[],
+    };
+    for kind in FACTOR_KINDS {
+        let name = expected.iter().find(|(k, _)| k == kind).map(|(_, n)| *n);
+        match (resolved.for_kind(*kind), name) {
+            (Some(path), Some(name)) => {
+                assert!(path.is_absolute(), "{kind:?}");
+                assert_eq!(path.file_name().unwrap(), name, "{kind:?}");
+            }
+            (None, None) => {}
+            (path, name) => panic!("{kind:?}: resolved {path:?}, expected {name:?}"),
+        }
     }
 }

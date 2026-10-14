@@ -1,0 +1,38 @@
+[package]
+name = "proxenos-factor"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The Linux YubiKey PIV approval helper (gortyn/phase-7, P7-6): proxd spawns
+# `proxenos-factor sign <factor_file>` beside itself and speaks
+# `proxenos-approval/1` with it (`proxenos-daemon/src/approval/runner.rs`).
+# A binary only; its logic compiles and tests on every target, its PC/SC
+# transport and real entry point on Linux alone.
+[[bin]]
+name = "proxenos-factor"
+path = "src/main.rs"
+
+[dependencies]
+# Decision 18's one attestation decode (used by `enroll` only). No
+# `proxenos-grants`: the helper links no grant plane (Q17).
+proxenos-piv-attestation.workspace = true
+zeroize.workspace = true
+sha2.workspace = true
+p256.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+pcsc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true
