@@ -5,7 +5,7 @@
 // ux.md "E implementation contract"; runes module, the house "no stores"
 // rule). The Fleet pane unmounts on navigation, so the draft, the last
 // observations and an in-flight restart live here, and the shell's Fleet
-// nav dot reads them from any pane.
+// nav dot and the close prompt read them from any pane.
 //
 // Three values per connected config path: the draft D (`relays.draft`,
 // RAM only, never written until Save), the saved selection S (the config
@@ -14,9 +14,12 @@
 // keeps the last value for comparison but marks it unavailable, and no
 // write or Undo that needs it as a baseline runs on it.
 
+import { listen } from "@tauri-apps/api/event";
 import { untrack } from "svelte";
 import { connect, daemon } from "./daemon.svelte";
 import {
+  closeGuardRelease,
+  closeGuardSet,
   fleetSelectionSet,
   fleetSelectionStatus,
   fleetStatus,
@@ -42,6 +45,10 @@ import {
   type Selection,
 } from "./relayModel";
 import { ui } from "./ui.svelte";
+
+// Keep in lockstep with CLOSE_REQUESTED_EVENT in
+// app/src-tauri/src/close_guard.rs.
+const CLOSE_REQUESTED_EVENT = "relay-close-requested";
 
 /** A draft, scoped to the session and config file it was made against:
  * after a connection change it is stale and cannot be saved until the
@@ -88,13 +95,16 @@ export const relays = $state({
   /** Whether the login service runs a daemon here (once per session). */
   launchAgent: null as LaunchAgentStatus | null,
   confirm: null as RelayConfirm | null,
+  /** The window's close was held for a draft (the close prompt shows). */
+  closePrompt: false,
+  closeError: null as string | null,
 });
 
 function errorText(e: unknown): string {
   return isAppError(e) ? e.message : String(e);
 }
 
-/** Everything the table, the review slot and the nav dot
+/** Everything the table, the review slot, the nav dot and the close guard
  * derive. Pure over `relays`; call it inside `$derived`. */
 export function relayView() {
   const status = relays.status;
@@ -457,11 +467,50 @@ export async function retry(kind: "restart" | "observe"): Promise<void> {
   }
 }
 
+// --- the close prompt -----------------------------------------------------
+
+/** Close-time Save: save-only; a conflict or failure keeps the app open. */
+export async function closeSave(): Promise<void> {
+  relays.closeError = null;
+  if (!relayView().canWrite) {
+    relays.closeError =
+      "This draft cannot be saved right now. Keep editing to review it, or discard it.";
+    return;
+  }
+  const ok = await saveOnly();
+  if (!ok) {
+    relays.closeError = relays.outcome?.text ?? "Saving failed.";
+    return;
+  }
+  await releaseClose();
+}
+
+export async function closeDiscard(): Promise<void> {
+  discard();
+  await releaseClose();
+}
+
+export function closeKeepEditing() {
+  relays.closePrompt = false;
+  relays.closeError = null;
+  ui.active = "Fleet";
+}
+
+async function releaseClose() {
+  relays.closePrompt = false;
+  try {
+    await closeGuardRelease();
+  } catch (e) {
+    relays.closeError = errorText(e);
+    relays.closePrompt = true;
+  }
+}
+
 let started = false;
 
 /** Install the shell-wide pieces once: a fresh read at every new session
- * (so the nav dot reflects S against R without visiting Fleet) and the
- * nav dot itself. */
+ * (so the nav dot reflects S against R without visiting Fleet), the nav
+ * dot itself, the close guard's armed flag and its event. */
 export function initRelays(): void {
   if (started) return;
   started = true;
@@ -478,5 +527,15 @@ export function initRelays(): void {
       if (reminder) ui.reminders.Fleet = reminder;
       else delete ui.reminders.Fleet;
     });
+    $effect(() => {
+      const armed = relays.draft != null;
+      void closeGuardSet(armed).catch((e) =>
+        console.error("could not arm the relay close guard:", e),
+      );
+    });
   });
+  void listen(CLOSE_REQUESTED_EVENT, () => {
+    relays.closeError = null;
+    relays.closePrompt = true;
+  }).catch((e) => console.error(`could not listen for ${CLOSE_REQUESTED_EVENT}:`, e));
 }

@@ -24,6 +24,8 @@ mod audit;
 #[cfg(feature = "desktop")]
 mod ceremony;
 #[cfg(feature = "desktop")]
+mod close_guard;
+#[cfg(feature = "desktop")]
 mod config_write;
 #[cfg(feature = "desktop")]
 mod credentials;
@@ -115,6 +117,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(daemon::DaemonState::default())
         .manage(attach::AttachRegistry::default())
+        .manage(close_guard::CloseGuard::default())
         .setup(|app| {
             use tauri::Manager;
             // The session slot tells the frontend when it drops a session
@@ -123,6 +126,8 @@ pub fn run() {
                 .set_app_handle(app.handle().clone());
             Ok(())
         })
+        // The relay draft's close prompt (release-readiness T4 E).
+        .on_window_event(close_guard::on_window_event)
         .invoke_handler(tauri::generate_handler![
             daemon::daemon_connect,
             daemon::daemon_status,
@@ -188,6 +193,8 @@ pub fn run() {
             critic::stage_responses,
             critic::stage_git_context,
             critic::run_critic,
+            close_guard::close_guard_set,
+            close_guard::close_guard_release,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Proxenos app");

@@ -15,6 +15,8 @@ const ipc = vi.hoisted(() => ({
   launchAgentStatus: vi.fn(),
   proxdRestart: vi.fn(),
   sandboxesList: vi.fn(),
+  closeGuardSet: vi.fn(async () => {}),
+  closeGuardRelease: vi.fn(async () => {}),
 }));
 const daemonMock = vi.hoisted(() => ({
   daemon: { status: { connected: true, session_id: "s1" } as { connected: boolean; session_id: string | null } },
@@ -27,6 +29,7 @@ vi.mock("../src/lib/ipc", () => ({
     typeof e === "object" && e !== null && typeof (e as { code?: unknown }).code === "string",
 }));
 vi.mock("../src/lib/daemon.svelte", () => daemonMock);
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
 
 const R = await import("../src/lib/relays.svelte");
 const { relays, relayView } = R;
@@ -83,8 +86,11 @@ function reset() {
     outcome: null,
     launchAgent: { available: true, enabled: true, loaded: true, running: true } as never,
     confirm: null,
+    closePrompt: false,
+    closeError: null,
   });
   for (const f of Object.values(ipc)) f.mockReset();
+  ipc.closeGuardRelease.mockResolvedValue(undefined);
   ipc.launchAgentStatus.mockResolvedValue({ running: true });
   daemonMock.connect.mockReset();
 }
@@ -318,5 +324,41 @@ describe("Undo saved changes", () => {
     expect(v.savedPending).toBe(false);
     expect(v.restartOwed).toBe(true);
     expect(v.canUndoSaved).toBe(false);
+  });
+});
+
+describe("closing mid-draft", () => {
+  it("Save is save-only; a conflict keeps the app open", async () => {
+    R.toggle("beta", false);
+    relays.closePrompt = true;
+    ipc.fleetSelectionSet.mockRejectedValue({ code: "conflict", message: "changed" });
+    await R.closeSave();
+    expect(ipc.closeGuardRelease).not.toHaveBeenCalled();
+    expect(relays.closePrompt).toBe(true);
+    expect(relays.closeError).toBe("File changed — review the current selection before saving.");
+    expect(relays.draft).not.toBeNull();
+  });
+
+  it("Save releases the close once written, without a restart", async () => {
+    R.toggle("beta", false);
+    relays.closePrompt = true;
+    ipc.fleetSelectionSet.mockResolvedValue(saved(["fsn1"], "r2"));
+    await R.closeSave();
+    expect(ipc.proxdRestart).not.toHaveBeenCalled();
+    expect(ipc.closeGuardRelease).toHaveBeenCalledOnce();
+    expect(relays.closePrompt).toBe(false);
+  });
+
+  it("Discard drops the draft and closes; Keep editing goes to Fleet", async () => {
+    R.toggle("beta", false);
+    relays.closePrompt = true;
+    R.closeKeepEditing();
+    expect(relays.closePrompt).toBe(false);
+    expect(relays.draft).not.toBeNull();
+    relays.closePrompt = true;
+    await R.closeDiscard();
+    expect(relays.draft).toBeNull();
+    expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
+    expect(ipc.closeGuardRelease).toHaveBeenCalledOnce();
   });
 });

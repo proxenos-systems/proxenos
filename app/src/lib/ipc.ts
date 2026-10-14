@@ -664,3 +664,18 @@ export function describeError(e: unknown): string {
   }
   return String(e);
 }
+
+// --- the relay draft's close guard (release-readiness T4 E) ---------------
+
+/** Arm (`true`) or disarm the window-close hold: while armed, closing the
+ * main window is held and the frontend asked (event
+ * `relay-close-requested`) whether to save the relay draft. */
+export function closeGuardSet(armed: boolean): Promise<void> {
+  return invoke<void>("close_guard_set", { armed });
+}
+
+/** Disarm the hold and close the main window (the prompt's Save or
+ * Discard finished). */
+export function closeGuardRelease(): Promise<void> {
+  return invoke<void>("close_guard_release");
+}

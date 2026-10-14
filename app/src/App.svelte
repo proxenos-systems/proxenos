@@ -22,6 +22,7 @@
   import StatusPane from "./lib/panes/StatusPane.svelte";
   import TerminalPane from "./lib/panes/TerminalPane.svelte";
   import { NAV_GROUPS, ui, type PaneName } from "./lib/ui.svelte";
+  import RelayCloseDialog from "./lib/RelayCloseDialog.svelte";
   import { initRelays } from "./lib/relays.svelte";
 
   // Each nav entry's icon (D2). The Critic is dev-only and has none.
@@ -43,8 +44,8 @@
     void initJobEvents();
     void initAttachEvents();
     void initDaemonEvents();
-    // The relay workflow's shell-wide half: the Fleet nav dot
-    // (release-readiness T4 E).
+    // The relay workflow's shell-wide half: the Fleet nav dot and the
+    // close prompt for an unsaved draft (release-readiness T4 E).
     initRelays();
   });
 
@@ -157,6 +158,7 @@
     </div>
   </main>
 </div>
+<RelayCloseDialog />
 
 <style>
   .shell {
