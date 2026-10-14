@@ -1078,7 +1078,8 @@ pub struct SeatWordsView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct KeyBindingView {
-    /// `None` when a live key is missing or invalid: never half an identity.
+    /// `None` when a live key is missing or invalid, and always under
+    /// `Unavailable`: never half an identity.
     pub live_words: Option<String>,
     pub state: KeyBindingState,
 }
@@ -1091,8 +1092,13 @@ pub enum KeyBindingState {
     Matches,
     /// One or both live keys differ from the installed pair.
     RotationPending,
-    /// A live key, this seat's member row, or its keys are missing or
-    /// invalid: no match is claimed.
+    /// The live pair is valid but no installed member carries either live
+    /// key: a seat not added yet, or one whose both keys changed (tag 98
+    /// cannot tell them apart). Its words are what the phone compares before
+    /// approving the ceremony.
+    NotInInstalledSet,
+    /// A live key, or this seat's installed keys, are missing or invalid:
+    /// no match is claimed and no words are shown.
     Unavailable,
 }
 

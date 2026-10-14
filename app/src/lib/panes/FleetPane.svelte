@@ -408,7 +408,14 @@
           <CopyButton value={status.device_uuid} label="Copy UUID" name="this seat's device id" />
         {:else}
           <span class="mono">{shortId(status.endpoint_id)}</span>
-          <span class="muted not-mono">not yet in the installed set</span>
+          <!-- The daemon names this seat only by its live endpoint, so an
+               endpoint-only rotation also lands here: say what the key
+               binding below found, never contradict it. -->
+          <span class="muted not-mono">
+            {status.key_binding?.state === "rotation_pending"
+              ? "endpoint key changed; rotation not yet installed"
+              : "not yet in the installed set"}
+          </span>
         {/if}
       </dd>
       <!-- Always rendered (no-CLS). The eight words are over the LIVE key
@@ -426,6 +433,13 @@
         {:else if status.key_binding?.state === "rotation_pending"}
           <span class="badge rotation">rotation pending — not yet installed</span><Info
             text="One or both live keys differ from the installed binding. Compare the live binding on the phone before approving a ceremony; the badge clears only after the installed pair matches."
+          />
+        {:else if status.key_binding?.state === "not_in_installed_set"}
+          <!-- A state, not a fault: the neutral badge (operator rulings
+               2026-10-14; the wording covers both cases tag 98 cannot tell
+               apart). -->
+          <span class="badge">not in the installed set</span><Info
+            text="No installed member carries these live keys: this seat has not been added yet, or both of its keys changed. Compare these eight words with the phone before approving the ceremony."
           />
         {:else}
           <span class="muted">Key binding unavailable</span><Info

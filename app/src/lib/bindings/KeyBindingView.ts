@@ -8,6 +8,7 @@ import type { KeyBindingState } from "./KeyBindingState";
  */
 export type KeyBindingView = { 
 /**
- * `None` when a live key is missing or invalid: never half an identity.
+ * `None` when a live key is missing or invalid, and always under
+ * `Unavailable`: never half an identity.
  */
 live_words: string | null, state: KeyBindingState, };
