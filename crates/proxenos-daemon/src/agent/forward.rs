@@ -379,7 +379,9 @@ fn reply_frame(message: &[u8]) -> Option<Frame> {
 
 impl AgentDoors {
     /// gortyn/4.3's entry, byte-unchanged for its two callers: a sandbox's
-    /// forwarding mount is one ASKER of the driver below.
+    /// forwarding mount is one ASKER of the driver below. No Windows caller
+    /// (no Windows tier has a sandbox agent socket yet; see `AgentBroker`).
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) async fn serve_forward<S>(
         &self,
         scope: AgentScope,

@@ -24,13 +24,10 @@ mod approval;
 // backends take it from their deps at 3.3. gortyn/8.1 (P8-6): COMPILED on every
 // platform — the upstream client, the one capability site, the row writer and
 // the forwarding door's driver; only the Unix listeners and the per-sandbox
-// door's ask-driving half are gated inside it. Windows constructs nothing from
-// it yet (the HCS tier refuses the directive typed). gortyn/8.2's serve site
-// is its first caller there (the upstream dial, the row and coverage helpers),
-// but the doors, the broker and the forwarding driver stay unreachable until
-// 8.3's host pipe door, which removes this dead-code allowance (measured
-// 2026-10-14: removing it at 8.2 leaves ~30 dead items on the Windows lane).
-#[cfg_attr(windows, allow(dead_code))]
+// door's ask-driving half are gated inside it. On Windows gortyn/8.2's serve
+// site and gortyn/8.3's host pipe door construct it (the broker, the doors and
+// the forwarding driver); the HCS SANDBOX tier still has no agent door (it
+// refuses the directive typed — the successor phase's).
 mod agent;
 mod cli;
 mod config;
@@ -87,7 +84,7 @@ use proxenos_credentials::backend::{KeyringBackend, StorageBackend};
 use proxenos_credentials::{Broker, BrokerImpl, CredentialResolver};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
 #[cfg(windows)]
-use proxenos_ipc::{Listener, default_pipe_name};
+use proxenos_ipc::Listener;
 #[cfg(unix)]
 use proxenos_ipc::{Listener, default_socket_path};
 use proxenos_kernel::{Kernel, handle_connection};
@@ -169,8 +166,9 @@ async fn main() -> anyhow::Result<()> {
 
     // gortyn/4.4 P4-48: the same doctrine one key later, for the DIALING half.
     // `ssh_agent_forward_seat` names the seat this daemon's host-side agent door
-    // forwards to; it refuses here — before the store opens — on a platform
-    // without the door, on a non-canonical uuid, or without a [mesh] table.
+    // forwards to; it refuses here — before the store opens — on a
+    // non-canonical uuid or without a [mesh] table. Windows refused too until
+    // gortyn/8.3 (P8-19): its door is the daemon pipe's `-agent` twin.
     // Whether the seat is THIS seat cannot be judged yet: the local uuid exists
     // only after the boot snapshot installs inside `MeshSupervisor::start`, so
     // that check is the door's, not startup's.
@@ -182,11 +180,29 @@ async fn main() -> anyhow::Result<()> {
     // The daemon's listen path, computed ONCE, here: the host agent door is its
     // sibling, so the door's early refusal below and the listener's bind much
     // later must name the same path. On Windows the daemon listens on a named
-    // pipe — no uid, no on-disk socket path.
+    // pipe — no uid, no on-disk socket path — and the door is that pipe's
+    // `-agent` twin, from the same one name.
     #[cfg(unix)]
     let uid = rustix::process::getuid().as_raw();
     #[cfg(unix)]
     let socket_path = default_socket_path(uid);
+    #[cfg(windows)]
+    let pipe_name = proxenos_ipc::host_pipe_name().context("resolve the daemon's pipe name")?;
+    // gortyn/8.3 (P8-18, P8-19): the Windows door's early refusals, before the
+    // store opens — the Unix block's below, for a pipe. Its NAME derives from
+    // the pipe this daemon will serve; an upstream that names it refuses; and a
+    // twin another process already holds refuses here, not after reconcile
+    // (the listing opens no instance; the bind stays the authority).
+    #[cfg(windows)]
+    if launch.ssh_agent_forward_seat.is_some() {
+        let door = agent::host_door::door_pipe_beside(std::path::Path::new(&pipe_name))?;
+        config::refuse_upstream_if_door(
+            launch.ssh_agent_socket.as_deref(),
+            launch.ssh_agent_socket_source,
+            &door,
+        )?;
+        agent::host_door::classify_door_pipe(&door, proxenos_ipc::pipe_exists(&door))?;
+    }
     #[cfg(unix)]
     if launch.ssh_agent_forward_seat.is_some() {
         // A path over `sun_path` would otherwise surface at bind time as a bare
@@ -778,8 +794,8 @@ async fn main() -> anyhow::Result<()> {
     // gortyn/4.3: the forwarding door's view of the mesh, late-bound like
     // `kernel.ssh_dialer` — the doors are built here and the supervisor starts
     // far below. Until it lands (and forever, on a seat whose mesh never
-    // comes up) a forwarded request is refused `peer_unreachable`.
-    #[cfg(unix)]
+    // comes up) a forwarded request is refused `peer_unreachable`. Every
+    // platform since gortyn/8.3: the Windows host pipe door dials through it.
     let agent_forwarder = agent::forward::ForwarderSlot::default();
     // Every platform since gortyn/8.2: the serving handler (Windows too)
     // counts its detached row writers here, and the shutdown drain below
@@ -789,7 +805,9 @@ async fn main() -> anyhow::Result<()> {
     // concretely and then erased into the sink. `AgentDoors` gains no field for
     // it — the host door is an ASKER the caller supplies per connection, not a
     // second sink (P4-31: the three `AgentDoors` literals stay byte-unchanged).
-    #[cfg(unix)]
+    // Built on every platform since gortyn/8.3 (the Windows host pipe door);
+    // the sink it is erased into, and the broker's two approval fields, stay
+    // Unix-only with the per-sandbox local door they serve.
     let agent_doors = agent::forward::AgentDoors {
         broker: agent::AgentBroker {
             upstream: launch.ssh_agent_socket.clone(),
@@ -809,12 +827,14 @@ async fn main() -> anyhow::Result<()> {
             // factors, the effective timeout) and the sheet's sources: the
             // daemon's own records, and the operator's trust stores for a
             // destination's name (P6-24).
+            #[cfg(unix)]
             approvals: Arc::new(grants::signing::ask::Approvals::new(
                 &approval_settings,
                 approval_helper.clone(),
                 &state_dir,
                 rustix::process::geteuid().as_raw(),
             )),
+            #[cfg(unix)]
             sheets: Arc::new(approval::sheet::SheetSources::new(
                 proxenos_sandbox::SandboxStore::new(store.pool().clone()),
                 Arc::new(proxenos_recipes::SqliteRecipeRegistry::new(
@@ -830,8 +850,6 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(unix)]
     let agent_sink: Arc<dyn proxenos_sandbox::agent::AgentConnectionSink> =
         Arc::new(agent_doors.clone());
-    #[cfg(windows)]
-    let pipe_name = default_pipe_name();
 
     // Phase 4 / milestone 4.4a: native Linux sandbox backend.
     // Composed behind `Kernel::sandbox_registry` (4.7) for the 4.8
@@ -1346,8 +1364,9 @@ async fn main() -> anyhow::Result<()> {
     let _ = kernel.state_dir.set(n12_state_dir);
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
-    // named-pipe name is well-known (`default_pipe_name()`), so there is no
-    // on-disk discovery artifact — clients connect by name.
+    // named-pipe name is well-known (`proxenos_ipc::host_pipe_name()`, the fixed
+    // default outside a test build), so there is no on-disk discovery artifact
+    // — clients connect by name.
     #[cfg(unix)]
     let listener = {
         let discovery_path = state_dir.join("socket-path");
@@ -1748,8 +1767,9 @@ async fn main() -> anyhow::Result<()> {
         let _ = kernel.ssh_dialer.set(ssh_dialer);
         // gortyn/4.3: the forwarding door's dial seam — wired whenever mesh
         // is on, like the ssh one and for its reason: a dialer-only seat is
-        // legal, and `serve_agent` gates only the SERVING side.
-        #[cfg(all(unix, feature = "mesh"))]
+        // legal, and `serve_agent` gates only the SERVING side. Every
+        // platform since gortyn/8.3 (the Windows host pipe door).
+        #[cfg(feature = "mesh")]
         let _ = agent_forwarder.set(std::sync::Arc::new(
             agent::mesh_forward::MeshAgentForwarder::new(supervisor.agent_client()),
         ));
@@ -1906,6 +1926,43 @@ async fn main() -> anyhow::Result<()> {
         let stop = shutdown.clone();
         tasks.spawn(async move {
             agent::host_door::run_door_accept_loop(socket, handle, reader, stop).await;
+        });
+    }
+    // gortyn/8.3 (P8-17, P8-18): the Windows door — the SAME block for a pipe,
+    // in the same order and for the same reasons: the local-seat check first,
+    // then the bind, then the accept loop in `tasks`, all before "ready". The
+    // door is the twin of the pipe this daemon actually bound, bound by the
+    // host pipe's own call (owner + `LocalSystem` DACL); a name another
+    // process holds refuses startup at the bind, as the early listing would
+    // have. A pipe has no file to clean up: the name goes with the listener.
+    #[cfg(windows)]
+    if let Some(seat) = launch.ssh_agent_forward_seat.as_ref() {
+        config::refuse_forward_seat_if_local(seat, grant_plane.seat_device_uuid().as_deref())?;
+        let door_pipe = agent::host_door::door_pipe_beside(listener.socket_path())?;
+        let door_listener = agent::host_door::bind_door_pipe(&door_pipe)?;
+        let identity = agent::host_door::DoorPipeIdentity::this_process()?;
+        let door = std::sync::Arc::new(agent::host_door::HostDoor::new(seat.device_uuid.clone()));
+        let doors = agent_doors.clone();
+        let arm = door.clone();
+        let handle = agent::open_door(&shutdown, &agent_work, move |stream, stop| {
+            let doors = doors.clone();
+            let arm = arm.clone();
+            async move { doors.serve_host(&arm, stream, stop).await }
+        });
+        tracing::warn!(
+            target: "agent",
+            seat = %seat.device_uuid,
+            source = seat.source.describe(),
+            pipe = %door_pipe.display(),
+            "the host agent door is OPEN: every process of this account, in any \
+             session, can ask the named seat to sign, under the owner's \
+             capabilities, and its requests are indistinguishable from the \
+             operator's own"
+        );
+        let stop = shutdown.clone();
+        tasks.spawn(async move {
+            agent::host_door::run_door_pipe_accept_loop(door_listener, handle, identity, stop)
+                .await;
         });
     }
 

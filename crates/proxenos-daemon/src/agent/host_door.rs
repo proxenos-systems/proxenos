@@ -4,12 +4,15 @@
 //! The HOST-side forwarding door (gortyn/4.4): the seat's own
 //! agent socket — the IPC socket's sibling in the runtime directory
 //! (`proxenos_ipc::agent_door_socket_path`) — whose keys are another seat's.
+//! On Windows (gortyn/8.3) it is the daemon pipe's `-agent` twin
+//! (`proxenos_ipc::agent_door_pipe_name`); see the pipe section at the end.
 //!
 //! It lives BESIDE the IPC socket, never under the state dir, because its only
 //! admission gate is uid equality: an owner-authority listener must not be
 //! reachable more widely than the IPC listener is, and the state dir is a
 //! directory N12 lets an operator share with a sandbox (see `peer_verdict`,
-//! Unix-only like the bind).
+//! Unix-only like the socket's bind; the pipe twin's gate is
+//! `pipe_peer_verdict`).
 //!
 //! This module is
 //! the door's AUTHORITY — who may ask, and under which two capabilities. The
@@ -74,8 +77,8 @@
 //! sandbox door's is. It is ANOTHER door beside a seat's sandbox doors, which
 //! is `docs/future/0122`'s open item; 4.4 invents no coefficient.
 
-// The door's Unix bind and its peer reader are the only users (gortyn/8.1).
-#[cfg(unix)]
+// The door's binds (the Unix socket; since gortyn/8.3 the Windows pipe twin)
+// and the Unix peer reader are the users.
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::sync::Arc;
@@ -504,7 +507,6 @@ pub(crate) async fn bind_door_socket(path: &Path, daemon_uid: u32) -> anyhow::Re
 }
 
 /// This process's pid in the width the peer credential reports it.
-#[cfg(unix)]
 fn own_pid() -> i32 {
     i32::try_from(std::process::id()).unwrap_or(i32::MAX)
 }
@@ -990,7 +992,6 @@ pub(crate) async fn run_door_accept_loop(
 
 /// The repeated-refusal shape the tree's other accept loops use: the first at
 /// WARN, the rest at debug, so one misconfigured client cannot drown the log.
-#[cfg(unix)]
 fn once(latched: &mut bool, warn: impl FnOnce()) {
     if *latched {
         tracing::debug!(target: "agent", "host agent door refused another connection");
@@ -1009,4 +1010,224 @@ pub(crate) fn real_peer_uid(stream: &tokio::net::UnixStream) -> std::io::Result<
             pid: peer.pid,
         })
         .map_err(std::io::Error::other)
+}
+
+// ---- the pipe (gortyn/8.3, P8-17, P8-18) -----------------------------------------
+//
+// The Windows door is the daemon pipe's `-agent` twin. Everything about its
+// AUTHORITY is above and shared — `HostDoor`, the per-request pair, the one
+// driver. What differs is the listener: a pipe bound through
+// `Listener::bind_pipe` (the host pipe's own call, so the twin carries the
+// host pipe's owner + `LocalSystem` DACL), whose clients `proxenos_ipc`
+// attributes by PID and SID before this module sees them. A pipe has no file
+// to verify, chmod or unlink: the name lives while a server handle is open and
+// vanishes with the last one, so there is no stale twin to clear and no
+// identity-checked unlink — a crashed proxd leaves nothing behind.
+//
+// Session is NOT a boundary: pipe names are machine-global, so a process at
+// the owner's SID reaches the door from any session (measured at gortyn/8.0:
+// a session-0 SSH logon opened the session-1 seat's pipe). The DACL, and the
+// SID gate below, are the boundary.
+
+/// The door's pipe: the daemon pipe's `-agent` twin. The ONE derivation is
+/// `proxenos_ipc`'s; this only phrases the daemon's refusal for a pipe with no
+/// twin, which the daemon's own name never produces.
+#[cfg(windows)]
+pub(crate) fn door_pipe_beside(pipe: &Path) -> anyhow::Result<PathBuf> {
+    proxenos_ipc::agent_door_pipe_name(pipe).ok_or_else(|| {
+        anyhow::anyhow!(
+            "the daemon's pipe {} is not a local pipe name with room for an `-agent` \
+             twin, so the host agent door has no name to bind",
+            pipe.display()
+        )
+    })
+}
+
+/// The early look at the door pipe's NAME, before the store opens (P8-18) —
+/// [`classify_door_path`]'s Windows twin, and for its reason: at the bind
+/// alone a held name would refuse only after `reconcile_at_startup` had run,
+/// and under the seat task's restart loop that is a reconcile-and-die cycle
+/// whose message talks about a door.
+///
+/// A listed name REFUSES: a pipe lives only while a server handle is open, so
+/// a listed twin has a LIVE holder — a second proxd (perhaps another user's;
+/// the daemon's pipe name is not per-user, `proxenos_ipc::default_pipe_name`)
+/// or a process holding the name. A listing that FAILED does not refuse: the
+/// bind's first-instance claim is the authority and refuses a held name on its
+/// own ([`bind_door_pipe`]); this check only moves that refusal earlier. Pure
+/// over the listing's answer (`proxenos_ipc::pipe_exists`, which opens no
+/// instance), so its table runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn classify_door_pipe(door: &Path, listed: std::io::Result<bool>) -> anyhow::Result<()> {
+    match listed {
+        Ok(false) => Ok(()),
+        Ok(true) => anyhow::bail!(
+            "the host agent door's pipe {} is already held by another process — a \
+             second proxd (perhaps another user's: the daemon's pipe names are not \
+             per-user) or a process holding the name. Refusing to start rather than \
+             serving without the door, or leaving ssh pointed at someone else's pipe.",
+            door.display()
+        ),
+        Err(error) => {
+            tracing::warn!(
+                target: "agent",
+                pipe = %door.display(),
+                %error,
+                "could not list the pipe namespace to check the host agent door's name \
+                 early; the bind will still refuse a name another process holds"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// Bind the door's pipe (P8-18) through `Listener::bind_pipe` — the host
+/// pipe's OWN call, never `bind_pipe_scoped` with a string of this module's:
+/// the twin's DACL is the host pipe's (owner + `LocalSystem`, protected) by
+/// construction, which `windows_seam` reads back off a live twin. The first
+/// instance claims the name with `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a name
+/// another process holds fails HERE, and that REFUSES STARTUP like the Unix
+/// door's lost race (a seat never serves without its door).
+#[cfg(windows)]
+pub(crate) fn bind_door_pipe(door: &Path) -> anyhow::Result<proxenos_ipc::Listener> {
+    proxenos_ipc::Listener::bind_pipe(door.as_os_str()).map_err(|error| {
+        anyhow::anyhow!(
+            "could not bind the host agent door's pipe {}: {error}. Its first instance \
+             claims the name, so a name another process holds — a second proxd \
+             (perhaps another user's) or a process holding the name — fails here. \
+             Refusing to start rather than serving without the door.",
+            door.display()
+        )
+    })
+}
+
+/// Whether one accepted PIPE client may use the door — [`peer_verdict`]'s
+/// Windows twin (operator ruling 2026-10-14: "Yes, restrict it"): STRICT SID
+/// equality. The R39 DACL admits `LocalSystem` (so a future installer or
+/// supervisor can reach the IPC pipe), and this refuses it: the door forwards
+/// under the OWNER's capabilities, and a SYSTEM process is not that owner,
+/// however much else it could do on this box — defense in depth, as root's
+/// refusal is on Unix. An elevated process of the owner carries the owner's
+/// SID and is admitted; the platforms' identities differ, the rule does not.
+/// A client with no SID never gets here (`proxenos_ipc` drops it), and `None`
+/// would refuse anyway. Pure, so its table runs on every lane.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn pipe_peer_verdict(peer_sid: Option<&str>, daemon_sid: &str) -> bool {
+    peer_sid == Some(daemon_sid)
+}
+
+/// What the Windows door compares each client against: this daemon's SID and
+/// pid. Passed in, never read inside the loop, so a test can be a client of a
+/// FOREIGN account, or not be proxd, without running as either — the SID is
+/// the door's only admission control, and a boundary no test can cross is not
+/// proved.
+#[cfg(windows)]
+pub(crate) struct DoorPipeIdentity {
+    pub(crate) sid: String,
+    pub(crate) pid: i32,
+}
+
+#[cfg(windows)]
+impl DoorPipeIdentity {
+    /// This process: its token's user SID and its pid.
+    pub(crate) fn this_process() -> anyhow::Result<Self> {
+        Ok(Self {
+            sid: proxenos_ipc::current_process_user_sid().map_err(|error| {
+                anyhow::anyhow!(
+                    "cannot read this daemon's own SID, so the host agent door could \
+                     not tell its owner from anyone else: {error}"
+                )
+            })?,
+            pid: own_pid(),
+        })
+    }
+}
+
+/// The Windows door's accept loop — [`run_door_accept_loop`]'s twin, gate for
+/// gate: ONE accept site, the SID gate, the self gate, one queue.
+///
+/// `proxenos_ipc` has already attributed each client and DROPPED any whose
+/// credentials it could not read (counted by the listener, reported here as
+/// `unattributed_clients`). Of the rest, a client of another account is
+/// refused ([`pipe_peer_verdict`]), and so is proxd itself: an upstream that
+/// reaches the door is refused at startup by name (`refuse_upstream_if_door`),
+/// and this is the backstop for one that reaches it some other way — though
+/// proxd's own dial opens at `SECURITY_ANONYMOUS`, whose token cannot be read,
+/// so `proxenos_ipc` would drop it first. Everything admitted goes to
+/// `handle.push`, the per-door cap (P4-45). Every refusal is WARNed and
+/// counted; only the connection-cap line is latched.
+#[cfg(windows)]
+pub(crate) async fn run_door_pipe_accept_loop(
+    listener: proxenos_ipc::Listener,
+    handle: proxenos_sandbox::agent::AgentChannelHandle,
+    daemon: DoorPipeIdentity,
+    stop: tokio_util::sync::CancellationToken,
+) -> u64 {
+    let mut refused_peers: u64 = 0;
+    let mut full = false;
+    loop {
+        // Shutdown ends the loop so the listener — every instance of the
+        // door's pipe — closes here, before the store does.
+        let accepted = tokio::select! {
+            biased;
+            () = stop.cancelled() => {
+                tracing::info!(
+                    target: "agent",
+                    refused_peers,
+                    unattributed_clients = listener.rejected_count(),
+                    "the host agent door is closing"
+                );
+                return refused_peers;
+            }
+            accepted = listener.accept_raw_pipe() => accepted,
+        };
+        let (peer, stream) = match accepted {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                tracing::warn!(
+                    target: "agent",
+                    %error,
+                    refused_peers,
+                    unattributed_clients = listener.rejected_count(),
+                    "the host agent door's accept loop ended on a fatal fault; the door \
+                     is no longer answering until proxd restarts"
+                );
+                return refused_peers;
+            }
+        };
+        if !pipe_peer_verdict(peer.sid.as_deref(), &daemon.sid) {
+            refused_peers += 1;
+            tracing::warn!(
+                target: "agent",
+                peer_sid = peer.sid.as_deref().unwrap_or_default(),
+                peer_pid = ?peer.pid,
+                daemon_sid = %daemon.sid,
+                refused_peers,
+                "refusing a host agent door connection from another account"
+            );
+            drop(stream);
+            continue;
+        }
+        if peer.pid == Some(daemon.pid) {
+            refused_peers += 1;
+            tracing::warn!(
+                target: "agent",
+                refused_peers,
+                "refusing a host agent door connection from this proxd itself: its \
+                 upstream agent pipe reaches its own door. Point ssh_agent_socket at the \
+                 operator's own agent, or unset it"
+            );
+            drop(stream);
+            continue;
+        }
+        if !handle.push(Box::new(stream)) {
+            once(&mut full, || {
+                tracing::warn!(
+                    target: "agent",
+                    "the host agent door is at its connection cap; refusing further \
+                     connects until one ends (further refusals at debug)"
+                );
+            });
+        }
+    }
 }

@@ -109,31 +109,44 @@ use tokio::io::AsyncWrite;
 pub(crate) mod forward;
 // gortyn/4.4: the HOST door's authority — the owner-armed pair's selector.
 // No cfg gate of its own: since gortyn/8.1 it is compiled and table-tested on
-// every lane, Windows included; only the door's Unix bind is gated inside it
-// (the Windows twin is gortyn/8.3's, and the config key refuses there until
-// then).
+// every lane, Windows included. Its listeners are gated inside it: the Unix
+// socket beside the IPC socket, and since gortyn/8.3 the Windows pipe twin.
 pub(crate) mod host_door;
-#[cfg(all(unix, feature = "mesh"))]
+// The forwarding door's mesh half. Every platform with the mesh since
+// gortyn/8.3: the Windows host pipe door dials through it.
+#[cfg(feature = "mesh")]
 pub(crate) mod mesh_forward;
 // gortyn/6.2: the refusal notice's line (P6-8); the door publishes it before
-// answering any refusal.
+// answering any refusal. Wholly the per-sandbox local door's (see the note on
+// `AgentBroker`), so unread on Windows.
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) mod notice;
 // gortyn/8.1 (P8-7, P8-7a, P8-8): the upstream agent client's one dial — a
 // Unix socket, or on Windows a named pipe with a bounded busy retry and a
 // server check before the first frame.
 pub(crate) mod upstream;
 
+// gortyn/8.3: the items marked `cfg_attr(windows, allow(dead_code))` in this
+// module and its submodules belong to the per-sandbox LOCAL door and the
+// sandbox FORWARDING mount, which have no Windows caller — no Windows tier has
+// a sandbox agent socket yet (HCS refuses the directive typed; the successor
+// phase's door). They stay compiled there, one verdict path (P8-6); the
+// Windows host pipe door and the serving seat use the rest, which is why the
+// module-wide allowance `main.rs` carried until 8.3 is gone.
 #[derive(Clone)]
 pub(crate) struct AgentBroker {
     pub capabilities: Arc<dyn CapabilityEngine>,
+    #[cfg_attr(windows, allow(dead_code))]
     pub shutdown: CancellationToken,
     /// Doors and their detached durable work drain before the store closes.
     pub work: TaskTracker,
+    #[cfg_attr(windows, allow(dead_code))]
     pub upstream: Option<PathBuf>,
     /// gortyn/4.3: whether this seat has a mesh at all — the create-time
     /// answer for a FORWARDING mount, as `upstream` is for a local one.
     /// Known at launch and never re-read: a configured mesh that is
     /// unreachable is a per-request refusal, never a create refusal.
+    #[cfg_attr(windows, allow(dead_code))]
     pub mesh_configured: bool,
     pub plane: Arc<GrantPlane>,
     pub audit: Arc<dyn AuditLog>,
@@ -161,9 +174,11 @@ pub(crate) struct AgentBroker {
 /// express.
 pub(crate) enum Ask<'a> {
     /// gortyn/phase-3's LOCAL door: one capability, this seat's own agent upstream.
+    #[cfg_attr(windows, allow(dead_code))]
     Local(AgentScope),
     /// gortyn/4.3: a sandbox's forwarding mount, both capabilities pre-issued
     /// at create from the recipe's declared grants.
+    #[cfg_attr(windows, allow(dead_code))]
     Sandbox {
         scope: AgentScope,
         forward: &'a AgentForwardScope,
@@ -280,6 +295,7 @@ pub(crate) struct Checked {
     /// gortyn/6.4c (O2): the tag-28 rung the presence check JUDGED — the held
     /// grant's, read from the one check's pass, never by a second check or a
     /// later read. Only the local door reads it (whether its sandbox may ask).
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) approval: AgentApproval,
 }
 
@@ -349,6 +365,7 @@ impl AgentBroker {
     /// of the installed set; at `audit` the broker neither orders nor
     /// decorates (advisory), so the listing is today's while the rows'
     /// `key_covered` says what `on` would do.
+    #[cfg_attr(windows, allow(dead_code))]
     fn coverage(&self) -> DoorCoverage {
         let posture = self.plane.posture();
         if !posture.evaluates() {
@@ -840,6 +857,7 @@ impl AgentBroker {
         }
     }
 
+    #[cfg_attr(windows, allow(dead_code))]
     async fn round_trip(
         &self,
         stream: &mut Option<upstream::Upstream>,
@@ -952,7 +970,7 @@ pub(crate) async fn report_upstream_probe(path: Option<&std::path::Path>, source
 /// socket path, whose rendering is unchanged.
 fn upstream_path_for_log(path: &std::path::Path) -> String {
     const MAX_PATH_BYTES: usize = 256;
-    let pipe = crate::config::is_pipe_path(path);
+    let pipe = proxenos_ipc::is_local_pipe_path(path);
     let bytes = path.as_os_str().as_encoded_bytes();
     let mut rendered = String::new();
     for &byte in &bytes[..bytes.len().min(MAX_PATH_BYTES)] {
@@ -971,6 +989,7 @@ fn upstream_path_for_log(path: &std::path::Path) -> String {
 impl AgentBroker {
     /// The create-time gate (P4-33), target-aware and decided HERE so that no
     /// backend carries forwarding policy.
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn available(&self, forward_target: Option<&str>) -> bool {
         match forward_target {
             // Unchanged for every local mount, on every tier: a seat with no
@@ -1058,6 +1077,7 @@ where
 /// returning once it is there. The notice is legibility, never a control: a
 /// failed write is a WARN, the previous notice stays, and the refusal is
 /// answered regardless.
+#[cfg_attr(windows, allow(dead_code))]
 async fn publish_notice(notice: &RefusalNotice, sandbox: SandboxId, line: Option<String>) {
     let Some(line) = line else {
         return;
@@ -1137,6 +1157,7 @@ pub(crate) async fn read_frame<S: AsyncRead + Unpin>(
 /// where nothing is read), and whether the posture is advisory (`off` or
 /// `audit`: the broker then neither refuses for coverage, nor orders the
 /// listing, nor decorates a comment).
+#[cfg_attr(windows, allow(dead_code))]
 struct DoorCoverage {
     standing: Vec<Fingerprint>,
     allowance: Option<Vec<Fingerprint>>,
@@ -1146,6 +1167,7 @@ struct DoorCoverage {
 impl DoorCoverage {
     /// The broker's view, with the pointer a human-in-loop key's comment
     /// carries for this sandbox.
+    #[cfg_attr(windows, allow(dead_code))]
     fn view(&self, pointer: ApprovalPointer) -> Coverage<'_> {
         Coverage {
             keys: &self.standing,
@@ -1171,6 +1193,7 @@ pub(crate) enum CoverageCheck {
 
 impl CoverageCheck {
     /// The local door's rule: the check runs iff the posture evaluates.
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn at(posture: EnforcePosture) -> Self {
         if posture.evaluates() {
             Self::Ran
@@ -1307,7 +1330,9 @@ mod notice_tests;
 #[cfg(all(test, unix))]
 mod approval_tests;
 
-#[cfg(all(test, unix))]
+// gortyn/8.3: every lane — the host door's authority tests are P8-18's pin
+// on Windows; the Unix-only local-door and sink tests are gated inside.
+#[cfg(test)]
 mod forward_tests;
 
 // gortyn/4.4: the host door's SELECTOR twins. No `unix` gate of their own:

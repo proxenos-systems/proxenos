@@ -42,6 +42,9 @@ mod e2e;
 // Writes a `[mesh]` table, which a mesh-less proxd refuses.
 #[cfg(all(unix, feature = "mesh"))]
 mod host_door_e2e;
+// gortyn/8.3: the Windows twin — hermetic, on a test-only pipe name.
+#[cfg(all(windows, feature = "mesh"))]
+mod host_door_pipe_e2e;
 #[cfg(unix)]
 mod jobs_e2e;
 #[cfg(unix)]

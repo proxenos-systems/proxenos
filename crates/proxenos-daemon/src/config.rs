@@ -406,30 +406,6 @@ pub fn refuse_serve_agent_if_unsatisfiable(
 /// measured on mjolnir at gortyn/8.0).
 pub const WINDOWS_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
 
-/// A local named-pipe path (gortyn/8.1, P8-11; kickoff Q1): the `\\.\pipe\` or
-/// `\\?\pipe\` prefix, either case, then a non-empty name with no further `\`
-/// or NUL, at most 256 UTF-16 units in all (the Win32 limit on a pipe name).
-/// Byte-level and platform-independent, so its table runs on every lane; the
-/// remote form (`\\server\pipe\…`) is not local and is not accepted.
-pub fn is_pipe_path(path: &Path) -> bool {
-    const PREFIX_LEN: usize = 9;
-    let Some(text) = path.to_str() else {
-        return false;
-    };
-    let bytes = text.as_bytes();
-    let Some(prefix) = bytes.get(..PREFIX_LEN) else {
-        return false;
-    };
-    let local =
-        prefix.eq_ignore_ascii_case(br"\\.\pipe\") || prefix.eq_ignore_ascii_case(br"\\?\pipe\");
-    let name = &bytes[PREFIX_LEN..];
-    local
-        && !name.is_empty()
-        && !name.contains(&b'\\')
-        && !name.contains(&0)
-        && text.encode_utf16().count() <= 256
-}
-
 /// `ssh_agent_socket`'s SHAPE refuses startup when this platform cannot dial
 /// it (gortyn/8.1, P8-11) — whatever the source, inheritance included on Unix
 /// (an inherited non-pipe value on Windows never gets here:
@@ -437,9 +413,10 @@ pub fn is_pipe_path(path: &Path) -> bool {
 ///
 /// - **Unix:** an absolute path, the text unchanged since the check lived in
 ///   `main.rs`. A Windows pipe path is relative here, so it refuses with it.
-/// - **Windows:** a named-pipe path ([`is_pipe_path`]); anything else — a
-///   drive path, an AF_UNIX socket file, a remote pipe — refuses naming the
-///   source and the agent service's pipe, rather than failing every request.
+/// - **Windows:** a named-pipe path ([`proxenos_ipc::is_local_pipe_path`]);
+///   anything else — a drive path, an AF_UNIX socket file, a remote pipe —
+///   refuses naming the source and the agent service's pipe, rather than
+///   failing every request.
 ///
 /// `on_windows` is passed IN (the `refuse_serve_agent_if_unsatisfiable` idiom)
 /// and the Unix test is byte-level (`/`, exactly Unix's `is_absolute`), so the
@@ -453,7 +430,7 @@ pub fn refuse_agent_socket_if_unusable(
         return Ok(());
     };
     if on_windows {
-        if !is_pipe_path(path) {
+        if !proxenos_ipc::is_local_pipe_path(path) {
             // Echo at most 96 characters, controls masked: the value reaches a
             // startup line and may have come from the environment.
             let shown: String = path
@@ -484,34 +461,32 @@ pub fn refuse_agent_socket_if_unusable(
 /// typed the flag learns that their ENVIRONMENT turned the door on.
 ///
 /// The ORDER is load-bearing:
-/// 1. **Windows** — the door and its client are `cfg(unix)` (PRD decision 13),
-///    so fixing a uuid typo or adding a `[mesh]` table would achieve nothing.
-/// 2. **A non-canonical uuid** — REFUSED, never rewritten (P4-33b): the seat
+/// 1. **A non-canonical uuid** — REFUSED, never rewritten (P4-33b): the seat
 ///    string is matched byte-wise against the membership snapshot, so
 ///    canonicalizing here would silently forward to a seat the operator did
 ///    not name. It precedes the `[mesh]` check because a typo is a typo
 ///    whether or not the table is present, and it is the more actionable of
 ///    the two.
-/// 3. **No `[mesh]` table** — a door with no mesh has nowhere to dial.
+/// 2. **No `[mesh]` table** — a door with no mesh has nowhere to dial.
 ///
-/// `cfg!(target_os = "windows")` is passed IN rather than read here, so the
-/// table test exercises both arms on every lane.
+/// Until gortyn/8.3 a first arm refused Windows outright: the door and its
+/// forwarding client were `cfg(unix)` (gortyn/phase-4 decision 13). Since 8.3
+/// a Windows seat binds the door as the daemon pipe's `-agent` twin, so that
+/// arm is gone (gortyn/phase-8 P8-19, a table flip). The platform is still
+/// passed IN — the `agent_socket_refused_by_platform` idiom — so the table
+/// keeps running BOTH platforms on every lane and a platform arm that comes
+/// back turns it red. No arm reads the flag today; an arm that does must add
+/// a call-site pin that `main` passes the real platform (gortyn/8.2's F3
+/// ruling retired the old one with the arm it pinned).
 pub fn refuse_forward_seat_if_unsatisfiable(
     seat: Option<&ForwardSeat>,
     mesh_present: bool,
-    on_windows: bool,
+    _on_windows: bool,
 ) -> anyhow::Result<()> {
     let Some(seat) = seat else {
         return Ok(());
     };
     let source = seat.source.describe();
-    if on_windows {
-        anyhow::bail!(
-            "ssh_agent_forward_seat is not supported on Windows: the host agent door \
-             and its forwarding client are Unix-only, so this seat never opens one. \
-             Remove it — {source}."
-        );
-    }
     if !proxenos_mesh_cert::is_canonical_device_uuid(&seat.device_uuid) {
         // Echo at most 48 bytes: the value is operator-supplied and reaches a
         // startup line, and a canonical uuid is 36.
@@ -553,13 +528,8 @@ pub fn refuse_forward_seat_if_unsatisfiable(
 /// state that has not settled. The driver's own per-request `self_dial`
 /// refusal covers the rest of the daemon's life, and it never dials.
 ///
-/// `cfg_attr(windows, allow(dead_code))` rather than `cfg(unix)`, the
-/// `AgentSocketSource` pattern: the comparison is platform-neutral logic, so
-/// it stays COMPILED and table-tested on every lane. Its only caller is the
-/// Unix late block, because on Windows the key has already refused startup
-/// much earlier — which is why the lint, and not the function, is what the
-/// Windows build silences.
-#[cfg_attr(windows, allow(dead_code))]
+/// Called from both platforms' late door blocks since gortyn/8.3 (the Windows
+/// door is the pipe twin); the scrape pins the order in each.
 pub fn refuse_forward_seat_if_local(
     seat: &ForwardSeat,
     local_seat: Option<&str>,
@@ -639,7 +609,6 @@ pub fn refuse_runtime_dir_if_in_state_dir(
 /// Under N12's rule a relative state dir would never prefix an absolute
 /// runtime dir, and the placement refusal above would pass exactly the
 /// configuration it exists to refuse (gortyn/4.6 review F-103).
-#[cfg_attr(windows, allow(dead_code))]
 fn lexical_absolute(path: &Path) -> anyhow::Result<PathBuf> {
     let absolute = std::path::absolute(path)
         .with_context(|| format!("resolve lexical absolute path for {}", path.display()))?;
@@ -676,7 +645,14 @@ fn lexical_absolute(path: &Path) -> anyhow::Result<PathBuf> {
 /// meets the door's own refusal of this process at accept. A relay process in
 /// between (socat) defeats both — it presents its own pid — and is the
 /// residual.
-#[cfg_attr(windows, allow(dead_code))]
+///
+/// On Windows (gortyn/8.3, P8-19) the door is the daemon pipe's `-agent` twin,
+/// and a pipe has exactly the spellings [`proxenos_ipc::is_local_pipe_path`]
+/// admits: the `\\.\` and `\\?\` prefixes in any case, then a name the
+/// named-pipe file system compares case-insensitively. So an upstream reaches
+/// the door iff it is a local pipe whose name equals the door's, ignoring
+/// case. The pipe namespace has no symlink or directory alias to follow; the
+/// relay residual is the same.
 pub fn refuse_upstream_if_door(
     upstream: Option<&Path>,
     source: AgentSocketSource,
@@ -685,10 +661,16 @@ pub fn refuse_upstream_if_door(
     let Some(upstream) = upstream else {
         return Ok(());
     };
-    let door_spellings = socket_spellings(door)?;
-    let reaches_door = socket_spellings(upstream)?
-        .iter()
-        .any(|spelling| door_spellings.contains(spelling));
+    let reaches_door = match proxenos_ipc::local_pipe_name(door) {
+        Some(door_name) => proxenos_ipc::local_pipe_name(upstream)
+            .is_some_and(|name| name.eq_ignore_ascii_case(door_name)),
+        None => {
+            let door_spellings = socket_spellings(door)?;
+            socket_spellings(upstream)?
+                .iter()
+                .any(|spelling| door_spellings.contains(spelling))
+        }
+    };
     if !reaches_door {
         return Ok(());
     }
@@ -705,7 +687,6 @@ pub fn refuse_upstream_if_door(
 
 /// The spellings a socket path is known by: lexical, then with the parent
 /// canonicalized and each final-component symlink followed (a bounded chain).
-#[cfg_attr(windows, allow(dead_code))]
 fn socket_spellings(path: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let mut spellings = vec![lexical_absolute(path)?];
     // Keep the filesystem walk distinct from the lexical comparison: in
@@ -866,9 +847,10 @@ pub struct ResolvedLaunchDefaults {
     #[cfg_attr(windows, allow(dead_code))]
     pub ssh_agent_socket_source: AgentSocketSource,
     /// The host-door target and its provenance (gortyn/4.4, P4-48), or `None`
-    /// when no surface set it. The door itself is Unix-only, but the refusals
-    /// below run on EVERY platform — the Windows arm is the loudest of them —
-    /// so nothing here is dead code anywhere and no silencer is needed.
+    /// when no surface set it. The door exists on both platforms since
+    /// gortyn/8.3 (a socket on Unix, the daemon pipe's `-agent` twin on
+    /// Windows), and its refusals run on EVERY platform, so nothing here is
+    /// dead code anywhere and no silencer is needed.
     pub ssh_agent_forward_seat: Option<ForwardSeat>,
     pub pool_probe_interval_secs: u64,
     pub route_policy: String,
@@ -1001,7 +983,7 @@ pub fn resolve_agent_socket(
     } else if let Some(path) = inherited {
         if door_seat {
             (None, AgentSocketSource::InheritedIgnored)
-        } else if on_windows && !is_pipe_path(Path::new(&path)) {
+        } else if on_windows && !proxenos_ipc::is_local_pipe_path(Path::new(&path)) {
             (None, AgentSocketSource::InheritedNotAPipe)
         } else {
             (Some(PathBuf::from(path)), AgentSocketSource::SshAuthSock)
@@ -1844,10 +1826,12 @@ mod tests {
         }
     }
 
-    /// **gortyn/4.4 P4-48.** All three refusals and both platform arms on
-    /// EVERY lane, and — the point of the ordering — no arm blames the wrong
-    /// cause: a typo fix is useless on Windows, and adding a `[mesh]` table
-    /// would not save a misspelled seat.
+    /// **gortyn/4.4 P4-48; gortyn/8.3 P8-19.** Both refusals on both
+    /// platforms on EVERY lane, and — the point of the ordering — no arm
+    /// blames the wrong cause: adding a `[mesh]` table would not save a
+    /// misspelled seat. The Windows arm (a refusal of the key outright) went at
+    /// 8.3 as a table flip: Windows now ACCEPTS the one serving configuration
+    /// here, so restoring that arm turns this test red.
     #[test]
     fn forward_seat_refuses_startup_when_unsatisfiable() {
         let seat = |uuid: &str| ForwardSeat {
@@ -1864,38 +1848,17 @@ mod tests {
             }
         }
 
-        // The one configuration that opens a door.
-        refuse_forward_seat_if_unsatisfiable(Some(&good), true, false)
-            .expect("a canonical seat, a mesh, and a Unix host is exactly what serves");
-
-        // Windows refuses even when everything else is right, and must NOT
-        // blame the uuid or the table.
-        let err = refuse_forward_seat_if_unsatisfiable(Some(&good), true, true)
-            .expect_err("Windows must refuse startup");
-        let text = format!("{err}");
-        assert!(text.contains("Windows"), "{text}");
-        assert!(
-            !text.contains("canonical") && !text.contains("[mesh]"),
-            "the platform refusal must not blame a uuid or a table: {text}"
-        );
-
-        // And Windows wins over BOTH other faults: fixing them changes nothing
-        // there, so naming them would send an operator down a dead end.
-        for (label, s, mesh) in [
-            ("a bad uuid too", seat("odin-dev"), true),
-            ("no mesh too", good.clone(), false),
-            ("both too", seat("odin-dev"), false),
-        ] {
-            let text = format!(
-                "{}",
-                refuse_forward_seat_if_unsatisfiable(Some(&s), mesh, true)
-                    .expect_err("Windows refuses first")
-            );
-            assert!(text.contains("Windows"), "{label}: {text}");
+        // The one configuration that opens a door — on BOTH platforms since
+        // gortyn/8.3 (P8-19): the Windows arm that refused here is gone, and
+        // a platform arm that came back would turn this row red.
+        for on_windows in [false, true] {
+            refuse_forward_seat_if_unsatisfiable(Some(&good), true, on_windows)
+                .expect("a canonical seat and a mesh is exactly what serves, Unix or Windows");
         }
 
         // A non-canonical spelling is refused, never rewritten (P4-33b), and
-        // it outranks the missing table: a typo is a typo either way.
+        // it outranks the missing table: a typo is a typo either way — on
+        // either platform.
         for bad in [
             "odin-dev",
             "",
@@ -1905,28 +1868,41 @@ mod tests {
             " 6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b",
         ] {
             for mesh_present in [false, true] {
-                let text = format!(
-                    "{}",
-                    refuse_forward_seat_if_unsatisfiable(Some(&seat(bad)), mesh_present, false)
+                for on_windows in [false, true] {
+                    let text = format!(
+                        "{}",
+                        refuse_forward_seat_if_unsatisfiable(
+                            Some(&seat(bad)),
+                            mesh_present,
+                            on_windows
+                        )
                         .expect_err("a non-canonical seat must refuse startup")
-                );
-                assert!(
-                    text.contains("canonical device uuid"),
-                    "{bad:?} (mesh={mesh_present}): {text}"
-                );
-                assert!(
-                    !text.contains("Add the [mesh] table"),
-                    "a typo must not be blamed on the table: {text}"
-                );
+                    );
+                    assert!(
+                        text.contains("canonical device uuid"),
+                        "{bad:?} (mesh={mesh_present}, windows={on_windows}): {text}"
+                    );
+                    assert!(
+                        !text.contains("Add the [mesh] table"),
+                        "a typo must not be blamed on the table: {text}"
+                    );
+                }
             }
         }
 
-        // Only a CANONICAL seat reaches the `[mesh]` refusal.
-        let err = refuse_forward_seat_if_unsatisfiable(Some(&good), false, false)
-            .expect_err("no [mesh] table must refuse startup");
-        let text = format!("{err}");
-        assert!(text.contains("[mesh]"), "{text}");
-        assert!(!text.contains("canonical device uuid"), "{text}");
+        // Only a CANONICAL seat reaches the `[mesh]` refusal, on either
+        // platform.
+        for on_windows in [false, true] {
+            let err = refuse_forward_seat_if_unsatisfiable(Some(&good), false, on_windows)
+                .expect_err("no [mesh] table must refuse startup");
+            let text = format!("{err}");
+            assert!(text.contains("[mesh]"), "{text}");
+            assert!(!text.contains("canonical device uuid"), "{text}");
+            assert!(
+                !text.contains("Windows"),
+                "no refusal blames the platform any more: {text}"
+            );
+        }
 
         // Every refusal names the surface that set the key — an operator who
         // never typed the flag has to learn their environment did it.
@@ -1964,17 +1940,18 @@ mod tests {
         };
         let good = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
         for source in [ForwardSeatSource::Explicit, ForwardSeatSource::File] {
-            for (arm, s, mesh_present, on_windows) in [
-                ("windows", seat(good, source), true, true),
-                ("non-canonical", seat("odin-dev", source), true, false),
-                ("no mesh", seat(good, source), false, false),
+            for (arm, s, mesh_present) in [
+                ("non-canonical", seat("odin-dev", source), true),
+                ("no mesh", seat(good, source), false),
             ] {
-                let text = format!(
-                    "{}",
-                    refuse_forward_seat_if_unsatisfiable(Some(&s), mesh_present, on_windows)
-                        .expect_err("refused")
-                );
-                assert!(!text.contains("  "), "{arm}: {text:?}");
+                for on_windows in [false, true] {
+                    let text = format!(
+                        "{}",
+                        refuse_forward_seat_if_unsatisfiable(Some(&s), mesh_present, on_windows)
+                            .expect_err("refused")
+                    );
+                    assert!(!text.contains("  "), "{arm}: {text:?}");
+                }
             }
         }
     }
@@ -2196,44 +2173,6 @@ mod tests {
         );
     }
 
-    /// P8-11 / kickoff Q1: what counts as a local named-pipe path. Byte-level,
-    /// so this table runs identically on every lane.
-    #[test]
-    fn pipe_paths_are_the_two_local_prefixes_and_a_plain_name_table() {
-        let long_name = format!(r"\\.\pipe\{}", "a".repeat(256 - 9));
-        let too_long = format!(r"\\.\pipe\{}", "a".repeat(256 - 9 + 1));
-        let cases: &[(&str, &str, bool)] = &[
-            ("the agent service's pipe", WINDOWS_AGENT_PIPE, true),
-            ("the \\\\?\\ form", r"\\?\pipe\openssh-ssh-agent", true),
-            (
-                "the prefix in any case",
-                r"\\.\PIPE\openssh-ssh-agent",
-                true,
-            ),
-            ("a name in any case", r"\\.\pipe\OpenSSH-SSH-Agent", true),
-            ("the 256-unit limit", &long_name, true),
-            ("one past the limit", &too_long, false),
-            ("an empty name", r"\\.\pipe\", false),
-            ("a further backslash", r"\\.\pipe\a\b", false),
-            ("a NUL in the name", "\\\\.\\pipe\\a\0b", false),
-            ("a remote pipe", r"\\server\pipe\openssh-ssh-agent", false),
-            ("a device that is not a pipe", r"\\.\COM1", false),
-            ("forward slashes", "//./pipe/openssh-ssh-agent", false),
-            ("a drive path", r"C:\Users\x\agent.sock", false),
-            ("a Unix socket", "/run/user/501/agent.sock", false),
-            (
-                "Git Bash's MSYS socket",
-                "/tmp/ssh-XXXXXXa1b2c3/agent.1234",
-                false,
-            ),
-            ("a leading space", r" \\.\pipe\openssh-ssh-agent", false),
-            ("empty", "", false),
-        ];
-        for (case, path, expected) in cases {
-            assert_eq!(is_pipe_path(Path::new(path)), *expected, "{case}: {path:?}");
-        }
-    }
-
     /// P8-11: the key's shape refuses STARTUP per platform, both arms on every
     /// lane. Unix keeps its text verbatim (a pipe value is relative there);
     /// Windows names the value, the source and the agent service's pipe.
@@ -2397,17 +2336,93 @@ mod tests {
         }
     }
 
+    /// gortyn/8.3 P8-19: the Windows door is the daemon pipe's `-agent` twin,
+    /// and an upstream naming it in any of a pipe's spellings — either local
+    /// prefix, any case — refuses startup naming the source and the door. The
+    /// operator's agent, the daemon's IPC pipe, a longer name and a remote pipe
+    /// do not. Byte-level, so these rows run on every lane.
+    #[test]
+    fn an_upstream_naming_the_door_pipe_refuses_startup_table() {
+        let door = Path::new(r"\\.\pipe\proxenos-agent");
+        let rows: &[(&str, Option<&str>, bool)] = &[
+            ("no upstream", None, false),
+            ("the door itself", Some(r"\\.\pipe\proxenos-agent"), true),
+            ("the \\\\?\\ prefix", Some(r"\\?\pipe\proxenos-agent"), true),
+            (
+                "the prefix in another case",
+                Some(r"\\.\PIPE\proxenos-agent"),
+                true,
+            ),
+            (
+                "the name in another case",
+                Some(r"\\.\pipe\Proxenos-Agent"),
+                true,
+            ),
+            ("the OpenSSH agent service", Some(WINDOWS_AGENT_PIPE), false),
+            (
+                "the daemon's own IPC pipe",
+                Some(r"\\.\pipe\proxenos"),
+                false,
+            ),
+            (
+                "a longer name that starts with the door's",
+                Some(r"\\.\pipe\proxenos-agent-2"),
+                false,
+            ),
+            (
+                "a remote pipe of the same name",
+                Some(r"\\server\pipe\proxenos-agent"),
+                false,
+            ),
+        ];
+        for (case, upstream, refuses) in rows {
+            for source in [AgentSocketSource::Explicit, AgentSocketSource::File] {
+                let verdict = refuse_upstream_if_door(upstream.map(Path::new), source, door);
+                assert_eq!(
+                    verdict.is_err(),
+                    *refuses,
+                    "{case} ({source:?}): {verdict:?}"
+                );
+                if let Err(error) = verdict {
+                    let message = error.to_string();
+                    assert!(message.contains(source.describe()), "{case}: {message}");
+                    assert!(message.contains(r"proxenos-agent"), "{case}: {message}");
+                }
+            }
+        }
+        // The door's own spelling does not matter either.
+        assert!(
+            refuse_upstream_if_door(
+                Some(Path::new(r"\\.\pipe\proxenos-agent")),
+                AgentSocketSource::File,
+                Path::new(r"\\?\PIPE\PROXENOS-AGENT"),
+            )
+            .is_err()
+        );
+    }
+
     /// The refusal above only protects a daemon that RUNS it: `main` calls it
     /// with the door it will bind, before the store opens (so a refused
     /// config orphans nothing).
+    ///
+    /// gortyn/8.3: BOTH platforms' calls — the Unix socket door's and the
+    /// Windows pipe twin's — and each before the store opens.
     #[test]
     fn main_refuses_an_upstream_that_is_the_door_before_the_store_opens() {
         let main = crate::main_rs_code();
-        let call = main
-            .find("config::refuse_upstream_if_door(")
-            .expect("main must call refuse_upstream_if_door");
         let store = main.find("Store::open(").expect("main opens the store");
-        assert!(call < store, "the refusal must run before the store opens");
+        let calls: Vec<usize> = main
+            .match_indices("config::refuse_upstream_if_door(")
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(
+            calls.len(),
+            2,
+            "main must call refuse_upstream_if_door once per platform's door"
+        );
+        for call in calls {
+            assert!(call < store, "the refusal must run before the store opens");
+        }
     }
 
     /// The `sun_path` refusal names the length AND the remedy, rather than
