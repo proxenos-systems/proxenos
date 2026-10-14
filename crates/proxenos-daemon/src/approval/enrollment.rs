@@ -14,8 +14,20 @@
 //! - the directory itself: a real directory (not a link), owned by this uid,
 //!   not writable by group or other — otherwise nobody else's file in it could
 //!   be trusted either;
-//! - the contents: strict JSON, the one format, a known kind with its one
+//! - the contents: strict JSON, a known format, a known kind with its one
 //!   policy, an uncompressed on-curve key, lowercase hex, bounded sizes.
+//!
+//! **Two formats** (gortyn/phase-7, decision 4). Format 1 is the Touch ID
+//! kind's: its Secure Enclave blob and domain-state hash exist for no other
+//! kind. Format 2 carries every other kind, with exactly one object named
+//! after its kind; today that is `yubikey_piv`, written to
+//! `yubikey_piv-<serial>-<slot>.json`. A format-2 file's YubiKey fields are a
+//! CLAIM: every read re-derives the public key, serial, slot, firmware and
+//! policy from the file's attestation leaf (`proxenos_piv_attestation`,
+//! decision 18), refuses a file whose fields or name disagree with it, then
+//! applies the one refusal predicate (D1). The issuer certificate beside the
+//! leaf is stored, not decoded; nothing verifies the chain yet
+//! (`docs/future/0242`).
 //!
 //! Absent, unreadable or malformed is NO factor — never an error that stops the
 //! daemon. At `on`, a seat with no usable factor answers `prompt_unavailable`
@@ -31,6 +43,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use proxenos_grants::approval::{EnrolledFactor, FactorKind, FactorPublicKey, FactorRegistration};
+use proxenos_piv_attestation::AttestationError;
 use rustix::fs::{Mode, OFlags};
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -38,11 +51,16 @@ use time::format_description::well_known::Rfc3339;
 
 use super::decode_lower_hex;
 
-/// The enrollment file's one format.
-pub(crate) const ENROLLMENT_FORMAT: u32 = 1;
+/// The Touch ID kind's format (gortyn/phase-6).
+pub(crate) const ENROLLMENT_FORMAT_V1: u32 = 1;
 
-/// A file is a few hundred bytes (the measured blob is 569); anything past this
-/// is not an enrollment, and reading it whole would be the daemon's cost.
+/// Every other kind's format (gortyn/phase-7, decision 4).
+pub(crate) const ENROLLMENT_FORMAT_V2: u32 = 2;
+
+/// A format-1 file is a few hundred bytes (the measured blob is 569); a
+/// format-2 file about 3 KiB (two certificates of ~600 and ~760 bytes,
+/// hex-encoded). Anything past this is not an enrollment, and reading it whole
+/// would be the daemon's cost.
 pub(crate) const MAX_ENROLLMENT_FILE_BYTES: u64 = 16 * 1024;
 
 /// The Secure Enclave blob's cap, decoded. 569 bytes measured (6.0, G2).
@@ -51,8 +69,8 @@ const MAX_BLOB_BYTES: usize = 4096;
 /// The biometric domain-state hash is a SHA-256 (32 bytes, measured).
 const DOMAIN_STATE_HASH_BYTES: usize = 32;
 
-/// At most this many directory entries are considered: one factor this phase,
-/// a handful later. A directory stuffed with thousands of names costs a bounded
+/// At most this many directory entries are considered: a Touch ID factor and
+/// a few tokens. A directory stuffed with thousands of names costs a bounded
 /// read.
 const MAX_ENTRIES: usize = 16;
 
@@ -67,7 +85,9 @@ pub(crate) fn factors_dir(state_dir: &Path) -> PathBuf {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EnrollmentFileV1 {
-    format: u32,
+    /// Checked by the probe; declared so `deny_unknown_fields` admits it.
+    #[serde(rename = "format")]
+    _format: u32,
     factor_kind: String,
     policy: String,
     /// The uncompressed SEC1 point, lowercase hex.
@@ -81,6 +101,50 @@ struct EnrollmentFileV1 {
     domain_state_hash_hex: String,
     /// RFC 3339.
     created_at: String,
+}
+
+/// What `parse` reads first, so each format is then read by its own strict
+/// struct: a format-2 file is never squeezed through format 1's shape, nor the
+/// reverse.
+#[derive(Deserialize)]
+struct FormatProbe {
+    format: u32,
+}
+
+/// Format 2: the fields every kind shares, and exactly one object named after
+/// the file's kind. Every field required and no other accepted, like format 1.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnrollmentFileV2 {
+    /// Checked by the probe; declared so `deny_unknown_fields` admits it.
+    #[serde(rename = "format")]
+    _format: u32,
+    factor_kind: String,
+    policy: String,
+    /// The uncompressed SEC1 point, lowercase hex: a claim, checked against
+    /// the attestation's key.
+    public_key_sec1_hex: String,
+    /// RFC 3339.
+    created_at: String,
+    yubikey_piv: Option<YubikeyPivFields>,
+}
+
+/// The `yubikey_piv` object. The first three are claims the read re-derives
+/// from `attestation_der_hex`; the issuer is stored as given.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct YubikeyPivFields {
+    serial: u32,
+    /// Two lowercase hex digits (`9c`).
+    slot: String,
+    /// `5.7.1`.
+    firmware: String,
+    /// The slot's attestation leaf (`ykman piv keys attest 9c`; ATTEST),
+    /// lowercase hex. Required: an imported key has none, so its presence is
+    /// the on-token proof.
+    attestation_der_hex: String,
+    /// Slot f9's certificate, the leaf's issuer, lowercase hex. Not decoded.
+    attestation_issuer_der_hex: String,
 }
 
 /// One usable enrollment: the factor as the verdict sees it, and the file the
@@ -113,10 +177,19 @@ pub(crate) enum Rejected {
     BadBlob,
     BadDomainStateHash,
     BadCreatedAt,
-    /// The file's per-kind data is not its kind's: a format-1 file (the
-    /// Secure Enclave blob and the Touch ID domain-state hash) naming another
-    /// kind (gortyn/7.1).
+    /// The file's per-kind data is not its kind's (gortyn/7.1): a format-1
+    /// file (the Secure Enclave blob and the Touch ID domain-state hash)
+    /// naming another kind; a format-2 file whose kind-named object is for
+    /// another kind or absent; or a format-2 file whose public key or
+    /// firmware disagrees with its attestation.
     KindDataMismatch,
+    /// A format-2 file whose serial or slot disagrees with its attestation —
+    /// in the JSON or in the file name.
+    BadToken,
+    /// A format-2 file whose fields AGREE with its attestation, but the
+    /// attestation itself is refused: firmware older than 5.3, a slot other
+    /// than 9c, or a slot policy other than PIN ALWAYS + touch ALWAYS.
+    AttestationRefused,
 }
 
 impl Rejected {
@@ -142,6 +215,8 @@ impl Rejected {
             Self::BadDomainStateHash => "bad_domain_state_hash",
             Self::BadCreatedAt => "bad_created_at",
             Self::KindDataMismatch => "kind_data_mismatch",
+            Self::BadToken => "bad_token",
+            Self::AttestationRefused => "attestation_refused",
         }
     }
 }
@@ -210,6 +285,11 @@ pub(crate) fn read_enrolled(dir: &Path, uid: u32) -> EnrollmentRead {
 }
 
 fn read_one(path: &Path, uid: u32) -> Result<EnrolledFactor, Rejected> {
+    // `read_enrolled` admits only UTF-8 names.
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or(Rejected::Unreadable)?;
     let fd = rustix::fs::open(
         path,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
@@ -241,15 +321,22 @@ fn read_one(path: &Path, uid: u32) -> Result<EnrolledFactor, Rejected> {
     if text.len() as u64 > MAX_ENROLLMENT_FILE_BYTES {
         return Err(Rejected::TooLarge);
     }
-    parse(&text)
+    parse(name, &text)
 }
 
-/// The pure half: the file's contents to a factor.
-pub(crate) fn parse(text: &str) -> Result<EnrolledFactor, Rejected> {
-    let file: EnrollmentFileV1 = serde_json::from_str(text).map_err(|_| Rejected::Malformed)?;
-    if file.format != ENROLLMENT_FORMAT {
-        return Err(Rejected::UnknownFormat);
+/// The pure half: the file's name and contents to a factor. The format is
+/// read first; each format then has its own strict reader.
+pub(crate) fn parse(file_name: &str, text: &str) -> Result<EnrolledFactor, Rejected> {
+    let probe: FormatProbe = serde_json::from_str(text).map_err(|_| Rejected::Malformed)?;
+    match probe.format {
+        ENROLLMENT_FORMAT_V1 => parse_v1(text),
+        ENROLLMENT_FORMAT_V2 => parse_v2(file_name, text),
+        _ => Err(Rejected::UnknownFormat),
     }
+}
+
+fn parse_v1(text: &str) -> Result<EnrolledFactor, Rejected> {
+    let file: EnrollmentFileV1 = serde_json::from_str(text).map_err(|_| Rejected::Malformed)?;
     let kind = FactorKind::from_str_exact(&file.factor_kind).ok_or(Rejected::UnknownKind)?;
     // Format 1 is the Touch ID kind's format: its required blob and
     // domain-state hash exist only for a Secure Enclave key.
@@ -279,6 +366,58 @@ pub(crate) fn parse(text: &str) -> Result<EnrolledFactor, Rejected> {
     })
 }
 
+/// Format 2. The order is the rejection precedence the tables pin: the shape,
+/// the kind and its object, the policy, the key, the timestamp, the hex, the
+/// attestation's decode, then the JSON and the name against it, then the
+/// predicate.
+fn parse_v2(file_name: &str, text: &str) -> Result<EnrolledFactor, Rejected> {
+    let file: EnrollmentFileV2 = serde_json::from_str(text).map_err(|_| Rejected::Malformed)?;
+    let kind = FactorKind::from_str_exact(&file.factor_kind).ok_or(Rejected::UnknownKind)?;
+    // Exactly the file's own kind's object. Format 2 has no Touch ID object:
+    // that kind's format is format 1.
+    let (FactorKind::YubikeyPiv, Some(piv)) = (kind, &file.yubikey_piv) else {
+        return Err(Rejected::KindDataMismatch);
+    };
+    if file.policy != kind.policy().as_str() {
+        return Err(Rejected::WrongPolicy);
+    }
+    let key_bytes = decode_lower_hex(&file.public_key_sec1_hex).ok_or(Rejected::BadPublicKey)?;
+    let public_key = FactorPublicKey::from_sec1(&key_bytes).map_err(|_| Rejected::BadPublicKey)?;
+    OffsetDateTime::parse(&file.created_at, &Rfc3339).map_err(|_| Rejected::BadCreatedAt)?;
+    let leaf = decode_lower_hex(&piv.attestation_der_hex)
+        .filter(|der| !der.is_empty())
+        .ok_or(Rejected::Malformed)?;
+    if decode_lower_hex(&piv.attestation_issuer_der_hex).is_none_or(|der| der.is_empty()) {
+        return Err(Rejected::Malformed);
+    }
+    // The leaf is the truth; the JSON beside it is a claim checked against it.
+    let attested = proxenos_piv_attestation::decode(&leaf).map_err(|e| match e {
+        AttestationError::PolicyRefused { .. } => Rejected::AttestationRefused,
+        AttestationError::TooLarge | AttestationError::Malformed(_) => Rejected::Malformed,
+    })?;
+    if attested.public_key_sec1[..] != key_bytes[..]
+        || attested.firmware.to_string() != piv.firmware
+    {
+        return Err(Rejected::KindDataMismatch);
+    }
+    let slot = format!("{:02x}", attested.slot);
+    let expected_name = format!("yubikey_piv-{}-{slot}.json", attested.serial);
+    if piv.serial != attested.serial || piv.slot != slot || file_name != expected_name {
+        return Err(Rejected::BadToken);
+    }
+    proxenos_piv_attestation::check(&attested).map_err(|_| Rejected::AttestationRefused)?;
+    Ok(EnrolledFactor {
+        kind,
+        policy: kind.policy(),
+        registration: FactorRegistration::SeatEnrolled,
+        public_key,
+    })
+}
+
 #[cfg(test)]
 #[path = "enrollment_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "enrollment_proptest.rs"]
+mod proptests;

@@ -90,6 +90,12 @@ proxenos-kernel.workspace = true
 # dev-deps; both are already in the graph through proxenos-kernel, and both are
 # iroh-free, so the mesh-off dependency guard is unaffected.
 proxenos-grants.workspace = true
+# gortyn/7.1 (decision 18): the YubiKey PIV attestation decode the enrollment
+# read re-derives a format-2 file's fields from on every read. FLAGGED: it
+# brings `x509-parser` and its ASN.1 stack (asn1-rs, der-parser, oid-registry,
+# nom 7, num-bigint, rusticata-macros and their proc-macros) into proxd's
+# normal graph — every one already in the lock, so nothing new is resolved.
+proxenos-piv-attestation.workspace = true
 proxenos-ssh-agent-broker.workspace = true
 zeroize.workspace = true
 proxenos-mesh-cert.workspace = true

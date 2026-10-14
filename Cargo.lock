@@ -5733,6 +5733,7 @@ dependencies = [
  "proxenos-kernel",
  "proxenos-mesh",
  "proxenos-mesh-cert",
+ "proxenos-piv-attestation",
  "proxenos-pools",
  "proxenos-proto",
  "proxenos-recipes",

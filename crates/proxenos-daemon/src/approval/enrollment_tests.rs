@@ -215,10 +215,27 @@ fn malformed_contents_are_no_factor() {
             },
             Rejected::Malformed,
         ),
+        // gortyn/7.1 (P7-2): the flipped pin. A format-1 body saying
+        // `format: 2` is read by format 2's strict shape, where `blob_hex`
+        // is an unknown field.
         (
             "format 2",
             with("format", serde_json::json!(2)),
+            Rejected::Malformed,
+        ),
+        (
+            "format 3",
+            with("format", serde_json::json!(3)),
             Rejected::UnknownFormat,
+        ),
+        (
+            "no format",
+            {
+                let mut v: serde_json::Value = serde_json::from_str(&valid_json()).unwrap();
+                v.as_object_mut().unwrap().remove("format");
+                v.to_string()
+            },
+            Rejected::Malformed,
         ),
         (
             "unknown kind",
@@ -298,14 +315,18 @@ fn malformed_contents_are_no_factor() {
         ),
     ];
     for (what, text, want) in rows {
-        assert_eq!(parse(&text), Err(want), "{what}");
+        assert_eq!(
+            parse("macos_secure_enclave.json", &text),
+            Err(want),
+            "{what}"
+        );
         let rig = Rig::new();
         rig.write("macos_secure_enclave.json", &text, 0o600);
         let read = read_enrolled(&rig.dir, uid());
         assert!(read.factors.is_empty(), "{what}");
         assert_eq!(read.rejected[0].1, want, "{what}");
     }
-    assert!(parse(&valid_json()).is_ok());
+    assert!(parse("macos_secure_enclave.json", &valid_json()).is_ok());
 }
 
 /// Each refusal names itself distinctly in the startup log, in the log's
@@ -332,6 +353,8 @@ fn every_rejection_reason_has_its_own_log_string() {
         Rejected::BadDomainStateHash,
         Rejected::BadCreatedAt,
         Rejected::KindDataMismatch,
+        Rejected::BadToken,
+        Rejected::AttestationRefused,
     ];
     let strings: std::collections::BTreeSet<&str> = all.iter().map(|r| r.as_str()).collect();
     assert_eq!(strings.len(), all.len());
@@ -341,4 +364,489 @@ fn every_rejection_reason_has_its_own_log_string() {
             "{s}"
         );
     }
+}
+
+// ---- gortyn/7.1 (P7-2): format 2, re-derived from the attestation ----
+
+/// gortyn/7.0's G5 vectors: two real 9c attestation leaves and their f9
+/// issuers, with the values the APDUs read (the attestation crate's own
+/// vector file, so the decode's tests and these read the same bytes).
+const G5: &str =
+    include_str!("../../../proxenos-piv-attestation/tests/vectors/attestation-g5-v1.json");
+
+/// One recorded token, as the format-2 file spells its fields.
+pub(super) struct Token {
+    pub serial: u32,
+    pub firmware: String,
+    pub key_hex: String,
+    pub leaf_hex: String,
+    pub issuer_hex: String,
+}
+
+fn token(firmware: &str) -> Token {
+    let doc: serde_json::Value = serde_json::from_str(G5).unwrap();
+    let v = doc["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["firmware"] == firmware)
+        .unwrap();
+    let s = |k: &str| v[k].as_str().unwrap().to_owned();
+    Token {
+        serial: u32::try_from(v["serial"].as_u64().unwrap()).unwrap(),
+        firmware: s("firmware"),
+        key_hex: s("public_key_sec1_hex"),
+        leaf_hex: s("leaf_der_hex"),
+        issuer_hex: s("issuer_der_hex"),
+    }
+}
+
+/// 39070350, fw 5.8.0.
+pub(super) fn token_580() -> Token {
+    token("5.8.0")
+}
+
+/// 31781758, fw 5.7.1.
+pub(super) fn token_571() -> Token {
+    token("5.7.1")
+}
+
+pub(super) fn v2_name(serial: u32, slot: &str) -> String {
+    format!("yubikey_piv-{serial}-{slot}.json")
+}
+
+/// The file `enroll` writes for `t`'s slot 9c.
+pub(super) fn v2_value(t: &Token) -> serde_json::Value {
+    serde_json::json!({
+        "format": 2,
+        "factor_kind": "yubikey_piv",
+        "policy": "pin_touch",
+        "public_key_sec1_hex": t.key_hex,
+        "created_at": "2026-10-13T21:47:01Z",
+        "yubikey_piv": {
+            "serial": t.serial,
+            "slot": "9c",
+            "firmware": t.firmware,
+            "attestation_der_hex": t.leaf_hex,
+            "attestation_issuer_der_hex": t.issuer_hex,
+        },
+    })
+}
+
+/// `hex` with its ONE byte-aligned occurrence of `from` replaced by `to`, the
+/// same length: a leaf edited as a forger would. Nothing verifies the leaf's
+/// signature (`docs/future/0242`), so the decode reads it as genuine.
+pub(super) fn splice_hex(hex: &str, from: &str, to: &str) -> String {
+    assert_eq!(from.len(), to.len(), "a splice keeps the length");
+    let hits: Vec<usize> = hex
+        .match_indices(from)
+        .map(|(i, _)| i)
+        .filter(|i| i % 2 == 0)
+        .collect();
+    assert_eq!(hits.len(), 1, "splice target {from} must occur once");
+    let mut out = hex.to_owned();
+    out.replace_range(hits[0]..hits[0] + from.len(), to);
+    out
+}
+
+/// The 5.8.0 leaf's firmware extension, OCTET STRING { 05 08 00 }.
+pub(super) const LEAF_FIRMWARE_580: &str = "0403050800";
+/// The policy extension's OID tail and value, OCTET STRING { 03 02 }.
+pub(super) const LEAF_POLICY: &str = "0a030804020302";
+/// The leaf subject's tail, "…Attestation 9c".
+const LEAF_SUBJECT_9C: &str = "6f6e203963";
+/// The 5.8.0 leaf's serial, INTEGER 39070350.
+const LEAF_SERIAL_580: &str = "020402542a8e";
+
+fn edited(t: &Token, edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut v = v2_value(t);
+    edit(&mut v);
+    v.to_string()
+}
+
+/// `parse` and the directory read agree on every row: the file is written
+/// under `name` and read back.
+fn assert_rejected(what: &str, name: &str, text: &str, want: Rejected) {
+    assert_eq!(parse(name, text), Err(want), "{what}");
+    let rig = Rig::new();
+    rig.write(name, text, 0o600);
+    let read = read_enrolled(&rig.dir, uid());
+    assert!(read.factors.is_empty(), "{what}");
+    assert_eq!(read.rejected[0].1, want, "{what}");
+}
+
+#[test]
+fn a_valid_format_2_file_is_one_yubikey_factor() {
+    for t in [token_580(), token_571()] {
+        let rig = Rig::new();
+        let name = v2_name(t.serial, "9c");
+        let path = rig.write(&name, &v2_value(&t).to_string(), 0o600);
+        let read = read_enrolled(&rig.dir, uid());
+        assert!(read.rejected.is_empty(), "{name}: {:?}", read.rejected);
+        let [e] = &read.factors[..] else {
+            panic!("{name}: one factor")
+        };
+        assert_eq!(e.path, path);
+        assert_eq!(e.factor.kind, FactorKind::YubikeyPiv);
+        assert_eq!(e.factor.policy.as_str(), "pin_touch");
+        assert_eq!(e.factor.registration.as_str(), "seat_enrolled");
+        let key = FactorPublicKey::from_sec1(&decode_lower_hex(&t.key_hex).unwrap()).unwrap();
+        assert_eq!(e.factor.public_key.fingerprint(), key.fingerprint());
+    }
+}
+
+/// The Touch ID file sorts before every token file (`m` < `y`), and tokens by
+/// serial: the order a later selection reads them in.
+#[test]
+fn a_seat_reads_touch_id_and_two_tokens_in_name_order() {
+    let rig = Rig::new();
+    rig.write("macos_secure_enclave.json", &valid_json(), 0o600);
+    for t in [token_580(), token_571()] {
+        rig.write(&v2_name(t.serial, "9c"), &v2_value(&t).to_string(), 0o600);
+    }
+    let read = read_enrolled(&rig.dir, uid());
+    assert!(read.rejected.is_empty(), "{:?}", read.rejected);
+    let names: Vec<_> = read
+        .factors
+        .iter()
+        .map(|e| e.path.file_name().unwrap().to_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "macos_secure_enclave.json",
+            "yubikey_piv-31781758-9c.json",
+            "yubikey_piv-39070350-9c.json"
+        ]
+    );
+    let kinds: Vec<_> = read.factors.iter().map(|e| e.factor.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            FactorKind::MacosSecureEnclave,
+            FactorKind::YubikeyPiv,
+            FactorKind::YubikeyPiv
+        ]
+    );
+}
+
+/// P7-2's table, in the read's precedence order: the shape, the kind and its
+/// object, the policy, the key, the timestamp, the hex, the decode, the JSON
+/// and the name against the leaf.
+#[test]
+fn format_2_refuses_every_malformed_or_disagreeing_field() {
+    let (t, other) = (token_580(), token_571());
+    let name = v2_name(t.serial, "9c");
+    let piv = |field: &'static str, value: serde_json::Value| {
+        edited(&t, move |v| v["yubikey_piv"][field] = value)
+    };
+    let top = |field: &'static str, value: serde_json::Value| edited(&t, move |v| v[field] = value);
+    let mut rows: Vec<(String, String, String, Rejected)> = vec![
+        (
+            "not json".into(),
+            name.clone(),
+            "{".into(),
+            Rejected::Malformed,
+        ),
+        (
+            "an unknown top-level field".into(),
+            name.clone(),
+            top("build_stamp", serde_json::json!("x")),
+            Rejected::Malformed,
+        ),
+        (
+            "a format-1 blob in a format-2 file".into(),
+            name.clone(),
+            top("blob_hex", serde_json::json!("ab")),
+            Rejected::Malformed,
+        ),
+        (
+            "an unknown field in the object".into(),
+            name.clone(),
+            piv("touch_policy", serde_json::json!("always")),
+            Rejected::Malformed,
+        ),
+        (
+            "a serial spelled as a string".into(),
+            name.clone(),
+            piv("serial", serde_json::json!("39070350")),
+            Rejected::Malformed,
+        ),
+        (
+            "a negative serial".into(),
+            name.clone(),
+            piv("serial", serde_json::json!(-1)),
+            Rejected::Malformed,
+        ),
+        (
+            "a serial past 32 bits".into(),
+            name.clone(),
+            piv("serial", serde_json::json!(4_294_967_296u64)),
+            Rejected::Malformed,
+        ),
+        (
+            "format 3 with a format-2 body".into(),
+            name.clone(),
+            top("format", serde_json::json!(3)),
+            Rejected::UnknownFormat,
+        ),
+        (
+            "an unknown kind".into(),
+            name.clone(),
+            top("factor_kind", serde_json::json!("yubikey_fido2")),
+            Rejected::UnknownKind,
+        ),
+        (
+            "the Touch ID kind in format 2".into(),
+            name.clone(),
+            top("factor_kind", serde_json::json!("macos_secure_enclave")),
+            Rejected::KindDataMismatch,
+        ),
+        (
+            "no kind-named object".into(),
+            name.clone(),
+            edited(&t, |v| {
+                v.as_object_mut().unwrap().remove("yubikey_piv");
+            }),
+            Rejected::KindDataMismatch,
+        ),
+        (
+            "a null kind-named object".into(),
+            name.clone(),
+            top("yubikey_piv", serde_json::Value::Null),
+            Rejected::KindDataMismatch,
+        ),
+        (
+            "the Touch ID policy".into(),
+            name.clone(),
+            top("policy", serde_json::json!("biometry_current_set")),
+            Rejected::WrongPolicy,
+        ),
+        (
+            "a weaker token policy".into(),
+            name.clone(),
+            top("policy", serde_json::json!("pin_touch_cached")),
+            Rejected::WrongPolicy,
+        ),
+        (
+            "uppercase key hex".into(),
+            name.clone(),
+            top(
+                "public_key_sec1_hex",
+                serde_json::json!(t.key_hex.to_ascii_uppercase()),
+            ),
+            Rejected::BadPublicKey,
+        ),
+        (
+            "a compressed key".into(),
+            name.clone(),
+            top(
+                "public_key_sec1_hex",
+                serde_json::json!(format!("02{}", &t.key_hex[2..66])),
+            ),
+            Rejected::BadPublicKey,
+        ),
+        (
+            "a bad created_at".into(),
+            name.clone(),
+            top("created_at", serde_json::json!("yesterday")),
+            Rejected::BadCreatedAt,
+        ),
+        (
+            "an odd-length leaf".into(),
+            name.clone(),
+            piv(
+                "attestation_der_hex",
+                serde_json::json!(format!("{}0", t.leaf_hex)),
+            ),
+            Rejected::Malformed,
+        ),
+        (
+            "uppercase leaf hex".into(),
+            name.clone(),
+            piv(
+                "attestation_der_hex",
+                serde_json::json!(t.leaf_hex.to_ascii_uppercase()),
+            ),
+            Rejected::Malformed,
+        ),
+        (
+            "an empty leaf".into(),
+            name.clone(),
+            piv("attestation_der_hex", serde_json::json!("")),
+            Rejected::Malformed,
+        ),
+        (
+            "an empty issuer".into(),
+            name.clone(),
+            piv("attestation_issuer_der_hex", serde_json::json!("")),
+            Rejected::Malformed,
+        ),
+        (
+            "uppercase issuer hex".into(),
+            name.clone(),
+            piv(
+                "attestation_issuer_der_hex",
+                serde_json::json!(t.issuer_hex.to_ascii_uppercase()),
+            ),
+            Rejected::Malformed,
+        ),
+        (
+            "a leaf that is no certificate".into(),
+            name.clone(),
+            piv("attestation_der_hex", serde_json::json!("3000")),
+            Rejected::Malformed,
+        ),
+        (
+            "the issuer given as the leaf".into(),
+            name.clone(),
+            piv("attestation_der_hex", serde_json::json!(t.issuer_hex)),
+            Rejected::Malformed,
+        ),
+        // The PRD's arm: a genuine attestation for key A beside key B.
+        (
+            "the file's key is not the attested key".into(),
+            name.clone(),
+            top("public_key_sec1_hex", serde_json::json!(other.key_hex)),
+            Rejected::KindDataMismatch,
+        ),
+        (
+            "another firmware claimed".into(),
+            name.clone(),
+            piv("firmware", serde_json::json!("5.7.1")),
+            Rejected::KindDataMismatch,
+        ),
+        (
+            "the firmware spelled short".into(),
+            name.clone(),
+            piv("firmware", serde_json::json!("5.8")),
+            Rejected::KindDataMismatch,
+        ),
+        (
+            "the firmware zero-padded".into(),
+            name.clone(),
+            piv("firmware", serde_json::json!("05.8.0")),
+            Rejected::KindDataMismatch,
+        ),
+        (
+            "another serial claimed".into(),
+            name.clone(),
+            piv("serial", serde_json::json!(t.serial + 1)),
+            Rejected::BadToken,
+        ),
+        (
+            "another slot claimed".into(),
+            name.clone(),
+            piv("slot", serde_json::json!("9a")),
+            Rejected::BadToken,
+        ),
+        (
+            "the slot in uppercase".into(),
+            name.clone(),
+            piv("slot", serde_json::json!("9C")),
+            Rejected::BadToken,
+        ),
+    ];
+    for (what, bad_name) in [
+        ("a name with another serial", v2_name(t.serial + 1, "9c")),
+        ("a name with another slot", v2_name(t.serial, "9a")),
+        ("a name for the other token", v2_name(other.serial, "9c")),
+        ("a name without the token", "yubikey_piv.json".to_owned()),
+        (
+            "the Touch ID file's name",
+            "macos_secure_enclave.json".to_owned(),
+        ),
+    ] {
+        rows.push((
+            what.into(),
+            bad_name,
+            v2_value(&t).to_string(),
+            Rejected::BadToken,
+        ));
+    }
+    // A forged LEAF beside an honest file: each spliced value disagrees with
+    // the JSON that still states the token's real one.
+    for (what, from, to, want) in [
+        (
+            "a forged serial in the leaf",
+            LEAF_SERIAL_580,
+            "020402542a8f",
+            Rejected::BadToken,
+        ),
+        (
+            "a forged firmware in the leaf",
+            LEAF_FIRMWARE_580,
+            "0403050900",
+            Rejected::KindDataMismatch,
+        ),
+        (
+            "a forged key in the leaf",
+            &t.key_hex[..],
+            &other.key_hex[..],
+            Rejected::KindDataMismatch,
+        ),
+    ] {
+        rows.push((
+            what.into(),
+            name.clone(),
+            piv(
+                "attestation_der_hex",
+                serde_json::json!(splice_hex(&t.leaf_hex, from, to)),
+            ),
+            want,
+        ));
+    }
+    for (what, name, text, want) in rows {
+        assert_rejected(&what, &name, &text, want);
+    }
+}
+
+/// D1 (ruled 2026-10-13): the read re-applies `enroll`'s refusals. Each file
+/// here AGREES with its attestation — the JSON and the name state exactly what
+/// the leaf says — so only the attestation itself can refuse it: one arm per
+/// predicate arm, plus the decode's policy refusal, each `attestation_refused`.
+#[test]
+fn the_read_refuses_an_agreeing_file_whose_attestation_is_refused() {
+    let t = token_580();
+    let leaf_with = |from: &str, to: &str| splice_hex(&t.leaf_hex, from, to);
+    let rows = [
+        (
+            "firmware 5.2.0, below 5.3",
+            v2_name(t.serial, "9c"),
+            edited(&t, |v| {
+                v["yubikey_piv"]["attestation_der_hex"] =
+                    serde_json::json!(leaf_with(LEAF_FIRMWARE_580, "0403050200"));
+                v["yubikey_piv"]["firmware"] = serde_json::json!("5.2.0");
+            }),
+        ),
+        (
+            // The name check passes (it names 9a too); only the slot arm
+            // refuses.
+            "slot 9a, in a 9a file with 9a JSON",
+            v2_name(t.serial, "9a"),
+            edited(&t, |v| {
+                v["yubikey_piv"]["attestation_der_hex"] =
+                    serde_json::json!(leaf_with(LEAF_SUBJECT_9C, "6f6e203961"));
+                v["yubikey_piv"]["slot"] = serde_json::json!("9a");
+            }),
+        ),
+        (
+            "touch CACHED",
+            v2_name(t.serial, "9c"),
+            edited(&t, |v| {
+                v["yubikey_piv"]["attestation_der_hex"] =
+                    serde_json::json!(leaf_with(LEAF_POLICY, "0a030804020303"));
+            }),
+        ),
+    ];
+    for (what, name, text) in rows {
+        assert_rejected(what, &name, &text, Rejected::AttestationRefused);
+    }
+    // The boundary: 5.3.0 is admitted.
+    let at_5_3 = edited(&t, |v| {
+        v["yubikey_piv"]["attestation_der_hex"] =
+            serde_json::json!(leaf_with(LEAF_FIRMWARE_580, "0403050300"));
+        v["yubikey_piv"]["firmware"] = serde_json::json!("5.3.0");
+    });
+    assert!(parse(&v2_name(t.serial, "9c"), &at_5_3).is_ok());
 }
