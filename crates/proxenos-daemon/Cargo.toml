@@ -156,6 +156,10 @@ proxenos-ssh-agent-broker = { workspace = true, features = ["generators"] }
 # gortyn/6.2: the door-order pin holds a container refusal notice's writer
 # (P6-9); the seam exists only behind this dev-only feature.
 proxenos-sandbox = { workspace = true, features = ["test-seams"] }
+# gortyn/8.2: the key-holding seat's suites stand a process-owned pipe in for
+# the operator's agent on the Windows lane; the helper exists only behind this
+# dev-only feature.
+proxenos-ipc = { workspace = true, features = ["test-seams"] }
 # byzantion/3.2: the in-process two-seat a2a e2e (src/a2a.rs unit tests,
 # mesh feature) uses proxenos-mesh-cert's cert/snapshot/capability-key
 # fixtures; it is a normal dependency as of gortyn/1.1 (the shared membership

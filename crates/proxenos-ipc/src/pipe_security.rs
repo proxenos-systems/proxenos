@@ -391,6 +391,38 @@ mod tests {
         ));
     }
 
+    /// `create_owned_pipe_instance` (gortyn/8.2): the owner reads back as this
+    /// process's own SID through a client handle at `UPSTREAM_PIPE_QOS` —
+    /// elevated or not — so the upstream dial's production set (`LocalSystem`
+    /// + the daemon's own SID) admits a rig's stand-in agent; and a successor
+    /// instance carries the same owner.
+    #[tokio::test]
+    async fn an_owned_pipe_instance_is_owned_by_this_process_elevated_or_not() {
+        use std::os::windows::io::AsHandle as _;
+        use tokio::net::windows::named_pipe::ClientOptions;
+
+        let sid = current_process_user_sid().expect("the current process has a user SID");
+        let name = rig_name("owned");
+        let _first =
+            crate::create_owned_pipe_instance(name.as_ref(), true).expect("the owned pipe binds");
+        let _second = crate::create_owned_pipe_instance(name.as_ref(), false)
+            .expect("a successor instance binds");
+        // Two opens take the two instances, one each.
+        for _ in 0..2 {
+            let client = ClientOptions::new()
+                .security_qos_flags(UPSTREAM_PIPE_QOS)
+                .open(&name)
+                .expect("an instance opens");
+            let owner = pipe_owner_sid(client.as_handle()).expect("the owner reads");
+            assert_eq!(
+                owner, sid,
+                "the instance is this process's own, never Administrators"
+            );
+        }
+        // A second FIRST instance must not claim a name already served.
+        assert!(crate::create_owned_pipe_instance(name.as_ref(), true).is_err());
+    }
+
     /// The same read on a pipe that takes the DEFAULT owner (what the daemon's
     /// rigs bind): the client handle reports exactly what the server's own
     /// handle reports — the object's ground truth.

@@ -785,6 +785,85 @@ findings), no MAJOR; the record `results/M8.1.jsonl`, the transcript
   installed `ssh-signing` record naming a peer requester, and the "no set
   installed" WARN, render on Windows. Pin: the log line in `M8.2`.
 
+*Close texts (2026-10-14, gortyn/8.2 — serve `proxenos/agent/1` on Windows;
+PR #630 into `gortyn/phase-8`; the live check ran the Branch-bundles build of
+`9352bea5` (CI run 38511304655, every lane green; bundle run 38516535864);
+reviewed by `/review medium fable` (run 38503513021, 6 findings) and its one
+delta (run 38509377227, 6 findings), no MAJOR; the record `results/M8.2.jsonl`,
+the transcript `results/transcripts/M8.2-mjolnir.txt`):*
+
+- **P8-12 — the serve refusal's Windows arm goes: MET.**
+  `refuse_serve_agent_if_unsatisfiable` keeps the no-upstream bail and the
+  platform parameter (`_on_windows`, which no arm reads; its doc says an arm
+  that reads it must add a call-site pin). The pin is retargeted by name:
+  `serve_agent_refuses_startup_without_an_upstream_and_on_windows` →
+  `serve_agent_refuses_startup_without_an_upstream_on_both_platforms`. It runs
+  `[false, true]`: accepted with an upstream on both, refused without on both,
+  the remedy naming both keys and `\\.\pipe\openssh-ssh-agent`. Splicing the
+  old Windows bail back turns it red. By the operator's F3 ruling the
+  `main.rs` platform scrape (`main_tells_the_serve_agent_refusal_the_real_platform`)
+  was removed: no arm reads the value, so it proved nothing.
+- **P8-13 — `mesh_agent` compiles on Windows: MET, with a stated narrowing.**
+  `mod mesh_agent` is `cfg(feature = "mesh")`; the no-mesh lane is unchanged
+  (its clippy is clean). Its `round_trip` already dialled 8.1's `Upstream`. The
+  suite runs on the `windows` lane against a pipe upstream served by the test
+  process (`FakeAgentListener`: instances OWNED by the process via the dev-only
+  `proxenos-ipc/test-seams` helper, so the PRODUCTION dial, 8.1's owner check
+  included, admits them; a backlog of 2, 16 for the pending-sign pin). The
+  shutdown drain (`agent_work` close + wait before `store.close()`) was
+  `cfg(unix)` and is now unconditional, pinned on every default-feature lane by
+  a `main.rs` scrape whose splices (listed in the record) each went red. Narrowing: the G5 rig and
+  the two `measure` opt-ins stay `cfg(unix)`; they spawn OpenSSH's own
+  `ssh-agent` per test on a Unix socket, and the Windows agent is one
+  machine-wide service. `mod agent`'s Windows dead-code allowance stays until
+  8.3 (about 30 dead items measured with it removed). Pin: the `windows` lane,
+  2509 passed (job 115680262127), the mesh_agent suite and G6 included.
+- **P8-14 — the serve site: MET, with a stated deviation.** The serve site is
+  `cfg(feature = "mesh")` and `#[cfg(not(unix))] let _ = serve_agent;` is gone;
+  the handler is injected on Windows exactly as on Unix. Deviation: the PRD's
+  pin is "a Windows daemon test observes the ALPN offered"; the serve site
+  lives in `async main` and no hermetic test drives it. Its rig twin
+  `the_tenant_is_offered_and_refuses_an_unnamed_peer_before_any_upstream_contact`
+  (G6, every lane, PASSED on `windows`) runs a real `MeshSupervisor` with the
+  real handler over the platform upstream: the ALPN is offered, an unnamed peer
+  is refused `no_matching_grant` with a `grant.denied` on the seat's chain and
+  zero upstream connections. With `agent_handler = None` spliced in, the dial
+  fails ("peer doesn't support any known protocol"). The production serve site
+  is proved by P8-15.
+- **P8-15 — the live check: MET, with stated deviations.** On mjolnir, the
+  8.2 proxd (the Branch-bundles build of `9352bea5`) ran with `serve_agent =
+  true` and `ssh_agent_socket = '\\.\pipe\openssh-ssh-agent'` and offered the
+  tenant. mac-dev (`47a22b92…`), whom no record names, opened
+  `proxenos/agent/1` from a sandbox (`ssh-add -l`). It was refused
+  `no_matching_grant` at open, with no upstream contact: mjolnir's chain holds
+  ONE `grant.denied{no_matching_grant, ssh-signing, ssh_signing, advisory
+  false, peer_device_uuid 47a22b92…, presenting_endpoint_id 7f48a6fe…}` and no
+  `agent.request` or `agent.connection_closed` row (a refusal at open writes the
+  denial alone). mac-dev's chain records `agent.request{refused,
+  no_matching_grant, dialed}`. Control: the same open against the seat's 0.29.0
+  build minutes earlier was refused `peer_unreachable`, because that build does
+  not offer the tenant. The kinds total 60. Deviations, by operator ruling (the
+  seat untouched): the check ran on a COPY of the seat's state (`state.db`
+  included, taken after the seat stopped; same identity, epoch 29, grant set
+  seq 11) under a one-shot Interactive task with `--backend memory`, not the
+  seat's own process; the seat's binary, config, store and Credential Manager
+  were never written, and the seat ran again on 0.29.0 afterwards. The 8.2
+  build healed the COPY's CRLF migration checksums (#541's one-way step). A
+  first attempt failed safe: the elevated SSH robocopy left the copy's
+  `transport.key` owned by `BUILTIN\Administrators`, and proxd refused the key;
+  the copy now keeps owner and ACLs. Correction to the kickoff: `ssh_agent_socket`
+  is a TOP-LEVEL `config.toml` key, not a `[mesh]` one.
+- **P8-16 — `warn_live_requester_rows` on Windows: MET.** Live, the copy's
+  startup rendered the "no set installed" WARN at the serve site (`serve_agent is
+  set but NO grant set is installed: the requester rows this seat is about to
+  serve are unknown`), then on `grant_set_installed seq=11 records=7` the
+  install-time line `serve_agent: no installed ssh-signing record names a peer
+  requester, so no peer can be served yet` (INFO). No record names a peer, so
+  the per-record WARN had nothing to render live. Its Windows rendering is
+  pinned by the install-time log tests, now `cfg(feature = "mesh")`, which
+  PASSED on the `windows` lane
+  (`serving_warns_when_peer_grants_first_land_and_change` and its siblings).
+
 **8.3 — the host pipe door and `enable --identity-agent`**
 
 - **P8-17 the twin's name.** ONE derivation from the daemon's pipe name

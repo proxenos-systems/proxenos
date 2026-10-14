@@ -25,20 +25,23 @@ mod approval;
 // platform — the upstream client, the one capability site, the row writer and
 // the forwarding door's driver; only the Unix listeners and the per-sandbox
 // door's ask-driving half are gated inside it. Windows constructs nothing from
-// it yet (the HCS tier refuses the directive typed): gortyn/8.2's serve site
-// and 8.3's host pipe door are its first callers there, and remove this
-// dead-code allowance.
+// it yet (the HCS tier refuses the directive typed). gortyn/8.2's serve site
+// is its first caller there (the upstream dial, the row and coverage helpers),
+// but the doors, the broker and the forwarding driver stay unreachable until
+// 8.3's host pipe door, which removes this dead-code allowance (measured
+// 2026-10-14: removing it at 8.2 leaves ~30 dead items on the Windows lane).
 #[cfg_attr(windows, allow(dead_code))]
 mod agent;
 mod cli;
 mod config;
-// gortyn/4.2: the `proxenos/agent/1` key-holding seat. Unix because a Windows
-// seat never offers the tenant (PRD decision 13; gortyn/8.2 lifts it), AND
-// `feature = "mesh"` because the whole module — handler, session and tests —
-// speaks `proxenos_mesh`'s seam types, which the `--no-default-features`
-// opt-out does not link. The Unix gate alone compiles on every developer's
-// machine and fails only on CI's no-mesh lane.
-#[cfg(all(unix, feature = "mesh"))]
+// gortyn/4.2: the `proxenos/agent/1` key-holding seat. `feature = "mesh"`
+// because the whole module — handler, session and tests — speaks
+// `proxenos_mesh`'s seam types, which the `--no-default-features` opt-out does
+// not link. Every platform since gortyn/8.2 (P8-13): it was Unix-only while a
+// Windows seat could not reach its agent (gortyn/phase-4 decision 13); its one
+// upstream dial is 8.1's `agent::upstream`, a Unix socket or the OpenSSH
+// agent's pipe.
+#[cfg(feature = "mesh")]
 mod mesh_agent;
 // gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
 // the plane exists on every seat, mesh or not, and answers honestly on a
@@ -155,9 +158,9 @@ async fn main() -> anyhow::Result<()> {
     config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
 
     // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_agent` names
-    // a SECOND prerequisite (a resolvable upstream agent) and a platform the
-    // tenant does not exist on, and both refuse here — before the store opens,
-    // and before anything can bind an ALPN this seat could not serve.
+    // a SECOND prerequisite (a resolvable upstream agent), refused here —
+    // before the store opens, and before anything can bind an ALPN this seat
+    // could not serve. Windows refused too until gortyn/8.2 (P8-12).
     config::refuse_serve_agent_if_unsatisfiable(
         &mesh_file,
         launch.ssh_agent_socket.as_deref(),
@@ -778,7 +781,9 @@ async fn main() -> anyhow::Result<()> {
     // comes up) a forwarded request is refused `peer_unreachable`.
     #[cfg(unix)]
     let agent_forwarder = agent::forward::ForwarderSlot::default();
-    #[cfg(unix)]
+    // Every platform since gortyn/8.2: the serving handler (Windows too)
+    // counts its detached row writers here, and the shutdown drain below
+    // waits on them before the pool closes.
     let agent_work = tokio_util::task::TaskTracker::new();
     // gortyn/4.4: the HOST door serves through this same value, so it is built
     // concretely and then erased into the sink. `AgentDoors` gains no field for
@@ -1660,11 +1665,8 @@ async fn main() -> anyhow::Result<()> {
         // the grant posture: the tenant is inert by REFUSAL, not by absence,
         // and for a peer requester that refusal is enforced at every posture.
         //
-        // `cfg(unix)` because the handler drives the same upstream Unix agent
-        // socket the local door does; on Windows `serve_agent` has already
-        // refused startup, so this arm's absence is not a silent second
-        // behaviour.
-        #[cfg(all(unix, feature = "mesh"))]
+        // Windows too since gortyn/8.2 (P8-14): the handler dials the same
+        // upstream the local door names, a pipe there (8.1).
         if serve_agent {
             let upstream = launch
                 .ssh_agent_socket
@@ -1680,8 +1682,6 @@ async fn main() -> anyhow::Result<()> {
             )));
             mesh_agent::warn_live_requester_rows(&grant_plane);
         }
-        #[cfg(not(unix))]
-        let _ = serve_agent;
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: `start` consumes the config — so capture the
         // refresh task's inputs first. `relay_urls` is the bootstrap half of
@@ -1988,11 +1988,8 @@ async fn main() -> anyhow::Result<()> {
     // a detached worker. Door tasks and the serving handler's lifetime guard
     // also count here, so a producer cannot spawn a writer after this drain.
     // Do not close the pool merely because the connection drain completed.
-    #[cfg(unix)]
-    {
-        agent_work.close();
-        agent_work.wait().await;
-    }
+    agent_work.close();
+    agent_work.wait().await;
     #[cfg(feature = "mesh")]
     ssh::drain_flow_audit(ssh_flow_audit, ssh_flow_audit_task).await;
     store.close().await;
@@ -2327,6 +2324,185 @@ mod main_rs_code_tests {
             !code.contains(concat!("the macOS descriptor", " raise")),
             "a doc comment survived"
         );
+    }
+
+    /// Main drains the agent tracker before `Store::close`, UNGATED (moved
+    /// here from `agent/tests.rs`, a `cfg(unix)` module, by gortyn/8.2). The
+    /// async pins exercise the tracker, cancellation and SQLite persistence;
+    /// this pins the one wiring obligation: main runs that drain before the
+    /// store closes, in order, every statement at the shutdown segment's BASE
+    /// brace depth (so no block — `#[cfg(..)] { .. }`, `if cfg!(..) { .. }` —
+    /// holds the drain, even one that also holds the store close); the drain
+    /// and close statements with no attribute anywhere since the previous
+    /// statement ended (so a rustfmt-split `#[cfg(any(..))]` counts); and no
+    /// early exit or `cfg!` before the store closes (so
+    /// `if cfg!(windows) { return Ok(()); }` cannot skip both). The checks read
+    /// the segment with its string literals blanked, so a log message can
+    /// neither add a brace nor spell a banned word. Since 8.2 the serving
+    /// handler's detached row writers exist on Windows too, and a gated drain
+    /// would compile clean on every lane while a Windows seat closed the pool
+    /// under them. Runs on every default-feature lane (macOS, Linux, Windows);
+    /// the scrape reads the same source under any feature set.
+    #[test]
+    fn main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform() {
+        let code = super::main_rs_code();
+        // Split literals: this test lives in main.rs, so a whole anchor
+        // spelled here would be found in its own source.
+        let start = concat!("tracing::info!(", "\"shutdown requested\");");
+        let end = concat!("tracing::info!(", "\"shutdown complete\");");
+        assert_eq!(code.matches(start).count(), 1);
+        assert_eq!(code.matches(end).count(), 1);
+        let shutdown = code.split_once(start).unwrap().1.split_once(end).unwrap().0;
+        // String literals blanked: contents become spaces, quotes and line
+        // breaks stay; a char literal (`'x'`, `'\x'`, `'\u{..}'`) becomes
+        // `'_'`, so its quote opens no string and its brace counts no depth. A
+        // raw string is refused outright: this scan cannot read one. Spelled
+        // as escapes: a quote or backslash literal here would desynchronise
+        // `main_rs_code`'s own scan of this file.
+        const QUOTE: char = '\u{22}';
+        const BACKSLASH: char = '\u{5c}';
+        const APOSTROPHE: char = '\u{27}';
+        let chars = shutdown.chars().collect::<Vec<_>>();
+        let mut blanked = String::with_capacity(shutdown.len());
+        let (mut in_string, mut escaped, mut i) = (false, false, 0);
+        while i < chars.len() {
+            let c = chars[i];
+            i += 1;
+            if !in_string {
+                if c == APOSTROPHE {
+                    // `'\..'` runs to its closing apostrophe; `'x'` is three
+                    // chars; anything else is a lifetime and stays.
+                    let close = if chars.get(i) == Some(&BACKSLASH) {
+                        // Past the backslash and the char it escapes, so
+                        // `'\''` closes at its second apostrophe.
+                        chars.get(i + 2..).and_then(|rest| {
+                            rest.iter()
+                                .position(|&n| n == APOSTROPHE || n == '\n')
+                                .map(|o| o + 2)
+                        })
+                    } else if chars.get(i + 1) == Some(&APOSTROPHE) {
+                        Some(1)
+                    } else {
+                        None
+                    };
+                    if let Some(offset) = close.filter(|&o| chars[i + o] == APOSTROPHE) {
+                        blanked.push_str("'_'");
+                        i += offset + 1;
+                        continue;
+                    }
+                }
+                if c == QUOTE {
+                    // A raw-string opener — `r`/`br`, any `#`s, then this
+                    // quote, at an identifier boundary — is refused: this
+                    // scan cannot read a raw string's end.
+                    let mut j = i - 1;
+                    while j > 0 && chars[j - 1] == '#' {
+                        j -= 1;
+                    }
+                    if j > 0 && chars[j - 1] == 'r' {
+                        let mut k = j - 1;
+                        if k > 0 && chars[k - 1] == 'b' {
+                            k -= 1;
+                        }
+                        let boundary =
+                            k == 0 || !(chars[k - 1].is_alphanumeric() || chars[k - 1] == '_');
+                        assert!(
+                            !boundary,
+                            "a raw string in the shutdown segment: this pin cannot read it"
+                        );
+                    }
+                }
+                in_string = c == QUOTE;
+                blanked.push(c);
+            } else if c == '\n' {
+                // A `\` ending a line continues the string and escapes
+                // nothing on the next one (`main_rs_code`'s rule too).
+                escaped = false;
+                blanked.push(c);
+            } else if escaped {
+                escaped = false;
+                blanked.push(' ');
+            } else if c == BACKSLASH {
+                escaped = true;
+                blanked.push(' ');
+            } else if c == QUOTE {
+                in_string = false;
+                blanked.push(c);
+            } else {
+                blanked.push(' ');
+            }
+        }
+        let raw = shutdown.lines().map(str::trim).collect::<Vec<_>>();
+        let lines = blanked.lines().map(str::trim).collect::<Vec<_>>();
+        assert_eq!(raw.len(), lines.len());
+        let order = [
+            concat!("shutdown", ".cancel();"),
+            concat!("drop", "(kernel);"),
+            concat!("agent_work", ".close();"),
+            concat!("agent_work", ".wait().await;"),
+            concat!("store", ".close().await;"),
+        ];
+        let depth_at = |position: usize| -> i64 {
+            lines[..position]
+                .iter()
+                .flat_map(|line| line.chars())
+                .map(|c| match c {
+                    '{' => 1,
+                    '}' => -1,
+                    _ => 0,
+                })
+                .sum()
+        };
+        let mut previous = None;
+        let mut positions = Vec::new();
+        for statement in order {
+            assert_eq!(
+                lines.iter().filter(|line| **line == statement).count(),
+                1,
+                "{statement}"
+            );
+            let position = lines.iter().position(|line| *line == statement).unwrap();
+            assert!(
+                previous.is_none_or(|earlier| earlier < position),
+                "shutdown is reordered: {statement}"
+            );
+            previous = Some(position);
+            positions.push(position);
+        }
+        for &position in &positions {
+            assert_eq!(
+                depth_at(position),
+                0,
+                "a shutdown statement sits inside a block: {}",
+                lines[position]
+            );
+        }
+        // The lines since the previous statement ended: an attribute on the
+        // statement may span several of them.
+        for &position in &positions[2..] {
+            let attribute = lines[..position]
+                .iter()
+                .rev()
+                .take_while(|line| !line.ends_with([';', '{', '}']))
+                .find(|line| line.starts_with("#["));
+            assert!(
+                attribute.is_none(),
+                "{} carries an attribute: {attribute:?}",
+                lines[position]
+            );
+        }
+        // No path out of the segment before the store closes, and no gate
+        // but the one the flow-audit drain carries.
+        for (line, raw) in lines[..positions[4]].iter().zip(&raw) {
+            assert!(
+                !line.contains("return") && !line.contains("cfg!(") && !line.contains("?;"),
+                "an early exit or a cfg! before the store closes: {raw}"
+            );
+            assert!(
+                !line.starts_with("#[") || *raw == "#[cfg(feature = \"mesh\")]",
+                "a gate in the shutdown segment: {raw}"
+            );
+        }
     }
 }
 

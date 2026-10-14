@@ -244,16 +244,16 @@ pub(crate) async fn install_grant_set(
 
     // Capture the exact candidate before moving it into the install gate. The
     // warning describes this installation even if another source races it.
-    #[cfg(unix)]
+    #[cfg(feature = "mesh")]
     let warning_sets = serve_agent.then(|| (plane.installed(), verified.clone()));
-    #[cfg(not(unix))]
+    #[cfg(not(feature = "mesh"))]
     let _ = serve_agent;
     match plane.install_if_greater(verified) {
         GrantSetDisposition::Installed {
             seq,
             revoked_grant_ids,
         } => {
-            #[cfg(all(unix, feature = "mesh"))]
+            #[cfg(feature = "mesh")]
             if let Some((previous, installed)) = warning_sets {
                 crate::mesh_agent::warn_changed_requester_rows(
                     plane,
@@ -625,7 +625,7 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(feature = "mesh")]
     #[tokio::test]
     async fn serving_warns_when_peer_grants_first_land_and_change() {
         use proxenos_grants::SshSigningBindingV1;
@@ -738,7 +738,7 @@ mod tests {
     }
 
     /// One `ssh-signing` record naming `requesters`, as a signed set's bytes.
-    #[cfg(all(unix, feature = "mesh"))]
+    #[cfg(feature = "mesh")]
     fn signing_set_bytes(rig: &Rig, seq: u64, requesters: &[&str]) -> Vec<u8> {
         use proxenos_grants::SshSigningBindingV1;
         use proxenos_mesh_cert::GRANT_SSH_SIGNING_PROFILE_V1;
@@ -783,7 +783,7 @@ mod tests {
     /// LATCH must restate the peer rows, or that authority goes live silently.
     /// The hook is registered by the key-holding handler itself, so the pin
     /// builds one.
-    #[cfg(all(unix, feature = "mesh"))]
+    #[cfg(feature = "mesh")]
     #[tokio::test]
     async fn serving_warns_the_peer_rows_once_the_subject_latches_after_the_install() {
         let log = tempfile::NamedTempFile::new().unwrap();
@@ -835,7 +835,7 @@ mod tests {
     /// requester list is not a PEER requester: a record naming only this seat
     /// is not WARNed as peer authority (and leaves "no peer can be served"
     /// standing), and a mixed list names only its peers.
-    #[cfg(all(unix, feature = "mesh"))]
+    #[cfg(feature = "mesh")]
     #[tokio::test]
     async fn serving_does_not_warn_a_self_only_requester_row_as_a_peer() {
         let log = tempfile::NamedTempFile::new().unwrap();

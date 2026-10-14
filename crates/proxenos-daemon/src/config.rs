@@ -360,37 +360,32 @@ pub fn load(state_dir: &Path) -> anyhow::Result<FileConfig> {
 /// (gortyn/4.2, P4-28).
 ///
 /// The `Settings::resolve` doctrine, applied to a second key: honour the
-/// intent or refuse it loudly; never accept it and do nothing. Both refusals
-/// name what to change.
+/// intent or refuse it loudly; never accept it and do nothing. The refusal
+/// names what to change.
 ///
 /// - **No resolvable upstream.** A key-holding seat with no ssh-agent socket
 ///   has nothing to sign with. It would bind the ALPN, accept streams, run
 ///   verdicts, SPEND counted uses, and then answer `upstream_unavailable`
 ///   forever — the loudest possible way to do nothing. Both keys are named
 ///   because the fix could be either.
-/// - **Windows.** The door and the upstream client are `cfg(unix)`, so a
-///   Windows seat never offers the tenant (PRD decision 13). Accepting the key
-///   there would leave an operator believing a seat serves when the ALPN is
-///   not even bound.
 ///
-/// `cfg!(target_os = "windows")` inside a PURE function rather than a
-/// `#[cfg]`-gated one, deliberately: the `agent_socket_refused_by_platform`
-/// idiom, so the refusal's table test exercises BOTH arms on every lane
-/// instead of leaving the Windows arm unrun everywhere it is not Windows.
+/// Until gortyn/8.2 a second arm refused Windows outright, because the
+/// handler and its upstream client were `cfg(unix)` (gortyn/phase-4 decision
+/// 13). Since 8.1 the upstream dials the OpenSSH agent's pipe and since 8.2
+/// the handler is built there, so that arm is gone (gortyn/phase-8 decision
+/// 6, a table flip). The platform is still passed IN — the
+/// `agent_socket_refused_by_platform` idiom — so the table test keeps running
+/// BOTH platforms on every lane and a platform arm that comes back turns it
+/// red, rather than going unrun everywhere it is not Windows. No arm reads
+/// the flag today; an arm that does must add a call-site pin that `main`
+/// passes the real platform (the forward seat's P4-48 scrape is the shape).
 pub fn refuse_serve_agent_if_unsatisfiable(
     mesh: &Option<MeshFileConfig>,
     agent_socket: Option<&Path>,
-    on_windows: bool,
+    _on_windows: bool,
 ) -> anyhow::Result<()> {
     if !mesh.as_ref().and_then(|m| m.serve_agent).unwrap_or(false) {
         return Ok(());
-    }
-    if on_windows {
-        anyhow::bail!(
-            "[mesh] serve_agent = true is not supported on Windows: the agent door and \
-             the upstream agent client are Unix-only, so this seat never offers \
-             proxenos/agent/1. Remove the key."
-        );
     }
     if agent_socket.is_none() {
         anyhow::bail!(
@@ -1560,13 +1555,14 @@ mod tests {
         );
     }
 
-    /// **gortyn/4.2 P4-28.** Both refusals, and both platform arms, on EVERY
-    /// lane: the pivot is `cfg!` rather than a `#[cfg]`-gated function, so the
-    /// Windows refusal is exercised on macOS and Linux too instead of being
-    /// unrun everywhere it is not Windows.
+    /// **gortyn/4.2 P4-28, retargeted by gortyn/8.2 (P8-12).** The one
+    /// refusal, on BOTH platforms, on EVERY lane: the platform is passed in,
+    /// so the Windows row runs on macOS and Linux too. Until 8.2 this pin was
+    /// `serve_agent_refuses_startup_without_an_upstream_and_on_windows` and
+    /// expected Windows refused even with an upstream; the table flip
+    /// (gortyn/phase-8 decision 6) makes an upstream sufficient everywhere.
     #[test]
-    fn serve_agent_refuses_startup_without_an_upstream_and_on_windows() {
-        let socket = std::path::PathBuf::from("/tmp/agent.sock");
+    fn serve_agent_refuses_startup_without_an_upstream_on_both_platforms() {
         let with_agent = |serve_agent: Option<bool>| {
             Some(MeshFileConfig {
                 serve_agent,
@@ -1574,41 +1570,43 @@ mod tests {
             })
         };
 
-        // Absent and false are both OFF, with or without an upstream.
-        for serve in [None, Some(false)] {
-            refuse_serve_agent_if_unsatisfiable(&with_agent(serve), None, false)
-                .expect("absent or false asks for nothing");
-            refuse_serve_agent_if_unsatisfiable(&with_agent(serve), None, true)
-                .expect("and asks for nothing on Windows either");
+        for on_windows in [false, true] {
+            // Each platform's own upstream shape: the value does not matter
+            // to this function, but the rows read as the seats they model.
+            let socket = std::path::PathBuf::from(if on_windows {
+                WINDOWS_AGENT_PIPE
+            } else {
+                "/tmp/agent.sock"
+            });
+
+            // Absent and false are both OFF, with or without an upstream.
+            for serve in [None, Some(false)] {
+                refuse_serve_agent_if_unsatisfiable(&with_agent(serve), None, on_windows)
+                    .unwrap_or_else(|e| {
+                        panic!("absent or false asks for nothing ({on_windows}): {e}")
+                    });
+            }
+            // No table at all is the same.
+            refuse_serve_agent_if_unsatisfiable(&None, None, on_windows)
+                .unwrap_or_else(|e| panic!("no [mesh] table ({on_windows}): {e}"));
+
+            // Set, with an upstream: serves, on Windows as on Unix.
+            refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), Some(&socket), on_windows)
+                .unwrap_or_else(|e| {
+                    panic!("an upstream is exactly what serves (on_windows = {on_windows}): {e}")
+                });
+
+            // Set with no upstream: refused, naming BOTH keys so an operator
+            // can tell which one to change.
+            let err =
+                refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), None, on_windows)
+                    .expect_err("no upstream must refuse startup");
+            let text = format!("{err}");
+            assert!(text.contains("serve_agent"), "{text}");
+            assert!(text.contains("ssh_agent_socket"), "{text}");
+            // gortyn/8.1 (P8-11): the remedy names the Windows pipe too.
+            assert!(text.contains(WINDOWS_AGENT_PIPE), "{text}");
         }
-        // No table at all is the same.
-        refuse_serve_agent_if_unsatisfiable(&None, None, false).expect("no [mesh] table");
-
-        // Set, with an upstream, off Windows: the one configuration that
-        // serves.
-        refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), Some(&socket), false)
-            .expect("an upstream and a Unix seat is exactly what serves");
-
-        // Set with no upstream: refused, naming BOTH keys so an operator can
-        // tell which one to change.
-        let err = refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), None, false)
-            .expect_err("no upstream must refuse startup");
-        let text = format!("{err}");
-        assert!(text.contains("serve_agent"), "{text}");
-        assert!(text.contains("ssh_agent_socket"), "{text}");
-        // gortyn/8.1 (P8-11): the remedy names the Windows pipe too.
-        assert!(text.contains(WINDOWS_AGENT_PIPE), "{text}");
-
-        // Windows: refused even WITH an upstream, and the upstream arm must
-        // not be the one that fires — the platform is the reason.
-        let err = refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), Some(&socket), true)
-            .expect_err("Windows must refuse startup");
-        let text = format!("{err}");
-        assert!(text.contains("Windows"), "{text}");
-        assert!(
-            !text.contains("ssh_agent_socket"),
-            "the platform refusal must not blame the upstream: {text}"
-        );
     }
 
     /// A `[mesh]` table with every key absent.

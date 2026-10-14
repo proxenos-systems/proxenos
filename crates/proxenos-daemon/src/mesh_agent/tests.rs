@@ -19,14 +19,20 @@ use super::*;
 use proxenos_audit::{AuditQuery, SqliteAuditLog};
 
 /// G5 — gortyn/4.3's end-to-end leg and baseline — needs BOTH seats at once,
-/// so it brings its own two-supervisor rig.
+/// so it brings its own two-supervisor rig. Unix-only: it spawns OpenSSH's own
+/// `ssh-agent` per test on a Unix socket, and the Windows agent is ONE
+/// machine-wide service no test may stand up or key (gortyn/8.1's live probe
+/// is that pipe's real-agent leg).
+#[cfg(unix)]
 mod g5;
 
 /// G6 — the milestone's GATE — needs a real supervisor and therefore its own
 /// rig; everything else here drives the handler seam.
 mod g6;
 
-/// The two opt-in MEASUREMENTS the seat's bounds rest on.
+/// The two opt-in MEASUREMENTS the seat's bounds rest on. Unix-only for G5's
+/// reason: they measure a real per-test `ssh-agent`.
+#[cfg(unix)]
 mod measure;
 
 mod security_review;
@@ -47,6 +53,7 @@ use proxenos_ssh_agent_broker::identities::{
 use proxenos_ssh_agent_broker::tbs::parse_sign_request;
 use proxenos_ssh_agent_broker::wire::Writer;
 use std::sync::{Mutex, RwLock};
+#[cfg(unix)]
 use tokio::net::UnixListener;
 
 const SEAT: &str = "00000000-0000-4000-8000-000000005ea7";
@@ -59,6 +66,155 @@ const USER: &str = "123e4567-e89b-12d3-a456-426614174000";
 
 fn endpoint(n: u8) -> MeshId {
     [n; 32]
+}
+
+/// The fake upstream agent's listener, one per platform (gortyn/8.2, P8-13):
+/// a Unix socket in the rig's directory, or on Windows a named pipe. The
+/// pipe's instances are OWNED by this process (`create_owned_pipe_instance`),
+/// so the handler's PRODUCTION dial — 8.1's owner check included — admits
+/// them as the daemon's own; nothing in the handler is faked.
+///
+/// A pipe instance serves ONE client, and a dial that finds none free waits
+/// in the production dial's 25 ms busy retry. A single waiting instance would
+/// serialise a fan-out to about one connect per retry tick (for 16 parked
+/// signs, past the pending-sign pin's 250 ms window — #630 review F1's
+/// estimate, not a measurement), so on Windows a background task keeps a
+/// BACKLOG of instances waiting at once and hands each connected one to
+/// `accept` — a Unix listener's backlog, in pipe form. The default backlog is
+/// [`FAKE_AGENT_BACKLOG`]; a pin that fans out sizes its own
+/// (`bind_with_backlog`).
+struct FakeAgentListener {
+    path: std::path::PathBuf,
+    #[cfg(unix)]
+    listener: UnixListener,
+    #[cfg(windows)]
+    connected: tokio::sync::mpsc::Receiver<std::io::Result<FakeAgentStream>>,
+    #[cfg(windows)]
+    server: tokio::task::JoinHandle<()>,
+}
+
+/// The default backlog: almost every pin dials once or twice in sequence.
+/// The one concurrent fan-out (the pending-sign pin's) binds with its own
+/// count; the connection-bound pin's 128 dials are sequential.
+const FAKE_AGENT_BACKLOG: usize = 2;
+
+#[cfg(unix)]
+type FakeAgentStream = tokio::net::UnixStream;
+#[cfg(windows)]
+type FakeAgentStream = tokio::net::windows::named_pipe::NamedPipeServer;
+
+impl FakeAgentListener {
+    fn bind(dir: &std::path::Path) -> Self {
+        Self::bind_with_backlog(dir, FAKE_AGENT_BACKLOG)
+    }
+
+    /// Inside a Tokio runtime: on Windows it spawns the instance server,
+    /// which keeps `backlog` instances waiting. A Unix socket's kernel
+    /// backlog already exceeds any fan-out here, so Unix ignores it.
+    fn bind_with_backlog(dir: &std::path::Path, backlog: usize) -> Self {
+        let path = fake_agent_path(dir, "upstream");
+        #[cfg(unix)]
+        {
+            let _ = backlog;
+            let listener = UnixListener::bind(&path).expect("bind the fake upstream agent");
+            Self { path, listener }
+        }
+        #[cfg(windows)]
+        {
+            // The FIRST instance is created here, synchronously: it claims the
+            // name, and a bind failure surfaces at the bind.
+            let first = proxenos_ipc::create_owned_pipe_instance(path.as_os_str(), true)
+                .expect("bind the fake upstream agent's pipe");
+            let (tx, connected) = tokio::sync::mpsc::channel(1);
+            let name = path.clone();
+            let server = tokio::spawn(async move {
+                let mut waiting = tokio::task::JoinSet::new();
+                let mut next = Some(first);
+                loop {
+                    while waiting.len() < backlog.max(1) {
+                        // A failed successor is a rig fault: panic with it
+                        // here rather than send one `Err` and tear the name
+                        // down. The panic is a DETACHED task's, so it does not
+                        // itself fail the test: its text appears in the
+                        // captured output beside whatever the test then
+                        // reports (an `upstream_unavailable` once the name is
+                        // gone, or nothing for a pin that never dials).
+                        let instance = next.take().unwrap_or_else(|| {
+                            proxenos_ipc::create_owned_pipe_instance(name.as_os_str(), false)
+                                .unwrap_or_else(|e| {
+                                    panic!("the fake upstream agent's next pipe instance: {e}")
+                                })
+                        });
+                        waiting.spawn(async move {
+                            instance.connect().await?;
+                            Ok(instance)
+                        });
+                    }
+                    let Some(done) = waiting.join_next().await else {
+                        return;
+                    };
+                    if tx.send(done.expect("a connect task")).await.is_err() {
+                        return;
+                    }
+                }
+            });
+            Self {
+                path,
+                connected,
+                server,
+            }
+        }
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// Cancel-safe on both platforms, so it can sit in a `select!` arm: a
+    /// Unix accept loses nothing when dropped, and on Windows a connected
+    /// instance waits in the channel for the next call.
+    async fn accept(&mut self) -> std::io::Result<FakeAgentStream> {
+        #[cfg(unix)]
+        {
+            self.listener.accept().await.map(|(stream, _)| stream)
+        }
+        #[cfg(windows)]
+        {
+            self.connected.recv().await.unwrap_or_else(|| {
+                Err(std::io::Error::other(
+                    "the fake upstream agent's instance server stopped",
+                ))
+            })
+        }
+    }
+}
+
+/// Aborting the instance server drops its waiting instances with it.
+#[cfg(windows)]
+impl Drop for FakeAgentListener {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+/// An upstream address nothing need serve: a socket path under `dir`, or on
+/// Windows (where pipes have no directory) a pipe name unique to this process
+/// and call.
+fn fake_agent_path(dir: &std::path::Path, tag: &str) -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        dir.join(format!("{tag}.sock"))
+    }
+    #[cfg(windows)]
+    {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let _ = dir;
+        std::path::PathBuf::from(format!(
+            r"\\.\pipe\proxenos-test-agent-{tag}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+    }
 }
 
 /// The key-holding seat under test, with a REAL store, audit chain, grant
@@ -100,6 +256,23 @@ impl Rig {
         Self::with_members(posture, &[(SEAT, 1), (PEER, 2)], false).await
     }
 
+    /// The upstream UNAVAILABLE, on every platform: the handler is rebuilt
+    /// against an address nothing serves (`fake_agent_path`'s "absent"),
+    /// because a named pipe cannot be unlinked the way a Unix socket can
+    /// (gortyn/8.2: `remove_file` on the pipe name fails with OS error 87).
+    /// No pipe of that name exists at all, so the Windows dial fails NotFound
+    /// at once rather than waiting out the busy retry.
+    fn unserve_upstream(&mut self) {
+        self.handler = KernelAgentHandler::new(
+            self.plane.clone(),
+            self.audit.clone(),
+            Arc::new(proxenos_kernel::ssh::SshPinStore::new(self._dir.path())),
+            fake_agent_path(self._dir.path(), "absent"),
+            endpoint(1),
+            tokio_util::task::TaskTracker::new(),
+        );
+    }
+
     /// `hold_upstream` parks every upstream exchange until `release` fires —
     /// the G6 instrument, and the only way to observe "no signature byte is
     /// released after the close".
@@ -108,7 +281,18 @@ impl Rig {
         members: &[(&str, u8)],
         hold_upstream: bool,
     ) -> Self {
-        Self::with_ledger(posture, members, hold_upstream, None).await
+        Self::with_ledger(posture, members, hold_upstream, None, FAKE_AGENT_BACKLOG).await
+    }
+
+    /// `backlog`: the fake upstream's waiting instances on Windows, for a pin
+    /// that fans dials out at once (`FakeAgentListener::bind_with_backlog`).
+    async fn with_backlog(
+        posture: EnforcePosture,
+        members: &[(&str, u8)],
+        hold_upstream: bool,
+        backlog: usize,
+    ) -> Self {
+        Self::with_ledger(posture, members, hold_upstream, None, backlog).await
     }
 
     /// `ledger` replaces the real SQLite grant ledger — the handle for
@@ -118,6 +302,7 @@ impl Rig {
         members: &[(&str, u8)],
         hold_upstream: bool,
         ledger: Option<Arc<dyn proxenos_grants::GrantLedger>>,
+        backlog: usize,
     ) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let store = proxenos_store::Store::open(dir.path()).await.unwrap();
@@ -163,8 +348,8 @@ impl Rig {
         let other = TestKey::from_seed(KeyAlgorithm::Ed25519, [2; 32]);
         let host = TestKey::from_seed(KeyAlgorithm::Ed25519, [3; 32]);
 
-        let socket_path = dir.path().join("upstream.sock");
-        let listener = UnixListener::bind(&socket_path).unwrap();
+        let mut listener = FakeAgentListener::bind_with_backlog(dir.path(), backlog);
+        let socket_path = listener.path().to_path_buf();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let upstream_fails = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let release = Arc::new(tokio::sync::Notify::new());
@@ -182,7 +367,7 @@ impl Rig {
             loop {
                 tokio::select! {
                     accepted = listener.accept() => {
-                        let (mut socket, _) = accepted.unwrap();
+                        let mut socket = accepted.unwrap();
                         let connections = fake_connections.clone();
                         let closed = fake_closed.clone();
                         let connection = {
@@ -2367,17 +2552,11 @@ async fn a_withheld_tally_rides_the_next_written_row_of_each_writer() {
 async fn an_allowed_requests_row_is_never_budgeted_when_the_upstream_fails() {
     within_one_window(|| async {
         let over = AGENT_REFUSAL_EVENTS_PER_WINDOW as usize + 3;
-        let rig = Rig::new(EnforcePosture::On).await;
+        let mut rig = Rig::new(EnforcePosture::On).await;
         rig.install_marked(1, rig.binding(&[PEER]), false, Some(64));
-        let handler = KernelAgentHandler::new(
-            rig.plane.clone(),
-            rig.audit.clone(),
-            Arc::new(proxenos_kernel::ssh::SshPinStore::new(rig._dir.path())),
-            rig._dir.path().join("absent.sock"),
-            endpoint(1),
-            tokio_util::task::TaskTracker::new(),
-        );
-        let AgentOpenVerdict::Accepted(mut session) = handler
+        rig.unserve_upstream();
+        let AgentOpenVerdict::Accepted(mut session) = rig
+            .handler
             .open(endpoint(2), rig.snapshot(), open_frame())
             .await
         else {
@@ -3098,10 +3277,13 @@ async fn the_identities_read_and_the_verdict_judge_the_requests_own_snapshot() {
 /// sweep, not to a transient bound.
 #[tokio::test]
 async fn the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact() {
-    let rig = Rig::with_members(
+    // Its 16 parked signs dial at ONCE: on Windows each needs a waiting pipe
+    // instance, or the busy retry serialises them past the 250 ms window.
+    let rig = Rig::with_backlog(
         EnforcePosture::On,
         &[(SEAT, 1), (PEER, 2), (OTHER, 3)],
         true,
+        AGENT_PENDING_SIGN_LIMIT,
     )
     .await;
     rig.install(1, rig.binding(&[PEER, OTHER]));
@@ -3831,6 +4013,7 @@ async fn a_cancelled_requests_detached_verdict_keeps_its_sign_permit() {
         &[(SEAT, 1), (PEER, 2)],
         false,
         Some(ledger.clone()),
+        FAKE_AGENT_BACKLOG,
     )
     .await;
     // Counted, so every verdict reaches the (parked) ledger.
@@ -4052,39 +4235,5 @@ async fn an_upstream_failure_crosses_typed_and_never_as_a_relayed_byte() {
         "refused",
         "the chain records a refusal with the upstream's reason, which a \
          relayed byte could not carry"
-    );
-}
-
-/// P4-28's Windows refusal is only as good as the platform `main` tells it.
-/// `serve_agent_refuses_startup_without_an_upstream_and_on_windows` drives both
-/// arms on every lane, but it takes `on_windows` as a parameter; hand the call
-/// a constant `false` and every Unix test stays green, while on Windows — where
-/// the tenant does not exist — the key would be accepted and silently do
-/// nothing. Nothing on the Windows lane starts proxd with the key set, so this
-/// scrape is the pin (the forward seat's twin is P4-48's).
-#[test]
-fn main_tells_the_serve_agent_refusal_the_real_platform() {
-    let main = crate::main_rs_code();
-    let call = main
-        .split_once("config::refuse_serve_agent_if_unsatisfiable(")
-        .expect("main.rs no longer calls the serve_agent startup refusal")
-        .1
-        .split_once(")?;")
-        .expect("the call is unterminated")
-        .0;
-    // Pin the argument itself: a substring also admits `!cfg!(windows)`
-    // or `cfg!(windows) && false`, both of which defeat the startup check.
-    let platform: String = call
-        .trim()
-        .trim_end_matches(',')
-        .rsplit_once(',')
-        .expect("the refusal needs its platform argument")
-        .1
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    assert!(
-        platform == "cfg!(target_os=\"windows\")" || platform == "cfg!(windows)",
-        "main.rs no longer hands the serve_agent refusal the compile-time platform: `{call}`"
     );
 }
