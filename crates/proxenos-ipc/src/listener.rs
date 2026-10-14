@@ -1010,15 +1010,20 @@ pub const TEST_PIPE_NAME_ENV: &str = "PROXENOS_TEST_PIPE_NAME";
 /// build, where the name is fixed and nothing can move it.
 ///
 /// Under the dev-only `test-seams` feature alone (the `proxenos-sandbox`
-/// precedent; never in a production build — only `proxenos-daemon`'s
-/// `[dev-dependencies]` turns it on, so `cargo build --release` links none of
-/// this) a set [`TEST_PIPE_NAME_ENV`] names the pipe instead. The pipe name is
-/// machine-global and one fixed name allows one daemon per box, so a hermetic
-/// real-daemon test on a box that already runs a seat (the self-hosted
-/// Windows runner is one) cannot otherwise bind at all (gortyn/8.3, operator
-/// ruling 2026-10-14: a test-only name, not a stopped seat). The value must
-/// be a local pipe path; anything else refuses rather than falling back, so a
-/// test that meant to move the pipe never silently takes the seat's.
+/// precedent) a set [`TEST_PIPE_NAME_ENV`] names the pipe instead. Only
+/// `proxenos-daemon`'s `[dev-dependencies]` turns that feature on, so a build
+/// that compiles no test target links none of this — every shipped proxd is
+/// one (the bundles, the release and selfhost run `cargo build --release -p
+/// proxenos-daemon …`; `cargo tree -e features,normal` shows no `test-seams`).
+/// A proxd built in a test-enabled invocation (`cargo nextest`, `cargo build
+/// --all-targets`) does carry it, and such a binary is never a seat's. The
+/// pipe name is machine-global and one fixed name allows one daemon per box,
+/// so a hermetic real-daemon test on a box that already runs a seat (the
+/// self-hosted Windows runner is one) cannot otherwise bind at all
+/// (gortyn/8.3, operator ruling 2026-10-14: a test-only name, not a stopped
+/// seat). The value must be a local pipe path; anything else refuses rather
+/// than falling back, so a test that meant to move the pipe never silently
+/// takes the seat's.
 #[cfg(windows)]
 pub fn host_pipe_name() -> std::io::Result<std::ffi::OsString> {
     #[cfg(any(test, feature = "test-seams"))]

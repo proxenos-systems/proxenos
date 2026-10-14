@@ -339,7 +339,8 @@ fn identity_agent_on_windows_checks_the_door_pipe_by_name_and_writes_the_measure
                 .create(&server_door)
                 .unwrap();
             ready_tx.send(()).unwrap();
-            if tokio::time::timeout(std::time::Duration::from_secs(20), server.connect())
+            // Long enough for a cold `enable` (Defender scans a fresh binary).
+            if tokio::time::timeout(std::time::Duration::from_secs(60), server.connect())
                 .await
                 .is_ok_and(|connected| connected.is_ok())
             {

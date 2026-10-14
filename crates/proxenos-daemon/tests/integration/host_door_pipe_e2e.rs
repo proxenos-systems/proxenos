@@ -48,6 +48,26 @@ const REQUEST_IDENTITIES: [u8; 5] = [0, 0, 0, 1, 11];
 /// `SSH_AGENT_FAILURE`, framed: an unarmed door's answer.
 const AGENT_FAILURE: [u8; 5] = [0, 0, 0, 1, 5];
 
+/// proxd's log with ANSI colour sequences removed. `NO_COLOR` is set, but a
+/// Windows seat's log carries them even when written to a file (read on
+/// mjolnir, 2026-10-14), so the match never depends on it.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Every `\\.\pipe\` name that starts with `stem`, as full pipe paths —
 /// listed, never opened (`proxenos_ipc::pipe_exists`'s method).
 fn pipes_starting_with(stem: &str) -> Result<Vec<PathBuf>> {
@@ -107,7 +127,7 @@ async fn the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed() -> R
         .kill_on_drop(true)
         .spawn()
         .context("spawn proxd")?;
-    let read_log = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
+    let read_log = |path: &Path| plain(&std::fs::read_to_string(path).unwrap_or_default());
 
     // The door binds late — after the mesh supervisor starts, before
     // "ready" — so the wait is for the ready line, then for the twin.
