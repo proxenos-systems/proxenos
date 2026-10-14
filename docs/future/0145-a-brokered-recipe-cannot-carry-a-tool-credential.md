@@ -89,7 +89,8 @@ model does not cover (0256 lists path substitution as an open ruling).
 Discord's and Slack's socket modes hold long-lived WebSockets, where a
 per-request "ask" does not fit. Signal, one of the gateways listed above, may
 not carry its credential as a per-request HTTP header at all, and WhatsApp's
-transport under Hermes is not classified either (neither checked). For this
-half, 0256 does not supersede 0145's original shape, but the operator's
-direction above (no tool credential in the guest) still applies: an answer
-that delivers the token into the guest needs that direction revisited first.
+transport under Hermes is not classified either (neither checked). This half
+has no settled shape. The original shape above is not its direction either:
+it delivers the token into the guest, which the operator's direction above
+(no tool credential in the guest) rules out for both halves, so reviving it
+for the gateways would need that direction revisited first.
