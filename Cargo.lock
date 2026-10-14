@@ -5979,6 +5979,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-piv-attestation"
+version = "0.29.0"
+dependencies = [
+ "proptest",
+ "serde_json",
+ "x509-parser",
+]
+
+[[package]]
 name = "proxenos-pools"
 version = "0.29.0"
 dependencies = [
