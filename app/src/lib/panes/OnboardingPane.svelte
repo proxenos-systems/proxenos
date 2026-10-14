@@ -8,6 +8,7 @@
      No engine management anywhere (tenet 1): the only engine touch is
      the "Manage in oMLX" deep-link out. -->
 <script lang="ts">
+  import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import Icon from "../icons/Icon.svelte";
   import { connect, daemon } from "../daemon.svelte";
@@ -72,6 +73,17 @@
   let hostedBusy = $state(false);
   let hostedError: string | null = $state(null);
   let hostedSkipped = $state(false);
+
+  // The rail (PRD ux.md D8): each step is done, the current one, or still
+  // ahead. The current step is the first one not done; "You're ready" is
+  // never "done" — it is where the rail ends.
+  const stepDone = $derived([
+    daemon.status.connected,
+    anyLocalRegistered,
+    hostedRegistered || hostedSkipped,
+    false,
+  ]);
+  const currentStep = $derived(stepDone.findIndex((d) => !d));
 
   // oMLX.app presence drives the deep-link affordance only (tenet 1).
   let omlxAppPresent = $state(false);
@@ -205,11 +217,16 @@
     </ul>
   </PaneLede>
 
+  <ol class="rail">
   <!-- Step 1: connection -->
-  <section class="step">
-    <span class="num" class:done={daemon.status.connected}>1</span>
+  <li class="step" class:done={stepDone[0]} class:now={currentStep === 0}>
+    {@render marker(0)}
     <div class="body">
-      <h2>Connect the daemon</h2>
+      <h2>
+        Connect the daemon<Info
+          text="The Proxenos daemon (proxd) runs in the background and owns all the authority — this app is just its control surface."
+        />
+      </h2>
       {#if daemon.status.connected}
         <p class="ok-line">
           <span class="glyph-ok"><Icon name="done" label="done" /></span> Connected to <span class="mono">proxd</span>
@@ -219,11 +236,7 @@
           as <span class="mono">{daemon.status.user_handle}</span>.
         </p>
       {:else}
-        <p>
-          The Proxenos daemon (<span class="mono">proxd</span>) isn't
-          connected yet. It runs in the background and owns all the
-          authority — this app is just its control surface.
-        </p>
+        <p class="muted">Not connected yet.</p>
         <button class="btn primary" disabled={daemon.busy} onclick={() => connect()}>
           {daemon.busy ? "Connecting…" : "Connect"}
         </button>
@@ -232,19 +245,17 @@
         {/if}
       {/if}
     </div>
-  </section>
+  </li>
 
   <!-- Step 2: local engines (the main event) -->
-  <section class="step">
-    <span class="num" class:done={anyLocalRegistered}>2</span>
+  <li class="step" class:done={stepDone[1]} class:now={currentStep === 1}>
+    {@render marker(1)}
     <div class="body">
-      <h2>Register a local engine</h2>
-      <p>
-        Proxenos talks to a local engine as a registered backend. It looks
-        for ones serving on this seat and offers to add them — it never
-        starts, stops, or configures an engine itself. oMLX runs on Apple
-        Silicon; LM Studio runs on any platform.
-      </p>
+      <h2>
+        Register a local engine<Info
+          text="Proxenos talks to a local engine as a registered backend. It looks for ones serving on this seat and offers to add them — it never starts, stops, or configures an engine itself. oMLX runs on Apple Silicon; LM Studio runs on any platform. Engine management stays in the engine: LM Studio in the LM Studio app or its lms CLI, oMLX in its own app — Proxenos only registers and routes to them."
+        />
+      </h2>
 
       {#if !daemon.status.connected}
         <p class="muted">Connect to the daemon first (step 1).</p>
@@ -357,26 +368,19 @@
             </div>
           {/each}
         </div>
-        <p class="hint">
-          Engine management stays in the engine: LM Studio in the LM Studio
-          app or its <span class="mono">lms</span> CLI, oMLX in its own app —
-          Proxenos only registers and routes to them.
-        </p>
       {/if}
     </div>
-  </section>
+  </li>
 
   <!-- Step 3: hosted (optional) -->
-  <section class="step">
-    <span class="num" class:done={hostedRegistered || hostedSkipped}>3</span>
+  <li class="step" class:done={stepDone[2]} class:now={currentStep === 2}>
+    {@render marker(2)}
     <div class="body">
-      <h2>Add a hosted provider <span class="muted">(optional)</span></h2>
-      <p>
-        Want to route to cloud models too? Add an API key for Anthropic
-        or OpenRouter. The key is stored in your Keychain by the broker;
-        sandboxes only ever get a short-lived handle, never the key
-        itself. You can always do this later in Credentials.
-      </p>
+      <h2>
+        Add a hosted provider <span class="muted">(optional)</span><Info
+          text="Want to route to cloud models too? Add an API key for Anthropic or OpenRouter. The broker stores the key on this seat; brokered inference uses it on the host. You can always do this later in Credentials."
+        />
+      </h2>
 
       {#if !daemon.status.connected}
         <p class="muted">Connect to the daemon first (step 1).</p>
@@ -405,7 +409,11 @@
             />
           </label>
           <label>
-            Models <span class="muted">(comma-separated prefixes)</span>
+            <span>
+              Models <span class="muted">(comma-separated prefixes)</span><Info
+                text="Only models matching a prefix become pools. Recommended for OpenRouter — its catalog is huge. Leave blank for all."
+              />
+            </span>
             <input
               class="mono"
               placeholder={provider === "anthropic"
@@ -413,10 +421,6 @@
                 : "anthropic/, openai/"}
               bind:value={modelFilter}
             />
-            <span class="hint">
-              Only models matching a prefix become pools. Recommended for
-              OpenRouter — its catalog is huge. Leave blank for all.
-            </span>
           </label>
         </div>
 
@@ -449,18 +453,18 @@
         {/if}
       {/if}
     </div>
-  </section>
+  </li>
 
   <!-- Step 4: ready -->
-  <section class="step">
-    <span class="num">4</span>
+  <li class="step" class:done={stepDone[3]} class:now={currentStep === 3}>
+    {@render marker(3)}
     <div class="body">
-      <h2>You're ready</h2>
-      <p>
-        The seeded <span class="mono">claude-code</span> recipe is ready
-        to run — Claude Code in a sandbox, attached to a terminal, routed
-        to your fleet. Launch it from Sandboxes.
-      </p>
+      <h2>
+        You're ready<Info
+          text="The seeded claude-code recipe is ready to run — Claude Code in a sandbox, attached to a terminal, routed to your fleet. Launch it from Sandboxes."
+        />
+      </h2>
+      <p class="muted">Launch a recipe from Sandboxes.</p>
       <div class="row">
         <button
           class="btn primary"
@@ -472,23 +476,58 @@
         <button class="btn" onclick={() => finish()}>Finish setup</button>
       </div>
     </div>
-  </section>
+  </li>
+  </ol>
 </div>
+
+<!-- One rail step's marker: a check when done, its number otherwise (the
+     current step is emphasized by its <li>), plus the state in words for a
+     screen reader. -->
+{#snippet marker(i: number)}
+  <span class="dot" aria-hidden="true">
+    {#if stepDone[i]}<Icon name="done" />{:else}{i + 1}{/if}
+  </span>
+  <span class="sr-only">
+    {stepDone[i] ? "Done:" : i === currentStep ? "Current step:" : "Later step:"}
+  </span>
+{/snippet}
 
 <style>
   .onboard {
     max-width: 680px;
   }
 
+  /* The rail (D8): numbered markers joined by a line; the current step's
+     marker is filled, a done step's is a check. */
+  .rail {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+  }
+
   .step {
+    position: relative;
     display: grid;
     grid-template-columns: 34px 1fr;
     gap: 14px;
-    padding: 20px 0;
-    border-top: 1px solid var(--border);
+    padding: 0 0 26px;
   }
 
-  .num {
+  .step:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    left: 13px;
+    top: 32px;
+    bottom: 4px;
+    width: 2px;
+    background: var(--border);
+  }
+
+  .step.done:not(:last-child)::before {
+    background: var(--ok-tint);
+  }
+
+  .dot {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -501,10 +540,25 @@
     font-size: 13px;
   }
 
-  .num.done {
+  .step.done .dot {
     background: var(--ok-tint);
     border-color: transparent;
     color: var(--ok);
+  }
+
+  .step.now .dot {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: var(--on-brand);
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .body h2 {
@@ -578,13 +632,6 @@
     width: 280px;
     margin: 8px 8px 0 0;
     padding: 5px 8px;
-  }
-
-  .hint {
-    display: block;
-    color: var(--fg-muted);
-    font-size: 12px;
-    margin-top: 3px;
   }
 
   .hosted-form {
