@@ -21,8 +21,7 @@ use proxenos_grants::approval::FactorKind;
 use crate::config::ApprovalFileConfig;
 
 // Unix-only: uid and mode checks. Read per ask by the door's lifecycle,
-// wherever a helper resolves (macOS today; Linux's YubiKey helper is mapped
-// when it can serve an ask, gortyn/7.2a).
+// wherever a helper resolves (macOS; Linux since gortyn/7.2a).
 #[cfg(unix)]
 #[cfg_attr(not(any(test, target_os = "macos")), allow(dead_code))]
 pub(crate) mod enrollment;
@@ -209,11 +208,11 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 /// (gortyn/7.1).
 ///
 /// Off macOS the line does not read the factors directory and says "no
-/// factor on this platform". Two items move Linux, in order: gortyn/7.2a's
-/// second sub-PR maps its YubiKey helper (`runner.rs::helper_file_name_on`),
-/// and gortyn/7.3's P7-18 (the phase-7 PRD) widens this block to `unix`.
-/// Between the two, on the integration branch only, a Linux seat's line says
-/// "no factor" while its door can ask.
+/// factor on this platform". Linux maps its YubiKey helper since
+/// gortyn/7.2a (`runner.rs::helper_file_name_on`), and gortyn/7.3's P7-18
+/// (the phase-7 PRD) widens this block to `unix`; until then, on the
+/// integration branch only, a Linux seat's line says "no factor" while its
+/// door can ask.
 pub(crate) fn log_startup(
     settings: &Settings,
     state_dir: &Path,

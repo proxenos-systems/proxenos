@@ -2,11 +2,10 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! `proxenos-factor`: the Linux YubiKey PIV approval helper (gortyn/phase-7,
-//! decision 3). proxd will run `proxenos-factor sign <factor_file>` from
-//! beside its own executable and speak `proxenos-approval/1` with it on
-//! stdin/stdout ([`protocol`]) once gortyn/7.2a's second sub-PR maps the
-//! `yubikey_piv` kind to it (`approval/runner.rs::helper_file_name_on`, which
-//! maps it on no platform until then).
+//! decision 3). proxd runs `proxenos-factor sign <factor_file>` from beside
+//! its own executable (`approval/runner.rs::helper_file_name_on` maps the
+//! `yubikey_piv` kind to it on Linux) and speaks `proxenos-approval/1` with it
+//! on stdin/stdout ([`protocol`]).
 //!
 //! Linux only: elsewhere the binary refuses in one line. The logic below the
 //! transport compiles and is tested on every target.
