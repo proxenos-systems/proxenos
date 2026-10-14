@@ -64,6 +64,7 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 - Windows reconcile shuts helper-owned UVMs down BEFORE orphaning; a pass that
   keeps failing is a bounded-retry DEGRADED START (rows stay active, one loud
   WARN, the daemon starts) — never a refusal to start.
-- The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (1 GiB floor);
-  harness role = writable guest tmpfs, workspace = vp9fs share (the one 564
-  port).
+- The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (1 GiB floor).
+  A `NativeVm` recipe: harness role = writable guest tmpfs, workspace = vp9fs
+  share (the one 564 port). A `Native` recipe binds both roles as vp9fs shares,
+  an omitted harness path as the managed harness folder (`future/0141` B-lite).
