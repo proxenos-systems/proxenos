@@ -1449,9 +1449,10 @@ real enroll + sign need a PIN through the shipped path)
 
 *Close texts (2026-10-14, gortyn/7.2a — the Linux helper core and its prompts; built
 on mac-dev and odin-dev with the operator present, two sub-PRs into `gortyn/phase-7`:
-#643 (merged `668106a6`, head `5fa9fa69`) and #647 (head `bf4b8b59`, CI run
-38643179777 green on every lane); P7-10 at odin's desktop 2026-10-14 14:57–15:13 PDT;
-the record `results/M7.2a.jsonl`; every splice below was run, failed and restored):*
+#643 (merged `668106a6`, head `5fa9fa69`) and #647 (code head `b8ee9eb0`, CI run
+38647660989 green on every lane, its Windows job re-run after a runner restart); P7-10
+at odin's desktop 2026-10-14 14:57–15:49 PDT; the record `results/M7.2a.jsonl`; every
+splice below was run, failed and restored):*
 
 - **P7-6 — The crate** `proxenos-factor`: a Linux binary over `pcsc` 2.9 / `pcsc-sys`
   (flagged, MIT, under `cargo deny` in the license job), `#![forbid(unsafe_code)]` (the
@@ -1478,12 +1479,17 @@ the record `results/M7.2a.jsonl`; every splice below was run, failed and restore
   file is opened as proxd's read opens it (one shared 16 KiB cap,
   `proxenos_piv_attestation::MAX_ENROLLMENT_FILE_BYTES`); the helper dies with proxd
   (proxd passes its pid, `PROXENOS_APPROVAL_PARENT_PID`; a parent gone at startup exits
-  before any prompt, later it kills its process group, prompt included). Discriminates:
+  before any prompt, later it kills its process group, prompt included); after the
+  prompt, a reset at the transaction's begin (another client's, while the person typed)
+  is reconnected once (`SCardReconnect`) and begun again, the one VERIFY held until then;
+  a key of another algorithm in 9c reads `key_invalidated` (#644's delta review, routed
+  here). Discriminates:
   the VERIFY transaction's SELECT spliced out → `the_g1_vector_signs_end_to_end` red;
   `normalize_s` skipped → `the_high_s_twin_normalizes_to_the_low_s_vector` red; the floor
   test `>=` → `>` → `a_6982_sooner_than_the_floor_ends_the_ask_and_the_floor_itself_re_issues`
-  red; the reset arm removed, or `6a88` unconfirmed →
-  `each_readiness_failure_is_its_string_before_ready` red; the group kill as SIGCONT →
+  red; the reset arm removed, `6a88` unconfirmed, or the algorithm guard disabled →
+  `each_readiness_failure_is_its_string_before_ready` red; the reconnect arm removed →
+  `a_reset_during_the_prompt_is_reconnected_once` red; the group kill as SIGCONT →
   `a_killed_proxd_takes_the_helper_and_its_prompt_with_it` red on odin.
 - **P7-8 — `enroll`** `proxenos-factor enroll <dir> --serial <n> [--replace]`, every
   refusal before the PIN: the directory as proxd reads it, the serial-pinned token, GET
@@ -1506,17 +1512,21 @@ the record `results/M7.2a.jsonl`; every splice below was run, failed and restore
   bytes and rounds. Deviation: none. Discriminates: the GA template's `7c` → `7d` →
   `every_builder_is_the_command_the_token_answered` red.
 - **P7-10 — The real enroll + sign** on odin-dev at its desktop through askpass
-  (gnome-ssh-askpass), 39070350, the `bf4b8b59` tree (helper sha256 `46adb445…0de1`):
-  enroll 14:59, 1 PIN + 1 touch → `yubikey_piv-39070350-9c.json` (0600; it stays for
-  7.5); sign 15:10 through proxd's own runner (`live_touch_tests`, unix since
-  `bf4b8b59`) — ready after 224 ms, signed, `verify=true`, the nonce-flipped control
-  `false`. Beside them: the helper in proxd's user-service context (`systemd-run --user`)
+  (gnome-ssh-askpass), 39070350, first on the `bf4b8b59` tree (helper sha256
+  `46adb445…0de1`), then again on the final code head `b8ee9eb0` (helper `6fa6c853…3b73`)
+  once #644's reconnect sat on both PIN transactions: enroll at 14:59 and, with
+  `--replace`, at 15:49, each 1 PIN + 1 touch → `yubikey_piv-39070350-9c.json` (0600,
+  the same key `0433ce40…`; it stays for 7.5); sign through proxd's own runner
+  (`live_touch_tests`, unix since `bf4b8b59`) at 15:10 and at 15:30 — on `b8ee9eb0`
+  ready after 185 ms, signed in 12.41 s, `verify=true`, the nonce-flipped control
+  `false`. Beside them (on `bf4b8b59`; their paths unchanged since): the helper in proxd's user-service context (`systemd-run --user`)
   reached `ready` (pcscd admits that context on odin; 0 PIN, 0 touch); gnome-ssh-askpass
   exits 255 on Cancel, 0 on OK. Deviation (ruled 2026-10-14): 39070350 stays at factory
   PIN/PUK as a test-only key — the runbook's change step was exercised on 31781758 in 7.0;
   before odin's enrollment gates anything beyond test arms, its PIN and PUK change first
-  (the 7.5 kickoff carries it). The sign's 32.55 s ask → signature was run friction (the
-  long command's window covered the card), not the steady state; 7.5 measures that.
+  (the 7.5 kickoff carries it). The first sign's 32.55 s ask → signature was run friction
+  (the long pasted command's window covered the card); the second, from a short script,
+  took 12.41 s, inside proxd's 30 s default.
   Discriminates: the run's own control — the same signature over a request with one nonce
   bit flipped does not verify.
 - **P7-11 — askpass / pinentry discovery** `PROMPT_PATHS` in order, every askpass before
