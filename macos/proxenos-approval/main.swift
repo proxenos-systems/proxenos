@@ -64,12 +64,18 @@ let maxEnrollmentBytes = 16 * 1024
 /// An attestation leaf or its f9 issuer, as `enroll` reads it: the shim's own
 /// decode cap (`proxenos_piv_attestation::MAX_ATTESTATION_DER_BYTES`).
 let maxAttestationBytes = 16 * 1024
-/// A CryptoTokenKit 6982 sooner than this after the signing call began is not
-/// a touch expiry: the touch window opens only once the PIN dialog closes and
-/// lasts ~14.5 s (7.0 G2, 14.46–14.49 s; G9 b: the dialog closed at 6.6 s, the
-/// 6982 came at 21.06 s). Linux's helper uses the same floor
-/// (`proxenos-factor`'s `TOUCH_WINDOW_FLOOR`, gortyn/7.2a).
-let touchWindowFloor: TimeInterval = 7
+/// A CryptoTokenKit 6982 sooner than this after the signing call BEGAN is not
+/// a touch expiry. The touch window opens only once the PIN dialog closes and
+/// lasts 14.46–14.49 s (7.0 G2; G9 b: the dialog closed at 6.6 s, the 6982
+/// came at 21.06 s), so a real expiry arrives at least ~14.46 s after the call
+/// began, whatever the PIN entry took, and this floor never misreads one. It
+/// catches an immediate 6982 whenever the PIN took under 14 s (measured
+/// 4.9–10.8 s for a correct entry, M7.0's g2 records). Linux's floor
+/// (`proxenos-factor`'s `TOUCH_WINDOW_FLOOR`, 7 s, gortyn/7.2a) times the
+/// GENERAL AUTHENTICATE alone, after the PIN; CryptoTokenKit shows the helper
+/// no such moment, so the Mac counts from the call and takes the window's own
+/// length as its floor.
+let touchWindowFloor: Duration = .seconds(14)
 /// The banner's second line, under the sheet: Apple's PIN dialog never says
 /// the key must be touched after the PIN.
 let touchCue = "Enter the PIN, then touch the YubiKey when it blinks."
@@ -459,7 +465,7 @@ enum TokenOutcome {
     case touchExpired
 }
 
-func classifyToken(_ error: Error, after elapsed: TimeInterval) -> TokenOutcome {
+func classifyToken(_ error: Error, after elapsed: Duration) -> TokenOutcome {
     var current: NSError? = error as NSError
     var depth = 0
     while let e = current, depth < 6 {
@@ -480,9 +486,9 @@ func classifyToken(_ error: Error, after elapsed: TimeInterval) -> TokenOutcome 
             case -5: return .failed(.pinBlocked)
             // −3 "SmartCard returned error 6982": the touch window ended inside
             // the call (G9 b, measured in English: 21.06 s into the call,
-            // ~14.5 s after the PIN) — and only past `touchWindowFloor`, as on
-            // Linux: a 6982 sooner than that cannot be an expired window, so
-            // it answers `helper_unavailable` at once. ASSUMED, unmeasured:
+            // ~14.5 s after the PIN) — and only past `touchWindowFloor`,
+            // counted from the call's start: a 6982 sooner than that cannot be
+            // an expired window, so it answers `helper_unavailable` at once. ASSUMED, unmeasured:
             // that −3 also carries other status words (so the arm needs 6982
             // itself), and that the word stays in the text as hex digits in
             // every localization — a text without it answers
@@ -565,13 +571,15 @@ func signYubikey(_ path: String) -> Never {
     // proxd verifies ECDSA over SHA-256(request): the token signs the digest.
     let digest = Data(SHA256.hash(data: request))
     var cfError: Unmanaged<CFError>?
-    let started = Date()
+    // Monotonic, counting through sleep: a wall-clock step mid-call never
+    // moves an expiry across the floor.
+    let started = ContinuousClock.now
     guard
         let der = SecKeyCreateSignature(
             key, .ecdsaSignatureDigestX962SHA256, digest as CFData, &cfError) as Data?
     else {
         let error: Error = cfError?.takeRetainedValue() ?? NSError(domain: "", code: 0)
-        switch classifyToken(error, after: Date().timeIntervalSince(started)) {
+        switch classifyToken(error, after: ContinuousClock.now - started) {
         case .declined: finish("declined")
         case .failed(let kind): finish("failed \(kind.rawValue)")
         case .touchExpired:
@@ -667,13 +675,15 @@ func enrollYubikey(
     }
     let digest = SHA256.hash(data: challenge)
     var cfError: Unmanaged<CFError>?
-    let started = Date()
+    // Monotonic, counting through sleep: a wall-clock step mid-call never
+    // moves an expiry across the floor.
+    let started = ContinuousClock.now
     guard
         let der = SecKeyCreateSignature(
             key, .ecdsaSignatureDigestX962SHA256, Data(digest) as CFData, &cfError) as Data?
     else {
         let error: Error = cfError?.takeRetainedValue() ?? NSError(domain: "", code: 0)
-        switch classifyToken(error, after: Date().timeIntervalSince(started)) {
+        switch classifyToken(error, after: ContinuousClock.now - started) {
         case .declined: finish("failed declined")
         case .failed(let kind): finish("failed \(kind.rawValue)")
         case .touchExpired: finish("failed touch_timeout")
