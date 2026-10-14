@@ -333,6 +333,12 @@ mod frontend_tests {
             element.contains("{p.device_uuid}"),
             "the device-id element must render the full uuid: {element}"
         );
+        // D7 (words by default): the full id stays one click away in words
+        // mode too, on the row's Copy UUID.
+        assert!(
+            peers.contains("<CopyButton value={p.device_uuid}"),
+            "words mode lost the full-uuid copy: {peers}"
+        );
         let style = &fleet[fleet.find("<style").expect("no style block")..];
         let rule = &style[style.find(".device-id {").expect("no .device-id rule")..];
         let rule = &rule[..rule.find('}').unwrap()];

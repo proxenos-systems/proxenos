@@ -48,6 +48,9 @@ import type { MeshRelayBootstrapView } from "./bindings/MeshRelayBootstrapView";
 import type { MeshRelayEffectiveView } from "./bindings/MeshRelayEffectiveView";
 import type { RelayGateClass } from "./bindings/RelayGateClass";
 import type { MeshPeerView } from "./bindings/MeshPeerView";
+import type { SeatWordsView } from "./bindings/SeatWordsView";
+import type { KeyBindingView } from "./bindings/KeyBindingView";
+import type { KeyBindingState } from "./bindings/KeyBindingState";
 import type { MeshCoordinatorView } from "./bindings/MeshCoordinatorView";
 import type { MeshCoordinatorConnView } from "./bindings/MeshCoordinatorConnView";
 import type { CeremonyRelayInput } from "./bindings/CeremonyRelayInput";
@@ -103,6 +106,9 @@ export type {
   MeshRelayEffectiveView,
   RelayGateClass,
   MeshPeerView,
+  SeatWordsView,
+  KeyBindingView,
+  KeyBindingState,
   MeshCoordinatorView,
   MeshCoordinatorConnView,
   CeremonyRelayInput,

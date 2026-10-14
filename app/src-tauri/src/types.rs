@@ -995,6 +995,17 @@ pub struct MeshStatusView {
     /// This seat's transport identity, lowercase hex; empty while
     /// `enabled` is false.
     pub endpoint_id: String,
+    /// The capability key proxd actually loaded (tag-98 field 9), lowercase
+    /// hex: half of the live key pair the rotation check compares.
+    pub local_capability_pubkey: String,
+    /// This seat's four confirmation words (`proxenos_mesh_cert::
+    /// confirmation_words`, ADR 0030 d4), with a UUID prefix when another
+    /// loaded seat shares them; `None` without a canonical UUID.
+    pub seat_words: Option<SeatWordsView>,
+    /// The live key binding and how it compares with this seat's installed
+    /// member row (PRD ux.md Q7, D7); `None` while the mesh is off, when
+    /// there is nothing to compare.
+    pub key_binding: Option<KeyBindingView>,
     /// The installed membership epoch; 0 = nothing installed (the
     /// bootstrap window). Epochs are small integers, far under 2^53.
     #[ts(type = "number")]
@@ -1034,12 +1045,51 @@ pub struct MeshMemberView {
     pub device_uuid: String,
     /// The transport key, lowercase hex.
     pub endpoint_id: String,
-    /// The cert's capability pubkey (SEC1), lowercase hex.
+    /// The cert's capability pubkey (a 32-byte Ed25519 point), lowercase hex.
     pub capability_pubkey: String,
     /// The seat's user id, as minted.
     pub user_id: String,
     /// Cert expiry, RFC 3339.
     pub not_after: String,
+    /// The seat's four confirmation words (see [`SeatWordsView`]).
+    pub words: Option<SeatWordsView>,
+}
+
+/// A seat's display identity (PRD ux.md D7): the four confirmation words the
+/// phone shows for the same UUID, derived in the app core. Words are a
+/// display aid, not guaranteed unique: within the loaded seats, a group that
+/// shares words gets a UUID prefix long enough to tell them apart (CX-Q07,
+/// at least eight hex digits). Every action stays keyed by the full UUID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct SeatWordsView {
+    pub words: String,
+    /// The distinguishing UUID prefix (hex digits), only for a shared group.
+    pub suffix: Option<String>,
+}
+
+/// The live key binding of this seat (Q7): the eight key-binding words over
+/// the LIVE pair `(endpoint_id, local_capability_pubkey)`, and how that raw
+/// pair compares with this seat's own installed member row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct KeyBindingView {
+    /// `None` when a live key is missing or invalid: never half an identity.
+    pub live_words: Option<String>,
+    pub state: KeyBindingState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+#[serde(rename_all = "snake_case")]
+pub enum KeyBindingState {
+    /// Both raw keys equal the installed pair.
+    Matches,
+    /// One or both live keys differ from the installed pair.
+    RotationPending,
+    /// A live key, this seat's member row, or its keys are missing or
+    /// invalid: no match is claimed.
+    Unavailable,
 }
 
 /// The seat's relay posture: the authorized ceiling, the operator's
@@ -1196,6 +1246,8 @@ pub struct MeshPeerView {
     /// The advisory directory flag: the peer advertises the fleet
     /// inference service.
     pub advertises_inference: bool,
+    /// The peer's four confirmation words (see [`SeatWordsView`]).
+    pub words: Option<SeatWordsView>,
 }
 
 /// The coordinator surface: whether THIS seat serves
