@@ -31,6 +31,7 @@
      membership snapshot arrived. Loading is on mount, on session change,
      and on Refresh. -->
 <script lang="ts">
+  import PaneLede from "../PaneLede.svelte";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import { durationLabel, relUnix, shortId, unixTime } from "../format";
   import { describeError, installedGrants, type InstalledGrantsView } from "../ipc";
@@ -347,15 +348,21 @@
   {/if}
 </div>
 
-<p class="hint">
-  A <strong>grant set</strong> is a bundle of authorizations you sign on your
-  phone and deliver to this machine as a file. This pane reads the installed
-  set back so you can check it before arming enforcement. It is an
-  <strong>inventory of what is installed</strong>, not a list of what is
-  authorized here: a set signed for the whole fleet carries other machines'
-  grants too, and they are shown exactly as signed. Nothing on this pane
-  changes anything — grants are approved on the signing device, never here.
-</p>
+<PaneLede
+  pane="Grants"
+  lede="Installed here, read back exactly as signed on your phone."
+>
+  <p>
+    A <strong>grant set</strong> is a bundle of authorizations you sign on
+    your phone and deliver to this machine as a file. This pane reads the
+    installed set back so you can check it before arming enforcement. It is
+    an <strong>inventory of what is installed</strong>, not a list of what is
+    authorized here: a set signed for the whole fleet carries other
+    machines' grants too, and they are shown exactly as signed. Nothing on
+    this pane changes anything — grants are approved on the signing device,
+    never here.
+  </p>
+</PaneLede>
 
 <div class="status-slot">
   {#if !daemon.status.connected}

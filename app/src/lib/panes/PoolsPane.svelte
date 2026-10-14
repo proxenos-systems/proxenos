@@ -8,6 +8,7 @@
      "Manage in oMLX" deep-link (engine-shaped intent links out; no
      engine management here, ever). -->
 <script lang="ts">
+  import PaneLede from "../PaneLede.svelte";
   import Icon from "../icons/Icon.svelte";
   import { connect, daemon } from "../daemon.svelte";
   import {
@@ -298,6 +299,10 @@
     </div>
   {/if}
 </div>
+<PaneLede
+  pane="Pools"
+  lede="The model pools this seat can route to, and where they run."
+/>
 
 {#if !daemon.status.connected}
   <p class="muted">Not connected to the daemon.</p>

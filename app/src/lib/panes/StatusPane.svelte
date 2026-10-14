@@ -5,10 +5,12 @@
      connect / disconnect / refresh over the shared daemon state
      module, the connection facts, and the session-capability table. -->
 <script lang="ts">
+  import PaneLede from "../PaneLede.svelte";
   import { connect, daemon, disconnect, refresh } from "../daemon.svelte";
 </script>
 
-<h1>Daemon</h1>
+<h1>Status</h1>
+<PaneLede pane="Status" lede="The daemon this app is connected to." />
 <div class="actions">
   {#if daemon.status.connected}
     <button class="btn" disabled={daemon.busy} onclick={() => disconnect()}>

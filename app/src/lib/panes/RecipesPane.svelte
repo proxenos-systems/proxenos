@@ -8,6 +8,7 @@
      daemon-side (no update RPC exists); the form is validated into a
      domain value BEFORE any mutation, Rust-side. -->
 <script lang="ts">
+  import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { openTerminal } from "../attach.svelte";
   import { connect, daemon } from "../daemon.svelte";
@@ -716,7 +717,7 @@
 </script>
 
 <div class="pane-head">
-  <h1>Recipes</h1>
+  <h1>Sandboxes</h1>
   {#if daemon.status.connected}
     <div class="head-actions">
       <button class="btn" onclick={() => load()}>Refresh</button>
@@ -727,6 +728,21 @@
   {/if}
 </div>
 
+<PaneLede
+  pane="Sandboxes"
+  lede="Everything a sandboxed agent gets: folders, hosts, inference, credentials."
+>
+  <p>
+    A recipe is everything needed to launch a coding agent in a
+    sandbox: which folders it sees, which hosts it may reach, where its
+    inference goes, and which credentials it gets handles to. Launching
+    creates the sandbox, runs the recipe's setup, and injects
+    everything — the agent starts contained, with nothing it wasn't
+    given. The seeded <span class="mono">claude-code</span> routes
+    through the broker out of the box.
+  </p>
+</PaneLede>
+
 {#if !daemon.status.connected}
   <p class="muted">Not connected to the daemon.</p>
   <button class="btn primary" disabled={daemon.busy} onclick={() => connect()}>
@@ -736,16 +752,6 @@
   {#if error}
     <p class="error">{error}</p>
   {/if}
-
-  <p class="hint">
-    A recipe is everything needed to launch a coding agent in a
-    sandbox: which folders it sees, which hosts it may reach, where its
-    inference goes, and which credentials it gets handles to. Launching
-    creates the sandbox, runs the recipe's setup, and injects
-    everything — the agent starts contained, with nothing it wasn't
-    given. The seeded <span class="mono">claude-code</span> routes
-    through the broker out of the box.
-  </p>
 
   {#if recipes.length === 0}
     <p class="muted">

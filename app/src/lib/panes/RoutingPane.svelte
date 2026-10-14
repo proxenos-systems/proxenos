@@ -11,6 +11,8 @@
      (--route-policy / PROXENOS_ROUTE_POLICY); the editable layer is
      the alias table, per the phase-6 design. -->
 <script lang="ts">
+  import Info from "../Info.svelte";
+  import PaneLede from "../PaneLede.svelte";
   import { connect, daemon } from "../daemon.svelte";
   import {
     describeError,
@@ -239,6 +241,18 @@
     </div>
   {/if}
 </div>
+<PaneLede pane="Routing" lede="Aliases map a requested model name to real pools.">
+  <p>
+    An alias is a model name clients can request — put it in a
+    request's <span class="mono">model</span> field and the engine
+    resolves it to real pools. Its target is a capability class
+    (a <em>floor</em>: <span class="mono">mid</span> means mid or
+    better), one exact model, or any pool (a policy-only name). An
+    alias may carry its own scoring preset; otherwise the daemon
+    default applies. Hosted pools are excluded unless the alias (or
+    the request) opts in.
+  </p>
+</PaneLede>
 
 {#if !daemon.status.connected}
   <p class="muted">Not connected to the daemon.</p>
@@ -252,11 +266,9 @@
 
   <p class="default-line">
     Daemon default preset:
-    <span class="mono">{daemonDefault ?? "—"}</span>
-    <span class="muted">
-      — set at daemon start (--route-policy); per-alias and per-request
-      presets override it.
-    </span>
+    <span class="mono">{daemonDefault ?? "—"}</span><Info
+      text="Set at daemon start (--route-policy); per-alias and per-request presets override it."
+    />
   </p>
 
   <h2 class="sec-head">
@@ -265,16 +277,6 @@
       New alias
     </button>
   </h2>
-  <p class="hint">
-    An alias is a model name clients can request — put it in a
-    request's <span class="mono">model</span> field and the engine
-    resolves it to real pools. Its target is a capability class
-    (a <em>floor</em>: <span class="mono">mid</span> means mid or
-    better), one exact model, or any pool (a policy-only name). An
-    alias may carry its own scoring preset; otherwise the daemon
-    default applies. Hosted pools are excluded unless the alias (or
-    the request) opts in.
-  </p>
   {#if aliases.length === 0}
     <p class="muted">No aliases.</p>
   {:else}
@@ -321,14 +323,11 @@
     </table>
   {/if}
 
-  <h2>Dry-run explain</h2>
-  <p class="hint">
-    What would a request do? Enter the <span class="mono">model</span>
-    a client would send: the engine shows the chain it would try —
-    each candidate scored by six weighted factors — or why every pool
-    was filtered out. Dry-runs send no traffic but are audited like
-    real decisions.
-  </p>
+  <h2>
+    Dry-run explain<Info
+      text="What would a request do? Enter the model a client would send: the engine shows the chain it would try — each candidate scored by six weighted factors — or why every pool was filtered out. Dry-runs send no traffic but are audited like real decisions."
+    />
+  </h2>
   <div class="dry-form">
     <label>
       Target
@@ -467,7 +466,15 @@
         />
       </label>
       <label>
-        Target kind
+        <span>
+          Target kind<Info
+            text={editing.target_kind === "class"
+              ? `A floor: ${editing.target_value || "mid"} admits that class or better. Unclassified models never qualify for a class target.`
+              : editing.target_kind === "model"
+                ? "Exactly this model id, on whichever pools serve it."
+                : "No target constraint — the alias only carries policy (preset / hosted opt-in). Like the seeded proxenos/default."}
+          />
+        </span>
         <select
           value={editing.target_kind}
           onchange={(e) => onKindChange(e.currentTarget.value)}
@@ -477,19 +484,6 @@
           <option value="any">any (policy only)</option>
         </select>
       </label>
-      <p class="hint kind-hint">
-        {#if editing.target_kind === "class"}
-          A floor: <span class="mono">{editing.target_value || "mid"}</span>
-          admits that class or better. Unclassified models never
-          qualify for a class target.
-        {:else if editing.target_kind === "model"}
-          Exactly this model id, on whichever pools serve it.
-        {:else}
-          No target constraint — the alias only carries policy (preset
-          / hosted opt-in). Like the seeded
-          <span class="mono">proxenos/default</span>.
-        {/if}
-      </p>
       {#if editing.target_kind === "class"}
         <label>
           Class
@@ -562,18 +556,6 @@
 
   .default-line {
     max-width: 880px;
-  }
-
-  .hint {
-    max-width: 760px;
-    color: var(--fg-muted);
-    font-size: 13px;
-    margin: 2px 0 12px;
-  }
-
-  .kind-hint {
-    margin: 0;
-    font-size: 12px;
   }
 
   .aliases,

@@ -16,6 +16,7 @@
      d3): configured-vs-running renders as the staged badge until a
      restart converges them, with the restart affordance beside it. -->
 <script lang="ts">
+  import PaneLede from "../PaneLede.svelte";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import FleetRelays, { type RelayReload } from "./FleetRelays.svelte";
   import {
@@ -285,12 +286,17 @@
   {/if}
 </div>
 
-<p class="hint">
-  The mesh links this daemon to the other machines in your fleet. This
-  pane is a read-only view of this seat's own picture: who is in the
-  installed membership, which peers it can currently reach and how,
-  which relays it may use, and whether it serves fleet coordination.
-</p>
+<PaneLede
+  pane="Fleet"
+  lede="A read-only view of this seat's mesh: members, peers, relays."
+>
+  <p>
+    The mesh links this daemon to the other machines in your fleet. This
+    pane is a read-only view of this seat's own picture: who is in the
+    installed membership, which peers it can currently reach and how,
+    which relays it may use, and whether it serves fleet coordination.
+  </p>
+</PaneLede>
 
 <!-- The header strip — ONE always-mounted reserved slot so mode flips
      (daemon-down / mesh-off / loading / facts) never shift the
@@ -691,13 +697,6 @@
   .head-actions {
     display: flex;
     gap: 8px;
-  }
-
-  .hint {
-    max-width: 760px;
-    color: var(--fg-muted);
-    font-size: 13px;
-    margin: 2px 0 12px;
   }
 
   /* Reserved slot: min-height covers the tallest content (the facts

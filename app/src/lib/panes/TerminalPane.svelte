@@ -7,6 +7,7 @@
      switch must never hang up a PTY. Each session's xterm DOM node is
      adopted into the host when it becomes active. -->
 <script lang="ts">
+  import PaneLede from "../PaneLede.svelte";
   import "@xterm/xterm/css/xterm.css";
   import { attach, closeTerminal, terminalFor } from "../attach.svelte";
   import { ui } from "../ui.svelte";
@@ -65,15 +66,18 @@
 <div class="pane-head">
   <h1>Terminal</h1>
 </div>
-
-{#if attach.sessions.length === 0}
-  <p class="hint">
+<PaneLede pane="Terminal" lede="Sessions inside sandboxes. Closing one hangs it up.">
+  <p>
     Interactive sessions inside sandboxes, attached over the daemon's
     PTY channel. Launch a recipe with “Launch &amp; attach”, or attach
     to a running sandbox, from the Sandbox Recipes pane. Closing a session
     hangs it up (the in-sandbox process gets SIGHUP) — there is no
     reattach in v1.0.
   </p>
+</PaneLede>
+
+{#if attach.sessions.length === 0}
+  <p class="muted">No sessions open.</p>
 {:else}
   <div class="tabs">
     {#each attach.sessions as s (s.attachId)}
@@ -115,12 +119,6 @@
     display: flex;
     align-items: baseline;
     gap: 12px;
-  }
-
-  .hint {
-    max-width: 760px;
-    color: var(--fg-muted);
-    font-size: 13px;
   }
 
   .tabs {

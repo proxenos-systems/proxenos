@@ -8,6 +8,7 @@
      No engine management anywhere (tenet 1): the only engine touch is
      the "Manage in oMLX" deep-link out. -->
 <script lang="ts">
+  import PaneLede from "../PaneLede.svelte";
   import Icon from "../icons/Icon.svelte";
   import { connect, daemon } from "../daemon.svelte";
   import {
@@ -168,49 +169,45 @@
 </script>
 
 <div class="onboard">
-  <header>
-    <h1>Welcome to Proxenos</h1>
-    <p class="lede">
+  <h1>Welcome to Proxenos</h1>
+  <PaneLede
+    pane="Setup"
+    lede="Connect the daemon, register an engine, and you're ready."
+  >
+    <p>
       Proxenos is the control plane for your local AI fleet: it brokers
       inference, runs harnesses in sandboxes, and keeps an audited
       boundary around everything that touches a model or the network.
       This takes a couple of minutes.
     </p>
-  </header>
+    <h3>How Proxenos works alongside your engine</h3>
+    <p>
+      <strong>A local engine serves the models</strong> — oMLX on Apple
+      Silicon, or LM Studio on any platform. <strong>Proxenos is the
+      fleet</strong> around it: routing, sandboxing, credentials, and
+      audit. They're complementary, not competing — every engine
+      improvement shows up in your Proxenos pools.
+    </p>
+    <ul>
+      <li>
+        The engine's own launcher is the quick, trusted, unsandboxed way
+        to run a tool against the local model.
+      </li>
+      <li>
+        A Proxenos launch is the <em>contained</em> way — policy-bounded
+        egress, brokered credentials, full audit, any backend.
+      </li>
+      <li>
+        Routing here governs <em>brokered</em> traffic across your
+        pools, whichever engines serve them. Several engines can run at
+        once.
+      </li>
+    </ul>
+  </PaneLede>
 
-  <!-- Step 1: how this fits with oMLX (tenet 3 coexistence framing) -->
+  <!-- Step 1: connection -->
   <section class="step">
-    <span class="num">1</span>
-    <div class="body">
-      <h2>How Proxenos works alongside your engine</h2>
-      <p>
-        <strong>A local engine serves the models</strong> — oMLX on Apple
-        Silicon, or LM Studio on any platform. <strong>Proxenos is the
-        fleet</strong> around it: routing, sandboxing, credentials, and
-        audit. They're complementary, not competing — every engine
-        improvement shows up in your Proxenos pools.
-      </p>
-      <ul class="plain">
-        <li>
-          The engine's own launcher is the quick, trusted, unsandboxed way
-          to run a tool against the local model.
-        </li>
-        <li>
-          A Proxenos launch is the <em>contained</em> way — policy-bounded
-          egress, brokered credentials, full audit, any backend.
-        </li>
-        <li>
-          Routing here governs <em>brokered</em> traffic across your
-          pools, whichever engines serve them. Several engines can run at
-          once.
-        </li>
-      </ul>
-    </div>
-  </section>
-
-  <!-- Step 2: connection -->
-  <section class="step">
-    <span class="num" class:done={daemon.status.connected}>2</span>
+    <span class="num" class:done={daemon.status.connected}>1</span>
     <div class="body">
       <h2>Connect to your node</h2>
       {#if daemon.status.connected}
@@ -237,9 +234,9 @@
     </div>
   </section>
 
-  <!-- Step 3: local engines (the main event) -->
+  <!-- Step 2: local engines (the main event) -->
   <section class="step">
-    <span class="num" class:done={anyLocalRegistered}>3</span>
+    <span class="num" class:done={anyLocalRegistered}>2</span>
     <div class="body">
       <h2>Register a local engine</h2>
       <p>
@@ -250,7 +247,7 @@
       </p>
 
       {#if !daemon.status.connected}
-        <p class="muted">Connect to the daemon first (step 2).</p>
+        <p class="muted">Connect to the daemon first (step 1).</p>
       {:else}
         <div class="engines">
           {#each LOCAL_ENGINES as eng (eng.key)}
@@ -369,9 +366,9 @@
     </div>
   </section>
 
-  <!-- Step 4: hosted (optional) -->
+  <!-- Step 3: hosted (optional) -->
   <section class="step">
-    <span class="num" class:done={hostedRegistered || hostedSkipped}>4</span>
+    <span class="num" class:done={hostedRegistered || hostedSkipped}>3</span>
     <div class="body">
       <h2>Add a hosted provider <span class="muted">(optional)</span></h2>
       <p>
@@ -382,7 +379,7 @@
       </p>
 
       {#if !daemon.status.connected}
-        <p class="muted">Connect to the daemon first (step 2).</p>
+        <p class="muted">Connect to the daemon first (step 1).</p>
       {:else if hostedRegistered}
         <p class="ok-line"><span class="glyph-ok"><Icon name="done" label="done" /></span> A hosted provider is registered.</p>
       {:else if hostedSkipped}
@@ -454,9 +451,9 @@
     </div>
   </section>
 
-  <!-- Step 5: ready -->
+  <!-- Step 4: ready -->
   <section class="step">
-    <span class="num">5</span>
+    <span class="num">4</span>
     <div class="body">
       <h2>You're ready</h2>
       <p>
@@ -481,15 +478,6 @@
 <style>
   .onboard {
     max-width: 680px;
-  }
-
-  header {
-    margin-bottom: 8px;
-  }
-
-  .lede {
-    color: var(--fg-muted);
-    max-width: 600px;
   }
 
   .step {
@@ -525,16 +513,6 @@
 
   .body p {
     margin: 0 0 10px;
-  }
-
-  ul.plain {
-    margin: 0 0 4px;
-    padding-left: 18px;
-    color: var(--fg-muted);
-  }
-
-  ul.plain li {
-    margin-bottom: 5px;
   }
 
   .ok-line {
