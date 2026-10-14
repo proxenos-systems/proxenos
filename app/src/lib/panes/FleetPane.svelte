@@ -16,7 +16,10 @@
      d3): configured-vs-running renders as the staged badge until a
      restart converges them, with the restart affordance beside it. -->
 <script lang="ts">
+  import CopyButton from "../CopyButton.svelte";
+  import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
+  import PrefsFault from "../PrefsFault.svelte";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import FleetRelays, { type RelayReload } from "./FleetRelays.svelte";
   import {
@@ -34,14 +37,77 @@
     describeError,
     fleetMergeRefusals,
     fleetStatus,
+    prefsGet,
+    prefsSetLabel,
+    prefsSetShowUuids,
+    type AppPrefsView,
     type CeremonyPreview,
     type CeremonyRelayInput,
     type FleetMergeRefusalsView,
     type MeshStatusView,
+    type SeatWordsView,
   } from "../ipc";
 
   /** The last-good frame; null = never loaded this session. */
   let status: MeshStatusView | null = $state(null);
+
+  // ---- Identity display (PRD ux.md D7): words by default, the raw UUID on
+  // an app-local toggle, an optional app-local label (0065). All three are
+  // display aids; every action and Copy uses the full UUID, and none of it
+  // reaches the compose preview below.
+  let prefs: AppPrefsView | null = $state(null);
+  let prefsError: string | null = $state(null);
+  // `$derived.by`: a closure sees the declared type (see below).
+  const showUuids = $derived.by(() => {
+    const p: AppPrefsView | null = prefs;
+    return p?.show_uuids ?? false;
+  });
+  void prefsGet()
+    .then((p) => (prefs = p))
+    .catch((e) => (prefsError = describeError(e)));
+
+  function labelOf(uuid: string): string | null {
+    return prefs?.labels[uuid] ?? null;
+  }
+
+  function wordsText(w: SeatWordsView): string {
+    return w.suffix ? `${w.words} · ${w.suffix}` : w.words;
+  }
+
+  /** The box follows the SAVED state, not the click: on a failed write it
+   * snaps back, so it never disagrees with the rows (#632 F6). */
+  async function setShowUuids(next: boolean, box: HTMLInputElement) {
+    try {
+      prefs = await prefsSetShowUuids(next);
+      prefsError = null;
+    } catch (e) {
+      prefsError = describeError(e);
+      box.checked = showUuids;
+    }
+  }
+
+  // The label sheet: out of flow, so editing a label shifts nothing.
+  let labelEl: HTMLDialogElement | undefined = $state();
+  let labelFor: { uuid: string; shown: string } | null = $state(null);
+  let labelDraft = $state("");
+  let labelError: string | null = $state(null);
+
+  function openLabel(uuid: string, shown: string) {
+    labelFor = { uuid, shown };
+    labelDraft = labelOf(uuid) ?? "";
+    labelError = null;
+    labelEl?.showModal();
+  }
+
+  async function saveLabel(clear: boolean) {
+    if (!labelFor) return;
+    try {
+      prefs = await prefsSetLabel(labelFor.uuid, clear ? null : labelDraft);
+      labelEl?.close();
+    } catch (e) {
+      labelError = describeError(e);
+    }
+  }
   let loading = $state(false);
   let error: string | null = $state(null);
   /** The relay section's refresh signal (FleetRelays' typed seam): bumped
@@ -329,12 +395,42 @@
         <span class="muted">(this seat + {status.peers.length} peer{status.peers.length === 1 ? "" : "s"})</span>
       </dd>
       <dt>This seat</dt>
-      <dd class="mono" title={`${status.device_uuid ?? "not in the installed set"}\n${status.endpoint_id}`}>
+      <dd title={`${status.device_uuid ?? "not in the installed set"}\n${status.endpoint_id}`}>
         {#if status.device_uuid}
-          {shortId(status.device_uuid)} · {shortId(status.endpoint_id)}
+          {#if showUuids || !status.seat_words}
+            <span class="mono device-id">{status.device_uuid}</span>
+          {:else}
+            <span class="words">{wordsText(status.seat_words)}</span>
+          {/if}
+          {#if labelOf(status.device_uuid)}
+            <span class="muted seat-label">{labelOf(status.device_uuid)}</span>
+          {/if}
+          <CopyButton value={status.device_uuid} label="Copy UUID" name="this seat's device id" />
         {:else}
-          {shortId(status.endpoint_id)}
+          <span class="mono">{shortId(status.endpoint_id)}</span>
           <span class="muted not-mono">not yet in the installed set</span>
+        {/if}
+      </dd>
+      <!-- Always rendered (no-CLS). The eight words are over the LIVE key
+           pair; the badge compares the raw pair with this seat's installed
+           member row (Q7). Pending is warn, never red (red is a fault). -->
+      <dt>Key binding</dt>
+      <dd>
+        {#if status.key_binding?.live_words}
+          <span class="words">{status.key_binding.live_words}</span>
+        {/if}
+        {#if status.key_binding?.state === "matches"}
+          <span class="badge on">matches the installed set</span><Info
+            text="Compare these eight live key-binding words with the phone before approving a key change. The four seat words identify the UUID, not this binding."
+          />
+        {:else if status.key_binding?.state === "rotation_pending"}
+          <span class="badge rotation">rotation pending — not yet installed</span><Info
+            text="One or both live keys differ from the installed binding. Compare the live binding on the phone before approving a ceremony; the badge clears only after the installed pair matches."
+          />
+        {:else}
+          <span class="muted">Key binding unavailable</span><Info
+            text="A live key or this seat's installed binding is missing or invalid. No match is claimed."
+          />
         {/if}
       </dd>
       <!-- Always rendered (no-CLS). A sleeping seat is offline to the
@@ -365,6 +461,34 @@
 
 {#if daemon.status.connected && status?.enabled}
   <h2>Peers</h2>
+  <!-- The identity toolbar (always mounted when the mesh is on): the
+       words/UUID toggle and, in a reserved line, a preferences fault with
+       its Start fresh choice. -->
+  <div class="id-toolbar">
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={showUuids}
+        disabled={prefs === null || prefs.unreadable !== null}
+        onchange={(e) => setShowUuids(e.currentTarget.checked, e.currentTarget)}
+      />
+      Show UUIDs
+    </label>
+    <span class="prefs-line" title={prefsError ?? ""}>
+      {#if prefsError && !prefs?.unreadable}
+        {prefsError}
+      {:else}
+        <PrefsFault
+          unreadable={prefs?.unreadable ?? null}
+          message="The app's preferences can't be read, so labels and this choice aren't saved."
+          onfresh={(p) => {
+            prefs = p;
+            prefsError = null;
+          }}
+        />
+      {/if}
+    </span>
+  </div>
   <!-- Reserved refusal line (no-CLS: always occupies its line). -->
   <p class="error refusal-slot">{refusalNotice}</p>
   {#if status.peers.length === 0}
@@ -377,7 +501,11 @@
     <table class="data">
       <thead>
         <tr>
-          <th>Peer</th>
+          <th aria-label="Peer">
+            Peer<Info
+              text="Words and local labels are display aids. Duplicate words get a UUID prefix long enough to distinguish their group. All actions and Copy use the full UUID."
+            />
+          </th>
           <th>State</th>
           <th>Reason</th>
           <th>RTT</th>
@@ -391,10 +519,26 @@
             <td>
               <!-- The FULL device id, selected whole by one click: it is
                    what a recipe's "Forward signing to another device" takes,
-                   and a pasted prefix is refused at save. -->
-              <span class="mono device-id" title={`endpoint ${p.endpoint_id}`}>
-                {p.device_uuid}
-              </span>
+                   and a pasted prefix is refused at save. In words mode the
+                   full id rides the title and Copy UUID (D7). -->
+              {#if showUuids || !p.words}
+                <span class="mono device-id" title={`endpoint ${p.endpoint_id}`}>
+                  {p.device_uuid}
+                </span>
+              {:else}
+                <span class="words" title={p.device_uuid}>{wordsText(p.words)}</span>
+              {/if}
+              {#if labelOf(p.device_uuid)}
+                <span class="seat-label">{labelOf(p.device_uuid)}</span>
+              {/if}
+              <button
+                class="link id-link"
+                aria-label={labelOf(p.device_uuid) ? "Edit display label" : "Add display label"}
+                onclick={() => openLabel(p.device_uuid, p.words ? wordsText(p.words) : p.device_uuid)}
+              >
+                {labelOf(p.device_uuid) ? "Edit label" : "Add label"}
+              </button>
+              <CopyButton value={p.device_uuid} label="Copy UUID" name="device id" />
               {#if userByUuid.get(p.device_uuid)}
                 <span class="muted">{userByUuid.get(p.device_uuid)}</span>
               {/if}
@@ -684,6 +828,30 @@
   </div>
 </dialog>
 
+<!-- The label sheet (0065): an app-local display name for one seat, kept in
+     the app's own data folder. Never signed, synced, or put in a ceremony. -->
+<dialog bind:this={labelEl} class="editor" onclose={() => (labelFor = null)}>
+  {#if labelFor}
+    <h3>Label for <span class="mono">{labelFor.shown}</span></h3>
+    <label class="label-field">
+      <span>
+        Display label<Info
+          text="Stored by this app on this computer only. It is never sent to the seat, signed, or used in a ceremony."
+        />
+      </span>
+      <input bind:value={labelDraft} placeholder="dev seat" />
+    </label>
+    <p class="error error-slot" title={labelError ?? ""}>{labelError ?? ""}</p>
+    <div class="actions">
+      <button class="btn" onclick={() => labelEl?.close()}>Cancel</button>
+      <button class="btn" disabled={!labelOf(labelFor.uuid)} onclick={() => saveLabel(true)}>
+        Clear
+      </button>
+      <button class="btn primary" onclick={() => saveLabel(false)}>Save</button>
+    </div>
+  {/if}
+</dialog>
+
 <style>
   .pane-head {
     display: flex;
@@ -702,10 +870,62 @@
 
   /* Reserved slot: min-height covers the tallest content (the facts
      grid + its note line) so daemon-down / mesh-off / loading / facts
-     mode flips never shift the sections below (no-CLS). Four fact rows
-     since the host-wake row. */
+     mode flips never shift the sections below (no-CLS). Five fact rows
+     since the key-binding row (D7), each word rendering on one line at
+     the narrow window. */
   .status-slot {
-    min-height: 134px;
+    min-height: 168px;
+  }
+
+  .words {
+    font-weight: 500;
+  }
+
+  .seat-label {
+    margin-left: 6px;
+    color: var(--fg-muted);
+  }
+
+  /* Pending, not a fault: the warn tone (red is reserved for faults). */
+  .badge.rotation {
+    background: var(--warn-tint);
+    color: var(--warn);
+  }
+
+  .id-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 1.8em;
+    font-size: 13px;
+  }
+
+  .id-toolbar .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .prefs-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--warn);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .id-link {
+    margin-left: 6px;
+  }
+
+  .label-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--fg-muted);
   }
 
   .facts {

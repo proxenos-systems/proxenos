@@ -11,7 +11,10 @@
   // Per-instance ids for the aria-labelledby pairs below (headings named
   // by their text alone, so an (i) inside never joins the name).
   const uid = $props.id();
+  import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
+  import PrefsFault from "../PrefsFault.svelte";
+  import Icon from "../icons/Icon.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { openTerminal } from "../attach.svelte";
@@ -26,8 +29,11 @@
     egressGroupToggle,
     egressGroups,
     hostOs,
+    prefsGet,
+    prefsSetWorkspace,
     recipeCpuLadder,
     recipeLaunchMemoryCheck,
+    recipeLaunchPlan,
     recipeLaunchesRecent,
     recipeLaunchSubmit,
     recipeMemoryLadder,
@@ -35,6 +41,7 @@
     recipeSave,
     recipesList,
     recipeSetEnabled,
+    recipeWriteCheck,
     sandboxDestroy,
     sandboxesList,
     type AllowedDestinationView,
@@ -42,9 +49,12 @@
     type EgressGroupPresenceView,
     type EgressGroupView,
     type LaunchMountArg,
+    type LaunchPlanView,
     type MemoryOvercommit,
     type RecipeLaunchEvent,
     type RecipeView,
+    type RecipeWriteCheck,
+    type RowMembershipView,
     type SandboxView,
   } from "../ipc";
   import { relTime } from "../format";
@@ -58,7 +68,11 @@
    * presence arrives in its view (`egress_presence`). */
   let groups: EgressGroupView[] = $state([]);
   let error: string | null = $state(null);
-  let confirmRemove: string | null = $state(null);
+  /** The remove sheet's recipe, and the harness home it names (D6, the
+   * operator's 2026-10-13 ruling: the ruled sentence plus the path). */
+  let removeEl: HTMLDialogElement | undefined;
+  let removing: RecipeView | null = $state(null);
+  let removeHome: string | null = $state(null);
   let confirmDestroy: string | null = $state(null);
   let now = $state(Date.now());
 
@@ -71,6 +85,26 @@
   let entrypointText = $state("");
   let setupText = $state("");
   let dialogError: string | null = $state(null);
+  /** The session the editor's snapshot was taken under (PRD ux.md 0142
+   * option C): a reconnect or daemon switch makes the draft stale — it
+   * stays visible, Save is disabled and Reload is offered. The app core
+   * refuses a write naming any other session too. */
+  let editorSession: string | null = $state(null);
+  /** The app core's version verdict for the editor's session. */
+  let writeCheck: RecipeWriteCheck | null = $state(null);
+  const editorStale = $derived(
+    editing !== null &&
+      !(daemon.status.connected && daemon.status.session_id === editorSession),
+  );
+  // `$derived.by`: a closure sees the declared type, where the inline form
+  // flow-narrows `writeCheck` to its `null` initializer.
+  const canWrite = $derived.by(() => {
+    const c: RecipeWriteCheck | null = writeCheck;
+    return c?.allowed === true && !editorStale;
+  });
+  /** The session the recipe LIST was read under; the table's
+   * Enabled toggle writes against it. */
+  let listSession: string | null = null;
   /** How much of each egress group the draft allow-list reaches, re-read
    * from the app core on every edit of it. */
   let editPresence: EgressGroupPresenceView[] = $state([]);
@@ -84,6 +118,9 @@
   /** Per row, the wildcard warning from the app core (the text proxd's
    * startup WARN logs), and the rows (JSON) it was read for. */
   let editNotes: (string | null)[] = $state([]);
+  /** Per row, its catalog membership from the SAME core read as
+   * `editNotes` (D6): tags and the summary only ever describe one draft. */
+  let editMembership: RowMembershipView[] = $state([]);
   let notesKey = $state("");
   /** The row whose wildcard warning is expanded, if any. */
   let openNote: number | null = $state(null);
@@ -117,8 +154,21 @@
   // ---- The launch dialog ----
   let launchEl: HTMLDialogElement | undefined;
   let launching: RecipeView | null = $state(null);
-  /** role -> picked host path. */
-  let launchPaths: Record<string, string> = $state({});
+  /** The app core's plan for `launching` (PRD ux.md D6): each role's
+   * realization, the app-supplied harness home or why there is none, and
+   * the remembered workspace. `null` while it is read. */
+  let plan: LaunchPlanView | null = $state(null);
+  /** The one picker's folder: the workspace. */
+  let workspacePath: string | null = $state(null);
+  /** The operator pressed Clear in this dialog: only that forgets the
+   * remembered folder (a remembered folder that is merely missing today is
+   * kept, #632 F1 + pre-check). */
+  let workspaceCleared = $state(false);
+  /** Why the app-local preferences could not be read, if they could not
+   * (the folder is then not remembered until Start fresh). */
+  let prefsUnreadable: string | null = $state(null);
+  /** Bumped per dialog open, so a late plan for an earlier open is dropped. */
+  let planSeq = 0;
   /** The over-budget warning, a second modal over the launch dialog: the
    * pre-launch check's numbers and which launch button asked. */
   let overEl: HTMLDialogElement | undefined;
@@ -143,21 +193,28 @@
       .filter((e) => !e.job || e.job.state === "running"),
   );
 
-  async function load() {
+  /** Re-read the list; `true` when the recipes now on screen came from the
+   * session `listSession` names. A failed read leaves the previous list AND
+   * its session, so nothing older is ever written against a newer session. */
+  async function load(): Promise<boolean> {
     error = null;
+    const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
     try {
       [recipes, sandboxes, launches] = await Promise.all([
         recipesList(),
         sandboxesList(false),
         recipeLaunchesRecent(),
       ]);
+      listSession = session;
       // The credential dropdown is editor-only; a failure there should
       // not blank the pane.
       credentials = await credentialsList().catch(() => []);
       // Egress groups are a reading aid: a failure leaves the column empty.
       if (groups.length === 0) groups = await egressGroups().catch(() => []);
+      return true;
     } catch (e) {
       error = describeError(e);
+      return false;
     }
   }
 
@@ -261,13 +318,10 @@
       bandwidth_cap_bps: null,
       credential_handles: [],
       agent_brokering: false,
-      // gortyn/4.3: a new recipe forwards nowhere. The editor input for this
-      // is P4-47; the field is here so an app-side save round-trips a target
-      // set elsewhere instead of clearing it.
+      // gortyn/4.3: a new recipe forwards nowhere (the editor's forward box).
       agent_forward_target: null,
-      // gortyn/phase-6: a new recipe never asks a human. There is no editor
-      // input for this; the field is here so an app-side save round-trips a
-      // `prompt` set elsewhere instead of narrowing it.
+      // gortyn/phase-6: a new recipe never asks a human (the editor's Signing
+      // approval control, PRD ux.md W-A).
       agent_approval: "deny",
       // Output only (the core computes it); a save ignores it.
       egress_presence: [],
@@ -310,13 +364,61 @@
     // notes come only from the app core's read.
     presenceKey = "";
     editNotes = [];
+    editMembership = [];
     notesKey = "";
     openNote = null;
     presenceFailed = false;
     entrypointText = editing.entrypoint.join(" ");
     setupText = editing.setup_command?.join(" ") ?? "";
     dialogError = null;
-    editorEl?.showModal();
+    adoptSession();
+    // Reload re-opens over the open dialog; showModal on an open modal throws
+    // on older WebKit.
+    if (!editorEl?.open) editorEl?.showModal();
+  }
+
+  /** Take the CURRENT session as the editor's and ask the core whether it
+   * may write on it. */
+  function adoptSession() {
+    const session = daemon.status.connected ? (daemon.status.session_id ?? null) : null;
+    editorSession = session;
+    writeCheck = null;
+    if (session === null) return;
+    recipeWriteCheck(session)
+      .then((c) => {
+        if (editorSession === session) writeCheck = c;
+      })
+      .catch((e) => {
+        if (editorSession === session) dialogError = describeError(e);
+      });
+  }
+
+  /** Reload after a connection change: an existing recipe is re-read from
+   * the new session (by id, else by name) and replaces the stale draft; a
+   * new, unsaved draft has no stored side to go stale, so it is kept. */
+  async function reloadEditing() {
+    if (!editing) return;
+    if (editingIsNew) {
+      adoptSession();
+      return;
+    }
+    const id = editing.id;
+    const name = editing.name;
+    // A failed re-read leaves the OLD session's list on screen: adopting the
+    // new session over it would bless exactly the stale snapshot this guards.
+    if (!(await load()) || listSession !== daemon.status.session_id) {
+      dialogError = "This recipe could not be re-read from the connected daemon. Try Reload again.";
+      return;
+    }
+    const fresh =
+      recipes.find((r) => r.id === id) ??
+      recipes.find((r) => r.name === name && r.enabled);
+    if (fresh) {
+      openEditor(fresh);
+    } else {
+      dialogError = "This recipe is not on the connected daemon any more.";
+      adoptSession();
+    }
   }
 
   async function saveEditing() {
@@ -335,7 +437,7 @@
       }
     }
     try {
-      await recipeSave(r);
+      await recipeSave(r, editorSession ?? "");
       editorEl?.close();
       editing = null;
       await load();
@@ -349,26 +451,45 @@
   async function toggleEnabled(r: RecipeView) {
     error = null;
     try {
-      await recipeSetEnabled(r.id, !r.enabled);
+      await recipeSetEnabled(r.id, !r.enabled, listSession ?? "");
       await load();
     } catch (e) {
       error = describeError(e);
     }
   }
 
-  async function removeRecipe(r: RecipeView) {
-    if (confirmRemove !== r.id) {
-      confirmRemove = r.id;
-      setTimeout(() => {
-        if (confirmRemove === r.id) confirmRemove = null;
-      }, 3000);
-      return;
-    }
-    confirmRemove = null;
+  /** Open the remove sheet; the harness home it names comes from the same
+   * core plan the launch dialog reads (a read, nothing is created). */
+  function removeRecipe(r: RecipeView) {
+    removing = r;
+    removeHome = null;
+    removeEl?.showModal();
+    recipeLaunchPlan(r.id)
+      .then((p) => {
+        if (removing?.id === r.id) removeHome = p.kept_home;
+      })
+      .catch(() => {});
+  }
+
+  async function confirmRemoveRecipe() {
+    const r = removing;
+    if (!r) return;
+    removeEl?.close();
     error = null;
     try {
       await recipeRemove(r.id);
-      await load();
+      const reread = await load();
+      // Retention per the data inventory: removal through the app forgets
+      // the remembered workspace. The memory is keyed by NAME (ids change on
+      // every save, 0142), so it is forgotten only when no recipe of that
+      // name remains — a disabled twin keeps it (#632 F2). An unconfirmed
+      // re-read keeps it too. The harness home itself is kept. After the
+      // re-read, whose `error = null` would otherwise wipe this line.
+      if (reread && !recipes.some((x) => x.name === r.name)) {
+        await prefsSetWorkspace(r.name, null).catch((e) => {
+          error = `the remembered workspace was not cleared: ${describeError(e)}`;
+        });
+      }
     } catch (e) {
       error = describeError(e);
     }
@@ -376,46 +497,92 @@
 
   function openLaunch(r: RecipeView) {
     launching = r;
-    launchPaths = {};
+    plan = null;
+    workspacePath = null;
+    workspaceCleared = false;
+    prefsUnreadable = null;
     dialogError = null;
+    const seq = ++planSeq;
     launchEl?.showModal();
+    recipeLaunchPlan(r.id)
+      .then((p) => {
+        if (seq !== planSeq) return;
+        plan = p;
+        workspacePath = p.remembered_workspace;
+      })
+      .catch((e) => {
+        if (seq === planSeq) dialogError = describeError(e);
+      });
+    prefsGet()
+      .then((p) => {
+        if (seq === planSeq) prefsUnreadable = p.unreadable;
+      })
+      .catch((e) => {
+        if (seq === planSeq) prefsUnreadable = describeError(e);
+      });
   }
 
-  async function pickPath(role: string) {
+  async function pickWorkspace() {
     const picked = await pickFolder({ directory: true, multiple: false });
-    if (typeof picked === "string") {
-      launchPaths[role] = picked;
+    if (typeof picked === "string") workspacePath = picked;
+  }
+
+  // `$derived.by`: closures see the declared `LaunchPlanView | null`.
+  const workspaceRole = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    return p?.roles.find((r) => r.pickable) ?? null;
+  });
+  const harnessRole = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    return p?.roles.find((r) => r.role === "harness") ?? null;
+  });
+  /** The reserved path line (D6): a refused harness home, else the empty
+   * binding-tier picker's prompt. Launch is disabled while it is set. */
+  const pathLine = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    if (!p) return "";
+    if (p.harness_refusal) return p.harness_refusal;
+    if (workspaceRole?.required && !workspacePath) {
+      return p.remembered_missing
+        ? "The remembered workspace folder is gone. Choose a workspace folder."
+        : "Choose a workspace folder.";
     }
-  }
-
-  function clearPath(role: string) {
-    delete launchPaths[role];
-  }
-
-  const launchRoles: string[] = $derived.by(() =>
-    launching
-      ? Array.from(new Set(launching.mount_spec.map((m) => m.role)))
-      : [],
-  );
-  /** The Linux micro-VM tier (byzantion/8.4b, reshaped at 9.5). There the
-   * harness role is ALWAYS VM-private scratch — its provisioning writes
-   * symlinks, which the tier's 9p share plane refuses — so only the
-   * workspace folder can be shared, and even that is optional. Everywhere
-   * else host Bind mounts are the only shape and every role needs a
-   * folder. Mirrors the kernel's `launch_realization` in
-   * `proxenos-kernel/src/recipe_launch.rs`. */
-  const vmTier = $derived.by(
-    () => hostPlatform === "linux" && launching?.kind_requested === "native_vm",
-  );
-  /** Roles the operator can actually pick a folder for. */
-  const pickableRoles = $derived(
-    vmTier ? launchRoles.filter((r) => r !== "harness") : launchRoles,
-  );
-  /** Off-tier the rule is all-or-nothing, mirroring `resolve_launch`; on the
-   * VM tier the one pickable folder is simply optional. */
-  const launchReady = $derived(
-    vmTier || (launchRoles.length > 0 && launchRoles.every((r) => launchPaths[r])),
-  );
+    return "";
+  });
+  const launchReady = $derived(plan !== null && pathLine === "");
+  /** A live sandbox of the same recipe NAME, from the launch history and the
+   * sandbox list already loaded; only where the home is shared. A missing
+   * observation is not a claim that the folder is free. */
+  const sharingSandbox = $derived.by(() => {
+    if (!launching || !harnessRole?.app_supplied) return null;
+    const name = launching.name;
+    return liveSandboxes.find((s) => sandboxRecipeName.get(s.id) === name) ?? null;
+  });
+  /** The dialog title's (i): only the roles this recipe actually realizes. */
+  const launchInfo = $derived.by(() => {
+    const p: LaunchPlanView | null = plan;
+    if (!p) return "";
+    const parts: string[] = [];
+    const ws = workspaceRole;
+    const h = harnessRole;
+    if (ws) {
+      parts.push(
+        ws.temporary
+          ? `A chosen folder is shared at ${ws.guest_path}; without one the sandbox gets an empty folder there, lost when it ends.`
+          : `The chosen folder is shared at ${ws.guest_path}.`,
+      );
+    }
+    if (h?.app_supplied && p.harness_home) {
+      parts.push(
+        `The harness home is also shared, at ${h.guest_path}. Its tools, caches and logins are kept at ${p.harness_home} between launches; the CLI can launch with a different one.`,
+      );
+    } else if (h?.temporary) {
+      parts.push(
+        "For this recipe, the harness home is temporary inside the sandbox. A host harness folder is refused; installed tools and logins are not kept between launches.",
+      );
+    }
+    return parts.join(" ");
+  });
 
   /** Check the host's memory budget first (Rust-side,
    * `memory_budget_check`); over it, warn and let the operator decide.
@@ -452,17 +619,28 @@
     if (!launching) return;
     busy = true;
     dialogError = null;
-    // Only ever send paths for pickable roles: a harness path on the VM tier
-    // is a daemon-side `bad_request`, so the surface must not offer one.
-    const mounts: LaunchMountArg[] = pickableRoles
-      .filter((role) => launchPaths[role])
-      .map((role) => ({ role, host_path: launchPaths[role] }));
+    // The workspace is the only folder sent: the app core supplies the
+    // harness home itself, and refuses one sent from here.
+    const ws = workspaceRole;
+    const mounts: LaunchMountArg[] =
+      ws && workspacePath ? [{ role: ws.role, host_path: workspacePath }] : [];
     try {
       const jobId = await recipeLaunchSubmit(launching.id, mounts);
       trackLaunch(jobId, launching.id, launching.name);
       if (thenAttach) attachAfter.add(jobId);
+      const name = launching.name;
+      const chosen = workspacePath;
+      const cleared = workspaceCleared;
       launchEl?.close();
       launching = null;
+      // Remember the folder this launch used; forget it only after an
+      // explicit Clear (a cleared folder is never re-proposed, #632 F1),
+      // never because a remembered folder is missing today.
+      if (ws && (chosen !== null || cleared)) {
+        void prefsSetWorkspace(name, chosen).catch((e) => {
+          error = `the workspace folder was not remembered: ${describeError(e)}`;
+        });
+      }
     } catch (e) {
       dialogError = describeError(e);
     } finally {
@@ -530,6 +708,7 @@
           if (!stale) {
             editPresence = p.presence;
             editNotes = p.wildcard_notes;
+            editMembership = p.row_membership;
             notesKey = key;
             presenceKey = key;
             presenceFailed = false;
@@ -565,6 +744,52 @@
   function groupLabel(id: string): string {
     return groups.find((g) => g.id === id)?.label ?? id;
   }
+
+  /** A group's name without its tool list: "Node.js (npm, …)" → "Node.js". */
+  function shortGroupLabel(id: string): string {
+    return groupLabel(id).split(" (")[0];
+  }
+
+  /** A row's tag (D6): the group(s) listing its exact host, "not in any
+   * group", or "check host"; empty until the core's read matches the rows
+   * on screen, so a tag never describes an older draft. */
+  function memberTag(i: number): { text: string; outside: boolean } {
+    if (!notesFresh) return { text: "", outside: false };
+    const m = editMembership[i];
+    if (!m) return { text: "", outside: false };
+    switch (m.kind) {
+      case "member":
+        return { text: m.groups.map(shortGroupLabel).join(", "), outside: false };
+      case "outside":
+        return { text: "not in any group", outside: true };
+      default:
+        return { text: "check host", outside: true };
+    }
+  }
+
+  /** The summary under the group bars, from the same read as the tags. */
+  const membershipSummary = $derived.by(() => {
+    if (!editing) return "";
+    if (!notesFresh) {
+      return presenceFailed ? "Group membership unavailable." : "Checking the hosts below…";
+    }
+    if (groups.length === 0) return "Group membership unavailable.";
+    const outside = editMembership.filter((m) => m.kind === "outside").length;
+    const invalid = editMembership.filter((m) => m.kind === "invalid").length;
+    const parts: string[] = [];
+    if (outside > 0) {
+      parts.push(
+        `${outside} ${outside === 1 ? "host below is" : "hosts below are"} in no provided group`,
+      );
+    }
+    if (invalid > 0) {
+      parts.push(`${invalid} ${invalid === 1 ? "row needs" : "rows need"} checking`);
+    }
+    if (parts.length === 0) {
+      return editMembership.length > 0 ? "Every host below is in a provided group." : "";
+    }
+    return `${parts.join("; ")}.`;
+  });
 
   /** The labels of the groups that require `id`. */
   function requiredBy(id: string): string[] {
@@ -609,6 +834,7 @@
       target.allowed_destinations = next.destinations;
       editPresence = next.presence;
       editNotes = next.wildcard_notes;
+      editMembership = next.row_membership;
       notesKey = presenceKey;
       presenceFailed = false;
     } catch (e) {
@@ -676,6 +902,29 @@
     return d.protocols
       .map((p) => `${DEFAULT_PORTS[p] ?? "no port"}/${p}`)
       .join(" ");
+  }
+
+  /** A row the SSH destinations list owns: ssh and nothing else. */
+  function isSshRow(d: AllowedDestinationView): boolean {
+    return d.protocols.length === 1 && d.protocols[0] === "ssh";
+  }
+
+  /** The port box: comma-separated ports; an empty box means the scheme
+   * default (22), which the daemon expands. A part that is not a whole
+   * number is refused here and the box reverts: `NaN` would cross the IPC
+   * as `null`, which the core's `u32` cannot even deserialize, so neither
+   * the save nor the live group read could name it. The core still
+   * range-checks what passes. */
+  function setPorts(d: AllowedDestinationView, input: HTMLInputElement) {
+    const parts = input.value.split(",").map((p) => p.trim()).filter(Boolean);
+    if (!parts.every((p) => /^\d{1,5}$/.test(p))) {
+      dialogError = `Ports are whole numbers separated by commas: ${input.value}`;
+      input.value = d.ports.join(",");
+      return;
+    }
+    // A corrected box clears its own refusal, and only that one.
+    if (dialogError?.startsWith("Ports are whole numbers")) dialogError = null;
+    d.ports = parts.map((p) => Number(p));
   }
 
   function credentialLabel(id: string): string {
@@ -809,12 +1058,8 @@
               <button class="btn small" onclick={() => openEditor(r)}>
                 Edit
               </button>
-              <button
-                class="btn small"
-                class:danger={confirmRemove === r.id}
-                onclick={() => removeRecipe(r)}
-              >
-                {confirmRemove === r.id ? "Confirm remove" : "Remove"}
+              <button class="btn small" onclick={() => removeRecipe(r)}>
+                Remove
               </button>
             </td>
           </tr>
@@ -902,68 +1147,56 @@
 
 <dialog bind:this={launchEl} class="editor">
   {#if launching}
-    <h3>Launch <span class="mono">{launching.name}</span></h3>
-    {#if vmTier}
-      <p class="hint">
-        This recipe runs virtualized. Sharing a
-        <span class="mono">workspace</span> folder is optional — pick one and
-        the sandbox edits those files in place; leave it empty and it gets
-        scratch private to the sandbox that starts empty and is freed when
-        the sandbox is destroyed. The harness's own home is always private
-        to the sandbox here, so its tools are reinstalled per launch (a few seconds) and
-        nothing of it lands on this seat.
-      </p>
-    {:else}
-      <p class="hint">
-        Pick a host folder for each mount the recipe declares. The
-        sandbox sees them at the recipe's guest paths; nothing else on
-        this seat is visible to it. <span class="mono">workspace</span>
-        is the folder the harness works on;
-        <span class="mono">harness</span> holds the harness's own home —
-        config, caches, installed tools — and persists between launches.
-      </p>
-    {/if}
+    <h3 aria-labelledby="{uid}-launch">
+      <span id="{uid}-launch">Launch <span class="mono">{launching.name}</span></span>{#if launchInfo}<Info
+          text={launchInfo}
+        />{/if}
+    </h3>
+    <!-- One picker (D6): the workspace. The harness home is never a field;
+         the app core supplies it where that role binds. -->
     <div class="fields">
-      {#each launchRoles as role (role)}
-        {@const mount = launching.mount_spec.find((m) => m.role === role)}
-        <div class="mount-pick">
-          <span class="mount-label">
-            {role}
-            <span class="muted">
-              → {mount?.guest_path}
-              {mount?.read_write ? "" : " (read-only)"}
-            </span>
-          </span>
-          <div class="pick-row">
-            <span class="mono picked">
-              {launchPaths[role] ??
-                (vmTier ? "starts empty" : "no folder chosen")}
-            </span>
-            <!-- Both buttons are ALWAYS rendered (no-CLS) and disabled where
-                 they do not apply: a role the tier pins to scratch cannot be
-                 picked, and without a Clear a VM-tier user who picks a
-                 workspace folder has no way back to the scratch launch. -->
-            <button
-              class="btn small"
-              disabled={!pickableRoles.includes(role)}
-              title={pickableRoles.includes(role)
-                ? "Share a host folder with the sandbox"
-                : "Always private to the sandbox here"}
-              onclick={() => pickPath(role)}
-            >
-              Choose…
-            </button>
-            <button
-              class="btn small"
-              disabled={!launchPaths[role]}
-              onclick={() => clearPath(role)}
-            >
-              Clear
-            </button>
-          </div>
+      {#if workspaceRole}
+        {@const ws = workspaceRole}
+        <div class="pick-row">
+          <span class="mono guest">{ws.guest_path}</span><Info
+            text={ws.temporary
+              ? "Optional on this tier. Choose a folder and the sandbox works on it in place; leave it unchosen and the sandbox gets its own empty folder, lost when the sandbox ends."
+              : `The folder the agent works on, shared with the sandbox at ${ws.guest_path}. Remembered from your last launch of this recipe; stored by the app, never in the recipe.`}
+          />
+          <span class="arrow" aria-hidden="true">←</span>
+          <span class="mono picked">{workspacePath ?? "no folder chosen"}</span>
+          <button class="btn small" onclick={() => pickWorkspace()}>Choose…</button>
+          <button
+            class="btn small"
+            disabled={!workspacePath}
+            onclick={() => {
+              workspacePath = null;
+              workspaceCleared = true;
+            }}
+          >
+            Clear
+          </button>
         </div>
-      {/each}
+      {:else if plan}
+        <p class="muted">This recipe takes no folder from you.</p>
+      {:else}
+        <p class="muted">Reading the launch plan…</p>
+      {/if}
     </div>
+    <!-- Reserved lines (no-CLS), each always occupying its row. -->
+    <p class="warn-line path-line" title={pathLine}>{pathLine}</p>
+    <p class="warn-line">
+      {sharingSandbox
+        ? `${sharingSandbox.name || sharingSandbox.id.slice(0, 8)} is running and already uses this harness folder.`
+        : ""}
+    </p>
+    <p class="warn-line prefs-line">
+      <PrefsFault
+        unreadable={prefsUnreadable}
+        message="The app's preferences can't be read, so this folder won't be remembered."
+        onfresh={(p) => (prefsUnreadable = p.unreadable)}
+      />
+    </p>
     {#if dialogError}
       <p class="error">{dialogError}</p>
     {/if}
@@ -984,6 +1217,27 @@
       >
         {busy ? "Submitting…" : "Launch & attach"}
       </button>
+    </div>
+  {/if}
+</dialog>
+
+<!-- The remove sheet (D6 + the operator's 2026-10-13 ruling): out of flow,
+     the ruled sentence plus the harness home's full path, copyable. No
+     delete option: T4 never deletes a home. -->
+<dialog bind:this={removeEl} class="editor" onclose={() => (removing = null)}>
+  {#if removing}
+    <h3>Remove <span class="mono">{removing.name}</span>?</h3>
+    <p>The recipe is removed from this daemon. This cannot be undone.</p>
+    {#if removeHome}
+      <p>The harness home is kept; a recipe with the same name reuses it.</p>
+      <div class="pick-row">
+        <span class="mono home-path">{removeHome}</span>
+        <CopyButton value={removeHome} name="harness folder path" />
+      </div>
+    {/if}
+    <div class="actions">
+      <button class="btn" onclick={() => removeEl?.close()}>Cancel</button>
+      <button class="btn danger" onclick={() => confirmRemoveRecipe()}>Remove</button>
     </div>
   {/if}
 </dialog>
@@ -1023,6 +1277,35 @@
   {/if}
 </dialog>
 
+<!-- A row's membership tag (D6, 0236): a fixed-width slot on every row so
+     the host inputs stay one width (no-CLS). -->
+{#snippet rowTag(i: number)}
+  {@const tag = memberTag(i)}
+  <span class="member-tag" class:outside={tag.outside} title={tag.text}>{tag.text}</span>
+{/snippet}
+
+<!-- The wildcard warning (D6, #596): a bare warn triangle in the reserved
+     badge slot, ALWAYS rendered and hidden (not removed) on a row with no
+     warning. Its hover and screen-reader text are the core's whole
+     `wildcard_note`; a click opens the same text out of flow, anchored to
+     the row, so nothing below moves (no-CLS). Never a TS rule. -->
+{#snippet wildcardBadge(i: number, note: string | null)}
+  <button
+    class="btn small wildcard"
+    class:invisible={!note}
+    disabled={!note}
+    title={note ?? ""}
+    aria-label={note ? `Wildcard warning: ${note}` : "No wildcard warning"}
+    aria-expanded={openNote === i && note !== null}
+    onclick={() => (openNote = openNote === i ? null : i)}
+  >
+    <Icon name="warning" size={14} />
+  </button>
+  {#if openNote === i && note}
+    <span class="wildcard-pop" role="note">{note}</span>
+  {/if}
+{/snippet}
+
 <dialog bind:this={editorEl} class="editor wide">
   {#if editing}
     <h3>{editingIsNew ? "New recipe" : `Edit ${editing.name}`}</h3>
@@ -1055,25 +1338,27 @@
       </label>
     </div>
 
-    <label>
+    <label class="check">
       <input
         type="checkbox"
         bind:checked={editing.agent_brokering}
         onchange={onBrokeringChange}
       />
-      Allow SSH-agent brokering
+      Allow SSH-agent brokering<Info
+        text="Makes the operator's agent available through the daemon's signing policy. Works on every Unix tier (container and VM) and needs a configured upstream agent."
+      />
     </label>
-    <p class="hint tight">
-      Makes the operator's agent available through the daemon's signing policy.
-      Works on every Unix tier (container and VM) and needs a configured upstream agent.
-    </p>
 
     <!-- no-CLS (app-distribution.md; invariants.md): state never mounts or
          unmounts a control — this field is ALWAYS rendered and only
          `disabled` until brokering is on; turning brokering off clears the
          target (onBrokeringChange). Do not wrap it in an {#if}. -->
     <label>
-      Forward signing to another device <span class="optional">(optional)</span>
+      <span>
+        Forward signing to another device <span class="optional">(optional)</span><Info
+          text="Forward SSH signing to another of your devices (needs SSH-agent brokering). With this set, the sandbox's signing requests travel over your mesh to that device, which holds the keys and decides each request for itself — nothing signs here. Copy the device's full ID from its row in the Fleet pane's peer list; leave it empty to sign with this computer's own agent."
+        />
+      </span>
       <input
         class="mono"
         placeholder="leave empty to use this computer's own agent"
@@ -1082,24 +1367,51 @@
         oninput={onForwardTargetInput}
       />
     </label>
-    <p class="hint tight">
-      Forward SSH signing to another of your devices (needs SSH-agent
-      brokering). With this set, the sandbox's signing requests travel over
-      your mesh to that device, which holds the keys and decides each request
-      for itself — nothing signs here. Copy the device's full ID from its row
-      in the Fleet pane's peer list; leave it empty to sign with this
-      computer's own agent.
-    </p>
 
-    <h4>Inference endpoint</h4>
-    <p class="hint tight">
-      Where the harness's API calls go. <span class="mono"
-      >proxenos://broker</span> (the default) routes through this daemon to
-      your local models — any backend, any port, no endpoint needed; pools,
-      aliases, and routing policy apply. A direct URL bypasses the broker
-      (advanced; an in-sandbox harness can't reach a host-local plain-HTTP
-      backend — see the docs).
-    </p>
+    <!-- PRD ux.md W-A (0142, the CLI-only controls). Both ALWAYS mounted;
+         an unavailable combination is disabled and explained in its (i),
+         never silently rewritten. -->
+    <div class="grid2 request-row">
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={editing.kind_requested === "native_vm"}
+          disabled={editing.kind_requested === "wasm"}
+          onchange={(e) => {
+            if (editing && editing.kind_requested !== "wasm")
+              editing.kind_requested = e.currentTarget.checked ? "native_vm" : "native";
+          }}
+        />
+        Require virtualized<Info
+          text={editing.kind_requested === "wasm"
+            ? "This recipe requests the WASM host, which was set outside this editor and is kept as stored."
+            : "Requests a virtualized sandbox. When off, the seat's default applies, and it can also run virtualized. This is a request; it does not name the backend."}
+        />
+      </label>
+      <label>
+        <span>
+          Signing approval<Info
+            text="Ask at this seat needs SSH-agent brokering on and no forward target. The daemon still applies the signing policy; this control does not report whether this seat can ask."
+          />
+        </span>
+        <!-- PRD W-A: an unavailable combination is explained, never silently
+             rewritten. With a forward target only the Ask option is
+             disabled, so a stored `prompt` stays visible and the operator
+             can still choose Refuse; the save names the conflict. -->
+        <select bind:value={editing.agent_approval} disabled={!editing.agent_brokering}>
+          <option value="deny">Refuse</option>
+          <option value="prompt" disabled={editing.agent_forward_target !== null}>
+            Ask at this seat
+          </option>
+        </select>
+      </label>
+    </div>
+
+    <h4 aria-labelledby="{uid}-h-inference">
+      <span id="{uid}-h-inference">Inference endpoint</span><Info
+        text="Where the harness's API calls go. proxenos://broker (the default) routes through this daemon to your local models — any backend, any port, no endpoint needed; pools, aliases, and routing policy apply. A direct URL bypasses the broker (advanced; an in-sandbox harness can't reach a host-local plain-HTTP backend — see the docs)."
+      />
+    </h4>
     <div class="grid3">
       <label>
         Base URL
@@ -1134,15 +1446,11 @@
       </label>
     </div>
 
-    <h4>Mounts</h4>
-    <p class="hint tight">
-      The only host folders the sandbox sees. Host paths are chosen at
-      launch; the recipe stores the guest side. By convention
-      <span class="mono">/workspace</span> is the project the harness
-      works on, and <span class="mono">/harness</span> is the harness's
-      own home — its config, caches, and installed tools. Both persist on
-      this seat as the folders you pick at launch.
-    </p>
+    <h4 aria-labelledby="{uid}-h-mounts">
+      <span id="{uid}-h-mounts">Mounts</span><Info
+        text="The only host folders the sandbox sees; the recipe stores the guest side. By convention /workspace is the project the harness works on, chosen at launch, and /harness is the harness's own home: its config, caches and installed tools. Where the harness role binds, the app keeps that home in one folder per recipe name."
+      />
+    </h4>
     {#each editing.mount_spec as m, i (i)}
       <div class="row-line">
         <select bind:value={m.role}>
@@ -1173,14 +1481,11 @@
       Add mount
     </button>
 
-    <h4>Host groups</h4>
-    <p class="hint tight">
-      Curated, measured sets of the hosts a toolchain needs. The bar counts
-      the group's own hosts allowed below; a group shows dark once those and
-      any group it requires are all allowed. Click a group to add what is
-      missing; click a dark group to remove its hosts. The recipe saves the
-      hosts, never the group.
-    </p>
+    <h4 aria-labelledby="{uid}-h-groups">
+      <span id="{uid}-h-groups">Host groups</span><Info
+        text="Curated, measured sets of the hosts a toolchain needs. The bar counts the group's own hosts allowed below; a group shows dark once those and any group it requires are all allowed. Click a group to add what is missing; click a dark group to remove its hosts. The recipe saves the hosts, never the group. Bars count reachability; the tags below compare exact host names with the catalog, and a full bar does not vet the whole allow-list."
+      />
+    </h4>
     <!-- no-CLS: the stale line is ALWAYS rendered, hidden while fresh. -->
     <p class="hint tight stale-note" class:invisible={!presenceFailed}>
       Couldn't re-read the groups for the hosts below; retrying. The bars
@@ -1230,43 +1535,31 @@
         </div>
       {/each}
     </div>
-
-    <h4>Allowed hosts (egress)</h4>
-    <p class="hint tight">
-      Everything else is unreachable — DNS fails closed.
-      <span class="mono">*.example.com</span> matches subdomains, never
-      the apex; declare both if both are needed. HTTPS only in v1.0.
-      A <span class="mono">*.</span> row also admits names you never meant
-      to allow, so prefer exact hosts or a host group; click a row's
-      <strong>⚠ wildcard</strong> to see what it admits.
+    <!-- Reserved (no-CLS): the outside-any-group summary (0236, ruled (c)). -->
+    <p class="hint tight member-summary">
+      {membershipSummary}{#if membershipSummary}<Info
+          text="Hosts not in the provided catalog. The row tags and this count describe the same current draft. Group membership alone does not vet a different protocol or port."
+        />{/if}
     </p>
+
+    <h4 aria-labelledby="{uid}-h-hosts">
+      <span id="{uid}-h-hosts">Allowed hosts</span><Info
+        text="Everything else is unreachable; DNS fails closed. *.example.com matches subdomains, never the apex; declare both if both are needed. Each row keeps its own protocols and ports. A *. row admits more hosts than any exact catalog entry, so prefer exact hosts or a host group; its triangle shows the app core's warning. A group tag says the catalog lists that host name, not that the whole destination is vetted."
+      />
+    </h4>
     {#each editing.allowed_destinations as d, i (i)}
       {@const note = notesFresh ? (editNotes[i] ?? null) : null}
+      {#if !isSshRow(d)}
       <div class="row-line egress-row">
         <input
-          class="mono grow"
+          class="mono host-input"
           bind:value={d.pattern}
           placeholder="api.example.com or *.example.com"
+          aria-label="Allowed host"
         />
-        <span class="muted small-note">{describeDestination(d)}</span>
-        <!-- no-CLS: the badge is ALWAYS rendered, hidden (not removed) on a
-             row with no warning; its text opens out of flow, anchored to
-             the badge, so nothing below moves when it opens, changes or
-             closes. The text is only ever the core's, for these rows. -->
-        <button
-          class="btn small wildcard"
-          class:invisible={!note}
-          disabled={!note}
-          title={note ?? ""}
-          aria-expanded={openNote === i && note !== null}
-          onclick={() => (openNote = openNote === i ? null : i)}
-        >
-          ⚠ wildcard
-        </button>
-        {#if openNote === i && note}
-          <!-- Spans the row, never wider than the dialog. -->
-          <span class="wildcard-pop" role="note">{note}</span>
-        {/if}
+        {@render rowTag(i)}
+        <span class="muted small-note proto">{describeDestination(d)}</span>
+        {@render wildcardBadge(i, note)}
         <button
           class="btn small"
           onclick={() => {
@@ -1274,9 +1567,10 @@
             editing?.allowed_destinations.splice(i, 1);
           }}
         >
-          ✕
+          Remove
         </button>
       </div>
+      {/if}
     {/each}
     <button
       class="btn small"
@@ -1290,12 +1584,61 @@
       Add host
     </button>
 
-    <h4>Credentials</h4>
-    <p class="hint tight">
-      Each entry injects a brokered secret as an env var at launch —
-      the recipe stores the credential's id, never the bytes. Enroll
-      credentials on the Credentials pane first.
-    </p>
+    <!-- PRD ux.md W-A: the ssh rows the CLI could always write, edited
+         here as host + port. Only pure-ssh rows live in this list; HTTPS
+         and mixed rows stay in the hosts list above, verbatim. -->
+    <h4 aria-labelledby="{uid}-h-ssh">
+      <span id="{uid}-h-ssh">SSH destinations</span><Info
+        text="Hosts the sandbox may reach over SSH, each with its port. A fleet seat is written as its device ID followed by .mesh."
+      />
+    </h4>
+    {#each editing.allowed_destinations as d, i (i)}
+      {#if isSshRow(d)}
+        <div class="row-line egress-row">
+          <input
+            class="mono host-input"
+            bind:value={d.pattern}
+            placeholder="git.example.com"
+            aria-label="SSH host"
+          />
+          {@render rowTag(i)}
+          <input
+            class="mono port-input"
+            value={d.ports.join(",")}
+            placeholder="22"
+            aria-label="SSH port"
+            onchange={(e) => setPorts(d, e.currentTarget)}
+          />
+          {@render wildcardBadge(i, notesFresh ? (editNotes[i] ?? null) : null)}
+          <button
+            class="btn small"
+            onclick={() => {
+              openNote = null;
+              editing?.allowed_destinations.splice(i, 1);
+            }}
+          >
+            Remove
+          </button>
+        </div>
+      {/if}
+    {/each}
+    <button
+      class="btn small"
+      onclick={() =>
+        editing?.allowed_destinations.push({
+          pattern: "",
+          ports: [22],
+          protocols: ["ssh"],
+        })}
+    >
+      Add destination
+    </button>
+
+    <h4 aria-labelledby="{uid}-h-credentials">
+      <span id="{uid}-h-credentials">Credentials</span><Info
+        text="Each entry injects a brokered secret as an env var at launch — the recipe stores the credential's id, never the bytes. Enroll credentials on the Credentials pane first."
+      />
+    </h4>
     {#each editing.credential_handles as c, i (i)}
       <div class="row-line">
         <select class="grow" bind:value={c.credential_id}>
@@ -1390,11 +1733,30 @@
     {#if dialogError}
       <p class="error">{dialogError}</p>
     {/if}
+    <!-- Reserved (no-CLS): both versions, then what blocks a write or what
+         a save does. Two lines always, whichever state it is in. -->
+    <div class="write-slot">
+      <p class="versions">
+        App {writeCheck?.app_version ?? "…"} · daemon {writeCheck
+          ? (writeCheck.daemon_version ?? "unknown")
+          : "…"}{#if editorStale}.
+          <span class="write-refused">Connection changed. Reload this recipe before saving.</span>
+          <button class="btn small" onclick={() => reloadEditing()}>Reload</button>
+        {:else if writeCheck && !writeCheck.allowed}.
+          <span class="write-refused">{writeCheck.line}</span>
+        {/if}
+      </p>
+      <p class="hint tight">
+        {editingIsNew
+          ? "Registering gives this recipe its id."
+          : "Saving re-registers this recipe under a new id. Anything changed from the CLI since you opened this is replaced by what you see here."}
+      </p>
+    </div>
     <div class="actions">
       <button class="btn" onclick={() => editorEl?.close()}>Cancel</button>
       <button
         class="btn primary"
-        disabled={busy || !editing.name.trim() || !entrypointText.trim()}
+        disabled={busy || !canWrite || !editing.name.trim() || !entrypointText.trim()}
         onclick={() => saveEditing()}
       >
         {busy ? "Saving…" : editingIsNew ? "Register" : "Save"}
@@ -1656,6 +2018,38 @@
 
   .wildcard {
     white-space: nowrap;
+    color: var(--warn);
+    padding: 2px 6px;
+  }
+
+  /* Equal-width host inputs (D6): every other slot on a row is fixed, so
+     the input takes the same remainder on every row. */
+  .host-input {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .member-tag {
+    flex: 0 0 8.5rem;
+    font-size: 11px;
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .member-tag.outside {
+    color: var(--warn);
+  }
+
+  .proto {
+    flex: 0 0 6.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .member-summary {
+    min-height: 1.5em;
   }
 
   .invisible {
@@ -1690,16 +2084,50 @@
     box-shadow: 0 4px 12px var(--shadow);
   }
 
-  .mount-pick {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+  .guest {
+    font-size: 12px;
+    font-weight: 600;
   }
 
-  .mount-label {
+  .arrow {
+    color: var(--fg-muted);
+  }
+
+  /* Reserved (no-CLS): one line each, empty or not; a long refusal is cut
+     to the line and carried whole in `title`. */
+  .warn-line {
+    min-height: 1.5em;
+    margin: 4px 0 0;
     font-size: 12px;
-    color: var(--fg);
-    font-weight: 600;
+    color: var(--warn);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* A refusal names its way out, so it gets three lines, clamped: the
+     longest refusal fits the 480 px dialog in three (measured, Chromium). */
+  .path-line {
+    min-height: 4.5em;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .prefs-line {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  /* The kept path, selectable whole for copying. */
+  .home-path {
+    flex: 1;
+    font-size: 12px;
+    user-select: all;
+    overflow-wrap: anywhere;
   }
 
   .pick-row {
@@ -1715,6 +2143,31 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .request-row {
+    margin: 8px 0 0;
+    align-items: end;
+  }
+
+  .port-input {
+    flex: 0 0 6.5rem;
+    min-width: 0;
+  }
+
+  .write-slot {
+    margin: 14px 0 0;
+    min-height: 3.6em;
+  }
+
+  .versions {
+    margin: 0 0 2px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .write-refused {
+    color: var(--warn);
   }
 
   .editor .actions {

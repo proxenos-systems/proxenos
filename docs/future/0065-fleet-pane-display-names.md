@@ -1,7 +1,8 @@
 # future/0065 — app-local Fleet-pane display names
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** deferred-feature
+> **Resolved:** release-readiness T4 panes (2026-10-13) — the Fleet pane renders seats by their confirmation words, with an app-local UUID toggle and an app-local label; see the umbrella PRD's close text. Authoritative naming (phone-signed name bindings) stays the naming doctrine's future, outside this item.
 > **Blocking:** **Track ux-desktop (T4)** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Post-transition
 > (epoch 18, ADR 0030) the Fleet pane renders members as UUID fragments —

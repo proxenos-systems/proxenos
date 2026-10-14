@@ -49,10 +49,15 @@ within_validity_window: boolean,
  */
 use_limit: number | null, 
 /**
- * The grant requires a live human factor. There is no factor channel in
- * this tree, so `verify()` skips such records (`PromptUnavailable`) and
- * `covered()` excludes them: THIS record authorizes nothing today. A
- * sibling record may still authorize.
+ * The grant is an ALLOWANCE: it authorizes only through a live human
+ * approval at the seat (ADR 0034, ratified at gortyn/phase-6). At posture
+ * `on`, a sign that only an allowance covers asks the person at this seat
+ * when the sandbox's approval axis is `prompt`, a factor is enrolled and
+ * the helper is available (`verify.rs` `NeedsApproval`); at `audit` an
+ * eligible would-be ask is logged and spends a use without asking; at
+ * `off` signing is not evaluated. A covering standing record needs no
+ * ask. This read does NOT report factor readiness, so nothing here says
+ * whether this seat can ask.
  */
 human_in_loop: boolean, 
 /**
