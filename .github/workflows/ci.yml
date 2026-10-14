@@ -708,6 +708,13 @@ jobs:
           [ ! -s "$d/err" ] || { echo "the helper wrote to stderr:"; cat "$d/err"; exit 1; }
           rc=0; "$d/proxenos-approval" >"$d/usage" 2>"$d/err" || rc=$?
           [ "$rc" -eq 64 ] && [ "$(sed -n 2p "$d/usage")" = "failed usage" ] && [ ! -s "$d/err" ]
+          # gortyn/7.2b P7-14: the system dialog of BOTH sign paths (the Touch ID
+          # sheet, the YubiKey PIN dialog) shows proxd's sheet line as read,
+          # with no second rendering: exactly two assignments, each `= sheet`.
+          # No runner can read the dialog's text; M7.2b's E2 records it.
+          src=macos/proxenos-approval
+          [ "$(cat "$src"/*.swift | grep -Ec '\.localizedReason[[:space:]]*=')" -eq 2 ]
+          [ "$(cat "$src"/*.swift | grep -Ecx '[[:space:]]*context\.localizedReason = sheet')" -eq 2 ]
       - name: disable Gatekeeper assessment (ephemeral runner)
         # Belt-and-suspenders with the warm-up below. On a throwaway CI runner it
         # costs nothing to drop macOS's exec-time security assessment entirely:

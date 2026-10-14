@@ -104,13 +104,16 @@ self-signed holder certificate so CryptoTokenKit shows the key). Then, at each
 seat:
 
 ```sh
-ykman --device <serial> piv keys attest 9c leaf.der
-ykman --device <serial> piv certificates export f9 f9.der
+ykman --device <serial> piv keys attest -F der 9c leaf.der
+ykman --device <serial> piv certificates export -F der f9 f9.der
 proxenos-approval enroll --kind yubikey_piv <state_dir>/approval/factors \
     --serial <serial> --attestation leaf.der --attestation-issuer f9.der [--replace]
 # proxenos-approval/1
 # ok <state_dir>/approval/factors/yubikey_piv-<serial>-9c.json sha256:<factor fingerprint>
 ```
+
+`ykman` writes PEM unless told `-F der`; `enroll` reads DER only and refuses a
+PEM file as `attestation_malformed`.
 
 `enroll` decodes the attestation LEAF through the linked Rust shim
 (`macos/proxenos-factor-ffi`, the decode the daemon re-runs on every read;
@@ -137,7 +140,10 @@ Readiness, before `ready`: the session's lock state (the same check as Touch
 ID), the file, then a token key equal to the enrolled one (`token_absent` when
 none: the token is unplugged, or the slot was regenerated). Then the request
 and sheet, the banner, ONE `SecKeyCreateSignature` (the PIN dialog, then the
-touch), and the DER signature as low-S r‖s through the shim.
+touch), and the DER signature as low-S r‖s through the shim. The key is found
+through an `LAContext` whose `localizedReason` is the sheet, so the PIN dialog
+reads "proxenos-approval is trying to <sheet>.", as the Touch ID sheet does:
+each ask's dialog names its own request. `enroll`'s dialog carries no sheet.
 
 | Outcome | When (gortyn/7.0 G9, measured) |
 |---|---|

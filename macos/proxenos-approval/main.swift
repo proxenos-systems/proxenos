@@ -427,14 +427,20 @@ func readEnrollmentV2(_ data: Data) -> EnrollmentV2? {
 /// no token id. Without a raw read beside CTK an unplugged token and a
 /// regenerated 9c both read here as `token_absent` — before `ready`, nothing
 /// spent.
+///
+/// A key found through `context` carries it into `SecKeyCreateSignature`, and
+/// Apple's PIN dialog then shows the context's `localizedReason`, even one set
+/// after this lookup (measured 2026-10-14 from a LaunchAgent, keyring key
+/// 31781758: "<binary> is trying to <reason>."). Without one the dialog names
+/// no request.
 enum TokenKey {
     case found(SecKey)
     case absent
     case failed
 }
 
-func tokenKey(_ publicKey: Data) -> TokenKey {
-    let query: [String: Any] = [
+func tokenKey(_ publicKey: Data, boundTo context: LAContext?) -> TokenKey {
+    var query: [String: Any] = [
         kSecClass as String: kSecClassKey,
         kSecAttrAccessGroup as String: kSecAttrAccessGroupToken,
         kSecAttrKeyClass as String: kSecAttrKeyClassPrivate,
@@ -442,6 +448,7 @@ func tokenKey(_ publicKey: Data) -> TokenKey {
         kSecReturnAttributes as String: true,
         kSecMatchLimit as String: kSecMatchLimitAll,
     ]
+    if let context { query[kSecUseAuthenticationContext as String] = context }
     var result: CFTypeRef?
     let status = SecItemCopyMatching(query as CFDictionary, &result)
     if status == errSecItemNotFound { return .absent }
@@ -545,13 +552,14 @@ func postBanner(_ text: String, subtitle: String = "") {
 }
 
 /// Format 2's readiness, in order, all BEFORE `ready` (a fault here spends
-/// nothing): the session, the file, then the enrolled key among the token's.
-func yubikeyReadiness(_ file: Data) -> SecKey {
+/// nothing): the session, the file, then the enrolled key among the token's,
+/// found through `context` so the sheet can reach the PIN dialog.
+func yubikeyReadiness(_ file: Data, _ context: LAContext) -> SecKey {
     requireUnlockedSession()
     guard let enrollment = readEnrollmentV2(file),
         let publicKey = unhex(enrollment.public_key_sec1_hex), publicKey.count == 65
     else { finish("failed \(Kind.helperUnavailable.rawValue)") }
-    switch tokenKey(publicKey) {
+    switch tokenKey(publicKey, boundTo: context) {
     case .found(let key): return key
     case .absent: finish("failed \(Kind.tokenAbsent.rawValue)")
     case .failed: finish("failed \(Kind.helperUnavailable.rawValue)")
@@ -559,7 +567,8 @@ func yubikeyReadiness(_ file: Data) -> SecKey {
 }
 
 func signYubikey(_ file: Data) -> Never {
-    let key = yubikeyReadiness(file)
+    let context = LAContext()
+    let key = yubikeyReadiness(file, context)
     out("ready")
 
     guard let requestLine = readLine(strippingNewline: true),
@@ -570,6 +579,12 @@ func signYubikey(_ file: Data) -> Never {
     else { finish("failed \(Kind.helperUnavailable.rawValue)") }
 
     postBanner(sheet, subtitle: touchCue)
+    // The PIN dialog reads "proxenos-approval is trying to <sheet>.", as the
+    // Touch ID sheet does: each ask's dialog names its own request, so an ask
+    // for another action never looks like the one just approved. An ask for
+    // the SAME action reads the same, as on every platform: the sheet holds
+    // nothing per-ask.
+    context.localizedReason = sheet
     // proxd verifies ECDSA over SHA-256(request): the token signs the digest.
     let digest = Data(SHA256.hash(data: request))
     var cfError: Unmanaged<CFError>?
@@ -663,7 +678,8 @@ func enrollYubikey(
     // card beside CryptoTokenKit.
 
     let key: SecKey
-    switch tokenKey(attested.publicKey) {
+    // No context: the operator ran `enroll` and its dialog stays Apple's.
+    switch tokenKey(attested.publicKey, boundTo: nil) {
     case .found(let k): key = k
     case .absent: finish("failed \(Kind.tokenAbsent.rawValue)")
     case .failed: finish("failed \(Kind.helperUnavailable.rawValue)")
