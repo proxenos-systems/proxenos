@@ -71,6 +71,8 @@ pub use file_acl::{acl_grants_beyond_owner, create_owner_only_file, set_owner_on
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
 #[cfg(windows)]
+pub use listener::create_owned_pipe_instance;
+#[cfg(windows)]
 pub use listener::default_helper_pipe_name;
 #[cfg(windows)]
 pub use listener::default_pipe_name;
