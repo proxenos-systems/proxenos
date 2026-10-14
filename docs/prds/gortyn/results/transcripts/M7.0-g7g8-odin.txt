@@ -1,0 +1,60 @@
+gortyn/7.0 — the spike (docs/prds/gortyn/phase-7-yubikey-approval.md §7.0)
+Rendered from the harness's raw JSONL (spikes/piv-approval/) by the session's
+transcript script; every number below is copied from those lines.
+
+G7 + G8 on odin — readiness latency, the touched path, high-S. odin-dev (Linux 7.2.8-200.fc44, Aurora 44 "Kinoite" image, KDE Plasma 6 on Wayland under
+Plasma Login Manager, pcsc-lite 2.4.1 with polkit, pcscd socket-activated with --auto-exit),
+the fixture 39070350 resident (through the operator's dock for the 50-touch run); the harness
+built on odin from `git archive a1c449a3` (linux/build.sh: libpcsclite.so.1 linked verbatim,
+no box change); every run from a `systemd-run --user` unit (proxd's environment) unless noted.
+
+Head a1c449a3; the fleet lock was FREE for every run here (no gate on odin meanwhile).
+
+WARM — `parent --n 20 --stop-after-ready` (no touch): spawn -> `ready` (connect, SELECT, GET
+SERIAL, METADATA 9c + 80) N 20: p50 7 / p95 8 ms (min 6, max 156; the
+max is the FIRST ask, which started pcscd: it had auto-exited)
+  SELECT PIV                 N 20  p50 781  p95 1047 us
+  GET SERIAL                 N 20  p50 983  p95 985 us
+  GET METADATA 9c            N 20  p50 2003  p95 2005 us
+  GET METADATA 80            N 20  p50 988  p95 989 us
+  SCardEstablishContext      N 20  p50 1269  p95 1580 us
+
+COLD — each ask after a 70 s idle (pcscd --auto-exit), N 10: spawn -> `ready` p50 178 /
+p95 214 ms (min 141, max 214); per ask, pcscd's pid before (none = exited) and after:
+ask 1 23:13:48 pcscd_before=none
+   pcscd_after=11359
+ask 2 23:14:58 pcscd_before=none
+   pcscd_after=11447
+ask 3 23:16:08 pcscd_before=none
+   pcscd_after=11817
+ask 4 23:17:18 pcscd_before=none
+   pcscd_after=11875
+ask 5 23:18:28 pcscd_before=none
+   pcscd_after=12060
+ask 6 23:19:39 pcscd_before=none
+   pcscd_after=12179
+ask 7 23:20:49 pcscd_before=none
+   pcscd_after=12426
+ask 8 23:21:59 pcscd_before=none
+   pcscd_after=12607
+ask 9 23:23:09 pcscd_before=none
+   pcscd_after=12777
+ask 10 23:24:19 pcscd_before=none
+   pcscd_after=13028
+done
+
+  SELECT PIV                 N 10  p50 945  p95 1620 us
+  GET SERIAL                 N 10  p50 958  p95 977 us
+  GET METADATA 9c            N 10  p50 1992  p95 2002 us
+  GET METADATA 80            N 10  p50 982  p95 985 us
+  SCardEstablishContext      N 10  p50 170866  p95 206282 us
+
+TOUCHED — `parent --n 50 --pause-ms 2500` (VERIFY with the fixture's factory PIN from a 0600
+file, GA, the operator touching each blink): 50 of 50 verified, no failure.
+  spawn -> `ready` N 50: p50 7 / p95 8 ms
+  request -> answer (VERIFY + GA incl. the human's touch) N 50: p50 1326 / p95 2168 ms
+  VERIFY                     N 50  p50 9133  p95 9295 us
+  SCardEstablishContext      N 50  p50 2681  p95 3111 us
+
+G8: the token's raw signature was HIGH-S in 24 of 50 (the helper normalized; all verified).
+With mac-dev's run (M7.0-g8-highs-mac.txt): the YubiKey does not normalize S.

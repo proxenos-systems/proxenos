@@ -1,0 +1,75 @@
+gortyn/7.0 — the spike (docs/prds/gortyn/phase-7-yubikey-approval.md §7.0)
+Rendered from the harness's raw JSONL (spikes/piv-approval/) by the session's
+transcript script; every number below is copied from those lines.
+
+G3 — pcscd from a `systemctl --user` proxd, odin reached over SSH. odin-dev (Linux 7.2.8-200.fc44, Aurora 44 "Kinoite" image, KDE Plasma 6 on Wayland under
+Plasma Login Manager, pcsc-lite 2.4.1 with polkit, pcscd socket-activated with --auto-exit),
+the fixture 39070350 resident (through the operator's dock for the 50-touch run); the harness
+built on odin from `git archive a1c449a3` (linux/build.sh: libpcsclite.so.1 linked verbatim,
+no box change); every run from a `systemd-run --user` unit (proxd's environment) unless noted.
+
+The polkit policy shipped by pcsc-lite (org.debian.pcsc-lite.policy): access_pcsc and
+access_card allow_active=yes, allow_inactive=no, allow_any=no. Aurora's image ADDS
+/usr/share/polkit-1/rules.d/99-pcscd.rules (and an identical
+org.debian.pcsc-lite.access_card.rules, "needed for access to yubikey devices"):
+
+    polkit.addRule(function(action, subject) {
+            if (action.id == "org.debian.pcsc-lite.access_card" &&
+                    subject.isInGroup("wheel")) {
+                    return polkit.Result.YES;
+            }
+    });
+    polkit.addRule(function(action, subject) {
+            if (action.id == "org.debian.pcsc-lite.access_pcsc" &&
+                    subject.isInGroup("wheel")) {
+                    return polkit.Result.YES;
+            }
+    });
+
+The operator's uid is in `wheel` (`id -nG`: dustin wheel). So no /etc rule was installed.
+For a seat whose image ships no such grant, the runbook's scoped rule (one user, the two
+actions) is the same shape with `subject.user == "<user>"`.
+
+(a) from the SSH session and (b) from a `systemd-run --user` unit, `piv-spike info --serial
+39070350` (connect, SELECT PIV, GET SERIAL, METADATA, ATTEST): REACHED THE CARD in every state —
+logged in, locked, logged out (only the greeter's session on seat0), and after a reboot BEFORE
+any login with no SSH session at all (the G10 recorder, itself a user unit, probed every 15 s;
+M7.0-g10-session-odin.txt). First reading, logged in:
+== 2026-10-13T22:29:13Z G3 on odin, uid 1000, session 285
+Remote=yes Type=tty Class=user State=active 
+== (a) from the SSH session
+{
+  "agreement": {
+    "firmware": true,
+    "policy": true,
+    "public_key": true,
+    "serial": true,
+    "subject_cn": true
+  },
+  "attest_9c": {
+    "der_hex": "308202553082013da0030201020210013e18786e162f4bdfc4f4390fc7acff300d06092a864886f70d01010b05003021311f301d06035504030c1659756269636f20504956204174746573746174696f6e3020170d3235303830313030303030305a180f39393939313233313233353935395a30253123302106035504030c1a597562694b657920504956204174746573746174696f6e2039633059301306072a8648ce3d020106082a8648ce3d0301070342000433ce403c1e60c661e234ac8925785cd65b3a7a2df9abbbc2fa586314c5f6107af33c58b180a1685ed856a92466b8395d07113dee8cfd4ad49483522412214be2a34e304c3011060a2b0601040182c40a030304030508003014060a2b0601040182c40a03070406020402542a8e3010060a2b0601040182c40a030804020302300f060a2b0601040182c40a0309040101300d06092a864886f70d01010b0500038201010095372613b6f2577dc851096149711f88707cef4a36e3dad4523a42fca40e06ce26c9ecf9c828d73ee623ac7f6558d256b932562af3955c70a24f5ddebc8baa74e56cf76622ea1a2635ab4727bb91fd0aaef45ad114e38ff541df7159c818881ba1475db3b41d90305cb71cdedc34b74df8aa4fe0dd8ccd92d1f727e4cb91e444f789424a4a811f89fde1bdd5d7729f812980ced02c16929cd53edaba741b72916594f7411ec858eb34585bb50610527c03c2f801efdb9a600f021b5285f1649840148faf35b7773e2790f807ae6979ca67a4762d03a1bc9305ca83177e9d611d3d4ab14e90a62a02637cd6b0b3beab5f6f8c01d2bf6714a199e5773c7fb09af0",
+    "sw": "9000",
+…
+(c) token_busy, logged out, scdaemon holding the card (`gpg --card-status` with
+GNUPGHOME=~/piv-spike/gnupg):
+groups: dustin wheel
+YubiKey 5 NFC (5.8.0) [FIDO+CCID] Serial: 39070350
+== (c) scdaemon takes the card: gpg --card-status
+gpg: keybox '/home/dustin/piv-spike/gnupg/pubring.kbx' created
+Reader ...........: Yubico YubiKey FIDO CCID 00 00
+Application ID ...: D2760001240100000006390703500000
+Application type .: OpenPGP
+scdaemon: 2799733 scdaemon --multi-server --homedir /home/dustin/piv-spike/gnupg
+== (b) from the user unit while scdaemon holds it
+{"detail":"TokenBusy(\"Yubico YubiKey FIDO+CCID 00 00: SharingViolation (0x8010000b)\")","failed":"token_busy"}
+== (a) from SSH
+{"detail":"TokenBusy(\"Yubico YubiKey FIDO+CCID 00 00: SharingViolation (0x8010000b)\")","failed":"token_busy"}
+{"epoch_ms":1791932245660,"err":"SharingViolation (0x8010000b)","ev":"pcsc.connect","reader":"Yubico YubiKey FIDO+CCID 00 00","t_us":2450,"us":1093}
+== kill scdaemon
+scdaemon gone
+== (b) again
+  "get_serial": 39070350,
+
+-> PASS: from proxd's environment with odin reached over SSH only, pcscd was reached, the reader
+   holding 39070350 found and PIV SELECTed (the rule: the image's wheel grant); token_busy
+   reproduces (SCardConnect SharingViolation 0x8010000b) while scdaemon holds the card.

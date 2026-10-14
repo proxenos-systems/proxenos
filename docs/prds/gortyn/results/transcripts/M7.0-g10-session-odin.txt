@@ -1,0 +1,181 @@
+gortyn/7.0 — the spike (docs/prds/gortyn/phase-7-yubikey-approval.md §7.0)
+Rendered from the harness's raw JSONL (spikes/piv-approval/) by the session's
+transcript script; every number below is copied from those lines.
+
+G10 — the Linux desktop and the live-session check. odin-dev (Linux 7.2.8-200.fc44, Aurora 44 "Kinoite" image, KDE Plasma 6 on Wayland under
+Plasma Login Manager, pcsc-lite 2.4.1 with polkit, pcscd socket-activated with --auto-exit),
+the fixture 39070350 resident (through the operator's dock for the 50-touch run); the harness
+built on odin from `git archive a1c449a3` (linux/build.sh: libpcsclite.so.1 linked verbatim,
+no box change); every run from a `systemd-run --user` unit (proxd's environment) unless noted.
+
+The check run is decision 6's CANDIDATE chain as spikes/piv-approval/linux/g10-check.sh reads
+it: the one-session rule (the uid's seat-bound x11|wayland sessions not `closing` must be
+exactly one, and `active`), LockedHint, then step (1) `systemctl --user show-environment`'s
+names if the socket connects, else step (2) the X11 Display / exactly one live wayland-*.
+Each reading is g10-snapshot.sh (loginctl, the user manager's environment, what proxd and the
+reader inherited, /run/user/1000's sockets and which connect, the check's verdict).
+
+THE TEN READINGS — a reboot pass (2026-10-13 23:03–23:12Z). WITHOUT SSH: an enabled user unit
+(the recorder below) read every 15 s from boot, no SSH session of the uid open (the operator's
+vllm-mgr tray, whose status channel rides SSH, was quit; nothing reconnected). The distinct
+states it logged, in order:
+  2026-10-13T23:01:57Z  graphical=[('312', 'wayland', 'active', 'no')]  ssh_sessions=['311']  manager_env_display=yes
+      -> READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 312 wayland)
+      -> G3 from the unit: "get_serial":39070350,
+  2026-10-13T23:04:03Z  graphical=none  ssh_sessions=none  manager_env_display=no
+      -> pin_required one-session rule: 0 seat-bound graphical session(s) [], active=none
+      -> G3 from the unit: "get_serial":39070350,
+  2026-10-13T23:05:35Z  graphical=[('4', 'wayland', 'active', 'no')]  ssh_sessions=none  manager_env_display=yes
+      -> READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 4 wayland)
+      -> G3 from the unit: "get_serial":39070350,
+  2026-10-13T23:07:06Z  graphical=[('4', 'wayland', 'active', 'yes')]  ssh_sessions=none  manager_env_display=yes
+      -> session_locked session 4 LockedHint=yes
+      -> G3 from the unit: "get_serial":39070350,
+  2026-10-13T23:08:23Z  graphical=[('4', 'wayland', 'active', 'no')]  ssh_sessions=none  manager_env_display=yes
+      -> READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 4 wayland)
+      -> G3 from the unit: "get_serial":39070350,
+  2026-10-13T23:08:38Z  graphical=none  ssh_sessions=none  manager_env_display=no
+      -> pin_required one-session rule: 0 seat-bound graphical session(s) [], active=none
+      -> G3 from the unit: "get_serial":39070350,
+  2026-10-13T23:10:09Z  graphical=[('9', 'wayland', 'active', 'no')]  ssh_sessions=none  manager_env_display=yes
+      -> READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 9 wayland)
+      -> G3 from the unit: "get_serial":39070350,
+
+WITH SSH — the same snapshot over SSH ~60 s after each transition:
+(4) after the reboot, before any login:
+  === reading 2026-10-13T23:05:20Z (uptime 107.99s) by pid 3974
+   1 1000 dustin      -     2884 manager       -    no -
+   2  967 plasmalogin -     3027 manager-early -    no -
+   3 1000 dustin      -     3908 user          -    no -
+  c1  967 plasmalogin seat0 2984 greeter       tty1 no -
+  --- systemctl --user show-environment
+  --- proxd (proxenos-dogfood) inherited
+  pid 3137 started Tue Oct 13 16:04:02 2026
+  --- this reader inherited
+  /run/user/1000/bus connects
+  --- candidate check: pin_required one-session rule: 0 seat-bound graphical session(s) [], active=none
+  === G3 (a) SSH:   "get_serial": 39070350,
+(1) logged in:
+  === reading 2026-10-13T23:06:43Z (uptime 190.83s) by pid 6043
+  1 1000 dustin -     2884 manager -    no -
+  4 1000 dustin seat0 4065 user    tty2 no -
+  5 1000 dustin -     5978 user    -    no -
+  session Id=4 VTNr=2 Seat=seat0 Display= Remote=no Service=plasmalogin Leader=4065 Type=wayland Class=user State=active LockedHint=no  leader_owner=root leader_comm=plasmalogin-hel leader_env_wayland_display=unreadable
+  --- systemctl --user show-environment
+  DISPLAY=:0
+  WAYLAND_DISPLAY=wayland-0
+  --- proxd (proxenos-dogfood) inherited
+  pid 3137 started Tue Oct 13 16:04:02 2026
+  --- this reader inherited
+  /run/user/1000/wayland-0 connects
+  /run/user/1000/bus connects
+  /tmp/.X11-unix/X0 connects
+  --- candidate check: READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 4 wayland)
+  === G3 (a) SSH:   "get_serial": 39070350,
+(2) locked:
+  === reading 2026-10-13T23:08:08Z (uptime 275.53s) by pid 6988
+  1 1000 dustin -     2884 manager -    no -
+  4 1000 dustin seat0 4065 user    tty2 no -
+  6 1000 dustin -     6926 user    -    no -
+  session Id=4 VTNr=2 Seat=seat0 Display= Remote=no Service=plasmalogin Leader=4065 Type=wayland Class=user State=active LockedHint=yes  leader_owner=root leader_comm=plasmalogin-hel leader_env_wayland_display=unreadable
+  --- systemctl --user show-environment
+  DISPLAY=:0
+  WAYLAND_DISPLAY=wayland-0
+  --- proxd (proxenos-dogfood) inherited
+  pid 3137 started Tue Oct 13 16:04:02 2026
+  --- this reader inherited
+  /run/user/1000/wayland-0 connects
+  /run/user/1000/bus connects
+  /tmp/.X11-unix/X0 connects
+  --- candidate check: session_locked session 4 LockedHint=yes
+  === G3 (a) SSH:   "get_serial": 39070350,
+(3) logged out:
+  === reading 2026-10-13T23:09:46Z (uptime 373.97s) by pid 8256
+   1 1000 dustin      -     2884 manager       -    no -
+   7  967 plasmalogin -     7479 manager-early -    no -
+   8 1000 dustin      -     8193 user          -    no -
+  c3  967 plasmalogin seat0 7389 greeter       tty1 no -
+  --- systemctl --user show-environment
+  --- proxd (proxenos-dogfood) inherited
+  pid 3137 started Tue Oct 13 16:04:02 2026
+  --- this reader inherited
+  /run/user/1000/bus connects
+  --- candidate check: pin_required one-session rule: 0 seat-bound graphical session(s) [], active=none
+  === G3 (a) SSH:   "get_serial": 39070350,
+(5) logged in again, proxd left running since boot:
+  === reading 2026-10-13T23:11:24Z (uptime 471.26s) by pid 10344
+   1 1000 dustin -     2884  manager -    no -
+  10 1000 dustin -     10282 user    -    no -
+   9 1000 dustin seat0 8413  user    tty3 no -
+  session Id=9 VTNr=3 Seat=seat0 Display= Remote=no Service=plasmalogin Leader=8413 Type=wayland Class=user State=active LockedHint=no  leader_owner=root leader_comm=plasmalogin-hel leader_env_wayland_display=unreadable
+  --- systemctl --user show-environment
+  DISPLAY=:0
+  WAYLAND_DISPLAY=wayland-0
+  --- proxd (proxenos-dogfood) inherited
+  pid 3137 started Tue Oct 13 16:04:02 2026
+  --- this reader inherited
+  /run/user/1000/wayland-0 connects
+  /run/user/1000/bus connects
+  /tmp/.X11-unix/X0 connects
+  --- candidate check: READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 9 wayland)
+  === G3 (a) SSH:   "get_serial": 39070350,
+
+-> logind distinguishes all five states; step (1) yields a live socket in state (1); proxd
+   (started at boot, or since 2026-10-11 before the reboot) never carries DISPLAY /
+   WAYLAND_DISPLAY: its frozen environment is the stale case; the user manager imports the
+   names at login and DROPS them at logout.
+
+Before the reboot (the uid also had long-lived SSH sessions then), the same states with SSH:
+logged in READY step=1 · locked session_locked · logged out pin_required · re-login (a NEW
+session on VT4, the compositor reusing the name wayland-0) READY step=1.
+
+THE TWO-SESSION READING — not producible on odin: Plasma Login Manager's Switch User,
+logging in as the same user, RE-ATTACHED the existing session (one graphical session); a text
+login on VT3 (session Type=tty, seat0, `active`) with the desktop `online`:
+  session Id=293 VTNr=3 Seat=seat0 Display= Remote=no Service=login Leader=2745094 Type=tty Class=user State=active LockedHint=no  leader_owner=root leader_comm=login leader_env_wayland_display=unreadable
+  session Id=3 VTNr=2 Seat=seat0 Display= Remote=no Service=plasmalogin Leader=3472 Type=wayland Class=user State=online LockedHint=no  leader_owner=root leader_comm=plasmalogin-hel leader_env_wayland_display=unreadable
+  --- candidate check: pin_required one-session rule: 1 seat-bound graphical session(s) [3:online], active=none
+  -> pin_required (the graphical session is not the active one). `startplasma-wayland` from that
+     tty HUNG (Plasma 6 starts through the one user manager, plasma-workspace.target already
+     active; no second compositor ran) and, interrupted, left the user manager WITHOUT
+     DISPLAY / WAYLAND_DISPLAY; back on the desktop:
+  session Id=3 VTNr=2 Seat=seat0 Display= Remote=no Service=plasmalogin Leader=3472 Type=wayland Class=user State=active LockedHint=no  leader_owner=root leader_comm=plasmalogin-hel leader_env_wayland_display=unreadable
+  --- candidate check: READY step=2 DISPLAY= WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 3 wayland; step 1 named 'nothing')
+  -> step (1) named nothing; step (2) found exactly one live wayland-0: READY step=2.
+  The operator's ruling (2026-10-13): G10 accepted; this reading is recorded as not producible
+  on this display manager, the refusal shown on the nearest real state.
+
+THE PROMPTS — from a `systemd-run --user` unit with step (1)'s names, a 2,048-byte line ending
+"… END-2048" (operator + a spectacle screenshot at ~2.5 s, screenshots not kept in git):
+  ksshaskpass        dialog "Enter SSH Credentials", the WHOLE line (END-2048 visible), wrapped; Cancel -> exit 1
+  gnome-ssh-askpass  (= /usr/libexec/openssh/ssh-askpass) the WHOLE line (operator); Cancel -> exit 255
+  pinentry-qt        refused before any window: "Assuan processing failed: Line passed to IPC too long"
+  notify-send        banner, app "Proxenos", title "Proxenos approval", the body scrolls inside it
+check: READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 3 wayland)
+== ksshaskpass 22:31:36
+  screenshot rc=0 6392020 bytes
+check: READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 3 wayland)
+line bytes: 2048
+exit=1 after 51.329023015s (the typed text is discarded, never printed)
+== gnome-ssh-askpass 22:32:28
+  screenshot rc=0 6311230 bytes
+check: READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 3 wayland)
+line bytes: 2048
+exit=255 after 28.994098254s (the typed text is discarded, never printed)
+== pinentry-qt 22:32:57
+  screenshot rc=0 6432803 bytes
+check: READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 3 wayland)
+line bytes: 2048
+pinentry-qt: Assuan processing failed: Line passed to IPC too long
+OK Pleased to meet you
+exit=0 after .074937577s (the typed text is discarded, never printed)
+== notify 22:33:00
+  screenshot rc=0 6468471 bytes
+check: READY step=1 DISPLAY=:0 WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus (session 3 wayland)
+line bytes: 2048
+exit=0 after .045610766s (the typed text is discarded, never printed)
+
+THE RECORDER (~/piv-spike/runs/g10-recorder-plus.sh, enabled as a throwaway user unit for the
+pass, removed after):
+  while :; do g10-snapshot.sh; G3: `piv-spike info --serial 39070350` -> "get_serial" | "failed";
+  pgrep -x pcscd; sleep 15; done >> g10-reboot.log
