@@ -2330,11 +2330,16 @@ mod main_rs_code_tests {
     /// here from `agent/tests.rs`, a `cfg(unix)` module, by gortyn/8.2). The
     /// async pins exercise the tracker, cancellation and SQLite persistence;
     /// this pins the one wiring obligation: main runs that drain before the
-    /// store closes, in order, at the shutdown segment's own brace depth and
-    /// with no attribute on it — since 8.2 the serving handler's detached row
-    /// writers exist on Windows too, and a `#[cfg(unix)]` (or any gate, or a
-    /// gated block) around the drain would compile clean on every lane while
-    /// a Windows seat closed the pool under them. Runs on every lane.
+    /// store closes, in order, every statement at the shutdown segment's BASE
+    /// brace depth (so no block — `#[cfg(..)] { .. }`, `if cfg!(..) { .. }` —
+    /// holds the drain, even one that also holds the store close) and the
+    /// drain and close statements with no attribute anywhere since the
+    /// previous statement ended (so a rustfmt-split `#[cfg(any(..))]` counts)
+    /// — since 8.2 the serving handler's detached row writers exist on Windows
+    /// too, and a gated drain would compile clean on every lane while a
+    /// Windows seat closed the pool under them. Runs on every default-feature
+    /// lane (macOS, Linux, Windows); the scrape reads the same source under
+    /// any feature set.
     #[test]
     fn main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform() {
         let code = super::main_rs_code();
@@ -2380,19 +2385,26 @@ mod main_rs_code_tests {
             previous = Some(position);
             positions.push(position);
         }
-        let store_depth = depth_at(positions[4]);
-        for &drain in &positions[2..4] {
+        for &position in &positions {
             assert_eq!(
-                depth_at(drain),
-                store_depth,
-                "the drain sits in a block the store close does not: {}",
-                lines[drain]
+                depth_at(position),
+                0,
+                "a shutdown statement sits inside a block: {}",
+                lines[position]
             );
+        }
+        // The lines since the previous statement ended: an attribute on the
+        // statement may span several of them.
+        for &position in &positions[2..] {
+            let attribute = lines[..position]
+                .iter()
+                .rev()
+                .take_while(|line| !line.ends_with([';', '{', '}']))
+                .find(|line| line.starts_with("#["));
             assert!(
-                !lines[drain - 1].starts_with("#["),
-                "the drain carries an attribute: {} / {}",
-                lines[drain - 1],
-                lines[drain]
+                attribute.is_none(),
+                "{} carries an attribute: {attribute:?}",
+                lines[position]
             );
         }
     }
