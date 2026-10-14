@@ -66,10 +66,15 @@ vsock.workspace = true
 # LookupAccountSidW ride Win32_Security, ConvertSidToStringSidW /
 # ConvertStringSidToSidW ride Win32_Security_Authorization, and
 # ImpersonateNamedPipeClient rides the baseline Win32_System_Pipes.
+# gortyn/8.1 (P8-7/P8-7a): `GetSecurityInfo` + `SE_KERNEL_OBJECT` (the upstream
+# pipe owner's read) ride Win32_Security_Authorization; the upstream dial's
+# `SECURITY_*` qos constants ride Win32_Storage_FileSystem (tokio
+# enables the same feature on its own windows-sys).
 # Features union with the workspace baseline (Win32_Foundation + Win32_System_Pipes).
 windows-sys = { workspace = true, features = [
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_Threading",
 ] }
 

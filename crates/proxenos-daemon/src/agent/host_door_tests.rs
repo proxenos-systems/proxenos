@@ -6,9 +6,9 @@
 //! Kept out of `host_door.rs` so that file stays scrapeable by
 //! `door_sources()` — a test asserting on a reason string would otherwise red
 //! the door's single-producer pin for the wrong reason. Kept out of
-//! `forward_tests.rs`, whose socket rig the pure selector does not need. Like
-//! everything under `mod agent` (which is `cfg(unix)` in main.rs), it runs on
-//! the macOS and Linux lanes only; the Windows lane never compiles it.
+//! `forward_tests.rs`, whose socket rig the pure selector does not need. Since
+//! gortyn/8.1 (`mod agent` compiles everywhere) it runs on the Windows lane
+//! too; the tests of the door's Unix bind are gated beside the bind.
 
 use proxenos_capabilities::{Capability, CapabilityGrant};
 use proxenos_types::{CapabilityId, SessionId, UserId};
@@ -216,7 +216,7 @@ fn an_unrelated_grant_is_never_either_half() {
 /// isolate IPC in the state directory leave the door unset. That placement
 /// refusal is lexical, so aliases remain outside its claim, just as for N12.
 ///
-/// Lives here beside its proptest twin; this module runs on Unix lanes.
+/// Lives here beside its proptest twin; this module runs on every lane.
 #[test]
 fn the_door_path_is_the_ipc_sockets_sibling_table() {
     use std::path::Path;

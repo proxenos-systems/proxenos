@@ -172,7 +172,10 @@ sqlx.workspace = true
 time.workspace = true
 uuid.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["process"] }
+# `test-util` on top: the paused-clock tests (`agent::upstream`'s busy retry,
+# gortyn/8.1) — declared here rather than inherited from another crate's
+# dev-deps through feature unification. Dev-only: never in `cargo build`.
+tokio = { workspace = true, features = ["process", "test-util"] }
 # gortyn/1.1 Chunk D: the G3 live leg (src/grants/spike.rs, mesh feature)
 # binds a raw dialer endpoint beside the supervised seat. iroh only to mint
 # the dialer's SecretKey — TransportKey deliberately exposes no secret — and

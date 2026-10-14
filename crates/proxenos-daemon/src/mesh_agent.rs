@@ -91,9 +91,9 @@ use proxenos_ssh_agent_broker::framing::encode_frame;
 use proxenos_ssh_agent_broker::identities::Coverage;
 use proxenos_ssh_agent_broker::message::kind;
 use proxenos_ssh_agent_broker::session_bind::{BindOutcome, BindRefusal};
-use tokio::net::UnixStream;
 use zeroize::Zeroizing;
 
+use crate::agent::upstream::Upstream;
 use crate::agent::{
     CoverageCheck, UpstreamError, micros, now_unix, read_frame, request_row, stamp_connection,
 };
@@ -699,7 +699,7 @@ struct KeyHoldingSession {
     driver: Connection,
     /// This stream's OWN upstream agent connection, never pooled, closed with
     /// the stream. Lazily dialed: an idle client holds no upstream connection.
-    upstream: Option<UnixStream>,
+    upstream: Option<Upstream>,
     /// Held for as long as `upstream` is open, and dropped with the session.
     /// The slot is the CONNECTION's, not a request's: an idle stream keeps
     /// its socket, so it must keep its slot.
@@ -787,7 +787,7 @@ async fn record_request(inner: &Arc<Inner>, mut row: AgentRequestPayload, starte
 /// claimed before its verdict spends (F-18) — and is used instead of taking
 /// another.
 async fn round_trip(
-    upstream: &mut Option<UnixStream>,
+    upstream: &mut Option<Upstream>,
     permit: &mut Option<UpstreamSlot>,
     reserved: Option<UpstreamSlot>,
     inner: &Inner,
@@ -806,7 +806,7 @@ async fn round_trip(
                 .ok_or(UpstreamError::Unavailable)?,
         };
         *upstream = Some(
-            UnixStream::connect(&inner.upstream)
+            crate::agent::upstream::dial(&inner.upstream)
                 .await
                 .map_err(|_| UpstreamError::Unavailable)?,
         );

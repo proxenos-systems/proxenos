@@ -130,7 +130,7 @@ pub(crate) fn host_pipe_sddl(owner_sid: &str) -> String {
 /// and the alternative — a fifth crate holding one Win32 token query — buys
 /// nothing. Same reasoning that put a second `SDDL_REVISION_1` in
 /// `file_acl.rs`.
-pub(crate) fn current_process_user_sid() -> io::Result<String> {
+pub fn current_process_user_sid() -> io::Result<String> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::Security::TOKEN_QUERY;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -214,6 +214,109 @@ pub(crate) unsafe fn token_user_sid_string(token: HANDLE) -> io::Result<String> 
     }
 }
 
+// The ungated `crate::ERROR_PIPE_BUSY` is the platform's value, not a guess.
+const _: () =
+    assert!(crate::ERROR_PIPE_BUSY == windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32);
+
+/// The impersonation level the daemon grants an upstream agent pipe's SERVER
+/// when it dials it (gortyn/8.1, P8-7; PRD decision 4): the `security_qos_flags`
+/// both upstream dials and the startup probe pass, set HERE and nowhere else.
+///
+/// ANONYMOUS — the server can neither impersonate nor even identify the daemon
+/// — the least that serves the seat, MEASURED on mjolnir (M8.1, 2026-10-13):
+/// from the seat's own shape (an Interactive task, session 1) the agent lists
+/// AND signs at anonymous, identification and impersonation alike (inferred,
+/// not read from the agent's source: it resolves its client through the
+/// client process rather than pipe impersonation). Lowered from tokio's
+/// identification default by the operator's ruling the same day. Also
+/// measured: from a NETWORK logon (an SSH session) the agent lists but
+/// refuses to sign through this dial at ALL THREE levels, impersonation
+/// included (M8.1, 4fcd3a68) — so no level makes an SSH-launched proxd sign,
+/// and it is not a supported seat. (gortyn/8.0's `ssh-keygen -Y sign` did sign
+/// from such a session; what differs is NOT the level, and is not known.)
+/// Raising the level would hand the daemon's token to whoever serves the pipe,
+/// which only the owner check before the first frame bounds.
+///
+/// `SECURITY_SQOS_PRESENT` is folded in: `SECURITY_ANONYMOUS` is 0, which
+/// alone means "no QoS given" — and CreateFile's default is IMPERSONATION.
+/// With it folded the value means anonymous to ANY consumer; tokio's
+/// `ClientOptions::security_qos_flags` ORs the same bit in itself, so the
+/// flags reaching CreateFileW are bit-identical to before (review N2).
+pub const UPSTREAM_PIPE_QOS: u32 = windows_sys::Win32::Storage::FileSystem::SECURITY_SQOS_PRESENT
+    | windows_sys::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
+
+// The reviewed level (gortyn/8.1, operator ruling 2026-10-13): changing
+// `UPSTREAM_PIPE_QOS` is a security decision and fails the build until this
+// pin moves with it (review N1). SQOS_PRESENT = 0x0010_0000, ANONYMOUS = 0.
+const _: () = assert!(UPSTREAM_PIPE_QOS == 0x0010_0000);
+
+/// The SID that OWNS the named-pipe object behind `pipe`, read through the
+/// CLIENT's handle (gortyn/8.1, P8-7a) — the pipe's creator unless an
+/// administrator re-owned it. The upstream dial compares it with
+/// [`crate::pipe_server_admitted`] before sending a byte.
+///
+/// The owner rather than `GetNamedPipeServerProcessId` → process → token:
+/// that walk names whatever process holds the PID by the time it is opened
+/// (the reason `peer.rs` avoids it for the daemon's own attribution), and a
+/// non-elevated daemon cannot open a `LocalSystem` service's token at all.
+/// Measured on mjolnir (2026-10-13): through a client handle the agent pipe
+/// answers `O:SY`. An owner-less descriptor fails the conversion and reads as
+/// an error, which the dial treats as a refusal.
+pub fn pipe_owner_sid(pipe: std::os::windows::io::BorrowedHandle<'_>) -> io::Result<String> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::{OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+
+    // SAFETY: `pipe` is a handle borrowed for this call, so it stays open
+    // until we return. A client pipe handle opened for read carries
+    // READ_CONTROL (FILE_GENERIC_READ includes it), which is all
+    // `GetSecurityInfo` needs for the owner. On success it LocalAlloc's ONE
+    // self-relative descriptor into `descriptor` and points `owner` INTO it
+    // (the group/DACL/SACL outs are null: not requested); its return value is
+    // the error code itself, not `GetLastError`. `descriptor` is therefore
+    // freed exactly once, after the last read through `owner`, on every path
+    // past the call; on failure nothing was allocated.
+    //
+    // `ConvertSidToStringSidW` LocalAlloc's a NUL-terminated UTF-16 string into
+    // `wstr` on success; the terminator bounds the walk, `from_utf16_lossy`
+    // COPIES, and `wstr` is freed exactly once, on the only path where it is
+    // non-null. The error is captured before either free can touch the
+    // thread's last-error value.
+    unsafe {
+        let mut owner: PSID = std::ptr::null_mut();
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let status = GetSecurityInfo(
+            pipe.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut descriptor,
+        );
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let mut wstr: *mut u16 = std::ptr::null_mut();
+        let result = if ConvertSidToStringSidW(owner, &mut wstr) == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            let mut n = 0usize;
+            while *wstr.add(n) != 0 {
+                n += 1;
+            }
+            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(wstr, n));
+            LocalFree(wstr.cast());
+            Ok(sid)
+        };
+        LocalFree(descriptor);
+        result
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -231,6 +334,84 @@ mod tests {
         assert!(!s.contains(";AU)"));
         // Exactly two ACEs: LocalSystem and the owner.
         assert_eq!(s.matches("(A;;").count(), 2);
+    }
+
+    fn rig_name(tag: &str) -> String {
+        format!(
+            r"\\.\pipe\proxenos-test-owner-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )
+    }
+
+    /// P8-7a's first pin, at the read: a pipe whose server sets ITS OWN
+    /// account as the owner (`O:<sid>`, so an elevated test process is not
+    /// reported as `BUILTIN\Administrators`) reads back as that account
+    /// through a CLIENT handle opened at `UPSTREAM_PIPE_QOS`, and the predicate
+    /// admits it exactly when the handed set names it.
+    #[tokio::test]
+    async fn the_owner_read_through_a_client_handle_names_the_pipes_server() {
+        use std::os::windows::io::AsHandle as _;
+        use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+
+        let sid = current_process_user_sid().expect("the current process has a user SID");
+        let name = rig_name("explicit");
+        let security = PipeSecurity::from_sddl(&format!("O:{sid}D:P(A;;FA;;;{sid})"))
+            .expect("an owner + DACL SDDL parses");
+        let mut attrs = security.attributes();
+        // SAFETY: `attrs.lpSecurityDescriptor` points into `security`'s owned,
+        // still-alive descriptor; `CreateNamedPipe` copies it into the kernel
+        // pipe object during the call, and `attrs` outlives the call.
+        let _server = unsafe {
+            ServerOptions::new()
+                .first_pipe_instance(true)
+                .create_with_security_attributes_raw(
+                    &name,
+                    &mut attrs as *mut _ as *mut std::ffi::c_void,
+                )
+        }
+        .expect("the rig's pipe binds");
+        let client = ClientOptions::new()
+            .security_qos_flags(UPSTREAM_PIPE_QOS)
+            .open(&name)
+            .expect("the rig's pipe opens");
+
+        let owner = pipe_owner_sid(client.as_handle()).expect("the owner reads");
+        assert_eq!(owner, sid, "the rig's server is this account");
+        assert!(crate::pipe_server_admitted(
+            &owner,
+            &[crate::LOCAL_SYSTEM_SID, sid.as_str()]
+        ));
+        assert!(!crate::pipe_server_admitted(
+            &owner,
+            &[crate::LOCAL_SYSTEM_SID]
+        ));
+    }
+
+    /// The same read on a pipe that takes the DEFAULT owner (what the daemon's
+    /// rigs bind): the client handle reports exactly what the server's own
+    /// handle reports — the object's ground truth.
+    #[tokio::test]
+    async fn the_client_handle_reads_the_owner_the_server_handle_reads() {
+        use std::os::windows::io::AsHandle as _;
+        use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+
+        let name = rig_name("default");
+        let server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&name)
+            .expect("the rig's pipe binds");
+        let truth = pipe_owner_sid(server.as_handle()).expect("the server's handle reads");
+        let client = ClientOptions::new()
+            .security_qos_flags(UPSTREAM_PIPE_QOS)
+            .open(&name)
+            .expect("the rig's pipe opens");
+        let owner = pipe_owner_sid(client.as_handle()).expect("a client handle reads the owner");
+        assert_eq!(owner, truth, "the client sees the object's owner");
+        assert!(owner.starts_with("S-1-"), "a SID string: {owner}");
     }
 
     #[test]

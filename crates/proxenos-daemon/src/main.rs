@@ -19,19 +19,21 @@ mod a2a;
 // Unconditional: the settings validate on every platform (review F12), and the
 // non-Mac stub answers "no factor" rather than being structurally absent.
 mod approval;
-// gortyn/3.2: the sandbox SSH-agent door. Compiled and constructed on every
-// Unix host (gortyn/3.3): the container backend has consumed it since 3.2,
-// the AVF and Firecracker backends take it from their deps at 3.3. Windows
-// has no agent transport (the HCS tier refuses the directive typed).
-#[cfg(unix)]
+// gortyn/3.2: the SSH-agent doors. Constructed on every Unix host (gortyn/3.3):
+// the container backend has consumed it since 3.2, the AVF and Firecracker
+// backends take it from their deps at 3.3. gortyn/8.1 (P8-6): COMPILED on every
+// platform — the upstream client, the one capability site, the row writer and
+// the forwarding door's driver; only the Unix listeners and the per-sandbox
+// door's ask-driving half are gated inside it. Windows constructs nothing from
+// it yet (the HCS tier refuses the directive typed): gortyn/8.2's serve site
+// and 8.3's host pipe door are its first callers there, and remove this
+// dead-code allowance.
+#[cfg_attr(windows, allow(dead_code))]
 mod agent;
-// gortyn/4.2: the `proxenos/agent/1` key-holding seat. `cfg(unix)` for the
-// same reason the local door is — it drives the same upstream Unix agent
-// socket — which is also why a Windows seat never offers the tenant
-// (PRD decision 13) rather than offering it and refusing.
 mod cli;
 mod config;
-// Unix because a Windows seat never offers the tenant (PRD decision 13), AND
+// gortyn/4.2: the `proxenos/agent/1` key-holding seat. Unix because a Windows
+// seat never offers the tenant (PRD decision 13; gortyn/8.2 lifts it), AND
 // `feature = "mesh"` because the whole module — handler, session and tests —
 // speaks `proxenos_mesh`'s seam types, which the `--no-default-features`
 // opt-out does not link. The Unix gate alone compiles on every developer's
@@ -122,13 +124,13 @@ async fn main() -> anyhow::Result<()> {
     // the anyhow error surfaces on stderr — fail loud, never silently drop
     // operator config.
     let launch = config::resolve(&matches, &args, config::load(&state_dir)?);
-    if launch
-        .ssh_agent_socket
-        .as_ref()
-        .is_some_and(|path| !path.is_absolute())
-    {
-        anyhow::bail!("ssh_agent_socket must be an absolute upstream socket path");
-    }
+    // gortyn/8.1 (P8-11): an absolute socket path on Unix, a named pipe on
+    // Windows — refused here, before tracing, like the rest of the file layer.
+    config::refuse_agent_socket_if_unusable(
+        launch.ssh_agent_socket.as_deref(),
+        launch.ssh_agent_socket_source,
+        cfg!(target_os = "windows"),
+    )?;
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -763,8 +765,8 @@ async fn main() -> anyhow::Result<()> {
     // fault (a stale `SSH_AUTH_SOCK`, a macOS privacy denial that returns
     // with every re-signed build) would otherwise show up only as an
     // undetailed `upstream_unavailable` on the first sandbox sign, long
-    // after the operator has walked away from the restart.
-    #[cfg(unix)]
+    // after the operator has walked away from the restart. gortyn/8.1: on
+    // Windows too, through the same pipe dial the doors will use (P8-9).
     agent::report_upstream_probe(
         launch.ssh_agent_socket.as_deref(),
         launch.ssh_agent_socket_source.describe(),

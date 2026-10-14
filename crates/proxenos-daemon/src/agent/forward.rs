@@ -47,9 +47,9 @@ use std::time::Instant;
 use proxenos_audit::{AGENT_REQUEST_REASONS, AuditLogExt as _, LOCAL_ONLY_REASONS};
 use proxenos_kernel::EnforcePosture;
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
-use proxenos_sandbox::agent::{
-    AgentChannelHandle, AgentConnectionSink, AgentForwardScope, AgentScope, RefusalNotice,
-};
+#[cfg(unix)]
+use proxenos_sandbox::agent::{AgentChannelHandle, AgentConnectionSink, RefusalNotice};
+use proxenos_sandbox::agent::{AgentForwardScope, AgentScope};
 use proxenos_ssh_agent_broker::connection::{Connection, Outcome, Step};
 use proxenos_ssh_agent_broker::framing::{Frame, FrameDecoder, encode_frame};
 use proxenos_ssh_agent_broker::identities::Coverage;
@@ -59,7 +59,9 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-use super::{AgentBroker, Ask, CoverageCheck, micros, open_door, request_row, stamp_connection};
+#[cfg(unix)]
+use super::open_door;
+use super::{AgentBroker, Ask, CoverageCheck, micros, request_row, stamp_connection};
 
 /// `direction` on every row this door writes (the `ssh.stream_closed`
 /// vocabulary); `peer_device_uuid` then names the KEY-HOLDING seat.
@@ -273,6 +275,10 @@ pub(crate) struct AgentDoors {
     pub forwarder: ForwarderSlot,
 }
 
+// The SANDBOX sink: its local half is the Unix-only per-sandbox door
+// (gortyn/8.1, P8-6). The forwarding driver it hands connections to
+// (`serve_forward`) compiles everywhere.
+#[cfg(unix)]
 impl AgentConnectionSink for AgentDoors {
     fn available(&self, forward_target: Option<&str>) -> bool {
         self.broker.available(forward_target)
