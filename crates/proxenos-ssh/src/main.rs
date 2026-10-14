@@ -200,12 +200,7 @@ fn identity_agent_door(args: &cli::Args) -> anyhow::Result<std::path::PathBuf> {
     }
     #[cfg(windows)]
     {
-        let pipe = args.pipe.clone().unwrap_or_else(|| {
-            proxenos_ipc::default_pipe_name()
-                .to_string_lossy()
-                .into_owned()
-        });
-        enable::identity_agent_door_pipe(std::path::Path::new(&pipe))
+        enable::identity_agent_door_pipe(std::path::Path::new(&resolve_pipe_name(args)))
     }
 }
 
@@ -223,15 +218,22 @@ fn connector(
     Ok((endpoint, connect))
 }
 
+/// The daemon's pipe: `--pipe`, else `default_pipe_name()` — the one
+/// resolution `connector` and `enable --identity-agent`'s door both read.
+#[cfg(windows)]
+fn resolve_pipe_name(args: &cli::Args) -> String {
+    args.pipe.clone().unwrap_or_else(|| {
+        proxenos_ipc::default_pipe_name()
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+
 #[cfg(windows)]
 fn connector(
     args: &cli::Args,
 ) -> anyhow::Result<(String, impl AsyncFnOnce() -> anyhow::Result<Connection>)> {
-    let pipe_name = args.pipe.clone().unwrap_or_else(|| {
-        proxenos_ipc::default_pipe_name()
-            .to_string_lossy()
-            .into_owned()
-    });
+    let pipe_name = resolve_pipe_name(args);
     let endpoint = pipe_name.clone();
     let connect = async move || {
         Connection::connect_pipe(&pipe_name)
