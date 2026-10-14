@@ -10,6 +10,9 @@
 //! Linux only: elsewhere the binary refuses in one line. The logic below the
 //! transport compiles and is tested on every target.
 
+// P7-6: no `unsafe` in this crate (the FFI is `pcsc-sys`'s; CLAUDE.md's
+// list of the crates allowed it does not name this one).
+#![forbid(unsafe_code)]
 // Off Linux only the tests reach the modules.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
