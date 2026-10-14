@@ -796,6 +796,21 @@ jobs:
         if: runner.environment == 'self-hosted'
         shell: bash
         run: git clean -ffd && git reset --hard HEAD
+      - name: eol=lf paths are checked out LF
+        # .gitattributes pins *.rs / *.sh / *.sql to LF because tests read them
+        # byte for byte. A checkout made before a rule existed keeps its CRLF
+        # files (checkout and reset rewrite only what changed), so a persistent
+        # runner's tree can disagree with the rules it now carries.
+        shell: bash
+        run: |
+          set -euo pipefail
+          crlf="$(git ls-files --eol | awk -F '\t' '$1 ~ /^i\/lf +w\/crlf +attr\/.*eol=lf/ { print $2 }')"
+          if [ -n "$crlf" ]; then
+            printf '%s\n' "$crlf" | head -n 20
+            echo "::error::$(printf '%s\n' "$crlf" | wc -l | tr -d ' ') eol=lf file(s) are checked out CRLF (the first 20 above). One-time fix in this checkout: git rm --cached -r -q . && git reset --hard"
+            exit 1
+          fi
+          echo "every eol=lf path is checked out LF"
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
         run: |
