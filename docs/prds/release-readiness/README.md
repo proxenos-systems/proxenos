@@ -1389,9 +1389,9 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   no new read. The keys-no-record-covers half stays open. Pinned by
   `app/tests/signingKeys.test.mjs` (`node --test`, run by `scripts/gate.sh
   app`; 4/4), which fails 1/4 ("a key named twice by one record lists that
-  record once") with the per-record fingerprint dedupe spliced out.
-  Deviation: CI's `app` job does not run it yet (it calls `bun run check`
-  and `bun run build`, not the gate).
+  record once") with the per-record fingerprint dedupe spliced out. CI's
+  `app` job runs the same files ("Frontend unit tests"), failing on a Node
+  too old to strip TypeScript; the spliced module went red there once.
 - **0236 (T4 panes, 2026-10-13):** ruled (c): each egress row carries its
   exact catalog membership from the app core (`EgressGroupView.hosts`, never
   presence counts; a wildcard is always outside; an unparseable row is
