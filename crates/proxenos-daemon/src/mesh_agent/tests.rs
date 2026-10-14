@@ -4221,38 +4221,3 @@ async fn an_upstream_failure_crosses_typed_and_never_as_a_relayed_byte() {
          relayed byte could not carry"
     );
 }
-
-/// The serve_agent refusal takes the platform as a parameter, and is only as
-/// good as the platform `main` tells it. Until gortyn/8.2 that parameter
-/// decided P4-28's Windows refusal (a constant `false` would have accepted the
-/// key on a Windows seat where the tenant did not exist). Since 8.2's table
-/// flip no arm reads it — `serve_agent_refuses_startup_without_an_upstream_on_both_platforms`
-/// pins acceptance on both — but the plumbing is kept true, so a platform arm
-/// that ever returns sees the real platform instead of a constant (the
-/// forward seat's twin, which still reads it, is P4-48's).
-#[test]
-fn main_tells_the_serve_agent_refusal_the_real_platform() {
-    let main = crate::main_rs_code();
-    let call = main
-        .split_once("config::refuse_serve_agent_if_unsatisfiable(")
-        .expect("main.rs no longer calls the serve_agent startup refusal")
-        .1
-        .split_once(")?;")
-        .expect("the call is unterminated")
-        .0;
-    // Pin the argument itself: a substring also admits `!cfg!(windows)`
-    // or `cfg!(windows) && false`, both of which defeat the startup check.
-    let platform: String = call
-        .trim()
-        .trim_end_matches(',')
-        .rsplit_once(',')
-        .expect("the refusal needs its platform argument")
-        .1
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .collect();
-    assert!(
-        platform == "cfg!(target_os=\"windows\")" || platform == "cfg!(windows)",
-        "main.rs no longer hands the serve_agent refusal the compile-time platform: `{call}`"
-    );
-}

@@ -2366,6 +2366,9 @@ mod main_rs_code_tests {
                     in_string = c == QUOTE;
                     c
                 } else if c == '\n' {
+                    // A `\` ending a line continues the string and escapes
+                    // nothing on the next one (`main_rs_code`'s rule too).
+                    escaped = false;
                     c
                 } else if escaped {
                     escaped = false;
