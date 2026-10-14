@@ -32,6 +32,10 @@ pub(crate) const SW_OK: u16 = 0x9000;
 /// `6982`: security status not satisfied. After a VERIFY it is GENERAL
 /// AUTHENTICATE's answer when the touch window expires (7.0, G2: 14.46–14.49 s).
 pub(crate) const SW_SECURITY_STATUS: u16 = 0x6982;
+/// `6a88`: referenced data not found (an empty key slot).
+pub(crate) const SW_NOT_FOUND: u16 = 0x6a88;
+/// `6a82`: file or application not found (an erased object).
+pub(crate) const SW_FILE_NOT_FOUND: u16 = 0x6a82;
 /// `6983`: the PIN is blocked.
 pub(crate) const SW_PIN_BLOCKED: u16 = 0x6983;
 

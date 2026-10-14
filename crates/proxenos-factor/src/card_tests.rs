@@ -148,4 +148,13 @@ fn readiness_steps_one_to_three_map_in_order() {
         open(Ok(vec![(c"a".to_owned(), Err(CardError::Unavailable))])),
         Err(OpenFailure::Unavailable)
     );
+    // ...whether it goes at connect or mid-identification.
+    let (dropped, _) = ReplayCard::new(
+        vec![Step::error(&apdu::select(), CardError::Unavailable)],
+        &clock,
+    );
+    assert_eq!(
+        open(Ok(vec![(c"a".to_owned(), Ok(dropped))])),
+        Err(OpenFailure::Unavailable)
+    );
 }

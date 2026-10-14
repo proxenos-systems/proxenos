@@ -121,19 +121,37 @@ fn ready<C: Cards>(
         OpenFailure::Busy => Failure::TokenBusy,
     })?;
 
-    let key =
-        card::exchange(&mut card, &apdu::get_metadata(apdu::SLOT_9C)).map_err(card_failure)?;
-    if !key.ok() {
-        // An empty or erased slot (`6a88`/`6a82`): the enrolled key is gone.
-        return Err(Failure::KeyInvalidated);
+    // Steps 5 and 6 in ONE transaction that re-selects PIV first: the card
+    // is shared, and another client may have selected another applet since
+    // the serial was read.
+    card.transaction(|tx| key_and_pin(tx, &enrolled.public_key))
+        .map_err(card_failure_before_ready)??;
+
+    desktop.prompt_in_reach()?;
+    Ok(card)
+}
+
+/// Steps 5 and 6: GET METADATA's 9c key is the enrolled one, and the PIN has
+/// retries left.
+fn key_and_pin(tx: &mut dyn Transmit, enrolled: &[u8; apdu::SEC1_P256_LEN]) -> Result<(), Failure> {
+    select(tx).map_err(card_failure_before_ready)?;
+    let key = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_9C))
+        .map_err(card_failure_before_ready)?;
+    match key.sw {
+        apdu::SW_OK => {}
+        // An empty or erased slot: the enrolled key is gone.
+        apdu::SW_NOT_FOUND | apdu::SW_FILE_NOT_FOUND => return Err(Failure::KeyInvalidated),
+        // Anything else (an instruction the token does not know) says
+        // nothing about the key.
+        _ => return Err(Failure::HelperUnavailable),
     }
     let key = apdu::parse_key_metadata(&key.data).ok_or(Failure::HelperUnavailable)?;
-    if key.public_key != enrolled.public_key {
+    if key.public_key != *enrolled {
         return Err(Failure::KeyInvalidated);
     }
 
-    let pin =
-        card::exchange(&mut card, &apdu::get_metadata(apdu::SLOT_PIN)).map_err(card_failure)?;
+    let pin = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_PIN))
+        .map_err(card_failure_before_ready)?;
     let (_, remaining) = pin
         .ok()
         .then(|| apdu::parse_pin_retries(&pin.data))
@@ -142,9 +160,18 @@ fn ready<C: Cards>(
     if remaining == 0 {
         return Err(Failure::PinBlocked);
     }
+    Ok(())
+}
 
-    desktop.prompt_in_reach()?;
-    Ok(card)
+/// SELECT PIV at the head of a transaction. A token whose PIV applet no
+/// longer selects is a malformed answer (`helper_unavailable`).
+fn select(tx: &mut dyn Transmit) -> Result<(), CardError> {
+    let selected = card::exchange(tx, &apdu::select())?;
+    if selected.ok() {
+        Ok(())
+    } else {
+        Err(CardError::Malformed)
+    }
 }
 
 /// After `ready`: the request, the PIN, the VERIFY, the sign loop.
@@ -184,6 +211,12 @@ fn sign(
     digest: &[u8; 32],
     now: &impl Fn() -> Instant,
 ) -> Answer {
+    // Re-select PIV: the card was shared while the PIN was asked for, and
+    // the VERIFY must reach the PIV applet, not whatever another client left
+    // selected.
+    if let Err(e) = select(tx) {
+        return Answer::Failed(card_failure(e));
+    }
     let verified = card::exchange(tx, &verify);
     drop(verify);
     match verified {
@@ -222,10 +255,20 @@ pub(crate) fn low_s(der: &[u8]) -> Option<[u8; 64]> {
     Some(signature.to_bytes().into())
 }
 
-/// A card fault after the card was opened. A busy card is `token_busy`, an
-/// unreachable service `smartcard_unavailable`; a card that left, or any
-/// other fault, is `helper_unavailable` (the default the arbiter ruled
-/// reversible: a removed card after `ready` could also read `token_absent`).
+/// A card fault between opening the card and `ready`: as after it, except a
+/// card that left the reader is simply absent — `token_absent`, the step-2
+/// string, nothing spent.
+fn card_failure_before_ready(e: CardError) -> Failure {
+    match e {
+        CardError::Removed => Failure::TokenAbsent,
+        e => card_failure(e),
+    }
+}
+
+/// A card fault after `ready`. A busy card is `token_busy`, an unreachable
+/// service `smartcard_unavailable`; a card that left, or any other fault, is
+/// `helper_unavailable` (the default the arbiter ruled reversible: a removed
+/// card after `ready` could also read `token_absent` — an operator check).
 fn card_failure(e: CardError) -> Failure {
     match e {
         CardError::Busy => Failure::TokenBusy,

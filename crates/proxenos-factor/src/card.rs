@@ -112,7 +112,8 @@ pub(crate) enum OpenFailure {
 
 /// The reader holding `serial`, connected SHARED with PIV selected. A reader
 /// whose card has no PIV application (SELECT not `9000`) or no serial is
-/// skipped; one that is held or errors mid-identification counts as busy, so
+/// skipped; one that is held or errors mid-identification counts as busy (a
+/// service that drops away is `smartcard_unavailable`, as at connect), so
 /// a held enrolled token reads `token_busy`, never `token_absent`.
 pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Card, OpenFailure> {
     let readers = cards.readers().map_err(|_| OpenFailure::Unavailable)?;
@@ -130,6 +131,7 @@ pub(crate) fn open_pinned<C: Cards>(cards: &mut C, serial: u32) -> Result<C::Car
         match identify(&mut card) {
             Ok(Some(found)) if found == serial => return Ok(card),
             Ok(_) | Err(CardError::Removed) => {}
+            Err(CardError::Unavailable) => return Err(OpenFailure::Unavailable),
             Err(_) => busy = true,
         }
         // Dropped here: left as found, never reset.
@@ -212,7 +214,9 @@ pub(crate) mod pcsc_cards {
     }
 
     fn transmit(card: &pcsc::Card, apdu: &[u8]) -> Result<Vec<u8>, CardError> {
-        let mut buf = vec![0u8; pcsc::MAX_BUFFER_SIZE_EXTENDED];
+        // Short APDUs only: at most 256 data bytes + the status word per
+        // response, the rest chained with `61xx` by `exchange`.
+        let mut buf = [0u8; pcsc::MAX_BUFFER_SIZE];
         card.transmit(apdu, &mut buf)
             .map(<[u8]>::to_vec)
             .map_err(map)

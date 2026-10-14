@@ -96,6 +96,7 @@ fn ready_steps() -> Vec<Step> {
     vec![
         recorded_one("select_piv"),
         recorded_one("get_serial_39070350"),
+        recorded_one("select_piv"),
         recorded_one("get_metadata_9c_39070350"),
         recorded_one("get_metadata_80_3_of_3"),
     ]
@@ -120,6 +121,7 @@ fn the_g1_vector_signs_end_to_end() {
     let (card, sent) = rig.card(with(
         ready_steps(),
         [
+            recorded_one("select_piv"),
             recorded_one("verify_ok"),
             recorded_one("general_authenticate_g1_signed"),
         ],
@@ -134,17 +136,22 @@ fn the_g1_vector_signs_end_to_end() {
             &format!("ok {G1_SIGNATURE}")
         ]
     );
-    // The prompt text is the sheet line; one VERIFY of the entered PIN,
-    // VERIFY and GA inside one transaction.
+    // The prompt text is the sheet line; one VERIFY of the entered PIN.
+    // Two transactions, each opening with SELECT PIV (the card is shared):
+    // readiness 5–6, then SELECT + VERIFY + GA.
     assert_eq!(desktop.asked.as_deref(), Some(SHEET));
     let sent = sent.borrow();
     assert_eq!(
         sent.instructions(),
-        vec![0xa4, 0xf8, 0xf7, 0xf7, 0x20, 0x87]
+        vec![0xa4, 0xf8, 0xa4, 0xf7, 0xf7, 0xa4, 0x20, 0x87]
     );
-    assert_eq!(sent.commands[4].0, verify_with(PIN));
-    assert_eq!(sent.transactions, 1);
-    assert!(sent.commands[4].1 && sent.commands[5].1);
+    assert_eq!(sent.commands[6].0, verify_with(PIN));
+    assert_eq!(sent.transactions, 2);
+    let in_transaction: Vec<bool> = sent.commands.iter().map(|(_, t)| *t).collect();
+    assert_eq!(
+        in_transaction,
+        [false, false, true, true, true, true, true, true]
+    );
     assert_eq!(hex(&Sha256::digest(unhex(G1_REQUEST).unwrap())), G1_DIGEST);
 }
 
@@ -158,8 +165,10 @@ fn a_touch_window_expiry_is_re_issued_without_a_second_verify() {
     let (card, sent) = rig.card(vec![
         recorded_one("select_piv"),
         recorded_one("get_serial_39070350"),
+        recorded_one("select_piv"),
         metadata,
         recorded_one("get_metadata_80_3_of_3"),
+        recorded_one("select_piv"),
         recorded_one("verify_ok"),
         // 14.48 s, SW 6982 (G2's 15 s loop), then G2's re-issue arm, signed.
         recorded_one("general_authenticate_touch_expired"),
@@ -175,7 +184,7 @@ fn a_touch_window_expiry_is_re_issued_without_a_second_verify() {
         .unwrap();
     assert_eq!(
         sent.borrow().instructions(),
-        vec![0xa4, 0xf8, 0xf7, 0xf7, 0x20, 0x87, 0x87],
+        vec![0xa4, 0xf8, 0xa4, 0xf7, 0xf7, 0xa4, 0x20, 0x87, 0x87],
         "one VERIFY"
     );
 }
@@ -189,7 +198,11 @@ fn a_6982_sooner_than_the_floor_ends_the_ask_and_the_floor_itself_re_issues() {
     let rig = Rig::new();
     let (card, _) = rig.card(with(
         ready_steps(),
-        [recorded_one("verify_ok"), expired(just_under)],
+        [
+            recorded_one("select_piv"),
+            recorded_one("verify_ok"),
+            expired(just_under),
+        ],
     ));
     let lines = rig.run(ok(card), &mut FakeDesktop::entering(PIN), &stdin());
     assert_eq!(lines[2], "failed helper_unavailable");
@@ -198,6 +211,7 @@ fn a_6982_sooner_than_the_floor_ends_the_ask_and_the_floor_itself_re_issues() {
     let (card, _) = rig.card(with(
         ready_steps(),
         [
+            recorded_one("select_piv"),
             recorded_one("verify_ok"),
             expired(TOUCH_WINDOW_FLOOR),
             recorded_one("general_authenticate_g1_signed"),
@@ -237,6 +251,7 @@ fn each_readiness_failure_is_its_string_before_ready() {
             vec![
                 recorded_one("select_piv"),
                 recorded_one("get_serial_39070350"),
+                recorded_one("select_piv"),
                 other_key(),
             ],
             "key_invalidated",
@@ -246,28 +261,51 @@ fn each_readiness_failure_is_its_string_before_ready() {
             vec![
                 recorded_one("select_piv"),
                 recorded_one("get_serial_39070350"),
+                recorded_one("select_piv"),
                 Step::sw(&crate::apdu::get_metadata(0x9c), "6a88", Duration::ZERO),
             ],
             "key_invalidated",
+        ),
+        (
+            "the token does not know GET METADATA",
+            vec![
+                recorded_one("select_piv"),
+                recorded_one("get_serial_39070350"),
+                recorded_one("select_piv"),
+                Step::sw(&crate::apdu::get_metadata(0x9c), "6d00", Duration::ZERO),
+            ],
+            "helper_unavailable",
+        ),
+        (
+            "the token left before ready",
+            with(
+                ready_steps()[..4].to_vec(),
+                [Step::error(
+                    &crate::apdu::get_metadata(0x80),
+                    CardError::Removed,
+                )],
+            ),
+            "token_absent",
         ),
         (
             "the slot answers garbage",
             vec![
                 recorded_one("select_piv"),
                 recorded_one("get_serial_39070350"),
+                recorded_one("select_piv"),
                 Step::sw(&crate::apdu::get_metadata(0x9c), "01019000", Duration::ZERO),
             ],
             "helper_unavailable",
         ),
         (
             "the PIN is blocked",
-            with(ready_steps()[..3].to_vec(), [pin_counter("300")]),
+            with(ready_steps()[..4].to_vec(), [pin_counter("300")]),
             "pin_blocked",
         ),
         (
             "the PIN counter is unreadable",
             with(
-                ready_steps()[..3].to_vec(),
+                ready_steps()[..4].to_vec(),
                 [Step::sw(
                     &crate::apdu::get_metadata(0x80),
                     "6d00",
@@ -279,10 +317,10 @@ fn each_readiness_failure_is_its_string_before_ready() {
         (
             "the token left mid-check",
             with(
-                ready_steps()[..2].to_vec(),
+                ready_steps()[..3].to_vec(),
                 [Step::error(
                     &crate::apdu::get_metadata(0x9c),
-                    CardError::Removed,
+                    CardError::Other,
                 )],
             ),
             "helper_unavailable",
@@ -304,9 +342,10 @@ fn each_readiness_failure_is_its_string_before_ready() {
     // The two retries left still pass step 6.
     let rig = Rig::new();
     let (card, _) = rig.card(with(
-        ready_steps()[..3].to_vec(),
+        ready_steps()[..4].to_vec(),
         [
             pin_counter("302"),
+            recorded_one("select_piv"),
             recorded_one("verify_ok"),
             recorded_one("general_authenticate_g1_signed"),
         ],
@@ -393,7 +432,10 @@ fn the_desktop_check_is_the_last_step_before_ready() {
             ]
         );
         assert!(desktop.asked.is_none());
-        assert_eq!(sent.borrow().instructions(), vec![0xa4, 0xf8, 0xf7, 0xf7]);
+        assert_eq!(
+            sent.borrow().instructions(),
+            vec![0xa4, 0xf8, 0xa4, 0xf7, 0xf7]
+        );
     }
 }
 
@@ -410,7 +452,7 @@ fn after_ready_each_end_is_one_line_and_no_pin_is_sent_without_an_entry() {
         let lines = rig.run(ok(card), &mut desktop, stdin);
         assert_eq!(lines.len(), 3, "{lines:?}");
         assert_eq!(lines[1], "ready");
-        let sent = sent.borrow().instructions()[4..].to_vec();
+        let sent = sent.borrow().instructions()[5..].to_vec();
         (lines[2].clone(), sent)
     };
     let entered = |pin: &[u8]| PinEntry::Entered(zeroize::Zeroizing::new(pin.to_vec()));
@@ -431,13 +473,21 @@ fn after_ready_each_end_is_one_line_and_no_pin_is_sent_without_an_entry() {
     // A wrong PIN: one VERIFY, no GA, no re-prompt (the fake asks once).
     let wrong = Step::sw(&verify_with(PIN)[..5], "63c2", Duration::from_millis(9));
     assert_eq!(
-        rig_with(entered(PIN), vec![wrong], &stdin()),
-        ("failed pin_wrong".into(), vec![0x20])
+        rig_with(
+            entered(PIN),
+            vec![recorded_one("select_piv"), wrong],
+            &stdin()
+        ),
+        ("failed pin_wrong".into(), vec![0xa4, 0x20])
     );
     let blocked = Step::sw(&verify_with(PIN)[..5], "6983", Duration::from_millis(9));
     assert_eq!(
-        rig_with(entered(PIN), vec![blocked], &stdin()),
-        ("failed pin_blocked".into(), vec![0x20])
+        rig_with(
+            entered(PIN),
+            vec![recorded_one("select_piv"), blocked],
+            &stdin()
+        ),
+        ("failed pin_blocked".into(), vec![0xa4, 0x20])
     );
     // A request that is not the protocol: nothing asked, nothing sent.
     for bad in [
@@ -459,12 +509,13 @@ fn after_ready_each_end_is_one_line_and_no_pin_is_sent_without_an_entry() {
         rig_with(
             entered(PIN),
             vec![
+                recorded_one("select_piv"),
                 recorded_one("verify_ok"),
                 Step::error(&ga, CardError::Removed)
             ],
             &stdin()
         ),
-        ("failed helper_unavailable".into(), vec![0x20, 0x87])
+        ("failed helper_unavailable".into(), vec![0xa4, 0x20, 0x87])
     );
 }
 
