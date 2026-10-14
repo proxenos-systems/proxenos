@@ -20,6 +20,7 @@
 //! whose tag-98 mesh-status the Fleet pane reads, so the pane's
 //! configured-vs-running staged diff is coherent by construction.
 
+use crate::config_write;
 use crate::daemon::DaemonState;
 use crate::types::{AppError, FleetSelectionStatus};
 use std::path::{Path, PathBuf};
@@ -126,26 +127,31 @@ fn edit_relay_selection(text: &str, selection: Option<&[String]>) -> Result<Stri
     Ok(doc.to_string())
 }
 
-/// Apply the edit to a config file on disk. Refuses when the file is
-/// missing (mesh was never configured here) or `edit_relay_selection`
-/// refuses; writes only when the edit changed anything.
-fn set_in_file(path: &Path, selection: Option<&[String]>) -> Result<(), AppError> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
-        AppError::local(
-            "bad_request",
-            format!(
-                "no config.toml at {} — mesh isn't configured here: {e}",
-                path.display()
-            ),
-        )
-    })?;
-    let edited = edit_relay_selection(&text, selection)
-        .map_err(|e| AppError::local("bad_request", format!("{}: {e}", path.display())))?;
-    if edited != text {
-        std::fs::write(path, edited)
-            .map_err(|e| AppError::local("io", format!("write {}: {e}", path.display())))?;
-    }
-    Ok(())
+/// Apply the edit to a config file on disk through the shared guarded
+/// writer (config_write.rs): under the sidecar lock, the fresh file must
+/// still be the revision the caller reviewed (`None` = no review to hold
+/// it to), else code `conflict`. Refuses when the file is missing (mesh
+/// was never configured here) or `edit_relay_selection` refuses; writes
+/// only when the edit changed anything.
+fn set_in_file(
+    path: &Path,
+    selection: Option<&[String]>,
+    expected_revision: Option<&str>,
+) -> Result<(), AppError> {
+    config_write::guarded_edit(path, expected_revision, |text| {
+        let Some(text) = text else {
+            return Err(AppError::local(
+                "bad_request",
+                format!(
+                    "no config.toml at {} — mesh isn't configured here",
+                    path.display()
+                ),
+            ));
+        };
+        let edited = edit_relay_selection(text, selection)
+            .map_err(|e| AppError::local("bad_request", format!("{}: {e}", path.display())))?;
+        Ok((edited != text).then_some(edited))
+    })
 }
 
 /// The selection posture of `<state_dir>/config.toml`. A missing file is
@@ -162,16 +168,14 @@ fn status_for(state_dir: &Path) -> Result<FleetSelectionStatus, AppError> {
         mesh_present: false,
         selection: None,
         parse_error: None,
+        revision: config_write::ABSENT_REVISION.to_string(),
     };
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(base),
-        Err(e) => {
-            return Err(AppError::local(
-                "io",
-                format!("read {}: {e}", path.display()),
-            ));
-        }
+    let Some(text) = config_write::read_text(&path)? else {
+        return Ok(base);
+    };
+    let base = FleetSelectionStatus {
+        revision: config_write::revision_of(Some(text.as_bytes())),
+        ..base
     };
     match read_selection(&text) {
         Ok(f) => Ok(FleetSelectionStatus {
@@ -214,13 +218,31 @@ pub async fn fleet_selection_status(
 /// default; `[]` = the explicit opt-out). Key-scoped + format-preserving;
 /// refuses a malformed file or a missing `[mesh]` table. Applies at the
 /// daemon's next restart.
+///
+/// Guarded (release-readiness T4 E): `expected_config_path` is the
+/// `config_path` the caller's review was read from and `expected_revision`
+/// its `revision`. A different connected config (the app reconnected to
+/// another daemon) or a file changed since the review is code `conflict`
+/// and writes nothing: the caller re-reads and reviews before retrying.
 #[tauri::command]
 pub async fn fleet_selection_set(
     state: tauri::State<'_, DaemonState>,
     selection: Option<Vec<String>>,
+    expected_config_path: String,
+    expected_revision: String,
 ) -> Result<FleetSelectionStatus, AppError> {
     let state_dir = connected_state_dir(&state).await?;
-    set_in_file(&state_dir.join("config.toml"), selection.as_deref())?;
+    let path = state_dir.join("config.toml");
+    if path.display().to_string() != expected_config_path {
+        return Err(AppError::local(
+            "conflict",
+            format!(
+                "the app is now connected to the daemon at {}, not the one this change was made for",
+                path.display()
+            ),
+        ));
+    }
+    set_in_file(&path, selection.as_deref(), Some(&expected_revision))?;
     status_for(&state_dir)
 }
 
@@ -397,7 +419,7 @@ endpoint_id = "abc123"
         let path = dir.path().join("config.toml");
         std::fs::write(&path, FIXTURE).unwrap();
 
-        set_in_file(&path, Some(&sel(&["fsn1"]))).unwrap();
+        set_in_file(&path, Some(&sel(&["fsn1"])), None).unwrap();
         let status = status_for(dir.path()).unwrap();
         assert!(status.mesh_present);
         assert_eq!(status.selection, Some(sel(&["fsn1"])));
@@ -407,7 +429,7 @@ endpoint_id = "abc123"
 
         // Restore the default: the key is removed, the file is the
         // original bytes again.
-        set_in_file(&path, None).unwrap();
+        set_in_file(&path, None, None).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), FIXTURE);
     }
 
@@ -419,7 +441,8 @@ endpoint_id = "abc123"
         assert_eq!(status.selection, None);
         assert_eq!(status.parse_error, None);
 
-        let err = set_in_file(&dir.path().join("config.toml"), Some(&sel(&["fsn1"]))).unwrap_err();
+        let err =
+            set_in_file(&dir.path().join("config.toml"), Some(&sel(&["fsn1"])), None).unwrap_err();
         assert_eq!(err.code, "bad_request");
     }
 
@@ -433,7 +456,67 @@ endpoint_id = "abc123"
         assert!(status.parse_error.is_some());
         // And the write refuses — the file is never rewritten.
         let before = std::fs::read_to_string(&path).unwrap();
-        assert!(set_in_file(&path, None).is_err());
+        assert!(set_in_file(&path, None, None).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    /// The PRD's "another config-key writer" sequence: the relay review is
+    /// read, the app's `http_listen` writer lands, then the relay save. The
+    /// save is a conflict (no blind overwrite); a re-read review saves and
+    /// keeps the other key's write.
+    #[test]
+    fn another_key_writer_between_review_and_save_is_a_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, FIXTURE).unwrap();
+        let reviewed = status_for(dir.path()).unwrap();
+
+        config_write::guarded_edit(&path, None, |t| {
+            Ok(Some(t.unwrap().replace("127.0.0.1:8645", "127.0.0.1:9000")))
+        })
+        .unwrap();
+
+        let err = set_in_file(&path, Some(&sel(&["fsn1"])), Some(&reviewed.revision)).unwrap_err();
+        assert_eq!(err.code, "conflict");
+        assert_eq!(status_for(dir.path()).unwrap().selection, None);
+
+        let fresh = status_for(dir.path()).unwrap();
+        assert_ne!(fresh.revision, reviewed.revision);
+        set_in_file(&path, Some(&sel(&["fsn1"])), Some(&fresh.revision)).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("http_listen = \"127.0.0.1:9000\""), "{text}");
+        assert!(text.contains("relay_selection = [\"fsn1\"]"), "{text}");
+    }
+
+    /// Two app windows reviewed the same file; the second save must not
+    /// overwrite the first one's newer selection unnoticed.
+    #[test]
+    fn a_second_window_cannot_overwrite_a_newer_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, FIXTURE_SELECTED).unwrap();
+        let window_a = status_for(dir.path()).unwrap();
+        let window_b = status_for(dir.path()).unwrap();
+        set_in_file(&path, Some(&sel(&["fsn1"])), Some(&window_a.revision)).unwrap();
+        let err = set_in_file(&path, None, Some(&window_b.revision)).unwrap_err();
+        assert_eq!(err.code, "conflict");
+        assert_eq!(
+            status_for(dir.path()).unwrap().selection,
+            Some(sel(&["fsn1"]))
+        );
+    }
+
+    #[test]
+    fn status_revision_is_the_file_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            status_for(dir.path()).unwrap().revision,
+            config_write::ABSENT_REVISION
+        );
+        std::fs::write(dir.path().join("config.toml"), FIXTURE).unwrap();
+        assert_eq!(
+            status_for(dir.path()).unwrap().revision,
+            config_write::revision_of(Some(FIXTURE.as_bytes()))
+        );
     }
 }

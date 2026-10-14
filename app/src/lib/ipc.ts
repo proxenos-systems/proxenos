@@ -375,11 +375,18 @@ export function fleetSelectionStatus(): Promise<FleetSelectionStatus> {
 /** Write the relay selection (null = remove the key = the all-authorized
  * default; [] = the explicit opt-out). Key-scoped + format-preserving;
  * refuses a malformed file or a missing [mesh] table. Applies at the
- * daemon's next restart. */
+ * daemon's next restart. Guarded: `reviewed` is the status the change was
+ * made against; a different connected config or a file changed since is
+ * code `conflict` and writes nothing. */
 export function fleetSelectionSet(
   selection: string[] | null,
+  reviewed: Pick<FleetSelectionStatus, "config_path" | "revision">,
 ): Promise<FleetSelectionStatus> {
-  return invoke<FleetSelectionStatus>("fleet_selection_set", { selection });
+  return invoke<FleetSelectionStatus>("fleet_selection_set", {
+    selection,
+    expectedConfigPath: reviewed.config_path,
+    expectedRevision: reviewed.revision,
+  });
 }
 
 /** The ceremony-compose preview (byzantion/6.4): mint-mirror validation

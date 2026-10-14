@@ -828,6 +828,11 @@ pub struct FleetSelectionStatus {
     /// `relay_selection` isn't an array of strings): the editor
     /// disables and writes refuse — never clobber. `None` = healthy.
     pub parse_error: Option<String>,
+    /// The revision of the bytes this status was read from (a hash, or
+    /// `"absent"` for no file). A save carries it back; the app core
+    /// refuses with code `conflict` when the file changed since
+    /// (release-readiness T4 E, config_write.rs).
+    pub revision: String,
 }
 
 /// A command failure crossing the webview boundary. `code` carries the

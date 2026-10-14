@@ -24,6 +24,8 @@ mod audit;
 #[cfg(feature = "desktop")]
 mod ceremony;
 #[cfg(feature = "desktop")]
+mod config_write;
+#[cfg(feature = "desktop")]
 mod credentials;
 #[cfg(feature = "desktop")]
 mod critic;

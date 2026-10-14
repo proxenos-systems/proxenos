@@ -1,0 +1,395 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The ONE guarded writer behind the app's two sanctioned `config.toml` keys
+//! (`[mesh].relay_selection` in mesh_config.rs, top-level `http_listen` in
+//! endpoint.rs) — release-readiness T4 E, PRD ux.md "E implementation
+//! contract".
+//!
+//! Both doors used to `std::fs::write` the file in place: a second app
+//! process (or the other key's writer) could read, then lose an update
+//! written between its read and its write, and an interrupted write could
+//! leave the daemon a truncated config. Here every write:
+//!
+//! 1. takes an exclusive lock on a SIDECAR file, `config.toml.lock`, beside
+//!    the config. Never the config's own inode: the write below replaces
+//!    that inode, so a lock on it would not exclude a writer that opened the
+//!    new file. The sidecar is created once, holds no bytes and is never
+//!    replaced or removed;
+//! 2. re-reads the file under the lock and, when the caller names one,
+//!    compares its revision with the revision the caller's review was built
+//!    on (a mismatch is the app-local code `conflict`, file untouched);
+//! 3. applies the caller's key-scoped edit to the fresh text;
+//! 4. writes a temp file in the same directory (the original's permissions
+//!    copied, synced) and renames it over the target, so a reader sees the
+//!    old bytes or the new bytes, never a prefix.
+//!
+//! Cooperating writers are the app's own processes. A hand edit or an older
+//! app build takes no lock; its change is caught by the revision check when
+//! it lands before our re-read, and otherwise shows on the next read (the
+//! PRD puts noncooperating writers outside this contract). No revision
+//! journal is kept: the revision is a hash of the bytes on disk.
+
+use crate::types::AppError;
+use sha2::Digest;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// The revision of a config file that does not exist.
+pub(crate) const ABSENT_REVISION: &str = "absent";
+
+/// How long a writer waits for another app process's write to finish. A
+/// holder keeps the lock for one read, one edit and one rename, so a wait
+/// this long means a stuck process, not a busy one.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// The revision of a config file's bytes (`None` = no file): a hash, so two
+/// reads agree exactly when the bytes do.
+pub(crate) fn revision_of(bytes: Option<&[u8]>) -> String {
+    match bytes {
+        None => ABSENT_REVISION.to_string(),
+        Some(b) => {
+            let digest = sha2::Sha256::digest(b);
+            let mut out = String::with_capacity(7 + 64);
+            out.push_str("sha256:");
+            for byte in digest {
+                out.push_str(&format!("{byte:02x}"));
+            }
+            out
+        }
+    }
+}
+
+/// Read a config file's text; `None` = no file.
+pub(crate) fn read_text(path: &Path) -> Result<Option<String>, AppError> {
+    match std::fs::read_to_string(path) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(AppError::local(
+            "io",
+            format!("read {}: {e}", path.display()),
+        )),
+    }
+}
+
+/// The conflict refusal: the file is not the one the caller reviewed.
+pub(crate) fn conflict(path: &Path) -> AppError {
+    AppError::local(
+        "conflict",
+        format!(
+            "{} changed after it was read; review the current file before saving",
+            path.display()
+        ),
+    )
+}
+
+/// Lock, re-read, check `expected_revision` (when `Some`), apply `edit`, and
+/// atomically replace the file. `edit` receives the fresh text (`None` = no
+/// file) and returns `Ok(None)` for no change (nothing is written) or the new
+/// text.
+pub(crate) fn guarded_edit(
+    path: &Path,
+    expected_revision: Option<&str>,
+    edit: impl FnOnce(Option<&str>) -> Result<Option<String>, AppError>,
+) -> Result<(), AppError> {
+    guarded_edit_waiting(path, expected_revision, LOCK_WAIT, edit)
+}
+
+fn guarded_edit_waiting(
+    path: &Path,
+    expected_revision: Option<&str>,
+    wait: Duration,
+    edit: impl FnOnce(Option<&str>) -> Result<Option<String>, AppError>,
+) -> Result<(), AppError> {
+    let _lock = lock_sidecar(path, wait)?;
+    let current = read_text(path)?;
+    if let Some(expected) = expected_revision
+        && revision_of(current.as_deref().map(str::as_bytes)) != expected
+    {
+        return Err(conflict(path));
+    }
+    let Some(next) = edit(current.as_deref())? else {
+        return Ok(());
+    };
+    replace_atomically(path, &next)
+}
+
+/// The sidecar lock (`<config>.lock`), held until the returned file drops.
+fn lock_sidecar(path: &Path, wait: Duration) -> Result<File, AppError> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".lock");
+    let lock_path = path.with_file_name(name);
+    if let Some(parent) = lock_path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| AppError::local("io", format!("create {}: {e}", parent.display())))?;
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .map_err(|e| AppError::local("io", format!("open {}: {e}", lock_path.display())))?;
+    let deadline = Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(AppError::local(
+                    "io",
+                    format!(
+                        "another app process is still writing {}; try again",
+                        path.display()
+                    ),
+                ));
+            }
+            Err(TryLockError::Error(e)) => {
+                return Err(AppError::local(
+                    "io",
+                    format!("lock {}: {e}", lock_path.display()),
+                ));
+            }
+        }
+    }
+}
+
+/// Write `text` to a same-directory temp file and rename it over `path`. A
+/// symlinked config is followed, so the link stays a link and its target
+/// gets the new bytes; the original's permissions carry over.
+fn replace_atomically(path: &Path, text: &str) -> Result<(), AppError> {
+    let target: PathBuf = match std::fs::canonicalize(path) {
+        Ok(p) => p,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
+        Err(e) => {
+            return Err(AppError::local(
+                "io",
+                format!("resolve {}: {e}", path.display()),
+            ));
+        }
+    };
+    let dir = target.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)
+        .map_err(|e| AppError::local("io", format!("create {}: {e}", dir.display())))?;
+    let permissions = std::fs::metadata(&target).ok().map(|m| m.permissions());
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(target.file_name().unwrap_or_default());
+    tmp_name.push(format!(".{}.{stamp}.tmp", std::process::id()));
+    let tmp = dir.join(tmp_name);
+
+    let written = (|| -> std::io::Result<()> {
+        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        if let Some(p) = &permissions {
+            f.set_permissions(p.clone())?;
+        }
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, &target)
+    })();
+    if let Err(e) = written {
+        // Our own temp file; the target is untouched.
+        let _ = std::fs::remove_file(&tmp);
+        return Err(AppError::local(
+            "io",
+            format!("write {}: {e}", target.display()),
+        ));
+    }
+    // Make the rename itself durable where the platform allows a directory
+    // handle (best effort: the bytes are already whole either way).
+    #[cfg(unix)]
+    if let Ok(d) = File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    fn set(text: &str) -> impl FnOnce(Option<&str>) -> Result<Option<String>, AppError> + '_ {
+        move |_| Ok(Some(text.to_string()))
+    }
+
+    #[test]
+    fn revision_tracks_bytes_and_absence() {
+        assert_eq!(revision_of(None), ABSENT_REVISION);
+        assert_eq!(revision_of(Some(b"a")), revision_of(Some(b"a")));
+        assert_ne!(revision_of(Some(b"a")), revision_of(Some(b"b")));
+        // An empty file is a file, not an absent one.
+        assert_ne!(revision_of(Some(b"")), ABSENT_REVISION);
+    }
+
+    #[test]
+    fn a_stale_revision_is_a_conflict_and_leaves_the_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "one\n").unwrap();
+        let reviewed = revision_of(Some(b"one\n"));
+        // Another writer lands between the review and the save.
+        std::fs::write(&path, "two\n").unwrap();
+        let err = guarded_edit(&path, Some(&reviewed), set("three\n")).unwrap_err();
+        assert_eq!(err.code, "conflict");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
+    }
+
+    #[test]
+    fn the_reviewed_revision_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "one\n").unwrap();
+        let reviewed = revision_of(Some(b"one\n"));
+        guarded_edit(&path, Some(&reviewed), set("two\n")).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
+        // A review of a missing file expects it still missing.
+        let missing = dir.path().join("other.toml");
+        let err = guarded_edit(&path, Some(ABSENT_REVISION), set("x")).unwrap_err();
+        assert_eq!(err.code, "conflict");
+        guarded_edit(&missing, Some(ABSENT_REVISION), set("x\n")).unwrap();
+        assert_eq!(std::fs::read_to_string(&missing).unwrap(), "x\n");
+    }
+
+    #[test]
+    fn the_edit_sees_the_fresh_text_under_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "fresh\n").unwrap();
+        guarded_edit(&path, None, |t| {
+            assert_eq!(t, Some("fresh\n"));
+            Ok(Some(format!("{}more\n", t.unwrap())))
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fresh\nmore\n");
+    }
+
+    #[test]
+    fn a_refused_or_empty_edit_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "keep\n").unwrap();
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        guarded_edit(&path, None, |_| Ok(None)).unwrap();
+        let err =
+            guarded_edit(&path, None, |_| Err(AppError::local("bad_request", "no"))).unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "keep\n");
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            before
+        );
+        // No temp file is left beside it.
+        let names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
+    }
+
+    /// Writers that each reviewed the same revision: exactly one may land;
+    /// every other one sees the conflict, so no update is silently lost.
+    #[test]
+    fn racing_writers_on_one_revision_land_exactly_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = Arc::new(dir.path().join("config.toml"));
+        std::fs::write(&*path, "base\n").unwrap();
+        let reviewed = Arc::new(revision_of(Some(b"base\n")));
+        const WRITERS: usize = 8;
+        let barrier = Arc::new(Barrier::new(WRITERS));
+        let handles: Vec<_> = (0..WRITERS)
+            .map(|i| {
+                let (path, reviewed, barrier) = (path.clone(), reviewed.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    guarded_edit(&path, Some(&reviewed), |t| {
+                        // Widen the read-to-replace window so an unlocked
+                        // writer would interleave.
+                        std::thread::sleep(Duration::from_millis(30));
+                        Ok(Some(format!("{}writer {i}\n", t.unwrap())))
+                    })
+                })
+            })
+            .collect();
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let ok = results.iter().filter(|r| r.is_ok()).count();
+        assert_eq!(ok, 1, "{results:?}");
+        assert!(
+            results
+                .iter()
+                .filter_map(|r| r.as_ref().err())
+                .all(|e| e.code == "conflict")
+        );
+        let text = std::fs::read_to_string(&*path).unwrap();
+        assert_eq!(text.lines().count(), 2, "{text}");
+    }
+
+    /// A held lock (another app process mid-write) waits, then refuses —
+    /// never writes around it.
+    #[test]
+    fn a_held_lock_refuses_after_the_wait() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "held\n").unwrap();
+        let holder = lock_sidecar(&path, LOCK_WAIT).unwrap();
+        let err =
+            guarded_edit_waiting(&path, None, Duration::from_millis(100), set("x\n")).unwrap_err();
+        assert_eq!(err.code, "io");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "held\n");
+        drop(holder);
+        guarded_edit_waiting(&path, None, Duration::from_millis(100), set("x\n")).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "x\n");
+    }
+
+    /// The write replaces the config's inode; the sidecar's stays.
+    #[cfg(unix)]
+    #[test]
+    fn the_config_inode_is_replaced_and_the_sidecar_is_not() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "a\n").unwrap();
+        guarded_edit(&path, None, set("b\n")).unwrap();
+        let lock = dir.path().join("config.toml.lock");
+        let (cfg_ino, lock_ino) = (
+            std::fs::metadata(&path).unwrap().ino(),
+            std::fs::metadata(&lock).unwrap().ino(),
+        );
+        guarded_edit(&path, None, set("c\n")).unwrap();
+        assert_ne!(std::fs::metadata(&path).unwrap().ino(), cfg_ino);
+        assert_eq!(std::fs::metadata(&lock).unwrap().ino(), lock_ino);
+        assert_eq!(std::fs::metadata(&lock).unwrap().len(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permissions_and_a_symlinked_config_survive() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.toml");
+        std::fs::write(&real, "a\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        guarded_edit(&link, None, set("b\n")).unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "b\n");
+        assert_eq!(
+            std::fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}

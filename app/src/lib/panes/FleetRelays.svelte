@@ -274,7 +274,8 @@
     saveError = null;
     restartError = null;
     try {
-      selStatus = await fleetSelectionSet(draftSelection);
+      if (!selStatus) return;
+      selStatus = await fleetSelectionSet(draftSelection, selStatus);
       dirty = false;
       seedDraft(selStatus);
     } catch (e) {
@@ -300,7 +301,10 @@
     saveError = null;
     restartError = null;
     try {
-      selStatus = await fleetSelectionSet(current.filter((n) => n !== name));
+      selStatus = await fleetSelectionSet(
+        current.filter((n) => n !== name),
+        selStatus!,
+      );
       if (!dirty) seedDraft(selStatus);
     } catch (e) {
       saveError = describeError(e);

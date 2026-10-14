@@ -35,6 +35,7 @@
 //! trailing `[mesh]` table captured it and the daemon's `deny_unknown_fields`
 //! parse then refused startup; `edit_http_listen` also repairs that.
 
+use crate::config_write;
 use crate::daemon::DaemonState;
 use crate::mesh_config::connected_state_dir;
 use crate::types::{AppError, EndpointListenStatus};
@@ -94,40 +95,27 @@ fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
 }
 
 /// Apply the toggle to one config file on disk — the twin of
-/// `mesh_config::set_in_file`. Writes only when the key-scoped edit changed
-/// something; a missing file plus "disable" is already-off, not a write.
+/// `mesh_config::set_in_file`, through the same guarded writer
+/// (config_write.rs: the sidecar lock, a re-read under it, an atomic
+/// replace), so this key's write and a relay-selection save from another
+/// app window serialize instead of losing one another's update. The toggle
+/// names its end state, so it carries no expected revision: the fresh
+/// text under the lock is the base. Writes only when the key-scoped edit
+/// changed something; a missing file plus "disable" is already-off, not a
+/// write.
 ///
 /// Like `status_for`, the path is a PARAMETER: nothing in this module resolves
 /// a state dir of its own.
 fn set_in_file(path: &Path, enabled: bool) -> Result<(), AppError> {
-    let existing = match std::fs::read_to_string(path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            return Err(AppError::local(
-                "io",
-                format!("read {}: {e}", path.display()),
-            ));
+    config_write::guarded_edit(path, None, |existing| {
+        if !enabled && existing.is_none() {
+            // Already off (no file) and asked to disable — nothing to write.
+            return Ok(None);
         }
-    };
-
-    if !enabled && existing.is_none() {
-        // Already off (no file) and asked to disable — nothing to write.
-        return Ok(());
-    }
-
-    let edited = edit_http_listen(existing.as_deref(), enabled)
-        .map_err(|e| AppError::local("bad_request", format!("{}: {e}", path.display())))?;
-
-    if existing.as_deref() != Some(edited.as_str()) {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| AppError::local("io", format!("create state dir: {e}")))?;
-        }
-        std::fs::write(path, edited)
-            .map_err(|e| AppError::local("io", format!("write {}: {e}", path.display())))?;
-    }
-    Ok(())
+        let edited = edit_http_listen(existing, enabled)
+            .map_err(|e| AppError::local("bad_request", format!("{}: {e}", path.display())))?;
+        Ok((existing != Some(edited.as_str())).then_some(edited))
+    })
 }
 
 /// The launch-default state of the CONNECTED daemon's loopback inference
