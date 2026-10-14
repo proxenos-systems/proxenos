@@ -175,8 +175,12 @@ path realizes as the recipe's managed harness folder:
   the recipe is removed. A recipe registered later with the same name reuses
   it. This is what lets a subscription login (`claude /login`) and the
   installed CLI persist between launches.
-- **No-follow:** each of the three levels must be a real directory owned by
-  the daemon's user (Unix). A link, or on Windows a junction or other
+- **No-follow, private:** each of the three levels must be a real directory
+  owned by the daemon's user with no group or other access (Unix). A level
+  other users can reach is refused, never repaired: Proxenos creates every
+  level `0700`, so a looser one means something outside Proxenos made or
+  changed it, and the refusal (naming the path, its mode and `chmod 700`)
+  surfaces that (the operator's ruling, 2026-10-13). A link, or on Windows a junction or other
   name-surrogate reparse point, is refused, never followed. proxd never reads,
   parses, executes or recursively changes what the harness writes.
 - **One sandbox per folder, per daemon.** A second launch is refused, naming

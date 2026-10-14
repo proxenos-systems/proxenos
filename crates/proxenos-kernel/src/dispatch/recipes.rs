@@ -675,6 +675,14 @@ mod tests {
                 "may be in use",
             ),
             (
+                H::NotPrivate {
+                    path: folder.clone(),
+                    mode: 0o755,
+                },
+                error_codes::BAD_REQUEST,
+                "chmod 700",
+            ),
+            (
                 H::Placement {
                     collection: "/h/.proxenos/recipes".into(),
                     which: "state directory",

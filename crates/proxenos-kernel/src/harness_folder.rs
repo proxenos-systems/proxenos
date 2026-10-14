@@ -102,6 +102,25 @@ pub enum HarnessFolderError {
         why: &'static str,
     },
 
+    /// A managed level other local users can reach (any group or other mode
+    /// bit). Proxenos creates every level `0700`, so a looser one means
+    /// something outside Proxenos made or changed it: refused, never
+    /// repaired, so the anomaly surfaces (the operator's ruling on PR #629
+    /// round 1 F4, 2026-10-13: "F4: (a), refuse").
+    #[error(
+        "{} is accessible to other users (mode {mode:o}); Proxenos creates it 0700 — run \
+         `chmod 700 {}` if you made it, or investigate if you didn't; or launch with an \
+         explicit harness path",
+        path.display(),
+        path.display()
+    )]
+    NotPrivate {
+        /// The level.
+        path: PathBuf,
+        /// Its permission bits.
+        mode: u32,
+    },
+
     /// A supplied harness path inside the collection that is not this
     /// recipe's own folder.
     #[error(
@@ -329,6 +348,13 @@ fn check_owner(level: &Path, meta: &std::fs::Metadata) -> Result<(), HarnessFold
             why: "it is owned by another user",
         });
     }
+    let mode = meta.mode() & 0o7777;
+    if mode & 0o077 != 0 {
+        return Err(HarnessFolderError::NotPrivate {
+            path: level.to_owned(),
+            mode,
+        });
+    }
     Ok(())
 }
 
@@ -553,6 +579,16 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// Fixture directories made the way Proxenos makes them (`0700` on
+    /// Unix), so a test about one refusal is not tripped by the mode check.
+    fn private_dirs(path: &Path) {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(path).unwrap();
+    }
+
     fn names(n: &[&str]) -> Vec<String> {
         n.iter().map(|s| (*s).to_owned()).collect()
     }
@@ -659,9 +695,9 @@ mod tests {
     fn prepare_refuses_a_link_at_any_level() {
         let tmp = TempDir::new().unwrap();
         let elsewhere = tmp.path().join("elsewhere");
-        std::fs::create_dir_all(&elsewhere).unwrap();
+        private_dirs(&elsewhere);
         let collection = tmp.path().join("recipes");
-        std::fs::create_dir_all(collection.join("pi")).unwrap();
+        private_dirs(&collection.join("pi"));
         // The payload level a sandbox could plant.
         std::os::unix::fs::symlink(&elsewhere, collection.join("pi/harness")).unwrap();
         let err = prepare(&collection.join("pi/harness")).unwrap_err();
@@ -682,7 +718,7 @@ mod tests {
     fn prepare_refuses_a_file_where_the_payload_belongs() {
         let tmp = TempDir::new().unwrap();
         let recipe = tmp.path().join("recipes/pi");
-        std::fs::create_dir_all(&recipe).unwrap();
+        private_dirs(&recipe);
         std::fs::write(recipe.join("harness"), b"").unwrap();
         let err = prepare(&recipe.join("harness")).unwrap_err();
         assert!(
@@ -746,7 +782,7 @@ mod tests {
     fn prepare_refuses_a_link_at_the_collection_level() {
         let tmp = TempDir::new().unwrap();
         let elsewhere = tmp.path().join("elsewhere");
-        std::fs::create_dir_all(&elsewhere).unwrap();
+        private_dirs(&elsewhere);
         let collection = tmp.path().join("recipes");
         std::os::unix::fs::symlink(&elsewhere, &collection).unwrap();
         let err = prepare(&collection.join("pi/harness")).unwrap_err();
@@ -779,8 +815,37 @@ mod tests {
             "{err}"
         );
         let tmp = TempDir::new().unwrap();
-        let mine = std::fs::symlink_metadata(tmp.path()).unwrap();
-        assert!(check_owner(tmp.path(), &mine).is_ok());
+        let own = tmp.path().join("own");
+        private_dirs(&own);
+        let mine = std::fs::symlink_metadata(&own).unwrap();
+        assert!(check_owner(&own, &mine).is_ok());
+    }
+
+    /// A level other users can reach is refused, not repaired, at every
+    /// level; the folder is left exactly as found.
+    #[cfg(unix)]
+    #[test]
+    fn prepare_refuses_a_group_or_world_accessible_level() {
+        use std::os::unix::fs::PermissionsExt;
+        for (level, mode) in [
+            ("recipes", 0o755),
+            ("recipes/pi", 0o750),
+            ("recipes/pi/harness", 0o707),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            let payload = tmp.path().join("recipes/pi/harness");
+            prepare(&payload).unwrap();
+            let loose = tmp.path().join(level);
+            std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(mode)).unwrap();
+            let err = prepare(&payload).unwrap_err();
+            assert!(
+                matches!(&err, HarnessFolderError::NotPrivate { path, mode: m } if *path == loose && *m == mode),
+                "{level}: {err}"
+            );
+            assert!(err.to_string().contains(&format!("{mode:o}")), "{err}");
+            let after = std::fs::metadata(&loose).unwrap().permissions().mode() & 0o777;
+            assert_eq!(after, mode, "{level}: never chmodded");
+        }
     }
 
     #[test]
