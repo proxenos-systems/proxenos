@@ -646,13 +646,16 @@ fn lexical_absolute(path: &Path) -> anyhow::Result<PathBuf> {
 /// between (socat) defeats both — it presents its own pid — and is the
 /// residual.
 ///
-/// On Windows (gortyn/8.3, P8-19) the door is the daemon pipe's `-agent` twin,
-/// and a pipe has exactly the spellings [`proxenos_ipc::is_local_pipe_path`]
-/// admits: the `\\.\` and `\\?\` prefixes in any case, then a name the
-/// named-pipe file system compares case-insensitively. So an upstream reaches
-/// the door iff it is a local pipe whose name equals the door's, ignoring
-/// case. The pipe namespace has no symlink or directory alias to follow; the
-/// relay residual is the same.
+/// On Windows (gortyn/8.3, P8-19) the door is the daemon pipe's `-agent` twin.
+/// Win32 rewrites every path not prefixed `\\?\` before the named-pipe file
+/// system sees it: `/` becomes `\`, `.` and `..` segments resolve, and
+/// trailing dots and spaces go, so `\\.\pipe\proxenos-agent.` opens the door.
+/// Both sides are therefore compared as `CreateFileW` opens them, through
+/// `std::path::absolute` (`GetFullPathNameW`, which leaves `\\?\` paths
+/// alone), and then by name, ignoring case, as that file system compares;
+/// `the_door_pipe_refusal_agrees_with_what_the_os_opens` checks each spelling
+/// in its table against a real open. The pipe namespace has no symlink to
+/// follow; the relay residual is the same.
 pub fn refuse_upstream_if_door(
     upstream: Option<&Path>,
     source: AgentSocketSource,
@@ -662,8 +665,17 @@ pub fn refuse_upstream_if_door(
         return Ok(());
     };
     let reaches_door = match proxenos_ipc::local_pipe_name(door) {
-        Some(door_name) => proxenos_ipc::local_pipe_name(upstream)
-            .is_some_and(|name| name.eq_ignore_ascii_case(door_name)),
+        Some(_) => {
+            #[cfg(windows)]
+            let as_opened =
+                |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            #[cfg(windows)]
+            let (upstream, door) = (&as_opened(upstream), &as_opened(door));
+            proxenos_ipc::local_pipe_name(upstream).is_some_and(|name| {
+                proxenos_ipc::local_pipe_name(door)
+                    .is_some_and(|door_name| name.eq_ignore_ascii_case(door_name))
+            })
+        }
         None => {
             let door_spellings = socket_spellings(door)?;
             socket_spellings(upstream)?
@@ -2399,6 +2411,63 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// The pipe arm checked against Windows itself (gortyn/8.3's local
+    /// pre-check): per spelling, a real client open either reaches a server
+    /// standing at the door's name or misses it, and the refusal must say the
+    /// same. `reaches` is the expectation for Win32's rewrite (trailing dot or
+    /// space, slashes, dot segments); a `\\?\` spelling is never rewritten,
+    /// so its trailing dot names another pipe.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_door_pipe_refusal_agrees_with_what_the_os_opens() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+        static SEQ: AtomicU32 = AtomicU32::new(0);
+
+        // (case, the spelling with `{}` for the door's name — `{UPPER}` for
+        // it in capitals — and whether Win32 opens the door through it)
+        let rows: &[(&str, &str, bool)] = &[
+            ("the door itself", r"\\.\pipe\{}", true),
+            ("the name in another case", r"\\.\PIPE\{UPPER}", true),
+            ("the verbatim prefix", r"\\?\pipe\{}", true),
+            ("a trailing dot", r"\\.\pipe\{}.", true),
+            ("a trailing space", r"\\.\pipe\{} ", true),
+            ("a dot segment", r"\\.\pipe\./{}", true),
+            ("a dot-dot segment", r"\\.\pipe\x/../{}", true),
+            ("a doubled separator", r"\\.\pipe\/{}", true),
+            ("a verbatim trailing dot", r"\\?\pipe\{}.", false),
+            ("a longer name", r"\\.\pipe\{}-2", false),
+        ];
+        for (case, template, reaches) in rows {
+            let name = format!(
+                "proxenos-aliastest-{}-{}-agent",
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            );
+            let door = PathBuf::from(format!(r"\\.\pipe\{name}"));
+            let _server = ServerOptions::new()
+                .first_pipe_instance(true)
+                .create(&door)
+                .expect("the door's stand-in");
+            let spelling = template
+                .replace("{UPPER}", &name.to_ascii_uppercase())
+                .replace("{}", &name);
+            let reached = match ClientOptions::new().open(&spelling) {
+                Ok(_client) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => panic!("{case}: {spelling:?} neither opened nor missed: {error}"),
+            };
+            assert_eq!(reached, *reaches, "{case}: Win32's open of {spelling:?}");
+            let refused =
+                refuse_upstream_if_door(Some(Path::new(&spelling)), AgentSocketSource::File, &door)
+                    .is_err();
+            assert_eq!(
+                refused, reached,
+                "{case}: the refusal disagrees with the open"
+            );
+        }
     }
 
     /// The refusal above only protects a daemon that RUNS it: `main` calls it
