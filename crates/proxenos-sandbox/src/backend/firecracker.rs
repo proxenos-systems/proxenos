@@ -483,6 +483,7 @@ impl FirecrackerBackend {
     /// is reachable only by code that was compiled against it.
     #[doc(hidden)]
     pub fn new_with_landlock(deps: FirecrackerBackendDeps, landlock: LandlockSupport) -> Self {
+        super::warn_once_if_no_cgroup_swap_accounting();
         let soft = rustix::process::getrlimit(rustix::process::Resource::Nofile).current;
         let p9_share_capacity = super::fc_shares::p9_share_capacity(soft);
         Self {
@@ -744,6 +745,7 @@ impl FirecrackerBackend {
             super::cmdline::GuestCmdlineShape::Firecracker,
             sandbox_id,
             &nonce_hex,
+            spec.limits.pids_max,
             &literal_env,
             &mount_tokens,
         )?;

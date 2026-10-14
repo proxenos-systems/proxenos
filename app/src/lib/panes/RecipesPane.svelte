@@ -292,7 +292,7 @@
       limits: {
         memory_bytes: 4 * 1024 ** 3,
         cpu_millicores: 2000,
-        pids_max: 1024,
+        pids_max: 4096,
         wall_time_ms: 4 * 3600_000,
       },
       // /harness is the one convention for the harness-role default (the
