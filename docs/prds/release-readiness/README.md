@@ -1341,6 +1341,67 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   live `an_ordinary_exit_leaves_no_container_state` (fails with the removal
   dropped), spliced on odin.
 
+- **0065 (T4 panes, 2026-10-13):** the Fleet pane renders each seat by its
+  four confirmation words (`proxenos_mesh_cert::confirmation_words`, derived
+  in the app core), with an app-local Show UUIDs toggle and an optional
+  app-local label stored in the Tauri app-data `preferences.json`, never
+  signed, synced or put in the compose preview (untouched). A group sharing
+  words gets the shortest UUID prefix from eight hex digits (CX-Q07).
+  Deviation: an unreadable preferences file refuses writes until the
+  operator's Start fresh moves it aside (operator ruling, 2026-10-13).
+  Pinned by `shared_words_get_a_distinguishing_prefix_until_the_group_is_gone`
+  (fails with the suffix starting at four digits, and with a suffix on a
+  lone seat), `the_prefix_extends_past_eight_digits_when_it_must` (fails at
+  four digits) and `an_unreadable_file_refuses_writes_and_is_never_overwritten`
+  (fails when an unreadable file reads as defaults).
+- **0141 A+ (T4 panes, 2026-10-13):** the launch dialog has one picker, the
+  workspace, remembered per recipe name in app-local preferences; where the
+  harness role binds, the app core supplies
+  `~/.proxenos/recipes/<name>/harness` (Windows
+  `%LOCALAPPDATA%\proxenos-recipes\<name>\harness`), creating each missing
+  level `0700` and never changing an existing one, after the ruled name
+  rule and the case-collision check against registered recipes and kept
+  folders. The remove sheet says the home is kept and shows its path. B
+  stays open (#629 B-lite, `future/0250`). Deviation: on Windows the owner
+  of an existing level is not checked (`future/0251`, operator ruling).
+  Pinned by `the_name_rule_refuses_every_ruled_case_and_admits_a_safe_name`
+  (fails with the device-name check off), `every_created_level_is_private_and_the_path_is_exact`
+  (fails at `0755`), `a_link_at_any_managed_level_is_refused_and_nothing_is_followed`
+  (fails without `O_NOFOLLOW`), `the_realization_mirror_follows_requested_kind_and_platform`
+  (fails when every `native_vm` is temporary) and `a_case_twin_is_refused_and_the_exact_name_is_reused`
+  plus `the_target_refuses_before_it_builds_and_reuses_the_exact_name` (both
+  fail with the case fold replaced by equality).
+- **0142, the cheapest + option C (T4 panes, 2026-10-13):** the editor edits
+  SSH destinations, Require virtualized and Signing approval, says beside
+  Save that a save re-registers under a new id, and both descriptor writes
+  (Save and Enable) are refused in the app core unless the session is the
+  editor's own and the app and daemon versions are exactly equal (None or
+  empty refuses); `recipe get` prints `limits` and `extra_env`. Options 1
+  and 4 stay open. Pinned by `the_write_guard_allows_only_an_equal_reported_version`,
+  `a_version_mismatch_refuses_both_doors_before_any_rpc` and
+  `a_changed_session_refuses_both_doors_before_any_rpc` (both fail with the
+  toggle door's guard removed, which reaches the daemon), and
+  `recipe_json_prints_limits_and_extra_env` (fails with `pids_max` printed
+  raw).
+- **0213, the records half (T4 panes, 2026-10-13):** a Signing keys table at
+  the top of Grants pivots decoded ssh-signing bindings by fingerprint,
+  keeping each record whole, with "Would it ask here?" in the matrix words;
+  no new read. The keys-no-record-covers half stays open. Deviation: no
+  gate-wired JS test; the proof is a hand-run `node --test` (4/4) that fails
+  1/4 with the per-record fingerprint dedupe spliced out.
+- **0236 (T4 panes, 2026-10-13):** ruled (c): each egress row carries its
+  exact catalog membership from the app core (`EgressGroupView.hosts`, never
+  presence counts; a wildcard is always outside; an unparseable row is
+  "check host"), from the same read as the wildcard notes, plus a summary
+  line under the group bars. Pinned by
+  `membership_is_exact_catalog_hosts_never_reachability` (fails with an
+  unparseable row read as outside, and with a wildcard matched by suffix).
+- **D5 (T4 panes, 2026-10-13):** the Grants caveat became the ruled
+  matrix and the human-in-the-loop mark reads `human in the loop` + the
+  posture word; pinned by
+  `the_grants_matrix_carries_the_ruled_cells_and_names_no_factor` (fails
+  with ssh admission's off cell changed to `allowed`).
+
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`
 and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`
