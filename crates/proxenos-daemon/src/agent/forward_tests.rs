@@ -65,7 +65,7 @@ async fn broker(upstream: bool, mesh_configured: bool) -> (TempDir, AgentBroker)
         // gortyn/6.4c: no helper, so no factor — this door never asks.
         approvals: Arc::new(crate::grants::signing::ask::Approvals::new(
             &crate::approval::Settings { timeout_secs: 30 },
-            None,
+            crate::approval::Helpers::default(),
             dir.path(),
             0,
         )),

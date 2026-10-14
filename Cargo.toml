@@ -426,6 +426,17 @@ iroh-mdns-address-lookup = "0.4"
 # only makes the direct use explicit. default-features off + ring, matching
 # the reqwest-selected provider.
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# gortyn/phase-7 (decision 18, FLAGGED in the 7.1 PR): the X.509 decoder the
+# attestation decode reads a YubiKey PIV attestation leaf with. RustCrypto's
+# x509-cert over the `der` 0.8 / `spki` 0.8 / `const-oid` 0.10 stack proxd
+# already links (via iroh's ed25519-dalek 3 -> pkcs8 0.11 in the default
+# `mesh` build; p256 links `der` 0.7), chosen over x509-parser (operator
+# ruling 2026-10-13: x509-parser would have brought a SECOND ASN.1 stack, 13
+# crates, into proxd; this adds three — x509-cert, flagset and the build-time
+# der_derive — to the default proxd, and six to the mesh-less build, which
+# gains the der / spki / const-oid stack too). Default features off: no PEM,
+# no builder.
+x509-cert = { version = "0.3", default-features = false }
 proxenos-types = { path = "crates/proxenos-types" }
 proxenos-store = { path = "crates/proxenos-store" }
 proxenos-audit = { path = "crates/proxenos-audit" }
@@ -449,6 +460,12 @@ proxenos-mesh = { path = "crates/proxenos-mesh" }
 # else in the workspace — no store, mesh, prover, or routing edge, so the
 # verify path cannot acquire an I/O dependency.
 proxenos-grants = { path = "crates/proxenos-grants" }
+# gortyn/phase-7 (decision 18): the YubiKey PIV attestation decode — ONE
+# function and the ONE two-arm refusal predicate, shared by the daemon's
+# enrollment read, the Linux helper and the Mac helper's FFI. Its only
+# dependency is `x509-cert`; no Proxenos crate, so the helpers link it
+# without the grant plane.
+proxenos-piv-attestation = { path = "crates/proxenos-piv-attestation" }
 proxenos-identity = { path = "crates/proxenos-identity" }
 proxenos-kernel = { path = "crates/proxenos-kernel" }
 proxenos-capabilities = { path = "crates/proxenos-capabilities" }

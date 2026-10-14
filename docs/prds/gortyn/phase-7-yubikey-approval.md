@@ -588,10 +588,17 @@ brackets; the new questions this session raised are in §Rulings.
       `crates/proxenos-piv-attestation` (the name indicative; Q17, ruled
       2026-10-12: its only dependency the X.509 parser, no Proxenos crate —
       so the thin Linux helper and the FFI link it without the grant
-      plane), over the parser already in `Cargo.lock` (`x509-parser` 0.18
-      over `asn1-rs` / `der-parser` — NOT the RustCrypto `der` crate, a
-      second ASN.1 stack the lock also holds; today transitive via `rcgen`;
-      the direct edge is FLAGGED below, no new crate in the lock); the
+      plane), over RustCrypto's `x509-cert` 0.3 (strict DER, over the
+      `der` 0.8 / `spki` 0.8 / `const-oid` 0.10 crates proxd's default
+      `mesh` build already links; FLAGGED below). (Ruled 2026-10-13 at
+      7.1, the operator: "Yeah let's switch to x509-cert" — the design
+      named `x509-parser` 0.18 over `asn1-rs` / `der-parser` to avoid "a
+      second ASN.1 stack the lock also holds", but measured on proxd that
+      stack is the second one: the default proxd links `der` 0.7 and 0.8
+      already, and `x509-parser` would have added 13 crates to it where
+      `x509-cert` adds three — itself, `flagset` and the build-time
+      `der_derive`; the mesh-less `--no-default-features` proxd gains six,
+      the `der` 0.8 / `spki` 0.8 / `const-oid` 0.10 stack included.) The
       function takes the attestation DER
       and returns the slot's public key, the slot (the subject CN is
       "YubiKey PIV Attestation " + the attested slot — cited, the same
@@ -721,7 +728,7 @@ and the two flipped pins. The request bytes (`:43-74`), the verify
 function, DER → public key, slot, serial, firmware, policy (refusing a
 non-ALWAYS pair inside the decode), plus the ONE two-arm refusal
 predicate over those values (firmware ≥ 5.3, slot 9c — D1), over
-`x509-parser` only; no `unsafe`; recorded G5 vectors + a forged-extension
+`x509-cert` only (ruled 2026-10-13, decision 18); no `unsafe`; recorded G5 vectors + a forged-extension
 arm per value + the "public key ≠ the attestation's key" arm; a DER size
 cap and no panic on malformed input (proptest). Consumed by
 `proxenos-daemon` (`read_enrolled`), `proxenos-factor` and
@@ -817,11 +824,21 @@ G9; the banner (decision 9).
 Signed as today (`scripts/codesign-proxd-macos.sh:98-106`, no entitlements
 — G9 says whether CryptoTokenKit access needs one).
 
-**The phone:** `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:549-558` —
-the copy gains the YubiKey (framing: "(today: Touch ID, or a YubiKey PIN +
-touch, at this seat)"; the operator re-voices) and the marker
+**The phone:** `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:541-563` (the allowance row as of
+7.1; the markers `:552-553`) —
+the copy is reviewed for the YubiKey and gains the marker
 `// FACTOR-COPY-REVIEWED: yubikey_piv`, in the SAME commit as the kind
-append (the tripwire
+append. (Ruled 2026-10-13 at 7.1, the operator, verbatim "Yes, let's go
+generic", after the `/review`s found that a named factor list turns false:
+the verifier accepts any enrolled kind, so a card naming Touch ID would be
+spent by a YubiKey once 7.2a / 7.2b ship. The copy names NO factor — "An
+allowance: each use needs a user-verified human approval at this seat, by
+any factor enrolled there, asked only for sandboxes the owner allowed to
+ask…" (the wording ruled the same day: "Good with your copy for 631") — so it stays true as
+kinds are added, and a new kind's review is whether it IS a user-verified
+human approval at the seat. This supersedes the planned framing above and
+two interim wordings: "today by Touch ID or a YubiKey PIN and a touch" and
+"Approval works with <list>.") (The tripwire
 `crates/proxenos-grants/tests/integration/factor_copy_tripwire.rs:15`). `GrantDiff.swift` is a
 SIGNING_FILE (`ios/tools/assert-bounded-egress.sh:45-58`): check 3
 (`:206-210`) reads FAIL on the edit and the commit body carries that line.
@@ -830,8 +847,9 @@ merged to `main` on 2026-10-12 (`409e9003`), so `gortyn/phase-7` takes
 `main` by MERGE before this commit. T3's own answer (2026-10-12): its diff leaves
 `GrantDiff.swift:523-566` byte-identical to `main` (the marker at `:549`,
 the copy at `:555` and `:557` unchanged; anchors below about `:816` move
-by ~13), touches nothing about factor kinds, fleet scope, `phone_signed`
-or ADR 0034, so the order is a merge-conflict courtesy, not a dependency.
+by ~13 — lines as of T3; after 7.1 the row is `:541-563`), touches
+nothing about factor kinds, fleet scope, `phone_signed` or ADR 0034, so
+the order is a merge-conflict courtesy, not a dependency.
 
 **Packaging:** the Linux bundle (`scripts/package-proxd-bundle.sh`) and
 selfhost's per-build dir ship `proxenos-factor` beside proxd; the DMG and
@@ -853,11 +871,13 @@ without systemd-logind (a container, a non-systemd distribution) reads as
 "no graphical session" and refuses `pin_required` before `ready`, nothing
 spent — the box contract for a Linux YubiKey seat is "systemd-logind
 present", stated in the runbook. `pcsc` and `pcsc-sys` (MIT), absent from
-`Cargo.lock` today. `x509-parser` (0.18.1, over `asn1-rs` / `der-parser`;
-not the RustCrypto `der` crate) is in the lock already (transitive via
-`rcgen` and `tokio-rustls-acme`) but not in `[workspace.dependencies]`:
-decision 18 gives the new `proxenos-piv-attestation` crate the direct edge
-— FLAGGED, no new crate in the lock; the Linux helper and the daemon
+`Cargo.lock` today. `x509-cert` 0.3 (RustCrypto, Apache-2.0 OR MIT; ruled
+2026-10-13 over the planned `x509-parser`, decision 18) is the new
+`proxenos-piv-attestation` crate's one direct edge, in
+`[workspace.dependencies]` — FLAGGED: three crates new to the lock
+(`x509-cert`, `flagset`, the build-time `der_derive`), over the `der` /
+`spki` / `const-oid` crates the default `mesh` proxd already links (the
+mesh-less proxd gains those too); the Linux helper and the daemon
 depend on that small crate, and the HELPER does not depend on
 `proxenos-grants` (Q17: beside it the helper links `pcsc` — new, flagged
 above — plus `zeroize`, `sha2`, `p256`, `serde` / `serde_json`, workspace
@@ -1298,6 +1318,78 @@ with one exception: P7-13 moved to 7.2a on 2026-10-12 and keeps its number.
   existing phase-6 pin passes unchanged (the fake-helper suite runs green
   with a format-2 file present in the directory).
 
+*Close texts (2026-10-13, gortyn/7.1 — the vocabulary, inert; built on mac-dev with the
+operator present, sub-PR #631 into `gortyn/phase-7`; the code head `ab2e3caf` (CI run
+38513486141), the `integrity-file` gate and the seven hand-splices on it; the record
+`results/M7.1.jsonl`):*
+
+- **P7-1 — The appends** `yubikey_piv` (`FACTOR_KINDS` 1 → 2) and `pin_touch` (1 → 2),
+  `yubikey_piv → pin_touch`; `token_absent`, `token_busy`, `smartcard_unavailable`,
+  `pin_required`, `pin_wrong`, `pin_blocked` appended after `signature_invalid` (8 → 14),
+  confirmed in session ("Good with Q-A"); the proto comments list them (no field, no tag).
+  The append pin grows; the inverted pin flips (`yubikey_piv` and `pin_touch` parse; a
+  near-miss does not); `from_helper` maps each of the six by the exact string a helper
+  writes. A format-1 file naming any kind but Touch ID's is `kind_data_mismatch` (the first
+  appended rejection; the plan's Q-C). Deviation: none. Discriminates: s1, `PinBlocked`
+  dropped from the order, turns `the_factor_vocabularies_are_append_only` red
+  (`20261014-045415Z-32207-000000`); s2, `helper_may_report` refusing `pin_wrong`, turns
+  `the_helper_may_report_every_failure_but_signature_invalid` red
+  (`20261014-045437Z-33888-000000`). The G1 vector pins decision 1's "no wire change":
+  `a_yubikey_piv_signature_over_the_request_verifies_in_both_s_forms`.
+- **P7-2 — Format 2 and the attestation decode** The crate `proxenos-piv-attestation`: ONE
+  `decode` over RustCrypto `x509-cert` 0.3 (ruled 2026-10-13 over the planned
+  `x509-parser`: three crates into the default proxd instead of 13), refusing a policy
+  other than PIN and touch both ALWAYS, and the two-arm `check` (firmware ≥ 5.3, slot 9c;
+  D1). Format 2 is read by its format first, then its own strict struct; every read
+  re-derives the key, serial, slot and firmware from the leaf — `kind_data_mismatch` for the
+  key or firmware, `bad_token` for the serial or slot in the JSON or the file name, then
+  `attestation_refused` (#7). Pinned by the G5 leaves of both firmwares, same-length forged
+  splices, all 65,536 policy pairs, a 39-row table, D1's three read-time arms (a 5.2.0 leaf;
+  a 9a leaf in a `…-9a.json` file with 9a JSON; touch CACHED) with 5.3.0 admitted, and a
+  precedence proptest. Deviations: the probe reads one field; no `kind_data_mismatch`
+  policy arm (Q-D); the decode's policy refusal precedes the agreement checks, by D1's
+  design (documented); the precedence proptest lives in `src/`, proxd being a binary crate
+  (F4, ruled "Not changed"). Q2: about 1.4 µs per decode, no cache. Discriminates: s3, the
+  decode and agreement skipped on read, turns the format-2 table
+  (`format_2_refuses_every_malformed_or_disagreeing_field`) and the D1 test
+  (`the_read_refuses_an_agreeing_file_whose_attestation_is_refused`) red
+  (`20261014-045500Z-35048-000000`); s4, `check`'s firmware arm off, turns the crate's
+  `a_spliced_firmware_decodes_and_the_predicate_refuses_below_5_3` and the D1 test red
+  (`20261014-045515Z-36023-000000`); the
+  `integrity-file` sweep of the decode: 52 mutants, 40 caught, 12 unviable, 0 missed
+  (`20261014-045103Z-9282-000000`; the sweep on `bba18c79` found two survivors, killed in
+  `ab2e3caf`).
+- **P7-3 — Helpers by kind** `Helpers { by_kind }`, resolved ONCE beside proxd
+  (`resolve_helpers`); `helper_file_name_on(kind, platform)` holds the map for every
+  platform; `enrolled()` pairs each factor with its kind's helper and drops one without;
+  the macOS startup line names each helper by kind. Deviation, ruled in session (the plan's
+  Q-B): the map is STAGED — `yubikey_piv` resolves on no platform; 7.2a adds Linux's helper
+  with its binary and 7.2b macOS's when the Swift helper reads format 2. No existence check,
+  so a mapped helper missing from disk stays `helper_unavailable` (phase-6's Q10).
+  Discriminates: s6, `yubikey_piv` mapped on macOS, turns
+  `the_helper_map_is_staged_by_kind` red (`20261014-045546Z-38063-000000`); s7, the kind
+  filter removed, turns `only_a_token_file_asks_nothing_like_a_seat_with_no_helper` red
+  (`20261014-045600Z-38757-000000`).
+- **P7-4 — The phone copy** The allowance card names NO factor (ruled 2026-10-13, "Yes,
+  let's go generic"; the wording "Good with your copy for 631"): "An allowance: each use
+  needs a user-verified human approval at this seat, by any factor enrolled there, asked
+  only for sandboxes the owner allowed to ask…". `// FACTOR-COPY-REVIEWED: yubikey_piv`
+  landed with the kind; it now means REVIEWED — is the kind a user-verified human approval
+  at the seat? `GrantRenderingTests` and the render fixture pin the string; check 3 reads
+  FAIL on each `GrantDiff.swift` commit, with the line in its body; the simulator suite ran
+  183 passed, 0 skipped. Deviation: the PRD's framing named the YubiKey; two interim
+  wordings were superseded, because the verifier accepts any enrolled kind and a named one
+  would turn false for records already signed. Discriminates: s5, the marker removed, turns
+  `every_factor_kind_has_a_reviewed_phone_copy_marker` red
+  (`20261014-045530Z-36802-000000`).
+- **P7-5 — Inertness** No helper resolves for `yubikey_piv` on any platform; the
+  phase-6 suites pass unchanged in their assertions (four test constructions spell `None`
+  as `Helpers::default()`), the workspace at 3,009 passed (`20261014-045104Z-9282-000002`);
+  on the fake-helper rig a valid format-2 file beside Touch ID changes nothing, and a seat
+  whose only enrollment is a format-2 file asks nothing, its decision and rows equal to a
+  no-helper seat's. Deviation: none. Discriminates: s7 above (the filter is what keeps the
+  token file from asking); s6 (the staged table).
+
 **7.2a — helper core**
 - **P7-6 The crate.** `proxenos-factor`, no `unsafe`, `pcsc` + `pcsc-sys`
   flagged and under `cargo deny`; `libpcsclite-dev` on the CI images; the
@@ -1459,7 +1551,7 @@ Order, always: push → every lane green → collect → commit the record → p
 | Item | Released build produces it? | Who needs it | The commitment | The cheapest alternative |
 |---|---|---|---|---|
 | The thesis goal — a screenless factor on Linux and a token on macOS: `yubikey_piv`, `pin_touch`, the six failure strings, format 2, the second helper, the selection order | Not a fix: a new capability. Today `0.29.0` refuses every human-in-loop record on Linux (`prompt_unavailable`) | Every Linux seat's operator at `on` (today: odin-dev; released users on the RELEASE gate), and Mac operators who prefer a token | Three append-only value sets grown (permanent); a second enrollment format every later daemon must parse; a second helper binary in every Linux bundle; the `pcsc` dependency and a build-image package | Touch ID only (Linux has no Touch ID: refuses forever — loses); FIDO2 (a new op kind + verify path: MORE permanent mechanism — loses, §Alternatives) |
-| The `pcsc` / `pcsc-sys` dependency; a direct `x509-parser` edge for the new `proxenos-piv-attestation` crate (decision 18; already in the lock); the `proxenos-factor-ffi` workspace inside the Mac helper (Q17) | — | The Linux helper; the attestation decode; the Mac enroll | A vendored-advisory surface; `libpcsclite` on build images and seats | The `yubikey` crate (pulls the same `pcsc` plus more — loses); PKCS#11 via OpenSC/ykcs11 (a module PATH = a config key, and a third library — loses) |
+| The `pcsc` / `pcsc-sys` dependency; a direct `x509-cert` edge for the new `proxenos-piv-attestation` crate (decision 18; ruled 2026-10-13 over the planned `x509-parser`: three crates new to the lock, over the `der` stack the default `mesh` proxd already links); the `proxenos-factor-ffi` workspace inside the Mac helper (Q17) | — | The Linux helper; the attestation decode; the Mac enroll | A vendored-advisory surface; `libpcsclite` on build images and seats | The `yubikey` crate (pulls the same `pcsc` plus more — loses); PKCS#11 via OpenSC/ykcs11 (a module PATH = a config key, and a third library — loses) |
 | `[approval].prefer_factor` | — | A seat whose operator wants the token to win over the native factor (mac-dev for the demo) | One permanent launch-default key under the existing table; its default is the behaviour without it | A fixed token-first order (loses: changes a Mac operator's everyday approvals whenever the key is plugged in); a fixed native-first order with no key (loses: the token can never be preferred on a Mac with Touch ID except in clamshell) |
 
 **Warrant:** the thesis goal → not a fix; consumers = Linux seats at `on`
@@ -1514,7 +1606,7 @@ Two surfaces, the plan-template's four questions for each.
 
 | Question | The phone (the allowance, at ceremony time) | The seat (the ask, at use time) |
 |---|---|---|
-| What does the approver see? | Unchanged cards; the human-in-loop row's copy now names the YubiKey (the operator re-voices); the signed FORMAT is unchanged | The banner and (Linux desktop) the PIN prompt carrying proxd's sheet line; macOS's own PIN dialog with Apple's text; then a touch on a key with NO display at all |
+| What does the approver see? | Unchanged cards; the human-in-loop row names no factor — "each use needs a user-verified human approval at this seat, by any factor enrolled there" — which stays true as kinds are added (ruled 2026-10-13: "Yes, let's go generic"); the signed FORMAT is unchanged | The banner and (Linux desktop) the PIN prompt carrying proxd's sheet line; macOS's own PIN dialog with Apple's text; then a touch on a key with NO display at all |
 | Can a compromised composer change what is signed without changing what the approver sees? | No: the rendered fields are the binding's fields (gortyn/1.1); the copy change is text only | Yes, trivially: the text is proxd's, and a compromised proxd can lie — ADR 0034 d2's residual, bounded by d3 (a touch only spends an allowance the phone already approved on its own screen); a compromised proxd needs no touch at all |
 | Diff or inventory? | A diff | Neither: context, deliberately not diff-shaped; the touch confirms THAT the human was asked, never WHAT |
 | Where does naming come from? | Approver-side: the phone's petnames | proxd's own records through the one rendering rule (O3); never a guest byte; the PIN prompt program renders the line as given |
@@ -2119,7 +2211,8 @@ nature — then ruled one at a time.
   `crates/proxenos-daemon/src/approval.rs:22-40, :162`;
   `approval/runner.rs:7-17, :51, :54, :77-87`; `approval/enrollment.rs:68-84,
   :156, :245-248`; `main.rs:224-236`; `macos/proxenos-approval/main.swift`
-  (:43, :190, :226-242); `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:549-558`;
+  (:43, :190, :226-242); `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:549-558`
+  (`:541-563` after gortyn/7.1);
   `crates/proxenos-grants/tests/integration/approval_table.rs:349-371,
   :382-389`; `crates/proxenos-daemon/src/approval/enrollment_tests.rs:218-227`;
   `proto/audit_events.proto:825-828, :899-902`;

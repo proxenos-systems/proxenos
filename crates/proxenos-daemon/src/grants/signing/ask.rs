@@ -59,10 +59,10 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use super::{ApprovalFields, now_unix};
-use crate::approval::Settings;
 use crate::approval::enrollment::{self, Enrollment};
 use crate::approval::runner::{self, Answer, Readiness, SheetText};
 use crate::approval::sheet::{SheetDraft, SheetSources};
+use crate::approval::{Helpers, Settings};
 
 /// The backoff's cap: `timeout × 2^4` = 16 × the timeout (H2).
 const BACKOFF_CAP_DOUBLINGS: u32 = 4;
@@ -81,10 +81,11 @@ pub(crate) struct Approvals {
     /// sandbox's line ever waits on it, so its queue is round-robin across
     /// sandboxes (H1).
     sheet: Arc<Semaphore>,
-    /// `proxenos-approval` beside proxd's resolved executable, resolved ONCE
-    /// at startup (`runner::resolve_helper_path`). `None` — every non-Mac
-    /// seat — is no factor: the enrollment is never read.
-    helper: Option<PathBuf>,
+    /// Each factor kind's helper beside proxd's resolved executable, resolved
+    /// ONCE at startup (`runner::resolve_helpers`). None at all — every
+    /// non-Mac seat today — is no factor: the enrollment is never read. A
+    /// factor whose kind has no helper is read and dropped (gortyn/7.1).
+    helpers: Helpers,
     /// `<state_dir>/approval/factors`, read per ask so a re-enroll needs no
     /// restart.
     factors_dir: PathBuf,
@@ -100,15 +101,10 @@ pub(crate) struct Approvals {
 }
 
 impl Approvals {
-    pub(crate) fn new(
-        settings: &Settings,
-        helper: Option<PathBuf>,
-        state_dir: &Path,
-        uid: u32,
-    ) -> Self {
+    pub(crate) fn new(settings: &Settings, helpers: Helpers, state_dir: &Path, uid: u32) -> Self {
         Self {
             sheet: Arc::new(Semaphore::new(1)),
-            helper,
+            helpers,
             factors_dir: enrollment::factors_dir(state_dir),
             uid,
             timeout_secs: settings.timeout_secs,
@@ -116,6 +112,8 @@ impl Approvals {
         }
     }
 
+    /// The rigs' approvals. `helper` is the Touch ID kind's (every phase-6
+    /// rig's puppet), or none.
     #[cfg(test)]
     pub(crate) fn scaled(
         timeout_secs: u32,
@@ -126,7 +124,12 @@ impl Approvals {
     ) -> Self {
         Self {
             sheet: Arc::new(Semaphore::new(1)),
-            helper,
+            helpers: helper.map_or_else(Helpers::default, |path| {
+                Helpers::only(
+                    proxenos_grants::approval::FactorKind::MacosSecureEnclave,
+                    path,
+                )
+            }),
             factors_dir,
             uid,
             timeout_secs,
@@ -156,23 +159,35 @@ impl Approvals {
         !self.enrolled(axis).await.is_empty()
     }
 
-    /// What this request may ask with. The axis decides first: `deny` is no
-    /// factor, whatever is enrolled (decision 7, "blocked, and it says so" —
-    /// the entry then answers `prompt_unavailable`). No helper is no factor
-    /// (the non-Mac stub). Otherwise the enrollment read, per ask; a read that
-    /// could not run is no factor — fail-closed, never a sheet.
-    async fn enrolled(&self, axis: AgentApproval) -> Vec<Enrollment> {
+    /// What this request may ask with: each usable factor paired with its
+    /// kind's helper. The axis decides first: `deny` is no factor, whatever is
+    /// enrolled (decision 7, "blocked, and it says so" — the entry then
+    /// answers `prompt_unavailable`). No helper is no factor (the non-Mac
+    /// stub). Otherwise the enrollment read, per ask, and HERE — the one place
+    /// — a factor whose kind has no helper is dropped (gortyn/7.1, P7-3: a
+    /// Linux seat with a stray format-1 file, or any seat with a format-2 file
+    /// before its kind's helper lands, asks nothing); a read that could not
+    /// run is no factor — fail-closed, never a sheet.
+    async fn enrolled(&self, axis: AgentApproval) -> Vec<(Enrollment, &Path)> {
         match axis {
             AgentApproval::Deny => return Vec::new(),
             AgentApproval::Prompt => {}
         }
-        if self.helper.is_none() {
+        if self.helpers.is_empty() {
             return Vec::new();
         }
         let (dir, uid) = (self.factors_dir.clone(), self.uid);
-        tokio::task::spawn_blocking(move || enrollment::read_enrolled(&dir, uid).factors)
-            .await
-            .unwrap_or_default()
+        let factors =
+            tokio::task::spawn_blocking(move || enrollment::read_enrolled(&dir, uid).factors)
+                .await
+                .unwrap_or_default();
+        factors
+            .into_iter()
+            .filter_map(|e| {
+                let helper = self.helpers.for_kind(e.factor.kind)?;
+                Some((e, helper))
+            })
+            .collect()
     }
 }
 
@@ -479,7 +494,7 @@ pub(super) async fn decide(
     inputs: AskInputs,
 ) -> Asked {
     let enrolled = inputs.approvals.enrolled(inputs.axis).await;
-    let factors: Vec<EnrolledFactor> = enrolled.iter().map(|e| e.factor.clone()).collect();
+    let factors: Vec<EnrolledFactor> = enrolled.iter().map(|(e, _)| e.factor.clone()).collect();
     match plane.self_seat_verify(&sign, &factors, now).await {
         SelfSeatVerdict::Standing { grant_id, counted } => {
             Asked::plain(Verdict::Allow { grant_id }, counted)
@@ -820,7 +835,7 @@ impl Run<'_> {
         // The fresh standing-first classification, BEFORE any helper
         // (R2-Q01, R3-Q01): it spends counted standing records as today and
         // never the allowance. Not cancellable past its ledger await.
-        let factors: Vec<EnrolledFactor> = enrolled.iter().map(|e| e.factor.clone()).collect();
+        let factors: Vec<EnrolledFactor> = enrolled.iter().map(|(e, _)| e.factor.clone()).collect();
         match self
             .plane
             .self_seat_verify(&self.sign, &factors, now_unix())
@@ -840,10 +855,9 @@ impl Run<'_> {
             }
             SelfSeatVerdict::NeedsApproval => {}
         }
-        // `NeedsApproval` needs a factor, and a factor needs a helper.
-        let (Some(helper), Some(enrollment)) =
-            (self.inputs.approvals.helper.as_deref(), enrolled.first())
-        else {
+        // `NeedsApproval` needs a factor; `enrolled` paired each with its
+        // kind's helper.
+        let Some((enrollment, helper)) = enrolled.first() else {
             return Ending::Unspent {
                 reason: DenyReason::PromptUnavailable,
                 grant_id: None,

@@ -822,8 +822,8 @@ message GrantAllowedPayload {
   // (gortyn/6.4b's call D). One mapping each (`proxenos_grants::approval`:
   // `FactorKind`, `FactorPolicy`, `FactorRegistration`), append-only; "" = the
   // factor was not engaged.
-  string factor_kind = 8;           // macos_secure_enclave
-  string factor_policy = 9;         // biometry_current_set
+  string factor_kind = 8;           // macos_secure_enclave | yubikey_piv
+  string factor_policy = 9;         // biometry_current_set | pin_touch
   string factor_key_fp = 10;        // "sha256:" + 64 lowercase hex of the enrolled SEC1 public key
   string factor_registration = 11;  // seat_enrolled
   // Milliseconds from the ask's enqueue to its end. Explicit presence: a
@@ -898,7 +898,9 @@ message GrantDeniedPayload {
   // every other. One mapping, append-only, never `{:?}`
   // (`proxenos_grants::approval::FactorFailure::as_str`): session_locked,
   // biometry_unavailable, biometry_not_enrolled, biometry_locked_out,
-  // key_invalidated, not_matched, helper_unavailable, signature_invalid.
+  // key_invalidated, not_matched, helper_unavailable, signature_invalid, and
+  // gortyn/phase-7's token_absent, token_busy, smartcard_unavailable,
+  // pin_required, pin_wrong, pin_blocked.
   optional string factor_failure = 19;
 }
 

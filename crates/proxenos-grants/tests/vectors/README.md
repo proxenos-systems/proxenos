@@ -141,3 +141,14 @@ Rust builder to produce the same bytes, and requires `p256` to accept the
 signature. The generator is `approval-cryptokit-v1.swift`. CryptoKit's ECDSA
 is randomized, so regenerating it changes `signature_hex`, but never
 `request_hex` or `public_key_hex`.
+
+`approval-yubikey-piv-v1.json` (gortyn/7.1) is gortyn/7.0's G1 run: a real
+YubiKey 5 NFC (fw 5.8.0) slot-9c key, generated on the token with PIN and
+touch ALWAYS, signed SHA-256 of an `ssh-sign` request through PIV GENERAL
+AUTHENTICATE with the operator's touch (harness head `a1c449a3`; the inputs
+and outputs are copied from `docs/prds/gortyn/results/transcripts/M7.0-g1-vector.txt`).
+`a_yubikey_piv_signature_over_the_request_verifies_in_both_s_forms` rebuilds
+the request from the recorded inputs, converts the token's DER to raw r‖s,
+and requires `verify` to accept it AND its high-S twin (G8's measured
+behaviour; both arms pinned). It cannot be regenerated without the token;
+it is never edited.

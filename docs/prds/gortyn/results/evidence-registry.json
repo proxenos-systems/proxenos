@@ -21,6 +21,7 @@
     "M6.4c": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "P6-\\d+[a-z]?", "anchor": "*Close texts (2026-09-30, gortyn/6.4c — ", "end": "**6.5 — ceremony, evaluate, close**" },
     "M6.3": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "P6-\\d+[a-z]?", "anchor": "*Close texts (2026-10-05, gortyn/6.3 — ", "end": "**6.4a — the verdict vocabulary, inert**" },
     "M6.5": { "file": "docs/prds/gortyn/phase-6-touch-approval.md", "id_pattern": "P6-\\d+[a-z]?", "anchor": "*Close texts (2026-10-07, gortyn/6.5 — ", "end": "## Evidence plan" },
-    "M7.0": { "file": "docs/prds/gortyn/phase-7-yubikey-approval.md", "id_pattern": "G\\d+", "anchor": "*Close texts (2026-10-13, gortyn/7.0 — ", "end": "### Numbered normative items" }
+    "M7.0": { "file": "docs/prds/gortyn/phase-7-yubikey-approval.md", "id_pattern": "G\\d+", "anchor": "*Close texts (2026-10-13, gortyn/7.0 — ", "end": "### Numbered normative items" },
+    "M7.1": { "file": "docs/prds/gortyn/phase-7-yubikey-approval.md", "id_pattern": "P7-\\d+", "anchor": "*Close texts (2026-10-13, gortyn/7.1 — ", "end": "**7.2a — helper core**" }
   }
 }

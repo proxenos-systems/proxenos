@@ -14,7 +14,9 @@
 //! The request the factor signs and its verify are `proxenos_grants::approval`
 //! (pure); this module owns only the I/O around them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use proxenos_grants::approval::FactorKind;
 
 use crate::config::ApprovalFileConfig;
 
@@ -46,6 +48,50 @@ pub(crate) const TIMEOUT_SECS_SET: [u32; 4] = [15, 30, 60, 90];
 
 /// The default when `timeout_secs` is absent.
 pub(crate) const DEFAULT_TIMEOUT_SECS: u32 = 30;
+
+/// The approval helpers this proxd resolved at startup, by factor kind
+/// (gortyn/phase-7, decision 3): each beside proxd's RESOLVED executable,
+/// never from `PATH`, an environment variable or a flag, resolved ONCE
+/// (`runner::resolve_helpers`). A kind with no entry has no helper here, so
+/// its enrollments are read and dropped and ask nothing. Defined here, not in
+/// the unix-only runner, because every platform's startup line names it.
+/// Windows resolves none and reads none (no agent door), hence the allow there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) struct Helpers {
+    by_kind: Vec<(FactorKind, PathBuf)>,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+impl Helpers {
+    /// The helper that serves `kind`, if one resolved.
+    pub(crate) fn for_kind(&self, kind: FactorKind) -> Option<&Path> {
+        self.by_kind
+            .iter()
+            .find(|(k, _)| *k == kind)
+            .map(|(_, path)| path.as_path())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_kind.is_empty()
+    }
+
+    /// Every resolved helper, in `FACTOR_KINDS` order. Read by the macOS
+    /// startup line only.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (FactorKind, &Path)> {
+        self.by_kind.iter().map(|(k, path)| (*k, path.as_path()))
+    }
+
+    /// One kind's helper: the phase-6 rigs' Touch ID puppet, and the
+    /// helper-by-kind tables.
+    #[cfg(test)]
+    pub(crate) fn only(kind: FactorKind, path: PathBuf) -> Self {
+        Self {
+            by_kind: vec![(kind, path)],
+        }
+    }
+}
 
 /// The `[approval]` table resolved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,30 +185,34 @@ pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
 }
 
 /// One startup line: what the grant posture does with an ask, the effective
-/// timeout, where the helper was resolved, and what is enrolled. The
+/// timeout, where each kind's helper was resolved, and what is enrolled. The
 /// operator's check that the factor is in place before the first ask
-/// (gortyn/6.5's enrollment step reads it). `helper` is the path the door
-/// will use, resolved ONCE by the caller; `posture` is the seat's, fixed for
-/// this boot.
+/// (gortyn/6.5's enrollment step reads it). `helpers` are the paths the door
+/// will use, by kind, resolved ONCE by the caller; `posture` is the seat's,
+/// fixed for this boot.
 ///
 /// The line states the posture's facts (P6-23), never more: at `off` signing
 /// is not evaluated and nothing asks; at `audit` a would-be ask is recorded,
 /// and spends a use when the sandbox's approval axis is `prompt` and a factor
 /// is enrolled, with no sheet (Q06: judged as `on` would judge it); at `on`
 /// the door asks for a sandbox whose approval axis is `prompt` when a factor
-/// is enrolled and the helper is present (the security review's S13: it said
+/// is enrolled and its kind's helper is present (the security review's S13: it said
 /// the door asks at every posture). The factor and the helper are stated as
 /// the condition, never branched on here: the enrollment is read per ask, so
 /// a factor enrolled after startup asks without a restart, and the fields
 /// beside the text show whether the condition holds at boot (the fix diff's
 /// light pass, D2: the line said the door asks with `factors=[]` beside it).
 ///
+/// Each helper is named by the kind it serves, and each factor says whether
+/// a helper serves its kind: a factor without one is read and never asks
+/// (gortyn/7.1: `yubikey_piv` has no helper on any platform yet).
+///
 /// Off macOS there is no factor by construction (the non-Mac stub), and the
 /// line says so rather than reading a directory no helper could use.
 pub(crate) fn log_startup(
     settings: &Settings,
     state_dir: &Path,
-    helper: Option<&Path>,
+    helpers: &Helpers,
     posture: proxenos_kernel::EnforcePosture,
 ) {
     #[cfg(target_os = "macos")]
@@ -181,11 +231,23 @@ pub(crate) fn log_startup(
             .factors
             .iter()
             .map(|e| {
+                let served = if helpers.for_kind(e.factor.kind).is_some() {
+                    ""
+                } else {
+                    " (no helper for this kind: never asks)"
+                };
                 format!(
-                    "{} {}",
+                    "{} {}{served}",
                     e.factor.kind.as_str(),
                     e.factor.public_key.fingerprint()
                 )
+            })
+            .collect();
+        let helpers: Vec<String> = helpers
+            .iter()
+            .map(|(kind, path)| {
+                let presence = if path.is_file() { "present" } else { "absent" };
+                format!("{} {} ({presence})", kind.as_str(), path.display())
             })
             .collect();
         let what = match posture {
@@ -199,22 +261,22 @@ pub(crate) fn log_startup(
             }
             proxenos_kernel::EnforcePosture::On => {
                 "runtime approval: posture on, the local agent door asks for a sandbox whose \
-                 approval axis is prompt when a factor is enrolled and the helper is present"
+                 approval axis is prompt when a factor is enrolled and its kind's helper is \
+                 present"
             }
         };
         tracing::info!(
             target: "approval",
             posture = posture.as_str(),
             timeout_secs = settings.timeout_secs,
-            helper = %helper.map_or_else(|| "(unresolved)".into(), |p| p.display().to_string()),
-            helper_present = helper.is_some_and(Path::is_file),
+            helpers = ?helpers,
             factors = ?factors,
             "{what}"
         );
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (state_dir, helper);
+        let _ = (state_dir, helpers);
         tracing::info!(
             target: "approval",
             posture = posture.as_str(),

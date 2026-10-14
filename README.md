@@ -592,6 +592,7 @@ proxenos/
 │   ├── proxenos-hcs-helper/        # binary: LocalSystem HCS helper    (v1.0, Windows)
 │   │
 │   ├── proxenos-grants/            # factor-grant classes, bindings, verify path (gortyn)
+│   ├── proxenos-piv-attestation/   # YubiKey PIV attestation decode + refusal predicate (gortyn)
 │   ├── proxenos-ssh/               # ssh ProxyCommand/KnownHostsCommand client (gortyn)
 │   ├── proxenos-ssh-agent-broker/  # ssh-agent protocol core: framing, allow-list, TBS, session-bind (gortyn)
 │   │
