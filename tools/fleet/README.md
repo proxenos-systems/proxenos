@@ -37,6 +37,11 @@ delete `tools/fleet/` and nothing else breaks.
    eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
    export PKG_CONFIG_PATH="/home/linuxbrew/.linuxbrew/lib/pkgconfig:/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
    export LD_LIBRARY_PATH="/home/linuxbrew/.linuxbrew/lib:/home/linuxbrew/.linuxbrew/opt/dbus/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+   # proxenos-factor (the Linux YubiKey helper) links pcsc-lite. An atomic
+   # image ships the runtime libpcsclite.so.1 and no .pc: link that system
+   # library directly (the one the box's own pcscd speaks). Or set
+   # PROXENOS_GATE_NO_PCSC=1 to have gate.sh skip the crate by name.
+   export PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'
    # Mutation sweeps: cargo-mutants reads this natively. Size it to the box —
    # 8 on odin (32 cores / 30 GiB; a 1-job sweep left it idle).
    export CARGO_MUTANTS_JOBS=8

@@ -466,6 +466,13 @@ proxenos-grants = { path = "crates/proxenos-grants" }
 # dependency is `x509-cert`; no Proxenos crate, so the helpers link it
 # without the grant plane.
 proxenos-piv-attestation = { path = "crates/proxenos-piv-attestation" }
+# gortyn/phase-7 (P7-6, FLAGGED in the 7.2a PR): the PC/SC binding the Linux
+# helper `proxenos-factor` talks to pcscd through (MIT). Its FFI lives in
+# `pcsc-sys`, so the helper has no `unsafe`. `pcsc-sys` finds libpcsclite with
+# pkg-config (`libpcsclite-dev` on the CI images); a host with only the
+# runtime `libpcsclite.so.1` builds with PCSC_LIB_DIR / PCSC_LIB_NAME
+# (README, "Building from source"). Linux-only: no other target names it.
+pcsc = "2.9"
 proxenos-identity = { path = "crates/proxenos-identity" }
 proxenos-kernel = { path = "crates/proxenos-kernel" }
 proxenos-capabilities = { path = "crates/proxenos-capabilities" }

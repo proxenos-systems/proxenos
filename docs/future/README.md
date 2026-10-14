@@ -544,9 +544,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0257: unfiled -->
 
-<!-- future/0258: unfiled -->
+**[0258](./0258-the-linux-yubikey-helper-queries-yubico-readers-and-selects-piv-on-every-yubikey.md)** The Linux YubiKey helper queries only Yubico readers, and SELECTs PIV on every YubiKey it finds — Open · limitation. Not a release gate. Reopens on feedback: a user who wants a non-Yubico PIV device as an approval factor, or a user whose second YubiKey's OpenPGP session (gpg-agent, scdaemon in shared mode) is disturbed by an approval ask.
 
-<!-- future/0259: unfiled -->
+**[0259](./0259-a-yubikey-held-in-another-clients-transaction-delays-readiness.md)** A YubiKey held in another client's PC/SC transaction delays the helper's readiness until it ends — Open · limitation. Not a release gate. Reopens if a seat sees approval asks delayed or timing out (`approval_timeout`, no factor failure) while another program uses a YubiKey — most plausibly OpenSC or p11-kit holding a touch wait on a second key.
 
 <!-- future/0260: unfiled -->
 

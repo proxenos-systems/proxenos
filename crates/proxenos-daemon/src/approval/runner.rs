@@ -90,12 +90,14 @@ impl Platform {
 }
 
 /// The helper file that serves `kind` on `platform`, or `None` where none
-/// does (decision 3). gortyn/7.1 STAGES the map: `yubikey_piv` has no helper
-/// on any platform until one can read its format-2 file — 7.2a adds Linux's
-/// `proxenos-factor` with that binary, 7.2b adds macOS's `proxenos-approval`
-/// when the Swift helper reads format 2. Mapped earlier, a seat with a
-/// format-2 file would spawn a helper that cannot serve it and fail
-/// `helper_unavailable`, where an unserved kind asks nothing (P7-5).
+/// does (decision 3). gortyn/7.1 STAGED the map: `yubikey_piv` gets a helper
+/// on a platform only once one there can SERVE an ask — Linux's
+/// `proxenos-factor` when its PIN prompt and live-session check land
+/// (gortyn/7.2a's second sub-PR; the binary alone refuses `pin_required`),
+/// macOS's `proxenos-approval` when 7.2b teaches the Swift helper format 2.
+/// Mapped earlier, a seat with a format-2 file would spawn a helper that
+/// cannot serve it — a row and a backoff step per ask — where an unserved
+/// kind asks nothing (P7-5; #643's review, the operator's ruling 2026-10-14).
 pub(crate) fn helper_file_name_on(kind: FactorKind, platform: Platform) -> Option<&'static str> {
     match (kind, platform) {
         (FactorKind::MacosSecureEnclave, Platform::Macos) => Some(HELPER_FILE_NAME),

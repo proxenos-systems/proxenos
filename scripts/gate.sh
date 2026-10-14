@@ -212,6 +212,19 @@ if [ "$tier" = app ]; then
   echo "GATE: PASSED (app)"; exit 0
 fi
 
+# gortyn/7.2a: proxenos-factor, the Linux YubiKey helper, links pcsc-lite on
+# Linux (pcsc-sys's pkg-config probe, or the PCSC_LIB_DIR/PCSC_LIB_NAME hatch
+# — README, "Building from source"). A box that carries neither — the
+# self-hosted CI pool, whose nightly refresh runs this gate — sets
+# PROXENOS_GATE_NO_PCSC=1: the workspace steps exclude that one crate, and a
+# named SKIP says so (CI's hosted `factor-helper` job builds and tests it).
+# Never automatic: a box that should carry pcsc-lite fails loudly instead.
+workspace=(--workspace)
+if [ "${PROXENOS_GATE_NO_PCSC:-}" = 1 ]; then
+  workspace=(--workspace --exclude proxenos-factor)
+  echo "SKIP  proxenos-factor: PROXENOS_GATE_NO_PCSC=1 (no pcsc-lite here; CI's factor-helper job covers it)"
+fi
+
 # Every checked-in Cargo.lock resolves `--locked`. FIRST, before any cargo
 # step that resolves: clippy and the spike check run without `--locked` and
 # would rewrite a stale root or iroh-mesh lock before this read it. The
@@ -219,7 +232,7 @@ fi
 # CI's builds of them rewrite a stale lock silently. ~1.2 s warm.
 run "lockfiles" scripts/check-lockfiles.sh
 run "fmt"    cargo fmt --all -- --check
-run "clippy" cargo clippy --workspace --all-targets -- -D warnings
+run "clippy" cargo clippy "${workspace[@]}" --all-targets -- -D warnings
 # The ceremony tools live in `spikes/iroh-mesh`, its own workspace, so nothing
 # above compiles them — and they path-depend on proxenos-ipc/-mesh. gortyn/4.1
 # changed `MeshStream` and the tools stayed broken for four milestones, found
@@ -234,16 +247,16 @@ if command -v cargo-nextest >/dev/null 2>&1; then
   # under nextest's concurrent `--list` enumeration (a multi-minute wedge
   # otherwise). No-op on every other host. See the script header for the why.
   scripts/warm-macos-test-binaries.sh default || true
-  run "test (nextest)" cargo nextest run --workspace
+  run "test (nextest)" cargo nextest run "${workspace[@]}"
   if [ "$tier" = full ]; then
-    run "doctests"     cargo test --doc --workspace
+    run "doctests"     cargo test --doc "${workspace[@]}"
   fi
 else
   echo "NOTE  cargo-nextest not found; using cargo test --workspace (doctests included)"
-  run "test"           cargo test --workspace
+  run "test"           cargo test "${workspace[@]}"
 fi
 if [ "$tier" = full ]; then
-  run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
+  run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps "${workspace[@]}"
   app_desktop_gates
 fi
 
