@@ -69,6 +69,18 @@
           onclick={() => (ui.active = pane)}
         >
           {pane}
+          <!-- Reserved reminder slot (no-CLS): always the same width, a
+               dot only when the owning pane set one (ui.reminders). -->
+          <span class="reminder-slot">
+            {#if ui.reminders[pane]}
+              <span
+                class="reminder {ui.reminders[pane]?.fill}"
+                role="img"
+                aria-label={ui.reminders[pane]?.label}
+                title={ui.reminders[pane]?.label}
+              ></span>
+            {/if}
+          </span>
         </button>
       {/each}
     </nav>
@@ -158,6 +170,25 @@
     color: var(--fg-muted);
     font: inherit;
     cursor: pointer;
+  }
+
+  .reminder-slot {
+    display: inline-flex;
+    width: 8px;
+    height: 8px;
+    margin-left: 6px;
+    vertical-align: middle;
+  }
+
+  .reminder {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    border: 1.5px solid var(--warn);
+  }
+
+  .reminder.filled {
+    background: var(--warn);
   }
 
   .nav-item:hover {

@@ -50,8 +50,18 @@ function hasOnboarded(): boolean {
   }
 }
 
+/** A nav item's reminder dot (PRD ux.md E: "the Fleet nav item carries a
+ * dot"). `hollow` = something unsaved in this window; `filled` = something
+ * saved that still needs an action; `label` is the dot's accessible text
+ * (name every pending layer when there are several). Written by the pane
+ * that owns the pending state, read by the shell's reserved slot. */
+export type NavReminder = { fill: "hollow" | "filled"; label: string };
+
 export const ui = $state({
   active: (hasOnboarded() ? "Status" : "Setup") as PaneName,
+  /** Empty until a pane sets one; the relay workflow (E) is the first
+   * writer. The slot is reserved whether or not a dot shows (no-CLS). */
+  reminders: {} as Partial<Record<PaneName, NavReminder>>,
 });
 
 /** Record that onboarding has been completed or skipped (Setup stays
