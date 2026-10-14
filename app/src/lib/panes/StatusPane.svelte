@@ -41,9 +41,9 @@
       Run setup again
     </button>
   </div>
-  {#if daemon.error}
-    <p class="error">{daemon.error}</p>
-  {/if}
+  <!-- Reserved line (no-CLS): a failed Connect/Refresh fills it without
+       moving the facts below. -->
+  <p class="error error-slot">{daemon.error ?? ""}</p>
   <dl class="facts">
     <dt>State</dt>
     <dd>
@@ -105,6 +105,11 @@
 
   .card .actions {
     margin-bottom: 12px;
+  }
+
+  .error-slot {
+    min-height: 1.5em;
+    margin: 0 0 10px;
   }
 
   .facts {

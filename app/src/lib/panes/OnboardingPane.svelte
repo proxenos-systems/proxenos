@@ -227,6 +227,10 @@
           text="The Proxenos daemon (proxd) runs in the background and owns all the authority — this app is just its control surface."
         />
       </h2>
+      <!-- One fixed-height state block (no-CLS): connected and disconnected
+           take the same space, and the error line is always reserved, so a
+           failed Connect or a dropped session never moves steps 2-4. -->
+      <div class="step1-state">
       {#if daemon.status.connected}
         <p class="ok-line">
           <span class="glyph-ok"><Icon name="done" label="done" /></span> Connected to <span class="mono">proxd</span>
@@ -240,10 +244,9 @@
         <button class="btn primary" disabled={daemon.busy} onclick={() => connect()}>
           {daemon.busy ? "Connecting…" : "Connect"}
         </button>
-        {#if daemon.error}
-          <p class="error">{daemon.error}</p>
-        {/if}
       {/if}
+      <p class="error error-slot">{daemon.status.connected ? "" : (daemon.error ?? "")}</p>
+      </div>
     </div>
   </li>
 
@@ -576,6 +579,22 @@
 
   .ok-line {
     color: var(--fg);
+  }
+
+  /* flow-root keeps the last line's margin inside, so both forms are
+     measured alike. Measured (scratch harness, Chromium, 900 and 1600 px):
+     the disconnected form — the state line, the Connect button and the
+     empty reserved error line — is 97 px; the connected form is 62.5 px.
+     A connect error longer than one line still grows it (the residual, as
+     for Fleet's subscribe slot). */
+  .step1-state {
+    display: flow-root;
+    min-height: 97px;
+  }
+
+  .error-slot {
+    min-height: 1.5em;
+    margin: 6px 0 0;
   }
 
   .glyph-ok {

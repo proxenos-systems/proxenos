@@ -149,7 +149,9 @@
       outcome = o;
       runCatalog = catalog;
     } catch (e) {
-      if (seq !== runSeq) return;
+      // The same guard as the success path: a run that failed because its
+      // session died must not paint a banner over the next session.
+      if (seq !== runSeq || daemon.status.session_id !== session) return;
       outcome = null;
       runCatalog = null;
       error = describeError(e);
@@ -174,6 +176,9 @@
       aliases = [];
       pools = [];
       poolsSession = null;
+      // Supersede any in-flight run: it belongs to the session that ended.
+      ++runSeq;
+      running = false;
       outcome = null;
       runCatalog = null;
       daemonDefault = null;
@@ -494,6 +499,7 @@
       <section class="stage">
         {#if outcome.outcome === "no_eligible"}
           <h3>Reported near misses</h3>
+          <div class="stage-body">
           {#if outcome.near_misses.length === 0}
             <p class="muted">No candidates at all serve this target.</p>
           {:else}
@@ -511,8 +517,10 @@
               </tbody>
             </table>
           {/if}
+          </div>
         {:else}
           <h3>Other known pools, not ranked<Info text={OTHER_KNOWN_NOTE} /></h3>
+          <div class="stage-body">
           {#if otherKnown === null}
             <p class="muted">
               {outcome.outcome === "unresolved"
@@ -528,6 +536,7 @@
               {/each}
             </ul>
           {/if}
+          </div>
         {/if}
       </section>
 
@@ -783,6 +792,15 @@
 
   .stage p {
     margin: 0;
+  }
+
+  /* Stage 2's body is a FIXED-height region (no-CLS): its content varies
+     with every run the live preview lands (a names list, a near-miss
+     table, a one-line state), and the ranked chain below must not move
+     when it does. Longer content scrolls inside it. */
+  .stage-body {
+    height: 7.5em;
+    overflow-y: auto;
   }
 
   .count {

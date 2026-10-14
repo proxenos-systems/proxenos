@@ -33,19 +33,22 @@
      `restartBusy` is module state on purpose: a restart drops the
      session, which unmounts this section until the reconnect remounts it;
      instance state would forget that a restart is still in flight. A
-     restart that FAILS after that unmount parks its error in module state
-     too, and the next mount shows it on the editor-notice line — where
+     restart failure is module state too, so it lands on whichever
+     instance is mounted when it arrives — the one that started the
+     restart, or one remounted by a reconnect that beat the failure — and
+     a failure that arrives while unmounted shows on the next mount: where
      the pre-extraction pane showed it after Connect (its disconnect reset
-     ran first, then the late failure set the pane's own error). -->
+     ran first, then the late failure set the pane's own error). An
+     instance's destruction clears it, as that disconnect reset did. -->
 <script lang="ts" module>
   /** The parent's refresh signal (see the header). */
   export type RelayReload = { seq: number; quiet: boolean };
 
   /** A restart in flight survives this section's unmount/remount. */
   let restartBusy = $state(false);
-  /** A restart failure that arrived while this section was unmounted;
-   * the next mount takes it (see the header). */
-  let parkedRestartError: string | null = null;
+  /** The last restart failure, for whichever instance is mounted (see
+   * the header). Cleared beside `saveError` and on destruction. */
+  let restartError: string | null = $state(null);
 </script>
 
 <script lang="ts">
@@ -91,16 +94,9 @@
   let dirty = $state(false);
   let saveBusy = $state(false);
   let saveError: string | null = $state(null);
-  // A restart that failed while this section was unmounted reports here.
-  if (parkedRestartError !== null) {
-    saveError = parkedRestartError;
-    parkedRestartError = null;
-  }
-  /** False once this instance is destroyed: a late restart failure must
-   * reach the NEXT mount, not a discarded one. */
-  let mounted = true;
+  // The session-end reset: a shown restart failure goes with the section.
   $effect(() => () => {
-    mounted = false;
+    restartError = null;
   });
 
   /** null = all-authorized (no relay_selection key). */
@@ -186,6 +182,7 @@
    * refusal states (parse error / no [mesh] table in the file). */
   const editorNotice = $derived.by(() => {
     if (saveError) return saveError;
+    if (restartError) return restartError;
     if (!selStatus) return "";
     if (selStatus.parse_error) {
       return `config.toml didn't parse — the editor refuses to write: ${selStatus.parse_error}`;
@@ -272,6 +269,7 @@
   async function save() {
     saveBusy = true;
     saveError = null;
+    restartError = null;
     try {
       selStatus = await fleetSelectionSet(draftSelection);
       dirty = false;
@@ -286,6 +284,7 @@
   function revert() {
     dirty = false;
     saveError = null;
+    restartError = null;
     if (selStatus) seedDraft(selStatus);
   }
 
@@ -296,6 +295,7 @@
     if (!current) return;
     saveBusy = true;
     saveError = null;
+    restartError = null;
     try {
       selStatus = await fleetSelectionSet(current.filter((n) => n !== name));
       if (!dirty) seedDraft(selStatus);
@@ -312,15 +312,11 @@
   async function restartDaemon() {
     restartBusy = true;
     saveError = null;
-    parkedRestartError = null;
+    restartError = null;
     try {
       await proxdRestart();
     } catch (e) {
-      if (mounted) {
-        saveError = describeError(e);
-      } else {
-        parkedRestartError = describeError(e);
-      }
+      restartError = describeError(e);
       restartBusy = false;
       return;
     }

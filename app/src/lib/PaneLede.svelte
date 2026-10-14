@@ -9,7 +9,7 @@
      return focus to the (i). A pane with no long form passes no children
      and gets no (i). -->
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import Icon from "./icons/Icon.svelte";
 
   let {
@@ -23,10 +23,11 @@
   let closer: HTMLButtonElement | undefined = $state();
   const sheetId = $derived(`about-${pane.toLowerCase().replace(/\W+/g, "-")}`);
 
-  function show() {
+  async function show() {
     open = true;
     // After the sheet renders: focus moves into it.
-    queueMicrotask(() => closer?.focus());
+    await tick();
+    closer?.focus();
   }
 
   function hide() {
