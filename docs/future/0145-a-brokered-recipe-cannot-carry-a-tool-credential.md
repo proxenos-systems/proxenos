@@ -92,5 +92,5 @@ not carry its credential as a per-request HTTP header at all, and WhatsApp's
 transport under Hermes is not classified either (neither checked). This half
 has no settled shape. The original shape above is not its direction either:
 it delivers the token into the guest, which the operator's direction above
-(no tool credential in the guest) rules out for both halves, so reviving it
-for the gateways would need that direction revisited first.
+(a tool credential never reaches the guest) rules out for both halves, so
+reviving it for the gateways would need that direction revisited first.

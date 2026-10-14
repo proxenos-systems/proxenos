@@ -5,10 +5,11 @@
 > **Blocking:** Not blocking. A tool credential (a `gh` token, a cloud CLI
 > key, a package-registry token) reaches a sandbox today only by an operator
 > typing it into the guest (future/0145), where it sits in plaintext in the
-> harness folder. The operator's direction of 2026-10-13: the guest holds no
-> tool credential at all, and the daemon attaches it on the way out (except
-> via a credential-issuing endpoint an allowed rule reaches, whose response
-> carries a real credential back). Both doors are normative changes: door 1
+> harness folder. The operator's direction of 2026-10-13: a tool credential
+> never reaches the guest; the daemon attaches it on the way out. The design's
+> residual risk: a binding that allowed a credential-issuing endpoint would
+> return a real credential to the guest, and the proposed default refuses such
+> rules. Both doors are normative changes: door 1
 > (a credentialed reverse proxy) adds a per-sandbox listener and an off-box
 > path that need their own recorded invariant, and door 2 (selective TLS
 > termination on egress) reverses the egress invariant's "MITM refused"
@@ -31,9 +32,10 @@
 ## The direction (operator, 2026-10-13)
 
 A brokered tool credential should work the way the inference key and the SSH
-agent already do: proxd performs the authenticated operation, and the guest
-never holds the secret (within the limit on credential-issuing endpoints
-below). The subscription OAuth mount stays as it is, because
+agent already do: proxd performs the authenticated operation, and a tool
+credential never reaches the guest. (The design's residual risk on
+credential-issuing endpoints, under the properties below, is not part of the
+direction.) The subscription OAuth mount stays as it is, because
 brokering a subscription token is against the provider's terms, and it is out
 of scope here.
 
@@ -83,24 +85,24 @@ Properties a plan carries over:
   probe clients' rule that no probe client follows a redirect (CLAUDE.md
   §Backends, pools & recipes).
 - **Responses return to the guest unfiltered** (bodies and headers, a
-  redirect's `Location` included), so the custody claim holds only while no
-  allowed rule reaches an endpoint that returns a credential. A rule
-  allowing an installation-token endpoint, `npm token create`'s endpoint, a
-  cloud STS call, or a broad `/**` on a host that has such an endpoint hands
-  the guest a real bearer credential that works outside the sandbox.
-  Proposed default, an open ruling below: minting stays daemon-only (the
-  attach point's own per-sandbox down-scoped minting is its one caller), and
-  binding validation refuses a rule that covers a known credential-issuing
-  endpoint. A broad rule on a host whose issuing endpoint
-  is not on that list remains a residual risk.
+  redirect's `Location` included). So a binding that allowed a
+  credential-issuing endpoint (an installation-token endpoint, `npm token
+  create`'s endpoint, a cloud STS call) would return a real bearer credential
+  that works outside the sandbox. The proposed default, an open ruling below,
+  refuses such rules: minting stays daemon-only (the attach point's own
+  per-sandbox down-scoped minting is its one caller), and binding validation
+  refuses a rule that covers a known credential-issuing endpoint. A broad rule
+  on a host whose issuing endpoint is not on that list remains a residual
+  risk.
 - **Audit** records method, host, path template and status, attributed to the
   listener. No bodies and no query strings; a credential carried in the path
   is redacted from the template (an open ruling below).
 - **Mesh.** A binding may name the seat that holds the credential, and that
   seat attaches it, the way a fleet peer attaches its own backend credential
-  for mesh inference today. No secret crosses the wire, within the same
-  issuing-endpoint limit: a response from a credential-issuing endpoint that
-  an allowed rule reaches carries a real credential back across it.
+  for mesh inference today. No secret crosses the wire. The same residual
+  risk applies as on one machine: a binding that allowed a credential-issuing
+  endpoint would return a real credential, here across the wire, and the
+  proposed default refuses such rules.
 
 ### Door 1 — a credentialed reverse proxy
 
@@ -123,9 +125,8 @@ not among the egress invariant's named exceptions (invariants.md §Sandboxing,
 door is "the ONE exception"): invariants.md records it in its own §Inference
 endpoint section as dedicated plumbing, with CONNECT-only standing for
 egress. What makes door 1 normative is what made inference normative. It adds
-a per-sandbox listener to the create plan's listener set (the one authority
-`avf_listener_set_table` pins) on a new data-plane port, which needs the
-documented justification the vsock-port bullet demands, and it is a new
+a per-sandbox listener on a new data-plane port to every backend, which needs
+the documented justification the vsock-port bullet demands, and it is a new
 guest-reachable off-box path that proxd opens on the guest's behalf. Door 1
 needs its own recorded invariant, either a section parallel to §Inference
 endpoint or an entry in the egress invariant's named exceptions (the form
@@ -143,32 +144,20 @@ CONNECT stays passthrough.
 - **One trust mechanism for all four backends,** because every Proxenos guest
   is Linux: a CA bundle on the guest tmpfs plus the CA environment variables
   (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`,
-  `GIT_SSL_CAINFO`). Whether each variable replaces a client's roots or adds
-  to them varies by client, and measuring it is hypothesis 1. The working
-  assumption: `NODE_EXTRA_CA_CERTS` adds; `REQUESTS_CA_BUNDLE` and
-  `GIT_SSL_CAINFO` replace; Go's `crypto/x509` and OpenSSL's default verify
-  paths still read the system certificate directory beside `SSL_CERT_FILE`
-  (reported, not measured). The design does not depend on the answer: the
-  bundle is the guest image's system roots plus the per-sandbox CA,
-  concatenated in the guest by the entrypoint, so the roots are whichever
-  ones the booted image ships, and that bundle is correct under either
-  semantics. A bundle holding only the per-sandbox CA would break every
-  unbound passthrough host for each client whose variable replaces. The
-  read-only rootfs is untouched, which answers 0013's rationale 3.
-- **Getting the CA into the guest is a cost, not free.** The environment
-  variables are plain absolute paths, so they ride the existing literal-env
-  path as `EnvValue::Literal` entries: the OCI env on the container tier, and
-  on the VM tiers one kernel-command-line token each (R24;
-  `validate_cmdline_env_literal` accepts a plain path), counted against the
-  command-line length a create refuses past (future/0144). The certificate
-  itself cannot ride that path: a PEM is multi-line, which a literal refuses,
-  and would eat most of the headroom left under that budget (future/0144
-  measured recipes at about 1,250 of 2,047 bytes). Only the certificate
-  (public, not secret) needs a new delivery path: a new
-  `SandboxControlFrame.body` tag (an append, the default for a new
-  control-plane operation), with the entrypoint writing the bundle to tmpfs
-  before the channel is exposed to exec, the ordering `CredentialEnv`
-  already follows. One path serves every tier.
+  `GIT_SSL_CAINFO`). A variable may replace a client's roots rather than add
+  to them, so the bundle is the guest image's system roots plus the
+  per-sandbox CA, which is correct either way. A bundle holding only the
+  per-sandbox CA would break every unbound passthrough host for a client whose
+  variable replaces. The read-only rootfs is untouched, which answers 0013's
+  rationale 3.
+- **Getting the CA into the guest is a cost and an open question.** How the
+  certificate (public, not secret) and the trust variables reach each tier,
+  and what a failed delivery does, is for the plan. One rule holds: both are
+  in place before the channel is exposed to exec, so no process starts with
+  a trust variable naming a file that does not exist. Constraints, by
+  reference only: the VM tiers' command-line budget (future/0144, whose HCS
+  ceiling is unmeasured), and the post-handshake control-frame precedent
+  `CredentialEnv` follows.
 - **A pinning client fails closed.** A client that pins certificates or
   bundles its own roots refuses the connection, which is the correct outcome.
 - **Upstream verification is unchanged:** 0013's rationale 2 holds as written.
@@ -205,10 +194,8 @@ before adding.
 These are the design's hypotheses, not facts:
 
 1. Which target CLIs honour the CA environment variables inside the guest
-   (`gh`, `aws`, `npm`, `git`, and Node and Python HTTP clients), and whether
-   each variable replaces or adds to the client's roots, which confirms or
-   corrects door 2's working assumption per client: the coverage door 2
-   would buy.
+   (`gh`, `aws`, `npm`, `git`, and Node and Python HTTP clients): the
+   coverage door 2 would buy.
 2. Whether door 1 alone covers enough of those clients to defer door 2.
 3. The latency budget for an "ask" rule on an API call, where a human's
    answer time sits on a per-request path.
@@ -219,6 +206,8 @@ These are the design's hypotheses, not facts:
   an entry in the egress invariant's named exceptions.
 - Door 2 in the per-sandbox, memory-only CA form above, and with it the
   egress invariant change and 0013's inverted conflict rule.
+- Door 2's delivery of the certificate and the trust variables to each tier,
+  and what a failed delivery does.
 - The credential-issuing-endpoint default above: minting daemon-only, and
   binding validation refusing rules that cover known issuing endpoints.
 - Whether door 1 rewrites a `Location` naming the bound host to its own base
