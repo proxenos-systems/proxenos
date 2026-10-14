@@ -268,18 +268,19 @@ pub(crate) fn read_enrolled(dir: &Path, uid: u32) -> EnrollmentRead {
             .push((dir.to_path_buf(), Rejected::DirUnreadable));
         return read;
     };
-    let mut names: Vec<(PathBuf, String)> = entries
+    let mut names: Vec<PathBuf> = entries
         .filter_map(Result::ok)
-        .filter_map(|e| {
-            let path = e.path();
-            let name = path.file_name()?.to_str()?.to_owned();
-            (!name.starts_with('.') && name.ends_with(".json")).then_some((path, name))
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| !n.starts_with('.') && n.ends_with(".json"))
         })
         .collect();
     names.sort();
     names.truncate(MAX_ENTRIES);
-    for (path, name) in names {
-        match read_one(&path, &name, uid) {
+    for path in names {
+        match read_one(&path, uid) {
             Ok(factor) => read.factors.push(Enrollment { factor, path }),
             Err(why) => read.rejected.push((path, why)),
         }
@@ -287,8 +288,13 @@ pub(crate) fn read_enrolled(dir: &Path, uid: u32) -> EnrollmentRead {
     read
 }
 
-/// `name` is `path`'s file name, as `read_enrolled` admitted it (UTF-8).
-fn read_one(path: &Path, name: &str, uid: u32) -> Result<EnrolledFactor, Rejected> {
+fn read_one(path: &Path, uid: u32) -> Result<EnrolledFactor, Rejected> {
+    // `read_enrolled` admits only UTF-8 names, so this is never empty there; an
+    // empty name could only fail format 2's file-name check (`bad_token`).
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
     let fd = rustix::fs::open(
         path,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,

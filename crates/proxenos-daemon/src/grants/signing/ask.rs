@@ -168,7 +168,7 @@ impl Approvals {
     /// Linux seat with a stray format-1 file, or any seat with a format-2 file
     /// before its kind's helper lands, asks nothing); a read that could not
     /// run is no factor — fail-closed, never a sheet.
-    async fn enrolled(&self, axis: AgentApproval) -> Vec<(Enrollment, PathBuf)> {
+    async fn enrolled(&self, axis: AgentApproval) -> Vec<(Enrollment, &Path)> {
         match axis {
             AgentApproval::Deny => return Vec::new(),
             AgentApproval::Prompt => {}
@@ -184,7 +184,7 @@ impl Approvals {
         factors
             .into_iter()
             .filter_map(|e| {
-                let helper = self.helpers.for_kind(e.factor.kind)?.to_path_buf();
+                let helper = self.helpers.for_kind(e.factor.kind)?;
                 Some((e, helper))
             })
             .collect()

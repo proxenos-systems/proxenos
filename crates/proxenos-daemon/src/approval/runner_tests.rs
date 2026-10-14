@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
-use proxenos_grants::approval::{FACTOR_FAILURES, FactorPublicKey, SshSignApproval};
+use proxenos_grants::approval::{FACTOR_FAILURES, FACTOR_KINDS, FactorPublicKey, SshSignApproval};
 
 use super::*;
 
@@ -464,24 +464,30 @@ fn the_helper_is_beside_the_resolved_executable() {
     assert_eq!(helper_beside(Path::new("/"), HELPER_FILE_NAME), None);
 }
 
-/// gortyn/7.1 (P7-3): the STAGED map. Touch ID's helper on macOS only;
-/// `yubikey_piv` on NO platform until its helper can read format 2 — 7.2a
-/// flips Linux and 7.2b flips macOS, each changing this table on purpose.
+/// gortyn/7.1 (P7-3): the STAGED map, on every platform from any lane.
+/// Touch ID's helper on macOS only; `yubikey_piv` on NO platform until its
+/// helper can read format 2 — 7.2a flips Linux and 7.2b flips macOS, each
+/// changing this table on purpose.
 #[test]
 fn the_helper_map_is_staged_by_kind() {
-    let touch_id = helper_file_name(FactorKind::MacosSecureEnclave);
-    if cfg!(target_os = "macos") {
-        assert_eq!(touch_id, Some("proxenos-approval"));
-    } else {
-        assert_eq!(touch_id, None);
+    for platform in Platform::ALL {
+        assert_eq!(
+            helper_file_name_on(FactorKind::MacosSecureEnclave, platform),
+            (platform == Platform::Macos).then_some("proxenos-approval"),
+            "{platform:?}"
+        );
+        assert_eq!(
+            helper_file_name_on(FactorKind::YubikeyPiv, platform),
+            None,
+            "{platform:?}"
+        );
     }
-    assert_eq!(
-        helper_file_name(FactorKind::YubikeyPiv),
-        None,
-        "giving yubikey_piv a helper makes proxd serve it: in the SAME commit, add \
-         \"a YubiKey PIN+touch\" to the phone's GrantCard.approvalFactors \
-         (ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift; the operator's ruling, 2026-10-13)"
-    );
+    for kind in FACTOR_KINDS {
+        assert_eq!(
+            helper_file_name(*kind),
+            helper_file_name_on(*kind, Platform::CURRENT)
+        );
+    }
 
     let helpers = helpers_beside(Path::new("/h/builds/0123abc/proxd"));
     assert_eq!(helpers.for_kind(FactorKind::YubikeyPiv), None);

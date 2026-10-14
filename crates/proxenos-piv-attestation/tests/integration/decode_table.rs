@@ -257,13 +257,13 @@ fn every_truncation_and_any_trailing_byte_refuses() {
     }
 }
 
+/// The cap is 16 KiB, the enrollment file's: 16,384 bytes are parsed (and
+/// refused as no certificate), 16,385 are refused unread.
 #[test]
 fn the_cap_refuses_before_any_parse() {
-    assert_eq!(
-        decode(&vec![0u8; MAX_ATTESTATION_DER_BYTES + 1]),
-        Err(AttestationError::TooLarge)
-    );
-    assert!(malformed(&vec![0u8; MAX_ATTESTATION_DER_BYTES]));
+    assert_eq!(MAX_ATTESTATION_DER_BYTES, 16_384);
+    assert_eq!(decode(&vec![0u8; 16_385]), Err(AttestationError::TooLarge));
+    assert!(malformed(&vec![0u8; 16_384]));
 }
 
 #[test]

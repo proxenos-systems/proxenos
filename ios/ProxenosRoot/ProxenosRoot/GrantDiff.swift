@@ -431,26 +431,6 @@ struct GrantNaming {
 /// text). The view styles by `emphasis`; the render fixture (M6) pins the
 /// strings.
 struct GrantCard: Equatable {
-    /// The human approvals proxd serves today, in the order the allowance
-    /// row names them: ONE list, so the row never names a factor proxd cannot
-    /// use. A factor kind appended to `proxenos_grants::approval::FACTOR_KINDS`
-    /// is reviewed against this list (the `FACTOR-COPY-REVIEWED` markers on
-    /// the row), and its name joins it in the milestone that makes proxd serve
-    /// it: "a YubiKey PIN+touch" at gortyn/7.2a and 7.2b (the operator's
-    /// ruling, 2026-10-13).
-    static let approvalFactors = ["Touch ID"]
-
-    /// "A", "A or B", "A, B, or C" — the serial comma from three on.
-    static func factorList(_ names: [String]) -> String {
-        switch names.count {
-        case 0: return ""
-        case 1: return names[0]
-        case 2: return "\(names[0]) or \(names[1])"
-        default:
-            return names.dropLast().joined(separator: ", ") + ", or " + names[names.count - 1]
-        }
-    }
-
     struct Row: Equatable {
         enum Emphasis: Equatable {
             case plain
@@ -560,25 +540,24 @@ struct GrantCard: Equatable {
                 emphasis: .plain))
         if isAllowance {
             // The operator's words (2026-10-05: W1, X1, X4; 2026-10-13 for
-            // gortyn/7.1: the factors are their own sentence, from
-            // `approvalFactors`); every claim is one the verifier enforces
-            // (decision 8). A finite allowance's asks each spend a use; an
-            // unlimited one's spend nothing, so its copy drops that clause
-            // (X1). "Approval works with …" names only what proxd serves: a
-            // kind appended to `proxenos_grants::approval::FACTOR_KINDS` fails
-            // the Rust tripwire until this copy is reviewed for it and marked
-            // here. `yubikey_piv` was reviewed 2026-10-13: it joins
-            // `approvalFactors` at 7.2a / 7.2b, when proxd first serves it.
+            // gortyn/7.1: "by any factor enrolled there"); every claim is one
+            // the verifier enforces (decision 8). A finite allowance's asks
+            // each spend a use; an unlimited one's spend nothing, so its copy
+            // drops that clause (X1). The copy names no factor: the verifier
+            // accepts any enrolled kind, so a named one would turn false for
+            // records already signed the day a new kind ships. A kind appended to
+            // `proxenos_grants::approval::FACTOR_KINDS` fails the Rust
+            // tripwire until this copy is REVIEWED for it — is it a
+            // "user-verified human approval at this seat"? — and marked here.
             // FACTOR-COPY-REVIEWED: macos_secure_enclave
             // FACTOR-COPY-REVIEWED: yubikey_piv
             let spend = record.useCount == nil ? "" : "; each ask spends a use, answered or not"
-            let factors = Self.factorList(Self.approvalFactors)
             rows.append(
                 Row(
                     label: "human in loop",
                     value: "An allowance: each use needs a user-verified human approval "
-                        + "at this seat, asked only for sandboxes the owner allowed to "
-                        + "ask\(spend). Approval works with \(factors). Unanswered or "
+                        + "at this seat, by any factor enrolled there, asked only for "
+                        + "sandboxes the owner allowed to ask\(spend). Unanswered or "
                         + "declined → refused. Other seats' requests → refused. At audit "
                         + "posture: proceeds without asking, logged.",
                     emphasis: .warning))

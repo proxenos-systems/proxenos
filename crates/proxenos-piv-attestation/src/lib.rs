@@ -255,7 +255,8 @@ fn lower_hex_byte(s: &str) -> Option<u8> {
     let [hi, lo] = s.as_bytes() else {
         return None;
     };
-    Some(digit(*hi)? << 4 | digit(*lo)?)
+    // At most 15 * 16 + 15 = 255: no overflow.
+    Some(16 * digit(*hi)? + digit(*lo)?)
 }
 
 fn p256_point(spki: &SubjectPublicKeyInfoOwned) -> Result<[u8; 65], AttestationError> {

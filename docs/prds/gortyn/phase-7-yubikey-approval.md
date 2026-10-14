@@ -824,16 +824,21 @@ G9; the banner (decision 9).
 Signed as today (`scripts/codesign-proxd-macos.sh:98-106`, no entitlements
 — G9 says whether CryptoTokenKit access needs one).
 
-**The phone:** `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:549-558` —
+**The phone:** `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:541-563` (the allowance row as of
+7.1; the markers `:552-553`) —
 the copy is reviewed for the YubiKey and gains the marker
 `// FACTOR-COPY-REVIEWED: yubikey_piv`, in the SAME commit as the kind
-append. (Ruled 2026-10-13 at 7.1, the operator via the coordinator, on the
-`/review`'s finding that the planned framing named a factor proxd cannot
-yet serve: the factors become their own sentence, "Approval works with
-<list>.", joined from ONE constant list in the phone code — "A", "A or
-B", "A, B, or C"; 7.1 ships Touch ID alone, and each factor joins the list
-in the milestone that makes proxd serve it — "a YubiKey PIN+touch" at 7.2a
-/ 7.2b.) (The tripwire
+append. (Ruled 2026-10-13 at 7.1, the operator, verbatim "Yes, let's go
+generic", after the `/review`s found that a named factor list turns false:
+the verifier accepts any enrolled kind, so a card naming Touch ID would be
+spent by a YubiKey once 7.2a / 7.2b ship. The copy names NO factor — "An
+allowance: each use needs a user-verified human approval at this seat, by
+any factor enrolled there, asked only for sandboxes the owner allowed to
+ask…" (the wording ruled the same day: "Good with your copy for 631") — so it stays true as
+kinds are added, and a new kind's review is whether it IS a user-verified
+human approval at the seat. This supersedes the planned framing above and
+two interim wordings: "today by Touch ID or a YubiKey PIN and a touch" and
+"Approval works with <list>.") (The tripwire
 `crates/proxenos-grants/tests/integration/factor_copy_tripwire.rs:15`). `GrantDiff.swift` is a
 SIGNING_FILE (`ios/tools/assert-bounded-egress.sh:45-58`): check 3
 (`:206-210`) reads FAIL on the edit and the commit body carries that line.
@@ -842,8 +847,9 @@ merged to `main` on 2026-10-12 (`409e9003`), so `gortyn/phase-7` takes
 `main` by MERGE before this commit. T3's own answer (2026-10-12): its diff leaves
 `GrantDiff.swift:523-566` byte-identical to `main` (the marker at `:549`,
 the copy at `:555` and `:557` unchanged; anchors below about `:816` move
-by ~13), touches nothing about factor kinds, fleet scope, `phone_signed`
-or ADR 0034, so the order is a merge-conflict courtesy, not a dependency.
+by ~13 — lines as of T3; after 7.1 the row is `:541-563`), touches
+nothing about factor kinds, fleet scope, `phone_signed` or ADR 0034, so
+the order is a merge-conflict courtesy, not a dependency.
 
 **Packaging:** the Linux bundle (`scripts/package-proxd-bundle.sh`) and
 selfhost's per-build dir ship `proxenos-factor` beside proxd; the DMG and
@@ -1528,7 +1534,7 @@ Two surfaces, the plan-template's four questions for each.
 
 | Question | The phone (the allowance, at ceremony time) | The seat (the ask, at use time) |
 |---|---|---|
-| What does the approver see? | Unchanged cards; the human-in-loop row's factors are their own sentence, "Approval works with <list>.", from one list that names only what proxd serves — Touch ID at 7.1, "a YubiKey PIN+touch" joining at 7.2a / 7.2b (ruled 2026-10-13); the signed FORMAT is unchanged | The banner and (Linux desktop) the PIN prompt carrying proxd's sheet line; macOS's own PIN dialog with Apple's text; then a touch on a key with NO display at all |
+| What does the approver see? | Unchanged cards; the human-in-loop row names no factor — "each use needs a user-verified human approval at this seat, by any factor enrolled there" — which stays true as kinds are added (ruled 2026-10-13: "Yes, let's go generic"); the signed FORMAT is unchanged | The banner and (Linux desktop) the PIN prompt carrying proxd's sheet line; macOS's own PIN dialog with Apple's text; then a touch on a key with NO display at all |
 | Can a compromised composer change what is signed without changing what the approver sees? | No: the rendered fields are the binding's fields (gortyn/1.1); the copy change is text only | Yes, trivially: the text is proxd's, and a compromised proxd can lie — ADR 0034 d2's residual, bounded by d3 (a touch only spends an allowance the phone already approved on its own screen); a compromised proxd needs no touch at all |
 | Diff or inventory? | A diff | Neither: context, deliberately not diff-shaped; the touch confirms THAT the human was asked, never WHAT |
 | Where does naming come from? | Approver-side: the phone's petnames | proxd's own records through the one rendering rule (O3); never a guest byte; the PIN prompt program renders the line as given |
@@ -2133,7 +2139,8 @@ nature — then ruled one at a time.
   `crates/proxenos-daemon/src/approval.rs:22-40, :162`;
   `approval/runner.rs:7-17, :51, :54, :77-87`; `approval/enrollment.rs:68-84,
   :156, :245-248`; `main.rs:224-236`; `macos/proxenos-approval/main.swift`
-  (:43, :190, :226-242); `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:549-558`;
+  (:43, :190, :226-242); `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:549-558`
+  (`:541-563` after gortyn/7.1);
   `crates/proxenos-grants/tests/integration/approval_table.rs:349-371,
   :382-389`; `crates/proxenos-daemon/src/approval/enrollment_tests.rs:218-227`;
   `proto/audit_events.proto:825-828, :899-902`;
