@@ -4255,6 +4255,26 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             })
             .collect::<Vec<_>>(),
         "network_policy": r.network_policy.as_ref().map(network_policy_json),
+        // release-readiness 0142 (PRD ux.md W-A): the full descriptor, so
+        // what the app's editor would replace is readable before a save. The
+        // wire's zero sentinels (`pids_max`, `wasm_fuel` 0 = unset) render
+        // null rather than a limit nobody set. The env list keeps its order
+        // and every entry verbatim (its values are operator-written config,
+        // never credentials: those ride `credential_handles`).
+        "limits": r.limits.as_ref().map(|l| json!({
+            "memory_bytes": l.memory_bytes,
+            "cpu_millicores": l.cpu_millicores,
+            "pids_max": (l.pids_max != 0).then_some(l.pids_max),
+            "wall_time_ms": l.wall_time_ms,
+            "wasm_fuel": (l.wasm_fuel != 0).then_some(l.wasm_fuel),
+            "wasm_epoch_deadline_ms":
+                (l.wasm_epoch_deadline_ms != 0).then_some(l.wasm_epoch_deadline_ms),
+        })),
+        "extra_env": r
+            .extra_env
+            .iter()
+            .map(|e| json!({ "name": e.name, "value": e.value }))
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -4986,6 +5006,53 @@ mod register_approval_tests {
             let r = build(harness, true, Some(FORWARD_TARGET), AgentApprovalArg::Deny).unwrap();
             assert_eq!(r.agent_approval, AgentApproval::Deny, "{harness:?}");
         }
+    }
+
+    #[test]
+    fn recipe_json_prints_limits_and_extra_env() {
+        let r = recipesproto::HarnessRecipeProto {
+            limits: Some(sbx::ResourceLimitsProto {
+                memory_bytes: 34_359_738_368,
+                cpu_millicores: 4000,
+                pids_max: 0,
+                wall_time_ms: 14_400_000,
+                wasm_fuel: 0,
+                wasm_epoch_deadline_ms: 0,
+            }),
+            extra_env: vec![
+                recipesproto::RecipeEnvEntryProto {
+                    name: "TMPDIR".into(),
+                    value: "/run".into(),
+                },
+                recipesproto::RecipeEnvEntryProto {
+                    name: "LANG".into(),
+                    value: "C.UTF-8".into(),
+                },
+            ],
+            ..Default::default()
+        };
+        let j = recipe_summary_json(&r);
+        assert_eq!(
+            j["limits"],
+            json!({
+                "memory_bytes": 34_359_738_368u64,
+                "cpu_millicores": 4000,
+                "pids_max": null,
+                "wall_time_ms": 14_400_000u64,
+                "wasm_fuel": null,
+                "wasm_epoch_deadline_ms": null,
+            })
+        );
+        assert_eq!(
+            j["extra_env"],
+            json!([
+                { "name": "TMPDIR", "value": "/run" },
+                { "name": "LANG", "value": "C.UTF-8" },
+            ])
+        );
+        let bare = recipe_summary_json(&recipesproto::HarnessRecipeProto::default());
+        assert_eq!(bare["limits"], Value::Null);
+        assert_eq!(bare["extra_env"], json!([]));
     }
 
     #[test]
