@@ -538,7 +538,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0254: unfiled -->
 
-<!-- future/0255: unfiled -->
+**[0255](./0255-stopping-the-windows-seat-task-leaves-its-proxd-running.md)** Stopping the Windows seat task leaves its proxd running — Open · defect · low. not blocking; the gortyn/phase-8 Windows-parity successor is its natural home.
 
 <!-- future/0256: unfiled -->
 

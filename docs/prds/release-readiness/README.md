@@ -1370,45 +1370,61 @@ items above keep their own shape.)*
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
   its patent, trademark and CLA clauses are not closed here.
 
-- **0141 B, as B-lite (rr-0141b, 2026-10-13; stays Open: option A+ is T4's):**
-  an omitted harness path on a binding tier (Linux container, macOS AVF,
-  Windows `Native`) realizes as the recipe's managed harness folder
-  (`~/.proxenos/recipes/<name>/harness`, `%LOCALAPPDATA%\proxenos-recipes` on
-  Windows), with the ruled name guard, case-collision and placement refusals,
-  no-follow create/adopt, and one sandbox per folder **per daemon**
+*Close texts (2026-10-13, release-readiness/T4b — the referenced form, as
+T9's block above: the item below is indexed by `results/T4b.jsonl`,
+registered in `results/evidence-registry.json`.)*
+
+- **0141 — an omitted harness path on a binding tier becomes the
+  proxd-managed harness folder, one sandbox per folder per daemon (B-lite;
+  rr-0141b, 2026-10-13; 0141 stays Open: option A+ is T4's)** On the Linux
+  container tier, macOS AVF and Windows `Native`, a launch without a harness
+  path gets the recipe's managed folder (`~/.proxenos/recipes/<name>/harness`,
+  `%LOCALAPPDATA%\proxenos-recipes` on Windows), with the ruled name guard,
+  case-collision and placement refusals, no-follow create/adopt, a refusal of
+  any level other users can reach, and one sandbox per folder per daemon
   (`crates/proxenos-kernel/src/harness_folder.rs`). Deviations, the
   operator's: CX-Q03 narrowed to per-daemon, the durable lease deferred to
   `future/0250`; the `GetRecipe` realization field deferred (trigger: an app
   pass commits to reading it, or a tier change moves the workspace rule);
   `homes_dir` deferred (trigger, the operator's "Good with option 1 for
   629": a user whose home is on a mount that does not keep modes, such as
-  Linux CIFS without unix extensions or WSL drvfs — there every managed
-  launch is refused, and from the app, which has no harness picker after
-  T4, `homes_dir` pointing at a local disk is the way out); no audit kind,
-  wire tag or invariants line; a network
-  filesystem WARNs and proceeds. The builder's: the refusals map to
-  `bad_request` except an unconfigured collection or an unreadable holder
+  Linux CIFS without unix extensions or WSL drvfs, where every managed
+  launch is refused and, from the app after T4, `homes_dir` pointing at a
+  local disk is the way out); no audit kind, wire tag or invariants line; a
+  detected network filesystem whose mount keeps the folder private WARNs and
+  proceeds. The builder's: the refusals map to `bad_request` except an
+  unconfigured collection, a placement overlap or an unreadable holder
   (`unavailable`) and a filesystem failure (`internal`), pinned in
-  `recipe_launch_error_wire_codes_are_the_pinned_table`; on macOS and Windows
-  the inside-the-collection test folds ASCII case. ADR 0026 decision 6 amended in the
-  operator's words. Pinned by `segment_refuses_each_ruled_shape` (fails on
-  `CON` with the device arm removed), `a_second_launch_is_refused_while_the_first_sandbox_runs`
+  `recipe_launch_error_wire_codes_are_the_pinned_table`; on macOS and
+  Windows the inside-the-collection test folds ASCII case and drops a
+  verbatim prefix. ADR 0026 decision 6 amended in the operator's words.
+  Pinned by `segment_refuses_each_ruled_shape` (fails on `CON` with the
+  device arm removed), `a_second_launch_is_refused_while_the_first_sandbox_runs`
   (fails with a live holder treated as free),
   `a_case_sibling_recipe_is_refused_even_when_disabled` (fails reading only
   enabled rows), `a_failed_create_releases_the_folder` (fails with the
   reservation leaked), `a_launch_in_flight_holds_the_folder` (fails with an
   in-flight hold treated as free), `another_path_inside_the_collection_is_refused`
   (fails with the inside-path check removed),
-  `plan_refuses_a_collection_overlapping_the_state_or_runtime_dir` (fails with
-  the placement check removed), `prepare_refuses_a_link_at_any_level` and
-  `prepare_refuses_a_link_at_the_collection_level` (fail when links are
-  followed), `check_owner_refuses_another_users_directory` (fails with the uid
-  check removed; skips when run as root), `an_unreadable_holder_is_a_conflict`
-  (fails when an unreadable holder is treated as free) and
-  `verbatim_prefixes_are_dropped` (fails with the `\\?\UNC\` strip removed). Found on the way and filed: `future/0249` (an HCS
-  degraded row destroyed as `Killed` without a stop). The live proof (the
-  Hermes race before and after, on the Linux box, mac-dev and mjolnir) is
-  recorded in `results/0141b-live.md` once collected.
+  `plan_refuses_a_collection_overlapping_the_state_or_runtime_dir` (fails
+  with the placement check removed), `prepare_refuses_a_link_at_any_level`
+  and `prepare_refuses_a_link_at_the_collection_level` (fail when links are
+  followed), `check_owner_refuses_another_users_directory` (fails with the
+  uid check removed; skips when run as root),
+  `prepare_refuses_a_group_or_world_accessible_level` (fails with the mode
+  check removed), `a_loose_level_names_the_right_way_out` (fails with the
+  two wordings swapped), `an_unreadable_holder_is_a_conflict` (fails when an
+  unreadable holder is treated as free) and `verbatim_prefixes_are_dropped`
+  (fails with the case-insensitive `UNC` strip made case-sensitive). The live
+  proof, on mac-dev (AVF), odin (container) and mjolnir (Windows `Native`)
+  with throwaway daemons: on the pre-B build two concurrent sandboxes share
+  one harness folder (the Hermes race's mechanism), and on this build the
+  same second launch is refused naming the holder, a fresh folder is created
+  private and persists, and a relaunch after the holder ends adopts it.
+  Record: `results/T4b.jsonl`, transcripts in `results/transcripts/T4b/`.
+  Found on the way and filed: `future/0249` (an HCS degraded row destroyed
+  as `Killed` without a stop) and `future/0255` (stopping the Windows seat
+  task leaves its proxd running).
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 
