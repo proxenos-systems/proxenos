@@ -1044,7 +1044,7 @@ pub(crate) fn door_pipe_beside(pipe: &Path) -> anyhow::Result<PathBuf> {
 }
 
 /// The early look at the door pipe's NAME, before the store opens (P8-18) —
-/// [`classify_door_path`]'s Windows twin, and for its reason: at the bind
+/// `classify_door_path`'s Windows twin, and for its reason: at the bind
 /// alone a held name would refuse only after `reconcile_at_startup` had run,
 /// and under the seat task's restart loop that is a reconcile-and-die cycle
 /// whose message talks about a door.
@@ -1054,9 +1054,9 @@ pub(crate) fn door_pipe_beside(pipe: &Path) -> anyhow::Result<PathBuf> {
 /// the daemon's pipe name is not per-user, `proxenos_ipc::default_pipe_name`)
 /// or a process holding the name. A listing that FAILED does not refuse: the
 /// bind's first-instance claim is the authority and refuses a held name on its
-/// own ([`bind_door_pipe`]); this check only moves that refusal earlier. Pure
-/// over the listing's answer (`proxenos_ipc::pipe_exists`, which opens no
-/// instance), so its table runs on every lane.
+/// own (`bind_door_pipe`, Windows); this check only moves that refusal
+/// earlier. Pure over the listing's answer (`proxenos_ipc::pipe_exists`, which
+/// opens no instance), so its table runs on every lane.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn classify_door_pipe(door: &Path, listed: std::io::Result<bool>) -> anyhow::Result<()> {
     match listed {
@@ -1101,7 +1101,7 @@ pub(crate) fn bind_door_pipe(door: &Path) -> anyhow::Result<proxenos_ipc::Listen
     })
 }
 
-/// Whether one accepted PIPE client may use the door — [`peer_verdict`]'s
+/// Whether one accepted PIPE client may use the door — `peer_verdict`'s
 /// Windows twin (operator ruling 2026-10-14: "Yes, restrict it"): STRICT SID
 /// equality. The R39 DACL admits `LocalSystem` (so a future installer or
 /// supervisor can reach the IPC pipe), and this refuses it: the door forwards
@@ -1149,7 +1149,7 @@ impl DoorPipeIdentity {
     }
 }
 
-/// The Windows door's accept loop — [`run_door_accept_loop`]'s twin, gate for
+/// The Windows door's accept loop — `run_door_accept_loop`'s twin, gate for
 /// gate: ONE accept site, the SID gate, the self gate, one queue.
 ///
 /// `proxenos_ipc` has already attributed each client and DROPPED any whose

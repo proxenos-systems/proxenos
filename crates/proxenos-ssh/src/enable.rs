@@ -467,8 +467,8 @@ pub fn identity_agent_door_pipe(daemon_pipe: &Path) -> Result<PathBuf> {
     identity_agent_door_pipe_with(daemon_pipe, proxenos_ipc::pipe_exists)
 }
 
-/// [`identity_agent_door_pipe`] with the existence check as a PARAMETER, so a
-/// table runs every answer on every lane.
+/// `identity_agent_door_pipe` (Windows) with the existence check as a
+/// PARAMETER, so a table runs every answer on every lane.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn identity_agent_door_pipe_with(
     daemon_pipe: &Path,

@@ -924,9 +924,9 @@ pub fn agent_door_socket_path(socket_path: &Path) -> Option<PathBuf> {
 /// name does not have.
 ///
 /// The twin's reach is the host pipe's by construction, as the socket's is the
-/// IPC socket's: the daemon binds it through [`Listener::bind_pipe`], the
+/// IPC socket's: the daemon binds it through `Listener::bind_pipe`, the
 /// host pipe's own call, so it carries the same scoped DACL. The daemon pipe's
-/// name is not SID-namespaced ([`default_pipe_name`]), so neither is the twin:
+/// name is not SID-namespaced (`default_pipe_name`), so neither is the twin:
 /// a second user's daemon on one box refuses at the twin's bind, as it would at
 /// the host pipe's.
 ///
@@ -1070,7 +1070,7 @@ pub const TEST_PIPE_NAME_ENV: &str = "PROXENOS_TEST_PIPE_NAME";
 /// build, where the name is fixed and nothing can move it.
 ///
 /// Under the dev-only `test-seams` feature alone (the `proxenos-sandbox`
-/// precedent) a set [`TEST_PIPE_NAME_ENV`] names the pipe instead. Only
+/// precedent) a set `TEST_PIPE_NAME_ENV` names the pipe instead. Only
 /// `proxenos-daemon`'s `[dev-dependencies]` turns that feature on, so a build
 /// that compiles no test target links none of this — every shipped proxd is
 /// one (the bundles, the release and selfhost run `cargo build --release -p
