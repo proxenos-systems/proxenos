@@ -203,7 +203,11 @@ path realizes as the recipe's managed harness folder:
   names the mount (private options; for CIFS `dir_mode=0700,file_mode=0600`)
   or an explicit `--harness` on a local filesystem. A later launch adopts the
   level and gets the `chmod` text, which also says what to do when the mode
-  does not hold.
+  does not hold. Accepted for now (the operator, 2026-10-13): from the app,
+  which has no harness picker once T4's managed path ships, such a home can
+  launch no binding-tier recipe;
+  the deferred `[recipes].homes_dir` (pointing the collection at a local
+  disk) is the fix, and a user hitting this is its trigger.
 - **Network homes:** a collection on a detected network filesystem whose
   mount keeps it private logs a WARN and proceeds. Detected: NFS, SMB/CIFS,
   AFS, 9p, Ceph, Lustre and FUSE on Linux (FUSE also hosts some local

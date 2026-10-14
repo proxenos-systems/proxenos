@@ -1380,7 +1380,12 @@ items above keep their own shape.)*
   operator's: CX-Q03 narrowed to per-daemon, the durable lease deferred to
   `future/0250`; the `GetRecipe` realization field deferred (trigger: an app
   pass commits to reading it, or a tier change moves the workspace rule);
-  `homes_dir` deferred; no audit kind, wire tag or invariants line; a network
+  `homes_dir` deferred (trigger, the operator's "Good with option 1 for
+  629": a user whose home is on a mount that does not keep modes, such as
+  Linux CIFS without unix extensions or WSL drvfs — there every managed
+  launch is refused, and from the app, which has no harness picker after
+  T4, `homes_dir` pointing at a local disk is the way out); no audit kind,
+  wire tag or invariants line; a network
   filesystem WARNs and proceeds. The builder's: the refusals map to
   `bad_request` except an unconfigured collection or an unreadable holder
   (`unavailable`) and a filesystem failure (`internal`), pinned in
