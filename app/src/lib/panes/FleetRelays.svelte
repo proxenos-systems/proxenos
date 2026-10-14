@@ -32,13 +32,20 @@
 
      `restartBusy` is module state on purpose: a restart drops the
      session, which unmounts this section until the reconnect remounts it;
-     instance state would forget that a restart is still in flight. -->
+     instance state would forget that a restart is still in flight. A
+     restart that FAILS after that unmount parks its error in module state
+     too, and the next mount shows it on the editor-notice line — where
+     the pre-extraction pane showed it after Connect (its disconnect reset
+     ran first, then the late failure set the pane's own error). -->
 <script lang="ts" module>
   /** The parent's refresh signal (see the header). */
   export type RelayReload = { seq: number; quiet: boolean };
 
   /** A restart in flight survives this section's unmount/remount. */
   let restartBusy = $state(false);
+  /** A restart failure that arrived while this section was unmounted;
+   * the next mount takes it (see the header). */
+  let parkedRestartError: string | null = null;
 </script>
 
 <script lang="ts">
@@ -84,6 +91,17 @@
   let dirty = $state(false);
   let saveBusy = $state(false);
   let saveError: string | null = $state(null);
+  // A restart that failed while this section was unmounted reports here.
+  if (parkedRestartError !== null) {
+    saveError = parkedRestartError;
+    parkedRestartError = null;
+  }
+  /** False once this instance is destroyed: a late restart failure must
+   * reach the NEXT mount, not a discarded one. */
+  let mounted = true;
+  $effect(() => () => {
+    mounted = false;
+  });
 
   /** null = all-authorized (no relay_selection key). */
   const selectedNames = $derived.by(() =>
@@ -294,10 +312,15 @@
   async function restartDaemon() {
     restartBusy = true;
     saveError = null;
+    parkedRestartError = null;
     try {
       await proxdRestart();
     } catch (e) {
-      saveError = describeError(e);
+      if (mounted) {
+        saveError = describeError(e);
+      } else {
+        parkedRestartError = describeError(e);
+      }
       restartBusy = false;
       return;
     }
