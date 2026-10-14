@@ -455,8 +455,10 @@ pub fn identity_agent_pipe_form(door: &Path) -> Option<String> {
 /// (`proxenos_ipc::pipe_exists`), and so establishes "a pipe of that name
 /// exists", NOT "proxd's door": with no handle there is no owner to read (the
 /// gortyn/phase-8 PRD's Q-2, accepted). The compensators are the daemon's: its
-/// first-instance bind and startup refusal mean the name can be held by
-/// someone else only while proxd is down — and a holder then sees this user's
+/// first-instance bind and startup refusal, and a listener that keeps an
+/// instance up while proxd runs, mean the name can be held by someone else
+/// only while proxd is down, or in the moment after proxd fails to stand up a
+/// successor instance, which it retries. A holder then sees this user's
 /// `.mesh` sign requests and can answer nothing useful. Like the Unix check,
 /// it cannot see whether the door is ARMED.
 #[cfg(windows)]

@@ -1116,6 +1116,12 @@ pub(crate) fn pipe_peer_verdict(peer_sid: Option<&str>, daemon_sid: &str) -> boo
     peer_sid == Some(daemon_sid)
 }
 
+/// The pause before the Windows door's accept loop retries a failed accept:
+/// the Unix loops' exhaustion backoff, so a failure that persists is a slow
+/// retry, never a spin.
+#[cfg(windows)]
+const PIPE_ACCEPT_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// What the Windows door compares each client against: this daemon's SID and
 /// pid. Passed in, never read inside the loop, so a test can be a client of a
 /// FOREIGN account, or not be proxd, without running as either — the SID is
@@ -1156,6 +1162,17 @@ impl DoorPipeIdentity {
 /// so `proxenos_ipc` would drop it first. Everything admitted goes to
 /// `handle.push`, the per-door cap (P4-45). Every refusal is WARNed and
 /// counted; only the connection-cap line is latched.
+///
+/// An accept ERROR does not end the loop — unlike the Unix twin's fatal
+/// `accept(2)` fault. The only error `accept_raw_pipe` returns is a failure to
+/// stand up the next pipe instance (a connect that fails and an unreadable
+/// credential are absorbed inside `proxenos_ipc`), and the listener is built
+/// to heal from that on its next call: the host IPC pipe's own loop logs it
+/// and continues (`main.rs`'s `spawn_accept`). Ending here would drop every
+/// instance and release the door's NAME while proxd keeps running — for a
+/// squatter to take. So the loop retries after [`PIPE_ACCEPT_RETRY_PAUSE`],
+/// WARNs the first failure of a streak (debug after, INFO on recovery), and
+/// ends only on `stop`.
 #[cfg(windows)]
 pub(crate) async fn run_door_pipe_accept_loop(
     listener: proxenos_ipc::Listener,
@@ -1165,6 +1182,7 @@ pub(crate) async fn run_door_pipe_accept_loop(
 ) -> u64 {
     let mut refused_peers: u64 = 0;
     let mut full = false;
+    let mut failing = false;
     loop {
         // Shutdown ends the loop so the listener — every instance of the
         // door's pipe — closes here, before the store does.
@@ -1182,17 +1200,33 @@ pub(crate) async fn run_door_pipe_accept_loop(
             accepted = listener.accept_raw_pipe() => accepted,
         };
         let (peer, stream) = match accepted {
-            Ok(accepted) => accepted,
+            Ok(accepted) => {
+                if std::mem::take(&mut failing) {
+                    tracing::info!(
+                        target: "agent",
+                        "the host agent door is standing up pipe instances again"
+                    );
+                }
+                accepted
+            }
             Err(error) => {
-                tracing::warn!(
-                    target: "agent",
-                    %error,
-                    refused_peers,
-                    unattributed_clients = listener.rejected_count(),
-                    "the host agent door's accept loop ended on a fatal fault; the door \
-                     is no longer answering until proxd restarts"
-                );
-                return refused_peers;
+                if std::mem::replace(&mut failing, true) {
+                    tracing::debug!(target: "agent", %error, "host agent door accept failed again");
+                } else {
+                    tracing::warn!(
+                        target: "agent",
+                        %error,
+                        retry_ms = PIPE_ACCEPT_RETRY_PAUSE.as_millis() as u64,
+                        "the host agent door could not stand up its next pipe instance; \
+                         retrying (further failures at debug until it recovers)"
+                    );
+                }
+                tokio::select! {
+                    biased;
+                    () = stop.cancelled() => {}
+                    () = tokio::time::sleep(PIPE_ACCEPT_RETRY_PAUSE) => {}
+                }
+                continue;
             }
         };
         if !pipe_peer_verdict(peer.sid.as_deref(), &daemon.sid) {

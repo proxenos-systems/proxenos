@@ -436,8 +436,10 @@ current drive and no agent (measured). It checks that the pipe exists by
 listing the pipe namespace. It never opens it, since an open would be a
 request on your behalf. Without a handle there is no owner to read, so the
 check proves only that a pipe of that name exists. proxd's own bind refuses
-a name another process holds, so a squatter can hold it only while proxd is
-down.
+a name another process holds, and while proxd runs it always keeps an
+instance of the pipe up. So another process can take the name only while
+proxd is down, or in the moment after proxd fails to stand up a successor
+instance, which it then retries.
 
 To use the door from PowerShell without `enable`:
 
