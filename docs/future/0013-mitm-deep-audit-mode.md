@@ -11,6 +11,9 @@
 > shipped** (v1.0/3.9).
 > **First flagged:** v1.0/phase-3 PRD milestone 3.9 ("defer if the budget is
 > tight"); reconciled 2026-06-05.
+> **Related:** [future/0256](0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md)
+> (termination for credential injection, the operator's direction of
+> 2026-10-13).
 > **Owner:** founder
 
 ## Summary
@@ -107,6 +110,24 @@ A **concrete deep-audit requirement** whose owner explicitly accepts the
 no-brokered-credentials tradeoff (e.g. a security-team deployment reviewing harness behavior).
 Until then the guardrail's blanket refusal is the correct posture and the CA-on-disk surface
 stays off the box.
+
+## 2026-10-13: the operator wants termination for credential injection
+
+The operator's direction of 2026-10-13 reverses this note's framing for one use. In that use,
+termination is how a brokered tool credential gets attached, not a deep-audit mode that must
+refuse brokered credentials: the guest holds a placeholder, and proxd terminates TLS only for
+hosts with a credential binding and attaches the credential there.
+[future/0256](0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md) tracks
+it as its door 2, and differs from the sketch above in three ways:
+
+- **The CA.** A per-sandbox CA held only in memory replaces the CA-on-disk sketch.
+- **Guest trust.** A CA bundle on the guest tmpfs plus the CA environment variables replace
+  trust-store mutation.
+- **The conflict check is inverted.** The planned `mitm_with_brokered_credentials` refusal
+  becomes the opposite: termination exists for brokered credentials.
+
+Nothing changes yet. The v1.0/3.9 guardrail, the egress invariant in invariants.md and
+CLAUDE.md, and this note's deep-audit revisit trigger all stand until 0256's plan is ruled.
 
 ## Pointers
 

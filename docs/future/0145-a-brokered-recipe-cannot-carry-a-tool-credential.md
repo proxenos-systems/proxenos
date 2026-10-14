@@ -16,7 +16,10 @@
 > **Related:** [future/0030](0030-terminal-pane-broker-env.md)
 > (the one exception), [future/0110](0110-ssh-certificates-user-and-host.md),
 > `docs/architecture/invariants.md` §Credentials, `harness-recipes.md` §Hermes
-> Agent.
+> Agent, [future/0256](0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md)
+> (the direction since 2026-10-13),
+> [future/0257](0257-a-sandboxed-harness-has-no-typed-tool-that-can-use-a-brokered-credential.md)
+> (typed tools).
 
 ## What the demo showed
 
@@ -56,3 +59,24 @@ under an operator identity in `/harness/.gitconfig`; the push and the PR
 (panoptest#9) were done from the host after review
 (`docs/prds/gortyn/results/hermes-daily.md` §S3). A sandbox that opens its
 own PRs would need this item.
+
+## 2026-10-13: the direction is a daemon-side attach point, not in-guest delivery
+
+The operator's direction: a tool credential never reaches the guest.
+[future/0256](0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md)
+records the answer: one daemon-side attach point, reached by a credentialed
+reverse-proxy door and (a normative change, still to be ruled) by selective
+TLS termination on the egress channel.
+[future/0257](0257-a-sandboxed-harness-has-no-typed-tool-that-can-use-a-brokered-credential.md)
+records the typed-tool surface on top of it.
+
+"The shape of an answer" above, a second scoped exception that delivers the
+key into the guest by `CredentialEnv`, is superseded as the direction. Its
+text stays as the record of what was first proposed. Its open questions carry
+over as follows:
+
+- **Env or file delivery** no longer arises, because the guest holds only a
+  placeholder.
+- **The grant-plane `api-token` question** becomes 0256's "ask" rule.
+- **Per-repository scoping** becomes 0256's per-sandbox down-scoped upstream
+  credential.

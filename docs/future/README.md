@@ -540,9 +540,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0255: unfiled -->
 
-<!-- future/0256: unfiled -->
+**[0256](./0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md)** An unmodified CLI in a sandbox cannot use a brokered credential — Open · design-input. Not blocking. A tool credential (a `gh` token, a cloud CLI key, a package-registry token) reaches a sandbox today only by an operator typing it into the guest (future/0145), where it sits in plaintext in the harness folder. The operator's direction of 2026-10-13: the guest holds no tool credential at all, and the daemon attaches it on the way out. Door 2 below is a normative change to the egress invariant and does not start without a plan and a ruling.
 
-<!-- future/0257: unfiled -->
+**[0257](./0257-a-sandboxed-harness-has-no-typed-tool-that-can-use-a-brokered-credential.md)** A sandboxed harness has no typed tool that can use a brokered credential — Open · design-input. Not blocking. future/0256's doors broker a credential for an HTTP request a CLI already makes, and can police only its method and path. A tool whose policy needs more has no surface: a typed operation ("open a pull request in this repository"), a structured result, or several upstream calls approved as one step. The operator's plan of 2026-10-13: tools as WebAssembly components, hosted in a sandbox, exposed to the harness over MCP.
 
 <!-- future/0258: unfiled -->
 
