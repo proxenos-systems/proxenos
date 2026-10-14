@@ -19,6 +19,7 @@
   import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
+  import PrefsFault from "../PrefsFault.svelte";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import FleetRelays, { type RelayReload } from "./FleetRelays.svelte";
   import {
@@ -39,7 +40,6 @@
     prefsGet,
     prefsSetLabel,
     prefsSetShowUuids,
-    prefsStartFresh,
     type AppPrefsView,
     type CeremonyPreview,
     type CeremonyRelayInput,
@@ -74,21 +74,15 @@
     return w.suffix ? `${w.words} · ${w.suffix}` : w.words;
   }
 
-  async function setShowUuids(next: boolean) {
+  /** The box follows the SAVED state, not the click: on a failed write it
+   * snaps back, so it never disagrees with the rows (#632 F6). */
+  async function setShowUuids(next: boolean, box: HTMLInputElement) {
     try {
       prefs = await prefsSetShowUuids(next);
       prefsError = null;
     } catch (e) {
       prefsError = describeError(e);
-    }
-  }
-
-  async function startFresh() {
-    try {
-      prefs = await prefsStartFresh();
-      prefsError = null;
-    } catch (e) {
-      prefsError = describeError(e);
+      box.checked = showUuids;
     }
   }
 
@@ -476,16 +470,22 @@
         type="checkbox"
         checked={showUuids}
         disabled={prefs === null || prefs.unreadable !== null}
-        onchange={(e) => setShowUuids(e.currentTarget.checked)}
+        onchange={(e) => setShowUuids(e.currentTarget.checked, e.currentTarget)}
       />
       Show UUIDs
     </label>
-    <span class="prefs-line" title={prefs?.unreadable ?? prefsError ?? ""}>
-      {#if prefs?.unreadable}
-        The app's preferences can't be read, so labels and this choice aren't saved.
-        <button class="btn small" onclick={() => startFresh()}>Start fresh</button>
-      {:else if prefsError}
+    <span class="prefs-line" title={prefsError ?? ""}>
+      {#if prefsError && !prefs?.unreadable}
         {prefsError}
+      {:else}
+        <PrefsFault
+          unreadable={prefs?.unreadable ?? null}
+          message="The app's preferences can't be read, so labels and this choice aren't saved."
+          onfresh={(p) => {
+            prefs = p;
+            prefsError = null;
+          }}
+        />
       {/if}
     </span>
   </div>
@@ -532,7 +532,7 @@
                 <span class="seat-label">{labelOf(p.device_uuid)}</span>
               {/if}
               <button
-                class="link"
+                class="link id-link"
                 aria-label={labelOf(p.device_uuid) ? "Edit display label" : "Add display label"}
                 onclick={() => openLabel(p.device_uuid, p.words ? wordsText(p.words) : p.device_uuid)}
               >
@@ -916,16 +916,8 @@
     text-overflow: ellipsis;
   }
 
-  .link {
-    padding: 0;
+  .id-link {
     margin-left: 6px;
-    border: none;
-    background: none;
-    color: var(--brand-text);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-    text-decoration: underline;
   }
 
   .label-field {

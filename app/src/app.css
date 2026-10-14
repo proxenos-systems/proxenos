@@ -243,6 +243,18 @@ table.data th {
   }
 }
 
+/* A text-style button (a link-looking action inside a row or a line). */
+.link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--brand-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 /* Status badges: the class name carries the append-only wire
    discriminant; unknown discriminants fall back to the neutral base
    (forward-compatible by construction). */

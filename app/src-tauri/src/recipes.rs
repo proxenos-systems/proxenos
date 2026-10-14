@@ -772,6 +772,33 @@ fn harness_target(
     Ok(Some(harness_home::home_path(&collection, name)))
 }
 
+/// The home this name's conventional path already holds on disk, whatever
+/// today's launch checks say (#632 F5): the remove sheet names a kept home
+/// even when the name now collides or the collection cannot be listed. A
+/// name the rule refuses has no conventional path. A read; creates nothing.
+///
+/// Only a home that is THIS name's: a folder spelled exactly `name` in the
+/// collection (a case-insensitive volume would otherwise answer for a twin's
+/// folder, pre-check) whose `harness` is a real directory, never a link or a
+/// file (`ensure_home` would refuse those). When the collection cannot be
+/// listed, the exact path's own probe stands in for the spelling check.
+fn kept_home(name: &str, root: Option<PathBuf>) -> Option<String> {
+    if harness_home::name_refusal(name).is_some() {
+        return None;
+    }
+    let collection = harness_home::collection(root).ok()?;
+    if let Ok(listed) = harness_home::listing(&collection)
+        && !listed.homes.iter().any(|h| h == name)
+    {
+        return None;
+    }
+    let path = harness_home::home_path(&collection, name);
+    std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(std::fs::Metadata::is_dir)
+        .map(|_| path.display().to_string())
+}
+
 /// The launch dialog's plan (see [`LaunchPlanView`]). A read: it lists the
 /// registered names and the collection, and creates nothing.
 #[tauri::command]
@@ -800,6 +827,7 @@ pub async fn recipe_launch_plan(
         Ok(crate::prefs::Loaded::Ok(p)) => p.workspaces.get(&recipe.name).cloned(),
         _ => None,
     };
+    let kept_home = kept_home(&recipe.name, account_root(&app));
     let (remembered_workspace, remembered_missing) = match remembered {
         Some(path) if std::path::Path::new(&path).is_dir() => (Some(path), false),
         Some(_) => (None, true),
@@ -809,6 +837,7 @@ pub async fn recipe_launch_plan(
         roles,
         harness_home,
         harness_refusal,
+        kept_home,
         remembered_workspace,
         remembered_missing,
     })
@@ -822,7 +851,11 @@ pub async fn recipe_launch_plan(
 /// is NEVER taken from the frontend: where the harness role binds, the core
 /// re-derives the plan, refuses an unsafe or colliding name, creates the
 /// home (each missing level private, nothing existing changed) and binds
-/// it. A refusal creates nothing and submits nothing.
+/// it. A refusal by these app-core checks creates nothing and submits
+/// nothing. The home is created BEFORE the daemon sees the launch, so a
+/// refusal by the daemon itself leaves the home in place: kept like any
+/// other (the remove sheet names it) and reused by the next launch of that
+/// name. Nothing here ever deletes one (#632 F3).
 #[tauri::command]
 pub async fn recipe_launch_submit(
     app: tauri::AppHandle,
@@ -2958,5 +2991,38 @@ mod tests {
         assert_eq!(read.row_membership, m);
         let clicked = toggled(&rows[..3], false, "node").unwrap();
         assert_eq!(clicked.row_membership.len(), clicked.destinations.len());
+    }
+
+    /// #632 F5: the remove sheet's kept home is read from disk, independent
+    /// of today's launch refusal — a collision still names the folder.
+    #[cfg(unix)]
+    #[test]
+    fn the_kept_home_is_reported_whatever_the_launch_check_says() {
+        let home = tempfile::tempdir().unwrap();
+        let root = || Some(home.path().to_path_buf());
+        assert_eq!(kept_home("pi", root()), None, "never launched");
+        let path = home.path().join(".proxenos/recipes/pi/harness");
+        std::fs::create_dir_all(&path).unwrap();
+        assert_eq!(kept_home("pi", root()), Some(path.display().to_string()));
+        let bind = plan_roles("macos", &recipe_with("native", &["workspace", "harness"]));
+        let twin = ["PI".to_string()];
+        assert!(
+            harness_target(&bind, "pi", root(), &twin).is_err(),
+            "the launch refuses"
+        );
+        assert!(
+            kept_home("pi", root()).is_some(),
+            "the sheet still names it"
+        );
+        assert_eq!(kept_home("has space", root()), None, "no conventional path");
+        // A twin's folder is not this name's, even where the volume folds.
+        assert_eq!(kept_home("PI", root()), None, "only the exact spelling");
+        // A link where `harness` belongs is not a kept home.
+        let other = home.path().join("elsewhere");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::create_dir_all(home.path().join(".proxenos/recipes/ln")).unwrap();
+        std::os::unix::fs::symlink(&other, home.path().join(".proxenos/recipes/ln/harness"))
+            .unwrap();
+        assert_eq!(kept_home("ln", root()), None, "a link is not a home");
     }
 }

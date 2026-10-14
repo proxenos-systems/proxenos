@@ -155,6 +155,20 @@ pub async fn prefs_get(
     Ok(view(load(&dir)))
 }
 
+/// The one write path: resolve the folder, take the lock, apply `change` to
+/// readable preferences, and return the new view.
+async fn apply(
+    app: &tauri::AppHandle,
+    state: &tauri::State<'_, PrefsState>,
+    change: impl FnOnce(&mut Prefs),
+) -> Result<AppPrefsView, AppError> {
+    let dir = dir_of(app)?;
+    let _held = state.0.lock().await;
+    update(&dir, change)
+        .map(|p| view(Loaded::Ok(p)))
+        .map_err(io)
+}
+
 /// Set (non-empty after trimming) or clear one seat's display label.
 #[tauri::command]
 pub async fn prefs_set_label(
@@ -163,12 +177,10 @@ pub async fn prefs_set_label(
     device_uuid: String,
     label: Option<String>,
 ) -> Result<AppPrefsView, AppError> {
-    let dir = dir_of(&app)?;
-    let _held = state.0.lock().await;
     let label = label
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty());
-    update(&dir, |p| match label {
+    apply(&app, &state, |p| match label {
         Some(l) => {
             p.labels.insert(device_uuid, l);
         }
@@ -176,8 +188,7 @@ pub async fn prefs_set_label(
             p.labels.remove(&device_uuid);
         }
     })
-    .map(|p| view(Loaded::Ok(p)))
-    .map_err(io)
+    .await
 }
 
 #[tauri::command]
@@ -186,11 +197,7 @@ pub async fn prefs_set_show_uuids(
     state: tauri::State<'_, PrefsState>,
     show: bool,
 ) -> Result<AppPrefsView, AppError> {
-    let dir = dir_of(&app)?;
-    let _held = state.0.lock().await;
-    update(&dir, |p| p.show_uuids = show)
-        .map(|p| view(Loaded::Ok(p)))
-        .map_err(io)
+    apply(&app, &state, |p| p.show_uuids = show).await
 }
 
 /// Remember (or forget) the workspace folder for a recipe NAME.
@@ -201,9 +208,7 @@ pub async fn prefs_set_workspace(
     recipe_name: String,
     path: Option<String>,
 ) -> Result<AppPrefsView, AppError> {
-    let dir = dir_of(&app)?;
-    let _held = state.0.lock().await;
-    update(&dir, |p| match path {
+    apply(&app, &state, |p| match path {
         Some(path) => {
             p.workspaces.insert(recipe_name, path);
         }
@@ -211,8 +216,7 @@ pub async fn prefs_set_workspace(
             p.workspaces.remove(&recipe_name);
         }
     })
-    .map(|p| view(Loaded::Ok(p)))
-    .map_err(io)
+    .await
 }
 
 /// The operator's Start fresh: move the unreadable file aside and begin again.

@@ -1143,17 +1143,6 @@
     overflow-wrap: anywhere;
   }
 
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--brand-text);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-    text-decoration: underline;
-  }
-
   .binding-card {
     border: 1px solid var(--border);
     border-radius: 6px;

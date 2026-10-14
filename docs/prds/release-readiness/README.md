@@ -1386,9 +1386,12 @@ with a per-item line here: what shipped, the deviation, and the pinning test
 - **0213, the records half (T4 panes, 2026-10-13):** a Signing keys table at
   the top of Grants pivots decoded ssh-signing bindings by fingerprint,
   keeping each record whole, with "Would it ask here?" in the matrix words;
-  no new read. The keys-no-record-covers half stays open. Deviation: no
-  gate-wired JS test; the proof is a hand-run `node --test` (4/4) that fails
-  1/4 with the per-record fingerprint dedupe spliced out.
+  no new read. The keys-no-record-covers half stays open. Pinned by
+  `app/tests/signingKeys.test.mjs` (`node --test`, run by `scripts/gate.sh
+  app`; 4/4), which fails 1/4 ("a key named twice by one record lists that
+  record once") with the per-record fingerprint dedupe spliced out.
+  Deviation: CI's `app` job does not run it yet (it calls `bun run check`
+  and `bun run build`, not the gate).
 - **0236 (T4 panes, 2026-10-13):** ruled (c): each egress row carries its
   exact catalog membership from the app core (`EgressGroupView.hosts`, never
   presence counts; a wildcard is always outside; an unparseable row is

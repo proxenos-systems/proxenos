@@ -13,6 +13,7 @@
   const uid = $props.id();
   import CopyButton from "../CopyButton.svelte";
   import Info from "../Info.svelte";
+  import PrefsFault from "../PrefsFault.svelte";
   import Icon from "../icons/Icon.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
@@ -30,7 +31,6 @@
     hostOs,
     prefsGet,
     prefsSetWorkspace,
-    prefsStartFresh,
     recipeCpuLadder,
     recipeLaunchMemoryCheck,
     recipeLaunchPlan,
@@ -160,6 +160,10 @@
   let plan: LaunchPlanView | null = $state(null);
   /** The one picker's folder: the workspace. */
   let workspacePath: string | null = $state(null);
+  /** The operator pressed Clear in this dialog: only that forgets the
+   * remembered folder (a remembered folder that is merely missing today is
+   * kept, #632 F1 + pre-check). */
+  let workspaceCleared = $state(false);
   /** Why the app-local preferences could not be read, if they could not
    * (the folder is then not remembered until Start fresh). */
   let prefsUnreadable: string | null = $state(null);
@@ -462,7 +466,7 @@
     removeEl?.showModal();
     recipeLaunchPlan(r.id)
       .then((p) => {
-        if (removing?.id === r.id) removeHome = p.harness_home;
+        if (removing?.id === r.id) removeHome = p.kept_home;
       })
       .catch(() => {});
   }
@@ -474,13 +478,18 @@
     error = null;
     try {
       await recipeRemove(r.id);
-      await load();
+      const reread = await load();
       // Retention per the data inventory: removal through the app forgets
-      // the remembered workspace. The harness home itself is kept. After the
+      // the remembered workspace. The memory is keyed by NAME (ids change on
+      // every save, 0142), so it is forgotten only when no recipe of that
+      // name remains — a disabled twin keeps it (#632 F2). An unconfirmed
+      // re-read keeps it too. The harness home itself is kept. After the
       // re-read, whose `error = null` would otherwise wipe this line.
-      await prefsSetWorkspace(r.name, null).catch((e) => {
-        error = `the remembered workspace was not cleared: ${describeError(e)}`;
-      });
+      if (reread && !recipes.some((x) => x.name === r.name)) {
+        await prefsSetWorkspace(r.name, null).catch((e) => {
+          error = `the remembered workspace was not cleared: ${describeError(e)}`;
+        });
+      }
     } catch (e) {
       error = describeError(e);
     }
@@ -490,6 +499,7 @@
     launching = r;
     plan = null;
     workspacePath = null;
+    workspaceCleared = false;
     prefsUnreadable = null;
     dialogError = null;
     const seq = ++planSeq;
@@ -515,14 +525,6 @@
   async function pickWorkspace() {
     const picked = await pickFolder({ directory: true, multiple: false });
     if (typeof picked === "string") workspacePath = picked;
-  }
-
-  async function startFresh() {
-    try {
-      prefsUnreadable = (await prefsStartFresh()).unreadable;
-    } catch (e) {
-      prefsUnreadable = describeError(e);
-    }
   }
 
   // `$derived.by`: closures see the declared `LaunchPlanView | null`.
@@ -627,11 +629,15 @@
       trackLaunch(jobId, launching.id, launching.name);
       if (thenAttach) attachAfter.add(jobId);
       const name = launching.name;
-      const remembered = ws && workspacePath ? workspacePath : null;
+      const chosen = workspacePath;
+      const cleared = workspaceCleared;
       launchEl?.close();
       launching = null;
-      if (remembered) {
-        void prefsSetWorkspace(name, remembered).catch((e) => {
+      // Remember the folder this launch used; forget it only after an
+      // explicit Clear (a cleared folder is never re-proposed, #632 F1),
+      // never because a remembered folder is missing today.
+      if (ws && (chosen !== null || cleared)) {
+        void prefsSetWorkspace(name, chosen).catch((e) => {
           error = `the workspace folder was not remembered: ${describeError(e)}`;
         });
       }
@@ -1163,7 +1169,10 @@
           <button
             class="btn small"
             disabled={!workspacePath}
-            onclick={() => (workspacePath = null)}
+            onclick={() => {
+              workspacePath = null;
+              workspaceCleared = true;
+            }}
           >
             Clear
           </button>
@@ -1182,10 +1191,11 @@
         : ""}
     </p>
     <p class="warn-line prefs-line">
-      {#if prefsUnreadable}
-        <span title={prefsUnreadable}>The app's preferences can't be read, so this folder won't be remembered.</span>
-        <button class="btn small" onclick={() => startFresh()}>Start fresh</button>
-      {/if}
+      <PrefsFault
+        unreadable={prefsUnreadable}
+        message="The app's preferences can't be read, so this folder won't be remembered."
+        onfresh={(p) => (prefsUnreadable = p.unreadable)}
+      />
     </p>
     {#if dialogError}
       <p class="error">{dialogError}</p>

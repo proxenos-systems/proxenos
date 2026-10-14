@@ -663,6 +663,10 @@ pub struct LaunchPlanView {
     /// The plain line naming why no home can be supplied (a refused name, a
     /// case collision, an unusable folder); Launch is disabled while set.
     pub harness_refusal: Option<String>,
+    /// The harness home this recipe NAME already holds on disk, independent
+    /// of `harness_refusal` (the remove sheet's "kept" path); `None` when
+    /// there is none or the name has no conventional path.
+    pub kept_home: Option<String>,
     /// The workspace folder remembered for this recipe name, only while it
     /// is still a folder on this seat.
     pub remembered_workspace: Option<String>,

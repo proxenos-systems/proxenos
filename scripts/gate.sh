@@ -204,6 +204,15 @@ app_desktop_gates() {
   fi
   run "app (frontend check)" bash -c 'cd app && bun run check'
   run "app (frontend build)" bash -c 'cd app && bun run build'
+  # The app's pure-TS pins (app/tests/*.test.mjs, PR #632 F10): plain
+  # `node:test` over TypeScript, which needs type stripping on by default
+  # (Node 22.18+ on the 22 line, 23.6+ after; per the Node release notes, not
+  # measured here). CI's app job does not run this step yet.
+  if node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit((a===22&&b>=18)||(a===23&&b>=6)||a>23?0:1)' 2>/dev/null; then
+    run "app (frontend unit)" node --test app/tests/
+  else
+    echo "SKIP  app (frontend unit): needs Node 22.18+ or 23.6+ on PATH for node --test over TypeScript (CI's app job does not run it; run the gate where such a Node is installed)"
+  fi
 }
 
 if [ "$tier" = app ]; then

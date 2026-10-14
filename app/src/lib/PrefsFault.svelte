@@ -1,0 +1,62 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Copyright 2026 Proxenos Systems PBC
+
+     The unreadable-preferences line (operator ruling 2026-10-13): while the
+     app-local preferences file cannot be read, nothing is written; Start
+     fresh moves the file aside (never deletes it) and begins a new one. One
+     component for every pane that reads preferences, so the wording and the
+     error handling cannot drift: a failed Start fresh shows its error here,
+     and a successful one clears it and hands the new preferences back.
+     Inline and always mounted by its caller's reserved line (no-CLS). -->
+<script lang="ts">
+  import { describeError, prefsStartFresh, type AppPrefsView } from "./ipc";
+
+  let {
+    unreadable,
+    message,
+    onfresh,
+  }: {
+    unreadable: string | null;
+    message: string;
+    onfresh: (prefs: AppPrefsView) => void;
+  } = $props();
+
+  let freshError: string | null = $state(null);
+
+  async function startFresh() {
+    try {
+      const next = await prefsStartFresh();
+      freshError = null;
+      onfresh(next);
+    } catch (e) {
+      freshError = describeError(e);
+    }
+  }
+</script>
+
+<span class="prefs-fault" title={freshError ?? unreadable ?? ""}>
+  {#if freshError}
+    {freshError}
+  {:else if unreadable}
+    {message}
+    <button class="btn small" onclick={() => startFresh()}>Start fresh</button>
+  {/if}
+</span>
+
+<style>
+  .prefs-fault {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--warn);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .btn.small {
+    padding: 2px 10px;
+    font-size: 12px;
+  }
+</style>

@@ -23,6 +23,12 @@ harness_home: string | null,
  */
 harness_refusal: string | null, 
 /**
+ * The harness home this recipe NAME already holds on disk, independent
+ * of `harness_refusal` (the remove sheet's "kept" path); `None` when
+ * there is none or the name has no conventional path.
+ */
+kept_home: string | null, 
+/**
  * The workspace folder remembered for this recipe name, only while it
  * is still a folder on this seat.
  */
