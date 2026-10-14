@@ -86,6 +86,11 @@ updates:
   # - the seccomp-probe fixture: the linux job builds it and runs the probe
   #   tests with PROXENOS_REQUIRE_SECCOMP_PROBE set, so a bump that breaks
   #   the build fails the PR instead of turning those tests into skips.
+  # - "/macos/proxenos-factor-ffi" (gortyn/phase-7, decision 18): the macos
+  #   job runs its own fmt/clippy/test step and then links it into the
+  #   approval helper on every PR, so a bad bump shows up red. It holds the
+  #   phase's only `unsafe` and its X.509 parsing, so security PRs stay ON
+  #   (unlike /ios/mesh-cert-ffi, which CI only resolves).
   # Every tracked Cargo.lock's directory goes in exactly one of the two cargo
   # entries: scripts/check-lockfiles.sh fails one that is in neither or both.
   - package-ecosystem: "cargo"
@@ -93,6 +98,7 @@ updates:
       - "/ee"
       - "/crates/proxenos-ssh-agent-broker/fuzz"
       - "/crates/proxenos-sandbox/tests/fixtures/seccomp-probe"
+      - "/macos/proxenos-factor-ffi"
     schedule:
       interval: "daily"
     open-pull-requests-limit: 0
