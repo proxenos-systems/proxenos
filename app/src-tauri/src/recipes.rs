@@ -24,7 +24,7 @@
 
 use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
-use crate::harness_home::{self, Realization};
+use crate::harness_home;
 use crate::types::{
     AllowedDestinationView, AppError, CredentialHandleRefView, EgressGroupPresenceView,
     EgressGroupToggleView, EgressGroupView, EndpointConfigView, EnvVarView, LaunchMountArg,
@@ -41,9 +41,10 @@ use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_recipes::codec::{mount_role_to_proto, proto_to_recipe, recipe_to_proto};
 use proxenos_recipes::types::{
-    EndpointConfig, HarnessRecipe, RecipeEnvEntry, RecipeMount, api_flavor_from_str,
+    EndpointConfig, HarnessRecipe, MountRole, RecipeEnvEntry, RecipeMount, api_flavor_from_str,
     api_flavor_str, lifetime_from_str, lifetime_str, mount_role_from_str, mount_role_str,
 };
+use proxenos_recipes::{MountRealization, launch_realization};
 use proxenos_sandbox::{ResourceLimits, SandboxKindRequest};
 use proxenos_types::{CredentialId, RecipeId};
 use std::path::PathBuf;
@@ -711,8 +712,20 @@ fn account_root(app: &tauri::AppHandle) -> Option<PathBuf> {
 }
 
 /// The declared roles, first mount per role, each with its realization on
-/// this host (the kernel mirror in `harness_home::realization`).
+/// this host — from `proxenos_recipes::launch_realization`, the ONE
+/// definition the kernel's launch also uses (PR #632 F7), so the dialog can
+/// never promise a different realization from the one the daemon applies.
+/// Decided by the REQUESTED kind and the platform, never a backend name.
 fn plan_roles(os: &str, recipe: &RecipeView) -> Vec<LaunchRoleView> {
+    let (linux, windows) = (os == "linux", os == "windows");
+    // `recipe_view` writes only these strings, plus a placeholder for a kind
+    // this build does not know: realized like `Native` (binds), so the app
+    // supplies a home and the daemon has the final word.
+    let kind = match recipe.kind_requested.as_str() {
+        "native_vm" => SandboxKindRequest::NativeVm,
+        "wasm" => SandboxKindRequest::Wasm,
+        _ => SandboxKindRequest::Native,
+    };
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for m in &recipe.mount_spec {
@@ -720,12 +733,15 @@ fn plan_roles(os: &str, recipe: &RecipeView) -> Vec<LaunchRoleView> {
             continue;
         }
         seen.push(m.role.clone());
-        let harness = m.role == "harness";
-        let (required, temporary) =
-            match harness_home::realization(os, &recipe.kind_requested, &m.role) {
-                Realization::Bind => (true, false),
-                Realization::Temporary { .. } => (false, true),
-            };
+        let Ok(role) = mount_role_from_str(&m.role) else {
+            continue;
+        };
+        let harness = role == MountRole::Harness;
+        // Asked as if no path were supplied: a role that still binds then
+        // needs a folder (required); one that does not is guest scratch.
+        let binds =
+            launch_realization(linux, windows, kind, role, false) == MountRealization::HostBind;
+        let (required, temporary) = (binds, !binds);
         out.push(LaunchRoleView {
             role: m.role.clone(),
             guest_path: m.guest_path.clone(),
@@ -3024,5 +3040,38 @@ mod tests {
         std::os::unix::fs::symlink(&other, home.path().join(".proxenos/recipes/ln/harness"))
             .unwrap();
         assert_eq!(kept_home("ln", root()), None, "a link is not a home");
+    }
+
+    /// PR #632 F7 (operator ruling): the dialog's plan is the kernel's
+    /// realization, cell for cell — every platform the app runs on, every
+    /// requested kind, both roles. The app no longer keeps a mirror; this
+    /// pins that its string-to-enum mapping (platform, kind, role) feeds the
+    /// SHARED `launch_realization` and reads it the same way the kernel does.
+    #[test]
+    fn the_plan_is_the_shared_realization_for_every_cell() {
+        let kinds = [
+            ("native", SandboxKindRequest::Native),
+            ("native_vm", SandboxKindRequest::NativeVm),
+            ("wasm", SandboxKindRequest::Wasm),
+        ];
+        for os in ["linux", "windows", "macos"] {
+            let (linux, windows) = (os == "linux", os == "windows");
+            for (name, kind) in kinds {
+                let roles = plan_roles(os, &recipe_with(name, &["workspace", "harness"]));
+                for (view, role) in roles.iter().zip([MountRole::Workspace, MountRole::Harness]) {
+                    let binds = launch_realization(linux, windows, kind, role, false)
+                        == MountRealization::HostBind;
+                    let cell = format!("{os} {name} {:?}", role);
+                    assert_eq!(view.temporary, !binds, "{cell}");
+                    if role == MountRole::Harness {
+                        assert_eq!(view.app_supplied, binds, "{cell}");
+                        assert!(!view.pickable && !view.required, "{cell}");
+                    } else {
+                        assert_eq!(view.required, binds, "{cell}");
+                        assert!(view.pickable && !view.app_supplied, "{cell}");
+                    }
+                }
+            }
+        }
     }
 }

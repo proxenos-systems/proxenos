@@ -68,11 +68,11 @@ use proxenos_credentials::CredentialError;
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{
     HarnessRecipe, LaunchParams, MountRealization, MountRole, RecipeError, RecipeRegistry,
-    resolve_launch,
+    launch_realization, resolve_launch,
 };
 use proxenos_sandbox::{
     EnvEntry, EnvValue, ExecCommand, ExecutionReport, Mount, Sandbox, SandboxError,
-    SandboxKindRequest, SandboxRegistry, codec as sandbox_codec,
+    SandboxRegistry, codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
 use std::path::PathBuf;
@@ -94,66 +94,6 @@ const SETUP_STDERR_TAIL_BYTES: usize = 1024;
 /// AVF takes ~5-7s). Bounded so a sandbox destroyed mid-boot cannot wedge
 /// the launch.
 const SETUP_READY_WAIT: Duration = Duration::from_secs(30);
-
-/// The per-ROLE mount realization (byzantion/9.5 — ADR 0026 decision 6 as
-/// amended in the same milestone, the phase-9 PRD ledger 6).
-///
-/// Split out of [`recipe_launch`] and parametrized on the platform rather
-/// than reading `cfg!` inline, so every arm — the Linux ones included —
-/// unit-tests on every CI lane. That is the same reason the realization
-/// is computed HERE and passed into the pure `resolve_launch`: the
-/// knowledge of platform × tier lives in the kernel, `proxenos-recipes`
-/// stays cfg-free.
-///
-/// The read-only-root VM tiers — Linux `NativeVm` (Firecracker) and Windows
-/// `NativeVm` (HCS) — are the only cells that are not uniformly `HostBind`;
-/// they split by role. Every OTHER platform × tier binds throughout: macOS
-/// AVF realizes `Bind` as virtio-fs, youki as an OCI bind mount, both of
-/// which carry symlinks AND give the harness a writable home.
-///
-/// - **Workspace** binds the supplied host path — a 9p share (Firecracker,
-///   byzantion/9.3) or a vp9fs share (Windows HCS, byzantion/9.7) — and
-///   falls back to guest tmpfs scratch when none is supplied, which is the
-///   byzantion/8.3 zero-config launch preserved.
-/// - **Harness** is ALWAYS guest tmpfs scratch on these two tiers, and a
-///   supplied harness path is refused by the pure layer, never dropped. The
-///   original reason on Firecracker was the `p9` plane's symlink refusal
-///   (`TSYMLINK` → `EACCES`; npm and bun both symlink `node_modules/.bin`).
-///   ADR 0027 since lets the plane create contained symlinks behind a
-///   default-off knob, so that obstacle is gone, but a harness `HOME` over 9p
-///   or vp9fs has never been MEASURED (install, cache IO, config updates,
-///   login continuity); `future/0141` §Deferred NativeVm measurement keeps
-///   the scratch realization until that measurement says otherwise. On
-///   Windows HCS the VHDX root is read-only, so the harness needs this
-///   zero-config writable `HOME` either way.
-///
-/// On every tier that binds the harness, an omitted harness path realizes
-/// as the recipe's managed harness folder (release-readiness `future/0141`
-/// B-lite, ADR 0026 decision 6 as amended 2026-10-13) — see
-/// [`managed_harness`]. The realization itself is unchanged: `HostBind`.
-fn launch_realization(
-    linux: bool,
-    windows: bool,
-    kind: SandboxKindRequest,
-    role: MountRole,
-    path_supplied: bool,
-) -> MountRealization {
-    // The read-only-root VM tiers whose harness role needs a writable guest
-    // tmpfs: Linux Firecracker and Windows HCS. Everything else binds
-    // throughout (its share vehicle carries symlinks and the harness has a
-    // writable home).
-    if kind != SandboxKindRequest::NativeVm || !(linux || windows) {
-        return MountRealization::HostBind;
-    }
-    match role {
-        MountRole::Harness => MountRealization::GuestTmpfs,
-        // Workspace, and any role added later: share when asked to, scratch
-        // otherwise. A future role that turns out to need symlinks joins
-        // Harness above rather than silently breaking on the share.
-        _ if path_supplied => MountRealization::HostBind,
-        _ => MountRealization::GuestTmpfs,
-    }
-}
 
 /// Poll interval while waiting out [`SETUP_READY_WAIT`].
 const SETUP_READY_POLL: Duration = Duration::from_millis(200);
@@ -927,71 +867,4 @@ fn stderr_tail(report: &ExecutionReport) -> String {
     let bytes = report.stderr.as_deref().unwrap_or_default();
     let start = bytes.len().saturating_sub(SETUP_STDERR_TAIL_BYTES);
     String::from_utf8_lossy(&bytes[start..]).into_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// byzantion/9.5 (+ the Windows arm, byzantion/9.10): the per-role
-    /// realization matrix. Table-driven over the `linux`/`windows`
-    /// parameters rather than `cfg!`, so every platform's rows are covered
-    /// on every lane — the point of taking the platform as arguments.
-    #[test]
-    fn launch_realization_is_per_role() {
-        use MountRealization::{GuestTmpfs, HostBind};
-        use MountRole::{Harness, Workspace};
-        use SandboxKindRequest::{Native, NativeVm, Wasm};
-
-        // (linux, windows, kind, role, path_supplied) → realization
-        let cases = [
-            // --- the Firecracker tier: a split cell (byzantion/9.5) ------
-            // Workspace shares when asked to (a 9p share, byzantion/9.3)...
-            (true, false, NativeVm, Workspace, true, HostBind),
-            // ...and is the preserved 8.3 scratch launch when not.
-            (true, false, NativeVm, Workspace, false, GuestTmpfs),
-            // Harness is scratch EITHER WAY: npm and bun both symlink
-            // node_modules/.bin, which the 9p plane refuses, so a shared
-            // /harness would be a HOME nothing can install into. A supplied
-            // path is then refused by the pure layer, never dropped.
-            (true, false, NativeVm, Harness, false, GuestTmpfs),
-            (true, false, NativeVm, Harness, true, GuestTmpfs),
-            // --- the Windows HCS tier: the second split cell (9.10) ------
-            // vp9fs carries symlinks, so /workspace shares; the RO VHDX root
-            // has no writable home, so /harness is zero-config guest tmpfs.
-            (false, true, NativeVm, Workspace, true, HostBind),
-            (false, true, NativeVm, Workspace, false, GuestTmpfs),
-            (false, true, NativeVm, Harness, false, GuestTmpfs),
-            (false, true, NativeVm, Harness, true, GuestTmpfs),
-            // --- every other cell binds throughout ----------------------
-            // The container tier always had host binds; an omitted harness
-            // path there becomes the managed harness folder (0141 B-lite).
-            (true, false, Native, Workspace, true, HostBind),
-            (true, false, Native, Harness, false, HostBind),
-            // Windows `Native` runs on the same HCS backend as `NativeVm` but
-            // takes the bind branch: only the requested kind decides, never
-            // the backend's name (0141 §Drift).
-            (false, true, Native, Workspace, true, HostBind),
-            (false, true, Native, Workspace, false, HostBind),
-            (false, true, Native, Harness, true, HostBind),
-            (false, true, Native, Harness, false, HostBind),
-            (true, false, Wasm, Workspace, false, HostBind),
-            // macOS AVF is a non-Linux VM floor whose share vehicle carries
-            // symlinks (virtio-fs) AND whose harness is a host bind, so it
-            // does NOT enter the split (neither linux nor windows) — the
-            // deliberate asymmetry with Windows HCS above.
-            (false, false, NativeVm, Workspace, true, HostBind),
-            (false, false, NativeVm, Harness, true, HostBind),
-            (false, false, NativeVm, Harness, false, HostBind),
-            (false, false, Native, Workspace, false, HostBind),
-        ];
-
-        for (linux, windows, kind, role, supplied, want) in cases {
-            assert_eq!(
-                launch_realization(linux, windows, kind, role, supplied),
-                want,
-                "linux={linux} windows={windows} kind={kind:?} role={role:?} path_supplied={supplied}"
-            );
-        }
-    }
 }
