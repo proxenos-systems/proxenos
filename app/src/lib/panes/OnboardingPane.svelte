@@ -8,6 +8,7 @@
      No engine management anywhere (tenet 1): the only engine touch is
      the "Manage in oMLX" deep-link out. -->
 <script lang="ts">
+  import Icon from "../icons/Icon.svelte";
   import { connect, daemon } from "../daemon.svelte";
   import {
     backendsList,
@@ -214,7 +215,7 @@
       <h2>Connect to your node</h2>
       {#if daemon.status.connected}
         <p class="ok-line">
-          ✓ Connected to <span class="mono">proxd</span>
+          <span class="glyph-ok"><Icon name="done" label="done" /></span> Connected to <span class="mono">proxd</span>
           {#if daemon.status.daemon_version}
             <span class="muted">v{daemon.status.daemon_version}</span>
           {/if}
@@ -259,7 +260,7 @@
               <h3>{eng.label}</h3>
               {#if registered}
                 <p class="ok-line">
-                  ✓ {eng.label} is registered. {#if poolCount > 0}
+                  <span class="glyph-ok"><Icon name="done" label="done" /></span> {eng.label} is registered. {#if poolCount > 0}
                     <span class="muted"
                       >{poolCount} pool{poolCount === 1 ? "" : "s"} across your
                       backends.</span
@@ -280,7 +281,7 @@
                   </button>
                   {#if eng.key === "mlx" && omlxAppPresent}
                     <button class="btn" onclick={() => omlxOpen()}>
-                      Manage in oMLX ↗
+                      Manage in oMLX <Icon name="external" label="opens in another app" />
                     </button>
                   {/if}
                 </div>
@@ -293,7 +294,7 @@
               {:else if st.probe?.serving}
                 <div class="found">
                   <p class="ok-line">
-                    ✓ Found at <span class="mono">{st.probe.endpoint}</span>
+                    <span class="glyph-ok"><Icon name="done" label="done" /></span> Found at <span class="mono">{st.probe.endpoint}</span>
                     serving {st.probe.model_count} model{st.probe.model_count ===
                     1
                       ? ""
@@ -331,7 +332,7 @@
                   </button>
                   {#if eng.key === "mlx" && omlxAppPresent}
                     <button class="btn" onclick={() => omlxOpen()}>
-                      Open oMLX ↗
+                      Open oMLX <Icon name="external" label="opens in another app" />
                     </button>
                   {/if}
                 </div>
@@ -383,7 +384,7 @@
       {#if !daemon.status.connected}
         <p class="muted">Connect to the daemon first (step 2).</p>
       {:else if hostedRegistered}
-        <p class="ok-line">✓ A hosted provider is registered.</p>
+        <p class="ok-line"><span class="glyph-ok"><Icon name="done" label="done" /></span> A hosted provider is registered.</p>
       {:else if hostedSkipped}
         <p class="muted">Skipped — add one anytime from Credentials.</p>
         <button class="btn" onclick={() => (hostedSkipped = false)}>
@@ -538,6 +539,10 @@
 
   .ok-line {
     color: var(--fg);
+  }
+
+  .glyph-ok {
+    color: var(--ok);
   }
 
   .models {

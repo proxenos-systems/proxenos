@@ -8,6 +8,7 @@
      "Manage in oMLX" deep-link (engine-shaped intent links out; no
      engine management here, ever). -->
 <script lang="ts">
+  import Icon from "../icons/Icon.svelte";
   import { connect, daemon } from "../daemon.svelte";
   import {
     backendKindLabel,
@@ -288,7 +289,7 @@
           title="Engine management (models, quantization, pinning) lives in oMLX"
           onclick={() => omlxOpen()}
         >
-          Manage in oMLX ↗
+          Manage in oMLX <Icon name="external" label="opens in another app" />
         </button>
       {/if}
       <button class="btn" disabled={loading} onclick={() => load()}>

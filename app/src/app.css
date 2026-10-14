@@ -12,6 +12,9 @@
   --brand-text: #00719a;
   --brand-dim: #4a7c91;
   --on-brand: #ffffff;
+  /* The app logo (ruled D2: a plain filled circle #007BA7). Fixed in both
+     schemes: it is the mark, not a themed accent. */
+  --logo: #007ba7;
   --bg: #ffffff;
   --bg-sidebar: #f4f6f8;
   --fg: #1c2730;
