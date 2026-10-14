@@ -19,18 +19,20 @@
 //! OpenPGP, say).
 //!
 //! **Waiting on another client.** A client holding the card EXCLUSIVELY
-//! (scdaemon) fails our connect at once: `token_busy` (7.0, G3: measured).
-//! A client holding a PC/SC TRANSACTION on a shared card is another matter:
-//! pcsc-lite's `SCardBeginTransaction` waits for it with no timeout, so no
-//! transaction is opened before `ready` — the scan and readiness steps 5–6
-//! are plain commands, each re-selecting PIV, with one bounded retry where
-//! another client's applet switch can land between two of them. Whether a
-//! shared connect or a plain command ALSO waits behind such a transaction is
-//! NOT measured; if it does, readiness waits with it, inside proxd's
-//! deadline. Only SELECT + VERIFY + GENERAL AUTHENTICATE, after `ready`,
-//! run in one transaction, so no other client can land between the VERIFY
-//! and the signature it authorizes (#643's review, the operator's rulings
-//! 2026-10-14).
+//! (scdaemon) fails our connect at once: `token_busy` (7.0, G3). A client
+//! holding a PC/SC TRANSACTION on a shared card makes EVERY call wait until
+//! it ends — measured on odin's pcsc-lite, 2026-10-14 (`future/0259`): a
+//! fresh SHARED connect waited 10.0 s and a plain SELECT on an open
+//! connection 6.0 s, each exactly the holder's remaining hold, then
+//! succeeded, with no `SharingViolation`; `SCardBeginTransaction` waits the
+//! same way. So a card held in another client's transaction delays
+//! readiness until that transaction ends, inside proxd's deadline, before
+//! `ready`, nothing spent. The scan and readiness steps 5–6 are plain
+//! commands, each re-selecting PIV, with one bounded retry where another
+//! client's applet switch can land between two of them; only SELECT +
+//! VERIFY + GENERAL AUTHENTICATE, after `ready`, run in one transaction, so
+//! no other client can land between the VERIFY and the signature it
+//! authorizes (#643's review, the operator's rulings 2026-10-14).
 
 use std::ffi::{CStr, CString};
 

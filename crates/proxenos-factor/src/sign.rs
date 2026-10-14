@@ -123,9 +123,8 @@ fn ready<C: Cards>(
 
     // Steps 5 and 6 re-select PIV first (the card is shared: another client
     // may have selected another applet since the serial was read), as plain
-    // commands — NOT a transaction, whose begin waits without a timeout
-    // behind another client's (card.rs's module doc); a held token answers
-    // `token_busy` at once instead.
+    // commands with one bounded retry (card.rs's module doc: a transaction
+    // would wait behind another client's exactly as these commands do).
     key_and_pin(&mut card, &enrolled.public_key)?;
 
     desktop.prompt_in_reach()?;

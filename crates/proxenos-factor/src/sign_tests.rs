@@ -145,8 +145,8 @@ fn the_g1_vector_signs_end_to_end() {
     );
     // The prompt text is the sheet line; one VERIFY of the entered PIN.
     // Each phase re-selects PIV (the card is shared). Only SELECT + VERIFY +
-    // GA run in a transaction: before `ready` a transaction's begin would
-    // wait, with no timeout, behind another client's (#643's review).
+    // GA run in a transaction: nothing may land between the VERIFY and the
+    // signature it authorizes (#643's review).
     assert_eq!(desktop.asked.as_deref(), Some(SHEET));
     let sent = sent.borrow();
     assert_eq!(
