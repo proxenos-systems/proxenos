@@ -468,9 +468,11 @@ func classifyToken(_ error: Error) -> TokenOutcome {
             // without the block is unmeasured; it would read as blocked here.
             case -5: return .failed(.pinBlocked)
             // −3 "SmartCard returned error 6982": the touch window ended inside
-            // the call (G9 b, ~14.5 s after the PIN). Matched by code alone,
-            // never by the (localizable) text.
-            case -3: return .touchExpired
+            // the call (G9 b, ~14.5 s after the PIN). −3 is CryptoTokenKit's
+            // catch-all for any unexpected status word, so the arm also needs
+            // the status word itself (hex digits, which no localization
+            // changes); any other −3 is an answer, not a wait.
+            case -3 where e.localizedDescription.contains("6982"): return .touchExpired
             default: return .failed(.helperUnavailable)
             }
         default:
