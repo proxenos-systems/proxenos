@@ -231,6 +231,16 @@ table.data th {
   font-size: 12px;
 }
 
+/* Narrow windows (the D2b/resize proof at ~900 px): the widest tables
+   (recipes, pools, credentials) overran the pane by up to 32 px at the
+   14 px gutter. A tighter gutter fits them without a horizontal scroll. */
+@media (max-width: 1100px) {
+  table.data th,
+  table.data td {
+    padding-right: 8px;
+  }
+}
+
 /* Status badges: the class name carries the append-only wire
    discriminant; unknown discriminants fall back to the neutral base
    (forward-compatible by construction). */
