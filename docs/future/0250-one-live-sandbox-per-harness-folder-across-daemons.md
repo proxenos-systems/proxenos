@@ -2,13 +2,12 @@
 
 > **Status:** Open
 > **Kind:** deferred-refinement
-> **Blocking:** not blocking. Triggers:
-> - a second observed shared-folder race;
-> - a supported setup running two daemons on one OS account (e.g. selfhost plus
->   an app-managed daemon, or a dev daemon beside the dogfood one);
-> - a Linux restart survivor, or a closed-but-live row (`future/0118`,
->   `future/0249`), seen holding a folder a new launch took;
-> - multi-seat on one account.
+> **Blocking:** not blocking.
+> **Trigger:** a second observed shared-folder race; a supported setup running
+> two daemons on one OS account (e.g. selfhost plus an app-managed daemon, or a
+> dev daemon beside the dogfood one); a Linux restart survivor, or a
+> closed-but-live row (`future/0118`, `future/0249`), seen holding a folder a
+> new launch took; or multi-seat on one account.
 > **Owner:** founder
 > **Related:** `future/0141` (B-lite, which shipped), `future/0118`, `future/0249`,
 > [ADR 0026](../decisions/0026-writable-host-mounts-across-vm-tiers.md) (decision

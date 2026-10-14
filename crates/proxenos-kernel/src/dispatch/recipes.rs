@@ -633,5 +633,57 @@ mod tests {
         assert_eq!(code, error_codes::INTERNAL);
         assert!(msg.contains("exit"), "{msg}");
         assert!(msg.contains("npm ERR!"), "{msg}");
+
+        // The managed harness folder's refusals (0141 B-lite): client-correctable
+        // ones are bad_request; the host's own state is unavailable/internal.
+        use crate::harness_folder::HarnessFolderError as H;
+        use proxenos_recipes::harness_folder::{CollectionUnavailable, NameRefusal};
+        let folder = std::path::PathBuf::from("/h/.proxenos/recipes/pi/harness");
+        let holder = proxenos_types::SandboxId(Uuid::nil());
+        let folder_cases: Vec<(H, &str, &str)> = vec![
+            (
+                H::Name {
+                    name: "con".into(),
+                    reason: NameRefusal::DeviceName,
+                },
+                error_codes::BAD_REQUEST,
+                "explicit harness path",
+            ),
+            (
+                H::InUse {
+                    path: folder.clone(),
+                    holder,
+                },
+                error_codes::BAD_REQUEST,
+                "destroy it first",
+            ),
+            (
+                H::CollectionUnavailable(CollectionUnavailable::NoHome),
+                error_codes::UNAVAILABLE,
+                "HOME is not set",
+            ),
+            (
+                H::HolderUnconfirmed {
+                    path: folder.clone(),
+                    holder,
+                    reason: "store".into(),
+                },
+                error_codes::UNAVAILABLE,
+                "may be in use",
+            ),
+            (
+                H::Io {
+                    path: folder,
+                    source: std::io::Error::other("disk"),
+                },
+                error_codes::INTERNAL,
+                "could not prepare",
+            ),
+        ];
+        for (err, want_code, needle) in folder_cases {
+            let (code, msg) = recipe_launch_error_wire_code(&E::HarnessFolder(err));
+            assert_eq!(code, want_code, "{msg}");
+            assert!(msg.contains(needle), "{msg}");
+        }
     }
 }

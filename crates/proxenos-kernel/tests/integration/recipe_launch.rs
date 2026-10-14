@@ -2269,3 +2269,47 @@ async fn a_failed_setup_keeps_the_folder_and_says_so() {
         "{again}"
     );
 }
+
+/// A launch refused for another reason (here, a missing workspace path)
+/// leaves no folder on disk: the folder is made only once every other
+/// refusal has passed.
+#[tokio::test]
+async fn a_launch_refused_elsewhere_creates_no_folder() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, LaunchParams::default())
+        .await
+        .expect_err("no workspace path");
+    assert!(matches!(err, RecipeLaunchError::Recipe(_)), "{err}");
+    assert!(!collection.join("pi").exists());
+    // ...and the refusal released its reservation.
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+}
+
+/// A `..` spelling of the managed path binds the canonical path the
+/// no-follow checks ran on, never the caller's spelling.
+#[tokio::test]
+async fn a_dotted_spelling_of_the_managed_path_binds_the_canonical_one() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    let dotted = collection.join("x").join("..").join("pi").join("harness");
+    recipe_launch(&h.kernel, h.user, h.session, id, with_harness(dotted))
+        .await
+        .unwrap();
+    assert_eq!(
+        bound_harness(&fake, 0),
+        collection.join("pi").join("harness")
+    );
+}

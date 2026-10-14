@@ -261,4 +261,3 @@ or a tier change moves the workspace rule. The per-item close text is in the
 release-readiness README §Close texts; the folder's behaviour is
 `docs/architecture/harness-recipes.md` §The managed harness folder. Option A+
 (T4) still owns this item's Open status.
-

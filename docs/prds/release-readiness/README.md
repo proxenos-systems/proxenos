@@ -1376,12 +1376,16 @@ items above keep their own shape.)*
   (`~/.proxenos/recipes/<name>/harness`, `%LOCALAPPDATA%\proxenos-recipes` on
   Windows), with the ruled name guard, case-collision and placement refusals,
   no-follow create/adopt, and one sandbox per folder **per daemon**
-  (`crates/proxenos-kernel/src/harness_folder.rs`). Deviations, all the
+  (`crates/proxenos-kernel/src/harness_folder.rs`). Deviations, the
   operator's: CX-Q03 narrowed to per-daemon, the durable lease deferred to
   `future/0250`; the `GetRecipe` realization field deferred (trigger: an app
   pass commits to reading it, or a tier change moves the workspace rule);
   `homes_dir` deferred; no audit kind, wire tag or invariants line; a network
-  filesystem WARNs and proceeds. ADR 0026 decision 6 amended in the
+  filesystem WARNs and proceeds. The builder's: the refusals map to
+  `bad_request` except an unconfigured collection or an unreadable holder
+  (`unavailable`) and a filesystem failure (`internal`), pinned in
+  `recipe_launch_error_wire_codes_are_the_pinned_table`; on macOS and Windows
+  the inside-the-collection test folds ASCII case. ADR 0026 decision 6 amended in the
   operator's words. Pinned by `segment_refuses_each_ruled_shape` (fails on
   `CON` with the device arm removed), `a_second_launch_is_refused_while_the_first_sandbox_runs`
   (fails with a live holder treated as free),

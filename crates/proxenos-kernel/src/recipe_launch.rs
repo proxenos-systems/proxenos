@@ -261,13 +261,15 @@ pub enum RecipeLaunchError {
 
     /// The setup command ran and failed. The sandbox EXISTS and keeps
     /// running — the caller holds the lifecycle capability to inspect or
-    /// destroy it — and so keeps the recipe's managed harness folder: a
-    /// relaunch is refused until it is destroyed, which the message says.
+    /// destroy it — and so keeps the recipe's managed harness folder when it
+    /// took one: a relaunch is then refused until it is destroyed, which the
+    /// message says.
     /// No `recipe.launched` is emitted.
     #[error(
         "setup command failed in sandbox {sandbox_id} (exit {exit_code:?}, \
-         termination {termination:?}); the sandbox keeps running for inspection — \
-         destroy it before relaunching this recipe; stderr tail: {stderr_tail}"
+         termination {termination:?}); the sandbox keeps running for inspection — if it \
+         uses the recipe's managed harness folder, destroy it before relaunching; stderr \
+         tail: {stderr_tail}"
     )]
     SetupCommandFailed {
         /// The created (and still-running) sandbox.
@@ -328,7 +330,7 @@ pub async fn recipe_launch(
     // reserved for this launch on this daemon. Before any mint (the
     // backend-availability precedent above).
     let mut params = params;
-    let harness_reservation = managed_harness(kernel, &recipe, linux, windows, &mut params).await?;
+    let managed = managed_harness(kernel, &recipe, linux, windows, &mut params).await?;
     let supplied = |role: MountRole| params.host_paths.iter().any(|(r, _)| *r == role);
     let mut resolved = resolve_launch(&recipe, &params, |role| {
         launch_realization(linux, windows, kind, role, supplied(role))
@@ -354,6 +356,14 @@ pub async fn recipe_launch(
             });
         }
     }
+
+    let harness_reservation = match managed {
+        Some((reservation, payload)) => {
+            prepare_managed_harness(&recipe, &payload)?;
+            Some(reservation)
+        }
+        None => None,
+    };
 
     // byzantion/9.1: launch-intent mount records for recipe.launched.
     // The codec helper maps the resolved shapes (under HostBind the role
@@ -743,7 +753,7 @@ async fn managed_harness<'k>(
     linux: bool,
     windows: bool,
     params: &mut LaunchParams,
-) -> Result<Option<Reservation<'k>>, RecipeLaunchError> {
+) -> Result<Option<(Reservation<'k>, PathBuf)>, RecipeLaunchError> {
     if !recipe
         .mount_spec
         .iter()
@@ -807,8 +817,26 @@ async fn managed_harness<'k>(
     }
     // Reserve BEFORE touching the folder: a folder in use is not adopted.
     let reservation = kernel.harness_folders.reserve(&payload, registry).await?;
-    let created = harness_folder::prepare(&payload)?;
-    if let Some(fs) = harness_folder::network_filesystem(&payload) {
+    // Bind the canonical spelling `prepare` checks, never the caller's (a
+    // `..` through a link would otherwise bind somewhere else).
+    params
+        .host_paths
+        .retain(|(role, _)| *role != MountRole::Harness);
+    params
+        .host_paths
+        .push((MountRole::Harness, payload.clone()));
+    Ok(Some((reservation, payload)))
+}
+
+/// Create or adopt the reserved folder — after every other refusal, so a
+/// launch turned away for another reason leaves nothing on disk, and before
+/// the first capability is minted.
+fn prepare_managed_harness(
+    recipe: &HarnessRecipe,
+    payload: &std::path::Path,
+) -> Result<(), RecipeLaunchError> {
+    let created = harness_folder::prepare(payload)?;
+    if let Some(fs) = harness_folder::network_filesystem(payload) {
         tracing::warn!(
             path = %payload.display(),
             filesystem = %fs,
@@ -823,10 +851,7 @@ async fn managed_harness<'k>(
         created,
         "managed harness folder"
     );
-    if supplied.is_none() {
-        params.host_paths.push((MountRole::Harness, payload));
-    }
-    Ok(Some(reservation))
+    Ok(())
 }
 
 /// Revoke a failed create's pre-issues (the gortyn/5.3 security review's U2;

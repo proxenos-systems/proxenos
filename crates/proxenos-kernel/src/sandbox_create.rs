@@ -197,6 +197,12 @@ pub(crate) const SSH_HOOK_RUNTIME_DIR: &str = "runtime_dir";
 /// `~/.ssh` even when `link` points somewhere else entirely). The check is
 /// advisory precisely because it is allowed to be wrong either way: the
 /// cost is a spurious or a missing log line, never an admission decision.
+/// The one exception is the managed harness folder (`crate::harness_folder`),
+/// which REFUSES on it: a collection overlapping the daemon's state or
+/// runtime directory, and (through [`is_within`]) a foreign path inside the
+/// collection. There the paths are the daemon's own and the operator's, a
+/// spurious refusal names its way out, and a missed one is the pre-existing
+/// override.
 pub(crate) fn paths_overlap(a: &Path, b: &Path) -> bool {
     let a = normalized_components(a);
     let b = normalized_components(b);

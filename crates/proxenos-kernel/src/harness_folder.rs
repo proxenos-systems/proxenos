@@ -54,7 +54,7 @@ pub enum HarnessFolderError {
     },
 
     /// The collection has no location in this daemon's environment.
-    #[error("{0}")]
+    #[error("{0}; launch with an explicit harness path instead")]
     CollectionUnavailable(CollectionUnavailable),
 
     /// The collection overlaps the daemon's state or runtime directory.
@@ -90,7 +90,11 @@ pub enum HarnessFolderError {
 
     /// A level of the folder exists but is not a directory this daemon may
     /// adopt (a link, a reparse point, a file, another owner).
-    #[error("{} cannot be used as a harness folder: {why}", path.display())]
+    #[error(
+        "{} cannot be used as a harness folder: {why}; fix or remove it, or launch with an \
+         explicit harness path",
+        path.display()
+    )]
     NotAdoptable {
         /// The offending level.
         path: PathBuf,
@@ -212,6 +216,12 @@ fn kept_folder_names(collection: &Path) -> Result<Vec<String>, HarnessFolderErro
     let entries = match std::fs::read_dir(collection) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == io::ErrorKind::NotADirectory => {
+            return Err(HarnessFolderError::NotAdoptable {
+                path: collection.to_owned(),
+                why: "it is not a directory",
+            });
+        }
         Err(source) => {
             return Err(HarnessFolderError::Io {
                 path: collection.to_owned(),
@@ -397,7 +407,7 @@ enum Hold {
 /// The per-daemon exclusivity map: payload path → its holder. Entries are
 /// replaced, never removed once a sandbox holds them, so the map is bounded
 /// by the folders launched since daemon start; the only per-launch resource
-/// is the [`Reservation`], released by drop on every exit path.
+/// is the `Reservation`, released by drop on every exit path.
 #[derive(Debug, Default)]
 pub struct HarnessFolderHolds {
     holds: Mutex<HashMap<PathBuf, Hold>>,
@@ -492,9 +502,18 @@ impl Drop for Reservation<'_> {
 }
 
 /// Whether `path` lies inside `collection` (lexically, `..` collapsed — the
-/// N12 normalizer).
+/// N12 normalizer). On macOS and Windows, whose default filesystems fold
+/// case, the comparison folds ASCII case too: `~/.proxenos/Recipes/pi` IS the
+/// collection there, and treating it as outside would let that spelling
+/// escape the one-sandbox rule. On a case-sensitive volume this errs toward
+/// treating a distinct path as managed, the safe side.
 pub(crate) fn inside(path: &Path, collection: &Path) -> bool {
-    crate::sandbox_create::is_within(path, collection)
+    if cfg!(any(target_os = "macos", windows)) {
+        let fold = |p: &Path| PathBuf::from(p.to_string_lossy().to_ascii_lowercase());
+        crate::sandbox_create::is_within(&fold(path), &fold(collection))
+    } else {
+        crate::sandbox_create::is_within(path, collection)
+    }
 }
 
 #[cfg(test)]
@@ -654,5 +673,22 @@ mod tests {
         assert!(inside(Path::new("/h/x/../.proxenos/recipes/pi"), c));
         assert!(!inside(Path::new("/h/.proxenos/recipes2/pi"), c));
         assert!(!inside(Path::new("/h/.proxenos"), c));
+        // Case: folded where the default filesystem folds it.
+        assert_eq!(
+            inside(Path::new("/h/.proxenos/Recipes/pi/harness"), c),
+            cfg!(any(target_os = "macos", windows))
+        );
+    }
+
+    #[test]
+    fn plan_refuses_a_collection_that_is_a_file() {
+        let tmp = TempDir::new().unwrap();
+        let collection = tmp.path().join("recipes");
+        std::fs::write(&collection, b"").unwrap();
+        let err = plan_payload(&collection, "pi", &[], None, &[]).unwrap_err();
+        assert!(
+            matches!(err, HarnessFolderError::NotAdoptable { .. }),
+            "{err}"
+        );
     }
 }
