@@ -1318,6 +1318,78 @@ with one exception: P7-13 moved to 7.2a on 2026-10-12 and keeps its number.
   existing phase-6 pin passes unchanged (the fake-helper suite runs green
   with a format-2 file present in the directory).
 
+*Close texts (2026-10-13, gortyn/7.1 — the vocabulary, inert; built on mac-dev with the
+operator present, sub-PR #631 into `gortyn/phase-7`; the code head `ab2e3caf` (CI run
+38513486141), the `integrity-file` gate and the seven hand-splices on it; the record
+`results/M7.1.jsonl`):*
+
+- **P7-1 — The appends** `yubikey_piv` (`FACTOR_KINDS` 1 → 2) and `pin_touch` (1 → 2),
+  `yubikey_piv → pin_touch`; `token_absent`, `token_busy`, `smartcard_unavailable`,
+  `pin_required`, `pin_wrong`, `pin_blocked` appended after `signature_invalid` (8 → 14),
+  confirmed in session ("Good with Q-A"); the proto comments list them (no field, no tag).
+  The append pin grows; the inverted pin flips (`yubikey_piv` and `pin_touch` parse; a
+  near-miss does not); `from_helper` maps each of the six by the exact string a helper
+  writes. A format-1 file naming any kind but Touch ID's is `kind_data_mismatch` (the first
+  appended rejection; the plan's Q-C). Deviation: none. Discriminates: s1, `PinBlocked`
+  dropped from the order, turns `the_factor_vocabularies_are_append_only` red
+  (`20261014-045415Z-32207-000000`); s2, `helper_may_report` refusing `pin_wrong`, turns
+  `the_helper_may_report_every_failure_but_signature_invalid` red
+  (`20261014-045437Z-33888-000000`). The G1 vector pins decision 1's "no wire change":
+  `a_yubikey_piv_signature_over_the_request_verifies_in_both_s_forms`.
+- **P7-2 — Format 2 and the attestation decode** The crate `proxenos-piv-attestation`: ONE
+  `decode` over RustCrypto `x509-cert` 0.3 (ruled 2026-10-13 over the planned
+  `x509-parser`: three crates into the default proxd instead of 13), refusing a policy
+  other than PIN and touch both ALWAYS, and the two-arm `check` (firmware ≥ 5.3, slot 9c;
+  D1). Format 2 is read by its format first, then its own strict struct; every read
+  re-derives the key, serial, slot and firmware from the leaf — `kind_data_mismatch` for the
+  key or firmware, `bad_token` for the serial or slot in the JSON or the file name, then
+  `attestation_refused` (#7). Pinned by the G5 leaves of both firmwares, same-length forged
+  splices, all 65,536 policy pairs, a 39-row table, D1's three read-time arms (a 5.2.0 leaf;
+  a 9a leaf in a `…-9a.json` file with 9a JSON; touch CACHED) with 5.3.0 admitted, and a
+  precedence proptest. Deviations: the probe reads one field; no `kind_data_mismatch`
+  policy arm (Q-D); the decode's policy refusal precedes the agreement checks, by D1's
+  design (documented); the precedence proptest lives in `src/`, proxd being a binary crate
+  (F4, ruled "Not changed"). Q2: about 1.4 µs per decode, no cache. Discriminates: s3, the
+  decode and agreement skipped on read, turns the format-2 table
+  (`format_2_refuses_every_malformed_or_disagreeing_field`) and the D1 test
+  (`the_read_refuses_an_agreeing_file_whose_attestation_is_refused`) red
+  (`20261014-045500Z-35048-000000`); s4, `check`'s firmware arm off, turns the crate's
+  `a_spliced_firmware_decodes_and_the_predicate_refuses_below_5_3` and the D1 test red
+  (`20261014-045515Z-36023-000000`); the
+  `integrity-file` sweep of the decode: 52 mutants, 40 caught, 12 unviable, 0 missed
+  (`20261014-045103Z-9282-000000`; the sweep on `bba18c79` found two survivors, killed in
+  `ab2e3caf`).
+- **P7-3 — Helpers by kind** `Helpers { by_kind }`, resolved ONCE beside proxd
+  (`resolve_helpers`); `helper_file_name_on(kind, platform)` holds the map for every
+  platform; `enrolled()` pairs each factor with its kind's helper and drops one without;
+  the macOS startup line names each helper by kind. Deviation, ruled in session (the plan's
+  Q-B): the map is STAGED — `yubikey_piv` resolves on no platform; 7.2a adds Linux's helper
+  with its binary and 7.2b macOS's when the Swift helper reads format 2. No existence check,
+  so a mapped helper missing from disk stays `helper_unavailable` (phase-6's Q10).
+  Discriminates: s6, `yubikey_piv` mapped on macOS, turns
+  `the_helper_map_is_staged_by_kind` red (`20261014-045546Z-38063-000000`); s7, the kind
+  filter removed, turns `only_a_token_file_asks_nothing_like_a_seat_with_no_helper` red
+  (`20261014-045600Z-38757-000000`).
+- **P7-4 — The phone copy** The allowance card names NO factor (ruled 2026-10-13, "Yes,
+  let's go generic"; the wording "Good with your copy for 631"): "An allowance: each use
+  needs a user-verified human approval at this seat, by any factor enrolled there, asked
+  only for sandboxes the owner allowed to ask…". `// FACTOR-COPY-REVIEWED: yubikey_piv`
+  landed with the kind; it now means REVIEWED — is the kind a user-verified human approval
+  at the seat? `GrantRenderingTests` and the render fixture pin the string; check 3 reads
+  FAIL on each `GrantDiff.swift` commit, with the line in its body; the simulator suite ran
+  183 passed, 0 skipped. Deviation: the PRD's framing named the YubiKey; two interim
+  wordings were superseded, because the verifier accepts any enrolled kind and a named one
+  would turn false for records already signed. Discriminates: s5, the marker removed, turns
+  `every_factor_kind_has_a_reviewed_phone_copy_marker` red
+  (`20261014-045530Z-36802-000000`).
+- **P7-5 — Inertness** No helper resolves for `yubikey_piv` on any platform; the
+  phase-6 suites pass unchanged in their assertions (four test constructions spell `None`
+  as `Helpers::default()`), the workspace at 3,009 passed (`20261014-045104Z-9282-000002`);
+  on the fake-helper rig a valid format-2 file beside Touch ID changes nothing, and a seat
+  whose only enrollment is a format-2 file asks nothing, its decision and rows equal to a
+  no-helper seat's. Deviation: none. Discriminates: s7 above (the filter is what keeps the
+  token file from asking); s6 (the staged table).
+
 **7.2a — helper core**
 - **P7-6 The crate.** `proxenos-factor`, no `unsafe`, `pcsc` + `pcsc-sys`
   flagged and under `cargo deny`; `libpcsclite-dev` on the CI images; the
