@@ -40,7 +40,7 @@ helper's (`p256`), with its recorded vectors here.
 ```sh
 cd macos/proxenos-factor-ffi
 cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
-./build-macos.sh    # -> target/release/libproxenos_factor_ffi.a (host arch)
+./build-macos.sh    # -> target/<host triple>/release/libproxenos_factor_ffi.a
 ```
 
 `scripts/build-approval-helper-macos.sh` runs `build-macos.sh` before

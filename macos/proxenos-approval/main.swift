@@ -214,13 +214,9 @@ func fingerprint(_ sec1: Data) -> String {
     "sha256:" + hex(SHA256.hash(data: sec1))
 }
 
-/// Read the enrollment file without following a link, bounded.
-func readEnrollment(_ path: String) -> Enrollment? {
-    let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-    guard fd >= 0 else { return nil }
-    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-    guard let data = try? handle.read(upToCount: maxEnrollmentBytes + 1),
-        data.count <= maxEnrollmentBytes,
+/// The format-1 file's bytes (read once by `sign`, `readBounded`), strictly.
+func readEnrollment(_ data: Data?) -> Enrollment? {
+    guard let data,
         let e = try? JSONDecoder().decode(Enrollment.self, from: data),
         e.format == 1, e.factor_kind == "macos_secure_enclave",
         e.policy == "biometry_current_set"
@@ -244,11 +240,11 @@ func requireUnlockedSession() {
 /// The four readiness checks, in order (decision 5, as measured at 6.0 G3):
 /// the session's lock state, `canEvaluatePolicy`, the enrolled finger set, and
 /// the blob's load. Everything here runs BEFORE any sheet.
-func readiness(_ path: String, _ context: LAContext) -> SecureEnclave.P256.Signing.PrivateKey {
+func readiness(_ file: Data?, _ context: LAContext) -> SecureEnclave.P256.Signing.PrivateKey {
     // 1. The session (`requireUnlockedSession`).
     requireUnlockedSession()
 
-    guard let enrollment = readEnrollment(path),
+    guard let enrollment = readEnrollment(file),
         let publicKey = unhex(enrollment.public_key_sec1_hex),
         let blob = unhex(enrollment.blob_hex), !blob.isEmpty,
         let enrolledHash = unhex(enrollment.domain_state_hash_hex)
@@ -277,23 +273,23 @@ func readiness(_ path: String, _ context: LAContext) -> SecureEnclave.P256.Signi
 }
 
 /// The file's own `format` picks the mode (review F5: `--kind` exists only on
-/// `enroll`). Anything that is not a readable format-2 file takes the format-1
-/// path, which reports it exactly as before the YubiKey mode existed.
+/// `enroll`). The file is read ONCE, here, and both modes decode those bytes:
+/// anything that is not a readable format-2 file takes the format-1 path,
+/// which reports it exactly as before the YubiKey mode existed.
 func sign(_ path: String) -> Never {
     struct FormatProbe: Decodable { var format: Int }
-    if let data = readBounded(path, maxEnrollmentBytes),
-        (try? JSONDecoder().decode(FormatProbe.self, from: data))?.format == 2
-    {
-        signYubikey(path)
+    let file = readBounded(path, maxEnrollmentBytes)
+    if let file, (try? JSONDecoder().decode(FormatProbe.self, from: file))?.format == 2 {
+        signYubikey(file)
     }
-    signSecureEnclave(path)
+    signSecureEnclave(file)
 }
 
-func signSecureEnclave(_ path: String) -> Never {
+func signSecureEnclave(_ file: Data?) -> Never {
     let context = LAContext()
     // Every ask is its own touch: no reuse window from an earlier unlock.
     context.touchIDAuthenticationAllowableReuseDuration = 0
-    let key = readiness(path, context)
+    let key = readiness(file, context)
     out("ready")
 
     guard let requestLine = readLine(strippingNewline: true),
@@ -384,7 +380,9 @@ func enroll(_ dir: String, replace: Bool) -> Never {
 
 // MARK: - yubikey_piv (format 2)
 
-/// Read at most `max` bytes of a regular file without following a link.
+/// Read at most `max` bytes of a file without following a link (`nil` when it
+/// cannot be opened or is longer). Every factor file and DER input goes
+/// through here.
 func readBounded(_ path: String, _ max: Int) -> Data? {
     let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard fd >= 0 else { return nil }
@@ -415,9 +413,8 @@ struct EnrollmentV2: Codable {
     var yubikey_piv: YubikeyPivFields
 }
 
-func readEnrollmentV2(_ path: String) -> EnrollmentV2? {
-    guard let data = readBounded(path, maxEnrollmentBytes),
-        let e = try? JSONDecoder().decode(EnrollmentV2.self, from: data),
+func readEnrollmentV2(_ data: Data) -> EnrollmentV2? {
+    guard let e = try? JSONDecoder().decode(EnrollmentV2.self, from: data),
         e.format == 2, e.factor_kind == "yubikey_piv", e.policy == "pin_touch",
         e.yubikey_piv.slot == "9c"
     else { return nil }
@@ -478,11 +475,11 @@ func classifyToken(_ error: Error, after elapsed: Duration) -> TokenOutcome {
         case LAErrorDomain:
             // −2: Cancel at the PIN dialog ("Authentication canceled.").
             return e.code == LAError.userCancel.rawValue ? .declined : .failed(.helperUnavailable)
-        case NSOSStatusErrorDomain:
-            if e.code == Int(errSecUserCanceled) { return .declined }
-            // −25308: the session locked in the gap after readiness.
-            if e.code == Int(errSecInteractionNotAllowed) { return .failed(.sessionLocked) }
-            return .failed(.helperUnavailable)
+        case NSOSStatusErrorDomain where e.code == Int(errSecUserCanceled):
+            return .declined
+        // −25308: the session locked in the gap after readiness.
+        case NSOSStatusErrorDomain where e.code == Int(errSecInteractionNotAllowed):
+            return .failed(.sessionLocked)
         case "CryptoTokenKit":
             switch e.code {
             // −5 "PIN verification failed, PIN blocked": the dialog re-asked in
@@ -549,9 +546,9 @@ func postBanner(_ text: String, subtitle: String = "") {
 
 /// Format 2's readiness, in order, all BEFORE `ready` (a fault here spends
 /// nothing): the session, the file, then the enrolled key among the token's.
-func yubikeyReadiness(_ path: String) -> SecKey {
+func yubikeyReadiness(_ file: Data) -> SecKey {
     requireUnlockedSession()
-    guard let enrollment = readEnrollmentV2(path),
+    guard let enrollment = readEnrollmentV2(file),
         let publicKey = unhex(enrollment.public_key_sec1_hex), publicKey.count == 65
     else { finish("failed \(Kind.helperUnavailable.rawValue)") }
     switch tokenKey(publicKey) {
@@ -561,8 +558,8 @@ func yubikeyReadiness(_ path: String) -> SecKey {
     }
 }
 
-func signYubikey(_ path: String) -> Never {
-    let key = yubikeyReadiness(path)
+func signYubikey(_ file: Data) -> Never {
+    let key = yubikeyReadiness(file)
     out("ready")
 
     guard let requestLine = readLine(strippingNewline: true),
@@ -728,12 +725,14 @@ let args = Array(CommandLine.arguments.dropFirst())
 switch (args.first, args.count) {
 case ("sign", 2):
     sign(args[1])
+// Before the positional forms, so `enroll --kind --replace` is a usage error,
+// never a Touch ID enroll into a directory named "--kind".
+case ("enroll", _) where args.count > 1 && args[1] == "--kind":
+    enrollYubikeyCommand(Array(args.dropFirst(2)))
 case ("enroll", 2):
     enroll(args[1], replace: false)
 case ("enroll", 3) where args[2] == "--replace":
     enroll(args[1], replace: true)
-case ("enroll", _) where args.count > 2 && args[1] == "--kind":
-    enrollYubikeyCommand(Array(args.dropFirst(2)))
 default:
     out("failed usage")
     exit(64)

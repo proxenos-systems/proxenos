@@ -628,6 +628,12 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         if: runner.environment == 'github-hosted'
         with:
+          # The factor FFI is its own workspace with its own target/ (its
+          # step below and the helper build), as the ios lane caches
+          # ios/mesh-cert-ffi.
+          workspaces: |
+            . -> target
+            macos/proxenos-factor-ffi -> target
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
       - name: Install cargo-nextest
         # Hosted only: a PR job must not mutate a persistent box's tool set.

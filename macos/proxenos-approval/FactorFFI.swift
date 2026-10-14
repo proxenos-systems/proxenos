@@ -8,8 +8,8 @@
 // would drift, so the leaf goes through the same function the daemon re-runs
 // on every read of the enrollment file.
 //
-// This file is byte-pinned with the shim and the build script by the macOS
-// signing-files check; main.swift declares no C binding, so an edit to the
+// The macOS signing-files check (P7-15, a later gortyn/7.2b commit: not yet
+// landed) will byte-pin this file with the shim and the build script; main.swift declares no C binding, so an edit to the
 // Touch ID or banner code never fires the pin.
 
 import Foundation

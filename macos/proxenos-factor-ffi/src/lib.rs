@@ -10,7 +10,7 @@
 //! place. Nothing is allocated across the boundary, so the Swift side frees
 //! nothing. The Swift wrapper calls these three functions from ONE file,
 //! `macos/proxenos-approval/FactorFFI.swift`, which the macOS signing-files
-//! check byte-pins beside this crate.
+//! check (P7-15, not yet landed) will byte-pin beside this crate.
 //!
 //! **Why a shim at all.** Swift parses no X.509 (decision 18): two parsers of
 //! Yubico's private extensions would drift, so the Mac `enroll` reads the leaf

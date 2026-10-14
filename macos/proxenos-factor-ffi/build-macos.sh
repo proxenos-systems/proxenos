@@ -7,7 +7,7 @@
 # the same host, so there is one slice and no XCFramework.
 #
 # Output (build artifact — never committed; `target` is gitignored):
-#   target/release/libproxenos_factor_ffi.a
+#   target/<host triple>/release/libproxenos_factor_ffi.a
 set -eu
 cd "$(dirname "$0")"
 
@@ -15,6 +15,10 @@ cd "$(dirname "$0")"
 # that would rewrite it is building something no gate has checked. The target
 # dir is this workspace's own, whatever CARGO_TARGET_DIR the caller exports
 # for the main workspace, so the link line has one path.
-cargo build --locked --release --target-dir target
+# The host triple is explicit, so a CARGO_BUILD_TARGET the caller exports for
+# another build cannot move the library away from the link line's path
+# (scripts/build-approval-helper-macos.sh computes the same triple).
+HOST="$(rustc -vV | sed -n 's/^host: //p')"
+cargo build --locked --release --target "$HOST" --target-dir target
 
-echo "built $(pwd)/target/release/libproxenos_factor_ffi.a"
+echo "built $(pwd)/target/$HOST/release/libproxenos_factor_ffi.a"
