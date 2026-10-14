@@ -258,7 +258,14 @@ impl Transmit for SigningCard {
         match apdu[1] {
             // The SELECT PIV that opens the VERIFY + GA transaction.
             0xa4 => Ok(vec![0x90, 0x00]),
-            0x20 => Ok(crate::protocol::unhex(self.verify_sw).unwrap()),
+            0x20 => {
+                // Untouched, the card is also slow to answer VERIFY (another
+                // client's transaction ahead of ours): 20 s.
+                if let Some(clock) = &self.untouched {
+                    clock.advance(Duration::from_secs(20));
+                }
+                Ok(crate::protocol::unhex(self.verify_sw).unwrap())
+            }
             0x87 if self.untouched.is_some() => {
                 self.untouched
                     .as_ref()
@@ -374,7 +381,13 @@ fn the_proof_is_one_pin_one_verify_one_signature_under_the_slots_key() {
         Err(Refused::ProofFailed)
     );
     // A wrong PIN: one VERIFY, no GA.
-    let Proved { result, sent, .. } = prove_with(&key, &key, "63c2", b"123456");
+    let Proved {
+        result, sent, said, ..
+    } = prove_with(&key, &key, "63c2", b"123456");
+    assert!(
+        said.is_empty(),
+        "no touch line for a wrong PIN (#647's delta review, D3)"
+    );
     assert_eq!(
         (result, sent.len()),
         (Err(Refused::PinWrong), 2),
@@ -387,8 +400,10 @@ fn the_proof_is_one_pin_one_verify_one_signature_under_the_slots_key() {
 }
 
 /// #647's review, F2: with no touch, `enroll` issues no GA at or after its
-/// 30 s deadline — windows start at 0, 14.5 and 29 s here, none at 43.5 s —
-/// then refuses, truthfully.
+/// 30 s budget — windows start 0, 14.5 and 29 s into it, none at 43.5 s —
+/// then refuses, truthfully. The budget starts at the touch line, after the
+/// VERIFY: the 20 s the card took to answer it are not taken from it
+/// (#647's delta review, D4).
 #[test]
 fn no_touch_within_the_deadline_refuses_after_it() {
     let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
@@ -423,17 +438,63 @@ fn a_blocked_pin_and_a_stale_temporary_refuse_before_the_prompt() {
     );
     assert!(desktop.asked.is_none());
 
-    let stale = rig.dir.path().join(format!(
-        ".yubikey_piv-{SERIAL}-9c.json.{}.tmp",
-        std::process::id()
-    ));
+    // An earlier enroll's leftover — its name carries no pid, so any run
+    // finds it (#647's delta review, D2).
+    let stale = rig
+        .dir
+        .path()
+        .join(format!(".yubikey_piv-{SERIAL}-9c.json.tmp"));
     std::fs::write(&stale, "").unwrap();
-    assert!(matches!(
+    assert_eq!(
         rig.enroll(reads(), &mut desktop, false),
-        Err(Refused::Write(why)) if why.contains("interrupted enroll")
-    ));
+        Err(Refused::Leftover(stale.clone()))
+    );
     assert!(desktop.asked.is_none());
     assert!(stale.exists(), "not ours to remove");
+}
+
+/// #647's delta review, D1: while the PIN is asked (and through the touch),
+/// nothing of this enroll is on disk — an interrupt there leaves no litter.
+#[test]
+fn nothing_is_on_disk_while_the_pin_is_asked() {
+    struct Looking<'a> {
+        dir: &'a Path,
+        seen: Option<usize>,
+    }
+    impl Desktop for Looking<'_> {
+        fn prompt_in_reach(&mut self) -> Result<(), Failure> {
+            Ok(())
+        }
+        fn ask_pin(&mut self, _sheet: &str) -> PinEntry {
+            self.seen = Some(std::fs::read_dir(self.dir).unwrap().count());
+            PinEntry::Cancelled
+        }
+    }
+    let rig = Rig::new();
+    let (card, _) = ReplayCard::new(reads(), &rig.clock);
+    let clock = rig.clock.clone();
+    let mut desktop = Looking {
+        dir: rig.dir.path(),
+        seen: None,
+    };
+    let refused = run(
+        &Request {
+            dir: rig.dir.path(),
+            serial: SERIAL,
+            replace: false,
+        },
+        move || Ok(ReplayCards::one(card)),
+        &mut desktop,
+        &mut |_| {},
+        move || clock.now(),
+        OffsetDateTime::UNIX_EPOCH,
+    );
+    assert_eq!(refused, Err(Refused::Declined));
+    assert_eq!(
+        desktop.seen,
+        Some(0),
+        "an empty directory while the PIN is asked"
+    );
 }
 
 #[test]
@@ -465,13 +526,14 @@ fn the_write_is_0600_atomic_and_never_through_a_link() {
     // refuses any existing name, a link included (O_NOFOLLOW is a second
     // guard this case cannot tell apart).
     let target = d.join("elsewhere");
-    let temp = d.join(format!(".{name}.{}.tmp", std::process::id()));
+    let temp = d.join(format!(".{name}.tmp"));
     std::os::unix::fs::symlink(&target, &temp).unwrap();
-    assert!(matches!(
+    assert_eq!(
         write(d, name, b"three\n", true),
-        Err(Refused::Write(_))
-    ));
+        Err(Refused::Leftover(temp.clone()))
+    );
     assert!(!target.exists());
+    assert!(temp.is_symlink(), "a planted link is not ours to remove");
 }
 
 /// The file `enroll` writes is the shape `sign` reads (and the daemon's

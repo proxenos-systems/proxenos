@@ -82,7 +82,9 @@ fn main() -> ExitCode {
         "usage: proxenos-factor sign <factor_file> | enroll <dir> --serial <n> [--replace]";
     match parse_args(std::env::args_os().skip(1).collect()) {
         Some(Command::Sign(factor_file)) => {
-            parent_watch::die_with_parent();
+            if !parent_watch::die_with_proxd() {
+                return ExitCode::FAILURE;
+            }
             sign::run(
                 Path::new(&factor_file),
                 card::pcsc_cards::PcscCards::establish,

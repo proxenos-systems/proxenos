@@ -64,9 +64,15 @@ const PIN_SUFFIX: &str = " — YubiKey PIN:";
 const MAX_PIN_BYTES: usize = 256;
 /// The most bytes of other pinentry output read before giving up.
 const MAX_ASSUAN_BYTES: usize = 16 * 1024;
-/// How long a pinentry has to exit after `BYE` before it is killed. The PIN
-/// is already in hand, so this only bounds the reap.
-const FINISH_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+/// How long a pinentry has to exit after `BYE` before it is killed, polled
+/// every [`FINISH_POLL`] (at most 20 wakeups). Measured on odin 2026-10-14:
+/// a WHOLE pinentry run — start, greeting, `BYE`, exit — took 2–3 ms
+/// (`pinentry-curses`) and 10–42 ms (`pinentry-qt`, 42 ms cold), so 100 ms
+/// is over twice the slowest; the PIN is already in hand, and this bounds
+/// only the reap (#647's delta review, D10). The `BYE` reply is not read: a
+/// wedged pinentry would block that read with no bound.
+const FINISH_GRACE: std::time::Duration = std::time::Duration::from_millis(100);
+const FINISH_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
 /// A resolved prompt program.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -314,7 +320,7 @@ impl Assuan {
 
     /// Say goodbye and reap: a pinentry exiting cleanly is waited for, up to
     /// [`FINISH_GRACE`], polled — no fixed delay, no kill of a clean exit
-    /// (#647's review, F9); one that lingers past it is killed.
+    /// (#647's review, F9; D10); one that lingers past it is killed.
     fn finish(mut self) {
         let _ = self.send("BYE");
         drop(self.child.stdin.take());
@@ -323,7 +329,7 @@ impl Assuan {
             match self.child.try_wait() {
                 Ok(Some(_)) => return,
                 Ok(None) if std::time::Instant::now() < deadline => {
-                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    std::thread::sleep(FINISH_POLL);
                 }
                 _ => break,
             }

@@ -184,7 +184,7 @@ while IFS= read -r line; do
       esac ;;
     SETDESC*) case {mode} in refuse) echo "ERR 536871187 Line passed to IPC too long" ;; *) echo OK ;; esac ;;
     BYE) echo "OK closing connection"
-         case {mode} in good) sleep 0.1; : > "$d/bye-clean-{mode}" ;; esac
+         case {mode} in good) sleep 0.03; : > "$d/bye-clean-{mode}" ;; esac
          exit 0 ;;
     *) echo OK ;;
   esac
@@ -232,7 +232,7 @@ fn pinentry_is_driven_over_assuan_and_only_a_d_line_is_a_pin() {
             );
             assert!(log.contains("SETPROMPT YubiKey PIN:\n"), "{log}");
             assert!(log.ends_with("GETPIN\nBYE\n"), "{log}");
-            // A pinentry exiting cleanly after BYE (here in 100 ms) is
+            // A pinentry exiting cleanly after BYE (here in 30 ms) is
             // waited for, never killed mid-exit (#647's review, F9).
             assert!(
                 d.join("bye-clean-good").exists(),

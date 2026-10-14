@@ -92,10 +92,12 @@ impl Rig {
             &format!(
                 "case \"$1\" in list-sessions) cat {r}/list ;; \
                  show-session) echo >> {r}/show-calls; shift; first=1; \
+                   [ -f {r}/lead ] && echo; \
                    for a in \"$@\"; do [ \"$a\" = -p ] && break; \
                      [ -f {r}/sessions/\"$a\" ] || exit 1; \
                      [ $first = 1 ] || echo; first=0; \
-                     echo \"Id=$a\"; cat {r}/sessions/\"$a\"; done ;; \
+                     echo \"Id=$a\"; cat {r}/sessions/\"$a\"; done; \
+                   [ -f {r}/trail ] && echo; exit 0 ;; \
                  *) exit 1 ;; esac",
                 r = root.display()
             ),
@@ -173,6 +175,12 @@ fn the_logged_in_desktop_is_ready_at_step_one_with_or_without_an_ssh_session() {
         assert_eq!(display.get("HOME"), None);
         // Every session read in ONE show-session call (#647's review, F8).
         let calls = std::fs::read_to_string(rig.dir.path().join("show-calls")).unwrap();
+        // A blank line before and after the blocks changes nothing: they
+        // are keyed by `Id=`, never counted (#647's delta review, D8).
+        for flag in ["lead", "trail"] {
+            std::fs::write(rig.dir.path().join(flag), "").unwrap();
+        }
+        assert_eq!(rig.check().unwrap().step, 1);
         assert_eq!(
             calls.lines().count(),
             1,
@@ -337,6 +345,20 @@ fn an_x11_session_resolves_its_display_at_each_step_and_never_a_wayland_socket()
     let display = rig.check().unwrap();
     assert_eq!((display.step, display.get("DISPLAY")), (1, Some(":1")));
     assert_eq!(display.get("WAYLAND_DISPLAY"), None);
+
+    // Step 1's DISPLAY must be the session's own (#647's delta review,
+    // D7): the manager imported a live `:0` (a stale import, a nested
+    // Xephyr) for a session on `:1` — step 1 is passed over, step 2 takes
+    // `:1`.
+    let mut x11 = desktop();
+    x11.kind = "x11";
+    x11.display = ":1";
+    let mut rig = Rig::new(&[x11]);
+    rig.live(&rig.x11(0));
+    rig.live(&rig.x11(1));
+    rig.env("DISPLAY=:0\n");
+    let display = rig.check().unwrap();
+    assert_eq!((display.step, display.get("DISPLAY")), (2, Some(":1")));
 
     // Its Display dead, a live wayland socket present: refused.
     let mut x11 = desktop();

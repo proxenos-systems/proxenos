@@ -431,6 +431,23 @@ async fn the_deadline_and_a_drop_each_kill_the_helper() {
     assert!(eventually_gone(&pid).await, "the drop killed the helper");
 }
 
+#[tokio::test]
+async fn the_helper_is_told_proxds_pid() {
+    // #647's delta review, D5/D6: the helper arms its parent watch from
+    // this, never from its own first read of the parent pid.
+    let rig = Rig::new();
+    let helper = rig.helper(
+        "parent",
+        &format!("printf %s \"${PARENT_PID_ENV}\" > \"$D/parent\"; {V}; echo failed pin_required"),
+    );
+    let got = start_sign(&helper, &rig.factor_file(), soon()).await;
+    assert!(
+        matches!(got, Readiness::Failed(FactorFailure::PinRequired)),
+        "{got:?}"
+    );
+    assert_eq!(rig.record("parent"), std::process::id().to_string());
+}
+
 /// gortyn/7.2a (the operator's ruling, 2026-10-14): a process the helper
 /// started — the Linux PIN prompt — dies with it, on the deadline, on the
 /// caller's drop, and when readiness fails; a prompt that outlived the

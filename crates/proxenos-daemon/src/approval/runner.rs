@@ -62,6 +62,13 @@ pub(crate) const LINUX_FACTOR_HELPER_FILE_NAME: &str = "proxenos-factor";
 /// The helper's first line.
 pub(crate) const PROTOCOL_VERSION_LINE: &str = "proxenos-approval/1";
 
+/// The environment variable that carries proxd's pid to the helper it
+/// spawns, so the helper can tell proxd is gone and end the PIN prompt with
+/// itself (the Linux helper's `parent_watch.rs`, which reads this same name;
+/// #647's delta review, D5/D6). Not part of the line protocol: a helper may
+/// ignore it, and the Touch ID helper does.
+pub(crate) const PARENT_PID_ENV: &str = "PROXENOS_APPROVAL_PARENT_PID";
+
 /// The longest line the helper may write, newline excluded. The longest legal
 /// line is `ok ` + 128 hex (131 bytes).
 pub(crate) const MAX_HELPER_LINE_BYTES: usize = 256;
@@ -294,6 +301,7 @@ pub(crate) async fn start_sign(helper: &Path, factor_file: &Path, deadline: Inst
         // write is not the protocol. Discarded, never piped: a pipe nobody
         // drains would block a chatty helper.
         .stderr(Stdio::null())
+        .env(PARENT_PID_ENV, std::process::id().to_string())
         // The helper leads its own process group, so [`HelperGroup`] can end
         // whatever it started (a PIN prompt) with it.
         .process_group(0)

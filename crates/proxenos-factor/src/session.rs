@@ -138,9 +138,9 @@ fn the_one_session(probe: &Probe) -> Option<Session> {
         return None;
     }
     // ONE `show-session` for every id, inside one CALL_TIMEOUT (#647's
-    // review, F8): loginctl prints one block per id, in order, separated by
-    // a blank line (read on odin 2026-10-14), and fails the whole call when
-    // any id is gone — fail closed, nothing spent.
+    // review, F8): loginctl prints one block per id, separated by a blank
+    // line (read on odin 2026-10-14), and fails the whole call when any id
+    // is gone — fail closed, nothing spent.
     let mut args = vec!["show-session"];
     args.extend(&ids);
     for name in [
@@ -155,16 +155,23 @@ fn the_one_session(probe: &Probe) -> Option<Session> {
         args.extend(["-p", name]);
     }
     let props = run(&probe.loginctl, &args, probe)?;
-    let blocks: Vec<&str> = props.split("\n\n").collect();
-    if blocks.len() != ids.len() {
-        return None;
-    }
+    // Blocks are keyed by their own `Id=` line, never by position or count:
+    // blank lines before, between or after them are ignored (D8). Every id
+    // must be answered exactly once.
+    let blocks: Vec<&str> = props
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|block| !block.is_empty())
+        .collect();
     let mut counted = 0usize;
     let mut active = None;
-    for (id, block) in ids.iter().zip(blocks) {
-        if property(block, "Id") != Some(*id) {
+    for id in &ids {
+        let mut answering = blocks
+            .iter()
+            .filter(|block| property(block, "Id") == Some(*id));
+        let (Some(block), None) = (answering.next(), answering.next()) else {
             return None;
-        }
+        };
         let get = |name: &str| property(block, name).unwrap_or_default();
         let wayland = match get("Type") {
             "wayland" => true,
@@ -189,7 +196,8 @@ fn the_one_session(probe: &Probe) -> Option<Session> {
 /// Step 1: the user manager's imported names, if their display connects. An
 /// x11 session never takes the manager's `WAYLAND_DISPLAY` (a nested or
 /// stale compositor's — #647's review, F6): its socket is not checked and
-/// the name is not passed on, so the prompt draws on the session's X display.
+/// the name is not passed on. And its `DISPLAY` must name the session's own
+/// display (D7), else step 2 resolves it.
 fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
     let env = run(&probe.systemctl, &["--user", "show-environment"], probe)?;
     let imported = |name: &str| {
@@ -203,7 +211,14 @@ fn step_one(probe: &Probe, session: &Session) -> Option<Display> {
     let socket = if let Some(wayland) = imported("WAYLAND_DISPLAY") {
         runtime_dir.join(wayland)
     } else {
-        x11_socket(probe, imported("DISPLAY")?)?
+        let socket = x11_socket(probe, imported("DISPLAY")?)?;
+        // An x11 session's prompt draws on THAT session's display: a live
+        // `DISPLAY` the manager imported for another (a stale import, a
+        // nested Xephyr) is not it (#647's delta review, D7).
+        if !session.wayland && x11_socket(probe, &session.display) != Some(socket.clone()) {
+            return None;
+        }
+        socket
     };
     if !connects(&socket) {
         return None;

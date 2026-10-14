@@ -185,17 +185,24 @@ fn key_and_pin_once(
         return Err(Attempt::Answered(Failure::KeyInvalidated));
     }
 
-    let pin =
-        card::exchange(tx, &apdu::get_metadata(apdu::SLOT_PIN)).map_err(Attempt::from_card)?;
-    let (_, remaining) = pin
+    match pin_retries(tx).map_err(Attempt::from_card)? {
+        None => Err(Attempt::Answered(Failure::HelperUnavailable)),
+        Some(0) => Err(Attempt::Answered(Failure::PinBlocked)),
+        Some(_) => Ok(()),
+    }
+}
+
+/// Step 6's read, shared with `enroll`'s check before its prompt (#647's
+/// delta review, D9): the PIN's retries left, from GET METADATA on the PIN
+/// slot, or `None` for an answer that is not a PIN counter. Each caller maps
+/// it to its own error.
+pub(crate) fn pin_retries(tx: &mut dyn Transmit) -> Result<Option<u8>, CardError> {
+    let pin = card::exchange(tx, &apdu::get_metadata(apdu::SLOT_PIN))?;
+    Ok(pin
         .ok()
         .then(|| apdu::parse_pin_retries(&pin.data))
         .flatten()
-        .ok_or(Attempt::Answered(Failure::HelperUnavailable))?;
-    if remaining == 0 {
-        return Err(Attempt::Answered(Failure::PinBlocked));
-    }
-    Ok(())
+        .map(|(_, remaining)| remaining))
 }
 
 /// SELECT PIV at the head of a phase. A token whose PIV applet no longer
@@ -230,7 +237,7 @@ fn answer(
     };
     drop(pin);
     let digest: [u8; 32] = Sha256::digest(&request).into();
-    // No `touch_by`: proxd's deadline ends this ask, so `Untouched` never
+    // No `Touch`: proxd's deadline ends this ask, so `Untouched` never
     // comes back.
     let signed = card.transaction(|tx| sign(tx, verify, &digest, &now, None));
     match signed {
@@ -245,16 +252,27 @@ fn answer(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Untouched;
 
+/// A caller that tells the human to touch, and bounds the wait itself
+/// (`enroll`). `prompt` runs once, after the VERIFY succeeded and before the
+/// first GA — never for a wrong PIN — and the `within` budget starts there,
+/// so time spent waiting on the card is not taken from it (#647's delta
+/// review, D3 and D4).
+pub(crate) struct Touch<'a> {
+    pub(crate) within: Duration,
+    pub(crate) prompt: &'a mut dyn FnMut(),
+}
+
 /// VERIFY once, then GENERAL AUTHENTICATE until a signature or an end. The
 /// VERIFY APDU — the PIN's last copy — is dropped (zeroized) before the first
-/// GA. `enroll`'s proving signature runs it too, with `touch_by`: a touch
-/// window that expires at or after it is not re-issued — [`Untouched`].
+/// GA. `enroll`'s proving signature runs it too, with a [`Touch`]: a touch
+/// window that expires at or after its budget is not re-issued —
+/// [`Untouched`].
 pub(crate) fn sign(
     tx: &mut dyn Transmit,
     verify: Zeroizing<Vec<u8>>,
     digest: &[u8; 32],
     now: &impl Fn() -> Instant,
-    touch_by: Option<Instant>,
+    touch: Option<Touch<'_>>,
 ) -> Result<Answer, Untouched> {
     let failed = |failure| Ok(Answer::Failed(failure));
     // Re-select PIV: the card was shared while the PIN was asked for, and
@@ -272,6 +290,10 @@ pub(crate) fn sign(
         Ok(_) => return failed(Failure::HelperUnavailable),
         Err(e) => return failed(card_failure(e)),
     }
+    let touch_by = touch.map(|touch| {
+        (touch.prompt)();
+        now() + touch.within
+    });
     let command = apdu::general_authenticate(digest);
     loop {
         let started = now();

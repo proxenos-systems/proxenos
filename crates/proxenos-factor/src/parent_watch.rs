@@ -1,61 +1,96 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The helper dies with proxd (#647's review, F4). proxd runs `sign` as the
-//! leader of its own process group (`approval/runner.rs`, `process_group(0)`)
-//! and kills that group at its deadline, so the PIN prompt the helper started
-//! goes too. A proxd that dies ABRUPTLY (SIGKILL, a crash, an abort) runs no
-//! kill, and a group signal to proxd's own group no longer reaches the helper:
-//! the prompt would stay on the desktop collecting a PIN for nobody.
+//! The helper dies with proxd (#647's review, F4; its delta review, D5/D6).
+//! proxd runs `sign` as the leader of its own process group
+//! (`approval/runner.rs`, `process_group(0)`) and kills that group at its
+//! deadline, so the PIN prompt the helper started goes too. A proxd that dies
+//! ABRUPTLY (SIGKILL, a crash, an abort) runs no kill, and a group signal to
+//! proxd's own group no longer reaches the helper: the prompt would stay on
+//! the desktop collecting a PIN for nobody.
 //!
-//! So `sign`, when it leads its group, watches its parent: when the parent
-//! pid changes (proxd is gone and the helper was re-parented to a reaper),
-//! it kills its whole group — itself and the prompt, which inherits the group.
+//! So proxd passes its pid ([`PARENT_PID_ENV`], the same name as
+//! `runner.rs`'s), and `sign` checks its parent against it: already
+//! different at startup — proxd died before the helper looked — and the
+//! helper exits before any prompt; different later, and it kills its whole
+//! group, itself and the prompt, which inherits the group. Without the pid (a
+//! hand run from a shell, whose job group is the shell's) nothing is armed.
 //! Polled, not `PR_SET_PDEATHSIG`: the death signal would end only the helper
-//! (the prompt is its child, not proxd's) and needs `unsafe` in a
-//! `pre_exec` to reach the prompt; this crate has none. The one blind spot
-//! is a proxd that dies between the helper's exec and its first read of the
-//! parent pid — a few milliseconds.
+//! (the prompt is its child, not proxd's), and reaching the prompt needs
+//! `unsafe` in a `pre_exec`; this crate has none.
 
 use std::time::Duration;
+
+/// proxd's pid, as `runner.rs` passes it.
+pub(crate) const PARENT_PID_ENV: &str = "PROXENOS_APPROVAL_PARENT_PID";
 
 /// How often the parent is checked: a prompt outlives proxd by at most this.
 pub(crate) const POLL: Duration = Duration::from_millis(100);
 
-/// Read `parent()` now, then every `poll` on a thread; the first time it
-/// differs, run `end` and stop.
-pub(crate) fn watch<P>(
+/// What [`arm`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Watch {
+    /// No pid was passed: a hand run, never watched.
+    Off,
+    /// The parent is already not proxd: exit before anything.
+    ParentGone,
+    /// Watching: `end` runs the first time the parent differs.
+    Armed,
+}
+
+/// Compare `parent()` with `expected` now; if they agree, keep comparing
+/// every `poll` on a thread and run `end` the first time they do not.
+pub(crate) fn arm<P>(
+    expected: Option<P>,
     poll: Duration,
     parent: impl Fn() -> P + Send + 'static,
     end: impl FnOnce() + Send + 'static,
-) where
+) -> Watch
+where
     P: PartialEq + Send + 'static,
 {
-    let first = parent();
+    let Some(expected) = expected else {
+        return Watch::Off;
+    };
+    if parent() != expected {
+        return Watch::ParentGone;
+    }
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(poll);
-            if parent() != first {
+            if parent() != expected {
                 end();
                 return;
             }
         }
     });
+    Watch::Armed
 }
 
-/// The production watch: only when this process leads its group (proxd's
-/// spawn) — run by hand, from a shell, the group is the shell's job and is
-/// not this helper's to kill.
+/// The production watch. `false`: proxd is already gone — say nothing, start
+/// no prompt, exit.
 #[cfg(target_os = "linux")]
-pub(crate) fn die_with_parent() {
-    use rustix::process::{Signal, getpgrp, getpid, getppid, kill_process_group};
+pub(crate) fn die_with_proxd() -> bool {
+    use rustix::process::{Pid, Signal, getpgrp, getpid, getppid, kill_process_group};
 
-    if getpgrp() != getpid() {
-        return;
-    }
-    watch(POLL, getppid, || {
-        let _ = kill_process_group(getpgrp(), Signal::KILL);
-    });
+    let expected = std::env::var(PARENT_PID_ENV)
+        .ok()
+        .and_then(|pid| pid.parse::<i32>().ok());
+    let watch = arm(
+        expected,
+        POLL,
+        || Pid::as_raw(getppid()),
+        || {
+            // proxd's spawn makes the helper its group's leader; were it not,
+            // the group would be someone else's to end, and only the helper
+            // goes.
+            if getpgrp() == getpid() {
+                let _ = kill_process_group(getpgrp(), Signal::KILL);
+            }
+            std::process::exit(1);
+        },
+    );
+    watch != Watch::ParentGone
 }
 
 #[cfg(test)]
@@ -65,18 +100,25 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn the_end_runs_once_the_parent_changes_and_not_before() {
-        let parent = Arc::new(AtomicU32::new(4242));
+    fn watched(expected: Option<u32>, parent: &Arc<AtomicU32>) -> (Watch, Arc<AtomicBool>) {
         let ended = Arc::new(AtomicBool::new(false));
-        let (p, e) = (Arc::clone(&parent), Arc::clone(&ended));
-        watch(
+        let (p, e) = (Arc::clone(parent), Arc::clone(&ended));
+        let watch = arm(
+            expected,
             Duration::from_millis(5),
             move || p.load(Ordering::SeqCst),
             move || e.store(true, Ordering::SeqCst),
         );
+        (watch, ended)
+    }
+
+    #[test]
+    fn the_end_runs_once_the_parent_changes_and_not_before() {
+        let parent = Arc::new(AtomicU32::new(4242));
+        let (watch, ended) = watched(Some(4242), &parent);
+        assert_eq!(watch, Watch::Armed);
         std::thread::sleep(Duration::from_millis(60));
-        assert!(!ended.load(Ordering::SeqCst), "the parent is still there");
+        assert!(!ended.load(Ordering::SeqCst), "proxd is still there");
 
         // Re-parented to a reaper.
         parent.store(1, Ordering::SeqCst);
@@ -85,6 +127,27 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(ended.load(Ordering::SeqCst), "the group is ended");
+    }
+
+    /// #647's delta review, D5/D6: proxd already gone when the helper looks
+    /// is caught at once (no prompt follows), and a hand run — no pid passed
+    /// — is never watched, whatever its parent does.
+    #[test]
+    fn a_parent_already_gone_stops_at_once_and_a_hand_run_is_never_watched() {
+        let parent = Arc::new(AtomicU32::new(1));
+        let (watch, ended) = watched(Some(4242), &parent);
+        assert_eq!(watch, Watch::ParentGone);
+        assert!(!ended.load(Ordering::SeqCst));
+
+        let parent = Arc::new(AtomicU32::new(4242));
+        let (watch, ended) = watched(None, &parent);
+        assert_eq!(watch, Watch::Off);
+        parent.store(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(
+            !ended.load(Ordering::SeqCst),
+            "a shell's job is not ours to end"
+        );
     }
 
     /// The real thing, with real processes: this test binary re-runs itself
@@ -110,14 +173,18 @@ mod tests {
         };
         match std::env::var(ROLE).as_deref() {
             Ok("helper") => {
-                die_with_parent();
+                assert!(die_with_proxd(), "proxd is there at startup");
                 let mut prompt = Command::new("sleep").arg("60").spawn().unwrap();
                 println!("PIDS {} {}", std::process::id(), prompt.id());
                 let _ = prompt.wait();
                 return;
             }
             Ok("proxd") => {
-                let mut helper = rerun("helper").process_group(0).spawn().unwrap();
+                let mut helper = rerun("helper")
+                    .env(PARENT_PID_ENV, std::process::id().to_string())
+                    .process_group(0)
+                    .spawn()
+                    .unwrap();
                 let _ = helper.wait();
                 return;
             }
