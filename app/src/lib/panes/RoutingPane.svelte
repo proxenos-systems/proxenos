@@ -68,6 +68,16 @@
   let policyOverride = $state("");
   let outcome: DryRunOutcome | null = $state(null);
   let running = $state(false);
+  /** The local pool catalog FROZEN with the displayed run (PRD ux.md
+   * D10): taken when the run was submitted, from a catalog read on the same
+   * session, so a later poll or reconnect never rewrites the run on screen.
+   * `null` = no matching snapshot existed (never read on this session, or
+   * the read failed): the comparison is unavailable, not empty. */
+  let runCatalog: PoolView[] | null = $state(null);
+  /** The session whose read `pools` holds; null = no successful read yet. */
+  let poolsSession: string | null = $state(null);
+  /** Stale-response guard: only the latest submitted run lands. */
+  let runSeq = 0;
 
   const modelByPoolId = $derived(
     new Map(pools.map((p) => [p.id, p.model_variant_id])),
@@ -79,7 +89,12 @@
   async function load() {
     error = null;
     try {
+      const session = daemon.status.session_id;
       [aliases, pools] = await Promise.all([routeAliasesList(), poolsList()]);
+      poolsSession = session;
+      // A run that landed before this catalog read has no snapshot to
+      // compare with: re-explain once, now that one exists.
+      if (outcome !== null && runCatalog === null) void runDryRun();
       await probeDaemonDefault();
     } catch (e) {
       error = describeError(e);
@@ -114,19 +129,28 @@
       return;
     }
     running = true;
+    const seq = ++runSeq;
+    const session = daemon.status.session_id;
+    const catalog =
+      session !== null && poolsSession === session ? $state.snapshot(pools) : null;
     try {
-      outcome = await routeDryRun({
+      const o = await routeDryRun({
         target: target.trim(),
         allowHosted,
         minContext,
         requiredModality: modality || null,
         policyOverride: policyOverride || null,
       });
+      if (seq !== runSeq || daemon.status.session_id !== session) return;
+      outcome = o;
+      runCatalog = catalog;
     } catch (e) {
+      if (seq !== runSeq) return;
       outcome = null;
+      runCatalog = null;
       error = describeError(e);
     } finally {
-      running = false;
+      if (seq === runSeq) running = false;
     }
   }
 
@@ -145,7 +169,9 @@
     } else {
       aliases = [];
       pools = [];
+      poolsSession = null;
       outcome = null;
+      runCatalog = null;
       daemonDefault = null;
     }
   });
@@ -217,8 +243,39 @@
   }
 
   function poolName(id: string): string {
-    return modelByPoolId.get(id) ?? id.slice(0, 8);
+    return (
+      runCatalog?.find((p) => p.id === id)?.model_variant_id ??
+      modelByPoolId.get(id) ??
+      id.slice(0, 8)
+    );
   }
+
+  /** Stage 1 of the funnel: the frozen catalog's pools for this run's
+   * target. Narrowed ONLY on an exact-model resolution (model_variant_id
+   * equality — the one comparison that needs no re-implemented filter);
+   * an alias resolution keeps the whole catalog. Not the engine's input:
+   * the catalog includes disabled pools and omits remote ones. */
+  const knownForTarget = $derived.by((): PoolView[] | null => {
+    if (runCatalog === null || outcome === null || outcome.outcome === "unresolved") {
+      return null;
+    }
+    const o = outcome;
+    return o.resolution_kind === "model"
+      ? runCatalog.filter((p) => p.model_variant_id === o.resolution_value)
+      : runCatalog;
+  });
+
+  /** Stage 2 on a DECIDED run: stage 1 minus the returned chain, by pool
+   * identity, names only. A comparison with a catalog, not the run's
+   * elimination set (CX-Q08) — a decided reply carries no eliminations. */
+  const otherKnown = $derived.by((): PoolView[] | null => {
+    if (knownForTarget === null || outcome?.outcome !== "decided") return null;
+    const ranked = new Set(outcome.chain.map((c) => c.pool_id));
+    return knownForTarget.filter((p) => !ranked.has(p.id));
+  });
+
+  const OTHER_KNOWN_NOTE =
+    "A comparison with this app’s last local catalog, not the run’s elimination set. Disabled or stale entries can appear; remote pools can be absent.";
 
   const STAGE_LABELS: Record<string, string> = {
     target_match: "doesn't serve the target",
@@ -380,75 +437,134 @@
 
   {#if outcome === null}
     <p class="muted">{running ? "Explaining…" : "Enter a target to explain."}</p>
-  {:else if outcome.outcome === "decided"}
-    <p class="verdict">
-      Resolved as <span class="mono">{outcome.resolution_kind}</span>
-      <span class="mono">{outcome.resolution_value}</span> · scored with
-      <span class="mono">{outcome.preset}</span> ·
-      {outcome.chain.length} candidate{outcome.chain.length === 1 ? "" : "s"}
-    </p>
-    <div class="legend">
-      {#each FACTORS as f (f.key)}
-        <span class="legend-item">
-          <span class="swatch" style:background={f.color}></span>{f.key}
-        </span>
-      {/each}
-    </div>
-    <ol class="chain">
-      {#each outcome.chain as c, i (c.pool_id)}
-        <li class="candidate" class:winner={i === 0}>
-          <div class="cand-head">
-            <span class="rank">#{i + 1}</span>
-            <span class="mono name">{poolName(c.pool_id)}</span>
-            <span class="score">{c.score.toFixed(3)}</span>
-          </div>
-          {#if c.factors}
-            <div class="bar" title="total {c.factors.total.toFixed(3)}">
-              {#each FACTORS as f (f.key)}
-                <div
-                  class="seg"
-                  style:width="{Math.max(0, c.factors[f.key]) * 100}%"
-                  style:background={f.color}
-                  title="{f.key} {c.factors[f.key].toFixed(3)}"
-                ></div>
-              {/each}
-            </div>
-          {/if}
-        </li>
-      {/each}
-    </ol>
-  {:else if outcome.outcome === "no_eligible"}
-    <p class="verdict">
-      Resolved as <span class="mono">{outcome.resolution_kind}</span>
-      <span class="mono">{outcome.resolution_value}</span> — but
-      <strong>no pool survived the hard filters</strong> (preset
-      <span class="mono">{outcome.preset}</span> never got to score).
-    </p>
-    {#if outcome.near_misses.length === 0}
-      <p class="muted">No candidates at all serve this target.</p>
-    {:else}
-      <table class="data near">
-        <thead>
-          <tr><th>Pool</th><th>Eliminated because</th></tr>
-        </thead>
-        <tbody>
-          {#each outcome.near_misses as m, i (m.pool_id + i)}
-            <tr>
-              <td class="mono">{poolName(m.pool_id)}</td>
-              <td>{stageLabel(m.eliminated_by)}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    {/if}
   {:else}
-    <p class="verdict">
-      <span class="mono">{outcome.target}</span> is neither an alias nor a
-      known model id.
-    </p>
-    <p class="muted">
-      Known aliases: {aliases.map((a) => a.name).join(", ") || "none"}.
-    </p>
+    {#if outcome.outcome === "decided"}
+      <p class="verdict">
+        Resolved as <span class="mono">{outcome.resolution_kind}</span>
+        <span class="mono">{outcome.resolution_value}</span> · scored with
+        <span class="mono">{outcome.preset}</span> ·
+        {outcome.chain.length} candidate{outcome.chain.length === 1 ? "" : "s"}
+      </p>
+    {:else if outcome.outcome === "no_eligible"}
+      <p class="verdict">
+        Resolved as <span class="mono">{outcome.resolution_kind}</span>
+        <span class="mono">{outcome.resolution_value}</span> — but
+        <strong>no pool survived the hard filters</strong> (preset
+        <span class="mono">{outcome.preset}</span> never got to score).
+      </p>
+    {:else}
+      <p class="verdict">
+        <span class="mono">{outcome.target}</span> is neither an alias nor a
+        known model id.
+      </p>
+      <p class="muted">
+        Known aliases: {aliases.map((a) => a.name).join(", ") || "none"}.
+      </p>
+    {/if}
+
+    <!-- The funnel (PRD ux.md D10): three stages, ALWAYS rendered once a
+         run is on screen. Neither stage 1 nor stage 2 claims to be the
+         engine's input or its eliminations on a decided run — the decided
+         reply carries none; only no_eligible returns near misses. -->
+    <div class="funnel">
+      <section class="stage">
+        <h3>Known local pools for this target</h3>
+        {#if knownForTarget === null}
+          <p class="muted">
+            {outcome.outcome === "unresolved"
+              ? "Unavailable — the target did not resolve."
+              : "Unavailable — no pool catalog was read on this connection."}
+          </p>
+        {:else}
+          <p>
+            <span class="count">{knownForTarget.length}</span>
+            <span class="muted">in the catalog snapshot taken with this run</span>
+          </p>
+        {/if}
+      </section>
+
+      <section class="stage">
+        {#if outcome.outcome === "no_eligible"}
+          <h3>Reported near misses</h3>
+          {#if outcome.near_misses.length === 0}
+            <p class="muted">No candidates at all serve this target.</p>
+          {:else}
+            <table class="data near">
+              <thead>
+                <tr><th>Pool</th><th>Eliminated because</th></tr>
+              </thead>
+              <tbody>
+                {#each outcome.near_misses as m, i (m.pool_id + i)}
+                  <tr>
+                    <td class="mono">{poolName(m.pool_id)}</td>
+                    <td>{stageLabel(m.eliminated_by)}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {/if}
+        {:else}
+          <h3>Other known pools, not ranked<Info text={OTHER_KNOWN_NOTE} /></h3>
+          {#if otherKnown === null}
+            <p class="muted">
+              {outcome.outcome === "unresolved"
+                ? "Unavailable — the target did not resolve."
+                : "Comparison unavailable — no pool catalog was read on this connection."}
+            </p>
+          {:else if otherKnown.length === 0}
+            <p class="muted">None.</p>
+          {:else}
+            <ul class="names">
+              {#each otherKnown as p (p.id)}
+                <li class="mono" title={p.id}>{p.model_variant_id}</li>
+              {/each}
+            </ul>
+          {/if}
+        {/if}
+      </section>
+
+      <section class="stage">
+        {#if outcome.outcome === "decided"}
+          <h3>Ranked <span class="muted mono">({outcome.preset})</span></h3>
+          <div class="legend">
+            {#each FACTORS as f (f.key)}
+              <span class="legend-item">
+                <span class="swatch" style:background={f.color}></span>{f.key}
+              </span>
+            {/each}
+          </div>
+          <ol class="chain">
+            {#each outcome.chain as c, i (c.pool_id)}
+              <li class="candidate" class:winner={i === 0}>
+                <div class="cand-head">
+                  <span class="rank">#{i + 1}</span>
+                  <span class="mono name">{poolName(c.pool_id)}</span>
+                  <span class="score">{c.score.toFixed(3)}</span>
+                </div>
+                {#if c.factors}
+                  <div class="bar" title="total {c.factors.total.toFixed(3)}">
+                    {#each FACTORS as f (f.key)}
+                      <div
+                        class="seg"
+                        style:width="{Math.max(0, c.factors[f.key]) * 100}%"
+                        style:background={f.color}
+                        title="{f.key} {c.factors[f.key].toFixed(3)}"
+                      ></div>
+                    {/each}
+                  </div>
+                {/if}
+              </li>
+            {/each}
+          </ol>
+        {:else if outcome.outcome === "no_eligible"}
+          <h3>Ranked</h3>
+          <p class="muted">None — no pool reached scoring.</p>
+        {:else}
+          <h3>Ranked</h3>
+          <p class="muted">Unavailable — the target did not resolve.</p>
+        {/if}
+      </section>
+    </div>
   {/if}
 {/if}
 
@@ -558,8 +674,7 @@
     max-width: 880px;
   }
 
-  .aliases,
-  .near {
+  .aliases {
     max-width: 880px;
   }
 
@@ -634,6 +749,41 @@
 
   .verdict {
     max-width: 880px;
+  }
+
+  .funnel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 880px;
+  }
+
+  .stage {
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+
+  .stage h3 {
+    margin: 0 0 6px;
+    font-size: 13px;
+  }
+
+  .stage p {
+    margin: 0;
+  }
+
+  .count {
+    font-size: 17px;
+    font-weight: 600;
+    margin-right: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .names {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--fg-muted);
   }
 
   .legend {
