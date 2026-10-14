@@ -60,10 +60,9 @@ pub(crate) fn revision_of(bytes: Option<&[u8]>) -> String {
     }
 }
 
-/// Whether `path` names nothing at all (not even a symlink). A caller
-/// whose edit is a no-op for a missing file checks this BEFORE taking the
-/// lock, so a no-op leaves no sidecar and creates no directory.
-pub(crate) fn is_absent(path: &Path) -> bool {
+/// Whether `path` names nothing at all (not even a symlink): the guarded
+/// writer's pre-lock peek.
+fn is_absent(path: &Path) -> bool {
     matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
@@ -97,7 +96,7 @@ pub(crate) fn conflict(path: &Path) -> AppError {
 pub(crate) fn guarded_edit(
     path: &Path,
     expected_revision: Option<&str>,
-    edit: impl FnOnce(Option<&str>) -> Result<Option<String>, AppError>,
+    edit: impl Fn(Option<&str>) -> Result<Option<String>, AppError>,
 ) -> Result<(), AppError> {
     guarded_edit_waiting(path, expected_revision, LOCK_WAIT, edit)
 }
@@ -106,11 +105,27 @@ fn guarded_edit_waiting(
     path: &Path,
     expected_revision: Option<&str>,
     wait: Duration,
-    edit: impl FnOnce(Option<&str>) -> Result<Option<String>, AppError>,
+    edit: impl Fn(Option<&str>) -> Result<Option<String>, AppError>,
 ) -> Result<(), AppError> {
-    let _lock = lock_sidecar(path, wait)?;
-    sweep_abandoned_temps(path);
-    let current = read_text(path)?;
+    // A missing file is decided before the lock, so a no-op or a refusal
+    // creates nothing (no directory, no sidecar). A caller that reviewed a
+    // real file is told the file changed; otherwise the caller's own edit
+    // decides, and is asked again under the lock if it would write.
+    if is_absent(path) {
+        if let Some(expected) = expected_revision
+            && expected != ABSENT_REVISION
+        {
+            return Err(conflict(path));
+        }
+        if edit(None)?.is_none() {
+            return Ok(());
+        }
+    }
+    // One resolution for the lock, the sweep and the write.
+    let target = resolve_target(path)?;
+    let _lock = lock_sidecar(&target, wait)?;
+    sweep_abandoned_temps(&target);
+    let current = read_text(&target)?;
     if let Some(expected) = expected_revision
         && revision_of(current.as_deref().map(str::as_bytes)) != expected
     {
@@ -119,7 +134,51 @@ fn guarded_edit_waiting(
     let Some(next) = edit(current.as_deref())? else {
         return Ok(());
     };
-    replace_atomically(path, &next)
+    replace_atomically(&target, &next)
+}
+
+/// The file a guarded write locks beside, sweeps beside and replaces,
+/// resolved ONCE per write. A link is followed to its file (a link whose
+/// file is missing is refused: never replace the link, never create a file
+/// at its end). Otherwise the PARENT is resolved and the name joined, so
+/// the location never depends on whether the file exists yet: every writer
+/// of one config, through any link in its directory path, meets the same
+/// sidecar.
+fn resolve_target(path: &Path) -> Result<PathBuf, AppError> {
+    let io = |what: &str, e: std::io::Error| {
+        AppError::local("io", format!("{what} {}: {e}", path.display()))
+    };
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => match std::fs::canonicalize(path) {
+            Ok(p) => Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(AppError::local(
+                "io",
+                format!(
+                    "{} is a link to a missing file; create the file or remove the link",
+                    path.display()
+                ),
+            )),
+            Err(e) => Err(io("resolve", e)),
+        },
+        Ok(_) => resolve_in_parent(path).map_err(|e| io("resolve", e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| io("create the directory of", e))?;
+            }
+            resolve_in_parent(path).map_err(|e| io("resolve", e))
+        }
+        Err(e) => Err(io("read", e)),
+    }
+}
+
+/// `path`'s resolved directory joined with its own file name.
+fn resolve_in_parent(path: &Path) -> std::io::Result<PathBuf> {
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let name = path.file_name().unwrap_or_default();
+    Ok(std::fs::canonicalize(parent)?.join(name))
 }
 
 /// Remove the temp files an interrupted writer left beside the config.
@@ -128,8 +187,7 @@ fn guarded_edit_waiting(
 /// directory `replace_atomically` writes its temp files to, no recursion,
 /// whose name is exactly that function's shape (`is_writer_temp_name`).
 /// Best effort: a leftover is harmless bytes, never read as the config.
-fn sweep_abandoned_temps(path: &Path) {
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+fn sweep_abandoned_temps(target: &Path) {
     let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
         return;
     };
@@ -174,10 +232,9 @@ fn is_writer_temp_name(file: &str, config_name: &str) -> bool {
 }
 
 /// The sidecar lock (`<config>.lock`), held until the returned file drops.
-/// It sits beside the RESOLVED config, where the temp files are written and
-/// swept: every writer of one file, through whatever link, shares one lock.
-fn lock_sidecar(path: &Path, wait: Duration) -> Result<File, AppError> {
-    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+/// `target` is the RESOLVED config (`resolve_target`), where the temp files
+/// are written and swept: every writer of one file shares one lock.
+fn lock_sidecar(target: &Path, wait: Duration) -> Result<File, AppError> {
     let mut name = target.file_name().unwrap_or_default().to_os_string();
     name.push(".lock");
     let lock_path = target.with_file_name(name);
@@ -204,7 +261,7 @@ fn lock_sidecar(path: &Path, wait: Duration) -> Result<File, AppError> {
                     "io",
                     format!(
                         "another app process is still writing {}; try again",
-                        path.display()
+                        target.display()
                     ),
                 ));
             }
@@ -218,38 +275,14 @@ fn lock_sidecar(path: &Path, wait: Duration) -> Result<File, AppError> {
     }
 }
 
-/// Write `text` to a same-directory temp file and rename it over `path`. A
-/// symlinked config is followed, so the link stays a link and its target
-/// gets the new bytes; the original's permissions carry over.
-fn replace_atomically(path: &Path, text: &str) -> Result<(), AppError> {
-    let target: PathBuf = match std::fs::canonicalize(path) {
-        Ok(p) => p,
-        // A link whose target is missing: never replace the link and never
-        // create a file at the end of it; the operator decides which.
-        Err(e)
-            if e.kind() == std::io::ErrorKind::NotFound
-                && std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) =>
-        {
-            return Err(AppError::local(
-                "io",
-                format!(
-                    "{} is a link to a missing file; create the file or remove the link",
-                    path.display()
-                ),
-            ));
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
-        Err(e) => {
-            return Err(AppError::local(
-                "io",
-                format!("resolve {}: {e}", path.display()),
-            ));
-        }
-    };
+/// Write `text` to a same-directory temp file and rename it over `target`
+/// (the resolved config, `resolve_target`): a symlinked config stays a link
+/// and its file gets the new bytes; the original's permissions carry over.
+fn replace_atomically(target: &Path, text: &str) -> Result<(), AppError> {
     let dir = target.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)
         .map_err(|e| AppError::local("io", format!("create {}: {e}", dir.display())))?;
-    let permissions = std::fs::metadata(&target).ok().map(|m| m.permissions());
+    let permissions = std::fs::metadata(target).ok().map(|m| m.permissions());
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -276,7 +309,7 @@ fn replace_atomically(path: &Path, text: &str) -> Result<(), AppError> {
         }
         f.sync_all()?;
         drop(f);
-        std::fs::rename(&tmp, &target)
+        std::fs::rename(&tmp, target)
     })();
     if let Err(e) = written {
         // Our own temp file; the target is untouched.
@@ -300,7 +333,7 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Barrier};
 
-    fn set(text: &str) -> impl FnOnce(Option<&str>) -> Result<Option<String>, AppError> + '_ {
+    fn set(text: &str) -> impl Fn(Option<&str>) -> Result<Option<String>, AppError> + '_ {
         move |_| Ok(Some(text.to_string()))
     }
 
@@ -500,6 +533,34 @@ mod tests {
         assert!(dir.path().join("config.toml.lock").exists());
     }
 
+    /// The target is resolved once and the same whether or not the file
+    /// exists yet, with the state dir behind a linked directory; and a lock
+    /// taken through either spelling of the directory excludes the other.
+    #[cfg(unix)]
+    #[test]
+    fn one_resolution_whether_or_not_the_file_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let linked = dir.path().join("linked");
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        let path = linked.join("config.toml");
+        let before = resolve_target(&path).unwrap();
+        guarded_edit(&path, None, set("a\n")).unwrap();
+        let after = resolve_target(&path).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(
+            before,
+            std::fs::canonicalize(&real).unwrap().join("config.toml")
+        );
+        let held = lock_sidecar(&linked.join("config.toml"), LOCK_WAIT).unwrap();
+        let err =
+            guarded_edit_waiting(&path, None, Duration::from_millis(100), set("b\n")).unwrap_err();
+        assert_eq!(err.code, "io");
+        drop(held);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\n");
+    }
+
     /// Two links to one file share one lock, beside the file itself, so
     /// neither writer's sweep can take the other's live temp file.
     #[cfg(unix)]
@@ -515,7 +576,8 @@ mod tests {
         std::fs::create_dir(&b).unwrap();
         std::os::unix::fs::symlink(&real, a.join("config.toml")).unwrap();
         std::os::unix::fs::symlink(&real, b.join("config.toml")).unwrap();
-        let held = lock_sidecar(&a.join("config.toml"), LOCK_WAIT).unwrap();
+        let held =
+            lock_sidecar(&resolve_target(&a.join("config.toml")).unwrap(), LOCK_WAIT).unwrap();
         // The second link's writer meets the same lock.
         let err = guarded_edit_waiting(
             &b.join("config.toml"),

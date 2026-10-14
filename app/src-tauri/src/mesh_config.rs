@@ -147,16 +147,6 @@ fn set_in_file(
             ),
         )
     };
-    // A missing file is decided before the lock, so the answer leaves no
-    // sidecar behind (re-checked under it below). A caller that reviewed a
-    // real file is told the file changed (a conflict, as the guarded check
-    // would say); only a review of no file gets the missing-file refusal.
-    if config_write::is_absent(path) {
-        return Err(match expected_revision {
-            Some(r) if r != config_write::ABSENT_REVISION => config_write::conflict(path),
-            _ => missing(),
-        });
-    }
     config_write::guarded_edit(path, expected_revision, |text| {
         let Some(text) = text else {
             return Err(missing());

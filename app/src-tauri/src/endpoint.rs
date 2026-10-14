@@ -107,11 +107,6 @@ fn status_for(state_dir: &Path) -> Result<EndpointListenStatus, AppError> {
 /// Like `status_for`, the path is a PARAMETER: nothing in this module resolves
 /// a state dir of its own.
 fn set_in_file(path: &Path, enabled: bool) -> Result<(), AppError> {
-    // Already off (no file) and asked to disable: a true no-op, decided
-    // before the lock so it creates neither a directory nor the sidecar.
-    if !enabled && config_write::is_absent(path) {
-        return Ok(());
-    }
     config_write::guarded_edit(path, None, |existing| {
         if !enabled && existing.is_none() {
             // Already off (no file) and asked to disable — nothing to write.

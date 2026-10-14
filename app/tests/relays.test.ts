@@ -224,17 +224,49 @@ describe("connection changes", () => {
     expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
   });
 
-  it("a read that outlives its session does not rescope the observations", async () => {
+  it("a read that outlives its session is replaced by the new session's read", async () => {
     let finish: (v: MeshStatusView) => void = () => {};
-    ipc.fleetStatus.mockReturnValue(new Promise((r) => (finish = r)));
+    ipc.fleetStatus.mockReturnValueOnce(new Promise((r) => (finish = r)));
+    // The new session's own read.
+    ipc.fleetStatus.mockResolvedValue(mesh({ selection: ["fsn1"] }));
+    ipc.fleetSelectionStatus.mockResolvedValue(saved(["fsn1"], "r5"));
     const late = R.observe();
-    // The daemon restarted meanwhile; the new session is observed.
+    // The daemon restarted meanwhile.
     daemonMock.daemon.status = { connected: true, session_id: "s2" };
-    R.noteEcho(mesh({ selection: ["fsn1"] }), "s2", true);
-    finish(mesh());
+    finish(mesh({ selection: [] }));
     await late;
     expect(relays.sessionId).toBe("s2");
     expect(relays.status?.relays.selection).toEqual(["fsn1"]);
+    expect(relays.echoFresh).toBe(true);
+    expect(relays.saved?.revision).toBe("r5");
+  });
+
+  it("a failed restart whose daemon bounced anyway observes the new session", async () => {
+    relays.saved = saved(["fsn1"]);
+    R.requestRestart("restart");
+    ipc.proxdRestart.mockRejectedValue({ code: "io", message: "launchctl timed out" });
+    let finish: (v: MeshStatusView) => void = () => {};
+    ipc.fleetStatus.mockReturnValueOnce(new Promise((r) => (finish = r)));
+    ipc.fleetStatus.mockResolvedValue(mesh({ selection: ["fsn1"] }));
+    ipc.fleetSelectionStatus.mockResolvedValue(saved(["fsn1"], "r6"));
+    const done = R.proceed();
+    await Promise.resolve();
+    // The daemon reconnects while restart()'s own read is in flight.
+    daemonMock.daemon.status = { connected: true, session_id: "s2" };
+    finish(mesh());
+    await done;
+    expect(relays.sessionId).toBe("s2");
+    expect(relays.saved?.revision).toBe("r6");
+    expect(relayView().savedPending).toBe(false);
+  });
+
+  it("a plain restart's no-relay line reads the saved file, not the draft", () => {
+    relays.saved = saved([]);
+    R.toggle("fsn1", true);
+    R.toggle("beta", true);
+    expect(relayView().noRelay).toBe(false);
+    R.requestRestart("restart");
+    expect(relays.confirm?.noRelay).toBe(true);
   });
 
   it("a failed echo read marks R unavailable rather than current", () => {

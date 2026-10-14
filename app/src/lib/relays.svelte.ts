@@ -240,7 +240,10 @@ function currentSession(): string | null {
   return daemon.status.connected ? daemon.status.session_id : null;
 }
 
-/** Read R and S afresh (connect, reconnect, Retry, Reload and review). */
+/** Read R and S afresh (connect, reconnect, Retry, Reload and review).
+ * A session that changes during the read is followed: its own read
+ * replaces the dropped one, so no caller is left with nothing observed
+ * (the session effect skips its read while the app's restart runs). */
 export async function observe(): Promise<void> {
   const sessionId = currentSession();
   if (sessionId === null) {
@@ -250,11 +253,11 @@ export async function observe(): Promise<void> {
   try {
     const status = await fleetStatus();
     // A read that outlived its session must not rescope the observations.
-    if (currentSession() !== sessionId) return;
+    if (currentSession() !== sessionId) return observe();
     noteEcho(status, sessionId, true);
     if (!status.enabled) return;
   } catch {
-    if (currentSession() !== sessionId) return;
+    if (currentSession() !== sessionId) return observe();
     noteEcho(null, sessionId, false);
   }
   await loadSaved();
@@ -451,7 +454,7 @@ function reviewKey(): string {
  * one cost review, opened on every restart path. Sandbox activity is not
  * read: PRD ux.md E rules out a new activity read for this, so activity is
  * unknown and the review always shows, with the generic cost text. */
-export async function requestRestart(action: "save-restart" | "restart"): Promise<void> {
+export function requestRestart(action: "save-restart" | "restart"): void {
   const v = relayView();
   if (!v.restartOffered || relays.busy !== null || relays.confirm !== null) return;
   if (action === "save-restart" && (!v.canWrite || v.draft === undefined)) return;
@@ -466,7 +469,13 @@ export async function requestRestart(action: "save-restart" | "restart"): Promis
     action === "save-restart"
       ? v.draftChanges.map((c) => draftChangeLabel(c, v.running ?? null, v.facts?.authorized ?? []))
       : v.savedChanges.map(changeLabel);
-  relays.confirm = { action, changes, noRelay: v.noRelay, key: reviewKey() };
+  // The red line describes what the restart applies: the draft being
+  // saved, or for a plain restart the saved file (never an unsaved draft).
+  const noRelay =
+    action === "save-restart"
+      ? v.noRelay
+      : v.facts != null && v.saved !== undefined && leavesNoRelay(v.saved, v.facts);
+  relays.confirm = { action, changes, noRelay, key: reviewKey() };
 }
 
 export function cancelConfirm() {
@@ -543,7 +552,7 @@ async function restart(saved: boolean): Promise<void> {
 /** The outcome line's recovery. */
 export async function retry(kind: "restart" | "observe"): Promise<void> {
   if (kind === "restart") {
-    await requestRestart("restart");
+    requestRestart("restart");
   } else {
     relays.outcome = null;
     if (!daemon.status.connected) await connect();
