@@ -41,10 +41,6 @@ pub(crate) const SW_PIN_BLOCKED: u16 = 0x6983;
 pub(crate) const PIN_LEN: std::ops::RangeInclusive<usize> = 6..=8;
 
 /// GET METADATA's origin value for a key generated ON the token.
-#[cfg_attr(
-    all(target_os = "linux", not(test)),
-    expect(dead_code, reason = "enroll's (P7-8), the milestone's second sub-PR")
-)]
 pub(crate) const ORIGIN_GENERATED: u8 = 0x01;
 
 /// The length of an uncompressed SEC1 P-256 point.
@@ -69,19 +65,11 @@ pub(crate) fn get_metadata(slot: u8) -> [u8; 5] {
 }
 
 /// ATTEST (YubiKey): the slot's attestation certificate, signed by f9.
-#[cfg_attr(
-    all(target_os = "linux", not(test)),
-    expect(dead_code, reason = "enroll's (P7-8), the milestone's second sub-PR")
-)]
 pub(crate) fn attest(slot: u8) -> [u8; 5] {
     [0x00, 0xf9, slot, 0x00, 0x00]
 }
 
 /// GET DATA for the f9 attestation certificate's object (`5fff01`).
-#[cfg_attr(
-    all(target_os = "linux", not(test)),
-    expect(dead_code, reason = "enroll's (P7-8), the milestone's second sub-PR")
-)]
 pub(crate) fn get_f9_certificate() -> [u8; 11] {
     [
         0x00, 0xcb, 0x3f, 0xff, 0x05, 0x5c, 0x03, 0x5f, 0xff, 0x01, 0x00,
@@ -199,10 +187,6 @@ pub(crate) fn parse_signature(data: &[u8]) -> Option<&[u8]> {
 }
 
 /// The certificate inside GET DATA's `53 { 70 <der> 71 <info> … }`.
-#[cfg_attr(
-    all(target_os = "linux", not(test)),
-    expect(dead_code, reason = "enroll's (P7-8), the milestone's second sub-PR")
-)]
 pub(crate) fn parse_certificate_object(data: &[u8]) -> Option<&[u8]> {
     let mut outer = Tlvs(data);
     let (0x53, object) = outer.next()?? else {

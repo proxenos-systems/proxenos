@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! `proxenos-factor enroll <dir> --serial <n> [--replace]` (gortyn/phase-7,
+//! P7-8): write this seat's format-2 enrollment for the YubiKey's slot 9c,
+//! after proving it. `enroll` NEVER generates a key (decision 17): the slot's
+//! key comes from `ykman piv keys generate … 9c` beforehand.
+//!
+//! **In order, every refusal BEFORE the PIN is asked** (the proving signature
+//! is the only step that touches a PIN retry):
+//! 1. the token with `--serial`, by the same serial pin as `sign`;
+//! 2. GET METADATA 9c: present (firmware < 5.3 has no GET METADATA), P-256,
+//!    generated ON the token (origin 1; an imported key is refused), PIN
+//!    ALWAYS + touch ALWAYS;
+//! 3. ATTEST 9c (absent for an imported key: refused), decoded through
+//!    decision 18's ONE function — which refuses a non-ALWAYS policy pair
+//!    itself — then its ONE refusal predicate (firmware ≥ 5.3, slot 9c);
+//! 4. the cross-check (decision 18's caller 2): the attested public key ==
+//!    GET METADATA's, the attested serial == GET SERIAL's == `--serial`;
+//!    any disagreement is `BadToken`;
+//! 5. the issuer: GET DATA on f9, stored AS GIVEN, never decoded (it has no
+//!    slot name and no policy extension; the chain is `future/0242`'s);
+//! 6. the file: absent, unless `--replace`;
+//! 7. a prompt in reach (the same steps 7–8 as `sign`);
+//! 8. ONE PIN entry, ONE VERIFY, ONE touch: a signature over a fresh
+//!    challenge that must verify under the slot's key;
+//! 9. the write: 0600, `O_CREAT|O_EXCL|O_NOFOLLOW` under a dot-prefixed
+//!    temporary name, then linked into place (refusing a file that appeared
+//!    meanwhile) or, with `--replace`, renamed over it — the Swift helper's
+//!    pattern.
+
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use p256::ecdsa::signature::hazmat::PrehashVerifier as _;
+use p256::ecdsa::{Signature, VerifyingKey};
+use proxenos_piv_attestation::{Attestation, AttestationError, Refusal};
+use sha2::{Digest as _, Sha256};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+use crate::apdu::{self, KeyMetadata};
+use crate::card::{self, Card, CardError, Cards, OpenFailure};
+use crate::protocol::{Answer, Failure, hex};
+use crate::sign::{Desktop, PinEntry};
+
+/// Why `enroll` wrote nothing — one line each, for the operator's terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Refused {
+    Smartcard,
+    TokenAbsent,
+    TokenBusy,
+    /// GET METADATA unsupported: firmware older than 5.3.
+    NoMetadata,
+    NotP256,
+    Imported,
+    PolicyNotAlways {
+        pin: u8,
+        touch: u8,
+    },
+    NoAttestation,
+    Attestation(String),
+    /// The token and its attestation disagree (`BadToken`).
+    BadToken(&'static str),
+    NoIssuer,
+    Exists(PathBuf),
+    NoPrompt(Failure),
+    Declined,
+    NoPin,
+    PinWrong,
+    PinBlocked,
+    ProofFailed,
+    Card(&'static str),
+    Write(String),
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Smartcard => write!(f, "the smart-card service (pcscd) cannot be reached"),
+            Self::TokenAbsent => write!(f, "no attached YubiKey has that serial"),
+            Self::TokenBusy => write!(
+                f,
+                "the YubiKey is held by another program (scdaemon, yubikey-agent?)"
+            ),
+            Self::NoMetadata => write!(
+                f,
+                "slot 9c answers no metadata: empty, or firmware older than 5.3"
+            ),
+            Self::NotP256 => write!(f, "slot 9c does not hold a P-256 key"),
+            Self::Imported => write!(f, "slot 9c's key was imported, not generated on the token"),
+            Self::PolicyNotAlways { pin, touch } => write!(
+                f,
+                "slot 9c's policy is not PIN ALWAYS + touch ALWAYS (pin {pin:#04x}, touch {touch:#04x})"
+            ),
+            Self::NoAttestation => write!(f, "slot 9c has no attestation (an imported key?)"),
+            Self::Attestation(why) => write!(f, "the attestation is refused: {why}"),
+            Self::BadToken(what) => write!(f, "the token and its attestation disagree: {what}"),
+            Self::NoIssuer => write!(f, "the f9 attestation certificate cannot be read"),
+            Self::Exists(path) => write!(
+                f,
+                "{} exists (pass --replace to replace it)",
+                path.display()
+            ),
+            Self::NoPrompt(failure) => write!(
+                f,
+                "no PIN prompt in reach ({}): run enroll at this seat's unlocked desktop",
+                failure.as_str()
+            ),
+            Self::Declined => write!(f, "the PIN prompt was cancelled"),
+            Self::NoPin => write!(f, "the PIN prompt gave no answer"),
+            Self::PinWrong => write!(f, "wrong PIN (one retry spent)"),
+            Self::PinBlocked => write!(
+                f,
+                "the PIN is blocked: unblock it with the PUK (ykman piv access unblock-pin)"
+            ),
+            Self::ProofFailed => write!(
+                f,
+                "the token's signature does not verify under slot 9c's key"
+            ),
+            Self::Card(what) => write!(f, "the token failed: {what}"),
+            Self::Write(why) => write!(f, "writing the enrollment failed: {why}"),
+        }
+    }
+}
+
+/// What `enroll` was asked.
+pub(crate) struct Request<'a> {
+    pub(crate) dir: &'a Path,
+    pub(crate) serial: u32,
+    pub(crate) replace: bool,
+}
+
+/// Enroll; the written file's path.
+pub(crate) fn run<C: Cards>(
+    request: &Request<'_>,
+    establish: impl FnOnce() -> Result<C, CardError>,
+    desktop: &mut impl Desktop,
+    now: impl Fn() -> Instant,
+    created_at: OffsetDateTime,
+) -> Result<PathBuf, Refused> {
+    let mut cards = establish().map_err(|_| Refused::Smartcard)?;
+    let mut card = card::open_pinned(&mut cards, request.serial).map_err(|e| match e {
+        OpenFailure::Unavailable => Refused::Smartcard,
+        OpenFailure::Absent => Refused::TokenAbsent,
+        OpenFailure::Busy => Refused::TokenBusy,
+    })?;
+    let metadata = slot_metadata(&mut card)?;
+    let leaf = command(&mut card, &apdu::attest(apdu::SLOT_9C))?.ok_or(Refused::NoAttestation)?;
+    let attestation = attested(&leaf)?;
+    cross_check(&attestation, &metadata, &mut card, request.serial)?;
+    let issuer = command(&mut card, &apdu::get_f9_certificate())?
+        .as_deref()
+        .and_then(apdu::parse_certificate_object)
+        .map(<[u8]>::to_vec)
+        .ok_or(Refused::NoIssuer)?;
+
+    let name = format!("yubikey_piv-{}-9c.json", request.serial);
+    let path = request.dir.join(&name);
+    if !request.replace && std::fs::symlink_metadata(&path).is_ok() {
+        return Err(Refused::Exists(path));
+    }
+
+    let created_at = created_at
+        .replace_nanosecond(0)
+        .ok()
+        .and_then(|t| t.format(&Rfc3339).ok())
+        .ok_or_else(|| Refused::Write("the clock".to_owned()))?;
+    prove(
+        &mut card,
+        desktop,
+        &metadata.public_key,
+        request.serial,
+        &created_at,
+        now,
+    )?;
+
+    let text = file_text(
+        request.serial,
+        &metadata.public_key,
+        &created_at,
+        &attestation.firmware.to_string(),
+        &leaf,
+        &issuer,
+    );
+    write(request.dir, &name, text.as_bytes(), request.replace)?;
+    Ok(path)
+}
+
+/// Format 2 (decision 4), every field; the daemon re-derives the key,
+/// serial, slot, firmware and policy from the leaf on every read.
+pub(crate) fn file_text(
+    serial: u32,
+    public_key: &[u8; apdu::SEC1_P256_LEN],
+    created_at: &str,
+    firmware: &str,
+    leaf: &[u8],
+    issuer: &[u8],
+) -> String {
+    let file = serde_json::json!({
+        "format": 2,
+        "factor_kind": "yubikey_piv",
+        "policy": "pin_touch",
+        "public_key_sec1_hex": hex(public_key),
+        "created_at": created_at,
+        "yubikey_piv": {
+            "serial": serial,
+            "slot": "9c",
+            "firmware": firmware,
+            "attestation_der_hex": hex(leaf),
+            "attestation_issuer_der_hex": hex(issuer),
+        },
+    });
+    format!("{file:#}\n")
+}
+
+/// One command; its data on `9000`, `None` on any other status word.
+fn command(card: &mut impl Card, apdu: &[u8]) -> Result<Option<Vec<u8>>, Refused> {
+    let response = card::exchange(card, apdu).map_err(card_refused)?;
+    Ok(response.ok().then_some(response.data))
+}
+
+fn slot_metadata(card: &mut impl Card) -> Result<KeyMetadata, Refused> {
+    let data = command(card, &apdu::get_metadata(apdu::SLOT_9C))?.ok_or(Refused::NoMetadata)?;
+    let metadata = apdu::parse_key_metadata(&data).ok_or(Refused::NotP256)?;
+    if metadata.origin != apdu::ORIGIN_GENERATED {
+        return Err(Refused::Imported);
+    }
+    let always = (
+        proxenos_piv_attestation::PIN_POLICY_ALWAYS,
+        proxenos_piv_attestation::TOUCH_POLICY_ALWAYS,
+    );
+    if (metadata.pin_policy, metadata.touch_policy) != always {
+        return Err(Refused::PolicyNotAlways {
+            pin: metadata.pin_policy,
+            touch: metadata.touch_policy,
+        });
+    }
+    Ok(metadata)
+}
+
+/// Decision 18's decode, then its two-arm predicate — the same the daemon
+/// re-applies on every read.
+fn attested(leaf: &[u8]) -> Result<Attestation, Refused> {
+    let attestation = proxenos_piv_attestation::decode(leaf).map_err(|e| {
+        Refused::Attestation(match e {
+            AttestationError::TooLarge => "too large".to_owned(),
+            AttestationError::Malformed(why) => format!("malformed ({why})"),
+            AttestationError::PolicyRefused { pin, touch } => {
+                format!("policy pin {pin:#04x} / touch {touch:#04x} is not ALWAYS / ALWAYS")
+            }
+        })
+    })?;
+    proxenos_piv_attestation::check(&attestation).map_err(|r| {
+        Refused::Attestation(match r {
+            Refusal::FirmwareTooOld(firmware) => format!("firmware {firmware} is older than 5.3"),
+            Refusal::WrongSlot(slot) => format!("it attests slot {slot:02x}, not 9c"),
+        })
+    })?;
+    Ok(attestation)
+}
+
+/// Decision 18's caller 2: the attestation against the token itself.
+fn cross_check(
+    attestation: &Attestation,
+    metadata: &KeyMetadata,
+    card: &mut impl Card,
+    serial: u32,
+) -> Result<(), Refused> {
+    if attestation.public_key_sec1 != metadata.public_key {
+        return Err(Refused::BadToken(
+            "the attested public key is not slot 9c's",
+        ));
+    }
+    let token_serial = command(card, &apdu::get_serial())?
+        .as_deref()
+        .and_then(apdu::parse_serial)
+        .ok_or(Refused::Card("GET SERIAL"))?;
+    if token_serial != serial || attestation.serial != serial {
+        return Err(Refused::BadToken("the attested serial is not the token's"));
+    }
+    Ok(())
+}
+
+/// The one proving signature: ONE PIN entry, ONE VERIFY, the touch, over the
+/// SHA-256 of a challenge naming this enrollment; it must verify under the
+/// slot's key.
+fn prove(
+    card: &mut impl Card,
+    desktop: &mut impl Desktop,
+    public_key: &[u8; apdu::SEC1_P256_LEN],
+    serial: u32,
+    created_at: &str,
+    now: impl Fn() -> Instant,
+) -> Result<(), Refused> {
+    desktop.prompt_in_reach().map_err(Refused::NoPrompt)?;
+    let sheet = format!("enroll YubiKey {serial} slot 9c as this seat's approval factor");
+    let pin = match desktop.ask_pin(&sheet) {
+        PinEntry::Entered(pin) => pin,
+        PinEntry::Cancelled => return Err(Refused::Declined),
+        PinEntry::NoAnswer => return Err(Refused::NoPin),
+    };
+    let verify = apdu::verify(&pin).ok_or(Refused::PinWrong)?;
+    drop(pin);
+    let challenge = format!("proxenos-factor enroll v1\n{serial}\n9c\n{created_at}\n");
+    let digest: [u8; 32] = Sha256::digest(challenge.as_bytes()).into();
+    let answer = card
+        .transaction(|tx| crate::sign::sign(tx, verify, &digest, &now))
+        .map_err(card_refused)?;
+    let rs = match answer {
+        Answer::Signed(rs) => rs,
+        Answer::Failed(Failure::PinWrong) => return Err(Refused::PinWrong),
+        Answer::Failed(Failure::PinBlocked) => return Err(Refused::PinBlocked),
+        Answer::Declined | Answer::Failed(_) => return Err(Refused::Card("the proving signature")),
+    };
+    let key = VerifyingKey::from_sec1_bytes(public_key).map_err(|_| Refused::NotP256)?;
+    let signature = Signature::from_slice(&rs).map_err(|_| Refused::ProofFailed)?;
+    key.verify_prehash(&digest, &signature)
+        .map_err(|_| Refused::ProofFailed)
+}
+
+/// 0600, never through a link, never half-written; in place atomically.
+fn write(dir: &Path, name: &str, text: &[u8], replace: bool) -> Result<(), Refused> {
+    let fail = |e: std::io::Error| Refused::Write(e.to_string());
+    let temp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(&temp)
+        .map_err(fail)?;
+    let written = file.write_all(text).and_then(|()| file.sync_all());
+    drop(file);
+    let placed = written.and_then(|()| {
+        let path = dir.join(name);
+        if replace {
+            std::fs::rename(&temp, &path)
+        } else {
+            // A hard link refuses an existing name, so a file that appeared
+            // since the check is never overwritten.
+            std::fs::hard_link(&temp, &path).and_then(|()| std::fs::remove_file(&temp))
+        }
+    });
+    if placed.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    placed.map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => Refused::Exists(dir.join(name)),
+        _ => fail(e),
+    })
+}
+
+fn card_refused(e: CardError) -> Refused {
+    match e {
+        CardError::Busy => Refused::TokenBusy,
+        CardError::Unavailable => Refused::Smartcard,
+        CardError::Removed => Refused::Card("it left the reader"),
+        CardError::Malformed => Refused::Card("a malformed response"),
+        CardError::Other => Refused::Card("a reader error"),
+    }
+}
+
+#[cfg(test)]
+#[path = "enroll_tests.rs"]
+mod tests;

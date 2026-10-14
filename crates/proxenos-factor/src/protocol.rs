@@ -34,10 +34,6 @@ pub(crate) const MAX_SHEET_BYTES: usize = 2048;
 /// A `failed <kind>` the helper reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Failure {
-    #[cfg_attr(
-        all(target_os = "linux", not(test)),
-        expect(dead_code, reason = "P7-13's, the milestone's second sub-PR")
-    )]
     SessionLocked,
     KeyInvalidated,
     HelperUnavailable,

@@ -70,16 +70,8 @@ pub(crate) trait Desktop {
 
 /// The prompt's outcome.
 pub(crate) enum PinEntry {
-    #[cfg_attr(
-        all(target_os = "linux", not(test)),
-        expect(dead_code, reason = "P7-11's prompt, the milestone's second sub-PR")
-    )]
     Entered(Zeroizing<Vec<u8>>),
     /// The human cancelled.
-    #[cfg_attr(
-        all(target_os = "linux", not(test)),
-        expect(dead_code, reason = "P7-11's prompt, the milestone's second sub-PR")
-    )]
     Cancelled,
     /// No answer: the prompt failed, refused the text, or closed with no PIN.
     /// No VERIFY is ever sent for it.
@@ -247,8 +239,8 @@ fn answer(
 
 /// VERIFY once, then GENERAL AUTHENTICATE until a signature or an end. The
 /// VERIFY APDU — the PIN's last copy — is dropped (zeroized) before the first
-/// GA.
-fn sign(
+/// GA. `enroll`'s proving signature runs it too.
+pub(crate) fn sign(
     tx: &mut dyn Transmit,
     verify: Zeroizing<Vec<u8>>,
     digest: &[u8; 32],

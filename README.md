@@ -297,6 +297,13 @@ daemon startup, checksum-verified at install; resolved via
 error and the container tier still works. The container tier expects a cgroups-v2
 host; full rootless isolation parity needs Landlock (kernel ≥ 6.2).
 
+A Linux seat that approves with a YubiKey (gortyn/phase-7) needs, at runtime,
+`pcscd` + `libpcsclite.so.1`, `systemd-logind`, and a PIN prompt program at a logged-in
+desktop (an OpenSSH askpass — `ssh-askpass`, `ksshaskpass` — or GnuPG's
+`pinentry-gnome3` / `pinentry-qt`). Without them the helper `proxenos-factor` refuses
+before anything is spent (`smartcard_unavailable`, `pin_required`); the rest of the
+daemon is unaffected.
+
 ### rpm-ostree (Aurora, Bluefin, Bazzite, Silverblue, Kinoite)
 
 Atomic Fedora variants don't expose `dnf` on the host filesystem. Use Homebrew and point

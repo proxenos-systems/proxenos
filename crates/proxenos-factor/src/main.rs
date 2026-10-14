@@ -16,11 +16,18 @@
 
 mod apdu;
 mod card;
+#[cfg(unix)]
 mod desktop;
+#[cfg(unix)]
+mod enroll;
 mod factor_file;
+#[cfg(unix)]
+mod prompt;
 mod protocol;
 #[cfg(test)]
 mod rig;
+#[cfg(unix)]
+mod session;
 mod sign;
 
 use std::process::ExitCode;
@@ -30,21 +37,64 @@ fn main() -> ExitCode {
     use std::path::PathBuf;
     use std::time::Instant;
 
+    const USAGE: &str =
+        "usage: proxenos-factor sign <factor_file> | enroll <dir> --serial <n> [--replace]";
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let args: Vec<&str> = match args.iter().map(|a| a.to_str()).collect() {
+        Some(args) => args,
+        None => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
     match args.as_slice() {
-        [command, factor_file] if command == "sign" => {
+        ["sign", factor_file] => {
             sign::run(
                 &PathBuf::from(factor_file),
                 card::pcsc_cards::PcscCards::establish,
-                &mut desktop::LinuxDesktop,
+                &mut desktop::LinuxDesktop::system(),
                 &mut std::io::stdin().lock(),
                 &mut std::io::stdout().lock(),
                 Instant::now,
             );
             ExitCode::SUCCESS
         }
+        ["enroll", dir, rest @ ..] => {
+            let (serial, replace) = match rest {
+                ["--serial", n] => (n.parse::<u32>().ok(), false),
+                ["--serial", n, "--replace"] | ["--replace", "--serial", n] => {
+                    (n.parse::<u32>().ok(), true)
+                }
+                _ => (None, false),
+            };
+            let Some(serial) = serial else {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            };
+            let request = enroll::Request {
+                dir: std::path::Path::new(dir),
+                serial,
+                replace,
+            };
+            match enroll::run(
+                &request,
+                card::pcsc_cards::PcscCards::establish,
+                &mut desktop::LinuxDesktop::system(),
+                Instant::now,
+                time::OffsetDateTime::now_utc(),
+            ) {
+                Ok(path) => {
+                    println!("enrolled {}", path.display());
+                    ExitCode::SUCCESS
+                }
+                Err(refused) => {
+                    eprintln!("proxenos-factor enroll: {refused}; nothing written");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         _ => {
-            eprintln!("usage: proxenos-factor sign <factor_file>");
+            eprintln!("{USAGE}");
             ExitCode::from(2)
         }
     }

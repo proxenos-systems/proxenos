@@ -512,10 +512,25 @@ fn a_recipe_named_unknown_never_reads_as_the_read_failure() {
 // The length bound (Q2; 6.0's G1: 512 shown, the rest cut with no marker)
 // ============================================================================
 
+/// The Linux helper's pinentry line (gortyn/7.2a: `proxenos-factor`'s
+/// `prompt.rs::ASSUAN_MAX_LINE`, measured 2026-10-14 on pinentry 1.3.3 —
+/// `SETDESC` + 993 bytes fits, one more is "Line passed to IPC too long").
+/// The helper refuses a sheet whose line would not fit rather than cut it;
+/// this pin keeps every sheet proxd builds inside it, so that refusal is
+/// unreachable from proxd (the operator's Q-B ruling, 2026-10-14).
+const PINENTRY_MAX_LINE: usize = 1001;
+
+/// The bytes of the Assuan `SETDESC` line carrying `t` (`%`, CR and LF are
+/// escaped to three bytes each).
+fn setdesc_len(t: &str) -> usize {
+    "SETDESC ".len() + t.len() + 2 * t.matches(['%', '\r', '\n']).count()
+}
+
 /// Every field at its cap, every fallback, both actions, both spends: the
 /// text stays within [`MAX_SHEET_CHARS`], counted in `chars()`, and the
 /// allowance — last, after its spend's own clause — is always whole.
-/// Splice: raising a cap past the budget turns this red.
+/// Splice: raising a cap past the budget turns this red. And its UTF-8
+/// `SETDESC` line fits the Linux helper's pinentry ([`PINENTRY_MAX_LINE`]).
 #[test]
 fn the_longest_sheet_fits_and_ends_with_the_allowance() {
     let allowance = "a".repeat(ALLOWANCE_CAP);
@@ -562,6 +577,7 @@ fn the_longest_sheet_fits_and_ends_with_the_allowance() {
                         );
                         longest = longest.max(t.chars().count());
                         assert!(t.chars().count() <= MAX_SHEET_CHARS, "{t}");
+                        assert!(setdesc_len(&t) <= PINENTRY_MAX_LINE, "{t}");
                         assert!(t.ends_with(&format!("{clause} \"{allowance}\"")), "{t}");
                     }
                 }
@@ -631,6 +647,7 @@ proptest! {
     ) {
         let t = text(&f, &allowance, any_user, counted);
         prop_assert!(t.chars().count() <= MAX_SHEET_CHARS, "{}", t);
+        prop_assert!(setdesc_len(&t) <= PINENTRY_MAX_LINE, "{}", t);
         prop_assert!(
             t.chars().all(|c| (' '..='~').contains(&c) || c == '—' || c == '…'),
             "{}", t
