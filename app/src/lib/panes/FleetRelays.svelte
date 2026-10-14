@@ -26,6 +26,9 @@
        file half, a loud one clears it and names the error.
      - `onRestarted: () => Promise<void>` — the parent's `load()`, called
        once a restart has reconnected.
+     PROVISIONAL for E: when the relay workflow lifts these observations
+     into a shared runes module, it may replace the `reload` prop (and fold
+     the module state below into that module).
 
      The nav reminder slot for E lives in the shell, not here:
      `ui.reminders` (ui.svelte.ts) renders a reserved dot on a nav item.
@@ -633,11 +636,6 @@
     min-height: 1.5em;
     margin: 6px 0 0;
     max-width: 860px;
-    font-size: 13px;
-  }
-
-  .warn-text {
-    color: var(--warn);
     font-size: 13px;
   }
 

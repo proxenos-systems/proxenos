@@ -542,8 +542,10 @@ app behavior checks; 0045's live reload remains deferred.
   catalog and reply to the same connection and submitted target. Freeze
   the compared catalog with the result so a later poll does not rewrite
   the displayed run; mark unavailable rather than empty if no matching
-  snapshot exists. Label stage 1 **Known local pools for this target**;
-  neither stage claims exhaustive engine input or survivor counts. Stage 3
+  snapshot exists. Label stage 1 **Known local pools** (operator wording,
+  2026-10-13 at PR #626 review: "the shorter option for the routing one";
+  it was "Known local pools for this target", which overstated an alias
+  run's whole-catalog count); neither stage claims exhaustive engine input or survivor counts. Stage 3
   ranks the returned chain; its count belongs to that reply alone. On
   `no_eligible`, label stage 2 **Reported near misses** and show the actual
   returned reasons. Preserve all three stages and the factor bars.
@@ -724,8 +726,11 @@ build review): Setup "Connect the daemon, register an engine, and you're
 ready." · Status "The daemon this app is connected to." · Sandboxes
 "Everything a sandboxed agent gets: folders, hosts, inference, credentials."
 · Pools "The model pools this seat can route to, and where they run." ·
-Routing "Aliases map a requested model name to real pools." · Fleet "A
-read-only view of this seat's mesh: members, peers, relays." · Grants
+Routing "Aliases map a requested model name to real pools." · Fleet "This
+seat's mesh: members, peers, and the relays it uses." (operator re-voice,
+2026-10-13 at PR #626 review: "builder suggestion for the fleet lede"; the
+first ruling said "A read-only view …", but the Relays section saves
+`config.toml` and can restart the daemon) · Grants
 "Installed here, read back exactly as signed on your phone." · Credentials
 "Credentials the broker holds and how recipes use them." ·
 Terminal "Sessions inside sandboxes. Closing one hangs it up." · Settings

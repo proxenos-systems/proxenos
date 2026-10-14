@@ -371,8 +371,8 @@
   {/if}
 
   {#if selected}
-    <h2>
-      Usage — <span class="mono">{selected.provider}/{selected.label}</span><Info
+    <h2 aria-labelledby="cred-h1">
+      <span id="cred-h1">Usage — <span class="mono">{selected.provider}/{selected.label}</span></span><Info
         text="Every audited touch of this credential: handles issued to launches, each use (with the sandbox it came from), denials, and daemon-side resolutions for hosted backends. Straight from the hash-chained audit log."
       />
     </h2>
@@ -498,8 +498,8 @@
 
 <dialog bind:this={rotateEl} class="editor">
   {#if rotating}
-    <h3>
-      Rotate <span class="mono">{rotating.provider}/{rotating.label}</span><Info
+    <h3 aria-labelledby="cred-h2">
+      <span id="cred-h2">Rotate <span class="mono">{rotating.provider}/{rotating.label}</span></span><Info
         text="Replaces the stored secret; metadata, handles, and history stay. In-flight uses are serialized against the swap daemon-side."
       />
     </h3>

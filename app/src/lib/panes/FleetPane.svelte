@@ -288,7 +288,7 @@
 
 <PaneLede
   pane="Fleet"
-  lede="A read-only view of this seat's mesh: members, peers, relays."
+  lede="This seat's mesh: members, peers, and the relays it uses."
 >
   <p>
     The mesh links this daemon to the other seats in your fleet. This
@@ -750,7 +750,6 @@
 
   /* Reserved line: a load error never shifts the sections below. */
   .error-slot {
-    min-height: 1.5em;
     margin: 2px 0 8px;
     font-size: 13px;
   }
@@ -776,13 +775,6 @@
     margin-right: 6px;
     background: currentColor;
     vertical-align: baseline;
-  }
-
-  /* The ceremony dialog's warning lines (FleetRelays keeps its own copy
-     for the unknown-name rows: scoped styles do not cross components). */
-  .warn-text {
-    color: var(--warn);
-    font-size: 13px;
   }
 
   /* The compose entry row (always mounted — no CLS). */

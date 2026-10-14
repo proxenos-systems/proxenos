@@ -8,7 +8,6 @@
      daemon-side (no update RPC exists); the form is validated into a
      domain value BEFORE any mutation, Rust-side. -->
 <script lang="ts">
-  import Icon from "../icons/Icon.svelte";
   import Info from "../Info.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
@@ -821,8 +820,8 @@
     </table>
   {/if}
 
-  <h2>
-    Running sandboxes<Info
+  <h2 aria-labelledby="sbx-h1">
+    <span id="sbx-h1">Running sandboxes</span><Info
       text="Live sandboxes launched from recipes (or by hand via the CLI). A destroyed sandbox shuts down gracefully, then hard-stops after a grace period."
     />
   </h2>
@@ -859,7 +858,7 @@
             <!-- Reserved slot (no-CLS): the same width on every row. -->
             <td class="note-col">
               {#if s.kind === "native_linux"}
-                <span class="glyph-warn"><Icon name="warning" label={CONTAINER_NOTE} /></span>
+                <Info text={CONTAINER_NOTE} glyph="warning" />
               {/if}
             </td>
             <td>{relTime(s.created_at, now)}</td>
@@ -1432,10 +1431,6 @@
   .note-col {
     width: 22px;
     padding-right: 6px;
-  }
-
-  .glyph-warn {
-    color: var(--warn);
   }
 
   .recipes,

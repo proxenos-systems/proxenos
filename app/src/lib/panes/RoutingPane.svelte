@@ -69,13 +69,16 @@
   let outcome: DryRunOutcome | null = $state(null);
   let running = $state(false);
   /** The local pool catalog FROZEN with the displayed run (PRD ux.md
-   * D10): taken when the run was submitted, from a catalog read on the same
-   * session, so a later poll or reconnect never rewrites the run on screen.
+   * D10): taken when the run was submitted — or, when no catalog had been
+   * read on that session yet, from the first one read on it afterwards — so
+   * a later poll or reconnect never rewrites the run on screen.
    * `null` = no matching snapshot existed (never read on this session, or
    * the read failed): the comparison is unavailable, not empty. */
   let runCatalog: PoolView[] | null = $state(null);
   /** The session whose read `pools` holds; null = no successful read yet. */
   let poolsSession: string | null = $state(null);
+  /** The session the displayed run was made on. */
+  let runSession: string | null = null;
   /** Stale-response guard: only the latest submitted run lands. */
   let runSeq = 0;
 
@@ -92,9 +95,18 @@
       const session = daemon.status.session_id;
       [aliases, pools] = await Promise.all([routeAliasesList(), poolsList()]);
       poolsSession = session;
-      // A run that landed (or is still in flight) without a snapshot has
-      // nothing to compare with: re-explain once, now that one exists.
-      if (running || (outcome !== null && runCatalog === null)) void runDryRun();
+      // A run that landed without a snapshot gets this catalog — the same
+      // session's read, taken now and frozen with it — instead of a second
+      // run: dry runs are audited like real decisions, so one form state
+      // makes ONE run. A run still in flight takes it when it lands.
+      if (
+        session !== null &&
+        outcome !== null &&
+        runCatalog === null &&
+        runSession === session
+      ) {
+        runCatalog = $state.snapshot(pools);
+      }
       await probeDaemonDefault();
     } catch (e) {
       error = describeError(e);
@@ -147,7 +159,11 @@
       });
       if (seq !== runSeq || daemon.status.session_id !== session) return;
       outcome = o;
-      runCatalog = catalog;
+      runSession = session;
+      // Submitted before this session's catalog read finished: take it now
+      // if it has landed since (still the same session's catalog).
+      runCatalog =
+        catalog ?? (session !== null && poolsSession === session ? $state.snapshot(pools) : null);
     } catch (e) {
       // The same guard as the success path: a run that failed because its
       // session died must not paint a banner over the next session.
@@ -176,6 +192,7 @@
       aliases = [];
       pools = [];
       poolsSession = null;
+      runSession = null;
       // Supersede any in-flight run: it belongs to the session that ended.
       ++runSeq;
       running = false;
@@ -393,8 +410,8 @@
     </table>
   {/if}
 
-  <h2>
-    Dry-run explain<Info
+  <h2 aria-labelledby="rt-h1">
+    <span id="rt-h1">Dry-run explain</span><Info
       text="What would a request do? Enter the model a client would send: the engine shows the chain it would try — each candidate scored by six weighted factors — or why every pool was filtered out. Dry-runs send no traffic but are audited like real decisions."
     />
   </h2>
@@ -451,6 +468,10 @@
   {#if outcome === null}
     <p class="muted">{running ? "Explaining…" : "Enter a target to explain."}</p>
   {:else}
+    <!-- One reserved verdict block (no-CLS): every outcome kind's verdict
+         fits the same height, so the funnel below never moves as the live
+         preview lands a different kind of run. -->
+    <div class="verdict-slot">
     {#if outcome.outcome === "decided"}
       <p class="verdict">
         Resolved as <span class="mono">{outcome.resolution_kind}</span>
@@ -470,10 +491,14 @@
         <span class="mono">{outcome.target}</span> is neither an alias nor a
         known model id.
       </p>
-      <p class="muted">
+      <p
+        class="muted known-aliases"
+        title={aliases.map((a) => a.name).join(", ")}
+      >
         Known aliases: {aliases.map((a) => a.name).join(", ") || "none"}.
       </p>
     {/if}
+    </div>
 
     <!-- The funnel (PRD ux.md D10): three stages, ALWAYS rendered once a
          run is on screen. Neither stage 1 nor stage 2 claims to be the
@@ -481,7 +506,7 @@
          reply carries none; only no_eligible returns near misses. -->
     <div class="funnel">
       <section class="stage">
-        <h3>Known local pools for this target</h3>
+        <h3>Known local pools</h3>
         {#if knownForTarget === null}
           <p class="muted">
             {outcome.outcome === "unresolved"
@@ -519,7 +544,7 @@
           {/if}
           </div>
         {:else}
-          <h3>Other known pools, not ranked<Info text={OTHER_KNOWN_NOTE} /></h3>
+          <h3 aria-labelledby="rt-h2"><span id="rt-h2">Other known pools, not ranked</span><Info text={OTHER_KNOWN_NOTE} /></h3>
           <div class="stage-body">
           {#if otherKnown === null}
             <p class="muted">
@@ -772,6 +797,27 @@
     max-width: 880px;
   }
 
+  /* Measured (scratch harness, Chromium, 900/1100/1600 px): the tallest
+     verdict is an unresolved run's two lines, 54.5 px (no_eligible wraps to
+     48.5 px at 900 px; a decided verdict is 27.5 px). flow-root keeps the
+     last line's margin inside, so every kind is measured alike. */
+  .verdict-slot {
+    display: flow-root;
+    max-width: 880px;
+    min-height: 54.5px;
+  }
+
+  .verdict-slot p {
+    margin: 0 0 6px;
+  }
+
+  /* One line, the full list on hover: an alias list is unbounded. */
+  .known-aliases {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .funnel {
     display: flex;
     flex-direction: column;
@@ -805,6 +851,9 @@
 
   .count {
     font-size: 17px;
+    /* The body line's height, so stage 1 is as tall with a count as with
+       its "unavailable" line (the larger digit set a 4.5 px taller line). */
+    line-height: 21px;
     font-weight: 600;
     margin-right: 6px;
     font-variant-numeric: tabular-nums;

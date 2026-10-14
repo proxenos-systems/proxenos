@@ -10,12 +10,21 @@
 <script lang="ts">
   import Icon from "./icons/Icon.svelte";
 
-  let { text }: { text: string } = $props();
+  // `glyph`: the (i) by default; `warning` for a cautionary note (the
+  // Linux container sandbox row), painted in --warn.
+  let { text, glyph = "info" }: { text: string; glyph?: "info" | "warning" } = $props();
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<span class="info" role="img" aria-label={text} title={text} tabindex="0">
-  <Icon name="info" size={14} />
+<span
+  class="info"
+  class:warning={glyph === "warning"}
+  role="img"
+  aria-label={text}
+  title={text}
+  tabindex="0"
+>
+  <Icon name={glyph} size={glyph === "info" ? 14 : 16} />
 </span>
 
 <style>
@@ -33,5 +42,12 @@
   .info:hover,
   .info:focus-visible {
     color: var(--brand-text);
+  }
+
+  .info.warning,
+  .info.warning:hover,
+  .info.warning:focus-visible {
+    color: var(--warn);
+    margin-left: 0;
   }
 </style>

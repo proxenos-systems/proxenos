@@ -80,7 +80,9 @@
   const stepDone = $derived([
     daemon.status.connected,
     anyLocalRegistered,
-    hostedRegistered || hostedSkipped,
+    // Gated like steps 1-2: a skip made before a disconnect is not "done"
+    // while no daemon is connected.
+    daemon.status.connected && (hostedRegistered || hostedSkipped),
     false,
   ]);
   const currentStep = $derived(stepDone.findIndex((d) => !d));
@@ -222,8 +224,8 @@
   <li class="step" class:done={stepDone[0]} class:now={currentStep === 0}>
     {@render marker(0)}
     <div class="body">
-      <h2>
-        Connect the daemon<Info
+      <h2 aria-labelledby="onb-h1">
+        <span id="onb-h1">Connect the daemon</span><Info
           text="The Proxenos daemon (proxd) runs in the background and owns all the authority — this app is just its control surface."
         />
       </h2>
@@ -254,8 +256,8 @@
   <li class="step" class:done={stepDone[1]} class:now={currentStep === 1}>
     {@render marker(1)}
     <div class="body">
-      <h2>
-        Register a local engine<Info
+      <h2 aria-labelledby="onb-h2">
+        <span id="onb-h2">Register a local engine</span><Info
           text="Proxenos talks to a local engine as a registered backend. It looks for ones serving on this seat and offers to add them — it never starts, stops, or configures an engine itself. oMLX runs on Apple Silicon; LM Studio runs on any platform. Engine management stays in the engine: LM Studio in the LM Studio app or its lms CLI, oMLX in its own app — Proxenos only registers and routes to them."
         />
       </h2>
@@ -379,8 +381,8 @@
   <li class="step" class:done={stepDone[2]} class:now={currentStep === 2}>
     {@render marker(2)}
     <div class="body">
-      <h2>
-        Add a hosted provider <span class="muted">(optional)</span><Info
+      <h2 aria-labelledby="onb-h3">
+        <span id="onb-h3">Add a hosted provider <span class="muted">(optional)</span></span><Info
           text="Want to route to cloud models too? Add an API key for Anthropic or OpenRouter. The broker stores the key on this seat; brokered inference uses it on the host. You can always do this later in Credentials."
         />
       </h2>
@@ -467,8 +469,8 @@
   <li class="step" class:done={stepDone[3]} class:now={currentStep === 3}>
     {@render marker(3)}
     <div class="body">
-      <h2>
-        You're ready<Info
+      <h2 aria-labelledby="onb-h4">
+        <span id="onb-h4">You're ready</span><Info
           text="The seeded claude-code recipe is ready to run — Claude Code in a sandbox, attached to a terminal, routed to your fleet. Launch it from Sandboxes."
         />
       </h2>
@@ -593,7 +595,6 @@
   }
 
   .error-slot {
-    min-height: 1.5em;
     margin: 6px 0 0;
   }
 

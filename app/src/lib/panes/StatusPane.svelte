@@ -108,7 +108,6 @@
   }
 
   .error-slot {
-    min-height: 1.5em;
     margin: 0 0 10px;
   }
 
