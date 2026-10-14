@@ -242,8 +242,14 @@ pub async fn fleet_selection_set(
             ),
         ));
     }
-    set_in_file(&path, selection.as_deref(), Some(&expected_revision))?;
-    status_for(&state_dir)
+    // Blocking file work (the sidecar lock may wait up to its timeout), so
+    // off the async runtime like the other blocking commands (launchd.rs).
+    tauri::async_runtime::spawn_blocking(move || {
+        set_in_file(&path, selection.as_deref(), Some(&expected_revision))?;
+        status_for(&state_dir)
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("relay selection write task: {e}")))?
 }
 
 #[cfg(test)]

@@ -19,11 +19,12 @@
 
      - `status: MeshStatusView` — the parent's LAST-GOOD tag-98 frame. The
        parent mounts this section only while connected with mesh enabled.
-     - `sessionId: string` — the connected session's id.
-     - `reload: RelayReload` — `{ seq, quiet, fresh }`, bumped after EVERY
-       tag-98 read; `fresh` = that read succeeded. A success re-reads S
-       beside it; a failure marks R unavailable, so a last-good frame is
-       never labelled current.
+     - `reload: RelayReload` — `{ seq, quiet, fresh, sessionId }`, bumped
+       after EVERY tag-98 read; `fresh` = that read succeeded, `sessionId`
+       = the session it was made under. A success re-reads S beside it; a
+       failure marks R unavailable, so a last-good frame is never labelled
+       current; a frame from another session (a reconnect, a poll that
+       outlived its session) is dropped.
 
      Columns: Use · Relay · Status · Health. One Status badge per row
      (relayModel.ts `rowStatus`); Health is the daemon's byzantion/10.5a
@@ -32,10 +33,17 @@
      the restart dialog. -->
 <script lang="ts" module>
   /** The parent's refresh signal (see the header). */
-  export type RelayReload = { seq: number; quiet: boolean; fresh: boolean };
+  export type RelayReload = {
+    seq: number;
+    quiet: boolean;
+    fresh: boolean;
+    /** The session the read was made under. */
+    sessionId: string | null;
+  };
 </script>
 
 <script lang="ts">
+  import { untrack } from "svelte";
   import Info from "../Info.svelte";
   import type { MeshStatusView, RelayGateClass } from "../ipc";
   import {
@@ -50,8 +58,7 @@
   import {
     cancelConfirm,
     discard,
-    loadSaved,
-    noteEcho,
+    noteReload,
     proceed,
     relays,
     relayView,
@@ -67,23 +74,21 @@
 
   let {
     status,
-    sessionId,
     reload,
   }: {
     status: MeshStatusView;
-    sessionId: string;
     reload: RelayReload;
   } = $props();
 
   const v = $derived(relayView());
 
-  // Every parent tag-98 read lands here: R (with its freshness), then S
-  // beside a successful one.
+  // Every parent tag-98 read lands here, and only a read: a session change
+  // alone is not an observation (the parent's frame is still the old
+  // daemon's until its next read). Untracked so the module state
+  // noteReload writes never re-runs this effect.
   $effect(() => {
-    const { seq, fresh } = reload;
-    void seq;
-    noteEcho(status, sessionId || null, fresh);
-    if (fresh) void loadSaved();
+    const r = reload;
+    untrack(() => noteReload(status, r.sessionId, r.fresh));
   });
 
   /** The authorized ceiling rows by name (region / URL for the Relay cell). */
@@ -145,7 +150,12 @@
     return "";
   });
 
-  type Notice = { tone: "warn" | "err"; text: string; retry?: "restart" | "observe" };
+  type Notice = {
+    tone: "warn" | "err";
+    text: string;
+    retry?: "restart" | "observe";
+    detail?: string;
+  };
   /** The reserved notice line: the last outcome, then what is unavailable. */
   const notice = $derived.by((): Notice | null => {
     if (relays.outcome) return relays.outcome;
@@ -154,6 +164,9 @@
         tone: "warn",
         text: "The connection changed. Reload and review this draft before saving.",
       };
+    }
+    if (v.fileMoved) {
+      return { tone: "warn", text: "File changed — review the current selection before saving." };
     }
     if (relays.savedError) {
       return { tone: "err", text: "Saved selection unavailable.", retry: "observe" };
@@ -377,6 +390,7 @@
   <div class="line">
     {#if notice}
       <span class={notice.tone === "err" ? "err-text" : "warn-text"}>{notice.text}</span>
+      {#if notice.detail}<Info text={notice.detail} />{/if}
       {#if notice.retry}
         {@const kind = notice.retry}
         <button class="btn small" disabled={busy} onclick={() => retry(kind)}>

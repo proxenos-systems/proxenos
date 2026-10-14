@@ -186,7 +186,16 @@ fn replace_atomically(path: &Path, text: &str) -> Result<(), AppError> {
     let tmp = dir.join(tmp_name);
 
     let written = (|| -> std::io::Result<()> {
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        // Create the temp file with the original's mode, so a 0600 config's
+        // new bytes are never readable more widely before the copy below.
+        #[cfg(unix)]
+        if let Some(p) = &permissions {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            opts.mode(p.mode());
+        }
+        let mut f = opts.open(&tmp)?;
         f.write_all(text.as_bytes())?;
         if let Some(p) = &permissions {
             f.set_permissions(p.clone())?;

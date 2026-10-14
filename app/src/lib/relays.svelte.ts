@@ -53,7 +53,15 @@ const CLOSE_REQUESTED_EVENT = "relay-close-requested";
 /** A draft, scoped to the session and config file it was made against:
  * after a connection change it is stale and cannot be saved until the
  * operator reloads and reviews it (it never follows a new daemon). */
-export type RelayDraft = { selection: Selection; sessionId: string; configPath: string };
+export type RelayDraft = {
+  selection: Selection;
+  sessionId: string;
+  configPath: string;
+  /** The file revision the draft was reviewed against. Save sends it, so
+   * a file another writer changed since is a conflict, even after the
+   * poll has re-read the newer file. */
+  revision: string;
+};
 
 /** The one restart-cost review every restart path shares. */
 export type RelayConfirm = {
@@ -74,6 +82,8 @@ export type RelayOutcome = {
   text: string;
   /** The recovery the outcome offers, if any. */
   retry?: "restart" | "observe";
+  /** The underlying error's own words, for the (i) beside the line. */
+  detail?: string;
 };
 
 export const relays = $state({
@@ -128,6 +138,11 @@ export function relayView() {
   const stale =
     draft != null &&
     (draft.sessionId !== relays.sessionId || (saved != null && draft.configPath !== saved.config_path));
+  // The file moved under the draft (another app window, or a hand edit,
+  // re-read by the poll): the review no longer describes what Save would
+  // replace.
+  const fileMoved =
+    draft != null && !stale && savedUsable && saved.revision !== draft.revision;
   const draftSel: Selection | undefined = draft ? draft.selection : undefined;
   const authorized = facts?.authorized ?? [];
   const draftChanges: RelayChange[] =
@@ -146,7 +161,7 @@ export function relayView() {
   const restartOffered =
     (relays.launchAgent?.running ?? false) && (saved?.default_state_dir ?? false);
   const echoUsable = status != null && relays.echoFresh;
-  const needsReview = relays.conflict || stale;
+  const needsReview = relays.conflict || stale || fileMoved;
   const canWrite = savedUsable && relays.busy === null && !needsReview;
   // Editing needs an installed list (bootstrap names are not editable here)
   // and a baseline.
@@ -164,6 +179,7 @@ export function relayView() {
     echoUsable,
     draft: draftSel,
     stale,
+    fileMoved,
     draftChanges,
     savedChanges,
     hasDraft,
@@ -188,6 +204,20 @@ export function noteEcho(status: MeshStatusView | null, sessionId: string | null
   relays.echoFresh = fresh && status != null;
 }
 
+/** The Fleet pane's tag-98 outcome. `readSession` is the session the read
+ * was made under: a frame read under another session (a reconnect, or a
+ * poll that outlived its session) is dropped, never filed as the current
+ * daemon's echo. A fresh frame of the current session re-reads S. */
+export function noteReload(
+  frame: MeshStatusView | null,
+  readSession: string | null,
+  fresh: boolean,
+): void {
+  if (readSession === null || readSession !== currentSession()) return;
+  noteEcho(fresh ? frame : null, readSession, fresh);
+  if (fresh) void loadSaved();
+}
+
 /** Re-read S. A failure marks S unavailable (kept for comparison only). */
 export async function loadSaved(): Promise<void> {
   const sessionId = relays.sessionId;
@@ -202,18 +232,25 @@ export async function loadSaved(): Promise<void> {
   }
 }
 
+function currentSession(): string | null {
+  return daemon.status.connected ? daemon.status.session_id : null;
+}
+
 /** Read R and S afresh (connect, reconnect, Retry, Reload and review). */
 export async function observe(): Promise<void> {
-  const sessionId = daemon.status.connected ? daemon.status.session_id : null;
+  const sessionId = currentSession();
   if (sessionId === null) {
     noteEcho(null, null, false);
     return;
   }
   try {
     const status = await fleetStatus();
+    // A read that outlived its session must not rescope the observations.
+    if (currentSession() !== sessionId) return;
     noteEcho(status, sessionId, true);
     if (!status.enabled) return;
   } catch {
+    if (currentSession() !== sessionId) return;
     noteEcho(null, sessionId, false);
   }
   await loadSaved();
@@ -254,7 +291,14 @@ function setDraft(next: Selection) {
     relays.draft = null;
     return;
   }
-  relays.draft = { selection: next, sessionId: relays.sessionId, configPath: saved.config_path };
+  // An edit to an existing draft keeps the revision it was reviewed
+  // against; a new draft starts from the file on screen.
+  relays.draft = {
+    selection: next,
+    sessionId: relays.sessionId,
+    configPath: saved.config_path,
+    revision: relays.draft?.revision ?? saved.revision,
+  };
 }
 
 export function toggle(name: string, checked: boolean) {
@@ -289,7 +333,12 @@ export async function reloadAndReview(): Promise<void> {
   await observe();
   const saved = relays.saved;
   if (relays.draft && saved && relays.sessionId !== null && relays.savedError == null) {
-    relays.draft = { ...relays.draft, sessionId: relays.sessionId, configPath: saved.config_path };
+    relays.draft = {
+      ...relays.draft,
+      sessionId: relays.sessionId,
+      configPath: saved.config_path,
+      revision: saved.revision,
+    };
     relays.conflict = false;
     relays.outcome = null;
     // A draft equal to the new baseline has nothing left to save.
@@ -301,14 +350,21 @@ export async function reloadAndReview(): Promise<void> {
 
 // --- writes --------------------------------------------------------------
 
-/** The guarded write of `selection` over the reviewed S. Returns whether
- * it landed; a conflict keeps the draft and asks for a review. */
-async function write(selection: Selection): Promise<boolean> {
-  const saved = relays.saved;
-  if (!saved) return false;
+/** The guarded write of `selection` over the file the operator reviewed
+ * (`reviewed`: its path and revision). Returns whether it landed; a
+ * conflict keeps the draft and asks for a review. */
+async function write(
+  selection: Selection,
+  reviewed: { config_path: string; revision: string },
+): Promise<boolean> {
+  const sessionId = relays.sessionId;
   try {
-    relays.saved = await fleetSelectionSet(selection, saved);
-    relays.savedError = null;
+    const next = await fleetSelectionSet(selection, reviewed);
+    // The write landed; a session that changed meanwhile re-reads its own S.
+    if (relays.sessionId === sessionId) {
+      relays.saved = next;
+      relays.savedError = null;
+    }
     return true;
   } catch (e) {
     if (isAppError(e) && e.code === "conflict") {
@@ -327,11 +383,15 @@ async function write(selection: Selection): Promise<boolean> {
 /** Save the draft without a restart. Returns whether it landed. */
 export async function saveOnly(): Promise<boolean> {
   const v = relayView();
-  if (!v.canWrite || v.draft === undefined) return false;
+  const draft = relays.draft;
+  if (!v.canWrite || !draft) return false;
   relays.busy = "save";
   relays.outcome = null;
   try {
-    const ok = await write(v.draft);
+    const ok = await write(draft.selection, {
+      config_path: draft.configPath,
+      revision: draft.revision,
+    });
     if (ok) relays.draft = null;
     return ok;
   } finally {
@@ -343,11 +403,12 @@ export async function saveOnly(): Promise<boolean> {
  * restart. */
 export async function undoSaved(): Promise<void> {
   const v = relayView();
-  if (!v.canUndoSaved || v.running === undefined) return;
+  const saved = relays.saved;
+  if (!v.canUndoSaved || v.running === undefined || !saved) return;
   relays.busy = "undo";
   relays.outcome = null;
   try {
-    await write(v.running);
+    await write(v.running, saved);
   } finally {
     relays.busy = null;
   }
@@ -361,6 +422,7 @@ function reviewKey(): string {
     relays.saved?.config_path,
     (v.facts?.authorized ?? []).join(","),
     JSON.stringify(v.draft ?? null),
+    relays.draft?.revision,
   ].join("|");
 }
 
@@ -373,13 +435,26 @@ export async function requestRestart(action: "save-restart" | "restart"): Promis
   if (!v.restartOffered || relays.busy !== null) return;
   if (action === "save-restart" && (!v.canWrite || v.draft === undefined)) return;
   const changes = (action === "save-restart" ? v.draftChanges : v.savedChanges).map(changeLabel);
+  // The review is built on what is on screen now; the sandbox read below
+  // awaits while the table stays editable.
+  const key = reviewKey();
   let sandboxes: number | null = null;
   try {
     sandboxes = (await sandboxesList(false)).filter((s) => s.terminated_at == null).length;
   } catch {
     sandboxes = null;
   }
-  const confirm: RelayConfirm = { action, changes, sandboxes, noRelay: v.noRelay, key: reviewKey() };
+  // A second click (or another action) may have started while the count
+  // was read: never run two restarts or open a review over a busy one.
+  if (relays.busy !== null || relays.confirm !== null) return;
+  if (reviewKey() !== key) {
+    relays.outcome = {
+      tone: "warn",
+      text: "The selection changed before you confirmed. Review it and try again.",
+    };
+    return;
+  }
+  const confirm: RelayConfirm = { action, changes, sandboxes, noRelay: v.noRelay, key };
   if (sandboxes === 0 && !v.noRelay) {
     relays.confirm = confirm;
     await proceed();
@@ -397,7 +472,7 @@ export function cancelConfirm() {
 export async function proceed(): Promise<void> {
   const confirm = relays.confirm;
   relays.confirm = null;
-  if (!confirm) return;
+  if (!confirm || relays.busy !== null) return;
   if (confirm.key !== reviewKey()) {
     relays.outcome = {
       tone: "warn",
@@ -420,7 +495,8 @@ async function restart(saved: boolean): Promise<void> {
   try {
     try {
       await proxdRestart();
-    } catch {
+    } catch (e) {
+      const detail = errorText(e);
       // Did anything change? Only a fresh echo can say.
       await observe();
       relays.outcome = relays.echoFresh
@@ -430,11 +506,13 @@ async function restart(saved: boolean): Promise<void> {
               ? "Saved, but restart failed. The running selection has not changed."
               : "Restart failed. The running selection has not changed.",
             retry: "restart",
+            detail,
           }
         : {
             tone: "err",
             text: saved ? "Saved; running selection unavailable." : "Running selection unavailable.",
             retry: "observe",
+            detail,
           };
       return;
     }
@@ -527,8 +605,12 @@ export function initRelays(): void {
       if (reminder) ui.reminders.Fleet = reminder;
       else delete ui.reminders.Fleet;
     });
+    let lastArmed: boolean | null = null;
     $effect(() => {
       const armed = relays.draft != null;
+      // The draft object changes on every edit; only a flip needs the IPC.
+      if (armed === lastArmed) return;
+      lastArmed = armed;
       void closeGuardSet(armed).catch((e) =>
         console.error("could not arm the relay close guard:", e),
       );

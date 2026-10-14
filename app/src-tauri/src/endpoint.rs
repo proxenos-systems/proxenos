@@ -139,8 +139,14 @@ pub async fn endpoint_listen_set(
     enabled: bool,
 ) -> Result<EndpointListenStatus, AppError> {
     let state_dir = connected_state_dir(&state).await?;
-    set_in_file(&state_dir.join("config.toml"), enabled)?;
-    status_for(&state_dir)
+    // Blocking file work (the sidecar lock may wait up to its timeout), so
+    // off the async runtime like the other blocking commands (launchd.rs).
+    tauri::async_runtime::spawn_blocking(move || {
+        set_in_file(&state_dir.join("config.toml"), enabled)?;
+        status_for(&state_dir)
+    })
+    .await
+    .map_err(|e| AppError::local("io", format!("http_listen write task: {e}")))?
 }
 
 /// The key-scoped, format-preserving edit: set (`true`) or remove (`false`)

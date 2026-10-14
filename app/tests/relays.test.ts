@@ -101,7 +101,12 @@ afterEach(() => vi.useRealTimers());
 describe("drafting writes nothing", () => {
   it("toggles stage a draft scoped to the session and file", () => {
     R.toggle("beta", false);
-    expect(relays.draft).toEqual({ selection: ["fsn1"], sessionId: "s1", configPath: PATH });
+    expect(relays.draft).toEqual({
+      selection: ["fsn1"],
+      sessionId: "s1",
+      configPath: PATH,
+      revision: "r1",
+    });
     expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
     expect(relayView().reminder?.fill).toBe("hollow");
     // Back to the saved selection: no draft left.
@@ -158,7 +163,54 @@ describe("Save, restart later", () => {
   });
 });
 
+describe("another writer moves the file under a draft", () => {
+  it("a poll that re-reads a newer file blocks Save until the draft is reviewed", async () => {
+    relays.saved = saved(["fsn1"], "r1");
+    R.toggle("beta", true);
+    expect(relays.draft?.revision).toBe("r1");
+    // A second app process saves; this window's poll re-reads it.
+    ipc.fleetSelectionStatus.mockResolvedValue(saved(["fsn1", "gamma"], "r2"));
+    await R.loadSaved();
+    expect(relayView().fileMoved).toBe(true);
+    expect(relayView().canWrite).toBe(false);
+    expect(await R.saveOnly()).toBe(false);
+    expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
+    // Reload and review adopts the newer file as the draft's baseline.
+    ipc.fleetStatus.mockResolvedValue(mesh());
+    await R.reloadAndReview();
+    expect(relays.draft?.revision).toBe("r2");
+    expect(relayView().canWrite).toBe(true);
+    ipc.fleetSelectionSet.mockResolvedValue(saved(null, "r3"));
+    await R.saveOnly();
+    expect(ipc.fleetSelectionSet).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({ revision: "r2" }),
+    );
+  });
+});
+
 describe("connection changes", () => {
+  it("drops a frame read under another session", () => {
+    daemonMock.daemon.status = { connected: true, session_id: "s2" };
+    const before = relays.status;
+    R.noteReload(mesh({ selection: [] }), "s1", true);
+    expect(relays.status).toBe(before);
+    expect(relays.sessionId).toBe("s1");
+    expect(ipc.fleetSelectionStatus).not.toHaveBeenCalled();
+    // The new session's own read lands and re-reads S.
+    ipc.fleetSelectionStatus.mockResolvedValue(saved(null, "r7"));
+    R.noteReload(mesh({ selection: [] }), "s2", true);
+    expect(relays.sessionId).toBe("s2");
+    expect(relays.echoFresh).toBe(true);
+    expect(ipc.fleetSelectionStatus).toHaveBeenCalledOnce();
+  });
+
+  it("a failed read of the current session marks R unavailable", () => {
+    R.noteReload(mesh(), "s1", false);
+    expect(relayView().echoUsable).toBe(false);
+    expect(ipc.fleetSelectionStatus).not.toHaveBeenCalled();
+  });
+
   it("make a draft stale and unsavable until reloaded", async () => {
     R.toggle("beta", false);
     R.noteEcho(mesh(), "s2", true);
@@ -169,6 +221,19 @@ describe("connection changes", () => {
     relays.saved = saved(null, "r1", "/other/config.toml");
     expect(relayView().canWrite).toBe(false);
     expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
+  });
+
+  it("a read that outlives its session does not rescope the observations", async () => {
+    let finish: (v: MeshStatusView) => void = () => {};
+    ipc.fleetStatus.mockReturnValue(new Promise((r) => (finish = r)));
+    const late = R.observe();
+    // The daemon restarted meanwhile; the new session is observed.
+    daemonMock.daemon.status = { connected: true, session_id: "s2" };
+    R.noteEcho(mesh({ selection: ["fsn1"] }), "s2", true);
+    finish(mesh());
+    await late;
+    expect(relays.sessionId).toBe("s2");
+    expect(relays.status?.relays.selection).toEqual(["fsn1"]);
   });
 
   it("a failed echo read marks R unavailable rather than current", () => {
@@ -236,6 +301,22 @@ describe("restart", () => {
     expect(ipc.proxdRestart).not.toHaveBeenCalled();
   });
 
+  it("an edit while the sandbox count is read voids the review", async () => {
+    R.toggle("beta", false);
+    ipc.sandboxesList.mockImplementation(async () => {
+      // The operator unticks the last relay while the read is in flight.
+      R.toggle("fsn1", false);
+      return [];
+    });
+    await R.requestRestart("save-restart");
+    expect(relays.confirm).toBeNull();
+    expect(ipc.fleetSelectionSet).not.toHaveBeenCalled();
+    expect(ipc.proxdRestart).not.toHaveBeenCalled();
+    expect(relays.outcome?.text).toBe(
+      "The selection changed before you confirmed. Review it and try again.",
+    );
+  });
+
   it("voids a review whose basis changed before confirming", async () => {
     R.toggle("beta", false);
     ipc.sandboxesList.mockResolvedValue([{ terminated_at: null }]);
@@ -260,6 +341,8 @@ describe("restart", () => {
       tone: "err",
       text: "Saved, but restart failed. The running selection has not changed.",
       retry: "restart",
+      // The daemon helper's own reason stays reachable beside the ruled line.
+      detail: "launchctl failed",
     });
     expect(relays.draft).toBeNull();
     expect(relayView().savedPending).toBe(true);
@@ -291,6 +374,20 @@ describe("restart", () => {
     await done;
     expect(daemonMock.connect).toHaveBeenCalledTimes(8);
     expect(relays.outcome?.text).toBe("Running selection unavailable.");
+  });
+
+  it("a double click runs one restart", async () => {
+    vi.useFakeTimers();
+    relays.saved = saved(["fsn1"]);
+    ipc.sandboxesList.mockResolvedValue([]);
+    ipc.proxdRestart.mockResolvedValue({});
+    ipc.fleetStatus.mockResolvedValue(mesh({ selection: ["fsn1"] }));
+    ipc.fleetSelectionStatus.mockResolvedValue(saved(["fsn1"]));
+    daemonMock.connect.mockImplementation(async () => {});
+    const both = Promise.all([R.requestRestart("restart"), R.requestRestart("restart")]);
+    await vi.runAllTimersAsync();
+    await both;
+    expect(ipc.proxdRestart).toHaveBeenCalledOnce();
   });
 
   it("is not offered for a daemon the app does not manage", async () => {
