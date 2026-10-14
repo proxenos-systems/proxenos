@@ -9,6 +9,7 @@
      distribution commits that back them. -->
 <script lang="ts">
   import Info from "../Info.svelte";
+  import Switch from "../Switch.svelte";
   import PaneLede from "../PaneLede.svelte";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { check, type Update } from "@tauri-apps/plugin-updater";
@@ -316,22 +317,21 @@
       dev build.
     </p>
   {:else}
-    <label class="toggle">
-      <input
-        type="checkbox"
-        checked={launchAgent?.registered ?? false}
-        disabled={launchBusy || launchAgent === null}
-        onchange={(e) => setLaunchAtLogin(e.currentTarget.checked)}
-      />
-      <span>Start the daemon at login</span>
-    </label>
-    {#if launchAgent?.registered}
-      <span class="sub">
-        {launchAgent.running
-          ? "On — the daemon is running now."
-          : "On — registered (not currently running)."}
-      </span>
-    {/if}
+    <!-- The login preference (the switch) and whether the daemon runs
+         right now (the state word's second half) are distinct facts. -->
+    <Switch
+      checked={launchAgent?.registered ?? false}
+      disabled={launchBusy || launchAgent === null}
+      label="Start the daemon at login"
+      stateWord={launchAgent === null
+        ? "…"
+        : launchAgent.registered
+          ? launchAgent.running
+            ? "On · running now"
+            : "On · not running now"
+          : "Off"}
+      onchange={(next) => setLaunchAtLogin(next)}
+    />
     {#if launchError}
       <p class="error">{launchError}</p>
     {/if}
@@ -361,15 +361,13 @@
       text={`A small HTTP endpoint on localhost that a coding harness running on this Mac can point at (set its base URL to http://${endpoint?.address ?? "127.0.0.1:8645"}) to use Proxenos for inference. It listens on the loopback interface only and refuses browser requests, so it isn't reachable from other seats or web pages — it's on by default and safe to leave on.`}
     />
   </h2>
-  <label class="toggle">
-    <input
-      type="checkbox"
-      checked={endpoint?.enabled ?? false}
-      disabled={endpointBusy || endpoint === null}
-      onchange={(e) => setEndpoint(e.currentTarget.checked)}
-    />
-    <span>Serve the local inference endpoint</span>
-  </label>
+  <Switch
+    checked={endpoint?.enabled ?? false}
+    disabled={endpointBusy || endpoint === null}
+    label="Local inference endpoint"
+    stateWord={endpoint === null ? "—" : endpoint.enabled ? "On" : "Off"}
+    onchange={(next) => setEndpoint(next)}
+  />
   <!-- One always-present explainer slot, three branches. The slot is
        unconditional on purpose: `.sub` is `display: block`, so the old
        `{#if endpoint}` wrapper INSERTED a block the moment the read resolved
@@ -402,6 +400,9 @@
       text="Check for a newer Proxenos release and install it in place — the bundled daemon updates alongside the app, then Proxenos relaunches into the new version. The download is fetched and signature-verified by the app's core, never in the web view."
     />
   </h2>
+  <p class="version-line">
+    Proxenos <span class="mono">{appVer ?? "…"}</span>
+  </p>
   <div class="row">
     <button
       class="btn"
@@ -526,17 +527,8 @@
     font: inherit;
   }
 
-  .toggle {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 14px;
-    cursor: pointer;
-    margin: 8px 0;
-  }
-
-  .toggle input {
-    width: auto;
+  .version-line {
+    margin: 0 0 4px;
   }
 
   .sub {
