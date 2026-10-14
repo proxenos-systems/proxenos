@@ -25,7 +25,7 @@ pub(crate) const SLOT_PIN: u8 = 0x80;
 pub(crate) const SLOT_9C: u8 = proxenos_piv_attestation::SLOT_9C;
 
 /// GENERAL AUTHENTICATE's algorithm reference for ECC P-256.
-const ALG_ECCP256: u8 = 0x11;
+pub(crate) const ALG_ECCP256: u8 = 0x11;
 
 /// `9000`: success.
 pub(crate) const SW_OK: u16 = 0x9000;
@@ -41,10 +41,6 @@ pub(crate) const SW_PIN_BLOCKED: u16 = 0x6983;
 pub(crate) const PIN_LEN: std::ops::RangeInclusive<usize> = 6..=8;
 
 /// GET METADATA's origin value for a key generated ON the token.
-#[cfg_attr(
-    all(target_os = "linux", not(test)),
-    expect(dead_code, reason = "enroll's (P7-8), the milestone's second sub-PR")
-)]
 pub(crate) const ORIGIN_GENERATED: u8 = 0x01;
 
 /// The length of an uncompressed SEC1 P-256 point.
@@ -69,19 +65,11 @@ pub(crate) fn get_metadata(slot: u8) -> [u8; 5] {
 }
 
 /// ATTEST (YubiKey): the slot's attestation certificate, signed by f9.
-#[cfg_attr(
-    all(target_os = "linux", not(test)),
-    expect(dead_code, reason = "enroll's (P7-8), the milestone's second sub-PR")
-)]
 pub(crate) fn attest(slot: u8) -> [u8; 5] {
     [0x00, 0xf9, slot, 0x00, 0x00]
 }
 
 /// GET DATA for the f9 attestation certificate's object (`5fff01`).
-#[cfg_attr(
-    all(target_os = "linux", not(test)),
-    expect(dead_code, reason = "enroll's (P7-8), the milestone's second sub-PR")
-)]
 pub(crate) fn get_f9_certificate() -> [u8; 11] {
     [
         0x00, 0xcb, 0x3f, 0xff, 0x05, 0x5c, 0x03, 0x5f, 0xff, 0x01, 0x00,
@@ -146,6 +134,17 @@ pub(crate) struct KeyMetadata {
 /// A P-256 key slot's GET METADATA, or `None` unless every field is present,
 /// once, and well-formed — a slot holding another algorithm has no 65-byte
 /// point and is `None` too.
+/// GET METADATA's algorithm (tag `01`), whatever the rest of the answer
+/// holds — what tells a slot holding another key type from an unreadable
+/// answer.
+pub(crate) fn metadata_algorithm(data: &[u8]) -> Option<u8> {
+    Tlvs(data).find_map(|item| match item {
+        Some((0x01, value)) => Some(single(value)),
+        Some(_) => None,
+        None => Some(None),
+    })?
+}
+
 pub(crate) fn parse_key_metadata(data: &[u8]) -> Option<KeyMetadata> {
     let (mut algorithm, mut policy, mut origin, mut public_key) = (None, None, None, None);
     for item in Tlvs(data) {
@@ -199,23 +198,8 @@ pub(crate) fn parse_signature(data: &[u8]) -> Option<&[u8]> {
 }
 
 /// The certificate inside GET DATA's `53 { 70 <der> 71 <info> … }`.
-#[cfg_attr(
-    all(target_os = "linux", not(test)),
-    expect(dead_code, reason = "enroll's (P7-8), the milestone's second sub-PR")
-)]
 pub(crate) fn parse_certificate_object(data: &[u8]) -> Option<&[u8]> {
-    let mut outer = Tlvs(data);
-    let (0x53, object) = outer.next()?? else {
-        return None;
-    };
-    if outer.next().is_some() {
-        return None;
-    }
-    Tlvs(object).find_map(|item| match item {
-        Some((0x70, der)) => Some(Some(der)),
-        Some(_) => None,
-        None => Some(None),
-    })?
+    only_child(data, 0x53, 0x70)
 }
 
 /// `data` is exactly one `outer` TLV; return its first `inner` child.

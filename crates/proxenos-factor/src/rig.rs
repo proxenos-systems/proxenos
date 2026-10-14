@@ -93,7 +93,7 @@ impl Clock {
         self.origin + self.elapsed.get()
     }
 
-    fn advance(&self, by: Duration) {
+    pub(crate) fn advance(&self, by: Duration) {
         self.elapsed.set(self.elapsed.get() + by);
     }
 }
@@ -109,6 +109,8 @@ pub(crate) struct Sent {
     /// sent inside (`None`: outside any).
     pub(crate) commands: Vec<(Vec<u8>, Option<usize>)>,
     pub(crate) transactions: usize,
+    /// [`Card::reconnect`] calls.
+    pub(crate) reconnects: usize,
 }
 
 impl Sent {
@@ -125,6 +127,8 @@ pub(crate) struct ReplayCard {
     in_transaction: Option<usize>,
     /// When set, every transaction fails to begin with this error.
     transaction_error: Option<CardError>,
+    /// When set, the NEXT transaction alone fails to begin with it.
+    next_transaction_error: Option<CardError>,
 }
 
 impl ReplayCard {
@@ -136,6 +140,7 @@ impl ReplayCard {
             sent: Rc::clone(&sent),
             in_transaction: None,
             transaction_error: None,
+            next_transaction_error: None,
         };
         (card, sent)
     }
@@ -143,6 +148,12 @@ impl ReplayCard {
     /// Make every transaction fail to begin (another client holding one).
     pub(crate) fn fail_transactions(&mut self, error: CardError) {
         self.transaction_error = Some(error);
+    }
+
+    /// Make the next transaction alone fail to begin (another client's
+    /// reset while the PIN was asked for).
+    pub(crate) fn fail_next_transaction(&mut self, error: CardError) {
+        self.next_transaction_error = Some(error);
     }
 
     /// Every scripted step was consumed.
@@ -174,7 +185,10 @@ impl Transmit for ReplayCard {
 
 impl Card for ReplayCard {
     fn transaction<R>(&mut self, f: impl FnOnce(&mut dyn Transmit) -> R) -> Result<R, CardError> {
-        if let Some(error) = self.transaction_error {
+        if let Some(error) = self
+            .transaction_error
+            .or(self.next_transaction_error.take())
+        {
             return Err(error);
         }
         let number = {
@@ -186,6 +200,11 @@ impl Card for ReplayCard {
         let result = f(self);
         self.in_transaction = None;
         Ok(result)
+    }
+
+    fn reconnect(&mut self) -> Result<(), CardError> {
+        self.sent.borrow_mut().reconnects += 1;
+        Ok(())
     }
 }
 
@@ -264,4 +283,16 @@ impl Desktop for FakeDesktop {
         self.asked = Some(sheet.to_owned());
         self.entry.take().expect("asked once")
     }
+}
+
+/// A fake program for the prompt and session tests: a `#!/bin/sh` script at
+/// `dir/name`, executable.
+#[cfg(unix)]
+pub(crate) fn script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
 }

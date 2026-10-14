@@ -330,6 +330,17 @@ fn each_readiness_failure_is_its_string_before_ready() {
             "token_absent",
         ),
         (
+            // Another key type now holds 9c (here P-384, `01 14`): GET
+            // METADATA answers, with no P-256 point (#644's delta review).
+            "the slot holds a key of another algorithm",
+            twice(Step::sw(
+                &crate::apdu::get_metadata(0x9c),
+                "010114020203020301019000",
+                Duration::ZERO,
+            )),
+            "key_invalidated",
+        ),
+        (
             "the slot answers garbage",
             twice(Step::sw(
                 &crate::apdu::get_metadata(0x9c),
@@ -667,6 +678,47 @@ fn after_ready_each_end_is_one_line_and_no_pin_is_sent_without_an_entry() {
 /// The one transaction (SELECT + VERIFY + GA, after `ready`) failing to
 /// begin is the card's failure — `token_busy` when another client holds the
 /// card — and no VERIFY is sent outside it.
+/// #644's delta review: another client resets the card while the PIN is
+/// typed. Our handle then answers `SCARD_W_RESET_CARD` until it reconnects:
+/// reconnected ONCE, the transaction begun again, the ONE VERIFY sent once.
+/// A second reset ends the ask with nothing sent.
+#[test]
+fn a_reset_during_the_prompt_is_reconnected_once() {
+    let rig = Rig::new();
+    let (mut card, sent) = rig.card(with(
+        ready_steps(),
+        [
+            recorded_one("select_piv"),
+            recorded_one("verify_ok"),
+            recorded_one("general_authenticate_g1_signed"),
+        ],
+    ));
+    card.fail_next_transaction(CardError::Reset);
+    let lines = rig.run(ok(card), &mut FakeDesktop::entering(PIN), &stdin());
+    assert_eq!(
+        lines[1..],
+        ["ready".to_owned(), format!("ok {G1_SIGNATURE}")]
+    );
+    let sent = sent.borrow();
+    assert_eq!((sent.reconnects, sent.transactions), (1, 1));
+    assert_eq!(
+        sent.instructions().iter().filter(|i| **i == 0x20).count(),
+        1,
+        "one VERIFY"
+    );
+
+    let rig = Rig::new();
+    let (mut card, sent) = rig.card(ready_steps());
+    card.fail_transactions(CardError::Reset);
+    let lines = rig.run(ok(card), &mut FakeDesktop::entering(PIN), &stdin());
+    assert_eq!(lines[1..], ["ready", "failed helper_unavailable"]);
+    assert_eq!(sent.borrow().reconnects, 1, "once, never a loop");
+    assert!(
+        !sent.borrow().instructions().contains(&0x20),
+        "no VERIFY sent"
+    );
+}
+
 #[test]
 fn a_transaction_that_cannot_begin_sends_no_verify() {
     let rig = Rig::new();

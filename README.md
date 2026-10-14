@@ -297,14 +297,24 @@ daemon startup, checksum-verified at install; resolved via
 error and the container tier still works. The container tier expects a cgroups-v2
 host; full rootless isolation parity needs Landlock (kernel ≥ 6.2).
 
+A Linux seat that approves with a YubiKey (gortyn/phase-7) needs, at runtime,
+`pcscd` + `libpcsclite.so.1`, `systemd-logind`, and a PIN prompt program at a logged-in
+desktop (an OpenSSH askpass — `ssh-askpass`, `ksshaskpass` — or GnuPG's
+`pinentry-gnome3` / `pinentry-qt`). Without them the helper `proxenos-factor` refuses
+before anything is spent (`smartcard_unavailable`, `pin_required`); the rest of the
+daemon is unaffected.
+
 ### rpm-ostree (Aurora, Bluefin, Bazzite, Silverblue, Kinoite)
 
 Atomic Fedora variants don't expose `dnf` on the host filesystem. Use Homebrew and point
 `pkg-config` at the brew prefix:
 
 ```sh
-brew install protobuf z3 libseccomp dbus pcsc-lite
+brew install protobuf z3 libseccomp dbus
 export PKG_CONFIG_PATH=/home/linuxbrew/.linuxbrew/lib/pkgconfig:/home/linuxbrew/.linuxbrew/share/pkgconfig:/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig
+# proxenos-factor links the image's own libpcsclite.so.1 — the one its pcscd
+# speaks — never a brew copy:
+export PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'
 cargo build --workspace
 ```
 
