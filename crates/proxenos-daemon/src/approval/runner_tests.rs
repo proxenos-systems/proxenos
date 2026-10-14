@@ -475,7 +475,13 @@ fn the_helper_map_is_staged_by_kind() {
     } else {
         assert_eq!(touch_id, None);
     }
-    assert_eq!(helper_file_name(FactorKind::YubikeyPiv), None);
+    assert_eq!(
+        helper_file_name(FactorKind::YubikeyPiv),
+        None,
+        "giving yubikey_piv a helper makes proxd serve it: in the SAME commit, add \
+         \"a YubiKey PIN+touch\" to the phone's GrantCard.approvalFactors \
+         (ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift; the operator's ruling, 2026-10-13)"
+    );
 
     let helpers = helpers_beside(Path::new("/h/builds/0123abc/proxd"));
     assert_eq!(helpers.for_kind(FactorKind::YubikeyPiv), None);

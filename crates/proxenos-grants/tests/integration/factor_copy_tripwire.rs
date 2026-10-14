@@ -3,12 +3,12 @@
 
 //! The factor-copy tripwire (gortyn/phase-6 decision 8, P6-11). The phone's
 //! human-in-loop row tells the approver which human approval satisfies an
-//! allowance ("today by Touch ID or a YubiKey PIN and a touch"). Every factor
-//! kind the verifier accepts therefore carries a `// FACTOR-COPY-REVIEWED:
-//! <kind>` line in `GrantDiff.swift`, written when that copy was reviewed for
-//! the kind. A kind appended to [`FACTOR_KINDS`] without one fails here, so
-//! the copy is revisited before a record signed under it can be satisfied by
-//! a factor it does not name.
+//! allowance ("Approval works with Touch ID.", from the phone's one
+//! `approvalFactors` list). Every factor kind the verifier accepts therefore
+//! carries a `// FACTOR-COPY-REVIEWED: <kind>` line in `GrantDiff.swift`,
+//! written when that copy was reviewed for the kind. A kind appended to
+//! [`FACTOR_KINDS`] without one fails here, so the copy is revisited before a
+//! record signed under it can be satisfied by a factor it does not name.
 
 use proxenos_grants::approval::FACTOR_KINDS;
 

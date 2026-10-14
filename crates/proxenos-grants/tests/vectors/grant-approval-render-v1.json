@@ -246,7 +246,7 @@
         },
         {
           "label": "human in loop",
-          "value": "An allowance: each use needs a user-verified human approval at this seat, today by Touch ID or a YubiKey PIN and a touch, asked only for sandboxes the owner allowed to ask. Unanswered or declined → refused. Other seats' requests → refused. At audit posture: proceeds without asking, logged.",
+          "value": "An allowance: each use needs a user-verified human approval at this seat, asked only for sandboxes the owner allowed to ask. Approval works with Touch ID. Unanswered or declined → refused. Other seats' requests → refused. At audit posture: proceeds without asking, logged.",
           "emphasis": "warning"
         },
         {
@@ -484,7 +484,7 @@
         },
         {
           "label": "human in loop",
-          "value": "An allowance: each use needs a user-verified human approval at this seat, today by Touch ID or a YubiKey PIN and a touch, asked only for sandboxes the owner allowed to ask; each ask spends a use, answered or not. Unanswered or declined → refused. Other seats' requests → refused. At audit posture: proceeds without asking, logged.",
+          "value": "An allowance: each use needs a user-verified human approval at this seat, asked only for sandboxes the owner allowed to ask; each ask spends a use, answered or not. Approval works with Touch ID. Unanswered or declined → refused. Other seats' requests → refused. At audit posture: proceeds without asking, logged.",
           "emphasis": "warning"
         },
         {

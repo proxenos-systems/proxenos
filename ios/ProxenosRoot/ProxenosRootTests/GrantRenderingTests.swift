@@ -158,6 +158,21 @@ struct GrantCardVocabulary {
     /// that clause and its budget row says asks are not capped. A marked
     /// record of another class keeps the deny truth and the plain
     /// "Unbounded" (decision 7: nothing ever asks for it).
+    /// gortyn/7.1 (the operator's ruling, 2026-10-13): the allowance row's
+    /// factors come from ONE list, joined "A" / "A or B" / "A, B, or C".
+    /// 7.1 ships Touch ID alone; each factor joins in the milestone that
+    /// makes proxd serve it.
+    @Test func theApprovalFactorsJoinWithASerialComma() {
+        #expect(GrantCard.approvalFactors == ["Touch ID"])
+        #expect(GrantCard.factorList(["Touch ID"]) == "Touch ID")
+        #expect(
+            GrantCard.factorList(["Touch ID", "a YubiKey PIN+touch"])
+                == "Touch ID or a YubiKey PIN+touch")
+        #expect(
+            GrantCard.factorList(["Touch ID", "a YubiKey PIN+touch", "a phone"])
+                == "Touch ID, a YubiKey PIN+touch, or a phone")
+    }
+
     @Test func anAllowanceCarriesTheOperatorsCopyAndOtherClassesKeepTheDenyTruth() {
         let signing = GrantBaselineRecord.Binding.sshSigning(
             allowSelfRequester: true, requesterDeviceUUIDs: [],
@@ -179,9 +194,9 @@ struct GrantCardVocabulary {
         #expect(
             finite.loop?.value
                 == "An allowance: each use needs a user-verified human approval at this "
-                + "seat, today by Touch ID or a YubiKey PIN and a touch, asked only for "
-                + "sandboxes the owner allowed to ask; each ask spends a use, answered or "
-                + "not. Unanswered or declined → refused. Other seats' requests → refused. "
+                + "seat, asked only for sandboxes the owner allowed to ask; each ask "
+                + "spends a use, answered or not. Approval works with Touch ID. "
+                + "Unanswered or declined → refused. Other seats' requests → refused. "
                 + "At audit posture: proceeds without asking, logged.")
         #expect(finite.loop?.emphasis == .warning)
 
@@ -193,10 +208,9 @@ struct GrantCardVocabulary {
         #expect(
             unlimited.loop?.value
                 == "An allowance: each use needs a user-verified human approval at this "
-                + "seat, today by Touch ID or a YubiKey PIN and a touch, asked only for "
-                + "sandboxes the owner allowed to ask. Unanswered or declined → refused. "
-                + "Other seats' requests → refused. At audit posture: proceeds without "
-                + "asking, logged.")
+                + "seat, asked only for sandboxes the owner allowed to ask. Approval "
+                + "works with Touch ID. Unanswered or declined → refused. Other seats' "
+                + "requests → refused. At audit posture: proceeds without asking, logged.")
 
         // A standing signing record is no allowance: plain "Unbounded".
         let standing = rows(

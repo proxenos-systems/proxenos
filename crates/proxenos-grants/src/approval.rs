@@ -74,8 +74,12 @@ impl OperationKind {
 }
 
 /// The factor kinds a seat can enroll. **Append-only**: a kind names what a
-/// row's approval was, and the phone's copy names every kind the verifier
-/// accepts (the `FACTOR-COPY-REVIEWED` tripwire scrapes [`FACTOR_KINDS`]).
+/// row's approval was, and the phone's copy is REVIEWED for every kind the
+/// verifier accepts (the `FACTOR-COPY-REVIEWED` tripwire scrapes
+/// [`FACTOR_KINDS`]); it NAMES only the kinds proxd serves, from the phone's
+/// one `GrantCard.approvalFactors` list. A kind's name joins that list in the
+/// commit that gives the kind a helper (gortyn/7.1, the operator's ruling of
+/// 2026-10-13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactorKind {
     /// A P-256 key in this Mac's Secure Enclave, behind Touch ID.

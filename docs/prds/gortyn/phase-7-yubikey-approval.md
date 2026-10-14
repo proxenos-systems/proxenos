@@ -825,10 +825,15 @@ Signed as today (`scripts/codesign-proxd-macos.sh:98-106`, no entitlements
 — G9 says whether CryptoTokenKit access needs one).
 
 **The phone:** `ios/ProxenosRoot/ProxenosRoot/GrantDiff.swift:549-558` —
-the copy gains the YubiKey (framing: "(today: Touch ID, or a YubiKey PIN +
-touch, at this seat)"; the operator re-voices) and the marker
+the copy is reviewed for the YubiKey and gains the marker
 `// FACTOR-COPY-REVIEWED: yubikey_piv`, in the SAME commit as the kind
-append (the tripwire
+append. (Ruled 2026-10-13 at 7.1, the operator via the coordinator, on the
+`/review`'s finding that the planned framing named a factor proxd cannot
+yet serve: the factors become their own sentence, "Approval works with
+<list>.", joined from ONE constant list in the phone code — "A", "A or
+B", "A, B, or C"; 7.1 ships Touch ID alone, and each factor joins the list
+in the milestone that makes proxd serve it — "a YubiKey PIN+touch" at 7.2a
+/ 7.2b.) (The tripwire
 `crates/proxenos-grants/tests/integration/factor_copy_tripwire.rs:15`). `GrantDiff.swift` is a
 SIGNING_FILE (`ios/tools/assert-bounded-egress.sh:45-58`): check 3
 (`:206-210`) reads FAIL on the edit and the commit body carries that line.
@@ -1523,7 +1528,7 @@ Two surfaces, the plan-template's four questions for each.
 
 | Question | The phone (the allowance, at ceremony time) | The seat (the ask, at use time) |
 |---|---|---|
-| What does the approver see? | Unchanged cards; the human-in-loop row's copy now names the YubiKey (the operator re-voices); the signed FORMAT is unchanged | The banner and (Linux desktop) the PIN prompt carrying proxd's sheet line; macOS's own PIN dialog with Apple's text; then a touch on a key with NO display at all |
+| What does the approver see? | Unchanged cards; the human-in-loop row's factors are their own sentence, "Approval works with <list>.", from one list that names only what proxd serves — Touch ID at 7.1, "a YubiKey PIN+touch" joining at 7.2a / 7.2b (ruled 2026-10-13); the signed FORMAT is unchanged | The banner and (Linux desktop) the PIN prompt carrying proxd's sheet line; macOS's own PIN dialog with Apple's text; then a touch on a key with NO display at all |
 | Can a compromised composer change what is signed without changing what the approver sees? | No: the rendered fields are the binding's fields (gortyn/1.1); the copy change is text only | Yes, trivially: the text is proxd's, and a compromised proxd can lie — ADR 0034 d2's residual, bounded by d3 (a touch only spends an allowance the phone already approved on its own screen); a compromised proxd needs no touch at all |
 | Diff or inventory? | A diff | Neither: context, deliberately not diff-shaped; the touch confirms THAT the human was asked, never WHAT |
 | Where does naming come from? | Approver-side: the phone's petnames | proxd's own records through the one rendering rule (O3); never a guest byte; the PIN prompt program renders the line as given |
