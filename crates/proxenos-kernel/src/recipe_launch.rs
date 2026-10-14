@@ -67,11 +67,12 @@ use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant,
 use proxenos_credentials::CredentialError;
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{
-    HarnessRecipe, LaunchParams, MountRealization, MountRole, RecipeError, resolve_launch,
+    HarnessRecipe, LaunchParams, MountRealization, MountRole, RecipeError, RecipeRegistry,
+    resolve_launch,
 };
 use proxenos_sandbox::{
     EnvEntry, EnvValue, ExecCommand, ExecutionReport, Mount, Sandbox, SandboxError,
-    SandboxKindRequest, codec as sandbox_codec,
+    SandboxKindRequest, SandboxRegistry, codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
 use std::path::PathBuf;
@@ -308,9 +309,9 @@ pub async fn recipe_launch(
     let Some(recipes) = kernel.recipe_registry.as_ref() else {
         return Err(RecipeLaunchError::RecipeRegistryUnavailable);
     };
-    if kernel.sandbox_registry.is_none() {
+    let Some(sandboxes) = kernel.sandbox_registry.as_deref() else {
         return Err(RecipeLaunchError::SandboxBackendUnavailable);
-    }
+    };
 
     let recipe = recipes
         .get_recipe(&recipe_id)
@@ -330,7 +331,15 @@ pub async fn recipe_launch(
     // reserved for this launch on this daemon. Before any mint (the
     // backend-availability precedent above).
     let mut params = params;
-    let managed = managed_harness(kernel, &recipe, linux, windows, &mut params).await?;
+    let managed = managed_harness(
+        kernel,
+        recipes.as_ref(),
+        sandboxes,
+        &recipe,
+        (linux, windows),
+        &mut params,
+    )
+    .await?;
     let supplied = |role: MountRole| params.host_paths.iter().any(|(r, _)| *r == role);
     let mut resolved = resolve_launch(&recipe, &params, |role| {
         launch_realization(linux, windows, kind, role, supplied(role))
@@ -359,7 +368,7 @@ pub async fn recipe_launch(
 
     let harness_reservation = match managed {
         Some((reservation, payload)) => {
-            prepare_managed_harness(&recipe, &payload)?;
+            prepare_managed_harness(&recipe, payload).await?;
             Some(reservation)
         }
         None => None,
@@ -749,9 +758,10 @@ pub async fn recipe_launch(
 /// through to `resolve_launch`'s missing-path refusal.
 async fn managed_harness<'k>(
     kernel: &'k Kernel,
+    recipes: &dyn RecipeRegistry,
+    sandboxes: &dyn SandboxRegistry,
     recipe: &HarnessRecipe,
-    linux: bool,
-    windows: bool,
+    (linux, windows): (bool, bool),
     params: &mut LaunchParams,
 ) -> Result<Option<(Reservation<'k>, PathBuf)>, RecipeLaunchError> {
     if !recipe
@@ -789,34 +799,34 @@ async fn managed_harness<'k>(
     {
         return Ok(None);
     }
-    let Some(recipes) = kernel.recipe_registry.as_ref() else {
-        return Err(RecipeLaunchError::RecipeRegistryUnavailable);
-    };
-    let Some(registry) = kernel.sandbox_registry.as_deref() else {
-        return Err(RecipeLaunchError::SandboxBackendUnavailable);
-    };
     // Disabled rows included: the unique index is partial (`WHERE enabled =
     // 1`), so a disabled `Hermes` can sit beside an enabled `hermes`.
-    let registered: Vec<String> = recipes
-        .list_recipes(true)
+    let registered = recipes.list_recipe_names().await?;
+    // The collection listing is filesystem work, possibly on a network
+    // mount: off the async worker.
+    let payload = {
+        let collection = collection.clone();
+        let name = recipe.name.clone();
+        let state_dir = kernel.state_dir.get().cloned();
+        let runtime_dirs = kernel.runtime_dir.get().cloned().unwrap_or_default();
+        blocking(move || {
+            harness_folder::plan_payload(
+                &collection,
+                &name,
+                &registered,
+                state_dir.as_deref(),
+                &runtime_dirs,
+            )
+        })
         .await?
-        .into_iter()
-        .map(|r| r.name)
-        .collect();
-    let payload = harness_folder::plan_payload(
-        collection,
-        &recipe.name,
-        &registered,
-        kernel.state_dir.get().map(PathBuf::as_path),
-        kernel.runtime_dir.get().map_or(&[], Vec::as_slice),
-    )?;
+    };
     if let Some(path) = &supplied
         && !(harness_folder::inside(path, &payload) && harness_folder::inside(&payload, path))
     {
         return Err(HarnessFolderError::ForeignManagedPath { expected: payload }.into());
     }
     // Reserve BEFORE touching the folder: a folder in use is not adopted.
-    let reservation = kernel.harness_folders.reserve(&payload, registry).await?;
+    let reservation = kernel.harness_folders.reserve(&payload, sandboxes).await?;
     // Bind the canonical spelling `prepare` checks, never the caller's (a
     // `..` through a link would otherwise bind somewhere else).
     params
@@ -831,12 +841,17 @@ async fn managed_harness<'k>(
 /// Create or adopt the reserved folder — after every other refusal, so a
 /// launch turned away for another reason leaves nothing on disk, and before
 /// the first capability is minted.
-fn prepare_managed_harness(
+async fn prepare_managed_harness(
     recipe: &HarnessRecipe,
-    payload: &std::path::Path,
+    payload: PathBuf,
 ) -> Result<(), RecipeLaunchError> {
-    let created = harness_folder::prepare(payload)?;
-    if let Some(fs) = harness_folder::network_filesystem(payload) {
+    let (created, network, payload) = blocking(move || {
+        let created = harness_folder::prepare(&payload)?;
+        let network = harness_folder::network_filesystem(&payload);
+        Ok((created, network, payload))
+    })
+    .await?;
+    if let Some(fs) = network {
         tracing::warn!(
             path = %payload.display(),
             filesystem = %fs,
@@ -852,6 +867,21 @@ fn prepare_managed_harness(
         "managed harness folder"
     );
     Ok(())
+}
+
+/// Run the harness folder's filesystem work on the blocking pool. A join
+/// failure (the task panicked) is an I/O-class failure of this launch.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, HarnessFolderError> + Send + 'static,
+) -> Result<T, HarnessFolderError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|join| {
+            Err(HarnessFolderError::Io {
+                path: PathBuf::new(),
+                source: std::io::Error::other(join.to_string()),
+            })
+        })
 }
 
 /// Revoke a failed create's pre-issues (the gortyn/5.3 security review's U2;

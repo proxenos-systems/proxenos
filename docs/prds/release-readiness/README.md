@@ -1395,8 +1395,12 @@ items above keep their own shape.)*
   in-flight hold treated as free), `another_path_inside_the_collection_is_refused`
   (fails with the inside-path check removed),
   `plan_refuses_a_collection_overlapping_the_state_or_runtime_dir` (fails with
-  the placement check removed) and `prepare_refuses_a_link_at_any_level` (fails
-  when links are followed). Found on the way and filed: `future/0249` (an HCS
+  the placement check removed), `prepare_refuses_a_link_at_any_level` and
+  `prepare_refuses_a_link_at_the_collection_level` (fail when links are
+  followed), `check_owner_refuses_another_users_directory` (fails with the uid
+  check removed; skips when run as root), `an_unreadable_holder_is_a_conflict`
+  (fails when an unreadable holder is treated as free) and
+  `verbatim_prefixes_are_dropped` (fails with the `\\?\UNC\` strip removed). Found on the way and filed: `future/0249` (an HCS
   degraded row destroyed as `Killed` without a stop). The live proof (the
   Hermes race before and after, on the Linux box, mac-dev and mjolnir) is
   recorded in `results/0141b-live.md` once collected.

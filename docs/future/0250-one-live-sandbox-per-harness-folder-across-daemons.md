@@ -37,6 +37,11 @@ rule, with the full implementation deferred."
 - **A backend that fails after starting its sandbox.** It returns no id, so the
   folder is freed while the sandbox may run.
 - **A row closed without an observed death** (`future/0118`, `future/0249`).
+- **A home shared over the network, unwarned.** Another machine using the same
+  home can share a folder at any time; the daemon only WARNs on a network
+  filesystem it detects, and a Windows mapped drive or DFS-redirected
+  `%LOCALAPPDATA%` is not detected (no `GetDriveTypeW` until gortyn/phase-8's
+  `Win32_Storage_FileSystem` feature reaches `proxenos-ipc` on main).
 
 ## The full design, as far as it got
 

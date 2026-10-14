@@ -33,6 +33,11 @@ pub trait RecipeRegistry: Send + Sync {
     async fn list_recipes(&self, include_disabled: bool)
     -> Result<Vec<HarnessRecipe>, RecipeError>;
 
+    /// Every recipe's NAME, disabled ones included, without decoding the
+    /// descriptors — the managed harness folder's case-collision scan
+    /// (release-readiness `future/0141` B-lite) needs only names.
+    async fn list_recipe_names(&self) -> Result<Vec<String>, RecipeError>;
+
     // ---- MANAGEMENT (4.5 gates on RecipeManage; the impl records `actor`) ----
 
     /// Register a recipe, returning its **server-assigned** id — the

@@ -91,6 +91,8 @@ pub(crate) struct FakeSandboxRegistry {
     /// waits for the second before returning — a launch held mid-create, so
     /// a concurrent launch meets its in-flight harness-folder reservation.
     create_gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
+    /// When set, `get` fails — a holder whose row cannot be read.
+    fail_get: Mutex<bool>,
 }
 
 impl FakeSandboxRegistry {
@@ -106,6 +108,7 @@ impl FakeSandboxRegistry {
             network_events: Mutex::new(Vec::new()),
             fail_create: Mutex::new(None),
             create_gate: Mutex::new(None),
+            fail_get: Mutex::new(false),
         }
     }
 
@@ -117,6 +120,11 @@ impl FakeSandboxRegistry {
         release: Arc<tokio::sync::Notify>,
     ) {
         *self.create_gate.lock().unwrap() = Some((entered, release));
+    }
+
+    /// Make `get` fail from now on.
+    pub(crate) fn fail_gets(&self) {
+        *self.fail_get.lock().unwrap() = true;
     }
 
     /// Stop failing creates (after [`Self::failing_create`]).
@@ -301,6 +309,9 @@ impl SandboxRegistry for FakeSandboxRegistry {
     }
 
     async fn get(&self, id: SandboxId) -> Result<Option<Sandbox>, SandboxError> {
+        if *self.fail_get.lock().unwrap() {
+            return Err(SandboxError::Backend("store unreadable".into()));
+        }
         Ok(self
             .sandboxes
             .lock()
@@ -2312,4 +2323,28 @@ async fn a_dotted_spelling_of_the_managed_path_binds_the_canonical_one() {
         bound_harness(&fake, 0),
         collection.join("pi").join("harness")
     );
+}
+
+/// A holder whose row cannot be read is a conflict, never a silent share.
+#[tokio::test]
+async fn an_unreadable_holder_is_a_conflict() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let (h, _home, _collection) = managed_rig(fake.clone()).await;
+    let id = h
+        .recipes
+        .register_recipe(two_roles("pi"), h.session)
+        .await
+        .unwrap();
+    let first = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    fake.fail_gets();
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect_err("the holder's state is unknown");
+    assert!(
+        matches!(&err, RecipeLaunchError::HarnessFolder(HarnessFolderError::HolderUnconfirmed { holder, .. }) if *holder == first.sandbox.id),
+        "{err}"
+    );
+    assert_eq!(fake.creates.lock().unwrap().len(), 1);
 }

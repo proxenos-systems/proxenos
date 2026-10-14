@@ -190,10 +190,15 @@ path realizes as the recipe's managed harness folder:
   override, with no coordination. A path inside the collection must be that
   recipe's own folder (the T4 app's explicit conventional path is exactly
   that, so it gets the same rule); any other inside path is refused.
-- **Network homes:** a collection on a detected network filesystem (NFS, SMB,
-  …; a UNC share on Windows) logs a WARN and proceeds. The one-sandbox rule
-  holds only for this daemon, and a synced local folder (iCloud, OneDrive,
-  Dropbox) is invisible to the check.
+- **Network homes:** a collection on a detected network filesystem logs a
+  WARN and proceeds. Detected: NFS, SMB/CIFS, AFS, 9p, Ceph, Lustre and FUSE
+  on Linux (FUSE also hosts some local filesystems, an accepted false
+  positive); NFS, SMB, AFP, WebDAV and macFUSE on macOS; a UNC path on
+  Windows. Not detected: a Windows mapped drive letter or DFS-redirected
+  profile (it needs `GetDriveTypeW`, new FFI for an advisory line; revisit
+  once gortyn/phase-8 merges, which brings the `Win32_Storage_FileSystem`
+  feature to `proxenos-ipc`), and a synced local folder (iCloud, OneDrive,
+  Dropbox). The one-sandbox rule holds only for this daemon either way.
 - **Managing a folder by hand:** with no sandbox using it, delete or rename its
   `harness/` directory (rename to keep a copy, e.g. `harness.2026-10-13`). The
   next launch creates a fresh one. There is no daemon command for this.

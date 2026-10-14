@@ -200,13 +200,16 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
 
 /// The managed harness folder's refusals (release-readiness `future/0141`
 /// B-lite). Each names what to change and, where it helps, the explicit
-/// harness path that bypasses the managed folder. A folder in use is
-/// client-correctable (destroy the holder), so `bad_request`, like a disabled
-/// recipe; only a holder whose state could not be read, an unconfigured
-/// collection, or a filesystem failure is the host's.
+/// harness path that bypasses the managed folder. What the caller can fix (a
+/// name, a case sibling, a path, a holder to destroy) is `bad_request`, like a
+/// disabled recipe; what only the daemon's own configuration or state can fix
+/// — an unconfigured collection, a collection overlapping the state or
+/// runtime directory, an unreadable holder — is `unavailable`; a filesystem
+/// failure is `internal`.
 fn harness_folder_error_wire_code(err: &HarnessFolderError) -> (&'static str, String) {
     let code = match err {
         HarnessFolderError::CollectionUnavailable(_)
+        | HarnessFolderError::Placement { .. }
         | HarnessFolderError::HolderUnconfirmed { .. } => error_codes::UNAVAILABLE,
         HarnessFolderError::Io { .. } => error_codes::INTERNAL,
         _ => error_codes::BAD_REQUEST,
@@ -670,6 +673,15 @@ mod tests {
                 },
                 error_codes::UNAVAILABLE,
                 "may be in use",
+            ),
+            (
+                H::Placement {
+                    collection: "/h/.proxenos/recipes".into(),
+                    which: "state directory",
+                    dir: "/h/.proxenos".into(),
+                },
+                error_codes::UNAVAILABLE,
+                "overlaps the daemon's state directory",
             ),
             (
                 H::Io {

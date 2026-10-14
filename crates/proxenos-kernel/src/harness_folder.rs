@@ -337,17 +337,17 @@ fn check_owner(_level: &Path, _meta: &std::fs::Metadata) -> Result<(), HarnessFo
     Ok(())
 }
 
-/// The filesystem type when `path` sits on a network filesystem, for the
-/// advisory warn (the operator's 2026-10-13 ruling, "Warn and proceed"). A
-/// synced LOCAL folder (iCloud, OneDrive, Dropbox) is invisible to this.
-pub(crate) fn network_filesystem(path: &Path) -> Option<String> {
-    network_filesystem_impl(path)
-}
+// `network_filesystem`: the filesystem type when `path` sits on a network
+// filesystem, for the advisory warn (the operator's 2026-10-13 ruling, "Warn
+// and proceed"). A synced LOCAL folder (iCloud, OneDrive, Dropbox) is
+// invisible to it, and FUSE also hosts some local filesystems (an advisory
+// false positive, accepted: the line is a warn, never a refusal).
 
 #[cfg(target_os = "linux")]
-fn network_filesystem_impl(path: &Path) -> Option<String> {
-    // statfs(2) `f_type` magics (linux/magic.h).
-    const NETWORK: [(u64, &str); 7] = [
+pub(crate) fn network_filesystem(path: &Path) -> Option<String> {
+    // statfs(2) `f_type` magics (linux/magic.h; Lustre from its own headers).
+    // FUSE covers sshfs, rclone, gcsfuse, s3fs and GlusterFS's client.
+    const NETWORK: [(u64, &str); 9] = [
         (0x6969, "nfs"),
         (0x517B, "smb"),
         (0xFF53_4D42, "cifs"),
@@ -355,6 +355,8 @@ fn network_filesystem_impl(path: &Path) -> Option<String> {
         (0x5346_414F, "afs"),
         (0x0102_1997, "9p"),
         (0x00C3_6400, "ceph"),
+        (0x6573_5546, "fuse"),
+        (0x0BD0_0BD0, "lustre"),
     ];
     let st = rustix::fs::statfs(path).ok()?;
     #[allow(clippy::useless_conversion, clippy::unnecessary_cast)]
@@ -366,8 +368,11 @@ fn network_filesystem_impl(path: &Path) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn network_filesystem_impl(path: &Path) -> Option<String> {
-    const NETWORK: [&str; 5] = ["nfs", "smbfs", "afpfs", "webdav", "cifs"];
+pub(crate) fn network_filesystem(path: &Path) -> Option<String> {
+    // macfuse/fuse-t mounts (sshfs, rclone) report "macfuse" / "fusefs".
+    const NETWORK: [&str; 7] = [
+        "nfs", "smbfs", "afpfs", "webdav", "cifs", "macfuse", "fusefs",
+    ];
     let st = rustix::fs::statfs(path).ok()?;
     let bytes: Vec<u8> = st
         .f_fstypename
@@ -379,8 +384,12 @@ fn network_filesystem_impl(path: &Path) -> Option<String> {
     NETWORK.contains(&name.as_str()).then_some(name)
 }
 
+// Windows: a UNC spelling only. A mapped drive letter or a DFS-redirected
+// `%LOCALAPPDATA%` is NOT detected — that needs `GetDriveTypeW`, new `unsafe`
+// FFI for an advisory line; revisit once gortyn/phase-8 merges and brings
+// `Win32_Storage_FileSystem` to `proxenos-ipc` (PR #629 round 1, F5).
 #[cfg(windows)]
-fn network_filesystem_impl(path: &Path) -> Option<String> {
+pub(crate) fn network_filesystem(path: &Path) -> Option<String> {
     use std::path::{Component, Prefix};
     match path.components().next() {
         Some(Component::Prefix(p))
@@ -393,7 +402,7 @@ fn network_filesystem_impl(path: &Path) -> Option<String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn network_filesystem_impl(_path: &Path) -> Option<String> {
+pub(crate) fn network_filesystem(_path: &Path) -> Option<String> {
     None
 }
 
@@ -421,7 +430,7 @@ impl HarnessFolderHolds {
         registry: &dyn SandboxRegistry,
     ) -> Result<Reservation<'_>, HarnessFolderError> {
         loop {
-            let seen = self.read(payload);
+            let seen = self.lock().get(payload).copied();
             match seen {
                 None => {}
                 Some(Hold::Launching) => {
@@ -460,10 +469,6 @@ impl HarnessFolderHolds {
                 });
             }
         }
-    }
-
-    fn read(&self, payload: &Path) -> Option<Hold> {
-        self.lock().get(payload).copied()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Hold>> {
@@ -507,13 +512,40 @@ impl Drop for Reservation<'_> {
 /// collection there, and treating it as outside would let that spelling
 /// escape the one-sandbox rule. On a case-sensitive volume this errs toward
 /// treating a distinct path as managed, the safe side.
+///
+/// On Windows a verbatim spelling (`\\?\C:\…`, `\\?\UNC\srv\share\…`, what
+/// `std::fs::canonicalize` returns) names the same directory as the plain one,
+/// so the verbatim prefix is dropped first.
 pub(crate) fn inside(path: &Path, collection: &Path) -> bool {
     if cfg!(any(target_os = "macos", windows)) {
-        let fold = |p: &Path| PathBuf::from(p.to_string_lossy().to_ascii_lowercase());
+        let fold = |p: &Path| {
+            let plain = if cfg!(windows) {
+                without_verbatim_prefix(&p.to_string_lossy())
+            } else {
+                p.to_string_lossy().into_owned()
+            };
+            PathBuf::from(plain.to_ascii_lowercase())
+        };
         crate::sandbox_create::is_within(&fold(path), &fold(collection))
     } else {
         crate::sandbox_create::is_within(path, collection)
     }
+}
+
+/// `\\?\C:\x` → `C:\x`; `\\?\UNC\srv\share\x` → `\\srv\share\x`; any other
+/// spelling unchanged (a verbatim device path such as `\\?\Volume{…}` keeps
+/// its prefix and so stays "outside", the pre-existing override).
+fn without_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = path.strip_prefix(r"\\?\")
+        && rest.as_bytes().get(1) == Some(&b':')
+        && rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+    {
+        return rest.to_owned();
+    }
+    path.to_owned()
 }
 
 #[cfg(test)]
@@ -678,6 +710,77 @@ mod tests {
             inside(Path::new("/h/.proxenos/Recipes/pi/harness"), c),
             cfg!(any(target_os = "macos", windows))
         );
+    }
+
+    #[test]
+    fn verbatim_prefixes_are_dropped() {
+        assert_eq!(without_verbatim_prefix(r"\\?\C:\Users\op"), r"C:\Users\op");
+        assert_eq!(
+            without_verbatim_prefix(r"\\?\UNC\srv\share\x"),
+            r"\\srv\share\x"
+        );
+        assert_eq!(without_verbatim_prefix(r"C:\Users\op"), r"C:\Users\op");
+        assert_eq!(
+            without_verbatim_prefix(r"\\?\Volume{1}\x"),
+            r"\\?\Volume{1}\x"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn inside_sees_through_a_verbatim_spelling() {
+        let c = Path::new(r"C:\Users\op\AppData\Local\proxenos-recipes");
+        assert!(inside(
+            Path::new(r"\\?\C:\Users\op\AppData\Local\proxenos-recipes\pi\harness"),
+            c
+        ));
+        let unc = Path::new(r"\\srv\share\proxenos-recipes");
+        assert!(inside(
+            Path::new(r"\\?\UNC\srv\share\proxenos-recipes\pi\harness"),
+            unc
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prepare_refuses_a_link_at_the_collection_level() {
+        let tmp = TempDir::new().unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let collection = tmp.path().join("recipes");
+        std::os::unix::fs::symlink(&elsewhere, &collection).unwrap();
+        let err = prepare(&collection.join("pi/harness")).unwrap_err();
+        assert!(
+            matches!(&err, HarnessFolderError::NotAdoptable { path, .. } if *path == collection),
+            "{err}"
+        );
+    }
+
+    /// A level owned by another user is refused. `/` is root's; the test
+    /// cannot discriminate when it runs AS root, so it says so and returns.
+    #[cfg(unix)]
+    #[test]
+    fn check_owner_refuses_another_users_directory() {
+        if rustix::process::geteuid().is_root() {
+            eprintln!("SKIP check_owner_refuses_another_users_directory: running as root");
+            return;
+        }
+        let root = Path::new("/");
+        let meta = std::fs::symlink_metadata(root).unwrap();
+        let err = check_owner(root, &meta).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                HarnessFolderError::NotAdoptable {
+                    why: "it is owned by another user",
+                    ..
+                }
+            ),
+            "{err}"
+        );
+        let tmp = TempDir::new().unwrap();
+        let mine = std::fs::symlink_metadata(tmp.path()).unwrap();
+        assert!(check_owner(tmp.path(), &mine).is_ok());
     }
 
     #[test]
