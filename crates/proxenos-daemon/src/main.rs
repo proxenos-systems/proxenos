@@ -2325,6 +2325,77 @@ mod main_rs_code_tests {
             "a doc comment survived"
         );
     }
+
+    /// Main drains the agent tracker before `Store::close`, UNGATED (moved
+    /// here from `agent/tests.rs`, a `cfg(unix)` module, by gortyn/8.2). The
+    /// async pins exercise the tracker, cancellation and SQLite persistence;
+    /// this pins the one wiring obligation: main runs that drain before the
+    /// store closes, in order, at the shutdown segment's own brace depth and
+    /// with no attribute on it — since 8.2 the serving handler's detached row
+    /// writers exist on Windows too, and a `#[cfg(unix)]` (or any gate, or a
+    /// gated block) around the drain would compile clean on every lane while
+    /// a Windows seat closed the pool under them. Runs on every lane.
+    #[test]
+    fn main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform() {
+        let code = super::main_rs_code();
+        // Split literals: this test lives in main.rs, so a whole anchor
+        // spelled here would be found in its own source.
+        let start = concat!("tracing::info!(", "\"shutdown requested\");");
+        let end = concat!("tracing::info!(", "\"shutdown complete\");");
+        assert_eq!(code.matches(start).count(), 1);
+        assert_eq!(code.matches(end).count(), 1);
+        let shutdown = code.split_once(start).unwrap().1.split_once(end).unwrap().0;
+        let lines = shutdown.lines().map(str::trim).collect::<Vec<_>>();
+        let order = [
+            concat!("shutdown", ".cancel();"),
+            concat!("drop", "(kernel);"),
+            concat!("agent_work", ".close();"),
+            concat!("agent_work", ".wait().await;"),
+            concat!("store", ".close().await;"),
+        ];
+        let depth_at = |position: usize| -> i64 {
+            lines[..position]
+                .iter()
+                .flat_map(|line| line.chars())
+                .map(|c| match c {
+                    '{' => 1,
+                    '}' => -1,
+                    _ => 0,
+                })
+                .sum()
+        };
+        let mut previous = None;
+        let mut positions = Vec::new();
+        for statement in order {
+            assert_eq!(
+                lines.iter().filter(|line| **line == statement).count(),
+                1,
+                "{statement}"
+            );
+            let position = lines.iter().position(|line| *line == statement).unwrap();
+            assert!(
+                previous.is_none_or(|earlier| earlier < position),
+                "shutdown is reordered: {statement}"
+            );
+            previous = Some(position);
+            positions.push(position);
+        }
+        let store_depth = depth_at(positions[4]);
+        for &drain in &positions[2..4] {
+            assert_eq!(
+                depth_at(drain),
+                store_depth,
+                "the drain sits in a block the store close does not: {}",
+                lines[drain]
+            );
+            assert!(
+                !lines[drain - 1].starts_with("#["),
+                "the drain carries an attribute: {} / {}",
+                lines[drain - 1],
+                lines[drain]
+            );
+        }
+    }
 }
 
 /// gortyn/4.6 review F-20: the macOS descriptor raise.
