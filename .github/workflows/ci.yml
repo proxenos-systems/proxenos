@@ -413,7 +413,11 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        # `--exclude proxenos-factor`: the Linux YubiKey helper links
+        # pcsc-lite, which the self-hosted pool does not carry; it builds and
+        # tests on its own hosted job, `factor-helper` (operator ruling
+        # 2026-10-14). Every `--workspace` step of this lane excludes it.
+        run: cargo clippy --workspace --exclude proxenos-factor --all-targets -- -D warnings
       - name: spike check (the ceremony tools build)
         # `spikes/iroh-mesh` is its own workspace, so no `--workspace` step
         # compiles it — yet `mesh-root` and the three verifier examples are what
@@ -477,15 +481,15 @@ jobs:
             echo "::error::RLIMIT_NOFILE hard=$hard is below the daemon's NOFILE_TARGET (262144): the Firecracker 9p share budget is capped by it and writable Bind creates are refused; raise the runner's LimitNOFILE"
             exit 1
           fi
-          cargo nextest run --workspace --profile ci
+          cargo nextest run --workspace --exclude proxenos-factor --profile ci
       - name: doctests
         # nextest does not run doctests; the workspace's executable doctests are
         # normative compile_fail structural guards (secret.rs, pass.rs).
-        run: cargo test --doc --workspace
+        run: cargo test --doc --workspace --exclude proxenos-factor
       - name: doc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --workspace
+        run: cargo doc --no-deps --workspace --exclude proxenos-factor
       - name: no-mesh opt-out check
         # 2026-08-07 (the ADR 0015 addendum): mesh is ON by default, so the
         # `--workspace` steps above ARE the mesh lane — workspace feature
@@ -2452,9 +2456,10 @@ jobs:
         run: |
           rustup toolchain install 1.91.0 --profile minimal
           rustc +1.91.0 -vV
-      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
-        # The linux lane's hosted set, for the same build scripts.
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
+      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev + libpcsclite-dev
+        # The linux lane's hosted set, for the same build scripts, plus
+        # pcsc-lite for proxenos-factor (which the linux lane excludes).
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev libpcsclite-dev pkg-config
       - name: Provide empty prebuilt base image
         # proxenos-sandbox's build.rs would build the real base image (podman
         # and a musl std the minimal 1.91 toolchain lacks); a check needs
@@ -2467,6 +2472,43 @@ jobs:
         run: cargo +1.91.0 check --workspace --locked
       - name: check at 1.91 (ee/)
         run: cargo +1.91.0 check --manifest-path ee/Cargo.toml --workspace --locked
+
+  factor-helper:
+    # proxenos-factor, the Linux YubiKey PIV approval helper (gortyn/phase-7,
+    # P7-6), on its own: it links pcsc-lite (pcsc-sys's pkg-config probe),
+    # which the self-hosted pool does not carry, so the linux lane builds the
+    # workspace without it and this hosted job builds, lints and tests it
+    # (operator ruling 2026-10-14: hosted, only the small binary, a few
+    # minutes). Nothing here touches a card or pcscd: the tests replay the
+    # exchanges 7.0 recorded. No rust-cache: one small crate, cold in minutes.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install libpcsclite-dev
+        run: sudo apt-get update && sudo apt-get install -y libpcsclite-dev pkg-config
+      - name: The PC/SC link library is reachable (the Linux build contract)
+        # The in-repo assertion of the Linux build box contract (P7-6):
+        # pcsc-sys finds libpcsclite through pkg-config. Failing here names
+        # the missing library instead of leaving it to the build script.
+        run: |
+          pkg-config --exists libpcsclite || {
+            echo "::error::pkg-config cannot find libpcsclite (README, Building from source)"
+            exit 1
+          }
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2
+        with:
+          tool: cargo-nextest
+      - name: clippy (proxenos-factor)
+        run: cargo clippy --locked -p proxenos-factor --all-targets -- -D warnings
+      - name: test (proxenos-factor)
+        run: cargo nextest run --locked -p proxenos-factor --profile ci
+      - name: doc (proxenos-factor)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --no-deps -p proxenos-factor
 
   docs-tracker:
     # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in
@@ -2869,7 +2911,7 @@ jobs:
     # The bundle producers stay out (main-only, 60-90 min timeouts): a PR or
     # queue entry never runs them, and verify-close.sh judges them on the push
     # run instead.
-    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, msrv, docs-tracker, agent-hooks, fuzz, review-probe, ios]
+    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, msrv, docs-tracker, agent-hooks, fuzz, review-probe, ios, factor-helper]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -2890,7 +2932,7 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           reasons="$(jq -r --arg event "$EVENT" --arg ref "$REF" '
             ["linux", "macos", "windows", "msrv", "docs-tracker", "agent-hooks", "fuzz",
-             "review-probe", "ios"] as $may_skip
+             "review-probe", "ios", "factor-helper"] as $may_skip
             | .preflight.outputs.run as $run
             | ($event == "push" and $ref == "refs/heads/main" and $run == "false") as $push_skip
             | [ if $run == "true" or $run == "false" then empty

@@ -466,9 +466,9 @@ fn the_helper_is_beside_the_resolved_executable() {
 
 /// gortyn/7.1 (P7-3): the STAGED map, on every platform from any lane.
 /// Touch ID's helper on macOS only; `yubikey_piv` only where its helper can
-/// read format 2 — 7.2b flipped macOS to `proxenos-approval` (the Swift
-/// helper's format-2 mode) and 7.2a flips Linux, each changing this table on
-/// purpose.
+/// serve an ask — 7.2b flipped macOS to `proxenos-approval` (the Swift
+/// helper's format-2 mode) and 7.2a's second sub-PR flips Linux, each
+/// changing this table on purpose.
 #[test]
 fn the_helper_map_is_staged_by_kind() {
     for platform in Platform::ALL {
@@ -499,29 +499,33 @@ fn the_helper_map_is_staged_by_kind() {
         helpers.for_kind(FactorKind::MacosSecureEnclave),
         cfg!(target_os = "macos").then_some(Path::new("/h/builds/0123abc/proxenos-approval"))
     );
-    assert_eq!(helpers.is_empty(), !cfg!(target_os = "macos"));
+    assert_eq!(helpers.is_empty(), Platform::CURRENT != Platform::Macos);
 }
 
-/// Off macOS no helper resolves; on macOS both kinds' helper — ONE binary,
-/// `proxenos-approval` (decision 3; 7.2b) — is beside this test binary's
-/// resolved path (absent there, which is `helper_unavailable` at an ask —
-/// never a PATH lookup, and never a silent "no factor").
+/// Each platform's helpers resolve beside this test binary's resolved path:
+/// on macOS both kinds' — ONE binary, `proxenos-approval` (decision 3; 7.2b)
+/// — and no other platform maps one yet. A mapped helper absent beside the
+/// executable is `helper_unavailable` at an ask, never a PATH lookup and
+/// never a silent "no factor".
 #[test]
-fn resolve_helpers_is_empty_off_macos() {
+fn resolve_helpers_names_this_platforms_helpers_beside_the_executable() {
     let resolved = resolve_helpers();
-    if cfg!(target_os = "macos") {
-        let path = resolved
-            .for_kind(FactorKind::MacosSecureEnclave)
-            .expect("macOS resolves the Touch ID helper");
-        assert!(path.is_absolute());
-        assert_eq!(path.file_name().unwrap(), HELPER_FILE_NAME);
-        assert_eq!(
-            resolved.for_kind(FactorKind::YubikeyPiv),
-            Some(path),
-            "one binary serves both Mac kinds"
-        );
-    } else {
-        assert_eq!(resolved.for_kind(FactorKind::YubikeyPiv), None);
-        assert!(resolved.is_empty());
+    let expected: &[(FactorKind, &str)] = match Platform::CURRENT {
+        Platform::Macos => &[
+            (FactorKind::MacosSecureEnclave, HELPER_FILE_NAME),
+            (FactorKind::YubikeyPiv, HELPER_FILE_NAME),
+        ],
+        Platform::Linux | Platform::Windows => &[],
+    };
+    for kind in FACTOR_KINDS {
+        let name = expected.iter().find(|(k, _)| k == kind).map(|(_, n)| *n);
+        match (resolved.for_kind(*kind), name) {
+            (Some(path), Some(name)) => {
+                assert!(path.is_absolute(), "{kind:?}");
+                assert_eq!(path.file_name().unwrap(), name, "{kind:?}");
+            }
+            (None, None) => {}
+            (path, name) => panic!("{kind:?}: resolved {path:?}, expected {name:?}"),
+        }
     }
 }

@@ -264,6 +264,12 @@ LM Studio is the proven local engine there.
 - **`libdbus-1` + `pkg-config`** — for the `proxenos-credentials` keyring backend
   (Linux only; macOS uses the `Security` framework and Windows the Credential Manager
   directly).
+- **`pcsc-lite`** development files — for `proxenos-factor`, the Linux YubiKey PIV
+  approval helper, whose `pcsc-sys` finds `libpcsclite` through `pkg-config` (Linux
+  only). A host carrying only the runtime `libpcsclite.so.1` (an atomic image without
+  its `-devel` package) can build against it directly instead:
+  `PCSC_LIB_DIR=/usr/lib64 PCSC_LIB_NAME='dylib:+verbatim=libpcsclite.so.1'` in the
+  build's environment — a build-time setting of `pcsc-sys`, nothing Proxenos reads.
 - **`swiftc`** — macOS only, for `proxenos-approval`, the Touch ID approval
   helper that ships beside `proxd` (`scripts/build-approval-helper-macos.sh`; the
   Command Line Tools suffice: `xcode-select --install`). A plain `cargo build`
@@ -275,11 +281,11 @@ LM Studio is the proven local engine there.
 
 | Platform | Install command |
 | --- | --- |
-| Debian / Ubuntu | `sudo apt install protobuf-compiler libz3-dev libseccomp-dev libdbus-1-dev pkg-config` |
-| Fedora | `sudo dnf install protobuf-compiler z3-devel libseccomp-devel dbus-devel pkgconf-pkg-config` |
-| Arch / Manjaro | `sudo pacman -S protobuf z3 libseccomp dbus pkgconf` |
-| openSUSE | `sudo zypper install protobuf-devel z3-devel libseccomp-devel dbus-1-devel pkg-config` |
-| Alpine | `sudo apk add protoc z3-dev libseccomp-dev dbus-dev pkgconf` |
+| Debian / Ubuntu | `sudo apt install protobuf-compiler libz3-dev libseccomp-dev libdbus-1-dev libpcsclite-dev pkg-config` |
+| Fedora | `sudo dnf install protobuf-compiler z3-devel libseccomp-devel dbus-devel pcsc-lite-devel pkgconf-pkg-config` |
+| Arch / Manjaro | `sudo pacman -S protobuf z3 libseccomp dbus pcsclite pkgconf` |
+| openSUSE | `sudo zypper install protobuf-devel z3-devel libseccomp-devel dbus-1-devel pcsc-lite-devel pkg-config` |
+| Alpine | `sudo apk add protoc z3-dev libseccomp-dev dbus-dev pcsc-lite-dev pkgconf` |
 | macOS | `brew install protobuf z3` (and `xcode-select --install` for `swiftc`) |
 | Windows | `protoc` on `PATH`; system Z3 only if building `proxenos-prover` |
 
@@ -297,7 +303,7 @@ Atomic Fedora variants don't expose `dnf` on the host filesystem. Use Homebrew a
 `pkg-config` at the brew prefix:
 
 ```sh
-brew install protobuf z3 libseccomp dbus
+brew install protobuf z3 libseccomp dbus pcsc-lite
 export PKG_CONFIG_PATH=/home/linuxbrew/.linuxbrew/lib/pkgconfig:/home/linuxbrew/.linuxbrew/share/pkgconfig:/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig
 cargo build --workspace
 ```

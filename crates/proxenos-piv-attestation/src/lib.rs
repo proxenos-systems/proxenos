@@ -48,8 +48,14 @@ use x509_cert::name::Name;
 use x509_cert::spki::SubjectPublicKeyInfoOwned;
 
 /// The largest DER [`decode`] reads. A leaf is about 600 bytes (601 on both
-/// firmwares at 7.0 G5); the cap matches the enrollment file's 16 KiB.
+/// firmwares at 7.0 G5); the cap matches [`MAX_ENROLLMENT_FILE_BYTES`].
 pub const MAX_ATTESTATION_DER_BYTES: usize = 16 * 1024;
+
+/// The largest enrollment file either reader admits: proxd's read of every
+/// factor file (`approval/enrollment.rs`) and the Linux helper's re-read of
+/// the one it signs for. Defined here, the one crate both link, so the two
+/// readers cannot drift apart (#643's delta review).
+pub const MAX_ENROLLMENT_FILE_BYTES: u64 = 16 * 1024;
 
 /// The one slot a factor key may live in: 9c, PIV's DIGITAL SIGNATURE slot
 /// (decision 1).

@@ -35,7 +35,7 @@ PUSH_LANES = ("app", "license", "ee", "linux-app-check", "linux-app-build")
 MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
 # May be skipped on that push, never failed or cancelled.
 MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "msrv", "docs-tracker", "agent-hooks", "fuzz",
-                    "review-probe", "ios")
+                    "review-probe", "ios", "factor-helper")
 PREFLIGHT_RUN = "needs.preflight.outputs.run == 'true'"
 SAVE_IF = "save-if: ${{ github.event_name != 'merge_group' }}"
 REPO = "proxenos-systems/proxenos"
@@ -376,7 +376,7 @@ def structure(text, all_jobs):
     raise_ = ('if [ "${{ runner.environment }}" = github-hosted ]; then\n'
               "  sudo prlimit --pid $$ --nofile=262144:262144\nfi\n")
     check("linux-hosted-nofile-raised", raise_ in script
-          and script.index(raise_) < script.find("cargo nextest run --workspace --profile ci"), script)
+          and script.index(raise_) < script.find("cargo nextest run --workspace --exclude proxenos-factor --profile ci"), script)
     # Below the target on either runner kind, the step fails before nextest
     # with the cause named, not twenty minutes later as a refused create.
     floor = re.compile(r'if \[ "\$hard" != unlimited \] && \[ "\$hard" -lt 262144 \]; then\n'
@@ -384,7 +384,7 @@ def structure(text, all_jobs):
                        r'  exit 1\nfi\n')
     block = floor.search(script)
     check("linux-nofile-below-target-fails-fast", block is not None
-          and block.start() < script.find("cargo nextest run --workspace --profile ci"), script)
+          and block.start() < script.find("cargo nextest run --workspace --exclude proxenos-factor --profile ci"), script)
 
 
 def verdict_rows(gate):

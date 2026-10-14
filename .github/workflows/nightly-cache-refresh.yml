@@ -171,6 +171,11 @@ jobs:
         # doctests, doc) — reusing it here means zero command drift with the
         # gate itself. This also rebuilds the REAL base image via rootless
         # podman (no prebuilt hatch on this lane), re-proving that cold path.
+        # PROXENOS_GATE_NO_PCSC: the pool carries no pcsc-lite, so the gate
+        # skips proxenos-factor by name, as the linux lane excludes it (CI's
+        # hosted factor-helper job builds it; gortyn/7.2a).
+        env:
+          PROXENOS_GATE_NO_PCSC: "1"
         run: scripts/gate.sh
       - name: No-mesh opt-out lane (build + test, cold)
         # KEEP IN LOCKSTEP with ci.yml's linux-job no-mesh check. Since the
