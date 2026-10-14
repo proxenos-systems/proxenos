@@ -164,6 +164,20 @@ fn lock_sidecar(path: &Path, wait: Duration) -> Result<File, AppError> {
 fn replace_atomically(path: &Path, text: &str) -> Result<(), AppError> {
     let target: PathBuf = match std::fs::canonicalize(path) {
         Ok(p) => p,
+        // A link whose target is missing: never replace the link and never
+        // create a file at the end of it; the operator decides which.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) =>
+        {
+            return Err(AppError::local(
+                "io",
+                format!(
+                    "{} is a link to a missing file; create the file or remove the link",
+                    path.display()
+                ),
+            ));
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
         Err(e) => {
             return Err(AppError::local(
@@ -376,6 +390,32 @@ mod tests {
         assert_ne!(std::fs::metadata(&path).unwrap().ino(), cfg_ino);
         assert_eq!(std::fs::metadata(&lock).unwrap().ino(), lock_ino);
         assert_eq!(std::fs::metadata(&lock).unwrap().len(), 0);
+    }
+
+    /// A dangling link is refused: the link stays, and nothing is created
+    /// at its target.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_missing_file_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere").join("config.toml");
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = guarded_edit(&link, None, set("x\n")).unwrap_err();
+        assert_eq!(err.code, "io");
+        assert!(
+            err.message.contains("link to a missing file"),
+            "{}",
+            err.message
+        );
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(!target.exists());
+        assert!(!dir.path().join("elsewhere").exists());
     }
 
     #[cfg(unix)]
