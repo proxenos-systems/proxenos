@@ -350,14 +350,6 @@
     if (!editing) return;
     const typed = (event.currentTarget as HTMLInputElement).value.trim();
     editing.agent_forward_target = typed === "" ? null : typed;
-    // `prompt` beside a forward target is refused at save
-    // (`agent_approval prompt is refused beside agent_forward_target`), and
-    // the Signing approval control disables itself here, so leaving `prompt`
-    // would strand the draft behind a control the operator cannot reach —
-    // the same reset `onBrokeringChange` makes.
-    if (editing.agent_forward_target !== null && editing.agent_approval === "prompt") {
-      editing.agent_approval = "deny";
-    }
   }
 
   function openEditor(r: RecipeView | null) {
@@ -924,6 +916,8 @@
       input.value = d.ports.join(",");
       return;
     }
+    // A corrected box clears its own refusal, and only that one.
+    if (dialogError?.startsWith("Ports are whole numbers")) dialogError = null;
     d.ports = parts.map((p) => Number(p));
   }
 
@@ -1390,12 +1384,15 @@
             text="Ask at this seat needs SSH-agent brokering on and no forward target. The daemon still applies the signing policy; this control does not report whether this seat can ask."
           />
         </span>
-        <select
-          bind:value={editing.agent_approval}
-          disabled={!editing.agent_brokering || editing.agent_forward_target !== null}
-        >
+        <!-- PRD W-A: an unavailable combination is explained, never silently
+             rewritten. With a forward target only the Ask option is
+             disabled, so a stored `prompt` stays visible and the operator
+             can still choose Refuse; the save names the conflict. -->
+        <select bind:value={editing.agent_approval} disabled={!editing.agent_brokering}>
           <option value="deny">Refuse</option>
-          <option value="prompt">Ask at this seat</option>
+          <option value="prompt" disabled={editing.agent_forward_target !== null}>
+            Ask at this seat
+          </option>
         </select>
       </label>
     </div>
@@ -2098,14 +2095,15 @@
     white-space: nowrap;
   }
 
-  /* A refusal names its way out, so it gets two lines, clamped. */
+  /* A refusal names its way out, so it gets three lines, clamped: the
+     longest refusal fits the 480 px dialog in three (measured, Chromium). */
   .path-line {
-    min-height: 3em;
+    min-height: 4.5em;
     white-space: normal;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
   }
 
   .prefs-line {

@@ -763,6 +763,9 @@ fn harness_target(
     ) {
         return Err(why);
     }
+    if let Some(why) = harness_home::folded_by_filesystem(&collection, name, &retained) {
+        return Err(why);
+    }
     Ok(Some(harness_home::home_path(&collection, name)))
 }
 

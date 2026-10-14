@@ -98,17 +98,21 @@ fn is_windows_device_name(name: &str) -> bool {
 /// otherwise hand one recipe another's login state). Exact-name reuse is
 /// intentional and never a collision. The launching name is ASCII, but a
 /// registered name (the daemon checks only non-empty) or a kept folder need
-/// not be: U+212A KELVIN SIGN decomposes to `K`, and APFS answers `key` for a
-/// folder named `\u{212A}ey` (measured on this repo's macOS dev seat,
-/// 2026-10-13). So the fold is the full Unicode lowercase, under which U+212A
-/// is `k`, never ASCII-only folding.
+/// not be, and APFS folds more than ASCII: it answers `key` for `\u{212A}ey`
+/// (KELVIN SIGN), `pass` for `pa\u{17F}s` (LONG S), and `ss` for `\u{1E9E}`
+/// (measured on this repo's macOS dev seat, 2026-10-13). The comparison here
+/// is uppercase-then-lowercase, which catches the first two but not every
+/// full case fold; [`folded_by_filesystem`] closes the rest for kept folders
+/// by asking the filesystem itself. A non-ASCII registered name cannot own
+/// the conventional folder through this app or B-lite (both refuse the name).
 pub(crate) fn case_collision<'a>(
     name: &str,
     registered: impl IntoIterator<Item = &'a str>,
     retained: impl IntoIterator<Item = &'a str>,
 ) -> Option<String> {
-    let folded = name.to_lowercase();
-    let twin = |other: &str| other != name && other.to_lowercase() == folded;
+    let fold = |s: &str| s.to_uppercase().to_lowercase();
+    let folded = fold(name);
+    let twin = |other: &str| other != name && fold(other) == folded;
     if let Some(other) = registered.into_iter().find(|o| twin(o)) {
         return Some(format!(
             "A recipe named {other} already owns this harness folder on a filesystem that ignores case. Rename one of them, or launch from the CLI with an explicit harness path."
@@ -120,6 +124,24 @@ pub(crate) fn case_collision<'a>(
         ));
     }
     None
+}
+
+/// The filesystem's own answer, for whatever folding it does (APFS, NTFS, a
+/// case-insensitive ext4): `<collection>/<name>` resolves, yet no entry is
+/// spelled exactly `name`, so the volume folded another entry onto it.
+/// `retained` is the collection's listing. `None` when the exact entry is
+/// there or nothing resolves.
+pub(crate) fn folded_by_filesystem(
+    collection: &Path,
+    name: &str,
+    retained: &[String],
+) -> Option<String> {
+    if retained.iter().any(|r| r == name) {
+        return None;
+    }
+    std::fs::symlink_metadata(collection.join(name)).ok().map(|_| {
+        "A kept harness folder answers to this recipe's name under another spelling on this filesystem. Rename the recipe, or launch from the CLI with an explicit harness path.".to_string()
+    })
 }
 
 /// The collection for this account. Unix: `<home>/.proxenos/recipes`.
@@ -383,6 +405,10 @@ mod tests {
             case_collision("Key", ["\u{212A}EY"], []).is_some(),
             "kelvin, registered"
         );
+        assert!(
+            case_collision("pass", ["pa\u{17F}s"], []).is_some(),
+            "long s, registered (pre-check round 2)"
+        );
         assert_eq!(
             case_collision("hermes", ["hermes", "pi"], ["hermes", "pi"]),
             None,
@@ -519,6 +545,36 @@ mod tests {
             std::fs::create_dir_all(&dot).unwrap();
             std::fs::write(dot.join("harness"), b"").unwrap();
             assert!(ensure_home(home.path(), "pi").is_err());
+        }
+
+        /// The filesystem's own folding: a kept `\u{1E9E}` answers to `ss` on
+        /// APFS (measured), which no comparison here models. Only a
+        /// case-insensitive volume shows it, so the folded half runs where
+        /// the volume folds.
+        #[test]
+        fn a_folder_the_filesystem_folds_onto_the_name_is_refused() {
+            let home = tempfile::tempdir().unwrap();
+            let c = home.path().join("recipes");
+            std::fs::create_dir_all(c.join("\u{1E9E}")).unwrap();
+            let listed = retained_names(&c).unwrap();
+            assert_eq!(
+                folded_by_filesystem(&c, "pi", &listed),
+                None,
+                "nothing resolves"
+            );
+            std::fs::create_dir_all(c.join("pi")).unwrap();
+            let listed = retained_names(&c).unwrap();
+            assert_eq!(
+                folded_by_filesystem(&c, "pi", &listed),
+                None,
+                "the exact entry"
+            );
+            if c.join("SS").exists() {
+                assert!(
+                    folded_by_filesystem(&c, "ss", &listed).is_some(),
+                    "folded onto ss"
+                );
+            }
         }
 
         #[test]
