@@ -116,8 +116,9 @@ fn edit_relay_selection(text: &str, selection: Option<&[String]>) -> Result<Stri
             let item = toml_edit::value(arr);
             match mesh.get_mut("relay_selection") {
                 // Assign in place: the key and its decor (a preceding
-                // comment) survive a replace.
-                Some(existing) => *existing = item,
+                // comment) survive a replace, and the value keeps its own
+                // decor (a same-line trailing comment).
+                Some(existing) => config_write::replace_keeping_decor(existing, item),
                 None => {
                     mesh.insert("relay_selection", item);
                 }
@@ -553,5 +554,13 @@ endpoint_id = "abc123"
         let err = set_in_file(&path, None, Some(config_write::ABSENT_REVISION)).unwrap_err();
         assert_eq!(err.code, "bad_request");
         assert!(!dir.path().join("config.toml.lock").exists());
+    }
+
+    /// A same-line trailing comment on the value survives a replace.
+    #[test]
+    fn a_trailing_comment_on_relay_selection_survives() {
+        let text = "[mesh]\nrelay_selection = [\"a\"] # mine\n";
+        let out = edit_relay_selection(text, Some(&sel(&["b"]))).unwrap();
+        assert_eq!(out, "[mesh]\nrelay_selection = [\"b\"] # mine\n");
     }
 }

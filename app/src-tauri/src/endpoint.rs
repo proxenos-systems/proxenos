@@ -175,8 +175,9 @@ fn edit_http_listen(existing: Option<&str>, enabled: bool) -> Result<String, Str
         let item = toml_edit::value(DEFAULT_HTTP_LISTEN);
         match doc.get_mut("http_listen") {
             // Assign in place: the key and its decor (a preceding comment)
-            // survive a replace.
-            Some(existing) => *existing = item,
+            // survive a replace, and the value keeps its own decor (a
+            // same-line trailing comment).
+            Some(existing) => config_write::replace_keeping_decor(existing, item),
             None => {
                 doc.insert("http_listen", item);
             }
@@ -392,5 +393,13 @@ http_listen = \"127.0.0.1:9999\"
         let state = dir.path().join("state");
         set_in_file(&state.join("config.toml"), false).unwrap();
         assert!(!state.exists());
+    }
+
+    /// A same-line trailing comment on the value survives a replace.
+    #[test]
+    fn a_trailing_comment_on_http_listen_survives() {
+        let text = "http_listen = \"127.0.0.1:9999\" # keep me\n";
+        let out = edit_http_listen(Some(text), true).unwrap();
+        assert_eq!(out, "http_listen = \"127.0.0.1:8645\" # keep me\n");
     }
 }

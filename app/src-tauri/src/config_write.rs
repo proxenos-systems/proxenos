@@ -26,9 +26,11 @@
 //!    compares its revision with the revision the caller's review was built
 //!    on (a mismatch is the app-local code `conflict`, file untouched);
 //! 3. applies the caller's key-scoped edit to the fresh text;
-//! 4. writes a temp file in the same directory (the original's permissions
-//!    copied, synced) and renames it over the target, so a reader sees the
-//!    old bytes or the new bytes, never a prefix.
+//! 4. writes a temp file in the same directory, synced, and renames it over
+//!    the target, so a reader sees the old bytes or the new bytes, never a
+//!    prefix. On unix the original's permission bits carry over; its owner
+//!    and group, and on Windows its ACLs, cannot be kept without
+//!    privileges, so the new file takes the writer's.
 //!
 //! Cooperating writers are the app's own processes. A hand edit or an older
 //! app build takes no lock; its change is caught by the revision check when
@@ -58,6 +60,47 @@ pub(crate) fn revision_of(bytes: Option<&[u8]>) -> String {
         None => ABSENT_REVISION.to_string(),
         Some(b) => format!("sha256:{:x}", sha2::Sha256::digest(b)),
     }
+}
+
+/// Replace a key's value in place, keeping the old value's decor (the
+/// space before it and a same-line trailing comment), so a key-scoped edit
+/// stays format-preserving. Both sanctioned keys' edits use it.
+pub(crate) fn replace_keeping_decor(existing: &mut toml_edit::Item, new: toml_edit::Item) {
+    let decor = existing.as_value().map(|v| v.decor().clone());
+    *existing = new;
+    if let (Some(decor), Some(value)) = (decor, existing.as_value_mut()) {
+        *value.decor_mut() = decor;
+    }
+}
+
+/// Create `path` with `body` only if nothing is there yet, through the
+/// guarded writer: the lock, the atomic rename (a crash never leaves an
+/// empty or partial config), and the dangling-link refusal (never write at
+/// the end of a link). An existing file, including one another writer
+/// creates meanwhile, is left untouched. The launch-at-login doors
+/// (launchd.rs / systemd.rs `ensure_default_config`) use it.
+pub(crate) fn create_if_absent(path: &Path, body: &str) -> Result<(), AppError> {
+    // An existing file (followed through a link) is a plain no-op, decided
+    // without the lock: enabling launch-at-login never depends on creating a
+    // sidecar beside it (a read-only link target), reading it, or another
+    // writer's lock. A dangling link fails this check and reaches the
+    // guarded refusal; an absent file takes the locked, atomic create.
+    if std::fs::metadata(path).is_ok() {
+        return Ok(());
+    }
+    guarded_edit(path, None, |existing| {
+        Ok(existing.is_none().then(|| body.to_string()))
+    })
+}
+
+/// A path as error text shows it: without Windows' `\\?\` verbatim prefix,
+/// which `canonicalize` adds. Display only; the paths used stay verbatim.
+fn shown(path: &Path) -> String {
+    let s = path.display().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s)
 }
 
 /// Whether `path` names nothing at all (not even a symlink): the guarded
@@ -240,7 +283,7 @@ fn lock_sidecar(target: &Path, wait: Duration) -> Result<File, AppError> {
     let lock_path = target.with_file_name(name);
     if let Some(parent) = lock_path.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| AppError::local("io", format!("create {}: {e}", parent.display())))?;
+            .map_err(|e| AppError::local("io", format!("create {}: {e}", shown(parent))))?;
     }
     let file = OpenOptions::new()
         .read(true)
@@ -248,7 +291,7 @@ fn lock_sidecar(target: &Path, wait: Duration) -> Result<File, AppError> {
         .create(true)
         .truncate(false)
         .open(&lock_path)
-        .map_err(|e| AppError::local("io", format!("open {}: {e}", lock_path.display())))?;
+        .map_err(|e| AppError::local("io", format!("open {}: {e}", shown(&lock_path))))?;
     let deadline = Instant::now() + wait;
     loop {
         match file.try_lock() {
@@ -261,14 +304,14 @@ fn lock_sidecar(target: &Path, wait: Duration) -> Result<File, AppError> {
                     "io",
                     format!(
                         "another app process is still writing {}; try again",
-                        target.display()
+                        shown(target)
                     ),
                 ));
             }
             Err(TryLockError::Error(e)) => {
                 return Err(AppError::local(
                     "io",
-                    format!("lock {}: {e}", lock_path.display()),
+                    format!("lock {}: {e}", shown(&lock_path)),
                 ));
             }
         }
@@ -281,7 +324,7 @@ fn lock_sidecar(target: &Path, wait: Duration) -> Result<File, AppError> {
 fn replace_atomically(target: &Path, text: &str) -> Result<(), AppError> {
     let dir = target.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)
-        .map_err(|e| AppError::local("io", format!("create {}: {e}", dir.display())))?;
+        .map_err(|e| AppError::local("io", format!("create {}: {e}", shown(dir))))?;
     let permissions = std::fs::metadata(target).ok().map(|m| m.permissions());
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -316,7 +359,7 @@ fn replace_atomically(target: &Path, text: &str) -> Result<(), AppError> {
         let _ = std::fs::remove_file(&tmp);
         return Err(AppError::local(
             "io",
-            format!("write {}: {e}", target.display()),
+            format!("write {}: {e}", shown(target)),
         ));
     }
     // Make the rename itself durable where the platform allows a directory
@@ -591,6 +634,83 @@ mod tests {
         assert!(shared.join("config.toml.lock").exists());
         assert!(!a.join("config.toml.lock").exists());
         assert!(!b.join("config.toml.lock").exists());
+    }
+
+    /// A plain file's permission bits survive the rename-replace.
+    #[cfg(unix)]
+    #[test]
+    fn the_mode_survives_a_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "a\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        guarded_edit(&path, None, set("b\n")).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[test]
+    fn create_if_absent_creates_once_and_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state").join("config.toml");
+        create_if_absent(&path, "first\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\n");
+        create_if_absent(&path, "second\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\n");
+    }
+
+    /// An existing config in a directory the app cannot write is a no-op:
+    /// no lock, no read, no error.
+    #[cfg(unix)]
+    #[test]
+    fn create_if_absent_leaves_an_existing_read_only_config_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ro = dir.path().join("ro");
+        std::fs::create_dir(&ro).unwrap();
+        let path = ro.join("config.toml");
+        std::fs::write(&path, "kept\n").unwrap();
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = create_if_absent(&path, "new\n");
+        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
+        result.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\n");
+        assert!(!ro.join("config.toml.lock").exists());
+    }
+
+    /// The launch-default write never writes at the end of a dangling link.
+    #[cfg(unix)]
+    #[test]
+    fn create_if_absent_refuses_a_dangling_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere.toml");
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = create_if_absent(&link, "x\n").unwrap_err();
+        assert_eq!(err.code, "io");
+        assert!(!target.exists());
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+
+    #[test]
+    fn a_verbatim_prefix_is_not_shown() {
+        assert_eq!(
+            shown(Path::new(r"\\?\C:\state\config.toml")),
+            r"C:\state\config.toml"
+        );
+        assert_eq!(
+            shown(Path::new(r"\\?\UNC\srv\share\c.toml")),
+            r"\\srv\share\c.toml"
+        );
+        assert_eq!(shown(Path::new("/state/config.toml")), "/state/config.toml");
     }
 
     /// The write replaces the config's inode; the sidecar's stays.
