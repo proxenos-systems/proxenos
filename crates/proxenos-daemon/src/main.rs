@@ -2332,15 +2332,17 @@ mod main_rs_code_tests {
     /// this pins the one wiring obligation: main runs that drain before the
     /// store closes, in order, every statement at the shutdown segment's BASE
     /// brace depth (so no block — `#[cfg(..)] { .. }`, `if cfg!(..) { .. }` —
-    /// holds the drain, even one that also holds the store close) and the
-    /// drain and close statements with no attribute anywhere since the
-    /// previous statement ended (so a rustfmt-split `#[cfg(any(..))]` counts),
-    /// and no early exit or `cfg!` before the store closes (so
-    /// `if cfg!(windows) { return Ok(()); }` cannot skip both) — since 8.2 the serving handler's detached row writers exist on Windows
-    /// too, and a gated drain would compile clean on every lane while a
-    /// Windows seat closed the pool under them. Runs on every default-feature
-    /// lane (macOS, Linux, Windows); the scrape reads the same source under
-    /// any feature set.
+    /// holds the drain, even one that also holds the store close); the drain
+    /// and close statements with no attribute anywhere since the previous
+    /// statement ended (so a rustfmt-split `#[cfg(any(..))]` counts); and no
+    /// early exit or `cfg!` before the store closes (so
+    /// `if cfg!(windows) { return Ok(()); }` cannot skip both). The checks read
+    /// the segment with its string literals blanked, so a log message can
+    /// neither add a brace nor spell a banned word. Since 8.2 the serving
+    /// handler's detached row writers exist on Windows too, and a gated drain
+    /// would compile clean on every lane while a Windows seat closed the pool
+    /// under them. Runs on every default-feature lane (macOS, Linux, Windows);
+    /// the scrape reads the same source under any feature set.
     #[test]
     fn main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform() {
         let code = super::main_rs_code();
@@ -2351,7 +2353,37 @@ mod main_rs_code_tests {
         assert_eq!(code.matches(start).count(), 1);
         assert_eq!(code.matches(end).count(), 1);
         let shutdown = code.split_once(start).unwrap().1.split_once(end).unwrap().0;
-        let lines = shutdown.lines().map(str::trim).collect::<Vec<_>>();
+        // String literals blanked: contents become spaces, quotes and line
+        // breaks stay. Spelled as escapes: a quote or backslash literal here
+        // would desynchronise `main_rs_code`'s own scan of this file.
+        const QUOTE: char = '\u{22}';
+        const BACKSLASH: char = '\u{5c}';
+        let (mut in_string, mut escaped) = (false, false);
+        let blanked: String = shutdown
+            .chars()
+            .map(|c| {
+                if !in_string {
+                    in_string = c == QUOTE;
+                    c
+                } else if c == '\n' {
+                    c
+                } else if escaped {
+                    escaped = false;
+                    ' '
+                } else if c == BACKSLASH {
+                    escaped = true;
+                    ' '
+                } else if c == QUOTE {
+                    in_string = false;
+                    c
+                } else {
+                    ' '
+                }
+            })
+            .collect();
+        let raw = shutdown.lines().map(str::trim).collect::<Vec<_>>();
+        let lines = blanked.lines().map(str::trim).collect::<Vec<_>>();
+        assert_eq!(raw.len(), lines.len());
         let order = [
             concat!("shutdown", ".cancel();"),
             concat!("drop", "(kernel);"),
@@ -2410,14 +2442,14 @@ mod main_rs_code_tests {
         }
         // No path out of the segment before the store closes, and no gate
         // but the one the flow-audit drain carries.
-        for line in &lines[..positions[4]] {
+        for (line, raw) in lines[..positions[4]].iter().zip(&raw) {
             assert!(
                 !line.contains("return") && !line.contains("cfg!(") && !line.contains("?;"),
-                "an early exit or a cfg! before the store closes: {line}"
+                "an early exit or a cfg! before the store closes: {raw}"
             );
             assert!(
-                !line.starts_with("#[") || *line == "#[cfg(feature = \"mesh\")]",
-                "a gate in the shutdown segment: {line}"
+                !line.starts_with("#[") || *raw == "#[cfg(feature = \"mesh\")]",
+                "a gate in the shutdown segment: {raw}"
             );
         }
     }

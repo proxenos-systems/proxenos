@@ -9,6 +9,11 @@ repository.workspace = true
 
 [features]
 default = []
+# gortyn/8.2: test-only surface (`create_owned_pipe_instance`, a pipe owned by
+# the test process for rigs that stand in for the operator's agent service).
+# Enabled only as a DEV-dependency feature (the daemon's), never in a
+# production build — the `proxenos-sandbox` `test-seams` precedent.
+test-seams = []
 # ADR 0015 graduation: the mesh transport seam (`transport` module) + iroh
 # behind it. OFF by default so the `--workspace` gate never compiles iroh's
 # large transitive tree (the app `desktop` feature precedent); CI keeps the

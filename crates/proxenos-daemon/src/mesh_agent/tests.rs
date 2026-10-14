@@ -69,18 +69,33 @@ fn endpoint(n: u8) -> MeshId {
 }
 
 /// The fake upstream agent's listener, one per platform (gortyn/8.2, P8-13):
-/// a Unix socket in the rig's directory, or on Windows a named pipe that
-/// always keeps one instance waiting, as the OpenSSH agent service does. The
+/// a Unix socket in the rig's directory, or on Windows a named pipe. The
 /// pipe's instances are OWNED by this process (`create_owned_pipe_instance`),
 /// so the handler's PRODUCTION dial — 8.1's owner check included — admits
 /// them as the daemon's own; nothing in the handler is faked.
+///
+/// A pipe instance serves ONE client, and a dial that finds none free waits
+/// in the production dial's 25 ms busy retry. A single waiting instance would
+/// serialise a fan-out to about one connect per retry tick (for 16 parked
+/// signs, past the pending-sign pin's 250 ms window — #630 review F1's
+/// estimate, not a measurement), so on Windows a background
+/// task keeps [`FAKE_AGENT_WAITING`] instances waiting at once and hands each
+/// connected one to `accept` — a Unix listener's backlog, in pipe form.
 struct FakeAgentListener {
     path: std::path::PathBuf,
     #[cfg(unix)]
     listener: UnixListener,
     #[cfg(windows)]
-    waiting: tokio::net::windows::named_pipe::NamedPipeServer,
+    connected: tokio::sync::mpsc::Receiver<std::io::Result<FakeAgentStream>>,
+    #[cfg(windows)]
+    server: tokio::task::JoinHandle<()>,
 }
+
+/// Instances the Windows fake keeps waiting: the suite's largest concurrent
+/// fan-out of upstream dials (the pending-sign pin's), so no dial in it ever
+/// meets a busy pipe. The connection-bound pin's 128 dials are sequential.
+#[cfg(windows)]
+const FAKE_AGENT_WAITING: usize = AGENT_PENDING_SIGN_LIMIT;
 
 #[cfg(unix)]
 type FakeAgentStream = tokio::net::UnixStream;
@@ -88,6 +103,7 @@ type FakeAgentStream = tokio::net::UnixStream;
 type FakeAgentStream = tokio::net::windows::named_pipe::NamedPipeServer;
 
 impl FakeAgentListener {
+    /// Inside a Tokio runtime: on Windows it spawns the instance server.
     fn bind(dir: &std::path::Path) -> Self {
         let path = fake_agent_path(dir, "upstream");
         #[cfg(unix)]
@@ -97,9 +113,50 @@ impl FakeAgentListener {
         }
         #[cfg(windows)]
         {
-            let waiting = proxenos_ipc::create_owned_pipe_instance(path.as_os_str(), true)
+            // The FIRST instance is created here, synchronously: it claims the
+            // name, and a bind failure surfaces at the bind.
+            let first = proxenos_ipc::create_owned_pipe_instance(path.as_os_str(), true)
                 .expect("bind the fake upstream agent's pipe");
-            Self { path, waiting }
+            let (tx, connected) = tokio::sync::mpsc::channel(FAKE_AGENT_WAITING);
+            let name = path.clone();
+            let server = tokio::spawn(async move {
+                let mut waiting = tokio::task::JoinSet::new();
+                let mut next = Some(first);
+                loop {
+                    while waiting.len() < FAKE_AGENT_WAITING {
+                        let instance = match next.take() {
+                            Some(instance) => instance,
+                            None => {
+                                match proxenos_ipc::create_owned_pipe_instance(
+                                    name.as_os_str(),
+                                    false,
+                                ) {
+                                    Ok(instance) => instance,
+                                    Err(e) => {
+                                        let _ = tx.send(Err(e)).await;
+                                        return;
+                                    }
+                                }
+                            }
+                        };
+                        waiting.spawn(async move {
+                            instance.connect().await?;
+                            Ok(instance)
+                        });
+                    }
+                    let Some(done) = waiting.join_next().await else {
+                        return;
+                    };
+                    if tx.send(done.expect("a connect task")).await.is_err() {
+                        return;
+                    }
+                }
+            });
+            Self {
+                path,
+                connected,
+                server,
+            }
         }
     }
 
@@ -108,9 +165,8 @@ impl FakeAgentListener {
     }
 
     /// Cancel-safe on both platforms, so it can sit in a `select!` arm: a
-    /// Unix accept loses nothing when dropped, and a pipe instance that a
-    /// client reached while the arm was dropped is reported connected by the
-    /// next `connect`.
+    /// Unix accept loses nothing when dropped, and on Windows a connected
+    /// instance waits in the channel for the next call.
     async fn accept(&mut self) -> std::io::Result<FakeAgentStream> {
         #[cfg(unix)]
         {
@@ -118,10 +174,20 @@ impl FakeAgentListener {
         }
         #[cfg(windows)]
         {
-            self.waiting.connect().await?;
-            let next = proxenos_ipc::create_owned_pipe_instance(self.path.as_os_str(), false)?;
-            Ok(std::mem::replace(&mut self.waiting, next))
+            self.connected.recv().await.unwrap_or_else(|| {
+                Err(std::io::Error::other(
+                    "the fake upstream agent's instance server stopped",
+                ))
+            })
         }
+    }
+}
+
+/// Aborting the instance server drops its waiting instances with it.
+#[cfg(windows)]
+impl Drop for FakeAgentListener {
+    fn drop(&mut self) {
+        self.server.abort();
     }
 }
 
@@ -182,6 +248,23 @@ impl Drop for Rig {
 impl Rig {
     async fn new(posture: EnforcePosture) -> Self {
         Self::with_members(posture, &[(SEAT, 1), (PEER, 2)], false).await
+    }
+
+    /// The upstream UNAVAILABLE, on every platform: the handler is rebuilt
+    /// against an address nothing serves (`fake_agent_path`'s "absent"),
+    /// because a named pipe cannot be unlinked the way a Unix socket can
+    /// (gortyn/8.2: `remove_file` on the pipe name fails with OS error 87).
+    /// No pipe of that name exists at all, so the Windows dial fails NotFound
+    /// at once rather than waiting out the busy retry.
+    fn unserve_upstream(&mut self) {
+        self.handler = KernelAgentHandler::new(
+            self.plane.clone(),
+            self.audit.clone(),
+            Arc::new(proxenos_kernel::ssh::SshPinStore::new(self._dir.path())),
+            fake_agent_path(self._dir.path(), "absent"),
+            endpoint(1),
+            tokio_util::task::TaskTracker::new(),
+        );
     }
 
     /// `hold_upstream` parks every upstream exchange until `release` fires —

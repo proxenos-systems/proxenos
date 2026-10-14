@@ -145,14 +145,28 @@ fn create_pipe_instance(
 /// arms elevated): the instance is NOT a [`Listener`] because the agent
 /// protocol is raw bytes, not this crate's framing. `first` claims the name;
 /// successors pass `false`.
-#[cfg(windows)]
+///
+/// Test-only surface: built for this crate's tests and behind the dev-only
+/// `test-seams` feature (the `proxenos-sandbox` / `proxenos-credentials`
+/// precedent), never in a production build. The descriptor is built ONCE per
+/// process (the token SID cannot change under it), not per instance.
+#[cfg(all(windows, any(test, feature = "test-seams")))]
 pub fn create_owned_pipe_instance(
     name: &std::ffi::OsStr,
     first: bool,
 ) -> std::io::Result<NamedPipeServer> {
-    let sid = crate::pipe_security::current_process_user_sid()?;
-    let sddl = format!("O:{sid}{}", crate::pipe_security::host_pipe_sddl(&sid));
-    create_pipe_instance(name, first, Some(&PipeSecurity::from_sddl(&sddl)?))
+    static OWNED: std::sync::OnceLock<PipeSecurity> = std::sync::OnceLock::new();
+    let security = match OWNED.get() {
+        Some(security) => security,
+        None => {
+            let sid = crate::pipe_security::current_process_user_sid()?;
+            let sddl = format!("O:{sid}{}", crate::pipe_security::host_pipe_sddl(&sid));
+            // A racing first caller may have set it; either value is the same.
+            let _ = OWNED.set(PipeSecurity::from_sddl(&sddl)?);
+            OWNED.get().expect("set above")
+        }
+    };
+    create_pipe_instance(name, first, Some(security))
 }
 
 #[cfg(unix)]

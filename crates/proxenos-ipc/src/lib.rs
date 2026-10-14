@@ -70,7 +70,7 @@ pub use connection::{Connection, ConnectionReadHalf, ConnectionWriteHalf};
 pub use file_acl::{acl_grants_beyond_owner, create_owner_only_file, set_owner_only_acl};
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
-#[cfg(windows)]
+#[cfg(all(windows, any(test, feature = "test-seams")))]
 pub use listener::create_owned_pipe_instance;
 #[cfg(windows)]
 pub use listener::default_helper_pipe_name;
