@@ -16,7 +16,8 @@
 //! a claim the daemon checks against it, never a source of truth), the Linux
 //! helper's `enroll`, and the Mac helper's `enroll` through its FFI. Two
 //! parsers of one private extension format would drift, so there is one, and
-//! it depends on nothing but the X.509 parser.
+//! it depends on nothing but RustCrypto's `x509-cert` (strict DER, over the
+//! `der` stack proxd already links).
 //!
 //! **What it does NOT do:** verify the leaf's signature or its chain to
 //! Yubico's root (deferred, `docs/future/0242`). A leaf whose bytes were edited
@@ -39,10 +40,12 @@
 
 use std::fmt;
 
-use x509_parser::certificate::X509Certificate;
-use x509_parser::oid_registry::{OID_EC_P256, OID_KEY_TYPE_EC_PUBLIC_KEY, OID_X509_COMMON_NAME};
-use x509_parser::parse_x509_certificate;
-use x509_parser::x509::{SubjectPublicKeyInfo, X509Name};
+use x509_cert::Certificate;
+use x509_cert::der::Decode as _;
+use x509_cert::der::asn1::{ObjectIdentifier, PrintableStringRef, Utf8StringRef};
+use x509_cert::ext::Extension;
+use x509_cert::name::Name;
+use x509_cert::spki::SubjectPublicKeyInfoOwned;
 
 /// The largest DER [`decode`] reads. A leaf is about 600 bytes (601 on both
 /// firmwares at 7.0 G5); the cap matches the enrollment file's 16 KiB.
@@ -70,13 +73,14 @@ pub const TOUCH_POLICY_ALWAYS: u8 = 0x02;
 
 const SUBJECT_PREFIX: &str = "YubiKey PIV Attestation ";
 
-/// `1.3.6.1.4.1.41482.3` as DER content octets: Yubico's PIV arc. Each
-/// extension this crate reads is this arc plus one final arc below 128, so its
-/// OID is these bytes plus one byte.
-const YUBICO_PIV_ARC: [u8; 9] = [0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0xc4, 0x0a, 0x03];
-const EXT_FIRMWARE: u8 = 3;
-const EXT_SERIAL: u8 = 7;
-const EXT_POLICY: u8 = 8;
+const COMMON_NAME: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.4.3");
+const ID_EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
+const PRIME256V1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
+/// Yubico's PIV arc, `1.3.6.1.4.1.41482.3`: `.3` firmware, `.7` serial, `.8`
+/// the PIN and touch policy.
+const EXT_FIRMWARE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.4.1.41482.3.3");
+const EXT_SERIAL: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.4.1.41482.3.7");
+const EXT_POLICY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.4.1.41482.3.8");
 
 /// A YubiKey firmware version. Ordered by major, then minor, then patch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -165,23 +169,21 @@ impl std::error::Error for Refusal {}
 /// Decode an attestation leaf: the slot's public key, the slot, the serial and
 /// the firmware, refusing a slot policy other than PIN ALWAYS + touch ALWAYS.
 ///
-/// The input must be exactly one DER certificate. Nothing here verifies a
-/// signature (`docs/future/0242`); the policy refusal is checked last, so
-/// [`AttestationError::PolicyRefused`] names an otherwise well-formed leaf.
+/// The input must be exactly one strict-DER certificate: trailing bytes refuse
+/// with it. Nothing here verifies a signature (`docs/future/0242`); the policy
+/// refusal is checked last, so [`AttestationError::PolicyRefused`] names an
+/// otherwise well-formed leaf.
 pub fn decode(der: &[u8]) -> Result<Attestation, AttestationError> {
     if der.len() > MAX_ATTESTATION_DER_BYTES {
         return Err(AttestationError::TooLarge);
     }
-    let (rest, cert) = parse_x509_certificate(der)
-        .map_err(|_| AttestationError::Malformed("not an X.509 certificate"))?;
-    if !rest.is_empty() {
-        return Err(AttestationError::Malformed(
-            "trailing bytes after the certificate",
-        ));
-    }
-    let slot = subject_slot(cert.subject())?;
-    let public_key_sec1 = p256_point(cert.public_key())?;
-    let (firmware, serial, (pin, touch)) = yubico_extensions(&cert)?;
+    let cert = Certificate::from_der(der)
+        .map_err(|_| AttestationError::Malformed("not one DER X.509 certificate"))?;
+    let tbs = cert.tbs_certificate();
+    let slot = subject_slot(tbs.subject())?;
+    let public_key_sec1 = p256_point(tbs.subject_public_key_info())?;
+    let extensions = tbs.extensions().map_or(&[][..], Vec::as_slice);
+    let (firmware, serial, (pin, touch)) = yubico_extensions(extensions)?;
     if (pin, touch) != (PIN_POLICY_ALWAYS, TOUCH_POLICY_ALWAYS) {
         return Err(AttestationError::PolicyRefused { pin, touch });
     }
@@ -209,21 +211,31 @@ pub fn check(attestation: &Attestation) -> Result<(), Refusal> {
     Ok(())
 }
 
-fn subject_slot(subject: &X509Name<'_>) -> Result<u8, AttestationError> {
-    let mut attributes = subject.iter_attributes();
+fn subject_slot(subject: &Name) -> Result<u8, AttestationError> {
+    let mut attributes = subject.iter();
     let (Some(cn), None) = (attributes.next(), attributes.next()) else {
         return Err(AttestationError::Malformed(
             "the subject is not exactly one attribute",
         ));
     };
-    if cn.attr_type() != &OID_X509_COMMON_NAME {
+    if cn.oid != COMMON_NAME {
         return Err(AttestationError::Malformed(
             "the subject is not a common name",
         ));
     }
-    cn.as_str()
-        .ok()
-        .and_then(|name| name.strip_prefix(SUBJECT_PREFIX))
+    // Yubico writes a UTF8String (G5, both firmwares); a PrintableString
+    // spells the same characters.
+    let name = cn
+        .value
+        .decode_as::<Utf8StringRef<'_>>()
+        .map(|s| s.as_str())
+        .or_else(|_| {
+            cn.value
+                .decode_as::<PrintableStringRef<'_>>()
+                .map(|s| s.as_str())
+        })
+        .ok();
+    name.and_then(|name| name.strip_prefix(SUBJECT_PREFIX))
         .and_then(lower_hex_byte)
         .ok_or(AttestationError::Malformed(
             "the subject is not `YubiKey PIV Attestation <slot>`",
@@ -244,8 +256,8 @@ fn lower_hex_byte(s: &str) -> Option<u8> {
     Some(digit(*hi)? << 4 | digit(*lo)?)
 }
 
-fn p256_point(spki: &SubjectPublicKeyInfo<'_>) -> Result<[u8; 65], AttestationError> {
-    if spki.algorithm.algorithm != OID_KEY_TYPE_EC_PUBLIC_KEY {
+fn p256_point(spki: &SubjectPublicKeyInfoOwned) -> Result<[u8; 65], AttestationError> {
+    if spki.algorithm.oid != ID_EC_PUBLIC_KEY {
         return Err(AttestationError::Malformed(
             "the key is not an elliptic-curve key",
         ));
@@ -254,14 +266,15 @@ fn p256_point(spki: &SubjectPublicKeyInfo<'_>) -> Result<[u8; 65], AttestationEr
         .algorithm
         .parameters
         .as_ref()
-        .and_then(|p| p.as_oid().ok());
-    if curve.as_ref() != Some(&OID_EC_P256) {
+        .and_then(|p| p.decode_as::<ObjectIdentifier>().ok());
+    if curve != Some(PRIME256V1) {
         return Err(AttestationError::Malformed("the key is not on P-256"));
     }
-    let bits = &spki.subject_public_key;
-    <[u8; 65]>::try_from(bits.data.as_ref())
-        .ok()
-        .filter(|point| bits.unused_bits == 0 && point[0] == 0x04)
+    // `as_bytes` is `None` unless the BIT STRING has no unused bits.
+    spki.subject_public_key
+        .as_bytes()
+        .and_then(|bytes| <[u8; 65]>::try_from(bytes).ok())
+        .filter(|point| point[0] == 0x04)
         .ok_or(AttestationError::Malformed(
             "the key is not an uncompressed point",
         ))
@@ -270,20 +283,17 @@ fn p256_point(spki: &SubjectPublicKeyInfo<'_>) -> Result<[u8; 65], AttestationEr
 /// The firmware, the serial and the `(pin, touch)` policy bytes, each from
 /// exactly one extension.
 fn yubico_extensions(
-    cert: &X509Certificate<'_>,
+    extensions: &[Extension],
 ) -> Result<(Firmware, u32, (u8, u8)), AttestationError> {
     let (mut firmware, mut serial, mut policy) = (None, None, None);
-    for ext in cert.extensions() {
-        let seen = match ext.oid.as_bytes() {
-            [prefix @ .., last] if prefix == YUBICO_PIV_ARC => match *last {
-                EXT_FIRMWARE => &mut firmware,
-                EXT_SERIAL => &mut serial,
-                EXT_POLICY => &mut policy,
-                _ => continue,
-            },
+    for ext in extensions {
+        let seen = match ext.extn_id {
+            EXT_FIRMWARE => &mut firmware,
+            EXT_SERIAL => &mut serial,
+            EXT_POLICY => &mut policy,
             _ => continue,
         };
-        if seen.replace(ext.value).is_some() {
+        if seen.replace(ext.extn_value.as_bytes()).is_some() {
             return Err(AttestationError::Malformed(
                 "a Yubico extension appears twice",
             ));
@@ -317,24 +327,10 @@ fn yubico_extensions(
     Ok((firmware, serial, policy))
 }
 
-/// A whole DER INTEGER (`02 len content`, nothing after it): short-form
-/// length, non-negative, minimally encoded, at most 32 bits.
+/// A whole DER INTEGER (`02 len content`, nothing after it): non-negative,
+/// minimally encoded, at most 32 bits — `der`'s strict decode.
 fn der_u32(value: &[u8]) -> Option<u32> {
-    let [0x02, len, content @ ..] = value else {
-        return None;
-    };
-    if usize::from(*len) != content.len() || content.is_empty() || content.len() > 5 {
-        return None;
-    }
-    let negative = content[0] & 0x80 != 0;
-    let padded = content.len() > 1 && content[0] == 0 && content[1] & 0x80 == 0;
-    if negative || padded {
-        return None;
-    }
-    let n = content
-        .iter()
-        .fold(0u64, |n, byte| n << 8 | u64::from(*byte));
-    u32::try_from(n).ok()
+    u32::from_der(value).ok()
 }
 
 #[cfg(test)]

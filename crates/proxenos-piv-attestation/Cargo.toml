@@ -8,10 +8,11 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-# The ONE dependency (gortyn/phase-7 decision 18, Q17): the X.509 parser. No
-# Proxenos crate, so `proxenos-factor` and `proxenos-factor-ffi` link this
-# crate without the grant plane.
-x509-parser.workspace = true
+# The ONE dependency (gortyn/phase-7 decision 18, Q17): the X.509 decoder,
+# RustCrypto's x509-cert (its `der`, `spki` and `const-oid` re-exports are what
+# this crate names). No Proxenos crate, so `proxenos-factor` and
+# `proxenos-factor-ffi` link this crate without the grant plane.
+x509-cert.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
