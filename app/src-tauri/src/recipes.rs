@@ -755,15 +755,18 @@ fn harness_target(
         return Err(why);
     }
     let collection = harness_home::collection(root)?;
-    let retained = harness_home::retained_names(&collection)?;
+    let listed = harness_home::listing(&collection)?;
     if let Some(why) = harness_home::case_collision(
         name,
         registered.iter().map(String::as_str),
-        retained.iter().map(String::as_str),
+        listed.homes.iter().map(String::as_str),
     ) {
         return Err(why);
     }
-    if let Some(why) = harness_home::folded_by_filesystem(&collection, name, &retained) {
+    if let Some(why) = harness_home::non_folder_twin(name, &listed.others) {
+        return Err(why);
+    }
+    if let Some(why) = harness_home::folded_by_filesystem(&collection, name, &listed) {
         return Err(why);
     }
     Ok(Some(harness_home::home_path(&collection, name)))

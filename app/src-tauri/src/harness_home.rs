@@ -129,18 +129,18 @@ pub(crate) fn case_collision<'a>(
 /// The filesystem's own answer, for whatever folding it does (APFS, NTFS, a
 /// case-insensitive ext4): `<collection>/<name>` resolves, yet no entry is
 /// spelled exactly `name`, so the volume folded another entry onto it.
-/// `retained` is the collection's listing. `None` when the exact entry is
+/// `listed` is the collection's [`listing`]. `None` when the exact entry is
 /// there or nothing resolves.
 pub(crate) fn folded_by_filesystem(
     collection: &Path,
     name: &str,
-    retained: &[String],
+    listed: &Listing,
 ) -> Option<String> {
-    if retained.iter().any(|r| r == name) {
+    if listed.has_exact(name) {
         return None;
     }
     std::fs::symlink_metadata(collection.join(name)).ok().map(|_| {
-        "A kept harness folder answers to this recipe's name under another spelling on this filesystem. Rename the recipe, or launch from the CLI with an explicit harness path.".to_string()
+        "Another entry in the harness collection answers to this recipe's name under a different spelling on this filesystem. Rename the recipe, or launch from the CLI with an explicit harness path.".to_string()
     })
 }
 
@@ -165,21 +165,82 @@ pub(crate) fn home_path(collection: &Path, name: &str) -> PathBuf {
     collection.join(name).join(HARNESS_LEAF)
 }
 
-/// The names of the folders retained in the collection (lossy: a non-UTF-8
-/// entry cannot collide with an ASCII name anyway). A missing collection has
-/// none; any other listing failure is a refusal, never "no collision".
-pub(crate) fn retained_names(collection: &Path) -> Result<Vec<String>, String> {
-    match std::fs::read_dir(collection) {
-        Ok(entries) => Ok(entries
-            .filter_map(Result::ok)
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(format!(
-            "The harness folders in {} could not be listed: {e}",
-            collection.display()
-        )),
+/// What the collection holds: the kept homes (directories) and every other
+/// entry (a file, a link). Names are lossy: a non-UTF-8 entry cannot collide
+/// with an ASCII name anyway.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Listing {
+    pub homes: Vec<String>,
+    pub others: Vec<String>,
+}
+
+impl Listing {
+    /// Whether an entry is spelled exactly `name`, folder or not.
+    fn has_exact(&self, name: &str) -> bool {
+        self.homes.iter().chain(&self.others).any(|e| e == name)
     }
+}
+
+/// List the collection. A missing collection is empty; a failure to list
+/// it, OR to read any one entry or its type, is a refusal, never "no
+/// collision": a skipped entry could be exactly the case twin the checks
+/// exist to catch.
+pub(crate) fn listing(collection: &Path) -> Result<Listing, String> {
+    let entries = match std::fs::read_dir(collection) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Listing::default()),
+        Err(e) => {
+            return Err(format!(
+                "The harness folders in {} could not be listed: {e}",
+                collection.display()
+            ));
+        }
+    };
+    classify(
+        entries.map(|entry| {
+            let entry = entry?;
+            // `file_type` does not follow a link: a link is never a home.
+            let is_dir = entry.file_type()?.is_dir();
+            Ok((entry.file_name().to_string_lossy().into_owned(), is_dir))
+        }),
+        collection,
+    )
+}
+
+/// Sort `(name, is_dir)` entries into a [`Listing`]; the first entry that
+/// could not be read refuses the whole listing.
+fn classify(
+    entries: impl Iterator<Item = std::io::Result<(String, bool)>>,
+    collection: &Path,
+) -> Result<Listing, String> {
+    let mut out = Listing::default();
+    for entry in entries {
+        let (name, is_dir) = entry.map_err(|e| {
+            format!(
+                "An entry in {} could not be read, so a matching harness folder cannot be ruled out: {e}",
+                collection.display()
+            )
+        })?;
+        if is_dir {
+            out.homes.push(name);
+        } else {
+            out.others.push(name);
+        }
+    }
+    Ok(out)
+}
+
+/// A non-folder entry (a file, a link) that answers to `name`: exactly, or
+/// under the same fold as [`case_collision`]. It is not a kept home, so it
+/// gets its own wording; it still blocks the folder this recipe would use.
+pub(crate) fn non_folder_twin(name: &str, others: &[String]) -> Option<String> {
+    let fold = |s: &str| s.to_uppercase().to_lowercase();
+    let folded = fold(name);
+    others.iter().find(|o| fold(o) == folded).map(|o| {
+        format!(
+            "{o} in the harness collection is not a folder, and it takes the name this recipe's harness folder needs. Move it aside, or launch from the CLI with an explicit harness path."
+        )
+    })
 }
 
 /// Create (or open) `<collection>/<name>/harness` and return its path.
@@ -477,6 +538,33 @@ mod tests {
         }
     }
 
+    /// PR #632 F4: one unreadable entry refuses the whole listing — it could
+    /// be the very twin the collision checks exist to catch.
+    #[test]
+    fn an_unreadable_entry_refuses_the_listing() {
+        let entries = vec![
+            Ok(("pi-other".to_string(), true)),
+            Err(std::io::Error::other("EIO")),
+            Ok(("PI".to_string(), true)),
+        ];
+        let err = classify(entries.into_iter(), Path::new("/c")).unwrap_err();
+        assert!(err.contains("cannot be ruled out"), "{err}");
+    }
+
+    /// F4: a non-folder that takes the name refuses in its own words, never
+    /// as "a kept harness folder".
+    #[test]
+    fn a_non_folder_twin_refuses_in_its_own_words() {
+        let others = vec!["PI".to_string()];
+        let why = non_folder_twin("pi", &others).unwrap();
+        assert!(why.contains("is not a folder"), "{why}");
+        assert!(
+            non_folder_twin("pi", &["pi".to_string()]).is_some(),
+            "exact file"
+        );
+        assert_eq!(non_folder_twin("pi", &["pie".to_string()]), None);
+    }
+
     #[cfg(unix)]
     mod unix {
         use super::super::*;
@@ -556,14 +644,14 @@ mod tests {
             let home = tempfile::tempdir().unwrap();
             let c = home.path().join("recipes");
             std::fs::create_dir_all(c.join("\u{1E9E}")).unwrap();
-            let listed = retained_names(&c).unwrap();
+            let listed = listing(&c).unwrap();
             assert_eq!(
                 folded_by_filesystem(&c, "pi", &listed),
                 None,
                 "nothing resolves"
             );
             std::fs::create_dir_all(c.join("pi")).unwrap();
-            let listed = retained_names(&c).unwrap();
+            let listed = listing(&c).unwrap();
             assert_eq!(
                 folded_by_filesystem(&c, "pi", &listed),
                 None,
@@ -581,9 +669,17 @@ mod tests {
         fn a_missing_collection_retains_nothing_and_a_listing_names_entries() {
             let home = tempfile::tempdir().unwrap();
             let c = home.path().join(".proxenos/recipes");
-            assert_eq!(retained_names(&c).unwrap(), Vec::<String>::new());
+            assert_eq!(listing(&c).unwrap(), Listing::default());
             std::fs::create_dir_all(c.join("Hermes")).unwrap();
-            assert_eq!(retained_names(&c).unwrap(), vec!["Hermes".to_string()]);
+            std::fs::write(c.join("notes.txt"), b"").unwrap();
+            assert_eq!(
+                listing(&c).unwrap(),
+                Listing {
+                    homes: vec!["Hermes".to_string()],
+                    others: vec!["notes.txt".to_string()],
+                },
+                "only directories are kept homes"
+            );
         }
     }
 }
