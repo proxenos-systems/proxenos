@@ -14,42 +14,68 @@
 //! children with `Child::wait` to report the exit status; a reaper that got
 //! there first would turn that status into `ECHILD`. So the reaper looks
 //! before it collects (`waitid(.., WNOWAIT)` leaves the zombie in place) and
-//! collects only pids no exec path owns. [`spawn_owned`] holds the ownership
-//! lock across the fork AND the registration, and the reaper decides under
-//! the same lock, so an exec child that exits before its pid is registered
-//! is still never taken: the reaper blocks until the pid is in the set.
+//! collects only pids no exec path owns. A child that exits before
+//! [`spawn_owned`] has registered it looks exactly like an orphan, so the
+//! reaper also defers while any spawn is in flight; the spawn itself runs
+//! without the lock, so one exec stuck before `execve` (a stalled share, a
+//! slow page-in) holds up no other exec, only the reaper's next collect.
+//! Claims are counted per pid: an owner releases its claim only after its
+//! `wait` has freed the pid, so a recycled pid can be claimed again before
+//! the old claim goes, and the newer claim must survive the older release.
 //!
 //! Never SIG_IGN for SIGCHLD: that makes the kernel auto-reap every child,
 //! exec children included, which is the `ECHILD` failure by another road.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io;
 use std::process::{Child, Command};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
-/// Pids an exec path has spawned and has not yet released: their status
-/// belongs to that path's `Child::wait`.
-static OWNED: Mutex<BTreeSet<libc::pid_t>> = Mutex::new(BTreeSet::new());
+struct Ownership {
+    /// Claims per pid an exec path has spawned and not yet released: their
+    /// status belongs to that path's `Child::wait`.
+    owned: BTreeMap<libc::pid_t, u32>,
+    /// Spawns in flight: forked or forking, pid not yet registered.
+    spawning: u32,
+}
 
-/// Signalled whenever an [`OwnedPid`] is released, so a reaper waiting
-/// behind an owned zombie looks again at once.
-static RELEASED: Condvar = Condvar::new();
+static OWNERSHIP: Mutex<Ownership> = Mutex::new(Ownership {
+    owned: BTreeMap::new(),
+    spawning: 0,
+});
+
+/// Signalled whenever a claim is released or a spawn finishes registering,
+/// so a reaper waiting behind either looks again at once.
+static CHANGED: Condvar = Condvar::new();
 
 /// How long the reaper sleeps when PID 1 has no children at all (`ECHILD`):
 /// a process reparented after that returns within this bound. The blocking
 /// `waitid` covers every other case.
 const IDLE_POLL: Duration = Duration::from_millis(500);
 
-/// The longest the reaper waits for an owner before it looks again. The
-/// owner's `wait()` is already blocked on that pid, so the release normally
-/// comes first; the bound only keeps a missed notify from stalling the loop.
+/// The longest the reaper waits for an owner or a spawn before it looks
+/// again. A release or a registration normally comes first; the bound only
+/// keeps a missed notify from stalling the loop.
 const OWNER_WAIT: Duration = Duration::from_millis(100);
 
-fn owned() -> MutexGuard<'static, BTreeSet<libc::pid_t>> {
-    // A panicking holder cannot leave the set half-updated (each critical
-    // section is one insert, one remove or one read), so poison is ignored.
-    OWNED.lock().unwrap_or_else(|p| p.into_inner())
+fn ownership() -> MutexGuard<'static, Ownership> {
+    // A panicking holder cannot leave the state half-updated (each critical
+    // section is one counter step or one map update), so poison is ignored.
+    OWNERSHIP.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn claim(owned: &mut BTreeMap<libc::pid_t, u32>, pid: libc::pid_t) {
+    *owned.entry(pid).or_insert(0) += 1;
+}
+
+fn release(owned: &mut BTreeMap<libc::pid_t, u32>, pid: libc::pid_t) {
+    if let std::collections::btree_map::Entry::Occupied(mut e) = owned.entry(pid) {
+        *e.get_mut() -= 1;
+        if *e.get() == 0 {
+            e.remove();
+        }
+    }
 }
 
 /// An exec path's claim on its child's status. Dropped once the child has
@@ -59,21 +85,28 @@ pub(crate) struct OwnedPid(libc::pid_t);
 
 impl Drop for OwnedPid {
     fn drop(&mut self) {
-        owned().remove(&self.0);
-        RELEASED.notify_all();
+        release(&mut ownership().owned, self.0);
+        CHANGED.notify_all();
     }
 }
 
-/// Spawn `cmd` with its pid registered before the reaper can see it exit.
+/// Spawn `cmd` with its pid registered before the reaper may collect it.
 /// The caller keeps the [`OwnedPid`] alive until its `Child::wait` returns.
 pub(crate) fn spawn_owned(cmd: &mut Command) -> io::Result<(Child, OwnedPid)> {
-    let mut set = owned();
-    let child = cmd.spawn()?;
-    let pid = child.id() as libc::pid_t;
+    ownership().spawning += 1;
+    let spawned = cmd.spawn();
     #[cfg(test)]
     test_hooks::before_register();
-    set.insert(pid);
-    Ok((child, OwnedPid(pid)))
+    let mut state = ownership();
+    state.spawning -= 1;
+    let result = spawned.map(|child| {
+        let pid = child.id() as libc::pid_t;
+        claim(&mut state.owned, pid);
+        (child, OwnedPid(pid))
+    });
+    drop(state);
+    CHANGED.notify_all();
+    result
 }
 
 /// Start the reaper thread, once per process. Called from `daemon_main`
@@ -111,19 +144,20 @@ fn reap_loop() {
         if pid <= 0 {
             continue;
         }
-        let set = owned();
-        if set.contains(&pid) {
-            let _ = RELEASED.wait_timeout(set, OWNER_WAIT);
+        let state = ownership();
+        if state.owned.contains_key(&pid) || state.spawning > 0 {
+            let _ = CHANGED.wait_timeout(state, OWNER_WAIT);
             continue;
         }
         // SAFETY: waitpid on one pid with a null status pointer. The pid is
-        // a zombie no exec path owns, and a zombie's pid cannot be reused
-        // until it is collected, so this collects exactly the process seen.
-        // Held under the lock so the decision and the collect are one step
-        // against registrations. A 0 or ECHILD result (std collected a
-        // child whose exec failed, inside `spawn`) is harmless.
+        // a zombie no exec path owns and no spawn is in flight, and a
+        // zombie's pid cannot be reused until it is collected, so this
+        // collects exactly the process seen. Held under the lock so the
+        // decision and the collect are one step against spawns. A 0 or
+        // ECHILD result (std collected a child whose exec failed, inside
+        // `spawn`) is harmless.
         unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
-        drop(set);
+        drop(state);
     }
 }
 
@@ -131,8 +165,9 @@ fn reap_loop() {
 pub(crate) mod test_hooks {
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    /// A pause between `spawn` and the pid's registration, still under the
-    /// lock: lets a test make an exec child exit before it is registered.
+    /// A pause between `spawn` and the pid's registration (the spawn still
+    /// counted in flight): lets a test make an exec child exit before it is
+    /// registered.
     pub(crate) static REGISTER_DELAY_MS: AtomicU64 = AtomicU64::new(0);
 
     pub(super) fn before_register() {
@@ -256,6 +291,60 @@ mod tests {
         drop(claim);
         unpark(parked);
         assert_eq!(status.code(), Some(9));
+    }
+
+    /// An owner releases its claim only after its `wait` freed the pid, so a
+    /// fresh spawn can be handed the same pid and claim it first: the older
+    /// release must not take the newer claim with it.
+    #[test]
+    fn a_recycled_pid_keeps_the_newer_claim() {
+        const PID: libc::pid_t = 999_999;
+        claim(&mut ownership().owned, PID);
+        let older = OwnedPid(PID);
+        claim(&mut ownership().owned, PID);
+        let newer = OwnedPid(PID);
+        drop(older);
+        assert!(
+            ownership().owned.contains_key(&PID),
+            "the newer claim must survive the older release"
+        );
+        drop(newer);
+        assert!(!ownership().owned.contains_key(&PID));
+    }
+
+    /// One exec stuck before `execve` (its `pre_exec` sleeps 2 s, standing in
+    /// for a stalled share or a slow page-in) must not hold up another exec's
+    /// spawn, wait or release.
+    #[test]
+    fn a_stalled_spawn_does_not_hold_up_another_exec() {
+        start();
+        let slow = std::thread::spawn(|| {
+            let mut cmd = Command::new("true");
+            // SAFETY (pre_exec): one async-signal-safe sleep(3) in the child.
+            unsafe {
+                use std::os::unix::process::CommandExt;
+                cmd.pre_exec(|| {
+                    libc::sleep(2);
+                    Ok(())
+                });
+            }
+            let (mut child, claim) = spawn_owned(&mut cmd).expect("spawn the slow exec");
+            let _ = child.wait();
+            drop(claim);
+        });
+        // Let the slow exec get into its spawn.
+        std::thread::sleep(Duration::from_millis(300));
+        let t = Instant::now();
+        let (mut child, claim) = spawn_owned(&mut Command::new("true")).expect("spawn true");
+        let status = child.wait().expect("the quick exec's wait");
+        drop(claim);
+        let took = t.elapsed();
+        slow.join().unwrap();
+        assert!(status.success());
+        assert!(
+            took < Duration::from_secs(1),
+            "a stalled spawn held up another exec for {took:?}"
+        );
     }
 
     #[test]
