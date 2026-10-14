@@ -588,11 +588,15 @@ brackets; the new questions this session raised are in §Rulings.
       `crates/proxenos-piv-attestation` (the name indicative; Q17, ruled
       2026-10-12: its only dependency the X.509 parser, no Proxenos crate —
       so the thin Linux helper and the FFI link it without the grant
-      plane), over the parser already in `Cargo.lock` (`x509-parser` 0.18
-      over `asn1-rs` / `der-parser` — NOT the RustCrypto `der` crate, a
-      second ASN.1 stack the lock also holds; today transitive via `rcgen`;
-      the direct edge is FLAGGED below, no new crate in the lock); the
-      function takes the attestation DER
+      plane), over RustCrypto's `x509-cert` 0.3 (strict DER, over the
+      `der` 0.8 / `spki` 0.8 / `const-oid` 0.10 crates proxd already links;
+      FLAGGED below). (Ruled 2026-10-13 at 7.1, the operator: "Yeah let's
+      switch to x509-cert" — the design named `x509-parser` 0.18 over
+      `asn1-rs` / `der-parser` to avoid "a second ASN.1 stack the lock also
+      holds", but measured on proxd that stack is the second one: proxd
+      links `der` 0.7 and 0.8 already, and `x509-parser` would have added
+      13 crates to it where `x509-cert` adds three: itself, `flagset` and
+      the build-time `der_derive`.) The function takes the attestation DER
       and returns the slot's public key, the slot (the subject CN is
       "YubiKey PIV Attestation " + the attested slot — cited, the same
       Yubico page), the serial (Yubico extension
@@ -721,7 +725,7 @@ and the two flipped pins. The request bytes (`:43-74`), the verify
 function, DER → public key, slot, serial, firmware, policy (refusing a
 non-ALWAYS pair inside the decode), plus the ONE two-arm refusal
 predicate over those values (firmware ≥ 5.3, slot 9c — D1), over
-`x509-parser` only; no `unsafe`; recorded G5 vectors + a forged-extension
+`x509-cert` only (ruled 2026-10-13, decision 18); no `unsafe`; recorded G5 vectors + a forged-extension
 arm per value + the "public key ≠ the attestation's key" arm; a DER size
 cap and no panic on malformed input (proptest). Consumed by
 `proxenos-daemon` (`read_enrolled`), `proxenos-factor` and
@@ -853,11 +857,12 @@ without systemd-logind (a container, a non-systemd distribution) reads as
 "no graphical session" and refuses `pin_required` before `ready`, nothing
 spent — the box contract for a Linux YubiKey seat is "systemd-logind
 present", stated in the runbook. `pcsc` and `pcsc-sys` (MIT), absent from
-`Cargo.lock` today. `x509-parser` (0.18.1, over `asn1-rs` / `der-parser`;
-not the RustCrypto `der` crate) is in the lock already (transitive via
-`rcgen` and `tokio-rustls-acme`) but not in `[workspace.dependencies]`:
-decision 18 gives the new `proxenos-piv-attestation` crate the direct edge
-— FLAGGED, no new crate in the lock; the Linux helper and the daemon
+`Cargo.lock` today. `x509-cert` 0.3 (RustCrypto, Apache-2.0 OR MIT; ruled
+2026-10-13 over the planned `x509-parser`, decision 18) is the new
+`proxenos-piv-attestation` crate's one direct edge, in
+`[workspace.dependencies]` — FLAGGED: three crates new to the lock
+(`x509-cert`, `flagset`, the build-time `der_derive`), over the `der` /
+`spki` / `const-oid` crates proxd already links; the Linux helper and the daemon
 depend on that small crate, and the HELPER does not depend on
 `proxenos-grants` (Q17: beside it the helper links `pcsc` — new, flagged
 above — plus `zeroize`, `sha2`, `p256`, `serde` / `serde_json`, workspace
@@ -1459,7 +1464,7 @@ Order, always: push → every lane green → collect → commit the record → p
 | Item | Released build produces it? | Who needs it | The commitment | The cheapest alternative |
 |---|---|---|---|---|
 | The thesis goal — a screenless factor on Linux and a token on macOS: `yubikey_piv`, `pin_touch`, the six failure strings, format 2, the second helper, the selection order | Not a fix: a new capability. Today `0.29.0` refuses every human-in-loop record on Linux (`prompt_unavailable`) | Every Linux seat's operator at `on` (today: odin-dev; released users on the RELEASE gate), and Mac operators who prefer a token | Three append-only value sets grown (permanent); a second enrollment format every later daemon must parse; a second helper binary in every Linux bundle; the `pcsc` dependency and a build-image package | Touch ID only (Linux has no Touch ID: refuses forever — loses); FIDO2 (a new op kind + verify path: MORE permanent mechanism — loses, §Alternatives) |
-| The `pcsc` / `pcsc-sys` dependency; a direct `x509-parser` edge for the new `proxenos-piv-attestation` crate (decision 18; already in the lock); the `proxenos-factor-ffi` workspace inside the Mac helper (Q17) | — | The Linux helper; the attestation decode; the Mac enroll | A vendored-advisory surface; `libpcsclite` on build images and seats | The `yubikey` crate (pulls the same `pcsc` plus more — loses); PKCS#11 via OpenSC/ykcs11 (a module PATH = a config key, and a third library — loses) |
+| The `pcsc` / `pcsc-sys` dependency; a direct `x509-cert` edge for the new `proxenos-piv-attestation` crate (decision 18; ruled 2026-10-13 over the planned `x509-parser`: three crates new to the lock, over the `der` stack proxd already links); the `proxenos-factor-ffi` workspace inside the Mac helper (Q17) | — | The Linux helper; the attestation decode; the Mac enroll | A vendored-advisory surface; `libpcsclite` on build images and seats | The `yubikey` crate (pulls the same `pcsc` plus more — loses); PKCS#11 via OpenSC/ykcs11 (a module PATH = a config key, and a third library — loses) |
 | `[approval].prefer_factor` | — | A seat whose operator wants the token to win over the native factor (mac-dev for the demo) | One permanent launch-default key under the existing table; its default is the behaviour without it | A fixed token-first order (loses: changes a Mac operator's everyday approvals whenever the key is plugged in); a fixed native-first order with no key (loses: the token can never be preferred on a Mac with Touch ID except in clamshell) |
 
 **Warrant:** the thesis goal → not a fix; consumers = Linux seats at `on`
