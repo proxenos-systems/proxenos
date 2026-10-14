@@ -22,7 +22,7 @@ export function signingKeys(records: GrantRecord[]): SigningKey[] {
   for (const record of records) {
     if (record.binding.kind !== "ssh_signing") continue;
     const binding = record.binding;
-    for (const fp of new Set(binding.key_fingerprints)) {
+    for (const fp of binding.key_fingerprints) {
       const list = byKey.get(fp) ?? [];
       list.push({ record, binding });
       byKey.set(fp, list);
