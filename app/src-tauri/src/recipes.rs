@@ -733,38 +733,32 @@ fn plan_roles(os: &str, recipe: &RecipeView) -> Vec<LaunchRoleView> {
             continue;
         }
         seen.push(m.role.clone());
-        let Ok(role) = mount_role_from_str(&m.role) else {
-            // Defensive: unreachable while `recipe_view` writes roles only
-            // through the exhaustive `mount_role_str`. A role this build
-            // cannot name is still PLANNED under its raw name (#642 F7),
-            // realized like the shared function's catch-all arm ("any role
-            // added later" = Workspace): where that binds it is a required
-            // folder the app can neither pick nor supply, so the dialog
-            // refuses naming it; where it is scratch, nothing is asked.
-            let binds = launch_realization(linux, windows, kind, MountRole::Workspace, false)
-                == MountRealization::HostBind;
-            out.push(LaunchRoleView {
-                role: m.role.clone(),
-                guest_path: m.guest_path.clone(),
-                read_write: m.read_write,
-                pickable: false,
-                required: binds,
-                app_supplied: false,
-                temporary: !binds,
-            });
-            continue;
-        };
-        let harness = role == MountRole::Harness;
+        // A role this build cannot name (defensive: unreachable while
+        // `recipe_view` writes roles only through the exhaustive
+        // `mount_role_str`) is still PLANNED under its raw name (#642 F7),
+        // realized like the shared function's catch-all arm ("any role added
+        // later" = Workspace) and marked `known: false`: never pickable or
+        // app-supplied, so the dialog refuses one that binds and names one
+        // that is scratch.
+        let parsed = mount_role_from_str(&m.role).ok();
+        let known = parsed.is_some();
+        let harness = parsed == Some(MountRole::Harness);
         // Asked as if no path were supplied: a role that still binds needs a
         // folder (the operator's, or the app's for the harness); one that
         // does not is guest scratch.
-        let binds =
-            launch_realization(linux, windows, kind, role, false) == MountRealization::HostBind;
+        let binds = launch_realization(
+            linux,
+            windows,
+            kind,
+            parsed.unwrap_or(MountRole::Workspace),
+            false,
+        ) == MountRealization::HostBind;
         out.push(LaunchRoleView {
             role: m.role.clone(),
             guest_path: m.guest_path.clone(),
             read_write: m.read_write,
-            pickable: !harness,
+            known,
+            pickable: known && !harness,
             required: binds && !harness,
             app_supplied: binds && harness,
             temporary: !binds,
@@ -3112,6 +3106,8 @@ mod tests {
             "linux",
             &recipe_with("native_vm", &["workspace", "cache-v9"]),
         );
-        assert!(vm[1].temporary && !vm[1].required, "{vm:?}");
+        assert_eq!(vm.len(), 2, "{vm:?}");
+        assert!(vm[1].temporary && !vm[1].required && !vm[1].known, "{vm:?}");
+        assert!(!roles[1].known && roles[0].known, "{roles:?}");
     }
 }

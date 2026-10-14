@@ -682,6 +682,11 @@ pub struct LaunchRoleView {
     pub role: String,
     pub guest_path: String,
     pub read_write: bool,
+    /// This build can name the role. An unknown one (a newer descriptor)
+    /// is still planned, realized like a workspace, but never picked or
+    /// supplied: the dialog refuses it where it binds and names it where it
+    /// is scratch.
+    pub known: bool,
     /// The operator picks this role's folder (the workspace).
     pub pickable: bool,
     /// A launch without a folder for this role is refused (binding paths).

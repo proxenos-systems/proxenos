@@ -2309,10 +2309,10 @@ See also `docs/architecture/sandboxing.md`,
   Firecracker tier (byzantion/9.5 — ADR 0026 D6 as amended, the phase-9 PRD ledger 6;
   recasting the byzantion/8.3 absolute rule as-built).** `resolve_launch` takes a
   caller-supplied `impl Fn(MountRole) -> MountRealization`, consulted once per declared
-  role, and the kernel's `launch_realization(linux, kind, role, path_supplied)` is that
-  function. It takes the platform as an ARGUMENT rather than reading `cfg!` inline so the
-  Linux arms unit-test on every CI lane, and it lives in the KERNEL caller so
-  `proxenos-recipes` stays cfg-free. The matrix:
+  role, and `proxenos-recipes`' `launch_realization(linux, windows, kind, role,
+  path_supplied)` is that function, called by both the kernel and the app core. It takes
+  the platform as ARGUMENTS rather than reading `cfg!` inline, so every platform arm
+  unit-tests on every CI lane and `proxenos-recipes` stays cfg-free. The matrix:
   - **Linux × `NativeVm` × Workspace** ⇒ `HostBind` when a path is supplied (a 9p share,
     byzantion/9.3), `GuestTmpfs` when not — the byzantion/8.3 zero-config launch preserved.
   - **Linux × `NativeVm` × Harness** ⇒ `GuestTmpfs` ALWAYS, whatever the caller passes.

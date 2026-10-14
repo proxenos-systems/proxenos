@@ -9,6 +9,13 @@ export type LaunchRoleView = {
  */
 role: string, guest_path: string, read_write: boolean, 
 /**
+ * This build can name the role. An unknown one (a newer descriptor)
+ * is still planned, realized like a workspace, but never picked or
+ * supplied: the dialog refuses it where it binds and names it where it
+ * is scratch.
+ */
+known: boolean, 
+/**
  * The operator picks this role's folder (the workspace).
  */
 pickable: boolean, 

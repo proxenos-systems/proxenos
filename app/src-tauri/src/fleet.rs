@@ -117,16 +117,20 @@ fn key_pair(endpoint_id: &[u8], capability_pubkey: &[u8]) -> Option<([u8; 32], [
 /// (`CertError::DuplicateCapabilityBinding`) — and the state is rotation
 /// pending (operator-approved fix, 2026-10-14; #632 showed it as
 /// unavailable).
+///
 /// A seat holding another member's capability private key IS that member
 /// cryptographically, and an endpoint-only rotation means exactly "same
 /// capability key, new endpoint", so no further link exists to check;
 /// refusing the match would break the ruled rotation case (#642 F1, ruled
 /// "Not changed").
 ///
-/// - a valid live pair and no row carrying either live key:
-///   `NotInInstalledSet` — tag 98 cannot tell a seat not added yet from one
-///   whose BOTH keys changed, so the wording names both; the words are what
-///   the phone compares before approving the ceremony;
+/// - a valid live pair, NO uuid reported, and no row carrying either live
+///   key: `NotInInstalledSet` — tag 98 cannot tell a seat not added yet from
+///   one whose BOTH keys changed, so the wording names both; the words are
+///   what the phone compares before approving the ceremony;
+/// - a uuid the daemon reported that no member row carries: the two views
+///   disagree, so `Unavailable` with no words (#642 F3) — never "not in the
+///   installed set", which the daemon just contradicted;
 /// - a missing or malformed key on either side: `Unavailable`, never a
 ///   match, and NO words, so no half identity renders;
 /// - mesh off: no comparison.
@@ -145,15 +149,12 @@ fn key_binding(s: &proto::QueryMeshStatusResponse) -> Option<KeyBindingView> {
         s.members.iter().find(|m| m.device_uuid == s.device_uuid)
     };
     let installed = member.and_then(|m| key_pair(&m.endpoint_id, &m.capability_pubkey));
-    // The daemon NAMED this seat, yet no member row carries that uuid: the
-    // two views disagree, so nothing is claimed (#642 F3) — never "not in
-    // the installed set", which the daemon just contradicted.
-    let named_but_rowless = !s.device_uuid.is_empty() && member.is_none();
     let state = match (live, member, installed) {
-        _ if named_but_rowless => KeyBindingState::Unavailable,
         (Some(l), Some(_), Some(i)) if l == i => KeyBindingState::Matches,
         (Some(_), Some(_), Some(_)) => KeyBindingState::RotationPending,
-        (Some(_), None, _) => KeyBindingState::NotInInstalledSet,
+        // Only when the daemon named NO seat: a named seat with no row is a
+        // disagreement and falls through to Unavailable (#642 F3).
+        (Some(_), None, _) if s.device_uuid.is_empty() => KeyBindingState::NotInInstalledSet,
         _ => KeyBindingState::Unavailable,
     };
     let live_words = live

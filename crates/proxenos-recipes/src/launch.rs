@@ -46,9 +46,10 @@ pub const KEYLESS_LOCAL_API_KEY: &str = "proxenos-keyless-local";
 /// (byzantion/8.3; per-launch at byzantion/9.5, per-role in the same
 /// milestone once the 9p share plane's symlink refusal was measured).
 ///
-/// Computed by the CALLER (the kernel's `launch_realization`), which knows
-/// the platform, the recipe's requested tier, and which host paths the
-/// operator supplied — this crate stays pure and platform-agnostic so
+/// Computed by [`launch_realization`], defined in this crate and called by
+/// both the kernel's launch and the desktop app's launch plan; the CALLER
+/// passes the platform, the recipe's requested tier, and which host paths
+/// the operator supplied — this crate stays pure and platform-agnostic so
 /// every combination is unit-testable on every CI lane. As built: on the
 /// read-only-root VM tiers — Linux × `NativeVm` (Firecracker) and Windows ×
 /// `NativeVm` (HCS) — the workspace role is [`HostBind`] when a path is
