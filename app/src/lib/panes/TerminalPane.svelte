@@ -70,7 +70,7 @@
   <p>
     Interactive sessions inside sandboxes, attached over the daemon's
     PTY channel. Launch a recipe with “Launch &amp; attach”, or attach
-    to a running sandbox, from the Sandbox Recipes pane. Closing a session
+    to a running sandbox, from the Sandboxes pane. Closing a session
     hangs it up (the in-sandbox process gets SIGHUP) — there is no
     reattach in v1.0.
   </p>

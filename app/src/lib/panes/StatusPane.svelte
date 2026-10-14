@@ -3,51 +3,66 @@
 
      The daemon-connection pane (extracted from the 8.3 shell):
      connect / disconnect / refresh over the shared daemon state
-     module, the connection facts, and the session-capability table. -->
+     module, the connection facts (one Connection card, with the
+     always-present "Run setup again"), and the session-capability
+     table. -->
 <script lang="ts">
   import PaneLede from "../PaneLede.svelte";
   import { connect, daemon, disconnect, refresh } from "../daemon.svelte";
+  import { ui } from "../ui.svelte";
 </script>
 
 <h1>Status</h1>
 <PaneLede pane="Status" lede="The daemon this app is connected to." />
-<div class="actions">
-  {#if daemon.status.connected}
-    <button class="btn" disabled={daemon.busy} onclick={() => disconnect()}>
-      Disconnect
+
+<!-- The connection card (D2b, arbiter ruling 5): "Run setup again" is a
+     secondary action here in EVERY state — never gated on the onboarding
+     flag, so a connected seat always has a way back to Setup. -->
+<section class="card">
+  <h2>Connection</h2>
+  <div class="actions">
+    {#if daemon.status.connected}
+      <button class="btn" disabled={daemon.busy} onclick={() => disconnect()}>
+        Disconnect
+      </button>
+      <button class="btn" disabled={daemon.busy} onclick={() => refresh()}>
+        Refresh
+      </button>
+    {:else}
+      <button
+        class="btn primary"
+        disabled={daemon.busy}
+        onclick={() => connect()}
+      >
+        Connect
+      </button>
+    {/if}
+    <button class="btn" onclick={() => (ui.active = "Setup")}>
+      Run setup again
     </button>
-    <button class="btn" disabled={daemon.busy} onclick={() => refresh()}>
-      Refresh
-    </button>
-  {:else}
-    <button
-      class="btn primary"
-      disabled={daemon.busy}
-      onclick={() => connect()}
-    >
-      Connect
-    </button>
+  </div>
+  {#if daemon.error}
+    <p class="error">{daemon.error}</p>
   {/if}
-</div>
-{#if daemon.error}
-  <p class="error">{daemon.error}</p>
-{/if}
-<dl class="facts">
-  <dt>State</dt>
-  <dd class={daemon.status.connected ? "ok" : "muted"}>
-    {daemon.status.connected ? "connected" : "disconnected"}
-  </dd>
-  <dt>Daemon version</dt>
-  <dd>{daemon.status.daemon_version ?? "—"}</dd>
-  <dt>Session</dt>
-  <dd class="mono">{daemon.status.session_id ?? "—"}</dd>
-  <dt>User</dt>
-  <dd>{daemon.status.user_handle ?? "—"}</dd>
-  <dt>Capabilities issued</dt>
-  <dd>{daemon.status.capabilities_issued ?? "—"}</dd>
-  <dt>Socket</dt>
-  <dd class="mono">{daemon.status.socket_path ?? "—"}</dd>
-</dl>
+  <dl class="facts">
+    <dt>State</dt>
+    <dd>
+      <span class="badge" class:up={daemon.status.connected}>
+        {daemon.status.connected ? "connected" : "disconnected"}
+      </span>
+    </dd>
+    <dt>Daemon version</dt>
+    <dd>{daemon.status.daemon_version ?? "—"}</dd>
+    <dt>Session</dt>
+    <dd class="mono">{daemon.status.session_id ?? "—"}</dd>
+    <dt>User</dt>
+    <dd>{daemon.status.user_handle ?? "—"}</dd>
+    <dt>Capabilities issued</dt>
+    <dd>{daemon.status.capabilities_issued ?? "—"}</dd>
+    <dt>Socket</dt>
+    <dd class="mono">{daemon.status.socket_path ?? "—"}</dd>
+  </dl>
+</section>
 {#if daemon.status.connected}
   <h2>Session capabilities</h2>
   {#if daemon.capabilities.length === 0}
@@ -77,6 +92,21 @@
 {/if}
 
 <style>
+  .card {
+    max-width: 640px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+
+  .card h2 {
+    margin: 0 0 10px;
+  }
+
+  .card .actions {
+    margin-bottom: 12px;
+  }
+
   .facts {
     display: grid;
     grid-template-columns: max-content 1fr;

@@ -146,7 +146,7 @@
 
   function goToRecipes() {
     markOnboarded();
-    ui.active = "Sandbox Recipes";
+    ui.active = "Sandboxes";
   }
 
   function finish() {
@@ -459,7 +459,7 @@
       <p>
         The seeded <span class="mono">claude-code</span> recipe is ready
         to run — Claude Code in a sandbox, attached to a terminal, routed
-        to your fleet. Launch it from Sandbox Recipes.
+        to your fleet. Launch it from Sandboxes.
       </p>
       <div class="row">
         <button
@@ -467,7 +467,7 @@
           disabled={!daemon.status.connected}
           onclick={() => goToRecipes()}
         >
-          Go to Sandbox Recipes →
+          Go to Sandboxes →
         </button>
         <button class="btn" onclick={() => finish()}>Finish setup</button>
       </div>
