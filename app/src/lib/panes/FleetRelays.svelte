@@ -54,6 +54,7 @@
     rowStatus,
     savedSummary,
     selects,
+    shownSelection,
   } from "../relayModel";
   import {
     cancelConfirm,
@@ -126,7 +127,7 @@
     const facts = v.facts;
     const running = v.running;
     if (!facts || running === undefined) return [];
-    const shown = v.draft ?? v.saved ?? running;
+    const shown = shownSelection(v.draft, v.saved, running);
     return rowNames(facts, v.draft, v.saved, running).map((name) => ({
       name,
       inList: facts.authorized.includes(name),

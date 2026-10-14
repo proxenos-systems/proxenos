@@ -17,6 +17,8 @@ import {
   rowNames,
   rowStatus,
   sameSelection,
+  selects,
+  shownSelection,
   savedSummary,
   toggle,
   undoChange,
@@ -142,6 +144,14 @@ describe("a saved pending removal plus a draft undo", () => {
     expect(draftChangeLabel({ kind: "remove", name: "beta" }, R, A)).toBe("Keep beta unused");
     // Undoing the row change undoes the policy with it.
     expect(undoChange(D, S, changes[0], A)).toEqual(["beta"]);
+  });
+
+  it("the Use boxes show the key-absent draft, not the saved file", () => {
+    const shown = shownSelection(D, S, R);
+    expect(shown).toBeNull();
+    for (const name of A) expect(selects(shown, name, A)).toBe(true);
+    expect(shownSelection(undefined, S, R)).toEqual(S);
+    expect(shownSelection(undefined, undefined, R)).toEqual(R);
   });
 
   it("summarizes the saved layer against the running echo", () => {

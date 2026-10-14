@@ -194,6 +194,19 @@ export function leavesNoRelay(sel: Selection, facts: RelayFacts): boolean {
   return facts.authorized.every((n) => !selects(sel, n, facts.authorized));
 }
 
+/** The selection the Use boxes show: the draft when there is one, else
+ * the saved file, else the running echo. `null` is a selection (every
+ * authorized relay), so each fallback tests for `undefined`, never `??`. */
+export function shownSelection(
+  draft: Selection | undefined,
+  saved: Selection | undefined,
+  running: Selection,
+): Selection {
+  if (draft !== undefined) return draft;
+  if (saved !== undefined) return saved;
+  return running;
+}
+
 /** The row names the table shows: the authorized list, then every name a
  * draft, the saved file or the running echo holds outside it. */
 export function rowNames(
