@@ -6,6 +6,12 @@
 //! failing check in its documented order, never a later one, and accepts only
 //! the untouched file. The table (`enrollment_tests.rs`) pins each value
 //! alone; this pins the precedence between them.
+//!
+//! It lives in `src/`, not `tests/*_proptest.rs`: proxd is a binary crate,
+//! so no integration target can reach `parse` (the crate's `Cargo.toml`
+//! records this beside its `proptest` dev-dependency, and every daemon
+//! property test lives in `src/`, its regressions under
+//! `proptest-regressions/`).
 
 use proptest::prelude::*;
 

@@ -114,8 +114,9 @@ fn any_group_or_other_bit_is_refused() {
 fn a_file_another_uid_owns_is_refused() {
     let rig = Rig::new();
     let path = rig.write("macos_secure_enclave.json", &valid_json(), 0o600);
-    assert!(read_one(&path, uid()).is_ok());
-    assert_eq!(read_one(&path, uid() + 1), Err(Rejected::WrongOwner));
+    let name = "macos_secure_enclave.json";
+    assert!(read_one(&path, name, uid()).is_ok());
+    assert_eq!(read_one(&path, name, uid() + 1), Err(Rejected::WrongOwner));
 }
 
 #[test]

@@ -15,7 +15,8 @@ Mac helper's `enroll` through `proxenos-factor-ffi` (gortyn/7.2b).
   `x509-parser`, operator ruling 2026-10-13). proxd's default `mesh` build
   already links its `der` 0.8 / `spki` 0.8 / `const-oid` 0.10, so it adds
   three crates there (itself, `flagset`, the build-time `der_derive`); the
-  mesh-less `--no-default-features` proxd gains those three and the stack.
+  mesh-less `--no-default-features` proxd gains six, those three and the
+  `der` / `spki` / `const-oid` stack.
   No Proxenos crate, so the helpers link it without the grant plane. No
   `unsafe`.
 - **No signature or chain verification** — deferred (`docs/future/0242`). A

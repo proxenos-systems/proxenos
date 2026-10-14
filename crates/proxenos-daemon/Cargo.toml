@@ -93,9 +93,10 @@ proxenos-grants.workspace = true
 # gortyn/7.1 (decision 18): the YubiKey PIV attestation decode the enrollment
 # read re-derives a format-2 file's fields from on every read. FLAGGED: it
 # brings RustCrypto's `x509-cert` and `flagset` (plus the build-time proc-macro
-# `der_derive`) into proxd's normal graph — over the `der` 0.8 / `spki` 0.8 /
-# `const-oid` 0.10 the default `mesh` build already links (via iroh); the
-# mesh-less `--no-default-features` proxd gains those three as well.
+# `der_derive`) into proxd's normal graph — three crates in the default `mesh`
+# build, which already links `der` 0.8 / `spki` 0.8 / `const-oid` 0.10 (via
+# iroh); six in the mesh-less `--no-default-features` build, which gains that
+# stack too.
 proxenos-piv-attestation.workspace = true
 proxenos-ssh-agent-broker.workspace = true
 zeroize.workspace = true

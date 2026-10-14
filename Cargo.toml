@@ -432,8 +432,10 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # already links (via iroh's ed25519-dalek 3 -> pkcs8 0.11 in the default
 # `mesh` build; p256 links `der` 0.7), chosen over x509-parser (operator
 # ruling 2026-10-13: x509-parser would have brought a SECOND ASN.1 stack, 13
-# crates, into proxd; this adds x509-cert, flagset and the build-time
-# der_derive). Default features off: no PEM, no builder.
+# crates, into proxd; this adds three — x509-cert, flagset and the build-time
+# der_derive — to the default proxd, and six to the mesh-less build, which
+# gains the der / spki / const-oid stack too). Default features off: no PEM,
+# no builder.
 x509-cert = { version = "0.3", default-features = false }
 proxenos-types = { path = "crates/proxenos-types" }
 proxenos-store = { path = "crates/proxenos-store" }

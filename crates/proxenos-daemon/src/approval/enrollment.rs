@@ -186,9 +186,13 @@ pub(crate) enum Rejected {
     /// A format-2 file whose serial or slot disagrees with its attestation —
     /// in the JSON or in the file name.
     BadToken,
-    /// A format-2 file whose fields AGREE with its attestation, but the
-    /// attestation itself is refused: firmware older than 5.3, a slot other
-    /// than 9c, or a slot policy other than PIN ALWAYS + touch ALWAYS.
+    /// A format-2 file whose attestation itself is refused. Two places refuse
+    /// it, in this order: the decode, for a slot policy other than PIN and
+    /// touch both ALWAYS — before any agreement check, since the decode
+    /// refuses that pair for every caller and returns no values to compare
+    /// (decision 18, D1 as narrowed 2026-10-13); then the predicate, for
+    /// firmware older than 5.3 or a slot other than 9c — only once the fields
+    /// AGREE with the leaf.
     AttestationRefused,
 }
 
@@ -264,19 +268,18 @@ pub(crate) fn read_enrolled(dir: &Path, uid: u32) -> EnrollmentRead {
             .push((dir.to_path_buf(), Rejected::DirUnreadable));
         return read;
     };
-    let mut names: Vec<PathBuf> = entries
+    let mut names: Vec<(PathBuf, String)> = entries
         .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| !n.starts_with('.') && n.ends_with(".json"))
+        .filter_map(|e| {
+            let path = e.path();
+            let name = path.file_name()?.to_str()?.to_owned();
+            (!name.starts_with('.') && name.ends_with(".json")).then_some((path, name))
         })
         .collect();
     names.sort();
     names.truncate(MAX_ENTRIES);
-    for path in names {
-        match read_one(&path, uid) {
+    for (path, name) in names {
+        match read_one(&path, &name, uid) {
             Ok(factor) => read.factors.push(Enrollment { factor, path }),
             Err(why) => read.rejected.push((path, why)),
         }
@@ -284,12 +287,8 @@ pub(crate) fn read_enrolled(dir: &Path, uid: u32) -> EnrollmentRead {
     read
 }
 
-fn read_one(path: &Path, uid: u32) -> Result<EnrolledFactor, Rejected> {
-    // `read_enrolled` admits only UTF-8 names.
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or(Rejected::Unreadable)?;
+/// `name` is `path`'s file name, as `read_enrolled` admitted it (UTF-8).
+fn read_one(path: &Path, name: &str, uid: u32) -> Result<EnrolledFactor, Rejected> {
     let fd = rustix::fs::open(
         path,
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
@@ -368,7 +367,8 @@ fn parse_v1(text: &str) -> Result<EnrolledFactor, Rejected> {
 
 /// Format 2. The order is the rejection precedence the tables pin: the shape,
 /// the kind and its object, the policy, the key, the timestamp, the hex, the
-/// attestation's decode, then the JSON and the name against it, then the
+/// attestation's decode (whose policy refusal therefore precedes every
+/// agreement check), then the JSON and the name against it, then the
 /// predicate.
 fn parse_v2(file_name: &str, text: &str) -> Result<EnrolledFactor, Rejected> {
     let file: EnrollmentFileV2 = serde_json::from_str(text).map_err(|_| Rejected::Malformed)?;
